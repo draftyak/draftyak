@@ -110,6 +110,7 @@ function expectSchemas(store: HubStore): void {
 			"plugin_registry_identities",
 			"plugin_versions",
 			"outbox",
+			"owner_settings",
 			"approval_challenges",
 			"pair_confirm_operations",
 			"approvals",
