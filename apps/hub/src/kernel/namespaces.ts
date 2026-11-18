@@ -31,7 +31,8 @@ type HubNamespace =
 	| "backupops"
 	| "backupchallenges"
 	| "ownersettings"
-	| "gmailcredentials";
+	| "gmailcredentials"
+	| "gmailpoll";
 
 /** The current fixed native schema inventory; callers cannot substitute migration folders. */
 export const HUB_NAMESPACES: Readonly<Record<HubNamespace, string>> = Object.freeze({
@@ -58,6 +59,11 @@ export const HUB_NAMESPACES: Readonly<Record<HubNamespace, string>> = Object.fre
 		import.meta.url.endsWith(".ts")
 			? "channels/gmail/connection/credential-migrations"
 			: "credential-migrations",
+	),
+	gmailpoll: bundled(
+		import.meta.url.endsWith(".ts")
+			? "channels/gmail/poll-journal-migrations"
+			: "poll-journal-migrations",
 	),
 });
 
@@ -86,6 +92,7 @@ const SCHEMAS = Object.freeze([
 	["backupchallenges", "0001_backup_challenges.sql"],
 	["ownersettings", "0001_owner_settings.sql"],
 	["gmailcredentials", "0001_credentials.sql"],
+	["gmailpoll", "0001_poll_journal.sql"],
 ] as const);
 
 /** Migrate the registered native schemas in order; the caller retains store and key cleanup. */

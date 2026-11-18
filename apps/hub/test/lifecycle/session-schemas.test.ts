@@ -24,6 +24,7 @@ const EXPECTED = [
 	["backupchallenges", ["0001_backup_challenges"]],
 	["ownersettings", ["0001_owner_settings"]],
 	["gmailcredentials", ["0001_credentials"]],
+	["gmailpoll", ["0001_poll_journal"]],
 ] as const;
 const DOMAIN_TABLES = [
 	"accounts",
@@ -38,6 +39,7 @@ const DOMAIN_TABLES = [
 	"event_meta",
 	"events",
 	"gmail_credentials",
+	"gmail_poll_journal",
 	"hub_meta",
 	"jobs",
 	"jobs_meta",
