@@ -69,6 +69,7 @@ const namespaces = [
 	"backupchallenges",
 	"ownersettings",
 	"gmailcredentials",
+	"gmailpoll",
 ] as const;
 const sqlAssets = [
 	"store/migrations/audit/0001_chain.sql",
@@ -95,6 +96,7 @@ const sqlAssets = [
 	"identity/backup-challenge-migrations/0001_backup_challenges.sql",
 	"api/migrations/0001_owner_settings.sql",
 	"credential-migrations/0001_credentials.sql",
+	"poll-journal-migrations/0001_poll_journal.sql",
 ] as const;
 let built: BuiltCopy | undefined;
 let copyLocation: { directory: string; parent: string } | undefined;
