@@ -1,5 +1,5 @@
 import { parseStrict } from "@draftyak/protocol/jcs";
-import { type PluginContext, PluginError } from "@draftyak/sdk";
+import { type PluginContext, PluginError, parseGmailRetryAfter } from "@draftyak/sdk";
 import { GMAIL_API_BASE, GMAIL_JSON_MAX_CHUNKS, gmailMessageUrl } from "../boundary.ts";
 import {
 	copyHistoryData,
@@ -12,6 +12,12 @@ import { type HistoryReduction, reduceHistoryPage } from "./reduce.ts";
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const MAX_IDS = 500;
+
+/** Gmail's wait hint, when it is present and valid; it never changes the classification. */
+function rateLimitError(response: Response): PluginError {
+	const retryAfterMs = parseGmailRetryAfter(response.headers.get("retry-after"), Date.now);
+	return new PluginError("RATE_LIMITED", retryAfterMs === null ? {} : { retryAfterMs });
+}
 
 function live(signal: AbortSignal): void {
 	if (signal.aborted) throw new PluginError("TRANSIENT");
@@ -137,12 +143,12 @@ export async function readHistoryPage(
 					cancel(response.body);
 				}
 				live(signal);
-				throw new PluginError(rateLimited ? "RATE_LIMITED" : "PERMISSION_DENIED");
+				throw rateLimited ? rateLimitError(response) : new PluginError("PERMISSION_DENIED");
 			}
 			cancel(response.body);
 			if (response.status === 404 && history) throw new PluginError("CURSOR_EXPIRED");
 			if (response.status === 401) throw new PluginError("AUTH_EXPIRED");
-			if (response.status === 429) throw new PluginError("RATE_LIMITED");
+			if (response.status === 429) throw rateLimitError(response);
 			throw new PluginError("TRANSIENT");
 		}
 		return jsonBody(response, signal, budget);
