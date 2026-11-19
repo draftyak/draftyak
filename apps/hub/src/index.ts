@@ -319,8 +319,10 @@ export {
 	BLOCKED_LOOPBACK_PORTS,
 	canonicalAddress,
 	captureEgressPolicy,
+	classifyEndpoint,
 	createPinnedHttpsConnection,
 	type EgressPolicy,
+	type EndpointClassification,
 	egressHost,
 	egressPort,
 	HUB_DENIED_PORTS,
@@ -359,6 +361,17 @@ export {
 	type PluginRegistryOptions,
 } from "./plugins/registry/index.ts";
 export {
+	captureProviderConsentTarget,
+	NativeProviderConsent,
+	PROVIDER_CONSENT_MIGRATIONS,
+	PROVIDER_CONSENT_VERSION,
+	type ProviderConsentAcknowledgement,
+	type ProviderConsentTarget,
+	ProviderPolicyError,
+	providerConsentPinScope,
+	providerRouteNeedsConsent,
+} from "./policy/consent.ts";
+export {
 	closeNativeBackupPreparation,
 	type NativeBackupPreparation,
 	type NativeBackupPreparationInput,
@@ -368,6 +381,7 @@ export {
 } from "./recovery/backup-restore.ts";
 export { HubStore, type SqlReader, type SqlTransaction, type StoreOptions } from "./store/store.ts";
 export * from "./sync/apply.ts";
+export * from "./sync/chat-store.ts";
 export * from "./sync/cursors.ts";
 export * from "./sync/engine.ts";
 export * from "./sync/pages.ts";
