@@ -8,18 +8,24 @@ import { parseYaml } from "./yaml.ts";
 
 const repository = path.resolve(import.meta.dirname, "..", "..", "..");
 interface Step {
-	readonly name?: string;
+	readonly id?: string;
 	readonly run?: string;
-	readonly if?: string;
 	readonly env?: Record<string, unknown>;
 }
+interface Job {
+	readonly if?: string;
+	readonly env?: Record<string, unknown>;
+	readonly steps: readonly Step[];
+}
 const workflow = parseYaml(readFileSync(path.join(repository, ".github/workflows/ci.yml"), "utf8"))
-	.value as unknown as { jobs: { full: { steps: Step[] } } };
-const steps = workflow.jobs.full.steps;
-const step = steps.find((entry) => entry.name?.startsWith("test:heavy for"));
-if (!step?.run || !step.env) throw new Error("missing selected-heavy workflow step");
+	.value as unknown as { jobs: { heavy?: Job } };
+const job = workflow.jobs.heavy;
+const step = job?.steps.find((entry) => entry.id === "heavy-test");
+if (!job || !step?.run || !step.env) throw new Error("missing selected-heavy workflow step");
+const { steps } = job;
 const run = step.run;
 const environment = step.env;
+const strictSkips = job.env?.DRAFTYAK_STRICT_SKIPS;
 const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "/bin/bash";
 
 function exercise(files: string[], fail = false): { status: number | null; calls: unknown[] } {
@@ -72,10 +78,9 @@ function exercise(files: string[], fail = false): { status: number | null; calls
 					CAPTURE_SCRIPT: capture.replaceAll("\\", "/"),
 					CAPTURE_OUTPUT: output,
 					CAPTURE_FAIL: fail ? "1" : "0",
-					SPIKES: selected.spikes.join("\n"),
 					HEAVY: selected.heavy.join("\n"),
 					SMOKE: String(selected.templateSmoke),
-					DRAFTYAK_STRICT_SKIPS: String(environment.DRAFTYAK_STRICT_SKIPS ?? ""),
+					DRAFTYAK_STRICT_SKIPS: String(strictSkips ?? ""),
 				},
 			},
 		);
@@ -94,12 +99,15 @@ function exercise(files: string[], fail = false): { status: number | null; calls
 }
 
 describe("actual selected-heavy workflow application arguments", () => {
-	it("keeps the existing condition, build prerequisite and explicit strict skips", () => {
-		expect(step.if).toBe(
-			"needs.changes.outputs.spikes != '' || needs.changes.outputs.ordinary-heavy != ''",
+	it("keeps the ordinary-heavy job condition, build prerequisite and strict skips", () => {
+		expect(job.if).toBe(
+			"needs.changes.outputs.docs-only != 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.ordinary-heavy != ''",
 		);
-		expect(environment.DRAFTYAK_STRICT_SKIPS).toBe("1");
+		expect(strictSkips).toBe("1");
 		expect(environment.HEAVY).toBe("${{ needs.changes.outputs.ordinary-heavy }}");
+		expect(environment.SMOKE).toBe(
+			"${{ needs.changes.outputs.template-smoke == 'true' || github.ref == 'refs/heads/main' || github.base_ref == 'main' }}",
+		);
 		expect(steps.findIndex((entry) => entry.run === "pnpm build")).toBeGreaterThan(-1);
 		expect(steps.findIndex((entry) => entry.run === "pnpm build")).toBeLessThan(
 			steps.indexOf(step),
