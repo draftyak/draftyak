@@ -99,6 +99,20 @@ describe("hello fake", () => {
 		expect((await hello.fetch("/v1/conversations/conv-9/messages")).status).toBe(404);
 	});
 
+	it("refuses a limit or a cursor given twice", async () => {
+		const hello = createHelloFake();
+		const { cursor } = await json<HelloPage>(hello.fetch(`${MESSAGES}?limit=1`));
+		for (const [query, error] of [
+			["limit=1&limit=2", "invalid_limit"],
+			["limit=1&l%69mit=1", "invalid_limit"],
+			[`cursor=&cursor=${cursor}`, "invalid_cursor"],
+			[`cursor=${cursor}&cursor=${cursor}`, "invalid_cursor"],
+		]) {
+			const refused = await hello.fetch(`${MESSAGES}?${query}`);
+			expect([refused.status, await refused.json()], query).toEqual([400, { error }]);
+		}
+	});
+
 	it("takes only a number of milliseconds from 0, or Infinity, as its cursor lifetime", () => {
 		for (const cursorTtlMs of [-1, Number.NaN, "1000", null, true]) {
 			const create = () => createHelloFake({ cursorTtlMs: cursorTtlMs as number });
