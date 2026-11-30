@@ -198,6 +198,31 @@ describe("Slack account-sent reconciliation candidates", () => {
 		expect(url.searchParams.get("ts")).toBe("1.000");
 	});
 
+	it("accepts a root that explicitly names itself as the thread", async () => {
+		const owned = fixture([json(page([row("1.000", OWNER, "1.000")]))]);
+		const result = await reconcileSlackSend(owned.ctx, {
+			attemptAt: 1000,
+			target: { kind: "chat", channelId: CHANNEL, threadTs: "1.000" },
+		});
+		expect(refs(result)).toEqual(["1.000"]);
+		expect(result.complete).toBe(true);
+	});
+
+	it("keeps earlier candidates but stops when the requested root belongs to another thread", async () => {
+		const owned = fixture([
+			json(page([row("2.000", OWNER, "1.000")], true, "next")),
+			json(page([row("1.000", OWNER, "0.500")], true, "unused")),
+			json(page([row("3.000", OWNER, "1.000")])),
+		]);
+		const result = await reconcileSlackSend(owned.ctx, {
+			attemptAt: 1000,
+			target: { kind: "chat", channelId: CHANNEL, threadTs: "1.000" },
+		});
+		expect(refs(result)).toEqual(["2.000"]);
+		expect(result.complete).toBe(false);
+		expect(owned.requests).toHaveLength(3);
+	});
+
 	it("retains the exact maximum-safe millisecond attempt in the oldest query", async () => {
 		const owned = fixture([json(page())]);
 		expect(
