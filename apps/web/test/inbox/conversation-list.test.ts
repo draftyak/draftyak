@@ -253,6 +253,325 @@ function manyConversations(count = 1000): Conversation[] {
 	);
 }
 
+describe("loaded conversation filtering", () => {
+	function filterInput(): HTMLInputElement {
+		const element = screen.getByRole("searchbox", { name: "Filter loaded conversations" });
+		if (!(element instanceof HTMLInputElement)) throw new Error("Expected the loaded filter input");
+		return element;
+	}
+	function filterBy(value: string): void {
+		fireEvent.change(filterInput(), { target: { value } });
+	}
+	function rows(): HTMLElement[] {
+		return within(screen.getByRole("list", { name: "Conversations" })).getAllByRole("button");
+	}
+
+	it("matches loaded subjects and conversation names without case or surrounding-space sensitivity", () => {
+		const selectConversation = vi.fn();
+		const retry = vi.fn();
+		render(
+			view({
+				data: {
+					status: "ready",
+					items: [
+						email({ subject: text("Quarterly ROADMAP") }),
+						chat({ name: text("Support Group") }),
+						email({ id: id(3), subject: text("Daily summary") }),
+					],
+				},
+				intents: { selectConversation, retry },
+			}),
+		);
+		expect(
+			screen.getByText("Filter by subject or conversation name", { exact: true }),
+		).toBeDefined();
+		filterBy("  roadmap  ");
+		expect(rows()).toHaveLength(1);
+		expect(screen.getByText("Quarterly ROADMAP", { exact: true })).toBeDefined();
+		expect(screen.queryByText("Support Group", { exact: true })).toBeNull();
+		expect(screen.queryByText("Daily summary", { exact: true })).toBeNull();
+		filterBy("sUpPoRt");
+		expect(rows()).toHaveLength(1);
+		expect(screen.getByText("Support Group", { exact: true })).toBeDefined();
+		expect(screen.queryByText("Quarterly ROADMAP", { exact: true })).toBeNull();
+		filterBy("   ");
+		expect(rows()).toHaveLength(3);
+		expect(selectConversation).not.toHaveBeenCalled();
+		expect(retry).not.toHaveBeenCalled();
+	});
+
+	it("shows a no-match reset and restores selected and unread rows when cleared", () => {
+		const selectConversation = vi.fn();
+		const retry = vi.fn();
+		render(
+			view({
+				data: {
+					status: "ready",
+					items: [email({ subject: text("Planning") }), chat({ name: text("Support Group") })],
+				},
+				selectedConversationId: id(2),
+				intents: { selectConversation, retry },
+			}),
+		);
+		const initialRow = screen.getByText("Planning", { exact: true }).closest("button");
+		if (initialRow === null) throw new Error("Expected the initial conversation row");
+		initialRow.focus();
+		expect(document.activeElement).toBe(initialRow);
+		filterInput().focus();
+		filterBy("no matching loaded title");
+		expect(document.activeElement).toBe(filterInput());
+		expect(
+			screen.getByText("No loaded conversations match this filter.", { exact: true }),
+		).toBeDefined();
+		expect(screen.queryByRole("list", { name: "Conversations" })).toBeNull();
+		expect(screen.queryByText("No conversations", { exact: true })).toBeNull();
+		const clear = screen.getByRole("button", { name: "Clear filter" });
+		expect(clear.getAttribute("type")).toBe("button");
+		clear.focus();
+		expect(document.activeElement).toBe(clear);
+		fireEvent.click(clear);
+		expect(filterInput().value).toBe("");
+		expect(document.activeElement).toBe(filterInput());
+		expect(rows()).toHaveLength(2);
+		const planning = screen.getByText("Planning", { exact: true }).closest("button");
+		const support = screen.getByText("Support Group", { exact: true }).closest("button");
+		if (planning === null || support === null)
+			throw new Error("Expected restored conversation rows");
+		expect(planning.getAttribute("aria-current")).toBeNull();
+		expect(support.getAttribute("aria-current")).toBe("true");
+		expect(within(planning).getByText("Unread", { exact: true })).toBeDefined();
+		expect(within(support).getByText("Read", { exact: true })).toBeDefined();
+		expect(selectConversation).not.toHaveBeenCalled();
+		expect(retry).not.toHaveBeenCalled();
+	});
+
+	it("navigates matching canonical rows without selecting hidden rows or changing unread markers", () => {
+		const selectConversation = vi.fn();
+		render(
+			view({
+				data: {
+					status: "ready",
+					items: [
+						email({ subject: text("Other first") }),
+						email({ id: id(2), subject: text("Keep first") }),
+						email({ id: id(3), subject: text("Other second") }),
+						email({ id: id(4), subject: text("Keep middle"), read: true }),
+						chat({ id: id(5), name: text("Keep last"), read: false }),
+					],
+				},
+				selectedConversationId: id(4),
+				intents: { selectConversation, retry: vi.fn() },
+			}),
+		);
+		filterBy("KEEP");
+		const matching = rows();
+		expect(matching).toHaveLength(3);
+		const [first, middle, last] = matching;
+		if (!first || !middle || !last) throw new Error("Expected all matching conversation controls");
+		expect(matching.map((row) => row.closest("li")?.getAttribute("aria-posinset"))).toEqual([
+			"1",
+			"2",
+			"3",
+		]);
+		expect(matching.every((row) => row.closest("li")?.getAttribute("aria-setsize") === "3")).toBe(
+			true,
+		);
+		expect(middle.getAttribute("aria-current")).toBe("true");
+		expect(within(first).getByText("Unread", { exact: true })).toBeDefined();
+		expect(within(middle).getByText("Read", { exact: true })).toBeDefined();
+		expect(within(last).getByText("Unread", { exact: true })).toBeDefined();
+		first.focus();
+		fireEvent.keyDown(first, { key: "ArrowDown" });
+		expect(document.activeElement).toBe(middle);
+		fireEvent.keyDown(middle, { key: "End" });
+		expect(document.activeElement).toBe(last);
+		fireEvent.keyDown(last, { key: "ArrowUp" });
+		expect(document.activeElement).toBe(middle);
+		fireEvent.keyDown(middle, { key: "Home" });
+		expect(document.activeElement).toBe(first);
+		expect(selectConversation).not.toHaveBeenCalled();
+		for (const key of ["Enter", " "]) {
+			const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+			fireEvent(first, event);
+			expect(event.defaultPrevented).toBe(false);
+			fireEvent.click(first, { detail: 0 });
+		}
+		expect(selectConversation.mock.calls).toEqual([[id(2)], [id(2)]]);
+	});
+
+	it("finds a loaded match outside the rendered virtual window and restores the full list", async () => {
+		const items = manyConversations();
+		const selectConversation = vi.fn();
+		const { container } = render(
+			view({
+				data: { status: "ready", items },
+				selectedConversationId: id(1000),
+				intents: { selectConversation, retry: vi.fn() },
+			}),
+		);
+		const viewport = container.querySelector<HTMLDivElement>(".inbox-panel__viewport");
+		if (viewport === null) throw new Error("Expected the virtual conversation viewport");
+		fireEvent.scroll(viewport, { target: { scrollTop: 499 * 320 } });
+		await screen.findByText("Conversation 500", { exact: true });
+		expect(screen.queryByText("Conversation 1000", { exact: true })).toBeNull();
+		filterBy("Conversation 1000");
+		const match = (await screen.findByText("Conversation 1000", { exact: true })).closest("button");
+		if (match === null) throw new Error("Expected the loaded matching conversation control");
+		expect(match.getAttribute("aria-current")).toBe("true");
+		expect(match.closest("li")?.getAttribute("aria-posinset")).toBe("1");
+		expect(match.closest("li")?.getAttribute("aria-setsize")).toBe("1");
+		expect(within(match).getByText("Unread", { exact: true })).toBeDefined();
+		fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
+		expect(filterInput().value).toBe("");
+		await waitFor(() => {
+			const restored = within(screen.getByRole("list", { name: "Conversations" })).getAllByRole(
+				"listitem",
+			);
+			expect(restored.length).toBeGreaterThan(0);
+			expect(restored.every((row) => row.getAttribute("aria-setsize") === "1000")).toBe(true);
+		});
+		expect(items).toHaveLength(1000);
+		expect(selectConversation).not.toHaveBeenCalled();
+	});
+
+	it("reapplies the current filter to refreshed loaded data and distinguishes a genuinely empty inbox", () => {
+		const selectConversation = vi.fn();
+		const retry = vi.fn();
+		const intents = { selectConversation, retry };
+		const result = render(
+			view({
+				data: { status: "ready", items: [email({ subject: text("Release note") })] },
+				intents,
+			}),
+		);
+		filterBy("ReLeAsE");
+		expect(screen.getByText("Release note", { exact: true })).toBeDefined();
+		result.rerender(
+			view({
+				data: {
+					status: "ready",
+					items: [
+						chat({ name: text("Release room") }),
+						email({ id: id(3), subject: text("Other") }),
+					],
+				},
+				intents,
+			}),
+		);
+		expect(filterInput().value).toBe("ReLeAsE");
+		expect(screen.queryByText("Release note", { exact: true })).toBeNull();
+		expect(screen.getByText("Release room", { exact: true })).toBeDefined();
+		expect(screen.queryByText("Other", { exact: true })).toBeNull();
+		expect(rows()).toHaveLength(1);
+		const search = filterInput();
+		search.focus();
+		expect(document.activeElement).toBe(search);
+		result.rerender(view({ data: { status: "ready", items: [] }, intents }));
+		expect(filterInput()).toBe(search);
+		expect(document.activeElement).toBe(search);
+		expect(search.value).toBe("ReLeAsE");
+		expect(screen.getByText("No conversations", { exact: true })).toBeDefined();
+		expect(
+			screen.queryByText("No loaded conversations match this filter.", { exact: true }),
+		).toBeNull();
+		const clear = screen.getByRole("button", { name: "Clear filter" });
+		clear.focus();
+		expect(document.activeElement).toBe(clear);
+		fireEvent.click(clear);
+		expect(filterInput().value).toBe("");
+		expect(document.activeElement).toBe(filterInput());
+		expect(screen.getByText("No conversations", { exact: true })).toBeDefined();
+		expect(selectConversation).not.toHaveBeenCalled();
+		expect(retry).not.toHaveBeenCalled();
+	});
+
+	it("keeps Clear focused when a previously focused row disappears during refresh", () => {
+		const selectConversation = vi.fn();
+		const retry = vi.fn();
+		const intents = { selectConversation, retry };
+		const first = email({ subject: text("Shared first") });
+		const remaining = chat({ name: text("Shared next") });
+		const result = render(view({ data: { status: "ready", items: [first, remaining] }, intents }));
+		filterBy("Shared");
+		const firstControl = screen.getByText("Shared first", { exact: true }).closest("button");
+		if (firstControl === null) throw new Error("Expected the first matching row control");
+		firstControl.focus();
+		expect(document.activeElement).toBe(firstControl);
+		const clear = screen.getByRole("button", { name: "Clear filter" });
+		clear.focus();
+		expect(document.activeElement).toBe(clear);
+		result.rerender(view({ data: { status: "ready", items: [remaining] }, intents }));
+		expect(firstControl.isConnected).toBe(false);
+		expect(screen.getByRole("button", { name: "Clear filter" })).toBe(clear);
+		expect(document.activeElement).toBe(clear);
+		fireEvent.click(clear);
+		expect(filterInput().value).toBe("");
+		expect(document.activeElement).toBe(filterInput());
+		expect(screen.getByText("Shared next", { exact: true })).toBeDefined();
+		expect(selectConversation).not.toHaveBeenCalled();
+		expect(retry).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["search", "loading"],
+		["search", "error"],
+		["clear", "loading"],
+		["clear", "error"],
+	] as const)(
+		"returns %s focus to the inbox when ready data becomes %s",
+		async (control, status) => {
+			const selectConversation = vi.fn();
+			const retry = vi.fn();
+			const intents = { selectConversation, retry };
+			const result = render(
+				view({ data: { status: "ready", items: [email({ subject: text("Roadmap") })] }, intents }),
+			);
+			filterBy("Roadmap");
+			const inbox = screen.getByRole("region", { name: "Inbox" });
+			expect(inbox.getAttribute("tabindex")).toBe("-1");
+			const focusedControl =
+				control === "search" ? filterInput() : screen.getByRole("button", { name: "Clear filter" });
+			focusedControl.focus();
+			expect(document.activeElement).toBe(focusedControl);
+			result.rerender(view({ data: { status }, intents }));
+			expect(focusedControl.isConnected).toBe(false);
+			expect(screen.queryByRole("searchbox", { name: "Filter loaded conversations" })).toBeNull();
+			expect(screen.queryByRole("button", { name: "Clear filter" })).toBeNull();
+			expect(screen.getByRole("region", { name: "Inbox" })).toBe(inbox);
+			await waitFor(() => expect(document.activeElement).toBe(inbox));
+			expect(screen.getByRole(status === "loading" ? "status" : "alert").textContent).toBe(
+				status === "loading" ? "Loading conversations" : "Conversations unavailable",
+			);
+			expect(selectConversation).not.toHaveBeenCalled();
+			expect(retry).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(["malformed", "duplicate"] as const)(
+		"refuses %s loaded entities even when the filter would hide them",
+		(kind) => {
+			const selectConversation = vi.fn();
+			const valid = email({ subject: text("Roadmap") });
+			const intents = { selectConversation, retry: vi.fn() };
+			const result = render(view({ data: { status: "ready", items: [valid] }, intents }));
+			filterBy("Roadmap");
+			expect(screen.getByText("Roadmap", { exact: true })).toBeDefined();
+			const invalid =
+				kind === "duplicate"
+					? email({ subject: text("Hidden duplicate") })
+					: ({
+							...email({ id: id(3) }),
+							subject: { untrusted: true, text: 1 },
+						} as unknown as Conversation);
+			result.rerender(view({ data: { status: "ready", items: [valid, invalid] }, intents }));
+			expect(screen.getByRole("alert").textContent).toBe("Conversations unavailable");
+			expect(screen.queryByRole("list", { name: "Conversations" })).toBeNull();
+			expect(selectConversation).not.toHaveBeenCalled();
+			expect(intents.retry).not.toHaveBeenCalled();
+		},
+	);
+});
+
 describe("virtual conversation presentation", () => {
 	it("renders the actual changing virtual window with stable IDs and no inline styles", async () => {
 		const items = manyConversations();
