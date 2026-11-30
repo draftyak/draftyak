@@ -89,7 +89,7 @@ The clock is `{now(): number}` in UTC milliseconds; `systemClock` is the default
 
 ## The hello fake
 
-`createHelloFake({clock?, recorder?, conversations?, cursorTtlMs?})`: a chat service at `hello.draftyak.example` for `channel-hello` and the channel template. It starts with `HELLO_SEED`, two conversations, `conv-1` with three messages and `conv-2` with one. `cursorTtlMs` is milliseconds from 0, or `Infinity` for cursors that never expire. Besides the `Fake` members it has `addMessage(conversationId, {author, text})`, a message from someone else as if it had just arrived, and `messages(conversationId)`.
+`createHelloFake({clock?, recorder?, conversations?, cursorTtlMs?})`: a chat service at `hello.draftyak.example` for `channel-hello` and the channel template. It starts with `HELLO_SEED`, two conversations, `conv-1` with three messages and `conv-2` with one, or with `conversations`, whose ids must differ. `cursorTtlMs` is milliseconds from 0, or `Infinity` for cursors that never expire. Besides the `Fake` members it has `addMessage(conversationId, {author, text})`, a message from someone else as if it had just arrived, and `messages(conversationId)`.
 
 | Request | Answer |
 |---|---|

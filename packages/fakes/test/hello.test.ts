@@ -38,6 +38,17 @@ describe("hello fake", () => {
 		expect(outbound).not.toHaveBeenCalled();
 	});
 
+	it("refuses a seed that repeats a conversation id", () => {
+		const conversations = [
+			{ id: "room-1", name: "DYTEST first", messages: [{ author: "user-1", text: "DYTEST hi" }] },
+			{ id: "room-2", name: "DYTEST other" },
+			{ id: "room-1", name: "DYTEST again" },
+		];
+		expect(() => createHelloFake({ conversations })).toThrow(
+			new RangeError("the seed repeats conversation room-1"),
+		);
+	});
+
 	it("pages with cursors, and a held cursor later returns only what arrived since", async () => {
 		const hello = createHelloFake();
 		const first = await json<HelloPage>(hello.fetch(`${MESSAGES}?limit=2`));
