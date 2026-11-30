@@ -10,6 +10,7 @@ export interface MailAttachmentsProps {
 }
 
 type Attachment = ParsedMail["attachments"][number];
+type SortOrder = "original" | "name" | "size";
 interface AttachmentRow extends Attachment {
 	readonly key: string;
 	readonly index: number;
@@ -59,12 +60,20 @@ interface Binding {
 	readonly callback: AttachmentDownloadIntent | undefined;
 }
 
+function compareNames(left: AttachmentRow, right: AttachmentRow): number {
+	if (!left.filename || !right.filename) {
+		return Number(!left.filename) - Number(!right.filename);
+	}
+	return left.filename.localeCompare(right.filename);
+}
+
 /** Metadata comes from the real parser; the host owns actual incoming-byte lookup and saving. */
 export function MailAttachments(props: MailAttachmentsProps): ReactElement | null {
 	const rows = useMemo(() => capture(props.attachments), [props.attachments]);
 	const { requestDownload } = props;
 	const current = useRef<Binding | null>(null);
 	const active = useRef<object | null>(null);
+	const [sortOrder, setSortOrder] = useState<SortOrder>("original");
 	const [pending, setPending] = useState<number | null>(null);
 	const [failed, setFailed] = useState(false);
 	useLayoutEffect(() => {
@@ -112,13 +121,35 @@ export function MailAttachments(props: MailAttachmentsProps): ReactElement | nul
 	}
 	if (rows === undefined) return <p role="alert">Attachment metadata unavailable</p>;
 	if (rows.length === 0) return null;
+	const displayedRows =
+		sortOrder === "original"
+			? rows
+			: [...rows].sort(sortOrder === "name" ? compareNames : (left, right) => left.size - right.size);
 	return (
 		<section className="mail-attachments" aria-label="Message attachments">
 			<h3>Attachments</h3>
 			<p>Attachments are download-only. They are never opened inside the message.</p>
 			{requestDownload === undefined && <p>Attachment downloads are unavailable.</p>}
+			{rows.length > 1 && (
+				<label>
+					Sort attachments{" "}
+					<select
+						value={sortOrder}
+						onChange={(event) => {
+							const order = event.currentTarget.value;
+							if (order === "original" || order === "name" || order === "size") {
+								setSortOrder(order);
+							}
+						}}
+					>
+						<option value="original">Original order</option>
+						<option value="name">Name</option>
+						<option value="size">Size</option>
+					</select>
+				</label>
+			)}
 			<ul>
-				{rows.map((item) => (
+				{displayedRows.map((item) => (
 					<li key={item.key}>
 						<bdi>{item.filename || `Attachment ${item.index + 1}`}</bdi>
 						<span>
