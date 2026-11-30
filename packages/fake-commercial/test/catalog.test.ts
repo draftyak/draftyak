@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import {
+	type BackupManifest,
 	type BackupTarget,
 	defineExtensionModule,
 	type ExtensionRegistry,
@@ -9,6 +10,7 @@ import { migrationNumber } from "@draftyak/extensions/validation";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	COMMERCIAL_MODULES,
+	FAKE_IDS,
 	type FakeModule,
 	HOSTILE_MODULES,
 	OBSERVATIONS_KEY,
@@ -133,6 +135,46 @@ describe("module files", () => {
 		}) as ExtensionRegistry;
 		await (await load(module)).register(registry);
 		expect(targets.map(({ refuses }) => refuses)).toEqual([["slack.content", "hub.content"]]);
+	});
+});
+
+describe("the commercial backup fixture", () => {
+	it("snapshots stored manifests and returns independent copies", async () => {
+		const module = COMMERCIAL_MODULES.find(({ id }) => id === "fc-backup");
+		if (module === undefined) return expect.unreachable("no fc-backup");
+		const targets: BackupTarget[] = [];
+		const registry = frozen({
+			...recording().registry,
+			backup(target: BackupTarget): void {
+				targets.push(target);
+			},
+		}) as ExtensionRegistry;
+		await (await load(module)).register(registry);
+		const [target] = targets;
+		if (target === undefined) return expect.unreachable("no backup target");
+
+		const manifest = {
+			name: "synthetic-backup",
+			createdAt: 1,
+			accounts: [FAKE_IDS.owner],
+			dataClasses: ["hub.state"],
+			sha256: "0".repeat(64),
+			bytes: 1,
+		};
+		const expected = structuredClone(manifest);
+		async function* sealed(): AsyncGenerator<Uint8Array> {
+			manifest.accounts[0] = FAKE_IDS.denied;
+			manifest.dataClasses.push("slack.content");
+			yield new Uint8Array([1]);
+		}
+		await target.put(manifest.name, sealed(), manifest as BackupManifest);
+
+		const [listed] = await target.list();
+		expect(listed).toEqual(expected);
+		if (listed === undefined) return expect.unreachable("no saved manifest");
+		Reflect.set(listed.accounts, 0, FAKE_IDS.member);
+		Reflect.set(listed, "name", "changed-list-result");
+		expect(await target.list()).toEqual([expected]);
 	});
 });
 
