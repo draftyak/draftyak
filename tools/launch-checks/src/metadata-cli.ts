@@ -29,7 +29,7 @@ export async function loadMetadata(
 		cwd: root,
 		encoding: "utf8",
 		stdio: ["ignore", "pipe", "ignore"],
-	}).trim();
+	}).replace(process.platform === "win32" ? /\r?\n$/u : /\n$/u, "");
 	if ((await realpath(gitRoot)) !== (await realpath(root)))
 		throw new Error("expected the repository root");
 	async function text(relative: string): Promise<string> {

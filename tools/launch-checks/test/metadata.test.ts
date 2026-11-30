@@ -29,9 +29,10 @@ afterEach(async () => {
 	for (const fixture of fixtures.splice(0)) await rm(fixture, { recursive: true, force: true });
 });
 
-async function fixture(): Promise<string> {
-	const root = await mkdtemp(path.join(tmpdir(), "draftyak-launch-metadata-"));
-	fixtures.push(root);
+async function fixture(directoryName?: string): Promise<string> {
+	const fixtureRoot = await mkdtemp(path.join(tmpdir(), "draftyak-launch-metadata-"));
+	fixtures.push(fixtureRoot);
+	const root = directoryName === undefined ? fixtureRoot : path.join(fixtureRoot, directoryName);
 	const files = [
 		"CONTRIBUTING.md",
 		".github/labels.yml",
@@ -660,6 +661,19 @@ test("the real CLI succeeds for a synthetic worktree, including the shell separa
 		expect(result.stderr).toBe("");
 	}
 });
+
+const trailingRootNames =
+	process.platform === "win32" ? ["checkout\u00a0"] : ["checkout\u00a0", "checkout\r"];
+test.each(trailingRootNames)(
+	"the real CLI preserves trailing whitespace in the Git repository root %j",
+	async (directoryName) => {
+		const root = await fixture(directoryName);
+		const result = runCli([root]);
+		expect(result.status, result.stderr).toBe(0);
+		expect(result.stdout).toBe("launch metadata: 0 problems\n");
+		expect(result.stderr).toBe("");
+	},
+);
 
 test.runIf(process.platform === "win32")(
 	"Windows repository-root casing aliases preserve the real CLI result",
