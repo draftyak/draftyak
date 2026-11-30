@@ -551,6 +551,22 @@ describe("fake.fetch aborts as fetch does", () => {
 		expect(fake.recorder.takeRequests()).toEqual([]);
 	});
 
+	it("rejects when the fake app aborts synchronously before returning its response", async () => {
+		const controller = new AbortController();
+		const reason = new Error("cancelled in the fake app");
+		const fake = createFake(
+			{
+				fetch() {
+					controller.abort(reason);
+					return new Response(null, { status: 204 });
+				},
+			},
+			{ host: HOST },
+		);
+
+		await expect(fake.fetch("/ping", { signal: controller.signal })).rejects.toBe(reason);
+	});
+
 	it("rejects with the signal's reason while the app works, even if the app ignores it", async () => {
 		const app = new Hono();
 		app.get("/stuck", () => new Promise<Response>(() => {}));
