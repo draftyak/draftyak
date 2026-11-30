@@ -91,6 +91,7 @@ export function workingIntervals(
 			.Instant.fromEpochMilliseconds(start)
 			.toZonedDateTimeISO(owner.zone)
 			.toPlainDate();
+		if (start >= end) return [];
 		const intervals: { start: number; end: number }[] = [];
 		for (let days = 0; days < 76; days++, date = date.add({ days: 1 })) {
 			if (date.toZonedDateTime(owner.zone).epochMilliseconds >= end) return intervals;
