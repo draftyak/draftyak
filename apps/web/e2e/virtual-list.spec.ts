@@ -208,13 +208,17 @@ test("native End Home and arrows move focus and scroll without activation", asyn
 	expect((await stats(page)).lastId).toBe(id(2));
 });
 
-test("canonical focus survives reordering and falls back locally when rows disappear", async ({
+test("keyboard focus follows reordered rows and falls back locally when rows disappear", async ({
 	page,
 }) => {
 	await button(page, 1).focus();
 	await mode(page, "reverse");
 	await expect(button(page, 1)).toBeFocused();
 	await expect(button(page, 1).locator("..")).toHaveAttribute("aria-posinset", "1000");
+	await page.keyboard.press("ArrowUp");
+	await expect(button(page, 2)).toBeFocused();
+	await expect(button(page, 2).locator("..")).toHaveAttribute("aria-posinset", "999");
+	await expect(button(page, 2)).not.toHaveAttribute("aria-current", "true");
 	await mode(page, "empty");
 	await expect(page.getByText("No conversations", { exact: true })).toBeVisible();
 	await expect(page.getByRole("region", { name: "Inbox", exact: true })).toBeFocused();
