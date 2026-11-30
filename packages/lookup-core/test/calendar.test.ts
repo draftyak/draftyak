@@ -322,6 +322,21 @@ describe("working-day clock and hub-rendered calendar slots", () => {
 			).slots,
 		).toEqual([]);
 	});
+	it.each([0, 60_000])("returns no slots when the lead exhausts the window by %i ms", (pastEnd) => {
+		const instant = Date.parse("2026-11-01T04:30:00Z");
+		const owner: OwnerState = {
+			zone: "America/New_York",
+			workingHours: { days: ["sun"], start: "01:30", end: "04:00" },
+		};
+		expect(
+			renderFreeSlots(
+				{ busy: [] },
+				{ window: { start: instant, end: instant + 3_600_000 - pastEnd }, tz: owner.zone },
+				owner,
+				instant,
+			).slots,
+		).toEqual([]);
+	});
 	it.each([
 		["2026-10-19T16:14:59Z", 1],
 		["2026-10-19T16:15:01Z", 0],
