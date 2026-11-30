@@ -72,6 +72,30 @@ function expectLoaded(value: OwnerSettings): void {
 		expect(day(code).checked).toBe(value.workingHours.days.includes(code));
 }
 
+function stubTimeZoneLookup(lookup: unknown): void {
+	const runtimeIntl = Object.create(Intl) as typeof Intl;
+	Object.defineProperty(runtimeIntl, "supportedValuesOf", { value: lookup, configurable: true });
+	vi.stubGlobal("Intl", runtimeIntl);
+}
+
+function zoneSuggestions(): HTMLSelectElement | null {
+	const listId = field(ZONE_LABEL).getAttribute("aria-controls");
+	if (listId === null) return null;
+	const list = document.getElementById(listId);
+	if (!(list instanceof HTMLSelectElement))
+		throw new Error("Expected the associated time-zone suggestions");
+	return list;
+}
+
+function zoneOptionValues(): string[] {
+	const list = zoneSuggestions();
+	return list
+		? Array.from(list.options)
+				.filter((option) => !option.disabled && option.value !== "")
+				.map((option) => option.value)
+		: [];
+}
+
 afterEach(() => {
 	cleanup();
 	vi.restoreAllMocks();
@@ -91,6 +115,169 @@ describe("OwnerSettingsField", () => {
 		expect(button().type).toBe("button");
 		expect(screen.queryByRole("alert")).toBeNull();
 		expect(edited).not.toHaveBeenCalled();
+	});
+
+	it("searches local IANA suggestions without selecting or committing settings", () => {
+		const lookup = vi.fn(() => [
+			"America/Chicago",
+			"America/New_York",
+			"Asia/Tokyo",
+			"Europe/London",
+			"Europe/Paris",
+		]);
+		stubTimeZoneLookup(lookup);
+		const value = example();
+		const edited = vi.fn<(edit: OwnerSettingsEdit) => void>();
+		render(view(value, edited));
+		expect(lookup).toHaveBeenCalledWith("timeZone");
+		expectLoaded(value);
+		expect(field(ZONE_LABEL).getAttribute("list")).toBeNull();
+		expect(zoneOptionValues()).toEqual(["America/Chicago"]);
+		change(ZONE_LABEL, "eUrOpE/");
+		expect(field(ZONE_LABEL).value).toBe("eUrOpE/");
+		expect(zoneOptionValues()).toEqual(["Europe/London", "Europe/Paris"]);
+		expect(edited).not.toHaveBeenCalled();
+		change(ZONE_LABEL, "Europe/London");
+		fireEvent.blur(field(ZONE_LABEL));
+		expect(edited).not.toHaveBeenCalled();
+		commit();
+		const expected = { ...value, zone: "Europe/London" };
+		expect(edited).toHaveBeenCalledExactlyOnceWith(expected);
+		const edit = edited.mock.calls[0]?.[0];
+		expect(Object.keys(edit ?? {}).sort()).toEqual(["workingHours", "zone"]);
+		expect(Object.isFrozen(edit)).toBe(true);
+		expect(Object.isFrozen(edit?.workingHours)).toBe(true);
+		expect(Object.isFrozen(edit?.workingHours.days)).toBe(true);
+	});
+
+	it("selects a matching zone without committing or submitting on suggestion Enter", () => {
+		stubTimeZoneLookup(() => ["America/Chicago", "Europe/London", "Europe/Paris"]);
+		const value = example();
+		const edited = vi.fn<(edit: OwnerSettingsEdit) => void>();
+		const submit = vi.fn((event: FormEvent) => event.preventDefault());
+		render(createElement("form", { onSubmit: submit }, view(value, edited)));
+		change(ZONE_LABEL, "eUrOpE/");
+		expect(zoneOptionValues()).toEqual(["Europe/London", "Europe/Paris"]);
+		const suggestions = zoneSuggestions();
+		if (suggestions === null) throw new Error("Expected matching time-zone suggestions");
+		expect(screen.getByRole("listbox", { name: "Time zone suggestions" })).toBe(suggestions);
+		expect(suggestions.size).toBe(5);
+		expect(suggestions.value).toBe("");
+		fireEvent.change(suggestions, { target: { value: "Europe/London" } });
+		expect(field(ZONE_LABEL).value).toBe("Europe/London");
+		expect(suggestions.value).toBe("Europe/London");
+		expect(zoneOptionValues()).toEqual(["Europe/London", "Europe/Paris"]);
+		expect(edited).not.toHaveBeenCalled();
+		fireEvent.change(suggestions, { target: { value: "Europe/Paris" } });
+		expect(field(ZONE_LABEL).value).toBe("Europe/Paris");
+		expect(suggestions.value).toBe("Europe/Paris");
+		expect(zoneOptionValues()).toEqual(["Europe/London", "Europe/Paris"]);
+		expect(edited).not.toHaveBeenCalled();
+		expect(submit).not.toHaveBeenCalled();
+		suggestions.focus();
+		expect(document.activeElement).toBe(suggestions);
+		expect(fireEvent.keyDown(suggestions, { key: "Enter", code: "Enter" })).toBe(false);
+		expect(edited).not.toHaveBeenCalled();
+		expect(submit).not.toHaveBeenCalled();
+		commit();
+		expect(edited).toHaveBeenCalledExactlyOnceWith({ ...value, zone: "Europe/Paris" });
+		expect(submit).not.toHaveBeenCalled();
+	});
+
+	it.each(["UTC", "Etc/GMT+5", "EST5EDT"])(
+		"accepts a valid typed %s that is absent from the suggestion catalogue",
+		(zone) => {
+			stubTimeZoneLookup(() => ["America/Chicago", "Europe/London"]);
+			const value = example();
+			const edited = vi.fn<(edit: OwnerSettingsEdit) => void>();
+			render(view(value, edited));
+			change(ZONE_LABEL, zone);
+			expect(zoneOptionValues()).not.toContain(zone);
+			expect(edited).not.toHaveBeenCalled();
+			commit();
+			expect(edited).toHaveBeenCalledExactlyOnceWith({ ...value, zone });
+			expect(screen.queryByRole("alert")).toBeNull();
+		},
+	);
+
+	it.each([
+		["an unavailable lookup", undefined],
+		["a non-callable lookup", 7],
+		["a non-array result", (): null => null],
+		["a malformed option", () => ["Europe/London", 7]],
+		["an empty option", () => [""]],
+		["an oversized option", () => ["A".repeat(65)]],
+	] as const)("keeps valid typed editing when suggestions have %s", (_name, lookup) => {
+		stubTimeZoneLookup(lookup);
+		const value = example();
+		const edited = vi.fn<(edit: OwnerSettingsEdit) => void>();
+		render(view(value, edited));
+		expect(field(ZONE_LABEL).disabled).toBe(false);
+		expect(field(ZONE_LABEL).getAttribute("aria-controls")).toBeNull();
+		expect(screen.queryByRole("listbox")).toBeNull();
+		expectLoaded(value);
+		change(ZONE_LABEL, "UTC");
+		expect(edited).not.toHaveBeenCalled();
+		commit();
+		expect(edited).toHaveBeenCalledExactlyOnceWith({ ...value, zone: "UTC" });
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("falls back to typed editing when the local lookup throws", () => {
+		stubTimeZoneLookup(() => {
+			throw new Error("TIME_ZONE_LOOKUP_CANARY");
+		});
+		const edited = vi.fn<(edit: OwnerSettingsEdit) => void>();
+		const { container } = render(view(example(), edited));
+		expect(field(ZONE_LABEL).getAttribute("aria-controls")).toBeNull();
+		expect(screen.queryByRole("listbox")).toBeNull();
+		expect(container.textContent).not.toContain("TIME_ZONE_LOOKUP_CANARY");
+		change(ZONE_LABEL, "UTC");
+		expect(edited).not.toHaveBeenCalled();
+		commit();
+		expect(edited).toHaveBeenCalledExactlyOnceWith({ ...example(), zone: "UTC" });
+	});
+
+	it("keeps canonical invalid-zone refusal when suggestions are available", () => {
+		stubTimeZoneLookup(() => ["America/Chicago", "Europe/London"]);
+		const edited = vi.fn<(edit: OwnerSettingsEdit) => void>();
+		render(view(example(), edited));
+		change(ZONE_LABEL, "+01:00");
+		commit();
+		expectError("INVALID_DRAFT");
+		expect(edited).not.toHaveBeenCalled();
+	});
+
+	it("keeps suggestion lists associated with their own editor", () => {
+		stubTimeZoneLookup(() => ["America/Chicago", "Etc/GMT+5", "Europe/London"]);
+		const edited = vi.fn<(edit: OwnerSettingsEdit) => void>();
+		render(createElement("div", null, view(example(), edited), view(alternate(), edited)));
+		const fields = screen.getAllByLabelText(ZONE_LABEL);
+		const listIds = fields.map((input) => input.getAttribute("aria-controls"));
+		expect(listIds.every((id) => id !== null && id.length > 0)).toBe(true);
+		expect(new Set(listIds).size).toBe(2);
+		for (const id of listIds) expect(document.getElementById(id ?? "")?.tagName).toBe("SELECT");
+		expect(screen.getAllByRole("listbox")).toHaveLength(2);
+		expect(edited).not.toHaveBeenCalled();
+	});
+
+	it("does not commit a suggested draft while disabled or when re-enabled", () => {
+		stubTimeZoneLookup(() => ["America/Chicago", "Europe/London"]);
+		const value = example();
+		const edited = vi.fn<(edit: OwnerSettingsEdit) => void>();
+		const rendered = render(view(value, edited));
+		change(ZONE_LABEL, "Europe/London");
+		rendered.rerender(view(value, edited, true));
+		expect(field(ZONE_LABEL).disabled).toBe(true);
+		expect(zoneSuggestions()?.disabled).toBe(true);
+		expect(button().disabled).toBe(true);
+		commit();
+		fireEvent.keyDown(field(ZONE_LABEL), { key: "Enter", code: "Enter" });
+		expect(edited).not.toHaveBeenCalled();
+		rendered.rerender(view(value, edited));
+		expect(edited).not.toHaveBeenCalled();
+		commit();
+		expect(edited).toHaveBeenCalledExactlyOnceWith({ ...value, zone: "Europe/London" });
 	});
 
 	it.each([
