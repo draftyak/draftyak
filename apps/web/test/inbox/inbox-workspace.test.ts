@@ -943,6 +943,55 @@ function expectNoSubordinateActions(): void {
 }
 
 describe("workspace originating presentation scopes", () => {
+	it.each(["with loading", "directly"] as const)(
+		"keeps focus in the reply pane when a focused retry advances %s",
+		(transition) => {
+			const initial = props({ composer: replyState("error", id(20), id(10)) });
+			const { rerender } = render(view(initial));
+			const pane = screen.getByRole("region", { name: "Reply draft" });
+			const retry = within(pane).getByRole("button", { name: "Retry reply draft" });
+			retry.focus();
+			fireEvent.click(retry);
+
+			if (transition === "with loading") {
+				rerender(view({ ...initial, composer: replyState("loading", id(20), id(10)) }));
+				expect(document.activeElement).toBe(pane);
+				expect(within(pane).getByRole("status").textContent).toBe("Loading reply draft");
+			}
+			rerender(view(props()));
+			expect(document.activeElement).toBe(pane);
+			expect(within(pane).getByRole("textbox", { name: "Draft body" })).toBeDefined();
+		},
+	);
+
+	it("leaves focus on another control when the reply status changes", () => {
+		const initial = props({ composer: replyState("error", id(20), id(10)) });
+		const { rerender } = render(view(initial));
+		const accountButton = screen.getByRole("button", { name: /primary-mail/ });
+		accountButton.focus();
+		rerender(view({ ...initial, composer: replyState("loading", id(20), id(10)) }));
+		expect(document.activeElement).toBe(accountButton);
+	});
+
+	it("does not restore reply focus in a different conversation", () => {
+		const initial = props({ composer: replyState("error", id(20), id(10)) });
+		const { rerender } = render(view(initial));
+		screen.getByRole("button", { name: "Retry reply draft" }).focus();
+		rerender(
+			view({
+				...selectedScope(id(20), id(11)),
+				composer: replyState("loading", id(20), id(11)),
+			}),
+		);
+		expect(document.activeElement).toBe(document.body);
+	});
+
+	it("continues to refuse an invalid reply bundle before reading its status", () => {
+		render(view(props({ composer: null as unknown as InboxWorkspaceProps["composer"] })));
+		expect(screen.getByRole("alert").textContent).toBe("Inbox workspace unavailable");
+		expect(screen.queryByRole("region", { name: "Reply draft" })).toBeNull();
+	});
+
 	it.each([
 		["loading", "Loading conversations"],
 		["error", "Conversations unavailable"],

@@ -1,6 +1,6 @@
 import { Account } from "@draftyak/protocol/entities/account";
 import { Draft } from "@draftyak/protocol/entities/draft";
-import { type ReactElement, useId, useLayoutEffect, useMemo, useRef } from "react";
+import { type ReactElement, useCallback, useId, useLayoutEffect, useMemo, useRef } from "react";
 import { DraftComposer, type DraftComposerProps } from "../composer/DraftComposer.tsx";
 import { ConversationView, type ConversationViewProps } from "../conversation/ConversationView.tsx";
 import { ConversationList, type ConversationListProps } from "./ConversationList.tsx";
@@ -128,6 +128,33 @@ export function InboxWorkspace({
 			? undefined
 			: boundConversation(selected, conversationList, conversationView, composer);
 	const scope = selected ? JSON.stringify([selected.id, conversation?.id ?? null]) : "";
+	const replyStatus =
+		conversation === undefined || conversation === null ? undefined : composer.status;
+	const replyPane = useRef<HTMLElement>(null);
+	const replyFocusScope = useRef<string | null>(null);
+	const bindReplyRetry = useCallback(
+		(button: HTMLButtonElement | null) => {
+			if (button === null) return;
+			return () => {
+				// Capture focus before React removes the retry button.
+				if (button.ownerDocument.activeElement === button) replyFocusScope.current = scope;
+			};
+		},
+		[scope],
+	);
+	useLayoutEffect(() => {
+		const focusScope = replyFocusScope.current;
+		replyFocusScope.current = null;
+		const pane = replyPane.current;
+		if (
+			focusScope === scope &&
+			replyStatus !== "error" &&
+			pane !== null &&
+			pane.ownerDocument.activeElement === pane.ownerDocument.body
+		) {
+			pane.focus();
+		}
+	}, [replyStatus, scope]);
 	const callbackBinding = useMemo(
 		() => ({
 			accounts,
@@ -239,7 +266,12 @@ export function InboxWorkspace({
 							/>
 						</div>
 						{conversation !== null && (
-							<div className="inbox-workspace__composer">
+							<section
+								ref={replyPane}
+								className="inbox-workspace__composer"
+								aria-label="Reply draft"
+								tabIndex={-1}
+							>
 								{composer.status === "ready" ? (
 									<DraftComposer
 										key={scope}
@@ -254,6 +286,7 @@ export function InboxWorkspace({
 									<>
 										<p role="alert">Reply draft unavailable</p>
 										<button
+											ref={bindReplyRetry}
 											type="button"
 											onClick={() => {
 												if (current()) composer.retry();
@@ -265,7 +298,7 @@ export function InboxWorkspace({
 								) : (
 									<p>No reply draft</p>
 								)}
-							</div>
+							</section>
 						)}
 					</>
 				))}
