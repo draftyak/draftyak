@@ -152,18 +152,25 @@ async function scan(input: ReturnType<typeof capture>): Promise<ReconcileResult>
 	if (self === undefined) return result([], false);
 	const candidates: MessageBody[] = [];
 	const seen = new Set<string>();
+	const { threadTs } = input.target;
 	let complete = false;
 	try {
 		for await (const page of input.pages) {
 			assertActive(input.signal);
 			for (const change of page.changes) {
 				if (
+					change.ts === threadTs &&
+					change.threadTs !== undefined &&
+					change.threadTs !== threadTs
+				) {
+					// Conflicting root metadata makes this replies scan inconclusive.
+					return result(candidates, false);
+				}
+				if (
 					change.author.kind !== "user" ||
 					change.author.id !== self ||
 					change.sentAt < input.attemptAt ||
-					(input.target.threadTs !== undefined &&
-						change.ts !== input.target.threadTs &&
-						change.threadTs !== input.target.threadTs) ||
+					(threadTs !== undefined && change.ts !== threadTs && change.threadTs !== threadTs) ||
 					seen.has(change.ts)
 				) {
 					continue;
