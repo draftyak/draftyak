@@ -41,6 +41,19 @@ describe("pr-size", () => {
 		expect(bands).toEqual(["S", "S", "M", "M", "L", "L", "over ~1,500"]);
 	});
 
+	it.each([
+		["src/before.ts", "test/after.ts", 2, 3],
+		["test/before.ts", "src/after.ts", 3, 2],
+	])("counts changes under each side of the rename from %s to %s", (before, after, code, tests) => {
+		const stats = parseNumstat(`3\t2\t\0${before}\0${after}\0`);
+		expect(measure(stats)).toMatchObject({
+			raw: 5,
+			counted: code,
+			byCategory: { code, tests },
+			files: 1,
+		});
+	});
+
 	it("reports counted code with its band, each uncounted category and the raw total", () => {
 		const size = measure([
 			{ file: "src/a.ts", added: 1200, deleted: 34 },
