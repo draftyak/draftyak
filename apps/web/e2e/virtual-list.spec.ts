@@ -208,6 +208,24 @@ test("native End Home and arrows move focus and scroll without activation", asyn
 	expect((await stats(page)).lastId).toBe(id(2));
 });
 
+test("focus outline stays inside a selected row and clear of its border", async ({ page }) => {
+	await page.locator(".inbox-panel__viewport").evaluate((element) => {
+		element.scrollTop = 498 * 320;
+	});
+	await button(page, 499).focus();
+	await page.keyboard.press("ArrowDown");
+	await expect(button(page, 500)).toBeFocused();
+	await expect(button(page, 500)).toHaveAttribute("aria-current", "true");
+	const { border, inset } = await button(page, 500).evaluate((element) => {
+		const style = getComputedStyle(element);
+		return {
+			border: Number.parseFloat(style.borderTopWidth),
+			inset: -Number.parseFloat(style.outlineOffset) - Number.parseFloat(style.outlineWidth),
+		};
+	});
+	expect(inset).toBeGreaterThan(border);
+});
+
 test("keyboard focus follows reordered rows and falls back locally when rows disappear", async ({
 	page,
 }) => {
