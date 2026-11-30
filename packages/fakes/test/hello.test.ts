@@ -97,8 +97,15 @@ describe("hello fake", () => {
 			expect((await hello.fetch(`${MESSAGES}?limit=${limit}`)).status, limit).toBe(400);
 		}
 		expect((await hello.fetch("/v1/conversations/conv-9/messages")).status).toBe(404);
-		for (const cursorTtlMs of [-1, Number.NaN]) {
-			expect(() => createHelloFake({ cursorTtlMs }), String(cursorTtlMs)).toThrow(RangeError);
+	});
+
+	it("takes only a number of milliseconds from 0, or Infinity, as its cursor lifetime", () => {
+		for (const cursorTtlMs of [-1, Number.NaN, "1000", null, true]) {
+			const create = () => createHelloFake({ cursorTtlMs: cursorTtlMs as number });
+			expect(create, String(cursorTtlMs)).toThrow(RangeError);
+		}
+		for (const cursorTtlMs of [0, 0.5, Infinity]) {
+			expect(() => createHelloFake({ cursorTtlMs }), String(cursorTtlMs)).not.toThrow();
 		}
 	});
 
