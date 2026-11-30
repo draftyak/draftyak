@@ -9,6 +9,7 @@ export interface Feed {
 }
 
 export function makeFeed(text: string, now: number): Feed {
+	if (typeof text !== "string") throw new TypeError(`the feed must be text, not ${typeof text}`);
 	const body = new TextEncoder().encode(text);
 	const etag = `"${createHash("sha256").update(body).digest("hex").slice(0, 16)}"`;
 	return { body, etag, lastModified: Math.floor(now / 1000) * 1000 };

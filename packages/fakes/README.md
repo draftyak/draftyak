@@ -102,7 +102,7 @@ Message objects are `{id, conversationId, author, text, createdAt}`, with `creat
 
 ## The tool upstream
 
-`createToolUpstream({clock?, recorder?, feed?, secretPath?, slowMs?, oversizeBytes?})`: a read-only feed host at `feeds.draftyak.example` for `toolContract()`, its fixtures and the tool template. Besides the `Fake` members it has `secretUrl`, the full secret URL a test stores as the url-secret, and `setFeed(text)`, which replaces the feed and so its `ETag` and `Last-Modified`. It throws a `TypeError` for a `secretPath` that URL parsing would change or that decodes to a public route's path (such as `/feed.ics?token=…`), and a `RangeError` for a `slowMs` or `oversizeBytes` it couldn't keep.
+`createToolUpstream({clock?, recorder?, feed?, secretPath?, slowMs?, oversizeBytes?})`: a read-only feed host at `feeds.draftyak.example` for `toolContract()`, its fixtures and the tool template. Besides the `Fake` members it has `secretUrl`, the full secret URL a test stores as the url-secret, and `setFeed(text)`, which replaces the feed and so its `ETag` and `Last-Modified`. It throws a `TypeError` for a feed that isn't a string and for a `secretPath` that URL parsing would change or that decodes to a public route's path (such as `/feed.ics?token=…`), and a `RangeError` for a `slowMs` or `oversizeBytes` it couldn't keep.
 
 | `GET` or `HEAD` | Answer |
 |---|---|

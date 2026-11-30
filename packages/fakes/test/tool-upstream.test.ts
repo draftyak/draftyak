@@ -95,6 +95,17 @@ describe("tool upstream", () => {
 		expect(modified.status).toBe(200);
 	});
 
+	it("serves an empty feed as given, and refuses one that isn't a string", async () => {
+		const upstream = createToolUpstream({ feed: "" });
+		expect(await (await upstream.fetch("/feed.ics")).text()).toBe("");
+		upstream.setFeed(TOOL_FEED);
+		for (const feed of [undefined, null, 0, new Uint8Array()] as unknown[] as string[]) {
+			expect(() => upstream.setFeed(feed), String(feed)).toThrow(TypeError);
+		}
+		expect(await (await upstream.fetch("/feed.ics")).text()).toBe(TOOL_FEED);
+		expect(() => createToolUpstream({ feed: null as unknown as string })).toThrow(TypeError);
+	});
+
 	it("answers HEAD with the feed's headers and no body", async () => {
 		const upstream = createToolUpstream();
 		const head = await upstream.fetch("/feed.ics", { method: "HEAD" });
