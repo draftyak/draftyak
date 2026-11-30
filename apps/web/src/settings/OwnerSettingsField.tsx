@@ -47,6 +47,24 @@ function readSettings(value: unknown): OwnerSettings | null {
 	}
 }
 
+function readTimeZones(): readonly string[] {
+	try {
+		if (typeof Intl === "undefined") return [];
+		const supportedValuesOf: unknown = Reflect.get(Intl, "supportedValuesOf");
+		if (typeof supportedValuesOf !== "function") return [];
+		const values: unknown = Reflect.apply(supportedValuesOf, Intl, ["timeZone"]);
+		if (!Array.isArray(values)) return [];
+		const zones = new Set<string>();
+		for (const value of values) {
+			if (typeof value !== "string" || value.length === 0 || value.length > 64) return [];
+			zones.add(value);
+		}
+		return [...zones];
+	} catch {
+		return [];
+	}
+}
+
 export function OwnerSettingsField({
 	value,
 	onEdit,
@@ -85,6 +103,8 @@ function SettingsEditor({
 	disabled: boolean;
 }>): ReactElement {
 	const id = useId();
+	const [timeZones] = useState(readTimeZones);
+	const [zoneQuery, setZoneQuery] = useState(value.zone);
 	const [draft, setDraft] = useState<Draft>(() => ({
 		zone: value.zone,
 		start: value.workingHours.start,
@@ -94,8 +114,13 @@ function SettingsEditor({
 	}));
 	const errorId = `${id}-error`;
 	const hintId = `${id}-hint`;
+	const zoneHintId = `${id}-zone-hint`;
+	const zoneListId = `${id}-time-zones`;
 	const invalid = draft.error === "INVALID_DRAFT";
 	const description = `${hintId}${draft.error ? ` ${errorId}` : ""}`;
+	const matchingTimeZones = timeZones.filter((zone) =>
+		zone.toLowerCase().includes(zoneQuery.toLowerCase()),
+	);
 
 	function change(field: "zone" | "start" | "end", text: string): void {
 		setDraft((previous) => ({ ...previous, [field]: text, error: null }));
@@ -152,14 +177,50 @@ function SettingsEditor({
 			<input
 				id={`${id}-zone`}
 				type="text"
+				aria-controls={timeZones.length > 0 ? zoneListId : undefined}
 				value={draft.zone}
 				maxLength={64}
 				disabled={disabled}
 				aria-invalid={invalid}
-				aria-describedby={draft.error ? errorId : undefined}
-				onChange={(event) => change("zone", event.currentTarget.value)}
+				aria-describedby={`${zoneHintId}${draft.error ? ` ${errorId}` : ""}`}
+				onChange={(event) => {
+					setZoneQuery(event.currentTarget.value);
+					change("zone", event.currentTarget.value);
+				}}
 				onKeyDown={keyDown}
 			/>
+			{timeZones.length > 0 && (
+				<>
+					<label htmlFor={zoneListId}>Time zone suggestions</label>
+					<select
+						id={zoneListId}
+						size={5}
+						value={matchingTimeZones.includes(draft.zone) ? draft.zone : ""}
+						disabled={disabled || matchingTimeZones.length === 0}
+						aria-describedby={`${zoneHintId}${draft.error ? ` ${errorId}` : ""}`}
+						onChange={(event) => change("zone", event.currentTarget.value)}
+						onKeyDown={(event) => {
+							if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+								event.preventDefault();
+							}
+						}}
+					>
+						<option value="" disabled>
+							{matchingTimeZones.length > 0 ? "Choose a suggestion" : "No matching time zones"}
+						</option>
+						{matchingTimeZones.map((zone) => (
+							<option key={zone} value={zone}>
+								{zone}
+							</option>
+						))}
+					</select>
+				</>
+			)}
+			<p id={zoneHintId}>
+				{timeZones.length > 0
+					? "Search and choose a suggestion, or enter a time zone, then select Use these settings."
+					: "Enter a time zone, then select Use these settings."}
+			</p>
 			<fieldset disabled={disabled} aria-describedby={draft.error ? errorId : undefined}>
 				<legend>Working days</legend>
 				{Weekday.options.map((day) => (
