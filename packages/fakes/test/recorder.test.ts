@@ -209,6 +209,26 @@ describe("recorder", () => {
 		}
 	});
 
+	it("keeps selected header values when their names match object properties", async () => {
+		const recorder = createRecorder({ headerValues: ["__PROTO__", "Constructor"] });
+		await recorder.record(
+			new Request(`https://${HOST}/headers`, {
+				headers: [
+					["__proto__", "DYTEST prototype header"],
+					["constructor", "DYTEST constructor header"],
+					["x-unselected", "DYTEST value to omit"],
+				],
+			}),
+		);
+
+		const [recorded] = recorder.takeRequests();
+		expect(recorded?.headerNames).toEqual(["__proto__", "constructor", "x-unselected"]);
+		expect(Object.entries(recorded?.headers ?? {})).toEqual([
+			["__proto__", "DYTEST prototype header"],
+			["constructor", "DYTEST constructor header"],
+		]);
+	});
+
 	it("keeps the raw path and query, percent-encoding as it arrived", async () => {
 		const recorder = createRecorder();
 		const fake = createFake(bodyApp().app, { host: HOST, recorder });
