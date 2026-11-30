@@ -1,4 +1,5 @@
 import { validateHeaderValue } from "node:http";
+import { types } from "node:util";
 import { checkDelay, wait } from "../faults.ts";
 
 interface Delivery {
@@ -71,7 +72,7 @@ function bytesOf(body: unknown, cap: number): Uint8Array<ArrayBuffer> {
 	if (typeof body === "string") {
 		if (body.length > cap) throw new RangeError("Compatible fake byte limit");
 		bytes = encoder.encode(body);
-	} else if (body instanceof Uint8Array) {
+	} else if (types.isUint8Array(body)) {
 		if (body.byteLength > cap) throw new RangeError("Compatible fake byte limit");
 		bytes = new Uint8Array(body);
 	} else throw new TypeError("A raw compatible step body is text or bytes");

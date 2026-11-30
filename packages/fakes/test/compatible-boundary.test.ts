@@ -2,6 +2,7 @@ import { getEventListeners } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
 import type { TimerOptions } from "node:timers";
 import timerPromises, { setImmediate } from "node:timers/promises";
+import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { createScript, streamed } from "../src/compatible/script.ts";
 import {
@@ -349,6 +350,18 @@ describe("compatible wire formats", () => {
 		for (const [path, body] of profiles)
 			expect(await (await fake.fetch(path, post())).text()).toBe(JSON.stringify(body));
 		expect(fake.pending()).toBe(0);
+	});
+
+	it("snapshots raw bytes created in another realm", async () => {
+		const bytes = runInNewContext("new Uint8Array([0x7b, 0xff, 0x7d])") as Uint8Array;
+		expect(bytes).not.toBeInstanceOf(Uint8Array);
+		const fake = createCompatibleFake({ steps: [{ kind: "raw", body: bytes }] });
+		bytes.fill(0x21);
+
+		const response = await fake.fetch(CHAT, post());
+		expect(new Uint8Array(await response.arrayBuffer())).toEqual(
+			new Uint8Array([0x7b, 0xff, 0x7d]),
+		);
 	});
 
 	it("sends malformed bytes and wrong media types exactly as scripted", async () => {
