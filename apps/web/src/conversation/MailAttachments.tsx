@@ -124,7 +124,9 @@ export function MailAttachments(props: MailAttachmentsProps): ReactElement | nul
 	const displayedRows =
 		sortOrder === "original"
 			? rows
-			: [...rows].sort(sortOrder === "name" ? compareNames : (left, right) => left.size - right.size);
+			: [...rows].sort(
+					sortOrder === "name" ? compareNames : (left, right) => left.size - right.size,
+				);
 	return (
 		<section className="mail-attachments" aria-label="Message attachments">
 			<h3>Attachments</h3>
