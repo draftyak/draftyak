@@ -14,10 +14,11 @@ const WALL = "2026-01-15T09:15";
 const ZONE = "America/New_York";
 const INSTANT = 1_768_486_500_000;
 const DISPLAY = "2026-01-15T09:15-05:00";
+const FOLD = "2026-11-01T01:30";
+const OCCURRENCE_ACTION = /^Use (?:first|second) occurrence/;
 const ERROR_TEXT = {
 	INVALID_INPUT: "Enter a valid local date and time in the owner time zone.",
 	NONEXISTENT_LOCAL_TIME: "This local time does not exist in the owner time zone.",
-	AMBIGUOUS_LOCAL_TIME: "This local time occurs twice. Choose a different time.",
 	SCHEDULING_UNAVAILABLE: "Scheduling is unavailable in this browser.",
 } as const;
 
@@ -43,6 +44,9 @@ function edit(wall: string): void {
 }
 function commit(): void {
 	fireEvent.click(button());
+}
+function occurrenceLabel(order: "first" | "second", offset: string): string {
+	return `Use ${order} occurrence (UTC${offset})`;
 }
 function expectError(code: keyof typeof ERROR_TEXT): void {
 	const alert = screen.getByRole("alert");
@@ -113,19 +117,61 @@ describe("ScheduleTimeField", () => {
 	});
 
 	it.each([
-		["2026-03-08T02:30", "America/New_York", "NONEXISTENT_LOCAL_TIME"],
-		["2026-11-01T01:30", "America/New_York", "AMBIGUOUS_LOCAL_TIME"],
-		["2026-03-29T01:30", "Europe/London", "NONEXISTENT_LOCAL_TIME"],
-		["2026-10-25T01:30", "Europe/London", "AMBIGUOUS_LOCAL_TIME"],
-		["2026-10-04T02:15", "Australia/Lord_Howe", "NONEXISTENT_LOCAL_TIME"],
-		["2026-04-05T01:45", "Australia/Lord_Howe", "AMBIGUOUS_LOCAL_TIME"],
-	] as const)("refuses %s in %s without silently choosing an instant", (wall, zone, code) => {
+		["2026-03-08T02:30", "America/New_York"],
+		["2026-03-29T01:30", "Europe/London"],
+		["2026-10-04T02:15", "Australia/Lord_Howe"],
+	] as const)("refuses the nonexistent time %s in %s without offering a choice", (wall, zone) => {
 		const selected = vi.fn<(selection: ScheduleTimeSelection) => void>();
 		render(view(zone, selected));
 		edit(wall);
 		commit();
-		expectError(code);
+		expectError("NONEXISTENT_LOCAL_TIME");
+		expect(screen.queryAllByRole("button", { name: OCCURRENCE_ACTION })).toHaveLength(0);
 		expect(selected).not.toHaveBeenCalled();
+	});
+
+	// Both occurrences in each case are pinned by the public protocol schedule vectors.
+	describe.each([
+		[FOLD, ZONE, ["-04:00", 1_793_511_000_000], ["-05:00", 1_793_514_600_000]],
+		[
+			"2026-10-25T01:30",
+			"Europe/London",
+			["+01:00", 1_792_888_200_000],
+			["+00:00", 1_792_891_800_000],
+		],
+		[
+			"2026-04-05T01:45",
+			"Australia/Lord_Howe",
+			["+11:00", 1_775_313_900_000],
+			["+10:30", 1_775_315_700_000],
+		],
+	] as const)("repeated local time %s in %s", (wall, zone, first, second) => {
+		it.each(["first", "second"] as const)("emits the %s occurrence only when chosen", (order) => {
+			const selected = vi.fn<(selection: ScheduleTimeSelection) => void>();
+			render(view(zone, selected));
+			edit(wall);
+			expect(selected).not.toHaveBeenCalled();
+			expect(screen.queryAllByRole("button", { name: OCCURRENCE_ACTION })).toHaveLength(0);
+			commit();
+			expect(selected).not.toHaveBeenCalled();
+			expect(screen.queryByLabelText("Selected local time")).toBeNull();
+			expect(screen.getAllByRole("button", { name: OCCURRENCE_ACTION })).toHaveLength(2);
+			expect(
+				screen.getByRole("button", { name: occurrenceLabel("first", first[0]) }),
+			).toBeDefined();
+			expect(
+				screen.getByRole("button", { name: occurrenceLabel("second", second[0]) }),
+			).toBeDefined();
+
+			const [offset, notBefore] = order === "first" ? first : second;
+			const action = screen.getByRole("button", { name: occurrenceLabel(order, offset) });
+			expect(action.getAttribute("type")).toBe("button");
+			fireEvent.click(action);
+			const localWallTime = `${wall}${offset}`;
+			expect(selected).toHaveBeenCalledExactlyOnceWith({ notBefore, zone, localWallTime });
+			expect(Object.isFrozen(selected.mock.calls[0]?.[0])).toBe(true);
+			expect(screen.getByLabelText("Selected local time").textContent).toBe(localWallTime);
+		});
 	});
 
 	it.each([
@@ -225,13 +271,16 @@ describe("ScheduleTimeField", () => {
 		});
 	});
 
-	it("clears stale errors after a corrected explicit selection", () => {
+	it("discards old occurrence choices after editing the time", () => {
 		const selected = vi.fn<(selection: ScheduleTimeSelection) => void>();
 		render(view(ZONE, selected));
-		edit("2026-11-01T01:30");
+		edit(FOLD);
 		commit();
-		expectError("AMBIGUOUS_LOCAL_TIME");
+		const oldChoice = screen.getByRole("button", { name: occurrenceLabel("first", "-04:00") });
 		edit(WALL);
+		expect(screen.queryAllByRole("button", { name: OCCURRENCE_ACTION })).toHaveLength(0);
+		fireEvent.click(oldChoice);
+		expect(selected).not.toHaveBeenCalled();
 		commit();
 		expect(screen.queryByRole("alert")).toBeNull();
 		expect(selected).toHaveBeenCalledExactlyOnceWith({
@@ -239,6 +288,18 @@ describe("ScheduleTimeField", () => {
 			zone: ZONE,
 			localWallTime: DISPLAY,
 		});
+	});
+
+	it("drops pending occurrence choices when the owner zone changes", () => {
+		const selected = vi.fn<(selection: ScheduleTimeSelection) => void>();
+		const rendered = render(view(ZONE, selected));
+		edit(FOLD);
+		commit();
+		expect(screen.getAllByRole("button", { name: OCCURRENCE_ACTION })).toHaveLength(2);
+		rendered.rerender(view("Europe/London", selected));
+		expect(input().value).toBe("");
+		expect(screen.queryAllByRole("button", { name: OCCURRENCE_ACTION })).toHaveLength(0);
+		expect(selected).not.toHaveBeenCalled();
 	});
 
 	it("requires new entry after an owner-zone change instead of reinterpreting stale input", () => {
@@ -334,6 +395,31 @@ describe("ScheduleTimeField", () => {
 		expect(submit).not.toHaveBeenCalled();
 	});
 
+	it("opens both occurrence choices with Enter without choosing or submitting the form", () => {
+		const selected = vi.fn<(selection: ScheduleTimeSelection) => void>();
+		const submit = vi.fn((event: FormEvent) => event.preventDefault());
+		render(createElement("form", { onSubmit: submit }, view(ZONE, selected)));
+		edit(FOLD);
+		input().focus();
+		expect(fireEvent.keyDown(input(), { key: "Enter", code: "Enter" })).toBe(false);
+		expect(screen.getAllByRole("button", { name: OCCURRENCE_ACTION })).toHaveLength(2);
+		expect(selected).not.toHaveBeenCalled();
+		expect(submit).not.toHaveBeenCalled();
+	});
+
+	it("blocks a pending occurrence while disabled and does not auto-select on enable", () => {
+		const selected = vi.fn<(selection: ScheduleTimeSelection) => void>();
+		const rendered = render(view(ZONE, selected));
+		edit(FOLD);
+		commit();
+		const choice = screen.getByRole("button", { name: occurrenceLabel("second", "-05:00") });
+		rendered.rerender(view(ZONE, selected, true));
+		fireEvent.click(choice);
+		expect(selected).not.toHaveBeenCalled();
+		rendered.rerender(view(ZONE, selected));
+		expect(selected).not.toHaveBeenCalled();
+	});
+
 	it("blocks both pointer and keyboard selection while disabled and does not auto-select on enable", () => {
 		const selected = vi.fn<(selection: ScheduleTimeSelection) => void>();
 		const rendered = render(view(ZONE, selected));
@@ -370,6 +456,18 @@ describe("ScheduleTimeField", () => {
 		commit();
 		expectError("SCHEDULING_UNAVAILABLE");
 		expect(selected).not.toHaveBeenCalled();
+	});
+
+	it("cannot use a pending occurrence after Temporal becomes unavailable", () => {
+		const selected = vi.fn<(selection: ScheduleTimeSelection) => void>();
+		render(view(ZONE, selected));
+		edit(FOLD);
+		commit();
+		const choice = screen.getByRole("button", { name: occurrenceLabel("first", "-04:00") });
+		vi.stubGlobal("Temporal", undefined);
+		fireEvent.click(choice);
+		expect(selected).not.toHaveBeenCalled();
+		expect(screen.queryByLabelText("Selected local time")).toBeNull();
 	});
 
 	it("treats a hostile owner-zone string as text and fixed invalid input", () => {
