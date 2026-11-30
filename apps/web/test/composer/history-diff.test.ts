@@ -8,11 +8,15 @@ import { RevisionDiff } from "../../src/composer/RevisionDiff.tsx";
 const DRAFT = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const USER = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
 
-function revision(rev: number, body: string): DraftRevision {
+function revision(
+	rev: number,
+	body: string,
+	authorKind: DraftRevision["author"]["kind"] = "owner",
+): DraftRevision {
 	return DraftRevision.parse({
 		draftId: DRAFT,
 		rev,
-		author: { kind: "owner", id: USER },
+		author: { kind: authorKind, id: USER },
 		content: { channel: "chat", threadTs: null, broadcast: false, body },
 		contentSha256: "a".repeat(64),
 		flags: [],
@@ -40,6 +44,53 @@ describe("DraftHistory", () => {
 		expect(onSelectRevision).toHaveBeenCalledWith(1);
 		expect(revisions.map((row) => row.rev)).toEqual([1, 3, 2]);
 		expect(screen.queryByRole("button", { name: /approve|send/i })).toBeNull();
+	});
+
+	it("filters visible revisions without changing the selected revision", () => {
+		const revisions = [
+			revision(2, "Earlier"),
+			revision(18, "Latest", "ai"),
+			revision(10, "Middle"),
+		];
+		const onSelectRevision = vi.fn();
+		render(
+			createElement(DraftHistory, { draftId: DRAFT, revisions, selectedRev: 18, onSelectRevision }),
+		);
+		const filter = screen.getByRole("searchbox", { name: "Filter revisions" });
+		const visibleRevisions = () =>
+			within(screen.getByRole("list"))
+				.getAllByRole("button")
+				.map((row) => row.textContent);
+
+		fireEvent.change(filter, { target: { value: "  rEvIsIoN 1  " } });
+		expect(visibleRevisions()).toEqual(["Revision 18", "Revision 10"]);
+		expect(screen.getByRole("button", { name: "Revision 18" }).getAttribute("aria-pressed")).toBe(
+			"true",
+		);
+
+		fireEvent.change(filter, { target: { value: "oWnEr" } });
+		expect(visibleRevisions()).toEqual(["Revision 10", "Revision 2"]);
+		expect(screen.getByRole("button", { name: "Revision 10" }).getAttribute("aria-pressed")).toBe(
+			"false",
+		);
+
+		fireEvent.change(filter, { target: { value: "missing" } });
+		expect(screen.getByRole("status").textContent).toBe("No matching revisions");
+		expect(screen.queryByRole("button", { name: /^Revision / })).toBeNull();
+
+		const clear = screen.getByRole("button", { name: "Clear filter" });
+		clear.focus();
+		fireEvent.click(clear);
+		expect(document.activeElement).toBe(filter);
+		expect(visibleRevisions()).toEqual(["Revision 18", "Revision 10", "Revision 2"]);
+		expect(screen.getByRole("button", { name: "Revision 18" }).getAttribute("aria-pressed")).toBe(
+			"true",
+		);
+		expect(onSelectRevision).not.toHaveBeenCalled();
+
+		fireEvent.click(screen.getByRole("button", { name: "Revision 2" }));
+		expect(onSelectRevision).toHaveBeenCalledTimes(1);
+		expect(onSelectRevision).toHaveBeenCalledWith(2);
 	});
 
 	it.each([
