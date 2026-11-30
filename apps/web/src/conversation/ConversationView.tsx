@@ -82,7 +82,7 @@ function keyedOccurrences<Value>(
 	});
 }
 
-function MessageMetadata({ message }: { readonly message: Message }): ReactElement {
+function MessageOverview({ message }: { readonly message: Message }): ReactElement {
 	const time = displayTime(message.sentAt);
 	return (
 		<dl className="conversation-view__metadata">
@@ -102,6 +102,41 @@ function MessageMetadata({ message }: { readonly message: Message }): ReactEleme
 					<dd>
 						<bdi>{message.subject.text || "(No subject)"}</bdi>
 					</dd>
+					{message.subject.truncated && (
+						<>
+							<dt>Subject disclosure</dt>
+							<dd>Subject truncated</dd>
+						</>
+					)}
+					{message.fromTruncated && (
+						<>
+							<dt>Sender disclosure</dt>
+							<dd>Sender list truncated</dd>
+						</>
+					)}
+				</>
+			)}
+			{message.channel === "chat" && message.editedAt !== null && (
+				<>
+					<dt>Edit status</dt>
+					<dd>Edited</dd>
+				</>
+			)}
+			{message.channel === "chat" && message.text.truncated && (
+				<>
+					<dt>Text disclosure</dt>
+					<dd>Message text truncated</dd>
+				</>
+			)}
+		</dl>
+	);
+}
+
+function MessageMetadata({ message }: { readonly message: Message }): ReactElement {
+	return (
+		<dl className="conversation-view__metadata">
+			{message.channel === "email" && (
+				<>
 					<dt>To</dt>
 					<dd>
 						{message.to.length
@@ -136,18 +171,6 @@ function MessageMetadata({ message }: { readonly message: Message }): ReactEleme
 					)}
 					<dt>DMARC</dt>
 					<dd>{message.dmarc}</dd>
-					{message.subject.truncated && (
-						<>
-							<dt>Subject disclosure</dt>
-							<dd>Subject truncated</dd>
-						</>
-					)}
-					{message.fromTruncated && (
-						<>
-							<dt>Sender disclosure</dt>
-							<dd>Sender list truncated</dd>
-						</>
-					)}
 					{message.toTruncated && (
 						<>
 							<dt>Recipient disclosure</dt>
@@ -178,18 +201,6 @@ function MessageMetadata({ message }: { readonly message: Message }): ReactEleme
 							<dd>Attachment list truncated</dd>
 						</>
 					)}
-				</>
-			)}
-			{message.channel === "chat" && message.editedAt !== null && (
-				<>
-					<dt>Edit status</dt>
-					<dd>Edited</dd>
-				</>
-			)}
-			{message.channel === "chat" && message.text.truncated && (
-				<>
-					<dt>Text disclosure</dt>
-					<dd>Message text truncated</dd>
 				</>
 			)}
 			{message.attachments.length > 0 && (
@@ -315,7 +326,13 @@ export function ConversationView({
 					</ul>
 					{selected ? (
 						<article aria-label="Selected message">
-							<MessageMetadata message={selected} />
+							<MessageOverview message={selected} />
+							{(selected.channel === "email" || selected.attachments.length > 0) && (
+								<details key={selected.id}>
+									<summary>Message details</summary>
+									<MessageMetadata message={selected} />
+								</details>
+							)}
 							{selected.channel === "chat" && selected.deleted ? (
 								<p>Message deleted</p>
 							) : bodyPresentation?.status === "ready" ? (
