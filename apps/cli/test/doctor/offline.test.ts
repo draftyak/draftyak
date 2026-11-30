@@ -31,6 +31,19 @@ it("loads the doctor command without executing diagnostics", async () => {
 	expect(boundary.diagnosticsLoaded).not.toHaveBeenCalled();
 });
 
+it.each([["--help"], ["-h"], ["--", "--help"]].map((args) => ({ args })))(
+	"prints installed doctor usage for $args without running diagnostics",
+	async ({ args }) => {
+		const { command } = await import("../../src/commands/doctor.ts");
+		const stderr = vi.fn();
+		expect(await command.run(["doctor", ...args], { commands: ["doctor"], stderr })).toBe(0);
+		expect(stderr).toHaveBeenCalledExactlyOnceWith(
+			"Usage: draftyak doctor [--data-dir <absolute-directory>]\n",
+		);
+		expect(boundary.runDoctor).not.toHaveBeenCalled();
+	},
+);
+
 it("passes literal doctor arguments and its exit status through the dispatcher plugin", async () => {
 	boundary.runDoctor.mockResolvedValue(23);
 	const { command } = await import("../../src/commands/doctor.ts");
