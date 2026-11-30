@@ -198,6 +198,53 @@ describe("AccountDirectoryPane with the real directory controller", () => {
 		expect(pane().queryByRole("alert")).toBeNull();
 	});
 
+	it("keeps focus in the directory when a focused page action is replaced", async () => {
+		const input = fixture();
+		render(createElement(AccountDirectoryPane, { controller: input.controller }));
+		const heading = pane().getByRole("heading", { name: "Accounts" });
+		expect(heading.tabIndex).toBe(-1);
+
+		const load = pane().getByRole("button", { name: "Load accounts" });
+		load.focus();
+		fireEvent.click(load);
+		expect(document.activeElement).toBe(heading);
+		await receive(input, 0, { accounts: [record(1)], nextId: id(800) });
+
+		const next = pane().getByRole("button", { name: "Next page" });
+		next.focus();
+		fireEvent.click(next);
+		expect(document.activeElement).toBe(heading);
+		await act(async () => {
+			callAt(input, 1).result.reject(new Error("DYTEST-private-page-error"));
+			await checkpoint();
+		});
+		expect(document.activeElement).toBe(heading);
+
+		const retry = pane().getByRole("button", { name: "Retry accounts" });
+		retry.focus();
+		fireEvent.click(retry);
+		expect(document.activeElement).toBe(heading);
+		await receive(input, 2, { accounts: [record(2)], nextId: null });
+		expect(document.activeElement).toBe(heading);
+	});
+
+	it("keeps outside focus on an unfocused page action", async () => {
+		const input = fixture();
+		render(
+			createElement(
+				"main",
+				null,
+				createElement("button", { type: "button" }, "Outside"),
+				createElement(AccountDirectoryPane, { controller: input.controller }),
+			),
+		);
+		const outside = screen.getByRole("button", { name: "Outside" });
+		outside.focus();
+		fireEvent.click(pane().getByRole("button", { name: "Load accounts" }));
+		await receive(input, 0, { accounts: [], nextId: null });
+		expect(document.activeElement).toBe(outside);
+	});
+
 	it("binds selection to exact actual records/snapshot and rejects a genuinely stale mounted click", async () => {
 		const input = fixture();
 		const selected: Parameters<Selection>[] = [];
