@@ -83,7 +83,7 @@ before any request is accepted. `createRecorder` returns a `StreamingRecorder` w
 
 Every fault also takes `method` (any case), `path` (the target's exact path, or a `RegExp` tested against it), `times` (1 by default, `Infinity` for every match) and `after: true`, which lets the app answer first, so the request takes effect before the fault: a send that succeeded but whose answer was lost.
 
-`add` throws a `RangeError`, and adds none of the batch, for a fault that couldn't run as scripted: `retryAfter` below 0 or not a number of seconds, an `at` outside 1970–9999, `ms` that isn't whole milliseconds from 0 to 2^31 − 1 or `Infinity` (Node fires a longer timer after 1 ms), a status outside 5xx, or `times` that isn't a positive integer or `Infinity`.
+`add` throws a `RangeError`, and adds none of the batch, for a fault that couldn't run as scripted: `retryAfter` below 0 or not a number of seconds, an `at` outside 1970–9999, `ms` that isn't whole milliseconds from 0 to 2^31 − 1 or `Infinity` (Node fires a longer timer after 1 ms), a status outside 5xx, or `times` that isn't a whole number from 1 to 2^53 − 1 or `Infinity`.
 
 The clock is `{now(): number}` in UTC milliseconds; `systemClock` is the default. `manualClock(start)` moves only through `set(ms)` and `advance(ms)`. Fakes stamp `Date` from it, and the hello fake also expires cursors by it. `httpDate(ms)` formats an IMF-fixdate, `wait(ms, signal)` is the abortable wait the faults use, and `checkDelay(name, ms)` checks a delay option as `add` does.
 
