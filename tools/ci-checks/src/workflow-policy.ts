@@ -859,7 +859,7 @@ export function checkWorkflow(file: string, source: string, rustToolchain: strin
 					? nativePlatforms.windows
 					: nativePlatforms[job as keyof typeof nativePlatforms];
 				const budget = job === "windows-hub-tests" ? 31 : 30;
-			if (definition["runs-on"] !== platform.runner || definition["timeout-minutes"] !== budget)
+				if (definition["runs-on"] !== platform.runner || definition["timeout-minutes"] !== budget)
 					report(["jobs", job], "must preserve the native runner and time budget");
 				const rustSteps = asList(definition.steps)
 					.map(asMap)
