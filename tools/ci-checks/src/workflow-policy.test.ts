@@ -2165,16 +2165,16 @@ describe("Windows verification workload partition", () => {
 			"windows-hub-tests",
 			"macos",
 		]);
-		for (const [name, profile] of [
-			["windows-tests", "windows-tests"],
-			["windows-hub-tests", "windows-hub-tests"],
-			["windows", "windows-core"],
+		for (const [name, profile, budget] of [
+			["windows-tests", "windows-tests", 30],
+			["windows-hub-tests", "windows-hub-tests", 31],
+			["windows", "windows-core", 30],
 		] as const) {
 			const selected = ci[name];
 			expect(selected).toBeDefined();
 			if (!selected) throw new Error("Windows workload is missing");
 			expect(selected["runs-on"]).toBe("windows-2025");
-			expect(selected["timeout-minutes"]).toBe(30);
+			expect(selected["timeout-minutes"]).toBe(budget);
 			expect(
 				selected.steps.find((step) => step.run === "pnpm verify --profile " + profile),
 			).toEqual({ run: "pnpm verify --profile " + profile, env: { TURBO_CONCURRENCY: "1" } });
@@ -2248,6 +2248,25 @@ describe("Windows verification workload partition", () => {
 		}
 	});
 
+	it.each([
+		["windows", 30, 31],
+		["windows-tests", 30, 31],
+		["windows-hub-tests", 31, 30],
+		["windows-hub-tests", 31, 32],
+	] as const)("refuses %s time budget drift from %i to %i", (name, before, after) => {
+		const current = source();
+		expect(checkWorkflow(file, current, toolchain)).toEqual([]);
+		const mutated = ciJobChange(
+			current,
+			name,
+			`timeout-minutes: ${before}`,
+			`timeout-minutes: ${after}`,
+		);
+		expect(checkWorkflow(file, mutated, toolchain).join("\n")).toContain(
+			"must preserve the native runner and time budget",
+		);
+	});
+
 	const moveRustAfterInstall = (text: string): string => {
 		const first = text.indexOf("      - uses: dtolnay/rust-toolchain@");
 		const last = text.indexOf("      - uses: Swatinem/rust-cache@", first);
@@ -2263,7 +2282,6 @@ describe("Windows verification workload partition", () => {
 		["dependency", (text) => text.replace(/^    needs: .+$/m, "    needs: changes")],
 		["admission", (text) => text.replace(/^    if: .+$/m, "    if: false")],
 		["runner", (text) => text.replace("runs-on: windows-2025", "runs-on: ubuntu-24.04")],
-		["budget", (text) => text.replace("timeout-minutes: 30", "timeout-minutes: 31")],
 		[
 			"Rust condition",
 			(text) =>
