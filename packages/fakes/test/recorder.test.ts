@@ -259,6 +259,16 @@ describe("recorder", () => {
 		]);
 	});
 
+	it("finds the target of a URL string padded in front, as fetch does", async () => {
+		const recorder = createRecorder();
+		const fake = createFake(bodyApp().app, { host: HOST, recorder });
+		const answer = await fake.fetch(` \t\n\x1fhttps://${HOST}/a/%2e%2e/b?q=%40`);
+		expect(answer.status).toBe(204);
+		expect(recorder.takeRequests()).toMatchObject([
+			{ target: "/a/%2e%2e/b?q=%40", path: "/a/%2e%2e/b", query: "q=%40" },
+		]);
+	});
+
 	it("keeps the request target exactly as it arrived over loopback", async () => {
 		const recorder = createRecorder();
 		const fake = createFake(bodyApp().app, { host: HOST, recorder });
