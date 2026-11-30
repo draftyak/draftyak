@@ -135,6 +135,27 @@ describe("stdio fixture failure diagnosis", () => {
 			});
 		});
 	});
+	it("tracks no request it cannot serialize and sends the next one", async () => {
+		const deadlines: number[] = [];
+		const peer = stdioFixture(fixture, {
+			args: ["wrong-id"],
+			clock: {
+				...untimed,
+				schedule(_callback, delay) {
+					deadlines.push(delay);
+					return () => {};
+				},
+			},
+		});
+		await watched(peer, async () => {
+			const circular: Record<string, unknown> = {};
+			circular.self = circular;
+			expect(() => peer.ask("tools/list", circular)).toThrow(TypeError);
+			expect(deadlines).toEqual([]);
+			const failure = await rejected(peer.ask("tools/list"));
+			expect(details(failure)).toMatchObject({ reason: "correlation", id: 2 });
+		});
+	});
 	it("closes the fixture and names the request when an untimed request never completes", async () => {
 		const peer = stdioFixture(fixture, { args: ["delayed"], clock: untimed });
 		const { message } = await rejected(watched(peer, () => peer.ask("server/discover"), 100));
