@@ -33,6 +33,8 @@ export type ClientGenerationResult = "written" | "unchanged" | "different";
 const MAX_INPUT_BYTES = 4 * 1024 * 1024;
 const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const DEFAULT_INPUT = "apps/hub/openapi.json";
+const DEFAULT_OUTPUT = "packages/client/src/generated.ts";
 
 function fail(code: ClientGenerationErrorCode): never {
 	throw new ClientGenerationError(code);
@@ -226,11 +228,24 @@ export async function generateClientTypes(
 
 export async function main(args: readonly string[] = process.argv.slice(2)): Promise<number> {
 	try {
-		let inputPath = join(ROOT, "apps/hub/openapi.json");
-		let outputPath = join(ROOT, "packages/client/src/generated.ts");
+		const first = args[0] === "--" ? 1 : 0;
+		if (args.length === first + 1 && (args[first] === "--help" || args[first] === "-h")) {
+			console.log(
+				[
+					"Usage: node tools/openapi-drift/index.ts [--check] [--input <path>] [--output <path>]",
+					"       node tools/openapi-drift/index.ts --help",
+					"--check compares the generated types without writing the output.",
+					`Default input: ${DEFAULT_INPUT}`,
+					`Default output: ${DEFAULT_OUTPUT}`,
+				].join("\n"),
+			);
+			return 0;
+		}
+		let inputPath = join(ROOT, DEFAULT_INPUT);
+		let outputPath = join(ROOT, DEFAULT_OUTPUT);
 		let check = false;
 		const seen = new Set<string>();
-		for (let index = args[0] === "--" ? 1 : 0; index < args.length; index++) {
+		for (let index = first; index < args.length; index++) {
 			const flag = args[index];
 			if (typeof flag !== "string" || seen.has(flag)) return fail("CLI_INVALID");
 			seen.add(flag);

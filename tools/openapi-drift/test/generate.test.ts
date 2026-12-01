@@ -701,6 +701,23 @@ test("generation, check mode and CLI preserve owned files on every refusal", asy
 	);
 });
 
+test("CLI help prints usage and default paths without generating", async (t) => {
+	const root = await ownedDirectory(t);
+	for (const args of [["--help"], ["--", "-h"]]) {
+		const help = await child(generatorPath, args, root);
+		assert.equal(help.code, 0);
+		assert.equal(help.stderr, "");
+		assert.match(help.stdout, /^Usage: node tools\/openapi-drift\/index\.ts \[--check\]/);
+		assert.match(help.stdout, /^Default input: apps\/hub\/openapi\.json$/m);
+		assert.match(help.stdout, /^Default output: packages\/client\/src\/generated\.ts$/m);
+		assert.doesNotMatch(help.stdout, /Client types/);
+	}
+	const mixed = await child(generatorPath, ["--check", "--help"], root);
+	assert.equal(mixed.code, 1);
+	assert.equal(mixed.stdout, "");
+	assert.match(mixed.stderr, /CLI_INVALID/);
+});
+
 function compatibilityFixture() {
 	const account = {
 		type: "object",
