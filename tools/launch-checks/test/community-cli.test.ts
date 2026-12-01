@@ -87,6 +87,19 @@ test("the CLI checks a synthetic root and supports the separator", async () => {
 	expect(result.stdout).toContain("launch community: 0 problems");
 });
 
+test("the CLI reports one missing link fragment as one problem", async () => {
+	const root = await fixture();
+	const readmePath = path.join(root, "README.md");
+	const readme = await readFile(readmePath, "utf8");
+	expect(readme).toContain("SECURITY.md#security-model");
+	await writeFile(readmePath, readme.replace("SECURITY.md#security-model", "SECURITY.md#missing"));
+
+	const result = run([root]);
+	expect(result.status, result.stderr).toBe(1);
+	expect(result.stdout).toBe("launch community: 1 problem\n");
+	expect(result.stderr).toBe("README.md: internal link fragment is missing\n");
+});
+
 test("a missing README remains a negative without a placeholder", async () => {
 	const root = await fixture();
 	await rm(path.join(root, "README.md"));
