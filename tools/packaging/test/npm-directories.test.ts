@@ -1,4 +1,12 @@
-import { mkdirSync, readdirSync, readFileSync, rmdirSync, symlinkSync } from "node:fs";
+import {
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	rmdirSync,
+	statSync,
+	symlinkSync,
+	utimesSync,
+} from "node:fs";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { guard } from "../../release-guard/src/guard.ts";
@@ -28,6 +36,8 @@ afterEach(() => {
 
 it("preserves only declared empty leaves through deterministic npm tar and release verification", () => {
 	const f = fixture();
+	const directory = path.join(f.bundle, leaf);
+	const before = statSync(directory).mtimeMs;
 	const artifact = assembleNpm(f),
 		bytes = readFileSync(artifact.file),
 		tree = unpackTree(bytes);
@@ -41,6 +51,9 @@ it("preserves only declared empty leaves through deterministic npm tar and relea
 	);
 	const other = path.join(f.root, "other");
 	mkdirSync(other);
+	const later = new Date(before + 60_000);
+	utimesSync(directory, later, later);
+	expect(statSync(directory).mtimeMs).toBeGreaterThan(before);
 	expect(readFileSync(assembleNpm({ ...f, out: other }).file)).toEqual(bytes);
 	const release = {
 		schemaVersion: 1,
