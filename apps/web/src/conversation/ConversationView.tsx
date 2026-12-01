@@ -82,8 +82,16 @@ function keyedOccurrences<Value>(
 	});
 }
 
+function MessageTimestamp({ sentAt }: { readonly sentAt: Message["sentAt"] }): ReactElement {
+	const time = displayTime(sentAt);
+	return time.dateTime === null ? (
+		<span>{time.text}</span>
+	) : (
+		<time dateTime={time.dateTime}>{time.text}</time>
+	);
+}
+
 function MessageOverview({ message }: { readonly message: Message }): ReactElement {
-	const time = displayTime(message.sentAt);
 	return (
 		<dl className="conversation-view__metadata">
 			<dt>Direction</dt>
@@ -94,7 +102,7 @@ function MessageOverview({ message }: { readonly message: Message }): ReactEleme
 			</dd>
 			<dt>Sent</dt>
 			<dd>
-				<time dateTime={time.dateTime ?? undefined}>{time.text}</time>
+				<MessageTimestamp sentAt={message.sentAt} />
 			</dd>
 			{message.channel === "email" && (
 				<>
@@ -304,7 +312,6 @@ export function ConversationView({
 				<>
 					<ul className="conversation-view__messages" aria-label="Messages">
 						{rows?.map((message, index) => {
-							const time = displayTime(message.sentAt);
 							return (
 								<li key={message.id}>
 									<button
@@ -316,8 +323,7 @@ export function ConversationView({
 										onClick={() => intents.selectMessage(message.id)}
 										onKeyDown={(event) => moveFocus(event, index)}
 									>
-										<bdi>{sender(message)}</bdi>{" "}
-										<time dateTime={time.dateTime ?? undefined}>{time.text}</time>
+										<bdi>{sender(message)}</bdi> <MessageTimestamp sentAt={message.sentAt} />
 										{message.channel === "chat" && message.deleted && " — deleted"}
 									</button>
 								</li>
