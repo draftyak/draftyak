@@ -66,6 +66,16 @@ const referenceReply = (): HostFetchResult => ({
 	headers: [["content-type", "application/json"]],
 	body: { ref: REF },
 });
+
+async function withFakeTimers(run: () => Promise<void>): Promise<void> {
+	vi.useFakeTimers();
+	try {
+		await run();
+	} finally {
+		vi.useRealTimers();
+	}
+}
+
 interface Wire {
 	readonly context: PluginContext;
 	readonly host: MemoryHost;
@@ -483,17 +493,17 @@ describe("Gmail fixed read DATA through the real SDK wire", () => {
 	});
 
 	it("uses the real thirty-second bound without waiting on the wire", async () => {
-		vi.useFakeTimers();
 		const delayed = Promise.withResolvers<HostFetchResult>();
 		const f = wire(() => delayed.promise);
 		try {
-			const result = refuses(() => probeGmail(f.context), "TRANSIENT");
-			await vi.advanceTimersByTimeAsync(HOST_REQUEST_TIMEOUT_MS);
-			expect(await result).toBe(true);
+			await withFakeTimers(async () => {
+				const result = refuses(() => probeGmail(f.context), "TRANSIENT");
+				await vi.advanceTimersByTimeAsync(HOST_REQUEST_TIMEOUT_MS);
+				expect(await result).toBe(true);
+			});
 		} finally {
 			delayed.resolve(jsonReply(profile));
 			f.close();
-			vi.useRealTimers();
 		}
 	});
 });
@@ -847,18 +857,18 @@ describe("Gmail send receipt literal provider DATA", () => {
 	);
 
 	it("retains the shared thirty-second deadline and consumes a late response", async () => {
-		vi.useFakeTimers();
 		const delayed = Promise.withResolvers<HostFetchResult>(),
 			f = wire(() => delayed.promise);
 		try {
-			const result = refuses(() => receipt(f), "TRANSIENT");
-			await vi.advanceTimersByTimeAsync(HOST_REQUEST_TIMEOUT_MS);
-			expect(await result).toBe(true);
-			expect(f.requests).toHaveLength(1);
+			await withFakeTimers(async () => {
+				const result = refuses(() => receipt(f), "TRANSIENT");
+				await vi.advanceTimersByTimeAsync(HOST_REQUEST_TIMEOUT_MS);
+				expect(await result).toBe(true);
+				expect(f.requests).toHaveLength(1);
+			});
 		} finally {
 			delayed.resolve(jsonReply(receiptDocument()));
 			f.close();
-			vi.useRealTimers();
 		}
 	});
 
