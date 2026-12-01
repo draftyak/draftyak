@@ -100,7 +100,7 @@ describe("bounded mbox streaming", () => {
 				}),
 			),
 		).toEqual(Buffer.alloc(0));
-		expect(input.counts.next).toBe(1);
+		expect(input.counts).toEqual({ acquired: 1, next: 1, returned: 0 });
 	});
 
 	it("does not acquire or read the source until output is requested", async () => {
@@ -150,8 +150,10 @@ describe("bounded mbox streaming", () => {
 
 	it("allows exactly the message-count cap followed by EOF", async () => {
 		const input = tracked([message()]);
-		expect(await collect(writeMbox(input.source, { maxMessages: 1 }))).toEqual(frame());
-		expect(input.counts.next).toBe(2);
+		const output = writeMbox(input.source, { maxMessages: 1 });
+		expect(await collect(output)).toEqual(frame());
+		expect(await output.next()).toEqual({ done: true, value: undefined });
+		expect(input.counts).toEqual({ acquired: 1, next: 2, returned: 0 });
 	});
 
 	it("does not silently truncate a nonempty source at a zero count cap", async () => {
