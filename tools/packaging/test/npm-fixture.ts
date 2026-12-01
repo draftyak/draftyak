@@ -26,6 +26,11 @@ export interface NpmFixture {
 	readonly version: string;
 }
 
+interface FixtureTarget {
+	readonly platform: "win" | "linux" | "darwin";
+	readonly arch: "x64" | "arm64";
+}
+
 export function put(root: string, file: string, value: string): void {
 	mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
 	writeFileSync(path.join(root, file), value);
@@ -40,13 +45,26 @@ export function refreshInventory(bundle: string, emptyDirectories: readonly stri
 // These are synthetic structural fixtures; no hub, native addon or Python runtime is executed.
 export function npmFixture(
 	python = false,
-	target: { platform: "win" | "linux" | "darwin"; arch: "x64" | "arm64" } = {
-		platform: "linux",
-		arch: "x64",
-	},
+	target: FixtureTarget = { platform: "linux", arch: "x64" },
 ): NpmFixture {
 	mkdirSync(cache, { recursive: true });
 	const root = mkdtempSync(path.join(cache, "npm-fixture-"));
+	try {
+		return populateNpmFixture(root, python, target);
+	} catch (setupError) {
+		try {
+			removeFixture(root, cache, "npm-fixture-");
+		} catch (cleanupError) {
+			throw new AggregateError(
+				[setupError, cleanupError],
+				"Packaging fixture setup and cleanup failed",
+			);
+		}
+		throw setupError;
+	}
+}
+
+function populateNpmFixture(root: string, python: boolean, target: FixtureTarget): NpmFixture {
 	const bundle = path.join(root, "bundle");
 	const source = path.join(root, "repo");
 	const out = path.join(root, "artifacts");
