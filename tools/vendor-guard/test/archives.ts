@@ -142,8 +142,11 @@ export function paxData(records: Readonly<Record<string, string>>): string {
 	return Object.entries(records)
 		.map(([key, value]) => {
 			const record = ` ${key}=${value}\n`;
-			let length = record.length;
-			while (`${length}${record}`.length !== length) length = `${length}${record}`.length;
+			const recordBytes = Buffer.byteLength(record);
+			let length = recordBytes;
+			while (String(length).length + recordBytes !== length) {
+				length = String(length).length + recordBytes;
+			}
 			return `${length}${record}`;
 		})
 		.join("");
