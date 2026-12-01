@@ -8,7 +8,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { canonicalLauncher } from "../../bundle-hub/src/launcher.ts";
-import { removeFixture } from "./temp.ts";
+import { removeFixtures } from "./temp.ts";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 const parent = realpathSync.native(os.tmpdir());
@@ -30,7 +30,7 @@ function put(dir: string, file: string, value: string): void {
 	writeFileSync(target, value);
 }
 afterEach(() => {
-	for (const dir of temporary.splice(0)) removeFixture(dir, parent, "draftyak-packaging-");
+	removeFixtures(temporary.splice(0), parent, "draftyak-packaging-");
 });
 
 describe("production launcher", () => {
