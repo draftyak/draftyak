@@ -14,8 +14,6 @@ const scratch = fs.mkdtempSync(path.join(parent, "reader-close-"));
 const identity = fs.lstatSync(scratch, { bigint: true });
 const file = path.join(scratch, "input.bin"),
 	outer = path.join(scratch, "outer.bin");
-fs.writeFileSync(file, "original");
-fs.writeFileSync(outer, "outer");
 const native = { open: fs.openSync, close: fs.closeSync };
 let tracked,
 	sentinel,
@@ -24,6 +22,8 @@ let tracked,
 	opensAfterFault = 0;
 let output;
 try {
+	fs.writeFileSync(file, "original");
+	fs.writeFileSync(outer, "outer");
 	fs.openSync = (...args) => {
 		if (fault) opensAfterFault++;
 		const fd = native.open(...args);
