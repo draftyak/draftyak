@@ -156,7 +156,7 @@ export function MailAttachments(props: MailAttachmentsProps): ReactElement | nul
 						<bdi>{item.filename || `Attachment ${item.index + 1}`}</bdi>
 						<span>
 							{" "}
-							{item.mimeType} · {item.size} bytes{" "}
+							{item.mimeType} · {item.size} {item.size === 1 ? "byte" : "bytes"}{" "}
 						</span>
 						<button
 							type="button"
