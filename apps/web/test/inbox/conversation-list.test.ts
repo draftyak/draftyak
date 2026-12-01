@@ -325,14 +325,14 @@ describe("loaded conversation filtering", () => {
 			expect(search.value).toBe(query);
 			expect(document.activeElement).toBe(search);
 			expect(screen.queryByText("Support Group", { exact: true })).toBeNull();
-			const escape = new KeyboardEvent("keydown", {
+			const escapeEvent = new KeyboardEvent("keydown", {
 				key: "Escape",
 				bubbles: true,
 				cancelable: true,
 			});
-			fireEvent(search, escape);
+			fireEvent(search, escapeEvent);
 
-			expect(escape.defaultPrevented).toBe(true);
+			expect(escapeEvent.defaultPrevented).toBe(true);
 			expect(parentKeyDown).not.toHaveBeenCalled();
 			expect(filterInput()).toBe(search);
 			expect(search.value).toBe("");
@@ -373,16 +373,16 @@ describe("loaded conversation filtering", () => {
 			filterBy("A real subject");
 			const search = filterInput();
 			search.focus();
-			const escape = new KeyboardEvent("keydown", {
+			const escapeEvent = new KeyboardEvent("keydown", {
 				key: "Escape",
 				bubbles: true,
 				cancelable: true,
 				[flag]: true,
 			});
-			expect(escape[flag]).toBe(true);
-			fireEvent(search, escape);
+			expect(escapeEvent[flag]).toBe(true);
+			fireEvent(search, escapeEvent);
 
-			expect(escape.defaultPrevented).toBe(false);
+			expect(escapeEvent.defaultPrevented).toBe(false);
 			expect(parentKeyDown).toHaveBeenCalledTimes(1);
 			expect(search.value).toBe("A real subject");
 			expect(document.activeElement).toBe(search);
@@ -406,16 +406,16 @@ describe("loaded conversation filtering", () => {
 		filterBy("A real subject");
 		const search = filterInput();
 		search.focus();
-		const escape = new KeyboardEvent("keydown", {
+		const escapeEvent = new KeyboardEvent("keydown", {
 			key: "Escape",
 			bubbles: true,
 			cancelable: true,
 		});
-		escape.preventDefault();
-		expect(escape.defaultPrevented).toBe(true);
-		fireEvent(search, escape);
+		escapeEvent.preventDefault();
+		expect(escapeEvent.defaultPrevented).toBe(true);
+		fireEvent(search, escapeEvent);
 
-		expect(escape.defaultPrevented).toBe(true);
+		expect(escapeEvent.defaultPrevented).toBe(true);
 		expect(parentKeyDown).toHaveBeenCalledTimes(1);
 		expect(search.value).toBe("A real subject");
 		expect(document.activeElement).toBe(search);
@@ -437,14 +437,14 @@ describe("loaded conversation filtering", () => {
 		);
 		const search = filterInput();
 		search.focus();
-		const escape = new KeyboardEvent("keydown", {
+		const escapeEvent = new KeyboardEvent("keydown", {
 			key: "Escape",
 			bubbles: true,
 			cancelable: true,
 		});
-		fireEvent(search, escape);
+		fireEvent(search, escapeEvent);
 
-		expect(escape.defaultPrevented).toBe(false);
+		expect(escapeEvent.defaultPrevented).toBe(false);
 		expect(parentKeyDown).toHaveBeenCalledTimes(1);
 		expect(search.value).toBe("");
 		expect(document.activeElement).toBe(search);
