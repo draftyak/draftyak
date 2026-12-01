@@ -83,8 +83,7 @@ export async function candidateFixture(
 ): Promise<CandidateFixture> {
 	const prefix = "draftyak-candidate-payload-";
 	const parent = await realpath(tmpdir());
-	const container = await realpath(await mkdtemp(path.join(parent, prefix)));
-	const root = path.join(container, "payload");
+	const temporary = await mkdtemp(path.join(parent, prefix));
 	const builders = new Set<NativeAppReleaseBuilder>();
 	const cleanup = {
 		async remove(): Promise<void> {
@@ -92,22 +91,31 @@ export async function candidateFixture(
 				await builder.close();
 				builders.delete(builder);
 			}
-			if (path.dirname(container) !== parent || !path.basename(container).startsWith(prefix))
+			if (path.dirname(temporary) !== parent || !path.basename(temporary).startsWith(prefix))
 				throw new Error("Candidate fixture cleanup scope refused");
-			await rm(container, { recursive: true, force: true });
+			await rm(temporary, { recursive: true, force: true });
 			pending.delete(cleanup);
 		},
 	};
 	pending.add(cleanup);
-	const put = async (relative: string, data: string | Uint8Array): Promise<void> => {
-		const target = path.resolve(root, relative);
-		const within = path.relative(root, target);
-		if (!within || within === ".." || within.startsWith(`..${path.sep}`) || path.isAbsolute(within))
-			throw new Error("Candidate fixture destination refused");
-		await mkdir(path.dirname(target), { recursive: true });
-		await writeFile(target, data);
-	};
 	try {
+		const container = await realpath(temporary);
+		if (path.relative(temporary, container) !== "")
+			throw new Error("Candidate fixture directory identity changed");
+		const root = path.join(container, "payload");
+		const put = async (relative: string, data: string | Uint8Array): Promise<void> => {
+			const target = path.resolve(root, relative);
+			const within = path.relative(root, target);
+			if (
+				!within ||
+				within === ".." ||
+				within.startsWith(`..${path.sep}`) ||
+				path.isAbsolute(within)
+			)
+				throw new Error("Candidate fixture destination refused");
+			await mkdir(path.dirname(target), { recursive: true });
+			await writeFile(target, data);
+		};
 		const platform = options.platform ?? "linux";
 		const arch = options.arch ?? "x64";
 		const version = options.version ?? "0.0.0";
