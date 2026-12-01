@@ -6,7 +6,8 @@ const usage =
 	"Usage: node tools/ci-checks/src/pr-preflight.ts --base <branch> [--title <title>] [--body-file <path>]";
 
 function main(argv: readonly string[]): number {
-	if (argv.length === 1 && argv[0] === "--help") {
+	const given = argv[0] === "--" ? argv.slice(1) : argv;
+	if (given.length === 1 && given[0] === "--help") {
 		console.log(usage);
 		console.log("Checks the current branch and defaults the title to the latest commit subject.");
 		return 0;

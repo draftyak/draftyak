@@ -38,7 +38,12 @@ describe("offline PR metadata preflight", () => {
 	});
 
 	it("shows usage and requires an explicit base", () => {
-		expect(check("--help").status).toBe(0);
+		const help = check("--help");
+		expect(help.status).toBe(0);
+		const forwarded = check("--", "--help");
+		expect(forwarded.status).toBe(0);
+		expect(forwarded.stdout).toBe(help.stdout);
+		expect(check("--", "--help", "--base", "m3").status).toBe(2);
 		const result = check();
 		expect(result.status).toBe(2);
 		expect(result.stderr).toContain("--base");
