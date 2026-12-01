@@ -544,7 +544,9 @@ describe("ReviewWorkspace feed states and intent controls", () => {
 		render(
 			createElement(ReviewWorkspace, props({ queue: { accountId: ACCOUNT_A, status: "loading" } })),
 		);
-		expect(screen.getByText("Loading approval queue.").getAttribute("role")).toBe("status");
+		const loading = within(queue()).getByRole("status");
+		expect(loading.textContent).toBe("Loading approval queue.");
+		expect(loading.closest('[aria-busy="true"]')).toBeNull();
 		expect(screen.queryByText("No proposals awaiting approval")).toBeNull();
 		expect(within(queue()).queryAllByRole("article")).toHaveLength(0);
 		expect(scheduledRow(id(11))).toBeTruthy();
