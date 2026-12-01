@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -7,6 +7,16 @@ import { GOLDEN_NODEMAILER, goldenCases, goldenDir } from "./golden.ts";
 import { decodeHeader, getHeader, parseMessage } from "./mime-parse.ts";
 
 describe("kept MIME golden files", () => {
+	it("accounts for every kept email fixture", () => {
+		const files = readdirSync(goldenDir)
+			.filter((name) => name.toLowerCase().endsWith(".eml"))
+			.sort();
+		const cases = Object.keys(goldenCases)
+			.map((name) => `${name}.eml`)
+			.sort();
+		expect(files).toEqual(cases);
+	});
+
 	it("pins the composer version used for current rendering", () => {
 		const manifest = createRequire(import.meta.url).resolve("nodemailer/package.json");
 		expect(JSON.parse(readFileSync(manifest, "utf8")).version).toBe(GOLDEN_NODEMAILER);
