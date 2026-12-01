@@ -59,8 +59,9 @@ export async function main(argv: string[]): Promise<number> {
 	try {
 		const problems = checkCommunity(await loadCommunity(args[0]));
 		for (const problem of problems) console.error(`${problem.file}: ${problem.rule}`);
-		console.log(`launch community: ${problems.length} problems`);
-		return problems.length ? 1 : 0;
+		const count = problems.length;
+		console.log(`launch community: ${count} problem${count === 1 ? "" : "s"}`);
+		return count ? 1 : 0;
 	} catch {
 		console.error("launch community: missing, unreadable, unsafe or invalid input");
 		return 2;
