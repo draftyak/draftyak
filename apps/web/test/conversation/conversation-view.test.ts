@@ -166,6 +166,28 @@ describe("conversation view", () => {
 		expect(selectMessage).not.toHaveBeenCalled();
 	});
 
+	it("uses the singular byte label only for one-byte attachments", () => {
+		const item = email({
+			attachments: [0, 1, 7].map((size) => ({
+				filename: text(`DYTEST-size-${size}.txt`),
+				contentType: "text/plain",
+				size,
+			})),
+		});
+		render(view({ messages: { status: "ready", items: [item] } }));
+		fireEvent.click(messageDetails().summary);
+		const attachments = screen.getByRole("list", { name: "Attachment metadata" });
+		expect(
+			within(attachments)
+				.getAllByRole("listitem")
+				.map((row) => row.textContent),
+		).toEqual([
+			"DYTEST-size-0.txt (0 bytes)",
+			"DYTEST-size-1.txt (1 byte)",
+			"DYTEST-size-7.txt (7 bytes)",
+		]);
+	});
+
 	it("starts with collapsed details when the selected message changes", () => {
 		const nextMessage = email({
 			id: id(31),
