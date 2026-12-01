@@ -340,6 +340,10 @@ test("enforces finite depth, node, operation and input byte limits", () => {
 	const oversized = documentWith({});
 	Object.assign(oversized.info, { description: "D".repeat(4 * 1024 * 1024) });
 	refuses(oversized, "OPENAPI_LIMIT");
+	// This fits by UTF-16 length but exceeds the byte budget after JSON framing.
+	const multibyte = "\u{1f600}".repeat(1024 * 1024);
+	Object.assign(oversized.info, { description: multibyte });
+	refuses(oversized, "OPENAPI_LIMIT");
 });
 
 async function ownedDirectory(t: TestContext): Promise<string> {
