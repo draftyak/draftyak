@@ -1,9 +1,18 @@
-import { readdirSync, readFileSync } from "node:fs";
+import {
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { MimeError, renderMime } from "../src/index.ts";
-import { GOLDEN_NODEMAILER, goldenCases, goldenDir } from "./golden.ts";
+import { GOLDEN_NODEMAILER, goldenCases, goldenDir, writeGolden } from "./golden.ts";
 import { decodeHeader, getHeader, parseMessage } from "./mime-parse.ts";
 
 describe("kept MIME golden files", () => {
@@ -15,6 +24,22 @@ describe("kept MIME golden files", () => {
 			.map((name) => `${name}.eml`)
 			.sort();
 		expect(files).toEqual(cases);
+	});
+
+	it("rewrites a golden file only when its bytes change", () => {
+		const directory = mkdtempSync(path.join(tmpdir(), "draftyak-golden-"));
+		onTestFinished(() => rmSync(directory, { recursive: true, force: true, maxRetries: 5 }));
+		const file = path.join(directory, "case.eml");
+		const kept = new Date("2026-01-02T03:04:05Z");
+		writeFileSync(file, "first");
+		utimesSync(file, kept, kept);
+		expect(writeGolden(file, Buffer.from("first"))).toBe(false);
+		expect(statSync(file).mtime).toEqual(kept);
+		expect(writeGolden(file, Buffer.from("other"))).toBe(true);
+		expect(readFileSync(file, "utf8")).toBe("other");
+		rmSync(file);
+		expect(writeGolden(file, Buffer.from("first"))).toBe(true);
+		expect(readFileSync(file, "utf8")).toBe("first");
 	});
 
 	it("pins the composer version used for current rendering", () => {
