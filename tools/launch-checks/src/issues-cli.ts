@@ -4,6 +4,7 @@ import { parseMetadataYaml } from "./metadata-cli.ts";
 
 const catalogPath = "docs/community/good-first-issues.md";
 const labelsPath = ".github/labels.yml";
+const usage = "usage: pnpm --filter @draftyak/launch-checks --fail-if-no-match run issues";
 
 function readCommittedInputs() {
 	const options: ExecFileSyncOptionsWithStringEncoding = {
@@ -31,8 +32,12 @@ function readCommittedInputs() {
 }
 
 export function main(argv: string[]): number {
+	if (argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h")) {
+		console.log(usage);
+		return 0;
+	}
 	if (argv.length !== 0) {
-		console.error("usage: pnpm --filter @draftyak/launch-checks --fail-if-no-match run issues");
+		console.error(usage);
 		return 2;
 	}
 	try {
