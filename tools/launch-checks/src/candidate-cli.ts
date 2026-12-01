@@ -13,6 +13,10 @@ import { checkCandidatePayload, closeCandidatePayloadChecks } from "./candidate.
 const usage =
 	"usage: launch-candidate-payload <repository-root> <payload-root> <expected-descriptor.json> <win32-x64|darwin-arm64|linux-x64> <trusted-public-key.pem>";
 
+function commandArguments(argv: readonly string[]): readonly string[] {
+	return argv[0] === "--" ? argv.slice(1) : argv;
+}
+
 export interface CandidatePayloadInputs {
 	readonly root: string;
 	readonly expected: NativeAppReleaseDescriptor;
@@ -53,7 +57,7 @@ function sourceVersion(root: string, file: string, name: string): string {
 
 /** Read explicit comparison DATA and source versions; this does not establish build provenance. */
 export function loadCandidatePayloadInputs(argv: readonly string[]): CandidatePayloadInputs {
-	const args = argv[0] === "--" ? argv.slice(1) : argv;
+	const args = commandArguments(argv);
 	if (args.length !== 5 || args.some((value) => !value || value.startsWith("-")))
 		throw new Error("invalid arguments");
 	const [repositoryArg, rootArg, expectedArg, target, keyArg] = args;
@@ -89,6 +93,11 @@ export function loadCandidatePayloadInputs(argv: readonly string[]): CandidatePa
 }
 
 export async function main(argv: readonly string[]): Promise<number> {
+	const args = commandArguments(argv);
+	if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
+		console.log(usage);
+		return 0;
+	}
 	let input: CandidatePayloadInputs;
 	try {
 		input = loadCandidatePayloadInputs(argv);
