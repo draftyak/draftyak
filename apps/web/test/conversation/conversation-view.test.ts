@@ -393,9 +393,13 @@ describe("conversation view", () => {
 			last = controls[1];
 		if (!first || !last) throw new Error("DYTEST missing message controls");
 		first.focus();
-		fireEvent.keyDown(first, { key: "ArrowDown" });
+		expect(fireEvent.keyDown(first, { key: "ArrowDown", shiftKey: true })).toBe(true);
+		expect(document.activeElement).toBe(first);
+		expect(fireEvent.keyDown(first, { key: "ArrowDown" })).toBe(false);
 		expect(document.activeElement).toBe(last);
-		fireEvent.keyDown(last, { key: "Home" });
+		expect(fireEvent.keyDown(last, { key: "Home", shiftKey: true })).toBe(true);
+		expect(document.activeElement).toBe(last);
+		expect(fireEvent.keyDown(last, { key: "Home" })).toBe(false);
 		expect(document.activeElement).toBe(first);
 		expect(selectMessage).not.toHaveBeenCalled();
 		fireEvent.click(first, { detail: 0 });

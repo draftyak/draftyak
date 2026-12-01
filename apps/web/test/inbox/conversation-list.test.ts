@@ -212,7 +212,11 @@ describe("conversation list", () => {
 			last = buttons[2];
 		if (!first || !second || !last) throw new Error("DYTEST missing native conversation controls");
 		first.focus();
-		fireEvent.keyDown(first, { key: "ArrowDown" });
+		expect(fireEvent.keyDown(first, { key: "ArrowDown", shiftKey: true })).toBe(true);
+		expect(document.activeElement).toBe(first);
+		expect(fireEvent.keyDown(first, { key: "ArrowDown" })).toBe(false);
+		expect(document.activeElement).toBe(second);
+		expect(fireEvent.keyDown(second, { key: "End", shiftKey: true })).toBe(true);
 		expect(document.activeElement).toBe(second);
 		fireEvent.keyDown(second, { key: "End" });
 		expect(document.activeElement).toBe(last);
