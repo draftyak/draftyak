@@ -373,7 +373,12 @@ export function renderSummary(receipt: Receipt): string {
 		"| --- | --- | --- | --- |",
 		...["full", "windows", "macos"].map((name) => {
 			const job = receipt.jobResults[name as JobName];
-			return `| ${name} | ${job.nativeRequired ? "yes" : "no"} | ${job.nativeTransport ?? "not executed"} | ${job.source === null ? "not run" : `${job.source.platform}/${job.source.architecture}`} |`;
+			const absentRunner = job.result === "skipped" ? "not run" : "not reported";
+			const runner =
+				job.source === null ? absentRunner : `${job.source.platform}/${job.source.architecture}`;
+			const absentCompletion =
+				job.nativeRequired && job.result !== "skipped" ? "not reported" : "not executed";
+			return `| ${name} | ${job.nativeRequired ? "yes" : "no"} | ${job.nativeTransport ?? absentCompletion} | ${runner} |`;
 		}),
 		"",
 		...(selection === null
