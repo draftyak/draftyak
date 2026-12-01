@@ -59,4 +59,20 @@ describe("tool resolution", () => {
 			args: [path.join(scripts, "pnpm.mjs")],
 		});
 	});
+
+	it("skips directory entries when finding pnpm on PATH", () => {
+		const first = path.join(dir, "directory-candidates");
+		mkdirSync(path.join(first, "node_modules", "pnpm", "bin", "pnpm.mjs"), { recursive: true });
+		mkdirSync(path.join(first, process.platform === "win32" ? "pnpm.exe" : "pnpm"));
+
+		const second = path.join(dir, "regular-candidate");
+		const script = path.join(second, "node_modules", "pnpm", "bin", "pnpm.mjs");
+		mkdirSync(path.dirname(script), { recursive: true });
+		writeFileSync(script, "");
+
+		expect(resolvePnpm({ Path: [first, second].join(path.delimiter) })).toEqual({
+			command: process.execPath,
+			args: [script],
+		});
+	});
 });
