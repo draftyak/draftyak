@@ -59,7 +59,9 @@ export function cacheDir(env: NodeJS.ProcessEnv = process.env): string {
 	if (dir && !path.isAbsolute(dir)) throw new Error(`DRAFTYAK_CACHE_DIR must be absolute: ${dir}`);
 	if (dir) return path.resolve(dir);
 	if (process.platform === "win32") return "C:/dev/.draftyak-cache";
-	return path.join(env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "draftyak");
+	const xdg = env.XDG_CACHE_HOME;
+	const root = xdg && path.isAbsolute(xdg) ? xdg : path.join(os.homedir(), ".cache");
+	return path.join(root, "draftyak");
 }
 
 // Node's directory lookup, without package exports getting in the way.
