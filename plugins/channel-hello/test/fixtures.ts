@@ -26,7 +26,7 @@ export function fixtures(): ChannelContractFixture {
 			},
 		],
 	});
-	let delta: readonly ChatMessageChange[] = [];
+	const deltas: ChatMessageChange[] = [];
 	const outboxId = "00000000000000000000000003";
 	const approvedText = "DYTEST approved\nDYTEST footer";
 	const sent: ChatMessageChange = {
@@ -49,19 +49,18 @@ export function fixtures(): ChannelContractFixture {
 					author: "DYTEST-user-two",
 					text: "DYTEST delta",
 				});
-				delta = [
-					{
-						kind: "chat.message",
-						channelId,
-						ts: added.id,
-						sentAt: 1_001,
-						author: { kind: "user", id: "DYTEST-user-two" },
-						text: "DYTEST delta",
-					},
-				];
-				return delta;
+				const change: ChatMessageChange = {
+					kind: "chat.message",
+					channelId,
+					ts: added.id,
+					sentAt: clock.now(),
+					author: { kind: "user", id: "DYTEST-user-two" },
+					text: "DYTEST delta",
+				};
+				deltas.push(change);
+				return [change];
 			},
-			resync: () => [initial, ...delta],
+			resync: () => [initial, ...deltas],
 			expireCursor: () => clock.advance(100),
 		},
 		body: {
