@@ -104,6 +104,21 @@ describe("MessageBody", () => {
 		expect(screen.queryByRole("alert")).toBeNull();
 	});
 
+	it("keeps automatic direction and exact body text when message direction changes", () => {
+		const rtlFirst = "مرحبا\nTicket DYTEST-42";
+		const ltrFirst = "Ticket DYTEST-43\nשלום";
+		const view = render(createElement(MessageBody, { content: content(rtlFirst) }));
+		const body = () => screen.getByLabelText("Message body").querySelector("pre");
+
+		expect(body()?.getAttribute("dir")).toBe("auto");
+		expect(body()?.textContent).toBe(rtlFirst);
+
+		view.rerender(createElement(MessageBody, { content: content(ltrFirst) }));
+
+		expect(body()?.getAttribute("dir")).toBe("auto");
+		expect(body()?.textContent).toBe(ltrFirst);
+	});
+
 	it("clears the previous body and annotations when the selected content becomes refused", () => {
 		const parsed = content("DYTEST previous message");
 		parsed.body.links = [{ index: 1, host: "previous.example.invalid" }];
