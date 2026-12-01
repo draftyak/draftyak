@@ -13,11 +13,13 @@ import { removeFixtures } from "./temp.ts";
 const root = path.resolve(import.meta.dirname, "../../..");
 const parent = realpathSync.native(os.tmpdir());
 const temporary: string[] = [];
-function cleanEnv(): NodeJS.ProcessEnv {
-	const env = { ...process.env };
-	delete env.NODE_OPTIONS;
-	delete env.NODE_PATH;
-	return env;
+function cleanEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+	return Object.fromEntries(
+		Object.entries(source).filter(([name]) => {
+			const key = name.toUpperCase();
+			return key !== "NODE_OPTIONS" && key !== "NODE_PATH";
+		}),
+	);
 }
 function fixture(): string {
 	const dir = mkdtempSync(path.join(parent, "draftyak-packaging-"));
@@ -38,20 +40,45 @@ describe("production launcher", () => {
 		args: readonly string[],
 		body: string,
 		alreadyProtected = false,
+		sourceEnv = process.env,
 	): ReturnType<typeof spawnSync> {
 		const dir = fixture();
 		writeFileSync(path.join(dir, "draftyak.mjs"), canonicalLauncher().bytes);
 		put(dir, "cli/package.json", '{"type":"module"}');
 		put(dir, "cli/main.mjs", body);
-		const env = { ...process.env };
-		delete env.NODE_OPTIONS;
-		delete env.NODE_PATH;
 		return spawnSync(
 			process.execPath,
 			[...(alreadyProtected ? ["--disable-sigusr1"] : []), path.join(dir, "draftyak.mjs"), ...args],
-			{ env, encoding: "utf8", timeout: 10_000, windowsHide: true },
+			{ env: cleanEnv(sourceEnv), encoding: "utf8", timeout: 10_000, windowsHide: true },
 		);
 	}
+	it("isolates the payload fixture from mixed-case Node startup environment names", () => {
+		const child = run(
+			[],
+			`export function main() {
+				const names = Object.keys(process.env).map((name) => name.toUpperCase());
+				process.stdout.write(JSON.stringify({
+					options: names.includes("NODE_OPTIONS"),
+					path: names.includes("NODE_PATH"),
+					marker: process.env.DYTEST_LAUNCHER_ENV
+				}));
+				return 0;
+			}`,
+			true,
+			{
+				Node_Options: "--no-warnings",
+				Node_Path: "DYTEST-unused-node-path",
+				DYTEST_LAUNCHER_ENV: "preserved",
+			},
+		);
+		expect(child.status, String(child.stderr)).toBe(0);
+		expect(child.stderr).toBe("");
+		expect(JSON.parse(String(child.stdout))).toEqual({
+			options: false,
+			path: false,
+			marker: "preserved",
+		});
+	});
 	it.each([false, true])(
 		"starts the payload once, protected=%s, preserving shell-looking arguments",
 		(protectedAlready) => {
