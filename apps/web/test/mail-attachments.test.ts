@@ -162,6 +162,30 @@ describe("MailAttachments", () => {
 		expect(request.mock.calls).toEqual([[0]]);
 	});
 
+	it("sorts numbered filenames naturally and keeps source order for equivalent numbers", async () => {
+		const request = vi.fn<(index: number) => void>();
+		render(
+			createElement(MailAttachments, {
+				attachments: [
+					attachment({ filename: "DYTEST-file10.txt" }),
+					attachment({ filename: "DYTEST-file2.txt" }),
+					attachment({ filename: "DYTEST-file02.txt" }),
+				],
+				requestDownload: request,
+			}),
+		);
+
+		chooseSort("name");
+		expect(buttons().map((element) => element.textContent)).toEqual([
+			"Download attachment 2",
+			"Download attachment 3",
+			"Download attachment 1",
+		]);
+		fireEvent.click(button(0));
+		await act(async () => {});
+		expect(request).toHaveBeenCalledExactlyOnceWith(1);
+	});
+
 	it("keeps downloads unavailable when the host supplies no download intent", () => {
 		render(createElement(MailAttachments, { attachments: [attachment()] }));
 		expect(screen.getByText("Attachment downloads are unavailable.")).toBeDefined();
