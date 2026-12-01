@@ -4,7 +4,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { nodeHeavyInput } from "./helpers/node-heavy-input.ts";
 
 const parent = fs.realpathSync.native(path.resolve(import.meta.dirname, ".."));
-const roots: { readonly root: string; readonly dev: number; readonly ino: number }[] = [];
+interface FixtureRoot {
+	readonly root: string;
+	readonly dev: number;
+	readonly ino: number;
+}
+const roots: FixtureRoot[] = [];
 const version: string = JSON.parse(
 	fs.readFileSync(new URL("../../fetch-node/versions.json", import.meta.url), "utf8"),
 ).bundled;
@@ -15,22 +20,31 @@ const inputs = [
 	"win-x64/node.exe",
 ] as const;
 
-afterEach(() => {
-	for (const fixture of roots.splice(0)) {
-		const current = fs.lstatSync(fixture.root);
-		if (
-			path.dirname(fixture.root) !== parent ||
-			!path.basename(fixture.root).startsWith(".node-heavy-input-test-") ||
-			!current.isDirectory() ||
-			current.isSymbolicLink() ||
-			current.dev !== fixture.dev ||
-			current.ino !== fixture.ino ||
-			fs.realpathSync.native(fixture.root) !== fixture.root
-		)
-			throw new Error("unsafe Node preflight fixture cleanup");
-		fs.rmSync(fixture.root, { recursive: true, force: true });
+function cleanupFixtureRoots(owned: readonly FixtureRoot[]): void {
+	const failures: unknown[] = [];
+	for (const fixture of owned) {
+		try {
+			const current = fs.lstatSync(fixture.root);
+			if (
+				path.dirname(fixture.root) !== parent ||
+				!path.basename(fixture.root).startsWith(".node-heavy-input-test-") ||
+				!current.isDirectory() ||
+				current.isSymbolicLink() ||
+				current.dev !== fixture.dev ||
+				current.ino !== fixture.ino ||
+				fs.realpathSync.native(fixture.root) !== fixture.root
+			)
+				throw new Error("unsafe Node preflight fixture cleanup");
+			fs.rmSync(fixture.root, { recursive: true, force: true });
+		} catch (error) {
+			failures.push(error);
+		}
 	}
-});
+	if (failures.length > 0)
+		throw new AggregateError(failures, "Node preflight fixture cleanup failed");
+}
+
+afterEach(() => cleanupFixtureRoots(roots.splice(0)));
 
 function fixture(host = "win32", arch = "x64") {
 	const root = fs.mkdtempSync(path.join(parent, ".node-heavy-input-test-"));
@@ -49,6 +63,21 @@ function fixture(host = "win32", arch = "x64") {
 }
 
 describe("offline official Node heavy-test input preflight", () => {
+	it("cleans later owned fixtures after refusing an earlier fixture identity", () => {
+		fixture();
+		fixture();
+		const owned = roots.splice(-2);
+		try {
+			const [refused, valid] = owned;
+			if (refused === undefined || valid === undefined) throw new Error("missing fixture roots");
+			expect(() => cleanupFixtureRoots([{ ...refused, dev: -1 }, valid])).toThrow();
+			expect(fs.existsSync(refused.root)).toBe(true);
+			expect(fs.existsSync(valid.root)).toBe(false);
+		} finally {
+			roots.push(...owned.filter(({ root }) => fs.existsSync(root)));
+		}
+	});
+
 	it.each([undefined, ""])("requires explicit cache input %s", (cache) => {
 		expect(() => nodeHeavyInput(cache, "win32", "x64")).toThrow(
 			"explicit offline Node archive cache is required",
