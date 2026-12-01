@@ -91,8 +91,9 @@ export async function mountedProvider(
 			transport.onclose?.();
 		},
 	};
-	const handle = startPlugin("api-key", { ...options, host: { ...host, transport } });
+	let handle: ReturnType<typeof startPlugin> | undefined;
 	try {
+		handle = startPlugin("api-key", { ...options, host: { ...host, transport } });
 		await ready.promise;
 		await check(
 			async (method, params = {}) => {
@@ -125,8 +126,11 @@ export async function mountedProvider(
 				}),
 		);
 	} finally {
-		await handle.close();
-		host.close();
+		try {
+			await handle?.close();
+		} finally {
+			host.close();
+		}
 	}
 }
 
