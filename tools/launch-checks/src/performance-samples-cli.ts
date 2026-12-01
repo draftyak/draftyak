@@ -2,7 +2,7 @@ import { MAX_PERFORMANCE_SAMPLES, summarizePerformanceSamples } from "./performa
 
 const usage = [
 	"Usage: pnpm --dir tools/launch-checks --silent run performance:samples",
-	"Read a JSON array of durations in milliseconds from stdin (up to 32 MiB).",
+	"Read a UTF-8 JSON array of durations in milliseconds from stdin (up to 32 MiB).",
 	"Print the sample count, nearest-rank p95 and budget as JSON.",
 	"Exit codes: 0 below budget, 1 at or above budget, 2 invalid input or arguments.",
 ].join("\n");
@@ -29,7 +29,8 @@ async function main(argv: readonly string[]): Promise<number> {
 			}
 			chunks.push(chunk);
 		}
-		const samples: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+		const input = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+		const samples: unknown = JSON.parse(input);
 		if (!Array.isArray(samples)) throw new TypeError();
 		if (samples.length > MAX_PERFORMANCE_SAMPLES) {
 			console.error(

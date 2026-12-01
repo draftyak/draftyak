@@ -36,6 +36,13 @@ describe("offline performance sample summary", () => {
 		});
 	});
 
+	it("accepts a UTF-8 byte order mark on a piped sample file", () => {
+		const result = run("\uFEFF[4,12,5]");
+		expect(result.status).toBe(0);
+		expect(result.stderr).toBe("");
+		expect(JSON.parse(result.stdout)).toMatchObject({ sampleCount: 3, p95Ms: 12 });
+	});
+
 	it.each(["", "{}", "[]", "[1,-3]", '["15"]'])("rejects invalid input %j", (input) => {
 		const result = run(input);
 		expect(result.status).toBe(2);
