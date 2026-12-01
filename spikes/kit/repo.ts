@@ -38,10 +38,17 @@ export function gitPaths(cwd: string): GitPaths | null {
 	const args = ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"];
 	try {
 		const result = git(cwd, ...args, "--show-toplevel");
-		const lines = result.stdout.trim().split(/\r?\n/);
-		const [gitDir, commonDir, toplevel] = lines.map((line) => path.resolve(line));
+		// A POSIX path can itself end in a carriage return.
+		const lines = result.stdout.split(process.platform === "win32" ? /\r?\n/ : "\n");
+		// One that ends in a line break is cut: null would read as no worktree and lift a refusal.
+		while (lines.length > 3 && lines.at(-1)?.trim() === "") lines.pop();
+		const [gitDir, commonDir, toplevel] = lines;
 		if (result.code !== 0 || lines.length !== 3 || !gitDir || !commonDir || !toplevel) return null;
-		return { gitDir, commonDir, toplevel };
+		return {
+			gitDir: path.resolve(gitDir),
+			commonDir: path.resolve(commonDir),
+			toplevel: path.resolve(toplevel),
+		};
 	} catch {
 		return null;
 	}
