@@ -1,4 +1,5 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadProfiles, loadSteps } from "./registry.ts";
@@ -13,6 +14,21 @@ function selected(profile: string, among: readonly string[]): string[] {
 }
 
 describe("steps and profiles", () => {
+	it.each(["NaN", "Infinity", "-Infinity"])("rejects a step with order %s", async (order) => {
+		const dir = mkdtempSync(path.join(tmpdir(), "draftyak-verify-step-order-"));
+		const file = path.join(dir, "sample.ts");
+		try {
+			writeFileSync(
+				file,
+				`export const step = { name: "sample", order: ${order}, profiles: ["default"], run: async () => ({ status: "passed" }) };`,
+			);
+			await expect(loadSteps(dir)).rejects.toThrow('must export a step named "sample"');
+		} finally {
+			rmSync(file, { force: true });
+			rmdirSync(dir);
+		}
+	});
+
 	it("has the default, cheap and docs profiles", () => {
 		expect(profiles.map((profile) => profile.name)).toEqual(
 			expect.arrayContaining(["cheap", "default", "docs"]),
