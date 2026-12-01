@@ -31,7 +31,7 @@ function child(args: readonly string[]): ReturnType<typeof spawnSync> {
 		shell: false,
 	});
 }
-function healthPreload(base: string, event: "connect" | "error"): string {
+function healthPreload(base: string, event: "connect" | "error" | "close"): string {
 	const file = path.join(base, "health-preload.mjs");
 	// The child cannot connect to a real listener: replace the built-in before loading its entry.
 	writeFileSync(
@@ -97,6 +97,7 @@ describe("linked command entries", () => {
 	it.each([
 		["connect", 0],
 		["error", 1],
+		["close", 1],
 	] as const)("runs a linked health entry once and reports %s", (event, status) => {
 		const base = fixture();
 		const source = path.join(root, "docker/healthcheck.mjs");
