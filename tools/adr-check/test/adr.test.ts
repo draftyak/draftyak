@@ -205,6 +205,24 @@ describe("pnpm adr", () => {
 		expect(existsSync(path.join(failing, "docs", "adr", "README.md"))).toBe(false);
 	});
 
+	it("reports why it could not read an ADR on stderr", () => {
+		const root = repoWith({});
+		mkdirSync(path.join(root, "docs", "adr", "0002-unreadable.md"));
+		const message = expect.stringMatching(/^adr: could not read docs\/adr: EISDIR: /);
+		expect(cli([], root)).toEqual({ code: 2, lines: [message], stderr: [message] });
+	});
+
+	it("reports why it could not write the index, without a success line", () => {
+		const root = repoWith({});
+		mkdirSync(path.join(root, "docs", "adr", "README.md"));
+		const message = expect.stringMatching(/^adr: could not write docs\/adr\/README\.md: EISDIR: /);
+		expect(cli(["--index"], root)).toEqual({ code: 2, lines: [message], stderr: [message] });
+	});
+
+	it("throws an error that isn't a file error, so it keeps its stack", () => {
+		expect(() => main([], undefined as never)).toThrow(TypeError);
+	});
+
 	it("--report prints the gate's spike table", () => {
 		const { code, lines } = cli(["--report"], repoWith({ "0002-sample.md": valid }));
 		expect(code).toBe(0);
