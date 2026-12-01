@@ -50,7 +50,7 @@ function isStep(value: unknown): value is Step {
 	const step = value as Partial<Step> | undefined;
 	return (
 		typeof step?.name === "string" &&
-		typeof step.order === "number" &&
+		Number.isFinite(step.order) &&
 		Array.isArray(step.profiles) &&
 		typeof step.run === "function"
 	);
