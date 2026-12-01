@@ -303,6 +303,23 @@ describe("conversation view", () => {
 		expect(screen.queryByText("DYTEST metadata must never become the body")).toBeNull();
 	});
 
+	it("keeps known message times machine-readable and shows unavailable ones as plain text", () => {
+		const result = render(view());
+		const instants = () =>
+			Array.from(result.container.querySelectorAll("time"), (time) =>
+				time.getAttribute("datetime"),
+			);
+		expect(instants()).toEqual(["1970-01-01T00:00:00.000Z", "1970-01-01T00:00:00.000Z"]);
+		result.rerender(
+			view({ messages: { status: "ready", items: [email({ sentAt: Number.MAX_SAFE_INTEGER })] } }),
+		);
+		expect(instants()).toEqual([]);
+		expect(screen.getAllByText("Time unavailable").map((element) => element.localName)).toEqual([
+			"span",
+			"span",
+		]);
+	});
+
 	it("renders hostile metadata as text and only schema-declared truncation disclosures", () => {
 		const hostile = '<img src=x onerror="alert(1)"><a href="https://example.invalid">open</a>';
 		const item = email({

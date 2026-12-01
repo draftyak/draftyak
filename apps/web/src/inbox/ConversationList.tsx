@@ -192,7 +192,11 @@ export function ConversationList({
 					{conversation.channel === "chat" && conversation.shared && <span>Shared channel</span>}
 					{conversation.channel === "chat" && !conversation.member && <span>Not a member</span>}
 					{title.truncated && <span>Title truncated</span>}
-					<time dateTime={time.dateTime ?? undefined}>{time.text}</time>
+					{time.dateTime === null ? (
+						<span>{time.text}</span>
+					) : (
+						<time dateTime={time.dateTime}>{time.text}</time>
+					)}
 				</button>
 			</li>,
 		];

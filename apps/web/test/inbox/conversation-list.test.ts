@@ -132,6 +132,10 @@ describe("conversation list", () => {
 		expect(rows).toHaveLength(2);
 		expect(rows[0]?.getAttribute("aria-current")).toBe("true");
 		expect(rows[1]?.getAttribute("aria-current")).toBeNull();
+		expect(rows[0]?.querySelector("time")?.getAttribute("datetime")).toBe(
+			"1970-01-01T00:00:00.000Z",
+		);
+		expect(rows[1]?.querySelector("time")).toBeNull();
 		for (const label of [
 			"Email",
 			"Unread",
@@ -240,7 +244,10 @@ describe("conversation list", () => {
 		);
 		expect(screen.getByText("(No subject)")).toBeDefined();
 		expect(screen.getByText("Unnamed chat")).toBeDefined();
-		expect(screen.getAllByText("Time unavailable")).toHaveLength(2);
+		expect(screen.getAllByText("Time unavailable").map((element) => element.localName)).toEqual([
+			"span",
+			"span",
+		]);
 	});
 });
 
