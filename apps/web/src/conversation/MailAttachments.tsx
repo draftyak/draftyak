@@ -38,9 +38,10 @@ function capture(attachments: ParsedMail["attachments"]): readonly AttachmentRow
 			const identity = JSON.stringify([filename ?? null, mimeType, size, sha256]);
 			const occurrence = occurrences.get(identity) ?? 0;
 			occurrences.set(identity, occurrence + 1);
+			const visibleFilename = filename?.trim() ? filename : undefined;
 			rows.push(
 				Object.freeze({
-					...(filename !== undefined ? { filename } : {}),
+					...(visibleFilename === undefined ? {} : { filename: visibleFilename }),
 					mimeType,
 					size,
 					sha256,

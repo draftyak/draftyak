@@ -139,6 +139,29 @@ describe("MailAttachments", () => {
 		expect(request.mock.calls).toEqual([[2], [3]]);
 	});
 
+	it("labels blank filenames and sorts them with unnamed attachments", async () => {
+		const request = vi.fn<(index: number) => void>();
+		const visibleFilename = " DYTEST-album.txt ";
+		const { container } = render(
+			createElement(MailAttachments, {
+				attachments: [
+					attachment({ filename: " \t\u00a0 " }),
+					attachment({ filename: visibleFilename }),
+					attachment({ filename: "" }),
+				],
+				requestDownload: request,
+			}),
+		);
+		const names = () => Array.from(container.querySelectorAll("bdi"), (name) => name.textContent);
+		expect(names()).toEqual(["Attachment 1", visibleFilename, "Attachment 3"]);
+
+		chooseSort("name");
+		expect(names()).toEqual([visibleFilename, "Attachment 1", "Attachment 3"]);
+		fireEvent.click(button(1));
+		await act(async () => {});
+		expect(request.mock.calls).toEqual([[0]]);
+	});
+
 	it("keeps downloads unavailable when the host supplies no download intent", () => {
 		render(createElement(MailAttachments, { attachments: [attachment()] }));
 		expect(screen.getByText("Attachment downloads are unavailable.")).toBeDefined();
