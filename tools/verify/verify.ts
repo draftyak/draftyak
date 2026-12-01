@@ -20,7 +20,7 @@ import { resolveBiome, resolvePnpm, resolveTurbo, telemetryOff } from "./lib/too
 const here = import.meta.dirname;
 const root = path.resolve(here, "..", "..");
 const usage = [
-	"usage: pnpm verify [--profile <name>] [--list]",
+	"usage: pnpm verify [--profile <name>] [--list] [-h | --help]",
 	"       node tools/verify/verify.ts --profile docs   (before pnpm install)",
 ].join("\n");
 
