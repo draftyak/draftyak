@@ -50,6 +50,13 @@ describe("offline performance sample summary", () => {
 		expect(result.stderr).toContain("input exceeds 32 MiB");
 	});
 
+	it("reports the sample count limit for an oversized batch of short durations", () => {
+		const result = run(`[${"0,".repeat(1_000_000)}0]`);
+		expect(result.status).toBe(2);
+		expect(result.stdout).toBe("");
+		expect(result.stderr).toContain("at most 1000000 samples");
+	});
+
 	it("prints help without requiring samples and rejects unknown arguments", () => {
 		const help = run("", "--", "--help");
 		expect(help.status).toBe(0);

@@ -1,4 +1,4 @@
-import { summarizePerformanceSamples } from "./performance.ts";
+import { MAX_PERFORMANCE_SAMPLES, summarizePerformanceSamples } from "./performance.ts";
 
 const usage = [
 	"Usage: pnpm --dir tools/launch-checks --silent run performance:samples",
@@ -31,6 +31,12 @@ async function main(argv: readonly string[]): Promise<number> {
 		}
 		const samples: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
 		if (!Array.isArray(samples)) throw new TypeError();
+		if (samples.length > MAX_PERFORMANCE_SAMPLES) {
+			console.error(
+				`performance:samples: at most ${MAX_PERFORMANCE_SAMPLES} samples are supported`,
+			);
+			return 2;
+		}
 		const summary = summarizePerformanceSamples(samples);
 		console.log(JSON.stringify(summary));
 		return summary.strictlyBelowBudget ? 0 : 1;
