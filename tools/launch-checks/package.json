@@ -5,6 +5,7 @@
   "scripts": {
     "metadata": "node src/metadata-cli.ts ../..",
     "community": "node src/community-cli.ts ../..",
+    "issues": "node src/issues-cli.ts",
     "performance:samples": "node src/performance-samples-cli.ts",
     "typecheck": "tsc -b",
     "test": "vitest run"
