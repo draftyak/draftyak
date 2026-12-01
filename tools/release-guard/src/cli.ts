@@ -38,14 +38,14 @@ export async function main(argv: readonly string[]): Promise<number> {
 		const input = localPath(values.manifest);
 		const root = localPath(values.root);
 		const repo = localPath(values.repo ?? defaultRepo);
-		const report = await guardRelease(
-			JSON.parse(read(path.dirname(input), path.basename(input)).toString("utf8")),
-			{
-				root,
-				repo,
-				scope: values.scope,
-			},
-		);
+		const manifestText = read(path.dirname(input), path.basename(input)).toString("utf8");
+		let manifest: unknown;
+		try {
+			manifest = JSON.parse(manifestText);
+		} catch {
+			throw new Error("invalid release manifest JSON");
+		}
+		const report = await guardRelease(manifest, { root, repo, scope: values.scope });
 		if (values.json) console.log(JSON.stringify(report, null, 2));
 		else {
 			for (const warning of report.warnings ?? [])
