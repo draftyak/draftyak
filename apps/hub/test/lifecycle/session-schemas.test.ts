@@ -227,6 +227,15 @@ describe("native component schemas in an unlocked session", () => {
 				expectSchemas(recovered.store);
 				recovered.store.read((db) => recovered.audit.verify(db));
 				expect(recovered.hubId).toBe(recovered.identity.hubId);
+				expect(recovered.store.read((db) => db.get(PENDING_IDENTITY))).toEqual({
+					transport: 0,
+					signing: 0,
+					certificate: 0,
+				});
+				const identity = [recovered.hubId, recovered.hid, recovered.identity.certificate];
+				await recovered.close();
+				const reopened = await f.open();
+				expect([reopened.hubId, reopened.hid, reopened.identity.certificate]).toEqual(identity);
 			} finally {
 				spy.mockRestore();
 				if (failedStore) closeStore.call(failedStore);
