@@ -186,6 +186,10 @@ function taskCheckboxes(source: string): string[] {
 	return checkboxes;
 }
 
+function compareCodeUnits(left: string, right: string): number {
+	return left < right ? -1 : left > right ? 1 : 0;
+}
+
 export function checkMetadata(input: MetadataInputs): MetadataProblem[] {
 	const problems: MetadataProblem[] = [];
 	const report = (file: string, rule: string): void => {
@@ -362,5 +366,7 @@ export function checkMetadata(input: MetadataInputs): MetadataProblem[] {
 		["channel guide", /adding a channel/i],
 	] as const)
 		if (!pattern.test(input.contributing)) report("CONTRIBUTING.md", `missing ${name} guidance`);
-	return problems.sort((a, b) => a.file.localeCompare(b.file) || a.rule.localeCompare(b.rule));
+	return problems.sort(
+		(a, b) => compareCodeUnits(a.file, b.file) || compareCodeUnits(a.rule, b.rule),
+	);
 }
