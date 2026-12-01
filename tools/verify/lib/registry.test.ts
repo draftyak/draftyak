@@ -2,14 +2,14 @@ import { mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { loadProfiles, loadSteps } from "./registry.ts";
+import { loadProfiles, loadSteps, type Step } from "./registry.ts";
 
 const here = path.resolve(import.meta.dirname, "..");
 const steps = await loadSteps(path.join(here, "steps"));
 const profiles = await loadProfiles(path.join(here, "profiles"));
 
-function selected(profile: string, among: readonly string[]): string[] {
-	const chosen = profiles.find((candidate) => candidate.name === profile)?.select(steps) ?? [];
+function selected(profile: string, among: readonly string[], from = steps): string[] {
+	const chosen = profiles.find((candidate) => candidate.name === profile)?.select(from) ?? [];
 	return chosen.map((step) => step.name).filter((name) => among.includes(name));
 }
 
@@ -38,6 +38,18 @@ describe("steps and profiles", () => {
 	it("runs lint, typecheck, test and build in that order by default", () => {
 		const expected = ["lint", "typecheck", "test", "build"];
 		expect(selected("default", expected)).toEqual(expected);
+	});
+
+	it.each(["default", "m0"])("breaks ties in %s by name, not by the host's locale", (profile) => {
+		const tied = ["b", "a", "Z"].map(
+			(name): Step => ({
+				name,
+				order: 10,
+				profiles: ["default"],
+				run: async () => ({ status: "passed" }),
+			}),
+		);
+		expect(selected(profile, ["Z", "a", "b"], tied)).toEqual(["Z", "a", "b"]);
 	});
 
 	it("leaves build out of the cheap profile", () => {
