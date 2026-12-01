@@ -4,7 +4,11 @@ import path from "node:path";
 export function removeFixture(target: string, parent: string, prefix: string): void {
 	const root = path.resolve(parent);
 	const resolved = path.resolve(target);
-	if (path.dirname(resolved) !== root || !path.basename(resolved).startsWith(prefix)) {
+	if (
+		prefix.length === 0 ||
+		path.dirname(resolved) !== root ||
+		!path.basename(resolved).startsWith(prefix)
+	) {
 		throw new Error("Unsafe packaging fixture cleanup path");
 	}
 	const stat = lstatSync(resolved);

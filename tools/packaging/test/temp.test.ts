@@ -17,6 +17,7 @@ it("refuses parent and prefix escapes without deleting their contents", () => {
 	try {
 		expect(() => removeFixture(root, root, "draftyak-portable-cleanup-")).toThrow("cleanup path");
 		expect(() => removeFixture(root, os.tmpdir(), "unrelated-")).toThrow("cleanup path");
+		expect(() => removeFixture(root, os.tmpdir(), "")).toThrow("cleanup path");
 		expect(existsSync(kept)).toBe(true);
 	} finally {
 		removeFixture(root, os.tmpdir(), "draftyak-portable-cleanup-");
