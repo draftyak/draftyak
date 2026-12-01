@@ -61,11 +61,13 @@ interface Binding {
 	readonly callback: AttachmentDownloadIntent | undefined;
 }
 
+const attachmentNameOrder = new Intl.Collator(undefined, { numeric: true });
+
 function compareNames(left: AttachmentRow, right: AttachmentRow): number {
 	if (!left.filename || !right.filename) {
 		return Number(!left.filename) - Number(!right.filename);
 	}
-	return left.filename.localeCompare(right.filename);
+	return attachmentNameOrder.compare(left.filename, right.filename);
 }
 
 /** Metadata comes from the real parser; the host owns actual incoming-byte lookup and saving. */
