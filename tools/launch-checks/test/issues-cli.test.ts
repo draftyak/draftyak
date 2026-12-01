@@ -104,3 +104,28 @@ test("unexpected arguments cannot turn the check into a public action", () => {
 		"pnpm --filter @draftyak/launch-checks --fail-if-no-match run issues",
 	);
 });
+
+test.each(["--help", "-h"])("prints %s without requiring repository input", (flag) => {
+	const root = mkdtempSync(path.join(tmpdir(), "draftyak-issue-help-"));
+	roots.push(root);
+	const result = run(root, flag);
+	expect(result.status, result.stderr).toBe(0);
+	expect(result.stdout).toContain(
+		"usage: pnpm --filter @draftyak/launch-checks --fail-if-no-match run issues",
+	);
+	expect(result.stderr).toBe("");
+	expect(result.stdout).not.toContain("0 problems");
+	expect(result.stdout).not.toContain("0 findings");
+	expect(result.stdout).not.toContain("Committed issue-draft structure and labels");
+});
+
+test("rejects help mixed with an unknown argument", () => {
+	const root = mkdtempSync(path.join(tmpdir(), "draftyak-issue-help-"));
+	roots.push(root);
+	const result = run(root, "--help", "--unexpected-argument");
+	expect(result.status).toBe(2);
+	expect(result.stderr).toContain(
+		"usage: pnpm --filter @draftyak/launch-checks --fail-if-no-match run issues",
+	);
+	expect(result.stdout).toBe("");
+});
