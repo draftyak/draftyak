@@ -274,16 +274,16 @@ export function validatePerformanceCorpusJsonl(chunks: Iterable<string>): Perfor
 
 function snapshotSamples(samples: readonly number[]): number[] {
 	if (types.isProxy(samples) || !Array.isArray(samples)) samplesInvalid();
-	const properties = Object.getOwnPropertyDescriptors(samples);
 	const length: unknown = Object.getOwnPropertyDescriptor(samples, "length")?.value;
 	if (
 		typeof length !== "number" ||
 		!Number.isSafeInteger(length) ||
 		length < 1 ||
-		length > MAX_PERFORMANCE_SAMPLES ||
-		Reflect.ownKeys(properties).length !== length + 1
+		length > MAX_PERFORMANCE_SAMPLES
 	)
 		samplesInvalid();
+	const properties = Object.getOwnPropertyDescriptors(samples);
+	if (Reflect.ownKeys(properties).length !== length + 1) samplesInvalid();
 	const copy: number[] = [];
 	for (let index = 0; index < length; index++) {
 		const property = properties[String(index)];

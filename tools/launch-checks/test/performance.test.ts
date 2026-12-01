@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	generatePerformanceCorpusJsonl,
 	MAX_PERFORMANCE_RECORD_BYTES,
@@ -326,7 +326,6 @@ describe("pure nearest-rank latency arithmetic", () => {
 		["missing", [undefined]],
 		["sparse", Array(2)],
 		["nonarray", { 0: 1, length: 1 }],
-		["oversized", Array(MAX_PERFORMANCE_SAMPLES + 1)],
 	];
 	it.each(invalid)("refuses %s samples with a fixed error", (_label, values) => {
 		expect(
@@ -335,6 +334,19 @@ describe("pure nearest-rank latency arithmetic", () => {
 				"PERFORMANCE_SAMPLES_INVALID",
 			),
 		).toBe(true);
+	});
+
+	it("refuses an oversized sample array before enumerating its properties", () => {
+		const samples = Array<number>(MAX_PERFORMANCE_SAMPLES + 1);
+		const descriptors = vi.spyOn(Object, "getOwnPropertyDescriptors");
+		try {
+			expect(
+				refuses(() => summarizePerformanceSamples(samples), "PERFORMANCE_SAMPLES_INVALID"),
+			).toBe(true);
+			expect(descriptors.mock.calls.some(([input]) => input === samples)).toBe(false);
+		} finally {
+			descriptors.mockRestore();
+		}
 	});
 
 	it("refuses accessor samples without invoking them", () => {
