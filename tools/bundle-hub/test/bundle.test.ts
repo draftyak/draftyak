@@ -219,6 +219,34 @@ describe("bundle-hub candidate staging", () => {
 			}
 		},
 	);
+	it.each([
+		{ platform: "win", arch: "x64", binding: "win32-x64" },
+		{ platform: "darwin", arch: "arm64", binding: "darwin-arm64" },
+		{ platform: "linux", arch: "x64", binding: "linux-x64" },
+	])(
+		"requires string target fields for a $platform-$arch desktop snapshot",
+		({ platform, arch, binding }) => {
+			const f = fixture();
+			const hub = payload(path.join(f.root, "desktop-input"), {
+				"hub.mjs": "export {};",
+				"web/index.html": "html",
+				[`native/${binding}.node`]: "native",
+				...hubMigrationFixture(),
+			});
+			const spec = { ...f.spec, profile: "desktop-snapshot", cli: undefined, hub };
+			expect(parseSpec({ ...spec, target: { platform, arch } }, f.root).target).toEqual({
+				platform,
+				arch,
+			});
+			for (const target of [
+				{ platform: [platform], arch },
+				{ platform, arch: [arch] },
+			]) {
+				expect(() => parseSpec({ ...spec, target }, f.root)).toThrow("unsupported target");
+			}
+		},
+	);
+
 	it("rejects unknown profiles and invented CLI/Python completion in a desktop snapshot", () => {
 		const f = fixture();
 		expect(() => parseSpec({ ...f.spec, profile: "release-approved" }, f.root)).toThrow(
