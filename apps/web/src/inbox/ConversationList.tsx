@@ -116,7 +116,7 @@ export function ConversationList({
 	}, [focusTarget, focusedId, rows]);
 
 	const moveFocus = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
-		if (event.altKey || event.ctrlKey || event.metaKey || !rows?.length) return;
+		if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !rows?.length) return;
 		let next: number;
 		switch (event.key) {
 			case "ArrowDown":
