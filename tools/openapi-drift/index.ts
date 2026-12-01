@@ -84,7 +84,7 @@ async function readBounded(
 		try {
 			const opened = await file.stat({ bigint: true });
 			if (!opened.isFile() || !unchanged(before, opened)) return fail(code);
-			const bytes = Buffer.allocUnsafe(limit + 1);
+			const bytes = Buffer.allocUnsafe(Number(opened.size) + 1);
 			let length = 0;
 			while (length < bytes.length) {
 				const result = await file.read(bytes, length, bytes.length - length, length);
