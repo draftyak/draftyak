@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import { type ReactElement, useCallback, useLayoutEffect, useRef } from "react";
 import type { EventSessionState } from "../platform/event-session.ts";
 
 export interface LiveUpdatesStatusProps {
@@ -73,27 +73,49 @@ function retryIntent(retry: LiveUpdatesStatusProps["retry"]): void {
 /** Presents one actual session's connection and refresh state without exposing its cursor. */
 export function LiveUpdatesStatus({ state, retry }: LiveUpdatesStatusProps): ReactElement {
 	const connectionStatus = state.connection.status;
-	if (connectionStatus === "closed" || state.refresh.status === "closed") {
+	const closed = connectionStatus === "closed" || state.refresh.status === "closed";
+	const canRetry =
+		!closed &&
+		(connectionStatus === "waiting" ||
+			connectionStatus === "unavailable" ||
+			state.refresh.status === "unavailable");
+	const connectionStatusElement = useRef<HTMLParagraphElement>(null);
+	const restoreRetryFocus = useRef(false);
+	const retryRef = useCallback((button: HTMLButtonElement | null) => {
+		if (button === null) return;
+		return () => {
+			restoreRetryFocus.current = button.ownerDocument.activeElement === button;
+		};
+	}, []);
+	useLayoutEffect(() => {
+		if (canRetry || !restoreRetryFocus.current) return;
+		restoreRetryFocus.current = false;
+		const status = connectionStatusElement.current;
+		if (status && status.ownerDocument.activeElement === status.ownerDocument.body) status.focus();
+	}, [canRetry]);
+	if (closed) {
 		return (
 			<section aria-label="Live updates">
-				<p role="status">Live updates closed.</p>
+				<p ref={connectionStatusElement} role="status" tabIndex={-1}>
+					Live updates closed.
+				</p>
 			</section>
 		);
 	}
-	const canRetry =
-		state.connection.status === "waiting" ||
-		state.connection.status === "unavailable" ||
-		state.refresh.status === "unavailable";
 	return (
 		<section aria-label="Live updates">
-			<p role={state.connection.status === "unavailable" ? "alert" : "status"}>
+			<p
+				ref={connectionStatusElement}
+				role={connectionStatus === "unavailable" ? "alert" : "status"}
+				tabIndex={-1}
+			>
 				{connectionText(state)}
 			</p>
 			<p role={state.refresh.status === "unavailable" ? "alert" : "status"}>
 				{freshnessText(state)}
 			</p>
 			{canRetry && (
-				<button type="button" onClick={() => retryIntent(retry)}>
+				<button ref={retryRef} type="button" onClick={() => retryIntent(retry)}>
 					Retry updates
 				</button>
 			)}
