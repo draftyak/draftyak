@@ -220,7 +220,8 @@ function MessageMetadata({ message }: { readonly message: Message }): ReactEleme
 								JSON.stringify([attachment.filename, attachment.size]),
 							).map(({ key, value: attachment }) => (
 								<li key={key}>
-									<bdi>{attachment.filename.text}</bdi> ({attachment.size} bytes)
+									<bdi>{attachment.filename.text}</bdi> ({attachment.size}{" "}
+									{attachment.size === 1 ? "byte" : "bytes"})
 									{attachment.filename.truncated && " — filename truncated"}
 								</li>
 							))}
