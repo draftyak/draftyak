@@ -86,7 +86,18 @@ export function repeated(entry: Entry, count: number): Buffer {
 export function afterData(data: Buffer, archive: Buffer, counted: boolean): Buffer {
 	const whole = Buffer.concat([data, archive]);
 	if (!counted) return whole;
-	const end = whole.length - 22;
+	let end = archive.length - 22;
+	const earliest = Math.max(0, end - 0xffff);
+	while (
+		end >= earliest &&
+		(archive.readUInt32LE(end) !== 0x06054b50 ||
+			end + 22 + archive.readUInt16LE(end + 20) !== archive.length ||
+			archive.readUInt32LE(end + 12) + archive.readUInt32LE(end + 16) !== end)
+	) {
+		end--;
+	}
+	if (end < earliest) throw new Error("ZIP fixture end record missing");
+	end += data.length;
 	let at = whole.readUInt32LE(end + 16) + data.length;
 	whole.writeUInt32LE(at, end + 16);
 	for (let index = 0; index < whole.readUInt16LE(end + 10); index++) {
