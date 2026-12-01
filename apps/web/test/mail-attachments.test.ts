@@ -55,6 +55,17 @@ describe("MailAttachments", () => {
 		expect(buttons()[0]?.disabled).toBe(true);
 	});
 
+	it("uses the singular size label only for a one-byte attachment", () => {
+		render(
+			createElement(MailAttachments, {
+				attachments: [attachment({ size: 0 }), attachment({ size: 1 }), attachment({ size: 7 })],
+			}),
+		);
+		expect(screen.getByText("text/plain · 0 bytes")).toBeTruthy();
+		expect(screen.getByText("text/plain · 1 byte")).toBeTruthy();
+		expect(screen.getByText("text/plain · 7 bytes")).toBeTruthy();
+	});
+
 	it("passes only the zero-based attachment index after an explicit user action", async () => {
 		const request = vi.fn<(index: number) => void>();
 		render(
