@@ -107,6 +107,45 @@ describe("event session", () => {
 		expect(at(streams, 1).request).toEqual({ after: "DYTEST-committed" });
 	});
 
+	it("ignores callbacks from a retired stream after its replacement becomes current", async () => {
+		const { session, streams, refreshes, notifications } = fixture();
+		session.start();
+		const retired = at(streams, 0);
+		retired.receive(ready("DYTEST-retired"));
+		at(refreshes, 0).resolve();
+		await flush();
+		retired.resolve();
+		await flush();
+
+		await vi.advanceTimersByTimeAsync(250);
+		const current = at(streams, 1);
+		expect(current.request).toEqual({ after: "DYTEST-retired" });
+		current.receive(ready("DYTEST-current"));
+		at(refreshes, 1).resolve();
+		await flush();
+		const settled = session.getState();
+		const notices = notifications.length;
+		expect(settled.refresh).toEqual({ status: "current", cursor: "DYTEST-current" });
+
+		retired.receive(ready("DYTEST-late-ready"));
+		retired.receive(event("DYTEST-late-event"));
+		retired.receive(EventFrame.parse({ type: "reset", reason: "resync_required" }));
+		await flush();
+		expect(session.getState()).toBe(settled);
+		expect(notifications).toHaveLength(notices);
+		expect(streams).toHaveLength(2);
+		expect(refreshes).toHaveLength(2);
+		expect(current.signal.aborted).toBe(false);
+
+		current.receive(event("DYTEST-next-current"));
+		at(refreshes, 2).resolve();
+		await flush();
+		expect(session.getState().refresh).toEqual({
+			status: "current",
+			cursor: "DYTEST-next-current",
+		});
+	});
+
 	it("retries failed data refresh without replacing a healthy event stream", async () => {
 		const { session, streams, refreshes, events } = fixture();
 		session.start();
