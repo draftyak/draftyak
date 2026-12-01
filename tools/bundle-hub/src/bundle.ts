@@ -162,10 +162,10 @@ export function parseSpec(value: unknown, base: string): BundleSpec {
 	if (!/^\d+\.\d+\.\d+(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?$/.test(version)) {
 		throw new Error("bundle spec: invalid release version");
 	}
-	const target = object(row.target, ["platform", "arch"], "target");
+	const { platform, arch } = object(row.target, ["platform", "arch"], "target");
 	if (
-		!["win", "linux", "darwin"].includes(String(target.platform)) ||
-		!["x64", "arm64"].includes(String(target.arch))
+		(platform !== "win" && platform !== "linux" && platform !== "darwin") ||
+		(arch !== "x64" && arch !== "arm64")
 	) {
 		throw new Error("bundle spec: unsupported target");
 	}
@@ -198,10 +198,7 @@ export function parseSpec(value: unknown, base: string): BundleSpec {
 		schemaVersion: 1,
 		...(row.profile === undefined ? {} : { profile: "desktop-snapshot" as const }),
 		version,
-		target: {
-			platform: target.platform as BundleSpec["target"]["platform"],
-			arch: target.arch as BundleSpec["target"]["arch"],
-		},
+		target: { platform, arch },
 		hub: payload(row.hub, "hub"),
 		...(row.cli === undefined ? {} : { cli: payload(row.cli, "cli") }),
 		native: {
