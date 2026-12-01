@@ -12,6 +12,8 @@ import { loadCandidatePayloadInputs, main } from "../src/candidate-cli.ts";
 import { candidateFixture, closeCandidateFixtures } from "./helpers/candidate-fixture.ts";
 
 const fixtures = new Set<{ root: string; parent: string }>();
+const candidateUsage =
+	"usage: launch-candidate-payload <repository-root> <payload-root> <expected-descriptor.json> <win32-x64|darwin-arm64|linux-x64> <trusted-public-key.pem>";
 
 afterEach(async () => {
 	vi.restoreAllMocks();
@@ -233,12 +235,30 @@ test("verifies a genuinely finalized synthetic payload while keeping its output 
 	);
 });
 
-test("reports invalid arguments without reading candidate inputs", async () => {
+test.each([
+	{ args: ["--help"] },
+	{ args: ["-h"] },
+	{ args: ["--", "--help"] },
+	{ args: ["--", "-h"] },
+])("prints standalone help for $args without reading candidate inputs", async ({ args }) => {
 	const output = vi.spyOn(console, "log").mockImplementation(() => {});
 	const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-	expect(await main(["--publish"])).toBe(2);
+	expect(await main(args)).toBe(0);
+	expect(output).toHaveBeenCalledExactlyOnceWith(candidateUsage);
+	expect(errors).not.toHaveBeenCalled();
+});
+
+test.each([
+	{ args: ["--publish"] },
+	{ args: ["--help", "DYTEST-extra-input"] },
+	{ args: ["--", "-h", "DYTEST-extra-input"] },
+])("reports invalid arguments $args without reading candidate inputs", async ({ args }) => {
+	const output = vi.spyOn(console, "log").mockImplementation(() => {});
+	const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+	expect(await main(args)).toBe(2);
 	expect(output).not.toHaveBeenCalled();
-	expect(errors).toHaveBeenCalledWith(
-		"launch candidate payload: missing, unsafe or invalid comparison input",
-	);
+	expect(errors.mock.calls).toEqual([
+		[candidateUsage],
+		["launch candidate payload: missing, unsafe or invalid comparison input"],
+	]);
 });
