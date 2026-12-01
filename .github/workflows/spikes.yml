@@ -225,7 +225,11 @@ jobs:
           STARTED: ${{ steps.start.outputs.at }}
           RUNNER: ${{ matrix.os }}
         run: |
-          minutes=$(( ($(date +%s) - STARTED + 59) / 60 ))
-          line="about $minutes min of elapsed runner time on $RUNNER, counted from the first step"
+          if [ -z "$STARTED" ]; then
+            line="Elapsed runner time unavailable on $RUNNER: the first step did not record a start time"
+          else
+            minutes=$(( ($(date +%s) - STARTED + 59) / 60 ))
+            line="about $minutes min of elapsed runner time on $RUNNER, counted from the first step"
+          fi
           echo "$line"
           printf '### Elapsed runner time\n\n%s\n' "$line" >> "$GITHUB_STEP_SUMMARY"
