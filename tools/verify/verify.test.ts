@@ -86,6 +86,13 @@ async function verify(argv: string[], at: Dirs = dirs): Promise<{ code: number; 
 }
 
 describe("verify", () => {
+	it.each(["-h", "--help"])("advertises %s without loading a registry", async (flag) => {
+		const missing = path.join(tmp, "help-does-not-load-this");
+		const result = await verify([flag], { steps: missing, profiles: missing });
+		expect(result.code).toBe(0);
+		expect(result.lines[0]).toContain("[-h | --help]");
+	});
+
 	it.each([
 		[["--profile", "ok"], 0, "verify: 1/1 steps passed"],
 		[["--profile", "all"], 1, "verify: 1/2 steps passed"],
