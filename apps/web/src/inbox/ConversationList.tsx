@@ -241,6 +241,22 @@ export function ConversationList({
 								setFocusTarget(null);
 							}}
 							onChange={(event) => updateQuery(event.currentTarget.value)}
+							onKeyDown={(event) => {
+								if (
+									event.defaultPrevented ||
+									event.key !== "Escape" ||
+									event.altKey ||
+									event.ctrlKey ||
+									event.metaKey ||
+									event.shiftKey ||
+									event.nativeEvent.isComposing ||
+									query === ""
+								)
+									return;
+								event.preventDefault();
+								event.stopPropagation();
+								updateQuery("");
+							}}
 						/>
 						{query !== "" && (
 							<button

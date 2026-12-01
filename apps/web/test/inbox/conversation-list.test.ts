@@ -300,6 +300,185 @@ describe("loaded conversation filtering", () => {
 		expect(retry).not.toHaveBeenCalled();
 	});
 
+	it.each(["Planning", "no matching loaded title"])(
+		"clears %s on Escape without selecting or changing loaded row state",
+		(query) => {
+			const parentKeyDown = vi.fn();
+			const selectConversation = vi.fn();
+			const retry = vi.fn();
+			const items = [email({ subject: text("Planning") }), chat({ name: text("Support Group") })];
+			const initialRows = items.map(({ id, read }) => ({ id, read }));
+			render(
+				createElement(
+					"div",
+					{ onKeyDown: parentKeyDown },
+					view({
+						data: { status: "ready", items },
+						selectedConversationId: id(2),
+						intents: { selectConversation, retry },
+					}),
+				),
+			);
+			const search = filterInput();
+			search.focus();
+			filterBy(query);
+			expect(search.value).toBe(query);
+			expect(document.activeElement).toBe(search);
+			expect(screen.queryByText("Support Group", { exact: true })).toBeNull();
+			const escape = new KeyboardEvent("keydown", {
+				key: "Escape",
+				bubbles: true,
+				cancelable: true,
+			});
+			fireEvent(search, escape);
+
+			expect(escape.defaultPrevented).toBe(true);
+			expect(parentKeyDown).not.toHaveBeenCalled();
+			expect(filterInput()).toBe(search);
+			expect(search.value).toBe("");
+			expect(document.activeElement).toBe(search);
+			expect(screen.queryByRole("button", { name: "Clear filter" })).toBeNull();
+			expect(rows()).toHaveLength(2);
+			const planning = screen.getByText("Planning", { exact: true }).closest("button");
+			const support = screen.getByText("Support Group", { exact: true }).closest("button");
+			if (planning === null || support === null)
+				throw new Error("Expected the restored loaded conversation controls");
+			expect(planning.getAttribute("aria-current")).toBeNull();
+			expect(support.getAttribute("aria-current")).toBe("true");
+			expect(within(planning).getByText("Unread", { exact: true })).toBeDefined();
+			expect(within(support).getByText("Read", { exact: true })).toBeDefined();
+			expect(items.map(({ id, read }) => ({ id, read }))).toEqual(initialRows);
+			expect(selectConversation).not.toHaveBeenCalled();
+			expect(retry).not.toHaveBeenCalled();
+
+			fireEvent.click(planning);
+			fireEvent.click(support);
+			expect(selectConversation.mock.calls).toEqual([[id(1)], [id(2)]]);
+		},
+	);
+
+	it.each(["isComposing", "altKey", "ctrlKey", "metaKey", "shiftKey"] as const)(
+		"leaves %s Escape unconsumed in a nonempty filter",
+		(flag) => {
+			const parentKeyDown = vi.fn();
+			const selectConversation = vi.fn();
+			const retry = vi.fn();
+			render(
+				createElement(
+					"div",
+					{ onKeyDown: parentKeyDown },
+					view({ intents: { selectConversation, retry } }),
+				),
+			);
+			filterBy("A real subject");
+			const search = filterInput();
+			search.focus();
+			const escape = new KeyboardEvent("keydown", {
+				key: "Escape",
+				bubbles: true,
+				cancelable: true,
+				[flag]: true,
+			});
+			expect(escape[flag]).toBe(true);
+			fireEvent(search, escape);
+
+			expect(escape.defaultPrevented).toBe(false);
+			expect(parentKeyDown).toHaveBeenCalledTimes(1);
+			expect(search.value).toBe("A real subject");
+			expect(document.activeElement).toBe(search);
+			expect(rows()).toHaveLength(1);
+			expect(selectConversation).not.toHaveBeenCalled();
+			expect(retry).not.toHaveBeenCalled();
+		},
+	);
+
+	it("leaves an already prevented Escape unchanged in a nonempty filter", () => {
+		const parentKeyDown = vi.fn();
+		const selectConversation = vi.fn();
+		const retry = vi.fn();
+		render(
+			createElement(
+				"div",
+				{ onKeyDown: parentKeyDown },
+				view({ intents: { selectConversation, retry } }),
+			),
+		);
+		filterBy("A real subject");
+		const search = filterInput();
+		search.focus();
+		const escape = new KeyboardEvent("keydown", {
+			key: "Escape",
+			bubbles: true,
+			cancelable: true,
+		});
+		escape.preventDefault();
+		expect(escape.defaultPrevented).toBe(true);
+		fireEvent(search, escape);
+
+		expect(escape.defaultPrevented).toBe(true);
+		expect(parentKeyDown).toHaveBeenCalledTimes(1);
+		expect(search.value).toBe("A real subject");
+		expect(document.activeElement).toBe(search);
+		expect(rows()).toHaveLength(1);
+		expect(selectConversation).not.toHaveBeenCalled();
+		expect(retry).not.toHaveBeenCalled();
+	});
+
+	it("leaves Escape unconsumed when the filter is empty", () => {
+		const parentKeyDown = vi.fn();
+		const selectConversation = vi.fn();
+		const retry = vi.fn();
+		render(
+			createElement(
+				"div",
+				{ onKeyDown: parentKeyDown },
+				view({ intents: { selectConversation, retry } }),
+			),
+		);
+		const search = filterInput();
+		search.focus();
+		const escape = new KeyboardEvent("keydown", {
+			key: "Escape",
+			bubbles: true,
+			cancelable: true,
+		});
+		fireEvent(search, escape);
+
+		expect(escape.defaultPrevented).toBe(false);
+		expect(parentKeyDown).toHaveBeenCalledTimes(1);
+		expect(search.value).toBe("");
+		expect(document.activeElement).toBe(search);
+		expect(rows()).toHaveLength(1);
+		expect(selectConversation).not.toHaveBeenCalled();
+		expect(retry).not.toHaveBeenCalled();
+	});
+
+	it.each(["Enter", "ArrowDown"])("leaves %s unconsumed in a nonempty filter", (key) => {
+		const parentKeyDown = vi.fn();
+		const selectConversation = vi.fn();
+		const retry = vi.fn();
+		render(
+			createElement(
+				"div",
+				{ onKeyDown: parentKeyDown },
+				view({ intents: { selectConversation, retry } }),
+			),
+		);
+		filterBy("A real subject");
+		const search = filterInput();
+		search.focus();
+		const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+		fireEvent(search, event);
+
+		expect(event.defaultPrevented).toBe(false);
+		expect(parentKeyDown).toHaveBeenCalledTimes(1);
+		expect(search.value).toBe("A real subject");
+		expect(document.activeElement).toBe(search);
+		expect(rows()).toHaveLength(1);
+		expect(selectConversation).not.toHaveBeenCalled();
+		expect(retry).not.toHaveBeenCalled();
+	});
+
 	it("shows a no-match reset and restores selected and unread rows when cleared", () => {
 		const selectConversation = vi.fn();
 		const retry = vi.fn();
