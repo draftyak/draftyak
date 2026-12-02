@@ -376,6 +376,54 @@ describe("actual Slack renderer through a bounded in-memory wire fixture and cla
 		expect(fake.remaining()).toBe(1);
 		expect(fake.recorder.takeRequests()).toHaveLength(2);
 	});
+	it.each([
+		{ name: "exactly at the approved deadline", remainingMs: 4_000, retryable: true },
+		{ name: "one millisecond outside the approved window", remainingMs: 3_999, retryable: false },
+	])("honors a dated wire Retry-After $name", async ({ remainingMs, retryable }) => {
+		const retryAt = now + 4_000;
+		const deliverBy = now + remainingMs;
+		const request = renderSlackRequest(base);
+		const fake = make([
+			{
+				kind: "response",
+				channelId: CHANNEL,
+				status: 429,
+				body: '{"ok":false,"error":"ratelimited"}',
+				retryAfter: new Date(retryAt).toUTCString(),
+			},
+			sent,
+		]);
+
+		const response = await post(fake, request);
+		expect(response.status).toBe(429);
+		const decision = classified(await observe(response), deliverBy);
+		expect(decision).toEqual(
+			retryable
+				? { state: "RETRY_WAIT", notBefore: retryAt, reason: "rate_limited" }
+				: { state: "NEEDS_REAPPROVAL", reason: "missed" },
+		);
+		expect(fake.captured()).toEqual([]);
+		expect(fake.remaining()).toBe(1);
+
+		if (decision.state === "RETRY_WAIT") {
+			const retry = await post(fake, request);
+			expect(
+				classifySlackSend({
+					channelId: CHANNEL,
+					now: decision.notBefore,
+					deliverBy,
+					retryAttempt: 1,
+					observation: await observe(retry),
+				}),
+			).toMatchObject({ state: "SENT", channelId: CHANNEL });
+		}
+		expect(fake.captured().map(({ bodySha256 }) => bodySha256)).toEqual(
+			retryable ? [request.bodySha256] : [],
+		);
+		expect(fake.recorder.takeRequests().map(({ bodySha256 }) => bodySha256)).toEqual(
+			retryable ? [request.bodySha256, request.bodySha256] : [request.bodySha256],
+		);
+	});
 	it("binds concurrent commits to distinct next policies rather than reusing a captured policy", async () => {
 		const fake = make([sent, { ...sent, reply: "body-lost" }]);
 		const responses = await Promise.all([post(fake), post(fake)]);
