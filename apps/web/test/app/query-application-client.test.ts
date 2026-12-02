@@ -2,7 +2,10 @@
 // Fetch and abort fixtures must share the same Node EventTarget realm.
 import { type ApiTransport, createApiClient } from "@draftyak/client";
 import { expect, it, vi } from "vitest";
-import { createQueryApplicationClient } from "../../src/app/query-application-client.ts";
+import {
+	ApplicationQueryError,
+	createQueryApplicationClient,
+} from "../../src/app/query-application-client.ts";
 
 function settings(zone: string) {
 	return { zone, workingHours: { days: ["mon"], start: "09:00", end: "17:00" } };
@@ -62,6 +65,21 @@ it("submits a settings mutation once and preserves the actual client failure", a
 		);
 	} finally {
 		await query.close();
+	}
+});
+
+it("refuses a queued settings write when the client closes before dispatch", async () => {
+	const fetch = vi.fn(async () => json(settings("UTC")));
+	const query = createQueryApplicationClient(client({ fetch }));
+	const mutation = query.putOwnerSettings(settings("UTC"));
+	const closing = query.close();
+
+	try {
+		await expect(mutation).rejects.toBeInstanceOf(ApplicationQueryError);
+		await closing;
+		expect(fetch).not.toHaveBeenCalled();
+	} finally {
+		await Promise.allSettled([mutation, closing]);
 	}
 });
 
