@@ -65,6 +65,12 @@ describe("strict schedule resolution and frozen minute display", () => {
 		expect(renderLocalWallTime(59_999, "UTC")).toBe("1970-01-01T00:00+00:00");
 		expect(resolveLocalTime("1970-01-01T00:00", "UTC")).toBe(0);
 	});
+	it("round trips a negative half-hour offset across the year boundary", () => {
+		const zone = "America/St_Johns";
+		const instant = Date.parse("2026-01-01T00:15:00Z");
+		expect(renderLocalWallTime(instant, zone)).toBe("2025-12-31T20:45-03:30");
+		expect(resolveLocalTime("2025-12-31T20:45", zone)).toBe(instant);
+	});
 	it("does not narrow the existing frozen Schedule scalar domain", () => {
 		expect(
 			Schedule.safeParse({
