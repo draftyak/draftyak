@@ -1,5 +1,5 @@
 import { createInMemory } from "@draftyak/plugin-testkit/in-memory";
-import { CHANNEL_V1, channelV1 } from "@draftyak/protocol/channel-v1";
+import { CHANNEL_V1, channelV1, SyncPage, SyncRequest } from "@draftyak/protocol/channel-v1";
 import { extensionDeclaration } from "@draftyak/protocol/extension";
 import { HostFetchParams } from "@draftyak/protocol/host-channel";
 import { memoryHost } from "@draftyak/sdk";
@@ -92,8 +92,9 @@ function mailbox(count: number, multiplePages = false) {
 					extensions: { [CHANNEL_V1]: extensionDeclaration(channelV1) },
 					tools: [
 						checkedTool("channel_sync", tool, (request, context) => {
-							if (request.mode === "delta") throw new Error("Unexpected delta request");
-							return syncGmailInitial(context, request);
+							const input = SyncRequest.parse(request);
+							if (input.mode === "delta") throw new Error("Unexpected delta request");
+							return syncGmailInitial(context, input);
 						}),
 					],
 				},
@@ -111,7 +112,7 @@ function mailbox(count: number, multiplePages = false) {
 	async function page(mode: Mode, cursor?: string) {
 		const answer = await call(mode, cursor);
 		expect(answer.isError).not.toBe(true);
-		return channelV1.tools.channel_sync.output.parse(answer.structuredContent);
+		return SyncPage.parse(answer.structuredContent);
 	}
 	return {
 		ids,
