@@ -102,6 +102,28 @@ describe("bundled Hub child stdio", () => {
 		expect(retire).toHaveBeenCalledTimes(1);
 	});
 
+	it("observes an error queued before an already-closed output delivers it", async () => {
+		const commands = new PassThrough();
+		const output = new Writable({
+			write: vi.fn(),
+			destroy(error, callback) {
+				callback(error);
+			},
+		});
+		output.destroy(new Error("controlled terminal output error"));
+		expect(output.closed).toBe(true);
+		expect(output.listenerCount("error")).toBe(0);
+
+		const retire = vi.fn(async () => {});
+		const start = vi.fn(async () => endpoint);
+		const result = await runBundledChildStdio({ start, retire }, commands, output);
+
+		expect(result).toEqual({ startupFailed: false, status: "control_failed" });
+		expect(retire).toHaveBeenCalledTimes(1);
+		expect(start).not.toHaveBeenCalled();
+		expect(output.listenerCount("error")).toBe(0);
+	});
+
 	it("does not start after the output is already closed", async () => {
 		const commands = new PassThrough();
 		const output = new Writable({ write: vi.fn() });

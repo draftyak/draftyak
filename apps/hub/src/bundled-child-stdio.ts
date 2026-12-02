@@ -26,8 +26,17 @@ export function runBundledChildStdio(
 	}
 
 	// The stream can emit error after its write callback reports a failure.
-	if (!replies.closed) {
-		replies.on("error", loseOutput);
+	replies.on("error", loseOutput);
+	let terminalEvents: Promise<void> | undefined;
+	if (replies.closed) {
+		// Node sets closed before delivering the queued terminal events.
+		terminalEvents = new Promise((resolve) => {
+			setImmediate(() => {
+				replies.off("error", loseOutput);
+				resolve();
+			});
+		});
+	} else {
 		replies.once("finish", loseOutput);
 		replies.once("close", () => {
 			loseOutput();
@@ -66,11 +75,13 @@ export function runBundledChildStdio(
 		});
 	}
 
-	return runBundledChildControl({
+	const result = runBundledChildControl({
 		start: () => lifetime.start(),
 		retire: () => lifetime.retire(),
 		commands,
 		writeReply,
 		replyFailure: failed.signal,
 	});
+	if (terminalEvents === undefined) return result;
+	return Promise.all([result, terminalEvents]).then(([outcome]) => outcome);
 }
