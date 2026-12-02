@@ -19,6 +19,7 @@ import {
 	verifySignature,
 } from "../../fetch-node/fetch-node.mjs";
 import { assertHubMigrations } from "./hub-migrations.ts";
+import { assertHubRelativeImports } from "./hub-module-closure.ts";
 import {
 	checkBytes,
 	digest,
@@ -381,6 +382,20 @@ export async function bundle(
 	const stage = mkdtempSync(path.join(parent, ".bundle-hub-"));
 	try {
 		copyPayload(spec.hub, stage, "hub");
+		const hubRows = new Map<string, FileRecord>(spec.hub.files.map((row) => [row.path, row]));
+		assertHubRelativeImports(
+			{
+				has: (name) => hubRows.has(name),
+				get: (name) => {
+					const row = hubRows.get(name);
+					if (!row) return undefined;
+					const bytes = regularBytes(path.join(stage, "hub", row.path));
+					checkBytes(row, bytes);
+					return bytes;
+				},
+			},
+			"hub.mjs",
+		);
 		if (spec.cli) {
 			copyPayload(spec.cli, stage, "cli");
 			assertCliModuleBoundary(regularBytes(path.join(stage, "cli/package.json"), 65_536));
