@@ -3,6 +3,7 @@ import { readdirSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
 import { deflateSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DatabaseObservation } from "../src/database-source.ts";
@@ -16,11 +17,48 @@ const network = vi.hoisted(() => ({
 }));
 const fileSystem = vi.hoisted(() => ({
 	statHook: undefined as ((filename: string) => Promise<void>) | undefined,
-	directoryNamesHook: undefined as ((directory: string, names: string[]) => string[]) | undefined,
+	directoryNamesHook: undefined as
+		| ((directory: string, names: string[]) => string[] | Promise<string[]>)
+		| undefined,
 	openHook: undefined as
 		| ((filename: string, open: () => Promise<fs.FileHandle>) => Promise<fs.FileHandle>)
 		| undefined,
 }));
+type DirectoryCache = {
+	entries: Map<
+		string,
+		{ names: number; characters: number; byFoldedName: ReadonlyMap<string, string | null> }
+	>;
+	names: number;
+	characters: number;
+};
+const directoryCache = vi.hoisted(() => ({ shared: undefined as DirectoryCache | undefined }));
+vi.mock("node:async_hooks", async (original) => {
+	const actual = await original<typeof import("node:async_hooks")>();
+	class TestAsyncLocalStorage<T> extends actual.AsyncLocalStorage<T> {
+		override run<R, Args extends unknown[]>(
+			store: T,
+			callback: (...args: Args) => R,
+			...args: Args
+		): R {
+			const shared = directoryCache.shared;
+			if (
+				shared &&
+				typeof store === "object" &&
+				store !== null &&
+				"entries" in store &&
+				store.entries instanceof Map &&
+				"names" in store &&
+				store.names === 0 &&
+				"characters" in store &&
+				store.characters === 0
+			)
+				return super.run(shared as unknown as T, callback, ...args);
+			return super.run(store, callback, ...args);
+		}
+	}
+	return { ...actual, AsyncLocalStorage: TestAsyncLocalStorage };
+});
 vi.mock("node:fs/promises", async (original) => {
 	const actual = await original<typeof import("node:fs/promises")>();
 	return {
@@ -156,13 +194,15 @@ function tree(entries: readonly { mode: string; name: string; id: string }[]): G
 		),
 	);
 }
-async function fixture(options: { body?: string; mode?: string } = {}) {
+async function fixture(options: { body?: string; mode?: string; advisoryCount?: number } = {}) {
 	const root = await fs.mkdtemp(path.join(base, ".database-source-test-"));
 	roots.push(root);
 	const blob = gitObject("blob", Buffer.from(options.body ?? "DYTEST opaque advisory\n"));
-	const child = tree([
-		{ mode: options.mode ?? "100644", name: "RUSTSEC-2099-0001.toml", id: blob.id },
-	]);
+	const names = Array.from(
+		{ length: options.advisoryCount ?? 1 },
+		(_, index) => `RUSTSEC-2099-${String(index + 1).padStart(4, "0")}.toml`,
+	);
+	const child = tree(names.map((name) => ({ mode: options.mode ?? "100644", name, id: blob.id })));
 	const top = tree([{ mode: "40000", name: "advisories", id: child.id }]);
 	const commit = gitObject(
 		"commit",
@@ -188,10 +228,15 @@ async function fixture(options: { body?: string; mode?: string } = {}) {
 	// Reading this repository's configuration would fail. Only the synthetic context is used.
 	await fs.writeFile(path.join(root, ".git/config"), "DYTEST invalid Git configuration\n");
 	await fs.mkdir(path.join(root, "advisories"));
-	const file = path.join(root, "advisories/RUSTSEC-2099-0001.toml");
-	await fs.writeFile(file, blob.bytes);
-	if (process.platform !== "win32") await fs.chmod(file, options.mode === "100755" ? 0o755 : 0o644);
-	return { root, file, commit, top, child, blob, objects };
+	const files = names.map((name) => path.join(root, "advisories", name));
+	const file = files[0];
+	if (!file) throw Error("DYTEST advisory fixture has no files");
+	for (const advisory of files) {
+		await fs.writeFile(advisory, blob.bytes);
+		if (process.platform !== "win32")
+			await fs.chmod(advisory, options.mode === "100755" ? 0o755 : 0o644);
+	}
+	return { root, file, files, commit, top, child, blob, objects };
 }
 function simulated(root: string, head: () => Promise<string>, clock = () => NOW) {
 	return databaseSourceTestInterface.create({ databaseRoot: root, head, clock });
@@ -217,6 +262,7 @@ afterEach(async () => {
 	fileSystem.statHook = undefined;
 	fileSystem.directoryNamesHook = undefined;
 	fileSystem.openHook = undefined;
+	directoryCache.shared = undefined;
 	vi.restoreAllMocks();
 	for (const root of roots.splice(0)) {
 		const resolved = await fs.realpath(root);
@@ -339,9 +385,10 @@ describe("fresh directory-name snapshots", () => {
 		expect(stableRun).toBeDefined();
 		await expect(stableRun).resolves.toBeUndefined();
 	});
-	it("keeps valid path checks working after a bounded cache must evict old directories", async () => {
-		const data = await fixture(),
-			files: string[] = [];
+	it("charges simultaneous misses once and never reinstalls an evicted hit", async () => {
+		const data = await fixture();
+		const target = path.dirname(data.file);
+		const files: string[] = [];
 		for (let index = 0; index < 130; index++) {
 			const directory = path.join(data.root, `DYTEST-${index}`);
 			await fs.mkdir(directory);
@@ -349,7 +396,79 @@ describe("fresh directory-name snapshots", () => {
 			await fs.writeFile(file, "DYTEST\n");
 			files.push(file);
 		}
-		await expect(databaseSourceTestInterface.checkedPaths(files)).resolves.toBeUndefined();
+		const cache: DirectoryCache = { entries: new Map(), names: 0, characters: 0 };
+		directoryCache.shared = cache;
+		const expectAccounted = () => {
+			let names = 0;
+			let characters = 0;
+			let storedNames = 0;
+			let storedCharacters = 0;
+			for (const entry of cache.entries.values()) {
+				names += entry.names;
+				characters += entry.characters;
+				storedNames += entry.byFoldedName.size;
+				for (const [folded, exact] of entry.byFoldedName)
+					storedCharacters += folded.length + (exact?.length ?? 0);
+			}
+			expect(cache.names).toBe(names);
+			expect(cache.characters).toBe(characters);
+			expect(cache.entries.size).toBeLessThanOrEqual(128);
+			expect(storedNames).toBeLessThanOrEqual(names);
+			expect(names).toBeLessThanOrEqual(32_768);
+			expect(storedCharacters).toBeLessThanOrEqual(characters);
+			expect(characters).toBeLessThanOrEqual(1_048_576);
+		};
+
+		const releaseMisses = Promise.withResolvers<void>();
+		let targetReads = 0;
+		fileSystem.directoryNamesHook = async (directory, names) => {
+			if (directory === target) {
+				targetReads++;
+				await releaseMisses.promise;
+			}
+			return names;
+		};
+		const misses = Promise.allSettled([
+			databaseSourceTestInterface.checkedPaths([data.file]),
+			databaseSourceTestInterface.checkedPaths([data.file]),
+		]);
+		try {
+			await vi.waitFor(() => expect(targetReads).toBe(2), { timeout: 2_000 });
+			expect(cache.entries.has(target)).toBe(false);
+		} finally {
+			releaseMisses.resolve();
+			await misses;
+		}
+		expect(await misses).toEqual([
+			{ status: "fulfilled", value: undefined },
+			{ status: "fulfilled", value: undefined },
+		]);
+		expect(cache.entries.get(target)).toMatchObject({ names: 1 });
+		expectAccounted();
+
+		const releaseHit = Promise.withResolvers<void>();
+		let targetStats = 0;
+		fileSystem.statHook = async (filename) => {
+			// The directory's path-component stat precedes the before/after name-lookup stats.
+			if (filename === target && ++targetStats === 3) await releaseHit.promise;
+		};
+		const heldHit = Promise.allSettled([databaseSourceTestInterface.checkedPaths([data.file])]);
+		try {
+			await vi.waitFor(() => expect(targetStats).toBe(3), { timeout: 2_000 });
+			expect(targetReads).toBe(2);
+			expect(cache.entries.has(target)).toBe(true);
+			await expect(databaseSourceTestInterface.checkedPaths(files)).resolves.toBeUndefined();
+			expect(cache.entries.size).toBe(128);
+			expect(cache.entries.has(target)).toBe(false);
+			expectAccounted();
+		} finally {
+			releaseHit.resolve();
+			await heldHit;
+		}
+		expect(await heldHit).toEqual([{ status: "fulfilled", value: undefined }]);
+		expect(targetReads).toBe(2);
+		expect(cache.entries.has(target)).toBe(false);
+		expectAccounted();
 	});
 	it("refreshes one same-inode namespace change and checks the current member name", async () => {
 		const data = await fixture(),
@@ -536,6 +655,113 @@ describe("official-source and physical database observations", () => {
 		);
 		expect(openedReplacement).toBe(true);
 		expect(read).not.toHaveBeenCalled();
+	});
+	it("drains started physical reads before returning the first refusal", async () => {
+		const data = await fixture({ advisoryCount: 5 });
+		const [failingFile, ...siblings] = data.files;
+		const queuedFile = siblings.pop();
+		if (!failingFile || !queuedFile || siblings.length !== 3)
+			throw Error("DYTEST expected four active advisories and one queued advisory");
+		const failure = new DatabaseSourceError("DATABASE_SOURCE_CHANGED");
+		const siblingCloses = new Set<string>();
+		const liveHandles = new Set<fs.FileHandle>();
+		const siblingsAtClose = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const head = vi.fn(async () => data.commit.id);
+		let failingFileClosed = false;
+		let queuedFileStarted = false;
+		let settled = false;
+
+		fileSystem.statHook = async (filename) => {
+			if (filename === queuedFile) queuedFileStarted = true;
+		};
+		fileSystem.openHook = async (filename, open) => {
+			const handle = await open();
+			if (!data.files.includes(filename)) return handle;
+			liveHandles.add(handle);
+			if (filename === failingFile) {
+				vi.spyOn(handle, "read").mockImplementation(async () => {
+					await Promise.race([siblingsAtClose.promise, release.promise]);
+					throw failure;
+				});
+			}
+			const close = handle.close.bind(handle);
+			vi.spyOn(handle, "close").mockImplementation(async () => {
+				if (siblings.includes(filename)) {
+					siblingCloses.add(filename);
+					if (siblingCloses.size === siblings.length) siblingsAtClose.resolve();
+					await release.promise;
+				}
+				await close();
+				liveHandles.delete(handle);
+				if (filename === failingFile) failingFileClosed = true;
+			});
+			return handle;
+		};
+
+		const observation = simulated(data.root, head)
+			.observe()
+			.then(
+				() => {
+					settled = true;
+					return undefined;
+				},
+				(error: unknown) => {
+					settled = true;
+					return error;
+				},
+			);
+		try {
+			await vi.waitFor(() => expect(failingFileClosed).toBe(true), { timeout: 3_000 });
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			expect(siblingCloses).toEqual(new Set(siblings));
+			expect(liveHandles.size).toBe(siblings.length);
+			expect(queuedFileStarted).toBe(false);
+			expect(head).toHaveBeenCalledTimes(1);
+			expect(settled).toBe(false);
+		} finally {
+			release.resolve();
+			await observation;
+		}
+		expect(await observation).toBe(failure);
+		expect(liveHandles.size).toBe(0);
+		expect(queuedFileStarted).toBe(false);
+		expect(head).toHaveBeenCalledTimes(1);
+		expect(network.calls).toHaveLength(0);
+	});
+	it("refuses an exhausted physical-pass deadline before the second HEAD", async () => {
+		const data = await fixture();
+		const head = vi.fn(async () => data.commit.id);
+		const monotonicNow = performance.now.bind(performance);
+		let offset = 0;
+		let advisoryClosed = false;
+		const clock = vi.spyOn(performance, "now").mockImplementation(() => monotonicNow() + offset);
+
+		fileSystem.openHook = async (filename, open) => {
+			const handle = await open();
+			if (filename === data.file) {
+				const close = handle.close.bind(handle);
+				vi.spyOn(handle, "close").mockImplementation(async () => {
+					await close();
+					advisoryClosed = true;
+				});
+			}
+			return handle;
+		};
+		fileSystem.statHook = async (filename) => {
+			if (filename === data.root && advisoryClosed) offset = 60_000;
+		};
+		try {
+			await expect(simulated(data.root, head).observe()).rejects.toEqual(
+				code("DATABASE_SOURCE_DEADLINE"),
+			);
+		} finally {
+			clock.mockRestore();
+		}
+		expect(advisoryClosed).toBe(true);
+		expect(offset).toBe(60_000);
+		expect(head).toHaveBeenCalledTimes(1);
+		expect(network.calls).toHaveLength(0);
 	});
 	it("refuses a local HEAD different from the independently read official SHA", async () => {
 		const data = await fixture();
