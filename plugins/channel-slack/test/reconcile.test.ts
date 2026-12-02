@@ -285,6 +285,38 @@ describe("Slack account-sent reconciliation candidates", () => {
 	);
 
 	it.each([
+		{
+			name: "expired continuation",
+			second: json({ ok: false, error: "invalid_cursor" }, { status: 400 }),
+			expected: ["1.0"],
+			complete: false,
+		},
+		{
+			name: "valid continuation",
+			second: json(page([row("2.0")])),
+			expected: ["1.0", "2.0"],
+			complete: true,
+		},
+	])("preserves observed send candidates after $name without restarting history", async (test) => {
+		const first = json(page([row("1.0")], true, "opaque+/%=&"));
+		const owned = fixture([first, test.second]);
+		const result = await reconcileSlackSend(owned.ctx, { attemptAt: 0, target: TARGET });
+
+		expect(refs(result)).toEqual(test.expected);
+		expect(result.complete).toBe(test.complete);
+		expect(
+			owned.requests.map((request) => {
+				const url = new URL(request.url);
+				return [url.pathname, url.searchParams.get("cursor")];
+			}),
+		).toEqual([
+			["/api/auth.test", null],
+			["/api/conversations.history", null],
+			["/api/conversations.history", "opaque+/%=&"],
+		]);
+	});
+
+	it.each([
 		json({ ok: false, error: "DYTEST private identity refusal" }),
 		json({ ok: true }),
 		json({ ok: true, user_id: "" }),
