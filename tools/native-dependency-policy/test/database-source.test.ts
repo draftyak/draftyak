@@ -16,6 +16,10 @@ const network = vi.hoisted(() => ({
 }));
 const fileSystem = vi.hoisted(() => ({
 	statHook: undefined as ((filename: string) => Promise<void>) | undefined,
+	directoryNamesHook: undefined as ((directory: string, names: string[]) => string[]) | undefined,
+	openHook: undefined as
+		| ((filename: string, open: () => Promise<fs.FileHandle>) => Promise<fs.FileHandle>)
+		| undefined,
 }));
 vi.mock("node:fs/promises", async (original) => {
 	const actual = await original<typeof import("node:fs/promises")>();
@@ -25,6 +29,18 @@ vi.mock("node:fs/promises", async (original) => {
 			const result = await actual.lstat(...args);
 			await fileSystem.statHook?.(String(args[0]));
 			return result;
+		},
+		readdir: async (
+			directory: Parameters<typeof actual.readdir>[0],
+			options?: Parameters<typeof actual.readdir>[1],
+		) => {
+			if (options !== undefined) return actual.readdir(directory, options);
+			const names = await actual.readdir(directory);
+			return fileSystem.directoryNamesHook?.(String(directory), names) ?? names;
+		},
+		open: async (...args: Parameters<typeof actual.open>) => {
+			const open = () => actual.open(...args);
+			return fileSystem.openHook?.(String(args[0]), open) ?? open();
 		},
 	};
 });
@@ -199,6 +215,8 @@ beforeEach(async () => {
 });
 afterEach(async () => {
 	fileSystem.statHook = undefined;
+	fileSystem.directoryNamesHook = undefined;
+	fileSystem.openHook = undefined;
 	vi.restoreAllMocks();
 	for (const root of roots.splice(0)) {
 		const resolved = await fs.realpath(root);
@@ -244,6 +262,22 @@ describe("fresh directory-name snapshots", () => {
 		} finally {
 			await fs.rename(alias, directory);
 		}
+	});
+	it("rejects an exact name when a refreshed snapshot has a case collision", async () => {
+		const data = await fixture();
+		const directory = path.dirname(data.file);
+		const name = path.basename(data.file);
+		const namesWithCollision = vi.fn((current: string, names: string[]) =>
+			current === directory ? [...names, name.toLowerCase()] : names,
+		);
+		await expect(
+			databaseSourceTestInterface.checkedPaths([data.file, data.file], async () => {
+				await fs.utimes(directory, new Date(NOW), new Date(NOW));
+				// Simulate the listing even on a filesystem that forbids both spellings.
+				fileSystem.directoryNamesHook = namesWithCollision;
+			}),
+		).rejects.toEqual(code("DATABASE_SOURCE_INVALID"));
+		expect(namesWithCollision).toHaveBeenCalledWith(directory, expect.arrayContaining([name]));
 	});
 	it("rejects a directory link introduced after warming a genuine directory", async () => {
 		const data = await fixture(),
@@ -478,6 +512,30 @@ describe("official-source and physical database observations", () => {
 		await expect(simulated(data.root, async () => data.commit.id).observe()).rejects.toBeInstanceOf(
 			DatabaseSourceError,
 		);
+	});
+	it("refuses a same-byte advisory replacement between the checked stat and open", async () => {
+		const data = await fixture();
+		const replacement = path.join(path.dirname(data.file), "DYTEST-same-bytes.toml");
+		const read = vi.fn(async () => {
+			throw Error("DYTEST unexpected read of replacement");
+		});
+		let openedReplacement = false;
+		fileSystem.openHook = async (filename, open) => {
+			if (filename !== data.file) return open();
+			fileSystem.openHook = undefined;
+			await fs.writeFile(replacement, data.blob.bytes, { flag: "wx" });
+			await fs.rename(replacement, data.file);
+			const handle = await open();
+			vi.spyOn(handle, "read").mockImplementation(read);
+			openedReplacement = true;
+			return handle;
+		};
+
+		await expect(simulated(data.root, async () => data.commit.id).observe()).rejects.toEqual(
+			code("DATABASE_SOURCE_CHANGED"),
+		);
+		expect(openedReplacement).toBe(true);
+		expect(read).not.toHaveBeenCalled();
 	});
 	it("refuses a local HEAD different from the independently read official SHA", async () => {
 		const data = await fixture();

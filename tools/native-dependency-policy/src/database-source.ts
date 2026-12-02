@@ -78,7 +78,8 @@ interface Receipt {
 const receipts = new WeakMap<DatabaseObservation, Receipt>();
 interface DirectoryNames {
 	readonly identity: string;
-	readonly names: readonly string[];
+	readonly byFoldedName: ReadonlyMap<string, string | null>;
+	readonly names: number;
 	readonly characters: number;
 }
 interface DirectoryContext {
@@ -95,11 +96,52 @@ function forgetDirectory(context: DirectoryContext, directory: string): void {
 	const entry = context.entries.get(directory);
 	if (!entry) return;
 	context.entries.delete(directory);
-	context.names -= entry.names.length;
+	context.names -= entry.names;
 	context.characters -= entry.characters;
 }
-async function directoryNames(directory: string): Promise<readonly string[]> {
+function indexDirectory(names: readonly string[], identity: string): DirectoryNames | undefined {
+	if (names.length > DIRECTORY_CACHE_LIMITS.names) return;
+	const byFoldedName = new Map<string, string | null>();
+	let characters = 0;
+	for (const name of names) {
+		const folded = name.toLowerCase();
+		characters += name.length + folded.length;
+		if (characters > DIRECTORY_CACHE_LIMITS.characters) return;
+		// A second occurrence makes the folded spelling ambiguous, even if one name is exact.
+		byFoldedName.set(folded, byFoldedName.has(folded) ? null : name);
+	}
+	return { identity, byFoldedName, names: names.length, characters };
+}
+function rememberDirectory(
+	context: DirectoryContext,
+	directory: string,
+	entry: DirectoryNames,
+): void {
+	while (
+		context.entries.size >= DIRECTORY_CACHE_LIMITS.directories ||
+		context.names + entry.names > DIRECTORY_CACHE_LIMITS.names ||
+		context.characters + entry.characters > DIRECTORY_CACHE_LIMITS.characters
+	) {
+		const oldest = context.entries.keys().next().value;
+		if (oldest === undefined) break;
+		forgetDirectory(context, oldest);
+	}
+	context.entries.set(directory, entry);
+	context.names += entry.names;
+	context.characters += entry.characters;
+}
+function hasExactName(names: readonly string[], segment: string, folded: string): boolean {
+	let matched = false;
+	for (const name of names) {
+		if (name.toLowerCase() !== folded) continue;
+		if (matched || name !== segment) return false;
+		matched = true;
+	}
+	return matched;
+}
+async function directoryHasName(directory: string, segment: string): Promise<boolean> {
 	const context = directoryContexts.getStore();
+	const folded = segment.toLowerCase();
 	let original: BigIntStats | undefined;
 	for (let snapshot = 0; snapshot < 2; snapshot++) {
 		const beforeStat = await fs.lstat(directory, { bigint: true });
@@ -113,8 +155,8 @@ async function directoryNames(directory: string): Promise<readonly string[]> {
 			if (context) forgetDirectory(context, directory);
 			entry = undefined;
 		}
-		const names = entry?.names ?? Object.freeze(await fs.readdir(directory));
-		if (names.length > 50_000) return refuse();
+		const names = entry ? undefined : await fs.readdir(directory);
+		if (names && names.length > 50_000) return refuse();
 		const afterStat = await fs.lstat(directory, { bigint: true });
 		const after = identity(afterStat, false);
 		if (after !== before) {
@@ -123,32 +165,16 @@ async function directoryNames(directory: string): Promise<readonly string[]> {
 				continue;
 			return refuse("DATABASE_SOURCE_CHANGED");
 		}
-		if (context) {
-			if (entry) {
-				context.entries.delete(directory);
-				context.entries.set(directory, entry);
-			} else {
-				const characters = names.reduce((total, name) => total + name.length, 0);
-				if (
-					names.length <= DIRECTORY_CACHE_LIMITS.names &&
-					characters <= DIRECTORY_CACHE_LIMITS.characters
-				) {
-					while (
-						context.entries.size >= DIRECTORY_CACHE_LIMITS.directories ||
-						context.names + names.length > DIRECTORY_CACHE_LIMITS.names ||
-						context.characters + characters > DIRECTORY_CACHE_LIMITS.characters
-					) {
-						const oldest = context.entries.keys().next().value;
-						if (oldest === undefined) break;
-						forgetDirectory(context, oldest);
-					}
-					context.entries.set(directory, { identity: before, names, characters });
-					context.names += names.length;
-					context.characters += characters;
-				}
-			}
+		if (entry && context) {
+			context.entries.delete(directory);
+			context.entries.set(directory, entry);
+			return entry.byFoldedName.get(folded) === segment;
 		}
-		return names;
+		if (!names) return refuse();
+		const indexed = context && indexDirectory(names, before);
+		if (!context || !indexed) return hasExactName(names, segment, folded);
+		rememberDirectory(context, directory, indexed);
+		return indexed.byFoldedName.get(folded) === segment;
 	}
 	return refuse("DATABASE_SOURCE_CHANGED");
 }
@@ -205,13 +231,7 @@ async function checked(filename: string, file: boolean, executable = false): Pro
 	let current = path.parse(full).root;
 	identity(await fs.lstat(current, { bigint: true }), false);
 	for (const segment of full.slice(current.length).split(path.sep).filter(Boolean)) {
-		const names = await directoryNames(current);
-		if (
-			names.length > 50_000 ||
-			names.filter((name) => name.toLowerCase() === segment.toLowerCase()).length !== 1 ||
-			!names.includes(segment)
-		)
-			return refuse();
+		if (!(await directoryHasName(current, segment))) return refuse();
 		current = path.join(current, segment);
 		const stat = await fs.lstat(current, { bigint: true });
 		identity(stat, stat.isFile(), executable && current === full);
@@ -226,7 +246,14 @@ async function bytes(
 	limit: number,
 	executable = false,
 ): Promise<{ bytes: Buffer; identity: string }> {
-	const before = await checked(filename, true, executable);
+	return readCheckedBytes(filename, await checked(filename, true, executable), limit, executable);
+}
+async function readCheckedBytes(
+	filename: string,
+	before: BigIntStats,
+	limit: number,
+	executable = false,
+): Promise<{ bytes: Buffer; identity: string }> {
 	if (before.size > BigInt(limit)) return refuse();
 	const id = identity(before, true, executable);
 	const handle = await fs.open(filename, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
@@ -550,7 +577,7 @@ async function physical(
 					process.platform === "win32" || (stat.mode & 0o111n) === 0n ? "100644" : "100755";
 				if (mode !== entry.mode || stat.size !== BigInt(entry.bytes))
 					return refuse("DATABASE_SOURCE_CHANGED");
-				const content = await bytes(full, DATABASE_OBJECT_LIMITS.blobBytes);
+				const content = await readCheckedBytes(full, stat, DATABASE_OBJECT_LIMITS.blobBytes);
 				const digest = hash(content.bytes);
 				if (digest !== entry.contentSha256) return refuse("DATABASE_SOURCE_CHANGED");
 				rows.push([filename, mode, content.bytes.length, digest]);
