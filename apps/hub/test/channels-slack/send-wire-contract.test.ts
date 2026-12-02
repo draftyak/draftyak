@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { manualClock } from "@draftyak/fakes";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	classifySlackSend,
@@ -214,6 +215,43 @@ describe("actual Slack renderer through a bounded in-memory wire fixture and cla
 		expect(classified(await observe(response))).toEqual({ state: "UNKNOWN", reason: "ambiguous" });
 		expect(fake.captured()).toHaveLength(1);
 		expect(fake.remaining()).toBe(0);
+	});
+	it.each([
+		{
+			name: "acknowledged",
+			reply: undefined,
+			expected: { state: "SENT", channelId: CHANNEL, ts: "1760000000.000001" },
+		},
+		{
+			name: "missing its body",
+			reply: "body-lost" as const,
+			expected: { state: "UNKNOWN", reason: "ambiguous" },
+		},
+	])("settles a response $name after the approved window", async ({ reply, expected }) => {
+		const clock = manualClock(now);
+		const deliverBy = clock.now() + 1_000;
+		const request = renderSlackRequest(base);
+		const fake = make([{ ...sent, reply }]);
+		const response = await post(fake, request);
+		expect(response.status).toBe(200);
+		expect(response.bodyUsed).toBe(false);
+		expect(fake.captured()).toHaveLength(1);
+
+		clock.advance(1_001);
+		const observation = await observe(response);
+		expect(
+			classifySlackSend({
+				channelId: CHANNEL,
+				now: clock.now(),
+				deliverBy,
+				retryAttempt: 0,
+				observation,
+			}),
+		).toEqual(expected);
+		expect(fake.captured().map(({ bodySha256 }) => bodySha256)).toEqual([request.bodySha256]);
+		expect(fake.recorder.takeRequests().map(({ bodySha256 }) => bodySha256)).toEqual([
+			request.bodySha256,
+		]);
 	});
 	it("does not invent idempotency: manually repeating the same wire bytes creates two different timestamps", async () => {
 		const fake = make([sent, sent]);
