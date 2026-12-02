@@ -85,7 +85,11 @@ interface Fixture {
 	readonly nodeArchive: string;
 }
 
-function fixture(windows = false): Fixture {
+const WINDOWS_TARGET = { platform: "win", arch: "x64" } as const;
+const LINUX_TARGET = { platform: "linux", arch: "x64" } as const;
+const nodeFixtureBytes = "synthetic Node fixture, not executable";
+
+function fixture(target: BundleSpec["target"] = LINUX_TARGET): Fixture {
 	const root = mkdtempSync(path.join(scratch, "case-"));
 	const hub = payload(path.join(root, "hub-input"), {
 		"hub.mjs": "export const hub = 'fixture-only';\n",
@@ -111,13 +115,14 @@ function fixture(windows = false): Fixture {
 	);
 	const native = path.join(root, "native.tgz");
 	writeFileSync(native, nativeArchive);
-	const platform = windows ? "win" : "linux";
+	const { platform, arch } = target;
+	const windows = platform === "win";
 	const binary = windows ? "node.exe" : "bin/node";
 	const nodeRoot = path.join(root, "node-input");
 	mkdirSync(nodeRoot);
-	const folder = `node-v26.12.0-${platform}-x64`;
+	const folder = `node-v26.12.0-${platform}-${arch}`;
 	const nodeFiles = [
-		{ name: `${folder}/${binary}`, data: "synthetic Node fixture, not executable" },
+		{ name: `${folder}/${binary}`, data: nodeFixtureBytes },
 		{ name: `${folder}/LICENSE`, data: "synthetic Node license" },
 	];
 	const nodeArchive = path.join(nodeRoot, `${folder}.${windows ? "zip" : "tar.gz"}`);
@@ -138,7 +143,7 @@ function fixture(windows = false): Fixture {
 			{
 				schemaVersion: 1,
 				version: "0.1.0",
-				target: { platform, arch: "x64" },
+				target,
 				hub,
 				cli,
 				native: {
@@ -164,7 +169,7 @@ function clean(f: Fixture): void {
 
 describe("bundle-hub candidate staging", () => {
 	it("stages explicitly inventoried empty CLI directories and rejects missing input directories", async () => {
-		const f = fixture(true);
+		const f = fixture(WINDOWS_TARGET);
 		if (!f.spec.cli) throw new Error("missing CLI fixture");
 		mkdirSync(path.join(f.spec.cli.root, "doctor/checks"), { recursive: true });
 		const spec = { ...f.spec, cli: { ...f.spec.cli, emptyDirectories: ["doctor/checks"] } };
@@ -174,7 +179,7 @@ describe("bundle-hub candidate staging", () => {
 		expect(
 			JSON.parse(readFileSync(path.join(f.output, "inventory.json"), "utf8")).emptyDirectories,
 		).toEqual(["cli/doctor/checks"]);
-		const missing = fixture(true);
+		const missing = fixture(WINDOWS_TARGET);
 		if (!missing.spec.cli) throw new Error("missing CLI fixture");
 		await expect(
 			bundle(
@@ -185,40 +190,54 @@ describe("bundle-hub candidate staging", () => {
 		).rejects.toThrow("inventoried empty directory is missing");
 		clean(missing);
 	});
-	it.each([false, true])(
-		"preserves a scoped real desktop layout and authenticates its binding (tamper=%s)",
-		async (tamper) => {
-			const f = fixture(true);
-			const native = "synthetic native fixture: prebuilds/win32-x64.node";
+	describe.each([
+		{ target: WINDOWS_TARGET, binding: "win32-x64", nodeFile: "node.exe" },
+		{ target: { platform: "darwin", arch: "arm64" }, binding: "darwin-arm64", nodeFile: "node" },
+		{ target: LINUX_TARGET, binding: "linux-x64", nodeFile: "node" },
+	] as const)("desktop snapshot $binding", ({ target, binding, nodeFile }) => {
+		const hostBinding = `${binding}.node`;
+		const native = `synthetic native fixture: prebuilds/${hostBinding}`;
+
+		function desktopFixture(bindingBytes: string) {
+			const f = fixture(target);
 			const hub = payload(path.join(f.root, "desktop-input"), {
 				"hub.mjs": "export {};\n",
 				"web/index.html": "<!doctype html>",
 				...hubMigrationFixture(),
-				"native/win32-x64.node": tamper ? "changed native bytes" : native,
+				[`native/${hostBinding}`]: bindingBytes,
 			});
 			const spec = parseSpec(
 				{ ...f.spec, profile: "desktop-snapshot", hub, cli: undefined },
 				f.root,
 			);
-			if (tamper) {
-				await expect(bundle(spec, f.output, f.deps)).rejects.toThrow(
-					"authenticated package prebuild",
-				);
-				clean(f);
-			} else {
-				await bundle(spec, f.output, f.deps);
-				expect(readFileSync(path.join(f.output, "hub/web/index.html"), "utf8")).toBe(
-					"<!doctype html>",
-				);
-				expect(JSON.parse(readFileSync(path.join(f.output, "bundle.json"), "utf8")).profile).toBe(
-					"desktop-snapshot",
-				);
-				expect(() => parseSpec({ ...spec, profile: undefined }, f.root)).toThrow(
-					"missing built product assets",
-				);
-			}
-		},
-	);
+			return { ...f, spec };
+		}
+
+		it("stages the reviewed target resources", async () => {
+			const f = desktopFixture(native);
+			await bundle(f.spec, f.output, f.deps);
+			expect(readFileSync(path.join(f.output, "hub/web/index.html"), "utf8")).toBe(
+				"<!doctype html>",
+			);
+			expect(readFileSync(path.join(f.output, "hub/native", hostBinding), "utf8")).toBe(native);
+			expect(readFileSync(path.join(f.output, nodeFile), "utf8")).toBe(nodeFixtureBytes);
+			const manifest = JSON.parse(readFileSync(path.join(f.output, "bundle.json"), "utf8"));
+			expect(manifest.profile).toBe("desktop-snapshot");
+			expect(manifest.target).toEqual(target);
+			expect(manifest.node.binary).toBe(nodeFile);
+			expect(() => parseSpec({ ...f.spec, profile: undefined }, f.root)).toThrow(
+				"missing built product assets",
+			);
+		});
+
+		it("refuses a mismatched binding and removes the staged candidate", async () => {
+			const f = desktopFixture("changed native bytes");
+			await expect(bundle(f.spec, f.output, f.deps)).rejects.toThrow(
+				"authenticated package prebuild",
+			);
+			clean(f);
+		});
+	});
 	it.each([
 		{ platform: "win", arch: "x64", binding: "win32-x64" },
 		{ platform: "darwin", arch: "arm64", binding: "darwin-arm64" },
@@ -361,7 +380,7 @@ describe("bundle-hub candidate staging", () => {
 	it.each([false, true])(
 		"copies verified bytes and only the selected binding deterministically (Windows=%s)",
 		async (windows) => {
-			const f = fixture(windows);
+			const f = fixture(windows ? WINDOWS_TARGET : LINUX_TARGET);
 			await bundle(f.spec, f.output, f.deps);
 			const second = path.join(f.root, "candidate-second");
 			await bundle(f.spec, second, f.deps);
