@@ -178,9 +178,7 @@ describe("candidate staged payload checks", () => {
 
 	it.each(["e2e", "desktop-snapshot"])("refuses signed %s payloads", async (profile) => {
 		const fixture = await candidateFixture();
-		const metadata = Buffer.from(
-			`${JSON.stringify({ ...fixture.metadata, profile }, null, 2)}\n`,
-		);
+		const metadata = Buffer.from(`${JSON.stringify({ ...fixture.metadata, profile }, null, 2)}\n`);
 		await fixture.put("bundle.json", metadata);
 		const manifest = {
 			...fixture.manifest,
