@@ -209,14 +209,12 @@ export async function syncGmailInitial(
 		});
 		live(context);
 		charge(page.bytesRead);
-		let cursor: string;
-		let more = page.nextPageToken !== undefined;
-		if (page.nextPageToken === undefined) cursor = gmailHistoryCursor(historyId);
-		else {
+		const providerSuccessor = (): string => {
+			if (page.nextPageToken === undefined) return gmailHistoryCursor(historyId);
 			const seen = state?.pageToken ? [...state.seen, digest(state.pageToken)] : [];
 			if (seen.length > MAX_PAGES - 2) throw new PluginError("QUOTA_EXCEEDED");
 			if (seen.includes(digest(page.nextPageToken))) expired();
-			cursor = encode({
+			return encode({
 				v: 1,
 				mode: input.mode,
 				since: input.since,
@@ -224,7 +222,11 @@ export async function syncGmailInitial(
 				pageToken: page.nextPageToken,
 				seen,
 			});
-		}
+		};
+		// On a normal page the existing quota and cycle checks precede hydration. A replay
+		// must identify stale DATA first, even when a new successor would overflow the ledger.
+		let cursor = state?.v === 2 ? undefined : providerSuccessor();
+		let more = page.nextPageToken !== undefined;
 		const changes: EmailMessageChange[] = [];
 		for (const ref of page.messages) {
 			live(context);
@@ -250,6 +252,7 @@ export async function syncGmailInitial(
 			pageDigest = fingerprint();
 			if (offset >= changes.length || pageDigest !== state.pageDigest) expired();
 		}
+		cursor ??= providerSuccessor();
 		let selected = changes.slice(offset);
 		if (Buffer.byteLength(canonicalize({ changes: selected, cursor, more })) > MAX_PAGE_BYTES) {
 			const slice = {

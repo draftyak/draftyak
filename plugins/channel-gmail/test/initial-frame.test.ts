@@ -17,7 +17,7 @@ const labels = Array.from(
 type Mode = "initial" | "resync";
 type Mutation = "order" | "labels" | "successor";
 
-function mailbox(count: number, multiplePages = false) {
+function mailbox(count: number, leadingPages = 0, trailingPage = false) {
 	const ids = Array.from({ length: count }, (_, n) => `m${n}`);
 	const paths: string[] = [];
 	let mutation: Mutation | undefined;
@@ -42,10 +42,13 @@ function mailbox(count: number, multiplePages = false) {
 				expect(url.searchParams.get("maxResults")).toBe("500");
 				expect(url.searchParams.has("q")).toBe(false);
 				const token = url.searchParams.get("pageToken");
-				if (multiplePages && token === null) body = { messages: [], nextPageToken: "current" };
-				else if (multiplePages && token === "after") body = { messages: [] };
+				const position = token === null ? 0 : Number(token.slice(1));
+				if (position < leadingPages) {
+					expect(token).toBe(position === 0 ? null : `p${position}`);
+					body = { messages: [], nextPageToken: `p${position + 1}` };
+				} else if (trailingPage && token === "after") body = { messages: [] };
 				else {
-					expect(token).toBe(multiplePages ? "current" : null);
+					expect(token).toBe(leadingPages ? `p${leadingPages}` : null);
 					const order = mutation === "order" ? [...ids].reverse() : ids;
 					const refs = ["old-before", ...order, "old-after"].map((id) => ({
 						id,
@@ -55,7 +58,7 @@ function mailbox(count: number, multiplePages = false) {
 						messages: refs,
 						...(mutation === "successor"
 							? { nextPageToken: "changed" }
-							: multiplePages
+							: trailingPage
 								? { nextPageToken: "after" }
 								: {}),
 					};
@@ -148,7 +151,7 @@ describe("initial Gmail pages on the SDK transport", () => {
 	it.each(["order", "labels", "successor"] as const)(
 		"refuses changed %s and remains resumable on the original page",
 		async (mutation) => {
-			const fixture = mailbox(32, true);
+			const fixture = mailbox(32, 1, true);
 			const first = await fixture.page("initial");
 			expect(first.cursor).toMatch(/^gi1\.c\./);
 			const prefix = await fixture.page("initial", first.cursor);
@@ -170,6 +173,50 @@ describe("initial Gmail pages on the SDK transport", () => {
 			expect(fixture.paths.filter((path) => path.endsWith("/profile"))).toHaveLength(1);
 		},
 	);
+
+	it("signals changed replay before the page-64 successor quota, then finishes the original", async () => {
+		const fixture = mailbox(32, 63);
+		let first = await fixture.page("resync");
+		for (let i = 1; i < 63; i++) first = await fixture.page("resync", first.cursor);
+		const prefix = await fixture.page("resync", first.cursor);
+		expect(prefix.cursor).toMatch(/^gi1\.s\./);
+		fixture.change("successor");
+		const refused = await fixture.call("resync", prefix.cursor);
+		expect(refused.isError).toBe(true);
+		expect(refused.structuredContent).toMatchObject({ code: "CURSOR_EXPIRED" });
+		fixture.change();
+		const last = await fixture.page("resync", prefix.cursor);
+		expect(last.cursor).toBe(`gh1.p.${frontier}`);
+		expect(last.more).toBe(false);
+		expect(
+			[...prefix.changes, ...last.changes].map(
+				(row) => row.kind === "email.message" && row.providerId,
+			),
+		).toEqual(fixture.ids);
+	});
+
+	it("advances repeated slices of one provider page without losing or duplicating messages", async () => {
+		const fixture = mailbox(96);
+		let result = await fixture.page("initial");
+		const cursors: string[] = [];
+		const ids: string[] = [];
+		for (;;) {
+			for (const row of result.changes) {
+				if (row.kind !== "email.message") throw new Error("Unexpected Gmail change");
+				ids.push(row.providerId);
+			}
+			if (!result.more) break;
+			expect(result.cursor).toMatch(/^gi1\.s\./);
+			expect(cursors).not.toContain(result.cursor);
+			cursors.push(result.cursor);
+			expect(cursors.length).toBeLessThan(96);
+			result = await fixture.page("initial", result.cursor);
+		}
+		expect(cursors.length).toBeGreaterThanOrEqual(2);
+		expect(ids).toEqual(fixture.ids);
+		expect(result.cursor).toBe(`gh1.p.${frontier}`);
+		expect(fixture.paths.filter((path) => path.endsWith("/profile"))).toHaveLength(1);
+	});
 
 	it("rejects a slice for another mode or cutoff before issuing any read", async () => {
 		const fixture = mailbox(32);
