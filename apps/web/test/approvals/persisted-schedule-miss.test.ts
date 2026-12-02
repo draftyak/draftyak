@@ -2,7 +2,7 @@ import type { SendReview } from "@draftyak/protocol/device-api";
 import { Account } from "@draftyak/protocol/entities/account";
 import { OutboxItem } from "@draftyak/protocol/entities/outbox";
 import { flagsHash } from "@draftyak/protocol/flags";
-import { type SendSnapshotV1, contentHash, sendWindow } from "@draftyak/protocol/snapshot";
+import { contentHash, type SendSnapshotV1, sendWindow } from "@draftyak/protocol/snapshot";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
