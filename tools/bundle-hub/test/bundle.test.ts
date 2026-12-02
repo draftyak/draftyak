@@ -288,6 +288,31 @@ describe("bundle-hub candidate staging", () => {
 		inspect(f.output);
 	});
 
+	it("loads the staged Hub entry with nested static and lazy imports", async () => {
+		const f = fixture();
+		const hub = payload(path.join(f.root, "hub-module-input"), {
+			"hub.mjs": [
+				'import { readMarker } from "./chunks/start.mjs";',
+				"const { marker } = await readMarker();",
+				"process.stdout.write(marker);\n",
+			].join("\n"),
+			"chunks/start.mjs": 'export const readMarker = () => import("./lazy/marker.mjs");\n',
+			"chunks/lazy/marker.mjs": 'export const marker = "staged Hub module loaded";\n',
+			...hubMigrationFixture(),
+			"spa/index.html": "<!doctype html><title>Fixture</title>\n",
+		});
+		await bundle(parseSpec({ ...f.spec, hub }, f.root), f.output, f.deps);
+
+		const metadata = JSON.parse(readFileSync(path.join(f.output, "bundle.json"), "utf8"));
+		expect(metadata.hub.entry).toBe("hub/hub.mjs");
+		const marker = execFileSync(process.execPath, [path.join(f.output, metadata.hub.entry)], {
+			cwd: f.output,
+			encoding: "utf8",
+			timeout: 5_000,
+		});
+		expect(marker).toBe("staged Hub module loaded");
+	});
+
 	it.skipIf(process.platform === "win32")("keeps output modes fixed under POSIX umask 077", () => {
 		const f = fixture();
 		const code =
