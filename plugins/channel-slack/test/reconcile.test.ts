@@ -52,6 +52,7 @@ interface Fixture {
 	readonly ctx: PluginContext;
 	readonly controller: AbortController;
 	readonly requests: HostFetchParams[];
+	readonly attempts: Array<readonly [path: string, cursor: string | null]>;
 	dispose(): Promise<void>;
 }
 const fixtures: Fixture[] = [];
@@ -59,6 +60,7 @@ const network = vi.fn<typeof fetch>();
 function fixture(pages: Plan[] = [], self = json({ ok: true, user_id: OWNER })): Fixture {
 	const controller = new AbortController(),
 		requests: HostFetchParams[] = [];
+	const attempts: Fixture["attempts"] = [];
 	const ownedPlans = [self, ...pages],
 		pending: Plan[] = [];
 	const parent = memoryHost((method, raw) => {
@@ -83,6 +85,7 @@ function fixture(pages: Plan[] = [], self = json({ ok: true, user_id: OWNER })):
 	);
 	const fetch: HostFetch = async (input, init) => {
 		const url = new URL(input instanceof Request ? input.url : input.toString());
+		attempts.push([url.pathname, url.searchParams.get("cursor")]);
 		const plan = url.pathname === "/api/auth.test" ? self : pages.shift();
 		if (!plan) throw new Error("DYTEST unexpected fetch");
 		plan.signal = init?.signal instanceof AbortSignal ? init.signal : undefined;
@@ -116,6 +119,7 @@ function fixture(pages: Plan[] = [], self = json({ ok: true, user_id: OWNER })):
 		ctx: Object.freeze({ ...original, fetch }),
 		controller,
 		requests,
+		attempts,
 		async dispose() {
 			for (const plan of ownedPlans) {
 				plan.headerGate?.release();
@@ -304,12 +308,7 @@ describe("Slack account-sent reconciliation candidates", () => {
 
 		expect(refs(result)).toEqual(test.expected);
 		expect(result.complete).toBe(test.complete);
-		expect(
-			owned.requests.map((request) => {
-				const url = new URL(request.url);
-				return [url.pathname, url.searchParams.get("cursor")];
-			}),
-		).toEqual([
+		expect(owned.attempts).toEqual([
 			["/api/auth.test", null],
 			["/api/conversations.history", null],
 			["/api/conversations.history", "opaque+/%=&"],
