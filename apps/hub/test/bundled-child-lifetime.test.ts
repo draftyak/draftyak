@@ -28,6 +28,7 @@ describe("bundled Hub child lifetime", () => {
 		commands.end(Buffer.concat([stop, stop]));
 		await retiring.promise;
 		ready.resolve(endpoint);
+		await new Promise<void>((resolve) => setImmediate(resolve));
 		expect(writeReply).not.toHaveBeenCalled();
 		retired.resolve();
 
