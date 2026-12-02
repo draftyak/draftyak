@@ -113,7 +113,9 @@ describe("Gmail polling completion DATA", () => {
 
 	it("maps TRANSIENT through actual retry policy without inferring cancellation", () => {
 		const snapshot = running();
-		const result = next(completeGmailPolling(snapshot, report(snapshot, error("TRANSIENT"))));
+		const transition = completeGmailPolling(snapshot, report(snapshot, error("TRANSIENT")));
+		expect(transition).not.toHaveProperty("completionCode");
+		const result = next(transition);
 		expect(result).toMatchObject({
 			phase: "waiting",
 			revision: 2,
@@ -151,19 +153,75 @@ describe("Gmail polling completion DATA", () => {
 	});
 
 	it("maps quota and permanent errors to policy-stop without a retry", () => {
-		for (const code of [
-			"QUOTA_EXCEEDED",
-			"AUTH_EXPIRED",
-			"CURSOR_EXPIRED",
-			"SEND_UNCERTAIN",
-		] as const) {
+		for (const code of ["QUOTA_EXCEEDED", "AUTH_EXPIRED", "SEND_UNCERTAIN"] as const) {
 			const snapshot = running();
-			expect(next(completeGmailPolling(snapshot, report(snapshot, error(code))))).toMatchObject({
+			const transition = completeGmailPolling(snapshot, report(snapshot, error(code)));
+			expect(transition).not.toHaveProperty("completionCode");
+			expect(next(transition)).toMatchObject({
 				phase: "stopped",
 				reason: "policy-stop",
 				attempt: 1,
 				revision: 2,
 			});
+		}
+	});
+
+	it.each(["running", "uncertain"] as const)(
+		"retains cursor expiry only on an eligible %s completion",
+		(phase) => {
+			const snapshot =
+				phase === "running"
+					? running()
+					: restoreGmailPollingState({
+							version: 1,
+							revision: 5,
+							attempt: 1,
+							phase,
+							active: { runRevision: 2, attempt: 1, startedAtMs: 30_000 },
+						});
+			const completion = report(snapshot, error("CURSOR_EXPIRED"));
+			const transition = completeGmailPolling(snapshot, completion);
+			const stopped = next(transition);
+			expect(transition).toEqual({
+				...advanceGmailPolling(snapshot, {
+					kind: "complete",
+					runRevision: completion.runRevision,
+					attempt: completion.attempt,
+					nowMs: completion.nowMs,
+					outcome: { kind: "stop" },
+				}),
+				completionCode: "CURSOR_EXPIRED",
+			});
+			expect(transition).toMatchObject({
+				expectedRevision: snapshot.revision,
+				nextSnapshot: { phase: "stopped", reason: "policy-stop", revision: snapshot.revision + 1 },
+			});
+			expect(Object.isFrozen(transition)).toBe(true);
+			expect(stopped).not.toHaveProperty("completionCode");
+			for (const stale of [
+				completeGmailPolling(snapshot, { ...completion, runRevision: completion.runRevision + 1 }),
+				completeGmailPolling(snapshot, { ...completion, attempt: completion.attempt + 1 }),
+				completeGmailPolling(stopped, completion),
+			]) {
+				expect(stale).toMatchObject({ kind: "unchanged", reason: "stale" });
+				expect(stale).not.toHaveProperty("completionCode");
+			}
+		},
+	);
+
+	it("does not retain cursor expiry when a higher-priority stop wins", () => {
+		const cancelled = next(advanceGmailPolling(running(), { kind: "cancel" }));
+		for (const [snapshot, nowMs, reason] of [
+			[running(8), 40_000, "policy-stop"],
+			[cancelled, 40_000, "cancelled"],
+			[running(1, 30_000, 100_000), 100_000, "deadline"],
+		] as const) {
+			const transition = completeGmailPolling(
+				snapshot,
+				report(snapshot, error("CURSOR_EXPIRED"), nowMs),
+			);
+			expect(transition).not.toHaveProperty("completionCode");
+			expect(next(transition)).toMatchObject({ phase: "stopped", reason });
 		}
 	});
 
@@ -480,6 +538,7 @@ describe("Gmail polling completion DATA", () => {
 			{ kind: "error", error: null },
 			{ kind: "error", error: { code: "unknown" } },
 			{ kind: "error", error: { code: "TRANSIENT", retryAfterMs: -1 } },
+			{ kind: "error", error: { code: "CURSOR_EXPIRED", retryAfterMs: -1 } },
 		]) {
 			refused(() =>
 				completeGmailPolling(snapshot, { ...valid, outcome } as GmailPollingCompletion),
