@@ -176,10 +176,10 @@ describe("candidate staged payload checks", () => {
 		);
 	});
 
-	it("refuses a signed payload carrying a test profile even when all recorded hashes match", async () => {
+	it.each(["e2e", "desktop-snapshot"])("refuses signed %s payloads", async (profile) => {
 		const fixture = await candidateFixture();
 		const metadata = Buffer.from(
-			`${JSON.stringify({ ...fixture.metadata, profile: "e2e" }, null, 2)}\n`,
+			`${JSON.stringify({ ...fixture.metadata, profile }, null, 2)}\n`,
 		);
 		await fixture.put("bundle.json", metadata);
 		const manifest = {
