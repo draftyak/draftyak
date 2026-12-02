@@ -430,6 +430,25 @@ describe("bundle-hub candidate staging", () => {
 		await expect(bundle(f.spec, f.output, f.deps)).rejects.toThrow("native package sha512");
 		clean(f);
 	});
+	it("refuses same-size migration drift and allows staging after the reviewed bytes return", async () => {
+		const f = fixture();
+		const migration = "credentials/migrations/0002_sealed_credentials.sql";
+		const source = path.join(f.spec.hub.root, migration);
+		const reviewed = readFileSync(source);
+		const drifted = Buffer.from(reviewed);
+		drifted[drifted.length - 1] = 0x20;
+		expect(drifted).not.toEqual(reviewed);
+		writeFileSync(source, drifted);
+
+		await expect(bundle(f.spec, f.output, f.deps)).rejects.toThrow(
+			`inventory mismatch: ${migration}`,
+		);
+		clean(f);
+
+		writeFileSync(source, reviewed);
+		await bundle(f.spec, f.output, f.deps);
+		expect(readFileSync(path.join(f.output, "hub", migration))).toEqual(reviewed);
+	});
 	it.each(['{"type":"commonjs"}', '{"type":"module","imports":{"#outside":"outside"}}'])(
 		"refuses a caller-controlled CLI module boundary %s before publishing",
 		async (metadata) => {
