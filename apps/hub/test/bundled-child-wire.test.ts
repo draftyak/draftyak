@@ -41,6 +41,12 @@ describe("bundled Hub child control wire", () => {
 		).rejects.toThrow("Invalid");
 	});
 
+	it("refuses a same-length non-STOP payload", async () => {
+		const unknown = frame('{"v":1,"type":"noop"}');
+		expect(unknown.length).toBe(stop.length);
+		await expect(readBundledChildStop(chunks(unknown))).rejects.toThrow("Invalid");
+	});
+
 	it("writes the three fixed status and acknowledgement payloads", () => {
 		for (const type of ["start_failed", "stopped", "retirement_failed"] as const) {
 			expect(encodeBundledChildReply({ type })).toEqual(frame(`{"v":1,"type":"${type}"}`));
