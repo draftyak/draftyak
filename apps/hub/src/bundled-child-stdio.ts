@@ -26,13 +26,15 @@ export function runBundledChildStdio(
 	}
 
 	// The stream can emit error after its write callback reports a failure.
-	replies.on("error", loseOutput);
-	replies.once("finish", loseOutput);
-	replies.once("close", () => {
-		loseOutput();
-		replies.off("error", loseOutput);
-		replies.off("finish", loseOutput);
-	});
+	if (!replies.closed) {
+		replies.on("error", loseOutput);
+		replies.once("finish", loseOutput);
+		replies.once("close", () => {
+			loseOutput();
+			replies.off("error", loseOutput);
+			replies.off("finish", loseOutput);
+		});
+	}
 	if (!replies.writable) loseOutput();
 
 	function writeReply(frame: Buffer): Promise<void> {

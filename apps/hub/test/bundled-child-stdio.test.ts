@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { once } from "node:events";
 import { PassThrough, Writable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { runBundledChildStdio } from "../src/bundled-child-stdio.ts";
@@ -43,6 +44,7 @@ describe("bundled Hub child stdio", () => {
 		commands.end(stop);
 		const release = await writingStop.promise;
 		expect(owner.retired).toBe(1);
+		await new Promise<void>((resolve) => setImmediate(resolve));
 		expect(settled).not.toHaveBeenCalled();
 		release();
 
@@ -103,7 +105,9 @@ describe("bundled Hub child stdio", () => {
 	it("does not start after the output is already closed", async () => {
 		const commands = new PassThrough();
 		const output = new Writable({ write: vi.fn() });
+		const closed = once(output, "close");
 		output.end();
+		await closed;
 		const retire = vi.fn(async () => {});
 		const start = vi.fn(async () => endpoint);
 
@@ -113,5 +117,8 @@ describe("bundled Hub child stdio", () => {
 		});
 		expect(start).not.toHaveBeenCalled();
 		expect(retire).toHaveBeenCalledTimes(1);
+		for (const event of ["error", "finish", "close"]) {
+			expect(output.listenerCount(event)).toBe(0);
+		}
 	});
 });
