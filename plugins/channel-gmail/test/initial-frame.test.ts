@@ -92,8 +92,9 @@ function mailbox(count: number, multiplePages = false) {
 					extensions: { [CHANNEL_V1]: extensionDeclaration(channelV1) },
 					tools: [
 						checkedTool("channel_sync", tool, (request, context) => {
-							if (request.mode === "delta") throw new Error("Unexpected delta request");
-							return syncGmailInitial(context, request);
+							const input = tool.input.parse(request);
+							if (input.mode === "delta") throw new Error("Unexpected delta request");
+							return syncGmailInitial(context, input);
 						}),
 					],
 				},
