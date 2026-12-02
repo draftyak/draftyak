@@ -22,6 +22,11 @@ export interface GmailPollingCompletion {
 	readonly outcome: GmailPollingCompletionOutcome;
 }
 
+export type GmailPollingCompletionTransition =
+	| Extract<GmailPollingTransition, { kind: "unchanged" }>
+	| (Extract<GmailPollingTransition, { kind: "update" }> &
+			Readonly<{ completionCode?: "CURSOR_EXPIRED" }>);
+
 const INVALID = "Invalid Gmail polling completion input";
 
 function fail(): never {
@@ -42,12 +47,13 @@ function integer(value: unknown, minimum: number): number {
  * Composes reported completion DATA with the retry and cadence policies.
  * Correlation is not terminal evidence, a lease, or permission to execute. The
  * caller still owns durable CAS, actual completion/currentness and budgets.
+ * The optional completion code belongs to the result, not the journal snapshot.
  */
 export function completeGmailPolling(
 	snapshot: GmailPollingSnapshot,
 	completion: GmailPollingCompletion,
 	options?: GmailPollRetryOptions,
-): GmailPollingTransition {
+): GmailPollingCompletionTransition {
 	try {
 		const current = restoreGmailPollingState(snapshot);
 		const reported = record(completion);
@@ -76,6 +82,7 @@ export function completeGmailPolling(
 		const outcome = record(reported.outcome);
 		const kind = outcome.kind;
 		let plannedOutcome: GmailPollingOutcome;
+		let cursorExpired = false;
 		if (kind === "success") {
 			plannedOutcome = { kind: "success" };
 		} else if (kind === "error") {
@@ -97,6 +104,8 @@ export function completeGmailPolling(
 				},
 				options,
 			);
+			cursorExpired =
+				error.code === "CURSOR_EXPIRED" && plan.kind === "stop" && plan.reason === "non-retryable";
 			// Policy stops remain cadence policy-stop unless its own deadline or
 			// latch wins. Do not fabricate a clock observation to force a reason.
 			plannedOutcome =
@@ -104,7 +113,16 @@ export function completeGmailPolling(
 		} else {
 			return fail();
 		}
-		return advanceGmailPolling(current, { ...event, outcome: plannedOutcome });
+		const transition = advanceGmailPolling(current, { ...event, outcome: plannedOutcome });
+		if (
+			cursorExpired &&
+			transition.kind === "update" &&
+			transition.nextSnapshot.phase === "stopped" &&
+			transition.nextSnapshot.reason === "policy-stop"
+		) {
+			return Object.freeze({ ...transition, completionCode: "CURSOR_EXPIRED" as const });
+		}
+		return transition;
 	} catch {
 		return fail();
 	}
