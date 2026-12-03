@@ -77,8 +77,10 @@ interface Receipt {
 }
 const receipts = new WeakMap<DatabaseObservation, Receipt>();
 interface DirectoryNames {
+	readonly marker: symbol;
 	readonly identity: string;
-	readonly names: readonly string[];
+	readonly byFoldedName: ReadonlyMap<string, string | null>;
+	readonly names: number;
 	readonly characters: number;
 }
 interface DirectoryContext {
@@ -95,11 +97,67 @@ function forgetDirectory(context: DirectoryContext, directory: string): void {
 	const entry = context.entries.get(directory);
 	if (!entry) return;
 	context.entries.delete(directory);
-	context.names -= entry.names.length;
+	context.names -= entry.names;
 	context.characters -= entry.characters;
 }
-async function directoryNames(directory: string): Promise<readonly string[]> {
+function indexDirectory(names: readonly string[], identity: string): DirectoryNames | undefined {
+	if (names.length > DIRECTORY_CACHE_LIMITS.names) return;
+	const byFoldedName = new Map<string, string | null>();
+	let characters = 0;
+	for (const name of names) {
+		const folded = name.toLowerCase();
+		characters += name.length + folded.length;
+		if (characters > DIRECTORY_CACHE_LIMITS.characters) return;
+		// A second occurrence makes the folded spelling ambiguous, even if one name is exact.
+		byFoldedName.set(folded, byFoldedName.has(folded) ? null : name);
+	}
+	return { marker: Symbol(), identity, byFoldedName, names: names.length, characters };
+}
+function rememberDirectory(
+	context: DirectoryContext,
+	directory: string,
+	entry: DirectoryNames,
+): void {
+	while (
+		context.entries.size >= DIRECTORY_CACHE_LIMITS.directories ||
+		context.names + entry.names > DIRECTORY_CACHE_LIMITS.names ||
+		context.characters + entry.characters > DIRECTORY_CACHE_LIMITS.characters
+	) {
+		const oldest = context.entries.keys().next().value;
+		if (oldest === undefined) break;
+		forgetDirectory(context, oldest);
+	}
+	context.entries.set(directory, entry);
+	context.names += entry.names;
+	context.characters += entry.characters;
+}
+function hasExactName(names: readonly string[], segment: string, folded: string): boolean {
+	let matched = false;
+	for (const name of names) {
+		if (name.toLowerCase() !== folded) continue;
+		if (matched || name !== segment) return false;
+		matched = true;
+	}
+	return matched;
+}
+function cachedDirectoryName(
+	context: DirectoryContext | undefined,
+	directory: string,
+	stamp: string,
+	segment: string,
+	folded: string,
+): { readonly marker: symbol; readonly matches?: boolean } | undefined {
+	const entry = context?.entries.get(directory);
+	if (!entry) return;
+	// Keep only a marker and the answer across the next stat, so an evicted index can be freed.
+	return {
+		marker: entry.marker,
+		matches: entry.identity === stamp ? entry.byFoldedName.get(folded) === segment : undefined,
+	};
+}
+async function directoryHasName(directory: string, segment: string): Promise<boolean> {
 	const context = directoryContexts.getStore();
+	const folded = segment.toLowerCase();
 	let original: BigIntStats | undefined;
 	for (let snapshot = 0; snapshot < 2; snapshot++) {
 		const beforeStat = await fs.lstat(directory, { bigint: true });
@@ -107,48 +165,36 @@ async function directoryNames(directory: string): Promise<readonly string[]> {
 		if (original && (beforeStat.dev !== original.dev || beforeStat.ino !== original.ino))
 			return refuse("DATABASE_SOURCE_CHANGED");
 		original = beforeStat;
-		if (snapshot !== 0 && context) forgetDirectory(context, directory);
-		let entry = snapshot === 0 ? context?.entries.get(directory) : undefined;
-		if (entry && entry.identity !== before) {
-			if (context) forgetDirectory(context, directory);
-			entry = undefined;
-		}
-		const names = entry?.names ?? Object.freeze(await fs.readdir(directory));
-		if (names.length > 50_000) return refuse();
+		const hit =
+			snapshot === 0 ? cachedDirectoryName(context, directory, before, segment, folded) : undefined;
+		const matches = hit?.matches;
+		const names = matches === undefined ? await fs.readdir(directory) : undefined;
+		if (names && names.length > 50_000) return refuse();
 		const afterStat = await fs.lstat(directory, { bigint: true });
 		const after = identity(afterStat, false);
 		if (after !== before) {
-			if (context) forgetDirectory(context, directory);
+			if (context && hit && context.entries.get(directory)?.marker === hit.marker)
+				forgetDirectory(context, directory);
 			if (snapshot === 0 && afterStat.dev === beforeStat.dev && afterStat.ino === beforeStat.ino)
 				continue;
 			return refuse("DATABASE_SOURCE_CHANGED");
 		}
-		if (context) {
-			if (entry) {
-				context.entries.delete(directory);
-				context.entries.set(directory, entry);
+		const current = context?.entries.get(directory);
+		if (context && current && current.marker === hit?.marker) {
+			if (matches === undefined) {
+				forgetDirectory(context, directory);
 			} else {
-				const characters = names.reduce((total, name) => total + name.length, 0);
-				if (
-					names.length <= DIRECTORY_CACHE_LIMITS.names &&
-					characters <= DIRECTORY_CACHE_LIMITS.characters
-				) {
-					while (
-						context.entries.size >= DIRECTORY_CACHE_LIMITS.directories ||
-						context.names + names.length > DIRECTORY_CACHE_LIMITS.names ||
-						context.characters + characters > DIRECTORY_CACHE_LIMITS.characters
-					) {
-						const oldest = context.entries.keys().next().value;
-						if (oldest === undefined) break;
-						forgetDirectory(context, oldest);
-					}
-					context.entries.set(directory, { identity: before, names, characters });
-					context.names += names.length;
-					context.characters += characters;
-				}
+				context.entries.delete(directory);
+				context.entries.set(directory, current);
 			}
 		}
-		return names;
+		if (matches !== undefined) return matches;
+		if (!names) return refuse();
+		const indexed = context && indexDirectory(names, before);
+		if (!context || !indexed) return hasExactName(names, segment, folded);
+		// A different worker may have installed this directory while readdir or lstat was pending.
+		if (!context.entries.has(directory)) rememberDirectory(context, directory, indexed);
+		return indexed.byFoldedName.get(folded) === segment;
 	}
 	return refuse("DATABASE_SOURCE_CHANGED");
 }
@@ -205,13 +251,7 @@ async function checked(filename: string, file: boolean, executable = false): Pro
 	let current = path.parse(full).root;
 	identity(await fs.lstat(current, { bigint: true }), false);
 	for (const segment of full.slice(current.length).split(path.sep).filter(Boolean)) {
-		const names = await directoryNames(current);
-		if (
-			names.length > 50_000 ||
-			names.filter((name) => name.toLowerCase() === segment.toLowerCase()).length !== 1 ||
-			!names.includes(segment)
-		)
-			return refuse();
+		if (!(await directoryHasName(current, segment))) return refuse();
 		current = path.join(current, segment);
 		const stat = await fs.lstat(current, { bigint: true });
 		identity(stat, stat.isFile(), executable && current === full);
@@ -226,10 +266,19 @@ async function bytes(
 	limit: number,
 	executable = false,
 ): Promise<{ bytes: Buffer; identity: string }> {
-	const before = await checked(filename, true, executable);
+	return readCheckedBytes(filename, await checked(filename, true, executable), limit, executable);
+}
+async function readCheckedBytes(
+	filename: string,
+	before: BigIntStats,
+	limit: number,
+	executable = false,
+	onFailure?: (error: unknown) => void,
+): Promise<{ bytes: Buffer; identity: string }> {
 	if (before.size > BigInt(limit)) return refuse();
 	const id = identity(before, true, executable);
 	const handle = await fs.open(filename, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+	let content: Buffer;
 	try {
 		if (identity(await handle.stat({ bigint: true }), true, executable) !== id)
 			return refuse("DATABASE_SOURCE_CHANGED");
@@ -247,10 +296,15 @@ async function bytes(
 			identity(await checked(filename, true, executable), true, executable) !== id
 		)
 			return refuse("DATABASE_SOURCE_CHANGED");
-		return { bytes: buffer.subarray(0, size), identity: id };
-	} finally {
-		await handle.close();
+		content = buffer.subarray(0, size);
+	} catch (error) {
+		onFailure?.(error);
+		// Drain the handle without replacing the original validation failure.
+		await handle.close().catch(() => undefined);
+		throw error;
 	}
+	await handle.close();
+	return { bytes: content, identity: id };
 }
 async function physicalHead(root: string): Promise<string> {
 	const head = (await bytes(path.join(root, ".git/HEAD"), 4096)).bytes.toString("utf8");
@@ -517,51 +571,107 @@ async function closure(
 	);
 	return verifyDatabaseObjectTree(commit, parseObjects(output, order));
 }
+const PHYSICAL_CONCURRENCY = 4;
+type StopPhysicalChecks = (error: unknown) => void;
+async function checkPhysicalBatch<T, U>(
+	items: readonly T[],
+	remaining: () => number,
+	check: (item: T, stop: StopPhysicalChecks) => Promise<U>,
+): Promise<U[]> {
+	const pending = items.entries();
+	const results: U[] = [];
+	let failure: { readonly error: unknown } | undefined;
+	const stop: StopPhysicalChecks = (error) => {
+		failure ??= { error };
+	};
+	const worker = async (): Promise<void> => {
+		try {
+			while (!failure) {
+				const task = pending.next();
+				if (task.done) return;
+				const [index, item] = task.value;
+				remaining();
+				results[index] = await check(item, stop);
+			}
+		} catch (error) {
+			stop(error);
+		}
+	};
+	await Promise.all(Array.from({ length: Math.min(PHYSICAL_CONCURRENCY, items.length) }, worker));
+	if (failure) throw failure.error;
+	remaining();
+	return results;
+}
+
+type PhysicalRow = readonly [filename: string, mode: string, bytes: number, digest: string];
 async function physical(
 	root: string,
 	inventory: DatabaseObjectTree,
 	remaining: () => number,
 ): Promise<string> {
 	const expected = new Map(inventory.entries.map((entry) => [entry.path, entry]));
-	const rows: (string | number)[][] = [];
+	const rows: PhysicalRow[] = [];
 	const pending = [""];
 	while (pending.length) {
-		remaining();
-		const relative = pending.pop() ?? "";
-		const directory = path.join(root, ...relative.split("/").filter(Boolean));
-		const before = await checked(directory, false);
-		const names = await fs.readdir(directory);
-		if (names.length > DATABASE_OBJECT_LIMITS.entries + 1) return refuse();
-		for (const name of names.sort(compare)) {
-			remaining();
-			if (relative === "" && name === ".git") continue;
-			const filename = relative ? `${relative}/${name}` : name;
-			const entry = expected.get(filename);
-			if (!entry) return refuse();
-			const full = path.join(root, ...filename.split("/"));
-			const stat = await checked(full, entry.type === "blob");
-			if (entry.type === "tree") {
-				rows.push([filename, entry.mode, 0, ""]);
-				pending.push(filename);
-			} else {
+		const directories = await checkPhysicalBatch(
+			pending.splice(-PHYSICAL_CONCURRENCY),
+			remaining,
+			async (relative) => {
+				const directory = path.join(root, ...relative.split("/").filter(Boolean));
+				const before = identity(await checked(directory, false), false);
+				const names = await fs.readdir(directory);
+				if (names.length > DATABASE_OBJECT_LIMITS.entries + 1) return refuse();
+				return { directory, relative, before, names: names.sort(compare) };
+			},
+		);
+		const entries: DatabaseObjectTree["entries"][number][] = [];
+		for (const { relative, names } of directories) {
+			for (const name of names) {
+				remaining();
+				if (relative === "" && name === ".git") continue;
+				const entry = expected.get(relative ? `${relative}/${name}` : name);
+				if (!entry) return refuse();
+				entries.push(entry);
+				if (rows.length + entries.length > DATABASE_OBJECT_LIMITS.entries) return refuse();
+			}
+		}
+		// One pool across sibling files and independent leaf directories. Each worker holds
+		// at most one blob handle and one bounded read buffer, and all close before we advance.
+		const verified = await checkPhysicalBatch(
+			entries,
+			remaining,
+			async (entry, stop): Promise<PhysicalRow> => {
+				const filename = entry.path;
+				const full = path.join(root, ...filename.split("/"));
+				const stat = await checked(full, entry.type === "blob");
+				if (entry.type === "tree") return [filename, entry.mode, 0, ""];
 				if (process.platform === "win32" && entry.mode === "100755")
 					return refuse("DATABASE_SOURCE_UNAVAILABLE");
 				const mode =
 					process.platform === "win32" || (stat.mode & 0o111n) === 0n ? "100644" : "100755";
 				if (mode !== entry.mode || stat.size !== BigInt(entry.bytes))
 					return refuse("DATABASE_SOURCE_CHANGED");
-				const content = await bytes(full, DATABASE_OBJECT_LIMITS.blobBytes);
+				const content = await readCheckedBytes(
+					full,
+					stat,
+					DATABASE_OBJECT_LIMITS.blobBytes,
+					false,
+					stop,
+				);
 				const digest = hash(content.bytes);
 				if (digest !== entry.contentSha256) return refuse("DATABASE_SOURCE_CHANGED");
-				rows.push([filename, mode, content.bytes.length, digest]);
-			}
-			if (rows.length > DATABASE_OBJECT_LIMITS.entries) return refuse();
-		}
-		if (identity(await checked(directory, false), false) !== identity(before, false))
-			return refuse("DATABASE_SOURCE_CHANGED");
+				return [filename, mode, content.bytes.length, digest];
+			},
+		);
+		await checkPhysicalBatch(directories, remaining, async ({ directory, before }) => {
+			if (identity(await checked(directory, false), false) !== before)
+				return refuse("DATABASE_SOURCE_CHANGED");
+		});
+		for (const row of verified) rows.push(row);
+		for (const entry of entries) if (entry.type === "tree") pending.push(entry.path);
 	}
 	if (rows.length !== expected.size) return refuse();
-	rows.sort((a, b) => compare(String(a[0]), String(b[0])));
+	rows.sort((a, b) => compare(a[0], b[0]));
 	return hash(
 		Buffer.from(`draftyak/native-dependency-policy/database-physical/v1\0${JSON.stringify(rows)}`),
 	);
@@ -699,6 +809,7 @@ async function collect(root: string, services: Services, owner: DatabaseSource):
 		const tool = { ...found, version: version.trim() };
 		const inventory = await closure(tool, scratch, root, commit, remaining);
 		const firstPhysical = await physical(root, inventory, remaining);
+		remaining();
 		const currentCommit = await services.head();
 		if (!ID.test(currentCommit) || currentCommit !== commit)
 			return refuse("DATABASE_SOURCE_CHANGED");
