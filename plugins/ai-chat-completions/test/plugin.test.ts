@@ -696,6 +696,49 @@ describe("compatible provider SDK tools", () => {
 		}
 	});
 
+	it.each(["acknowledgement", "cancellation"])(
+		"keeps the parsed draft pending until final progress %s",
+		async (end) => {
+			const final = deferred<void>();
+			const acknowledged = deferred<void>();
+			const progress = vi.fn(async (value: number, _total?: number) => {
+				if (value === 1) {
+					final.resolve();
+					await acknowledged.promise;
+				}
+			});
+			const h = mounted("json_schema", async () => reply(envelope("json_schema")));
+			const result = h.invoke("ai_draft_generate", REQUEST, { progress });
+			const settled = vi.fn();
+			const resultSettled = result.then(settled, settled);
+			try {
+				const first = await Promise.race([
+					final.promise.then(() => "final progress"),
+					resultSettled.then(() => "result settlement"),
+				]);
+				expect(first).toBe("final progress");
+				await new Promise<void>((resolve) => setImmediate(resolve));
+				expect(settled).not.toHaveBeenCalled();
+				if (end === "cancellation") {
+					h.controller.abort();
+					await expect(result).rejects.toMatchObject({ result: { code: "TRANSIENT" } });
+				} else {
+					acknowledged.resolve();
+					await expect(result).resolves.toMatchObject({ kind: "draft" });
+				}
+				expect(h.calls).toHaveLength(1);
+				expect(progress.mock.calls).toEqual([
+					[0, 1],
+					[1, 1],
+				]);
+			} finally {
+				acknowledged.resolve();
+				await resultSettled;
+				h.close();
+			}
+		},
+	);
+
 	it("holds factory capacity until actual calls settle and then admits another call", async () => {
 		const started = deferred<void>();
 		const pending: ReturnType<typeof deferred<Response>>[] = [];
