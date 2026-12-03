@@ -25,6 +25,26 @@ function connectionText(state: EventSessionState): string {
 	}
 }
 
+function connectionDetailsText(
+	status: Exclude<EventSessionState["connection"]["status"], "closed">,
+	reconnectScheduled: boolean,
+): string {
+	switch (status) {
+		case "idle":
+			return "The session has not attempted to connect.";
+		case "connecting":
+			return "The session is waiting for the stream to open.";
+		case "streaming":
+			return "The live update connection is open.";
+		case "waiting":
+			return reconnectScheduled
+				? "An automatic reconnect is scheduled."
+				: "The session is waiting for the current connection to finish.";
+		case "unavailable":
+			return "Automatic reconnect attempts have ended. Use Retry updates to try connecting again.";
+	}
+}
+
 function freshnessText(state: EventSessionState): string {
 	switch (state.refresh.status) {
 		case "waiting":
@@ -52,7 +72,8 @@ function retryIntent(retry: LiveUpdatesStatusProps["retry"]): void {
 
 /** Presents one actual session's connection and refresh state without exposing its cursor. */
 export function LiveUpdatesStatus({ state, retry }: LiveUpdatesStatusProps): ReactElement {
-	if (state.connection.status === "closed" || state.refresh.status === "closed") {
+	const connectionStatus = state.connection.status;
+	if (connectionStatus === "closed" || state.refresh.status === "closed") {
 		return (
 			<section aria-label="Live updates">
 				<p role="status">Live updates closed.</p>
@@ -76,6 +97,10 @@ export function LiveUpdatesStatus({ state, retry }: LiveUpdatesStatusProps): Rea
 					Retry updates
 				</button>
 			)}
+			<details>
+				<summary>Connection details</summary>
+				<p>{connectionDetailsText(connectionStatus, state.connection.delayMs !== null)}</p>
+			</details>
 		</section>
 	);
 }

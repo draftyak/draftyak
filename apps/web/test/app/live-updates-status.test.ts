@@ -72,26 +72,69 @@ describe("live update status presentation", () => {
 			expect(screen.getByRole("status").textContent).toBe("Live updates closed.");
 			expect(screen.queryByRole("alert")).toBeNull();
 			expect(screen.queryByRole("button")).toBeNull();
+			expect(screen.queryByText("Connection details", { selector: "summary" })).toBeNull();
 			expect(retries).toBe(0);
 		},
 	);
 
-	it("presents recovery without exposing cursor or numeric scheduling metadata in text or attributes", () => {
-		const cursor = "DYTEST-private-cursor-<tag>-canary";
+	it("lets users inspect changing connection details without retrying updates", () => {
+		let retries = 0;
+		const retry = () => {
+			retries += 1;
+		};
 		const view = render(
 			createElement(LiveUpdatesStatus, {
-				state: state("waiting", "unavailable", { attempt: 7, delayMs: 8000, cursor }),
-				retry: () => {},
+				state: state("waiting", "current", { delayMs: 1000 }),
+				retry,
 			}),
 		);
-		expect(screen.getByRole("region", { name: "Live updates" })).toBeTruthy();
-		expect(screen.getByRole("alert").textContent).toBe("Live update refresh unavailable.");
-		expect(screen.getByRole("button", { name: "Retry updates" })).toBeTruthy();
-		expect(view.container.innerHTML).not.toContain(cursor);
-		expect(view.container.innerHTML).not.toContain("DYTEST-private-cursor");
-		expect(view.container.innerHTML).not.toContain("8000");
-		expect(view.container.innerHTML).not.toContain("7");
+		const summary = screen.getByText("Connection details", { selector: "summary" });
+		const details = summary.closest("details");
+		expect(details?.open).toBe(false);
+		expect(screen.getByText("Reconnecting live updates.")).toBeTruthy();
+		summary.focus();
+		expect(document.activeElement).toBe(summary);
+
+		fireEvent.click(summary);
+		expect(details?.open).toBe(true);
+		expect(screen.getByText("An automatic reconnect is scheduled.")).toBeTruthy();
+
+		view.rerender(
+			createElement(LiveUpdatesStatus, { state: state("streaming", "current"), retry }),
+		);
+		expect(details?.open).toBe(true);
+		expect(document.activeElement).toBe(summary);
+		expect(screen.getByText("The live update connection is open.")).toBeTruthy();
+		expect(screen.queryByText("An automatic reconnect is scheduled.")).toBeNull();
+		expect(screen.getByText("Live updates current.")).toBeTruthy();
+
+		fireEvent.click(summary);
+		expect(details?.open).toBe(false);
+		expect(retries).toBe(0);
 	});
+
+	it.each(["collapsed", "expanded"] as const)(
+		"presents recovery without exposing cursor or numeric scheduling metadata with details %s",
+		(disclosure) => {
+			const cursor = "DYTEST-private-cursor-<tag>-canary";
+			const view = render(
+				createElement(LiveUpdatesStatus, {
+					state: state("waiting", "unavailable", { attempt: 7, delayMs: 8000, cursor }),
+					retry: () => {},
+				}),
+			);
+			if (disclosure === "expanded") {
+				fireEvent.click(screen.getByText("Connection details", { selector: "summary" }));
+			}
+			expect(screen.getByRole("region", { name: "Live updates" })).toBeTruthy();
+			expect(screen.getByRole("alert").textContent).toBe("Live update refresh unavailable.");
+			expect(screen.getByRole("button", { name: "Retry updates" })).toBeTruthy();
+			expect(view.container.innerHTML).not.toContain(cursor);
+			expect(view.container.innerHTML).not.toContain("DYTEST-private-cursor");
+			expect(view.container.innerHTML).not.toContain("8000");
+			expect(view.container.innerHTML).not.toContain("7");
+		},
+	);
 
 	it.each(["synchronous", "asynchronous"] as const)(
 		"calls only the supplied retry intent and contains its %s rejection without displaying it",

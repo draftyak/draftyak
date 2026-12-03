@@ -8,7 +8,7 @@ const config: UserConfig = {
 	publicDir: false,
 	plugins: reactPlugins(),
 	build: {
-		outDir: "dist",
+		outDir: "dist/flags",
 		emptyOutDir: true,
 	},
 	preview: {

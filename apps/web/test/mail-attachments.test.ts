@@ -30,6 +30,11 @@ function button(index: number): HTMLButtonElement {
 	if (element === undefined) throw new Error("Expected attachment download button");
 	return element;
 }
+function chooseSort(value: "original" | "name" | "size"): void {
+	fireEvent.change(screen.getByRole("combobox", { name: "Sort attachments" }), {
+		target: { value },
+	});
+}
 afterEach(cleanup);
 
 describe("MailAttachments", () => {
@@ -65,6 +70,62 @@ describe("MailAttachments", () => {
 		fireEvent.click(button(0));
 		await act(async () => {});
 		expect(request.mock.calls).toEqual([[1], [0]]);
+	});
+
+	it("sorts rows without losing ties, identities or download indices", async () => {
+		const request = vi.fn<(index: number) => void>();
+		const { container } = render(
+			createElement(MailAttachments, {
+				attachments: [
+					attachment({ filename: "DYTEST-zeta.txt", size: 2 }),
+					attachment({ filename: "", size: 10 }),
+					attachment({ filename: "DYTEST-alpha.txt", size: 40 }),
+					attachment({ filename: "DYTEST-alpha.txt", size: 2 }),
+				],
+				requestDownload: request,
+			}),
+		);
+		const original = buttons();
+		const labels = () => buttons().map((element) => element.textContent);
+		const originalLabels = [
+			"Download attachment 1",
+			"Download attachment 2",
+			"Download attachment 3",
+			"Download attachment 4",
+		];
+		expect(labels()).toEqual(originalLabels);
+
+		chooseSort("name");
+		expect(labels()).toEqual([
+			"Download attachment 3",
+			"Download attachment 4",
+			"Download attachment 1",
+			"Download attachment 2",
+		]);
+		expect(button(0)).toBe(original[2]);
+		expect(screen.getByText("Attachment 2")).toBeDefined();
+		expect(container.querySelector("a,[download],[href],[src]")).toBeNull();
+		expect(request).not.toHaveBeenCalled();
+		fireEvent.click(button(0));
+		await act(async () => {});
+		expect(request.mock.calls).toEqual([[2]]);
+
+		chooseSort("size");
+		expect(labels()).toEqual([
+			"Download attachment 1",
+			"Download attachment 4",
+			"Download attachment 2",
+			"Download attachment 3",
+		]);
+		expect(button(1)).toBe(original[3]);
+		expect(request.mock.calls).toEqual([[2]]);
+		fireEvent.click(button(1));
+		await act(async () => {});
+		expect(request.mock.calls).toEqual([[2], [3]]);
+
+		chooseSort("original");
+		expect(labels()).toEqual(originalLabels);
+		expect(request.mock.calls).toEqual([[2], [3]]);
 	});
 
 	it("keeps downloads unavailable when the host supplies no download intent", () => {
@@ -162,12 +223,24 @@ describe("MailAttachments", () => {
 		const request = vi.fn(() => pending.promise);
 		render(
 			createElement(MailAttachments, {
-				attachments: [attachment(), attachment()],
+				attachments: [attachment({ size: 40 }), attachment({ size: 40 }), attachment({ size: 2 })],
 				requestDownload: request,
 			}),
 		);
+		const first = button(0);
+		const second = button(1);
+		expect(first).not.toBe(second);
+		fireEvent.click(first);
+		chooseSort("size");
+		expect(buttons().map((element) => element.textContent)).toEqual([
+			"Download attachment 3",
+			"Download attachment 1",
+			"Download attachment 2",
+		]);
+		expect(button(1)).toBe(first);
+		expect(button(2)).toBe(second);
+		expect(buttons().every((button) => button.disabled)).toBe(true);
 		fireEvent.click(button(0));
-		fireEvent.click(button(1));
 		expect(request.mock.calls).toEqual([[0]]);
 		expect(screen.getByRole("status").textContent).toBe("Requesting attachment download");
 		await act(async () => {

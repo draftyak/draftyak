@@ -428,7 +428,7 @@ describe("application output guard", () => {
 		change(value);
 		refuse(value);
 	});
-	it("binds the post-build plugin hook to the output validator", () => {
+	it("validates emitted startup assets through the post-build plugin hook", () => {
 		const plugin = verifyAppBuild();
 		expect(plugin).toMatchObject({ name: "verify-app-build", apply: "build", enforce: "post" });
 		const hook = plugin.generateBundle;
@@ -438,5 +438,9 @@ describe("application output guard", () => {
 		const handler = hook.handler as (...args: unknown[]) => void;
 		expect(() => handler({}, bundle())).not.toThrow();
 		expect(() => handler({}, {})).toThrowError(AppBuildError);
+
+		const missingStartupModule = bundle();
+		delete missingStartupModule["assets/main.js"];
+		expect(() => handler({}, missingStartupModule)).toThrowError(AppBuildError);
 	});
 });

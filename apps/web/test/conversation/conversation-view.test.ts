@@ -103,6 +103,15 @@ function view(overrides: Partial<ConversationViewProps> = {}): ReactElement {
 		...overrides,
 	});
 }
+function messageDetails() {
+	const summary = within(screen.getByRole("article", { name: "Selected message" })).getByText(
+		"Message details",
+		{ selector: "summary" },
+	);
+	const details = summary.parentElement;
+	if (!(details instanceof HTMLDetailsElement)) throw new Error("Expected native message details");
+	return { details, summary };
+}
 afterEach(cleanup);
 
 describe("conversation view", () => {
@@ -120,6 +129,61 @@ describe("conversation view", () => {
 		expect(screen.queryByRole("button", { name: /^(?:approve|send)\b/i })).toBeNull();
 	});
 
+	it("opens and closes message details independently of the body and selection", () => {
+		const selectMessage = vi.fn();
+		const item = email({
+			to: [{ address: text("DYTEST-recipient@example.invalid"), name: null }],
+			attachments: [{ filename: text("DYTEST-note.txt"), contentType: "text/plain", size: 7 }],
+		});
+		render(
+			view({
+				messages: { status: "ready", items: [item] },
+				intents: { back: vi.fn(), retry: vi.fn(), selectMessage },
+			}),
+		);
+		const { details, summary } = messageDetails();
+		const body = screen.getByRole("region", { name: "Message body" });
+		const row = within(screen.getByRole("list", { name: "Messages" })).getByRole("button");
+		expect(details.open).toBe(false);
+		expect(details.contains(body)).toBe(false);
+		expect(row.getAttribute("aria-current")).toBe("true");
+		summary.focus();
+		expect(document.activeElement).toBe(summary);
+
+		fireEvent.click(summary);
+		expect(details.open).toBe(true);
+		expect(within(details).getByText("DYTEST-recipient@example.invalid")).toBeDefined();
+		const attachments = within(details).getByRole("list", { name: "Attachment metadata" });
+		expect(within(attachments).getByText("DYTEST-note.txt")).toBeDefined();
+		expect(screen.queryByRole("button", { name: /download/i })).toBeNull();
+		expect(screen.getByRole("region", { name: "Message body" })).toBe(body);
+
+		fireEvent.click(summary);
+		expect(details.open).toBe(false);
+		expect(document.activeElement).toBe(summary);
+		expect(screen.getByRole("region", { name: "Message body" })).toBe(body);
+		expect(row.getAttribute("aria-current")).toBe("true");
+		expect(selectMessage).not.toHaveBeenCalled();
+	});
+
+	it("starts with collapsed details when the selected message changes", () => {
+		const nextMessage = email({
+			id: id(31),
+			to: [{ address: text("DYTEST-next@example.invalid"), name: null }],
+		});
+		const messages = { status: "ready", items: [email(), nextMessage] } as const;
+		const result = render(view({ messages }));
+		const { details, summary } = messageDetails();
+		fireEvent.click(summary);
+		expect(details.open).toBe(true);
+
+		result.rerender(view({ messages, selectedMessageId: nextMessage.id, bodyPresentation: null }));
+		const next = messageDetails();
+		expect(next.details.open).toBe(false);
+		fireEvent.click(next.summary);
+		expect(within(next.details).getByText("DYTEST-next@example.invalid")).toBeDefined();
+	});
+
 	it("keeps repeated recipient and attachment entries stable when other metadata is inserted", () => {
 		const recipient = { address: text("DYTEST-repeat@example.invalid"), name: null };
 		const attachment = {
@@ -130,6 +194,7 @@ describe("conversation view", () => {
 		const renderMessage = (to: unknown[], attachments: unknown[]) =>
 			view({ messages: { status: "ready", items: [email({ to, attachments })] } });
 		const result = render(renderMessage([recipient, recipient], [attachment, attachment]));
+		fireEvent.click(messageDetails().summary);
 		const recipients = screen.getAllByText("DYTEST-repeat@example.invalid");
 		const attachments = within(
 			screen.getByRole("list", { name: "Attachment metadata" }),
@@ -253,7 +318,10 @@ describe("conversation view", () => {
 			],
 		});
 		const { container } = render(view({ messages: { status: "ready", items: [item] } }));
+		const { details, summary } = messageDetails();
+		fireEvent.click(summary);
 		expect(screen.getAllByText(hostile, { exact: true })).toHaveLength(2);
+		expect(within(details).getByText(hostile, { exact: true })).toBeDefined();
 		expect(container.querySelector("img,a,script,iframe,object")).toBeNull();
 		for (const value of [
 			"Subject truncated",
@@ -288,6 +356,7 @@ describe("conversation view", () => {
 		expect(screen.getByText("Message deleted", { exact: true })).toBeDefined();
 		expect(screen.getByText("Edited", { exact: true })).toBeDefined();
 		expect(screen.getByText("Message text truncated")).toBeDefined();
+		expect(screen.queryByText("Message details", { selector: "summary" })).toBeNull();
 		expect(screen.queryByText("DYTEST stale deleted content")).toBeNull();
 		expect(screen.queryByText("old text")).toBeNull();
 	});

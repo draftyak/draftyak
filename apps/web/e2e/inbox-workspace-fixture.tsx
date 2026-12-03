@@ -172,6 +172,15 @@ function Fixture() {
 	);
 }
 
-const root = document.getElementById("root");
-if (root === null) throw new Error("DYTEST missing fixture root");
-createRoot(root).render(<Fixture />);
+const element = document.getElementById("root");
+if (element === null) throw new Error("DYTEST missing fixture root");
+const root = createRoot(element);
+root.render(<Fixture />);
+
+function disposeFixture(event: PageTransitionEvent): void {
+	if (event.persisted) return;
+	window.removeEventListener("pagehide", disposeFixture);
+	root.unmount();
+}
+
+window.addEventListener("pagehide", disposeFixture);
