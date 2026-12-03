@@ -158,12 +158,12 @@ async function withProgress<T>(
 	await reportProgress(context);
 	context.signal.throwIfAborted();
 	let pending: Promise<void> | undefined;
-	let progressFailure: unknown;
+	let progressFailure: { reason: unknown } | undefined;
 	const timer = setInterval(() => {
 		if (!pending && progressFailure === undefined)
 			pending = reportProgress(context)
 				.catch((error: unknown) => {
-					progressFailure = error;
+					progressFailure = { reason: error };
 				})
 				.finally(() => {
 					pending = undefined;
@@ -177,7 +177,7 @@ async function withProgress<T>(
 		clearInterval(timer);
 		await pending;
 	}
-	if (progressFailure !== undefined) throw progressFailure;
+	if (progressFailure !== undefined) throw progressFailure.reason;
 	return result;
 }
 
