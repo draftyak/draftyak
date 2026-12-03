@@ -363,6 +363,44 @@ describe("Messages metadata through native HTTP and SDK lifecycle", () => {
 		});
 		expect(remote.seen.connections).toBe(1);
 	});
+	it("rejects an observed page when its credential changes before terminal acknowledgement", async () => {
+		const f = await fixture();
+		const call = nativeCall();
+		const terminal = deferred<void>();
+		const ack = deferred<void>();
+		const replacementKey = "DYTEST-replaced";
+		const remote = await peer((response) => response.end(page(true)));
+		await withNetworkTestHooks(remote.hooks, async () => {
+			const handle = f.stream(call, async (notification) => {
+				if (notification.method === "host/stream.chunk" && notification.params.done) {
+					terminal.resolve();
+					await ack.promise;
+				}
+			});
+			try {
+				expect((await handle.response).status).toBe(200);
+				handle.start();
+				await terminal.promise;
+				f.store.write((tx) =>
+					f.vault.replaceInTransaction(tx, f.reference, f.credential, {
+						kind: "provider-key",
+						key: replacementKey,
+					}),
+				);
+				await expect(handle.completion).rejects.toThrow(ProviderHttpError);
+				ack.resolve();
+				await expect(f.execute(call, nextUrl)).rejects.toThrow(ProviderHttpError);
+				expect((await f.execute(nativeCall())).status).toBe(200);
+			} finally {
+				ack.resolve();
+			}
+		});
+		expect(remote.seen.paths).toEqual(["/v1/models?limit=100", "/v1/models?limit=100"]);
+		expect(remote.seen.headers.map((headers) => headers["x-api-key"])).toEqual([
+			f.secret,
+			replacementKey,
+		]);
+	});
 	it("honors original-call cancellation between pages", async () => {
 		const f = await fixture(),
 			call = nativeCall(),
