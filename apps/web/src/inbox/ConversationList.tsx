@@ -3,6 +3,7 @@ import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import {
 	type KeyboardEvent,
 	type ReactElement,
+	useCallback,
 	useId,
 	useLayoutEffect,
 	useRef,
@@ -53,13 +54,32 @@ export function ConversationList({
 	intents,
 }: ConversationListProps): ReactElement {
 	const headingId = useId();
+	const filterId = useId();
+	const filterHelpId = `${filterId}-help`;
 	const section = useRef<HTMLElement | null>(null);
+	const filterControl = useRef<HTMLInputElement | null>(null);
+	const filterControls = useRef<HTMLDivElement | null>(null);
 	const viewport = useRef<HTMLDivElement | null>(null);
 	const controls = useRef(new Map<string, HTMLButtonElement>());
 	const focusInside = useRef(false);
 	const [focusedId, setFocusedId] = useState<string | null>(null);
 	const [focusTarget, setFocusTarget] = useState<string | null>(null);
-	const rows = readRows(data);
+	const [query, setQuery] = useState("");
+	const registerFilterControls = useCallback((element: HTMLDivElement | null): void => {
+		const previous = filterControls.current;
+		if (element === null && previous?.contains(previous.ownerDocument.activeElement)) {
+			section.current?.focus({ preventScroll: true });
+		}
+		filterControls.current = element;
+	}, []);
+	const loadedRows = readRows(data);
+	const normalizedQuery = query.trim().toLowerCase();
+	const rows = normalizedQuery
+		? loadedRows?.filter((conversation) => {
+				const title = conversation.channel === "email" ? conversation.subject : conversation.name;
+				return title?.text.toLowerCase().includes(normalizedQuery) ?? false;
+			})
+		: loadedRows;
 	const virtualizer = useVirtualizer<HTMLDivElement, HTMLLIElement>({
 		count: rows?.length ?? 0,
 		getScrollElement: () => viewport.current,
@@ -120,6 +140,14 @@ export function ConversationList({
 		setFocusTarget(target.id);
 		virtualizer.scrollToIndex(next, { align: "auto", behavior: "auto" });
 	};
+
+	function updateQuery(value: string): void {
+		setQuery(value);
+		setFocusedId(null);
+		setFocusTarget(null);
+		if (rows?.length) virtualizer.scrollToIndex(0, { align: "auto", behavior: "auto" });
+		filterControl.current?.focus({ preventScroll: true });
+	}
 
 	let previous = -1;
 	const visible = virtualItems.flatMap((item) => {
@@ -197,15 +225,65 @@ export function ConversationList({
 						Retry conversations
 					</button>
 				</div>
-			) : rows.length === 0 ? (
-				<p>No conversations</p>
 			) : (
-				<div className="inbox-panel__viewport" ref={viewport}>
-					<ul className="inbox-panel__items" aria-label="Conversations">
-						{visible}
-						{trailing > 0 && <Spacer rows={trailing} />}
-					</ul>
-				</div>
+				<>
+					<div ref={registerFilterControls}>
+						<label htmlFor={filterId}>Filter loaded conversations</label>
+						<p id={filterHelpId}>Filter by subject or conversation name</p>
+						<input
+							id={filterId}
+							ref={filterControl}
+							type="search"
+							value={query}
+							aria-describedby={filterHelpId}
+							onFocus={() => {
+								setFocusedId(null);
+								setFocusTarget(null);
+							}}
+							onChange={(event) => updateQuery(event.currentTarget.value)}
+							onKeyDown={(event) => {
+								if (
+									event.defaultPrevented ||
+									event.key !== "Escape" ||
+									event.altKey ||
+									event.ctrlKey ||
+									event.metaKey ||
+									event.shiftKey ||
+									event.nativeEvent.isComposing ||
+									query === ""
+								)
+									return;
+								event.preventDefault();
+								event.stopPropagation();
+								updateQuery("");
+							}}
+						/>
+						{query !== "" && (
+							<button
+								type="button"
+								onFocus={() => {
+									setFocusedId(null);
+									setFocusTarget(null);
+								}}
+								onClick={() => updateQuery("")}
+							>
+								Clear filter
+							</button>
+						)}
+					</div>
+					{loadedRows?.length === 0 ? (
+						<p>No conversations</p>
+					) : rows.length === 0 ? (
+						<p role="status">No loaded conversations match this filter.</p>
+					) : (
+						<div className="inbox-panel__viewport" ref={viewport}>
+							<ul className="inbox-panel__items" aria-label="Conversations">
+								{visible}
+								{trailing > 0 && <Spacer rows={trailing} />}
+							</ul>
+						</div>
+					)}
+				</>
 			)}
 		</section>
 	);
