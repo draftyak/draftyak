@@ -12,6 +12,12 @@ export interface ScheduledSlackReservation extends ScheduledSlackOriginal {
 }
 
 const channelCapacity = 30;
+const minuteMs = 60_000;
+const windowMinutes = 5;
+
+function isFrozenMinute(value: number): boolean {
+	return Number.isSafeInteger(value) && value >= 0 && value % minuteMs === 0;
+}
 
 /**
  * Checks for a refusal witness in authenticated rows from the enrolled proposal reader.
@@ -22,23 +28,43 @@ export function checkSlackPendingQuota(
 	reservations: readonly ScheduledSlackReservation[],
 ): "confirmed_full" | "undetermined" {
 	const { outboxId, accountId, channelId, frozenMinute } = candidate;
-	if (!Number.isSafeInteger(frozenMinute) || frozenMinute < 0 || frozenMinute % 60_000 !== 0) {
-		return "undetermined";
-	}
+	if (!isFrozenMinute(frozenMinute)) return "undetermined";
 
-	const pending = new Set<string>();
+	// The enrolled reader bounds the input used for this consistency check.
+	const originals = new Map<string, ScheduledSlackReservation>();
+	const occupancy = new Uint8Array(windowMinutes);
 	for (const reservation of reservations) {
 		if (reservation.outboxId === outboxId) return "undetermined";
+		const original = originals.get(reservation.outboxId);
+		if (original) {
+			if (
+				original.accountId !== reservation.accountId ||
+				original.channelId !== reservation.channelId ||
+				original.frozenMinute !== reservation.frozenMinute ||
+				original.state !== reservation.state
+			) {
+				return "undetermined";
+			}
+			continue;
+		}
+		originals.set(reservation.outboxId, reservation);
 		if (
-			pending.size < channelCapacity &&
-			reservation.state === "PENDING_APPROVAL" &&
-			reservation.accountId === accountId &&
-			reservation.channelId === channelId &&
-			reservation.frozenMinute === frozenMinute
+			reservation.state !== "PENDING_APPROVAL" ||
+			reservation.accountId !== accountId ||
+			reservation.channelId !== channelId ||
+			!isFrozenMinute(reservation.frozenMinute)
 		) {
-			pending.add(reservation.outboxId);
+			continue;
+		}
+
+		const offset = (reservation.frozenMinute - frozenMinute) / minuteMs;
+		// Each half-open window contains the candidate at offset zero.
+		for (let window = 0; window < windowMinutes; window++) {
+			const end = window + 1;
+			if (offset >= end - windowMinutes && offset < end) {
+				occupancy[window] = Math.min(channelCapacity, (occupancy[window] ?? 0) + 1);
+			}
 		}
 	}
-
-	return pending.size === channelCapacity ? "confirmed_full" : "undetermined";
+	return occupancy.includes(channelCapacity) ? "confirmed_full" : "undetermined";
 }
