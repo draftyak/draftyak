@@ -9,10 +9,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { type TarEntry, tar, zip } from "./archives.ts";
+import { fixtureToolPaths } from "./fixture-tool-paths.ts";
 
 const windows = process.platform === "win32";
-const gpg = process.argv[2] ?? (windows ? "C:/Program Files/Git/usr/bin/gpg.exe" : "gpg");
-const gpgconf = path.join(path.dirname(gpg), windows ? "gpgconf.exe" : "gpgconf");
+const { gpg, gpgconf } = fixtureToolPaths(
+	process.argv[2] ?? (windows ? "C:/Program Files/Git/usr/bin/gpg.exe" : "gpg"),
+);
 const fixtures = path.join(import.meta.dirname, "fixtures");
 const release = path.join(fixtures, "v0.0.0");
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
