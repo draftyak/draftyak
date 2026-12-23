@@ -5,6 +5,7 @@ import { canonicalize } from "@draftyak/protocol/jcs";
 import {
 	encodePairingPayload,
 	type PairingClaim,
+	type PairingPayload,
 	type PairingRefusalCode,
 	type PairingResult,
 	pairingSas,
@@ -19,6 +20,7 @@ import { AuthzError } from "../authz/errors.ts";
 import {
 	type NativeDevicePeer,
 	type NativePeerEndpoint,
+	nativeListenerEndpoints,
 	nativePeerEkm,
 	nativePeerEndpoint,
 	nativePeerSpki,
@@ -32,6 +34,8 @@ import {
 	type SqlReader,
 	type SqlTransaction,
 } from "../store/store.ts";
+import { hostPort, listenersFor } from "./device-pairing/addresses.ts";
+import { deviceListeners } from "./device-pairing/listener-record.ts";
 import type { CandidateEvidence, CandidateRecord, DeviceGrant, DeviceRegistry } from "./devices.ts";
 import {
 	claimNamesWindow,
@@ -105,6 +109,7 @@ interface Runtime {
 	spki: typeof import("../authz/native-peer.ts").nativePeerSpki;
 	ekm: typeof import("../authz/native-peer.ts").nativePeerEkm;
 	endpoint: typeof import("../authz/native-peer.ts").nativePeerEndpoint;
+	listening: typeof import("../authz/native-peer.ts").nativeListenerEndpoints;
 	newId: typeof import("../kernel/ids.ts").newId;
 }
 
@@ -132,6 +137,7 @@ async function loadRuntime(): Promise<Runtime> {
 		spki: nativePeerSpki,
 		ekm: nativePeerEkm,
 		endpoint: nativePeerEndpoint,
+		listening: nativeListenerEndpoints,
 		newId,
 	};
 }
@@ -165,6 +171,8 @@ interface WindowFrame {
 	readonly opener: NativeDevicePeer;
 	readonly principal: PrincipalSnapshot;
 	readonly endpoint: NativePeerEndpoint;
+	/** The listeners that this window's code leads a device to. */
+	readonly listeners: ReadonlySet<string>;
 	readonly started: number;
 	readonly created: number;
 	readonly expires: number;
@@ -235,6 +243,13 @@ function samePrincipal(a: PrincipalSnapshot, b: DeviceGrant): boolean {
 }
 function sameEndpoint(a: NativePeerEndpoint, b: NativePeerEndpoint): boolean {
 	return a.address === b.address && a.port === b.port && a.hid === b.hid;
+}
+function pairingCodeOf(payload: PairingPayload): string {
+	try {
+		return encodePairingPayload(payload);
+	} catch {
+		throw new AuthzError("WINDOW_UNAVAILABLE");
+	}
 }
 function time(): { wall: number; mono: number } {
 	const current = { wall: wall(), mono: mono() };
@@ -391,6 +406,21 @@ class PairingWindows {
 		b.runtime.assertGrant.call(b.authorizer, db, grant);
 		return grant;
 	}
+	/** Where a code can lead: the advertised addresses, or the opener's own until an admin sets them. */
+	#reachable(
+		db: SqlReader,
+		b: Bindings,
+		opener: NativePeerEndpoint,
+	): { readonly addr: string[]; readonly listeners: ReadonlySet<string> } {
+		const { binds, advertised } = deviceListeners(db, b.runtime.state.call(b.devices, db)),
+			own = hostPort(opener.address, opener.port),
+			live = b.runtime.listening(b.devices),
+			chosen = advertised ? binds.map((bind) => hostPort(bind.address, bind.port)) : [own],
+			open = chosen.filter((listener) => live.includes(listener)),
+			addr = (advertised ?? [own]).filter((address) => listenersFor(address, open).length > 0);
+		if (addr.length === 0) throw new AuthzError("WINDOW_UNAVAILABLE");
+		return { addr, listeners: new Set(addr.flatMap((address) => listenersFor(address, open))) };
+	}
 	#discardPin(proof: PinProof): void {
 		const b = this.#bindings ?? unavailable();
 		b.runtime.discardPin.call(b.pins, proof);
@@ -449,11 +479,13 @@ class PairingWindows {
 				const current = this.#approve(tx, peer, before);
 				const endpoint = b.runtime.endpoint(b.devices, peer);
 				if (endpoint.hid !== b.identity.hid) return unavailable();
+				const { addr, listeners } = this.#reachable(tx, b, endpoint);
 				const at = time();
 				frame = {
 					opener: peer,
 					principal: principal(current),
 					endpoint,
+					listeners,
 					started: at.mono,
 					created: at.wall,
 					expires: at.wall + WINDOW_MS,
@@ -465,9 +497,9 @@ class PairingWindows {
 				frame.pid = randomBytes(16);
 				frame.secret = randomBytes(16);
 				frame.id = frame.pid.toString("base64url");
-				const pairingCode = encodePairingPayload({
+				const pairingCode = pairingCodeOf({
 					hid: endpoint.hid,
-					addr: [endpoint.address + ":" + endpoint.port],
+					addr,
 					pid: frame.id,
 					sec: frame.secret.toString("base64url"),
 					exp: frame.expires,
@@ -546,7 +578,8 @@ class PairingWindows {
 		return b;
 	}
 	#sameListener(b: Bindings, frame: WindowFrame, peer: NativeDevicePeer): void {
-		if (!sameEndpoint(frame.endpoint, b.runtime.endpoint(b.devices, peer))) unavailable();
+		const { address, port, hid } = b.runtime.endpoint(b.devices, peer);
+		if (hid !== frame.endpoint.hid || !frame.listeners.has(hostPort(address, port))) unavailable();
 	}
 	#failedClaim(frame: WindowFrame): void {
 		frame.attempts++;

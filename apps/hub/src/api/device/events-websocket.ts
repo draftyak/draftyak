@@ -12,6 +12,7 @@ import {
 	type NativeEventPage,
 	NativeEventPageError,
 } from "../events.ts";
+import { namesDeviceListener } from "./pairing-gate.ts";
 
 export interface NativeEventWebSocket {
 	upgrade(peer: NativeDevicePeer, request: IncomingMessage, socket: TLSSocket, head: Buffer): void;
@@ -72,6 +73,8 @@ function requestHeaders(request: IncomingMessage): Map<string, string> | undefin
 }
 
 function upgradeRefusal(
+	session: HubSession,
+	peer: NativeDevicePeer,
 	request: IncomingMessage,
 	socket: TLSSocket,
 	head: Buffer,
@@ -102,9 +105,11 @@ function upgradeRefusal(
 		if (["content-length", "transfer-encoding", "expect", "trailer", "te"].includes(name))
 			return 400;
 	}
-	const port = socket.localPort;
-	if (!Number.isSafeInteger(port) || port === undefined || port <= 0 || port > 65535) return 503;
-	if (headers.get("host") !== `127.0.0.1:${port}`) return 403;
+	try {
+		if (!namesDeviceListener(session, peer, headers.get("host"))) return 403;
+	} catch {
+		return 403;
+	}
 	const connection = headers
 		.get("connection")
 		?.toLowerCase()
@@ -422,7 +427,7 @@ export function createNativeEventWebSocket(session: HubSession): NativeEventWebS
 				rejectUpgrade(socket, 503);
 				return;
 			}
-			const status = upgradeRefusal(request, socket, head);
+			const status = upgradeRefusal(session, peer, request, socket, head);
 			if (status !== undefined) {
 				rejectUpgrade(socket, status);
 				return;
