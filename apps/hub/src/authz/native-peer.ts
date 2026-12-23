@@ -1,7 +1,8 @@
-import { constants, createHash, X509Certificate } from "node:crypto";
+import { createHash, X509Certificate } from "node:crypto";
 import { createServer, type Server, TLSSocket } from "node:tls";
 import { types } from "node:util";
 import { exportSpki } from "@draftyak/protocol/sign";
+import { refuseSessionTickets } from "../identity/device-pairing/session-tickets.ts";
 import { DeviceRegistry, isDeviceRegistry } from "../identity/devices.ts";
 import { HubIdentity } from "../identity/hub-key.ts";
 import { AuthzError } from "./errors.ts";
@@ -128,7 +129,6 @@ export class NativeDeviceTls {
 					maxVersion: "TLSv1.3",
 					requestCert: true,
 					rejectUnauthorized: false,
-					secureOptions: constants.SSL_OP_NO_TICKET,
 					handshakeTimeout: 5_000,
 				},
 				(socket) => {
@@ -166,6 +166,7 @@ export class NativeDeviceTls {
 					}
 				},
 			);
+			refuseSessionTickets(this.#server);
 			this.#server.maxConnections = 128;
 			this.#server.on("tlsClientError", (_error, socket) => socket.destroy());
 			this.#server.on("error", () => {});
