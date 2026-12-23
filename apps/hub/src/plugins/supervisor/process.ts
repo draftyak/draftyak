@@ -28,13 +28,16 @@ export interface LaunchPlan {
 	readonly stdioRoot: string;
 }
 
-export type ProcessEnd =
-	| { readonly outcome: "stopped"; readonly reason: StopReason; readonly cleanupFailed: boolean }
-	| { readonly outcome: "crashed"; readonly reason: CrashReason; readonly cleanupFailed: boolean };
-
 type EndReason =
 	| { readonly outcome: "stopped"; readonly reason: StopReason }
 	| { readonly outcome: "crashed"; readonly reason: CrashReason };
+
+export type ProcessEnd = EndReason & {
+	/** True when its streams were not closed within the bounds. */
+	readonly cleanupFailed: boolean;
+	/** Settles once they are closed, however late. */
+	readonly cleaned: Promise<unknown>;
+};
 
 export interface ProcessHooks {
 	/** Each decoded frame, in order; false stops decoding. */
@@ -326,15 +329,18 @@ export class PluginProcess {
 			this.#hooks.heldWriter();
 		const tail = this.#decoder.finish();
 		if (tail !== undefined) this.#mark(crashed(`violation:${tail}`));
-		if (!(await within(this.#clock, COMPLETION_MS, this.#io.destroy()))) cleanupFailed = true;
-		if (!(await within(this.#clock, COMPLETION_MS, this.#stdio.destroy()))) cleanupFailed = true;
+		const io = this.#io.destroy();
+		if (!(await within(this.#clock, COMPLETION_MS, io))) cleanupFailed = true;
+		const stdio = this.#stdio.destroy();
+		if (!(await within(this.#clock, COMPLETION_MS, stdio))) cleanupFailed = true;
 		this.#ending = true;
 		for (const settle of [...this.#pendingWrites]) settle(new WriteRefused());
 		for (const waiter of this.#waiters.splice(0)) waiter.fail();
 		this.#lifetime.abort();
 		if (cleanupFailed) this.#hooks.cleanupFailed();
 		const reason = this.#reason ?? crashed("exit");
-		return Object.freeze({ ...reason, cleanupFailed }) as ProcessEnd;
+		const cleaned = Promise.allSettled([completion, io, stdio]);
+		return Object.freeze({ ...reason, cleanupFailed, cleaned });
 	}
 }
 

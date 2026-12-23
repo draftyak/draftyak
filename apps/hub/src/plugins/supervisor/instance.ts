@@ -227,7 +227,7 @@ export class Instance {
 	#idle: Timer | undefined;
 	#refusal: SupervisorErrorCode | undefined;
 	#stopReason: StopReason = "revoke";
-	#shutdown: Promise<StopResult> | undefined;
+	#shutdown: Promise<void> | undefined;
 	#shutdownStats = { processes: 0, cleanupFailures: 0 };
 	#failed = false;
 
@@ -847,7 +847,13 @@ export class Instance {
 		}
 		if (this.#refusal !== undefined) {
 			this.#shutdownStats.processes++;
-			if (end.cleanupFailed) this.#shutdownStats.cleanupFailures++;
+			if (end.cleanupFailed) {
+				this.#shutdownStats.cleanupFailures++;
+				// Closed late is closed all the same: the next stop result no longer counts it.
+				void end.cleaned.then(() => {
+					this.#shutdownStats.cleanupFailures--;
+				});
+			}
 		}
 		if (end.outcome === "stopped") {
 			this.core.emit("stopped", this.id, end.reason);
@@ -889,10 +895,15 @@ export class Instance {
 
 	/**
 	 * Revocation's synchronous half: refuse further IO, fail admitted calls, end host contexts and
-	 * leases, and ask the process to stop. The promise follows the process to its bounded end.
+	 * leases, and ask the process to stop. The promise follows the process to its end, however late.
+	 * A later call only tells what is still left then.
 	 */
 	shutdown(code: SupervisorErrorCode, reason: StopReason): Promise<StopResult> {
-		if (this.#shutdown !== undefined) return this.#shutdown;
+		this.#shutdown ??= this.#beginShutdown(code, reason);
+		return this.#shutdown.then(() => Object.freeze({ ...this.#shutdownStats }));
+	}
+
+	#beginShutdown(code: SupervisorErrorCode, reason: StopReason): Promise<void> {
 		this.#refusal = code;
 		this.#stopReason = reason;
 		this.#lifetime.abort();
@@ -907,8 +918,7 @@ export class Instance {
 		this.#cancelIdle();
 		this.#endpoint?.close();
 		this.#process?.stop(reason);
-		this.#shutdown = this.#whenQuiet().then(() => Object.freeze({ ...this.#shutdownStats }));
-		return this.#shutdown;
+		return this.#whenQuiet();
 	}
 
 	/**
