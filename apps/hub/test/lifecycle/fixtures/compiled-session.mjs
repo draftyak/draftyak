@@ -202,7 +202,7 @@ async function main() {
 			assert.equal(closed, beforeClose + 1);
 			assert.equal(identities, 0);
 			if (mode === "missing-sealed-credentials") {
-				assert.equal(order.filter((namespace) => namespace === "credentials").length, 1);
+				assert.equal(order.includes("credentials"), false);
 				assert.equal(order.includes("tickets"), false);
 			}
 			if (mode === "missing-gmail-receipts") {

@@ -115,6 +115,30 @@ it("checks all twenty-two required assets and migrates all eighteen namespaces e
 	expect(new Set(calls).size).toBe(18);
 });
 
+it("migrates each namespace right after the last check of its required assets", async () => {
+	const events: string[] = [];
+	access.mockImplementation((filename) => {
+		events.push(`check ${path.dirname(path.resolve(String(filename)))}`);
+	});
+	const store = {
+		async migrate(namespace: string): Promise<string[]> {
+			events.push(
+				`migrate ${path.resolve(HUB_NAMESPACES[namespace as keyof typeof HUB_NAMESPACES])}`,
+			);
+			return [];
+		},
+	} as unknown as HubStore;
+	await migrateHubSchemas(store);
+	// Judged from the observed checks alone, so it holds wherever a namespace's rows sit.
+	const checks = events.filter((event) => event.startsWith("check "));
+	expect(new Set(checks).size).toBe(namespaces.length);
+	expect(events).toEqual(
+		checks.flatMap((event, index) =>
+			checks.lastIndexOf(event) === index ? [event, `migrate ${event.slice(6)}`] : [event],
+		),
+	);
+});
+
 it("refuses a missing revision immutability asset before later namespaces can migrate", async () => {
 	const { store, calls } = recorder();
 	const missing = Object.assign(new Error("Required revision asset missing"), { code: "ENOENT" });
@@ -123,6 +147,7 @@ it("refuses a missing revision immutability asset before later namespaces can mi
 	});
 	await expect(migrateHubSchemas(store)).rejects.toBe(missing);
 	expect(access).toHaveBeenCalledWith(requiredRevisionAsset, constants.R_OK);
+	expect(calls).not.toContain("revisions");
 	expect(calls).not.toContain("credentials");
 	expect(calls).not.toContain("tickets");
 	expect(calls).not.toContain("accounts");
@@ -136,12 +161,12 @@ it("refuses a missing credential sealing asset before tickets can migrate", asyn
 	});
 	await expect(migrateHubSchemas(store)).rejects.toBe(missing);
 	expect(access).toHaveBeenCalledWith(requiredCredentialAsset, constants.R_OK);
-	expect(calls.filter((namespace) => namespace === "credentials")).toHaveLength(1);
+	expect(calls).not.toContain("credentials");
 	expect(calls).not.toContain("tickets");
 	expect(calls).not.toContain("accounts");
 });
 
-it("refuses a missing Gmail receipt asset before later namespaces migrate", async () => {
+it("refuses a missing Gmail receipt asset before tickets can migrate", async () => {
 	const { store, calls } = recorder();
 	const missing = Object.assign(new Error("Required Gmail receipt asset missing"), {
 		code: "ENOENT",
@@ -152,7 +177,7 @@ it("refuses a missing Gmail receipt asset before later namespaces migrate", asyn
 	await expect(migrateHubSchemas(store)).rejects.toBe(missing);
 	expect(access).toHaveBeenCalledWith(requiredReceiptAsset, constants.R_OK);
 	expect(calls.filter((namespace) => namespace === "credentials")).toHaveLength(1);
-	expect(calls.filter((namespace) => namespace === "tickets")).toHaveLength(1);
+	expect(calls).not.toContain("tickets");
 	expect(calls).not.toContain("accounts");
 });
 
