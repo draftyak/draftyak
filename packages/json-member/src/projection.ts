@@ -54,16 +54,59 @@ function ownValue(record: object, name: string): unknown {
 }
 
 /**
+ * Copies plain data for the schema to read, so that none of the caller's code runs: a function, a
+ * proxy, an accessor or an inherited, hidden or symbol-keyed field is refused, never read or left
+ * out. Only the field `opaque` names, on the outermost object, is passed on unopened.
+ */
+function plainCopy(value: unknown, levels: number, opaque?: string): unknown {
+	if (typeof value === "function") refuse("REQUEST_INVALID");
+	if (value === null || typeof value !== "object") return value;
+	if (levels === 0 || isProxy(value) || Object.getOwnPropertySymbols(value).length > 0)
+		refuse("REQUEST_INVALID");
+	const prototype: unknown = Object.getPrototypeOf(value);
+	if (Array.isArray(value)) {
+		// A dense list owns its indexes and `length`, nothing else; the contract allows 64 headers.
+		if (
+			prototype !== Array.prototype ||
+			value.length > 64 ||
+			Object.getOwnPropertyNames(value).length !== value.length + 1
+		)
+			refuse("REQUEST_INVALID");
+		return Array.from({ length: value.length }, (_, index) =>
+			plainCopy(ownValue(value, String(index)), levels - 1),
+		);
+	}
+	if (prototype !== Object.prototype && prototype !== null) refuse("REQUEST_INVALID");
+	const names = Object.getOwnPropertyNames(value);
+	// The contract's largest object, params itself, has eight fields. Without a limit, a few wide
+	// objects that share their values would multiply into a huge copy.
+	if (names.length > 8) refuse("REQUEST_INVALID");
+	// Without a prototype, a field named __proto__ stays a field, which the schema refuses.
+	const copy: Record<string, unknown> = Object.create(null);
+	for (const name of names) {
+		const field = ownValue(value, name);
+		copy[name] = name === opaque ? field : plainCopy(field, levels - 1);
+	}
+	return copy;
+}
+
+/**
  * Admits only an otherwise-authorized channel read: GET with the decoded-member option, without
  * `stream: true` and without a lookup permit. Returns the selected member.
  */
 export function admitJsonMemberFetch(request: JsonMemberRequest): JsonMember {
 	if (request === null || typeof request !== "object" || isProxy(request))
 		refuse("REQUEST_INVALID");
-	const params = ownValue(request, "params");
-	const parsed = HostFetchParams.safeParse(params);
-	if (!parsed.success) return refuse("REQUEST_INVALID");
-	const { method, saveAs, stream, lookupPermit } = parsed.data;
+	const raw = ownValue(request, "params");
+	let params: HostFetchParams;
+	try {
+		// Three levels: params, its header list and one header. The ticket is opaque to the schema too.
+		params = HostFetchParams.parse(plainCopy(raw, 3, "sendTicket"));
+	} catch {
+		// The schema can also throw an error of its own while it checks or describes a refused value.
+		return refuse("REQUEST_INVALID");
+	}
+	const { method, saveAs, stream, lookupPermit } = params;
 	if (method !== "GET" || saveAs === undefined || saveAs === "blob" || stream === true)
 		refuse("REQUEST_INVALID");
 	if (
