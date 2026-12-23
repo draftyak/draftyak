@@ -80,14 +80,12 @@ const SCHEMAS = Object.freeze([
 
 /** Migrate the registered native schemas in order; the caller retains store and key cleanup. */
 export async function migrateHubSchemas(store: HubStore): Promise<void> {
-	const migrated = new Set<HubNamespace>();
-	for (const [namespace, file] of SCHEMAS) {
+	for (const [index, [namespace, file]] of SCHEMAS.entries()) {
 		// An empty directory must not silently omit a required current schema.
 		accessSync(path.join(HUB_NAMESPACES[namespace], file), constants.R_OK);
-		// Each namespace applies all pending versions; later entries still check required assets.
-		if (!migrated.has(namespace)) {
+		// Each namespace applies all pending versions once its last required asset is checked, wherever
+		// its rows sit, so a missing earlier asset never lets a later version apply out of order.
+		if (SCHEMAS.findLastIndex(([name]) => name === namespace) === index)
 			await store.migrate(namespace);
-			migrated.add(namespace);
-		}
 	}
 }
