@@ -10,6 +10,10 @@ import type { HubMode } from "@draftyak/protocol/hub-runtime";
 import { Authorizer, type RouteGrant } from "../../authz/authorizer.ts";
 import { AuthzError } from "../../authz/errors.ts";
 import { type NativeDevicePeer, NativeDeviceTls } from "../../authz/native-peer.ts";
+import {
+	createDeviceConnections,
+	type DeviceConnections,
+} from "../../identity/device-events/connections.ts";
 import { createDeviceRouteGate, type DeviceRouteGate } from "../../identity/device-routes/gate.ts";
 import type { DeviceGrant } from "../../identity/devices.ts";
 import { DevicePairingAuthority, DevicePairingRefusal } from "../../identity/devices-pairing.ts";
@@ -90,6 +94,8 @@ interface Owner {
 	session?: HubSession;
 	authorizer?: Authorizer;
 	gate?: DeviceRouteGate;
+	/** After committing a revocation, call `recheck` to end that device's connections at once. */
+	connections?: DeviceConnections;
 	listener?: NativeDeviceTls;
 	endpoint?: NativeDeviceEndpoint;
 	sidecar?: DevicePairingAuthority;
@@ -140,6 +146,7 @@ function closeOwner(owner: Owner): Promise<void> {
 	const { promise, resolve, reject } = Promise.withResolvers<void>();
 	owner.closing = promise;
 	const run = async (): Promise<void> => {
+		owner.connections?.close();
 		if (owner.events && !owner.eventsClosed) {
 			await owner.events.close();
 			owner.eventsClosed = true;
@@ -416,7 +423,9 @@ async function openContext(
 			try {
 				if (!startup.masterKey) throw new NativeDeviceContextError("CONTEXT_OPTIONS");
 				owner.gate = createDeviceRouteGate(session);
-				owner.events = createNativeEventWebSocket(session);
+				const events = createNativeEventWebSocket(session);
+				owner.events = events;
+				owner.connections = createDeviceConnections(session, events.end);
 				if (startup.runtimeMode !== undefined)
 					owner.runtime = createNativeRuntimeState(session, startup.runtimeMode);
 				owner.outbox = createNativeOutboxReadContext(session, startup.masterKey, owner.runtime);
@@ -520,6 +529,7 @@ export async function openNativeDeviceApi(
 		return await openContext(
 			options,
 			(peer, socket, _context, owner) => {
+				(owner.connections ?? unavailable()).track(peer, socket);
 				attachNativeDeviceHttp(
 					socket,
 					(request) => dispatch(owner, peer, captured, request),
