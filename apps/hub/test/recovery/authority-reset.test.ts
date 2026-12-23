@@ -1310,6 +1310,37 @@ describe("prepared native backup authority reset", () => {
 	);
 
 	it(
+		"revokes the archived credential in the same authority write as its tickets",
+		retained(async () => {
+			const { fixture, token } = await prepared(true, true, true);
+			const before = fixture.before!;
+			expect(before.credentials).toHaveLength(1);
+			expect(before.credentials[0]).toMatchObject({
+				owner_id: FULL_CHAT_ACCOUNT,
+				kind: "slack-token",
+				status: "active",
+				generation: 1,
+			});
+			await fixture.track(api.resetNativeBackupAuthority(token, NEW_PIN));
+			const { state } = await fixture.readCopy();
+			expect(state.epoch).toBe(before.epoch + 1);
+			expect(state.credentials).toEqual([
+				{ ...before.credentials[0], status: "revoked", generation: 2, value: null },
+			]);
+			expect(state.auditEvents.filter((row) => row.action === "credential.revoked")).toMatchObject([
+				{
+					actor_kind: "hub",
+					actor_id: null,
+					refs: JSON.stringify({
+						account: FULL_CHAT_ACCOUNT,
+						credential: before.credentials[0]?.id,
+					}),
+				},
+			]);
+		}),
+	);
+
+	it(
 		"rolls restored send-ticket changes back with the whole original authority write",
 		retained(async () => {
 			const { fixture, token } = await prepared(true, true, true);
@@ -1335,6 +1366,7 @@ describe("prepared native backup authority reset", () => {
 					tx.get<{ void_reason: string }>("SELECT void_reason FROM main.approvals WHERE id=?", [
 						LIVE_STORED_APPROVAL,
 					])?.void_reason === "restored" &&
+					tx.get<{ status: string }>("SELECT status FROM main.credentials")?.status === "revoked" &&
 					tx.get<{ epoch: number }>("SELECT epoch FROM main.device_authority WHERE singleton=1")
 						?.epoch ===
 						fixture.before!.epoch + 1;

@@ -115,6 +115,7 @@ export interface AuthorityImageState {
 	approvalChallenges: readonly Record<string, unknown>[];
 	sendAttempts: readonly Record<string, unknown>[];
 	gmailReceipts: readonly Record<string, unknown>[];
+	credentials: readonly Record<string, unknown>[];
 }
 
 interface CopyOwner {
@@ -599,6 +600,7 @@ function snapshot(store: HubStore): AuthorityImageState {
 			gmailReceipts: db.all<Record<string, unknown>>(
 				"SELECT * FROM main.native_gmail_send_receipts ORDER BY attempt_id",
 			),
+			credentials: db.all<Record<string, unknown>>("SELECT * FROM main.credentials ORDER BY id"),
 		};
 	});
 }
