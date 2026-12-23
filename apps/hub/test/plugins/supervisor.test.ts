@@ -16,7 +16,11 @@ import {
 import path from "node:path";
 import { Readable, Stream, type Writable } from "node:stream";
 import { validateManifest } from "@draftyak/protocol/manifest";
-import { PLUGIN_NEVER_FLAGS } from "@draftyak/protocol/plugin-argv";
+import {
+	buildPluginArgv,
+	PLUGIN_NEVER_FLAGS,
+	PLUGIN_NODE_MINIMUM_VERSION,
+} from "@draftyak/protocol/plugin-argv";
 import * as pluginStdio from "@draftyak/protocol/plugin-stdio";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as artifacts from "../../src/artifacts/index.ts";
@@ -272,9 +276,11 @@ describe("supervisor creation", () => {
 	it("checks the Node floor and refuses shim executables", async () => {
 		const actual = runtime.currentRuntime();
 		const spy = vi.spyOn(runtime, "currentRuntime");
-		spy.mockReturnValue({ ...actual, version: "26.5.0" });
+		const [major = 0, minor = 0, patch = 0] = PLUGIN_NODE_MINIMUM_VERSION.split(".").map(Number);
+		const below = patch > 0 ? `${major}.${minor}.${patch - 1}` : `${major}.${minor - 1}.99`;
+		spy.mockReturnValue({ ...actual, version: below });
 		expect(await code(open())).toBe("RUNTIME_UNSUPPORTED");
-		spy.mockReturnValue({ ...actual, version: "26.5.1" });
+		spy.mockReturnValue({ ...actual, version: PLUGIN_NODE_MINIMUM_VERSION });
 		expect(await code(open())).toBeUndefined();
 		const shim = path.join(roots.base, "node.cmd");
 		writeFileSync(shim, "");
@@ -338,6 +344,28 @@ describe("generation intake", () => {
 			);
 		expect(await code(supervisor.activate(good, {} as never))).toBe("EPOCH_INVALID");
 		expect(spawn).not.toHaveBeenCalled();
+	});
+
+	it("refuses an entry outside the plugin folder that Node alone would run", async () => {
+		const spawn = vi.spyOn(childProcess, "spawn");
+		const supervisor = await open();
+		const bundle = lineBundle(bundlePath());
+		const outside = path.join(roots.bundles, "outside.mjs");
+		writeFileSync(outside, 'console.log("DYTEST outside");\n');
+		for (const entry of ["../outside.mjs", outside]) {
+			const reviewed = generation({ ...bundle, inventory: { ...bundle.inventory, entry } });
+			expect(await code(supervisor.activate(reviewed, { epoch: epoch() })), entry).toBe(
+				"BUNDLE_REFUSED",
+			);
+		}
+		expect(spawn).not.toHaveBeenCalled();
+		// The control: the production flags alone don't stop Node from loading that file.
+		const argv = buildPluginArgv({ pluginDir: bundle.directory, entry: outside });
+		const { status, stdout } = childProcess.spawnSync(process.execPath, argv, {
+			encoding: "utf8",
+			windowsHide: true,
+		});
+		expect({ status, stdout }).toEqual({ status: 0, stdout: "DYTEST outside\n" });
 	});
 
 	it("refuses a valid tool generation, whose instance rules are postponed", async () => {

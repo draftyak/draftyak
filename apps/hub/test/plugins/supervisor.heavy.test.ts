@@ -439,7 +439,7 @@ function run(
 	);
 }
 
-it("below-floor: refuses a Node below 26.5.1 before any plugin process", async () => {
+it("below-floor: refuses a Node below the minimum before any plugin process", async () => {
 	let executable = process.env.DRAFTYAK_TEST_NODE_BELOW_FLOOR;
 	if (executable !== undefined && !path.isAbsolute(executable))
 		throw new Error("Below-floor runtime setup failed");
