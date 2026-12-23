@@ -1,5 +1,10 @@
+import type { Account } from "@draftyak/protocol/entities/account";
+import { NativeAccounts } from "../../src/accounts/records.ts";
+import { EventLog } from "../../src/events/log.ts";
+import { WorkDatabase } from "../../src/jobs/database.ts";
+import { newId } from "../../src/kernel/ids.ts";
 import type { HubSession } from "../../src/lifecycle/session.ts";
-import type { NativeFixture } from "../authz/native-fixture.ts";
+import { type NativeFixture, owner } from "../authz/native-fixture.ts";
 import {
 	closeSessionTransport,
 	type SessionFixture,
@@ -34,4 +39,41 @@ export async function closeNativeApis(): Promise<void> {
 		await storage.remove();
 		storages.delete(storage);
 	}
+}
+
+/** Stores email accounts for one user and returns their ids in page order. */
+export function seedAccounts(
+	f: NativeApiFixture,
+	count: number,
+	userId: string = owner(f.native),
+): string[] {
+	const database = new WorkDatabase(f.session.store);
+	const accounts = new NativeAccounts(
+		database,
+		new EventLog(database, Date.now),
+		f.session.audit,
+		Date.now,
+	);
+	return database.write((scope) => {
+		const ids: string[] = [];
+		for (let index = 0; index < count; index++) {
+			const account: Account = {
+				id: newId(),
+				userId,
+				alias: `mail-${index}`,
+				mode: "full",
+				status: "active",
+				deletionDeadline: null,
+				historyLimitDays: 30,
+				disclosureVersion: 1,
+				createdAt: Date.now(),
+				channel: "email",
+				pluginInstanceId: newId(),
+				address: `dytest-${index}@example.invalid`,
+			};
+			accounts.create(scope, account);
+			ids.push(account.id);
+		}
+		return ids.sort();
+	});
 }
