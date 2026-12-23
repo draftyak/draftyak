@@ -20,6 +20,7 @@ export const actionPins: Readonly<Record<string, readonly [string, string]>> = {
 	"actions/setup-java": ["b843ebf9b913146b38da2eaa7aeddf76074ae1ad", "v6.1.0"],
 	"android-actions/setup-android": ["be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd", "v4.0.4"],
 	"actions/upload-artifact": ["cf430e030ddbb5b0abf93d22962f4752f3646cd9", "v7.0.2"],
+	"actions/download-artifact": ["018cc2cf5baa6db3ef3c5f8a56943fffe632ef53", "v6"],
 };
 
 type YamlMap = { readonly [key: string]: Yaml };
@@ -38,10 +39,12 @@ const expressions = /\$\{\{([\s\S]*?)\}\}/g;
 const untrusted = /(?<![\w.-])(?:github(?!\s*\.\s*(?!(?:event|head_ref)\b)[a-z_])|inputs\b)/i;
 const evidence = /^!?spikes\/(?:\*|[a-z0-9][a-z0-9-]*)\/evidence(?:\/.*)?$/;
 const requiredName = `\${{ github.event.pull_request.draft && 'required (draft)' || 'required' }}`;
+const spikeJobName = `Spike heavy (\${{ matrix.id }})`;
 // These are the only reviewed computed names. The spike name always has a literal separator,
 // so even arbitrary matrix values cannot report exactly `required` or `pr-title`.
 const computedNames = [
 	[".github/workflows/ci.yml", "required", requiredName],
+	[".github/workflows/ci.yml", "spike-run", spikeJobName],
 	[".github/workflows/spikes.yml", "run", `\${{ matrix.spike }} on \${{ matrix.os }}`],
 ] as const;
 const requiredPrTypes: Readonly<Record<string, readonly string[]>> = {
@@ -51,6 +54,31 @@ const requiredPrTypes: Readonly<Record<string, readonly string[]>> = {
 const nonDocs = "needs.changes.outputs.docs-only != 'true'";
 const nativeSelected = "needs.changes.outputs.native-transport == 'true'";
 const readyRun = "(github.event_name != 'pull_request' || !github.event.pull_request.draft)";
+const windowsTestJobs = new Set(["windows-tests", "windows-hub-tests"]);
+const hubCrashSelected =
+	"(contains(fromJSON(needs.changes.outputs.areas), 'heavy:...{./apps/hub}') || contains(fromJSON(needs.changes.outputs.areas), 'heavy:./apps/hub'))";
+const hubCrashTest: YamlMap = {
+	id: "store-crash",
+	if: hubCrashSelected,
+	"working-directory": "apps/hub",
+	env: { DRAFTYAK_STRICT_SKIPS: "1" },
+	run: [
+		'node "$GITHUB_WORKSPACE/node_modules/vitest/vitest.mjs" run \\',
+		"  test/model/store-crash-recovery.heavy.test.ts \\",
+		"  --mode heavy --maxWorkers=1 --reporter=default --passWithNoTests=false \\",
+		"  --exclude '**/*siwc*/**' --exclude '**/*siwc*' \\",
+		"  --exclude '**/*dynamic-agent*' --exclude '**/*dynamic_agent*'",
+		"",
+	].join("\n"),
+};
+const hubCrashRequired: YamlMap = {
+	if: `${nonDocs} && ${readyRun} && ${hubCrashSelected}`,
+	env: {
+		WINDOWS_RESULT: `\${{ needs.windows.result }}`,
+		MACOS_RESULT: `\${{ needs.macos.result }}`,
+	},
+	run: `node --input-type=module -e 'if (process.env.WINDOWS_RESULT !== "success" || process.env.MACOS_RESULT !== "success") process.exit(1)'`,
+};
 const ciControls: Readonly<Record<string, YamlMap>> = {
 	changes: {},
 	cheap: { needs: "changes" },
@@ -58,18 +86,69 @@ const ciControls: Readonly<Record<string, YamlMap>> = {
 		needs: "changes",
 		if: `${nonDocs} && (github.event_name != 'pull_request' || !github.event.pull_request.draft)`,
 	},
+	"spike-run": {
+		name: spikeJobName,
+		needs: "changes",
+		if: `${nonDocs} && ${readyRun} && needs.changes.outputs.spike-count != '0'`,
+		strategy: {
+			"fail-fast": false,
+			"max-parallel": 4,
+			matrix: `\${{ fromJSON(needs.changes.outputs.spike-matrix) }}`,
+		},
+		env: {
+			DRAFTYAK_STRICT_SKIPS: "1",
+			SHARD_ID: `\${{ matrix.id }}`,
+			SPIKE: `\${{ matrix.spike }}`,
+			SPIKES: `\${{ needs.changes.outputs.spikes }}`,
+		},
+	},
+	spikes: {
+		needs: ["changes", "spike-run"],
+		if: `always() && needs.changes.result == 'success' && ${nonDocs} && ${readyRun} && needs.changes.outputs.spike-count != '0'`,
+	},
+	heavy: {
+		needs: "changes",
+		if: `${nonDocs} && ${readyRun} && needs.changes.outputs.ordinary-heavy != ''`,
+		env: { DRAFTYAK_STRICT_SKIPS: "1" },
+	},
 	windows: {
 		needs: "changes",
-		if: `${nonDocs} && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && ${nativeSelected}))`,
+		if: `${nonDocs} && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && (${nativeSelected} || ${hubCrashSelected})))`,
 	},
-	macos: { needs: "changes", if: `${nonDocs} && ${readyRun} && ${nativeSelected}` },
-	required: { needs: ["changes", "cheap", "full", "windows", "macos"], if: "always()" },
+	macos: {
+		needs: "changes",
+		if: `${nonDocs} && ${readyRun} && (${nativeSelected} || ${hubCrashSelected})`,
+	},
+	"windows-tests": {
+		needs: ["changes", "windows"],
+		if: `needs.windows.result == 'success' && ${nonDocs} && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && ${nativeSelected}))`,
+	},
+	"windows-hub-tests": {
+		needs: ["changes", "windows", "windows-tests"],
+		if: `always() && needs.windows.result == 'success' && (needs.windows-tests.result == 'success' || needs.windows-tests.result == 'failure') && ${nonDocs} && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && ${nativeSelected}))`,
+	},
+	required: {
+		needs: [
+			"changes",
+			"cheap",
+			"full",
+			"spikes",
+			"heavy",
+			"windows",
+			"windows-tests",
+			"windows-hub-tests",
+			"macos",
+		],
+		if: "always()",
+	},
 };
 const ciChangesOutputs: YamlMap = {
 	areas: `\${{ steps.areas.outputs.areas }}`,
 	"docs-only": `\${{ steps.areas.outputs.docs-only }}`,
 	rust: `\${{ steps.areas.outputs.rust }}`,
 	spikes: `\${{ steps.areas.outputs.spikes }}`,
+	"spike-matrix": `\${{ steps.shards.outputs.matrix }}`,
+	"spike-count": `\${{ steps.shards.outputs.count }}`,
 	heavy: `\${{ steps.areas.outputs.heavy }}`,
 	"native-transport": `\${{ steps.native.outputs.native-transport }}`,
 	"ordinary-heavy": `\${{ steps.native.outputs.ordinary-heavy }}`,
@@ -87,6 +166,63 @@ const browserCache: YamlMap = {
 		key: `playwright-\${{ runner.os }}-\${{ runner.arch }}-\${{ hashFiles('pnpm-lock.yaml') }}`,
 	},
 };
+const offlineNodePreparation: YamlMap = {
+	id: "offline-node",
+	if: "needs.changes.outputs.spikes != '' || needs.changes.outputs.ordinary-heavy != ''",
+	env: { DRAFTYAK_CACHE_DIR: `\${{ runner.temp }}/draftyak-node-input` },
+	run: [
+		"pnpm fetch-node --version bundled --platform linux --arch x64",
+		"node --input-type=module <<'NODE'",
+		"import { appendFileSync, readFileSync } from 'node:fs';",
+		"import path from 'node:path';",
+		"const { bundled } = JSON.parse(readFileSync('tools/fetch-node/versions.json', 'utf8'));",
+		"const cache = path.join(process.env.DRAFTYAK_CACHE_DIR, 'node', bundled);",
+		"appendFileSync(process.env.GITHUB_OUTPUT, `cache=${cache}\\n`);",
+		"NODE",
+		"",
+	].join("\n"),
+};
+
+const ciCheckout: YamlMap = {
+	uses: `actions/checkout@${actionPins["actions/checkout"]?.[0]}`,
+	with: { "persist-credentials": false, ref: `\${{ github.sha }}` },
+};
+const ciNode: YamlMap = {
+	uses: `actions/setup-node@${actionPins["actions/setup-node"]?.[0]}`,
+	with: { "node-version-file": ".node-version" },
+};
+const ciPnpm: YamlMap = {
+	uses: `pnpm/action-setup@${actionPins["pnpm/action-setup"]?.[0]}`,
+	with: { cache: true },
+};
+const sourceCapture: YamlMap = {
+	id: "source",
+	run: "node tools/ci-checks/src/verification-receipt.ts capture",
+};
+const spikeUpload: YamlMap = {
+	uses: `actions/upload-artifact@${actionPins["actions/upload-artifact"]?.[0]}`,
+	with: {
+		name: `ci-spike-\${{ github.run_id }}-\${{ github.run_attempt }}-\${{ matrix.id }}`,
+		path: `\${{ steps.receipt.outputs.path }}`,
+		"if-no-files-found": "error",
+		"retention-days": 1,
+	},
+};
+
+const windowsDockerWarmup: YamlMap = {
+	shell: "pwsh",
+	"timeout-minutes": 2,
+	run: [
+		"Start-Service -Name docker -ErrorAction Stop",
+		"(Get-Service -Name docker).WaitForStatus('Running', [TimeSpan]::FromSeconds(60))",
+		"$dockerOs = docker version --format '{{.Server.Os}}'",
+		"if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }",
+		"if ($dockerOs -notin @('windows', 'linux')) { throw 'Docker engine did not report its platform' }",
+		'Write-Output "Docker engine platform: $dockerOs"',
+		"",
+	].join("\n"),
+};
+
 const ciCommands: Record<string, readonly YamlMap[]> = {
 	changes: [
 		{
@@ -105,6 +241,11 @@ const ciCommands: Record<string, readonly YamlMap[]> = {
 			},
 			run: "node tools/ci-checks/src/native-transport.ts select",
 		},
+		{
+			id: "shards",
+			env: { SPIKES: `\${{ steps.areas.outputs.spikes }}` },
+			run: "node tools/ci-checks/src/heavy-shards.ts plan",
+		},
 	],
 	cheap: [
 		{
@@ -114,9 +255,96 @@ const ciCommands: Record<string, readonly YamlMap[]> = {
 		{ if: nonDocs, run: "pnpm install --frozen-lockfile" },
 		{ if: nonDocs, run: "pnpm verify --profile cheap" },
 	],
-	full: [
+	full: [{ run: "pnpm install --frozen-lockfile" }, { run: "pnpm build" }],
+	"spike-run": [
+		ciCheckout,
+		ciNode,
+		{ run: "node tools/ci-checks/src/heavy-shards.ts validate" },
+		ciPnpm,
+		{
+			uses: `actions/cache@${actionPins["actions/cache"]?.[0]}`,
+			with: {
+				path: ".turbo/cache",
+				key: `turbo-\${{ runner.os }}-\${{ github.job }}-\${{ matrix.id }}-\${{ hashFiles('pnpm-lock.yaml', '.github/workflows/**', '**/*.ts', '**/*.json', '!**/node_modules/**') }}`,
+				"restore-keys": `turbo-\${{ runner.os }}-\${{ github.job }}-\${{ matrix.id }}-`,
+			},
+		},
 		{ run: "pnpm install --frozen-lockfile" },
 		{ run: "pnpm build" },
+		offlineNodePreparation,
+		{
+			id: "browser-setup",
+			env: {
+				SPIKES: `\${{ matrix.spike }}`,
+				PLAYWRIGHT_BROWSERS_PATH: `\${{ runner.temp }}/draftyak-playwright`,
+			},
+			run: "node tools/ci-checks/src/browser-setup.ts plan",
+		},
+		browserCache,
+		{
+			if: browserRequired,
+			env: {
+				SPIKES: `\${{ matrix.spike }}`,
+				PLAYWRIGHT_BROWSERS_PATH: browserPath,
+			},
+			run: "node tools/ci-checks/src/browser-setup.ts install",
+		},
+		{
+			id: "heavy-test",
+			env: {
+				PLAYWRIGHT_BROWSERS_PATH: browserPath,
+				DRAFTYAK_TEST_NODE_CACHE: `\${{ steps.offline-node.outputs.cache }}`,
+				DRAFTYAK_CACHE_DIR: `\${{ runner.temp }}/draftyak-node-scratch`,
+			},
+			run: [
+				'node tools/verify/turbo.ts run test:heavy --concurrency=1 --log-order=stream --log-prefix=task "--filter=./$SPIKE"',
+				"",
+			].join("\n"),
+		},
+		{
+			id: "receipt",
+			env: { SHARD_COMMAND_RESULT: `\${{ steps.heavy-test.outcome }}` },
+			run: "node tools/ci-checks/src/heavy-shards.ts receipt",
+		},
+		spikeUpload,
+	],
+	spikes: [
+		ciCheckout,
+		ciNode,
+		sourceCapture,
+		{
+			env: { SHARD_RESULT: `\${{ needs.spike-run.result }}` },
+			run: `node --input-type=module -e 'if (process.env.SHARD_RESULT !== "success") process.exit(1)'`,
+		},
+		{
+			uses: `actions/download-artifact@${actionPins["actions/download-artifact"]?.[0]}`,
+			with: {
+				pattern: `ci-spike-\${{ github.run_id }}-\${{ github.run_attempt }}-*`,
+				path: `\${{ runner.temp }}/spike-receipts`,
+				"merge-multiple": true,
+			},
+		},
+		{
+			id: "collect",
+			env: {
+				SPIKES: `\${{ needs.changes.outputs.spikes }}`,
+				SHARD_RECEIPTS: `\${{ runner.temp }}/spike-receipts`,
+			},
+			run: "node tools/ci-checks/src/heavy-shards.ts collect",
+		},
+	],
+	heavy: [
+		ciCheckout,
+		ciNode,
+		sourceCapture,
+		ciPnpm,
+		{ run: "pnpm install --frozen-lockfile" },
+		{ run: "pnpm build" },
+		{
+			id: "offline-node",
+			env: { DRAFTYAK_CACHE_DIR: `\${{ runner.temp }}/draftyak-node-input` },
+			run: offlineNodePreparation.run ?? "",
+		},
 		{
 			id: "browser-setup",
 			env: {
@@ -125,6 +353,7 @@ const ciCommands: Record<string, readonly YamlMap[]> = {
 			},
 			run: "node tools/ci-checks/src/browser-setup.ts plan",
 		},
+		browserCache,
 		{
 			if: browserRequired,
 			env: {
@@ -134,22 +363,19 @@ const ciCommands: Record<string, readonly YamlMap[]> = {
 			run: "node tools/ci-checks/src/browser-setup.ts install",
 		},
 		{
-			if: "needs.changes.outputs.spikes != '' || needs.changes.outputs.ordinary-heavy != ''",
+			id: "heavy-test",
 			env: {
-				SPIKES: `\${{ needs.changes.outputs.spikes }}`,
 				HEAVY: `\${{ needs.changes.outputs.ordinary-heavy }}`,
 				SMOKE: `\${{ needs.changes.outputs.template-smoke == 'true' || github.ref == 'refs/heads/main' || github.base_ref == 'main' }}`,
-				DRAFTYAK_STRICT_SKIPS: "1",
 				PLAYWRIGHT_BROWSERS_PATH: browserPath,
+				DRAFTYAK_TEST_NODE_CACHE: `\${{ steps.offline-node.outputs.cache }}`,
+				DRAFTYAK_CACHE_DIR: `\${{ runner.temp }}/draftyak-node-scratch`,
 			},
 			run: [
 				"filters=()",
-				'for dir in $SPIKES; do filters+=("--filter=./$dir"); done',
 				"while IFS= read -r filter; do",
 				'  if [ -n "$filter" ]; then filters+=("--filter=$filter"); fi',
 				'done <<< "$HEAVY"',
-				"# The template smoke packs and installs, so it runs only for its own packages and global",
-				"# changes, on main and on PRs into main.",
 				'if [ "$SMOKE" != true ] && [ -f packages/create-plugin/package.json ]; then',
 				'  filters+=("--filter=!./packages/create-plugin")',
 				"fi",
@@ -157,10 +383,47 @@ const ciCommands: Record<string, readonly YamlMap[]> = {
 				"",
 			].join("\n"),
 		},
+		{
+			id: "complete",
+			env: {
+				HEAVY: `\${{ needs.changes.outputs.ordinary-heavy }}`,
+				HEAVY_COMMAND_RESULT: `\${{ steps.heavy-test.outcome }}`,
+			},
+			run: [
+				"node --input-type=module <<'NODE'",
+				"import { appendFileSync } from 'node:fs';",
+				"if (process.env.HEAVY_COMMAND_RESULT !== 'success') process.exit(1);",
+				"appendFileSync(process.env.GITHUB_OUTPUT, `completed=${JSON.stringify(process.env.HEAVY.split('\\n'))}\\n`);",
+				"NODE",
+				"",
+			].join("\n"),
+		},
+	],
+	"windows-tests": [
+		{ run: "pnpm install --frozen-lockfile" },
+		windowsDockerWarmup,
+		{ run: "pnpm verify --profile windows-tests", env: { TURBO_CONCURRENCY: "1" } },
+	],
+	"windows-hub-tests": [
+		{ run: "pnpm install --frozen-lockfile" },
+		windowsDockerWarmup,
+		{ run: "pnpm verify --profile windows-hub-tests", env: { TURBO_CONCURRENCY: "1" } },
 	],
 	windows: [
 		{ run: "pnpm install --frozen-lockfile" },
-		{ run: "pnpm verify", env: { TURBO_CONCURRENCY: "1" } },
+		windowsDockerWarmup,
+		{ run: "pnpm verify --profile windows-core", env: { TURBO_CONCURRENCY: "1" } },
+		{
+			"working-directory": "apps/hub",
+			env: { DRAFTYAK_STRICT_SKIPS: "1" },
+			run: [
+				'node "$GITHUB_WORKSPACE/node_modules/vitest/vitest.mjs"',
+				"run test/api/events-native-page.heavy.test.ts",
+				"--mode heavy --reporter=default --passWithNoTests=false",
+				"--exclude '**/*siwc*/**' --exclude '**/*siwc*'",
+				"--exclude '**/*dynamic-agent*' --exclude '**/*dynamic_agent*'",
+			].join(" "),
+		},
 	],
 };
 
@@ -170,7 +433,7 @@ const nativePlatforms = {
 	macos: { platform: "darwin", architecture: "arm64", runner: "macos-15" },
 } as const;
 for (const [job, platform] of Object.entries(nativePlatforms)) {
-	const conditional: YamlMap = job === "macos" ? {} : { if: nativeSelected };
+	const conditional: YamlMap = { if: nativeSelected };
 	const env = { NATIVE_PLATFORM: platform.platform, NATIVE_ARCHITECTURE: platform.architecture };
 	const platformCheck: YamlMap = {
 		...conditional,
@@ -185,9 +448,26 @@ for (const [job, platform] of Object.entries(nativePlatforms)) {
 	};
 	ciCommands[job] =
 		job === "macos"
-			? [platformCheck, { run: "pnpm install --frozen-lockfile" }, execute]
-			: [platformCheck, ...(ciCommands[job] ?? []), execute];
+			? [platformCheck, { run: "pnpm install --frozen-lockfile" }, hubCrashTest, execute]
+			: [
+					platformCheck,
+					...(ciCommands[job] ?? []),
+					...(job === "windows" ? [hubCrashTest] : []),
+					execute,
+				];
 }
+ciCommands.required = [
+	hubCrashRequired,
+	{
+		env: {
+			CI_NEEDS: `\${{ toJSON(needs) }}`,
+			CI_HEAD_SHA: `\${{ github.event.pull_request.head.sha || github.sha }}`,
+			CI_BASE_SHA: `\${{ github.event.pull_request.base.sha || github.event.before }}`,
+			CI_PR_DRAFT: `\${{ github.event.pull_request.draft == true }}`,
+		},
+		run: "node tools/ci-checks/src/verification-receipt.ts report",
+	},
+];
 const prTitleCommands: readonly YamlMap[] = [
 	{
 		env: {
@@ -370,7 +650,10 @@ export function checkWorkflow(file: string, source: string, rustToolchain: strin
 		const steps = asList(definition.steps).map(asMap);
 		let previous = -1;
 		for (const expected of commands) {
-			const matches = steps.flatMap((step, index) => (step.run === expected.run ? [index] : []));
+			const kind = typeof expected.run === "string" ? "run" : "uses";
+			const matches = steps.flatMap((step, index) =>
+				step[kind] === expected[kind] && (kind === "run" || step.id === expected.id) ? [index] : [],
+			);
 			const index = matches[0] ?? -1;
 			const step = Object.fromEntries(
 				Object.entries(steps[index] ?? {}).filter(([key]) => key !== "name"),
@@ -386,7 +669,7 @@ export function checkWorkflow(file: string, source: string, rustToolchain: strin
 			) {
 				report(
 					["jobs", job, "steps"],
-					`must preserve ${job} command and its execution controls: ${expected.run}`,
+					`must preserve ${job} command and its execution controls: ${expected[kind]}`,
 				);
 			}
 			previous = index;
@@ -489,7 +772,10 @@ export function checkWorkflow(file: string, source: string, rustToolchain: strin
 		for (const [job, controls] of Object.entries(ciControls)) {
 			const definition = asMap(asMap(workflow.jobs)[job]);
 			const actual = Object.fromEntries(
-				Object.entries(definition).filter(([key]) => ["if", "needs"].includes(key)),
+				Object.entries(definition).filter(
+					([key]) =>
+						["if", "needs", "strategy", "env"].includes(key) || Object.hasOwn(controls, key),
+				),
 			);
 			const allowed = [
 				"name",
@@ -506,9 +792,16 @@ export function checkWorkflow(file: string, source: string, rustToolchain: strin
 			) {
 				report(["jobs", job], `must preserve ${job} job execution controls`);
 			}
-			if (job !== "required" && job !== "changes") {
+			if (job === "spike-run" && definition.outputs !== undefined)
+				report(
+					["jobs", job, "outputs"],
+					"spike-run completion must come from its validated receipt",
+				);
+			if (job !== "required" && job !== "changes" && job !== "spike-run") {
 				const expectedOutputs: YamlMap = {
 					source: `\${{ steps.source.outputs.source }}`,
+					...(job === "spikes" ? { completed: `\${{ steps.collect.outputs.completed }}` } : {}),
+					...(job === "heavy" ? { completed: `\${{ steps.complete.outputs.completed }}` } : {}),
 					...(job in nativePlatforms
 						? { "native-transport": `\${{ steps.native.outputs.native-transport }}` }
 						: {}),
@@ -517,14 +810,56 @@ export function checkWorkflow(file: string, source: string, rustToolchain: strin
 					report(["jobs", job, "outputs"], "must preserve source and native completion outputs");
 			}
 			checkCommands(job, definition, [
-				...(job === "required"
-					? []
-					: [{ id: "source", run: "node tools/ci-checks/src/verification-receipt.ts capture" }]),
+				...(["required", "spike-run", "spikes", "heavy"].includes(job) ? [] : [sourceCapture]),
 				...(ciCommands[job] ?? []),
 			]);
-			if (job in nativePlatforms) {
-				const platform = nativePlatforms[job as keyof typeof nativePlatforms];
-				if (definition["runs-on"] !== platform.runner || definition["timeout-minutes"] !== 30)
+			if (["spike-run", "spikes", "heavy"].includes(job)) {
+				const budget = job === "spikes" ? 5 : 30;
+				if (definition["runs-on"] !== "ubuntu-24.04" || definition["timeout-minutes"] !== budget)
+					report(["jobs", job], "must preserve the standard shard runner and time budget");
+			}
+			if (job === "spike-run" || job === "heavy") {
+				const steps = asList(definition.steps).map(asMap);
+				const rustAt = steps.findIndex((step) =>
+					String(step.uses).startsWith("dtolnay/rust-toolchain@"),
+				);
+				const cacheAt = steps.findIndex((step) =>
+					String(step.uses).startsWith("Swatinem/rust-cache@"),
+				);
+				const nodeAt = steps.findIndex((step) => step.uses === ciNode.uses);
+				const installAt = steps.findIndex((step) => step.run === "pnpm install --frozen-lockfile");
+				const withoutName = (step: YamlMap | undefined): YamlMap =>
+					Object.fromEntries(Object.entries(step ?? {}).filter(([key]) => key !== "name"));
+				if (
+					steps.filter((step) => String(step.uses).startsWith("dtolnay/rust-toolchain@")).length !==
+						1 ||
+					steps.filter((step) => String(step.uses).startsWith("Swatinem/rust-cache@")).length !==
+						1 ||
+					rustAt <= nodeAt ||
+					cacheAt <= rustAt ||
+					cacheAt >= installAt ||
+					!isDeepStrictEqual(withoutName(steps[rustAt]), {
+						uses: `dtolnay/rust-toolchain@${actionPins["dtolnay/rust-toolchain"]?.[0]}`,
+						if: "needs.changes.outputs.rust != ''",
+						with: { toolchain: rustToolchain, components: "clippy, rustfmt" },
+					}) ||
+					!isDeepStrictEqual(withoutName(steps[cacheAt]), {
+						uses: `Swatinem/rust-cache@${actionPins["Swatinem/rust-cache"]?.[0]}`,
+						if: "needs.changes.outputs.rust != ''",
+						with: { workspaces: `\${{ needs.changes.outputs.rust }}` },
+					})
+				)
+					report(
+						["jobs", job, "steps"],
+						"must preserve selected Rust setup and cache before install",
+					);
+			}
+			if (job in nativePlatforms || windowsTestJobs.has(job)) {
+				const platform = windowsTestJobs.has(job)
+					? nativePlatforms.windows
+					: nativePlatforms[job as keyof typeof nativePlatforms];
+				const budget = job === "windows-hub-tests" ? 31 : 30;
+				if (definition["runs-on"] !== platform.runner || definition["timeout-minutes"] !== budget)
 					report(["jobs", job], "must preserve the native runner and time budget");
 				const rustSteps = asList(definition.steps)
 					.map(asMap)
@@ -533,15 +868,33 @@ export function checkWorkflow(file: string, source: string, rustToolchain: strin
 					uses: `dtolnay/rust-toolchain@${actionPins["dtolnay/rust-toolchain"]?.[0]}`,
 					...(job === "full"
 						? { if: "needs.changes.outputs.rust != ''" }
-						: job === "windows"
+						: job === "windows" || windowsTestJobs.has(job)
 							? {
-									if: `(hashFiles('crates/Cargo.toml') != '' || ${nativeSelected})`,
+									if: "hashFiles('crates/Cargo.toml') != '' || needs.changes.outputs.native-transport == 'true'",
 								}
-							: {}),
+							: { if: nativeSelected }),
 					with: { toolchain: rustToolchain, components: "clippy, rustfmt" },
 				};
 				if (rustSteps.length !== 1 || !isDeepStrictEqual(rustSteps[0], expectedRust))
 					report(["jobs", job, "steps"], "must preserve the pinned native Rust setup");
+				if (windowsTestJobs.has(job)) {
+					const steps = asList(definition.steps).map(asMap);
+					const rustAt = steps.findIndex((step) =>
+						String(step.uses).startsWith("dtolnay/rust-toolchain@"),
+					);
+					const installAt = steps.findIndex(
+						(step) => step.run === "pnpm install --frozen-lockfile",
+					);
+					if (rustAt < 0 || installAt < 0 || rustAt >= installAt)
+						report(["jobs", job, "steps"], "must preserve Windows test Rust setup before install");
+				}
+				if (job === "macos") {
+					const caches = asList(definition.steps)
+						.map(asMap)
+						.filter((step) => String(step.uses).startsWith("Swatinem/rust-cache@"));
+					if (caches.length !== 1 || caches[0]?.if !== nativeSelected)
+						report(["jobs", job, "steps"], "must preserve the selected native Mac Rust cache");
+				}
 				for (const step of asList(definition.steps).map(asMap)) {
 					const ordinaryCondition = Object.hasOwn(asMap(step.env), "SPIKES")
 						? "needs.changes.outputs.spikes != '' || needs.changes.outputs.ordinary-heavy != ''"
@@ -560,26 +913,28 @@ export function checkWorkflow(file: string, source: string, rustToolchain: strin
 				}
 			}
 		}
-		const steps = asList(asMap(asMap(workflow.jobs).full).steps).map(asMap);
-		const caches = steps.flatMap((step, index) => (step.id === "browser-cache" ? [index] : []));
-		const cacheAt = caches[0] ?? -1;
-		const cache = Object.fromEntries(
-			Object.entries(steps[cacheAt] ?? {}).filter(([key]) => key !== "name"),
-		);
-		const planAt = steps.findIndex((step) => step.id === "browser-setup");
-		const installAt = steps.findIndex(
-			(step) => step.run === "node tools/ci-checks/src/browser-setup.ts install",
-		);
-		if (
-			caches.length !== 1 ||
-			!isDeepStrictEqual(cache, browserCache) ||
-			cacheAt <= planAt ||
-			cacheAt >= installAt
-		) {
-			report(
-				["jobs", "full", "steps"],
-				"must preserve the selected browser cache between its plan and install",
+		for (const job of ["spike-run", "heavy"]) {
+			const steps = asList(asMap(asMap(workflow.jobs)[job]).steps).map(asMap);
+			const caches = steps.flatMap((step, index) => (step.id === "browser-cache" ? [index] : []));
+			const cacheAt = caches[0] ?? -1;
+			const cache = Object.fromEntries(
+				Object.entries(steps[cacheAt] ?? {}).filter(([key]) => key !== "name"),
 			);
+			const planAt = steps.findIndex((step) => step.id === "browser-setup");
+			const installAt = steps.findIndex(
+				(step) => step.run === "node tools/ci-checks/src/browser-setup.ts install",
+			);
+			if (
+				caches.length !== 1 ||
+				!isDeepStrictEqual(cache, browserCache) ||
+				cacheAt <= planAt ||
+				cacheAt >= installAt
+			) {
+				report(
+					["jobs", job, "steps"],
+					"must preserve the selected browser cache between its plan and install",
+				);
+			}
 		}
 	}
 	if (file === ".github/workflows/pr-title.yml") {
@@ -631,6 +986,19 @@ export function checkWorkflow(file: string, source: string, rustToolchain: strin
 		for (const [index, value] of asList(jobMap.steps).entries()) {
 			const at = ["jobs", job, "steps", index];
 			const step = asMap(value);
+			if (file === ".github/workflows/ci.yml" && String(step.run).includes("test:heavy")) {
+				const selected = (ciCommands[job] ?? []).find((command) =>
+					String(command.run).includes("test:heavy"),
+				);
+				if (
+					!["spike-run", "heavy"].includes(job) ||
+					!isDeepStrictEqual(
+						Object.fromEntries(Object.entries(step).filter(([key]) => key !== "name")),
+						selected,
+					)
+				)
+					report(at, "test:heavy must preserve the selected shard or ordinary-heavy command");
+			}
 			const action = String(step.uses).split("@")[0];
 			const inputs = asMap(step.with);
 			const persist = inputs["persist-credentials"];
@@ -654,10 +1022,18 @@ export function checkWorkflow(file: string, source: string, rustToolchain: strin
 			const nativeReceipt =
 				(reviewedNativeStore && job === "native-store") ||
 				(reviewedNativeSupervisor && job === "native-supervisor");
+			const shardReceipt =
+				file === ".github/workflows/ci.yml" &&
+				job === "spike-run" &&
+				isDeepStrictEqual(
+					Object.fromEntries(Object.entries(step).filter(([key]) => key !== "name")),
+					spikeUpload,
+				);
 			if (
 				action === "actions/upload-artifact" &&
 				!receipt &&
 				!nativeReceipt &&
+				!shardReceipt &&
 				(uploads.length === 0 || uploads.some((p) => !evidence.test(p) || p.includes("..")))
 			) {
 				report(

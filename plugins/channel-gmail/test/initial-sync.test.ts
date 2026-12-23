@@ -396,6 +396,7 @@ describe("Gmail initial/resync metadata DATA pages", () => {
 
 	it.each([
 		{ mode: "delta", cursor: "gh1.p.1000" },
+		{ mode: "selected", work: { kind: "slack.catalog" } },
 		{ mode: "initial", since: -1 },
 		{ mode: "initial", since: 0.5 },
 		{ mode: "initial", since: SINCE, unexpected: true },

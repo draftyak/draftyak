@@ -103,11 +103,14 @@ export async function scan(
 	id: string,
 ): Promise<{ messages: z.output<typeof message>[]; complete: boolean }> {
 	const messages: z.output<typeof message>[] = [];
+	const visited = new Set<string>();
 	let cursor: string | undefined;
 	for (let count = 0; count < 20; count++) {
 		const next = await listMessages(context, id, cursor);
 		messages.push(...next.messages);
 		if (!next.more) return { messages, complete: true };
+		if (visited.has(next.cursor)) break;
+		visited.add(next.cursor);
 		cursor = next.cursor;
 	}
 	return { messages, complete: false };

@@ -7,12 +7,7 @@ import {
 	manualClock,
 } from "@draftyak/fakes";
 import { createMockHub, type MockPlugin } from "@draftyak/plugin-testkit";
-import {
-	CHANNEL_V1,
-	channelV1,
-	type SyncPage,
-	type SyncRequest,
-} from "@draftyak/protocol/channel-v1";
+import { CHANNEL_V1, channelV1, SyncPage, type SyncRequest } from "@draftyak/protocol/channel-v1";
 import { extensionDeclaration } from "@draftyak/protocol/extension";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { createPluginContext, type HostChannel, PluginError } from "@draftyak/sdk";
@@ -540,7 +535,7 @@ function sameChanges(actual: readonly unknown[], expected: readonly unknown[]): 
 }
 async function sdkPage(f: HistoryFixture, cursor: string): Promise<SyncPage> {
 	const result = await f.sdk(cursor),
-		parsed = channelV1.tools.channel_sync.output.safeParse(result.structuredContent);
+		parsed = SyncPage.safeParse(result.structuredContent);
 	if (result.isError || !parsed.success) throw new Error("Synthetic SDK page unavailable");
 	return parsed.data;
 }

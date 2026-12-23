@@ -1,6 +1,6 @@
 import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
-import { Cursor, channelV1, type SyncPage, type SyncRequest } from "@draftyak/protocol/channel-v1";
+import { Cursor, channelV1, type SyncPage, SyncRequest } from "@draftyak/protocol/channel-v1";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { type EmailMessageChange, MAX_CHANGES } from "@draftyak/protocol/normalized-change";
 import { type PluginContext, PluginError } from "@draftyak/sdk";
@@ -48,7 +48,7 @@ function token(value: unknown): string {
 }
 function requestData(value: GmailInitialRequest): GmailInitialRequest {
 	try {
-		const parsed = channelV1.tools.channel_sync.input.safeParse(copyHistoryData(value));
+		const parsed = SyncRequest.safeParse(copyHistoryData(value));
 		if (!parsed.success || parsed.data.mode === "delta") throw new Error();
 		return Object.freeze({
 			mode: parsed.data.mode,

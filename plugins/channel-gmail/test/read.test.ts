@@ -602,19 +602,15 @@ describe("Gmail read DATA with the actual current testkit and FakeGmail", () => 
 			await f.close();
 		}
 	});
-	it("honestly refuses object saveAs on the current unsupported host", async () => {
-		const f = fakeFixture();
+	it("stores the exact raw mail through the host's JSON member extraction", async () => {
+		const raw = "Subject: DYTEST stored raw\r\n\r\nSynthetic.\r\n";
+		const f = fakeFixture(raw);
 		try {
-			expect(
-				await refuses(
-					() => fetchGmailBody(f.context, { kind: "email", providerId: ID }),
-					"UNSUPPORTED",
-				),
-			).toBe(true);
-			expect(f.requests()).toBe(1);
-			expect(f.hub.host.denials.some((row) => row.reason === "STORAGE_MODE_UNSUPPORTED")).toBe(
-				true,
-			);
+			const { message } = await fetchGmailBody(f.context, { kind: "email", providerId: ID });
+			expect(message).toMatchObject({ providerId: ID, threadId: "DYTEST-thread-1" });
+			expect(f.hub.host.readBlob(message.raw.ref)).toEqual(new TextEncoder().encode(raw));
+			expect(f.requests()).toBe(2);
+			expect(f.hub.host.denials).toEqual([]);
 		} finally {
 			await f.close();
 		}

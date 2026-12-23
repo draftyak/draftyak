@@ -5,6 +5,43 @@ export {
 	NativeAccounts,
 } from "./accounts/records.ts";
 export {
+	AccountReadError,
+	type AccountReadErrorCode,
+	createNativeAccountReads,
+	type NativeAccountReads,
+} from "./api/accounts.ts";
+export {
+	closeFailedNativeDeviceContext,
+	type NativeDeviceApiConfig,
+	type NativeDeviceContext,
+	NativeDeviceContextError,
+	type NativeDeviceContextErrorCode,
+	type NativeDeviceEndpoint,
+	openNativeDeviceApi,
+	openNativeDeviceContext,
+} from "./api/device/context.ts";
+export {
+	buildNativeApiOpenApi,
+	type NativeApiOpenApiDescriptor,
+	type NativeApiOpenApiDocument,
+} from "./api/openapi.ts";
+export {
+	createNativeApiRouter,
+	NATIVE_API_ROUTE_DESCRIPTORS,
+	type NativeApiErrorCode,
+	type NativeApiResponse,
+	type NativeApiRouteDescriptor,
+	type NativeApiRouter,
+} from "./api/router.ts";
+export {
+	createOwnerSettings,
+	OWNER_SETTINGS_MAX_BYTES,
+	OwnerSettingsError,
+	type OwnerSettingsErrorCode,
+	type OwnerSettingsHandle,
+	type OwnerSettingsValue,
+} from "./api/settings.ts";
+export {
 	AUDIT_EXPORT_MAX_BYTES,
 	AUDIT_EXPORT_MAX_EVENTS,
 	AUDIT_VERIFY_BATCH_SIZE,
@@ -31,6 +68,7 @@ export {
 	GmailCredentials,
 	type GoogleDesktopClient,
 } from "./channels/gmail/connection/google-credentials.ts";
+export * from "./content/ingest.ts";
 export {
 	type CredentialBinding,
 	type CredentialDescriptor,
@@ -50,6 +88,7 @@ export {
 } from "./drafts/freeze.ts";
 export { normalizeDraftBody, normalizeDraftContent } from "./drafts/normalize.ts";
 export {
+	type ConsumedDraftDisposition,
 	type DraftAppend,
 	type DraftBinding,
 	type DraftCreation,
@@ -72,6 +111,7 @@ export {
 	type EventRecord,
 } from "./events/log.ts";
 export { SINGLE_OWNER_IDENTITY, singleOwnerIdentity } from "./extensions/free/identity.ts";
+export { SINGLE_OWNER_WORKSPACE, singleOwnerWorkspace } from "./extensions/free/workspace.ts";
 export {
 	ExtensionError,
 	type ExtensionErrorCode,
@@ -85,6 +125,20 @@ export {
 	startExtensions,
 } from "./extensions/index.ts";
 export {
+	ADMIN_OPERATION_MIGRATIONS,
+	NativeAccountModeOperations,
+	NativeAdminError,
+	type NativeAdminErrorCode,
+} from "./identity/admin-operations.ts";
+export {
+	CHALLENGE_MIGRATIONS,
+	ChallengeError,
+	type ChallengeErrorCode,
+	ChallengeService,
+	type ChallengeServiceOptions,
+} from "./identity/challenges.ts";
+export { ADMIN_CHALLENGE_MIGRATIONS } from "./identity/challenges-admin.ts";
+export {
 	type ApproverConfirmation,
 	type AuthorityState,
 	DEVICE_MIGRATIONS,
@@ -95,6 +149,7 @@ export {
 } from "./identity/devices.ts";
 export { DevicePairingAuthority } from "./identity/devices-pairing.ts";
 export { HubIdentity } from "./identity/hub-key.ts";
+export type { NativeAccountApprovals } from "./identity/native-account-approvals.ts";
 export {
 	PinError,
 	type PinInitialization,
@@ -132,7 +187,12 @@ export {
 	timeoutSignal,
 	withDeadline,
 } from "./kernel/clock.ts";
-export { isKnownSyncedPath } from "./kernel/data-directory.ts";
+export {
+	admitDataFolder,
+	type DataFolder,
+	type DataFolderOptions,
+	isKnownSyncedPath,
+} from "./kernel/data-directory.ts";
 export { type KeyPurpose, MasterKey } from "./kernel/master-key.ts";
 export {
 	type InitialMaterial,
@@ -149,10 +209,18 @@ export {
 	type SidecarStopReason,
 } from "./kernel/sidecar-input.ts";
 export {
+	checkLaunch,
+	type LaunchCheck,
+	type LaunchInput,
+	StartupRefusal,
+	type StartupRefusalCode,
+} from "./lifecycle/preflight.ts";
+export {
 	createLifecycleScheduler,
 	type LifecycleSchedulerOptions,
 } from "./lifecycle/scheduler.ts";
 export {
+	assertHubSessionAdmission,
 	type HubSession,
 	HubSessionError,
 	type HubSessionErrorCode,
@@ -186,6 +254,29 @@ export {
 } from "./lifecycle/state.ts";
 export { type NativeStorageOptions, openNativeStorage } from "./native-storage.ts";
 export {
+	NATIVE_OUTBOX_DEFAULT_TTL_MS,
+	NATIVE_OUTBOX_DEFAULT_UNDO_MS,
+	NativeOutboxProposals,
+	type NativeOutboxSettings,
+	type NativeProposalFacts,
+	type NativeProposalInput,
+	type NativeProposalProviders,
+	type NativeProposalRecord,
+	OUTBOX_MIGRATIONS,
+	tallyApprovals,
+} from "./outbox/propose.ts";
+export { ProposalError, type ProposalErrorCode } from "./outbox/propose-errors.ts";
+export {
+	assertNativeSendRenderMatches,
+	captureNativeSendRender,
+	MAX_NATIVE_SEND_BODY_BYTES,
+	type NativeBuiltinSendInput,
+	type NativeRenderedSend,
+	NativeSendRenderError,
+	nativeSendRenderProjection,
+	renderNativeBuiltinSend,
+} from "./outbox/renderers/index.ts";
+export {
 	SchedulerLoop,
 	type SchedulerLoopError,
 	type SchedulerLoopOptions,
@@ -200,6 +291,16 @@ export {
 	schedulingAvailable,
 	type WallScheduleInput,
 } from "./outbox/scheduler-time.ts";
+export {
+	APPROVAL_MIGRATIONS,
+	SendApprovalVerifier,
+	type SendApprovalVerifierOptions,
+} from "./outbox/verifier.ts";
+export type {
+	SendApprovalPolicy,
+	SendApprovalPolicyInput,
+	SendApprovalPolicyResult,
+} from "./outbox/verifier-types.ts";
 export {
 	type AiCandidateRequest,
 	type AiProfileRegistry,
@@ -226,8 +327,10 @@ export {
 	BLOCKED_LOOPBACK_PORTS,
 	canonicalAddress,
 	captureEgressPolicy,
+	classifyEndpoint,
 	createPinnedHttpsConnection,
 	type EgressPolicy,
+	type EndpointClassification,
 	egressHost,
 	egressPort,
 	HUB_DENIED_PORTS,
@@ -265,4 +368,31 @@ export {
 	type PluginRegistryErrorCode,
 	type PluginRegistryOptions,
 } from "./plugins/registry/index.ts";
+export {
+	captureProviderConsentTarget,
+	NativeProviderConsent,
+	PROVIDER_CONSENT_MIGRATIONS,
+	PROVIDER_CONSENT_VERSION,
+	type ProviderConsentAcknowledgement,
+	type ProviderConsentTarget,
+	ProviderPolicyError,
+	providerConsentPinScope,
+	providerRouteNeedsConsent,
+} from "./policy/consent.ts";
+export {
+	closeNativeBackupPreparation,
+	type NativeBackupPreparation,
+	type NativeBackupPreparationInput,
+	NativeBackupRestoreError,
+	prepareNativeBackup,
+	resetNativeBackupAuthority,
+} from "./recovery/backup-restore.ts";
 export { HubStore, type SqlReader, type SqlTransaction, type StoreOptions } from "./store/store.ts";
+export * from "./sync/apply.ts";
+export * from "./sync/chat-store.ts";
+export * from "./sync/cursors.ts";
+export * from "./sync/engine.ts";
+export * from "./sync/pages.ts";
+export * from "./sync/parsed.ts";
+export * from "./sync/raw-store.ts";
+export * from "./sync/thread.ts";

@@ -58,11 +58,22 @@ const namespaces = [
 	"credentials",
 	"tickets",
 	"accounts",
+	"pluginregistry",
+	"outbox",
+	"challenges",
+	"verifier",
+	"admin",
+	"adminchallenges",
+	"backup",
+	"backupops",
+	"backupchallenges",
+	"ownersettings",
 	"gmailcredentials",
 ] as const;
 const sqlAssets = [
 	"store/migrations/audit/0001_chain.sql",
 	"store/migrations/core/0001_identity.sql",
+	"store/migrations/core/0002_native_runtime_state.sql",
 	"devices-migrations/0001_devices.sql",
 	"jobs-migrations/0001_jobs.sql",
 	"events-migrations/0001_events.sql",
@@ -72,6 +83,17 @@ const sqlAssets = [
 	"credentials/migrations/0002_sealed_credentials.sql",
 	"outbox/migrations/0001_send_attempts.sql",
 	"accounts/migrations/0001_accounts.sql",
+	"plugins/registry/migrations/0001_registry.sql",
+	"plugins/registry/migrations/0002_candidates.sql",
+	"outbox/propose-migrations/0001_proposals.sql",
+	"identity/challenges-migrations/0001_challenges.sql",
+	"outbox/verifier-migrations/0001_approvals.sql",
+	"identity/admin-migrations/0001_operations.sql",
+	"identity/admin-challenge-migrations/0001_admin_challenges.sql",
+	"recovery/backup-migrations/0001_backup_recovery.sql",
+	"identity/backup-migrations/0001_backup_operations.sql",
+	"identity/backup-challenge-migrations/0001_backup_challenges.sql",
+	"api/migrations/0001_owner_settings.sql",
 	"credential-migrations/0001_credentials.sql",
 ] as const;
 let built: BuiltCopy | undefined;
@@ -216,11 +238,18 @@ function inspect(f: Fixture, store: Store) {
 			const count = sql.get<{ n: number }>(
 				`SELECT count(*) AS n FROM main._migrations_${namespace}`,
 			)?.n;
-			expect(count).toBe(namespace === "credentials" || namespace === "revisions" ? 2 : 1);
+			expect(count).toBe(
+				namespace === "core" ||
+					namespace === "credentials" ||
+					namespace === "revisions" ||
+					namespace === "pluginregistry"
+					? 2
+					: 1,
+			);
 			return [namespace, count] as const;
 		});
-		expect(migrations).toHaveLength(10);
-		expect(migrations.reduce((sum, [, n]) => sum + (n ?? 0), 0)).toBe(12);
+		expect(migrations).toHaveLength(20);
+		expect(migrations.reduce((sum, [, n]) => sum + (n ?? 0), 0)).toBe(24);
 		expect(sql.get("SELECT count(*) AS n FROM gmail_credentials")).toEqual({ n: 0 });
 		expect(sql.get("SELECT count(*) AS n FROM credentials")).toEqual({ n: 0 });
 		expect(sql.get("SELECT count(*) AS n FROM accounts")).toEqual({ n: 0 });

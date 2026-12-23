@@ -8,18 +8,45 @@ import {
 	assertNativeInputsUnchanged,
 	bindNativeCargoPaths,
 	captureNativeInputs,
+	createNativeInputsSource,
 	NativeInputsError,
 	type NativeInputsSnapshot,
+	retainedNativeInputsResourceStatus,
 } from "../src/inputs.ts";
 
 const opened = vi.hoisted(() => [] as string[]);
+const closeControl = vi.hoisted(() => ({
+	file: "",
+	fault: false,
+	attempts: 0,
+	physical: 0,
+	gate: undefined as Promise<void> | undefined,
+	entered: undefined as (() => void) | undefined,
+	handle: undefined as fs.FileHandle | undefined,
+	originalClose: undefined as (() => Promise<void>) | undefined,
+}));
 vi.mock("node:fs/promises", async (original) => {
 	const actual = await original<typeof import("node:fs/promises")>();
 	return {
 		...actual,
-		open: (...args: Parameters<typeof actual.open>) => {
+		open: async (...args: Parameters<typeof actual.open>) => {
 			opened.push(String(args[0]));
-			return actual.open(...args);
+			const handle = await actual.open(...args);
+			if (String(args[0]) === closeControl.file) {
+				const close = handle.close.bind(handle);
+				closeControl.handle = handle;
+				closeControl.originalClose = close;
+				handle.close = async () => {
+					closeControl.attempts++;
+					closeControl.entered?.();
+					if (closeControl.fault)
+						throw new Error("invented input close fault before physical close");
+					if (closeControl.gate) await closeControl.gate;
+					await close();
+					closeControl.physical++;
+				};
+			}
+			return handle;
 		},
 	};
 });
@@ -132,6 +159,17 @@ async function refused(action: Promise<unknown>, code?: string): Promise<void> {
 	});
 }
 afterEach(async () => {
+	expect(retainedNativeInputsResourceStatus().complete).toBe(true);
+	Object.assign(closeControl, {
+		file: "",
+		fault: false,
+		attempts: 0,
+		physical: 0,
+		gate: undefined,
+		entered: undefined,
+		handle: undefined,
+		originalClose: undefined,
+	});
 	opened.length = 0;
 	for (const directory of temporary.splice(0)) {
 		// Delete only the exact canonical directory created by this test, never a computed repository path.
@@ -151,6 +189,119 @@ afterEach(async () => {
 });
 
 describe("live native input binding", () => {
+	it("retains an actual input FileHandle until explicit retry confirms its close", async () => {
+		const f = await fixture(),
+			source = createNativeInputsSource(),
+			other = createNativeInputsSource();
+		closeControl.file = path.join(f.repo, "crates/Cargo.toml");
+		closeControl.fault = true;
+		try {
+			await refused(source.capture(f.repo, f.home));
+			const handle = closeControl.handle;
+			if (!handle) throw new Error("expected actual synthetic input FileHandle");
+			expect(handle.fd).toBeGreaterThanOrEqual(0);
+			expect(closeControl.physical).toBe(0);
+			expect(source.resourceStatus()).toEqual({
+				activeOperations: 0,
+				pendingFiles: 1,
+				complete: false,
+			});
+			expect(other.resourceStatus()).toEqual({
+				activeOperations: 0,
+				pendingFiles: 0,
+				complete: true,
+			});
+			const pending = await source.closeResources();
+			expect(pending).toEqual({ activeOperations: 0, pendingFiles: 1, complete: false });
+			expect(closeControl.attempts).toBe(2);
+			expect(handle.fd).toBeGreaterThanOrEqual(0);
+			closeControl.fault = false;
+			expect(await source.closeResources()).toEqual({
+				activeOperations: 0,
+				pendingFiles: 0,
+				complete: true,
+			});
+			expect(handle.fd).toBe(-1);
+			expect(closeControl.attempts).toBe(3);
+			expect(closeControl.physical).toBe(1);
+			expect(pending.complete).toBe(false);
+			await refused(source.capture(f.repo, f.home));
+		} finally {
+			closeControl.fault = false;
+			const status = await source.closeResources();
+			await other.closeResources();
+			try {
+				expect(status.complete).toBe(true);
+			} finally {
+				if (closeControl.handle && closeControl.handle.fd >= 0)
+					await closeControl.originalClose?.();
+			}
+		}
+	});
+	it("joins an in-flight input close and fences later reads", async () => {
+		const f = await fixture(),
+			source = createNativeInputsSource();
+		closeControl.file = path.join(f.repo, "crates/Cargo.toml");
+		const entered = Promise.withResolvers<void>(),
+			release = Promise.withResolvers<void>();
+		closeControl.gate = release.promise;
+		closeControl.entered = entered.resolve;
+		const operation = source.capture(f.repo, f.home).then(
+			() => false,
+			() => true,
+		);
+		try {
+			await entered.promise;
+			expect(source.resourceStatus()).toEqual({
+				activeOperations: 1,
+				pendingFiles: 1,
+				complete: false,
+			});
+			const first = source.closeResources(),
+				second = source.closeResources();
+			expect(first).toBe(second);
+			await refused(source.capture(f.repo, f.home));
+			expect(closeControl.attempts).toBe(1);
+			expect(closeControl.physical).toBe(0);
+			release.resolve();
+			expect(await operation).toBe(true);
+			expect(await first).toEqual({ activeOperations: 0, pendingFiles: 0, complete: true });
+			expect(closeControl.attempts).toBe(1);
+			expect(closeControl.physical).toBe(1);
+			expect(closeControl.handle?.fd).toBe(-1);
+		} finally {
+			release.resolve();
+			closeControl.gate = undefined;
+			closeControl.entered = undefined;
+			await operation;
+			const status = await source.closeResources();
+			try {
+				expect(status.complete).toBe(true);
+			} finally {
+				if (closeControl.handle && closeControl.handle.fd >= 0)
+					await closeControl.originalClose?.();
+			}
+		}
+	});
+	it("keeps the captured-to-bound guard and refuses foreign or closed scoped snapshots", async () => {
+		const f = await fixture(),
+			source = createNativeInputsSource(),
+			other = createNativeInputsSource();
+		try {
+			const snapshot = await source.capture(f.repo, f.home);
+			await refused(source.assertUnchanged(snapshot));
+			await refused(other.bindCargoPaths(snapshot, f.metadata));
+			await refused(other.assertUnchanged(snapshot));
+			await source.bindCargoPaths(snapshot, f.metadata);
+			await source.assertUnchanged(snapshot);
+			await source.closeResources();
+			await refused(source.assertUnchanged(snapshot));
+			await refused(source.bindCargoPaths({ ...snapshot }, f.metadata));
+		} finally {
+			await source.closeResources();
+			await other.closeResources();
+		}
+	});
 	it("binds all four roots, including the app outside workspace_root, to the graph projector", async () => {
 		const f = await fixture();
 		const snapshot = await capture(f);
@@ -578,6 +729,207 @@ describe("live native input binding", () => {
 			expect(error).toBeInstanceOf(NativeInputsError);
 			expect(String(error)).toBe("NativeInputsError: native dependency inputs refused");
 			expect(JSON.stringify(error)).not.toContain(f.repo);
+		}
+	});
+});
+
+const fifthDirectory = "crates/draftyak-sidecar-platform";
+const fifthManifest = fifthDirectory + "/Cargo.toml";
+const fiveWorkspace =
+	'[workspace]\nmembers = ["draftyak-protocol", "draftyak-transport", "draftyak-desktop-pairing", "draftyak-sidecar-platform", "../apps/app/src-tauri"]\nresolver = "3"\n';
+
+async function addFifth(f: Fixture): Promise<void> {
+	await write(
+		path.join(f.repo, fifthManifest),
+		'[package]\nname = "draftyak-sidecar-platform"\nversion = "0.0.0"\n',
+	);
+	await write(path.join(f.repo, fifthDirectory, "src/lib.rs"), "// synthetic fifth target\n");
+	const source = first(f.packages);
+	const target = first(targets(source));
+	const id = "path+" + f.repo + "/" + fifthDirectory + "#draftyak-sidecar-platform@0.0.0";
+	f.packages.push({
+		...source,
+		id,
+		name: "draftyak-sidecar-platform",
+		manifest_path: path.join(f.repo, fifthManifest),
+		targets: [
+			{
+				...target,
+				name: "draftyak_sidecar_platform",
+				src_path: path.join(f.repo, fifthDirectory, "src/lib.rs"),
+			},
+		],
+	});
+	const ids = f.packages.map((pkg) => pkg.id);
+	f.metadata.workspace_members = [...ids];
+	f.metadata.workspace_default_members = [...ids];
+	const resolve = f.metadata.resolve as Row;
+	(resolve.nodes as Row[]).push({ id, features: [], dependencies: [], deps: [] });
+}
+
+async function fiveFixture(): Promise<Fixture> {
+	const f = await fixture();
+	await write(path.join(f.repo, "crates/Cargo.toml"), fiveWorkspace);
+	await addFifth(f);
+	return f;
+}
+
+function fifthPackage(f: Fixture): Row {
+	return first(f.packages.filter((pkg) => pkg.name === "draftyak-sidecar-platform"));
+}
+
+describe("the exact captured five-member workspace", () => {
+	it("binds the retained five-member declaration and all fifth target paths as DATA", async () => {
+		const f = await fiveFixture();
+		expect(Buffer.byteLength(fiveWorkspace)).toBe(163);
+		expect(createHash("sha256").update(fiveWorkspace).digest("hex")).toBe(
+			"712f78c418fe86521d5177f265a4ab5975df8056a1e0849896b8630769de7f48",
+		);
+		const snapshot = await capture(f);
+		const mapping = await bind(f, snapshot);
+		expect(mapping.workspacePackages.map((pkg) => pkg.manifestPath).sort()).toEqual(
+			[...members.map(([dir]) => dir + "/Cargo.toml"), fifthManifest].sort(),
+		);
+		expect(mapping.rootIds).toHaveLength(5);
+		expect(Object.keys(snapshot).sort()).toEqual(["inputDigest", "lockDigest"]);
+		expect(projectCargoGraph(f.metadata, mapping, []).digest).toMatch(/^[a-f0-9]{64}$/);
+		await expect(assertNativeInputsUnchanged(snapshot)).resolves.toBeUndefined();
+		expect(opened.every((filename) => !filename.endsWith(".rs"))).toBe(true);
+	});
+
+	it.each(["directory", "comment"])(
+		"does not select a fifth member from %s presence",
+		async (kind) => {
+			const f = await fixture();
+			await addFifth(f);
+			if (kind === "comment") {
+				await write(
+					path.join(f.repo, "crates/Cargo.toml"),
+					fiveWorkspace
+						.split("\n")
+						.map((line) => "# " + line)
+						.join("\n"),
+				);
+			}
+			const snapshot = await capture(f);
+			expect(opened).not.toContain(path.join(f.repo, fifthManifest));
+			await refused(bind(f, snapshot));
+		},
+	);
+
+	it.each(["wrong-name", "omitted", "sixth", "duplicate"])(
+		"refuses a five-profile %s metadata set",
+		async (kind) => {
+			const f = await fiveFixture();
+			const snapshot = await capture(f);
+			const pkg = fifthPackage(f);
+			if (kind === "wrong-name") pkg.name = "unselected-sidecar";
+			if (kind === "omitted") {
+				f.packages.pop();
+				(f.metadata.workspace_members as unknown[]).pop();
+			}
+			if (kind === "sixth") {
+				f.packages.push({
+					...pkg,
+					id: "unselected-local",
+					name: "unselected-local",
+					manifest_path: path.join(f.repo, "crates/unselected/Cargo.toml"),
+				});
+				(f.metadata.workspace_members as unknown[]).push("unselected-local");
+			}
+			if (kind === "duplicate") {
+				const ids = f.metadata.workspace_members as unknown[];
+				ids[4] = ids[0];
+			}
+			await refused(bind(f, snapshot));
+		},
+	);
+
+	it("refuses a changed five-member selector before reading any member manifest", async () => {
+		const f = await fiveFixture();
+		const snapshot = await capture(f);
+		await write(path.join(f.repo, "crates/Cargo.toml"), "# changed declaration\n");
+		opened.length = 0;
+		await refused(bind(f, snapshot), "INPUTS_CHANGED");
+		const manifests = [...members.map(([dir]) => dir + "/Cargo.toml"), fifthManifest];
+		expect(
+			opened.some((filename) =>
+				manifests.some((manifest) => filename === path.join(f.repo, manifest)),
+			),
+		).toBe(false);
+	});
+
+	it("binds the fifth manifest bytes and identity during revalidation", async () => {
+		const f = await fiveFixture();
+		const snapshot = await capture(f);
+		await fs.appendFile(path.join(f.repo, fifthManifest), "# changed\n");
+		await refused(bind(f, snapshot), "INPUTS_CHANGED");
+	});
+
+	it("refuses a fifth target omitted from the captured Rust inventory", async () => {
+		const f = await fiveFixture();
+		const unbound = path.join(f.repo, fifthDirectory, ".cargo/unbound.rs");
+		await write(unbound, "// omitted from inventory\n");
+		const snapshot = await capture(f);
+		first(targets(fifthPackage(f))).src_path = unbound;
+		await refused(bind(f, snapshot));
+	});
+
+	it("refuses nonempty fifth-member configuration", async () => {
+		const f = await fiveFixture();
+		await write(path.join(f.repo, fifthDirectory, ".cargo/config.toml"), "# unsupported\n");
+		await refused(capture(f), "CONFIGURATION_UNSUPPORTED");
+	});
+
+	it("detects fifth-member configuration introduced after capture", async () => {
+		const f = await fiveFixture();
+		const snapshot = await capture(f);
+		await write(path.join(f.repo, fifthDirectory, ".cargo/config.toml"), "");
+		await refused(bind(f, snapshot), "INPUTS_CHANGED");
+	});
+
+	it("retains a failed fifth-manifest close and fences capture until scoped resource closure", async () => {
+		const f = await fiveFixture();
+		const source = createNativeInputsSource();
+		closeControl.file = path.join(f.repo, fifthManifest);
+		closeControl.fault = true;
+		try {
+			await refused(source.capture(f.repo, f.home));
+			const handle = closeControl.handle;
+			if (!handle) throw new Error("expected actual fifth-member input FileHandle");
+			expect(handle.fd).toBeGreaterThanOrEqual(0);
+			expect(closeControl.physical).toBe(0);
+			expect(closeControl.attempts).toBe(1);
+			expect(source.resourceStatus()).toEqual({
+				activeOperations: 0,
+				pendingFiles: 1,
+				complete: false,
+			});
+			await refused(source.capture(f.repo, f.home));
+			expect(closeControl.attempts).toBe(1);
+			const pending = await source.closeResources();
+			expect(pending).toEqual({ activeOperations: 0, pendingFiles: 1, complete: false });
+			expect(closeControl.attempts).toBe(2);
+			expect(handle.fd).toBeGreaterThanOrEqual(0);
+			closeControl.fault = false;
+			expect(await source.closeResources()).toEqual({
+				activeOperations: 0,
+				pendingFiles: 0,
+				complete: true,
+			});
+			expect(handle.fd).toBe(-1);
+			expect(closeControl.attempts).toBe(3);
+			expect(closeControl.physical).toBe(1);
+			expect(pending.complete).toBe(false);
+		} finally {
+			closeControl.fault = false;
+			const status = await source.closeResources();
+			try {
+				expect(status.complete).toBe(true);
+			} finally {
+				if (closeControl.handle && closeControl.handle.fd >= 0)
+					await closeControl.originalClose?.();
+			}
 		}
 	});
 });
