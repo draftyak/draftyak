@@ -85,8 +85,9 @@ class Fixture {
 	};
 
 	async initialize(): Promise<void> {
-		this.root = fs.realpathSync.native(
-			fs.mkdtempSync(path.join(os.tmpdir(), "dy-restore-storage-model-")),
+		// Resolve the parent first, so nothing can fail between creating the folder and owning it.
+		this.root = fs.mkdtempSync(
+			path.join(fs.realpathSync.native(os.tmpdir()), "dy-restore-storage-model-"),
 		);
 		this.rootIdentity = fs.lstatSync(this.root, { bigint: true });
 		const seed = randomBytes(32);
