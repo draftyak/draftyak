@@ -10,6 +10,7 @@ import type { HubMode } from "@draftyak/protocol/hub-runtime";
 import { Authorizer, type RouteGrant } from "../../authz/authorizer.ts";
 import { AuthzError } from "../../authz/errors.ts";
 import { type NativeDevicePeer, NativeDeviceTls } from "../../authz/native-peer.ts";
+import { createDeviceRouteGate, type DeviceRouteGate } from "../../identity/device-routes/gate.ts";
 import type { DeviceGrant } from "../../identity/devices.ts";
 import { DevicePairingAuthority, DevicePairingRefusal } from "../../identity/devices-pairing.ts";
 import { MasterKey } from "../../kernel/master-key.ts";
@@ -86,6 +87,7 @@ interface Owner {
 	phase: "opening" | "open" | "closing" | "closed";
 	session?: HubSession;
 	authorizer?: Authorizer;
+	gate?: DeviceRouteGate;
 	listener?: NativeDeviceTls;
 	endpoint?: NativeDeviceEndpoint;
 	sidecar?: DevicePairingAuthority;
@@ -382,6 +384,7 @@ async function openContext(
 		if (startup) {
 			try {
 				if (!startup.masterKey) throw new NativeDeviceContextError("CONTEXT_OPTIONS");
+				owner.gate = createDeviceRouteGate(session);
 				owner.events = createNativeEventWebSocket(session);
 				if (startup.runtimeMode !== undefined)
 					owner.runtime = createNativeRuntimeState(session, startup.runtimeMode);
@@ -494,6 +497,7 @@ export async function openNativeDeviceApi(
 						const events = owner.events ?? unavailable();
 						events.upgrade(peer, request, upgradeSocket, head);
 					},
+					(method, target) => (owner.gate ?? unavailable())(peer, method, target),
 				);
 			},
 			startup,

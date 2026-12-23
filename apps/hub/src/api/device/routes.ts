@@ -102,6 +102,8 @@ function headers(request: IncomingMessage, port: number): ReadonlyMap<string, st
 	}
 	if (captured.get("host") !== `127.0.0.1:${port}` || captured.has("origin"))
 		return refuse("FORBIDDEN");
+	// The client certificate is the only credential here; a bearer or cookie never stands in.
+	if (captured.has("authorization") || captured.has("cookie")) return refuse("FORBIDDEN");
 	for (const name of captured.keys()) {
 		if (
 			name === "forwarded" ||
@@ -275,6 +277,7 @@ export function attachNativeDeviceHttp(
 	socket: TLSSocket,
 	dispatch: (request: NativeDeviceRequest) => Promise<NativeDeviceRouteResult>,
 	nativeEvents?: (request: IncomingMessage, socket: TLSSocket, head: Buffer) => void,
+	refusal?: (method: string | undefined, target: string | undefined) => string | undefined,
 ): void {
 	if (!(socket instanceof TLSSocket)) return;
 	if (
@@ -475,6 +478,8 @@ export function attachNativeDeviceHttp(
 		const handle = async (): Promise<void> => {
 			const captured = headers(request, port);
 			const target = request.url;
+			const refused = refusal?.(request.method, target);
+			if (refused !== undefined) return failure(refused, response);
 			const route = match(request);
 			if (phase === "reveal" && route !== "pairing-reveal") return refuse("FORBIDDEN");
 			if (phase === "initial" && route === "pairing-reveal") return refuse("PAIR_WINDOW_CLOSED");

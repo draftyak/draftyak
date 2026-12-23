@@ -4,6 +4,7 @@ import { checkFrameLength, EventFrame } from "@draftyak/protocol/device-api";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import WebSocket, { type RawData, WebSocketServer } from "ws";
 import type { NativeDevicePeer } from "../../authz/native-peer.ts";
+import { createDeviceRouteGate } from "../../identity/device-routes/gate.ts";
 import { assertHubSessionAdmission, type HubSession } from "../../lifecycle/session.ts";
 import {
 	createNativeEventPageReader,
@@ -86,6 +87,8 @@ function upgradeRefusal(
 	for (const name of headers.keys()) {
 		if (
 			name === "origin" ||
+			name === "authorization" ||
+			name === "cookie" ||
 			name === "forwarded" ||
 			name === "via" ||
 			name === "x-real-ip" ||
@@ -152,6 +155,7 @@ function encodedFrame(value: EventFrame): {
 /** Native peer authorization remains inside the original session's current page reader. */
 export function createNativeEventWebSocket(session: HubSession): NativeEventWebSocket {
 	assertHubSessionAdmission(session);
+	const gate = createDeviceRouteGate(session);
 	const reader = createNativeEventPageReader(session);
 	let server: WebSocketServer;
 	try {
@@ -421,6 +425,11 @@ export function createNativeEventWebSocket(session: HubSession): NativeEventWebS
 			}
 			try {
 				admit();
+				const refused = gate(peer, request.method, request.url);
+				if (refused !== undefined) {
+					rejectUpgrade(socket, refused === "UNAVAILABLE" ? 503 : 403);
+					return;
+				}
 				// Authorize the genuine peer before upgrading, without exposing this preflight cursor.
 				reader.read(peer, INITIAL_REQUEST);
 				admit();
