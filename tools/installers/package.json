@@ -1,0 +1,18 @@
+{
+  "name": "@draftyak/installers",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "installers:build": "node src/build.ts",
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@draftyak/bundle-hub": "workspace:*"
+  },
+  "devDependencies": {
+    "@draftyak/release-guard": "workspace:*",
+    "@tauri-apps/cli": "2.12.3"
+  }
+}
