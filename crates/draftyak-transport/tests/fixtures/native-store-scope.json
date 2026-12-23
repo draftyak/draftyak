@@ -1,8 +1,8 @@
 {
   "version": 1,
   "source": "registry+https://github.com/rust-lang/crates.io-index",
-  "expiresAt": "2026-11-19T13:15:04Z",
-  "reviewedAt": "2026-10-30T12:08:26Z",
+  "expiresAt": "2027-01-31T23:59:59Z",
+  "reviewedAt": "2026-12-23T20:56:50Z",
   "reviewer": "nicksavov",
   "advisories": [
     {
