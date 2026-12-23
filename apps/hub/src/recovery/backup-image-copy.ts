@@ -69,12 +69,23 @@ const tables: readonly Table[] = [
 		"id,kind,owner_user_id,epoch,state,payload,audit_seq,audit_mac,mac",
 	),
 	table("native_backup_challenges", challengeColumns),
+	table("native_runtime_settings", "singleton,sync_paused", "singleton"),
 	..."audit,core,devices,jobs,events,revisions,credentials,tickets,accounts,pluginregistry,outbox,challenges,verifier,admin,adminchallenges,backup,backupops,backupchallenges"
 		.split(",")
 		.flatMap((name) => [
 			table(`_migrations_${name}`, "name,timestamp", "name"),
 			table(`_migrations_${name}_lock`, "id,is_locked"),
 		]),
+	table("owner_settings", "user_id,settings_json", "user_id"),
+	table("_migrations_ownersettings", "name,timestamp", "name"),
+	table("_migrations_ownersettings_lock", "id,is_locked"),
+	table(
+		"gmail_credentials",
+		"account_id,user_id,credential_ref,invalid_at,delete_at",
+		"account_id",
+	),
+	table("_migrations_gmailcredentials", "name,timestamp", "name"),
+	table("_migrations_gmailcredentials_lock", "id,is_locked"),
 ];
 const nameSet = (names: string): ReadonlySet<string> => new Set(names.split(","));
 const indexes = nameSet(

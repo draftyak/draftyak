@@ -29,6 +29,38 @@ async function withinTurn<T>(promise: Promise<T>) {
 	return Promise.race([promise, turn().then(() => ({ kind: "still pending" as const }))]);
 }
 
+it.each([
+	["surfaces a cleanup failure when the consumer stops", false],
+	["preserves a source read failure when cleanup also fails", true],
+] as const)("%s", async (_name, readAgain) => {
+	const readError = new Error("Synthetic source read failure");
+	const cleanupError = new Error("Synthetic source cleanup failure");
+	let reads = 0;
+	let cleanupCalls = 0;
+	const source: AsyncIterable<MboxMessage> = {
+		[Symbol.asyncIterator]() {
+			return {
+				async next(): Promise<IteratorResult<MboxMessage>> {
+					if (++reads === 1) return { done: false, value: message };
+					throw readError;
+				},
+				async return(): Promise<IteratorResult<MboxMessage>> {
+					cleanupCalls++;
+					throw cleanupError;
+				},
+			};
+		},
+	};
+
+	const stream = writeMbox(source);
+	expect((await stream.next()).done).toBe(false);
+	const completion = readAgain ? stream.next() : stream.return(undefined);
+
+	await expect(completion).rejects.toBe(readAgain ? readError : cleanupError);
+	expect(reads).toBe(readAgain ? 2 : 1);
+	expect(cleanupCalls).toBe(1);
+});
+
 describe("cancellation after mbox cleanup has started", () => {
 	it("settles consumer return after abort without waiting for an uncooperative source return", async () => {
 		const cleanup = deferred<IteratorResult<MboxMessage>>();

@@ -5,7 +5,7 @@ import { expectErased, refusal, type SessionFixture, sessionFixture } from "./se
 
 const EXPECTED = [
 	["audit", ["0001_chain"]],
-	["core", ["0001_identity"]],
+	["core", ["0001_identity", "0002_native_runtime_state"]],
 	["devices", ["0001_devices"]],
 	["jobs", ["0001_jobs"]],
 	["events", ["0001_events"]],
@@ -22,6 +22,8 @@ const EXPECTED = [
 	["backup", ["0001_backup_recovery"]],
 	["backupops", ["0001_backup_operations"]],
 	["backupchallenges", ["0001_backup_challenges"]],
+	["ownersettings", ["0001_owner_settings"]],
+	["gmailcredentials", ["0001_credentials"]],
 ] as const;
 const DOMAIN_TABLES = [
 	"accounts",
@@ -35,6 +37,7 @@ const DOMAIN_TABLES = [
 	"devices",
 	"event_meta",
 	"events",
+	"gmail_credentials",
 	"hub_meta",
 	"jobs",
 	"jobs_meta",
@@ -46,8 +49,10 @@ const DOMAIN_TABLES = [
 	"native_draft_locks",
 	"native_draft_revisions",
 	"native_drafts",
+	"native_runtime_settings",
 	"native_send_attempts",
 	"outbox",
+	"owner_settings",
 	"pair_confirm_operations",
 	"plugin_candidates",
 	"plugin_generations",
@@ -90,6 +95,10 @@ function expectSchemas(store: HubStore): void {
 			singleton: 1,
 			last_seq: 0,
 			floor_seq: 0,
+		});
+		expect(db.get("SELECT singleton, sync_paused FROM main.native_runtime_settings")).toEqual({
+			singleton: 1,
+			sync_paused: 0,
 		});
 		for (const table of [
 			"credentials",

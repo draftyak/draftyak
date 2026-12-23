@@ -7,7 +7,7 @@ import path from "node:path";
 // These expectations are independent of the production namespace inventory.
 const migrations = [
 	["audit", ["0001_chain"]],
-	["core", ["0001_identity"]],
+	["core", ["0001_identity", "0002_native_runtime_state"]],
 	["devices", ["0001_devices"]],
 	["jobs", ["0001_jobs"]],
 	["events", ["0001_events"]],
@@ -24,6 +24,8 @@ const migrations = [
 	["backup", ["0001_backup_recovery"]],
 	["backupops", ["0001_backup_operations"]],
 	["backupchallenges", ["0001_backup_challenges"]],
+	["ownersettings", ["0001_owner_settings"]],
+	["gmailcredentials", ["0001_credentials"]],
 ];
 const businessTables = [
 	"audit_meta", "audit_events", "hub_meta", "users", "approval_pins", "jobs", "jobs_meta",
@@ -33,6 +35,8 @@ const businessTables = [
 	"outbox", "approval_challenges", "pair_confirm_operations", "approvals",
 	"native_admin_operations", "native_admin_challenges", "native_backup_recovery",
 	"native_backup_operations", "native_backup_challenges",
+	"native_runtime_settings", "owner_settings",
+	"gmail_credentials",
 ].sort();
 let phase = "admission";
 
@@ -103,6 +107,8 @@ async function main() {
 					names.map((name) => ({ name })));
 			}
 			assert.equal(db.get("SELECT count(*) AS n FROM main.native_backup_recovery").n, 0);
+			assert.deepEqual(db.get("SELECT singleton, sync_paused FROM main.native_runtime_settings"),
+				{ singleton: 1, sync_paused: 0 });
 		});
 		migrate = HubStore.prototype.migrate;
 		HubStore.prototype.migrate = function (namespace) {
@@ -296,7 +302,7 @@ async function main() {
 		assert.deepEqual(order.slice(beforeHealthy), [...migrations, ...migrations].map(([namespace]) => namespace));
 		assert.equal(modules, 0);
 		process.stdout.write(`${JSON.stringify({
-			ok: true, mode, schemas: 18, businessTables: businessTables.length, bookkeepingTables: 36, recoveryCapsule,
+			ok: true, mode, schemas: 20, businessTables: businessTables.length, bookkeepingTables: 40, recoveryCapsule,
 			beforeIdentity: true, refused, failedOpenClosed: mode !== "positive",
 			failedKeyErased: mode !== "positive", reopened: true, auditVerified: true, accountsRoundTrip: true, modules,
 		})}\n`);

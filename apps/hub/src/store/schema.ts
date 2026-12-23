@@ -25,6 +25,8 @@ const DELIVERED: ReadonlyMap<string, string> = new Map([
 	["credentials", delivered("credentials/migrations", "credentials/migrations")],
 	["tickets", delivered("outbox/migrations", "outbox/migrations")],
 	["accounts", delivered("accounts/migrations", "accounts/migrations")],
+	["providerconsents", delivered("policy/consent-migrations", "consent-migrations")],
+	["content", delivered("sync/migrations", "sync/migrations")],
 	["pluginregistry", delivered("plugins/registry/migrations", "plugins/registry/migrations")],
 	["outbox", delivered("outbox/propose-migrations", "outbox/propose-migrations")],
 	["challenges", delivered("identity/challenges-migrations", "identity/challenges-migrations")],
@@ -35,11 +37,17 @@ const DELIVERED: ReadonlyMap<string, string> = new Map([
 		delivered("identity/admin-challenge-migrations", "identity/admin-challenge-migrations"),
 	],
 	["rawcontent", delivered("sync/raw-migrations", "sync/raw-migrations")],
+	["chatcontent", delivered("sync/chat-migrations", "chat-migrations")],
 	["backup", delivered("recovery/backup-migrations", "recovery/backup-migrations")],
 	["backupops", delivered("identity/backup-migrations", "identity/backup-migrations")],
 	[
 		"backupchallenges",
 		delivered("identity/backup-challenge-migrations", "identity/backup-challenge-migrations"),
+	],
+	["ownersettings", delivered("api/migrations", "api/migrations")],
+	[
+		"gmailcredentials",
+		delivered("channels/gmail/connection/credential-migrations", "credential-migrations"),
 	],
 ]);
 
@@ -134,7 +142,7 @@ function reference(binding: string): SqliteDatabase {
 	const db = new Database(":memory:", { nativeBinding: binding });
 	// The settings that shape what migrate() creates: foreign keys stay off for its run.
 	db.exec(
-		"PRAGMA foreign_keys = OFF; PRAGMA recursive_triggers = ON; PRAGMA trusted_schema = OFF; PRAGMA temp_store = MEMORY;",
+		"PRAGMA foreign_keys = OFF; PRAGMA recursive_triggers = ON; PRAGMA trusted_schema = OFF; PRAGMA temp_store = MEMORY; PRAGMA secure_delete = ON;",
 	);
 	references.set(binding, db);
 	return db;

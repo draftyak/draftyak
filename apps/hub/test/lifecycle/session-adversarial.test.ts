@@ -303,6 +303,8 @@ describe("first run", () => {
 				["backup"],
 				["backupops"],
 				["backupchallenges"],
+				["ownersettings"],
+				["gmailcredentials"],
 			]);
 		} finally {
 			spy.mockRestore();
@@ -500,6 +502,7 @@ describe("redaction", () => {
 			"extensions",
 			"plugins",
 			"accountApprovals",
+			"draftReads",
 			"close",
 		]);
 		expect(Object.isFrozen(session)).toBe(true);

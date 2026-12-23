@@ -16,6 +16,10 @@ import { nativeBinding } from "./session-helpers.ts";
 const assets = [
 	["store/migrations/audit/0001_chain.sql", "store/migrations/audit/0001_chain.sql"],
 	["store/migrations/core/0001_identity.sql", "store/migrations/core/0001_identity.sql"],
+	[
+		"store/migrations/core/0002_native_runtime_state.sql",
+		"store/migrations/core/0002_native_runtime_state.sql",
+	],
 	["identity/devices-migrations/0001_devices.sql", "devices-migrations/0001_devices.sql"],
 	["jobs/jobs-migrations/0001_jobs.sql", "jobs-migrations/0001_jobs.sql"],
 	["events/events-migrations/0001_events.sql", "events-migrations/0001_events.sql"],
@@ -67,6 +71,11 @@ const assets = [
 	[
 		"identity/backup-challenge-migrations/0001_backup_challenges.sql",
 		"identity/backup-challenge-migrations/0001_backup_challenges.sql",
+	],
+	["api/migrations/0001_owner_settings.sql", "api/migrations/0001_owner_settings.sql"],
+	[
+		"channels/gmail/connection/credential-migrations/0001_credentials.sql",
+		"credential-migrations/0001_credentials.sql",
 	],
 ] as const;
 
@@ -129,7 +138,7 @@ it.each(["cached", "closed-before-use"] as const)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 18,
+				schemas: 20,
 				cached: mode === "cached",
 				beforeBootstrap: true,
 				closedRefused: true,

@@ -63,6 +63,8 @@ describe("required native transport workflow controls", () => {
 			"spikes",
 			"heavy",
 			"windows",
+			"windows-tests",
+			"windows-hub-tests",
 			"macos",
 		]);
 		expect(workflow.jobs.macos?.["runs-on"]).toBe("macos-15");
@@ -102,8 +104,8 @@ describe("required native transport workflow controls", () => {
 		expect(
 			check(
 				source.replace(
-					"needs: [changes, cheap, full, spikes, heavy, windows, macos]",
-					"needs: [changes, cheap, full, spikes, heavy, windows]",
+					"needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-hub-tests, macos]",
+					"needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-hub-tests]",
 				),
 			).join("\n"),
 		).toContain("required job execution controls");
@@ -147,6 +149,48 @@ describe("required native transport workflow controls", () => {
 			expect(check(job("changes", (body) => body.replace(before, after))).length).toBeGreaterThan(
 				0,
 			);
+		}
+	});
+	it("refuses later product-heavy composition in full and still requires both ordinary filters and the nonempty ordinary guard", () => {
+		const addProduct = (condition: string, binding: string, includeSpikes = false) =>
+			job("full", (body) =>
+				[
+					body.trimEnd(),
+					"      - name: Product heavy tests",
+					`        if: ${condition}`,
+					"        env:",
+					`          HEAVY: \${{ needs.changes.outputs.${binding} }}`,
+					...(includeSpikes ? ["          SPIKES: ${{ needs.changes.outputs.spikes }}"] : []),
+					"          DRAFTYAK_STRICT_SKIPS: '1'",
+					"        run: |",
+					"          filters=()",
+					"          while IFS= read -r filter; do",
+					'            if [ -n "$filter" ]; then filters+=("--filter=$filter"); fi',
+					'          done <<< "$HEAVY"',
+					'          node tools/verify/turbo.ts run test:heavy --concurrency=1 --log-order=stream --log-prefix=task "${filters[@]}"',
+					"",
+				].join("\n"),
+			);
+		const misplaced = "test:heavy must preserve the selected shard or ordinary-heavy command";
+		const ordinary = "needs.changes.outputs.ordinary-heavy != ''";
+		const combined = "needs.changes.outputs.spikes != '' || " + ordinary;
+		for (const text of [
+			addProduct(ordinary, "ordinary-heavy"),
+			addProduct(combined, "ordinary-heavy", true),
+		]) {
+			const problems = check(text);
+			expect(problems).toHaveLength(1);
+			expect(problems[0]).toContain(misplaced);
+		}
+		for (const text of [
+			addProduct("needs.changes.outputs.heavy != ''", "heavy"),
+			addProduct("needs.changes.outputs.heavy != ''", "ordinary-heavy"),
+			addProduct(ordinary, "heavy"),
+			addProduct(ordinary, "ordinary-heavy", true),
+		]) {
+			const problems = check(text).join("\n");
+			expect(problems).toContain(misplaced);
+			expect(problems).toContain("ordinary heavy suites must exclude");
 		}
 	});
 	it("keeps ordinary heavy execution separate from the three-platform native selectors", () => {

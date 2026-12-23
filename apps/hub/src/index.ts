@@ -13,6 +13,43 @@ export {
 	type ProviderStreamProgress,
 } from "./ai/providers/streaming.ts";
 export {
+	AccountReadError,
+	type AccountReadErrorCode,
+	createNativeAccountReads,
+	type NativeAccountReads,
+} from "./api/accounts.ts";
+export {
+	closeFailedNativeDeviceContext,
+	type NativeDeviceApiConfig,
+	type NativeDeviceContext,
+	NativeDeviceContextError,
+	type NativeDeviceContextErrorCode,
+	type NativeDeviceEndpoint,
+	openNativeDeviceApi,
+	openNativeDeviceContext,
+} from "./api/device/context.ts";
+export {
+	buildNativeApiOpenApi,
+	type NativeApiOpenApiDescriptor,
+	type NativeApiOpenApiDocument,
+} from "./api/openapi.ts";
+export {
+	createNativeApiRouter,
+	NATIVE_API_ROUTE_DESCRIPTORS,
+	type NativeApiErrorCode,
+	type NativeApiResponse,
+	type NativeApiRouteDescriptor,
+	type NativeApiRouter,
+} from "./api/router.ts";
+export {
+	createOwnerSettings,
+	OWNER_SETTINGS_MAX_BYTES,
+	OwnerSettingsError,
+	type OwnerSettingsErrorCode,
+	type OwnerSettingsHandle,
+	type OwnerSettingsValue,
+} from "./api/settings.ts";
+export {
 	AUDIT_EXPORT_MAX_BYTES,
 	AUDIT_EXPORT_MAX_EVENTS,
 	AUDIT_VERIFY_BATCH_SIZE,
@@ -32,6 +69,16 @@ export { AuthzError, type AuthzErrorCode, deviceApiError } from "./authz/errors.
 export { type NativeDevicePeer, NativeDeviceTls } from "./authz/native-peer.ts";
 export { cliConfirmPinScope, pairConfirmPinScope, revokePinScope } from "./authz/scopes.ts";
 export {
+	GMAIL_CREDENTIAL_MIGRATIONS,
+	GMAIL_DELETION_DELAY_MS,
+	type GmailCredentialDeadline,
+	type GmailCredentialOptions,
+	GmailCredentials,
+	type GoogleDesktopClient,
+} from "./channels/gmail/connection/google-credentials.ts";
+export * from "./channels/slack/index.ts";
+export * from "./content/ingest.ts";
+export {
 	type CredentialBinding,
 	type CredentialDescriptor,
 	CredentialError,
@@ -50,6 +97,7 @@ export {
 } from "./drafts/freeze.ts";
 export { normalizeDraftBody, normalizeDraftContent } from "./drafts/normalize.ts";
 export {
+	type ConsumedDraftDisposition,
 	type DraftAppend,
 	type DraftBinding,
 	type DraftCreation,
@@ -288,8 +336,10 @@ export {
 	BLOCKED_LOOPBACK_PORTS,
 	canonicalAddress,
 	captureEgressPolicy,
+	classifyEndpoint,
 	createPinnedHttpsConnection,
 	type EgressPolicy,
+	type EndpointClassification,
 	egressHost,
 	egressPort,
 	HUB_DENIED_PORTS,
@@ -327,4 +377,31 @@ export {
 	type PluginRegistryErrorCode,
 	type PluginRegistryOptions,
 } from "./plugins/registry/index.ts";
+export {
+	captureProviderConsentTarget,
+	NativeProviderConsent,
+	PROVIDER_CONSENT_MIGRATIONS,
+	PROVIDER_CONSENT_VERSION,
+	type ProviderConsentAcknowledgement,
+	type ProviderConsentTarget,
+	ProviderPolicyError,
+	providerConsentPinScope,
+	providerRouteNeedsConsent,
+} from "./policy/consent.ts";
+export {
+	closeNativeBackupPreparation,
+	type NativeBackupPreparation,
+	type NativeBackupPreparationInput,
+	NativeBackupRestoreError,
+	prepareNativeBackup,
+	resetNativeBackupAuthority,
+} from "./recovery/backup-restore.ts";
 export { HubStore, type SqlReader, type SqlTransaction, type StoreOptions } from "./store/store.ts";
+export * from "./sync/apply.ts";
+export * from "./sync/chat-store.ts";
+export * from "./sync/cursors.ts";
+export * from "./sync/engine.ts";
+export * from "./sync/pages.ts";
+export * from "./sync/parsed.ts";
+export * from "./sync/raw-store.ts";
+export * from "./sync/thread.ts";

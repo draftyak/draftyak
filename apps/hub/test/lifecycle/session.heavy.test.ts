@@ -94,7 +94,7 @@ const compiledSessionModes = [
 	"missing-backupchallenges",
 ] as const;
 it.each(compiledSessionModes)(
-	"opens and reopens a compiled session using all eighteen staged schemas (%s)",
+	"opens and reopens a compiled session using all twenty staged schemas (%s)",
 	(mode) => {
 		const hub = path.resolve(import.meta.dirname, "../.."),
 			workspace = path.resolve(hub, "../..");
@@ -121,6 +121,10 @@ it.each(compiledSessionModes)(
 			for (const [source, relative] of [
 				["store/migrations/audit/0001_chain.sql", "store/migrations/audit/0001_chain.sql"],
 				["store/migrations/core/0001_identity.sql", "store/migrations/core/0001_identity.sql"],
+				[
+					"store/migrations/core/0002_native_runtime_state.sql",
+					"store/migrations/core/0002_native_runtime_state.sql",
+				],
 				["identity/devices-migrations/0001_devices.sql", "devices-migrations/0001_devices.sql"],
 				["jobs/jobs-migrations/0001_jobs.sql", "jobs-migrations/0001_jobs.sql"],
 				["events/events-migrations/0001_events.sql", "events-migrations/0001_events.sql"],
@@ -182,6 +186,11 @@ it.each(compiledSessionModes)(
 					"identity/backup-challenge-migrations/0001_backup_challenges.sql",
 					"identity/backup-challenge-migrations/0001_backup_challenges.sql",
 				],
+				["api/migrations/0001_owner_settings.sql", "api/migrations/0001_owner_settings.sql"],
+				[
+					"channels/gmail/connection/credential-migrations/0001_credentials.sql",
+					"credential-migrations/0001_credentials.sql",
+				],
 			] as const) {
 				const built = path.join(hub, "dist", relative);
 				expect(readFileSync(built)).toEqual(readFileSync(path.join(hub, "src", source)));
@@ -216,9 +225,9 @@ it.each(compiledSessionModes)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 18,
-				businessTables: 30,
-				bookkeepingTables: 36,
+				schemas: 20,
+				businessTables: 33,
+				bookkeepingTables: 40,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,
 				refused: mode === "positive" ? null : "STORE_UNAVAILABLE",
