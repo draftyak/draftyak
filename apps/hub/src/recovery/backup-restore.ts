@@ -9,7 +9,7 @@ import {
 } from "../accounts/records.ts";
 import { AuditChain } from "../audit/chain.ts";
 import { Authorizer } from "../authz/authorizer.ts";
-import { CredentialVault } from "../credentials/vault.ts";
+import { CredentialVault, revokeCredentialsForRestoreInTransaction } from "../credentials/vault.ts";
 import { NativeDraftRevisions } from "../drafts/revisions.ts";
 import { EventLog } from "../events/log.ts";
 import { advanceEpochForRestore, DeviceRegistry } from "../identity/devices.ts";
@@ -839,7 +839,7 @@ async function resetPreparedAuthority(item: PreparedRestore, pin: string): Promi
 			identity,
 		);
 		item.services.proposals = proposals;
-		// No credential callback is started: this facade only binds stored ticket DATA.
+		// No credential callback is started: this facade binds stored ticket DATA and revokes.
 		const vault = new CredentialVault(store, chain, key);
 		item.services.vault = vault;
 		const tickets = new SendTicketStorage(store, chain, vault, key, systemClock);
@@ -899,6 +899,8 @@ async function resetPreparedAuthority(item: PreparedRestore, pin: string): Promi
 					refuse();
 				const restricted = restrictNativeAccountsForRestoreInTransaction(accounts, tx);
 				if (!Number.isSafeInteger(restricted) || restricted < 0) refuse();
+				const revoked = revokeCredentialsForRestoreInTransaction(vault, tx);
+				if (!Number.isSafeInteger(revoked) || revoked < 0) refuse();
 				const expired = expireNativeOutboxPendingForRestoreInTransaction(proposals, tx);
 				if (!Number.isSafeInteger(expired) || expired < 0) refuse();
 				const reapproved = resetNativeOutboxProposalsForRestoreInTransaction(proposals, tx);
@@ -930,7 +932,10 @@ async function resetPreparedAuthority(item: PreparedRestore, pin: string): Promi
 	item.state = "AUTHORITY_RESET";
 }
 
-/** Reduces authority, accounts, proposals, tickets and approvals; never publishes a restored hub. */
+/**
+ * Reduces authority, accounts, credentials, proposals, tickets and approvals; never publishes a
+ * restored hub.
+ */
 export async function resetNativeBackupAuthority(raw: unknown, pin: unknown): Promise<void> {
 	let item: PreparedRestore | undefined;
 	let operation: Promise<void> | undefined;
