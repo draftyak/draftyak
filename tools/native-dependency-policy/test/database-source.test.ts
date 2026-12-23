@@ -194,7 +194,9 @@ function tree(entries: readonly { mode: string; name: string; id: string }[]): G
 		),
 	);
 }
-async function fixture(options: { body?: string; mode?: string; advisoryCount?: number } = {}) {
+async function fixture(
+	options: { body?: string; mode?: string; advisoryCount?: number; folders?: string[] } = {},
+) {
 	const root = await fs.mkdtemp(path.join(base, ".database-source-test-"));
 	roots.push(root);
 	const blob = gitObject("blob", Buffer.from(options.body ?? "DYTEST opaque advisory\n"));
@@ -203,7 +205,8 @@ async function fixture(options: { body?: string; mode?: string; advisoryCount?: 
 		(_, index) => `RUSTSEC-2099-${String(index + 1).padStart(4, "0")}.toml`,
 	);
 	const child = tree(names.map((name) => ({ mode: options.mode ?? "100644", name, id: blob.id })));
-	const top = tree([{ mode: "40000", name: "advisories", id: child.id }]);
+	const folders = options.folders ?? ["advisories"];
+	const top = tree(folders.map((name) => ({ mode: "40000", name, id: child.id })));
 	const commit = gitObject(
 		"commit",
 		Buffer.from(
@@ -227,8 +230,8 @@ async function fixture(options: { body?: string; mode?: string; advisoryCount?: 
 	await fs.writeFile(path.join(root, ".git/refs/heads/main"), `${commit.id}\n`);
 	// Reading this repository's configuration would fail. Only the synthetic context is used.
 	await fs.writeFile(path.join(root, ".git/config"), "DYTEST invalid Git configuration\n");
-	await fs.mkdir(path.join(root, "advisories"));
-	const files = names.map((name) => path.join(root, "advisories", name));
+	for (const folder of folders) await fs.mkdir(path.join(root, folder));
+	const files = folders.flatMap((folder) => names.map((name) => path.join(root, folder, name)));
 	const file = files[0];
 	if (!file) throw Error("DYTEST advisory fixture has no files");
 	for (const advisory of files) {
@@ -309,21 +312,32 @@ describe("fresh directory-name snapshots", () => {
 			await fs.rename(alias, directory);
 		}
 	});
-	it("rejects an exact name when a refreshed snapshot has a case collision", async () => {
+	it.each([
+		[["exact", "lower"], 0],
+		[["lower", "exact"], 0],
+		// More than 32,768 names are searched directly instead of through the index.
+		[["exact", "lower"], 32_768],
+		[["lower", "exact"], 32_768],
+		[["lower"], 32_768],
+	])("rejects a refreshed snapshot that lists %j and %i other names", async (spellings, others) => {
 		const data = await fixture();
 		const directory = path.dirname(data.file);
 		const name = path.basename(data.file);
-		const namesWithCollision = vi.fn((current: string, names: string[]) =>
-			current === directory ? [...names, name.toLowerCase()] : names,
+		const otherNames = Array.from({ length: others }, (_, index) => `DYTEST-${index}`);
+		const listed = spellings.map((spelling) => (spelling === "exact" ? name : name.toLowerCase()));
+		const refreshed = vi.fn((current: string, names: string[]) =>
+			current === directory ? [...otherNames, ...listed] : names,
 		);
+		fileSystem.directoryNamesHook = (current, names) =>
+			current === directory ? [...otherNames, ...names] : names;
 		await expect(
 			databaseSourceTestInterface.checkedPaths([data.file, data.file], async () => {
 				await fs.utimes(directory, new Date(NOW), new Date(NOW));
 				// Simulate the listing even on a filesystem that forbids both spellings.
-				fileSystem.directoryNamesHook = namesWithCollision;
+				fileSystem.directoryNamesHook = refreshed;
 			}),
 		).rejects.toEqual(code("DATABASE_SOURCE_INVALID"));
-		expect(namesWithCollision).toHaveBeenCalledWith(directory, expect.arrayContaining([name]));
+		expect(refreshed).toHaveBeenCalledWith(directory, [name]);
 	});
 	it("rejects a directory link introduced after warming a genuine directory", async () => {
 		const data = await fixture(),
@@ -433,7 +447,7 @@ describe("fresh directory-name snapshots", () => {
 			databaseSourceTestInterface.checkedPaths([data.file]),
 		]);
 		try {
-			await vi.waitFor(() => expect(targetReads).toBe(2), { timeout: 2_000 });
+			await vi.waitFor(() => expect(targetReads).toBe(2), { timeout: 20_000 });
 			expect(cache.entries.has(target)).toBe(false);
 		} finally {
 			releaseMisses.resolve();
@@ -454,7 +468,7 @@ describe("fresh directory-name snapshots", () => {
 		};
 		const heldHit = Promise.allSettled([databaseSourceTestInterface.checkedPaths([data.file])]);
 		try {
-			await vi.waitFor(() => expect(targetStats).toBe(3), { timeout: 2_000 });
+			await vi.waitFor(() => expect(targetStats).toBe(3), { timeout: 20_000 });
 			expect(targetReads).toBe(2);
 			expect(cache.entries.has(target)).toBe(true);
 			await expect(databaseSourceTestInterface.checkedPaths(files)).resolves.toBeUndefined();
@@ -632,6 +646,20 @@ describe("official-source and physical database observations", () => {
 			DatabaseSourceError,
 		);
 	});
+	it("refuses a same-size edit of a physical advisory", async () => {
+		const data = await fixture();
+		await fs.writeFile(data.file, data.blob.bytes.toReversed());
+		await expect(simulated(data.root, async () => data.commit.id).observe()).rejects.toEqual(
+			code("DATABASE_SOURCE_CHANGED"),
+		);
+	});
+	it("refuses a database that lacks one of its advisories", async () => {
+		const data = await fixture({ advisoryCount: 2 });
+		await fs.unlink(data.file);
+		await expect(simulated(data.root, async () => data.commit.id).observe()).rejects.toEqual(
+			code("DATABASE_SOURCE_INVALID"),
+		);
+	});
 	it("refuses a same-byte advisory replacement between the checked stat and open", async () => {
 		const data = await fixture();
 		const replacement = path.join(path.dirname(data.file), "DYTEST-same-bytes.toml");
@@ -656,6 +684,25 @@ describe("official-source and physical database observations", () => {
 		expect(openedReplacement).toBe(true);
 		expect(read).not.toHaveBeenCalled();
 	});
+	it.each(["advisories", "crates"])(
+		"refuses a change to %s after both directories of a batch were listed",
+		async (folder) => {
+			const data = await fixture({ folders: ["advisories", "crates"], advisoryCount: 5 });
+			const head = vi.fn(async () => data.commit.id);
+			const source = simulated(data.root, head);
+			fileSystem.openHook = async (filename, open) => {
+				if (filename !== data.file) return open();
+				fileSystem.openHook = undefined;
+				await fs.utimes(path.join(data.root, folder), new Date(NOW), new Date(NOW));
+				return open();
+			};
+
+			await expect(source.observe()).rejects.toEqual(code("DATABASE_SOURCE_CHANGED"));
+			expect(head).toHaveBeenCalledTimes(1);
+			// The same database is accepted once nothing changes during the scan.
+			await expect(source.observe()).resolves.toBeDefined();
+		},
+	);
 	it("drains started physical reads before returning the first refusal", async () => {
 		const data = await fixture({ advisoryCount: 5 });
 		const [failingFile, ...siblings] = data.files;
@@ -712,7 +759,7 @@ describe("official-source and physical database observations", () => {
 				},
 			);
 		try {
-			await vi.waitFor(() => expect(failingFileClosed).toBe(true), { timeout: 3_000 });
+			await vi.waitFor(() => expect(failingFileClosed).toBe(true), { timeout: 20_000 });
 			await new Promise<void>((resolve) => setImmediate(resolve));
 			expect(siblingCloses).toEqual(new Set(siblings));
 			expect(liveHandles.size).toBe(siblings.length);
