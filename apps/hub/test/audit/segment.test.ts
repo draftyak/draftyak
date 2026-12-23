@@ -9,7 +9,13 @@ import { newId } from "../../src/kernel/ids.ts";
 import { readStamp } from "../../src/store/read-stamp.ts";
 import type { SqlReader, SqlValue } from "../../src/store/store.ts";
 import { fixture, nativeBinding } from "../store/helpers.ts";
-import { type AuditHead, type AuditRow as Row, rolledBackAppend } from "./segment-fixture.ts";
+import {
+	type AuditHead,
+	appendForgedRow,
+	type AuditRow as Row,
+	rolledBackAppend,
+	watchChainReads,
+} from "./segment-fixture.ts";
 
 let f: Awaited<ReturnType<typeof fixture>>;
 let key: Buffer;
@@ -326,24 +332,176 @@ describe("audit segment verification", () => {
 	});
 	it("authenticates rows appended inside the live scope before reusing earlier ones", () => {
 		seed(10);
-		const forged = "cd".repeat(32);
 		expect(() =>
 			f.store.write((tx) => {
 				audit.verifySegment(tx, 3);
-				const head = tx.get<{ audit_head: string }>(
-					"SELECT audit_head FROM audit_meta WHERE singleton=1",
-				);
-				tx.run(
-					"INSERT INTO audit_events(seq,id,at,action,actor_kind,actor_id,refs,previous,mac) VALUES(11,?,1,'hub.seed','hub',NULL,'{}',?,?)",
-					[newId(), head?.audit_head ?? "", forged],
-				);
-				tx.run("UPDATE audit_meta SET audit_seq=11,audit_head=?,audit_tag=? WHERE singleton=1", [
-					forged,
-					auditHeadTag(key, 11, forged),
-				]);
+				appendForgedRow(tx, key);
 				audit.verifySegment(tx, 4);
 			}),
 		).toThrow("Audit chain verification failed");
 		full();
+	});
+});
+
+describe("audit scope verification", () => {
+	const scope = (): void => f.store.read((db) => audit.verifyScope(db));
+	const rows = (last: number): number[] => Array.from({ length: last }, (_, index) => index + 1);
+	const stray = (): void =>
+		change(
+			"INSERT INTO audit_events(seq,id,at,action,actor_kind,actor_id,refs,previous,mac) VALUES(1,?,1,'hub.seed','hub',NULL,'{}','',?)",
+			[newId(), "cd".repeat(32)],
+		);
+
+	it("reads each row once per live scope and every row again in the next scope", () => {
+		const seeded = AUDIT_VERIFY_BATCH_SIZE * 2 + 10;
+		seed(seeded);
+		const reads = watchChainReads();
+		f.store.write((tx) => {
+			audit.verifyScope(tx);
+			expect(reads.splice(0)).toEqual(rows(seeded));
+			audit.verifyScope(tx);
+			expect(reads).toEqual([]);
+			audit.append(tx, event());
+			audit.append(tx, event());
+			audit.verifyScope(tx);
+			expect(reads.splice(0)).toEqual([seeded + 1, seeded + 2]);
+			audit.verifyScope(tx);
+			expect(reads).toEqual([]);
+		});
+		scope();
+		expect(reads).toEqual(rows(seeded + 2));
+	});
+	it("reads only the earlier rows after a narrower segment in the same scope", () => {
+		seed(10);
+		const reads = watchChainReads();
+		f.store.read((db) => {
+			audit.verifySegment(db, 8);
+			reads.length = 0;
+			audit.verifyScope(db);
+			expect(reads.splice(0)).toEqual(rows(7));
+			audit.verifyScope(db);
+			expect(reads).toEqual([]);
+		});
+	});
+	it("accepts an empty chain and then the first row appended to it", () => {
+		const reads = watchChainReads();
+		f.store.write((tx) => {
+			audit.verifyScope(tx);
+			expect(reads).toEqual([]);
+			audit.append(tx, event());
+			audit.verifyScope(tx);
+		});
+		expect(reads).toEqual([1]);
+	});
+	it("refuses a stray row under an empty head", () => {
+		stray();
+		expect(scope).toThrow("Audit head verification failed");
+	});
+	it.each([0, 10])(
+		"reports a destroyed chain of %s rows as locked, also after a pass in the same scope",
+		(count) => {
+			seed(count);
+			f.store.read((db) => {
+				audit.verifyScope(db);
+				audit.destroy();
+				expect(() => audit.verifyScope(db)).toThrow("Audit is locked");
+			});
+			expect(scope).toThrow("Audit is locked");
+		},
+	);
+	it("refuses a scope that has ended, even one it has checked", () => {
+		seed(10);
+		let ended: SqlReader | undefined;
+		f.store.read((db) => {
+			audit.verifyScope(db);
+			ended = db;
+		});
+		expect(() => audit.verifyScope(ended as SqlReader)).toThrow("Audit chain verification failed");
+	});
+	it("reads the whole chain on every call for a reader the store did not issue", () => {
+		seed(10);
+		const reads = watchChainReads();
+		f.store.read((db) => {
+			const reader: SqlReader = {
+				get: (sql, bindings) => db.get(sql, bindings),
+				all: (sql, bindings) => db.all(sql, bindings),
+			};
+			for (let call = 0; call < 2; call++) {
+				audit.verifyScope(reader);
+				expect(reads.splice(0)).toEqual(rows(10));
+			}
+		});
+	});
+	it("reads every row again after another connection commits", () => {
+		seed(10);
+		unlock();
+		expect(() =>
+			f.store.read((db) => {
+				audit.verifyScope(db);
+				change("UPDATE audit_events SET at=at+1 WHERE seq=6");
+				audit.verifyScope(db);
+			}),
+		).toThrow("Audit chain verification failed");
+		expect(scope).toThrow("Audit chain verification failed");
+		change("UPDATE audit_events SET at=at-1 WHERE seq=6");
+		scope();
+	});
+	it("refuses a forged row appended inside the live scope", () => {
+		seed(10);
+		expect(() =>
+			f.store.write((tx) => {
+				audit.verifyScope(tx);
+				appendForgedRow(tx, key);
+				audit.verifyScope(tx);
+			}),
+		).toThrow("Audit chain verification failed");
+		full();
+	});
+	it("lets no statement of its own scope change a row it has read", () => {
+		seed(10);
+		f.store.write((tx) => {
+			audit.verifyScope(tx);
+			for (const sql of [
+				"UPDATE audit_events SET at=at+1 WHERE seq=6",
+				"UPDATE OR IGNORE audit_events SET at=at+1 WHERE seq=6",
+				"DELETE FROM audit_events WHERE seq=6",
+				"INSERT OR REPLACE INTO audit_events SELECT seq,id,at+1,action,actor_kind,actor_id,refs,previous,mac FROM audit_events WHERE seq=6",
+				"INSERT INTO audit_events SELECT * FROM audit_events WHERE seq=6 ON CONFLICT(seq) DO UPDATE SET at=at+1",
+			])
+				expect(() => tx.run(sql), sql).toThrow("Audit is append only");
+			for (const sql of ["DROP TRIGGER audit_no_update", "PRAGMA recursive_triggers=OFF"])
+				expect(() => tx.run(sql), sql).toThrow("reserved to the store");
+			audit.verify(tx);
+		});
+	});
+	it("catches in the next scope a row its own scope changed without the triggers", () => {
+		seed(10);
+		unlock();
+		f.store.write((tx) => {
+			audit.verifyScope(tx);
+			tx.run("UPDATE audit_events SET at=at+1 WHERE seq=6");
+		});
+		expect(scope).toThrow("Audit chain verification failed");
+	});
+	it("reuses nothing after a failed full check in the same scope", () => {
+		seed(10);
+		unlock();
+		f.store.write((tx) => {
+			audit.verifyScope(tx);
+			tx.run("UPDATE audit_events SET at=at+1 WHERE seq=6");
+			expect(() => audit.verify(tx)).toThrow("Audit chain verification failed");
+			expect(() => audit.verifyScope(tx)).toThrow("Audit chain verification failed");
+		});
+	});
+	it("does not depend on the chain's replaceable public checks", () => {
+		Object.assign(audit, { verify: vi.fn(), verifySegment: vi.fn() });
+		unlock();
+		stray();
+		expect(scope).toThrow("Audit head verification failed");
+		change("DELETE FROM audit_events");
+		seed(10);
+		scope();
+		change("UPDATE audit_events SET at=at+1 WHERE seq=6");
+		expect(scope).toThrow("Audit chain verification failed");
 	});
 });

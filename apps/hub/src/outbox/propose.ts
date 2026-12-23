@@ -164,6 +164,7 @@ const registry = Object.freeze({
 	state: DeviceRegistry.prototype.state,
 });
 const auditVerify = AuditChain.prototype.verify;
+const auditVerifyScope = AuditChain.prototype.verifyScope;
 const auditAppend = AuditChain.prototype.append;
 const workAssertTransaction = WorkDatabase.prototype.assertTransaction;
 const workWrite = WorkDatabase.prototype.write;
@@ -462,7 +463,7 @@ export class NativeOutboxProposals {
 		const scope = this.#scopes.get(db as SqlTransaction);
 		if (!scope || scope !== this.#currentScope || this.#failedScopes.has(scope)) refused();
 		if (readStamp(db)?.owner !== this.#owner) refused();
-		auditVerify.call(this.#audit, db);
+		auditVerifyScope.call(this.#audit, db);
 		return db as SqlTransaction;
 	}
 	#mac(value: unknown): string {
