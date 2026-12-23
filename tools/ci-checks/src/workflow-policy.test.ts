@@ -170,7 +170,7 @@ jobs:
       - name: Validate metadata
         run: pnpm --filter @draftyak/launch-checks --fail-if-no-match metadata
       - name: Validate issue drafts and labels
-        run: pnpm --filter @draftyak/launch-checks --fail-if-no-match issues
+        run: pnpm --filter @draftyak/launch-checks --fail-if-no-match run issues
       - name: Synchronize approved labels
         id: sync-approved-labels
         env:
@@ -1269,9 +1269,10 @@ describe("workflow policy", () => {
 			],
 			[
 				"issues omitted",
-				"run: pnpm --filter @draftyak/launch-checks --fail-if-no-match issues",
+				"run: pnpm --filter @draftyak/launch-checks --fail-if-no-match run issues",
 				"run: echo validated",
 			],
+			["issues without run", "--fail-if-no-match run issues", "--fail-if-no-match issues"],
 			["metadata masked", "--fail-if-no-match metadata", "--fail-if-no-match metadata || true"],
 			[
 				"wrong CLI",
