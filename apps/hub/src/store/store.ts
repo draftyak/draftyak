@@ -51,7 +51,10 @@ export interface StoreOptions extends OpenOptions {
 	 * it applied, unless that namespace is one of the hub's delivered schemas.
 	 */
 	readonly migrations?: Readonly<Record<string, string>>;
-	/** migrate() copies the file here before a namespace's pending files run on an existing schema. */
+	/**
+	 * migrate() copies the file here before a namespace's pending files run on an existing schema.
+	 * A run that applies none of them removes its copy again.
+	 */
 	readonly snapshots?: SnapshotOptions;
 }
 const promiseThen = Promise.prototype.then;
@@ -98,7 +101,7 @@ export class HubStore {
 	readonly #genesisTag: string;
 	readonly #readOwner: object = Object.freeze(Object.create(null));
 	readonly #migrations: ReadonlyMap<string, string>;
-	readonly #snapshots: SnapshotSettings | undefined;
+	#snapshots: SnapshotSettings | undefined;
 	#revision = 0;
 	#newAuditStorage = false;
 	#busy = false;
@@ -132,9 +135,9 @@ export class HubStore {
 		}
 	}
 	// A schema refusal after construction leaves only close() usable.
-	#checked(check: () => void): void {
+	#checked<T>(check: () => T): T {
 		try {
-			check();
+			return check();
 		} catch {
 			this.#closed = true;
 			destroyEncryptedKeyIdentity(this.#keyIdentity);
@@ -221,10 +224,13 @@ export class HubStore {
 		const dir = this.#migrations.get(namespace);
 		if (dir === undefined) throw new Error("Migration namespace is not registered");
 		const snapshots = this.#snapshots;
+		let removeSnapshot: (() => void) | undefined;
 		const snapshot =
 			snapshots === undefined
 				? undefined
-				: () => takePreMigrationSnapshot(this.#db, namespace, snapshots);
+				: () => {
+						removeSnapshot = takePreMigrationSnapshot(this.#db, namespace, snapshots);
+					};
 		this.#busy = true;
 		this.#revision++;
 		let initializing = false,
@@ -274,7 +280,11 @@ export class HubStore {
 		} finally {
 			try {
 				const plan = started;
-				if (plan) this.#checked(() => this.#schema.afterMigration(this.#db, namespace, plan));
+				const advanced =
+					plan && this.#checked(() => this.#schema.afterMigration(this.#db, namespace, plan));
+				// A file commits with its ledger row or not at all, so this copy repeats the unchanged
+				// database. Kept, every retry of a failing upgrade would add another.
+				if (advanced === false) removeSnapshot?.();
 			} finally {
 				this.#busy = false;
 			}
@@ -284,6 +294,12 @@ export class HubStore {
 		if (this.#closed || this.#busy) throw new Error("Database is unavailable or already in use");
 		const [result] = this.#db.pragma("wal_checkpoint(TRUNCATE)") as { busy: number }[];
 		if (result?.busy !== 0) throw new Error("Database checkpoint is busy");
+	}
+	/** Sets the `snapshots` option once after opening, for a caller that has to read the file first. */
+	enableSnapshots(options: SnapshotOptions): void {
+		if (this.#closed || this.#busy) throw new Error("Database is unavailable or already in use");
+		if (this.#snapshots !== undefined) throw new SnapshotError("options");
+		this.#snapshots = snapshotSettings(options);
 	}
 	/** Removes pre-migration snapshots older than the retention period; returns the count. */
 	expireSnapshots(): number {
