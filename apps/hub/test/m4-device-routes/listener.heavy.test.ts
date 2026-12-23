@@ -58,8 +58,8 @@ const REQUESTS: Readonly<Record<string, (port: number) => string>> = {
 	getAccount: (port) => http(port, "GET", "/api/v1/accounts/not-an-id"),
 };
 const absent = ["403 FORBIDDEN", "403 FORBIDDEN", ...Array(5).fill("404 NOT_FOUND")];
-const forRead = (served: string, refused = "403 FORBIDDEN"): string[] => [
-	...Array(4).fill(refused),
+const forRead = (served: string): string[] => [
+	...Array(4).fill("403 FORBIDDEN"),
 	served,
 	served,
 	served,
@@ -80,7 +80,7 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	"agent-session": absent,
 	admin: absent,
 	"sync-pause": [...Array(5).fill("403 FORBIDDEN"), "200", "200"],
-	events: forRead("101", "403"),
+	events: forRead("101"),
 	scheduling: forRead("200"),
 	"scheduling-outbox": forRead("200"),
 	client: absent,
@@ -162,7 +162,9 @@ it("accepts nothing but the client certificate as a credential", async () => {
 			expect(await answer(port, identity, http(port, "GET", target, [header]))).toBe(
 				"403 FORBIDDEN",
 			);
-			expect(await answer(port, identity, upgrade(port, [header]))).toBe("403");
+			expect(await answer(port, identity, upgrade(port, [header]))).toBe(
+				identity === desktop ? "403" : "403 FORBIDDEN",
+			);
 		}
 		expect(await answer(port, undefined, http(port, "GET", target, [header]))).toBe("closed");
 	}

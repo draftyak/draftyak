@@ -464,6 +464,13 @@ export function attachNativeDeviceHttp(
 		)
 			return destroy();
 		if (typeof nativeEvents !== "function") return failure("FORBIDDEN");
+		// As for every request, an unknown device can't tell which paths exist.
+		try {
+			const refused = refusal?.(request.method, request.url);
+			if (refused !== undefined) return failure(refused);
+		} catch (error) {
+			return failure(failureCode(error));
+		}
 		upgraded = true;
 		if (timer !== undefined) {
 			clearTimeout(timer);
