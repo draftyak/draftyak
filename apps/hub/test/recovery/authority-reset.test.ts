@@ -571,6 +571,7 @@ describe("prepared native backup authority reset", () => {
 			expect(state.pinDigest === before.pinDigest).toBe(false);
 			expect(state.identityDigest).toBe(before.identityDigest);
 			expect(state.devices).toEqual(before.devices);
+			expect(state.devices.map((row) => row.key_class)).toEqual(["dev", "dev"]);
 			expect(state.devices.every((row) => row.confirmed_epoch !== state.epoch)).toBe(true);
 			expect(state.auditSequence).toBeGreaterThan(before.auditSequence);
 			expect((await fixture.readCopy(OLD_PIN)).pinAccepted).toBe(false);
