@@ -484,6 +484,19 @@ importers:
 
   tools/fetch-node: {}
 
+  tools/installers:
+    dependencies:
+      '@draftyak/bundle-hub':
+        specifier: workspace:*
+        version: link:../bundle-hub
+    devDependencies:
+      '@draftyak/release-guard':
+        specifier: workspace:*
+        version: link:../release-guard
+      '@tauri-apps/cli':
+        specifier: 2.12.3
+        version: 2.12.3
+
   tools/native-app-release:
     dependencies:
       '@draftyak/bounded-files':
