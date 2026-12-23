@@ -10,6 +10,7 @@ import type { MetadataAccountRef } from "../sync/apply.ts";
 import { type NativeParsedRecord, NativeParsedStore } from "../sync/parsed.ts";
 import {
 	captureDraftBinding,
+	type DraftAuditReceipt,
 	type DraftBinding,
 	type DraftCreation,
 	draftRecord,
@@ -45,6 +46,9 @@ const SOURCE_FIELDS = [
 	"sourceCheckpoint",
 	"mailSha256",
 ];
+// The audit MACs cover rows, not indexes, so this lookup never reads an index.
+const CREATED_SQL =
+	"SELECT seq,CASE WHEN typeof(mac)='text' AND length(CAST(mac AS BLOB))=64 THEN mac END AS mac FROM main.audit_events NOT INDEXED WHERE action='draft.created' AND refs=? ORDER BY seq DESC LIMIT 1";
 const original = Object.freeze({
 	sql: WorkDatabase.prototype.sql,
 	abort: WorkDatabase.prototype.abort,
@@ -53,6 +57,7 @@ const original = Object.freeze({
 	assertRevisionTransaction: NativeDraftRevisions.prototype.assertTransaction,
 	create: NativeDraftRevisions.prototype.createInTransaction,
 	current: NativeDraftRevisions.prototype.currentInTransaction,
+	history: NativeDraftRevisions.prototype.historyInTransaction,
 	readParsed: NativeParsedStore.prototype.read,
 	derive: MasterKey.prototype.derive,
 });
@@ -86,6 +91,7 @@ interface Payload {
 	readonly binding: DraftBinding;
 	readonly initialRev: 1;
 	readonly initialRevisionSha256: string;
+	readonly auditEventMac: string;
 	readonly source: EmailReplySourceAnchor;
 }
 interface StoredAssociation {
@@ -165,6 +171,7 @@ function payload(input: unknown): Payload {
 		"binding",
 		"initialRev",
 		"initialRevisionSha256",
+		"auditEventMac",
 		"source",
 	]);
 	if (value.version !== 1 || value.initialRev !== 1) refuse();
@@ -180,6 +187,7 @@ function payload(input: unknown): Payload {
 		binding: bound,
 		initialRev: 1,
 		initialRevisionSha256: sha(value.initialRevisionSha256),
+		auditEventMac: sha(value.auditEventMac),
 		source,
 	});
 }
@@ -252,8 +260,7 @@ export class NativeReplySourceStore {
 			chosen.messageId,
 		);
 		if (
-			!record ||
-			record.association !== "unverified" ||
+			record?.association !== "unverified" ||
 			record.messageId !== chosen.messageId ||
 			record.mail.direction !== "inbound"
 		)
@@ -271,6 +278,13 @@ export class NativeReplySourceStore {
 			mailSha256: jcsSha256(record.mail),
 		});
 	}
+	/** MAC of the draft's committed creation event; a rolled-back one for the same ID differs. */
+	#createdMac(tx: SqlTransaction, draftId: string): string {
+		const event = tx.get<DraftAuditReceipt>(CREATED_SQL, [canonicalize({ draft: draftId })]);
+		if (!event) refuse();
+		original.assertRevisionTransaction.call(this.#revisions, tx, integer(event.seq, 1));
+		return sha(event.mac);
+	}
 	#stored(tx: SqlTransaction, bound: DraftBinding): Payload {
 		const row = tx.get<StoredAssociation>(
 			`SELECT initial_rev AS initialRev,
@@ -279,7 +293,7 @@ export class NativeReplySourceStore {
  FROM main.native_reply_sources WHERE draft_id=?`,
 			[bound.draftId],
 		);
-		if (!row || row.initialRev !== 1 || row.payload === null || row.mac === null) refuse();
+		if (row?.initialRev !== 1 || row.payload === null || row.mac === null) refuse();
 		const supplied = Buffer.from(sha(row.mac), "hex");
 		const expected = this.#mac(row.payload);
 		try {
@@ -295,13 +309,16 @@ export class NativeReplySourceStore {
 	#read(scope: WorkScope, tx: SqlTransaction, bound: DraftBinding): ReplySourceAssociation {
 		const stored = this.#stored(tx, bound);
 		const current = original.current.call(this.#revisions, tx, bound);
+		const [initial] = original.history.call(this.#revisions, tx, bound, 0, 1);
 		if (
 			current.channel !== "email" ||
 			current.draft.id !== bound.draftId ||
 			current.revision.draftId !== bound.draftId ||
 			current.draft.rev !== current.revision.rev ||
 			current.revision.rev < 1 ||
-			(current.revision.rev === 1 && jcsSha256(current.revision) !== stored.initialRevisionSha256)
+			initial?.rev !== 1 ||
+			jcsSha256(initial) !== stored.initialRevisionSha256 ||
+			this.#createdMac(tx, bound.draftId) !== stored.auditEventMac
 		)
 			refuse();
 		const live = this.#source(scope, {
@@ -354,6 +371,7 @@ export class NativeReplySourceStore {
 				binding: bound,
 				initialRev: 1,
 				initialRevisionSha256: jcsSha256(created.revision),
+				auditEventMac: this.#createdMac(tx, bound.draftId),
 				source,
 			});
 			const bytes = canonicalize(value);
