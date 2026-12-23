@@ -394,9 +394,9 @@ export class NativeReplySourceStore {
 	}
 	/**
 	 * Revalidates the stored original ID/anchor; never selects a newer message or checkpoint, so a
-	 * label change, later re-parse, account change or new owner epoch retires the link. A missing
-	 * link is refused like an invalid one. Every refusal aborts the caller's whole write, even when
-	 * caught, so read in a write of its own.
+	 * label change, a re-parse at a newer checkpoint, an account change or a new owner epoch retires
+	 * the link. A missing link is refused like an invalid one. Every refusal aborts the caller's
+	 * whole write, even when caught, so read in a write of its own.
 	 */
 	read(scope: WorkScope, input: DraftBinding): ReplySourceAssociation {
 		return this.#work(scope, (tx) => this.#read(scope, tx, emailBinding(input)));
