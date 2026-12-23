@@ -71,6 +71,19 @@ const hubCrashTest: YamlMap = {
 		"",
 	].join("\n"),
 };
+const hubSupervisorTest: YamlMap = {
+	...hubCrashTest,
+	id: "plugin-supervisor",
+	run: [
+		'node "$GITHUB_WORKSPACE/node_modules/vitest/vitest.mjs" run \\',
+		"  test/plugins/supervisor.heavy.test.ts \\",
+		"  test/plugins/supervisor-platform.heavy.test.ts \\",
+		"  --mode heavy --maxWorkers=1 --reporter=default --passWithNoTests=false \\",
+		"  --exclude '**/*siwc*/**' --exclude '**/*siwc*' \\",
+		"  --exclude '**/*dynamic-agent*' --exclude '**/*dynamic_agent*'",
+		"",
+	].join("\n"),
+};
 const hubCrashRequired: YamlMap = {
 	if: `${nonDocs} && ${readyRun} && ${hubCrashSelected}`,
 	env: {
@@ -463,11 +476,17 @@ for (const [job, platform] of Object.entries(nativePlatforms)) {
 	};
 	ciCommands[job] =
 		job === "macos"
-			? [platformCheck, { run: "pnpm install --frozen-lockfile" }, hubCrashTest, execute]
+			? [
+					platformCheck,
+					{ run: "pnpm install --frozen-lockfile" },
+					hubCrashTest,
+					hubSupervisorTest,
+					execute,
+				]
 			: [
 					platformCheck,
 					...(ciCommands[job] ?? []),
-					...(job === "windows" ? [hubCrashTest] : []),
+					...(job === "windows" ? [hubCrashTest, hubSupervisorTest] : []),
 					execute,
 				];
 }

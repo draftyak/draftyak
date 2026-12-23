@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { checkWorkflow } from "./workflow-policy.ts";
 import { parseYaml, type Yaml } from "./yaml.ts";
 
 const source = readFileSync(new URL("../../../.github/workflows/ci.yml", import.meta.url), "utf8");
@@ -10,14 +11,20 @@ const nonDocs = "needs.changes.outputs.docs-only != 'true'";
 const ready = "(github.event_name != 'pull_request' || !github.event.pull_request.draft)";
 const native = "needs.changes.outputs.native-transport == 'true'";
 const selected = `${nonDocs} && ${ready} && ${hub}`;
-const run = [
-	'node "$GITHUB_WORKSPACE/node_modules/vitest/vitest.mjs" run \\',
-	"  test/model/store-crash-recovery.heavy.test.ts \\",
-	"  --mode heavy --maxWorkers=1 --reporter=default --passWithNoTests=false \\",
-	"  --exclude '**/*siwc*/**' --exclude '**/*siwc*' \\",
-	"  --exclude '**/*dynamic-agent*' --exclude '**/*dynamic_agent*'",
-	"",
-].join("\n");
+const run = (...files: readonly string[]) =>
+	[
+		'node "$GITHUB_WORKSPACE/node_modules/vitest/vitest.mjs" run \\',
+		...files.map((file) => `  ${file} \\`),
+		"  --mode heavy --maxWorkers=1 --reporter=default --passWithNoTests=false \\",
+		"  --exclude '**/*siwc*/**' --exclude '**/*siwc*' \\",
+		"  --exclude '**/*dynamic-agent*' --exclude '**/*dynamic_agent*'",
+		"",
+	].join("\n");
+const storeCrash = run("test/model/store-crash-recovery.heavy.test.ts");
+const supervisor = run(
+	"test/plugins/supervisor.heavy.test.ts",
+	"test/plugins/supervisor-platform.heavy.test.ts",
+);
 
 function map(value: Yaml | undefined): Record<string, Yaml> {
 	if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -78,29 +85,47 @@ describe("selected Hub store process-crash coverage", () => {
 		expect(definition("macos").if).toBe(`${nonDocs} && ${ready} && (${native} || ${hub})`);
 	});
 
-	it.each(["windows", "macos"])(
-		"runs the exact selected heavy file on %s and refuses zero tests",
-		(name) => {
-			const all = steps(name);
-			const selectedSteps = all.filter((step) => step.id === "store-crash");
-			expect(selectedSteps).toHaveLength(1);
-			expect(
-				Object.fromEntries(
-					Object.entries(selectedSteps[0] ?? {}).filter(([key]) => key !== "name"),
-				),
-			).toEqual({
-				id: "store-crash",
-				if: hub,
-				"working-directory": "apps/hub",
-				env: { DRAFTYAK_STRICT_SKIPS: "1" },
-				run,
-			});
-			const install = all.findIndex((step) => step.run === "pnpm install --frozen-lockfile");
-			expect(install).toBeGreaterThanOrEqual(0);
-			expect(install).toBeLessThan(all.findIndex((step) => step.id === "store-crash"));
-			expect(all.find((step) => step.id === "native")?.if).toBe(native);
-		},
-	);
+	it.each([
+		["windows", "store-crash", storeCrash],
+		["windows", "plugin-supervisor", supervisor],
+		["macos", "store-crash", storeCrash],
+		["macos", "plugin-supervisor", supervisor],
+	])("runs the exact selected heavy files on %s in %s and refuses zero tests", (name, id, run) => {
+		const all = steps(name);
+		const selectedSteps = all.filter((step) => step.id === id);
+		expect(selectedSteps).toHaveLength(1);
+		expect(
+			Object.fromEntries(Object.entries(selectedSteps[0] ?? {}).filter(([key]) => key !== "name")),
+		).toEqual({
+			id,
+			if: hub,
+			"working-directory": "apps/hub",
+			env: { DRAFTYAK_STRICT_SKIPS: "1" },
+			run,
+		});
+		const install = all.findIndex((step) => step.run === "pnpm install --frozen-lockfile");
+		expect(install).toBeGreaterThanOrEqual(0);
+		expect(install).toBeLessThan(all.findIndex((step) => step.id === id));
+		expect(all.find((step) => step.id === "native")?.if).toBe(native);
+	});
+
+	it.each(["windows", "macos"])("refuses a missing or narrowed supervisor step on %s", (name) => {
+		const file = ".github/workflows/ci.yml";
+		const text = source.replaceAll("\r\n", "\n");
+		expect(checkWorkflow(file, text, "1.95.0")).toEqual([]);
+		const start = text.indexOf(`\n  ${name}:\n`);
+		for (const [before, after] of [
+			["id: plugin-supervisor", "id: other"],
+			["            test/plugins/supervisor-platform.heavy.test.ts \\\n", ""],
+		] as const) {
+			const at = text.indexOf(before, start);
+			expect(at).toBeGreaterThan(start);
+			const changed = text.slice(0, at) + after + text.slice(at + before.length);
+			expect(checkWorkflow(file, changed, "1.95.0").join("\n")).toContain(
+				`must preserve ${name} command and its execution controls`,
+			);
+		}
+	});
 
 	it("keeps Mac native work conditional when only the Hub suite is selected", () => {
 		const all = steps("macos");

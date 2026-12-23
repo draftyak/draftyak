@@ -568,6 +568,19 @@ jobs:
             --mode heavy --maxWorkers=1 --reporter=default --passWithNoTests=false \
             --exclude '**/*siwc*/**' --exclude '**/*siwc*' \
             --exclude '**/*dynamic-agent*' --exclude '**/*dynamic_agent*'
+      - name: Supervise plugin processes on the native platform
+        id: plugin-supervisor
+        if: (contains(fromJSON(needs.changes.outputs.areas), 'heavy:...{./apps/hub}') || contains(fromJSON(needs.changes.outputs.areas), 'heavy:./apps/hub'))
+        working-directory: apps/hub
+        env:
+          DRAFTYAK_STRICT_SKIPS: '1'
+        run: |
+          node "$GITHUB_WORKSPACE/node_modules/vitest/vitest.mjs" run \
+            test/plugins/supervisor.heavy.test.ts \
+            test/plugins/supervisor-platform.heavy.test.ts \
+            --mode heavy --maxWorkers=1 --reporter=default --passWithNoTests=false \
+            --exclude '**/*siwc*/**' --exclude '**/*siwc*' \
+            --exclude '**/*dynamic-agent*' --exclude '**/*dynamic_agent*'
       - name: Run native transport checks
         id: native
         if: needs.changes.outputs.native-transport == 'true'
@@ -622,6 +635,19 @@ jobs:
         run: |
           node "$GITHUB_WORKSPACE/node_modules/vitest/vitest.mjs" run \
             test/model/store-crash-recovery.heavy.test.ts \
+            --mode heavy --maxWorkers=1 --reporter=default --passWithNoTests=false \
+            --exclude '**/*siwc*/**' --exclude '**/*siwc*' \
+            --exclude '**/*dynamic-agent*' --exclude '**/*dynamic_agent*'
+      - name: Supervise plugin processes on the native platform
+        id: plugin-supervisor
+        if: (contains(fromJSON(needs.changes.outputs.areas), 'heavy:...{./apps/hub}') || contains(fromJSON(needs.changes.outputs.areas), 'heavy:./apps/hub'))
+        working-directory: apps/hub
+        env:
+          DRAFTYAK_STRICT_SKIPS: '1'
+        run: |
+          node "$GITHUB_WORKSPACE/node_modules/vitest/vitest.mjs" run \
+            test/plugins/supervisor.heavy.test.ts \
+            test/plugins/supervisor-platform.heavy.test.ts \
             --mode heavy --maxWorkers=1 --reporter=default --passWithNoTests=false \
             --exclude '**/*siwc*/**' --exclude '**/*siwc*' \
             --exclude '**/*dynamic-agent*' --exclude '**/*dynamic_agent*'
