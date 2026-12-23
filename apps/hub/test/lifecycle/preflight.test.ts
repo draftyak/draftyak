@@ -1,9 +1,11 @@
-import { spawnSync } from "node:child_process";
+import { type ChildProcess, fork, spawnSync } from "node:child_process";
+import cluster from "node:cluster";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import path from "node:path";
 import { inspect } from "node:util";
 import { SNAPSHOT_UNICODE_VERSION } from "@draftyak/protocol/snapshot";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import {
 	checkLaunch,
 	type LaunchInput,
@@ -15,6 +17,7 @@ const flagVariables = [
 	"NODE_OPTIONS",
 	"NODE_PATH",
 	"NODE_PRESERVE_SYMLINKS",
+	"NODE_PRESERVE_SYMLINKS_MAIN",
 	"NODE_COMPILE_CACHE",
 	"NODE_TLS_REJECT_UNAUTHORIZED",
 	"NODE_EXTRA_CA_CERTS",
@@ -30,6 +33,7 @@ const keyVariables = ["DRAFTYAK_MASTER_KEY", "CREDENTIALS_DIRECTORY"] as const;
 const launch = (overrides: Partial<LaunchInput> = {}): LaunchInput => ({
 	argv: [],
 	execArgv: ["--disable-sigusr1"],
+	ipc: false,
 	unicodeVersion: SNAPSHOT_UNICODE_VERSION,
 	temporal: Reflect.get(globalThis, "Temporal"),
 	...overrides,
@@ -60,6 +64,43 @@ function contentFree(error: StartupRefusal, canary: string): void {
 		name: "StartupRefusal",
 		code: error.code,
 	});
+}
+
+// Passes its own live values: Vitest's worker can have an IPC channel itself.
+const child = path.join(import.meta.dirname, "fixtures", "preflight-child.ts");
+const childFlags = ["--disable-sigusr1"];
+function childEnv(): NodeJS.ProcessEnv {
+	const env: NodeJS.ProcessEnv = {};
+	for (const inherited of ["SystemRoot", "WINDIR", "TEMP", "TMP"])
+		if (process.env[inherited] !== undefined) env[inherited] = process.env[inherited];
+	return env;
+}
+
+function plainStart(env: NodeJS.ProcessEnv): unknown {
+	const run = spawnSync(process.execPath, [...childFlags, child], {
+		env,
+		encoding: "utf8",
+		timeout: 30_000,
+		windowsHide: true,
+		shell: false,
+	});
+	expect(run.error).toBeUndefined();
+	expect(run.status, run.stderr).toBe(0);
+	return JSON.parse(run.stdout);
+}
+
+/** The line a child over an IPC channel prints; a cluster worker then waits for its primary. */
+async function channelStart(started: ChildProcess): Promise<unknown> {
+	onTestFinished(() => {
+		started.kill();
+	});
+	let output = "";
+	started.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
+		output += chunk;
+		if (output.endsWith("\n")) started.kill();
+	});
+	await once(started, "close");
+	return JSON.parse(output);
 }
 
 beforeEach(() => {
@@ -103,6 +144,38 @@ it.each(flagVariables)("refuses launch-affecting %s by its presence alone", (nam
 		vi.stubEnv(name, value);
 		expect(refusal(launch()).code).toBe("LAUNCH_FLAGS");
 	}
+});
+
+it.each([
+	["a Node IPC channel", true],
+	["a launch that leaves its IPC channel out", undefined],
+])("refuses %s with LAUNCH_FLAGS", (_, ipc) => {
+	expect(refusal({ ...launch(), ipc } as LaunchInput).code).toBe("LAUNCH_FLAGS");
+});
+
+it("admits a plain start of the same program", () => {
+	expect(plainStart(childEnv())).toEqual({ code: "admitted" });
+});
+
+it("refuses a forked start with LAUNCH_FLAGS", async () => {
+	const forked = fork(child, [], {
+		execArgv: childFlags,
+		env: childEnv(),
+		silent: true,
+		windowsHide: true,
+	});
+	expect(await channelStart(forked)).toEqual({ code: "LAUNCH_FLAGS" });
+});
+
+it("refuses a cluster worker with LAUNCH_FLAGS", async () => {
+	cluster.setupPrimary({
+		exec: child,
+		args: [],
+		execArgv: childFlags,
+		silent: true,
+		windowsHide: true,
+	});
+	expect(await channelStart(cluster.fork().process)).toEqual({ code: "LAUNCH_FLAGS" });
 });
 
 it.each(keyVariables)("refuses the postponed key source %s by its presence alone", (name) => {
@@ -224,16 +297,5 @@ it.each([
 	["credentials_directory", "KEY_SOURCE_POSTPONED"],
 	["CrEdEnTiAlS_dIrEcToRy", "KEY_SOURCE_POSTPONED"],
 ])("refuses Windows live environment spelling %s", { tags: ["requires:windows"] }, (name, code) => {
-	const env: NodeJS.ProcessEnv = {};
-	for (const inherited of ["SystemRoot", "WINDIR", "TEMP", "TMP"])
-		if (process.env[inherited] !== undefined) env[inherited] = process.env[inherited];
-	env[name] = "";
-	const child = spawnSync(
-		process.execPath,
-		["--disable-sigusr1", path.join(import.meta.dirname, "fixtures", "preflight-child.ts")],
-		{ env, encoding: "utf8", timeout: 30_000, windowsHide: true, shell: false },
-	);
-	expect(child.error).toBeUndefined();
-	expect(child.status, child.stderr).toBe(0);
-	expect(JSON.parse(child.stdout)).toEqual({ code });
+	expect(plainStart({ ...childEnv(), [name]: "" })).toEqual({ code });
 });
