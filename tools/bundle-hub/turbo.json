@@ -1,6 +1,10 @@
 {
   "extends": ["//"],
   "tasks": {
+    "build": {
+      "dependsOn": ["^build", "typecheck"],
+      "outputs": []
+    },
     "typecheck": {
       "inputs": [
         "$TURBO_DEFAULT$",
