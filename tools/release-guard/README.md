@@ -38,10 +38,6 @@ Keep the release manifest outside the staged root. Paths inside it use forward s
     "platform": "win",
     "arch": "x64"
   },
-  "runtime": {
-    "canonical": "runtime-python.inventory.json",
-    "copies": ["runtime-python"]
-  },
   "notices": {
     "path": "THIRD_PARTY_NOTICES",
     "sbom": "bom.cdx.json"
@@ -55,19 +51,19 @@ All inspected files must be regular files with one hard link. Symlinks, junction
 
 Run against owner-controlled, quiescent directories. The guard is not an OS sandbox and does not prevent a same-user process changing paths between inspection, opening, hashing and execution. Authenticated Node bytes are copied into a fresh private directory, checked again and executed there, with no staged neighboring DLLs and a clean environment. This reduces substitution and loader exposure; it does not close the same-user TOCTOU boundary. Temporary directories and their ancestors must also be local and link-free.
 
-`tools/bundle-hub` writes `inventory.json` with `{ "schemaVersion": 1, "files": [...] }` covering the staged tree except `inventory.json` itself. To prepare `artifacts`, use those records and add the measured record for `inventory.json`, then sort. Optional runtime copies use the same record shape. The guard checks actual files and never trusts an inventory merely because it was supplied by a build tool.
+`tools/bundle-hub` writes `inventory.json` with `{ "schemaVersion": 1, "files": [...] }` covering the staged tree except `inventory.json` itself. To prepare `artifacts`, use those records and add the measured record for `inventory.json`, then sort. The guard checks actual files and never trusts an inventory merely because it was supplied by a build tool.
 
 ## Inspections implemented
 
 - **npm:** Each `npm` entry is `{ "path": "draftyak-0.1.0.tgz", "workspace": "apps/cli" }`. The guard decompresses the actual archive, validates ustar headers, checks entry paths and types, and reads `package/package.json`. It compares the name and version to the allowed source workspace. Private packages, unknown names, duplicated publications, mismatched workspaces and unlisted `.tgz` files fail. Link, device, PAX and GNU-extension entries fail rather than being partially understood. Package-root and bundled-dependency `binding.gyp` and all install lifecycle hooks (`preinstall`, `install`, `postinstall`, `prepublish`, `preprepare`, `prepare`, `postprepare`) are refused. No archive is extracted or executed.
-- **Versions:** Existing CLI, hub, app and runtime package versions must equal `version`. The Tauri configuration version is checked where present. Full scope requires all of them. A present Python SDK `pyproject.toml` must use a literal `[project]` name `draftyak` and version equal to `@draftyak/sdk`; full scope requires it. Dynamic metadata is unsupported. Docker image version inspection remains a full-scope failure.
+- **Versions:** Existing CLI, hub and app package versions must equal `version`. The Tauri configuration version is checked where present. Full scope requires all of them. Docker image version inspection remains a full-scope failure.
 - **Node:** The Node record must refer to an inventoried file and declare the repository's `tools/fetch-node/versions.json` bundled pin. A matching manifest hash alone always leaves a runtime failure. Optional `nodeSource` supplies the local cache version directory and exact `platform` (`win`, `linux`, `darwin`) and `arch` (`x64`, `arm64`). The guard verifies `SHASUMS256.txt.sig` against the repository's official Node keys using the existing `fetch-node` verifier, derives the archive checksum from those authenticated sums, checks the local archive and reads its Node binary. The staged candidate must match those authenticated bytes, its digest and its length. Only then does a byte-identical authenticated copy run with fixed `--disable-sigusr1` arguments in a private empty directory and a clean environment. The probe checks its actual version, Temporal and the retained flag, with a 10-second timeout. Cross-target runtime probes require a matching host. No externally asserted signer, verification boolean or probe-result JSON is accepted as proof.
-- **Python runtime:** `runtime.canonical` contains `{ "schemaVersion": 1, "files": [...] }`, with records relative to each runtime copy. Every declared copy must match it exactly: no missing, extra, modified or linked files. The canonical inventory is a trusted release input; proving it is the list compiled into the hub, derived from the pinned runtime package and present in every final installer/image still needs product inspectors.
+- **Python:** Postponed, with no manifest field. A `runtime` field, a Python workspace, a wheel or a `runtime-python` path is refused, and so is an npm archive that contains or depends on the Python runtime.
 - **Notices:** `notices.sbom` must contain a nonempty CycloneDX component list with unique `bom-ref`, name, version and license metadata. `THIRD_PARTY_NOTICES` must contain one exact line `Component: <bom-ref>` for each component and no unmatched component markers. This checks declared coverage and detects gaps between these two files. It does not establish that the SBOM contains every bundled dependency, that license text is legally sufficient, or that MPL source/tag and byte-preservation requirements hold.
 
 ## Native schedule comparison
 
-`src/schedule.ts` exports `inspectScheduleEquivalence({ repo, root, nativeArtifact, node, nodeSource })`. This separate, opt-in API builds a small oracle from the reviewed product sources; the manifest CLI does not run it or accept a claimed result as a waiver. `repo` must be a source directory within this worktree, such as a reviewed committed snapshot under `.cache/product`. `root` contains the staged native application and Node. `nativeArtifact` and `node` use the measured file records above; `node` also declares its exact version. `nodeSource` uses the same independently authenticated official archive cache as the ordinary Node inspector.
+`src/schedule.ts` exports `inspectScheduleEquivalence({ repo, root, nativeArtifact, node, nodeSource })`. It builds a small oracle from the reviewed product sources. Full scope runs it for a Node record of the host's own target and accepts no claimed result as a waiver. `repo` must be a source directory within this worktree, such as a reviewed committed snapshot under `.cache/product`. `root` contains the staged native application and Node. `nativeArtifact` and `node` use the measured file records above; `node` also declares its exact version. `nodeSource` uses the same independently authenticated official archive cache as the ordinary Node inspector.
 
 The stored manifest is inert `native-oracle/Cargo.toml.template`. The driver measures that filename and materializes its unchanged bytes as `Cargo.toml` only inside the generated private workspace. The repository template is not an untested executable Cargo workspace and receives no CI-policy exemption.
 
@@ -115,7 +111,7 @@ pnpm --filter @draftyak/release-guard exec vitest run --mode heavy test/schedule
 
 ## Exact npm publish set
 
-Full scope requires all 20 names below, with these source paths. There are no prefix or plugin-name wildcards. An additional first-party package needs an explicit plan and allowlist update.
+Full scope requires all 18 names below, with these source paths. There are no prefix or plugin-name wildcards. An additional first-party package needs an explicit plan and allowlist update.
 
 | npm name | Workspace |
 | --- | --- |
@@ -124,7 +120,6 @@ Full scope requires all 20 names below, with these source paths. There are no pr
 | `@draftyak/protocol` | `packages/protocol` |
 | `@draftyak/sdk` | `packages/sdk` |
 | `@draftyak/plugin-testkit` | `packages/plugin-testkit` |
-| `@draftyak/runtime-python` | `packages/runtime-python` |
 | `@draftyak/client` | `packages/client` |
 | `@draftyak/extensions` | `packages/extensions` |
 | `@draftyak/content` | `packages/content` |
@@ -133,26 +128,23 @@ Full scope requires all 20 names below, with these source paths. There are no pr
 | `@draftyak/channel-gmail` | `plugins/channel-gmail` |
 | `@draftyak/channel-slack` | `plugins/channel-slack` |
 | `@draftyak/channel-hello` | `plugins/channel-hello` |
-| `@draftyak/channel-hello-py` | `plugins/channel-hello-py` |
 | `@draftyak/ai-messages-api` | `plugins/ai-messages-api` |
 | `@draftyak/ai-responses-api` | `plugins/ai-responses-api` |
 | `@draftyak/ai-chat-completions` | `plugins/ai-chat-completions` |
 | `@draftyak/tool-hello` | `plugins/tool-hello` |
 | `@draftyak/tool-calendar-ics` | `plugins/tool-calendar-ics` |
 
-In particular, the hub, desktop/mobile client application, MCP Apps, Python source SDK, private commercial fakes, tools and spike packages are not npm publications. `@draftyak/fakes` is explicitly public in the approved plan; `@draftyak/fake-commercial` is not.
+In particular, the hub, desktop/mobile client application, MCP Apps, Python packages, private commercial fakes, tools and spike packages are not npm publications. `@draftyak/fakes` is explicitly public in the approved plan; `@draftyak/fake-commercial` is not.
 
 ## Full release prerequisites still missing
 
 These checks deliberately fail in full scope. Product artifacts and real inspectors must replace them; adding a manifest value such as `mockStoreAbsent: true` is not evidence.
 
 - Inspect native build features to rule out e2e auto-confirm, mock stores and conformance profiles, then run a negative test showing compiled refusal of `key_class=dev`.
-- Inspect the built Docker image, including its Node/Temporal, launch argv, version and exact Python runtime. A host Node probe does not test a container.
+- Inspect the built Docker image, including its Node/Temporal, launch argv and version. A host Node probe does not test a container.
 - Bind the separately compiled native schedule comparison to the actual application build and verify installed-binary behavior. The comparison API above implements the bounded ADR 0015 jiff/Temporal oracle checks; a detached result does not establish this application binding.
-- Inspect the real SMS host APK's merged manifest, release/debug flags, signature and in-app licenses. No signing key is read or used by this tool.
-- Establish dependency completeness across bundles and locks, wheel and APK dependencies, preserved license comments, unmodified Pyodide/ical.js bytes and exact MPL source links.
-- Establish that the canonical runtime inventory comes from the pinned runtime package, is compiled into the hub and covers every final installer, npm archive and image.
-- Inspect built Python wheel/sdist metadata and contents. Comparing source `pyproject.toml` alone does not inspect a published distribution.
+- Establish dependency completeness across bundles and locks, preserved license comments and exact MPL source links.
+- Bind the compiled hub to its sources, and inspect the contents and native targets of every final installer and image.
 
 Installer/upgrade behavior, native key-store functionality, device pairing, Docker read-only smoke tests, provenance, attestations and owner publishing approval also belong to the release pipeline. This tool neither simulates those behaviors nor grants publishing permission.
 
