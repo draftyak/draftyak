@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -40,7 +40,7 @@ async function main() {
 	assert.equal(process.permission?.has("net"), false);
 	const [nativeBinding, mode, hub] = process.argv.slice(2);
 	assert.equal(typeof nativeBinding, "string");
-	assert.ok(["positive", "missing-credentials", "missing-sealed-credentials", "invalid-credentials", "missing-revision-immutability", "missing-devices", "invalid-devices", "missing-gmail-receipts", "missing-accounts", "missing-pluginregistry", "missing-outbox", "missing-challenges", "missing-verifier", "missing-admin", "missing-adminchallenges", "missing-backup", "missing-backupops", "missing-backupchallenges"].includes(mode));
+	assert.ok(["positive", "missing-audit", "missing-credentials", "missing-sealed-credentials", "invalid-credentials", "missing-revision-immutability", "missing-devices", "invalid-devices", "missing-gmail-receipts", "missing-accounts", "missing-pluginregistry", "missing-outbox", "missing-challenges", "missing-verifier", "missing-admin", "missing-adminchallenges", "missing-backup", "missing-backupops", "missing-backupchallenges"].includes(mode));
 	assert.equal(typeof hub, "string");
 	for (const denied of ["src/store/migrations/audit/0001_chain.sql", "dist/index.mjs"]) {
 		assert.throws(() => readFileSync(path.join(hub, denied)), { code: "ERR_ACCESS_DENIED" });
@@ -69,6 +69,7 @@ async function main() {
 		? "drafts/migrations/0002_immutable_revisions.sql"
 		: mode === "missing-sealed-credentials" ? "credentials/migrations/0002_sealed_credentials.sql"
 			: mode === "missing-gmail-receipts" ? "outbox/migrations/0002_gmail_receipts.sql"
+			: mode === "missing-audit" ? "store/migrations/audit/0001_chain.sql"
 			: mode === "missing-accounts" ? "accounts/migrations/0001_accounts.sql"
 				: mode === "missing-pluginregistry" ? "plugins/registry/migrations/0001_registry.sql"
 				: mode === "missing-outbox" ? "outbox/propose-migrations/0001_proposals.sql"
@@ -199,56 +200,32 @@ async function main() {
 				return true;
 			});
 			refused = "STORE_UNAVAILABLE";
-			assert.equal(closed, beforeClose + 1);
 			assert.equal(identities, 0);
-			if (mode === "missing-sealed-credentials") {
-				assert.equal(order.includes("credentials"), false);
-				assert.equal(order.includes("tickets"), false);
-			}
-			if (mode === "missing-gmail-receipts") {
-				assert.equal(order.filter((namespace) => namespace === "tickets").length, 1);
-				assert.equal(order.includes("accounts"), false);
-			}
-			if (mode === "missing-accounts") {
-				assert.equal(order.filter((namespace) => namespace === "tickets").length, 1);
-				assert.equal(order.includes("accounts"), false);
-			}
-			if (mode === "missing-pluginregistry") {
-				assert.equal(order.filter((namespace) => namespace === "accounts").length, 1);
-				assert.equal(order.includes("pluginregistry"), false);
-			}
-			const missingGroup = {
-				"missing-outbox": "outbox",
-				"missing-challenges": "challenges",
-				"missing-verifier": "verifier",
-				"missing-admin": "admin",
-				"missing-adminchallenges": "adminchallenges",
-				"missing-backup": "backup",
-				"missing-backupops": "backupops",
-				"missing-backupchallenges": "backupchallenges",
-			}[mode];
-			if (missingGroup !== undefined) {
-				const index = migrations.findIndex(([namespace]) => namespace === missingGroup);
-				assert.ok(index >= 0);
-				assert.deepEqual(order, migrations.slice(0, index).map(([namespace]) => namespace));
-				assert.equal(order.includes(missingGroup), false);
-			}
 			erased(failedKey);
-			// Inspect the encrypted file after the failed session closed its actual connection.
-			const probeKey = key();
-			const probe = new HubStore({ filename, nativeBinding, masterKey: probeKey, create: false });
-			stores.add(probe);
-			try {
-				probe.read((db) => {
-					assert.equal(db.get("SELECT 1 FROM main.sqlite_schema WHERE name='compiled_rollback_marker'"), undefined);
-					if (db.get("SELECT 1 FROM main.sqlite_schema WHERE name='hub_meta'")) {
+			if (assetMissing) {
+				// Every asset is checked first, so no database is created, opened or migrated.
+				assert.equal(closed, beforeClose);
+				assert.deepEqual(order, []);
+				assert.deepEqual(readdirSync(folder), ["run"]);
+			} else {
+				assert.equal(closed, beforeClose + 1);
+				const failed = migrations.findIndex(([namespace]) => mode === `invalid-${namespace}`);
+				assert.ok(failed >= 0);
+				assert.deepEqual(order, migrations.slice(0, failed + 1).map(([namespace]) => namespace));
+				// Inspect the encrypted file after the failed session closed its actual connection.
+				const probeKey = key();
+				const probe = new HubStore({ filename, nativeBinding, masterKey: probeKey, create: false });
+				stores.add(probe);
+				try {
+					probe.read((db) => {
+						assert.equal(db.get("SELECT 1 FROM main.sqlite_schema WHERE name='compiled_rollback_marker'"), undefined);
 						assert.deepEqual(db.get("SELECT identity_wrapped,statement_wrapped,identity_cert FROM main.hub_meta WHERE singleton=1"),
 							{ identity_wrapped: null, statement_wrapped: null, identity_cert: null });
-					}
-				});
-			} finally {
-				probe.close();
-				probeKey.destroy();
+					});
+				} finally {
+					probe.close();
+					probeKey.destroy();
+				}
 			}
 			restoreAsset();
 		}

@@ -76,6 +76,7 @@ it("refuses every later open after a hard kill between file creation and audit g
 
 const compiledSessionModes = [
 	"positive",
+	"missing-audit",
 	"missing-credentials",
 	"missing-sealed-credentials",
 	"invalid-credentials",

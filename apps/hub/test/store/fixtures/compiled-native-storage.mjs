@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 let checkpoint = 1;
@@ -59,7 +59,7 @@ async function run() {
 			try {
 				unlinkSync(asset);
 				checkpoint = 13;
-				await assert.rejects(() => openNativeStorage(options), /^Error: Database schema is not recognized$/);
+				await assert.rejects(() => openNativeStorage(options), /^Error: Hub schema files are missing or unreadable$/);
 				assert.throws(() => new HubStore(options), /^Error: Database schema is not recognized$/);
 				assert.equal(migrations, 0, "A refused schema must not reach migration bookkeeping");
 			} finally {
@@ -87,6 +87,7 @@ async function run() {
 			checkpoint = 16;
 			store = await openNativeStorage(options);
 		} else if (mode !== "healthy") {
+			const missing = mode === "missing-asset";
 			const asset = path.join(import.meta.dirname, "credentials/migrations/0001_credentials.sql");
 			const delivered = readFileSync(asset);
 			HubStore.prototype.close = function () {
@@ -97,21 +98,29 @@ async function run() {
 				return result;
 			};
 			try {
-				if (mode === "missing-asset") unlinkSync(asset);
+				if (missing) unlinkSync(asset);
 				else writeFileSync(asset, "CREATE TABLE broken_bootstrap(;");
 				checkpoint = 4;
-				await assert.rejects(() => openNativeStorage({ ...options, create: true }));
+				await assert.rejects(
+					() => openNativeStorage({ ...options, create: true }),
+					missing ? /^Error: Hub schema files are missing or unreadable$/ : undefined,
+				);
 				checkpoint = 5;
-				assert.equal(closeCalls, 1, "Failed migration must close its genuine HubStore");
-				assert.equal(originalCloseReturned, true, "Original native close must complete");
-				assert.ok(failedStore);
-				assert.throws(() => failedStore.read(() => undefined), /Database is unavailable/);
+				if (missing) {
+					assert.equal(closeCalls, 0, "A missing asset must refuse before any store opens");
+					assert.equal(existsSync(filename), false, "A missing asset must create no database");
+				} else {
+					assert.equal(closeCalls, 1, "Failed migration must close its genuine HubStore");
+					assert.equal(originalCloseReturned, true, "Original native close must complete");
+					assert.ok(failedStore);
+					assert.throws(() => failedStore.read(() => undefined), /Database is unavailable/);
+				}
 			} finally {
 				HubStore.prototype.close = originalClose;
 				writeFileSync(asset, delivered);
 			}
 			checkpoint = 6;
-			store = await openNativeStorage(options);
+			store = await openNativeStorage({ ...options, create: missing });
 		} else {
 			// Extra runtime fields cannot replace the factory's fixed namespace registration.
 			const callerSql = path.join(import.meta.dirname, "caller-sql");
