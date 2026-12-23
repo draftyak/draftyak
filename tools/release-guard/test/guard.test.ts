@@ -631,7 +631,7 @@ describe("runtime and evidence", () => {
 		expect(report.findings).toEqual([
 			{
 				check: "manifest",
-				reason: "Python runtime inputs require an available reviewed runtime producer",
+				reason: `Python runtime inputs require an available reviewed runtime producer: ${file}`,
 			},
 		]);
 		expect(report.checks).toEqual(["local-input-paths"]);

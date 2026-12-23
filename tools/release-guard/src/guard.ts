@@ -10,6 +10,7 @@ import {
 	json,
 	localPath,
 	object,
+	parseJson,
 	read,
 	records,
 	relative,
@@ -208,7 +209,8 @@ export function manifest(value: unknown): Manifest {
 		notices = { path: relative(item.path), sbom: relative(item.sbom) };
 	}
 	const artifacts = records(row.artifacts);
-	if (artifacts.some((file) => pythonRuntimePath(file.path))) throw new Error(pythonUnavailable);
+	const python = artifacts.find((file) => pythonRuntimePath(file.path));
+	if (python) throw new Error(`${pythonUnavailable}: ${python.path}`);
 	const artifactPaths = new Map(artifacts.map((file) => [file.path, file]));
 	const nodePaths = new Set<string>();
 	for (const node of selected) {
@@ -506,7 +508,7 @@ export function guard(input: unknown, options: GuardOptions): Result {
 				throw new Error("empty directories require an exact package inventory");
 			const metadata = files.get("package/package.json");
 			if (!metadata) throw new Error("npm artifact has no package/package.json");
-			const packed = packageMetadata(JSON.parse(metadata.toString("utf8")));
+			const packed = packageMetadata(parseJson(metadata, "package/package.json"));
 			if (packed.name === "draftyak")
 				selectedNativeContents(files, tree.emptyDirectories, packed.version);
 			if (npmPackages[packed.name] !== pkg.workspace)
@@ -515,7 +517,7 @@ export function guard(input: unknown, options: GuardOptions): Result {
 				throw new Error("binding.gyp implies an install lifecycle action");
 			for (const [file, bytes] of files) {
 				if (file.startsWith("package/node_modules/") && file.endsWith("/package.json")) {
-					const dependency = object(JSON.parse(bytes.toString("utf8")));
+					const dependency = object(parseJson(bytes, file));
 					noPythonRuntimeMetadata(dependency);
 					noInstallScripts(dependency, file);
 				}
