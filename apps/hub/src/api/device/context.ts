@@ -20,7 +20,7 @@ import {
 } from "../../identity/device-events/retention.ts";
 import { createDeviceRouteGate, type DeviceRouteGate } from "../../identity/device-routes/gate.ts";
 import type { DeviceGrant } from "../../identity/devices.ts";
-import { DevicePairingAuthority, DevicePairingRefusal } from "../../identity/devices-pairing.ts";
+import { DevicePairingAuthority } from "../../identity/devices-pairing.ts";
 import { MasterKey } from "../../kernel/master-key.ts";
 import {
 	createNativeRuntimeState,
@@ -345,10 +345,10 @@ function dispatch(
 		}
 		if (
 			(request.route === "pairing-claim" || request.route === "pairing-reveal") &&
+			owner.sidecar &&
 			!session.devices.currentState().bootstrapDone
 		) {
 			const authority = owner.sidecar;
-			if (!authority) throw new DevicePairingRefusal("PAIR_WINDOW_CLOSED");
 			const result = session.store.write((tx) => {
 				admitted(owner);
 				if (request.route === "pairing-claim") return authority.claim(tx, peer, request.body);
