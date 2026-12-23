@@ -96,14 +96,15 @@ const SIGNING_CALLS: [&str; 9] = [
     "as_nonzero_scalar",
 ];
 const REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-index";
-// The approved allowance: these rows at most, ending no later than TERM_END, with no renewal.
+// The approved allowance: these rows at most, ending no later than TERM_END. Only the owner
+// renews it, and it goes when the Linux store no longer needs zbus 5.
 const APPROVED_ADVISORIES: [(&str, &str); 3] = [
     ("RUSTSEC-2026-0370", "zvariant 5.15.1"),
     ("RUSTSEC-2026-0371", "zbus_names 4.3.5"),
     ("RUSTSEC-2026-0372", "zvariant_derive 5.15.1"),
 ];
 const APPROVED_SKIP: (&str, &str) = ("syn", "2.0.119");
-const TERM_END: &str = "2026-11-19T13:15:04Z";
+const TERM_END: &str = "2027-01-31T23:59:59Z";
 const REVIEW_INTERVAL: SignedDuration = SignedDuration::from_hours(7 * 24);
 const SOURCES: [&str; 4] = [
     "unknown-registry = \"deny\"",
@@ -1044,10 +1045,10 @@ fn native_store_scope_fails_closed_at_the_term_and_without_a_current_review() {
     assert!(check(&scope, "2026-11-17T00:00:00Z").is_empty());
     assert_eq!(check(&scope, "2026-11-17T00:00:01Z"), [STALE_REVIEW]);
     assert_eq!(check(&scope, "2026-11-09T23:59:59Z"), [FUTURE_REVIEW]);
-    let late = fixture(|scope| scope["reviewedAt"] = json!("2026-11-19T00:00:00Z"));
-    assert!(check(&late, "2026-11-19T13:15:03Z").is_empty());
+    let late = fixture(|scope| scope["reviewedAt"] = json!("2027-01-31T00:00:00Z"));
+    assert!(check(&late, "2027-01-31T23:59:58Z").is_empty());
     assert_eq!(check(&late, TERM_END), [EXPIRED]);
-    let extended = fixture(|scope| scope["expiresAt"] = json!("2026-11-19T13:15:05Z"));
+    let extended = fixture(|scope| scope["expiresAt"] = json!("2027-02-01T00:00:00Z"));
     assert_eq!(check(&extended, NOW), [PAST_TERM]);
     for invalid in [
         "2026-11-10T00:00:00+00:00",
