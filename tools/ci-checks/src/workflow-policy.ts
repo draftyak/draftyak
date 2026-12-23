@@ -54,6 +54,7 @@ const requiredPrTypes: Readonly<Record<string, readonly string[]>> = {
 const nonDocs = "needs.changes.outputs.docs-only != 'true'";
 const nativeSelected = "needs.changes.outputs.native-transport == 'true'";
 const readyRun = "(github.event_name != 'pull_request' || !github.event.pull_request.draft)";
+const windowsTestJobs = new Set(["windows-tests", "windows-hub-tests"]);
 const hubCrashSelected =
 	"(contains(fromJSON(needs.changes.outputs.areas), 'heavy:...{./apps/hub}') || contains(fromJSON(needs.changes.outputs.areas), 'heavy:./apps/hub'))";
 const hubCrashTest: YamlMap = {
@@ -118,8 +119,26 @@ const ciControls: Readonly<Record<string, YamlMap>> = {
 		needs: "changes",
 		if: `${nonDocs} && ${readyRun} && (${nativeSelected} || ${hubCrashSelected})`,
 	},
+	"windows-tests": {
+		needs: ["changes", "windows"],
+		if: `needs.windows.result == 'success' && ${nonDocs} && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && ${nativeSelected}))`,
+	},
+	"windows-hub-tests": {
+		needs: ["changes", "windows", "windows-tests"],
+		if: `always() && needs.windows.result == 'success' && (needs.windows-tests.result == 'success' || needs.windows-tests.result == 'failure') && ${nonDocs} && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && ${nativeSelected}))`,
+	},
 	required: {
-		needs: ["changes", "cheap", "full", "spikes", "heavy", "windows", "macos"],
+		needs: [
+			"changes",
+			"cheap",
+			"full",
+			"spikes",
+			"heavy",
+			"windows",
+			"windows-tests",
+			"windows-hub-tests",
+			"macos",
+		],
 		if: "always()",
 	},
 };
@@ -188,6 +207,20 @@ const spikeUpload: YamlMap = {
 		"if-no-files-found": "error",
 		"retention-days": 1,
 	},
+};
+
+const windowsDockerWarmup: YamlMap = {
+	shell: "pwsh",
+	"timeout-minutes": 2,
+	run: [
+		"Start-Service -Name docker -ErrorAction Stop",
+		"(Get-Service -Name docker).WaitForStatus('Running', [TimeSpan]::FromSeconds(60))",
+		"$dockerOs = docker version --format '{{.Server.Os}}'",
+		"if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }",
+		"if ($dockerOs -notin @('windows', 'linux')) { throw 'Docker engine did not report its platform' }",
+		'Write-Output "Docker engine platform: $dockerOs"',
+		"",
+	].join("\n"),
 };
 
 const ciCommands: Record<string, readonly YamlMap[]> = {
@@ -366,9 +399,20 @@ const ciCommands: Record<string, readonly YamlMap[]> = {
 			].join("\n"),
 		},
 	],
+	"windows-tests": [
+		{ run: "pnpm install --frozen-lockfile" },
+		windowsDockerWarmup,
+		{ run: "pnpm verify --profile windows-tests", env: { TURBO_CONCURRENCY: "1" } },
+	],
+	"windows-hub-tests": [
+		{ run: "pnpm install --frozen-lockfile" },
+		windowsDockerWarmup,
+		{ run: "pnpm verify --profile windows-hub-tests", env: { TURBO_CONCURRENCY: "1" } },
+	],
 	windows: [
 		{ run: "pnpm install --frozen-lockfile" },
-		{ run: "pnpm verify", env: { TURBO_CONCURRENCY: "1" } },
+		windowsDockerWarmup,
+		{ run: "pnpm verify --profile windows-core", env: { TURBO_CONCURRENCY: "1" } },
 	],
 };
 
@@ -799,9 +843,12 @@ export function checkWorkflow(file: string, source: string, rustToolchain: strin
 						"must preserve selected Rust setup and cache before install",
 					);
 			}
-			if (job in nativePlatforms) {
-				const platform = nativePlatforms[job as keyof typeof nativePlatforms];
-				if (definition["runs-on"] !== platform.runner || definition["timeout-minutes"] !== 30)
+			if (job in nativePlatforms || windowsTestJobs.has(job)) {
+				const platform = windowsTestJobs.has(job)
+					? nativePlatforms.windows
+					: nativePlatforms[job as keyof typeof nativePlatforms];
+				const budget = job === "windows-hub-tests" ? 31 : 30;
+				if (definition["runs-on"] !== platform.runner || definition["timeout-minutes"] !== budget)
 					report(["jobs", job], "must preserve the native runner and time budget");
 				const rustSteps = asList(definition.steps)
 					.map(asMap)
@@ -810,7 +857,7 @@ export function checkWorkflow(file: string, source: string, rustToolchain: strin
 					uses: `dtolnay/rust-toolchain@${actionPins["dtolnay/rust-toolchain"]?.[0]}`,
 					...(job === "full"
 						? { if: "needs.changes.outputs.rust != ''" }
-						: job === "windows"
+						: job === "windows" || windowsTestJobs.has(job)
 							? {
 									if: "hashFiles('crates/Cargo.toml') != '' || needs.changes.outputs.native-transport == 'true'",
 								}
@@ -819,6 +866,17 @@ export function checkWorkflow(file: string, source: string, rustToolchain: strin
 				};
 				if (rustSteps.length !== 1 || !isDeepStrictEqual(rustSteps[0], expectedRust))
 					report(["jobs", job, "steps"], "must preserve the pinned native Rust setup");
+				if (windowsTestJobs.has(job)) {
+					const steps = asList(definition.steps).map(asMap);
+					const rustAt = steps.findIndex((step) =>
+						String(step.uses).startsWith("dtolnay/rust-toolchain@"),
+					);
+					const installAt = steps.findIndex(
+						(step) => step.run === "pnpm install --frozen-lockfile",
+					);
+					if (rustAt < 0 || installAt < 0 || rustAt >= installAt)
+						report(["jobs", job, "steps"], "must preserve Windows test Rust setup before install");
+				}
 				if (job === "macos") {
 					const caches = asList(definition.steps)
 						.map(asMap)
