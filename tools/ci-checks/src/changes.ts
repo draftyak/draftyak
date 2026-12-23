@@ -18,6 +18,10 @@ export interface Areas {
 	readonly strayRust: readonly string[];
 }
 
+export type SelectionOrigin = "diff" | "tracked-fallback";
+
+const postponedSpike = "spikes/s12-sms";
+const postponedHeavyDisposition = `${postponedSpike} test:heavy is postponed and not run for the desktop pilot.`;
 const communityFiles = new Set(["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES"]);
 const toolchainFiles = new Set(["rust-toolchain.toml", "rust-toolchain"]);
 // Every heavy suite depends on these; so does pnpm-lock.yaml when no package.json changed.
@@ -31,6 +35,7 @@ const globalFiles = new Set([
 	"vitest.shared.ts",
 ]);
 const protocol = "packages/protocol";
+const transportTests = "tools/transport-tests";
 const smokePackages = new Set([
 	"packages/create-plugin",
 	"packages/plugin-testkit",
@@ -208,7 +213,21 @@ function heavyPackages(root: string): string[] {
 		const manifest = JSON.parse(readFileSync(path.join(root, dir, "package.json"), "utf8"));
 		return typeof manifest?.scripts?.["test:heavy"] === "string";
 	});
-	return isPackage(root, "tools/verify") ? [...heavy, "tools/verify"] : heavy;
+	return [
+		...heavy,
+		...(isPackage(root, "tools/verify") ? ["tools/verify"] : []),
+		...(isPackage(root, transportTests) ? [requiredTransportTests(root)] : []),
+	];
+}
+
+function requiredTransportTests(root: string): string {
+	const file = path.join(root, transportTests, "package.json");
+	if (!existsSync(file) || !existsSync(path.join(root, "crates/Cargo.toml")))
+		throw new Error("Required native-store test package or Rust workspace is missing");
+	const manifest = JSON.parse(readFileSync(file, "utf8"));
+	if (manifest?.scripts?.["test:heavy"] !== "vitest run --mode heavy")
+		throw new Error("Required native-store heavy test command is missing or invalid");
+	return transportTests;
 }
 
 // Rust kept tests and clippy run in their spike's test:heavy, so a Rust workspace selects its spike
@@ -220,7 +239,10 @@ export function classify(
 	allFiles: () => readonly string[] = () => tracked(root),
 	packageMetadata: () => readonly WorkspacePackage[] = () =>
 		workspacePackages(readFileSync(path.join(root, "pnpm-lock.yaml"), "utf8")),
+	origin: SelectionOrigin = "diff",
 ): Areas {
+	if (origin !== "diff" && origin !== "tracked-fallback")
+		throw new Error("invalid change selection origin");
 	let docsOnly = files.length > 0;
 	let ts = false;
 	let workflows = false;
@@ -269,9 +291,24 @@ export function classify(
 		return true;
 	};
 	const noPackageJson = !files.some((file) => path.posix.basename(file) === "package.json");
+	const hasTransport = (): boolean =>
+		existsSync(path.join(root, "crates/draftyak-transport/Cargo.toml"));
 	for (const file of files) {
 		if (isDocs(file)) continue;
+		if (origin === "diff" && (file === postponedSpike || file.startsWith(`${postponedSpike}/`)))
+			throw new Error(
+				`postponed spike implementation requires a separate disposition: ${postponedSpike}`,
+			);
 		docsOnly = false;
+		if (
+			file.startsWith("crates/draftyak-transport/") ||
+			file.startsWith(`${transportTests}/`) ||
+			((file === "crates/Cargo.toml" || file === "crates/Cargo.lock" || toolchainFiles.has(file)) &&
+				hasTransport())
+		) {
+			alone.add(requiredTransportTests(root));
+			rust.add("crates");
+		}
 		shared ||= sharedSpikeFiles.has(file);
 		if (file.startsWith(".github/")) workflows = true;
 		else if (toolchainFiles.has(file)) {
@@ -327,6 +364,9 @@ export function classify(
 			if (manifest.startsWith("crates/")) addWorkspace(manifest);
 		}
 	}
+	// Keep workspace/static and Rust classification intact; only the Android SMS heavy task
+	// is postponed for the desktop pilot. Retained transitive consumers remain selected.
+	spikes.delete(postponedSpike);
 	return {
 		docsOnly,
 		ts,
@@ -365,9 +405,11 @@ function main(argv: readonly string[]): number {
 	const head = revision(args.head ?? (process.env.HEAD_SHA || "HEAD"), "head");
 	let files: readonly string[];
 	let scope: string;
+	let origin: SelectionOrigin = "diff";
 	if (base === "" || /^0+$/.test(base)) {
 		files = tracked(root);
-		scope = "no base revision, so every area";
+		origin = "tracked-fallback";
+		scope = "no base revision, so every retained area";
 	} else {
 		const range = `${revision(base, "base")}...${head}`;
 		try {
@@ -377,12 +419,14 @@ function main(argv: readonly string[]): number {
 			scope = range;
 		} catch (error) {
 			files = tracked(root);
-			scope = `diff failed (${error instanceof Error ? error.message : error}), so every area`;
+			origin = "tracked-fallback";
+			scope = `diff failed (${error instanceof Error ? error.message : error}), so every retained area`;
 		}
 	}
-	const areas = classify(files, root);
+	const areas = classify(files, root, undefined, undefined, origin);
 	const names = areaNames(areas);
 	console.log(`changes: ${scope}: ${files.length} files: ${names.join(", ") || "no areas"}`);
+	console.log(`changes: ${postponedHeavyDisposition}`);
 	const untested = untestedRust(areas);
 	if (untested.length > 0) {
 		console.log(`changes: no spike package's test:heavy or crates/ runs ${untested.join(", ")}`);
@@ -403,7 +447,9 @@ function main(argv: readonly string[]): number {
 		heavy: areas.heavy.join("\n"),
 		"template-smoke": String(areas.templateSmoke),
 	});
-	appendSummary(`### Changed areas\n\n${names.map((name) => `- ${name}`).join("\n") || "none"}`);
+	appendSummary(
+		`### Changed areas\n\n${names.map((name) => `- ${name}`).join("\n") || "none"}\n\n${postponedHeavyDisposition}`,
+	);
 	return 0;
 }
 
