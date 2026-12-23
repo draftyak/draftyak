@@ -25,6 +25,8 @@ import {
 	nativePairingWindows,
 	openHubSession,
 } from "../../lifecycle/session.ts";
+import type { NativeHttpOperation, NativeHttpResponse } from "../native-http.ts";
+import { createNativeApiRouter, type NativeApiRouter } from "../router.ts";
 import { createNativeEventWebSocket, type NativeEventWebSocket } from "./events-websocket.ts";
 import {
 	captureNativeOutboxFooterPolicy,
@@ -93,6 +95,7 @@ interface Owner {
 	sidecar?: DevicePairingAuthority;
 	outbox?: NativeOutboxReadContext;
 	runtime?: NativeRuntimeState;
+	api?: NativeApiRouter;
 	events?: NativeEventWebSocket;
 	eventsClosed: boolean;
 	listenerClose?: Promise<void>;
@@ -295,6 +298,11 @@ function dispatch(
 	const pending = Promise.resolve().then(async () => {
 		const { session, authorizer } = admitted(owner);
 		if (request.route === "bootstrap") return bootstrap(owner, peer, config, request.body);
+		if (request.route === "scheduling") {
+			const result = (owner.runtime ?? unavailable()).status(peer);
+			admitted(owner);
+			return result;
+		}
 		if (request.route === "scheduling-outbox") {
 			const result = (owner.outbox ?? unavailable()).summary(peer);
 			admitted(owner);
@@ -359,6 +367,29 @@ function dispatch(
 	return pending;
 }
 
+/** Answers a product route inside one admitted turn; nothing runs once its deadline has passed. */
+function dispatchApi(
+	owner: Owner,
+	peer: NativeDevicePeer,
+	request: NativeHttpOperation,
+	publish: (response: NativeHttpResponse) => void,
+	deadline: number,
+): Promise<void> {
+	admitted(owner);
+	const pending = Promise.resolve().then(() => {
+		admitted(owner);
+		if (performance.now() >= deadline) return unavailable();
+		const api = owner.api ?? unavailable();
+		publish(api.dispatch(peer, request.method, request.path, request.body));
+	});
+	owner.pending.add(pending);
+	void pending.then(
+		() => owner.pending.delete(pending),
+		() => owner.pending.delete(pending),
+	);
+	return pending;
+}
+
 async function openContext(
 	options: HubSessionOptions,
 	onPeer: (
@@ -389,6 +420,7 @@ async function openContext(
 				if (startup.runtimeMode !== undefined)
 					owner.runtime = createNativeRuntimeState(session, startup.runtimeMode);
 				owner.outbox = createNativeOutboxReadContext(session, startup.masterKey, owner.runtime);
+				owner.api = createNativeApiRouter(session);
 				if (startup.secret && !session.devices.currentState().bootstrapDone) {
 					owner.sidecar = new DevicePairingAuthority(
 						session.devices,
@@ -498,6 +530,7 @@ export async function openNativeDeviceApi(
 						events.upgrade(peer, request, upgradeSocket, head);
 					},
 					(method, target) => (owner.gate ?? unavailable())(peer, method, target),
+					(operation, publish, deadline) => dispatchApi(owner, peer, operation, publish, deadline),
 				);
 			},
 			startup,

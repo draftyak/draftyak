@@ -37,13 +37,13 @@ const DEVICE_API_STATES: States = {
 	"sync-pause": "served",
 	events: "served",
 };
-const HUB_RUNTIME_STATES: States = { scheduling: "reserved", "scheduling-outbox": "served" };
+const HUB_RUNTIME_STATES: States = { scheduling: "served", "scheduling-outbox": "served" };
 const OAUTH_RELAY_STATES: States = { client: "reserved", authorize: "reserved", relay: "reserved" };
 const PRODUCT_API_STATES: States = {
-	getOwnerSettings: "reserved",
-	putOwnerSettings: "reserved",
-	pageAccounts: "reserved",
-	getAccount: "reserved",
+	getOwnerSettings: "served",
+	putOwnerSettings: "served",
+	pageAccounts: "served",
+	getAccount: "served",
 };
 // A contract row without a state here stays closed.
 const stateOf = (states: States, id: string): DeviceRouteState =>

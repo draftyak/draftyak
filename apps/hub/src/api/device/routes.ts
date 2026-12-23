@@ -19,6 +19,7 @@ import {
 	checkHubRuntimeRequestBytes,
 	checkHubRuntimeResponseBytes,
 	checkHubRuntimeRouteLength,
+	SchedulingStatus,
 } from "@draftyak/protocol/hub-runtime";
 import { canonicalize, parseStrict } from "@draftyak/protocol/jcs";
 import {
@@ -35,9 +36,17 @@ import { Ulid } from "@draftyak/protocol/scalars";
 import { ScheduledSummary } from "@draftyak/protocol/scheduled-summary";
 import { deviceApiError } from "../../authz/errors.ts";
 import { DevicePairingRefusal } from "../../identity/devices-pairing.ts";
+import {
+	isNativeHttpPath,
+	type NativeHttpDispatch,
+	NativeHttpRequestError,
+	nativeHttpResponseBytes,
+	readNativeHttpOperation,
+} from "../native-http.ts";
 
 export type NativeDeviceRequest =
 	| { readonly route: "status" }
+	| { readonly route: "scheduling" }
 	| { readonly route: "scheduling-outbox" }
 	| { readonly route: "send-review"; readonly id: string }
 	| { readonly route: "bootstrap"; readonly body: BootstrapRequest }
@@ -48,6 +57,7 @@ export type NativeDeviceRequest =
 export type NativeDeviceRouteResult =
 	| DeviceStatus
 	| SendReview
+	| SchedulingStatus
 	| ScheduledSummary
 	| SyncPause
 	| PairingWindow
@@ -140,6 +150,10 @@ function match(request: IncomingMessage): Route {
 	if (target === "/device/v1/status") {
 		if (request.method !== "GET") return refuse("INVALID_REQUEST");
 		return "status";
+	}
+	if (target === "/device/v1/scheduling") {
+		if (request.method !== "GET") return refuse("INVALID_REQUEST");
+		return "scheduling";
 	}
 	if (target === "/device/v1/scheduling/outbox") {
 		if (request.method !== "GET") return refuse("INVALID_REQUEST");
@@ -260,7 +274,7 @@ function errorBody(code: string): { readonly status: number; readonly body: Buff
 function failureCode(error: unknown): string {
 	try {
 		if (types.isProxy(error)) return "UNAVAILABLE";
-		if (error instanceof RouteRefusal) return error.code;
+		if (error instanceof RouteRefusal || error instanceof NativeHttpRequestError) return error.code;
 		if (error instanceof DevicePairingRefusal) {
 			const code: unknown = Object.getOwnPropertyDescriptor(error, "code")?.value;
 			const parsed = PairingRefusal.safeParse({ code });
@@ -278,6 +292,7 @@ export function attachNativeDeviceHttp(
 	dispatch: (request: NativeDeviceRequest) => Promise<NativeDeviceRouteResult>,
 	nativeEvents?: (request: IncomingMessage, socket: TLSSocket, head: Buffer) => void,
 	refusal?: (method: string | undefined, target: string | undefined) => string | undefined,
+	nativeHttp?: NativeHttpDispatch,
 ): void {
 	if (!(socket instanceof TLSSocket)) return;
 	if (
@@ -474,12 +489,22 @@ export function attachNativeDeviceHttp(
 			return destroy();
 		inFlight = true;
 		current = response;
-		arm(Math.min(performance.now() + REQUEST_MS, retainedUntil ?? Infinity));
+		const deadline = Math.min(performance.now() + REQUEST_MS, retainedUntil ?? Infinity);
+		arm(deadline);
 		const handle = async (): Promise<void> => {
 			const captured = headers(request, port);
 			const target = request.url;
 			const refused = refusal?.(request.method, target);
 			if (refused !== undefined) return failure(refused, response);
+			if (nativeHttp !== undefined && phase === "initial" && isNativeHttpPath(target)) {
+				const operation = await readNativeHttpOperation(request);
+				if (closed || ending || socket.destroyed) return;
+				return nativeHttp(
+					operation,
+					(result) => send(response, result.status, nativeHttpResponseBytes(operation, result)),
+					deadline,
+				);
+			}
 			const route = match(request);
 			if (phase === "reveal" && route !== "pairing-reveal") return refuse("FORBIDDEN");
 			if (phase === "initial" && route === "pairing-reveal") return refuse("PAIR_WINDOW_CLOSED");
@@ -489,11 +514,16 @@ export function attachNativeDeviceHttp(
 					return refuse("INVALID_REQUEST");
 			}
 			let parsed: NativeDeviceRequest;
-			if (route === "status" || route === "send-review" || route === "scheduling-outbox") {
+			if (
+				route === "status" ||
+				route === "send-review" ||
+				route === "scheduling" ||
+				route === "scheduling-outbox"
+			) {
 				if (captured.has("content-length")) return refuse("INVALID_REQUEST");
 				const bytes = await receive(request, 0, 0, "TOO_LARGE");
 				const absent =
-					route === "scheduling-outbox"
+					route === "scheduling" || route === "scheduling-outbox"
 						? checkHubRuntimeRequestBytes(route, undefined)
 						: checkRouteRequestBytes(route, undefined);
 				if (bytes.byteLength !== 0 || !absent) return refuse("INVALID_REQUEST");
@@ -553,15 +583,17 @@ export function attachNativeDeviceHttp(
 					? DeviceStatus.safeParse(result)
 					: route === "sync-pause"
 						? SyncPause.safeParse(result)
-						: route === "scheduling-outbox"
-							? ScheduledSummary.safeParse(result)
-							: route === "send-review"
-								? SendReview.safeParse(result)
-								: route === "bootstrap"
-									? BootstrapStatus.safeParse(result)
-									: route === "pairing-window"
-										? PairingWindow.safeParse(result)
-										: PairingResult.safeParse(result);
+						: route === "scheduling"
+							? SchedulingStatus.safeParse(result)
+							: route === "scheduling-outbox"
+								? ScheduledSummary.safeParse(result)
+								: route === "send-review"
+									? SendReview.safeParse(result)
+									: route === "bootstrap"
+										? BootstrapStatus.safeParse(result)
+										: route === "pairing-window"
+											? PairingWindow.safeParse(result)
+											: PairingResult.safeParse(result);
 			if (!checked.success) return refuse("UNAVAILABLE");
 			if (
 				parsed.route === "send-review" &&
@@ -572,12 +604,12 @@ export function attachNativeDeviceHttp(
 			if (
 				(route === "send-review" &&
 					!checkRouteLength(route, "response", Buffer.byteLength(encoded))) ||
-				(route === "scheduling-outbox" &&
+				((route === "scheduling" || route === "scheduling-outbox") &&
 					!checkHubRuntimeRouteLength(route, "response", Buffer.byteLength(encoded)))
 			)
 				return refuse("UNAVAILABLE");
 			const body = Buffer.from(encoded, "utf8");
-			if (route === "scheduling-outbox") {
+			if (route === "scheduling" || route === "scheduling-outbox") {
 				if (!checkHubRuntimeResponseBytes(route, body)) return refuse("UNAVAILABLE");
 			} else if (
 				route === "status" ||
