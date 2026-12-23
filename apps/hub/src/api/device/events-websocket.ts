@@ -4,6 +4,7 @@ import { checkFrameLength, EventFrame } from "@draftyak/protocol/device-api";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import WebSocket, { type RawData, WebSocketServer } from "ws";
 import type { NativeDevicePeer } from "../../authz/native-peer.ts";
+import { createResumePositions } from "../../identity/device-events/resume.ts";
 import { createDeviceRouteGate } from "../../identity/device-routes/gate.ts";
 import { assertHubSessionAdmission, type HubSession } from "../../lifecycle/session.ts";
 import {
@@ -159,6 +160,7 @@ export function createNativeEventWebSocket(session: HubSession): NativeEventWebS
 	assertHubSessionAdmission(session);
 	const gate = createDeviceRouteGate(session);
 	const reader = createNativeEventPageReader(session);
+	const resumed = createResumePositions();
 	let server: WebSocketServer;
 	try {
 		server = new WebSocketServer({
@@ -364,7 +366,7 @@ export function createNativeEventWebSocket(session: HubSession): NativeEventWebS
 			try {
 				admit();
 				// The reader validates the received bytes before any canonicalization or cursor use.
-				deliver(connection, reader.read(peer, raw), true);
+				deliver(connection, reader.read(peer, raw, resumed), true);
 				if (active(connection)) connection.pollTimer = setTimeout(() => poll(connection), POLL_MS);
 			} catch (error) {
 				stop(connection, applicationCloseCode(error));
