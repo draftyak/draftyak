@@ -42,7 +42,7 @@ async function main() {
 	assert.equal(process.permission?.has("net"), false);
 	const [nativeBinding, mode, hub] = process.argv.slice(2);
 	assert.equal(typeof nativeBinding, "string");
-	assert.ok(["positive", "missing-credentials", "missing-sealed-credentials", "invalid-credentials", "missing-revision-immutability", "missing-devices", "invalid-devices", "missing-accounts", "missing-pluginregistry", "missing-outbox", "missing-challenges", "missing-verifier", "missing-admin", "missing-adminchallenges", "missing-backup", "missing-backupops", "missing-backupchallenges"].includes(mode));
+	assert.ok(["positive", "missing-credentials", "missing-sealed-credentials", "invalid-credentials", "missing-revision-immutability", "missing-devices", "invalid-devices", "missing-accounts", "missing-pluginregistry", "missing-outbox", "missing-challenges", "missing-verifier", "missing-admin", "missing-adminchallenges", "missing-backup", "missing-backupops", "missing-backupchallenges", "missing-ownersettings"].includes(mode));
 	assert.equal(typeof hub, "string");
 	for (const denied of ["src/store/migrations/audit/0001_chain.sql", "dist/index.mjs"]) {
 		assert.throws(() => readFileSync(path.join(hub, denied)), { code: "ERR_ACCESS_DENIED" });
@@ -80,6 +80,7 @@ async function main() {
 				: mode === "missing-backup" ? "recovery/backup-migrations/0001_backup_recovery.sql"
 				: mode === "missing-backupops" ? "identity/backup-migrations/0001_backup_operations.sql"
 				: mode === "missing-backupchallenges" ? "identity/backup-challenge-migrations/0001_backup_challenges.sql"
+				: mode === "missing-ownersettings" ? "api/migrations/0001_owner_settings.sql"
 				: mode.endsWith("devices") ? "devices-migrations/0001_devices.sql"
 					: "credentials/migrations/0001_credentials.sql");
 	const heldAsset = path.join(import.meta.dirname, "held-schema.sql");
@@ -225,6 +226,7 @@ async function main() {
 				"missing-backup": "backup",
 				"missing-backupops": "backupops",
 				"missing-backupchallenges": "backupchallenges",
+				"missing-ownersettings": "ownersettings",
 			}[mode];
 			if (missingGroup !== undefined) {
 				const index = migrations.findIndex(([namespace]) => namespace === missingGroup);

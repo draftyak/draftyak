@@ -92,9 +92,10 @@ const compiledSessionModes = [
 	"missing-backup",
 	"missing-backupops",
 	"missing-backupchallenges",
+	"missing-ownersettings",
 ] as const;
 it.each(compiledSessionModes)(
-	"opens and reopens a compiled session using all eighteen staged schemas (%s)",
+	"opens and reopens a compiled session using all nineteen staged schemas (%s)",
 	(mode) => {
 		const hub = path.resolve(import.meta.dirname, "../.."),
 			workspace = path.resolve(hub, "../..");
