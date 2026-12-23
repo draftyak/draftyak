@@ -140,7 +140,8 @@ export function decodeLine(line: Uint8Array): Frame | ViolationKind {
  * Bounded before the LF arrives; after a violation or a refused frame it drops every later byte.
  */
 export class FrameDecoder {
-	#parts: Uint8Array[] = [];
+	/** The unfinished line, copied into one buffer of a frame and its tag: no chunk is kept. */
+	#line: Buffer | undefined;
 	#length = 0;
 	#tagged = false;
 	#stopped = false;
@@ -156,7 +157,7 @@ export class FrameDecoder {
 
 	stop(): void {
 		this.#stopped = true;
-		this.#parts = [];
+		this.#line = undefined;
 		this.#length = 0;
 	}
 
@@ -169,19 +170,18 @@ export class FrameDecoder {
 		while (!this.#stopped && start < chunk.length) {
 			const newline = chunk.indexOf(LF, start);
 			const end = newline === -1 ? chunk.length : newline;
+			this.#line ??= Buffer.allocUnsafe(HOST_MAX_FRAME_BYTES + 1);
 			if (end > start) {
 				if (this.#length === 0) this.#tagged = chunk[start] === RS;
 				const payload = this.#length + (end - start) - (this.#tagged ? 1 : 0);
 				if (payload > HOST_MAX_FRAME_BYTES) return this.#violation("oversize");
-				this.#parts.push(chunk.subarray(start, end));
+				this.#line.set(chunk.subarray(start, end), this.#length);
 				this.#length += end - start;
 			}
 			if (newline === -1) break;
-			const line = Buffer.concat(this.#parts, this.#length);
-			this.#parts = [];
+			const frame = decodeLine(this.#line.subarray(0, this.#length));
 			this.#length = 0;
 			start = newline + 1;
-			const frame = decodeLine(line);
 			if (typeof frame === "string") return this.#violation(frame);
 			if (!accept(frame)) this.stop();
 		}
