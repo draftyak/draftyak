@@ -3,6 +3,7 @@ import { NativeAccounts } from "../../src/accounts/records.ts";
 import { EventLog } from "../../src/events/log.ts";
 import { WorkDatabase } from "../../src/jobs/database.ts";
 import { newId } from "../../src/kernel/ids.ts";
+import type { MasterKey } from "../../src/kernel/master-key.ts";
 import type { HubSession } from "../../src/lifecycle/session.ts";
 import { type NativeFixture, owner } from "../authz/native-fixture.ts";
 import {
@@ -24,9 +25,9 @@ const transports: NativeFixture[] = [];
 /** One open session with its TLS listener. An earlier fixture's storage reopens its data folder. */
 export async function openNativeApi(
 	storage: SessionFixture = sessionFixture("draftyak-native-api-"),
+	key: MasterKey = storage.key(),
 ): Promise<NativeApiFixture> {
 	storages.add(storage);
-	const key = storage.key();
 	const session = await storage.open({ masterKey: key });
 	const native = await sessionTransport(session, key, storage.folder);
 	transports.push(native);
