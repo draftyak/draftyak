@@ -441,6 +441,11 @@ const cases: { label: string; css?: string; parent?: string; child?: string; hid
 		child: "transform:scale(1,0)",
 		hidden: true,
 	},
+	{
+		label: "shorthand rule rollback restores a zero line height",
+		css: ".child{line-height:0}.child{font:var(--missing,revert-rule)}",
+		hidden: true,
+	},
 ];
 
 it.each(cases)(

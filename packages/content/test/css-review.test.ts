@@ -11,6 +11,20 @@ const named = JSON.parse(
 const fixture = (name: string): string =>
 	readFileSync(new URL(`./fixtures/html/${name}.html`, import.meta.url), "utf8");
 
+function expectZeroLineHeight(font: string): void {
+	const style = `line-height:0;font:${font}`;
+	const css = `.c{${style}}`;
+	for (const [input, hidden] of [
+		[`<span style='${style}'>Sample</span>Visible`, 6],
+		[`<div style='overflow:hidden;${style}'>Sample</div>Visible`, 6],
+		[`<style>${css}</style><p class=c>Sample</p>Visible`, css.length + 6],
+	] as const) {
+		const result = cleanHtml(input);
+		expect(result.text).toBe("Visible");
+		expect(result.removals.hidden).toBe(hidden);
+	}
+}
+
 describe("reviewed static email CSS", () => {
 	it.each([
 		[
@@ -175,6 +189,10 @@ describe("reviewed static email CSS", () => {
 		"opacity:0;opacity:banana",
 		"transform:scale(0);transform:potato",
 		"width:0;width:banana",
+		"font-size:0;font:14px/-1 serif",
+		"font-size:0;font-size:calc(1px + anchor-size(width))",
+		"line-height:0;line-height:-1",
+		"line-height:0;line-height:calc(1px + anchor(top))",
 	])("discards grammar-invalid overriding declarations in %s", (style) => {
 		const result = cleanHtml(`<span style='${style}'>CANARY</span>Keep`);
 		expect(result.text).toBe("Keep");
@@ -192,6 +210,13 @@ describe("reviewed static email CSS", () => {
 		"line-height:0;font:14px serif",
 		"line-height:0;font:14px/1.2 serif",
 		"line-height:0;font:14px/0 serif",
+		"line-height:0;font:14px/-0 serif",
+		"line-height:0;font:14px/calc(-1) serif",
+		"line-height:0;font:oblique -90deg 14px serif",
+		"line-height:0;font:oblique 90grad 14px serif",
+		"line-height:0;font:oblique .25turn 14px serif",
+		"line-height:0;font:oblique calc(91deg) 14px serif",
+		"line-height:0;font:calc(14px * sibling-index()) serif",
 		"line-height:0;font:var(--body);--body:14px serif",
 	])("lets the later font shorthand supersede line height in %s", (style) => {
 		const result = cleanHtml(`<span style='${style}'>Visible</span>`);
@@ -206,6 +231,51 @@ describe("reviewed static email CSS", () => {
 		const result = cleanHtml(`<span style='${style}'>Sample</span>Visible`);
 		expect(result.text).toBe("Visible");
 		expect(result.removals.hidden).toBe(6);
+	});
+	it.each([
+		"14px/-1 serif",
+		"14px/-0.5em serif",
+		"14px/-1% serif",
+		"oblique 91deg 14px serif",
+		"oblique -101grad 14px serif",
+		"calc(14px + anchor(top)) serif",
+		"calc(14px + anchor-size(width)) serif",
+		"14px/calc(1px + calc-size(auto, size)) serif",
+		"calc(random(element-shared, 14px, 15px)) serif",
+		"14px generic(kai)",
+		"14px revert-rule",
+	])("retains a zero line height that browsers keep over font:%s", expectZeroLineHeight);
+	it.each([
+		"oblique 95grad 14px serif",
+		"oblique 1turn 14px serif",
+		"calc(inherit(--size, 14px)) serif",
+		"1e999px serif",
+		"-apple-system-body",
+		"env(size 0)",
+	])("retains a zero line height that one browser keeps over font:%s", expectZeroLineHeight);
+	it.each([
+		["0/-1 serif", "Visible", 0],
+		["oblique 91deg 0px serif", "Visible", 0],
+		["oblique 95grad 0px serif", "", 7],
+		["oblique 1turn 0px serif", "", 7],
+	])("reads the zero size of font:%s only where a browser keeps it", (font, text, hidden) => {
+		const result = cleanHtml(`<span style='font:${font}'>Visible</span>`);
+		expect(result.text).toBe(text);
+		expect(result.removals.hidden).toBe(hidden);
+	});
+	it.each([
+		["14px/-1 serif", "", 7],
+		["oblique 91deg 14px serif", "", 7],
+		["oblique 95grad 14px serif", "", 7],
+		["oblique 1turn 14px serif", "", 7],
+		["oblique 90deg 14px serif", "Visible", 0],
+		["14px/calc(-1) serif", "Visible", 0],
+	])("inherits a zero size where a browser rejects a substituted %s", (font, text, hidden) => {
+		const result = cleanHtml(
+			`<div style='font-size:0'><span style='font:var(--font);--font:${font}'>Visible</span></div>`,
+		);
+		expect(result.text).toBe(text);
+		expect(result.removals.hidden).toBe(hidden);
 	});
 	it.each([
 		["calc(1s)/0 serif", "Visible", 0],
