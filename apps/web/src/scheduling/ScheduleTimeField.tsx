@@ -20,6 +20,7 @@ export type ScheduleTimeFieldProps = Readonly<{
 }>;
 
 type Occurrences = readonly [ScheduleTimeSelection, ScheduleTimeSelection];
+type ClockChangeCode = "AMBIGUOUS_LOCAL_TIME" | "NONEXISTENT_LOCAL_TIME";
 
 type Draft = Readonly<{
 	zone: string;
@@ -53,6 +54,10 @@ function selectionFor(notBefore: number, zone: string): ScheduleTimeSelection {
 	return Object.freeze({ notBefore, zone, localWallTime: renderLocalWallTime(notBefore, zone) });
 }
 
+function wallOf(selection: ScheduleTimeSelection): string {
+	return selection.localWallTime.slice(0, -6);
+}
+
 interface OverlapTemporal {
 	readonly PlainDateTime: {
 		from(
@@ -67,7 +72,8 @@ interface OverlapTemporal {
 	};
 }
 
-function repeatedTimeChoices(wall: string, zone: string): Occurrences {
+/** The two real instants around a wall time that the zone's clock change repeats or skips. */
+function clockChangeChoices(code: ClockChangeCode, wall: string, zone: string): Occurrences {
 	const temporal = Reflect.get(globalThis, "Temporal") as OverlapTemporal | undefined;
 	if (temporal === undefined) throw new ScheduleError("SCHEDULING_UNAVAILABLE");
 	const plain = temporal.PlainDateTime.from(wall, { overflow: "reject" });
@@ -79,14 +85,13 @@ function repeatedTimeChoices(wall: string, zone: string): Occurrences {
 		plain.toZonedDateTime(zone, { disambiguation: "later" }).epochMilliseconds,
 		zone,
 	);
-	if (
-		first.notBefore >= second.notBefore ||
-		first.localWallTime.slice(0, -6) !== wall ||
-		second.localWallTime.slice(0, -6) !== wall ||
-		first.localWallTime === second.localWallTime
-	) {
-		throw new ScheduleError("INVALID_INPUT");
-	}
+	const firstWall = wallOf(first);
+	const secondWall = wallOf(second);
+	const expected =
+		code === "AMBIGUOUS_LOCAL_TIME"
+			? firstWall === wall && secondWall === wall && first.localWallTime !== second.localWallTime
+			: firstWall < wall && secondWall > wall;
+	if (first.notBefore >= second.notBefore || !expected) throw new ScheduleError("INVALID_INPUT");
 	return [first, second];
 }
 
@@ -151,13 +156,13 @@ function ScheduleTimeInput({ ownerZone, onSelect, disabled = false }: ScheduleTi
 			next = selectionFor(notBefore, ownerZone);
 		} catch (error) {
 			const code = errorCode(error);
-			if (code !== "AMBIGUOUS_LOCAL_TIME") {
+			if (code !== "AMBIGUOUS_LOCAL_TIME" && code !== "NONEXISTENT_LOCAL_TIME") {
 				showError(code);
 				return;
 			}
 			let choices: Occurrences;
 			try {
-				choices = repeatedTimeChoices(wall, ownerZone);
+				choices = clockChangeChoices(code, wall, ownerZone);
 			} catch (choiceError) {
 				showError(errorCode(choiceError));
 				return;
@@ -173,7 +178,13 @@ function ScheduleTimeInput({ ownerZone, onSelect, disabled = false }: ScheduleTi
 			}
 			next = choices[occurrence];
 		}
-		setDraft({ zone: ownerZone, wall, error: null, selection: next, occurrences: null });
+		setDraft({
+			zone: ownerZone,
+			wall: wallOf(next),
+			error: null,
+			selection: next,
+			occurrences: null,
+		});
 		onSelect(next);
 	}
 
@@ -215,7 +226,18 @@ function ScheduleTimeInput({ ownerZone, onSelect, disabled = false }: ScheduleTi
 					{MESSAGES[shownError]}
 				</p>
 			)}
-			{occurrences && (
+			{occurrences && shownError === "NONEXISTENT_LOCAL_TIME" && (
+				<fieldset>
+					<legend>Choose a time before or after the clock change</legend>
+					<button type="button" onClick={() => commit(0)}>
+						{`Use ${wallOf(occurrences[0]).replace("T", " ")} before the change (UTC${occurrences[0].localWallTime.slice(-6)})`}
+					</button>
+					<button type="button" onClick={() => commit(1)}>
+						{`Use ${wallOf(occurrences[1]).replace("T", " ")} after the change (UTC${occurrences[1].localWallTime.slice(-6)})`}
+					</button>
+				</fieldset>
+			)}
+			{occurrences && shownError === "AMBIGUOUS_LOCAL_TIME" && (
 				<fieldset>
 					<legend>Choose an occurrence by UTC offset</legend>
 					<button type="button" onClick={() => commit(0)}>

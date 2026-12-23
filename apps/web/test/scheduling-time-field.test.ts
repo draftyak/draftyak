@@ -120,15 +120,18 @@ describe("ScheduleTimeField", () => {
 		["2026-03-08T02:30", "America/New_York"],
 		["2026-03-29T01:30", "Europe/London"],
 		["2026-10-04T02:15", "Australia/Lord_Howe"],
-	] as const)("refuses the nonexistent time %s in %s without offering a choice", (wall, zone) => {
-		const selected = vi.fn<(selection: ScheduleTimeSelection) => void>();
-		render(view(zone, selected));
-		edit(wall);
-		commit();
-		expectError("NONEXISTENT_LOCAL_TIME");
-		expect(screen.queryAllByRole("button", { name: OCCURRENCE_ACTION })).toHaveLength(0);
-		expect(selected).not.toHaveBeenCalled();
-	});
+	] as const)(
+		"refuses the nonexistent time %s in %s without offering an occurrence",
+		(wall, zone) => {
+			const selected = vi.fn<(selection: ScheduleTimeSelection) => void>();
+			render(view(zone, selected));
+			edit(wall);
+			commit();
+			expectError("NONEXISTENT_LOCAL_TIME");
+			expect(screen.queryAllByRole("button", { name: OCCURRENCE_ACTION })).toHaveLength(0);
+			expect(selected).not.toHaveBeenCalled();
+		},
+	);
 
 	// Both occurrences in each case are pinned by the public protocol schedule vectors.
 	describe.each([
