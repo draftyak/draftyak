@@ -275,7 +275,7 @@ function readOperation(operation: unknown): Operation | undefined {
 }
 const routeKinds: Readonly<Record<string, readonly string[]>> = Object.freeze({
 	"new-operation": Object.freeze(["pair-confirm", ...ADMIN_KINDS]),
-	challenge: Object.freeze(["approval.send.v1", "pair-confirm.v1", "agent-session.v1"]),
+	challenge: Object.freeze(["approval.send.v1", "pair-confirm.v1", "agent-session.v1", "admin.v1"]),
 });
 
 // The refusal code for facts routeAllows has refused.

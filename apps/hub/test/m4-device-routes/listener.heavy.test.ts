@@ -1,0 +1,192 @@
+import { connect as connectTcp } from "node:net";
+import { afterEach, expect, it } from "vitest";
+import type { NativeDeviceContext } from "../../src/api/device/context.ts";
+import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
+import type { SessionFixture } from "../lifecycle/session-helpers.ts";
+import {
+	answer,
+	http,
+	type PreparedStandings,
+	prepareStandings,
+	STANDINGS,
+	upgrade,
+} from "./standings.ts";
+
+requireLoopbackNetworkGuard();
+const [{ openNativeDeviceApi }, { DEVICE_ROUTE_ALLOWLIST }, { sessionFixture, nativeBinding }] =
+	await Promise.all([
+		import("../../src/index.ts"),
+		import("../../src/identity/device-routes/allowlist.ts"),
+		import("../lifecycle/session-helpers.ts"),
+	]);
+
+const fixtures: SessionFixture[] = [];
+const contexts: NativeDeviceContext[] = [];
+afterEach(async () => {
+	for (const context of contexts.splice(0)) await context.close();
+	for (const fixture of fixtures.splice(0)) await fixture.remove();
+});
+
+async function start(): Promise<PreparedStandings & { readonly port: number }> {
+	const fixture = sessionFixture("draftyak-device-routes-");
+	fixtures.push(fixture);
+	const prepared = await prepareStandings(fixture);
+	const context = await openNativeDeviceApi(
+		{ folder: fixture.folder, nativeBinding, masterKey: fixture.key() },
+		Object.freeze({ testUpstreams: false, runtimeMode: "service" as const }),
+	);
+	contexts.push(context);
+	expect(context.endpoint.address).toBe("127.0.0.1");
+	return { ...prepared, port: context.endpoint.port };
+}
+
+const ID = "01JAZ3W3B6Q8M2V0G5T9K4X7RH";
+// A well-formed request where one answers, and a body only its handler can refuse elsewhere.
+const REQUESTS: Readonly<Record<string, (port: number) => string>> = {
+	bootstrap: (port) => http(port, "POST", "/device/v1/bootstrap", [], '{"pin":"000000"}'),
+	"pairing-window": (port) =>
+		http(port, "POST", "/device/v1/pairing/windows", [], "{}", "keep-alive"),
+	"send-review": (port) => http(port, "GET", "/device/v1/outbox/not-an-id/snapshot"),
+	"sync-pause": (port) => http(port, "POST", "/device/v1/sync/pause", [], '{"paused":true}'),
+	events: (port) => upgrade(port),
+	claim: (port) => http(port, "POST", "/pair/v1/claim", [], "{}", "keep-alive"),
+	reveal: (port) => http(port, "POST", "/pair/v1/reveal", [], "{}"),
+};
+const absent = ["403 FORBIDDEN", "403 FORBIDDEN", ...Array(5).fill("404 NOT_FOUND")];
+const forRead = (served: string, refused = "403 FORBIDDEN"): string[] => [
+	...Array(4).fill(refused),
+	served,
+	served,
+	served,
+];
+// One answer per standing: unknown, revoked, pending, stale, cli, mobile, desktop.
+const EXPECTED: Readonly<Record<string, readonly string[]>> = {
+	status: ["403 FORBIDDEN", "403 FORBIDDEN", "200", "200", "200", "200", "200"],
+	bootstrap: ["403 FORBIDDEN", "403 FORBIDDEN", ...Array(5).fill("409 STALE")],
+	"pairing-window": [...Array(6).fill("403 FORBIDDEN"), "400 INVALID_REQUEST"],
+	"send-review": [...Array(6).fill("403 FORBIDDEN"), "400 INVALID_REQUEST"],
+	"new-operation": absent,
+	"operation-review": absent,
+	challenge: absent,
+	"send-approval": absent,
+	"pair-confirmation": absent,
+	login: absent,
+	consent: absent,
+	"agent-session": absent,
+	admin: absent,
+	"sync-pause": [...Array(5).fill("403 FORBIDDEN"), "200", "200"],
+	events: forRead("101", "403"),
+	scheduling: absent,
+	"scheduling-outbox": forRead("200"),
+	client: absent,
+	authorize: absent,
+	relay: absent,
+	claim: Array(7).fill("403 PAIR_CLAIM_INVALID"),
+	reveal: Array(7).fill("403 PAIR_WINDOW_CLOSED"),
+	getOwnerSettings: absent,
+	putOwnerSettings: absent,
+	pageAccounts: absent,
+	getAccount: absent,
+};
+
+it("answers every route by the caller's role, capability, confirmation and epoch over mTLS", async () => {
+	const { port, identities } = await start();
+	const seen: Record<string, string[]> = {};
+	for (const row of DEVICE_ROUTE_ALLOWLIST) {
+		const bytes = (
+			REQUESTS[row.id] ??
+			((to: number) => http(to, row.method, row.path.replace(/<id>|\{accountId\}/, ID)))
+		)(port);
+		seen[row.id] = await Promise.all(
+			STANDINGS.map((standing) => answer(port, identities[standing], bytes)),
+		);
+		// Without a client certificate there is no HTTP at all.
+		expect(await answer(port, undefined, bytes), row.id).toBe("closed");
+	}
+	expect(seen).toEqual(EXPECTED);
+});
+
+it("accepts nothing but the client certificate as a credential", async () => {
+	const { port, identities } = await start();
+	const target = "/device/v1/scheduling/outbox";
+	const { desktop, pending, unknown } = identities;
+	expect(await answer(port, desktop, http(port, "GET", target))).toBe("200");
+	for (const header of [
+		"Authorization: Bearer DYTEST-token",
+		"Authorization: Basic RFlURVNUOng=",
+		"Cookie: session=DYTEST",
+	]) {
+		for (const identity of [desktop, pending, unknown]) {
+			expect(await answer(port, identity, http(port, "GET", target, [header]))).toBe(
+				"403 FORBIDDEN",
+			);
+			expect(await answer(port, identity, upgrade(port, [header]))).toBe("403");
+		}
+		expect(await answer(port, undefined, http(port, "GET", target, [header]))).toBe("closed");
+	}
+	for (const query of ["access_token=DYTEST", "token=DYTEST", ""])
+		expect(await answer(port, desktop, http(port, "GET", `${target}?${query}`))).toBe(
+			"404 NOT_FOUND",
+		);
+	// An older TLS version and plain HTTP reach no route either, whoever asks.
+	const bytes = http(port, "GET", target);
+	expect(await answer(port, desktop, bytes, { minVersion: "TLSv1.2", maxVersion: "TLSv1.2" })).toBe(
+		"no TLS",
+	);
+	const plain = await new Promise<string>((resolve) => {
+		const socket = connectTcp({ host: "127.0.0.1", port }, () => socket.write(bytes));
+		let received = "";
+		socket.on("data", (chunk) => {
+			received += chunk.toString("latin1");
+		});
+		socket.on("error", () => {});
+		socket.once("close", () => resolve(received));
+	});
+	expect(plain).not.toContain("HTTP/1.1");
+});
+
+it("refuses a request before any of its body arrives", async () => {
+	const { port, identities } = await start();
+	const announced = (target: string): string =>
+		[
+			`POST ${target} HTTP/1.1`,
+			`Host: 127.0.0.1:${port}`,
+			"Content-Type: application/json",
+			"Content-Length: 900",
+			"",
+			"",
+		].join("\r\n");
+	for (const [standing, target, expected] of [
+		["revoked", "/device/v1/sync/pause", "403 FORBIDDEN"],
+		["cli", "/device/v1/sync/pause", "403 FORBIDDEN"],
+		["mobile", "/device/v1/pairing/windows", "403 FORBIDDEN"],
+		["desktop", "/device/v1/bootstrap", "409 STALE"],
+		["desktop", "/device/v1/admin", "404 NOT_FOUND"],
+		["desktop", "/device/v1/login", "404 NOT_FOUND"],
+	] as const)
+		expect(await answer(port, identities[standing], announced(target)), target).toBe(expected);
+});
+
+it("opens one loopback listener and no browser, MCP or issuer port beside it", async () => {
+	const listeners = (): number =>
+		process.getActiveResourcesInfo().filter((name) => name === "TCPServerWrap").length;
+	const before = listeners();
+	const { port, identities } = await start();
+	expect(listeners() - before).toBe(1);
+	for (const target of [
+		"/",
+		"/login",
+		"/mcp",
+		"/.well-known/oauth-authorization-server",
+		"/.well-known/oauth-protected-resource",
+		"/oauth/token",
+		"/openapi.json",
+		"/api/v1/devices",
+		"/host/v1",
+	])
+		expect(await answer(port, identities.desktop, http(port, "GET", target)), target).toBe(
+			"404 NOT_FOUND",
+		);
+	await contexts[0]?.close();
+	expect(listeners()).toBe(before);
+});
