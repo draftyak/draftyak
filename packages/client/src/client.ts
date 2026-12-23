@@ -1,7 +1,9 @@
 import { Account } from "@draftyak/protocol/entities/account";
+import { OutboxItem, OutboxState, StateReason } from "@draftyak/protocol/entities/outbox";
 import { OwnerSettings } from "@draftyak/protocol/entities/settings";
 import { canonicalize } from "@draftyak/protocol/jcs";
-import { Ulid } from "@draftyak/protocol/scalars";
+import { Alias, Ulid, UtcMs } from "@draftyak/protocol/scalars";
+import { IanaZone } from "@draftyak/protocol/tool-v1/kinds";
 import createOpenApiClient, { type Client as OpenApiClient } from "openapi-fetch";
 import type { components, paths } from "./generated.ts";
 import { readApiJson } from "./read-json.ts";
@@ -14,6 +16,10 @@ export interface ApiTransport {
 export type ApiOwnerSettings = components["schemas"]["draftyak.entities.OwnerSettings"];
 export type ApiAccountRecord = components["schemas"]["draftyak.native.AccountRecord"];
 export type ApiAccountPage = components["schemas"]["draftyak.native.AccountPage"];
+export type ApiSchedulingNotice = components["schemas"]["draftyak.native.SchedulingNotice"];
+export type ApiScheduledSendPage = components["schemas"]["draftyak.native.ScheduledSendPage"];
+export type ApiScheduledSend = ApiScheduledSendPage["sends"][number];
+export type ApiOutboxCancelResult = components["schemas"]["draftyak.native.OutboxCancelResult"];
 
 export type ApiClientErrorCode =
 	| "INVALID_REQUEST"
@@ -48,10 +54,21 @@ export interface ApiClient {
 	putOwnerSettings(value: unknown, options?: ApiCallOptions): Promise<ApiOwnerSettings>;
 	getAccount(accountId: string, options?: ApiCallOptions): Promise<ApiAccountRecord>;
 	pageAccounts(afterId?: string | null, options?: ApiCallOptions): Promise<ApiAccountPage>;
+	getSchedulingNotice(options?: ApiCallOptions): Promise<ApiSchedulingNotice>;
+	/** Records that the owner read the notice. The first time stays; no send is approved. */
+	acknowledgeSchedulingNotice(options?: ApiCallOptions): Promise<ApiSchedulingNotice>;
+	pageScheduledSends(
+		afterId?: string | null,
+		options?: ApiCallOptions,
+	): Promise<ApiScheduledSendPage>;
+	/** "unchanged" means that the item can no longer be cancelled; its state says why. */
+	cancelOutboxItem(outboxId: string, options?: ApiCallOptions): Promise<ApiOutboxCancelResult>;
 }
 
 const SETTINGS_BYTES = 4096;
 const ACCOUNT_BYTES = 1_048_576;
+const SCHEDULING_BYTES = 4096;
+const SCHEDULED_SENDS_BYTES = 262_144;
 const PROJECTED_BYTES = 8 * 1024 * 1024;
 const encoder = new TextEncoder();
 function intrinsicUrlHref(): PropertyDescriptor["get"] {
@@ -168,6 +185,128 @@ function accountPage(value: unknown): ApiAccountPage {
 	}
 }
 
+function schedulingNotice(value: unknown): ApiSchedulingNotice {
+	const { acknowledgedAt } = fields(value, ["acknowledgedAt"]);
+	return { acknowledgedAt: acknowledgedAt === null ? null : UtcMs.parse(acknowledgedAt) };
+}
+
+const LATENESS: readonly unknown[] = [900, 3600, 14_400, 86_400];
+const HOLDS: readonly unknown[] = ["skew", "clock", "read", "account", "preflight", "data"];
+const LOCAL_WALL_TIME = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}[+-][0-9]{2}:[0-9]{2}$/;
+// The hub replaces these; in a destination they could forge a line or reorder what is shown.
+const MISLEADING = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
+
+function scheduledSend(value: unknown): ApiScheduledSend {
+	const send = fields(value, ["accountMode", "hold", "inConversation", "item", "summary"]);
+	const item = OutboxItem.parse(send.item);
+	const summary = fields(send.summary, [
+		"accountId",
+		"alias",
+		"deliverBy",
+		"destination",
+		"destinationTruncated",
+		"moreRecipients",
+		"outboxId",
+		"schedule",
+	]);
+	const { destination, moreRecipients } = summary;
+	const schedule = fields(summary.schedule, [
+		"holdIfNewInbound",
+		"kind",
+		"latenessSec",
+		"localWallTime",
+		"notBefore",
+		"zone",
+	]);
+	// Both halves describe one frozen item, so they have to agree on its id, account and window.
+	if (
+		typeof send.inConversation !== "boolean" ||
+		(send.accountMode !== "full" && send.accountMode !== "read_only") ||
+		summary.outboxId !== item.id ||
+		summary.accountId !== item.accountId ||
+		schedule.kind !== "at" ||
+		item.notBefore === null ||
+		schedule.notBefore !== item.notBefore ||
+		!LATENESS.includes(schedule.latenessSec) ||
+		summary.deliverBy !== item.notBefore + Number(schedule.latenessSec) * 1000 ||
+		summary.deliverBy !== item.deliverBy ||
+		typeof schedule.holdIfNewInbound !== "boolean" ||
+		typeof schedule.localWallTime !== "string" ||
+		!LOCAL_WALL_TIME.test(schedule.localWallTime) ||
+		typeof destination !== "string" ||
+		!destination.isWellFormed() ||
+		encoder.encode(destination).byteLength > 512 ||
+		MISLEADING.test(destination) ||
+		typeof summary.destinationTruncated !== "boolean" ||
+		!Number.isInteger(moreRecipients) ||
+		Number(moreRecipients) < 0 ||
+		Number(moreRecipients) > 299
+	)
+		return fail("CLIENT_INVALID_RESPONSE");
+	Alias.parse(summary.alias);
+	IanaZone.parse(schedule.zone);
+	let hold: Record<string, unknown> | null = null;
+	if (send.hold !== null) {
+		hold = { ...fields(send.hold, ["kind", "since"]) };
+		if (!HOLDS.includes(hold.kind)) return fail("CLIENT_INVALID_RESPONSE");
+		UtcMs.parse(hold.since);
+	}
+	return {
+		item,
+		summary: { ...summary, schedule: { ...schedule } },
+		inConversation: send.inConversation,
+		accountMode: send.accountMode,
+		hold,
+	} as ApiScheduledSend;
+}
+
+function scheduledSendPage(value: unknown): ApiScheduledSendPage {
+	const page = fields(value, ["holdsKnown", "nextId", "scheduling", "sends"]);
+	const scheduling = fields(page.scheduling, ["mode", "scheduler", "syncPaused"]);
+	if (
+		typeof page.holdsKnown !== "boolean" ||
+		(scheduling.mode !== "sidecar" && scheduling.mode !== "service") ||
+		(scheduling.scheduler !== "running" && scheduling.scheduler !== "unavailable") ||
+		typeof scheduling.syncPaused !== "boolean" ||
+		!Array.isArray(page.sends) ||
+		page.sends.length > 50
+	)
+		return fail("CLIENT_INVALID_RESPONSE");
+	return {
+		holdsKnown: page.holdsKnown,
+		nextId: page.nextId === null ? null : Ulid.parse(page.nextId),
+		scheduling: { ...scheduling },
+		sends: page.sends.map((row: unknown) => scheduledSend(row)),
+	} as ApiScheduledSendPage;
+}
+
+const CANCELLABLE: readonly OutboxState[] = ["PENDING_APPROVAL", "APPROVED", "SCHEDULED"];
+
+function cancelResult(value: unknown, requestedId: string): ApiOutboxCancelResult {
+	const { outboxId, outcome, ...row } = fields(value, [
+		"outboxId",
+		"outcome",
+		"state",
+		"stateReason",
+	]);
+	const state = OutboxState.parse(row.state);
+	const stateReason = row.stateReason === null ? null : StateReason.parse(row.stateReason);
+	if (
+		outboxId !== requestedId ||
+		(outcome === "cancelled"
+			? state !== "CANCELLED"
+			: outcome !== "unchanged" || CANCELLABLE.includes(state)) ||
+		(state === "NEEDS_REAPPROVAL") !== (stateReason !== null)
+	)
+		return fail("CLIENT_INVALID_RESPONSE");
+	return {
+		outboxId: requestedId,
+		outcome: outcome as "cancelled" | "unchanged",
+		state,
+		stateReason,
+	};
+}
+
 function apiError(value: unknown, status: number, allowNotFound: boolean): ApiClientErrorCode {
 	try {
 		const expected =
@@ -188,7 +327,7 @@ function apiError(value: unknown, status: number, allowNotFound: boolean): ApiCl
 	}
 }
 
-/** Four document-backed operations; configuration and returned entities confer no authority. */
+/** Document-backed operations; configuration and returned entities confer no authority. */
 export function createApiClient(options: ApiClientOptions): ApiClient {
 	let base: URL;
 	let transport: ApiTransport;
@@ -397,6 +536,58 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 					...(signal === undefined ? {} : { signal }),
 					...(id === null ? {} : { params: { query: { afterId: id } } }),
 				}),
+			);
+		},
+		getSchedulingNotice(callOptions?: ApiCallOptions): Promise<ApiSchedulingNotice> {
+			return request(SCHEDULING_BYTES, schedulingNotice, false, callOptions, (client, signal) =>
+				client.GET("/api/v1/scheduling/notice", { ...(signal === undefined ? {} : { signal }) }),
+			);
+		},
+		acknowledgeSchedulingNotice(callOptions?: ApiCallOptions): Promise<ApiSchedulingNotice> {
+			return request(
+				SCHEDULING_BYTES,
+				(value) => {
+					const notice = schedulingNotice(value);
+					return notice.acknowledgedAt === null ? fail("CLIENT_INVALID_RESPONSE") : notice;
+				},
+				false,
+				callOptions,
+				(client, signal) =>
+					client.PUT("/api/v1/scheduling/notice", { ...(signal === undefined ? {} : { signal }) }),
+			);
+		},
+		async pageScheduledSends(
+			afterId: string | null = null,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiScheduledSendPage> {
+			const id = afterId === null ? null : identifier(afterId, "CLIENT_INVALID_REQUEST");
+			return request(
+				SCHEDULED_SENDS_BYTES,
+				scheduledSendPage,
+				false,
+				callOptions,
+				(client, signal) =>
+					client.GET("/api/v1/scheduling/outbox", {
+						...(signal === undefined ? {} : { signal }),
+						...(id === null ? {} : { params: { query: { afterId: id } } }),
+					}),
+			);
+		},
+		async cancelOutboxItem(
+			outboxId: string,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiOutboxCancelResult> {
+			const id = identifier(outboxId, "CLIENT_INVALID_REQUEST");
+			return request(
+				SCHEDULING_BYTES,
+				(value) => cancelResult(value, id),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.POST("/api/v1/scheduling/outbox/{outboxId}/cancel", {
+						...(signal === undefined ? {} : { signal }),
+						params: { path: { outboxId: id } },
+					}),
 			);
 		},
 	});
