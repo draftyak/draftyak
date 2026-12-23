@@ -4,12 +4,41 @@ This tool inspects staged release files without changing them, building, publish
 
 ```text
 node tools/release-guard/src/cli.ts --manifest <release.json> --root <staged-root> --repo <repository-root> --scope artifacts
+node tools/release-guard/src/cli.ts --manifest <release.json> --root <staged-root> --repo <repository-root> --scope desktop
 node tools/release-guard/src/cli.ts --manifest <release.json> --root <staged-root> --repo <repository-root> --scope full --json
 ```
 
 The root `guard:release` script forwards the same arguments. A leading `--` is accepted. No arguments prints usage and exits 2; missing or malformed inputs never count as a successful release. Exit 0 means the selected scope passed, 1 means findings, and 2 means a CLI or input-read error. `--help` exits 0 without running checks.
 
 `artifacts` checks supplied files. It does **not** claim release readiness. The default `full` scope also requires the entire publish set and release inputs, and reports the unfinished product inspectors below as failures. Full scope cannot pass until those inspectors are implemented. No manifest switch or asserted security boolean suppresses them.
+
+## Desktop scope
+
+`desktop` judges a release that ships only installers. One manifest covers one target, because the Node probe and the schedule comparison run only on the matching host; run it once on each system. The staged root holds the tree that ships, with the installer, notices and SBOM beside it: the output of `tools/bundle-hub`, the five plugin archives, and the `release.manifest.json` and `release.signature` that `tools/native-app-release` makes for them.
+
+| Target | Installer | Native build |
+| --- | --- | --- |
+| `win`/`x64` | `.exe` | `native/prebuilds/win32-x64.node` |
+| `darwin`/`arm64` | `.dmg` | `native/prebuilds/darwin-arm64.node` |
+| `linux`/`x64` | `.deb` | `native/prebuilds/linux-x64.node` |
+
+It requires:
+
+- an empty `npm` list. The plugin archives ship inside the installer and do not belong there;
+- exactly one nonempty installer of the target's type, outside `hub/`, `cli/` and `native/`. Any other `.exe`, `.dmg` or `.deb` counts as a second installer, except the recorded Node;
+- exactly one Node record, for the same target, authenticated and compared as in full scope;
+- a root `bundle.json` with the release version and the same target, and no `desktop-snapshot` profile;
+- the release version in `apps/cli`, `apps/hub`, `apps/app` and the Tauri configuration, and notices with their SBOM.
+
+`src/checks/pilot-surfaces.ts` compares the tree with its signed release. Every file that `release.manifest.json` lists must be staged with that size and digest. The five plugin archives it names are the only archives allowed, and the files packed in them are judged like staged ones.
+
+Each of the five first-party plugins is staged twice: as a folder in `hub/plugins`, and as the signed archive the hub installs it from. `hub/plugins` holds nothing else except the hub's own registry migration. Both copies need a `package.json` that names `@draftyak/<id>` and a `draftyak.plugin.json` that is valid and within the hub's install policy: the plugin's own kind and network profile, no template send and no secret URL. An archive must also match its signed integrity, version and entry file, and its manifest must use the unscoped id.
+
+The check also refuses what the pilot postponed: tool plugins, other runtimes, Python files, ical.js, MCP bundles, passive views, mobile packages, other installer types, updater files and every native build except the target's.
+
+It reads file names, plugin manifests and `package.json` files. It cannot see code compiled into the hub or packed inside the installer. It holds no release key, so it checks only that a signature is there. It does not report a staged file that `release.manifest.json` leaves out, because the installer, notices and SBOM are such files. The hub refuses more when it installs an archive, such as install scripts, dependencies and native libraries.
+
+The unfinished inspectors below, except the Docker one, are reported as failures here too, so this scope cannot pass yet. When it does, a pass is still not approval to publish.
 
 ## Manifest contract
 
@@ -55,15 +84,15 @@ Run against owner-controlled, quiescent directories. The guard is not an OS sand
 
 ## Inspections implemented
 
-- **npm:** Each `npm` entry is `{ "path": "draftyak-0.1.0.tgz", "workspace": "apps/cli" }`. The guard decompresses the actual archive, validates ustar headers, checks entry paths and types, and reads `package/package.json`. It compares the name and version to the allowed source workspace. Private packages, unknown names, duplicated publications, mismatched workspaces and unlisted `.tgz` files fail. Link, device, PAX and GNU-extension entries fail rather than being partially understood. Package-root and bundled-dependency `binding.gyp` and all install lifecycle hooks (`preinstall`, `install`, `postinstall`, `prepublish`, `preprepare`, `prepare`, `postprepare`) are refused. No archive is extracted or executed.
-- **Versions:** Existing CLI, hub and app package versions must equal `version`. The Tauri configuration version is checked where present. Full scope requires all of them. Docker image version inspection remains a full-scope failure.
+- **npm:** Each `npm` entry is `{ "path": "draftyak-0.1.0.tgz", "workspace": "apps/cli" }`. The guard decompresses the actual archive, validates ustar headers, checks entry paths and types, and reads `package/package.json`. It compares the name and version to the allowed source workspace. Private packages, unknown names, duplicated publications, mismatched workspaces and unlisted `.tgz` files fail; desktop scope judges `.tgz` files by the signed release instead. Link, device, PAX and GNU-extension entries fail rather than being partially understood. Package-root and bundled-dependency `binding.gyp` and all install lifecycle hooks (`preinstall`, `install`, `postinstall`, `prepublish`, `preprepare`, `prepare`, `postprepare`) are refused. No archive is extracted or executed.
+- **Versions:** Existing CLI, hub and app package versions must equal `version`. The Tauri configuration version is checked where present. Desktop and full scope require all of them. Docker image version inspection remains a full-scope failure.
 - **Node:** The Node record must refer to an inventoried file and declare the repository's `tools/fetch-node/versions.json` bundled pin. A matching manifest hash alone always leaves a runtime failure. Optional `nodeSource` supplies the local cache version directory and exact `platform` (`win`, `linux`, `darwin`) and `arch` (`x64`, `arm64`). The guard verifies `SHASUMS256.txt.sig` against the repository's official Node keys using the existing `fetch-node` verifier, derives the archive checksum from those authenticated sums, checks the local archive and reads its Node binary. The staged candidate must match those authenticated bytes, its digest and its length. Only then does a byte-identical authenticated copy run with fixed `--disable-sigusr1` arguments in a private empty directory and a clean environment. The probe checks its actual version, Temporal and the retained flag, with a 10-second timeout. Cross-target runtime probes require a matching host. No externally asserted signer, verification boolean or probe-result JSON is accepted as proof.
 - **Python:** Postponed, with no manifest field. A `runtime` field, a Python workspace, a wheel or a `runtime-python` path is refused, and so is an npm archive that contains or depends on the Python runtime.
 - **Notices:** `notices.sbom` must contain a nonempty CycloneDX component list with unique `bom-ref`, name, version and license metadata. `THIRD_PARTY_NOTICES` must contain one exact line `Component: <bom-ref>` for each component and no unmatched component markers. This checks declared coverage and detects gaps between these two files. It does not establish that the SBOM contains every bundled dependency, that license text is legally sufficient, or that MPL source/tag and byte-preservation requirements hold.
 
 ## Native schedule comparison
 
-`src/schedule.ts` exports `inspectScheduleEquivalence({ repo, root, nativeArtifact, node, nodeSource })`. It builds a small oracle from the reviewed product sources. Full scope runs it for a Node record of the host's own target and accepts no claimed result as a waiver. `repo` must be a source directory within this worktree, such as a reviewed committed snapshot under `.cache/product`. `root` contains the staged native application and Node. `nativeArtifact` and `node` use the measured file records above; `node` also declares its exact version. `nodeSource` uses the same independently authenticated official archive cache as the ordinary Node inspector.
+`src/schedule.ts` exports `inspectScheduleEquivalence({ repo, root, nativeArtifact, node, nodeSource })`. It builds a small oracle from the reviewed product sources. Desktop and full scope run it for a Node record of the host's own target and accept no claimed result as a waiver. `repo` must be a source directory within this worktree, such as a reviewed committed snapshot under `.cache/product`. `root` contains the staged native application and Node. `nativeArtifact` and `node` use the measured file records above; `node` also declares its exact version. `nodeSource` uses the same independently authenticated official archive cache as the ordinary Node inspector.
 
 The stored manifest is inert `native-oracle/Cargo.toml.template`. The driver measures that filename and materializes its unchanged bytes as `Cargo.toml` only inside the generated private workspace. The repository template is not an untested executable Cargo workspace and receives no CI-policy exemption.
 
@@ -136,9 +165,9 @@ Full scope requires all 18 names below, with these source paths. There are no pr
 
 In particular, the hub, desktop/mobile client application, MCP Apps, Python packages, private commercial fakes, tools and spike packages are not npm publications. `@draftyak/fakes` is explicitly public in the approved plan; `@draftyak/fake-commercial` is not.
 
-## Full release prerequisites still missing
+## Release prerequisites still missing
 
-These checks deliberately fail in full scope. Product artifacts and real inspectors must replace them; adding a manifest value such as `mockStoreAbsent: true` is not evidence.
+These checks deliberately fail in full scope, and all but the Docker one in desktop scope. Product artifacts and real inspectors must replace them; adding a manifest value such as `mockStoreAbsent: true` is not evidence.
 
 - Inspect native build features to rule out e2e auto-confirm, mock stores and conformance profiles, then run a negative test showing compiled refusal of `key_class=dev`.
 - Inspect the built Docker image, including its Node/Temporal, launch argv and version. A host Node probe does not test a container.
@@ -153,6 +182,7 @@ Installer/upgrade behavior, native key-store functionality, device pairing, Dock
 ```text
 pnpm --filter @draftyak/release-guard typecheck
 pnpm --filter @draftyak/release-guard test
+pnpm --filter @draftyak/release-guard build
 pnpm --filter @draftyak/release-guard test:heavy
 ```
 
