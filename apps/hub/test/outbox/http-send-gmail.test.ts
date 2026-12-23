@@ -15,6 +15,7 @@ import type {
 	CredentialVault,
 } from "../../src/credentials/vault.ts";
 import type { TimerClock } from "../../src/kernel/clock.ts";
+import { MAX_GMAIL_RECEIPT_METADATA_BYTES } from "../../src/outbox/gmail-receipt.ts";
 import type {
 	NativeHttpSendTransport,
 	PendingNativeSendClassification,
@@ -309,14 +310,14 @@ async function fixture() {
 }
 
 const literalMessageId = "literal different\r\n folded Message-ID value";
-function metadata(providerId = "DYTEST-message"): string {
+function metadata(providerId = "DYTEST-message", messageId = literalMessageId): string {
 	return JSON.stringify({
 		id: providerId,
 		threadId: "DYTEST-thread",
 		internalDate: "1800000000000",
 		labelIds: ["SENT", "DYTEST-label"],
 		sizeEstimate: 321,
-		payload: { headers: [{ name: "Message-ID", value: literalMessageId }] },
+		payload: { headers: [{ name: "Message-ID", value: messageId }] },
 	});
 }
 function pending(handle: ReturnType<typeof http.consumeNativeSendObservation>) {
@@ -438,6 +439,57 @@ describe("native Gmail receipt completion", () => {
 			const result = await http.completeNativeGmailSendClassification(observation.pending);
 			expect(result.attempt.state).toBe("UNKNOWN");
 			expect(result.receipt).toBeUndefined();
+			expect(upstream.observed.map((request) => request.method)).toEqual(["POST", "GET"]);
+		});
+	});
+	it.each<[string, (response: ServerResponse, secret: string, caller: AbortController) => void]>([
+		[
+			"the access token split across body chunks",
+			(response, secret) => {
+				const body = metadata("DYTEST-message", secret),
+					cut = body.indexOf(secret) + Math.floor(secret.length / 2);
+				// Node joins writes from the same tick into one chunk.
+				response.write(body.slice(0, cut), () => response.end(body.slice(cut)));
+			},
+		],
+		[
+			"the access token in a header",
+			(response, secret) => response.setHeader("x-echo", secret).end(metadata()),
+		],
+		["an error status", (response) => response.writeHead(500).end(metadata())],
+		["a redirect", (response) => response.writeHead(302, { location: "/" }).end(metadata())],
+		[
+			"a content encoding",
+			(response) => response.setHeader("content-encoding", "gzip").end(metadata()),
+		],
+		[
+			"an unfinished body over the size limit",
+			(response) => response.write(metadata().padEnd(MAX_GMAIL_RECEIPT_METADATA_BYTES + 1)),
+		],
+		[
+			"the caller aborting before the answer",
+			(response, _secret, caller) => {
+				caller.abort();
+				response.end(metadata());
+			},
+		],
+	])("stores no receipt from an otherwise valid READ with %s", async (_, answer) => {
+		const caller = new AbortController(),
+			f = await fixture(),
+			upstream = await f.server({
+				get: (_request, response) => answer(response, f.secret, caller),
+			}),
+			transport = f.transport();
+		await hooksModule.withNetworkTestHooks(upstream.hooks, async () => {
+			const observation = pending(
+				http.consumeNativeSendObservation(await transport.send(f.redemption, caller.signal)),
+			);
+			const result = await http.completeNativeGmailSendClassification(observation.pending);
+			expect(result.attempt.state).toBe("UNKNOWN");
+			expect(result.receipt).toBeUndefined();
+			const stored = f.ledger.getGmailSend(f.input.outboxId);
+			expect(stored).toStrictEqual(result);
+			expect(JSON.stringify([result, stored])).not.toContain(f.secret);
 			expect(upstream.observed.map((request) => request.method)).toEqual(["POST", "GET"]);
 		});
 	});
