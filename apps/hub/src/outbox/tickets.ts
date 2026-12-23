@@ -10,7 +10,7 @@ import type { AuditChain } from "../audit/chain.ts";
 import { type CredentialBinding, CredentialVault } from "../credentials/vault.ts";
 import { type Clock, systemClock } from "../kernel/clock.ts";
 import type { MasterKey } from "../kernel/master-key.ts";
-import type { HubStore, SqlTransaction } from "../store/store.ts";
+import type { HubStore, SqlReader, SqlTransaction } from "../store/store.ts";
 import type { NativeGmailSendReceiptData } from "./gmail-receipt.ts";
 import {
 	attemptView,
@@ -71,14 +71,18 @@ const coordinators = new WeakMap<HubStore, Coordinator>();
 const stateFromStorage = SendTicketStorage.prototype.find;
 const receiptApply = Reflect.apply;
 const receiptStorage = Object.freeze({
+	read: SendTicketStorage.prototype.read,
 	write: SendTicketStorage.prototype.write,
 	find: SendTicketStorage.prototype.find,
 	payload: SendTicketStorage.prototype.payload,
 	receipt: SendTicketStorage.prototype.gmailReceipt,
 	complete: SendTicketStorage.prototype.completeGmailSendInTransaction,
 });
-export interface CompletedNativeGmailSend {
+export interface NativeGmailSendCompletion {
 	readonly attempt: SendAttempt;
+	readonly receipt?: NativeGmailSendReceiptData;
+}
+export interface CompletedNativeGmailSend extends NativeGmailSendCompletion {
 	readonly receipt: NativeGmailSendReceiptData;
 }
 function presented(input: unknown): { id?: string; ticket?: unknown; request?: TicketedRequest } {
@@ -457,6 +461,21 @@ export class SendTicketLedger {
 				const row = this.#storage.find(tx, "outbox_id", outboxId);
 				return row ? attemptView(row) : undefined;
 			});
+		} catch {
+			throw unavailable();
+		}
+	}
+	/** Stored outcome after the original completion is gone; a missing receipt never means unsent. */
+	getGmailSend(outboxId: string): NativeGmailSendCompletion | undefined {
+		try {
+			return receiptApply(receiptStorage.read, this.#storage, [
+				(tx: SqlReader) => {
+					const row = receiptApply(receiptStorage.find, this.#storage, [tx, "outbox_id", outboxId]);
+					if (!row) return undefined;
+					const receipt = receiptApply(receiptStorage.receipt, this.#storage, [tx, row]);
+					return Object.freeze({ attempt: attemptView(row), ...(receipt ? { receipt } : {}) });
+				},
+			]);
 		} catch {
 			throw unavailable();
 		}

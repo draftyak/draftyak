@@ -25,6 +25,7 @@ import { decodeGmailSendCandidate, decodeGmailSendReceipt } from "./gmail-send-d
 import type { SendAttempt } from "./ticket-storage.ts";
 import {
 	type NativeDispatchRequest,
+	type NativeGmailSendCompletion,
 	type SendDispatch,
 	type SendRedemption,
 	SendTicketLedger,
@@ -66,10 +67,6 @@ interface ActualResponse {
 	status: number;
 	headers: HeaderList;
 	body: Buffer;
-}
-export interface NativeGmailSendCompletion {
-	readonly attempt: SendAttempt;
-	readonly receipt?: NativeGmailSendReceiptData;
 }
 interface PendingState {
 	readonly response: ActualResponse;
