@@ -1,0 +1,209 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://draftyak.com/spec/schemas/listener-v1.schema.json",
+  "anyOf": [
+    {
+      "type": "object",
+      "properties": {
+        "leaseMs": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 600000
+        },
+        "listener": {
+          "$ref": "#/$defs/draftyak.listener-v1.ListenerRef"
+        },
+        "predecessor": {
+          "$ref": "#/$defs/draftyak.listener-v1.ListenerRef"
+        },
+        "adoptSockets": {
+          "minItems": 1,
+          "maxItems": 64,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "listener": {
+                "$ref": "#/$defs/draftyak.listener-v1.ListenerRef"
+              },
+              "socketId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[!-~]+$(?![\\s\\S])"
+              }
+            },
+            "required": [
+              "listener",
+              "socketId"
+            ],
+            "additionalProperties": false
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "leaseMs",
+        "listener"
+      ],
+      "additionalProperties": false,
+      "title": "ListenerListenRequest"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "leaseMs": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 600000
+        },
+        "listener": {
+          "$ref": "#/$defs/draftyak.listener-v1.ListenerRef"
+        },
+        "adoptSockets": {
+          "minItems": 1,
+          "maxItems": 64,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "listener": {
+                "$ref": "#/$defs/draftyak.listener-v1.ListenerRef"
+              },
+              "socketId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[!-~]+$(?![\\s\\S])"
+              }
+            },
+            "required": [
+              "listener",
+              "socketId"
+            ],
+            "additionalProperties": false
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "leaseMs",
+        "listener"
+      ],
+      "additionalProperties": false,
+      "title": "ListenerListenResult"
+    },
+    {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "controlId": {
+              "type": "string",
+              "minLength": 43,
+              "maxLength": 43,
+              "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$(?![\\s\\S])",
+              "description": "32 fresh random bytes as canonical unpadded base64url."
+            },
+            "status": {
+              "type": "string",
+              "const": "active"
+            },
+            "adoptedSocketIds": {
+              "minItems": 1,
+              "maxItems": 64,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[!-~]+$(?![\\s\\S])"
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "controlId",
+            "status"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "controlId": {
+              "type": "string",
+              "minLength": 43,
+              "maxLength": 43,
+              "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$(?![\\s\\S])",
+              "description": "32 fresh random bytes as canonical unpadded base64url."
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "refused",
+                "retired"
+              ]
+            }
+          },
+          "required": [
+            "controlId",
+            "status"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "title": "ListenerDisposition"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "controlId": {
+          "type": "string",
+          "minLength": 43,
+          "maxLength": 43,
+          "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$(?![\\s\\S])",
+          "description": "32 fresh random bytes as canonical unpadded base64url."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "refused",
+            "retired"
+          ]
+        }
+      },
+      "required": [
+        "controlId",
+        "status"
+      ],
+      "additionalProperties": false,
+      "title": "ListenerAck"
+    }
+  ],
+  "$defs": {
+    "draftyak.listener-v1.ListenerRef": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 43,
+          "maxLength": 43,
+          "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$(?![\\s\\S])",
+          "description": "32 fresh random bytes as canonical unpadded base64url."
+        }
+      },
+      "required": [
+        "version",
+        "id"
+      ],
+      "additionalProperties": false,
+      "description": "Names one listener. Only the parent issues it, and never twice."
+    }
+  }
+}
