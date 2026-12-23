@@ -39,6 +39,10 @@ const assets = [
 		"store/migrations/core/0002_native_runtime_state.sql",
 	],
 	["identity/devices-migrations/0001_devices.sql", "devices-migrations/0001_devices.sql"],
+	[
+		"identity/devices-migrations/0002_device_listeners.sql",
+		"devices-migrations/0002_device_listeners.sql",
+	],
 	["jobs/jobs-migrations/0001_jobs.sql", "jobs-migrations/0001_jobs.sql"],
 	["events/events-migrations/0001_events.sql", "events-migrations/0001_events.sql"],
 	["drafts/migrations/0001_native_revisions.sql", "drafts/migrations/0001_native_revisions.sql"],
@@ -274,7 +278,7 @@ function compiled(mode: "healthy" | "missing-asset" | "invalid-sql" | "refused-s
 			path.join(import.meta.dirname, "fixtures/compiled-native-storage-core2.mjs"),
 			path.join(stage, "fixture.mjs"),
 		);
-		expect(assets).toHaveLength(24);
+		expect(assets).toHaveLength(25);
 		for (const [source, built] of assets) {
 			const file = path.join(hub, "dist", built);
 			const original = path.join(hub, "src", source);

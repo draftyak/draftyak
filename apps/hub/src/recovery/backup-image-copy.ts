@@ -70,6 +70,8 @@ const tables: readonly Table[] = [
 	),
 	table("native_backup_challenges", challengeColumns),
 	table("native_runtime_settings", "singleton,sync_paused", "singleton"),
+	table("device_listener_binds", "id,epoch,address,port,added_at"),
+	table("device_listener_advertised", "singleton,epoch,addresses,set_at", "singleton"),
 	..."audit,core,devices,jobs,events,revisions,credentials,tickets,accounts,pluginregistry,outbox,challenges,verifier,admin,adminchallenges,backup,backupops,backupchallenges"
 		.split(",")
 		.flatMap((name) => [
