@@ -173,6 +173,61 @@ it("checks canonical descriptions and schemas rather than only channel tool name
 	});
 });
 
+it.each([
+	["the expected bytes", "DYTEST raw mail", "DYTEST raw mail", true],
+	["other bytes", "DYTEST raw mail!", "DYTEST raw mail", false],
+	["a reference the hub doesn't hold", undefined, "DYTEST raw mail", false],
+] as const)(
+	"compares mail the hub stored by its bytes: %s",
+	async (_label, held, wanted, passes) => {
+		const create = factory.createMockHub;
+		let ref = "00000000000000000000000999";
+		vi.spyOn(factory, "createMockHub").mockImplementation((input) => {
+			const hub = create(input);
+			if (held !== undefined) ref = hub.host.putBlob(new TextEncoder().encode(held)).ref;
+			return hub;
+		});
+		const mail = {
+			kind: "email.message" as const,
+			providerId: "DYTEST-mail",
+			threadId: "DYTEST-thread",
+			internalDate: 1_800_000_000_000,
+			labelIds: ["SENT"],
+		};
+		const expected = { ...mail, raw: { base64: Buffer.from(wanted).toString("base64url") } };
+		const plugin = contractChannel({
+			replace: {
+				channel_body_fetch: async () => ({ message: { ...mail, raw: { ref } } }),
+				channel_send_reconcile: async () => ({
+					candidates: [{ ...mail, raw: { ref } }],
+					complete: true,
+				}),
+			},
+		});
+		const fixtures = (): ChannelContractFixture => {
+			const base = contractFixtures();
+			return {
+				...base,
+				body: { ...base.body, expected },
+				send: {
+					...base.send,
+					reconcile: {
+						...base.send.reconcile,
+						expected: { candidates: [expected], complete: true },
+					},
+				},
+			};
+		};
+		const outcome = (code: string) => (passes ? { status: "pass" } : { status: "fail", code });
+		expect(await checkChannelBody({ ...options(plugin), fixtures })).toEqual(
+			outcome("CHANNEL_BODY_MISMATCH"),
+		);
+		expect(await checkChannelReconcile({ ...options(plugin), fixtures })).toEqual(
+			outcome("CHANNEL_RECONCILE_MISMATCH"),
+		);
+	},
+);
+
 it("fails a schema-valid sync that silently drops the expected provider changes", async () => {
 	const plugin = contractChannel({
 		replace: { channel_sync: async () => ({ changes: [], cursor: "DYTEST-cursor", more: false }) },
