@@ -1,7 +1,5 @@
 import "reflect-metadata";
 import {
-	createCipheriv,
-	createDecipheriv,
 	createHash,
 	createPrivateKey,
 	createPublicKey,
@@ -21,6 +19,7 @@ import {
 	SubjectAlternativeNameExtension,
 	X509CertificateGenerator,
 } from "@peculiar/x509";
+import { unwrapKey, wrapKey } from "../kernel/key-wrapping.ts";
 import { MasterKey } from "../kernel/master-key.ts";
 import { HubStore, type SqlReader, type SqlTransaction } from "../store/store.ts";
 
@@ -57,29 +56,14 @@ const aad = (use: KeyUse): Buffer => Buffer.from(`draftyak/v1/hub-key/${use}`);
 function wrap(privateKey: KeyObject, key: Buffer, use: KeyUse): Buffer {
 	const plain = privateKey.export({ format: "der", type: "pkcs8" });
 	try {
-		const iv = randomBytes(12);
-		const cipher = createCipheriv("aes-256-gcm", key, iv);
-		cipher.setAAD(aad(use));
-		const ciphertext = Buffer.concat([cipher.update(plain), cipher.final()]);
-		return Buffer.concat([Buffer.from([1]), iv, cipher.getAuthTag(), ciphertext]);
+		return wrapKey(plain, key, aad(use));
 	} finally {
 		plain.fill(0);
 	}
 }
 function unwrap(saved: Uint8Array, key: Buffer, use: KeyUse): KeyObject {
-	const bytes = Buffer.from(saved);
-	if (bytes.length < 30 || bytes.length > 4096 || bytes[0] !== 1)
-		throw new Error("Invalid wrapped hub key");
-	const decipher = createDecipheriv("aes-256-gcm", key, bytes.subarray(1, 13));
-	decipher.setAAD(aad(use));
-	decipher.setAuthTag(bytes.subarray(13, 29));
-	let first: Buffer | undefined;
-	let last: Buffer | undefined;
-	let plain: Buffer | undefined;
+	const plain = unwrapKey(saved, key, aad(use));
 	try {
-		first = decipher.update(bytes.subarray(29));
-		last = decipher.final();
-		plain = Buffer.concat([first, last]);
 		const privateKey = createPrivateKey({ key: plain, format: "der", type: "pkcs8" });
 		if (
 			privateKey.asymmetricKeyType !== "ec" ||
@@ -88,9 +72,7 @@ function unwrap(saved: Uint8Array, key: Buffer, use: KeyUse): KeyObject {
 			throw new Error("Invalid hub key algorithm");
 		return privateKey;
 	} finally {
-		first?.fill(0);
-		last?.fill(0);
-		plain?.fill(0);
+		plain.fill(0);
 	}
 }
 
