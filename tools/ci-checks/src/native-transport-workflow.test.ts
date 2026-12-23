@@ -63,6 +63,8 @@ describe("required native transport workflow controls", () => {
 			"spikes",
 			"heavy",
 			"windows",
+			"windows-tests",
+			"windows-hub-tests",
 			"macos",
 		]);
 		expect(workflow.jobs.macos?.["runs-on"]).toBe("macos-15");
@@ -102,8 +104,8 @@ describe("required native transport workflow controls", () => {
 		expect(
 			check(
 				source.replace(
-					"needs: [changes, cheap, full, spikes, heavy, windows, macos]",
-					"needs: [changes, cheap, full, spikes, heavy, windows]",
+					"needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-hub-tests, macos]",
+					"needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-hub-tests]",
 				),
 			).join("\n"),
 		).toContain("required job execution controls");
