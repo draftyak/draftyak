@@ -104,8 +104,8 @@ export function completeGmailPolling(
 				},
 				options,
 			);
-			cursorExpired =
-				error.code === "CURSOR_EXPIRED" && plan.kind === "stop" && plan.reason === "non-retryable";
+			// An exhausted attempt limit stops polling but must not hide the resync signal.
+			cursorExpired = error.code === "CURSOR_EXPIRED" && plan.kind === "stop";
 			// Policy stops remain cadence policy-stop unless its own deadline or
 			// latch wins. Do not fabricate a clock observation to force a reason.
 			plannedOutcome =

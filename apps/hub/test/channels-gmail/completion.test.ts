@@ -209,10 +209,29 @@ describe("Gmail polling completion DATA", () => {
 		},
 	);
 
+	it.each([
+		["the default attempt limit", running(8), undefined],
+		["a limit of one attempt", running(), { maxAttempts: 1 }],
+	] as const)("retains cursor expiry on the last attempt under %s", (_label, snapshot, options) => {
+		const transition = completeGmailPolling(
+			snapshot,
+			report(snapshot, error("CURSOR_EXPIRED")),
+			options,
+		);
+		expect(transition).toMatchObject({ kind: "update", completionCode: "CURSOR_EXPIRED" });
+		expect(next(transition)).toMatchObject({
+			phase: "stopped",
+			reason: "policy-stop",
+			attempt: snapshot.attempt,
+		});
+		const other = completeGmailPolling(snapshot, report(snapshot, error("TRANSIENT")), options);
+		expect(other).not.toHaveProperty("completionCode");
+		expect(next(other)).toMatchObject({ phase: "stopped", reason: "policy-stop" });
+	});
+
 	it("does not retain cursor expiry when a higher-priority stop wins", () => {
 		const cancelled = next(advanceGmailPolling(running(), { kind: "cancel" }));
 		for (const [snapshot, nowMs, reason] of [
-			[running(8), 40_000, "policy-stop"],
 			[cancelled, 40_000, "cancelled"],
 			[running(1, 30_000, 100_000), 100_000, "deadline"],
 		] as const) {
