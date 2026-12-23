@@ -8,6 +8,7 @@ import {
 	http,
 	type PreparedStandings,
 	prepareStandings,
+	reply,
 	STANDINGS,
 	upgrade,
 } from "./standings.ts";
@@ -41,6 +42,8 @@ async function start(): Promise<PreparedStandings & { readonly port: number }> {
 }
 
 const ID = "01JAZ3W3B6Q8M2V0G5T9K4X7RH";
+const SETTINGS =
+	'{"workingHours":{"days":["mon","wed","fri"],"end":"17:00","start":"09:00"},"zone":"America/Chicago"}';
 // A well-formed request where one answers, and a body only its handler can refuse elsewhere.
 const REQUESTS: Readonly<Record<string, (port: number) => string>> = {
 	bootstrap: (port) => http(port, "POST", "/device/v1/bootstrap", [], '{"pin":"000000"}'),
@@ -51,6 +54,8 @@ const REQUESTS: Readonly<Record<string, (port: number) => string>> = {
 	events: (port) => upgrade(port),
 	claim: (port) => http(port, "POST", "/pair/v1/claim", [], "{}", "keep-alive"),
 	reveal: (port) => http(port, "POST", "/pair/v1/reveal", [], "{}"),
+	putOwnerSettings: (port) => http(port, "PUT", "/api/v1/settings", [], SETTINGS),
+	getAccount: (port) => http(port, "GET", "/api/v1/accounts/not-an-id"),
 };
 const absent = ["403 FORBIDDEN", "403 FORBIDDEN", ...Array(5).fill("404 NOT_FOUND")];
 const forRead = (served: string, refused = "403 FORBIDDEN"): string[] => [
@@ -76,21 +81,23 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	admin: absent,
 	"sync-pause": [...Array(5).fill("403 FORBIDDEN"), "200", "200"],
 	events: forRead("101", "403"),
-	scheduling: absent,
+	scheduling: forRead("200"),
 	"scheduling-outbox": forRead("200"),
 	client: absent,
 	authorize: absent,
 	relay: absent,
 	claim: Array(7).fill("403 PAIR_CLAIM_INVALID"),
 	reveal: Array(7).fill("403 PAIR_WINDOW_CLOSED"),
-	getOwnerSettings: absent,
-	putOwnerSettings: absent,
-	pageAccounts: absent,
-	getAccount: absent,
+	getOwnerSettings: forRead("200"),
+	putOwnerSettings: [...Array(6).fill("403 FORBIDDEN"), "200"],
+	pageAccounts: forRead("200"),
+	getAccount: forRead("400 INVALID_REQUEST"),
 };
 
 it("answers every route by the caller's role, capability, confirmation and epoch over mTLS", async () => {
 	const { port, identities } = await start();
+	const settings = http(port, "PUT", "/api/v1/settings", [], SETTINGS);
+	expect(await answer(port, identities.desktop, settings)).toBe("200");
 	const seen: Record<string, string[]> = {};
 	for (const row of DEVICE_ROUTE_ALLOWLIST) {
 		const bytes = (
@@ -104,6 +111,41 @@ it("answers every route by the caller's role, capability, confirmation and epoch
 		expect(await answer(port, undefined, bytes), row.id).toBe("closed");
 	}
 	expect(seen).toEqual(EXPECTED);
+});
+
+it("serves the owner's settings, accounts and scheduling state to its devices", async () => {
+	const { port, identities } = await start();
+	const { cli, mobile, desktop } = identities;
+	const get = (target: string) => reply(port, cli, http(port, "GET", target));
+	const put = (body: string) =>
+		answer(port, desktop, http(port, "PUT", "/api/v1/settings", [], body));
+	const missing = { status: "404", body: '{"code":"NOT_FOUND"}' };
+	expect(await get("/api/v1/settings")).toEqual(missing);
+	expect(await put(SETTINGS)).toBe("200");
+	for (const body of [
+		"",
+		"not json",
+		SETTINGS.replace("17:00", "25:00"),
+		SETTINGS.replace(/\}$/, ',"extra":1}'),
+		SETTINGS.replace(/\}$/, ',"zone":"America/Chicago"}'),
+		`"${"x".repeat(4096)}"`,
+	])
+		expect(await put(body), body.slice(0, 40)).toBe("400 INVALID_REQUEST");
+	expect(await get("/api/v1/settings")).toEqual({ status: "200", body: SETTINGS });
+	const none = { status: "200", body: '{"accounts":[],"nextId":null}' };
+	expect(await get("/api/v1/accounts")).toEqual(none);
+	expect(await get(`/api/v1/accounts?afterId=${ID}`)).toEqual(none);
+	expect(await get(`/api/v1/accounts/${ID}`)).toEqual(missing);
+	for (const query of ["", "afterId=", "afterId=x", `afterId=${ID}&limit=1`, "access_token=x"])
+		expect((await get(`/api/v1/accounts?${query}`)).status, query).toBe("400");
+	const state = (paused: boolean) => ({
+		status: "200",
+		body: `{"mode":"service","scheduler":"unavailable","syncPaused":${paused}}`,
+	});
+	expect(await get("/device/v1/scheduling")).toEqual(state(false));
+	const pause = http(port, "POST", "/device/v1/sync/pause", [], '{"paused":true}');
+	expect(await answer(port, mobile, pause)).toBe("200");
+	expect(await get("/device/v1/scheduling")).toEqual(state(true));
 });
 
 it("accepts nothing but the client certificate as a credential", async () => {

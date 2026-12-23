@@ -147,16 +147,13 @@ export async function prepareStandings(fixture: SessionFixture): Promise<Prepare
 	}
 }
 
-/**
- * One request on its own TLS 1.3 connection: the status with its error code, `closed` when the
- * listener hung up without an answer, or `no TLS` when the handshake itself failed.
- */
-export function answer(
+/** Everything the listener sends back to one request on its own TLS 1.3 connection. */
+function converse(
 	port: number,
 	identity: FakeDeviceIdentity | undefined,
 	bytes: Uint8Array | string,
 	options: ConnectionOptions = {},
-): Promise<string> {
+): Promise<{ readonly secured: boolean; readonly received: string }> {
 	requireLoopbackNetworkGuard();
 	return new Promise((resolve, reject) => {
 		const socket = connect({
@@ -188,13 +185,34 @@ export function answer(
 		});
 		socket.once("close", () => {
 			clearTimeout(timer);
-			const status = /^HTTP\/1\.1 ([0-9]{3}) /.exec(received)?.[1];
-			const code = /^\{"code":"([A-Z_]+)"\}$/.exec(received.split("\r\n\r\n")[1] ?? "")?.[1];
-			if (status) resolve(code ? `${status} ${code}` : status);
-			else if (received === "") resolve(secured ? "closed" : "no TLS");
-			else reject(new Error("The device listener sent something other than HTTP"));
+			resolve({ secured, received });
 		});
 	});
+}
+
+export interface Reply {
+	readonly status: string;
+	readonly body: string;
+}
+function readReply(received: string): Reply {
+	const split = received.indexOf("\r\n\r\n");
+	const status = /^HTTP\/1\.1 ([0-9]{3}) /.exec(received)?.[1];
+	if (split < 0 || !status) throw new Error("The device listener sent something other than HTTP");
+	return { status, body: received.slice(split + 4) };
+}
+export async function reply(...input: Parameters<typeof converse>): Promise<Reply> {
+	return readReply((await converse(...input)).received);
+}
+/**
+ * The status with its error code, `closed` when the listener hung up without an answer, or
+ * `no TLS` when the handshake itself failed.
+ */
+export async function answer(...input: Parameters<typeof converse>): Promise<string> {
+	const { secured, received } = await converse(...input);
+	if (received === "") return secured ? "closed" : "no TLS";
+	const { status, body } = readReply(received);
+	const code = /^\{"code":"([A-Z_]+)"\}$/.exec(body)?.[1];
+	return code ? `${status} ${code}` : status;
 }
 
 export function http(
@@ -209,7 +227,9 @@ export function http(
 		`${method} ${target} HTTP/1.1`,
 		`Host: 127.0.0.1:${port}`,
 		`Connection: ${connection}`,
-		...(body === "" ? [] : [`Content-Length: ${Buffer.byteLength(body)}`]),
+		...(body === ""
+			? []
+			: ["Content-Type: application/json", `Content-Length: ${Buffer.byteLength(body)}`]),
 		...headers,
 		"",
 		body,

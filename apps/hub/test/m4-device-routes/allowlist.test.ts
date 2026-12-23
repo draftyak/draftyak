@@ -51,17 +51,17 @@ it("lists every route of the device listener with its right, confirmation and st
 		"admin POST /device/v1/admin admin confirmed reserved",
 		"sync-pause POST /device/v1/sync/pause organize confirmed served",
 		"events GET /device/v1/events read confirmed served",
-		"scheduling GET /device/v1/scheduling read confirmed reserved",
+		"scheduling GET /device/v1/scheduling read confirmed served",
 		"scheduling-outbox GET /device/v1/scheduling/outbox read confirmed served",
 		"client POST /device/v1/accounts/gmail/flow/client admin confirmed reserved",
 		"authorize POST /device/v1/accounts/gmail/flow/authorize admin confirmed reserved",
 		"relay POST /device/v1/accounts/gmail/flow/relay admin confirmed reserved",
 		"claim POST /pair/v1/claim - unpaired served",
 		"reveal POST /pair/v1/reveal - unpaired served",
-		"getOwnerSettings GET /api/v1/settings read confirmed reserved",
-		"putOwnerSettings PUT /api/v1/settings admin confirmed reserved",
-		"pageAccounts GET /api/v1/accounts read confirmed reserved",
-		"getAccount GET /api/v1/accounts/{accountId} read confirmed reserved",
+		"getOwnerSettings GET /api/v1/settings read confirmed served",
+		"putOwnerSettings PUT /api/v1/settings admin confirmed served",
+		"pageAccounts GET /api/v1/accounts read confirmed served",
+		"getAccount GET /api/v1/accounts/{accountId} read confirmed served",
 	]);
 	expect([DEVICE_ROUTE_ALLOWLIST, ...DEVICE_ROUTE_ALLOWLIST].every(Object.isFrozen)).toBe(true);
 });
