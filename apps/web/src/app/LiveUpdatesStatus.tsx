@@ -74,25 +74,36 @@ function retryIntent(retry: LiveUpdatesStatusProps["retry"]): void {
 export function LiveUpdatesStatus({ state, retry }: LiveUpdatesStatusProps): ReactElement {
 	const connectionStatus = state.connection.status;
 	const closed = connectionStatus === "closed" || state.refresh.status === "closed";
+	const streaming = !closed && connectionStatus === "streaming";
 	const canRetry =
 		!closed &&
 		(connectionStatus === "waiting" ||
 			connectionStatus === "unavailable" ||
 			state.refresh.status === "unavailable");
 	const connectionStatusElement = useRef<HTMLParagraphElement>(null);
-	const restoreRetryFocus = useRef(false);
-	const retryRef = useCallback((button: HTMLButtonElement | null) => {
-		if (button === null) return;
+	const refreshStatusElement = useRef<HTMLParagraphElement>(null);
+	const restoreFocus = useRef(false);
+	// Counts from when Retry appeared or was last pressed.
+	const streamStayedOpen = useRef(true);
+	// React runs a ref's cleanup before it removes the element, so the element can still have focus.
+	const watchFocus = useCallback((element: HTMLElement | null) => {
+		if (element === null) return;
 		return () => {
-			restoreRetryFocus.current = button.ownerDocument.activeElement === button;
+			if (element.ownerDocument.activeElement === element) restoreFocus.current = true;
 		};
 	}, []);
 	useLayoutEffect(() => {
-		if (canRetry || !restoreRetryFocus.current) return;
-		restoreRetryFocus.current = false;
-		const status = connectionStatusElement.current;
-		if (status && status.ownerDocument.activeElement === status.ownerDocument.body) status.focus();
-	}, [canRetry]);
+		const restore = restoreFocus.current;
+		restoreFocus.current = false;
+		if (!streaming) streamStayedOpen.current = false;
+		if (canRetry) return;
+		const status = streamStayedOpen.current
+			? refreshStatusElement.current
+			: connectionStatusElement.current;
+		streamStayedOpen.current = true;
+		if (restore && status && status.ownerDocument.activeElement === status.ownerDocument.body)
+			status.focus();
+	});
 	if (closed) {
 		return (
 			<section aria-label="Live updates">
@@ -111,11 +122,25 @@ export function LiveUpdatesStatus({ state, retry }: LiveUpdatesStatusProps): Rea
 			>
 				{connectionText(state)}
 			</p>
-			<p role={state.refresh.status === "unavailable" ? "alert" : "status"}>
+			<p
+				ref={(element) => {
+					refreshStatusElement.current = element;
+					return watchFocus(element);
+				}}
+				role={state.refresh.status === "unavailable" ? "alert" : "status"}
+				tabIndex={-1}
+			>
 				{freshnessText(state)}
 			</p>
 			{canRetry && (
-				<button ref={retryRef} type="button" onClick={() => retryIntent(retry)}>
+				<button
+					ref={watchFocus}
+					type="button"
+					onClick={() => {
+						streamStayedOpen.current = streaming;
+						retryIntent(retry);
+					}}
+				>
 					Retry updates
 				</button>
 			)}
