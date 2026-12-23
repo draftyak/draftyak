@@ -33,8 +33,12 @@ import {
 	type SqlTransaction,
 } from "../store/store.ts";
 import type { CandidateEvidence, CandidateRecord, DeviceGrant, DeviceRegistry } from "./devices.ts";
-import { DevicePairingRefusal, type VerifiedCandidate } from "./devices-pairing.ts";
-import type { PinProof, PinService } from "./pin.ts";
+import {
+	claimNamesWindow,
+	DevicePairingRefusal,
+	type VerifiedCandidate,
+} from "./devices-pairing.ts";
+import { PinError, type PinProof, type PinService } from "./pin.ts";
 
 /** Existing wire DATA only; the retained owner never returns a candidate proof or SAS. */
 export interface NativePairingWindows {
@@ -51,6 +55,7 @@ export interface NativePairingWindowsHandle {
 }
 
 const WINDOW_MS = 300_000;
+const MAX_FAILED_CLAIMS = 3;
 const MAX_RECEIPTS = 256;
 const wall = Date.now;
 const mono = performance.now.bind(performance);
@@ -66,6 +71,17 @@ const pairRefused = (code: PairingRefusalCode): never => {
 	refusals.add(error);
 	throw error;
 };
+
+const isRefusal = (error: unknown): boolean =>
+	typeof error === "object" && error !== null && !types.isProxy(error) && refusals.has(error);
+/** An opener learns its own PIN or authority refusal, rebuilt without its origin. */
+function openRefusal(error: unknown): AuthzError | PinError {
+	if (!types.isProxy(error)) {
+		if (error instanceof PinError) return new PinError(error.code);
+		if (error instanceof AuthzError) return new AuthzError(error.code);
+	}
+	return new AuthzError("UNAVAILABLE");
+}
 
 interface Runtime {
 	assertAdmission: typeof import("../lifecycle/session.ts").assertHubSessionAdmission;
@@ -154,6 +170,7 @@ interface WindowFrame {
 	secret?: Buffer;
 	id?: string;
 	pending?: Pending;
+	expiry?: ReturnType<typeof setTimeout>;
 	claimed: boolean;
 	closed: boolean;
 	attempts: number;
@@ -383,6 +400,7 @@ class PairingWindows {
 	}
 	#eraseFrame(frame: WindowFrame): void {
 		frame.closed = true;
+		clearTimeout(frame.expiry);
 		wipe(frame.secret);
 		wipe(frame.pid);
 		wipe(frame.pending?.nh);
@@ -401,7 +419,7 @@ class PairingWindows {
 			frame: WindowFrame | undefined,
 			published = false;
 		let result: PairingWindow | undefined,
-			failed = false,
+			refusal: AuthzError | PinError | undefined,
 			cleanupFailed = false;
 		try {
 			const before = this.#read((db) => principal(this.#approve(db, peer)));
@@ -463,14 +481,17 @@ class PairingWindows {
 			this.#read((db) => this.#approve(db, peer, ready.principal));
 			if (this.#window) this.#eraseFrame(this.#window);
 			this.#window = ready;
+			// The clocks decide when a window closes; this only drops its secrets once it has.
+			ready.expiry = setTimeout(() => this.#eraseFrame(ready), WINDOW_MS);
+			ready.expiry.unref();
 			const at = time();
 			for (const [id, receipt] of this.#receipts)
 				if (receipt.expires <= at.wall) this.#receipts.delete(id);
 			if (this.#receipts.size >= MAX_RECEIPTS) return unavailable();
 			published = true;
 			result = opened;
-		} catch {
-			failed = true;
+		} catch (error) {
+			refusal = openRefusal(error);
 		} finally {
 			this.#openingWindow = false;
 			if (!published && frame)
@@ -499,7 +520,8 @@ class PairingWindows {
 					}
 			}
 		}
-		if (failed || cleanupFailed) return unavailable();
+		if (cleanupFailed) return unavailable();
+		if (refusal) throw refusal;
 		return result ?? unavailable();
 	}
 	#current(db: SqlReader, frame: WindowFrame, candidatePeer?: NativeDevicePeer): Bindings {
@@ -520,27 +542,46 @@ class PairingWindows {
 		this.#approve(db, frame.opener, frame.principal);
 		if (!sameEndpoint(frame.endpoint, b.runtime.endpoint(b.devices, frame.opener)))
 			return unavailable();
-		if (
-			candidatePeer &&
-			!sameEndpoint(frame.endpoint, b.runtime.endpoint(b.devices, candidatePeer))
-		)
-			return unavailable();
+		if (candidatePeer) this.#sameListener(b, frame, candidatePeer);
 		return b;
+	}
+	#sameListener(b: Bindings, frame: WindowFrame, peer: NativeDevicePeer): void {
+		if (!sameEndpoint(frame.endpoint, b.runtime.endpoint(b.devices, peer))) unavailable();
+	}
+	#failedClaim(frame: WindowFrame): void {
+		frame.attempts++;
+		if (frame.attempts >= MAX_FAILED_CLAIMS) this.#eraseFrame(frame);
+	}
+	#chargeInvalidClaim(body: unknown): void {
+		const frame = this.#window;
+		if (!frame?.id || frame.claimed || !claimNamesWindow(body, frame.id)) return;
+		try {
+			this.#read((db) => this.#current(db, frame));
+		} catch {
+			this.#eraseFrame(frame);
+			return;
+		}
+		this.#failedClaim(frame);
 	}
 	#claim(peer: NativeDevicePeer, body: Uint8Array): PairingResult {
 		let claim: PairingClaim;
 		try {
 			claim = readPairingClaim(body);
 		} catch {
+			this.#chargeInvalidClaim(body);
 			return pairRefused("PAIR_CLAIM_INVALID");
 		}
 		const frame = this.#window;
 		if (!frame || frame.claimed || frame.pending || claim.pid !== frame.id)
 			return pairRefused("PAIR_WINDOW_CLOSED");
+		// A failure of the claimant or its connection counts once; one of the window ends it.
+		let claimant = false;
 		try {
 			return this.#write((tx) => {
-				const b = this.#current(tx, frame, peer);
-				if (!frame.secret || frame.attempts >= 3) return pairRefused("PAIR_WINDOW_CLOSED");
+				const b = this.#current(tx, frame);
+				if (!frame.secret) return pairRefused("PAIR_WINDOW_CLOSED");
+				claimant = true;
+				this.#sameListener(b, frame, peer);
 				const spki = b.runtime.spki(b.devices, peer),
 					ekm = b.runtime.ekm(b.devices, peer, frame.pid as Buffer);
 				try {
@@ -549,14 +590,11 @@ class PairingWindows {
 						{ pid: frame.id as string, role: "device", sec: frame.secret.toString("base64url") },
 						{ ekm, clientSpkiSha256: spki },
 					);
-					if (code) {
-						frame.attempts++;
-						if (frame.attempts >= 3) this.#eraseFrame(frame);
-						return pairRefused(code);
-					}
+					if (code) return pairRefused(code);
 				} finally {
 					wipe(ekm);
 				}
+				claimant = false;
 				const nh = randomBytes(16),
 					answer = Object.freeze({
 						deviceId: b.runtime.newId(),
@@ -570,14 +608,9 @@ class PairingWindows {
 				return answer;
 			});
 		} catch (error) {
-			if (
-				typeof error === "object" &&
-				error !== null &&
-				!types.isProxy(error) &&
-				refusals.has(error)
-			)
-				throw error;
-			this.#eraseFrame(frame);
+			if (claimant) this.#failedClaim(frame);
+			if (isRefusal(error)) throw error;
+			if (!claimant) this.#eraseFrame(frame);
 			return pairRefused("PAIR_WINDOW_CLOSED");
 		}
 	}
@@ -659,13 +692,7 @@ class PairingWindows {
 			this.#receipts.set(receipt.candidate, receipt);
 			return candidate;
 		} catch (error) {
-			if (
-				typeof error === "object" &&
-				error !== null &&
-				!types.isProxy(error) &&
-				refusals.has(error)
-			)
-				throw error;
+			if (isRefusal(error)) throw error;
 			return pairRefused("PAIR_WINDOW_CLOSED");
 		} finally {
 			wipe(pending.nh);

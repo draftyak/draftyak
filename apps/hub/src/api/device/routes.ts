@@ -29,8 +29,6 @@ import {
 	PairingRefusal,
 	type PairingRefusalCode,
 	PairingResult,
-	readPairingClaim,
-	readPairingReveal,
 } from "@draftyak/protocol/pairing";
 import { Ulid } from "@draftyak/protocol/scalars";
 import { ScheduledSummary } from "@draftyak/protocol/scheduled-summary";
@@ -560,12 +558,7 @@ export function attachNativeDeviceHttp(
 					if (!body.success) return refuse("INVALID_REQUEST");
 					parsed = Object.freeze({ route, body: Object.freeze(body.data) });
 				} else {
-					try {
-						if (route === "pairing-claim") readPairingClaim(bytes);
-						else readPairingReveal(bytes);
-					} catch {
-						return refuse(bodyRefusal(route));
-					}
+					// The window reads these bytes itself, so that it can count a malformed claim.
 					parsed = Object.freeze({ route, body: bytes });
 				}
 			}

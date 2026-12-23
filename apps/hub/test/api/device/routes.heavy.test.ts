@@ -675,11 +675,10 @@ it("requires the real owner PIN and keeps the QR usable through claim and reveal
 	const { context } = await start(fixture, false);
 	const endpoint = context.endpoint;
 	const wrong = Buffer.from(JSON.stringify({ role: "device", pin: "000000" }));
-	// The current native pairing service deliberately flattens its internal PIN failure.
 	apiError(
 		await send(context, prepared.confirmed, pairingRequest(endpoint.port, wrong)),
-		503,
-		"UNAVAILABLE",
+		403,
+		"PIN_INVALID",
 	);
 	const opener = await connect(context, prepared.confirmed);
 	const reply = await exchange(opener, pairingRequest(endpoint.port, validBody()), true);
