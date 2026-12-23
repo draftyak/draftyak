@@ -98,7 +98,7 @@ it("ends a revoked device's connections and leaves every other device alone", as
 	// Reconnecting gets a plain refusal instead of a stream.
 	const status = http(port, "GET", "/device/v1/status");
 	expect(await answer(port, identities.desktop, status)).toBe("403 FORBIDDEN");
-	expect(await answer(port, identities.desktop, upgrade(port))).toBe("403");
+	expect(await answer(port, identities.desktop, upgrade(port))).toBe("403 FORBIDDEN");
 });
 
 it("ends every confirmed connection when a restore moves the epoch", async () => {
@@ -115,7 +115,7 @@ it("ends every confirmed connection when a restore moves the epoch", async () =>
 	);
 	expect(code).toBe(1008);
 	expect((await exchange(pending, request(port, "GET", "/device/v1/status"))).status).toBe(200);
-	expect(await answer(port, identities.mobile, upgrade(port))).toBe("403");
+	expect(await answer(port, identities.mobile, upgrade(port))).toBe("403 FORBIDDEN");
 });
 
 it("closes at once when the revocation's writer asks, and when rights can't be read", async () => {
