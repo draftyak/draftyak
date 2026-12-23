@@ -30,7 +30,7 @@ interface Network {
 	readonly name: string;
 }
 
-function address(raw: unknown): Address | undefined {
+export function address(raw: unknown): Address | undefined {
 	if (typeof raw !== "string" || raw.length > 45 || raw.includes("%")) return undefined;
 	const family = isIP(raw);
 	if (family === 4) {
