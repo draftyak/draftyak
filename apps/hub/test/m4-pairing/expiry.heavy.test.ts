@@ -23,10 +23,12 @@ vi.spyOn(Date, "now").mockImplementation(() => wall() + ahead.wall);
 vi.spyOn(performance, "now").mockImplementation(() => mono() + ahead.mono);
 const [
 	{ decodePairingPayload },
+	{ nativePairingSas },
 	{ closeOriginalSessionAdminFixtures },
 	{ altered, pairingHub, refusalOf },
 ] = await Promise.all([
 	import("@draftyak/protocol/pairing"),
+	import("../../src/identity/pairing-windows.ts"),
 	import("../identity/original-session-admin-fixture.ts"),
 	import("./pairing-hub.ts"),
 ]);
@@ -111,5 +113,22 @@ it("erases a window's secrets when its time is up, without waiting for a claim",
 		);
 	} finally {
 		timers.mockRestore();
+	}
+});
+
+it("keeps a recorded device's comparison code for five minutes by either clock", async () => {
+	const hub = await pairingHub();
+	const sas = nativePairingSas(hub.fixture.originalSession);
+	for (const clock of ["wall", "mono"] as const) {
+		const device = await hub.connect();
+		const pairing = device.pair(await hub.open());
+		const { deviceId } = hub.windows.claim(device.device.peer, pairing.claim);
+		hub.windows.reveal(device.device.peer, pairing.reveal);
+		ahead[clock] = WINDOW_MS - 60_000;
+		expect(sas(deviceId)).toMatch(/^[0-9]{6}$/);
+		ahead[clock] = WINDOW_MS;
+		expect(sas(deviceId)).toBeUndefined();
+		ahead[clock] = 0;
+		expect(sas(deviceId)).toBeUndefined();
 	}
 });

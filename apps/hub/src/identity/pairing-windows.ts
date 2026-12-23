@@ -56,6 +56,8 @@ export interface NativePairingWindowsHandle {
 
 const WINDOW_MS = 300_000;
 const MAX_FAILED_CLAIMS = 3;
+// How long the owner can compare a recorded device's code before it needs a new pairing.
+const RECEIPT_MS = 300_000;
 const MAX_RECEIPTS = 256;
 const wall = Date.now;
 const mono = performance.now.bind(performance);
@@ -180,7 +182,7 @@ interface Receipt {
 	readonly epoch: number;
 	readonly owner: string;
 	readonly sas: string;
-	readonly expires: number;
+	readonly at: { readonly wall: number; readonly mono: number };
 }
 interface CandidateProof {
 	readonly owner: PairingWindows;
@@ -479,15 +481,13 @@ class PairingWindows {
 			this.#live();
 			const ready = frame ?? unavailable();
 			this.#read((db) => this.#approve(db, peer, ready.principal));
+			for (const id of this.#receipts.keys()) this.#receipt(id);
+			if (this.#receipts.size >= MAX_RECEIPTS) return unavailable();
 			if (this.#window) this.#eraseFrame(this.#window);
 			this.#window = ready;
 			// The clocks decide when a window closes; this only drops its secrets once it has.
 			ready.expiry = setTimeout(() => this.#eraseFrame(ready), WINDOW_MS);
 			ready.expiry.unref();
-			const at = time();
-			for (const [id, receipt] of this.#receipts)
-				if (receipt.expires <= at.wall) this.#receipts.delete(id);
-			if (this.#receipts.size >= MAX_RECEIPTS) return unavailable();
 			published = true;
 			result = opened;
 		} catch (error) {
@@ -670,7 +670,7 @@ class PairingWindows {
 					epoch: recorded.epoch,
 					owner: frame.principal.owner,
 					sas,
-					expires: frame.expires,
+					at: Object.freeze(time()),
 				});
 				return recorded;
 			});
@@ -698,6 +698,23 @@ class PairingWindows {
 			wipe(pending.nh);
 			this.#eraseFrame(frame);
 		}
+	}
+	#receipt(candidate: string): Receipt | undefined {
+		const receipt = this.#receipts.get(candidate),
+			now = time();
+		if (
+			receipt &&
+			now.wall >= receipt.at.wall &&
+			now.wall - receipt.at.wall < RECEIPT_MS &&
+			now.mono - receipt.at.mono < RECEIPT_MS
+		)
+			return receipt;
+		this.#receipts.delete(candidate);
+		return undefined;
+	}
+	sas(candidate: string): string | undefined {
+		this.#live();
+		return this.#receipt(candidate)?.sas;
 	}
 	consume(registry: DeviceRegistry, tx: SqlTransaction, record: CandidateProof): CandidateEvidence {
 		const b = this.#live();
@@ -788,6 +805,14 @@ export function takePostBootstrapPairingCandidate(
 	if (!record) return undefined;
 	proofs.delete(proof);
 	return record.owner.consume(registry, tx, record);
+}
+
+/**
+ * The comparison code of a device recorded through a window, for the approver's review and nothing
+ * else. It reads memory only, so a review can ask for it inside a transaction.
+ */
+export function nativePairingSas(session: HubSession): (candidateId: string) => string | undefined {
+	return (candidateId) => owners.get(session)?.sas(candidateId);
 }
 
 /** Internal original-Session construction only; no service parts, endpoint or verifier option. */
