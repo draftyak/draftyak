@@ -2,7 +2,11 @@
   "extends": ["//"],
   "tasks": {
     "test": {
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/spec/vectors/host-channel/decoded-member.json"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/hub/src/plugins/broker/blob/**",
+        "$TURBO_ROOT$/spec/vectors/host-channel/decoded-member.json"
+      ]
     }
   }
 }
