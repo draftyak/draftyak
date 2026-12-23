@@ -385,6 +385,7 @@ describe("native Gmail receipt completion", () => {
 			expect(completed.receipt?.message.providerId).toBe("DYTEST-message");
 			expect(completed.receipt?.messageIdHeader).toBe(literalMessageId);
 			expect(f.ledger.getAttempt(f.input.outboxId)?.state).toBe("SENT");
+			expect(f.ledger.getGmailSend(f.input.outboxId)).toStrictEqual(completed);
 			expect(requests).toEqual(["send", "read"]);
 			expect(upstream.observed).toEqual([
 				{

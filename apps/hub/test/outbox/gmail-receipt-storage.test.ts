@@ -241,6 +241,31 @@ describe("atomic native Gmail receipt persistence", () => {
 		next.store.read((tx) => f.audit.verify(tx));
 	});
 
+	it("reads the stored completion by outbox id after a restart", async () => {
+		const f = await fixture();
+		f.prepare();
+		const completed = f.ledger.completeGmailSend(f.dispatch, receipt());
+		expect(f.ledger.getGmailSend(f.input.outboxId)).toStrictEqual(completed);
+		const { ledger } = f.reopen(),
+			saved = ledger.getGmailSend(f.input.outboxId);
+		expect(saved).toStrictEqual(completed);
+		for (const value of [saved, saved?.attempt, saved?.receipt, saved?.receipt?.message])
+			expect(Object.isFrozen(value)).toBe(true);
+		expect(ledger.getGmailSend(newId())).toBeUndefined();
+		expect(() => ledger.getGmailSend("DYTEST-not-an-id")).toThrow("Send ticket unavailable");
+	});
+
+	it("reports the attempt state when no receipt is stored", async () => {
+		const f = await fixture(),
+			sending = f.ledger.getAttempt(f.input.outboxId);
+		expect(sending?.state).toBe("SENDING");
+		expect(f.ledger.getGmailSend(f.input.outboxId)).toStrictEqual({ attempt: sending });
+		const { ledger } = f.reopen(),
+			recovered = ledger.getGmailSend(f.input.outboxId);
+		expect(recovered?.attempt.state).toBe("UNKNOWN");
+		expect(recovered).toStrictEqual({ attempt: ledger.getAttempt(f.input.outboxId) });
+	});
+
 	it("records completed IO after ticket expiry without granting another dispatch", async () => {
 		const f = await fixture();
 		f.prepare();
@@ -365,6 +390,9 @@ describe("atomic native Gmail receipt persistence", () => {
 		expect(
 			next.storage.read((tx) => next.storage.gmailReceipt(tx, saved as StoredAttempt)),
 		).toBeUndefined();
+		const send = next.ledger.getGmailSend(f.input.outboxId);
+		expect(send?.attempt.state).toBe("SENT");
+		expect(send?.receipt).toBeUndefined();
 	});
 
 	it.each(["alter", "delete", "swap"] as const)(
@@ -413,6 +441,7 @@ describe("atomic native Gmail receipt persistence", () => {
 				}
 			}
 			expect(() => f.ledger.getAttempt(f.input.outboxId)).toThrow();
+			expect(() => f.ledger.getGmailSend(f.input.outboxId)).toThrow();
 			expect(() => f.storedReceipt()).toThrow();
 			const actual = f.store.read((tx) =>
 				tx.get<StoredAttempt>("SELECT * FROM native_send_attempts WHERE id=?", [prior.id]),
@@ -440,6 +469,7 @@ describe("atomic native Gmail receipt persistence", () => {
 			data.fill(0);
 		}
 		expect(() => f.ledger.getAttempt(f.input.outboxId)).toThrow();
+		expect(() => f.ledger.getGmailSend(f.input.outboxId)).toThrow();
 		expect(() => f.storedReceipt()).toThrow();
 	});
 

@@ -238,6 +238,18 @@ it("copies an authenticated nonempty Gmail receipt and matching attempt through 
 		expect(reopened.storage.read((sql) => reopened.storage.gmailReceipt(sql, saved))).toEqual(
 			completed.receipt,
 		);
+		expect(reopened.ledger.getGmailSend(completed.input.outboxId)).toEqual({
+			attempt: completed.attempt,
+			receipt: completed.receipt,
+		});
+		// Only the sent item is refused: the same restored credential still tickets a new one.
+		const reissue = (outboxId: string) =>
+			restored.write((sql) =>
+				reopened.storage.insertInTransaction(sql, { ...completed.input, outboxId }),
+			);
+		expect(() => reissue(completed.input.outboxId)).toThrow("Send ticket unavailable");
+		const other = newId(now);
+		expect(reissue(other).outboxId).toBe(other);
 		restored.read((sql) => audit.verify(sql));
 		expect(() =>
 			restored.write((sql) =>
