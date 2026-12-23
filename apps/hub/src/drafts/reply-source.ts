@@ -9,6 +9,7 @@ import { assertStoreTransaction, HubStore, type SqlTransaction } from "../store/
 import type { MetadataAccountRef } from "../sync/apply.ts";
 import { type NativeParsedRecord, NativeParsedStore } from "../sync/parsed.ts";
 import {
+	CREATED_LINK_SQL,
 	captureDraftBinding,
 	type DraftAuditReceipt,
 	type DraftBinding,
@@ -46,9 +47,6 @@ const SOURCE_FIELDS = [
 	"sourceCheckpoint",
 	"mailSha256",
 ];
-// The audit MACs cover rows, not indexes, so this lookup never reads an index.
-const CREATED_SQL =
-	"SELECT seq,CASE WHEN typeof(mac)='text' AND length(CAST(mac AS BLOB))=64 THEN mac END AS mac FROM main.audit_events NOT INDEXED WHERE action='draft.created' AND refs=? ORDER BY seq DESC LIMIT 1";
 const original = Object.freeze({
 	sql: WorkDatabase.prototype.sql,
 	abort: WorkDatabase.prototype.abort,
@@ -280,7 +278,7 @@ export class NativeReplySourceStore {
 	}
 	/** MAC of the draft's committed creation event; a rolled-back one for the same ID differs. */
 	#createdMac(tx: SqlTransaction, draftId: string): string {
-		const event = tx.get<DraftAuditReceipt>(CREATED_SQL, [canonicalize({ draft: draftId })]);
+		const event = tx.get<DraftAuditReceipt>(CREATED_LINK_SQL, [canonicalize({ draft: draftId })]);
 		if (!event) refuse();
 		original.assertRevisionTransaction.call(this.#revisions, tx, integer(event.seq, 1));
 		return sha(event.mac);
