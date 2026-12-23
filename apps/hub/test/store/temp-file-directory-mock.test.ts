@@ -474,7 +474,11 @@ describe("Linux synthetic raw-directory C body", { tags: ["requires:linux"] }, (
 	const retainedHandles: unknown[] = [];
 
 	beforeAll(() => {
-		assert.equal(process.versions.node, "26.12.0");
+		const pinned = fs
+			.readFileSync(path.resolve(import.meta.dirname, "../../../../.node-version"), "utf8")
+			.trim();
+		assert.equal(process.versions.node, pinned);
+		const [major, minor, patch] = pinned.split(".");
 		assert.equal(fs.realpathSync.native(process.execPath), process.execPath);
 		assert.equal(path.basename(path.dirname(process.execPath)), "bin");
 		const include = path.resolve(path.dirname(process.execPath), "..", "include", "node");
@@ -488,9 +492,9 @@ describe("Linux synthetic raw-directory C body", { tags: ["requires:linux"] }, (
 		const pins = new Map(inputs.map((filename) => [filename, digest(regularBytes(filename))]));
 		const version = regularBytes(path.join(include, "node_version.h")).toString("utf8");
 		for (const [part, expected] of [
-			["MAJOR", 26],
-			["MINOR", 12],
-			["PATCH", 0],
+			["MAJOR", major],
+			["MINOR", minor],
+			["PATCH", patch],
 		] as const) {
 			const matches = [
 				...version.matchAll(
@@ -498,7 +502,7 @@ describe("Linux synthetic raw-directory C body", { tags: ["requires:linux"] }, (
 				),
 			];
 			assert.equal(matches.length, 1);
-			assert.equal(Number(matches[0]?.[1]), expected);
+			assert.equal(matches[0]?.[1], expected);
 		}
 		root = fs.mkdtempSync(
 			path.join(fs.realpathSync.native(os.tmpdir()), "draftyak-directory-mock-"),

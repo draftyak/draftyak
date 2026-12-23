@@ -12,6 +12,7 @@ import {
 	MAX_FILE_BYTES,
 	MAX_SCAN_BYTES,
 	MAX_SCAN_FILES,
+	prepareTempFileDirectory,
 	requireEmptyTempFileScan,
 	SCAN_CHUNK_BYTES,
 	scanDescriptorDirectory,
@@ -234,6 +235,20 @@ it("bounds named reads while keeping their plaintext positive control", () => {
 		),
 	).toThrow();
 	expect(() => databaseFileIdentities(path.join(directory, "missing.db"))).toThrow();
+});
+
+it("names the build step that refused the directory reader", () => {
+	let failure: unknown;
+	try {
+		prepareTempFileDirectory("relative");
+	} catch (error) {
+		failure = error;
+	}
+	expect(tempFileDiagnostic(failure, "operation")).toEqual({
+		stage: "operation",
+		category: "discovery",
+		discovery: "runtime",
+	});
 });
 
 it.each(["discovery", "descriptor", "read", "metadata"] as const)(

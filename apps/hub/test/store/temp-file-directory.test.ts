@@ -5,6 +5,10 @@ import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { buildTempFileDirectory, type DirectoryBuildRuntime } from "./temp-file-directory.ts";
 
+const nodeVersion = fs
+	.readFileSync(path.resolve(import.meta.dirname, "../../../../.node-version"), "utf8")
+	.trim();
+const [major, minor, patch] = nodeVersion.split(".");
 let root: string;
 let include: string;
 let runtime: DirectoryBuildRuntime;
@@ -29,7 +33,7 @@ beforeEach(() => {
 		fs.writeFileSync(path.join(include, name), "DYTEST-HEADER\n");
 	fs.writeFileSync(
 		path.join(include, "node_version.h"),
-		"#define NODE_MAJOR_VERSION 26\n#define NODE_MINOR_VERSION 12\n#define NODE_PATCH_VERSION 0\n",
+		`#define NODE_MAJOR_VERSION ${major}\n#define NODE_MINOR_VERSION ${minor}\n#define NODE_PATCH_VERSION ${patch}\n`,
 	);
 	groupWritable = false;
 	// These synthetic compiler tests do not claim Windows mode bits supply POSIX ownership.
@@ -69,7 +73,7 @@ beforeEach(() => {
 	runtime = {
 		platform: "darwin",
 		arch: "arm64",
-		nodeVersion: "26.12.0",
+		nodeVersion,
 		execPath,
 		uid: fs.statSync(root).uid,
 		compile: vi.fn((_command, args) => {
@@ -192,7 +196,10 @@ it.each(["missing", "version", "duplicate", "layout"])(
 		if (change === "version")
 			fs.writeFileSync(path.join(include, "node_version.h"), "#define NODE_MAJOR_VERSION 25\n");
 		if (change === "duplicate")
-			fs.appendFileSync(path.join(include, "node_version.h"), "#define NODE_MINOR_VERSION 12\n");
+			fs.appendFileSync(
+				path.join(include, "node_version.h"),
+				`#define NODE_MINOR_VERSION ${minor}\n`,
+			);
 		const actual =
 			change === "layout" ? { ...runtime, execPath: path.join(root, "node") } : runtime;
 		expect(() => buildTempFileDirectory(root, actual)).toThrow(
@@ -217,6 +224,32 @@ it.each([
 		"Temporary-file directory build refused",
 	);
 	expect(runtime.load).not.toHaveBeenCalled();
+});
+
+it.each([
+	["runtime", () => ({ ...runtime, arch: "mips" })],
+	[
+		"headers",
+		() => {
+			fs.unlinkSync(path.join(include, "node_api.h"));
+			return runtime;
+		},
+	],
+	["compile", () => ({ ...runtime, compile: () => ({ ...success(), status: 1 }) })],
+	[
+		"output",
+		() => {
+			groupWritable = true;
+			return runtime;
+		},
+	],
+	["load", () => ({ ...runtime, load: () => ({}) })],
+] as const)("reports %s as the step that refused", (step, change) => {
+	const reached = vi.fn();
+	expect(() => buildTempFileDirectory(root, change(), reached)).toThrow(
+		"Temporary-file directory build refused",
+	);
+	expect(reached.mock.lastCall?.[0] ?? "runtime").toBe(step);
 });
 
 it("does not inspect failed-command output or reuse an existing binary", () => {

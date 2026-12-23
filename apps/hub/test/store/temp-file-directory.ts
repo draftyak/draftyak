@@ -7,6 +7,7 @@ import {
 	lstatSync,
 	mkdirSync,
 	openSync,
+	readFileSync,
 	readSync,
 	realpathSync,
 } from "node:fs";
@@ -57,7 +58,6 @@ const defaults: DirectoryBuildRuntime = {
 	compile: (command, args, options) => spawnSync(command, args, options),
 	load: createRequire(import.meta.url),
 };
-const PINNED_NODE_VERSION = "26.12.0";
 const MAX_BUILD_OUTPUT_BYTES = 64 * 1024;
 const MAX_ADDON_BYTES = 1024 * 1024;
 const HEADER_NAMES = [
@@ -68,6 +68,7 @@ const HEADER_NAMES = [
 	"node_version.h",
 ] as const;
 const source = fileURLToPath(new URL("./fixtures/temp-file-directory.c", import.meta.url));
+const nodePin = fileURLToPath(new URL("../../../../.node-version", import.meta.url));
 
 function refuse(): never {
 	throw new Error("Temporary-file directory build refused");
@@ -164,15 +165,21 @@ function adapter(module: unknown): TempFileDirectory {
 	});
 }
 
+/** The last build step reached. A refusal names it instead of quoting compiler or system text. */
+export type DirectoryBuildStep = "runtime" | "headers" | "compile" | "output" | "load";
+
 /** Build only the committed metadata reader; never find or reuse a prebuilt addon. */
 export function buildTempFileDirectory(
 	root: string,
 	runtime: DirectoryBuildRuntime = defaults,
+	reached: (step: DirectoryBuildStep) => void = () => {},
 ): TempFileDirectory {
 	try {
+		const pinned = readFileSync(nodePin, "utf8").trim();
+		const [, major, minor, patch] = /^(\d+)\.(\d+)\.(\d+)$/.exec(pinned) ?? refuse();
 		if (
 			runtime.platform !== "darwin" ||
-			runtime.nodeVersion !== PINNED_NODE_VERSION ||
+			runtime.nodeVersion !== pinned ||
 			(runtime.arch !== "arm64" && runtime.arch !== "x64") ||
 			!Number.isSafeInteger(runtime.uid) ||
 			(runtime.uid ?? -1) < 0 ||
@@ -190,6 +197,7 @@ export function buildTempFileDirectory(
 			!lstatSync(runtime.execPath).isFile()
 		)
 			return refuse();
+		reached("headers");
 		const include = path.resolve(path.dirname(runtime.execPath), "..", "include", "node");
 		if (realpathSync.native(include) !== include || !lstatSync(include).isDirectory())
 			return refuse();
@@ -202,17 +210,18 @@ export function buildTempFileDirectory(
 		const version = pins.get(path.join(include, "node_version.h"))?.bytes.toString("utf8");
 		if (version === undefined) return refuse();
 		for (const [name, expected] of [
-			["MAJOR", 26],
-			["MINOR", 12],
-			["PATCH", 0],
+			["MAJOR", major],
+			["MINOR", minor],
+			["PATCH", patch],
 		] as const) {
 			const matches = [
 				...version.matchAll(
 					new RegExp(`^#define NODE_${name}_VERSION[ \\t]+([0-9]+)[ \\t]*$`, "gm"),
 				),
 			];
-			if (matches.length !== 1 || Number(matches[0]?.[1]) !== expected) return refuse();
+			if (matches.length !== 1 || matches[0]?.[1] !== expected) return refuse();
 		}
+		reached("compile");
 		const build = path.join(root, "descriptor-directory");
 		mkdirSync(build, { mode: 0o700 });
 		const binary = path.join(build, "directory.node");
@@ -257,6 +266,7 @@ export function buildTempFileDirectory(
 			result.stderr.length !== 0
 		)
 			return refuse();
+		reached("output");
 		for (const [filename, expected] of pins)
 			if (pin(filename, MAX_ADDON_BYTES).identity !== expected.identity) return refuse();
 		const info = lstatSync(binary, { bigint: true });
@@ -271,6 +281,7 @@ export function buildTempFileDirectory(
 		)
 			return refuse();
 		const binaryPin = pin(binary, MAX_ADDON_BYTES).identity;
+		reached("load");
 		const module = adapter(runtime.load(binary));
 		if (pin(binary, MAX_ADDON_BYTES).identity !== binaryPin) return refuse();
 		return module;
