@@ -41,6 +41,7 @@ import {
 } from "../src/inventory.ts";
 import { canonicalLauncher } from "../src/launcher.ts";
 import { hubMigrationFixture } from "./helpers/hub-migrations-fixture.ts";
+import { pilotPluginFixture } from "./helpers/pilot-plugins-fixture.ts";
 
 const packageRoot = path.resolve(import.meta.dirname, "..");
 const repo = path.resolve(packageRoot, "../..");
@@ -94,7 +95,7 @@ function fixture(target: BundleSpec["target"] = LINUX_TARGET): Fixture {
 	const root = mkdtempSync(path.join(scratch, "case-"));
 	const hub = payload(path.join(root, "hub-input"), {
 		"hub.mjs": "export const hub = 'fixture-only';\n",
-		"plugins/hello/plugin.mjs": "export default {};\n",
+		...pilotPluginFixture(),
 		...hubMigrationFixture(),
 		"spa/index.html": "<!doctype html><title>Fixture</title>\n",
 	});
@@ -319,6 +320,7 @@ describe("bundle-hub candidate staging", () => {
 			].join("\n"),
 			"chunks/start.mjs": 'export const readMarker = () => import("./lazy/marker.mjs");\n',
 			"chunks/lazy/marker.mjs": 'export const marker = "staged Hub module loaded";\n',
+			...pilotPluginFixture(),
 			...hubMigrationFixture(),
 			"spa/index.html": "<!doctype html><title>Fixture</title>\n",
 		});
@@ -516,20 +518,13 @@ describe("bundle-hub candidate staging", () => {
 		const linked = fixture();
 		const alias = path.join(linked.root, "linked-input");
 		symlinkSync(linked.spec.hub.root, alias, process.platform === "win32" ? "junction" : "dir");
-		await expect(
-			bundle(
-				{ ...linked.spec, hub: { ...linked.spec.hub, root: alias } },
-				linked.output,
-				linked.deps,
-			),
-		).rejects.toThrow("link");
-		await expect(
-			bundle(
-				{ ...linked.spec, hub: { ...linked.spec.hub, root: path.join(alias, "plugins") } },
-				linked.output,
-				linked.deps,
-			),
-		).rejects.toThrow("link");
+		for (const root of [alias, path.join(alias, "plugins")]) {
+			// Plugin metadata is read before the tree walk, so the reader refuses the link first.
+			await expect(
+				bundle({ ...linked.spec, hub: { ...linked.spec.hub, root } }, linked.output, linked.deps),
+			).rejects.toMatchObject({ name: "BoundedFileError", code: "path" });
+			expect(() => inventoryOf(root)).toThrow("input or output path contains a link");
+		}
 		clean(linked);
 	});
 	it("rejects in-tree payload directory links before traversing a valid target", async () => {

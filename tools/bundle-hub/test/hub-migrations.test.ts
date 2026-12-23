@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { NATIVE_REQUIRED, parseSpec } from "../src/bundle.ts";
 import { digest, type FileRecord } from "../src/inventory.ts";
+import { pilotPluginFixture } from "./helpers/pilot-plugins-fixture.ts";
 
 const workspace = path.resolve(import.meta.dirname, "../../..");
 const hub = path.join(workspace, "apps/hub");
@@ -116,7 +117,7 @@ function spec(migrations: readonly FileRecord[] = actual) {
 		hub: {
 			root: built,
 			// Only SQL is real producer output; these other sections remain structural unit inputs.
-			files: ["hub.mjs", "spa/index.html", "plugins/fixture.mjs"]
+			files: ["hub.mjs", "spa/index.html", ...Object.keys(pilotPluginFixture())]
 				.map(structural)
 				.concat(migrations),
 		},

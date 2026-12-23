@@ -4,7 +4,9 @@ import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { type BundleSpec, bundle, NATIVE_REQUIRED, parseSpec } from "../src/bundle.ts";
 import * as inputs from "../src/inventory.ts";
+import { PILOT_PLUGIN_IDS } from "../src/pilot-plugins.ts";
 import { hubMigrationFixture } from "./helpers/hub-migrations-fixture.ts";
+import { pilotPluginFixture } from "./helpers/pilot-plugins-fixture.ts";
 
 const base = path.resolve(import.meta.dirname, "../.cache/python-input-not-created");
 const refusal = "canonical Python runtime producer is unavailable";
@@ -23,7 +25,8 @@ const aliases = [
 	"workspace:@draftyak/runtime-python@*",
 	" npm:@DraftYak/Runtime-Python@^0.1.0 ",
 ];
-const record = (file: string, bytes = Buffer.from("synthetic inert input")) => ({
+const inert = Buffer.from("{}");
+const record = (file: string, bytes: Buffer = inert) => ({
 	path: file,
 	bytes: bytes.length,
 	sha256: inputs.digest(bytes),
@@ -38,7 +41,7 @@ function spec(): BundleSpec {
 			files: [
 				"hub.mjs",
 				"spa/index.html",
-				"plugins/fixture.mjs",
+				...Object.keys(pilotPluginFixture()),
 				...Object.keys(hubMigrationFixture()),
 			].map((file) => record(file)),
 		},
@@ -48,6 +51,13 @@ function spec(): BundleSpec {
 		},
 		node: { root: path.join(base, "node") },
 	};
+}
+// The first package metadata bundle() reads: payload files are admitted in sorted order.
+const claimed = "plugins/ai-chat-completions/package.json";
+function claiming(bytes: Buffer): BundleSpec {
+	const value = spec();
+	const files = value.hub.files.map((row) => (row.path === claimed ? record(claimed, bytes) : row));
+	return { ...value, hub: { ...value.hub, files } };
 }
 function noOutput() {
 	const denied = (): never => {
@@ -88,7 +98,7 @@ it.each([
 	"runtime-python/shim.mjs",
 	"runtime-python.inventory.json",
 	"node_modules/@draftyak/runtime-python/package.json",
-	"plugins/fixture/RUNTIME-PYTHON/shim.mjs",
+	"plugins/channel-gmail/RUNTIME-PYTHON/shim.mjs",
 ])("refuses recognized runtime payload %s without a declaration", async (file) => {
 	const value = spec();
 	const signature = vi.fn(async () => "synthetic signer");
@@ -133,20 +143,13 @@ it.each([
 it.each(dependencySections.flatMap((section) => aliases.map((alias) => ({ section, alias }))))(
 	"refuses explicit $section alias $alias before copying or signature verification",
 	async ({ section, alias }) => {
-		const value = spec();
 		const bytes = Buffer.from(JSON.stringify({ [section]: { alias } }));
-		const file = "plugins/fixture/package.json";
+		const value = claiming(bytes);
 		const read = vi.spyOn(inputs, "regularBytes").mockReturnValue(bytes);
 		const signature = vi.fn(async () => "synthetic signer");
 		const spies = noOutput();
-		await expect(
-			bundle(
-				{ ...value, hub: { ...value.hub, files: [...value.hub.files, record(file, bytes)] } },
-				path.join(base, "output"),
-				{ signature },
-			),
-		).rejects.toThrow(refusal);
-		expect(read).toHaveBeenCalledExactlyOnceWith(path.join(value.hub.root, file));
+		await expect(bundle(value, path.join(base, "output"), { signature })).rejects.toThrow(refusal);
+		expect(read).toHaveBeenCalledExactlyOnceWith(path.join(value.hub.root, claimed));
 		expect(signature).not.toHaveBeenCalled();
 		for (const spy of spies) expect(spy).not.toHaveBeenCalled();
 	},
@@ -155,19 +158,12 @@ it.each(dependencySections.flatMap((section) => aliases.map((alias) => ({ sectio
 it.each(["bundledDependencies", "bundleDependencies"])(
 	"refuses an explicit runtime alias in a %s array before copying",
 	async (section) => {
-		const value = spec();
 		const bytes = Buffer.from(JSON.stringify({ [section]: [aliases[0]] }));
-		const file = "plugins/fixture/package.json";
+		const value = claiming(bytes);
 		vi.spyOn(inputs, "regularBytes").mockReturnValue(bytes);
 		const signature = vi.fn(async () => "synthetic signer");
 		const spies = noOutput();
-		await expect(
-			bundle(
-				{ ...value, hub: { ...value.hub, files: [...value.hub.files, record(file, bytes)] } },
-				path.join(base, "output"),
-				{ signature },
-			),
-		).rejects.toThrow(refusal);
+		await expect(bundle(value, path.join(base, "output"), { signature })).rejects.toThrow(refusal);
 		expect(signature).not.toHaveBeenCalled();
 		for (const spy of spies) expect(spy).not.toHaveBeenCalled();
 	},
@@ -181,20 +177,19 @@ it.each([
 	{ bundledDependencies: ["other-runtime"] },
 	{ bundleDependencies: ["other-runtime"] },
 ])("retains unrelated package specs through Python admission %j", async (claim) => {
-	const value = spec();
 	const bytes = Buffer.from(JSON.stringify(claim));
-	const file = "plugins/fixture/package.json";
-	const read = vi.spyOn(inputs, "regularBytes").mockReturnValue(bytes);
+	const value = claiming(bytes);
+	const claimedFile = path.join(value.hub.root, claimed);
+	const read = vi
+		.spyOn(inputs, "regularBytes")
+		.mockImplementation((file) => (file === claimedFile ? bytes : inert));
 	const signature = vi.fn(async () => "synthetic signer");
 	const spies = noOutput();
-	await expect(
-		bundle(
-			{ ...value, hub: { ...value.hub, files: [...value.hub.files, record(file, bytes)] } },
-			path.join(base, "output"),
-			{ signature },
-		),
-	).rejects.toThrow("Unexpected lookup or output");
-	expect(read).toHaveBeenCalledExactlyOnceWith(path.join(value.hub.root, file));
+	await expect(bundle(value, path.join(base, "output"), { signature })).rejects.toThrow(
+		"Unexpected lookup or output",
+	);
+	expect(read).toHaveBeenNthCalledWith(1, claimedFile);
+	expect(read).toHaveBeenCalledTimes(PILOT_PLUGIN_IDS.length);
 	expect(spies[0]).toHaveBeenCalled();
 	expect(signature).not.toHaveBeenCalled();
 });
@@ -207,20 +202,13 @@ it.each([
 	{ bundledDependencies: ["@draftyak/runtime-python"] },
 	{ bundleDependencies: ["@draftyak/runtime-python"] },
 ])("refuses recognized package claim %j before copying", async (claim) => {
-	const value = spec();
 	const bytes = Buffer.from(JSON.stringify(claim));
-	const file = "plugins/fixture/package.json";
+	const value = claiming(bytes);
 	const read = vi.spyOn(inputs, "regularBytes").mockReturnValue(bytes);
 	const signature = vi.fn(async () => "synthetic signer");
 	const spies = noOutput();
-	await expect(
-		bundle(
-			{ ...value, hub: { ...value.hub, files: [...value.hub.files, record(file, bytes)] } },
-			path.join(base, "output"),
-			{ signature },
-		),
-	).rejects.toThrow(refusal);
-	expect(read).toHaveBeenCalledExactlyOnceWith(path.join(value.hub.root, file));
+	await expect(bundle(value, path.join(base, "output"), { signature })).rejects.toThrow(refusal);
+	expect(read).toHaveBeenCalledExactlyOnceWith(path.join(value.hub.root, claimed));
 	expect(signature).not.toHaveBeenCalled();
 	for (const spy of spies) expect(spy).not.toHaveBeenCalled();
 });

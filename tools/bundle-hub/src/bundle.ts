@@ -38,6 +38,7 @@ import {
 } from "./inventory.ts";
 import { assertCliModuleBoundary, canonicalLauncher } from "./launcher.ts";
 import { stageNativePackage } from "./native-payload.ts";
+import { assertPilotPlugins } from "./pilot-plugins.ts";
 
 export const NATIVE_NAME = "better-sqlite3-multiple-ciphers";
 export const NATIVE_VERSION = "13.0.3";
@@ -260,6 +261,7 @@ export function parseSpec(value: unknown, base: string): BundleSpec {
 		throw new Error("native inventory includes an unexpected prebuild");
 	}
 	assertHubMigrations(spec.hub.files);
+	if (spec.profile === undefined) assertPilotPlugins(spec.hub.files, spec.hub.emptyDirectories);
 	return spec;
 }
 
