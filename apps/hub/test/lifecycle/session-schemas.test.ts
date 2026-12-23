@@ -105,6 +105,7 @@ function expectSchemas(store: HubStore): void {
 		for (const table of [
 			"credentials",
 			"devices",
+			"gmail_poll_journal",
 			"native_drafts",
 			"native_draft_revisions",
 			"native_draft_locks",

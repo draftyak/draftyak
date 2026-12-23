@@ -236,6 +236,7 @@ function inspect(f: Fixture, store: Store) {
 		expect(ordinal("audit_events")).toBeLessThan(ordinal("hub_meta"));
 		expect(ordinal("hub_meta")).toBeLessThan(ordinal("credentials"));
 		expect(ordinal("credentials")).toBeLessThan(ordinal("gmail_credentials"));
+		expect(ordinal("gmail_credentials")).toBeLessThan(ordinal("gmail_poll_journal"));
 		const migrations = namespaces.map((namespace) => {
 			const count = sql.get<{ n: number }>(
 				`SELECT count(*) AS n FROM main._migrations_${namespace}`,
@@ -250,9 +251,10 @@ function inspect(f: Fixture, store: Store) {
 			);
 			return [namespace, count] as const;
 		});
-		expect(migrations).toHaveLength(20);
-		expect(migrations.reduce((sum, [, n]) => sum + (n ?? 0), 0)).toBe(24);
+		expect(migrations).toHaveLength(21);
+		expect(migrations.reduce((sum, [, n]) => sum + (n ?? 0), 0)).toBe(25);
 		expect(sql.get("SELECT count(*) AS n FROM gmail_credentials")).toEqual({ n: 0 });
+		expect(sql.get("SELECT count(*) AS n FROM gmail_poll_journal")).toEqual({ n: 0 });
 		expect(sql.get("SELECT count(*) AS n FROM credentials")).toEqual({ n: 0 });
 		expect(sql.get("SELECT count(*) AS n FROM accounts")).toEqual({ n: 0 });
 		expect(sql.get("SELECT count(*) AS n FROM users")).toEqual({ n: 0 });

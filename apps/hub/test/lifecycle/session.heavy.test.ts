@@ -94,7 +94,7 @@ const compiledSessionModes = [
 	"missing-backupchallenges",
 ] as const;
 it.each(compiledSessionModes)(
-	"opens and reopens a compiled session using all twenty staged schemas (%s)",
+	"opens and reopens a compiled session using all twenty-one staged schemas (%s)",
 	(mode) => {
 		const hub = path.resolve(import.meta.dirname, "../.."),
 			workspace = path.resolve(hub, "../..");
@@ -229,9 +229,9 @@ it.each(compiledSessionModes)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 20,
-				businessTables: 33,
-				bookkeepingTables: 40,
+				schemas: 21,
+				businessTables: 34,
+				bookkeepingTables: 42,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,
 				refused: mode === "positive" ? null : "STORE_UNAVAILABLE",

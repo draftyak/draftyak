@@ -21,6 +21,7 @@ const requiredOwnerSettingsAsset = path.join(
 	HUB_NAMESPACES.ownersettings,
 	"0001_owner_settings.sql",
 );
+const requiredJournalAsset = path.join(HUB_NAMESPACES.gmailpoll, "0001_poll_journal.sql");
 const source = path.resolve(import.meta.dirname, "../../src");
 const expectedFolders = [
 	["audit", "store/migrations/audit"],
@@ -121,6 +122,7 @@ it("checks all twenty-five required assets and migrates all twenty-one namespace
 	expect(access).toHaveBeenCalledWith(requiredRegistryAsset, constants.R_OK);
 	expect(access).toHaveBeenCalledWith(requiredBackupAsset, constants.R_OK);
 	expect(access).toHaveBeenCalledWith(requiredOwnerSettingsAsset, constants.R_OK);
+	expect(access).toHaveBeenCalledWith(requiredJournalAsset, constants.R_OK);
 	expect(calls).toEqual(namespaces);
 	expect(new Set(calls).size).toBe(21);
 });
@@ -228,3 +230,14 @@ it.each(approvalAssets)(
 		expect(calls.filter((name) => name === "credentials")).toHaveLength(1);
 	},
 );
+
+it("refuses a missing Gmail poll journal asset before its namespace can migrate", async () => {
+	const { store, calls } = recorder();
+	const missing = Object.assign(new Error("Required journal asset missing"), { code: "ENOENT" });
+	access.mockImplementation((filename) => {
+		if (filename === requiredJournalAsset) throw missing;
+	});
+	await expect(migrateHubSchemas(store)).rejects.toBe(missing);
+	expect(calls).toContain("gmailcredentials");
+	expect(calls).not.toContain("gmailpoll");
+});
