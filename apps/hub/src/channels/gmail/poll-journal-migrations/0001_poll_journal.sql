@@ -1,10 +1,10 @@
 CREATE TABLE main.gmail_poll_journal (
     account_id TEXT NOT NULL COLLATE BINARY
-        CHECK (length(CAST(account_id AS BLOB)) BETWEEN 1 AND 256 AND instr(account_id, char(0)) = 0),
+        CHECK (length(CAST(account_id AS BLOB)) = 26 AND instr(account_id, char(0)) = 0),
     generation INTEGER NOT NULL
         CHECK (generation BETWEEN 0 AND 9007199254740991),
     plugin_instance_id TEXT NOT NULL COLLATE BINARY
-        CHECK (length(CAST(plugin_instance_id AS BLOB)) BETWEEN 1 AND 256 AND instr(plugin_instance_id, char(0)) = 0),
+        CHECK (length(CAST(plugin_instance_id AS BLOB)) = 26 AND instr(plugin_instance_id, char(0)) = 0),
     owner_epoch INTEGER NOT NULL
         CHECK (owner_epoch BETWEEN 0 AND 9007199254740991),
     mode TEXT NOT NULL COLLATE BINARY CHECK (mode IN ('full', 'read_only')),

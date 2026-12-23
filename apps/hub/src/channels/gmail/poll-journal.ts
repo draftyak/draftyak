@@ -1,3 +1,7 @@
+import { Ulid } from "@draftyak/protocol/scalars";
+import type { GmailPollingSnapshot } from "./polling.ts";
+import { decodeGmailPollingPayload, encodeGmailPollingPayload } from "./polling-codec.ts";
+
 /** Ordinary SQL DATA I/O; this structural port is not a native participant. */
 export type GmailPollJournalSqlValue = string | number | bigint | Uint8Array | null;
 
@@ -19,7 +23,7 @@ export interface GmailPollJournalRecord {
 	readonly formatVersion: 1;
 	readonly key: Readonly<GmailPollJournalKey>;
 	readonly revision: number;
-	readonly payload: string;
+	readonly snapshot: GmailPollingSnapshot;
 }
 
 export type GmailPollJournalWriteResult =
@@ -39,8 +43,6 @@ export class GmailPollJournalError extends Error {
 	}
 }
 
-const MAX_KEY_BYTES = 256;
-const MAX_PAYLOAD_BYTES = 16_384;
 const INVALID_INPUT = "Invalid Gmail poll journal input";
 const keyFields = ["accountId", "generation", "pluginInstanceId", "ownerEpoch", "mode"];
 const rowFields = [...keyFields, "formatVersion", "revision", "payload"];
@@ -76,26 +78,17 @@ function record(value: unknown, fields: readonly string[]): Record<string, unkno
 	return value as Record<string, unknown>;
 }
 
-function text(value: unknown, maximum: number, key: boolean): string {
-	if (
-		typeof value !== "string" ||
-		value.length < 1 ||
-		value.length > maximum ||
-		!value.isWellFormed() ||
-		(key && value.includes("\0")) ||
-		new TextEncoder().encode(value).byteLength > maximum
-	) {
-		invalid();
-	}
+function id(value: unknown): string {
+	if (typeof value !== "string" || !Ulid.safeParse(value).success) invalid();
 	return value;
 }
 
 function key(value: unknown): Readonly<GmailPollJournalKey> {
 	try {
 		const input = record(value, keyFields);
-		const accountId = text(input.accountId, MAX_KEY_BYTES, true);
+		const accountId = id(input.accountId);
 		const generation = integer(input.generation);
-		const pluginInstanceId = text(input.pluginInstanceId, MAX_KEY_BYTES, true);
+		const pluginInstanceId = id(input.pluginInstanceId);
 		const ownerEpoch = integer(input.ownerEpoch);
 		const mode = input.mode;
 		if (mode !== "full" && mode !== "read_only") invalid();
@@ -105,9 +98,9 @@ function key(value: unknown): Readonly<GmailPollJournalKey> {
 	}
 }
 
-function payload(value: unknown): string {
+function payload(snapshot: GmailPollingSnapshot, revision: number): string {
 	try {
-		return text(value, MAX_PAYLOAD_BYTES, false);
+		return encodeGmailPollingPayload(snapshot, revision);
 	} catch {
 		return invalid();
 	}
@@ -117,7 +110,10 @@ function bindings(value: GmailPollJournalKey): GmailPollJournalSqlValue[] {
 	return [value.accountId, value.generation, value.pluginInstanceId, value.ownerEpoch, value.mode];
 }
 
-function get(sql: GmailPollJournalSql, values: readonly GmailPollJournalSqlValue[]): unknown {
+function get(
+	sql: Pick<GmailPollJournalSql, "get">,
+	values: readonly GmailPollJournalSqlValue[],
+): unknown {
 	try {
 		return sql.get(selectRow, values);
 	} catch {
@@ -149,7 +145,7 @@ function run(
 }
 
 function read(
-	sql: GmailPollJournalSql,
+	sql: Pick<GmailPollJournalSql, "get">,
 	requested: GmailPollJournalKey,
 ): GmailPollJournalRecord | undefined {
 	const raw = get(sql, bindings(requested));
@@ -173,11 +169,12 @@ function read(
 		) {
 			throw new GmailPollJournalError("invalid-row");
 		}
+		const revision = integer(value.revision);
 		return Object.freeze({
 			formatVersion: 1,
 			key: storedKey,
-			revision: integer(value.revision),
-			payload: payload(value.payload),
+			revision,
+			snapshot: decodeGmailPollingPayload(value.payload as string, revision),
 		});
 	} catch {
 		throw new GmailPollJournalError("invalid-row");
@@ -189,25 +186,27 @@ function conflict(): GmailPollJournalWriteResult {
 }
 
 /**
- * Reads opaque storage DATA, not a validated polling snapshot. Before use, the
- * caller must canonical-decode payload and compare its embedded cadence revision
- * to this row's revision. No scope, transaction or native authority is retained.
+ * Restores the recorded polling state. A row that is not canonical state at its own
+ * revision is refused. No scope, transaction or native authority is retained.
  */
 export function readGmailPollJournal(
-	sql: GmailPollJournalSql,
+	sql: Pick<GmailPollJournalSql, "get">,
 	suppliedKey: GmailPollJournalKey,
 ): GmailPollJournalRecord | undefined {
 	return read(sql, key(suppliedKey));
 }
 
-/** Runs synchronously inside the caller's existing outer SQL transaction. */
+/**
+ * Runs synchronously inside the caller's existing outer SQL transaction. A row holds
+ * hub ids and canonical polling state only, so mail text and credentials cannot enter it.
+ */
 export function createGmailPollJournal(
 	sql: GmailPollJournalSql,
 	suppliedKey: GmailPollJournalKey,
-	suppliedPayload: string,
+	initialSnapshot: GmailPollingSnapshot,
 ): GmailPollJournalWriteResult {
 	const requested = key(suppliedKey);
-	const storedPayload = payload(suppliedPayload);
+	const storedPayload = payload(initialSnapshot, 0);
 	const changes = run(sql, insertRow, [...bindings(requested), 1, 0, storedPayload]);
 	if (changes === 0) {
 		if (read(sql, requested) === undefined) throw new GmailPollJournalError("invalid-result");
@@ -225,13 +224,13 @@ export function compareAndSwapGmailPollJournal(
 	sql: GmailPollJournalSql,
 	suppliedKey: GmailPollJournalKey,
 	expectedRevision: number,
-	suppliedPayload: string,
+	nextSnapshot: GmailPollingSnapshot,
 ): GmailPollJournalWriteResult {
 	const requested = key(suppliedKey);
-	const storedPayload = payload(suppliedPayload);
 	const revision = integer(expectedRevision);
 	if (revision === Number.MAX_SAFE_INTEGER) invalid();
 	const nextRevision = revision + 1;
+	const storedPayload = payload(nextSnapshot, nextRevision);
 	if (read(sql, requested) === undefined) return conflict();
 	const changes = run(sql, updateRow, [
 		nextRevision,

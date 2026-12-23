@@ -10,6 +10,11 @@ import {
 	type GmailPollJournalSqlValue,
 	readGmailPollJournal,
 } from "../../src/channels/gmail/poll-journal.ts";
+import {
+	createGmailPollingState,
+	type GmailPollingSnapshot,
+} from "../../src/channels/gmail/polling.ts";
+import { encodeGmailPollingPayload } from "../../src/channels/gmail/polling-codec.ts";
 
 const migration = readFileSync(
 	new URL(
@@ -19,12 +24,13 @@ const migration = readFileSync(
 	"utf8",
 );
 const key: GmailPollJournalKey = Object.freeze({
-	accountId: "account-A",
+	accountId: "0000000000000000000000000A",
 	generation: 3,
-	pluginInstanceId: "plugin-A",
+	pluginInstanceId: "0000000000000000000000000P",
 	ownerEpoch: 7,
 	mode: "full",
 });
+const otherId = "0000000000000000000000000B";
 const invalidMessage = "Invalid Gmail poll journal input";
 const fixtures = new Set<DatabaseSync>();
 
@@ -69,6 +75,29 @@ function fixture(): Fixture {
 	db.exec(migration);
 	const queries: string[] = [];
 	return { db, queries, sql: port(db, queries) };
+}
+
+function waiting(revision: number, nextDueMs = 30_000): GmailPollingSnapshot {
+	return { version: 1, revision, attempt: 0, phase: "waiting", nextDueMs };
+}
+
+function encoded(state: GmailPollingSnapshot): string {
+	return encodeGmailPollingPayload(state, state.revision);
+}
+
+function unrecordable(revision: number): GmailPollingSnapshot[] {
+	const state = waiting(revision);
+	const values: unknown[] = [
+		"Subject: dytest private subject",
+		encoded(state),
+		{ ...state, subject: "dytest private subject" },
+		{ ...state, refreshToken: "dytest-refresh-credential" },
+		{ ...state, nextDueMs: "dytest private subject" },
+		{ version: 1, revision, attempt: 0, phase: "stopped", reason: "dytest private reason" },
+		[state],
+		null,
+	];
+	return values as GmailPollingSnapshot[];
 }
 
 function rows(db: DatabaseSync): unknown[] {
@@ -116,7 +145,7 @@ describe("Gmail polling SQL journal DATA", () => {
 		];
 		db.prepare(
 			`INSERT INTO main.gmail_poll_journal ${columns} VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		).run(...values, "main-before");
+		).run(...values, encoded(waiting(0, 40_000)));
 		const shadow = migration.replace(
 			/^CREATE TABLE (?:main\.)?gmail_poll_journal\b/,
 			"CREATE TEMP TABLE gmail_poll_journal",
@@ -125,14 +154,17 @@ describe("Gmail polling SQL journal DATA", () => {
 		db.exec(shadow);
 		db.prepare(
 			`INSERT INTO temp.gmail_poll_journal ${columns} VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		).run(...values, "temp-before");
+		).run(...values, encoded(waiting(0, 50_000)));
 		const tempBefore = db
 			.prepare("SELECT * FROM temp.gmail_poll_journal ORDER BY account_id")
 			.all();
 
-		expect(readGmailPollJournal(sql, key)).toMatchObject({ revision: 0, payload: "main-before" });
-		const newKey = { ...key, accountId: "main-new" };
-		expect(createGmailPollJournal(sql, newKey, "new-main-row")).toEqual({
+		expect(readGmailPollJournal(sql, key)).toMatchObject({
+			revision: 0,
+			snapshot: waiting(0, 40_000),
+		});
+		const newKey = { ...key, accountId: otherId };
+		expect(createGmailPollJournal(sql, newKey, waiting(0, 60_000))).toEqual({
 			kind: "written",
 			revision: 0,
 		});
@@ -140,14 +172,14 @@ describe("Gmail polling SQL journal DATA", () => {
 			db
 				.prepare("SELECT revision, payload FROM main.gmail_poll_journal WHERE account_id = ?")
 				.get(newKey.accountId),
-		).toMatchObject({ revision: 0, payload: "new-main-row" });
+		).toMatchObject({ revision: 0, payload: encoded(waiting(0, 60_000)) });
 		expect(
 			db
 				.prepare("SELECT * FROM temp.gmail_poll_journal WHERE account_id = ?")
 				.get(newKey.accountId),
 		).toBeUndefined();
 
-		expect(compareAndSwapGmailPollJournal(sql, key, 0, "main-after")).toEqual({
+		expect(compareAndSwapGmailPollJournal(sql, key, 0, waiting(1, 70_000))).toEqual({
 			kind: "written",
 			revision: 1,
 		});
@@ -155,30 +187,77 @@ describe("Gmail polling SQL journal DATA", () => {
 			db
 				.prepare("SELECT revision, payload FROM main.gmail_poll_journal WHERE account_id = ?")
 				.get(key.accountId),
-		).toMatchObject({ revision: 1, payload: "main-after" });
+		).toMatchObject({ revision: 1, payload: encoded(waiting(1, 70_000)) });
 		expect(db.prepare("SELECT * FROM temp.gmail_poll_journal ORDER BY account_id").all()).toEqual(
 			tempBefore,
 		);
 	});
 
-	it("creates revision zero and preserves opaque payload bytes without claiming a polling decode", () => {
-		const { sql } = fixture();
-		const payload = "not a polling snapshot: \0\uFEFF\u{1F680}";
-		const result = createGmailPollJournal(sql, key, payload);
+	it("creates revision zero as canonical polling state and restores a frozen copy", () => {
+		const { sql, db } = fixture();
+		const initial = createGmailPollingState(1000, 200_000);
+		const result = createGmailPollJournal(sql, key, initial);
 		expect(result).toEqual({ kind: "written", revision: 0 });
 		expect(Object.isFrozen(result)).toBe(true);
+		expect(rows(db)).toMatchObject([
+			{
+				format_version: 1,
+				revision: 0,
+				payload:
+					'{"version":1,"revision":0,"attempt":0,"deliverByMs":200000,"phase":"waiting","nextDueMs":31000}',
+			},
+		]);
 		const read = readGmailPollJournal(sql, key);
-		expect(read).toEqual({ formatVersion: 1, key, revision: 0, payload });
+		expect(read).toEqual({ formatVersion: 1, key, revision: 0, snapshot: initial });
 		expect(Object.isFrozen(read)).toBe(true);
 		expect(Object.isFrozen(read?.key)).toBe(true);
+		expect(Object.isFrozen(read?.snapshot)).toBe(true);
 		expect(read?.key).not.toBe(key);
+		expect(read?.snapshot).not.toBe(initial);
+	});
+
+	it("refuses mail content, credentials and extra members before SQL", () => {
+		const { sql, db, queries } = fixture();
+		createGmailPollJournal(sql, key, waiting(0));
+		const before = rows(db);
+		const calls = queries.length;
+		const newKey = { ...key, accountId: otherId };
+		for (const value of unrecordable(0)) {
+			expect(() => createGmailPollJournal(sql, newKey, value)).toThrowError(
+				new TypeError(invalidMessage),
+			);
+		}
+		for (const value of unrecordable(1)) {
+			expect(() => compareAndSwapGmailPollJournal(sql, key, 0, value)).toThrowError(
+				new TypeError(invalidMessage),
+			);
+		}
+		expect(queries).toHaveLength(calls);
+		expect(rows(db)).toEqual(before);
+	});
+
+	it("refuses a state recorded for another revision before SQL", () => {
+		const { sql, db, queries } = fixture();
+		createGmailPollJournal(sql, key, waiting(0));
+		const before = rows(db);
+		const calls = queries.length;
+		expect(() =>
+			createGmailPollJournal(sql, { ...key, accountId: otherId }, waiting(1)),
+		).toThrowError(new TypeError(invalidMessage));
+		for (const next of [waiting(0), waiting(2)]) {
+			expect(() => compareAndSwapGmailPollJournal(sql, key, 0, next)).toThrowError(
+				new TypeError(invalidMessage),
+			);
+		}
+		expect(queries).toHaveLength(calls);
+		expect(rows(db)).toEqual(before);
 	});
 
 	it("never replaces an existing row on duplicate create", () => {
 		const { sql, db } = fixture();
-		createGmailPollJournal(sql, key, '{"deadline":200000,"state":"original"}');
+		createGmailPollJournal(sql, key, waiting(0, 200_000));
 		const before = rows(db);
-		const conflict = createGmailPollJournal(sql, key, '{"deadline":999999,"state":"replacement"}');
+		const conflict = createGmailPollJournal(sql, key, waiting(0, 999_999));
 		expect(conflict).toEqual({ kind: "conflict" });
 		expect(Object.isFrozen(conflict)).toBe(true);
 		expect(rows(db)).toEqual(before);
@@ -186,34 +265,32 @@ describe("Gmail polling SQL journal DATA", () => {
 
 	it("allows exactly one competing CAS and preserves every field after stale proposals in either order", () => {
 		for (const [first, second] of [
-			["A", "B"],
-			["B", "A"],
-		]) {
+			[waiting(5, 40_000), waiting(5, 50_000)],
+			[waiting(5, 50_000), waiting(5, 40_000)],
+		] as const) {
 			const { sql, db } = fixture();
-			createGmailPollJournal(sql, key, "initial");
+			createGmailPollJournal(sql, key, waiting(0));
 			for (let revision = 0; revision < 4; revision++) {
-				expect(
-					compareAndSwapGmailPollJournal(sql, key, revision, `revision-${revision + 1}`),
-				).toEqual({
+				expect(compareAndSwapGmailPollJournal(sql, key, revision, waiting(revision + 1))).toEqual({
 					kind: "written",
 					revision: revision + 1,
 				});
 			}
-			expect(compareAndSwapGmailPollJournal(sql, key, 4, `winner-${first}`)).toEqual({
+			expect(compareAndSwapGmailPollJournal(sql, key, 4, first)).toEqual({
 				kind: "written",
 				revision: 5,
 			});
 			const before = rows(db);
-			expect(compareAndSwapGmailPollJournal(sql, key, 4, `loser-${second}`)).toEqual({
+			expect(compareAndSwapGmailPollJournal(sql, key, 4, second)).toEqual({
 				kind: "conflict",
 			});
-			expect(compareAndSwapGmailPollJournal(sql, key, 0, "older-state")).toEqual({
+			expect(compareAndSwapGmailPollJournal(sql, key, 0, waiting(1))).toEqual({
 				kind: "conflict",
 			});
 			expect(rows(db)).toEqual(before);
 			expect(readGmailPollJournal(sql, key)).toMatchObject({
 				revision: 5,
-				payload: `winner-${first}`,
+				snapshot: first,
 			});
 		}
 	});
@@ -222,19 +299,19 @@ describe("Gmail polling SQL journal DATA", () => {
 		const { sql, db } = fixture();
 		const keys: GmailPollJournalKey[] = [
 			key,
-			{ ...key, accountId: "account-B" },
+			{ ...key, accountId: otherId },
 			{ ...key, generation: 4 },
-			{ ...key, pluginInstanceId: "plugin-B" },
+			{ ...key, pluginInstanceId: otherId },
 			{ ...key, ownerEpoch: 8 },
 			{ ...key, mode: "read_only" },
 		];
 		for (const [ordinal, value] of keys.entries()) {
-			expect(createGmailPollJournal(sql, value, `state-${ordinal}`)).toEqual({
+			expect(createGmailPollJournal(sql, value, waiting(0, 40_000 + ordinal))).toEqual({
 				kind: "written",
 				revision: 0,
 			});
 		}
-		expect(compareAndSwapGmailPollJournal(sql, key, 0, "changed-only-A")).toEqual({
+		expect(compareAndSwapGmailPollJournal(sql, key, 0, waiting(1, 50_000))).toEqual({
 			kind: "written",
 			revision: 1,
 		});
@@ -243,63 +320,74 @@ describe("Gmail polling SQL journal DATA", () => {
 				formatVersion: 1,
 				key: value,
 				revision: ordinal === 0 ? 1 : 0,
-				payload: ordinal === 0 ? "changed-only-A" : `state-${ordinal}`,
+				snapshot: ordinal === 0 ? waiting(1, 50_000) : waiting(0, 40_000 + ordinal),
 			});
 		}
 		expect(rows(db)).toHaveLength(6);
 	});
 
-	it("binds key and payload strings as literal SQL DATA without normalization", () => {
-		const { sql, db } = fixture();
-		const literal: GmailPollJournalKey = {
-			...key,
-			accountId: "x' OR 1=1 --",
-			pluginInstanceId: " Plugin-A ",
-		};
-		const payload = "'); DROP TABLE gmail_poll_journal; --";
-		createGmailPollJournal(sql, literal, payload);
-		createGmailPollJournal(sql, { ...literal, pluginInstanceId: "plugin-a" }, "other");
-		expect(readGmailPollJournal(sql, literal)).toEqual({
-			formatVersion: 1,
-			key: literal,
-			revision: 0,
-			payload,
-		});
-		expect(rows(db)).toHaveLength(2);
+	it("accepts only the hub's own ids as key text, without normalization or SQL", () => {
+		const { sql, db, queries } = fixture();
+		for (const id of [
+			"",
+			"dytest@example.invalid",
+			"dytest-refresh-credential-1",
+			"x' OR 1=1 --",
+			key.accountId.toLowerCase(),
+			` ${key.accountId}`,
+			key.accountId.slice(1),
+			`0${key.accountId}`,
+			`8${key.accountId.slice(1)}`,
+			`${key.accountId.slice(0, 25)}\0`,
+			`${key.accountId.slice(0, 25)}\ud800`,
+		]) {
+			for (const field of ["accountId", "pluginInstanceId"]) {
+				const value = { ...key, [field]: id };
+				for (const action of [
+					() => readGmailPollJournal(sql, value),
+					() => createGmailPollJournal(sql, value, waiting(0)),
+					() => compareAndSwapGmailPollJournal(sql, value, 0, waiting(1)),
+				]) {
+					expect(action).toThrowError(new TypeError(invalidMessage));
+				}
+			}
+		}
+		expect(queries).toEqual([]);
+		expect(rows(db)).toEqual([]);
 	});
 
 	it("returns absence/conflict without inventing or installing a missing row", () => {
 		const { sql, db } = fixture();
 		expect(readGmailPollJournal(sql, key)).toBeUndefined();
-		expect(compareAndSwapGmailPollJournal(sql, key, 0, "unused")).toEqual({ kind: "conflict" });
+		expect(compareAndSwapGmailPollJournal(sql, key, 0, waiting(1))).toEqual({ kind: "conflict" });
 		expect(rows(db)).toEqual([]);
 	});
 
-	it("re-reads stored state through a fresh caller port without resetting its revision or payload", () => {
+	it("re-reads stored state through a fresh caller port without resetting its revision or due time", () => {
 		const { sql, db } = fixture();
-		createGmailPollJournal(sql, key, "initial");
-		compareAndSwapGmailPollJournal(sql, key, 0, '{"nextDueMs":250000,"revision":1}');
+		createGmailPollJournal(sql, key, waiting(0));
+		compareAndSwapGmailPollJournal(sql, key, 0, waiting(1, 250_000));
 		const before = rows(db);
 		const fresh = port(db, []);
 		expect(readGmailPollJournal(fresh, key)).toEqual({
 			formatVersion: 1,
 			key,
 			revision: 1,
-			payload: '{"nextDueMs":250000,"revision":1}',
+			snapshot: waiting(1, 250_000),
 		});
-		expect(createGmailPollJournal(fresh, key, "do-not-reset")).toEqual({ kind: "conflict" });
+		expect(createGmailPollJournal(fresh, key, waiting(0))).toEqual({ kind: "conflict" });
 		expect(rows(db)).toEqual(before);
 	});
 
 	it("leaves commit and rollback to the real outer ordinary SQL transaction", () => {
 		const { sql, db, queries } = fixture();
-		createGmailPollJournal(sql, key, "before");
+		createGmailPollJournal(sql, key, waiting(0));
 		const before = rows(db);
 		const marker = new Error("deliberate outer rollback");
 		db.exec("BEGIN IMMEDIATE");
 		try {
-			createGmailPollJournal(sql, { ...key, accountId: "new-account" }, "new");
-			compareAndSwapGmailPollJournal(sql, key, 0, "temporary");
+			createGmailPollJournal(sql, { ...key, accountId: otherId }, waiting(0));
+			compareAndSwapGmailPollJournal(sql, key, 0, waiting(1));
 			throw marker;
 		} catch (caught) {
 			db.exec("ROLLBACK");
@@ -311,10 +399,14 @@ describe("Gmail polling SQL journal DATA", () => {
 
 	it("checks revision overflow before SQL and supports the maximum exact stored revision", () => {
 		const { sql, db, queries } = fixture();
-		createGmailPollJournal(sql, key, "before");
-		db.prepare("UPDATE gmail_poll_journal SET revision = ?").run(Number.MAX_SAFE_INTEGER - 1);
+		createGmailPollJournal(sql, key, waiting(0));
+		const last = Number.MAX_SAFE_INTEGER - 1;
+		db.prepare("UPDATE gmail_poll_journal SET revision = ?, payload = ?").run(
+			last,
+			encoded(waiting(last)),
+		);
 		expect(
-			compareAndSwapGmailPollJournal(sql, key, Number.MAX_SAFE_INTEGER - 1, "maximum"),
+			compareAndSwapGmailPollJournal(sql, key, last, waiting(Number.MAX_SAFE_INTEGER)),
 		).toEqual({
 			kind: "written",
 			revision: Number.MAX_SAFE_INTEGER,
@@ -331,29 +423,8 @@ describe("Gmail polling SQL journal DATA", () => {
 			"1",
 		]) {
 			expect(() =>
-				compareAndSwapGmailPollJournal(sql, key, revision as number, "invalid"),
+				compareAndSwapGmailPollJournal(sql, key, revision as number, waiting(0)),
 			).toThrowError(new TypeError(invalidMessage));
-		}
-		expect(queries).toHaveLength(calls);
-		expect(rows(db)).toEqual(before);
-	});
-
-	it("bounds exact well-formed UTF-8 key and payload strings before SQL", () => {
-		const { sql, queries, db } = fixture();
-		const boundary: GmailPollJournalKey = { ...key, accountId: "\u{1F680}".repeat(64) };
-		createGmailPollJournal(sql, boundary, "x".repeat(16_384));
-		expect(readGmailPollJournal(sql, boundary)?.payload).toHaveLength(16_384);
-		const before = rows(db);
-		const calls = queries.length;
-		for (const accountId of ["", "x".repeat(257), "\u{1F680}".repeat(65), "x\0y", "\ud800"]) {
-			expect(() => createGmailPollJournal(sql, { ...key, accountId }, "payload")).toThrowError(
-				new TypeError(invalidMessage),
-			);
-		}
-		for (const payload of ["", "x".repeat(16_385), "\u{1F680}".repeat(4097), "\ud800", null, 1]) {
-			expect(() => createGmailPollJournal(sql, key, payload as string)).toThrowError(
-				new TypeError(invalidMessage),
-			);
 		}
 		expect(queries).toHaveLength(calls);
 		expect(rows(db)).toEqual(before);
@@ -374,7 +445,7 @@ describe("Gmail polling SQL journal DATA", () => {
 			{ ...key, extra: true },
 		]) {
 			expect(() =>
-				createGmailPollJournal(sql, value as GmailPollJournalKey, "payload"),
+				createGmailPollJournal(sql, value as GmailPollJournalKey, waiting(0)),
 			).toThrowError(new TypeError(invalidMessage));
 		}
 		expect(queries).toEqual([]);
@@ -383,7 +454,7 @@ describe("Gmail polling SQL journal DATA", () => {
 
 	it("enforces STRICT schema bounds and uniqueness without disabling constraints", () => {
 		const { sql, db } = fixture();
-		createGmailPollJournal(sql, key, "valid");
+		createGmailPollJournal(sql, key, waiting(0));
 		const before = rows(db);
 		for (const [column, value] of [
 			["format_version", 2],
@@ -396,7 +467,12 @@ describe("Gmail polling SQL journal DATA", () => {
 			["payload", ""],
 			["payload", "x".repeat(16_385)],
 			["payload", new Uint8Array([1])],
-			["account_id", "x\0y"],
+			["account_id", "dytest@example.invalid"],
+			["account_id", "\u00e9".repeat(26)],
+			["account_id", `${"0".repeat(25)}\0`],
+			["plugin_instance_id", "0".repeat(25)],
+			["plugin_instance_id", "0".repeat(27)],
+			["plugin_instance_id", `${"0".repeat(25)}\0`],
 		] as const) {
 			// Column names are a fixed test-owned list, never runtime journal input.
 			expect(() => db.prepare(`UPDATE gmail_poll_journal SET ${column} = ?`).run(value)).toThrow();
@@ -410,7 +486,7 @@ describe("Gmail polling SQL journal DATA", () => {
 
 	it("refuses corrupt SQL DATA observations before CAS instead of repairing or resetting a row", () => {
 		const { sql, db } = fixture();
-		createGmailPollJournal(sql, key, "unchanged");
+		createGmailPollJournal(sql, key, waiting(0));
 		const before = rows(db);
 		for (const patch of [
 			{ formatVersion: 2 },
@@ -420,7 +496,12 @@ describe("Gmail polling SQL journal DATA", () => {
 			{ payload: null },
 			{ payload: "" },
 			{ payload: "x".repeat(16_385) },
-			{ accountId: "wrong-account" },
+			{ payload: "dytest private subject" },
+			{ payload: encoded(waiting(1)) },
+			{ payload: ` ${encoded(waiting(0))}` },
+			{ payload: JSON.stringify({ ...waiting(0), subject: "dytest private subject" }) },
+			{ accountId: otherId },
+			{ accountId: "dytest@example.invalid" },
 			{ extra: true },
 		]) {
 			let writes = 0;
@@ -434,9 +515,10 @@ describe("Gmail polling SQL journal DATA", () => {
 				},
 			};
 			expectJournalError(
-				() => compareAndSwapGmailPollJournal(observed, key, 0, "must-not-repair"),
+				() => compareAndSwapGmailPollJournal(observed, key, 0, waiting(1)),
 				"invalid-row",
 			);
+			expectJournalError(() => readGmailPollJournal(observed, key), "invalid-row");
 			expect(writes).toBe(0);
 			expect(rows(db)).toEqual(before);
 		}
@@ -444,7 +526,7 @@ describe("Gmail polling SQL journal DATA", () => {
 
 	it("sanitizes driver exceptions and leaves outer rollback available", () => {
 		const { sql, db } = fixture();
-		createGmailPollJournal(sql, key, "before");
+		createGmailPollJournal(sql, key, waiting(0));
 		const before = rows(db);
 		const driverError = new Error("private-driver-value-and-binding");
 		for (const failAt of ["get", "run"] as const) {
@@ -460,9 +542,9 @@ describe("Gmail polling SQL journal DATA", () => {
 			};
 			db.exec("BEGIN IMMEDIATE");
 			try {
-				createGmailPollJournal(sql, { ...key, accountId: "temporary-account" }, "temporary");
+				createGmailPollJournal(sql, { ...key, accountId: otherId }, waiting(0));
 				expectJournalError(
-					() => compareAndSwapGmailPollJournal(faulty, key, 0, "new"),
+					() => compareAndSwapGmailPollJournal(faulty, key, 0, waiting(1)),
 					"sql-failure",
 				);
 			} finally {
@@ -474,7 +556,7 @@ describe("Gmail polling SQL journal DATA", () => {
 
 	it("rejects non-0-or-1 SQL changes and an insert refusal without a conflicting row", () => {
 		const { sql, db } = fixture();
-		createGmailPollJournal(sql, key, "before");
+		createGmailPollJournal(sql, key, waiting(0));
 		const before = rows(db);
 		for (const changes of [2, -1, 0.5, NaN, Infinity, "1", 1n, null]) {
 			const faulty: GmailPollJournalSql = {
@@ -482,14 +564,14 @@ describe("Gmail polling SQL journal DATA", () => {
 				run: () => ({ changes }) as { changes: number },
 			};
 			expectJournalError(
-				() => compareAndSwapGmailPollJournal(faulty, key, 0, "new"),
+				() => compareAndSwapGmailPollJournal(faulty, key, 0, waiting(1)),
 				"invalid-result",
 			);
 			expect(rows(db)).toEqual(before);
 		}
 		const refused: GmailPollJournalSql = { get: sql.get, run: () => ({ changes: 0 }) };
 		expectJournalError(
-			() => createGmailPollJournal(refused, { ...key, accountId: "missing" }, "new"),
+			() => createGmailPollJournal(refused, { ...key, accountId: otherId }, waiting(0)),
 			"invalid-result",
 		);
 		expect(rows(db)).toEqual(before);
