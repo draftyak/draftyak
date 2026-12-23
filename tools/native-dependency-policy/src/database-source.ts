@@ -85,13 +85,17 @@ interface DirectoryNames {
 }
 interface DirectoryContext {
 	readonly entries: Map<string, DirectoryNames>;
+	readonly selectedRoot?: string;
 	names: number;
 	characters: number;
 }
 const directoryContexts = new AsyncLocalStorage<DirectoryContext>();
 const DIRECTORY_CACHE_LIMITS = { directories: 128, names: 32_768, characters: 1_048_576 } as const;
-function withPathChecks<T>(operation: () => Promise<T>): Promise<T> {
-	return directoryContexts.run({ entries: new Map(), names: 0, characters: 0 }, operation);
+function withPathChecks<T>(operation: () => Promise<T>, selectedRoot?: string): Promise<T> {
+	return directoryContexts.run(
+		{ entries: new Map(), selectedRoot, names: 0, characters: 0 },
+		operation,
+	);
 }
 function forgetDirectory(context: DirectoryContext, directory: string): void {
 	const entry = context.entries.get(directory);
@@ -155,12 +159,23 @@ function cachedDirectoryName(
 		matches: entry.identity === stamp ? entry.byFoldedName.get(folded) === segment : undefined,
 	};
 }
-async function directoryHasName(directory: string, segment: string): Promise<boolean> {
+// Unrelated entries may come and go in a directory above the selected database, so only its
+// device, inode and mode have to stay the same.
+function sameAncestor(a: BigIntStats, b: BigIntStats): boolean {
+	return a.dev === b.dev && a.ino === b.ino && a.mode === b.mode;
+}
+// `ancestor` is the latest stat of such a directory and serves as the first look at it.
+async function directoryHasName(
+	directory: string,
+	segment: string,
+	ancestor?: BigIntStats,
+): Promise<boolean> {
 	const context = directoryContexts.getStore();
 	const folded = segment.toLowerCase();
 	let original: BigIntStats | undefined;
 	for (let snapshot = 0; snapshot < 2; snapshot++) {
-		const beforeStat = await fs.lstat(directory, { bigint: true });
+		const beforeStat =
+			snapshot === 0 && ancestor ? ancestor : await fs.lstat(directory, { bigint: true });
 		const before = identity(beforeStat, false);
 		if (original && (beforeStat.dev !== original.dev || beforeStat.ino !== original.ino))
 			return refuse("DATABASE_SOURCE_CHANGED");
@@ -172,9 +187,15 @@ async function directoryHasName(directory: string, segment: string): Promise<boo
 		if (names && names.length > 50_000) return refuse();
 		const afterStat = await fs.lstat(directory, { bigint: true });
 		const after = identity(afterStat, false);
+		if (ancestor && !sameAncestor(ancestor, afterStat)) return refuse("DATABASE_SOURCE_CHANGED");
 		if (after !== before) {
 			if (context && hit && context.entries.get(directory)?.marker === hit.marker)
 				forgetDirectory(context, directory);
+			if (ancestor) {
+				// A listing read during a change is not cached, and each one must show the exact name.
+				if (!(matches ?? hasExactName(names ?? [], segment, folded))) return false;
+				if (snapshot === 1) return true;
+			}
 			if (snapshot === 0 && afterStat.dev === beforeStat.dev && afterStat.ino === beforeStat.ino)
 				continue;
 			return refuse("DATABASE_SOURCE_CHANGED");
@@ -248,17 +269,31 @@ async function absent(filename: string): Promise<boolean> {
 }
 async function checked(filename: string, file: boolean, executable = false): Promise<BigIntStats> {
 	const full = absolute(filename);
+	const root = directoryContexts.getStore()?.selectedRoot;
+	const selected = root !== undefined && `${full}${path.sep}`.startsWith(`${root}${path.sep}`);
 	let current = path.parse(full).root;
-	identity(await fs.lstat(current, { bigint: true }), false);
+	let latest = await fs.lstat(current, { bigint: true });
+	identity(latest, false);
 	for (const segment of full.slice(current.length).split(path.sep).filter(Boolean)) {
-		if (!(await directoryHasName(current, segment))) return refuse();
-		current = path.join(current, segment);
-		const stat = await fs.lstat(current, { bigint: true });
-		identity(stat, stat.isFile(), executable && current === full);
+		const next = path.join(current, segment);
+		const ancestor = selected && current.length < root.length ? latest : undefined;
+		const before = ancestor && (await fs.lstat(next, { bigint: true }));
+		if (!(await directoryHasName(current, segment, ancestor))) return refuse();
+		current = next;
+		latest = await fs.lstat(current, { bigint: true });
+		identity(latest, latest.isFile(), executable && current === full);
+		if (
+			before &&
+			(!sameAncestor(before, latest) ||
+				(current === root && identity(before, false) !== identity(latest, false)))
+		)
+			return refuse("DATABASE_SOURCE_CHANGED");
 		if ((await fs.realpath(current)) !== current) return refuse();
 	}
 	const stat = await fs.lstat(full, { bigint: true });
 	identity(stat, file, executable);
+	if (full === root && identity(stat, false) !== identity(latest, false))
+		return refuse("DATABASE_SOURCE_CHANGED");
 	return stat;
 }
 async function bytes(
@@ -882,10 +917,10 @@ function source(root: string, services: Services): DatabaseSource {
 		return value;
 	};
 	const result: DatabaseSource = Object.freeze({
-		observe: async () => issue(await withPathChecks(() => collect(root, services, result))),
+		observe: async () => issue(await withPathChecks(() => collect(root, services, result), root)),
 		revalidate: async (previous: DatabaseObservation) => {
 			const before = saved(previous),
-				after = await withPathChecks(() => collect(root, services, result));
+				after = await withPathChecks(() => collect(root, services, result), root);
 			if (
 				before.commit !== after.commit ||
 				before.revision !== after.revision ||
