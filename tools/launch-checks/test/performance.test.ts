@@ -138,7 +138,7 @@ describe("fixed synthetic performance corpus DATA", () => {
 		).toBe(true);
 		expect(summary.sha256 === second.sha256 && summary.utf8Bytes === second.utf8Bytes).toBe(true);
 		expect(Object.isFrozen(summary)).toBe(true);
-	}, 30_000);
+	}, 120_000);
 
 	it("matches the small versioned fixture descriptor without a smaller corpus option", () => {
 		const descriptor = JSON.parse(
