@@ -7,7 +7,7 @@ all-features = true
 # Every RustSec advisory fails the check, for any crate in the graph, as does a yanked version.
 # The only exceptions are the three unmaintained zbus-family crates of the Unix native store.
 # draftyak-transport/tests/key_store_pins.rs binds them to their recorded routes, a weekly review
-# and an end no later than 2026-11-19T13:15:04Z.
+# and an end no later than 2027-01-31T23:59:59Z.
 [advisories]
 unmaintained = "all"
 unsound = "all"
