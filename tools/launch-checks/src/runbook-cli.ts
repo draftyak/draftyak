@@ -1,0 +1,146 @@
+import { execFileSync } from "node:child_process";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import path from "node:path";
+import { readBoundedRegularFile } from "../../release-guard/src/file-records.ts";
+import { directory, resolveFile } from "../../release-guard/src/integrity.ts";
+import {
+	checkRunbookDocument,
+	maxReportBytes,
+	type PackageScripts,
+	RunbookReportError,
+	type RunbookResult,
+	readRunbookReport,
+	runbookCoverage,
+	runbookFile,
+} from "./runbook.ts";
+
+const usage = "usage: launch-runbook <repository-root> [--document-only | --results <file>]";
+const packageFiles = ["apps", "packages", "plugins", "tools"].map(
+	(folder) => `:(glob)${folder}/*/package.json`,
+);
+
+function git(root: string, ...args: string[]): string {
+	return execFileSync("git", args, {
+		cwd: root,
+		// A hook exports GIT_DIR and more, which would point git at another repository.
+		env: Object.fromEntries(
+			Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith("GIT_")),
+		),
+		encoding: "utf8",
+		stdio: ["ignore", "pipe", "ignore"],
+		windowsHide: true,
+	});
+}
+
+function repositoryRoot(argument: string): string {
+	const root = directory(path.resolve(argument));
+	const top = git(root, "rev-parse", "--show-toplevel").replace(/\r?\n$/, "");
+	if (realpathSync.native(top) !== realpathSync.native(root))
+		throw new Error("expected the repository root");
+	return root;
+}
+
+function sourceText(root: string, file: string): string {
+	const name = resolveFile(root, file);
+	if (lstatSync(name).size >= 3 * 1024 * 1024) throw new Error("oversized input");
+	return new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(name));
+}
+
+function packageScripts(root: string): PackageScripts {
+	const scripts = new Map<string, ReadonlySet<string>>();
+	const tracked = git(root, "ls-files", "-z", "--", ...packageFiles).split("\0");
+	for (const file of ["package.json", ...tracked.filter(Boolean)]) {
+		const manifest: { name?: string; scripts?: object } = JSON.parse(sourceText(root, file));
+		const name = file === "package.json" ? "" : (manifest.name ?? file);
+		scripts.set(name, new Set(Object.keys(manifest.scripts ?? {})));
+	}
+	return scripts;
+}
+
+// The runbook and package files are read from the working tree, so a report can only be held
+// against HEAD while the two agree.
+function checkedOutCommit(root: string): string {
+	if (git(root, "--no-optional-locks", "status", "--porcelain", "--untracked-files=no"))
+		throw new RunbookReportError("tracked files differ from the checked-out commit");
+	return git(root, "rev-parse", "--verify", "HEAD^{commit}").trim();
+}
+
+function reportBytes(file: string): Buffer {
+	try {
+		// pnpm starts this script in its package and names the caller's folder in INIT_CWD.
+		const name = path.resolve(process.env.INIT_CWD ?? "", file);
+		const found = resolveFile(path.dirname(name), path.basename(name));
+		// Links are refused by now, so this settles only letter case and Windows short names.
+		return readBoundedRegularFile(realpathSync.native(found), {
+			minimum: 1,
+			maximum: maxReportBytes,
+		});
+	} catch (error) {
+		throw new RunbookReportError(
+			(error as NodeJS.ErrnoException).code === "ENOENT"
+				? "the file does not exist"
+				: `the file must be a regular, unlinked file of 1 to ${maxReportBytes} bytes`,
+		);
+	}
+}
+
+function check(argument: string, mode?: string, file?: string): number {
+	const root = repositoryRoot(argument);
+	const scripts = packageScripts(root);
+	const { problems, commands } = checkRunbookDocument(sourceText(root, runbookFile), scripts);
+	for (const { rule, line, step } of problems)
+		console.error(
+			`${runbookFile}${line ? `:${line}` : ""}: ${step ? `step ${step}: ` : ""}${rule}`,
+		);
+	let fakeWalkthrough = file === undefined ? "not walked" : "not checked";
+	if (problems.length > 0 || mode === "--document-only") {
+		const documentProblems = problems.length;
+		console.log(
+			JSON.stringify({ documentProblems, fakeWalkthrough, installedCandidateChecks: "required" }),
+		);
+		return documentProblems > 0 ? 1 : 0;
+	}
+	let commit: string | undefined;
+	let results: readonly RunbookResult[] = [];
+	if (file !== undefined) {
+		commit = checkedOutCommit(root);
+		results = readRunbookReport(reportBytes(file), { commit, commands, scripts });
+	}
+	const { open, ...coverage } = runbookCoverage(results);
+	if (file !== undefined) fakeWalkthrough = open.length > 0 ? "incomplete" : "complete";
+	for (const { step, rule, targets } of open)
+		console.error(`step ${step}: ${rule} (${targets.join(", ")})`);
+	console.log(JSON.stringify({ commit, documentProblems: 0, fakeWalkthrough, ...coverage }));
+	return open.length > 0 ? 1 : 0;
+}
+
+export function main(argv: readonly string[]): number {
+	// pnpm passes its own "--" on, behind the root that the package script names.
+	const separator = argv.indexOf("--");
+	const args = separator === 0 || separator === 1 ? argv.toSpliced(separator, 1) : argv;
+	const [root, mode, file, ...rest] = args;
+	if (args.length <= 2 && ["--help", "-h"].includes(args.at(-1) ?? "")) {
+		console.log(usage);
+		return 0;
+	}
+	const option =
+		mode === undefined ||
+		(mode === "--document-only" && file === undefined) ||
+		(mode === "--results" && file && !file.startsWith("-"));
+	if (!root || root.startsWith("-") || !option || rest.length > 0) {
+		console.error(usage);
+		return 2;
+	}
+	try {
+		return check(root, mode, file);
+	} catch (error) {
+		console.error(
+			error instanceof RunbookReportError
+				? `runbook results: ${error.message}`
+				: "runbook: missing, linked, unreadable or invalid input",
+		);
+		return 2;
+	}
+}
+
+if (import.meta.main) process.exitCode = main(process.argv.slice(2));

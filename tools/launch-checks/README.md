@@ -90,3 +90,64 @@ The base snapshot without a root README is a real failing input. Adding the
 partial project overview does not by itself satisfy the required quickstarts,
 sections, tray, reopen or autostart guidance; those documentation obligations
 remain open. The audit creates no placeholders or evidence-result format.
+
+## Release runbook
+
+`runbook` checks the owner's [release runbook](../../docs/runbook.md) and how
+much of its fake walkthrough has passed:
+
+```sh
+pnpm --filter @draftyak/launch-checks --fail-if-no-match run runbook -- --document-only
+pnpm --filter @draftyak/launch-checks --fail-if-no-match run runbook
+pnpm --filter @draftyak/launch-checks --fail-if-no-match run runbook -- --results results.json
+```
+
+`--document-only` checks the document: the 14 steps in order, the six parts of
+each retained step, the postponed and optional marks, the three platform
+sections, and a step matrix that agrees with them. A step runs to the next `##`
+heading, whatever sub-headings it has. Each `pnpm` command must exist in the
+workspace or be called unavailable right behind it. One with `--filter` also
+needs `run`; otherwise pnpm's own `issues`, `docs` and other commands win over a
+package's script. A pass says nothing about the steps themselves.
+
+Without options, every retained step is listed as open. `--results` reads a
+report of fake walkthroughs:
+
+```json
+{
+  "version": 1,
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "results": [
+    {
+      "step": 3,
+      "target": "linux-x64",
+      "platform": "linux-x64",
+      "command": "pnpm demo",
+      "outcome": "fake-passed"
+    }
+  ]
+}
+```
+
+- `commit` is the full ID of the checked-out commit, with no tracked file
+  changed since.
+- `target` is the release target that the row speaks for and `platform` is where
+  the command ran: `win32-x64`, `darwin-arm64` or `linux-x64`. A pass counts only
+  when the two are equal.
+- `command` is one that the runbook's matrix names for the step, and it exists at
+  that commit.
+- `outcome` is `fake-passed`, `fake-failed` or `real-machine-pending`.
+
+The report is strict UTF-8 JSON of at most 16 KiB in a regular file, with no link
+on the way to it. A relative path starts in the folder that you call pnpm from.
+Unknown fields and values, a second row for a step and target, and rows for
+postponed or optional steps are refused.
+
+Exit code 0 means a sound document and, unless `--document-only` is given, a fake
+pass for every retained step on all three targets. Exit code 1 means document
+problems or open steps, and 2 means wrong arguments or refused input. Diagnostics
+name the step and the rule, never the report's text.
+
+The checker cannot tell whether a command really ran. Every summary says
+`"installedCandidateChecks":"required"`, because no fake result replaces the
+owner's walkthrough of the installed release candidate.
