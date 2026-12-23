@@ -13,10 +13,12 @@ import {
 	jsonCopy,
 	PLUGIN_BOOTSTRAP_MAX_BYTES,
 	PluginBootstrap,
+	parseHostListener,
 	parseHostParams,
 	parseHostResult,
 } from "@draftyak/protocol/host-channel";
 import { canonicalize, parseStrict } from "@draftyak/protocol/jcs";
+import type { ListenerRef } from "@draftyak/protocol/listener-v1";
 import { parseJSONRPCMessage, type Transport } from "@modelcontextprotocol/server";
 import { dataCopy } from "./definitions.ts";
 import { type HostChannel, HostError, type HostRequestOptions } from "./host.ts";
@@ -155,9 +157,10 @@ export function stdioHost(options: StdioHostOptions = {}): StdioHost {
 		}
 		close();
 	};
-	// Each admitted request sends at most one cancellation, so cancellations skip the shared budget.
-	const encode = (value: unknown, host: boolean, cancellation = false): string => {
-		if (closed || (!cancellation && writes >= HOST_MAX_ACTIVE_REQUESTS * 2))
+	// Control frames skip the shared budget: each admitted request sends at most one cancellation,
+	// and each of the parent's decisions about a listener gets one acknowledgement.
+	const encode = (value: unknown, host: boolean, control = false): string => {
+		if (closed || (!control && writes >= HOST_MAX_ACTIVE_REQUESTS * 2))
 			throw new HostError("DENIED");
 		let line: string;
 		try {
@@ -184,9 +187,9 @@ export function stdioHost(options: StdioHostOptions = {}): StdioHost {
 			}),
 		);
 	};
-	const write = (value: unknown, host: boolean, cancellation = false): Promise<void> => {
+	const write = (value: unknown, host: boolean, control = false): Promise<void> => {
 		try {
-			return send(encode(value, host, cancellation));
+			return send(encode(value, host, control));
 		} catch (error) {
 			return Promise.reject(error);
 		}
@@ -338,6 +341,10 @@ export function stdioHost(options: StdioHostOptions = {}): StdioHost {
 	return {
 		transport,
 		...(bootstrap ? { bootstrap } : {}),
+		listeners: {
+			acknowledge: (listener, ack) =>
+				write({ jsonrpc: "2.0", listener, method: "host/listener.ack", params: ack }, true, true),
+		},
 		request<M extends HostMethod>(
 			method: M,
 			params: HostMethods[M]["params"],
@@ -367,8 +374,10 @@ export function stdioHost(options: StdioHostOptions = {}): StdioHost {
 			if (!Number.isFinite(timeout) || timeout <= 0 || timeout > HOST_REQUEST_TIMEOUT_MS)
 				return Promise.reject(new HostError("BAD_REQUEST"));
 			let parsed: HostMethods[M]["params"];
+			let listener: ListenerRef | undefined;
 			try {
 				parsed = jsonCopy(parseHostParams(method, params));
+				listener = parseHostListener(method, settings.listener);
 			} catch {
 				return Promise.reject(new HostError("BAD_REQUEST"));
 			}
@@ -380,7 +389,10 @@ export function stdioHost(options: StdioHostOptions = {}): StdioHost {
 			const id = randomUUID();
 			let frame: string;
 			try {
-				frame = encode({ jsonrpc: "2.0", id, method, params: parsed }, true);
+				frame = encode(
+					{ jsonrpc: "2.0", id, ...(listener ? { listener } : {}), method, params: parsed },
+					true,
+				);
 			} catch {
 				// Refused before registration, so no cancellation can follow an unsent request.
 				return Promise.reject(new HostError("DENIED"));
