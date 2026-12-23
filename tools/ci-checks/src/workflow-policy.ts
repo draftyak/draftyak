@@ -563,7 +563,8 @@ const labelsContract: Yaml = {
 				},
 				{
 					name: "Validate issue drafts and labels",
-					run: "pnpm --filter @draftyak/launch-checks --fail-if-no-match issues",
+					// Without `run`, pnpm starts its own `issues` command, which fails with --filter.
+					run: "pnpm --filter @draftyak/launch-checks --fail-if-no-match run issues",
 				},
 				{
 					name: "Synchronize approved labels",
