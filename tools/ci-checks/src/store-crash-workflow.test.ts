@@ -49,6 +49,8 @@ describe("selected Hub store process-crash coverage", () => {
 			"spike-run",
 			"spikes",
 			"heavy",
+			"windows-tests",
+			"windows-hub-tests",
 			"windows",
 			"macos",
 			"required",
@@ -60,6 +62,8 @@ describe("selected Hub store process-crash coverage", () => {
 			"spikes",
 			"heavy",
 			"windows",
+			"windows-tests",
+			"windows-hub-tests",
 			"macos",
 		]);
 		expect(definition("required").if).toBe("always()");
