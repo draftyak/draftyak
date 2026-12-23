@@ -15,11 +15,12 @@ const labels = Array.from(
 	(_, n) => `L${String(n).padStart(3, "0")}_${"x".repeat(251)}`,
 );
 type Mode = "initial" | "resync";
-type Mutation = "order" | "labels" | "successor";
+type Mutation = "order" | "labels" | "successor" | "end" | "token";
 
 function mailbox(count: number, leadingPages = 0, trailingPage = false) {
 	const ids = Array.from({ length: count }, (_, n) => `m${n}`);
 	const paths: string[] = [];
+	const tokens: (string | null)[] = [];
 	let mutation: Mutation | undefined;
 
 	async function call(mode: Mode, cursor?: string, cutoff = since) {
@@ -42,11 +43,12 @@ function mailbox(count: number, leadingPages = 0, trailingPage = false) {
 				expect(url.searchParams.get("maxResults")).toBe("500");
 				expect(url.searchParams.has("q")).toBe(false);
 				const token = url.searchParams.get("pageToken");
+				tokens.push(token);
 				const position = token === null ? 0 : Number(token.slice(1));
 				if (position < leadingPages) {
 					expect(token).toBe(position === 0 ? null : `p${position}`);
 					body = { messages: [], nextPageToken: `p${position + 1}` };
-				} else if (trailingPage && token === "after") body = { messages: [] };
+				} else if (trailingPage && token?.startsWith("after")) body = { messages: [] };
 				else {
 					expect(token).toBe(leadingPages ? `p${leadingPages}` : null);
 					const order = mutation === "order" ? [...ids].reverse() : ids;
@@ -58,8 +60,8 @@ function mailbox(count: number, leadingPages = 0, trailingPage = false) {
 						messages: refs,
 						...(mutation === "successor"
 							? { nextPageToken: "changed" }
-							: trailingPage
-								? { nextPageToken: "after" }
+							: trailingPage && mutation !== "end"
+								? { nextPageToken: mutation === "token" ? `after${tokens.length}` : "after" }
 								: {}),
 					};
 				}
@@ -120,6 +122,7 @@ function mailbox(count: number, leadingPages = 0, trailingPage = false) {
 	return {
 		ids,
 		paths,
+		tokens,
 		call,
 		page,
 		change: (value?: Mutation) => {
@@ -148,7 +151,7 @@ describe("initial Gmail pages on the SDK transport", () => {
 		},
 	);
 
-	it.each(["order", "labels", "successor"] as const)(
+	it.each(["order", "labels", "end"] as const)(
 		"refuses changed %s and remains resumable on the original page",
 		async (mutation) => {
 			const fixture = mailbox(32, 1, true);
@@ -173,6 +176,23 @@ describe("initial Gmail pages on the SDK transport", () => {
 			expect(fixture.paths.filter((path) => path.endsWith("/profile"))).toHaveLength(1);
 		},
 	);
+
+	it("continues with the newest token when the provider issues one on every read", async () => {
+		const fixture = mailbox(32, 0, true);
+		fixture.change("token");
+		const prefix = await fixture.page("initial");
+		expect(prefix.cursor).toMatch(/^gi1\.s\./);
+		const suffix = await fixture.page("initial", prefix.cursor);
+		expect(suffix.cursor).toMatch(/^gi1\.c\./);
+		expect(
+			[...prefix.changes, ...suffix.changes].map(
+				(row) => row.kind === "email.message" && row.providerId,
+			),
+		).toEqual(fixture.ids);
+		const last = await fixture.page("initial", suffix.cursor);
+		expect(last).toEqual({ changes: [], more: false, cursor: `gh1.p.${frontier}` });
+		expect(fixture.tokens).toEqual([null, null, "after2"]);
+	});
 
 	it("signals changed replay before the page-64 successor quota, then finishes the original", async () => {
 		const fixture = mailbox(32, 63);

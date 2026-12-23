@@ -244,9 +244,10 @@ export async function syncGmailInitial(
 		}
 		live(context);
 		const offset = state?.v === 2 ? state.offset : 0;
-		// A cold replay may proceed only on the same references, filtered normalized DATA and successor.
+		// A cold replay may proceed only on the same references and filtered normalized DATA. The provider
+		// may issue a new token for the same successor on every read, so only its presence is compared.
 		const fingerprint = () =>
-			digest(canonicalize([page.messages, changes, page.nextPageToken ?? null]));
+			digest(canonicalize([page.messages, changes, page.nextPageToken !== undefined]));
 		let pageDigest: string | undefined;
 		if (state?.v === 2) {
 			pageDigest = fingerprint();
