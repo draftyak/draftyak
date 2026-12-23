@@ -9,7 +9,11 @@ import {
 	readSync,
 	statSync,
 } from "node:fs";
-import { buildTempFileDirectory, type TempFileDirectory } from "./temp-file-directory.ts";
+import {
+	buildTempFileDirectory,
+	type DirectoryBuildStep,
+	type TempFileDirectory,
+} from "./temp-file-directory.ts";
 
 export const MAX_DESCRIPTOR_ENTRIES = 256;
 export const MAX_SCAN_FILES = 32;
@@ -41,7 +45,7 @@ export type TempFileRefusalCategory =
 	| "unexpected-regular-file"
 	| "unknown";
 export type TempFileScanStage = "operation" | "baseline" | "active";
-export type TempFileDiscoveryOperation = "open" | "read" | "name" | "close";
+export type TempFileDiscoveryOperation = "open" | "read" | "name" | "close" | DirectoryBuildStep;
 const DISCOVERY_READ_CODES = [
 	"EACCES",
 	"EAGAIN",
@@ -180,7 +184,14 @@ const closeDirectory = Dir.prototype.closeSync;
 
 /** The selected Darwin fixture builds its visible names-only addon before the first baseline. */
 export function prepareTempFileDirectory(root: string): TempFileDirectory {
-	return observe("discovery", () => buildTempFileDirectory(root), "open");
+	let step: DirectoryBuildStep = "runtime";
+	try {
+		return buildTempFileDirectory(root, undefined, (next) => {
+			step = next;
+		});
+	} catch {
+		return refuse("discovery", step);
+	}
 }
 
 /** Selected platforms must execute their native assertion, even if discovery is unavailable. */
