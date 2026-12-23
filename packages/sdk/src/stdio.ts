@@ -209,7 +209,12 @@ export function stdioHost(options: StdioHostOptions = {}): StdioHost {
 		}
 		const message = HostMessage.parse(value);
 		if ("method" in message) {
-			if ("id" in message || message.method === "host/cancel") throw new HostError("BAD_REQUEST");
+			if (
+				"id" in message ||
+				message.method === "host/cancel" ||
+				message.method === "host/listener.ack"
+			)
+				throw new HostError("BAD_REQUEST");
 			if (message.method === "host/stream.chunk") {
 				const chunk = message.params;
 				const owner = [...pending].find(([, request]) => request.streamId === chunk.streamId);
