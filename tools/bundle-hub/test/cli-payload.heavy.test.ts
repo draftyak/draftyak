@@ -21,6 +21,7 @@ import { digest, exactTree, inventoryOf } from "../src/inventory.ts";
 import { canonicalLauncher } from "../src/launcher.ts";
 import { hubMigrationFixture } from "./helpers/hub-migrations-fixture.ts";
 import { nativeHostInputs } from "./helpers/native-host-inputs.ts";
+import { pilotPluginFixture } from "./helpers/pilot-plugins-fixture.ts";
 
 const repo = path.resolve(import.meta.dirname, "../../..");
 
@@ -84,7 +85,7 @@ it("preserves the real built CLI catalogue and launches the protected staged ent
 		for (const [file, content] of Object.entries({
 			"hub.mjs": "export {};\n",
 			"spa/index.html": "<!doctype html>\n",
-			"plugins/fixture.mjs": "export {};\n",
+			...pilotPluginFixture(),
 			...hubMigrationFixture(),
 		})) {
 			mkdirSync(path.dirname(path.join(hub, file)), { recursive: true });
