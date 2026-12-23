@@ -9,6 +9,7 @@
   },
   "scripts": {
     "guard:release": "node src/cli.ts",
+    "build": "tsc -b",
     "typecheck": "tsc -b",
     "test": "vitest run",
     "test:heavy": "vitest run --mode heavy"

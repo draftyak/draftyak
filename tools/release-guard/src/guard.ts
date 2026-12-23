@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { emptyDirectoryRecords, jsonValue } from "../../bundle-hub/src/inventory.ts";
+import { pilotSurfaces, pilotTargets } from "./checks/pilot-surfaces.ts";
 import {
 	compare,
 	type FileRecord,
@@ -68,8 +69,10 @@ export interface Finding {
 	readonly reason: string;
 }
 
+export type Scope = "artifacts" | "desktop" | "full";
+
 export interface Result {
-	readonly scope: "artifacts" | "full";
+	readonly scope: Scope;
 	readonly findings: readonly Finding[];
 	readonly checks: readonly string[];
 	readonly warnings?: readonly Finding[];
@@ -401,10 +404,38 @@ function checkNotices(root: string, config: NonNullable<Manifest["notices"]>): v
 	if (markers.length !== refs.size) throw new Error("notice component not found in SBOM");
 }
 
+// One desktop manifest covers one target: its installer, its Node and the tree both came from.
+function checkInstaller(files: readonly FileRecord[], nodes: readonly NodeArtifact[]): void {
+	const recorded = new Set(nodes.map((node) => node.path));
+	const installers = files.filter(
+		(file) => /\.(?:deb|dmg|exe)$/i.test(file.path) && !recorded.has(file.path),
+	);
+	const [installer] = installers;
+	if (!installer || installers.length > 1)
+		throw new Error(
+			`expected exactly one installer: ${installers.map((file) => file.path).join(", ") || "none"}`,
+		);
+	if (installer.bytes === 0 || /^(?:cli|hub|native)\//i.test(installer.path))
+		throw new Error(`empty or staged file is not an installer: ${installer.path}`);
+	const [node] = nodes;
+	const target = node && pilotTargets[`${node.source.platform}-${node.source.arch}`];
+	if (nodes.length !== 1 || !target || !installer.path.toLowerCase().endsWith(target.installer))
+		throw new Error(`installer does not match one supported Node target: ${installer.path}`);
+}
+
+function checkStagedBundle(root: string, release: Manifest, nodes: readonly NodeArtifact[]): void {
+	const bundle = object(json(root, "bundle.json"));
+	if (bundle.version !== release.version) throw new Error("staged bundle version differs");
+	const { platform, arch } = object(bundle.target);
+	const [node] = nodes;
+	if (!node || node.source.platform !== platform || node.source.arch !== arch)
+		throw new Error("staged bundle target differs from the Node record");
+}
+
 export interface GuardOptions {
 	readonly root: string;
 	readonly repo: string;
-	readonly scope: "artifacts" | "full";
+	readonly scope: Scope;
 }
 
 const unsupported = [
@@ -534,23 +565,32 @@ export function guard(input: unknown, options: GuardOptions): Result {
 		});
 	}
 	for (const file of release.artifacts) {
-		if (file.path.toLowerCase().endsWith(".tgz") && !npmPaths.has(file.path)) {
+		// A desktop release carries five signed plugin archives; pilotSurfaces refuses any other.
+		if (
+			options.scope !== "desktop" &&
+			file.path.toLowerCase().endsWith(".tgz") &&
+			!npmPaths.has(file.path)
+		) {
 			findings.push({ check: "publish-set", reason: `unclassified npm archive: ${file.path}` });
 		}
 	}
+	const sourceVersion = (file: string): string => {
+		if (!existsSync(path.join(options.repo, file)))
+			throw new Error(`required release input missing: ${file}`);
+		return version(object(json(options.repo, file)).version);
+	};
 	for (const component of ["apps/cli", "apps/hub", "apps/app"]) {
 		const file = `${component}/package.json`;
-		if (options.scope === "full" || existsSync(path.join(options.repo, file)))
+		if (options.scope !== "artifacts" || existsSync(path.join(options.repo, file)))
 			check(`version:${component}`, () => {
-				if (version(object(json(options.repo, file)).version) !== release.version)
+				if (sourceVersion(file) !== release.version)
 					throw new Error("release component version differs");
 			});
 	}
 	const tauri = "apps/app/src-tauri/tauri.conf.json";
-	if (options.scope === "full" || existsSync(path.join(options.repo, tauri)))
+	if (options.scope !== "artifacts" || existsSync(path.join(options.repo, tauri)))
 		check("version:tauri", () => {
-			if (version(object(json(options.repo, tauri)).version) !== release.version)
-				throw new Error("Tauri app version differs");
+			if (sourceVersion(tauri) !== release.version) throw new Error("Tauri app version differs");
 		});
 	if (release.notices)
 		check("sbom-notices", () => {
@@ -589,7 +629,21 @@ export function guard(input: unknown, options: GuardOptions): Result {
 			});
 		}
 	}
-	if (options.scope === "full") {
+	if (options.scope === "desktop") {
+		if (release.npm.length > 0)
+			findings.push({ check: "publish-set", reason: "a desktop release has no npm artifacts" });
+		if (nodes.length > 1)
+			findings.push({ check: "node", reason: "a desktop release has exactly one Node record" });
+		check("installer", () => checkInstaller(release.artifacts, nodes));
+		check("staged-bundle", () => {
+			requireArtifact("bundle.json");
+			checkStagedBundle(options.root, release, nodes);
+		});
+		const surfaces = pilotSurfaces(release.artifacts, (file) => read(options.root, file));
+		if (surfaces.length === 0) checks.push("pilot-surfaces");
+		findings.push(...surfaces);
+	}
+	if (options.scope !== "artifacts") {
 		check("release-profile", () => {
 			for (const file of release.artifacts) {
 				if (/(^|\/)bundle\.json$/.test(file.path)) {
@@ -600,14 +654,16 @@ export function guard(input: unknown, options: GuardOptions): Result {
 			}
 		});
 		for (const name of Object.keys(npmPackages)) {
-			if (!published.has(name))
+			if (options.scope === "full" && !published.has(name))
 				findings.push({ check: "publish-set", reason: `missing npm artifact: ${name}` });
 		}
 		if (nodes.length === 0)
 			findings.push({ check: "node", reason: "required release input missing: node" });
 		if (!release.notices)
 			findings.push({ check: "notices", reason: "required release input missing: notices" });
-		for (const [name, reason] of unsupported) findings.push({ check: name, reason });
+		for (const [name, reason] of unsupported) {
+			if (options.scope === "full" || name !== "docker") findings.push({ check: name, reason });
+		}
 	}
 	return { scope: options.scope, findings, checks };
 }
@@ -647,7 +703,7 @@ export async function guardRelease(
 		for (const node of nodes) {
 			if (!isHostNodeTarget(node.source)) {
 				checks.push(`bundled-node-byte-equality:${node.path}`);
-				if (options.scope === "full") {
+				if (options.scope !== "artifacts") {
 					scheduleComplete = false;
 					findings.push({
 						check: `schedule-equivalence:${node.path}`,
@@ -670,7 +726,7 @@ export async function guardRelease(
 				});
 				continue;
 			}
-			if (options.scope === "full") {
+			if (options.scope !== "artifacts") {
 				try {
 					const report = await inspectScheduleEquivalence({
 						repo: options.repo,
@@ -714,7 +770,7 @@ export async function guardRelease(
 		}
 	}
 	const schedulePassed =
-		options.scope === "full" &&
+		options.scope !== "artifacts" &&
 		authenticated &&
 		scheduleComplete &&
 		scheduleInspections > 0 &&
