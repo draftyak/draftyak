@@ -317,7 +317,7 @@ it("opens the built native storage export with delivered SQL, audit first and ba
 	compiled("healthy");
 });
 
-it("closes genuine compiled native storage when a delivered migration asset is missing", () => {
+it("creates no compiled native storage while a delivered migration asset is missing", () => {
 	compiled("missing-asset");
 });
 

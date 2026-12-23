@@ -1,12 +1,17 @@
-import { accessSync, constants } from "node:fs";
+import { accessSync, constants, readFileSync } from "node:fs";
 import path from "node:path";
+import { inspect } from "node:util";
 import { afterEach, expect, it, vi } from "vitest";
-import { HUB_NAMESPACES, migrateHubSchemas } from "../../src/kernel/namespaces.ts";
+import {
+	assertHubSchemaFiles,
+	HUB_NAMESPACES,
+	migrateHubSchemas,
+} from "../../src/kernel/namespaces.ts";
 import type { HubStore } from "../../src/store/store.ts";
 
 vi.mock("node:fs", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("node:fs")>();
-	return { ...actual, accessSync: vi.fn() };
+	return { ...actual, accessSync: vi.fn(), readFileSync: vi.fn(actual.readFileSync) };
 });
 
 const requiredRevisionAsset = path.join(HUB_NAMESPACES.revisions, "0002_immutable_revisions.sql");
@@ -74,8 +79,12 @@ const approvalAssets = [
 	["backupchallenges", "identity/backup-challenge-migrations/0001_backup_challenges.sql"],
 ] as const;
 const access = vi.mocked(accessSync);
+const read = vi.mocked(readFileSync);
 
-afterEach(() => access.mockReset());
+afterEach(() => {
+	access.mockReset();
+	read.mockReset();
+});
 
 // A recording callback exercises the namespace helper alone, without opening native storage.
 function recorder(): { store: HubStore; calls: string[] } {
@@ -113,6 +122,56 @@ it("checks all twenty-two required assets and migrates all eighteen namespaces e
 	expect(access).toHaveBeenCalledWith(requiredBackupAsset, constants.R_OK);
 	expect(calls).toEqual(namespaces);
 	expect(new Set(calls).size).toBe(18);
+});
+
+it("checks the same required assets before a store exists", () => {
+	assertHubSchemaFiles();
+	expect(access.mock.calls).toEqual(requiredAssets.map((file) => [file, constants.R_OK]));
+});
+
+/** The check's one error for an asset that isn't usable: fixed, and without its name. */
+function expectRefused(asset: string): void {
+	let failure: unknown;
+	try {
+		assertHubSchemaFiles();
+	} catch (error) {
+		failure = error;
+	}
+	expect(failure, asset).toEqual(new Error("Hub schema files are missing or unreadable"));
+	expect(inspect(failure, { showHidden: true })).not.toContain(path.basename(asset));
+}
+
+it.each(requiredAssets.map((file) => path.relative(source, file)))(
+	"refuses a missing %s without naming it",
+	(relative) => {
+		const asset = path.join(source, relative);
+		access.mockImplementation((filename) => {
+			if (filename === asset)
+				throw Object.assign(new Error(`ENOENT: no such file, access '${asset}'`), {
+					code: "ENOENT",
+				});
+		});
+		expectRefused(asset);
+	},
+);
+
+const unusable: [string, (asset: string) => string][] = [
+	[
+		"can't be read",
+		(asset) => {
+			throw Object.assign(new Error(`EPERM: operation not permitted, open '${asset}'`), {
+				code: "EPERM",
+			});
+		},
+	],
+	["is empty", () => ""],
+	["holds only zeros", () => "\0".repeat(512)],
+];
+it.each(unusable)("refuses every asset that passes the access check but %s", (_, content) => {
+	for (const asset of requiredAssets) {
+		read.mockImplementation((filename) => (filename === asset ? content(asset) : "SELECT 1;"));
+		expectRefused(asset);
+	}
 });
 
 it("migrates each namespace right after the last check of its required assets", async () => {

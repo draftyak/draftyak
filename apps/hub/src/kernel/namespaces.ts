@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 import { EVENT_MIGRATIONS } from "../events/log.ts";
 import { DEVICE_MIGRATIONS } from "../identity/devices.ts";
 import { JOB_MIGRATIONS } from "../jobs/queue.ts";
-import type { HubStore } from "../store/store.ts";
+import { captureMigrationPlan } from "../store/migrator.ts";
+import { HubStore, type StoreOptions } from "../store/store.ts";
 
 // This module is src/kernel/namespaces.ts in source and part of dist/index.mjs in the build.
 // These native services supply their own paths because their built migration folders are flattened.
@@ -78,11 +79,45 @@ const SCHEMAS = Object.freeze([
 	["backupchallenges", "0001_backup_challenges.sql"],
 ] as const);
 
+const assertPresent = (namespace: HubNamespace, file: string): void =>
+	accessSync(path.join(HUB_NAMESPACES[namespace], file), constants.R_OK);
+
+/**
+ * Reads the delivered schema files. Refuses if a required one is missing, or if any can't be read or
+ * holds no statement; a file cut short after its first statement isn't noticed. The fixed error
+ * names no path.
+ */
+export function assertHubSchemaFiles(): void {
+	try {
+		for (const [namespace, file] of SCHEMAS) assertPresent(namespace, file);
+		// Only a read tells: the access check passes for an empty file or a folder and, on Windows, for
+		// a file that its permissions or another program keep closed.
+		for (const folder of Object.values(HUB_NAMESPACES))
+			if (captureMigrationPlan(folder).some(({ sql }) => !sql.includes(";")))
+				throw new Error("Empty schema file");
+	} catch {
+		throw new Error("Hub schema files are missing or unreadable");
+	}
+}
+
+/**
+ * Opens or creates the hub's store on the native schema folders. Their files are read first: a
+ * first run without the audit schema would leave a database that every later open refuses. The
+ * `later` folders are registered unchecked, for services that migrate them after the open.
+ */
+export function openHubStore(
+	options: Omit<StoreOptions, "migrations">,
+	later: Readonly<Record<string, string>> = {},
+): HubStore {
+	assertHubSchemaFiles();
+	return new HubStore({ ...options, migrations: { ...later, ...HUB_NAMESPACES } });
+}
+
 /** Migrate the registered native schemas in order; the caller retains store and key cleanup. */
 export async function migrateHubSchemas(store: HubStore): Promise<void> {
 	for (const [index, [namespace, file]] of SCHEMAS.entries()) {
 		// An empty directory must not silently omit a required current schema.
-		accessSync(path.join(HUB_NAMESPACES[namespace], file), constants.R_OK);
+		assertPresent(namespace, file);
 		// Each namespace applies all pending versions once its last required asset is checked, wherever
 		// its rows sit, so a missing earlier asset never lets a later version apply out of order.
 		if (SCHEMAS.findLastIndex(([name]) => name === namespace) === index)

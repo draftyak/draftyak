@@ -36,7 +36,7 @@ import { WorkDatabase } from "../jobs/database.ts";
 import { systemClock, type TimerClock } from "../kernel/clock.ts";
 import { admitDataFolder, type DataFolder } from "../kernel/data-directory.ts";
 import { MasterKey } from "../kernel/master-key.ts";
-import { HUB_NAMESPACES, migrateHubSchemas } from "../kernel/namespaces.ts";
+import { migrateHubSchemas, openHubStore } from "../kernel/namespaces.ts";
 import { PluginActivationLifetime } from "../kernel/plugin-runtime-lifetime.ts";
 import type { BundledPluginPin } from "../plugins/installer/index.ts";
 import { rootDirectory } from "../plugins/installer/tree.ts";
@@ -788,11 +788,11 @@ function session(
 
 /**
  * Opens the hub in its data folder and owns the master key from the call on. A missing database is
- * created only in a folder without other hub state, and an existing one is never created again. An
- * interrupted first run or a wrong key refuses before any migration, deletes nothing and creates
- * no identity. Reopening a hub first removes copies older than seven days from `snapshots/`. An
- * upgrade then copies the existing database there once, before its first change; a failed copy
- * refuses.
+ * created only in a folder without other hub state, and an existing one is never created again. A
+ * missing or unreadable schema file refuses before a database is created or opened. An interrupted
+ * first run or a wrong key refuses before any migration, deletes nothing and creates no identity.
+ * Reopening a hub first removes copies older than seven days from `snapshots/`. An upgrade then
+ * copies the existing database there once, before its first change; a failed copy refuses.
  */
 export async function openHubSession(options: HubSessionOptions): Promise<HubSession> {
 	const offered = offeredKey(options);
@@ -844,13 +844,10 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		const filename = path.join(folder, DATABASE);
 		const existing = existingDatabase(folder, filename);
 		try {
-			store = new HubStore({
-				filename,
-				nativeBinding,
-				masterKey,
-				create: !existing,
-				migrations: { ...HUB_NAMESPACES, rawcontent: RAW_CONTENT_MIGRATIONS },
-			});
+			store = openHubStore(
+				{ filename, nativeBinding, masterKey, create: !existing },
+				{ rawcontent: RAW_CONTENT_MIGRATIONS },
+			);
 		} catch (error) {
 			throw new HubSessionError(notADatabase(error) ? "UNLOCK_REFUSED" : "STORE_UNAVAILABLE");
 		}
