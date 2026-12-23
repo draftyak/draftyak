@@ -31,6 +31,20 @@ export {
 } from "./conversation/MailAttachments.tsx";
 export { MessageBody, type MessageBodyProps } from "./conversation/MessageBody.tsx";
 export {
+	createSchedulingNoticeController,
+	type SchedulingNoticeController,
+	type SchedulingNoticePort,
+	type SchedulingNoticeSnapshot,
+} from "./desktop-scheduling/notice-controller.ts";
+export {
+	ScheduleSendForm,
+	type ScheduleSendFormProps,
+} from "./desktop-scheduling/ScheduleSendForm.tsx";
+export {
+	AvailabilityLine,
+	type AvailabilityLineProps,
+} from "./desktop-scheduling/SchedulingNotice.tsx";
+export {
 	ConversationList,
 	type ConversationListData,
 	type ConversationListIntents,
