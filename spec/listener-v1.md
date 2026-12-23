@@ -43,6 +43,8 @@ acknowledgement = {controlId, status}
 - `retired` says an active listener has ended. One that a renewal replaced gets none, because its successor's `active` already says so.
 - `controlId` is 32 fresh random bytes for each disposition, in the encoding of a listener ID. The child repeats it with the status, so an acknowledgement can neither precede its disposition nor stand for another one. It grants nothing.
 
+[Host channel v1](host-channel-v1.md#listener-frames) defines the frames that carry a reference, a disposition or an acknowledgement.
+
 ## What the parent enforces
 
 - **One current, one pending.** An instance has at most one current listener and one pending candidate. Another `channel_listen` is refused before it is sent, and changes neither. Once a candidate's call is sent, the pending place stays taken until its disposition is acknowledged or the channel has closed, so a child that never acknowledges is stopped, not waited for.
