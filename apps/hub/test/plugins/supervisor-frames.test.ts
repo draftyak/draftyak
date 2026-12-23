@@ -103,6 +103,23 @@ describe("frame decoding", () => {
 		expect(violation).toBe("oversize");
 	});
 
+	it("keeps a long line sent one byte at a time without keeping its chunks", () => {
+		const line = Buffer.from(sized(HOST_MAX_FRAME_BYTES, false));
+		const decoder = new FrameDecoder();
+		const frames: Frame[] = [];
+		// One reused chunk: a decoder that kept what it was given would only have its last byte.
+		const chunk = new Uint8Array(1);
+		const push = (byte: number) => {
+			chunk[0] = byte;
+			return decoder.push(chunk, (frame) => frames.push(frame) > 0);
+		};
+		expect(line.every((byte) => push(byte) === undefined)).toBe(true);
+		expect(decoder.pending).toBe(HOST_MAX_FRAME_BYTES);
+		expect(push(0x0a)).toBeUndefined();
+		expect(decoder.pending).toBe(0);
+		expect(frames).toEqual([decodeLine(line)]);
+	});
+
 	it("reports a non-empty unterminated tail once and dispatches nothing from it", () => {
 		const decoder = new FrameDecoder();
 		const seen: Frame[] = [];
