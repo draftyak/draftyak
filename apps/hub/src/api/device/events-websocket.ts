@@ -14,6 +14,8 @@ import {
 
 export interface NativeEventWebSocket {
 	upgrade(peer: NativeDevicePeer, request: IncomingMessage, socket: TLSSocket, head: Buffer): void;
+	/** Ends the stream on this socket with a close code; false when the socket carries none. */
+	end(socket: TLSSocket, code: 1008 | 1011): boolean;
 	close(): Promise<void>;
 }
 
@@ -440,6 +442,14 @@ export function createNativeEventWebSocket(session: HubSession): NativeEventWebS
 					error instanceof NativeEventPageError && error.code === "FORBIDDEN" ? 403 : 503,
 				);
 			}
+		},
+		end(socket: TLSSocket, code: 1008 | 1011): boolean {
+			for (const connection of connections) {
+				if (connection.socket !== socket) continue;
+				stop(connection, code);
+				return true;
+			}
+			return false;
 		},
 		close(): Promise<void> {
 			if (closeAttempt) return closeAttempt;
