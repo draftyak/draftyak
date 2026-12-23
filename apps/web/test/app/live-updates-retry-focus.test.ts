@@ -70,6 +70,12 @@ it.each([
 		"Live update stream connected.",
 	],
 	[
+		"connection status when Retry reconnects the stream in one step",
+		"waiting",
+		[],
+		"Live update stream connected.",
+	],
+	[
 		"connection status when the stream drops after Retry",
 		"streaming",
 		["waiting", "connecting", "streaming"],
@@ -155,6 +161,18 @@ it("leaves focus on a control that takes it as Retry disappears", () => {
 
 	view.rerender(page("refreshing", true));
 	expect(document.activeElement).toBe(screen.getByRole("textbox"));
+});
+
+it("leaves focus on the page when the user moves it off the refresh result", () => {
+	const { show } = start("streaming", "unavailable");
+	pressRetry();
+	show("streaming", "refreshing");
+	const result = screen.getByText("Refreshing data.");
+	expect(document.activeElement).toBe(result);
+	result.blur();
+
+	show("streaming", "current");
+	expect(document.activeElement).toBe(document.body);
 });
 
 it("takes no focus when Retry disappears without having it", () => {
