@@ -57,6 +57,7 @@ const publicModules = [
 	"index",
 	"jcs",
 	"json-template",
+	"listener-v1",
 	"manifest",
 	"manifest/ai-http",
 	"manifest/auth",
