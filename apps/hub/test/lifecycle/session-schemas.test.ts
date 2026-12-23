@@ -22,7 +22,7 @@ const EXPECTED = [
 	["backup", ["0001_backup_recovery"]],
 	["backupops", ["0001_backup_operations"]],
 	["backupchallenges", ["0001_backup_challenges"]],
-	["ownersettings", ["0001_owner_settings"]],
+	["ownersettings", ["0001_owner_settings", "0002_scheduling_notice"]],
 ] as const;
 const DOMAIN_TABLES = [
 	"accounts",
@@ -56,6 +56,7 @@ const DOMAIN_TABLES = [
 	"plugin_generations",
 	"plugin_registry_identities",
 	"plugin_versions",
+	"scheduling_notices",
 	"users",
 ];
 const PENDING_IDENTITY =

@@ -77,6 +77,7 @@ const tables: readonly Table[] = [
 			table(`_migrations_${name}_lock`, "id,is_locked"),
 		]),
 	table("owner_settings", "user_id,settings_json", "user_id"),
+	table("scheduling_notices", "user_id,acknowledged_at", "user_id"),
 	table("_migrations_ownersettings", "name,timestamp", "name"),
 	table("_migrations_ownersettings_lock", "id,is_locked"),
 ];

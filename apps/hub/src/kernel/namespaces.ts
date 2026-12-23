@@ -79,6 +79,7 @@ const SCHEMAS = Object.freeze([
 	["backupops", "0001_backup_operations.sql"],
 	["backupchallenges", "0001_backup_challenges.sql"],
 	["ownersettings", "0001_owner_settings.sql"],
+	["ownersettings", "0002_scheduling_notice.sql"],
 ] as const);
 
 /** Migrate the registered native schemas in order; the caller retains store and key cleanup. */

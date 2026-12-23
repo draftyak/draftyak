@@ -24,7 +24,7 @@ const migrations = [
 	["backup", ["0001_backup_recovery"]],
 	["backupops", ["0001_backup_operations"]],
 	["backupchallenges", ["0001_backup_challenges"]],
-	["ownersettings", ["0001_owner_settings"]],
+	["ownersettings", ["0001_owner_settings", "0002_scheduling_notice"]],
 ];
 const businessTables = [
 	"audit_meta", "audit_events", "hub_meta", "users", "approval_pins", "jobs", "jobs_meta",
@@ -34,7 +34,7 @@ const businessTables = [
 	"outbox", "approval_challenges", "pair_confirm_operations", "approvals",
 	"native_admin_operations", "native_admin_challenges", "native_backup_recovery",
 	"native_backup_operations", "native_backup_challenges",
-	"native_runtime_settings", "owner_settings",
+	"native_runtime_settings", "owner_settings", "scheduling_notices",
 ].sort();
 let phase = "admission";
 
