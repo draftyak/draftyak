@@ -427,6 +427,18 @@ describe("Slack socket lease over the SDK memory host", () => {
 		expect(owned.process.signal.aborted).toBe(false);
 	});
 
+	it("keeps one connection through more messages than the SDK holds unread", async () => {
+		const owned = fixture();
+		await owned.lease.listen(10_000, new AbortController().signal);
+		for (let number = 1; number <= 70; number++) {
+			owned.notify(event(`envelope-${number}`, `event-${number}`));
+			await until(() => owned.count("host/changed") === number);
+		}
+		expect(owned.count("host/ws.send")).toBe(70);
+		expect(owned.count("host/ws.open")).toBe(1);
+		expect(owned.count("host/ws.close")).toBe(0);
+	});
+
 	it("uses the delivered processor's ACK-before-notify and event-ID deduplication", async () => {
 		const owned = fixture();
 		await owned.lease.listen(10_000, new AbortController().signal);
@@ -482,13 +494,12 @@ describe("Slack socket lease over the SDK memory host", () => {
 		await owned.lease.listen(10_000, new AbortController().signal);
 		owned.notify(event("envelope-1", "event-1"));
 		await until(() => owned.count("host/changed") === 1);
-		const connectionSignal = owned.clientSignals.find(
-			(call) => call.method === "host/ws.send",
-		)?.signal;
-		expect(connectionSignal?.aborted).toBe(false);
 		const blocked = owned.hold("host/ws.close");
 		const closing = owned.lease.close();
 		await until(() => owned.count("host/ws.close") === 1);
+		const connectionSignal = owned.clientSignals.find(
+			(call) => call.method === "host/ws.close",
+		)?.signal;
 		expect(connectionSignal?.aborted).toBe(false);
 		owned.notify(event("late-envelope", "late-event"));
 		await flush();

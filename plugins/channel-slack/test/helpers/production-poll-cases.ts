@@ -1,5 +1,5 @@
 import { createSlackReadFake, SLACK_READ_HOST } from "@draftyak/fakes/slack";
-import { channelV1, type SyncPage, type SyncRequest } from "@draftyak/protocol/channel-v1";
+import { SyncPage, type SyncRequest } from "@draftyak/protocol/channel-v1";
 import { HostFetchParams, type HostMethods } from "@draftyak/protocol/host-channel";
 import type { PluginChange } from "@draftyak/protocol/normalized-change";
 import { describe, expect, it, vi } from "vitest";
@@ -180,7 +180,7 @@ async function fixture(entry: string) {
 
 	async function step(args: SyncRequest): Promise<SyncPage> {
 		const before = fetches.length;
-		const page = channelV1.tools.channel_sync.output.parse(await main.call("channel_sync", args));
+		const page = SyncPage.parse(await main.call("channel_sync", args));
 		expect(fetches.length - before).toBeLessThanOrEqual(1);
 		expect(page.cursor).not.toBe(CATALOG_PAGE);
 		expect(page.cursor).not.toBe(HISTORY_PAGE);

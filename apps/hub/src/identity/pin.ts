@@ -108,6 +108,10 @@ const materialDigest = (row: Pick<PinRow, "salt" | "hash" | "version">): Buffer 
 		.digest();
 const MAX_PROOFS = 128;
 const PROOF_TTL = 30_000;
+const restoreInstallers = new WeakMap<
+	object,
+	(tx: SqlTransaction, prepared: PinInitialization, user: string) => void
+>();
 
 async function hashPin(pin: string, salt: Uint8Array): Promise<Buffer> {
 	const input = Buffer.from(pin, "utf8");
@@ -130,6 +134,7 @@ export class PinService {
 	readonly #clock: PinWallClock;
 	readonly #proofs = new Map<PinProof, Authorization>();
 	readonly #initial = new Map<PinInitialization, InitialPin>();
+	readonly #unrecorded = new Set<string>();
 	#inFlight = 0;
 	#locked = false;
 	constructor(store: HubStore, audit: AuditChain, clock: PinWallClock = systemWallClock) {
@@ -145,6 +150,9 @@ export class PinService {
 		this.#store = store;
 		this.#audit = audit;
 		this.#clock = clock;
+		restoreInstallers.set(this, (tx, prepared, user) =>
+			this.#installForRestore(tx, prepared, user),
+		);
 	}
 	async initialize(user: string, pin: string): Promise<void> {
 		const prepared = await this.prepareInitialization(user, pin);
@@ -217,6 +225,55 @@ export class PinService {
 			record.salt.fill(0);
 		}
 	}
+	#installForRestore(tx: SqlTransaction, prepared: PinInitialization, user: string): void {
+		// Refuse foreign, read-only and expired scopes before consuming an original preparation.
+		assertStoreTransaction(this.#store, tx);
+		const record = this.#initial.get(prepared);
+		this.#initial.delete(prepared);
+		if (!record) throw new PinError("PIN_REQUIRED");
+		let previous: PinRow | undefined;
+		try {
+			if (this.#locked || record.user !== user || !this.#fresh(record))
+				throw new PinError("PIN_REQUIRED");
+			previous = readPin(tx, user);
+			if (!previous || previous.version >= Number.MAX_SAFE_INTEGER)
+				throw new PinError("PIN_CHANGED");
+			const version = previous.version + 1;
+			if (
+				tx.run(
+					"UPDATE main.approval_pins SET salt=?,hash=?,version=?,failures=0,locked_until=0 WHERE user_id=? AND version=? AND salt=? AND hash=? AND failures=? AND locked_until=?",
+					[
+						record.salt,
+						record.hash,
+						version,
+						user,
+						previous.version,
+						previous.salt,
+						previous.hash,
+						previous.failures,
+						previous.locked_until,
+					],
+				).changes !== 1
+			)
+				throw new PinError("PIN_CHANGED");
+			appendAudit.call(this.#audit, tx, {
+				id: newId(),
+				at: utcMs(this.#clock.wallMs()),
+				action: "pin.restored",
+				actor: { kind: "hub", id: null },
+				refs: { user },
+			});
+			// Existing consume/verify compare version and material in their original native
+			// reads. Leave ephemeral entries intact so an outer rollback cannot revoke them.
+		} catch (error) {
+			throw pinFailure(error);
+		} finally {
+			previous?.hash.fill(0);
+			previous?.salt.fill(0);
+			record.hash.fill(0);
+			record.salt.fill(0);
+		}
+	}
 	async verify(user: string, pin: string, scope: string): Promise<PinProof> {
 		if (this.#locked) throw new PinError("PIN_REQUIRED");
 		if (!validUser(user)) throw new PinError("PIN_INVALID");
@@ -237,45 +294,57 @@ export class PinService {
 			if (this.#locked) throw new PinError("PIN_REQUIRED");
 			if (this.#proofs.size >= MAX_PROOFS) throw new PinError("PIN_BUSY");
 			const matches = derived !== undefined && timingSafeEqual(derived, initial.hash);
-			const outcome = writeStore.call(this.#store, (tx: SqlTransaction) => {
-				const now = utcMs(this.#clock.wallMs());
-				const row = readPin(tx, user);
-				if (!row) return "PIN_CHANGED" as const;
-				try {
-					if (
-						row.version !== original.version ||
-						!timingSafeEqual(row.hash, original.hash) ||
-						!timingSafeEqual(row.salt, original.salt)
-					)
-						return "PIN_CHANGED" as const;
-					if (row.locked_until > now) return "PIN_LOCKED" as const;
-					const failures = row.locked_until > 0 ? 0 : row.failures;
-					if (!matches) {
-						const count = failures + 1;
-						const lock = count >= 5 ? utcMs(now + 15 * 60_000) : 0;
-						tx.run(
-							"UPDATE main.approval_pins SET failures=?,locked_until=? WHERE user_id=? AND version=?",
-							[count, lock, user, row.version],
-						);
-						appendAudit.call(this.#audit, tx, {
-							id: newId(),
-							at: now,
-							action: count >= 5 ? "pin.locked" : "pin.failed",
-							actor: { kind: "hub", id: null },
-							refs: { user },
-						});
-						return count >= 5 ? ("PIN_LOCKED" as const) : ("PIN_INVALID" as const);
+			const pending = this.#unrecorded.has(user);
+			let recorded = false;
+			let outcome: "PIN_CHANGED" | "PIN_LOCKED" | "PIN_INVALID" | null;
+			try {
+				outcome = writeStore.call(this.#store, (tx: SqlTransaction) => {
+					const now = utcMs(this.#clock.wallMs());
+					const row = readPin(tx, user);
+					if (!row) return "PIN_CHANGED" as const;
+					try {
+						if (
+							row.version !== original.version ||
+							!timingSafeEqual(row.hash, original.hash) ||
+							!timingSafeEqual(row.salt, original.salt)
+						)
+							return "PIN_CHANGED" as const;
+						if (row.locked_until > now) return "PIN_LOCKED" as const;
+						const failures = row.locked_until > 0 ? 0 : row.failures;
+						// A match runs the same update and append, so it commits only where a failure would.
+						const attempt = (prior: number, failed: boolean) => {
+							const count = prior + 1;
+							const lock = count >= 5 ? utcMs(now + 15 * 60_000) : 0;
+							tx.run(
+								"UPDATE main.approval_pins SET failures=?,locked_until=? WHERE user_id=? AND version=?",
+								failed ? [count, lock, user, row.version] : [0, 0, user, row.version],
+							);
+							appendAudit.call(this.#audit, tx, {
+								id: newId(),
+								at: now,
+								action: !failed ? "pin.verified" : count >= 5 ? "pin.locked" : "pin.failed",
+								actor: { kind: "hub", id: null },
+								refs: { user },
+							});
+							if (!failed) return null;
+							return count >= 5 ? ("PIN_LOCKED" as const) : ("PIN_INVALID" as const);
+						};
+						if (!pending) return attempt(failures, !matches);
+						// A failure this service could not record is written first, in the same transaction.
+						const first = attempt(failures, true);
+						recorded = true;
+						return first === "PIN_LOCKED" ? first : attempt(failures + 1, !matches);
+					} finally {
+						row.hash.fill(0);
+						row.salt.fill(0);
 					}
-					tx.run(
-						"UPDATE main.approval_pins SET failures=0,locked_until=0 WHERE user_id=? AND version=?",
-						[user, row.version],
-					);
-					return null;
-				} finally {
-					row.hash.fill(0);
-					row.salt.fill(0);
-				}
-			}) as "PIN_CHANGED" | "PIN_LOCKED" | "PIN_INVALID" | null;
+				}) as "PIN_CHANGED" | "PIN_LOCKED" | "PIN_INVALID" | null;
+			} catch (error) {
+				// An unrecorded wrong PIN stays pending until a committed write records it.
+				if (!matches) this.#unrecorded.add(user);
+				throw error;
+			}
+			if (recorded) this.#unrecorded.delete(user);
 			if (outcome !== null) throw new PinError(outcome);
 			const proof = Object.freeze(Object.create(null)) as PinProof;
 			this.#proofs.set(proof, {
@@ -369,4 +438,18 @@ export class PinService {
 		}
 		this.#initial.clear();
 	}
+}
+
+/** Original same-store restore composition only; this does not authorize a restore. */
+export function installPinForRestore(
+	pins: unknown,
+	tx: SqlTransaction,
+	prepared: PinInitialization,
+	user: string,
+): void {
+	if (pins === null || typeof pins !== "object" || types.isProxy(pins))
+		throw new PinError("PIN_REQUIRED");
+	const install = restoreInstallers.get(pins);
+	if (!install) throw new PinError("PIN_REQUIRED");
+	install(tx, prepared, user);
 }

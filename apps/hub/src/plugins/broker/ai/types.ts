@@ -1,6 +1,7 @@
 import type { DraftRequest } from "@draftyak/protocol/ai-provider-v1";
 import type { HeaderList } from "@draftyak/protocol/hash";
 import type { AiProfile } from "@draftyak/protocol/manifest/ai-http";
+import type { EndpointClassification } from "../network/endpoint.ts";
 import type { EgressPolicy, PinnedAddress } from "../network/index.ts";
 
 export type AiProviderSettings =
@@ -26,6 +27,8 @@ export interface AiRequestBinding {
 	readonly draft: DraftRequest;
 	readonly settings: AiProviderSettings;
 	readonly endpoint: string;
+	readonly authentication?: "provider-key" | "none";
+	readonly expectedDestination?: EndpointClassification["destination"];
 	readonly answers: readonly PinnedAddress[];
 	readonly policy: EgressPolicy;
 }
@@ -35,7 +38,7 @@ export type AiRequestBindingWithoutNetwork = Omit<AiRequestBinding, "answers" | 
 export interface ResponsesMetadataBindingWithoutNetwork {
 	readonly operation: "ai_models_list" | "ai_probe";
 	readonly configuration: {
-		readonly profile: "responses-api-v1";
+		readonly profile: "responses-api-v1" | "responses-plan-v1";
 		readonly endpoint: "https://api.openai.com/v1";
 		readonly model?: string;
 	};

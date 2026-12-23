@@ -27,6 +27,20 @@ export const BOUNDED_TUPLES: readonly (readonly [string, string, string, number]
 	["zvariant_derive", "5.15.1", "RUSTSEC-2026-0372", OTHER_EXPIRY],
 ] as const;
 
+// The later additions retain their absolute deadline under renewed authority.
+const FIXED_EXPIRY_ADVISORIES = new Set([
+	"RUSTSEC-2026-0370",
+	"RUSTSEC-2026-0371",
+	"RUSTSEC-2026-0372",
+]);
+
+// This exact graph also contains the time-bounded duplicate-version scope.
+export const CURRENT_FINITE_GRAPH_TERM: Readonly<{ digest: string; expiresAt: number }> =
+	Object.freeze({
+		digest: "a4662c495976436a169207f85fe6ecd21aea53adbcb6d7e8ecb8349a18d446ce",
+		expiresAt: OTHER_EXPIRY,
+	});
+
 export interface ScopedFinding {
 	readonly name: string;
 	readonly version: string;
@@ -45,7 +59,11 @@ interface ActiveScope {
 type ActiveDecision = ActiveScope &
 	(
 		| { readonly version: 1; readonly gate: "open" }
-		| { readonly version: 2; readonly termination: "release-or-validated-fix" }
+		| {
+				readonly version: 2;
+				readonly termination: "release-or-validated-fix";
+				readonly releaseBasisSchemaVersion?: 2;
+		  }
 	);
 type Decision =
 	| ActiveDecision
@@ -152,6 +170,7 @@ function decision(value: unknown): Decision {
 		return invalid();
 	}
 	const renewed = (value as Record<string, unknown>).version === 2;
+	const marked = Object.hasOwn(value, "releaseBasisSchemaVersion");
 	const input = object(value, [
 		"version",
 		"state",
@@ -161,13 +180,15 @@ function decision(value: unknown): Decision {
 		"binding",
 		"review",
 		"exceptions",
+		...(marked ? ["releaseBasisSchemaVersion"] : []),
 	]);
 	if (
 		(renewed ? input.version !== 2 : input.version !== 1) ||
 		state !== "active" ||
 		(renewed ? input.termination !== "release-or-validated-fix" : input.gate !== "open") ||
 		input.evidenceKind !== "actual-source" ||
-		input.confirmation !== "unchanged-scope"
+		input.confirmation !== "unchanged-scope" ||
+		(marked && (!renewed || input.releaseBasisSchemaVersion !== 2))
 	)
 		return invalid();
 	const review = object(input.review, ["at", "due"]);
@@ -180,7 +201,11 @@ function decision(value: unknown): Decision {
 	if (new Set(exceptions.map((row) => row.advisory)).size !== exceptions.length) return invalid();
 	return {
 		...(renewed
-			? { version: 2 as const, termination: "release-or-validated-fix" as const }
+			? {
+					version: 2 as const,
+					termination: "release-or-validated-fix" as const,
+					...(marked ? { releaseBasisSchemaVersion: 2 as const } : {}),
+				}
 			: { version: 1 as const, gate: "open" as const }),
 		state: "active",
 		evidenceKind: "actual-source",
@@ -220,6 +245,24 @@ export function preflightDecision(value: unknown): PolicyVerdict | null {
 	}
 }
 
+/** The schema2 production route cannot fall back to a historical unmarked authority. */
+export function preflightReleaseBasisV2Authority(value: unknown): PolicyVerdict | null {
+	const unavailable = preflightDecision(value);
+	if (unavailable) return unavailable;
+	try {
+		const trusted = decision(value);
+		if (
+			trusted.state !== "active" ||
+			trusted.version !== 2 ||
+			trusted.releaseBasisSchemaVersion !== 2
+		)
+			return { verdict: "refuse", reason: "AUTHORITY_INVALID" };
+		return null;
+	} catch {
+		return { verdict: "refuse", reason: "AUTHORITY_INVALID" };
+	}
+}
+
 /** Pure policy logic; production authority and evidence are obtained by the runner. */
 export function evaluate(input: EvaluationInput): PolicyVerdict {
 	const refuse = (reason: Reason): PolicyVerdict => ({ verdict: "refuse", reason });
@@ -249,15 +292,21 @@ export function evaluate(input: EvaluationInput): PolicyVerdict {
 			: trusted.review.due;
 	if (completedAt >= reviewDeadline) return refuse("REVIEW_REQUIRED");
 	if (
-		trusted.version === 1 &&
 		BOUNDED_TUPLES.some(
 			([, , advisory, expiry]) =>
-				trusted.exceptions.some((row) => row.advisory === advisory) && completedAt >= expiry,
+				(trusted.version === 1 || FIXED_EXPIRY_ADVISORIES.has(advisory)) &&
+				trusted.exceptions.some((row) => row.advisory === advisory) &&
+				completedAt >= expiry,
 		)
 	)
 		return refuse("EXPIRED");
 	if (BINDING_KEYS.some((key) => input.binding[key] !== trusted.binding[key]))
 		return refuse("BINDING_CHANGED");
+	if (
+		input.binding.graph === CURRENT_FINITE_GRAPH_TERM.digest &&
+		completedAt >= CURRENT_FINITE_GRAPH_TERM.expiresAt
+	)
+		return refuse("EXPIRED");
 	if (
 		audit.complete !== true ||
 		audit.unexpectedErrors !== 0 ||

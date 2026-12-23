@@ -283,6 +283,8 @@ export function createSlackSocketLease(
 			connection.bytes = early.reduce((sum, data) => sum + Buffer.byteLength(data), 0);
 			connection.queue.push(...early);
 			connection.processor = createSlackSocketProcessor(connection.context, connection.socket);
+			// This lease reads frames from the host itself. The SDK closes a socket whose own copy fills up.
+			connection.socket.subscribe(() => {});
 		})();
 		lease.opening = opening;
 		try {

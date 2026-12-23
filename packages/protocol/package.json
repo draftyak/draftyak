@@ -13,6 +13,7 @@
     "./digests": "./src/digests.ts",
     "./draft-output": "./src/draft-output.ts",
     "./draft-output-text": "./src/draft-output-text.ts",
+    "./draft-read": "./src/draft-read.ts",
     "./entities": "./src/entities.ts",
     "./entities/account": "./src/entities/account.ts",
     "./entities/account/channels": "./src/entities/account/channels.ts",
@@ -42,8 +43,10 @@
     "./errors": "./src/errors.ts",
     "./extension": "./src/extension.ts",
     "./flags": "./src/flags.ts",
+    "./flags-schema": "./src/flags-schema.ts",
     "./hash": "./src/hash.ts",
     "./host-channel": "./src/host-channel.ts",
+    "./hub-runtime": "./src/hub-runtime.ts",
     "./index": "./src/index.ts",
     "./jcs": "./src/jcs.ts",
     "./json-template": "./src/json-template.ts",
@@ -53,6 +56,7 @@
     "./manifest/auth-fields": "./src/manifest/auth-fields.ts",
     "./manifest/egress": "./src/manifest/egress.ts",
     "./manifest/json": "./src/manifest/json.ts",
+    "./manifest/responses-http": "./src/manifest/responses-http.ts",
     "./manifest/runtime": "./src/manifest/runtime.ts",
     "./manifest/text": "./src/manifest/text.ts",
     "./manifest/tool": "./src/manifest/tool.ts",
@@ -67,6 +71,7 @@
     "./mcp/tools": "./src/mcp/tools.ts",
     "./mcp/views": "./src/mcp/views.ts",
     "./normalized-change": "./src/normalized-change.ts",
+    "./oauth-relay": "./src/oauth-relay.ts",
     "./pairing": "./src/pairing.ts",
     "./plugin-argv": {
       "node": "./src/plugin-argv.ts"
@@ -74,8 +79,10 @@
     "./plugin-stdio": {
       "node": "./src/plugin-stdio.ts"
     },
+    "./retry-after": "./src/retry-after.ts",
     "./scalars": "./src/scalars.ts",
     "./schedule": "./src/schedule.ts",
+    "./scheduled-summary": "./src/scheduled-summary.ts",
     "./send-ticket": "./src/send-ticket.ts",
     "./sign": "./src/sign.ts",
     "./snapshot": "./src/snapshot.ts",
@@ -132,6 +139,10 @@
       "./draft-output-text": {
         "types": "./dist/draft-output-text.d.mts",
         "default": "./dist/draft-output-text.mjs"
+      },
+      "./draft-read": {
+        "types": "./dist/draft-read.d.mts",
+        "default": "./dist/draft-read.mjs"
       },
       "./entities": {
         "types": "./dist/entities.d.mts",
@@ -249,6 +260,10 @@
         "types": "./dist/flags.d.mts",
         "default": "./dist/flags.mjs"
       },
+      "./flags-schema": {
+        "types": "./dist/flags-schema.d.mts",
+        "default": "./dist/flags-schema.mjs"
+      },
       "./hash": {
         "types": "./dist/hash.d.mts",
         "default": "./dist/hash.mjs"
@@ -256,6 +271,10 @@
       "./host-channel": {
         "types": "./dist/host-channel.d.mts",
         "default": "./dist/host-channel.mjs"
+      },
+      "./hub-runtime": {
+        "types": "./dist/hub-runtime.d.mts",
+        "default": "./dist/hub-runtime.mjs"
       },
       "./index": {
         "types": "./dist/index.d.mts",
@@ -292,6 +311,10 @@
       "./manifest/json": {
         "types": "./dist/manifest/json.d.mts",
         "default": "./dist/manifest/json.mjs"
+      },
+      "./manifest/responses-http": {
+        "types": "./dist/manifest/responses-http.d.mts",
+        "default": "./dist/manifest/responses-http.mjs"
       },
       "./manifest/runtime": {
         "types": "./dist/manifest/runtime.d.mts",
@@ -349,6 +372,10 @@
         "types": "./dist/normalized-change.d.mts",
         "default": "./dist/normalized-change.mjs"
       },
+      "./oauth-relay": {
+        "types": "./dist/oauth-relay.d.mts",
+        "default": "./dist/oauth-relay.mjs"
+      },
       "./pairing": {
         "types": "./dist/pairing.d.mts",
         "default": "./dist/pairing.mjs"
@@ -365,6 +392,10 @@
           "default": "./dist/plugin-stdio.mjs"
         }
       },
+      "./retry-after": {
+        "types": "./dist/retry-after.d.mts",
+        "default": "./dist/retry-after.mjs"
+      },
       "./scalars": {
         "types": "./dist/scalars.d.mts",
         "default": "./dist/scalars.mjs"
@@ -372,6 +403,10 @@
       "./schedule": {
         "types": "./dist/schedule.d.mts",
         "default": "./dist/schedule.mjs"
+      },
+      "./scheduled-summary": {
+        "types": "./dist/scheduled-summary.d.mts",
+        "default": "./dist/scheduled-summary.mjs"
       },
       "./send-ticket": {
         "types": "./dist/send-ticket.d.mts",

@@ -1,5 +1,5 @@
 import { aiProviderV1, ModelId } from "@draftyak/protocol/ai-provider-v1";
-import { fields } from "./boundary.ts";
+import { fields, modelPathSegment } from "./boundary.ts";
 import { type ResponsesMetadataBindingWithoutNetwork, refuse } from "./types.ts";
 
 export function captureResponsesMetadataBinding(
@@ -13,7 +13,7 @@ export function captureResponsesMetadataBinding(
 		["profile", "endpoint"],
 	);
 	if (
-		configuration.profile !== "responses-api-v1" ||
+		!["responses-api-v1", "responses-plan-v1"].includes(configuration.profile as string) ||
 		configuration.endpoint !== "https://api.openai.com/v1"
 	)
 		refuse();
@@ -30,7 +30,7 @@ export function captureResponsesMetadataBinding(
 	const binding: ResponsesMetadataBindingWithoutNetwork = Object.freeze({
 		operation: value.operation,
 		configuration: Object.freeze({
-			profile: "responses-api-v1",
+			profile: configuration.profile as "responses-api-v1" | "responses-plan-v1",
 			endpoint: "https://api.openai.com/v1",
 			...(Object.hasOwn(configuration, "model") ? { model: configuration.model as string } : {}),
 		}),
@@ -45,8 +45,5 @@ export function responsesMetadataEndpoint(binding: ResponsesMetadataBindingWitho
 	if (binding.operation === "ai_models_list") return root;
 	const model = binding.input.model;
 	if (model === undefined) return root;
-	const endpoint = `${root}/${encodeURIComponent(model)}`;
-	// Dot segments have no canonical single-segment representation in a URL.
-	if (new URL(endpoint).href !== endpoint) refuse();
-	return endpoint;
+	return `${root}/${modelPathSegment(model)}`;
 }
