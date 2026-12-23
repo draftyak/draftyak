@@ -154,18 +154,24 @@ it("refuses anything but an attached, unshared Uint8Array without running caller
 	revoked.revoke();
 	const detached = new Uint8Array([1]);
 	structuredClone(detached.buffer, { transfer: [detached.buffer] });
+	// Valid JSON padded to an even length, so only a view's type or its memory can be refused.
+	const request = new Uint8Array(256).fill(0x20);
+	request.set(encode(OTHER));
+	const shared = new Uint8Array(new SharedArrayBuffer(request.length));
+	shared.set(request);
 	for (const input of [
 		proxy,
 		revoked.proxy,
 		Object.create(Uint8Array.prototype),
 		{},
 		null,
-		new DataView(new ArrayBuffer(8)),
-		new Uint16Array(8),
-		new Uint8Array(new SharedArrayBuffer(16)),
+		new DataView(request.buffer),
+		new Uint16Array(request.buffer),
+		shared,
 		detached,
 	])
 		refused(() => settings.put(peer, input as Uint8Array), "INVALID_REQUEST");
 	expect(touches).toBe(0);
 	expect(settings.get(peer)).toEqual(SETTINGS);
+	expect(settings.put(peer, request)).toEqual(OTHER);
 });
