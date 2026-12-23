@@ -14,6 +14,10 @@ import {
 	createDeviceConnections,
 	type DeviceConnections,
 } from "../../identity/device-events/connections.ts";
+import {
+	type EventRetention,
+	startEventRetention,
+} from "../../identity/device-events/retention.ts";
 import { createDeviceRouteGate, type DeviceRouteGate } from "../../identity/device-routes/gate.ts";
 import type { DeviceGrant } from "../../identity/devices.ts";
 import { DevicePairingAuthority, DevicePairingRefusal } from "../../identity/devices-pairing.ts";
@@ -96,6 +100,7 @@ interface Owner {
 	gate?: DeviceRouteGate;
 	/** After committing a revocation, call `recheck` to end that device's connections at once. */
 	connections?: DeviceConnections;
+	retention?: EventRetention;
 	listener?: NativeDeviceTls;
 	endpoint?: NativeDeviceEndpoint;
 	sidecar?: DevicePairingAuthority;
@@ -146,6 +151,7 @@ function closeOwner(owner: Owner): Promise<void> {
 	const { promise, resolve, reject } = Promise.withResolvers<void>();
 	owner.closing = promise;
 	const run = async (): Promise<void> => {
+		owner.retention?.close();
 		owner.connections?.close();
 		if (owner.events && !owner.eventsClosed) {
 			await owner.events.close();
@@ -426,6 +432,7 @@ async function openContext(
 				const events = createNativeEventWebSocket(session);
 				owner.events = events;
 				owner.connections = createDeviceConnections(session, events.end);
+				owner.retention = startEventRetention(session);
 				if (startup.runtimeMode !== undefined)
 					owner.runtime = createNativeRuntimeState(session, startup.runtimeMode);
 				owner.outbox = createNativeOutboxReadContext(session, startup.masterKey, owner.runtime);

@@ -147,6 +147,28 @@ export async function prepareStandings(fixture: SessionFixture): Promise<Prepare
 	}
 }
 
+/** Moves a running hub to a new epoch as a restore does, then confirms one device again. */
+export async function restoreAndConfirm(
+	fixture: SessionFixture,
+	session: Awaited<ReturnType<SessionFixture["open"]>>,
+	prepared: PreparedStandings,
+	again: "mobile" | "cli",
+): Promise<void> {
+	const native = await sessionTransport(session, fixture.key(), fixture.folder);
+	try {
+		native.store.write((tx) => {
+			tx.run("DELETE FROM main.approval_pins");
+			advanceEpochForRestore(native.registry, tx);
+		});
+		const approver = await bootstrap(native);
+		const candidate = await device(native, prepared.identities[again] as TestDevice);
+		candidate.id = prepared.ids[again];
+		await confirm(native, approver, candidate, again);
+	} finally {
+		await closeSessionTransport(native);
+	}
+}
+
 /** Everything the listener sends back to one request on its own TLS 1.3 connection. */
 function converse(
 	port: number,
