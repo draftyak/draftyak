@@ -1,16 +1,19 @@
 import { Buffer } from "node:buffer";
+import { createHmac } from "node:crypto";
 import { lstat, mkdtemp, realpath, rmdir, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseMail } from "@draftyak/content";
 import type { Account } from "@draftyak/protocol/entities/account";
 import { jcsSha256 } from "@draftyak/protocol/hash";
+import { canonicalize } from "@draftyak/protocol/jcs";
 import type { BlobRef, NormalizedChange } from "@draftyak/protocol/normalized-change";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DraftBinding, DraftCreation } from "../../src/drafts/revisions.ts";
 import type { WorkScope } from "../../src/jobs/database.ts";
 import type { MetadataAccountRef } from "../../src/sync/apply.ts";
 import type { NativeParsedRecord } from "../../src/sync/parsed.ts";
+import type { AuditRow } from "../audit/segment-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 
 requireLoopbackNetworkGuard();
@@ -27,7 +30,9 @@ const [
 	{ RAW_CONTENT_MIGRATIONS, NativeRawStore },
 	{ NativeParsedStore },
 	{ createJsonMemberDecoder, writeJsonMember },
+	{ openEncrypted },
 	{ bootstrap, closeFixture, fixture: nativeFixture, owner },
+	{ nativeBinding },
 ] = await Promise.all([
 	import("../../src/accounts/records.ts"),
 	import("../../src/drafts/revisions.ts"),
@@ -41,7 +46,9 @@ const [
 	import("../../src/sync/raw-store.ts"),
 	import("../../src/sync/parsed.ts"),
 	import("../../src/plugins/broker/blob/index.ts"),
+	import("../../src/store/open.ts"),
 	import("../authz/native-fixture.ts"),
+	import("../store/helpers.ts"),
 ]);
 
 type NativeFixture = Awaited<ReturnType<typeof nativeFixture>>;
@@ -66,7 +73,11 @@ interface Fixture {
 	account: EmailAccount;
 	ref(overrides?: Partial<MetadataAccountRef>): MetadataAccountRef;
 	apply(changes: readonly NormalizedChange[]): void;
-	seed(body?: string, messageId?: string): Promise<NativeParsedRecord>;
+	seed(body?: string, messageId?: string, threadId?: string): Promise<NativeParsedRecord>;
+}
+interface Link {
+	payload: string;
+	mac: string;
 }
 const owned: OwnedFixture[] = [];
 interface OwnedMigration {
@@ -283,11 +294,12 @@ async function fixture(failLinkInsert = false): Promise<Fixture> {
 	const seed = async (
 		body = "Synthetic original incoming mail",
 		existingId?: string,
+		threadId?: string,
 	): Promise<NativeParsedRecord> => {
 		let messageId = existingId;
 		if (messageId === undefined) {
 			const providerId = `DYTEST-reply-${newId()}`;
-			apply([emailMessage(providerId)]);
+			apply([emailMessage(providerId, threadId)]);
 			messageId = database.write(
 				(scope) =>
 					metadata.messages(scope, ref()).find((message) => message.providerId === providerId)?.id,
@@ -342,11 +354,11 @@ async function fixture(failLinkInsert = false): Promise<Fixture> {
 	};
 }
 
-function emailMessage(providerId: string) {
+function emailMessage(providerId: string, threadId = "DYTEST-reply-thread") {
 	return {
 		kind: "email.message" as const,
 		providerId,
-		threadId: "DYTEST-reply-thread",
+		threadId,
 		internalDate: 990_000,
 		labelIds: ["INBOX"],
 		sizeBytes: 123,
@@ -390,17 +402,13 @@ function snapshot(f: Fixture) {
 		};
 	});
 }
-function savedLink(f: Fixture, draftId: string): { payload: string; mac: string } {
-	const row = f.store.read((sql) =>
-		sql.get<{ payload: string; mac: string }>(
-			"SELECT payload,mac FROM main.native_reply_sources WHERE draft_id=?",
-			[draftId],
-		),
-	);
+const LINK_SQL = "SELECT payload,mac FROM main.native_reply_sources WHERE draft_id=?";
+function savedLink(f: Fixture, draftId: string): Link {
+	const row = f.store.read((sql) => sql.get<Link>(LINK_SQL, [draftId]));
 	if (!row) throw new Error("DYTEST genuine reply association missing");
 	return row;
 }
-function replaceLink(f: Fixture, draftId: string, row: { payload: string; mac: string }): void {
+function replaceLink(f: Fixture, draftId: string, row: Link): void {
 	// Negative corruption only: the positive row always comes from the genuine module.
 	f.store.write((sql) => {
 		sql.run("DELETE FROM main.native_reply_sources WHERE draft_id=?", [draftId]);
@@ -409,6 +417,86 @@ function replaceLink(f: Fixture, draftId: string, row: { payload: string; mac: s
 			[draftId, row.payload, row.mac],
 		);
 	});
+}
+function signLink(
+	f: Fixture,
+	payload: string,
+	domain = "draftyak/native-reply-source/v1\0",
+	purpose: "drafts" | "handles" = "drafts",
+): Link {
+	const key = f.native.key.derive(purpose);
+	try {
+		return {
+			payload,
+			mac: createHmac("sha256", key)
+				.update(domain + payload)
+				.digest("hex"),
+		};
+	} finally {
+		key.fill(0);
+	}
+}
+function createLink(f: Fixture, input: DraftCreation, source: NativeParsedRecord) {
+	return f.database.write((scope) =>
+		f.replies.create(scope, input, { account: f.ref(), messageId: source.messageId }),
+	);
+}
+function appendRevision(f: Fixture, input: DraftCreation): void {
+	f.database.write((scope) =>
+		f.revisions.appendInTransaction(f.database.sql(scope), {
+			...input,
+			expectedRev: 1,
+			content: { ...input.content, body: "Owner edited reply" },
+		}),
+	);
+}
+function readLink(f: Fixture, input: DraftCreation) {
+	return f.database.write((scope) => f.replies.read(scope, binding(input)));
+}
+/** The authentic link and audit rows of a creation that never commits. */
+function rolledBackCreation(
+	f: Fixture,
+	input: DraftCreation,
+	source: NativeParsedRecord,
+): { link: Link; event: AuditRow } {
+	const captured: { link: Link; event: AuditRow }[] = [];
+	expect(() =>
+		f.database.write((scope) => {
+			f.replies.create(scope, input, { account: f.ref(), messageId: source.messageId });
+			const sql = f.database.sql(scope),
+				link = sql.get<Link>(LINK_SQL, [input.draftId]),
+				event = sql.get<AuditRow>("SELECT * FROM main.audit_events ORDER BY seq DESC LIMIT 1");
+			if (link && event) captured.push({ link, event });
+			throw new Error("DYTEST rolled-back creation");
+		}),
+	).toThrow("DYTEST rolled-back creation");
+	const rows = captured[0];
+	if (!rows) throw new Error("DYTEST rolled-back creation rows missing");
+	return rows;
+}
+/** A raw connection holding the database key rewrites one stored audit row. */
+function replaceAuditRow(f: Fixture, row: AuditRow): void {
+	const raw = openEncrypted({ filename: f.native.filename, nativeBinding }, f.native.key);
+	try {
+		raw.exec("DROP TRIGGER IF EXISTS audit_no_update");
+		raw
+			.prepare(
+				"UPDATE audit_events SET id=?,at=?,previous=?,mac=? WHERE seq=? AND action=? AND refs=?",
+			)
+			.run(row.id, row.at, row.previous, row.mac, row.seq, row.action, row.refs);
+	} finally {
+		raw.close();
+	}
+}
+/** The genuine row reads the same before and after, so only the substituted one is refused. */
+function expectRowRefused(f: Fixture, input: DraftCreation, row: Link): void {
+	const genuine = savedLink(f, input.draftId),
+		before = readLink(f, input);
+	expect(row).not.toEqual(genuine);
+	replaceLink(f, input.draftId, row);
+	expect(() => readLink(f, input)).toThrow(ReplySourceError);
+	replaceLink(f, input.draftId, genuine);
+	expect(readLink(f, input)).toEqual(before);
 }
 
 describe("native immutable reply source association", () => {
@@ -758,6 +846,111 @@ describe("native immutable reply source association", () => {
 		expect(() => f.database.write((scope) => f.replies.read(scope, binding(second)))).toThrow(
 			ReplySourceError,
 		);
+	});
+
+	it.each(["the same", "another"] as const)(
+		"refuses a row transplanted from a draft in %s conversation onto a draft at revision 2",
+		async (conversation) => {
+			const f = await fixture(),
+				source = await f.seed(),
+				donorSource =
+					conversation === "another"
+						? await f.seed("Another conversation", undefined, "DYTEST-other-thread")
+						: source,
+				donor = creation(f, donorSource),
+				target = creation(f, source);
+			expect(donor.conversationId !== target.conversationId).toBe(conversation === "another");
+			createLink(f, donor, donorSource);
+			createLink(f, target, source);
+			appendRevision(f, target);
+			expectRowRefused(f, target, savedLink(f, donor.draftId));
+		},
+	);
+
+	it.each(["different", "identical"] as const)(
+		"refuses the authentic row of a rolled-back creation of the same draft with %s content",
+		async (content) => {
+			const f = await fixture(),
+				earlier = await f.seed("An earlier message in the same thread"),
+				source = await f.seed(),
+				input = creation(f, source),
+				abandoned =
+					content === "identical"
+						? input
+						: { ...input, content: { ...input.content, body: "Rolled-back reply" } },
+				{ link } = rolledBackCreation(f, abandoned, earlier),
+				committed = createLink(f, input, source),
+				rolledBack = JSON.parse(link.payload);
+			expect(rolledBack.source.messageId).toBe(earlier.messageId);
+			expect(rolledBack.initialRevisionSha256 === committed.initialRevisionSha256).toBe(
+				content === "identical",
+			);
+			expectRowRefused(f, input, link);
+			appendRevision(f, input);
+			expectRowRefused(f, input, link);
+		},
+	);
+
+	it("refuses a rolled-back creation's row even when its audit event is written back too", async () => {
+		const f = await fixture(),
+			earlier = await f.seed("An earlier message in the same thread"),
+			source = await f.seed(),
+			input = creation(f, source),
+			rolledBack = rolledBackCreation(f, input, earlier);
+		createLink(f, input, source);
+		appendRevision(f, input);
+		const genuine = savedLink(f, input.draftId),
+			before = readLink(f, input),
+			event = f.store.read((sql) =>
+				sql.get<AuditRow>("SELECT * FROM main.audit_events WHERE seq=?", [rolledBack.event.seq]),
+			);
+		if (!event) throw new Error("DYTEST committed creation event missing");
+		expect(rolledBack.event).toEqual({
+			...event,
+			id: rolledBack.event.id,
+			mac: rolledBack.event.mac,
+		});
+		expect(rolledBack.event.mac).not.toBe(event.mac);
+		replaceLink(f, input.draftId, rolledBack.link);
+		replaceAuditRow(f, rolledBack.event);
+		expect(f.revisions.current(binding(input)).draft.rev).toBe(2);
+		expect(() => readLink(f, input)).toThrow(ReplySourceError);
+		replaceAuditRow(f, event);
+		replaceLink(f, input.draftId, genuine);
+		expect(readLink(f, input)).toEqual(before);
+	});
+
+	it("refuses a correctly signed row for another draft, first revision or creation event", async () => {
+		const f = await fixture(),
+			source = await f.seed(),
+			input = creation(f, source);
+		createLink(f, input, source);
+		const saved = savedLink(f, input.draftId),
+			genuine = JSON.parse(saved.payload);
+		expect(signLink(f, saved.payload)).toEqual(saved);
+		const refuseChanged = (): void => {
+			for (const change of [
+				{ binding: { ...genuine.binding, draftId: newId() } },
+				{ initialRevisionSha256: "0".repeat(64) },
+				{ auditEventMac: "0".repeat(64) },
+			])
+				expectRowRefused(f, input, signLink(f, canonicalize({ ...genuine, ...change })));
+		};
+		refuseChanged();
+		appendRevision(f, input);
+		refuseChanged();
+	});
+
+	it("signs the stored payload with the drafts subkey under this table's own domain", async () => {
+		const f = await fixture(),
+			source = await f.seed(),
+			input = creation(f, source);
+		createLink(f, input, source);
+		const saved = savedLink(f, input.draftId);
+		expect(saved).toEqual(signLink(f, saved.payload));
+		for (const domain of ["draftyak/draft-revision/v1\n", ""])
+			expectRowRefused(f, input, signLink(f, saved.payload, domain));
+		expectRowRefused(f, input, signLink(f, saved.payload, undefined, "handles"));
 	});
 
 	it("enforces immutable SQL rows and terminal service destruction", async () => {
