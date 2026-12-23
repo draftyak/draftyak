@@ -166,6 +166,89 @@ describe("Windows private-bytes reader", () => {
 		reader.close();
 	});
 
+	it("waits ten seconds for the first answer, as long as a plugin gets to start", async () => {
+		const clock = new FakeClock();
+		const child = new FakeReader((pid) => (pid === process.pid ? undefined : "2048"));
+		mocks.spawn.mockReturnValue(child);
+		const { sampler: reader, onFallback } = sampler(clock);
+		const reading = reader.sample([9]);
+		await settle();
+		clock.advance(9_999);
+		await settle();
+		expect(mocks.execFile).not.toHaveBeenCalled();
+		child.stdout.emit("data", "1000\r\n");
+		expect(await reading).toEqual(new Map([[9, 2048]]));
+		expect(mocks.spawn).toHaveBeenCalledTimes(1);
+		expect(onFallback).not.toHaveBeenCalled();
+		reader.close();
+	});
+
+	it("uses tasklist only for a round whose reader is too slow, then starts another", async () => {
+		const clock = new FakeClock();
+		const readers: FakeReader[] = [];
+		mocks.spawn.mockImplementation(() => {
+			const slow = readers.length === 0;
+			const reader = new FakeReader((pid) => (slow ? undefined : String(pid * 10)));
+			readers.push(reader);
+			return reader;
+		});
+		mocks.execFile.mockImplementation(
+			(
+				_file: string,
+				args: string[],
+				_options: unknown,
+				callback: (error: null, stdout: string) => void,
+			) => {
+				const pid = args[1]?.replace("PID eq ", "");
+				callback(null, `"node.exe","${pid}","Console","1","2,048 K"\r\n`);
+			},
+		);
+		const { sampler: reader, onFallback } = sampler(clock);
+		const slow = reader.sample([5, 6]);
+		await settle();
+		clock.advance(10_000);
+		expect(await slow).toEqual(
+			new Map([
+				[5, 2048 * 1024],
+				[6, 2048 * 1024],
+			]),
+		);
+		expect(readers[0]?.kill).toHaveBeenCalled();
+		// One start per round, however many plugins run.
+		expect(mocks.spawn).toHaveBeenCalledTimes(1);
+		expect(await reader.sample([5, 6])).toEqual(
+			new Map([
+				[5, 50],
+				[6, 60],
+			]),
+		);
+		expect(mocks.spawn).toHaveBeenCalledTimes(2);
+		expect(mocks.execFile).toHaveBeenCalledTimes(2);
+		expect(onFallback).not.toHaveBeenCalled();
+		reader.close();
+	});
+
+	it.each(["exit", "error"])(
+		"falls back to tasklist for good on the reader's %s before its first answer",
+		async (event) => {
+			mocks.spawn.mockImplementation(() => {
+				const child = new FakeReader(() => undefined);
+				queueMicrotask(() => child.emit(event, new Error("DYTEST reader")));
+				return child;
+			});
+			mocks.execFile.mockImplementation(
+				(_file, _args, _options, callback: (error: null, stdout: string) => void) =>
+					callback(null, '"node.exe","5","Console","1","2,048 K"\r\n'),
+			);
+			const { sampler: reader, onFallback } = sampler(new FakeClock());
+			for (let round = 0; round < 2; round++)
+				expect(await reader.sample([5])).toEqual(new Map([[5, 2048 * 1024]]));
+			expect(mocks.spawn).toHaveBeenCalledTimes(1);
+			expect(mocks.execFile).toHaveBeenCalledTimes(2);
+			expect(onFallback).toHaveBeenCalledTimes(1);
+		},
+	);
+
 	it("falls back to tasklist for good when the reader fails its self-check", async () => {
 		mocks.spawn.mockImplementation(() => new FakeReader(() => "x"));
 		mocks.execFile.mockImplementation(

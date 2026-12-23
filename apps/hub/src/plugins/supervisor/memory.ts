@@ -2,7 +2,7 @@ import childProcess, { type ChildProcess } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { TimerClock } from "../../kernel/clock.ts";
-import { READING_TIMEOUT_MS, RSS_INTERVAL_MS, RSS_LIMIT_BYTES } from "./policy.ts";
+import { READING_TIMEOUT_MS, RSS_INTERVAL_MS, RSS_LIMIT_BYTES, STARTUP_MS } from "./policy.ts";
 import type { SupervisedPlatform } from "./runtime.ts";
 import { sleep } from "./timers.ts";
 
@@ -62,11 +62,14 @@ export function parseTasklistCsv(text: string, pid: number): number | undefined 
 	return bytesFromKib(memory?.replace(/[^0-9]/g, ""));
 }
 
+// GetProcessById needs no PowerShell module, while the first Get-Process loads one.
 const READER_SCRIPT =
-	"$ErrorActionPreference='Stop';while($true){$l=[Console]::In.ReadLine();if($null -eq $l){break};$v='x';try{$v=[string](Get-Process -Id ([int]$l)).PrivateMemorySize64}catch{$v='x'};[Console]::Out.WriteLine($v);[Console]::Out.Flush()}";
+	"$ErrorActionPreference='Stop';while($true){$l=[Console]::In.ReadLine();if($null -eq $l){break};$v='x';try{$v=[string][Diagnostics.Process]::GetProcessById([int]$l).PrivateMemorySize64}catch{$v='x'};[Console]::Out.WriteLine($v);[Console]::Out.Flush()}";
 
 const FAILED = Symbol("failed");
-type Reading = number | undefined | typeof FAILED;
+const LATE = Symbol("late");
+/** Private bytes, undefined for an unreadable pid, or why the reader itself gave no answer. */
+type Reading = number | undefined | typeof FAILED | typeof LATE;
 
 function windowsTool(systemRoot: string, ...parts: string[]): string {
 	return path.join(systemRoot, "System32", ...parts);
@@ -117,7 +120,7 @@ class PowerShellReader {
 		if (this.#buffer.length > 4096) this.close();
 	}
 
-	read(pid: number): Promise<Reading> {
+	read(pid: number, limitMs: number = READING_TIMEOUT_MS): Promise<Reading> {
 		if (this.#dead || !Number.isSafeInteger(pid) || pid <= 0) return Promise.resolve(FAILED);
 		const { promise, resolve } = Promise.withResolvers<Reading>();
 		const timer = new AbortController();
@@ -125,10 +128,10 @@ class PowerShellReader {
 			timer.abort();
 			resolve(reading);
 		});
-		void sleep(this.#clock, READING_TIMEOUT_MS, timer.signal).then((elapsed) => {
+		void sleep(this.#clock, limitMs, timer.signal).then((elapsed) => {
 			if (!elapsed) return;
+			resolve(LATE);
 			this.close();
-			resolve(FAILED);
 		});
 		try {
 			this.#child.stdin?.write(`${pid}\n`);
@@ -179,6 +182,8 @@ class WindowsSampler implements MemorySampler {
 	/** A reader still in its self-check, so close() can end it too. */
 	#starting: PowerShellReader | undefined;
 	#fallback = false;
+	/** This round's reader was too slow to start. */
+	#late = false;
 	#closed = false;
 
 	constructor(systemRoot: string, clock: TimerClock, onFallback: () => void) {
@@ -188,7 +193,7 @@ class WindowsSampler implements MemorySampler {
 	}
 
 	async #started(): Promise<PowerShellReader | undefined> {
-		if (this.#closed || this.#fallback) return undefined;
+		if (this.#closed || this.#fallback || this.#late) return undefined;
 		if (this.#reader !== undefined) return this.#reader;
 		let reader: PowerShellReader;
 		try {
@@ -197,17 +202,20 @@ class WindowsSampler implements MemorySampler {
 			return this.#fallBack();
 		}
 		this.#starting = reader;
-		// Self-check on the hub's own pid before trusting any reading.
-		const checked = typeof (await reader.read(process.pid)) === "number";
+		// Self-check on the hub's own pid before trusting any reading; it also waits out the start.
+		const first = await reader.read(process.pid, STARTUP_MS);
 		if (this.#starting === reader) this.#starting = undefined;
 		// A sampler closed meanwhile never keeps a reader.
 		if (this.#closed) {
 			reader.close();
 			return undefined;
 		}
-		if (!checked) {
+		if (typeof first !== "number") {
 			reader.close();
-			return this.#fallBack();
+			if (first !== LATE) return this.#fallBack();
+			// Slow isn't unavailable, and tasklist misses untouched memory: the next round tries again.
+			this.#late = true;
+			return undefined;
 		}
 		this.#reader = reader;
 		return reader;
@@ -228,7 +236,7 @@ class WindowsSampler implements MemorySampler {
 			if (this.#closed) return undefined;
 			if (reader === undefined) return tasklist(this.#systemRoot, pid);
 			const reading = await reader.read(pid);
-			if (reading !== FAILED) return reading;
+			if (typeof reading !== "symbol") return reading;
 			reader.close();
 			if (this.#reader === reader) this.#reader = undefined;
 		}
@@ -237,6 +245,7 @@ class WindowsSampler implements MemorySampler {
 
 	async sample(pids: readonly number[]): Promise<ReadonlyMap<number, number | undefined>> {
 		const result = new Map<number, number | undefined>();
+		this.#late = false;
 		for (const pid of pids) result.set(pid, await this.#read(pid));
 		return result;
 	}
