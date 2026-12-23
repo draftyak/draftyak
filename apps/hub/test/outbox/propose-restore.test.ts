@@ -28,6 +28,13 @@ const identifier = (value: number): string => String(value).padStart(26, "0");
 const USER = identifier(1);
 const ACCOUNT = identifier(2);
 type State = NativeProposalRecord["state"];
+type Channel = NativeProposalRecord["binding"]["channel"];
+const EMAIL = {
+	to: ["dytest-recipient@example.invalid"],
+	cc: [],
+	bcc: [],
+	subject: "Synthetic restored subject",
+};
 
 function bindingFromOwnInstall(): string {
 	const resolvePackage = createRequire(import.meta.url);
@@ -130,59 +137,69 @@ class Fixture {
 	}
 
 	/** Invented backup DATA, authenticated with real revisions, freezes and the original audit. */
-	seed(tx: SqlTransaction, state: State): NativeProposalRecord {
+	seed(tx: SqlTransaction, state: State, channel: Channel = "chat"): NativeProposalRecord {
 		const base = this.serial++ * 10;
+		const conversationId = identifier(base + 1);
 		const bound = {
 			accountId: ACCOUNT,
-			conversationId: identifier(base + 1),
+			conversationId: channel === "email" ? null : conversationId,
 			draftId: identifier(base + 2),
-			channel: "chat" as const,
+			channel,
 		};
 		const outboxId = identifier(base + 3);
 		const created = this.revisions.createInTransaction(tx, {
 			...bound,
 			author: { kind: "owner", id: USER },
-			content: {
-				channel: "chat",
-				threadTs: null,
-				broadcast: false,
-				body: "Synthetic restored body",
-			},
+			content:
+				channel === "email"
+					? { channel, ...EMAIL, body: "Synthetic restored body", attachments: [] }
+					: { channel, threadTs: null, broadcast: false, body: "Synthetic restored body" },
 			flags: [],
 		});
 		const at = NOW + 120_000;
-		const snapshot: CurrentSendSnapshotV1 = {
-			v: 1,
+		const common = {
+			v: 1 as const,
 			hub: this.identity.hid,
 			epoch: 0,
 			outbox: outboxId,
 			account: ACCOUNT,
-			conversation: bound.conversationId,
-			kind: "chat",
 			body: { text: "Synthetic restored body", footer: "" },
 			attachments: [],
-			chat: {
-				channelId: "C-SYNTHETIC",
-				channelName: "synthetic",
-				channelType: "public",
-				external: false,
-				shared: false,
-				memberCount: 1,
-				broadcast: false,
-			},
 			schedule:
 				state === "SCHEDULED"
 					? {
-							kind: "at",
+							kind: "at" as const,
 							notBefore: at,
 							zone: "UTC",
 							localWallTime: `${new Date(at).toISOString().slice(0, 16)}+00:00`,
-							latenessSec: 900,
+							latenessSec: 900 as const,
 							holdIfNewInbound: false,
 						}
-					: { kind: "now" },
-			source: { draft: bound.draftId, rev: 1, authors: [{ kind: "owner", id: USER }] },
+					: { kind: "now" as const },
+			source: { draft: bound.draftId, rev: 1, authors: [{ kind: "owner" as const, id: USER }] },
 		};
+		const snapshot: CurrentSendSnapshotV1 =
+			channel === "email"
+				? {
+						...common,
+						conversation: null,
+						kind: "email",
+						email: { from: "dytest-owner@example.invalid", ...EMAIL, references: [] },
+					}
+				: {
+						...common,
+						conversation: conversationId,
+						kind: "chat",
+						chat: {
+							channelId: "C-SYNTHETIC",
+							channelName: "synthetic",
+							channelType: "public",
+							external: false,
+							shared: false,
+							memberCount: 1,
+							broadcast: false,
+						},
+					};
 		this.freeze.freezeInTransaction(tx, bound, 1, snapshot);
 		const locked = this.revisions.currentInTransaction(tx, bound);
 		if (locked.lockId === null) throw new Error("Original freeze missing");
@@ -192,7 +209,7 @@ class Fixture {
 			userId: USER,
 			accountId: ACCOUNT,
 			draftId: bound.draftId,
-			dataClass: "slack.content",
+			dataClass: channel === "email" ? "gmail.content" : "slack.content",
 			snapshot,
 			contentHash: contentHash(snapshot),
 			flags: [],
@@ -320,52 +337,60 @@ afterEach(async () => {
 });
 
 describe("proposal restore in the original native write", () => {
-	test("reduces approved and scheduled DATA with freeze release and fixed invalidations", async () => {
-		const f = await fixture();
-		const items = f.store.write((tx) => [f.seed(tx, "APPROVED"), f.seed(tx, "SCHEDULED")]);
-		f.wall += 1_000;
-		expect(
-			f.store.write((tx) => resetNativeOutboxProposalsForRestoreInTransaction(f.target, tx)),
-		).toBe(2);
-		for (const item of items) {
-			const saved = f.target.write((tx) => f.target.get(tx, item.id));
-			expect(saved).toEqual({
-				...item,
-				state: "NEEDS_REAPPROVAL",
-				stateReason: "restored",
-				updatedAt: NOW + 1_000,
-			});
-			f.store.write((tx) => {
-				expect(f.revisions.currentInTransaction(tx, item.binding).lockId).toBeNull();
-				expect(() => f.freeze.proofInTransaction(tx, item.binding, item.id)).toThrow();
-			});
-		}
-		f.store.read((tx) => {
-			f.audit.verify(tx);
+	for (const [channel, dataClass] of [
+		["chat", "slack.content"],
+		["email", "gmail.content"],
+	] as const) {
+		test(`reduces approved and scheduled ${channel} DATA with freeze release and fixed invalidations`, async () => {
+			const f = await fixture();
+			const items = f.store.write((tx) => [
+				f.seed(tx, "APPROVED", channel),
+				f.seed(tx, "SCHEDULED", channel),
+			]);
+			f.wall += 1_000;
 			expect(
-				tx.all(
-					"SELECT action,refs FROM main.audit_events WHERE action='outbox.restored' ORDER BY seq",
-				),
-			).toEqual(
-				items.map((item) => ({
-					action: "outbox.restored",
-					refs: canonicalize({ outbox: item.id }),
-				})),
-			);
-			expect(tx.all("SELECT kind,ids,data_class FROM main.events ORDER BY seq")).toEqual(
-				items.map((item) => ({
-					kind: "outbox.changed",
-					ids: JSON.stringify([item.id]),
-					data_class: "slack.content",
-				})),
-			);
+				f.store.write((tx) => resetNativeOutboxProposalsForRestoreInTransaction(f.target, tx)),
+			).toBe(2);
+			for (const item of items) {
+				const saved = f.target.write((tx) => f.target.get(tx, item.id));
+				expect(saved).toEqual({
+					...item,
+					state: "NEEDS_REAPPROVAL",
+					stateReason: "restored",
+					updatedAt: NOW + 1_000,
+				});
+				f.store.write((tx) => {
+					expect(f.revisions.currentInTransaction(tx, item.binding).lockId).toBeNull();
+					expect(() => f.freeze.proofInTransaction(tx, item.binding, item.id)).toThrow();
+				});
+			}
+			f.store.read((tx) => {
+				f.audit.verify(tx);
+				expect(
+					tx.all(
+						"SELECT action,refs FROM main.audit_events WHERE action='outbox.restored' ORDER BY seq",
+					),
+				).toEqual(
+					items.map((item) => ({
+						action: "outbox.restored",
+						refs: canonicalize({ outbox: item.id }),
+					})),
+				);
+				expect(tx.all("SELECT kind,ids,data_class FROM main.events ORDER BY seq")).toEqual(
+					items.map((item) => ({
+						kind: "outbox.changed",
+						ids: JSON.stringify([item.id]),
+						data_class: dataClass,
+					})),
+				);
+			});
+			const beforeRepeat = f.snapshot();
+			expect(
+				f.store.write((tx) => resetNativeOutboxProposalsForRestoreInTransaction(f.target, tx)),
+			).toBe(0);
+			expect(f.snapshot()).toEqual(beforeRepeat);
 		});
-		const beforeRepeat = f.snapshot();
-		expect(
-			f.store.write((tx) => resetNativeOutboxProposalsForRestoreInTransaction(f.target, tx)),
-		).toBe(0);
-		expect(f.snapshot()).toEqual(beforeRepeat);
-	});
+	}
 
 	test("preserves every nonselected proposal state and its settled history byte for byte", async () => {
 		const f = await fixture();
@@ -554,28 +579,30 @@ describe("proposal restore in the original native write", () => {
 		expect(f.snapshot()).toEqual(before);
 	});
 
-	test("pages beyond 128 records and preserves monotonic update times on a backwards clock", async () => {
-		const f = await fixture();
-		f.store.write((tx) => {
-			for (let index = 0; index < 129; index++) f.seed(tx, "APPROVED");
+	for (const count of [128, 129]) {
+		test(`restores ${count} records in pages of 128 and keeps update times on a backwards clock`, async () => {
+			const f = await fixture();
+			f.store.write((tx) => {
+				for (let index = 0; index < count; index++) f.seed(tx, "APPROVED");
+			});
+			f.wall = NOW - 1_000;
+			expect(
+				f.store.write((tx) => resetNativeOutboxProposalsForRestoreInTransaction(f.target, tx)),
+			).toBe(count);
+			f.store.read((tx) => {
+				expect(tx.all("SELECT DISTINCT state FROM main.outbox")).toEqual([
+					{ state: "NEEDS_REAPPROVAL" },
+				]);
+				const rows = tx.all<{ payload: string }>("SELECT payload FROM main.outbox");
+				expect(rows).toHaveLength(count);
+				for (const row of rows) expect(JSON.parse(row.payload).updatedAt).toBe(NOW);
+				f.audit.verify(tx);
+				expect(tx.get<{ count: number }>("SELECT count(*) AS count FROM main.events")?.count).toBe(
+					count,
+				);
+			});
 		});
-		f.wall = NOW - 1_000;
-		expect(
-			f.store.write((tx) => resetNativeOutboxProposalsForRestoreInTransaction(f.target, tx)),
-		).toBe(129);
-		f.store.read((tx) => {
-			expect(tx.all("SELECT DISTINCT state FROM main.outbox")).toEqual([
-				{ state: "NEEDS_REAPPROVAL" },
-			]);
-			const rows = tx.all<{ payload: string }>("SELECT payload FROM main.outbox");
-			expect(rows).toHaveLength(129);
-			for (const row of rows) expect(JSON.parse(row.payload).updatedAt).toBe(NOW);
-			f.audit.verify(tx);
-			expect(tx.get<{ count: number }>("SELECT count(*) AS count FROM main.events")?.count).toBe(
-				129,
-			);
-		});
-	});
+	}
 
 	for (const { label, offset, expected } of [
 		{ label: "just before", offset: -1, expected: 0 },
