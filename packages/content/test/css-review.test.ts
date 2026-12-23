@@ -218,6 +218,7 @@ describe("reviewed static email CSS", () => {
 		"line-height:0;font:oblique calc(91deg) 14px serif",
 		"line-height:0;font:calc(14px * sibling-index()) serif",
 		"line-height:0;font:var(--body);--body:14px serif",
+		"line-height:0;font:var(--body);--body:0",
 	])("lets the later font shorthand supersede line height in %s", (style) => {
 		const result = cleanHtml(`<span style='${style}'>Visible</span>`);
 		expect(result.text).toBe("Visible");
