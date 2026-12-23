@@ -58,11 +58,19 @@ export interface Fixture {
 	replaceTarget(dataProviders?: NativeProposalProviders | null): NativeOutboxProposals;
 	close(): Promise<void>;
 }
+/** A running native store and its confirmed owner device; the caller's own close ends both. */
+export interface ProposalHost {
+	readonly native: native.NativeFixture;
+	readonly device: native.TestDevice;
+	close(): Promise<void>;
+}
 export interface ProposalFixtureOptions {
 	readonly settings?: NativeOutboxSettings;
 	readonly extraMigrations?: Readonly<Record<string, string>>;
 	/** Null composes the real production default: unavailable facts and flagger. */
 	readonly providers?: NativeProposalProviders | null;
+	/** Used instead of a new store; it must already have every migration. */
+	readonly host?: ProposalHost;
 }
 export interface CandidateOptions {
 	/** A real account seed transform; null leaves this candidate's account absent. */
@@ -89,7 +97,10 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 	for (const [key, directory] of Object.entries(options.extraMigrations ?? {}))
 		if (Object.hasOwn(migrations, key) && migrations[key] !== directory)
 			throw new Error("DYTEST migration collision");
-	const f = await native.fixture({ ...migrations, ...options.extraMigrations });
+	const { host } = options;
+	if (host && options.extraMigrations) throw new Error("DYTEST host migrations are fixed");
+	const f = host?.native ?? (await native.fixture({ ...migrations, ...options.extraMigrations }));
+	const closeNative = () => (host ? host.close() : native.closeFixture(f));
 	const time = { wall: Date.now(), mono: 0 };
 	const clock: TimerClock = {
 		wallMs: () => time.wall,
@@ -110,7 +121,7 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 	let revisions: NativeDraftRevisions | undefined;
 	let target: NativeOutboxProposals | undefined;
 	try {
-		const device = await native.bootstrap(f);
+		const device = host?.device ?? (await native.bootstrap(f));
 		const accountDatabase = new WorkDatabase(f.store),
 			accountEvents = new EventLog(accountDatabase, () => time.wall),
 			accounts = new NativeAccounts(accountDatabase, accountEvents, f.audit, () => time.wall);
@@ -302,13 +313,13 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 				closed = true;
 				currentTarget.destroy();
 				storedRevisions.destroy();
-				await native.closeFixture(f);
+				await closeNative();
 			},
 		};
 	} catch (error) {
 		target?.destroy();
 		revisions?.destroy();
-		await native.closeFixture(f);
+		await closeNative();
 		throw error;
 	}
 }
