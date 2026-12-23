@@ -1,5 +1,6 @@
 import { expect } from "vitest";
 import type { NativeDeviceContext } from "../../src/api/device/context.ts";
+import type { DeviceListenerChange } from "../../src/identity/device-pairing/listener-changes.ts";
 import type { HttpReply, RouteCredentials } from "../api/device/route-helpers.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { SessionFixture } from "../lifecycle/session-helpers.ts";
@@ -13,6 +14,7 @@ const [
 	{ exchange, pairingRequest, PIN, prepareRouteDevices },
 	{ sessionFixture, nativeBinding },
 	{ openFakeDevice },
+	{ changeListeners },
 ] = await Promise.all([
 	import("../../src/index.ts"),
 	import("@draftyak/protocol/device-api"),
@@ -20,12 +22,14 @@ const [
 	import("../api/device/route-helpers.ts"),
 	import("../lifecycle/session-helpers.ts"),
 	import("../support/fake-device/client.ts"),
+	import("./admin-listeners.ts"),
 ]);
 
 export interface HttpHub {
 	readonly port: number;
 	readonly context: NativeDeviceContext;
-	connect(identity?: FakeDeviceIdentity): Promise<FakeDevice>;
+	/** Connects to the hub's own loopback listener, or to another one at this port. */
+	connect(identity?: FakeDeviceIdentity, at?: number): Promise<FakeDevice>;
 	/** One request on a connection of its own. */
 	send(identity: FakeDeviceIdentity | undefined, bytes: Uint8Array): Promise<HttpReply>;
 	/** Opens a window as this confirmed device, whose connection holds it until it closes. */
@@ -42,10 +46,20 @@ const fixtures: SessionFixture[] = [];
 const contexts: NativeDeviceContext[] = [];
 const clients: FakeDevice[] = [];
 
-/** The device API over a folder that already holds a confirmed, a pending and a revoked device. */
-export async function preparedHub(): Promise<PreparedHub> {
+/**
+ * The device API over a folder that already holds a confirmed, a pending and a revoked device, and
+ * these choices of its admin.
+ */
+export async function preparedHub(
+	changes: readonly DeviceListenerChange[] = [],
+): Promise<PreparedHub> {
 	const fixture = folder();
 	const devices = await prepareRouteDevices(fixture);
+	if (changes.length > 0) {
+		const session = await fixture.open({ masterKey: fixture.key() });
+		for (const change of changes) await changeListeners(session, change);
+		await session.close();
+	}
 	return { ...(await start(fixture)), devices };
 }
 
@@ -68,8 +82,8 @@ async function start(fixture: SessionFixture, bootstrapSecret?: Uint8Array): Pro
 	);
 	contexts.push(context);
 	const { port, hid } = context.endpoint;
-	const connect = async (identity?: FakeDeviceIdentity): Promise<FakeDevice> => {
-		const client = await openFakeDevice({ port, hid }, identity);
+	const connect = async (identity?: FakeDeviceIdentity, at = port): Promise<FakeDevice> => {
+		const client = await openFakeDevice({ port: at, hid }, identity);
 		clients.push(client);
 		return client;
 	};

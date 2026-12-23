@@ -97,7 +97,10 @@ const refuse = (code: RefusalCode): never => {
 	throw new RouteRefusal(code);
 };
 
-function headers(request: IncomingMessage, port: number): ReadonlyMap<string, string> {
+function headers(
+	request: IncomingMessage,
+	names: (host: string | undefined) => boolean,
+): ReadonlyMap<string, string> {
 	if (request.httpVersion !== "1.1" || request.rawHeaders.length % 2 !== 0)
 		return refuse("INVALID_REQUEST");
 	if (request.rawHeaders.length / 2 > HEADER_COUNT) return refuse("TOO_LARGE");
@@ -108,8 +111,7 @@ function headers(request: IncomingMessage, port: number): ReadonlyMap<string, st
 		if (!name || value === undefined || captured.has(name)) return refuse("INVALID_REQUEST");
 		captured.set(name, value);
 	}
-	if (captured.get("host") !== `127.0.0.1:${port}` || captured.has("origin"))
-		return refuse("FORBIDDEN");
+	if (!names(captured.get("host")) || captured.has("origin")) return refuse("FORBIDDEN");
 	// The client certificate is the only credential here; a bearer or cookie never stands in.
 	if (captured.has("authorization") || captured.has("cookie")) return refuse("FORBIDDEN");
 	for (const name of captured.keys()) {
@@ -291,6 +293,7 @@ export function attachNativeDeviceHttp(
 	nativeEvents?: (request: IncomingMessage, socket: TLSSocket, head: Buffer) => void,
 	refusal?: (method: string | undefined, target: string | undefined) => string | undefined,
 	nativeHttp?: NativeHttpDispatch,
+	names: (host: string | undefined) => boolean = (host) => host === `127.0.0.1:${socket.localPort}`,
 ): void {
 	if (!(socket instanceof TLSSocket)) return;
 	if (
@@ -497,7 +500,7 @@ export function attachNativeDeviceHttp(
 		const deadline = Math.min(performance.now() + REQUEST_MS, retainedUntil ?? Infinity);
 		arm(deadline);
 		const handle = async (): Promise<void> => {
-			const captured = headers(request, port);
+			const captured = headers(request, names);
 			const target = request.url;
 			const refused = refusal?.(request.method, target);
 			if (refused !== undefined) return failure(refused, response);

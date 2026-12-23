@@ -42,6 +42,8 @@ import {
 	type NativeOutboxFooterPolicy,
 	type NativeOutboxReadContext,
 } from "./outbox-context.ts";
+import { namesDeviceListener } from "./pairing-gate.ts";
+import { openPairingListeners, type PairingListeners } from "./pairing-listeners.ts";
 import {
 	attachNativeDeviceHttp,
 	type NativeDeviceRequest,
@@ -102,6 +104,7 @@ interface Owner {
 	connections?: DeviceConnections;
 	retention?: EventRetention;
 	listener?: NativeDeviceTls;
+	pairingListeners?: PairingListeners;
 	endpoint?: NativeDeviceEndpoint;
 	sidecar?: DevicePairingAuthority;
 	outbox?: NativeOutboxReadContext;
@@ -160,6 +163,7 @@ function closeOwner(owner: Owner): Promise<void> {
 		if (owner.sidecar) closeSidecar.call(owner.sidecar);
 		owner.outbox?.close();
 		if (owner.runtime) await owner.runtime.close();
+		await owner.pairingListeners?.close();
 		if (owner.listener && !owner.listenerClosed) {
 			// The listener caches its first close. Its rejection cannot be retried as progress.
 			owner.listenerClose ??= closeListener.call(owner.listener);
@@ -363,8 +367,11 @@ function dispatch(
 		const pairing = await nativePairingWindows(session);
 		admitted(owner);
 		let result: NativeDeviceRouteResult;
-		if (request.route === "pairing-window") result = await pairing.open(peer, request.body);
-		else if (request.route === "pairing-claim") result = pairing.claim(peer, request.body);
+		if (request.route === "pairing-window") {
+			await owner.pairingListeners?.settle();
+			admitted(owner);
+			result = await pairing.open(peer, request.body);
+		} else if (request.route === "pairing-claim") result = pairing.claim(peer, request.body);
 		else if (request.route === "pairing-reveal") {
 			pairing.reveal(peer, request.body);
 			result = undefined;
@@ -482,7 +489,7 @@ async function openContext(
 			},
 			close: () => closeOwner(owner),
 		});
-		owner.listener = new NativeDeviceTls(session.devices, session.identity, (peer, socket) => {
+		const accept = (peer: NativeDevicePeer, socket: TLSSocket): void => {
 			try {
 				admitted(owner);
 				const returned = onPeer(peer, socket, context, owner);
@@ -490,9 +497,15 @@ async function openContext(
 			} catch {
 				socket.destroy();
 			}
-		});
+		};
+		owner.listener = new NativeDeviceTls(session.devices, session.identity, accept);
 		const port = await owner.listener.listen();
 		assertHubSessionAdmission(session);
+		if (startup) {
+			owner.pairingListeners = openPairingListeners(session, accept);
+			await owner.pairingListeners.settle();
+			assertHubSessionAdmission(session);
+		}
 		owner.endpoint = Object.freeze({ address: "127.0.0.1", port, hid: session.identity.hid });
 		owner.phase = "open";
 		return context;
@@ -536,6 +549,7 @@ export async function openNativeDeviceApi(
 		return await openContext(
 			options,
 			(peer, socket, _context, owner) => {
+				const { session } = admitted(owner);
 				(owner.connections ?? unavailable()).track(peer, socket);
 				attachNativeDeviceHttp(
 					socket,
@@ -548,6 +562,7 @@ export async function openNativeDeviceApi(
 					},
 					(method, target) => (owner.gate ?? unavailable())(peer, method, target),
 					(operation, publish, deadline) => dispatchApi(owner, peer, operation, publish, deadline),
+					(host) => namesDeviceListener(session, peer, host),
 				);
 			},
 			startup,
