@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto";
 import { lstat, mkdtemp, realpath, rmdir, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { parseMail } from "@draftyak/content";
+import { type ParsedMail, parseMail } from "@draftyak/content";
 import type { Account } from "@draftyak/protocol/entities/account";
 import { jcsSha256 } from "@draftyak/protocol/hash";
 import { canonicalize } from "@draftyak/protocol/jcs";
@@ -74,6 +74,7 @@ interface Fixture {
 	ref(overrides?: Partial<MetadataAccountRef>): MetadataAccountRef;
 	apply(changes: readonly NormalizedChange[]): void;
 	seed(body?: string, messageId?: string, threadId?: string): Promise<NativeParsedRecord>;
+	extract(messageId: string, blob: BlobRef, mail: ParsedMail): NativeParsedRecord;
 }
 interface Link {
 	payload: string;
@@ -90,7 +91,7 @@ interface OwnedMigration {
 }
 const ownedMigrations: OwnedMigration[] = [];
 
-async function failureMigration(): Promise<OwnedMigration> {
+async function failureMigration(trigger: string): Promise<OwnedMigration> {
 	const parent = await realpath(tmpdir());
 	const directory = await mkdtemp(path.join(parent, "dytest-reply-migration-"));
 	const custody: OwnedMigration = {
@@ -105,7 +106,7 @@ async function failureMigration(): Promise<OwnedMigration> {
 	custody.ino = stat.ino;
 	await writeFile(
 		path.join(directory, "0001_insert_failure.sql"),
-		"CREATE TRIGGER dytest_reply_insert_fail BEFORE INSERT ON native_reply_sources BEGIN SELECT RAISE(ABORT, 'DYTEST reply insert failure'); END;\n",
+		`CREATE TRIGGER dytest_reply_insert_fail ${trigger}; END;\n`,
 		{ flag: "wx" },
 	);
 	return custody;
@@ -184,8 +185,8 @@ afterEach(async () => {
 	ownedMigrations.length = 0;
 });
 
-async function fixture(failLinkInsert = false): Promise<Fixture> {
-	const failing = failLinkInsert ? await failureMigration() : undefined;
+async function fixture(failingTrigger?: string): Promise<Fixture> {
+	const failing = failingTrigger ? await failureMigration(failingTrigger) : undefined;
 	if (failing) failing.pendingSetup = true;
 	const native = await nativeFixture({
 		...Object.fromEntries(
@@ -291,6 +292,23 @@ async function fixture(failLinkInsert = false): Promise<Fixture> {
 			document.fill(0);
 		}
 	};
+	const extract = (messageId: string, blob: BlobRef, mail: ParsedMail): NativeParsedRecord => {
+		const handle = lease(messageId);
+		const source = database.write((scope) => parsed.capture(scope, handle, ref(), messageId, blob));
+		for (let pass = 0; pass < 2; pass++) {
+			let offset = 0;
+			for (;;) {
+				const slice = database.write((scope) => parsed.readSource(scope, source, offset, 4096));
+				try {
+					if (slice.nextOffset === null) break;
+					offset = slice.nextOffset;
+				} finally {
+					slice.bytes.fill(0);
+				}
+			}
+		}
+		return database.write((scope) => parsed.commit(scope, source, mail));
+	};
 	const seed = async (
 		body = "Synthetic original incoming mail",
 		existingId?: string,
@@ -311,27 +329,11 @@ async function fixture(failLinkInsert = false): Promise<Fixture> {
 		);
 		try {
 			const blob = await project(bytes);
-			const handle = lease(messageId);
-			const source = database.write((scope) =>
-				parsed.capture(scope, handle, ref(), messageId, blob),
-			);
-			for (let pass = 0; pass < 2; pass++) {
-				let offset = 0;
-				for (;;) {
-					const slice = database.write((scope) => parsed.readSource(scope, source, offset, 4096));
-					try {
-						if (slice.nextOffset === null) break;
-						offset = slice.nextOffset;
-					} finally {
-						slice.bytes.fill(0);
-					}
-				}
-			}
 			const mail = await parseMail(bytes, {
 				provider: "generic",
 				ownerAddresses: [account.address],
 			});
-			return database.write((scope) => parsed.commit(scope, source, mail));
+			return extract(messageId, blob, mail);
 		} finally {
 			bytes.fill(0);
 		}
@@ -351,6 +353,7 @@ async function fixture(failLinkInsert = false): Promise<Fixture> {
 		ref,
 		apply,
 		seed,
+		extract,
 	};
 }
 
@@ -576,25 +579,37 @@ describe("native immutable reply source association", () => {
 		expect(snapshot(f)).toEqual(before);
 	});
 
-	it("poisons the genuine scope after a late link INSERT failure even when the caller catches it", async () => {
-		const f = await fixture(true),
-			source = await f.seed(),
-			input = creation(f, source);
-		const before = snapshot(f);
-		let caught = false;
-		expect(() =>
-			f.database.write((scope) => {
-				try {
-					f.replies.create(scope, input, { account: f.ref(), messageId: source.messageId });
-				} catch (error) {
-					expect(error).toBeInstanceOf(ReplySourceError);
-					caught = true;
-				}
-			}),
-		).toThrow();
-		expect(caught).toBe(true);
-		expect(snapshot(f)).toEqual(before);
-	});
+	it.each([
+		[
+			"fails",
+			"BEFORE INSERT ON native_reply_sources BEGIN SELECT RAISE(ABORT, 'DYTEST reply insert failure')",
+		],
+		[
+			"loses its row",
+			"AFTER INSERT ON native_reply_sources BEGIN DELETE FROM native_reply_sources WHERE draft_id=NEW.draft_id",
+		],
+	])(
+		"poisons the genuine scope after a late link INSERT %s even when the caller catches it",
+		async (_, failingTrigger) => {
+			const f = await fixture(failingTrigger),
+				source = await f.seed(),
+				input = creation(f, source);
+			const before = snapshot(f);
+			let caught = false;
+			expect(() =>
+				f.database.write((scope) => {
+					try {
+						f.replies.create(scope, input, { account: f.ref(), messageId: source.messageId });
+					} catch (error) {
+						expect(error).toBeInstanceOf(ReplySourceError);
+						caught = true;
+					}
+				}),
+			).toThrow();
+			expect(caught).toBe(true);
+			expect(snapshot(f)).toEqual(before);
+		},
+	);
 
 	it("refuses wrong account, generation, owner epoch, plugin, mode, conversation and chat inputs", async () => {
 		const f = await fixture(),
@@ -731,6 +746,21 @@ describe("native immutable reply source association", () => {
 		).toThrow(ReplySourceError);
 	});
 
+	it("loses the caller's whole write when it catches the refusal of a draft without a link", async () => {
+		const f = await fixture(),
+			source = await f.seed(),
+			plain = creation(f, source);
+		f.database.write((scope) => f.revisions.createInTransaction(f.database.sql(scope), plain));
+		const before = snapshot(f);
+		expect(() =>
+			f.database.write((scope) => {
+				f.revisions.appendInTransaction(f.database.sql(scope), { ...plain, expectedRev: 1 });
+				expect(() => f.replies.read(scope, binding(plain))).toThrow(ReplySourceError);
+			}),
+		).toThrow("Durable work scope refused");
+		expect(snapshot(f)).toEqual(before);
+	});
+
 	it("keeps the exact original source when a later message advances the same thread's checkpoint", async () => {
 		const f = await fixture(),
 			source = await f.seed(),
@@ -794,6 +824,56 @@ describe("native immutable reply source association", () => {
 			ReplySourceError,
 		);
 		expect(savedLink(f, input.draftId)).toEqual(row);
+	});
+
+	it("refuses another extraction of the same raw message that changes only Reply-To", async () => {
+		const f = await fixture(),
+			source = await f.seed(),
+			input = creation(f, source),
+			first = createLink(f, input, source);
+		const changed = f.extract(source.messageId, source.raw, {
+			...source.mail,
+			replyTo: [{ address: "redirected@example.invalid" }],
+			replyToHeaderCount: 1,
+		});
+		expect(changed.mail.replyTo).not.toEqual(source.mail.replyTo);
+		expect({ ...changed, mail: source.mail }).toEqual(source);
+		expect(() => readLink(f, input)).toThrow(ReplySourceError);
+		expect(f.extract(source.messageId, source.raw, source.mail)).toEqual(source);
+		expect(readLink(f, input)).toEqual(first);
+	});
+
+	it("retires the link when a label change gives the same extraction a newer checkpoint", async () => {
+		const f = await fixture(),
+			source = await f.seed(),
+			input = creation(f, source);
+		createLink(f, input, source);
+		const row = savedLink(f, input.draftId);
+		f.apply([
+			{
+				kind: "email.labels",
+				providerId: source.providerId,
+				threadId: source.threadId,
+				labelIds: ["INBOX", "STARRED"],
+			},
+		]);
+		expect(() => readLink(f, input)).toThrow(ReplySourceError);
+		const reparsed = f.extract(source.messageId, source.raw, source.mail);
+		expect(reparsed.sourceCheckpoint.revision).toBeGreaterThan(source.sourceCheckpoint.revision);
+		expect({ ...reparsed, sourceCheckpoint: source.sourceCheckpoint }).toEqual(source);
+		expect(() => readLink(f, input)).toThrow(ReplySourceError);
+		expect(savedLink(f, input.draftId)).toEqual(row);
+	});
+
+	it("retires the link when the original's account record is replaced", async () => {
+		const f = await fixture(),
+			source = await f.seed(),
+			input = creation(f, source);
+		createLink(f, input, source);
+		f.database.write((scope) =>
+			f.accounts.replace(scope, { ...f.account, alias: "dytest-reply-renamed" }, 1),
+		);
+		expect(() => readLink(f, input)).toThrow(ReplySourceError);
 	});
 
 	it("refuses a missing parsed extraction without returning a weaker ready result", async () => {
@@ -952,6 +1032,32 @@ describe("native immutable reply source association", () => {
 			expectRowRefused(f, input, signLink(f, saved.payload, domain));
 		expectRowRefused(f, input, signLink(f, saved.payload, undefined, "handles"));
 	});
+
+	it.each([false, true])(
+		"stores nothing when creation follows destruction (refusal caught by the caller: %s)",
+		async (caught) => {
+			const f = await fixture(),
+				source = await f.seed(),
+				before = snapshot(f);
+			f.replies.destroy();
+			let refused = false;
+			expect(() =>
+				f.database.write((scope) => {
+					try {
+						f.replies.create(scope, creation(f, source), {
+							account: f.ref(),
+							messageId: source.messageId,
+						});
+					} catch (error) {
+						refused = error instanceof ReplySourceError;
+						if (!caught) throw error;
+					}
+				}),
+			).toThrow(caught ? "Durable work scope refused" : ReplySourceError);
+			expect(refused).toBe(true);
+			expect(snapshot(f)).toEqual(before);
+		},
+	);
 
 	it("enforces immutable SQL rows and terminal service destruction", async () => {
 		const f = await fixture(),
