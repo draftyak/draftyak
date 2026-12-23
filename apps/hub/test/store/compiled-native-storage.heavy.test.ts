@@ -91,6 +91,7 @@ const assets = [
 		"identity/backup-challenge-migrations/0001_backup_challenges.sql",
 	],
 	["api/migrations/0001_owner_settings.sql", "api/migrations/0001_owner_settings.sql"],
+	["api/migrations/0002_scheduling_notice.sql", "api/migrations/0002_scheduling_notice.sql"],
 ] as const;
 
 function checkRuntimeNames(directory: string): void {
@@ -273,7 +274,7 @@ function compiled(mode: "healthy" | "missing-asset" | "invalid-sql" | "refused-s
 			path.join(import.meta.dirname, "fixtures/compiled-native-storage-core2.mjs"),
 			path.join(stage, "fixture.mjs"),
 		);
-		expect(assets).toHaveLength(23);
+		expect(assets).toHaveLength(24);
 		for (const [source, built] of assets) {
 			const file = path.join(hub, "dist", built);
 			const original = path.join(hub, "src", source);

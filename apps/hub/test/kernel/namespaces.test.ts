@@ -68,6 +68,7 @@ const requiredAssets = [
 	"identity/backup-migrations/0001_backup_operations.sql",
 	"identity/backup-challenge-migrations/0001_backup_challenges.sql",
 	"api/migrations/0001_owner_settings.sql",
+	"api/migrations/0002_scheduling_notice.sql",
 ].map((file) => path.join(source, file));
 const approvalAssets = [
 	["outbox", "outbox/propose-migrations/0001_proposals.sql"],
@@ -94,7 +95,7 @@ function recorder(): { store: HubStore; calls: string[] } {
 	return { store, calls };
 }
 
-it("checks all twenty-three required assets and migrates all nineteen namespaces exactly once", async () => {
+it("checks all twenty-four required assets and migrates all nineteen namespaces exactly once", async () => {
 	const { store, calls } = recorder();
 	await migrateHubSchemas(store);
 	expect(Object.keys(HUB_NAMESPACES)).toEqual(namespaces);

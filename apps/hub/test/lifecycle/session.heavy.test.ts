@@ -187,6 +187,7 @@ it.each(compiledSessionModes)(
 					"identity/backup-challenge-migrations/0001_backup_challenges.sql",
 				],
 				["api/migrations/0001_owner_settings.sql", "api/migrations/0001_owner_settings.sql"],
+				["api/migrations/0002_scheduling_notice.sql", "api/migrations/0002_scheduling_notice.sql"],
 			] as const) {
 				const built = path.join(hub, "dist", relative);
 				expect(readFileSync(built)).toEqual(readFileSync(path.join(hub, "src", source)));
@@ -222,7 +223,7 @@ it.each(compiledSessionModes)(
 				ok: true,
 				mode,
 				schemas: 19,
-				businessTables: 32,
+				businessTables: 33,
 				bookkeepingTables: 38,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,
