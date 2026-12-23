@@ -442,6 +442,53 @@ const cases: { label: string; css?: string; parent?: string; child?: string; hid
 		hidden: true,
 	},
 	{
+		label: "later shorthand resets a zero line height",
+		css: ".child{line-height:0}.child{font:14px serif}",
+		hidden: false,
+	},
+	{
+		label: "later line height hides under a shorthand",
+		css: ".child{font:14px serif}.child{line-height:0}",
+		hidden: true,
+	},
+	{
+		label: "less specific shorthand leaves a zero line height",
+		css: ".child{line-height:0}a{font:14px serif}",
+		hidden: true,
+	},
+	{
+		label: "important shorthand resets an inline zero line height",
+		css: ".child{font:14px serif!important}",
+		child: "line-height:0",
+		hidden: false,
+	},
+	{
+		label: "important inline zero line height beats an important shorthand",
+		css: ".child{font:14px serif!important}",
+		child: "line-height:0!important",
+		hidden: true,
+	},
+	{
+		label: "unlayered shorthand resets a layered zero line height",
+		css: "@layer a{.child{line-height:0}}.child{font:14px serif}",
+		hidden: false,
+	},
+	{
+		label: "important layered zero line height beats an unlayered shorthand",
+		css: "@layer a{.child{line-height:0!important}}.child{font:14px serif!important}",
+		hidden: true,
+	},
+	{
+		label: "shorthand layer rollback restores a zero line height",
+		css: "@layer a{.child{line-height:0}}.child{line-height:1;font:revert-layer}",
+		hidden: true,
+	},
+	{
+		label: "shorthand origin rollback discards a zero line height",
+		css: "@layer a{.child{line-height:0}}.child{font:revert}",
+		hidden: false,
+	},
+	{
 		label: "shorthand rule rollback restores a zero line height",
 		css: ".child{line-height:0}.child{font:var(--missing,revert-rule)}",
 		hidden: true,
