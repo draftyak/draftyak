@@ -338,7 +338,7 @@ describe("Windows", () => {
 			"-NoProfile",
 			"-NonInteractive",
 			"-Command",
-			"$ErrorActionPreference='Stop';while($true){$l=[Console]::In.ReadLine();if($null -eq $l){break};$v='x';try{$v=[string](Get-Process -Id ([int]$l)).PrivateMemorySize64}catch{$v='x'};[Console]::Out.WriteLine($v);[Console]::Out.Flush()}",
+			"$ErrorActionPreference='Stop';while($true){$l=[Console]::In.ReadLine();if($null -eq $l){break};$v='x';try{$v=[string][Diagnostics.Process]::GetProcessById([int]$l).PrivateMemorySize64}catch{$v='x'};[Console]::Out.WriteLine($v);[Console]::Out.Flush()}",
 		];
 		const readerOptions = {
 			env: { SystemRoot: systemRoot },

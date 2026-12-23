@@ -15,7 +15,7 @@ export interface WindowsSamplerBindings {
 
 // Kept literal so an observation can match the unmodified production launch.
 const READER_SCRIPT =
-	"$ErrorActionPreference='Stop';while($true){$l=[Console]::In.ReadLine();if($null -eq $l){break};$v='x';try{$v=[string](Get-Process -Id ([int]$l)).PrivateMemorySize64}catch{$v='x'};[Console]::Out.WriteLine($v);[Console]::Out.Flush()}";
+	"$ErrorActionPreference='Stop';while($true){$l=[Console]::In.ReadLine();if($null -eq $l){break};$v='x';try{$v=[string][Diagnostics.Process]::GetProcessById([int]$l).PrivateMemorySize64}catch{$v='x'};[Console]::Out.WriteLine($v);[Console]::Out.Flush()}";
 
 /** Data bindings only: this does not inspect a host, launch anything or authorize a run. */
 export function windowsSamplerBindings(
