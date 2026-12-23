@@ -102,7 +102,8 @@ export function resolveFile(root: string, file: string): string {
 	let current = base;
 	for (const [index, part] of parts.entries()) {
 		current = path.join(current, part);
-		const stat = lstatSync(current);
+		const stat = lstatSync(current, { throwIfNoEntry: false });
+		if (!stat) throw new Error(`missing file: ${file}`);
 		if (stat.isSymbolicLink()) throw new Error(`link refused: ${file}`);
 		if (index < parts.length - 1 && !stat.isDirectory()) {
 			throw new Error(`parent is not a directory: ${file}`);
@@ -121,8 +122,17 @@ export function read(root: string, file: string): Buffer {
 	return readBoundedRegularFile(resolved, { maximum: 256 * 1024 * 1024, minimum: 0 });
 }
 
+// JSON.parse quotes its input in errors; name the file instead of printing its content.
+export function parseJson(bytes: Buffer, file: string): unknown {
+	try {
+		return JSON.parse(bytes.toString("utf8"));
+	} catch {
+		throw new Error(`invalid JSON: ${file}`);
+	}
+}
+
 export function json(root: string, file: string): unknown {
-	return JSON.parse(read(root, file).toString("utf8"));
+	return parseJson(read(root, file), file);
 }
 
 export function inventory(root: string): FileRecord[] {
