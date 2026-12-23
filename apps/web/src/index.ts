@@ -31,6 +31,10 @@ export {
 } from "./conversation/MailAttachments.tsx";
 export { MessageBody, type MessageBodyProps } from "./conversation/MessageBody.tsx";
 export {
+	DesktopScheduledView,
+	type DesktopScheduledViewProps,
+} from "./desktop-scheduling/DesktopScheduledView.tsx";
+export {
 	createSchedulingNoticeController,
 	type SchedulingNoticeController,
 	type SchedulingNoticePort,
@@ -44,6 +48,14 @@ export {
 	AvailabilityLine,
 	type AvailabilityLineProps,
 } from "./desktop-scheduling/SchedulingNotice.tsx";
+export {
+	createScheduledSendsController,
+	type ScheduledSendsController,
+	type ScheduledSendsPort,
+	type ScheduledSendsSnapshot,
+	type SendApprovalPort,
+	type SendApprovalRequest,
+} from "./desktop-scheduling/scheduled-sends-controller.ts";
 export {
 	ConversationList,
 	type ConversationListData,
