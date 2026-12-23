@@ -19,8 +19,10 @@ import { WorkDatabase } from "../../src/jobs/database.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
 import { HUB_NAMESPACES, migrateHubSchemas } from "../../src/kernel/namespaces.ts";
+import type { NativeGmailSendReceiptData } from "../../src/outbox/gmail-receipt.ts";
 import type { NativeProposalRecord } from "../../src/outbox/propose.ts";
 import { SendTicketStorage } from "../../src/outbox/ticket-storage.ts";
+import { type NativeGmailSendCompletion, SendTicketLedger } from "../../src/outbox/tickets.ts";
 import { encodeBackupArtifactHeader } from "../../src/recovery/backup-artifact.ts";
 import { createRecoveryBinding } from "../../src/recovery/backup-bindings.ts";
 import { generateRecoveryCode } from "../../src/recovery/recovery-code.ts";
@@ -57,11 +59,24 @@ export const ARCHIVED_SEND_STATES = [
 const AT = 1_800_000_000_000;
 // Historical ticket time precedes the genuine current restore wall clock.
 const TICKET_AT = 1_000;
+export const SENT_GMAIL_OUTBOX = "00000000000000000000000078";
+export const SENT_GMAIL_RECEIPT: NativeGmailSendReceiptData = {
+	message: {
+		kind: "email.message",
+		providerId: "synthetic-archive-message",
+		threadId: "synthetic-archive-thread",
+		internalDate: TICKET_AT,
+		labelIds: ["SENT"],
+	},
+	messageIdHeader: "<archive@example.test>",
+	bytesRead: 512,
+};
 const digest = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
 export interface AuthorityArchiveOptions {
 	readonly inFlightProposals?: boolean;
 	readonly invalidLiveApprovalMac?: boolean;
+	readonly sentGmailReceipt?: boolean;
 }
 
 export interface AuthorityImageState {
@@ -99,6 +114,7 @@ export interface AuthorityImageState {
 	approvals: readonly Record<string, unknown>[];
 	approvalChallenges: readonly Record<string, unknown>[];
 	sendAttempts: readonly Record<string, unknown>[];
+	gmailReceipts: readonly Record<string, unknown>[];
 }
 
 interface CopyOwner {
@@ -440,9 +456,25 @@ function seedSendAttempts(
 	store: HubStore,
 	vault: CredentialVault,
 	tickets: SendTicketStorage,
+	sentGmailReceipt: boolean,
 ): void {
 	const body = Buffer.from("Synthetic archived request DATA");
 	const headers = [["content-type", "application/json"]] as const;
+	const request = {
+		credentialGeneration: 1,
+		epoch: 1,
+		contentHash: "1".repeat(64),
+		flagsHash: "2".repeat(64),
+		notBefore: null,
+		deliverBy: TICKET_AT + 900_000,
+		method: "POST",
+		url: "https://archive.example.test/send",
+		contentType: "application/json",
+		headers,
+		body,
+		approvedHeadersSha256: headersSha256(headers),
+		approvedBodySha256: sha256Hex(body),
+	} as const;
 	const paths = {
 		ISSUED: [],
 		REDEEMED: ["REDEEMED"],
@@ -462,29 +494,41 @@ function seedSendAttempts(
 		);
 		for (const [index, state] of ARCHIVED_SEND_STATES.entries()) {
 			const ticket = tickets.insertInTransaction(tx, {
+				...request,
 				accountId: FULL_CHAT_ACCOUNT,
 				credentialReference: reference,
-				credentialGeneration: 1,
 				credentialKind: "slack-token",
-				epoch: 1,
-				contentHash: "1".repeat(64),
-				flagsHash: "2".repeat(64),
-				notBefore: null,
-				deliverBy: TICKET_AT + 900_000,
 				outboxId: String(70 + index).padStart(26, "0"),
 				instanceId: "00000000000000000000000021",
-				method: "POST",
-				url: "https://archive.example.test/send",
-				contentType: "application/json",
-				headers,
-				body,
-				approvedHeadersSha256: headersSha256(headers),
-				approvedBodySha256: sha256Hex(body),
 			});
 			let row = tickets.find(tx, "ticket_id", ticket.id);
 			if (!row) throw new Error("Original archived attempt was not produced");
 			for (const next of paths[state]) row = tickets.transition(tx, row, next);
 		}
+		if (!sentGmailReceipt) return;
+		const gmail = vault.createInTransaction(
+			tx,
+			{ ownerKind: "account", ownerId: FULL_EMAIL_ACCOUNT, kind: "gmail-oauth" },
+			{
+				kind: "gmail-oauth",
+				accessToken: "synthetic-archive-access",
+				refreshToken: "synthetic-archive-refresh",
+				expiresAt: AT,
+			},
+			{ kind: "hub", id: null },
+		);
+		const ticket = tickets.insertInTransaction(tx, {
+			...request,
+			accountId: FULL_EMAIL_ACCOUNT,
+			credentialReference: gmail,
+			credentialKind: "gmail-oauth",
+			outboxId: SENT_GMAIL_OUTBOX,
+			instanceId: "00000000000000000000000020",
+		});
+		let row = tickets.find(tx, "ticket_id", ticket.id);
+		if (!row) throw new Error("Original archived Gmail attempt was not produced");
+		for (const next of paths.SENDING) row = tickets.transition(tx, row, next);
+		tickets.completeGmailSendInTransaction(tx, row, SENT_GMAIL_RECEIPT);
 	});
 }
 
@@ -551,6 +595,9 @@ function snapshot(store: HubStore): AuthorityImageState {
 			),
 			sendAttempts: db.all<Record<string, unknown>>(
 				"SELECT * FROM main.native_send_attempts ORDER BY outbox_id",
+			),
+			gmailReceipts: db.all<Record<string, unknown>>(
+				"SELECT * FROM main.native_gmail_send_receipts ORDER BY attempt_id",
 			),
 		};
 	});
@@ -639,6 +686,8 @@ export class AuthorityResetFixture {
 			throw new Error("In-flight archive DATA requires proposals");
 		if (archive.invalidLiveApprovalMac && !withApprovals)
 			throw new Error("Invalid approval archive DATA requires stored approvals");
+		if (archive.sentGmailReceipt && !withTickets)
+			throw new Error("Archive Gmail receipt DATA requires send tickets");
 		await fs.mkdir(this.destination, { mode: 0o700 });
 		const filename = path.join(this.root, "source.db");
 		this.#sourceUncertain = true;
@@ -703,7 +752,7 @@ export class AuthorityResetFixture {
 					monotonicMs: () => 0,
 				});
 				this.#sourceTickets = tickets;
-				seedSendAttempts(store, vault, tickets);
+				seedSendAttempts(store, vault, tickets, archive.sentGmailReceipt === true);
 				tickets.destroy();
 				this.#sourceTickets = undefined;
 				await vault.drain();
@@ -777,7 +826,14 @@ export class AuthorityResetFixture {
 		return promise;
 	}
 	/** Reads a separate genuine Store only after the production checkpoint. */
-	async readCopy(pin?: string): Promise<{ state: AuthorityImageState; pinAccepted?: boolean }> {
+	async readCopy(
+		pin?: string,
+		sentOutboxId?: string,
+	): Promise<{
+		state: AuthorityImageState;
+		pinAccepted?: boolean;
+		send?: NativeGmailSendCompletion;
+	}> {
 		if (!this.imagePath) throw new Error("Fixture image unavailable");
 		const filename = path.join(this.root, `readback-${++this.#copyNumber}.db`);
 		await fs.copyFile(this.imagePath, filename, constants.COPYFILE_EXCL);
@@ -822,7 +878,18 @@ export class AuthorityResetFixture {
 					pinAccepted = false;
 				}
 			}
-			return { state, pinAccepted };
+			let send: NativeGmailSendCompletion | undefined;
+			if (sentOutboxId !== undefined) {
+				const vault = new CredentialVault(store, audit, key);
+				const ledger = new SendTicketLedger(store, audit, vault, key);
+				try {
+					send = ledger.getGmailSend(sentOutboxId);
+				} finally {
+					ledger.destroy();
+					await vault.drain();
+				}
+			}
+			return { state, pinAccepted, send };
 		} finally {
 			owner.pins?.lock();
 			owner.audit?.destroy();

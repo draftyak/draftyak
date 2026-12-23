@@ -29,6 +29,8 @@ import {
 	READ_ONLY_ACCOUNT,
 	requiredAuthorityResetBinding,
 	SCHEDULED_PROPOSAL,
+	SENT_GMAIL_OUTBOX,
+	SENT_GMAIL_RECEIPT,
 	VOIDED_STORED_APPROVAL,
 } from "./authority-reset-fixture.ts";
 
@@ -1282,6 +1284,27 @@ describe("prepared native backup authority reset", () => {
 			expect(state.approvals.find((row) => row.id === LIVE_STORED_APPROVAL)?.void_reason).toBe(
 				"restored",
 			);
+		}),
+	);
+
+	it(
+		"keeps an archived sent Gmail attempt with its receipt through the authority write",
+		retained(async () => {
+			const { fixture, token } = await prepared(true, true, true, { sentGmailReceipt: true });
+			const before = fixture.before!;
+			const sent = before.sendAttempts.find((row) => row.outbox_id === SENT_GMAIL_OUTBOX);
+			expect(sent?.state).toBe("SENT");
+			expect(before.gmailReceipts).toHaveLength(1);
+			expect(before.gmailReceipts[0]?.attempt_id).toBe(sent?.id);
+			await fixture.track(api.resetNativeBackupAuthority(token, NEW_PIN));
+			const { state, send } = await fixture.readCopy(undefined, SENT_GMAIL_OUTBOX);
+			expect(state.epoch).toBe(before.epoch + 1);
+			expect(state.sendAttempts.find((row) => row.outbox_id === SENT_GMAIL_OUTBOX)).toEqual(sent);
+			expect(state.gmailReceipts).toEqual(before.gmailReceipts);
+			expect(send).toMatchObject({
+				attempt: { id: sent?.id, outboxId: SENT_GMAIL_OUTBOX, state: "SENT" },
+				receipt: SENT_GMAIL_RECEIPT,
+			});
 		}),
 	);
 
