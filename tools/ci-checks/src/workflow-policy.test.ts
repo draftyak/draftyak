@@ -1717,6 +1717,41 @@ describe("authenticated offline Node provisioning contract", () => {
 	});
 });
 
+describe("offline schedule oracle source contract", () => {
+	const file = ".github/workflows/ci.yml";
+	const source = () => read(file).replaceAll("\r\n", "\n");
+	const command = "cargo fetch --locked --manifest-path crates/Cargo.toml";
+	const step = `      - name: Fetch the locked crates/ sources for the offline schedule oracle\n        run: ${command}\n`;
+	it.each([
+		["sources outside the lockfile", command, command.replace(" --locked", "")],
+		["another workspace's sources", "crates/Cargo.toml", "spikes/s10-mobile/Cargo.toml"],
+		["an ignored download failure", command, `${command} || true`],
+		[
+			"a Rust-only condition that misses ordinary reverse dependencies",
+			"        run: ",
+			"        if: needs.changes.outputs.rust != ''\n        run: ",
+		],
+	])("rejects %s", (_, before, after) => {
+		const changed = step.replace(before, after);
+		expect(changed).not.toBe(step);
+		const mutated = ciJobChange(source(), "heavy", step, changed);
+		expect(checkWorkflow(file, mutated, toolchain).join("\n")).toContain(
+			`must preserve heavy command and its execution controls: ${command}`,
+		);
+	});
+	it("requires the sources before the selected heavy suites", () => {
+		const without = ciJobChange(source(), "heavy", step, "");
+		expect(checkWorkflow(file, without, toolchain).join("\n")).toContain(
+			`must preserve heavy command and its execution controls: ${command}`,
+		);
+		const next = "      - id: complete\n";
+		const moved = ciJobChange(without, "heavy", next, step + next);
+		expect(checkWorkflow(file, moved, toolchain).join("\n")).toContain(
+			"must preserve heavy command and its execution controls",
+		);
+	});
+});
+
 describe("one-task CI heavy shards", () => {
 	const file = ".github/workflows/ci.yml";
 	const source = () => read(file).replaceAll("\r\n", "\n");

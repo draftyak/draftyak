@@ -347,6 +347,10 @@ jobs:
           const cache = path.join(process.env.DRAFTYAK_CACHE_DIR, 'node', bundled);
           appendFileSync(process.env.GITHUB_OUTPUT, `cache=${cache}\n`);
           NODE
+      # tools/release-guard builds its schedule oracle offline, with rustup's auto-install off. Run from
+      # the repo root, this also installs the pinned toolchain when no Rust area did.
+      - name: Fetch the locked crates/ sources for the offline schedule oracle
+        run: cargo fetch --locked --manifest-path crates/Cargo.toml
       - name: Plan browser prerequisites
         id: browser-setup
         env:

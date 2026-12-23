@@ -345,6 +345,7 @@ const ciCommands: Record<string, readonly YamlMap[]> = {
 			env: { DRAFTYAK_CACHE_DIR: `\${{ runner.temp }}/draftyak-node-input` },
 			run: offlineNodePreparation.run ?? "",
 		},
+		{ run: "cargo fetch --locked --manifest-path crates/Cargo.toml" },
 		{
 			id: "browser-setup",
 			env: {
