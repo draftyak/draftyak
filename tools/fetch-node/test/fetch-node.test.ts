@@ -86,9 +86,9 @@ describe("fetch-node on signed fixtures", () => {
 		);
 	});
 
-	it("extracts node.exe and LICENSE from a zip", async () => {
+	it.each(["win", "win32"])("extracts node.exe and LICENSE from a zip for %s", async (platform) => {
 		const root = signed("node-v0.0.0-win-x64.zip");
-		const result = await run([...target("win", "x64"), "--print-path"], root);
+		const result = await run([...target(platform, "x64"), "--print-path"], root);
 		expect(result.code, result.err).toBe(0);
 		expect(result.out).toEqual([at(root, "win-x64", "node.exe")]);
 		expect(readdirSync(at(root, "win-x64")).sort()).toEqual(["LICENSE", "node.exe"]);
@@ -250,7 +250,7 @@ describe("fetch-node on signed fixtures", () => {
 
 describe("command line", () => {
 	it.each([
-		["--platform sunos", "--platform must be win, linux or darwin"],
+		["--platform sunos", "--platform must be win, linux or darwin (win32 is an alias for win)"],
 		["--arch ia32", "--arch must be x64 or arm64"],
 		["--version 26", '--version must be x.y.z, minimum or bundled, not "26"'],
 		["--bogus", "Unknown option '--bogus'"],
@@ -266,6 +266,7 @@ describe("command line", () => {
 		const result = await run(["--help"], cache());
 		expect(result.code).toBe(0);
 		expect(result.out[0]).toMatch(/^usage: pnpm fetch-node/);
+		expect(result.out[0]).toContain("[--platform win|win32|linux|darwin]");
 	});
 
 	it.each([
