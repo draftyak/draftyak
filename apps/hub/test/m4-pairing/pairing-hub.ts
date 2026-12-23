@@ -7,6 +7,7 @@ requireLoopbackNetworkGuard();
 const [
 	{ AuthzError },
 	{ DevicePairingRefusal },
+	{ NativeAdminError },
 	{ PinError },
 	{ nativePairingWindows },
 	{ PIN },
@@ -15,6 +16,7 @@ const [
 ] = await Promise.all([
 	import("../../src/authz/errors.ts"),
 	import("../../src/identity/devices-pairing.ts"),
+	import("../../src/identity/admin-errors.ts"),
 	import("../../src/identity/pin.ts"),
 	import("../../src/lifecycle/session.ts"),
 	import("../authz/native-fixture.ts"),
@@ -72,6 +74,7 @@ export async function refusalOf(operation: () => unknown): Promise<string> {
 		if (
 			error instanceof AuthzError ||
 			error instanceof DevicePairingRefusal ||
+			error instanceof NativeAdminError ||
 			error instanceof PinError
 		)
 			return error.code;

@@ -21,6 +21,10 @@ const assets = [
 		"store/migrations/core/0002_native_runtime_state.sql",
 	],
 	["identity/devices-migrations/0001_devices.sql", "devices-migrations/0001_devices.sql"],
+	[
+		"identity/devices-migrations/0002_device_listeners.sql",
+		"devices-migrations/0002_device_listeners.sql",
+	],
 	["jobs/jobs-migrations/0001_jobs.sql", "jobs-migrations/0001_jobs.sql"],
 	["events/events-migrations/0001_events.sql", "events-migrations/0001_events.sql"],
 	["drafts/migrations/0001_native_revisions.sql", "drafts/migrations/0001_native_revisions.sql"],

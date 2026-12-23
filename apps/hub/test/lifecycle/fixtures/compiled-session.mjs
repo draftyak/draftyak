@@ -8,7 +8,7 @@ import path from "node:path";
 const migrations = [
 	["audit", ["0001_chain"]],
 	["core", ["0001_identity", "0002_native_runtime_state"]],
-	["devices", ["0001_devices"]],
+	["devices", ["0001_devices", "0002_device_listeners"]],
 	["jobs", ["0001_jobs"]],
 	["events", ["0001_events"]],
 	["revisions", ["0001_native_revisions", "0002_immutable_revisions"]],
@@ -34,7 +34,7 @@ const businessTables = [
 	"outbox", "approval_challenges", "pair_confirm_operations", "approvals",
 	"native_admin_operations", "native_admin_challenges", "native_backup_recovery",
 	"native_backup_operations", "native_backup_challenges",
-	"native_runtime_settings", "owner_settings", "scheduling_notices",
+	"native_runtime_settings", "owner_settings", "scheduling_notices", "device_listener_binds", "device_listener_advertised",
 ].sort();
 let phase = "admission";
 
