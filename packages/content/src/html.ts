@@ -509,6 +509,9 @@ function declarations(
 				/* Keep unmodelled values conservative. */
 			}
 		}
+		const font = fontSyntax(property, value);
+		if (font === "dropped") continue;
+		disputed ||= font === "disputed";
 		const order = nextOrder();
 		result.push({
 			property,
@@ -519,8 +522,8 @@ function declarations(
 			layer: [],
 			inline: false,
 			hint: false,
-			// One engine drops a disputed declaration as it parses; the other keeps
-			// it and finds it invalid when computing it.
+			// One engine may drop a disputed declaration as it parses it while the
+			// other keeps it.
 			uncertain: disputed ? [order] : [],
 		});
 	}
@@ -1344,22 +1347,22 @@ function topLevel(tokens: readonly Token[], from: number, to: number): Token[] {
 	return head;
 }
 
-type SubstitutionSyntax = "valid" | "disputed" | "dropped";
+type Syntax = "valid" | "disputed" | "dropped";
 
 // What each var(), env() and attr() names before its fallback. Both engines
 // drop a declaration with an empty reference or an env() that names nothing as
 // they parse it. One engine drops a declaration with another invalid reference
-// and the other keeps it as invalid at computed-value time.
-function substitutionSyntax(value: string): SubstitutionSyntax {
+// or an env() index and the other keeps it.
+function substitutionSyntax(value: string): Syntax {
 	const tokens = valueTokens(value);
-	let syntax: SubstitutionSyntax = "valid";
+	let syntax: Syntax = "valid";
 	for (let index = 0; index < tokens.length; index++) {
 		const name = functionName(tokens[index]);
 		if (name === undefined || !SUBSTITUTIONS.has(name)) continue;
 		const { comma, close } = reference(tokens, index);
 		const head = topLevel(tokens, index + 1, comma >= 0 ? comma : close);
 		const [first, ...rest] = head;
-		let verdict: SubstitutionSyntax;
+		let verdict: Syntax;
 		if (!first) verdict = "dropped";
 		else if (name === "var")
 			verdict = head.length === 1 && customName(first) ? "valid" : "disputed";
@@ -1367,9 +1370,11 @@ function substitutionSyntax(value: string): SubstitutionSyntax {
 			verdict =
 				first.type !== tokenTypes.Ident
 					? "dropped"
-					: rest.every((token) => token.type === tokenTypes.Number && /^\d+$/.test(token.raw))
+					: !rest.length
 						? "valid"
-						: "dropped";
+						: rest.every((token) => token.type === tokenTypes.Number && /^\d+$/.test(token.raw))
+							? "disputed"
+							: "dropped";
 		else verdict = attributeReference(head) ? "valid" : "disputed";
 		if (verdict === "dropped") return verdict;
 		if (verdict === "disputed") syntax = verdict;
@@ -2131,6 +2136,44 @@ function validCalculations(property: string, value: string): boolean {
 	);
 }
 
+// The grammar and calculation checks accept these functions, but an engine
+// drops a font, font size or line height that uses one.
+const DROPPED_FUNCTIONS = new Set(
+	"anchor anchor-size calc-size container-progress generic inherit media-progress".split(" "),
+);
+// No check covers the arguments of these functions or the revert-rule keyword.
+// A shorthand that uses one is disputed, because it also resets the line height.
+const UNCHECKED_FONT = /^(?:(?:if|inherit|progress|random|--.*)\(|revert-rule)$/i;
+
+// Whether the engines keep a font value that the checks above accept. Both drop
+// a negative size, line height or weight and an oblique angle beyond 90 degrees,
+// but one compares the angle's number without converting its unit. An engine may
+// also drop a number beyond single precision or a platform's own system font.
+function fontSyntax(property: string, value: string): Syntax {
+	if (!/^(?:font(?:-size)?|line-height)$/.test(property)) return "valid";
+	const { tokens, close } = componentTokens(value);
+	let disputed = property === "font" && tokens.some(({ raw }) => UNCHECKED_FONT.test(raw));
+	// Substitution decides the rest of a deferred value.
+	if (deferred(value)) return disputed ? "disputed" : "valid";
+	disputed ||=
+		/^-apple-system-/i.test(comparisonValue(value)) ||
+		tokens.some((token) => DROPPED_FUNCTIONS.has(functionName(token) ?? ""));
+	// A calculation clamps to its range, so only a literal can lie outside it.
+	for (let index = 0; index < tokens.length; index = (close.get(index) ?? index) + 1) {
+		const token = tokens[index];
+		const literal = token && quantity(token);
+		if (!literal) continue;
+		const [type, degrees] = FIXED_UNITS.get(literal.unit) ?? [undefined, 1];
+		const size = Math.abs(literal.number);
+		if (type === "angle") {
+			if (size > 90 && size * degrees > 90) return "dropped";
+			disputed ||= size > 90 || size * degrees > 90;
+		} else if (literal.number < 0) return "dropped";
+		else disputed ||= Math.fround(size) === Infinity;
+	}
+	return disputed ? "disputed" : "valid";
+}
+
 // A single number, percentage or dimension, or a math function, in a property
 // that accepts the given types.
 function measure(value: string, context: Context): Solved | undefined {
@@ -2232,6 +2275,12 @@ function appearance(
 					(inherited.fontZero && /^(?:larger|smaller)$/.test(compared)) ||
 					nonPositive(size, inherited.fontZero ? FONT_OF_ZERO : LENGTH);
 			else if (size === undefined) fontZero = false;
+			// An engine that drops the substituted value inherits the parent's size.
+			if (substitutes(font.value)) {
+				const syntax = fontSyntax(font.property, value);
+				if (syntax === "dropped") fontZero = inherited.fontZero;
+				else if (syntax === "disputed") fontZero ||= inherited.fontZero;
+			}
 		}
 	}
 	let current = inherited.colors.current;
