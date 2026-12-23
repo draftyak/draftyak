@@ -262,13 +262,21 @@ it("copies an authenticated nonempty Gmail receipt and matching attempt through 
 		const tooLarge = Buffer.alloc(MAX_GMAIL_RECEIPT_BLOB_BYTES + 1);
 		try {
 			expect(() =>
-				restored.write((sql) =>
-					sql.run("UPDATE native_gmail_send_receipts SET receipt=? WHERE attempt_id=?", [
+				restored.write((sql) => {
+					sql.run("DELETE FROM native_gmail_send_receipts WHERE attempt_id=?", [saved.id]);
+					sql.run("INSERT INTO native_gmail_send_receipts(attempt_id,receipt) VALUES(?,?)", [
+						saved.id,
 						tooLarge,
+					]);
+				}),
+			).toThrow("CHECK constraint failed");
+			expect(() =>
+				restored.write((sql) =>
+					sql.run("UPDATE native_gmail_send_receipts SET receipt=X'7b7d' WHERE attempt_id=?", [
 						saved.id,
 					]),
 				),
-			).toThrow();
+			).toThrow("Gmail send receipts are immutable");
 		} finally {
 			tooLarge.fill(0);
 		}

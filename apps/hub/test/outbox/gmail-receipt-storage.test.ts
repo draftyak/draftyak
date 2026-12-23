@@ -266,6 +266,52 @@ describe("atomic native Gmail receipt persistence", () => {
 		expect(recovered).toStrictEqual({ attempt: ledger.getAttempt(f.input.outboxId) });
 	});
 
+	it("stores one receipt per attempt and keeps the first one", async () => {
+		const f = await fixture(),
+			sending = f.row();
+		f.prepare();
+		f.ledger.completeGmailSend(f.dispatch, receipt());
+		const sent = f.row(),
+			sequence = f.auditSequence();
+		for (const prior of [sending, sent])
+			expect(() =>
+				f.storage.write((tx) =>
+					f.storage.completeGmailSendInTransaction(tx, prior, {
+						...receipt(),
+						messageIdHeader: "DYTEST-second-receipt",
+					}),
+				),
+			).toThrow();
+		expect(f.row()).toEqual(sent);
+		expect(f.auditSequence()).toBe(sequence);
+		expect(f.receiptCount()).toBe(1);
+		expect(f.storedReceipt()).toEqual(receipt());
+	});
+
+	it.each([
+		[
+			"update",
+			"UPDATE native_gmail_send_receipts SET receipt=X'7b7d' WHERE attempt_id=?",
+			"Gmail send receipts are immutable",
+		],
+		[
+			"replacement",
+			"INSERT OR REPLACE INTO native_gmail_send_receipts(attempt_id,receipt) VALUES(?,X'7b7d')",
+			"Gmail send receipts are immutable",
+		],
+		[
+			"rowid replacement",
+			"INSERT OR REPLACE INTO native_gmail_send_receipts(rowid,attempt_id,receipt) VALUES(1,?,X'7b7d')",
+			"has no column named rowid",
+		],
+	])("refuses a direct %s of a stored receipt", async (_, statement, refusal) => {
+		const f = await fixture();
+		f.prepare();
+		const completed = f.ledger.completeGmailSend(f.dispatch, receipt());
+		expect(() => f.store.write((tx) => tx.run(statement, [completed.attempt.id]))).toThrow(refusal);
+		expect(f.ledger.getGmailSend(f.input.outboxId)).toStrictEqual(completed);
+	});
+
 	it("records completed IO after ticket expiry without granting another dispatch", async () => {
 		const f = await fixture();
 		f.prepare();
@@ -349,7 +395,7 @@ describe("atomic native Gmail receipt persistence", () => {
 		["failed commit", "INSERT INTO receipt_child(id) VALUES(1);"],
 		[
 			"tampered receipt",
-			"UPDATE native_gmail_send_receipts SET receipt=X'7b7d' WHERE attempt_id=NEW.id;",
+			"DELETE FROM native_gmail_send_receipts WHERE attempt_id=NEW.id; INSERT INTO native_gmail_send_receipts(attempt_id,receipt) VALUES(NEW.id,X'7b7d');",
 		],
 		["deleted receipt", "DELETE FROM native_gmail_send_receipts WHERE attempt_id=NEW.id;"],
 	] as const)("refuses a %s durable completion and rolls every write back", async (_, action) => {
@@ -402,11 +448,10 @@ describe("atomic native Gmail receipt persistence", () => {
 			f.prepare();
 			f.ledger.completeGmailSend(f.dispatch, receipt());
 			const prior = f.row();
-			if (change === "delete")
-				f.store.write((tx) =>
-					tx.run("DELETE FROM native_gmail_send_receipts WHERE attempt_id=?", [prior.id]),
-				);
-			else {
+			f.store.write((tx) =>
+				tx.run("DELETE FROM native_gmail_send_receipts WHERE attempt_id=?", [prior.id]),
+			);
+			if (change !== "delete") {
 				let replacement: Buffer;
 				if (change === "swap") {
 					const other = await fixture();
@@ -431,9 +476,9 @@ describe("atomic native Gmail receipt persistence", () => {
 					);
 				try {
 					f.store.write((tx) =>
-						tx.run("UPDATE native_gmail_send_receipts SET receipt=? WHERE attempt_id=?", [
-							replacement,
+						tx.run("INSERT INTO native_gmail_send_receipts(attempt_id,receipt) VALUES(?,?)", [
 							prior.id,
+							replacement,
 						]),
 					);
 				} finally {
