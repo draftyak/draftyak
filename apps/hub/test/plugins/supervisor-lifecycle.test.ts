@@ -318,6 +318,54 @@ describe("controlled children", () => {
 		await vi.waitFor(async () => expect(await reuse()).toBeUndefined());
 	});
 
+	it("waits again on a later revoke or close for a process that outlived its bound", async () => {
+		const fake = controlled();
+		vi.spyOn(pluginStdio, "openPluginStdio").mockResolvedValue(fake.stdio);
+		const { activation, handle } = await instance();
+		await handle.callTool("run", {});
+		const child = children[0] as FakeChild;
+		child.obeys = false;
+		let nested: unknown;
+		handle.signal.addEventListener("abort", () => {
+			nested = activation.revoke("disable");
+		});
+		const first = activation.revoke("disable");
+		expect(nested).toBe(first);
+		await tick(END_BOUND_MS);
+		expect(await first).toEqual({ processes: 1, cleanupFailures: 1 });
+		// Still running: neither a second revoke nor a close may report success.
+		const second = activation.revoke("disable");
+		const closing = supervisor.close();
+		await tick(END_BOUND_MS);
+		expect(await second).toEqual({ processes: 1, cleanupFailures: 1 });
+		expect(await closing).toEqual({ cleanupFailures: 1 });
+		child.exit(null, "SIGKILL");
+		expect(await supervisor.close()).toEqual({ cleanupFailures: 0 });
+		const last = activation.revoke("disable");
+		expect(await last).toEqual({ processes: 1, cleanupFailures: 0 });
+		expect(activation.revoke("disable")).toBe(last);
+	});
+
+	it("reports success only after streams that outlived their bound have closed", async () => {
+		const held = Promise.withResolvers<void>();
+		const fake = controlled({ completesOnExit: false, destroy: () => held.promise });
+		vi.spyOn(pluginStdio, "openPluginStdio").mockResolvedValue(fake.stdio);
+		const { activation, handle } = await instance();
+		await handle.callTool("run", {});
+		const first = activation.revoke("disable");
+		await settle();
+		for (let step = 0; step < 2; step++) await tick(2_000);
+		expect(await first).toEqual({ processes: 1, cleanupFailures: 1 });
+		fake.finish();
+		await settle();
+		expect(await activation.revoke("disable")).toEqual({ processes: 1, cleanupFailures: 1 });
+		expect(await supervisor.close()).toEqual({ cleanupFailures: 1 });
+		held.resolve();
+		await settle();
+		expect(await supervisor.close()).toEqual({ cleanupFailures: 0 });
+		expect(await activation.revoke("disable")).toEqual({ processes: 1, cleanupFailures: 0 });
+	});
+
 	it("decodes a reply that only the exit drain hands over before failing the call", async () => {
 		const fake = controlled({ completesOnExit: false, holdCalls: true });
 		vi.spyOn(pluginStdio, "openPluginStdio").mockResolvedValue(fake.stdio);

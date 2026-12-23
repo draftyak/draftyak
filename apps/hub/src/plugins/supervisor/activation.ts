@@ -33,7 +33,10 @@ export interface PluginActivation {
 	readonly revoked: boolean;
 	/** The same handle per id while it is live; no process starts until the first call. */
 	instance(instanceId: string): SupervisedProcess;
-	/** Synchronously refuses further IO; resolves once every process ended (bounded). Idempotent. */
+	/**
+	 * Synchronously refuses further IO; resolves once every process ended (bounded). Idempotent: a
+	 * call after a result with cleanup failures waits again for what was left.
+	 */
 	revoke(reason: ActivationRevokeReason): Promise<RevokeResult>;
 }
 
@@ -43,6 +46,8 @@ export interface ActivationHost {
 	emit(event: SupervisorEvent): void;
 	/** Frees the plugin id for a new activation. */
 	release(activation: Activation): void;
+	/** Every process of a revoked activation ended cleanly: closing need not wait for it. */
+	finished(activation: Activation): void;
 	/** Records a handle this activation minted into its own instance map. */
 	minted(handle: SupervisedProcess, activation: Activation, instance: Instance): void;
 }
@@ -58,7 +63,10 @@ export class Activation implements ActivationCore {
 	readonly #crashes = new CrashWindow();
 	readonly #epochSignal: AbortSignal;
 	readonly #onEpoch = (): void => this.localRevoke("epoch");
-	#revoked: { readonly code: SupervisorErrorCode; promise: Promise<RevokeResult> } | undefined;
+	#revoked: SupervisorErrorCode | undefined;
+	/** Shuts down each instance held at revocation, or tells what its shutdown has left by now. */
+	readonly #stops: (() => Promise<StopResult>)[] = [];
+	#settling: Promise<RevokeResult> | undefined;
 
 	constructor(
 		snapshot: GenerationSnapshot,
@@ -89,8 +97,7 @@ export class Activation implements ActivationCore {
 	}
 
 	refusal(): SupervisorErrorCode | undefined {
-		if (this.#revoked !== undefined) return this.#revoked.code;
-		return this.#host.closed() ? "SUPERVISOR_CLOSED" : undefined;
+		return this.#revoked ?? (this.#host.closed() ? "SUPERVISOR_CLOSED" : undefined);
 	}
 
 	/** True only for the instance this activation created for that id and still keeps. */
@@ -118,25 +125,33 @@ export class Activation implements ActivationCore {
 		reason: ActivationRevokeReason | LocalRevokeReason,
 		stop: StopReason = "revoke",
 	): Promise<RevokeResult> {
-		if (this.#revoked !== undefined) return this.#revoked.promise;
-		const code = reason === "crash-limit" ? "PLUGIN_DISABLED" : "ACTIVATION_REVOKED";
-		const state: { code: SupervisorErrorCode; promise: Promise<RevokeResult> } = {
-			code,
-			promise: Promise.resolve({ processes: 0, cleanupFailures: 0 }),
-		};
-		this.#revoked = state;
-		this.#epochSignal.removeEventListener("abort", this.#onEpoch);
-		this.#host.release(this);
-		const waits = [...this.#instances.values()].map((instance) => instance.shutdown(code, stop));
-		state.promise = this.#settle(waits);
-		return state.promise;
+		if (this.#revoked === undefined) {
+			const code = reason === "crash-limit" ? "PLUGIN_DISABLED" : "ACTIVATION_REVOKED";
+			this.#revoked = code;
+			this.#epochSignal.removeEventListener("abort", this.#onEpoch);
+			this.#host.release(this);
+			for (const instance of this.#instances.values())
+				this.#stops.push(() => instance.shutdown(code, stop));
+			// A shutdown runs callers' abort listeners: one that revokes again joins this same wait.
+			const { promise, resolve } = Promise.withResolvers<RevokeResult>();
+			this.#settling = promise;
+			resolve(this.#settle());
+		}
+		this.#settling ??= this.#settle();
+		return this.#settling;
 	}
 
-	async #settle(waits: readonly Promise<StopResult>[]): Promise<RevokeResult> {
-		const results = await Promise.all(waits.map((wait) => boundedStop(this.context.clock, wait)));
+	async #settle(): Promise<RevokeResult> {
+		const results = await Promise.all(
+			this.#stops.map((stop) => boundedStop(this.context.clock, stop())),
+		);
+		const cleanupFailures = results.reduce((sum, result) => sum + result.cleanupFailures, 0);
+		// Only a clean result is final: a process or cleanup that outlived its bound may still end.
+		if (cleanupFailures === 0) this.#host.finished(this);
+		else this.#settling = undefined;
 		return Object.freeze({
 			processes: results.reduce((sum, result) => sum + result.processes, 0),
-			cleanupFailures: results.reduce((sum, result) => sum + result.cleanupFailures, 0),
+			cleanupFailures,
 		});
 	}
 

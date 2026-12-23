@@ -67,7 +67,10 @@ export interface PluginSupervisor {
 	 * authority, configuration and credential state; aborting its signal revokes the activation.
 	 */
 	activate(generation: ReviewedGeneration, options: ActivationOptions): Promise<PluginActivation>;
-	/** Marks the supervisor closed at once, revokes everything and ends every process. Idempotent. */
+	/**
+	 * Marks the supervisor closed at once, revokes everything and ends every process. Idempotent: a
+	 * call after a result with cleanup failures waits again for what was left.
+	 */
 	close(): Promise<CloseResult>;
 	readonly closed: boolean;
 }
@@ -212,6 +215,7 @@ export async function createPluginSupervisor(
 	let closed = false;
 	let closing: Promise<CloseResult> | undefined;
 	const byPlugin = new Map<string, object>();
+	/** Every activation until its processes ended cleanly, revoked ones included. */
 	const activations = new Set<Activation>();
 	const emit = (event: SupervisorEvent): void => {
 		try {
@@ -245,6 +249,8 @@ export async function createPluginSupervisor(
 		release: (activation: Activation) => {
 			if (byPlugin.get(activation.snapshot.pluginId) === activation)
 				byPlugin.delete(activation.snapshot.pluginId);
+		},
+		finished: (activation: Activation) => {
 			activations.delete(activation);
 		},
 		minted: (handle: SupervisedProcess, core: Activation, instance: Instance) => {
@@ -292,9 +298,9 @@ export async function createPluginSupervisor(
 		const revokes = [...activations].map((activation) => activation.revoke("shutdown", "close"));
 		closing = Promise.all(revokes).then((results) => {
 			watchdog.close();
-			return Object.freeze({
-				cleanupFailures: results.reduce((sum, result) => sum + result.cleanupFailures, 0),
-			});
+			const cleanupFailures = results.reduce((sum, result) => sum + result.cleanupFailures, 0);
+			if (cleanupFailures !== 0) closing = undefined;
+			return Object.freeze({ cleanupFailures });
 		});
 		return closing;
 	}
