@@ -170,6 +170,7 @@ const actionIn = (actions: readonly string[]): string =>
 const AUDIT_LINK_COLUMNS =
 	"seq,CASE WHEN typeof(mac)='text' AND length(CAST(mac AS BLOB))=64 THEN mac ELSE NULL END AS mac";
 export const HEADER_LINK_SQL: string = `SELECT ${AUDIT_LINK_COLUMNS} FROM main.audit_events NOT INDEXED WHERE refs=? AND ${actionIn(DRAFT_HEADER_ACTIONS)} ORDER BY seq DESC LIMIT 1`;
+export const CREATED_LINK_SQL: string = `SELECT ${AUDIT_LINK_COLUMNS} FROM main.audit_events NOT INDEXED WHERE refs=? AND action='draft.created' ORDER BY seq DESC LIMIT 1`;
 export const LOCK_LINK_SQL: string = `SELECT ${AUDIT_LINK_COLUMNS} FROM main.audit_events NOT INDEXED WHERE refs=? AND ${actionIn(DRAFT_LOCK_ACTIONS)} ORDER BY seq DESC LIMIT 1`;
 export const DRAFT_USED_SQL: string = `SELECT 1 FROM main.audit_events NOT INDEXED WHERE ${actionIn([...DRAFT_HEADER_ACTIONS, ...DRAFT_LOCK_ACTIONS])} AND json_extract(refs,'$.draft')=? LIMIT 1`;
 export const OUTBOX_USED_SQL: string = `SELECT 1 FROM main.audit_events NOT INDEXED WHERE ${actionIn(DRAFT_LOCK_ACTIONS)} AND json_extract(refs,'$.outbox')=? LIMIT 1`;
