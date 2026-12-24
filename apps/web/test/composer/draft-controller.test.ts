@@ -211,9 +211,22 @@ describe("send proposals that lock the draft", () => {
 		expect(h.openCalls()).toEqual([]);
 	});
 
-	it("refuses a proposal of a revision that the draft doesn't have", async () => {
-		const h = await opened({ current: current(2), items: [proposal(60, "APPROVED", { rev: 3 })] });
-		expect(h.controller.getSnapshot().status).toBe("error");
+	it.each(["APPROVED", "PENDING_APPROVAL"] as const)(
+		"refuses a %s proposal of a revision that the draft doesn't have",
+		async (state) => {
+			const h = await opened({ current: current(2), items: [proposal(60, state, { rev: 3 })] });
+			expect(h.controller.getSnapshot().status).toBe("error");
+		},
+	);
+
+	it("lists all of the draft's proposals, also those that are over", async () => {
+		const items = [
+			proposal(62, "SCHEDULED"),
+			proposal(61, "SENT", { draftId: OTHER_DRAFT }),
+			proposal(60, "REJECTED"),
+		];
+		const h = await opened({ current: current(2), items });
+		expect(ready(h).sends).toEqual([items[0], items[2]]);
 	});
 });
 
@@ -243,6 +256,14 @@ describe("saving", () => {
 		expect(revs(ready(h).history)).toEqual([2]);
 		expect(ready(h).editor.getSnapshot()).toEqual({ body: "New text", baseRev: 3, saving: false });
 		expect(h.openCalls()).toEqual([]);
+	});
+
+	it("doesn't save the old text once more next to a changed one", async () => {
+		const h = await opened();
+		ready(h).editor.type("My text");
+		await h.controller.saveAgain();
+		expect(h.openCalls()).toEqual([]);
+		expect(editorText(h)).toBe("My text");
 	});
 
 	it("never saves by itself, and not without a change", async () => {

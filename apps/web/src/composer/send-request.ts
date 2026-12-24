@@ -1,4 +1,5 @@
 import type { Draft } from "@draftyak/protocol/entities/draft";
+import type { OutboxItem } from "@draftyak/protocol/entities/outbox";
 import { DraftSendRequest, DraftSendResult, type SendRefusal } from "@draftyak/protocol/inbox-api";
 import {
 	changedNothing,
@@ -7,6 +8,7 @@ import {
 	type ReadyDraft,
 	type SendAnswer,
 } from "./draft-controller.ts";
+import { locksDraft } from "./draft-lock.ts";
 
 /** The call of the typed client that asks for a send. It approves nothing. */
 export interface SendRequestsClient {
@@ -17,15 +19,18 @@ export interface SendRequestsClient {
 	): Promise<DraftSendResult>;
 }
 
-/** What became of the last request for a draft. */
-export type SendRequest = { readonly request: DraftSendRequest } & (
-	| { readonly status: "asking" | "lost" }
-	/** The hub names no time for a send that waits, so its request is kept with its id. */
-	| { readonly status: "waiting"; readonly itemId: string }
-	| { readonly status: "conflict"; readonly rev: number }
-	/** The reason is null when it isn't one that this page knows. */
-	| { readonly status: "refused"; readonly reason: SendRefusal | null }
-);
+/** What became of the last request for a draft, or of a send that the page knew. */
+export type SendRequest =
+	| ({ readonly request: DraftSendRequest } & (
+			| { readonly status: "asking" | "lost" }
+			/** The hub names no time for a send that waits, so its request is kept with its id. */
+			| { readonly status: "waiting"; readonly itemId: string }
+			| { readonly status: "conflict"; readonly rev: number }
+			/** The reason is null when it isn't one that this page knows. */
+			| { readonly status: "refused"; readonly reason: SendRefusal | null }
+	  ))
+	/** The send is over. The revision is the one on the screen when that became known. */
+	| { readonly status: "over"; readonly item: OutboxItem; readonly rev: number };
 
 /** Why no send can be asked for at the moment. */
 export type SendBlock =
@@ -61,6 +66,10 @@ export function sendBlock(
 	return changed ? "unsaved" : null;
 }
 
+function isOver(item: OutboxItem): boolean {
+	return item.state !== "PENDING_APPROVAL" && !locksDraft(item);
+}
+
 function answers(result: SendAnswer, draft: Draft, { expectedRev }: DraftSendRequest): boolean {
 	if (result.kind === "waiting") {
 		const { item } = result;
@@ -80,6 +89,10 @@ export function createSendRequests(
 	drafts: DraftController,
 ): SendRequests {
 	const last = new Map<string, SendRequest>();
+	/** The sends that a draft showed when its last request was made or refused. */
+	const known = new Map<string, readonly OutboxItem[]>();
+	/** The send of a draft that waited or went out when the page last looked. */
+	const followed = new Map<string, string>();
 	const subscriptions = new Set<{ readonly notify: () => void }>();
 	const open = new Set<Promise<void>>();
 	const abort = new AbortController();
@@ -139,22 +152,27 @@ export function createSendRequests(
 		if (result === undefined) return put(draft.id, { request, status: "lost" });
 		if (result === null || result.kind === "refused") {
 			const reason = result === null ? null : result.reason;
+			const now = shown(draft.id);
+			known.set(draft.id, now?.sends ?? []);
 			put(draft.id, { request, status: "refused", reason });
 			// The draft has another send, or something about it isn't as shown here.
-			if (shown(draft.id) && (reason === null || reason === "DRAFT_LOCKED")) drafts.retry();
+			if (now !== undefined && (reason === null || reason === "DRAFT_LOCKED")) drafts.retry();
 			return;
 		}
 		if (result.kind === "waiting") {
 			const itemId = result.item.id;
-			const known =
+			const reread =
 				overtaken(draft.id, itemId, locks) &&
 				(await drafts.refetch(abort.signal).then(
 					() => true,
 					() => false,
 				));
 			if (closing !== undefined) return;
-			if (!known) drafts.takeSend(draft.id, result);
-			return put(draft.id, { request, status: "waiting", itemId });
+			if (!reread) drafts.takeSend(draft.id, result);
+			put(draft.id, { request, status: "waiting", itemId });
+			// Its end can be on the screen already.
+			followed.set(draft.id, itemId);
+			return follow();
 		}
 		drafts.takeSend(draft.id, result);
 		// A reading may have shown an even newer revision than the answer names.
@@ -171,8 +189,11 @@ export function createSendRequests(
 			success &&
 			data.expectedRev === draft.revision.rev &&
 			sendBlock(draft, last.get(draftId)) === null
-		)
+		) {
+			known.set(draftId, draft.sends);
+			followed.delete(draftId);
 			await send(draft, frozen(data));
+		}
 	}
 
 	async function tryAgain(draftId: string): Promise<void> {
@@ -181,24 +202,57 @@ export function createSendRequests(
 		if (
 			closing === undefined &&
 			draft !== undefined &&
-			lost !== undefined &&
+			lost?.status === "lost" &&
 			sendBlock(draft, lost) === "lost"
 		)
 			await send(draft, lost.request);
 	}
 
-	// A lost request is settled as soon as the draft shows what became of it.
-	const leaveDrafts = drafts.subscribe(() => {
+	/** A send of the owner's that wasn't there before the lost request can only come from that one. */
+	function cameFrom({ expectedRev }: DraftSendRequest, item: OutboxItem): boolean {
+		const { id, rev, draftId, proposedBy } = item;
+		return (
+			rev === expectedRev &&
+			proposedBy.kind === "owner" &&
+			!known.get(draftId)?.some((before) => before.id === id)
+		);
+	}
+
+	/** Each reading can show how a send ended, or that a message about a request isn't true any more. */
+	function follow(): void {
 		const snapshot = drafts.getSnapshot();
 		if (snapshot.status !== "ready") return;
-		const { draft, revision } = snapshot;
-		const lost = last.get(draft.id);
-		if (
-			lost?.status === "lost" &&
-			(sendBlock(snapshot, lost) !== "lost" || revision.rev !== lost.request.expectedRev)
+		const { draft, revision, waiting, locks, sends } = snapshot;
+		const live = locks[0] ?? waiting;
+		if (live !== null) followed.set(draft.id, live.id);
+		const before = last.get(draft.id);
+		// The answer to an open request comes first, and then this looks again.
+		if (before?.status === "asking") return;
+		const lost = before?.status === "lost" ? before.request : undefined;
+		const over =
+			live === null
+				? sends.find(
+						(item) =>
+							isOver(item) &&
+							(item.id === followed.get(draft.id) || (lost !== undefined && cameFrom(lost, item))),
+					)
+				: undefined;
+		if (over !== undefined) {
+			followed.delete(draft.id);
+			put(draft.id, { status: "over", item: over, rev: revision.rev });
+		} else if (lost !== undefined) {
+			if (sendBlock(snapshot, before) !== "lost" || revision.rev !== lost.expectedRev)
+				put(draft.id, undefined);
+		} else if (
+			before?.status === "refused" &&
+			before.reason === "DRAFT_LOCKED" &&
+			live === null &&
+			sends !== known.get(draft.id)
 		)
 			put(draft.id, undefined);
-	});
+	}
+
+	const leaveDrafts = drafts.subscribe(follow);
 
 	function subscribe(notify: () => void): () => void {
 		if (closing !== undefined || typeof notify !== "function") return () => {};
@@ -214,7 +268,7 @@ export function createSendRequests(
 		closing = Promise.all([...open]).then(() => {});
 		leaveDrafts();
 		abort.abort();
-		last.clear();
+		for (const map of [last, known, followed]) map.clear();
 		subscriptions.clear();
 		return closing;
 	}

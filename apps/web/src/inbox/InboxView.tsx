@@ -226,7 +226,9 @@ export function InboxView({
 	}, [accountsKnown, accountId, conversations, conversation]);
 
 	const root = useRef<HTMLDivElement>(null);
-	const focused = useRef<{ readonly element: Element; readonly pane: Element | null } | null>(null);
+	const focused = useRef<{ readonly element: Element; readonly pane: HTMLElement | null } | null>(
+		null,
+	);
 	useLayoutEffect(() => {
 		const last = focused.current;
 		if (last === null || last.element.isConnected) return;
@@ -237,7 +239,8 @@ export function InboxView({
 		const pane = last.pane?.isConnected ? last.pane : root.current;
 		const target =
 			pane?.querySelector<HTMLElement>('[aria-current="true"]') ??
-			pane?.querySelector<HTMLElement>('[tabindex="-1"], button');
+			pane?.querySelector<HTMLElement>('[tabindex="-1"], button') ??
+			pane;
 		target?.focus();
 	});
 
@@ -325,7 +328,7 @@ export function InboxView({
 			className="inbox-view"
 			tabIndex={-1}
 			onFocusCapture={({ target }: FocusEvent) => {
-				focused.current = { element: target, pane: target.closest(PANES) };
+				focused.current = { element: target, pane: target.closest<HTMLElement>(PANES) };
 			}}
 			onBlurCapture={() => {
 				focused.current = null;

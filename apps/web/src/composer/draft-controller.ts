@@ -71,6 +71,8 @@ export interface ReadyDraft {
 	readonly locks: readonly OutboxItem[];
 	/** The send of this very revision that waits for the owner's approval. */
 	readonly waiting: OutboxItem | null;
+	/** All sends of the draft that the last reading found, newest first, also those that are over. */
+	readonly sends: readonly OutboxItem[];
 	/** After a failure it stays failed or retrying until a reading succeeds. */
 	readonly refresh: "idle" | "pending" | "failed" | "retrying";
 	/** checking: no answer came and the draft is read back. unknown: that failed as well. */
@@ -156,6 +158,7 @@ interface Found {
 	readonly current: CurrentDraft;
 	readonly locks: readonly OutboxItem[];
 	readonly pending: readonly OutboxItem[];
+	readonly sends: readonly OutboxItem[];
 	readonly otherDraft: boolean;
 }
 
@@ -252,7 +255,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 			if (lastRead === "done") return { ...common, status: "none" };
 			return { ...common, status: reading === undefined ? "error" : "loading" };
 		}
-		const { current, history, locks, pending, otherDraft, editor } = shown;
+		const { current, history, locks, pending, sends, otherDraft, editor } = shown;
 		const { draft, revision } = current;
 		const typed = texts.get(draft.id);
 		const attempt = attempts.get(draft.id);
@@ -272,6 +275,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 							: "available",
 			locks,
 			waiting: pending.find(({ rev }) => rev === revision.rev) ?? null,
+			sends,
 			refresh: refreshState(),
 			save:
 				attempt === undefined
@@ -447,9 +451,10 @@ export function createDraftController(client: DraftsClient): DraftController {
 	async function readSends(
 		draft: Draft,
 		signal: AbortSignal,
-	): Promise<Pick<Found, "locks" | "pending">> {
+	): Promise<Pick<Found, "locks" | "pending" | "sends">> {
 		const locks: OutboxItem[] = [];
 		const pending: OutboxItem[] = [];
+		const sends: OutboxItem[] = [];
 		let before: string | null = null;
 		for (;;) {
 			const cursor: string | null = before;
@@ -463,11 +468,12 @@ export function createDraftController(client: DraftsClient): DraftController {
 				throw new DraftRefreshError();
 			for (const item of items) {
 				if (item.draftId !== draft.id) continue;
+				sends.push(item);
 				if (locksDraft(item)) locks.push(item);
 				else if (item.state === "PENDING_APPROVAL") pending.push(item);
 			}
 			if (nextBefore === null || items.some(({ createdAt }) => createdAt < draft.createdAt))
-				return { locks, pending };
+				return { locks, pending, sends };
 			before = nextBefore;
 		}
 	}
@@ -487,19 +493,19 @@ export function createDraftController(client: DraftsClient): DraftController {
 		const draft = choose(list.drafts, open);
 		if (draft === undefined) return null;
 		// The draft comes last: it is never older than a proposal that was made from it.
-		const sends = await readSends(draft, signal);
+		const found = await readSends(draft, signal);
 		const current = CurrentDraft.parse(
 			await call(signal, (options) => client.getCurrentDraft(draft.id, options)),
 		);
 		if (
 			current.draft.id !== draft.id ||
 			!belongs(current.draft) ||
-			[...sends.locks, ...sends.pending].some(({ rev }) => rev > current.draft.rev)
+			found.sends.some(({ rev }) => rev > current.draft.rev)
 		)
 			throw new DraftRefreshError();
 		return frozen({
 			current,
-			...sends,
+			...found,
 			otherDraft: open[0] !== undefined && open[0].id !== draft.id,
 		});
 	}

@@ -1,10 +1,20 @@
+import type { OutboxItem, OutboxState, StateReason } from "@draftyak/protocol/entities/outbox";
 import type { SendRefusal } from "@draftyak/protocol/inbox-api";
 import type { Schedule } from "@draftyak/protocol/snapshot";
-import { type ReactElement, useId, useRef, useState, useSyncExternalStore } from "react";
+import {
+	type KeyboardEvent,
+	type MouseEvent,
+	type ReactElement,
+	useId,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
+import { useKeptFocus } from "../approvals/use-kept-focus.ts";
 import { ScheduleTimeField, type ScheduleTimeSelection } from "../scheduling/ScheduleTimeField.tsx";
 import { AUTHORS } from "./DraftHistory.tsx";
 import type { ReadyDraft } from "./draft-controller.ts";
-import { type SendBlock, type SendRequests, sendBlock } from "./send-request.ts";
+import { type SendBlock, type SendRequest, type SendRequests, sendBlock } from "./send-request.ts";
 
 export interface SendRequestPanelProps {
 	readonly requests: SendRequests;
@@ -54,7 +64,7 @@ const REFUSALS: Readonly<Record<SendRefusal, string>> = {
 };
 const REFUSED = "The hub refused this request, so nothing was asked. Try again later.";
 const LOST =
-	"The hub didn't answer, so it isn't clear whether it took your request. Trying again repeats the same request and never adds a second one.";
+	"The hub didn't answer, so it isn't clear whether it took your request. Trying again repeats the same request. If its send already waits for your approval, that adds no second one.";
 
 const BLOCKS: Readonly<Partial<Record<SendBlock, string>>> = {
 	locked: "An approved send holds this reply, so you can't ask for another one now.",
@@ -62,6 +72,38 @@ const BLOCKS: Readonly<Partial<Record<SendBlock, string>>> = {
 	undecided: "Decide first which text to keep. Only the saved reply can be sent.",
 	unsaved: "Save your text first. Only the saved reply can be sent.",
 };
+
+const ENDED: Readonly<Record<Exclude<ReadyDraft["draft"]["state"], "open">, string>> = {
+	sent: "This reply was sent.",
+	discarded: "This reply was discarded, so it can't be sent.",
+};
+
+const NOT_SENT: Readonly<Partial<Record<OutboxState, string>>> = {
+	FAILED: "sending it failed",
+	CANCELLED: "the send was cancelled",
+	REJECTED: "the request was rejected",
+	SUPERSEDED: "the reply was changed later",
+	EXPIRED: "it wasn't approved in time",
+};
+const APPROVAL_LOST: Readonly<Record<StateReason, string>> = {
+	missed: "its time passed before the hub could send it",
+	new_reply: "a new message arrived first",
+	channel_changed: "the conversation changed",
+	approver_revoked: "the device that approved it isn't trusted any more",
+	credential_lost: "the account is signed out",
+	plugin_quarantined: "the account's plugin was stopped",
+	policy: "the rules for sending changed",
+	restored: "the hub was restored from a backup",
+	not_found: "the hub can't find it any more",
+};
+
+/** How a send ended that waited, was approved, or came from a request without an answer. */
+function overText({ rev, state, stateReason }: OutboxItem): string {
+	if (state === "SENT") return `Revision ${rev} was sent.`;
+	if (state === "NEEDS_REAPPROVAL")
+		return `Revision ${rev} wasn't sent, because ${APPROVAL_LOST[stateReason]}. To send it, ask again and approve it again.`;
+	return `Revision ${rev} wasn't sent, because ${NOT_SENT[state] ?? "its send ended"}.`;
+}
 
 function localTime({ localWallTime, zone }: Omit<ScheduleTimeSelection, "notBefore">): string {
 	return `${localWallTime.slice(0, 10)} ${localWallTime.slice(11, 16)} (${zone}, UTC${localWallTime.slice(16)})`;
@@ -78,27 +120,48 @@ function waitingText(rev: number, schedule: Schedule | undefined): string {
 	return `Nothing has been sent. Revision ${rev} waits for your approval in the trusted window of the desktop app. ${time} If you change the reply and save it, this request is withdrawn.`;
 }
 
+/** What became of the last request, or of the send that the page knew about. */
+function statusText(
+	{ draft, revision, waiting }: ReadyDraft,
+	last: SendRequest | undefined,
+	block: SendBlock | null,
+): string {
+	if (draft.state !== "open") return ENDED[draft.state];
+	if (waiting !== null && block === "waiting")
+		return waitingText(
+			waiting.rev,
+			last?.status === "waiting" && last.itemId === waiting.id ? last.request.schedule : undefined,
+		);
+	if (block === "asking") return "Asking the hub. Nothing has been sent.";
+	if (last?.status === "conflict" && last.rev === revision.rev)
+		return `Revision ${revision.rev} (${AUTHORS[revision.author.kind]}) came first, so nothing was asked. Look at it before you ask again.`;
+	if (last?.status === "over" && last.rev === revision.rev && block !== "locked")
+		return overText(last.item);
+	return "";
+}
+
 /** Turns the saved reply into a send that waits for the owner's approval elsewhere. */
 export function SendRequestPanel({
 	requests,
 	snapshot,
 	ownerZone,
 	onSaveAgain,
-}: SendRequestPanelProps): ReactElement | null {
+}: SendRequestPanelProps): ReactElement {
 	const { draft, revision, waiting } = snapshot;
 	const read = () => requests.get(draft.id);
 	const last = useSyncExternalStore(requests.subscribe, read, read);
 	const id = useId();
 	const panel = useRef<HTMLElement>(null);
+	const keptFocus = useKeptFocus();
 	const [selection, select] = useState<ScheduleTimeSelection>();
 	const [latenessSec, setLateness] = useState<Lateness>(3600);
 	const [holdIfNewInbound, setHold] = useState(true);
 	const block = sendBlock(snapshot, last);
-	if (block === "ended") return null;
-
+	const ended = block === "ended";
 	const chosen = selection?.zone === ownerZone ? selection : undefined;
 	const running = block === "asking" || block === "lost";
 	const refusal =
+		!ended &&
 		last?.status === "refused" &&
 		last.request.expectedRev === revision.rev &&
 		(waiting === null || last.reason === "DRAFT_LOCKED")
@@ -106,37 +169,37 @@ export function SendRequestPanel({
 			: undefined;
 	const problem =
 		block === "lost" ? LOST : refusal === null ? REFUSED : refusal && REFUSALS[refusal];
-	const news =
-		waiting !== null && block === "waiting"
-			? waitingText(
-					waiting.rev,
-					last?.status === "waiting" && last.itemId === waiting.id
-						? last.request.schedule
-						: undefined,
-				)
-			: block === "asking"
-				? "Asking the hub. Nothing has been sent."
-				: last?.status === "conflict" && last.rev === revision.rev
-					? `Revision ${revision.rev} (${AUTHORS[revision.author.kind]}) came first, so nothing was asked. Look at it before you ask again.`
-					: "";
 	const why = block === null ? undefined : BLOCKS[block];
-	const ask = (schedule: Schedule): void =>
-		void requests.ask(draft.id, { expectedRev: revision.rev, schedule });
+	const ask = (schedule: Schedule, { detail }: MouseEvent): void => {
+		// The answer to the first click of a double click can bring a text that nobody has read yet.
+		if (detail < 2) void requests.ask(draft.id, { expectedRev: revision.rev, schedule });
+	};
+	const ignoreRepeatedKey = (event: KeyboardEvent): void => {
+		if (event.repeat && event.key === "Enter" && event.target instanceof HTMLButtonElement)
+			event.preventDefault();
+	};
 	const act = (action: () => Promise<void>) => () => {
 		// The pressed button leaves the screen, so the focus goes to where the answer appears.
 		panel.current?.focus();
 		void action();
 	};
 	return (
-		<section ref={panel} className="send-request" aria-labelledby={`${id}-title`} tabIndex={-1}>
+		<section
+			ref={panel}
+			className="send-request"
+			aria-labelledby={`${id}-title`}
+			tabIndex={-1}
+			onKeyDown={ignoreRepeatedKey}
+			{...keptFocus}
+		>
 			<h3 id={`${id}-title`}>Send this reply</h3>
-			{waiting === null && (
+			{!ended && waiting === null && (
 				<p>
 					Asking sends nothing. You approve every send in the trusted window of the desktop app.
 				</p>
 			)}
 			<div id={`${id}-state`}>
-				<p role="status">{news}</p>
+				<p role="status">{statusText(snapshot, last, block)}</p>
 				{problem !== undefined && <p role="alert">{problem}</p>}
 				{why !== undefined && <p>{why}</p>}
 			</div>
@@ -150,15 +213,17 @@ export function SendRequestPanel({
 					Save the reply again
 				</button>
 			)}
-			<button
-				type="button"
-				aria-disabled={block !== null || undefined}
-				aria-describedby={block === null ? undefined : `${id}-state`}
-				onClick={() => ask({ kind: "now" })}
-			>
-				Ask to send now
-			</button>
-			{ownerZone === null ? (
+			{!ended && (
+				<button
+					type="button"
+					aria-disabled={block !== null || undefined}
+					aria-describedby={block === null ? undefined : `${id}-state`}
+					onClick={(event) => ask({ kind: "now" }, event)}
+				>
+					Ask to send now
+				</button>
+			)}
+			{ended ? null : ownerZone === null ? (
 				<p>Your time zone isn't loaded yet, so you can't choose a time.</p>
 			) : (
 				<details>
@@ -202,9 +267,9 @@ export function SendRequestPanel({
 						type="button"
 						aria-disabled={block !== null || chosen === undefined || undefined}
 						aria-describedby={`${id}-time${block === null ? "" : ` ${id}-state`}`}
-						onClick={() => {
+						onClick={(event) => {
 							if (chosen !== undefined)
-								ask({ kind: "at", ...chosen, latenessSec, holdIfNewInbound });
+								ask({ kind: "at", ...chosen, latenessSec, holdIfNewInbound }, event);
 						}}
 					>
 						Ask to send at a chosen time

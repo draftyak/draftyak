@@ -328,8 +328,9 @@ export function DraftPane({
 	useLayoutEffect(() => {
 		if (draftId === null || left.current === null || draftId === left.current) return;
 		left.current = null;
-		// The button that asked for the other draft is gone, so the cursor goes to the new text.
-		if (document.activeElement === document.body) field.current?.focus();
+		// The button that asked for the other draft is gone. Unless the owner went elsewhere, something
+		// around the new text has the focus, and the cursor goes into it.
+		if (document.activeElement?.contains(field.current)) field.current?.focus();
 	}, [draftId]);
 	useEffect(() => {
 		left.current = null;
