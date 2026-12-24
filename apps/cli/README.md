@@ -17,13 +17,49 @@ must be well formed and contain no NUL. Limits are 256 arguments, 65,536 UTF-8
 bytes per argument and 262,144 UTF-8 bytes total, inclusive. No trimming,
 normalization, shell expansion, coercion or environment substitution occurs.
 
-Only `help` is currently implemented. No arguments, `help`, `--help` and `-h`
-list the installed commands on stderr. Invalid argument data and command loading
-or execution failures return 1 with `Command refused.` on stderr; unknown
-commands return 2 with that same diagnostic. Help options it does not implement
-return 2. Diagnostics never echo arguments or native exceptions. The dispatcher
-writes no stdout, including unknown `mcp` invocations. A future bridge owns MCP
-framing on stdout for its entire invocation.
+No arguments, `help`, `--help` and `-h` list the installed commands on stderr.
+Invalid argument data and command loading or execution failures return 1 with
+`Command refused.` on stderr; unknown commands return 2 with that same
+diagnostic. Help options it does not implement return 2. Diagnostics never echo
+arguments or native exceptions. The dispatcher writes no stdout, including
+unknown `mcp` invocations. A future bridge owns MCP framing on stdout for its
+entire invocation.
+
+## Commands for the hub's own computer
+
+These ask the hub that runs on the same computer, for when the desktop app can't
+be used. `draftyak <command> --help` explains each of them.
+
+| Command | What it does |
+|---|---|
+| `status` | Says whether the hub runs and is unlocked, its version, and whether a recovery is under way. |
+| `cancel <message id>` | Withdraws a message that waits for approval or sending. |
+| `device pending <device id>` | Shows the digits of a device that waits for confirmation. |
+| `device confirm <device id>` | Lets that device read messages and write drafts, never approve. |
+| `device revoke <device id>` | Ends a device's access. |
+| `recovery start`, `status`, `cancel` | Starts, shows or stops the 24-hour wait when no device is left that can approve. |
+| `recovery complete <device id>` | Gives one paired device the right to approve after the wait. It needs a step that is still missing, see below. |
+
+- `--data-dir <folder>` names the hub's data folder. It is required, because this
+  package can't know yet where the hub keeps its data.
+- The PIN, the recovery code and a device's digits are typed at the terminal; only
+  the digits are shown. No command takes them as arguments, from the environment
+  or from a pipe, and without a terminal the commands that ask refuse.
+- `device confirm`, `device revoke` and `recovery complete` say what will happen
+  and go on only after a typed `yes`. A typed `no` stops them, and anything else is
+  asked again. An empty line never counts as an answer.
+- They return 0 when done, 1 when refused or failed and 2 for wrong use. All text
+  goes to stderr.
+- They use the hub's control channel on this computer (`apps/hub/README.md`) and send
+  no request before the hub has proved that it knows the secret in that folder.
+
+A recovery can be started, watched and stopped here, but not finished yet. After the
+wait it needs a new device that was paired during the recovery, and the command that
+lets one pair is still missing. The lost device has to be revoked first, which the hub
+allows once the recovery has started.
+
+The `device` commands and `recovery complete` need a device's id, and nothing shows one
+yet, neither the app nor a command.
 
 ## Discovery and building
 
@@ -71,6 +107,6 @@ The dependency audit does not establish confinement for arbitrary reflective or
 generated JavaScript and is not an operating-system sandbox.
 
 Run package unit/typecheck/build checks and the strict heavy tier for compiled,
-isolated staging and automatic discovery. Native hub lifecycle, authority,
-unlock/control and real diagnostics remain M2.11 acceptance after their services
-merge; this payload mechanism does not implement them.
+isolated staging and automatic discovery. Starting, stopping and unlocking the hub
+and real diagnostics remain M2.11 acceptance after their services merge; this
+payload mechanism does not implement them.

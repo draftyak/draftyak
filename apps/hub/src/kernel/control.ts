@@ -1,6 +1,6 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, randomFillSync, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
-import { chmodSync, lstatSync, type Stats, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, readFileSync, type Stats, unlinkSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
 import path from "node:path";
 import { parseStrict } from "@draftyak/protocol/jcs";
@@ -57,6 +57,9 @@ const KEY_HEAD = Buffer.from("DYC\x01", "latin1");
 const NAME_BYTES = 16;
 const SECRET_BYTES = 32;
 const ignore = (): void => {};
+/** The pipe that a key file names on Windows. */
+const pipeOf = (key: Buffer): string =>
+	`\\\\.\\pipe\\draftyak-${key.subarray(KEY_HEAD.length, KEY_HEAD.length + NAME_BYTES).toString("hex")}`;
 
 /** The answer to a refused request: the code is all it says. */
 export function controlRefusal(code: string): object {
@@ -121,6 +124,24 @@ class FrameReader {
 	}
 }
 
+/** False unless the system says that nobody listens there. */
+async function isSilent(listener: string, clock: TimerClock): Promise<boolean> {
+	const probe = connect(listener);
+	const silent = await withDeadline(
+		clock,
+		CONTROL_STEP_MS,
+		() =>
+			new Promise<boolean>((resolve) => {
+				probe.once("connect", () => resolve(false));
+				probe.once("error", (error: NodeJS.ErrnoException) =>
+					resolve(error.code === (posix ? "ECONNREFUSED" : "ENOENT")),
+				);
+			}),
+	);
+	probe.destroy();
+	return silent.ok && silent.value;
+}
+
 /** What a dead hub left behind makes room; a link, another kind or another owner's never does. */
 async function makeRoom(place: string, kind: "file" | "socket", clock: TimerClock): Promise<void> {
 	const stat = lstatSync(place, { throwIfNoEntry: false });
@@ -128,22 +149,10 @@ async function makeRoom(place: string, kind: "file" | "socket", clock: TimerCloc
 	const expected = kind === "file" ? stat.isFile() : stat.isSocket();
 	if (!expected || (posix && stat.uid !== process.geteuid?.()))
 		throw new ControlChannelError("CONTROL_PLACE_TAKEN");
-	if (kind === "socket") {
-		const probe = connect(place);
-		const silent = await withDeadline(
-			clock,
-			CONTROL_STEP_MS,
-			() =>
-				new Promise<boolean>((resolve) => {
-					probe.once("connect", () => resolve(false));
-					probe.once("error", (error: NodeJS.ErrnoException) =>
-						resolve(error.code === "ECONNREFUSED"),
-					);
-				}),
-		);
-		probe.destroy();
-		if (!silent.ok || !silent.value) throw new ControlChannelError("CONTROL_PLACE_TAKEN");
-	}
+	// On Windows only the key file tells where a channel that is still open listens.
+	const listener = kind === "socket" ? place : posix ? undefined : pipeOf(readFileSync(place));
+	if (listener !== undefined && !(await isSilent(listener, clock)))
+		throw new ControlChannelError("CONTROL_PLACE_TAKEN");
 	unlinkSync(place);
 }
 
@@ -153,21 +162,23 @@ function assertPrivate(place: string, expected: (stat: Stats) => boolean): void 
 }
 
 /**
- * Listens on a named pipe on Windows and on a socket in the owner-only folder elsewhere; never on
- * the network. A key file that only the owner can read holds a new secret for this one opening, and
- * both sides prove with fresh values that they know it before a request counts. So neither another
- * account that opens the pipe nor a stranger's pipe under the same name gets anything.
+ * Listens on a named pipe on Windows and on a socket in the owner-only folder elsewhere, and opens no
+ * network listener. A key file that only the owner can read holds a new secret for this one opening,
+ * and both sides prove with fresh values that they know it before a request counts. So neither
+ * another account that opens the pipe, which Windows also offers through file sharing, nor a
+ * stranger's pipe under the same name gets anything.
  *
  * Client: 32 fresh bytes. Hub: 32 fresh bytes and its proof. Client: its proof and the request.
  * Hub: its proof and the answer. Each proof covers both fresh values and the text it comes with.
  */
 export async function openControlChannel(options: ControlChannelOptions): Promise<ControlChannel> {
 	const { runPath, clock, answer } = options;
-	const key = Buffer.concat([KEY_HEAD, randomBytes(NAME_BYTES + SECRET_BYTES)]);
-	const name = key.subarray(KEY_HEAD.length, KEY_HEAD.length + NAME_BYTES).toString("hex");
+	const key = Buffer.alloc(KEY_HEAD.length + NAME_BYTES + SECRET_BYTES);
+	KEY_HEAD.copy(key);
+	randomFillSync(key, KEY_HEAD.length);
 	const secret = key.subarray(KEY_HEAD.length + NAME_BYTES);
 	const keyFile = path.join(runPath, "control.key");
-	const place = posix ? path.join(runPath, "control") : `\\\\.\\pipe\\draftyak-${name}`;
+	const place = posix ? path.join(runPath, "control") : pipeOf(key);
 	const stopping = new AbortController();
 	/** In the order of their arrival; the first is being served. */
 	const open = new Set<Socket>();
@@ -240,7 +251,12 @@ export async function openControlChannel(options: ControlChannelOptions): Promis
 	async function shut(): Promise<void> {
 		stopping.abort();
 		try {
-			if (keyWritten) unlinkSync(keyFile);
+			if (keyWritten) {
+				const stored = readFileSync(keyFile);
+				// Another channel may have put its own there since.
+				if (stored.equals(key)) unlinkSync(keyFile);
+				stored.fill(0);
+			}
 		} catch {
 			// The next start replaces it, and its secret ends with this channel.
 		}

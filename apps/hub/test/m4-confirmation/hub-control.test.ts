@@ -1,8 +1,20 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import { FakeClock } from "../kernel/fake-clock.ts";
 import { askControl } from "../support/control-client.ts";
 import type { DeviceHub } from "./fixture.ts";
+
+/** An error that isn't one of the hub's own, thrown by the service that cancels a message. */
+const service = vi.hoisted(() => ({ fault: undefined as Error | undefined }));
+vi.mock("../../src/outbox/cancel-from-cli.ts", async (importOriginal) => {
+	const original = await importOriginal<typeof import("../../src/outbox/cancel-from-cli.ts")>();
+	return {
+		cancelOutboxFromCli: (...input: Parameters<typeof original.cancelOutboxFromCli>) => {
+			if (service.fault) throw service.fault;
+			return original.cancelOutboxFromCli(...input);
+		},
+	};
+});
 
 requireLoopbackNetworkGuard();
 const [
@@ -35,6 +47,7 @@ describe("the control channel of an open session", { concurrent: false }, () => 
 		control = await openHubControl(hub.session, { version });
 	});
 	afterEach(async () => {
+		service.fault = undefined;
 		await control.close();
 		await hub.close();
 	});
@@ -85,6 +98,12 @@ describe("the control channel of an open session", { concurrent: false }, () => 
 			result: { cancelled: true, state: "CANCELLED" },
 		});
 		expect(storedItem(hub, mine)).toMatchObject({ state: "CANCELLED", locked: false });
+	});
+
+	it("names no reason when a service fails in a way of its own", async () => {
+		const { outbox } = seedItem(hub, "SCHEDULED", hub.owner.id);
+		service.fault = Object.assign(new Error("DYTEST open C:\\DYTEST\\hub.db"), { code: "ENOENT" });
+		expect(await ask("outbox.cancel", { outbox })).toEqual(refused("UNAVAILABLE"));
 	});
 
 	it("refuses every request that isn't exactly one of its own", async () => {
@@ -156,16 +175,18 @@ describe("the control channel of an open session", { concurrent: false }, () => 
 			{ version, port: 1 },
 		])
 			await expect(openHubControl(hub.session, options as never)).rejects.toMatchObject({
+				name: "ControlChannelError",
 				code: "CONTROL_OPTIONS",
 			});
-		await expect(openHubControl({} as never, { version })).rejects.toThrow();
-		await expect(openHubControl({ ...hub.session }, { version })).rejects.toThrow();
+		const closed = { name: "HubSessionError", code: "SESSION_UNAVAILABLE" };
+		await expect(openHubControl({} as never, { version })).rejects.toMatchObject(closed);
+		await expect(openHubControl({ ...hub.session }, { version })).rejects.toMatchObject(closed);
 
 		control = await openHubControl(hub.session, { version: "1.2.3-rc.1+build" });
 		expect(await ask("status")).toMatchObject({ result: { version: "1.2.3-rc.1+build" } });
 		await control.close();
 		expect(hub.held(hub.owner)).toContain("approve");
 		await hub.session.close();
-		await expect(openHubControl(hub.session, { version })).rejects.toThrow();
+		await expect(openHubControl(hub.session, { version })).rejects.toMatchObject(closed);
 	});
 });
