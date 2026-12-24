@@ -1,8 +1,13 @@
 import { createHash } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import Database from "better-sqlite3-multiple-ciphers";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkScope } from "../../src/jobs/database.ts";
 import type { HubSession } from "../../src/lifecycle/session.ts";
 import type { JsonMemberWriter } from "../../src/plugins/broker/blob/index.ts";
+import type { SqliteDatabase } from "../../src/store/open.ts";
 import type { MetadataAccountRef } from "../../src/sync/account-ref.ts";
 import type { NativeMailServices } from "../../src/sync/native-mail-services.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
@@ -17,7 +22,9 @@ const [
 	{ readNativeAttachmentBytes },
 	{ createJsonMemberDecoder, writeJsonMember },
 	{ createNativeMailServicesHandle },
-	{ RAW_CONTENT_CHUNK_BYTES, RawContentError },
+	{ NativeRawStore, RAW_CONTENT_CHUNK_BYTES, RawContentError },
+	{ emailContent, mailbox },
+	{ captureConnections },
 	{ leftover, MAIL_KEY, mailHub, rawRows },
 	{ expectLocked, refusal, refusalNow, sessionFixture },
 ] = await Promise.all([
@@ -30,12 +37,15 @@ const [
 	import("../../src/plugins/broker/blob/index.ts"),
 	import("../../src/sync/native-mail-services.ts"),
 	import("../../src/sync/raw-store.ts"),
+	import("../drafts/mailbox-fixture.ts"),
+	import("../extensions/helpers.ts"),
 	import("./mail-services-fixture.ts"),
 	import("./session-helpers.ts"),
 ]);
 
 const live = (): AbortSignal => new AbortController().signal;
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 const NOTHING = [0, 0, 0];
 
 async function refusedRaw(pending: Promise<unknown>): Promise<void> {
@@ -46,6 +56,15 @@ async function refusedRaw(pending: Promise<unknown>): Promise<void> {
 	expect(failure).toBeInstanceOf(RawContentError);
 	expect(failure).toEqual(new RawContentError());
 }
+/** The store refuses every other work until its transaction has ended. */
+function inTransaction(session: HubSession): boolean {
+	try {
+		session.store.read(() => undefined);
+		return false;
+	} catch {
+		return true;
+	}
+}
 /** Starts the work inside a transaction, where the store refuses every other write. */
 function whileBusy<T>(session: HubSession, work: () => Promise<T>): Promise<T> {
 	let pending: Promise<T> | undefined;
@@ -53,6 +72,30 @@ function whileBusy<T>(session: HubSession, work: () => Promise<T>): Promise<T> {
 		pending = work();
 	});
 	return pending ?? Promise.reject(new Error("Work did not start"));
+}
+/** Opens the hub again and returns the connection to its own database. */
+async function reopenConnection(hub: Awaited<ReturnType<typeof mailHub>>): Promise<SqliteDatabase> {
+	await hub.session.close();
+	const captured = captureConnections();
+	try {
+		hub.session = await hub.open();
+	} finally {
+		captured.restore();
+	}
+	const [own, ...others] = captured.connections.filter(
+		(connection) => connection.open && path.basename(connection.name) === "draftyak.db",
+	);
+	expect(others).toEqual([]);
+	return own ?? expect.unreachable("the hub has no database connection");
+}
+/** Every write fails at its end and leaves nothing behind, as SQLite does on such a disk. */
+function failWrites(connection: SqliteDatabase, code: string): { mockRestore(): void } {
+	const transaction = connection.transaction;
+	return vi.spyOn(connection, "transaction").mockImplementation(((work: () => unknown) =>
+		transaction.call(connection, () => {
+			work();
+			throw new Database.SqliteError("DYTEST write failed", code);
+		})) as typeof transaction);
 }
 
 describe("the mail services of a session", () => {
@@ -329,19 +372,29 @@ describe("the raw writers of a session", () => {
 		expect(rawRows(hub.session)).toEqual([1, 1, 1]);
 	});
 
-	it.each(["wall", "monotonic"] as const)(
-		"that nobody ended make room again after their limit on the %s clock",
-		async (clock) => {
+	it("that nobody ended make room again after their limit on the monotonic clock", async () => {
+		const ref = hub.mailbox();
+		const forgotten = [await mail.openRawWriter(ref), await mail.openRawWriter(ref)];
+		await forgotten[0]?.write(new Uint8Array(RAW_CONTENT_CHUNK_BYTES), live());
+		hub.time.monotonic += 59_999;
+		await refusedRaw(mail.openRawWriter(ref));
+		hub.time.monotonic += 1;
+		await mail.openRawWriter(ref);
+		await mail.openRawWriter(ref);
+		expect(rawRows(hub.session)).toEqual([2, 0, 0]);
+		for (const writer of forgotten) await refusedRaw(writer.write(Uint8Array.of(1), live()));
+	});
+
+	it.each([-HOUR, -5, HOUR])(
+		"go on when the wall clock jumps by %i ms and the next opening cleans up",
+		async (jump) => {
 			const ref = hub.mailbox();
-			const forgotten = [await mail.openRawWriter(ref), await mail.openRawWriter(ref)];
-			await forgotten[0]?.write(new Uint8Array(RAW_CONTENT_CHUNK_BYTES), live());
-			hub.time[clock] += 59_999;
-			await refusedRaw(mail.openRawWriter(ref));
-			hub.time[clock] += 1;
-			await mail.openRawWriter(ref);
-			await mail.openRawWriter(ref);
-			expect(rawRows(hub.session)).toEqual([2, 0, 0]);
-			for (const writer of forgotten) await refusedRaw(writer.write(Uint8Array.of(1), live()));
+			const writer = await mail.openRawWriter(ref);
+			await writer.write(Buffer.from("DYTEST before, "), live());
+			hub.time.wall += jump;
+			await (await mail.openRawWriter(ref)).abort();
+			await writer.write(Buffer.from("after"), live());
+			expect(text(ref, await writer.commit(live()))).toBe("DYTEST before, after");
 		},
 	);
 });
@@ -403,6 +456,9 @@ describe("what an earlier process left", () => {
 	});
 
 	it("is left alone by a handle that is closing while its session still runs", async () => {
+		// Opened again, the session has no services of its own that would clean up here.
+		await hub.session.close();
+		hub.session = await hub.open();
 		leftover(hub, ref, hub.time.wall - 60_000, 500);
 		const { store, devices, audit } = hub.session;
 		const clock = {
@@ -418,6 +474,228 @@ describe("what an earlier process left", () => {
 		await handle.close();
 		// One portion for the first use and one for the opening, then the closing stopped both.
 		expect(rawRows(hub.session)).toEqual([1, 500 - 2 * 64, 0]);
+	});
+});
+
+describe("stored bytes that nothing refers to", () => {
+	let hub: Awaited<ReturnType<typeof mailHub>>;
+	let ref: MetadataAccountRef;
+	let mail: NativeMailServices;
+	beforeEach(async () => {
+		hub = await mailHub();
+		ref = hub.mailbox();
+		mail = nativeMailServices(hub.session);
+	});
+	afterEach(() => hub.remove());
+
+	const age = (ms: number): void => {
+		hub.time.wall += ms;
+		hub.time.monotonic += ms;
+	};
+	/** The search takes one turn for each portion. */
+	const searched = async (): Promise<void> => {
+		for (let turn = 0; turn < 20; turn++) await nextTurn();
+	};
+	const stored = (): readonly string[] =>
+		hub.session.store
+			.read((sql) =>
+				sql.all<{ id: string }>("SELECT id FROM main.rawcontent_objects WHERE state='committed'"),
+			)
+			.map((row) => row.id)
+			.toSorted();
+
+	it("go with the first search a day after they were stored", async () => {
+		await store(mail, ref, Buffer.from("DYTEST never recorded"));
+		age(DAY + 59_999);
+		await hub.reopen();
+		await searched();
+		expect(rawRows(hub.session)).toEqual([0, 1, 1]);
+		age(1);
+		await hub.reopen();
+		await searched();
+		expect(rawRows(hub.session)).toEqual(NOTHING);
+	});
+
+	it("are looked for once a day while the hub runs", async () => {
+		await searched();
+		const lost = await store(mail, ref, new Uint8Array(65 * RAW_CONTENT_CHUNK_BYTES));
+		age(DAY - 1);
+		await (await mail.openRawWriter(ref)).abort();
+		await searched();
+		expect(stored()).toEqual([lost.ref]);
+		age(60_001);
+		const writer = await mail.openRawWriter(ref);
+		// The opening didn't wait for the search.
+		expect(rawRows(hub.session)).toEqual([1, 65, 1]);
+		await writer.abort();
+		await searched();
+		expect(rawRows(hub.session)).toEqual(NOTHING);
+	});
+
+	it("are searched again with the next opening after a failure", async () => {
+		await store(mail, ref, Buffer.from("DYTEST never recorded"));
+		age(DAY + 60_000);
+		const failing = failWrites(await reopenConnection(hub), "SQLITE_FULL");
+		mail = nativeMailServices(hub.session);
+		await searched();
+		failing.mockRestore();
+		expect(rawRows(hub.session)).toEqual([0, 1, 1]);
+		await (await mail.openRawWriter(ref)).abort();
+		await searched();
+		expect(rawRows(hub.session)).toEqual(NOTHING);
+	});
+
+	it("don't include what a message, a draft, an answer or a waiting job refers to", async () => {
+		const key = new MasterKey(Buffer.alloc(32, MAIL_KEY));
+		const { store: database, audit, devices } = hub.session;
+		const box = mailbox({ store: database, audit, devices, key, ownerUserId: hub.ownerId });
+		const received = await box.receive();
+		const answered = await box.receive();
+		box.answer(answered);
+		box.remove(answered);
+		const [attached, waiting, lost] = [
+			await store(mail, ref, Buffer.from("DYTEST attached")),
+			await store(mail, ref, Buffer.from("DYTEST waiting")),
+			await store(mail, ref, Buffer.from("DYTEST lost")),
+		];
+		const { size, ...file } = attachment("DYTEST attached");
+		box.create(emailContent({ attachments: [{ ...file, size, blobId: attached.ref }] }));
+		const job = { id: newId(), accountId: ref.accountId, ownerId: hub.ownerId };
+		mail.database.write((scope) =>
+			mail.jobs.enqueue(scope, { ...job, kind: "sync", refId: waiting.ref }),
+		);
+		const kept = [received.raw.ref, answered.raw.ref, attached.ref];
+		expect(stored()).toEqual([...kept, waiting.ref, lost.ref].toSorted());
+
+		// The mailbox above reads the real clock, so one day more leaves room for a slow run.
+		age(2 * DAY);
+		await (await mail.openRawWriter(ref)).abort();
+		await searched();
+		expect(stored()).toEqual([...kept, waiting.ref].toSorted());
+
+		const lease = mail.database.write((scope) => mail.jobs.claim(scope, ref.accountId, job.id));
+		if (!lease) throw new Error("Waiting job was not claimed");
+		age(DAY);
+		await (await mail.openRawWriter(ref)).abort();
+		await searched();
+		expect(stored()).toEqual([...kept, waiting.ref].toSorted());
+
+		// Nothing refers to the bytes of a finished job or of a deleted mail.
+		hub.session.store.write((sql) =>
+			sql.run("UPDATE main.jobs SET state='SUCCEEDED',lease_until=NULL,token=NULL WHERE id=?", [
+				job.id,
+			]),
+		);
+		box.remove(received);
+		age(DAY);
+		await (await mail.openRawWriter(ref)).abort();
+		await searched();
+		expect(stored()).toEqual([answered.raw.ref, attached.ref].toSorted());
+		box.destroy();
+		key.destroy();
+	});
+
+	it("are named in the columns of two tables, besides the text of drafts, answers and jobs", () => {
+		// A new table that names stored bytes has to join the search, or they go after a day.
+		const tables = hub.session.store
+			.read((sql) =>
+				sql.all<{ name: string; definition: string }>(
+					"SELECT name,sql AS definition FROM main.sqlite_schema WHERE type='table' ORDER BY name",
+				),
+			)
+			.filter((table) => /raw_?ref|blob_?(?:id|ref)/i.test(table.definition));
+		expect(tables.map((table) => table.name)).toEqual([
+			"content_messages",
+			"content_parsed_messages",
+		]);
+	});
+
+	describe("as the store itself finds them", () => {
+		let raw: InstanceType<typeof NativeRawStore>;
+		beforeEach(async () => {
+			await searched();
+			raw = new NativeRawStore(mail.database, mail.accounts, hub.session.devices, {
+				wallMs: () => hub.time.wall,
+				monotonicMs: () => hub.time.monotonic,
+			});
+		});
+		const search = () => mail.database.write((scope) => raw.expireUnreferenced(scope));
+		const commit = async (bytes: Uint8Array) => {
+			const writer = mail.database.write((scope) => raw.begin(scope, ref));
+			await writer.write(bytes, live());
+			return writer.commit(live());
+		};
+		/** Empty stored objects of one moment, each with a waiting job unless it is lost. */
+		const objects = (count: number, expiresAt: number, lost: boolean): void =>
+			hub.session.store.write((sql) => {
+				for (let index = 0; index < count; index++) {
+					const id = newId();
+					sql.run(
+						`INSERT INTO main.rawcontent_objects
+ (id,user_id,account_id,generation,plugin_instance_id,mode,owner_epoch,state,created_at,expires_at,max_bytes,byte_count,chunk_count,sha256)
+ VALUES (?,?,?,1,?,'full',?,'committed',?,?,0,0,0,?)`,
+						[
+							id,
+							hub.ownerId,
+							ref.accountId,
+							ref.pluginInstanceId,
+							ref.ownerEpoch,
+							expiresAt - 1,
+							expiresAt,
+							createHash("sha256").digest("hex"),
+						],
+					);
+					if (!lost)
+						sql.run(
+							"INSERT INTO main.jobs(id,account_id,owner_id,kind,ref_id,state,attempts,max_attempts,created_at,next_at) VALUES(?,?,?,'sync',?,'PENDING',0,1,1,1)",
+							[newId(), ref.accountId, hub.ownerId, id],
+						);
+				}
+			});
+
+		it("in portions, through every object, from the oldest again after the last", () => {
+			const old = hub.time.wall - DAY;
+			objects(4_100, old - 1, false);
+			objects(1, old, true);
+			objects(1, old + 1, true);
+			const portions = [search(), search(), search(), search(), search()];
+			expect(portions.map((portion) => [portion.deletedObjects, portion.more])).toEqual([
+				[0, true],
+				[0, true],
+				[1, true],
+				[0, false],
+				[0, true],
+			]);
+			expect(stored()).toHaveLength(4_101);
+		});
+
+		it("at most 64 chunks at a time, also when they belong to several objects", async () => {
+			const chunks = (count: number) => new Uint8Array(count * RAW_CONTENT_CHUNK_BYTES);
+			for (const count of [40, 40, 1]) {
+				await commit(chunks(count));
+				age(1);
+			}
+			age(DAY + 60_000);
+			expect([search(), search(), search(), search()]).toEqual([
+				{ deletedChunks: 64, deletedObjects: 1, more: true },
+				{ deletedChunks: 16, deletedObjects: 1, more: true },
+				{ deletedChunks: 1, deletedObjects: 1, more: true },
+				{ deletedChunks: 0, deletedObjects: 0, more: false },
+			]);
+			expect(rawRows(hub.session)).toEqual(NOTHING);
+		});
+
+		it("by their real age, however far the wall clock jumps", async () => {
+			const blob = await commit(Buffer.from("DYTEST just stored"));
+			hub.time.wall += 365 * DAY;
+			expect(search()).toEqual({ deletedChunks: 0, deletedObjects: 0, more: false });
+			hub.time.wall -= 366 * DAY;
+			hub.time.monotonic += DAY + 60_000;
+			expect(search()).toEqual({ deletedChunks: 0, deletedObjects: 0, more: false });
+			expect(stored()).toEqual([blob.ref]);
+			hub.time.wall += DAY + DAY + 60_000;
+			expect(search()).toEqual({ deletedChunks: 1, deletedObjects: 1, more: true });
+		});
 	});
 });
 
@@ -488,6 +766,154 @@ describe("closing a session with mail services", () => {
 		await expectLocked(hub.session);
 		hub.session = await hub.open();
 		expect(rawRows(hub.session)).toEqual(NOTHING);
+	});
+
+	const unfinished = (): string => {
+		const row = hub.session.store.read((sql) =>
+			sql.get<{ id: string }>("SELECT id FROM main.rawcontent_objects WHERE state<>'committed'"),
+		);
+		return row?.id ?? expect.unreachable("no unfinished object");
+	};
+	const files = (): readonly Buffer[] =>
+		readdirSync(hub.folder, { recursive: true, withFileTypes: true })
+			.filter((entry) => entry.isFile())
+			.map((entry) => readFileSync(path.join(entry.parentPath, entry.name)));
+
+	it.each([
+		"SQLITE_FULL",
+		"SQLITE_IOERR_WRITE",
+		"SQLITE_IOERR_FSYNC",
+		"SQLITE_IOERR_SHMSIZE",
+		"SQLITE_READONLY",
+		"SQLITE_BUSY",
+	])(
+		"ends when the database refuses to write, and the next start removes the rest: %s",
+		async (code) => {
+			const connection = await reopenConnection(hub);
+			mail = nativeMailServices(hub.session);
+			const canary = Buffer.from("DYTEST-unfinished-canary-".repeat(8));
+			const writer = await mail.openRawWriter(ref);
+			await writer.write(Buffer.concat([canary, Buffer.alloc(RAW_CONTENT_CHUNK_BYTES)]), live());
+			const id = unfinished();
+			const failing = failWrites(connection, code);
+			await refusedRaw(writer.abort());
+			await hub.session.close();
+			await expectLocked(hub.session);
+			failing.mockRestore();
+			for (const bytes of files()) expect(bytes.includes(canary)).toBe(false);
+
+			mail = await hub.reopen();
+			expect(rawRows(hub.session)).toEqual([1, 1, 0]);
+			expect(() => mail.database.write((scope) => mail.raw.read(scope, ref, { ref: id }))).toThrow(
+				RawContentError,
+			);
+			hub.time.wall += 60_000;
+			await hub.reopen();
+			expect(rawRows(hub.session)).toEqual(NOTHING);
+		},
+	);
+
+	it("ends on a database that has become read-only", async () => {
+		const connection = await reopenConnection(hub);
+		mail = nativeMailServices(hub.session);
+		const writers = [await mail.openRawWriter(ref), await mail.openRawWriter(ref)];
+		for (const writer of writers)
+			await writer.write(new Uint8Array(RAW_CONTENT_CHUNK_BYTES), live());
+		connection.pragma("query_only = ON");
+		await hub.session.close();
+		await expectLocked(hub.session);
+		hub.session = await hub.open();
+		expect(rawRows(hub.session)).toEqual([2, 2, 0]);
+	});
+
+	it.each(["SQLITE_CORRUPT", "SQLITE_NOTADB", "SQLITE_IOERR_READ", "SQLITE_READONLY_DBMOVED"])(
+		"stays incomplete when the stored data itself may be damaged: %s",
+		async (code) => {
+			const connection = await reopenConnection(hub);
+			mail = nativeMailServices(hub.session);
+			const writer = await mail.openRawWriter(ref);
+			await writer.write(new Uint8Array(RAW_CONTENT_CHUNK_BYTES), live());
+			const failing = failWrites(connection, code);
+			expect((await refusal(hub.session.close())).code).toBe("CLOSE_INCOMPLETE");
+			expect((await refusal(hub.session.close())).code).toBe("CLOSE_INCOMPLETE");
+			failing.mockRestore();
+			await hub.session.close();
+			hub.session = await hub.open();
+			expect(rawRows(hub.session)).toEqual(NOTHING);
+		},
+	);
+
+	it("tries a refused removal again while the hub runs", async () => {
+		const connection = await reopenConnection(hub);
+		mail = nativeMailServices(hub.session);
+		const writer = await mail.openRawWriter(ref);
+		await writer.write(new Uint8Array(RAW_CONTENT_CHUNK_BYTES), live());
+		const failing = failWrites(connection, "SQLITE_FULL");
+		await refusedRaw(writer.abort());
+		await refusedRaw(mail.openRawWriter(ref));
+		failing.mockRestore();
+		expect(rawRows(hub.session)).toEqual([1, 1, 0]);
+		await mail.openRawWriter(ref);
+		expect(rawRows(hub.session)).toEqual([1, 0, 0]);
+	});
+
+	// A commit writes its last bytes in one transaction and ends in another. Each asks one clock for
+	// the time before it checks the hub's authority, and the other clock after that.
+	it.each([
+		["monotonic", 1],
+		["monotonic", 2],
+		["wall", 1],
+		["wall", 2],
+	] as const)(
+		"refuses a commit that is still open, and leaves nothing of it (%s clock, transaction %i)",
+		async (clock, transaction) => {
+			const writer = await mail.openRawWriter(ref);
+			await writer.write(Buffer.from("DYTEST too late"), live());
+			let open = 0;
+			let closing: Promise<void> | undefined;
+			const now = hub.time[clock];
+			Object.defineProperty(hub.time, clock, {
+				get() {
+					if (inTransaction(hub.session) && ++open === transaction) closing = hub.session.close();
+					return now;
+				},
+			});
+			const committing = refusedRaw(writer.commit(live()));
+			expect(closing).toBeInstanceOf(Promise);
+			await committing;
+			await closing;
+			await expectLocked(hub.session);
+			hub.session = await hub.open();
+			expect(rawRows(hub.session)).toEqual(NOTHING);
+		},
+	);
+
+	it("keeps a message whole or not at all when it overlaps the commit at any point", async () => {
+		const bytes = Buffer.from("DYTEST whole ".repeat(6_000));
+		const outcomes = new Set<string>();
+		for (let turns = 0; turns < 8; turns++) {
+			const writer = await mail.openRawWriter(ref);
+			await writer.write(bytes, live());
+			const committing = writer.commit(live()).then(
+				(blob) => blob,
+				() => undefined,
+			);
+			for (let turn = 0; turn < turns; turn++) await Promise.resolve();
+			await hub.session.close();
+			const blob = await committing;
+			mail = await hub.reopen();
+			outcomes.add(blob ? "stored" : "refused");
+			expect(rawRows(hub.session)).toEqual(blob ? [0, 2, 1] : NOTHING);
+			if (!blob) continue;
+			const read = (offset: number) =>
+				mail.database.write((scope) => mail.raw.read(scope, ref, blob, offset));
+			expect(Buffer.concat([read(0).bytes, read(RAW_CONTENT_CHUNK_BYTES).bytes])).toEqual(bytes);
+			hub.session.store.write((sql) => {
+				sql.run("DELETE FROM main.rawcontent_chunks");
+				sql.run("DELETE FROM main.rawcontent_objects");
+			});
+		}
+		expect([...outcomes].toSorted()).toEqual(["refused", "stored"]);
 	});
 
 	it("works from inside a transaction, where the cleanup has to wait", async () => {

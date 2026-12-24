@@ -25,8 +25,29 @@ export const RAW_CONTENT_MAX_BYTES: number = HOST_JSON_MEMBER_MAX_DECODED_BYTES;
 export const RAW_CONTENT_STAGING_MS = 60_000;
 const MAX_TIME = 0xffffffffffff;
 const DELETE_BATCH = 64;
-// A writer refuses once the clock is behind its start, so such a row is as dead as an expired one.
-const EXPIRED = "(expires_at<=? OR created_at>?)";
+const SEARCH_BATCH = 2_048;
+// Far longer than any step between storing bytes and recording them in a message or a draft.
+const UNREFERENCED_MS = 86_400_000;
+const BEGUN = `SELECT id FROM main.rawcontent_objects
+ WHERE user_id=? AND state='discarding' ORDER BY expires_at,id LIMIT 2`;
+// A row from the future was left before the clock was set back; nobody writes it any more either.
+const EXPIRED = `SELECT id FROM main.rawcontent_objects
+ WHERE user_id=? AND state='staged' AND (expires_at<=? OR created_at>?)
+ ORDER BY expires_at,id LIMIT ?`;
+// Everything that can refer to stored bytes has to be listed here. A parsed row repeats the
+// reference of its message.
+const UNREFERENCED = `SELECT o.id,o.expires_at AS expiresAt,CASE
+ WHEN EXISTS(SELECT 1 FROM main.content_messages AS m WHERE m.account_id=o.account_id AND m.raw_ref=o.id) THEN 0
+ WHEN o.id IN (SELECT ref_id FROM main.jobs WHERE state IN ('PENDING','RUNNING')) THEN 0
+ WHEN o.id IN (SELECT v.atom FROM main.native_draft_revisions AS r,json_tree(r.payload) AS v WHERE length(v.atom)=26) THEN 0
+ WHEN o.id IN (SELECT v.atom FROM main.native_reply_sources AS s,json_tree(s.payload) AS v WHERE length(v.atom)=26) THEN 0
+ ELSE 1 END AS unreferenced
+ FROM main.rawcontent_objects AS o
+ WHERE o.user_id=? AND o.state='committed' AND o.expires_at<=? AND (o.expires_at,o.id)>(?,?)
+ ORDER BY o.expires_at,o.id LIMIT ${SEARCH_BATCH}`;
+// The disk is full or fails, or the file is read-only or locked. Nothing is wrong with the data.
+const UNWRITABLE =
+	/^SQLITE_(?:FULL|BUSY(?:_\w+)?|READONLY(?!_DBMOVED)(?:_\w+)?|IOERR_(?:WRITE|FSYNC|LOCK|SHM\w+))$/;
 const sqlFor = WorkDatabase.prototype.sql;
 const poison = WorkDatabase.prototype.abort;
 const write = WorkDatabase.prototype.write;
@@ -60,6 +81,8 @@ export class RawContentError extends Error {
 		this.name = "RawContentError";
 	}
 }
+/** The database refused to write, so unfinished bytes stay unreadable until a later clean-up. */
+export class RawContentUnwritableError extends RawContentError {}
 function refuse(): never {
 	throw new RawContentError();
 }
@@ -142,14 +165,22 @@ const OBJECT = `SELECT
  CASE WHEN expires_at BETWEEN 1 AND 9007199254740991 THEN expires_at END AS expiresAt,
  CASE WHEN typeof(sha256)='text' AND length(sha256) IN (0,64) THEN sha256 END AS sha256
  FROM main.rawcontent_objects WHERE id=?`;
+const NOTHING: RawStagingCleanup = Object.freeze({
+	deletedChunks: 0,
+	deletedObjects: 0,
+	more: false,
+});
+const SEARCH_START: { readonly expiresAt: number; readonly id: string } = Object.freeze({
+	expiresAt: 0,
+	id: "",
+});
 interface WriterState {
 	readonly blobId: string;
 	readonly ownerId: string;
 	readonly ref: MetadataAccountRef;
-	readonly createdAt: number;
 	readonly expiresAt: number;
-	readonly monotonicAt: number;
-	readonly ttl: number;
+	readonly startsAt: number;
+	readonly endsAt: number;
 	readonly maxBytes: number;
 	readonly pending: Uint8Array;
 	readonly hash: Hash;
@@ -174,6 +205,11 @@ export class NativeRawStore {
 	readonly #accounts: NativeAccounts;
 	readonly #devices: DeviceRegistry;
 	readonly #clock: Clock;
+	/** How far the wall clock was ahead of the monotonic one at the start. */
+	readonly #lead: number;
+	/** The open writers' ids with their ends on the monotonic clock. */
+	readonly #open = new Map<string, number>();
+	#searched = SEARCH_START;
 	constructor(
 		database: WorkDatabase,
 		accounts: NativeAccounts,
@@ -184,6 +220,7 @@ export class NativeRawStore {
 		this.#accounts = accounts;
 		this.#devices = devices;
 		this.#clock = clock;
+		this.#lead = clock.wallMs() - clock.monotonicMs();
 	}
 	#work<T>(scope: WorkScope, work: (sql: SqlTransaction) => T): T {
 		try {
@@ -243,17 +280,10 @@ export class NativeRawStore {
 		)
 			refuse();
 	}
+	/** Only the monotonic clock ends a writer: the wall clock can jump while a message arrives. */
 	#live(state: WriterState): void {
-		const wall = integer(this.#clock.wallMs(), 0, MAX_TIME);
-		const mono = monotonic(this.#clock.monotonicMs());
-		if (
-			state.phase !== "open" ||
-			wall < state.createdAt ||
-			wall >= state.expiresAt ||
-			mono < state.monotonicAt ||
-			mono - state.monotonicAt >= state.ttl
-		)
-			refuse();
+		const now = monotonic(this.#clock.monotonicMs());
+		if (state.phase !== "open" || now < state.startsAt || now >= state.endsAt) refuse();
 	}
 	begin(
 		scope: WorkScope,
@@ -275,7 +305,7 @@ export class NativeRawStore {
 				RAW_CONTENT_STAGING_MS,
 			);
 			const createdAt = integer(this.#clock.wallMs(), 0, MAX_TIME - RAW_CONTENT_STAGING_MS);
-			const monotonicAt = monotonic(this.#clock.monotonicMs());
+			const startsAt = monotonic(this.#clock.monotonicMs());
 			if (
 				sql.all(
 					"SELECT id FROM main.rawcontent_objects WHERE state IN ('staged','discarding') LIMIT 5",
@@ -304,14 +334,14 @@ export class NativeRawStore {
 					maxBytes,
 				],
 			);
+			this.#open.set(blobId, startsAt + ttl);
 			return this.#writer({
 				blobId,
 				ownerId,
 				ref,
-				createdAt,
 				expiresAt: createdAt + ttl,
-				monotonicAt,
-				ttl,
+				startsAt,
+				endsAt: startsAt + ttl,
 				maxBytes,
 				pending: new Uint8Array(RAW_CONTENT_CHUNK_BYTES),
 				hash: createHash("sha256"),
@@ -369,6 +399,7 @@ export class NativeRawStore {
 	#writer(state: WriterState): JsonMemberWriter {
 		const stop = (): Promise<void> => {
 			state.phase = "aborted";
+			this.#open.delete(state.blobId);
 			state.pending.fill(0);
 			state.used = 0;
 			if (state.cleanup) return state.cleanup;
@@ -467,6 +498,7 @@ export class NativeRawStore {
 						}),
 					);
 					state.phase = "committed";
+					this.#open.delete(state.blobId);
 					await Promise.resolve();
 					signal(abortSignal);
 					if (state.phase !== "committed") refuse();
@@ -482,30 +514,30 @@ export class NativeRawStore {
 		});
 	}
 	async #discard(state: WriterState): Promise<void> {
-		let more: boolean;
-		do {
-			const result = write.call(this.#database, (scope) =>
-				this.#work(scope, (sql) => {
-					const row = this.#object(sql, state.blobId);
-					if (!row) return false;
-					this.#matches(row, state.ownerId, state.ref);
-					if (row.ownerEpoch !== state.ref.ownerEpoch) refuse();
-					sql.run("UPDATE main.rawcontent_objects SET state='discarding',sha256='' WHERE id=?", [
-						state.blobId,
-					]);
-					return this.#deleteBatch(sql, state.blobId).more;
-				}),
-			);
-			if (typeof result !== "boolean") refuse();
-			more = result;
-			if (more) await yieldTurn();
-		} while (more);
+		while (this.#discardBatch(state)) await yieldTurn();
 	}
-	#deleteBatch(sql: SqlTransaction, blobId: string): RawStagingCleanup {
+	#discardBatch(state: WriterState): boolean {
+		try {
+			return write.call(this.#database, (scope) => {
+				const sql = sqlFor.call(this.#database, scope);
+				const row = this.#object(sql, state.blobId);
+				if (!row) return false;
+				this.#matches(row, state.ownerId, state.ref);
+				if (row.ownerEpoch !== state.ref.ownerEpoch) refuse();
+				return this.#remove(sql, state.blobId).more;
+			}) as boolean;
+		} catch (error) {
+			const code = (error as { code?: unknown } | null | undefined)?.code;
+			if (typeof code === "string" && UNWRITABLE.test(code)) throw new RawContentUnwritableError();
+			return refuse();
+		}
+	}
+	#remove(sql: SqlTransaction, blobId: string, limit: number = DELETE_BATCH): RawStagingCleanup {
+		sql.run("UPDATE main.rawcontent_objects SET state='discarding',sha256='' WHERE id=?", [blobId]);
 		const deleted = sql.run(
 			`DELETE FROM main.rawcontent_chunks WHERE object_id=? AND seq IN
- (SELECT seq FROM main.rawcontent_chunks WHERE object_id=? ORDER BY seq LIMIT ${DELETE_BATCH})`,
-			[blobId, blobId],
+ (SELECT seq FROM main.rawcontent_chunks WHERE object_id=? ORDER BY seq LIMIT ?)`,
+			[blobId, blobId, limit],
 		).changes;
 		const more = !!sql.get("SELECT 1 FROM main.rawcontent_chunks WHERE object_id=? LIMIT 1", [
 			blobId,
@@ -585,40 +617,58 @@ export class NativeRawStore {
 			});
 		});
 	}
+	/** Removes unfinished objects after their limit, but never the object of an open writer. */
 	expireStaging(scope: WorkScope): RawStagingCleanup {
 		return this.#work(scope, (sql) => {
 			const owner = this.#owner(sql),
-				now = integer(this.#clock.wallMs(), 0, MAX_TIME);
-			const selected =
-				sql.get<{ id: string }>(
-					`SELECT id FROM main.rawcontent_objects
- WHERE user_id=? AND state='discarding' ORDER BY expires_at,id LIMIT 1`,
-					[owner],
-				) ??
-				sql.get<{ id: string }>(
-					`SELECT id FROM main.rawcontent_objects
- WHERE user_id=? AND state='staged' AND ${EXPIRED} ORDER BY expires_at,id LIMIT 1`,
-					[owner, now, now],
-				);
-			if (!selected) return Object.freeze({ deletedChunks: 0, deletedObjects: 0, more: false });
-			const blobId = id(selected.id);
-			sql.run(
-				"UPDATE main.rawcontent_objects SET state='discarding',sha256='' WHERE id=? AND state<>'committed'",
-				[blobId],
-			);
-			const result = this.#deleteBatch(sql, blobId);
-			const more =
-				result.more ||
-				!!sql.get(
-					`SELECT 1 FROM main.rawcontent_objects
- WHERE user_id=? AND state='discarding' LIMIT 1`,
-					[owner],
-				) ||
-				!!sql.get(
-					`SELECT 1 FROM main.rawcontent_objects WHERE user_id=? AND state='staged' AND ${EXPIRED} LIMIT 1`,
-					[owner, now, now],
-				);
-			return Object.freeze({ ...result, more });
+				wall = integer(this.#clock.wallMs(), 0, MAX_TIME),
+				now = monotonic(this.#clock.monotonicMs());
+			for (const [blobId, endsAt] of this.#open) if (now >= endsAt) this.#open.delete(blobId);
+			const [next, ...others] = [
+				...sql.all<{ id: string }>(BEGUN, [owner]),
+				...sql.all<{ id: string }>(EXPIRED, [owner, wall, wall, this.#open.size + 2]),
+			].filter((row) => !this.#open.has(row.id));
+			if (!next) return NOTHING;
+			const result = this.#remove(sql, id(next.id));
+			return Object.freeze({ ...result, more: result.more || others.length > 0 });
 		});
+	}
+	/**
+	 * Removes stored objects that nothing has referred to for a day, such as a message whose hub was
+	 * killed before it could record it. Each call goes on where the last one ended; `more` is false
+	 * once every object was looked at.
+	 */
+	expireUnreferenced(scope: WorkScope): RawStagingCleanup {
+		return this.#work(scope, (sql) => {
+			const owner = this.#owner(sql),
+				begun = sql.get<{ id: string }>(BEGUN, [owner]);
+			if (begun) return Object.freeze({ ...this.#remove(sql, id(begun.id)), more: true });
+			const rows = sql.all<{ id: string; expiresAt: number; unreferenced: number }>(UNREFERENCED, [
+				owner,
+				this.#settledMs() - UNREFERENCED_MS,
+				this.#searched.expiresAt,
+				this.#searched.id,
+			]);
+			const lost = rows.filter((row) => row.unreferenced === 1);
+			if (lost.length === 0) {
+				const last = rows.length < SEARCH_BATCH ? undefined : rows.at(-1);
+				this.#searched = last ?? SEARCH_START;
+				return Object.freeze({ ...NOTHING, more: last !== undefined });
+			}
+			let deletedChunks = 0,
+				deletedObjects = 0;
+			for (const row of lost) {
+				const result = this.#remove(sql, id(row.id), DELETE_BATCH - deletedChunks);
+				deletedChunks += result.deletedChunks;
+				deletedObjects += result.deletedObjects;
+				if (deletedChunks === DELETE_BATCH) break;
+			}
+			return Object.freeze({ deletedChunks, deletedObjects, more: true });
+		});
+	}
+	/** The wall clock without its jumps forward since the start: they make nothing here old. */
+	#settledMs(): number {
+		const wall = integer(this.#clock.wallMs(), 0, MAX_TIME);
+		return Math.floor(Math.min(wall, monotonic(this.#clock.monotonicMs()) + this.#lead));
 	}
 }

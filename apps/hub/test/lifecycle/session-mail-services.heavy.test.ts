@@ -38,11 +38,23 @@ describe("a hub that stops in the middle of a write", () => {
 	afterEach(() => hub.remove());
 
 	/** Closes the hub here, lets another process write into it and kills that process halfway. */
-	async function killedWhileWriting(ref: MetadataAccountRef, writers: number): Promise<void> {
+	async function killedWhileWriting(
+		ref: MetadataAccountRef,
+		writers: number,
+		whole = 0,
+	): Promise<void> {
 		await hub.session.close();
 		const writing = spawn(
 			process.execPath,
-			["--disable-sigusr1", child, hub.folder, nativeBinding, String(writers), JSON.stringify(ref)],
+			[
+				"--disable-sigusr1",
+				child,
+				hub.folder,
+				nativeBinding,
+				String(writers),
+				JSON.stringify(ref),
+				String(whole),
+			],
 			{ env, stdio: "pipe", windowsHide: true, shell: false },
 		);
 		const ended = new Promise<void>((resolve) => writing.once("close", () => resolve()));
@@ -104,6 +116,16 @@ describe("a hub that stops in the middle of a write", () => {
 		const writers = [await mail.openRawWriter(ref), await mail.openRawWriter(ref)];
 		expect(rawRows(hub.session)).toEqual([2, 0, 0]);
 		for (const writer of writers) await writer.abort();
+		expect(rawRows(hub.session)).toEqual([0, 0, 0]);
+	});
+
+	it("drops the whole messages that the killed process never recorded, a day later", async () => {
+		const ref = hub.mailbox();
+		await killedWhileWriting(ref, 1, 2);
+		expect(rawRows(hub.session)[2]).toBe(2);
+		hub.time.wall += 86_400_000 + 60_000;
+		nativeMailServices(hub.session);
+		for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve));
 		expect(rawRows(hub.session)).toEqual([0, 0, 0]);
 	});
 

@@ -8,6 +8,7 @@ import { WorkDatabase, type WorkScope } from "../../src/jobs/database.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import type { JsonMemberWriter } from "../../src/plugins/broker/blob/index.ts";
 import {
+	NativeRawStore,
 	RAW_CONTENT_CHUNK_BYTES,
 	RAW_CONTENT_MAX_BYTES,
 	RawContentError,
@@ -459,42 +460,79 @@ describe("native raw quota and staging expiry", () => {
 		expect(counts()).toEqual([0, 0]);
 	});
 
-	it.each(["wall", "monotonic"] as const)(
-		"refuses a live writer at its exact %s expiry",
-		async (clock) => {
-			const writer = begin({ ttlMs: 1 });
-			await writer.write(new Uint8Array([1]), live());
-			f.clock[clock] += 1;
-			await refused(writer.commit(live()));
-			expect(counts()).toEqual([0, 0]);
+	const NOTHING = { deletedChunks: 0, deletedObjects: 0, more: false };
+	const expire = () => f.database.write((scope) => f.model.expireStaging(scope));
+	/** A new process has the same tables, but none of the earlier writers. */
+	const restart = (): void => {
+		const { clock } = f;
+		f.model = new NativeRawStore(f.database, f.accounts, f.devices, {
+			wallMs: () => clock.wall,
+			monotonicMs: () => clock.monotonic,
+		});
+	};
+
+	it("refuses a live writer at its exact monotonic expiry", async () => {
+		const writer = begin({ ttlMs: 1 });
+		await writer.write(new Uint8Array([1]), live());
+		f.clock.monotonic += 1;
+		await refused(writer.commit(live()));
+		expect(counts()).toEqual([0, 0]);
+	});
+
+	it.each([-900_000, -5, 60_000, 3_600_000])(
+		"keeps an open writer whose wall clock jumps by %i ms",
+		async (jump) => {
+			const bytes = new Uint8Array(RAW_CONTENT_CHUNK_BYTES + 1).fill(1);
+			const writer = begin();
+			await writer.write(bytes, live());
+			f.clock.wall += jump;
+			expect(expire()).toEqual(NOTHING);
+			await writer.write(bytes, live());
+			expect(expire()).toEqual(NOTHING);
+			const blob = await writer.commit(live());
+			expect(readAll(f, blob)).toEqual(new Uint8Array(2 * bytes.length).fill(1));
 		},
 	);
+
+	it("removes what nobody writes any more, beside open writers with the same dates", async () => {
+		const { id: accountId, pluginInstanceId } = f.database.write((scope) => {
+			const account = f.email();
+			f.accounts.create(scope, account);
+			return account;
+		});
+		const before = begin();
+		restart();
+		const open = [begin(), begin(undefined, f.ref({ accountId, pluginInstanceId }))];
+		f.clock.wall += 60_000;
+		expect(expire()).toEqual({ deletedChunks: 0, deletedObjects: 1, more: false });
+		await refused(before.commit(live()));
+		for (const writer of open) await writer.commit(live());
+		expect([counts(), committed()]).toEqual([[2, 0], 2]);
+	});
 
 	it("expires an abandoned large stage in at most 64 chunks per native transaction", async () => {
 		const writer = begin({ ttlMs: 1 });
 		await writer.write(new Uint8Array(RAW_CONTENT_CHUNK_BYTES * 65).fill(1), live());
 		expect(counts()).toEqual([1, 65]);
 		f.clock.wall += 1;
-		const first = f.database.write((scope) => f.model.expireStaging(scope));
+		f.clock.monotonic += 1;
+		const first = expire();
 		expect(first).toEqual({ deletedChunks: 64, deletedObjects: 0, more: true });
 		expect(counts()).toEqual([1, 1]);
-		const last = f.database.write((scope) => f.model.expireStaging(scope));
+		const last = expire();
 		expect(last).toEqual({ deletedChunks: 1, deletedObjects: 1, more: false });
 		expect(counts()).toEqual([0, 0]);
 		await refused(writer.commit(live()));
 		expect(counts()).toEqual([0, 0]);
 	});
 
-	it("expires a stage from after a clock that was set back, and keeps a current one", async () => {
+	it("expires an earlier process's stage from after a clock that was set back, and keeps a current one", async () => {
 		f.clock.wall += 3_600_000;
 		const early = begin();
 		f.clock.wall -= 3_600_000;
+		restart();
 		const current = begin();
-		expect(f.database.write((scope) => f.model.expireStaging(scope))).toEqual({
-			deletedChunks: 0,
-			deletedObjects: 1,
-			more: false,
-		});
+		expect(expire()).toEqual({ deletedChunks: 0, deletedObjects: 1, more: false });
 		await refused(early.commit(live()));
 		await current.commit(live());
 		expect(counts()).toEqual([1, 0]);
@@ -505,7 +543,7 @@ describe("native raw quota and staging expiry", () => {
 		begin();
 		begin();
 		f.clock.wall -= 3_600_000;
-		const expire = () => f.database.write((scope) => f.model.expireStaging(scope));
+		restart();
 		expect([expire().more, expire().more, expire().deletedObjects]).toEqual([true, false, 0]);
 	});
 
@@ -513,11 +551,7 @@ describe("native raw quota and staging expiry", () => {
 		const blob = await project(f, new Uint8Array([1, 2, 3]), "raw", 4096, { ttlMs: 1 });
 		f.clock.wall += 60_001;
 		f.clock.monotonic += 60_001;
-		expect(f.database.write((scope) => f.model.expireStaging(scope))).toEqual({
-			deletedChunks: 0,
-			deletedObjects: 0,
-			more: false,
-		});
+		expect(expire()).toEqual(NOTHING);
 		expect(readAll(f, blob).byteLength).toBe(3);
 		expect(committed()).toBe(1);
 	});
