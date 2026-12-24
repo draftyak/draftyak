@@ -271,6 +271,7 @@ describe("reviewed static email CSS", () => {
 		"calc(1em - 16px) serif",
 		"calc(14px * (sibling-index() - 1)) serif",
 		"0.01px serif",
+		"1% serif",
 		"1e39px serif",
 		"var(--size) serif;--size:env(x, 0px)",
 		"var(--font);--font:0 a initial",
@@ -287,6 +288,10 @@ describe("reviewed static email CSS", () => {
 	it.each([
 		["14px serif", "SampleVisible", 0],
 		["1em serif", "Visible", 6],
+		["90% serif", "Visible", 6],
+		["larger serif", "Visible", 6],
+		["inherit", "Visible", 6],
+		["var(--missing)", "Visible", 6],
 		["var(--font);--font:14px/-1 serif", "Visible", 6],
 		["var(--font);--font:oblique 95grad 14px serif", "Visible", 6],
 	])("reads line-height:0 and font:%s under a parent of uncertain size", (font, text, hidden) => {
@@ -300,6 +305,18 @@ describe("reviewed static email CSS", () => {
 		const result = cleanHtml(
 			"<span style='font-size:0.5px;font:oblique 1turn 14px serif'><b style='line-height:0;font:1em serif'>Sample</b></span>Visible",
 		);
+		expect(result.text).toBe("Visible");
+		expect(result.removals.hidden).toBe(6);
+	});
+	it.each([
+		"font-size:calc(1px + calc-size(auto, size))",
+		"font-size:calc(1px * container-progress(width, 0px, 100px))",
+		"font-size:calc(1px * media-progress(width, 0px, 100px))",
+		"font-size:calc(inherit(--x, 1px))",
+		"font:14px generic(kai)",
+		"font:-apple-system-body",
+	])("retains a zero size under %s, which a browser drops", (declaration) => {
+		const result = cleanHtml(`<span style='font-size:0;${declaration}'>Sample</span>Visible`);
 		expect(result.text).toBe("Visible");
 		expect(result.removals.hidden).toBe(6);
 	});
