@@ -118,7 +118,9 @@ function describes(review: OperationReview, request: OperationRequest): boolean 
 			review.subject.preset === request.preset
 		);
 	return (
-		review.kind === "account.mode-full" &&
+		(review.kind === "account.connect" ||
+			review.kind === "account.disconnect" ||
+			review.kind === "account.mode-full") &&
 		request.kind === review.kind &&
 		review.subject.account === request.ids[0]
 	);
