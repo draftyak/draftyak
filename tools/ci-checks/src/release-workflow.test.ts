@@ -58,7 +58,7 @@ const suites = {
 const pinned = (action: string): string => `${action}@${actionPins[action]?.[0]}`;
 // One failing suite must not hide the next: every run needs its own approved tag.
 const afterSetup = `\${{ !cancelled() && steps.node.outcome == 'success' }}`;
-// Every job's steps in order, without their names, up to the summary.
+// Every job's steps in order, without their names.
 const jobSteps = [
 	{ uses: pinned("actions/checkout"), with: { "persist-credentials": false } },
 	{
@@ -87,16 +87,29 @@ const jobSteps = [
 		run: suites["release-guard"],
 	},
 	{ id: "packaging", if: afterSetup, run: suites.packaging },
-];
-// The last step. Its script runs for real below, so it isn't compared.
-const summary = {
-	if: afterSetup,
-	env: {
-		BUNDLE_HUB: `\${{ steps.bundle-hub.outcome }}`,
-		RELEASE_GUARD: `\${{ steps.release-guard.outcome }}`,
-		PACKAGING: `\${{ steps.packaging.outcome }}`,
+	{
+		if: afterSetup,
+		env: {
+			BUNDLE_HUB: `\${{ steps.bundle-hub.outcome }}`,
+			RELEASE_GUARD: `\${{ steps.release-guard.outcome }}`,
+			PACKAGING: `\${{ steps.packaging.outcome }}`,
+		},
+		run: [
+			"{",
+			'  echo "### Heavy suites on $RUNNER_OS $RUNNER_ARCH"',
+			"  echo",
+			'  echo "- bundle-hub: $BUNDLE_HUB"',
+			'  echo "- release-guard: $RELEASE_GUARD"',
+			'  echo "- packaging: $PACKAGING"',
+			"  echo",
+			"  echo '```json'",
+			`  sed -n '/{"check":/p' "$RUNNER_TEMP/bundle-hub.log" "$RUNNER_TEMP/release-guard.log"`,
+			"  echo '```'",
+			'} >> "$GITHUB_STEP_SUMMARY"',
+			"",
+		].join("\n"),
 	},
-};
+];
 const publishes =
 	/\b(?:publish|deploy|gh|docker|curl|semantic-release)\b|\bgit (?:push|tag)\b|\brelease (?:create|edit|upload)\b/i;
 
@@ -128,7 +141,7 @@ function broken(text: string): string[] {
 		steps: perJob.every((list) =>
 			isDeepStrictEqual(
 				list.map(({ name: _, ...step }) => step),
-				[...jobSteps, { ...summary, run: list.at(-1)?.run }],
+				jobSteps,
 			),
 		),
 		"no upload": steps.every((step) => !/upload|artifact/i.test(step.uses ?? "")),
@@ -217,6 +230,13 @@ describe("the release workflow", () => {
 			"steps",
 		],
 		["another suite's outcome", "steps.packaging.", "steps.bundle-hub.", "steps"],
+		["a summary without a suite", '            echo "- packaging: $PACKAGING"\n', "", "steps"],
+		[
+			"a summary that pushes",
+			"          {\n",
+			`          git -C "$GITHUB_WORKSPACE" push\n          {\n`,
+			"steps",
+		],
 		["a shell without pipefail", "    shell: bash\n", "    shell: sh\n", "shell"],
 	])("refuses %s", (_name, before, after, rule) => {
 		expect(broken(change(before, after))).toContain(rule);
@@ -233,6 +253,7 @@ describe("the release workflow", () => {
 	])("refuses to run %s, in the summary step too", (command) => {
 		expect(broken(change("pnpm build", command))).toEqual(["steps", "no publishing"]);
 		expect(broken(change("          {\n", `          ${command}\n          {\n`))).toEqual([
+			"steps",
 			"no publishing",
 		]);
 	});
