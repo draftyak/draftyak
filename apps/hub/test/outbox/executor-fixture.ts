@@ -259,6 +259,7 @@ export function startNative(
 			ledger,
 			vault: hub.vault,
 			networkPolicy: { deniedAddresses: [], deniedPorts: [] },
+			clock,
 		}),
 		native = createNativeSender({ ledger, attempts: hub.attempts, transport }),
 		settlement = new TestSettlement(hub),
