@@ -61,6 +61,7 @@ function fixture(
 		missingDeny?: boolean;
 		missingFile?: string;
 		manifest?: Record<string, unknown>;
+		extra?: Record<string, string>;
 	} = {},
 ): { root: string; env: NodeJS.ProcessEnv } {
 	const root = path.join(temporary, `fixture-${++fixtures}`);
@@ -80,6 +81,7 @@ function fixture(
 		),
 		"tools/transport-tests/test/native.heavy.test.ts": "// synthetic required-wrapper fixture\n",
 		"tools/transport-tests/vitest.config.ts": "// synthetic required-wrapper configuration\n",
+		...options.extra,
 	};
 	for (const [file, value] of Object.entries(files))
 		if (file !== options.missingFile) write(root, file, value);
@@ -404,6 +406,27 @@ describe("verify:m1b", () => {
 			expect(passed(outcomes)).toBe(false);
 		},
 	);
+
+	it("checks the desktop app's approved dependencies in place of plain cargo-deny", async () => {
+		const input = fixture({ extra: { "apps/app/src-tauri/Cargo.toml": "[package]\n" } });
+		const database = path.join(input.root, "advisories");
+		const entry = path.join(input.root, "tools/native-dependency-policy/src/finite-policy-ci.ts");
+		const ready = context({
+			...input,
+			env: { ...input.env, DRAFTYAK_NATIVE_POLICY_DATABASE_ROOT: database },
+		});
+		expect(passed(await runAll(m1bProfile().select(steps().all), ready.ctx))).toBe(true);
+		expect(ready.calls.some((call) => phase(call) === "deny")).toBe(false);
+		const policy = ready.calls.findIndex((call) => call.kind === "node");
+		expect(ready.calls[policy]?.args).toEqual([entry]);
+		expect(ready.calls[policy]?.env.DRAFTYAK_NATIVE_POLICY_DATABASE_ROOT).toBe(database);
+		expect(policy).toBeLessThan(ready.calls.findIndex((call) => phase(call) === "clippy"));
+
+		const unprepared = context(input);
+		const outcomes = await runAll(m1bProfile().select(steps().all), unprepared.ctx);
+		expect(outcomes.find(({ name }) => name === "transport")?.outcome.status).toBe("failed");
+		expect(unprepared.calls).toHaveLength(0);
+	});
 
 	it("fails closed when the required wrapper command rejects", async () => {
 		const { ctx, calls } = context(fixture(), undefined, "transport-heavy");
