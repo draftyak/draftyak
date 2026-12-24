@@ -16,6 +16,7 @@ import {
 	canary,
 	cleanupFixtures,
 	deferred,
+	type ExampleValue,
 	example,
 	exampleKind,
 	exampleKinds,
@@ -474,6 +475,74 @@ describe("revocable credential reads", () => {
 		for (const [name, call] of refused) await expect(call(), name).rejects.toThrow(CredentialError);
 		expect(calls).toBe(0);
 	});
+	it("gives its callback a signal that only a destroy aborts", async () => {
+		const { f } = await clocked(),
+			owner = example(),
+			reference = f.create(owner, exampleValue()),
+			replacement = exampleValue(),
+			vault = f.open(),
+			caller = new AbortController(),
+			entered = deferred<AbortSignal>();
+		// Like a call to a provider that never answers: only its signal ends it.
+		const hanging = vault.withRevocableCredential(
+			reference,
+			owner,
+			{ signal: caller.signal },
+			(_, state, signal) =>
+				new Promise<string>((resolve) => {
+					entered.resolve(signal);
+					signal.addEventListener("abort", () => resolve(`DYTEST ended ${state}`), { once: true });
+				}),
+		);
+		const signal = await entered.promise;
+		expect(signal).toBeInstanceOf(AbortSignal);
+		let settled = false;
+		const next = read(f.vault, reference, owner).finally(() => {
+			settled = true;
+		});
+		caller.abort();
+		f.store.write((tx) => f.vault.replaceInTransaction(tx, reference, owner, replacement));
+		await turn();
+		expect(signal.aborted).toBe(false);
+		expect(settled).toBe(false);
+		vault.destroy();
+		expect(signal.aborted).toBe(true);
+		await expect(hanging).resolves.toBe("DYTEST ended active");
+		await expect(next).resolves.toEqual({ value: replacement, state: "active" });
+	});
+	it("has a drain abort its running callback's signal and wait until the callback settles", async () => {
+		const { f } = await clocked(),
+			owner = example(),
+			reference = f.create(owner, exampleValue()),
+			entered = deferred<AbortSignal>(),
+			aborted = deferred<void>(),
+			release = deferred<void>(),
+			order: string[] = [];
+		const running = f.vault.withRevocableCredential(
+			reference,
+			owner,
+			{ signal: live() },
+			async (_, __, signal) => {
+				entered.resolve(signal);
+				signal.addEventListener("abort", () => aborted.resolve(), { once: true });
+				await aborted.promise;
+				order.push("aborted");
+				await release.promise;
+				order.push("settled");
+				return "DYTEST done";
+			},
+		);
+		expect(await entered.promise).toBeInstanceOf(AbortSignal);
+		const draining = f.vault.drain().then(() => {
+			order.push("drained");
+		});
+		await turn();
+		expect(order).toEqual(["aborted"]);
+		release.resolve();
+		await draining;
+		expect(order).toEqual(["aborted", "settled", "drained"]);
+		await expect(running).resolves.toBe("DYTEST done");
+	});
 	it("turns a callback failure into CredentialError", async () => {
 		const { f } = await clocked(),
 			owner = example(),
@@ -553,6 +622,71 @@ describe("refresh currentness", () => {
 			checked = true;
 		});
 		expect(checked).toBe(true);
+	});
+	it("refuses when the provider answers after the adapter gave up", async () => {
+		const time = fakeClock(),
+			f = await vaultFixture({ clock: time.clock, credentialKinds: exampleKinds().kinds }),
+			owner = example(),
+			reference = f.create(owner, exampleValue(time.state.wall)),
+			started = deferred<CredentialUse>(),
+			answer = deferred<CredentialValue>();
+		const reading = f.vault
+			.withCredential(
+				reference,
+				owner,
+				{
+					requestClass: "read",
+					refresh: async (_, context) => {
+						started.resolve(context);
+						const limit = time.clock.after(10_000, context.signal).then(() => {
+							throw new Error(canary());
+						});
+						return await Promise.race([answer.promise, limit]);
+					},
+				},
+				() => "unsafe",
+			)
+			.catch((error: unknown) => error);
+		const context = await started.promise,
+			saving = answer.promise.then(check(f, context));
+		expect(check(f, context)).not.toThrow();
+		time.advance(10_000);
+		expect(await reading).toBeInstanceOf(CredentialError);
+		// The row alone still looks like the running refresh.
+		expect(f.row(reference)).toMatchObject({
+			status: "refreshing",
+			generation: context.generation,
+		});
+		time.advance(2_000);
+		answer.resolve(exampleValue(time.state.wall + 60 * MINUTE));
+		await expect(saving).rejects.toThrow(CredentialError);
+		expect(context.signal.aborted).toBe(true);
+	});
+	it("refuses once the vault has refused the refreshed value", async () => {
+		const { f, state } = await clocked(),
+			owner = example(),
+			reference = f.create(owner, exampleValue(state.wall));
+		let context: CredentialUse | undefined;
+		await expect(
+			f.vault.withCredential(
+				reference,
+				owner,
+				{
+					requestClass: "read",
+					refresh: async (_, current) => {
+						context = current;
+						check(f, current)();
+						return exampleValue(state.wall);
+					},
+				},
+				() => "unsafe",
+			),
+		).rejects.toThrow(CredentialError);
+		expect(f.row(reference)).toMatchObject({
+			status: "refreshing",
+			generation: context?.generation,
+		});
+		expect(check(f, context)).toThrow(CredentialError);
 	});
 	it("refuses a forged context, a foreign transaction or a locked vault", async () => {
 		const { f, state } = await clocked(),
@@ -678,21 +812,15 @@ describe("refresh start", () => {
 				kinds = new CredentialKindRegistry();
 			let armed = false,
 				dueCalls = 0,
-				serialized = 0;
+				parses = 0;
 			// A due read opens the value with parse and reads its refresh time, then checks the caller's
-			// signal before it seals the value or reads the refresh time again.
+			// signal before it seals the value, which parses it again, or reads the refresh time again.
 			kinds.registerCredentialKind("example-kind", {
 				...registration,
 				parse: (value) => {
+					if (armed) parses++;
 					if (armed && member === "parse") caller.abort();
-					const parsed = registration.parse(value) as object;
-					return Object.freeze({
-						...parsed,
-						toJSON: () => {
-							if (armed) serialized++;
-							return parsed;
-						},
-					});
+					return registration.parse(value);
 				},
 				refreshDueAt: (value) => {
 					if (armed) dueCalls++;
@@ -734,12 +862,16 @@ describe("refresh start", () => {
 			expect(calls).toBe(0);
 			expect(uses).toBe(0);
 			expect(dueCalls).toBe(1);
-			expect(serialized).toBe(0);
+			expect(parses).toBe(1);
 			expect(f.row(reference)).toMatchObject({ status: "active", generation: 1 });
 			expect(f.actions()).toHaveLength(audited);
 		},
 	);
-	it.each(["refreshDueAt's second call", "the parsed value's toJSON"] as const)(
+	it.each([
+		"refreshDueAt's second call",
+		"parse's second call",
+		"a getter of the parsed value",
+	] as const)(
 		"does not start the refresh or end a use when %s aborts the caller's signal",
 		async (route) => {
 			const time = fakeClock(),
@@ -747,19 +879,21 @@ describe("refresh start", () => {
 				{ registration } = exampleKind(),
 				kinds = new CredentialKindRegistry();
 			let armed = false,
-				dueCalls = 0;
+				dueCalls = 0,
+				parses = 0;
 			// Once a due read has checked the caller's signal, it still seals the value it keeps, which
-			// runs the value's toJSON, and reads the refresh time a second time.
+			// runs the value's getters and parse again, and reads the refresh time a second time.
 			kinds.registerCredentialKind("example-kind", {
 				...registration,
 				parse: (value) => {
-					const parsed = registration.parse(value) as object;
-					if (route !== "the parsed value's toJSON") return parsed;
+					if (armed && route === "parse's second call" && ++parses === 2) caller.abort();
+					const parsed = registration.parse(value) as ExampleValue;
+					if (route !== "a getter of the parsed value") return parsed;
 					return Object.freeze({
-						...parsed,
-						toJSON: () => {
+						dueAt: parsed.dueAt,
+						get secret() {
 							if (armed) caller.abort();
-							return parsed;
+							return parsed.secret;
 						},
 					});
 				},

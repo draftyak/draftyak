@@ -148,15 +148,14 @@ describe("registered credential kinds", () => {
 		const time = fakeClock(),
 			{ registration } = exampleKind(),
 			kinds = new CredentialKindRegistry();
-		let dated = false;
-		// Once dated, the answer holds a Date. JSON makes text of it, which the same parse refuses.
+		let widened = false;
+		// Once widened, the answer has a third member. JSON keeps it, but the same parse refuses it.
 		kinds.registerCredentialKind("example-kind", {
 			...registration,
 			parse: (value) => {
 				const parsed = registration.parse(value) as ExampleValue;
-				return dated ? { ...parsed, dueAt: new Date(parsed.dueAt as number) } : parsed;
+				return widened ? { ...parsed, extra: true } : parsed;
 			},
-			refreshDueAt: (value) => Number((value as ExampleValue).dueAt),
 		});
 		const f = await vaultFixture({ clock: time.clock, credentialKinds: kinds }),
 			owner = example(),
@@ -174,13 +173,13 @@ describe("registered credential kinds", () => {
 					requestClass: "read",
 					refresh: async () => {
 						calls++;
-						dated = true;
+						widened = true;
 						return rotated;
 					},
 				},
 				() => "unsafe",
 			);
-		dated = true;
+		widened = true;
 		expect(() => f.create(example(), rotated), "create").toThrow(CredentialError);
 		expect(
 			() => f.store.write((tx) => f.vault.replaceInTransaction(tx, reference, owner, rotated)),
@@ -192,12 +191,147 @@ describe("registered credential kinds", () => {
 		expect(count(f)).toBe(1);
 		expect(f.row(reference)).toEqual(row);
 		expect(f.actions()).toHaveLength(audited);
-		dated = false;
+		widened = false;
 		await expect(read(), "the refreshed value").rejects.toThrow(CredentialError);
 		expect(calls).toBe(1);
 		expect(keptValue(f, reference, owner)).toEqual(current);
 		expect(f.actions().map(({ action }) => action)).not.toContain("credential.refreshed");
 	});
+	it("writes no value that JSON would not give back whole", async () => {
+		const kinds = new CredentialKindRegistry(),
+			given = exampleValue(),
+			secret = canary();
+		// parse takes back anything, so only the vault's own comparison can refuse these answers.
+		let answer: unknown = { secret };
+		kinds.registerCredentialKind("other-kind", {
+			ownerKind: "provider",
+			profiles: ["messages-api-v1"],
+			parse: (value) => (value === given ? answer : value),
+			refreshDueAt: () => null,
+			token: unused,
+		});
+		const f = await vaultFixture({ credentialKinds: kinds }),
+			owner = example(newId(), "other-kind"),
+			reference = f.create(owner, given),
+			row = f.row(reference),
+			audited = f.actions().length;
+		class Holder {
+			readonly secret = secret;
+		}
+		const refused: [string, unknown][] = [
+			["NaN", { secret, dueAt: Number.NaN }],
+			["infinity", { secret, dueAt: Number.POSITIVE_INFINITY }],
+			["an undefined member", { secret, scope: undefined }],
+			["a deeper undefined member", { secret, grants: [{ scope: undefined }] }],
+			["an undefined item", { secret, scopes: [undefined] }],
+			["a hole in an array", { secret, scopes: new Array(1) }],
+			["a named member of an array", { secret, scopes: Object.assign(["mail"], { extra: 1 }) }],
+			["a hidden member", Object.defineProperty({}, "secret", { value: secret })],
+			["a symbol-keyed member", { secret, [Symbol("DYTEST")]: 1 }],
+			["a method", { secret, open: () => secret }],
+			["a toJSON method", { secret, toJSON: () => ({ secret }) }],
+			["a Date", { secret, dueAt: new Date(0) }],
+			["a Map", { secret, scopes: new Map([["mail", true]]) }],
+			["bytes", { secret: Buffer.from(secret) }],
+			["a boxed string", { secret: Object(secret) }],
+			["a class instance", new Holder()],
+		];
+		for (const [name, candidate] of refused) {
+			answer = candidate;
+			expect(() => f.create(owner, given), name).toThrow(CredentialError);
+			expect(
+				() => f.store.write((tx) => f.vault.replaceInTransaction(tx, reference, owner, given)),
+				name,
+			).toThrow(CredentialError);
+			expect(count(f)).toBe(1);
+			expect(f.row(reference)).toEqual(row);
+			expect(f.actions()).toHaveLength(audited);
+		}
+		const plain = {
+			secret,
+			dueAt: 0,
+			"": [null, false, -1.5e-7, 1e21, [], {}],
+			text: `${String.fromCharCode(0xd800, 0x2028)}"`,
+		};
+		// JSON writes -0 as 0. That is accepted on purpose: no comparison of a time tells them apart.
+		const accepted: [string, unknown, unknown][] = [
+			["plain data", plain, plain],
+			["an object without a prototype", Object.assign(Object.create(null), { secret }), { secret }],
+			["-0", { secret, dueAt: -0 }, { secret, dueAt: 0 }],
+		];
+		for (const [name, candidate, stored] of accepted) {
+			answer = candidate;
+			await expect(
+				f.vault.withCredential(
+					f.create(owner, given),
+					owner,
+					{ requestClass: "read" },
+					(current) => current,
+				),
+				name,
+			).resolves.toEqual(stored);
+		}
+	});
+	it("refuses a refresh time that JSON would turn into never", async () => {
+		const { kinds } = exampleKinds(),
+			f = await vaultFixture({ credentialKinds: kinds }),
+			owner = example(),
+			reference = f.create(owner, exampleValue(later())),
+			row = f.row(reference);
+		expect(() => f.create(example(), exampleValue(Number.NaN))).toThrow(CredentialError);
+		expect(() =>
+			f.store.write((tx) =>
+				f.vault.replaceInTransaction(tx, reference, owner, exampleValue(Number.NaN)),
+			),
+		).toThrow(CredentialError);
+		expect(count(f)).toBe(1);
+		expect(f.row(reference)).toEqual(row);
+	});
+	it.each(["refuses", "takes"] as const)(
+		"still holds the earlier value after a refresh whose answer JSON cuts and a read %s",
+		async (strict) => {
+			const time = fakeClock(),
+				{ registration } = exampleKind(),
+				kinds = new CredentialKindRegistry();
+			// A scope may be undefined, and JSON drops it then. Only a strict parse misses it on a read.
+			kinds.registerCredentialKind("example-kind", {
+				...registration,
+				parse: (value) => {
+					const { scope, ...rest } = value as unknown as ExampleValue & { scope?: string };
+					if (strict === "refuses" && !Object.hasOwn(value as object, "scope"))
+						throw new Error("DYTEST refused value");
+					return { ...(registration.parse(rest) as ExampleValue), scope };
+				},
+			});
+			const f = await vaultFixture({ clock: time.clock, credentialKinds: kinds }),
+				owner = example(),
+				scoped = (dueAt: number, scope?: string) =>
+					({ ...exampleValue(dueAt), scope }) as unknown as CredentialValue,
+				current = scoped(time.state.wall, "mail"),
+				reference = f.create(owner, current);
+			await expect(
+				f.vault.withCredential(
+					reference,
+					owner,
+					{
+						requestClass: "read",
+						refresh: async () => scoped(time.state.wall + 60 * MINUTE),
+					},
+					() => "unsafe",
+				),
+			).rejects.toThrow(CredentialError);
+			expect(f.actions().map(({ action }) => action)).not.toContain("credential.refreshed");
+			expect(keptValue(f, reference, owner)).toEqual(current);
+			await expect(
+				f.vault.withRevocableCredential(
+					reference,
+					owner,
+					{ signal: new AbortController().signal },
+					async (value, state) => ({ value, state }),
+				),
+			).resolves.toEqual({ value: current, state: "kept" });
+		},
+	);
 	it("refuses a stored value its registration's parse now refuses", async () => {
 		const { kinds, state } = exampleKinds(),
 			f = await vaultFixture({ credentialKinds: kinds }),
@@ -244,7 +378,7 @@ describe("registered credential kinds", () => {
 		f.create(example(), exampleValue());
 		expect(count(f)).toBe(1);
 	});
-	it("refuses use and reads of an unregistered kind's row but still answers that it exists", async () => {
+	it("refuses use, reads and replacement of an unregistered kind's row but still answers that it exists", async () => {
 		const { kinds } = exampleKinds(),
 			f = await vaultFixture({ credentialKinds: kinds }),
 			owner = example(),
@@ -266,11 +400,6 @@ describe("registered credential kinds", () => {
 				() =>
 					f.store.write((tx) => bare.replaceInTransaction(tx, reference, owner, exampleValue())),
 			],
-			[
-				"invalidate",
-				() => f.store.write((tx) => bare.invalidateInTransaction(tx, reference, owner, "revoke")),
-			],
-			["purge", () => f.store.write((tx) => bare.purgeInTransaction(tx, reference, owner))],
 		];
 		for (const [name, call] of calls) expect(call, name).toThrow(CredentialError);
 		let uses = 0;
@@ -298,6 +427,88 @@ describe("registered credential kinds", () => {
 			),
 		).toBe(1);
 		expect(f.row(reference)).toBeUndefined();
+	});
+	it.each([
+		["revoke", "revoked"],
+		["disconnect", "disconnected"],
+		["delete", "deleted"],
+	] as const)(
+		"lets a %s without the kind's registration end the credential for good",
+		async (reason, status) => {
+			const f = await vaultFixture({ credentialKinds: exampleKinds().kinds }),
+				owner = example(),
+				device = { kind: "device", id: newId() } as const,
+				reference = f.create(owner, exampleValue()),
+				kept = f.create(owner, exampleValue()),
+				late = new CredentialKindRegistry(),
+				vault = f.open(f.store, undefined, late),
+				started = deferred<CredentialUse>(),
+				gate = deferred<void>();
+			const running = f.vault
+				.withCredential(reference, owner, { requestClass: "read" }, async (_, context) => {
+					started.resolve(context);
+					await gate.promise;
+					return "late";
+				})
+				.catch((error: unknown) => error);
+			const { signal } = await started.promise;
+			f.store.write((tx) => vault.invalidateInTransaction(tx, reference, owner, reason, device));
+			expect(signal.aborted).toBe(true);
+			expect(await running).toBeInstanceOf(CredentialError);
+			gate.resolve();
+			expect(f.row(reference)).toMatchObject({ status, generation: 2, value: null });
+			expect(f.actions().at(-1)).toMatchObject({
+				action: `credential.${status}`,
+				actor_kind: "device",
+				actor_id: device.id,
+				refs: JSON.stringify({ credential: reference, provider: owner.ownerId }),
+			});
+			// The registration comes back, but not the credential that ended without it.
+			late.registerCredentialKind("example-kind", exampleKind().registration);
+			const read = (target: string) =>
+				vault.withCredential(target, owner, { requestClass: "read" }, () => "used");
+			await expect(read(reference)).rejects.toThrow(CredentialError);
+			await expect(read(kept)).resolves.toBe("used");
+		},
+	);
+	it("purges an unregistered kind's row in every status and only under its own binding", async () => {
+		const f = await vaultFixture({ credentialKinds: exampleKinds().kinds }),
+			owner = example(),
+			bare = f.open(f.store, undefined, null),
+			references = (["active", "revoke", "disconnect", "delete"] as const).map((change) => {
+				const reference = f.create(owner, exampleValue());
+				if (change !== "active")
+					f.store.write((tx) => f.vault.invalidateInTransaction(tx, reference, owner, change));
+				return reference;
+			}),
+			[first] = references as [string],
+			row = f.row(first);
+		const wrong: [string, unknown][] = [
+			["another owner", example()],
+			["another kind", example(owner.ownerId, "other-kind")],
+			["an account owner", { ...owner, ownerKind: "account" }],
+			["a malformed kind", { ...owner, kind: "Example" }],
+		];
+		for (const [name, binding] of wrong) {
+			expect(
+				() =>
+					f.store.write((tx) =>
+						bare.invalidateInTransaction(tx, first, binding as CredentialBinding, "revoke"),
+					),
+				name,
+			).toThrow(CredentialError);
+			expect(
+				() =>
+					f.store.write((tx) => bare.purgeInTransaction(tx, first, binding as CredentialBinding)),
+				name,
+			).toThrow(CredentialError);
+		}
+		expect(f.row(first)).toEqual(row);
+		for (const reference of references) {
+			f.store.write((tx) => bare.purgeInTransaction(tx, reference, owner));
+			expect(f.row(reference)).toBeUndefined();
+			expect(f.actions().at(-1)?.action).toBe("credential.purged");
+		}
 	});
 	it("sees a kind registered after the vault was built", async () => {
 		const kinds = new CredentialKindRegistry(),

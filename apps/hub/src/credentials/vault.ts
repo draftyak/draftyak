@@ -366,6 +366,22 @@ function answered<T>(answer: T): T {
 	}
 	return answer;
 }
+// Whether JSON gives a value back whole. Own keys are compared, so a member that JSON drops counts,
+// be it undefined, hidden or symbol-keyed. Only -0 may come back changed: 0 is the same number.
+function keptByJson(value: unknown, read: unknown): boolean {
+	if (typeof value !== "object" || typeof read !== "object" || !value || !read)
+		return value === read;
+	const keys = Reflect.ownKeys(value),
+		prototype = Object.getPrototypeOf(value);
+	return (
+		(prototype === null || prototype === Object.getPrototypeOf(read)) &&
+		keys.length === Reflect.ownKeys(read).length &&
+		keys.every(
+			(key) =>
+				Object.hasOwn(read, key) && keptByJson(Reflect.get(value, key), Reflect.get(read, key)),
+		)
+	);
+}
 // A fixed label and the canonical binding keep these tags apart from other uses of the subkey.
 const sealingContext = (reference: string, owner: CredentialBinding, generation: number): Buffer =>
 	Buffer.from(
@@ -500,8 +516,10 @@ export class CredentialVault {
 			const text = JSON.stringify(value);
 			plain = Buffer.from(text, "utf8");
 			if (plain.length > MAX_VALUE_BYTES) throw unavailable();
-			// A read opens this text, not the value, so refuse now what a read would refuse.
-			this.#value(JSON.parse(text), owner);
+			// A read opens this text, not the value, so refuse now what a read would lose or refuse.
+			const read: unknown = JSON.parse(text);
+			if (!keptByJson(value, read)) throw unavailable();
+			this.#value(read, owner);
 			const nonce = randomBytes(12);
 			const cipher = createCipheriv("aes-256-gcm", key, nonce, { authTagLength: 16 });
 			cipher.setAAD(sealingContext(reference, owner, generation));
@@ -735,6 +753,7 @@ export class CredentialVault {
 			throw unavailable();
 		}
 	}
+	/** Ends every use of the credential and drops its value; its kind needs no registration. */
 	invalidateInTransaction(
 		tx: SqlTransaction,
 		reference: string,
@@ -754,7 +773,7 @@ export class CredentialVault {
 							? "deleted"
 							: undefined;
 			if (!status) throw unavailable();
-			this.#invalidate(tx, reference, this.#bind(owner), status, auditActor(actor));
+			this.#invalidate(tx, reference, openBinding(owner), status, auditActor(actor));
 		} catch {
 			throw unavailable();
 		}
@@ -803,7 +822,7 @@ export class CredentialVault {
 			throw unavailable();
 		}
 	}
-	/** Removes the row in any state; pending uses and refreshes of it fail. */
+	/** Removes the row in any state, registered or not; pending uses and refreshes of it fail. */
 	purgeInTransaction(
 		tx: SqlTransaction,
 		reference: string,
@@ -813,7 +832,7 @@ export class CredentialVault {
 		try {
 			this.#unlocked();
 			assertStoreTransaction(this.#store, tx);
-			const bound = this.#bind(owner),
+			const bound = openBinding(owner),
 				by = auditActor(actor),
 				row = saved(tx, reference, bound);
 			this.#abort(reference);
@@ -1125,6 +1144,8 @@ export class CredentialVault {
 			return { value: rotated, generation };
 		} finally {
 			this.#untrack(reference, exchange);
+			// A failed refresh can leave its row refreshing, so its signal is what says that it ended.
+			exchange.abort();
 		}
 	}
 	/** Trusted hub callback only; propagate its signal to network I/O and return brokered results. */
@@ -1198,14 +1219,20 @@ export class CredentialVault {
 	}
 	/**
 	 * Reads what is stored, under the credential's lock and without refreshing: the current value
-	 * ("active"), the value an unfinished refresh kept ("kept"), or null ("none"). The signal ends
-	 * only the wait for the lock; the lock is held until the callback settles.
+	 * ("active"), the value an unfinished refresh kept ("kept"), or null ("none"). The signal in the
+	 * options ends only the wait for the lock; the lock is held until the callback settles. The
+	 * callback's own signal aborts when this vault is destroyed or drained. The vault sets the
+	 * callback no time limit, so it must limit its network calls itself.
 	 */
 	withRevocableCredential<T>(
 		reference: string,
 		owner: CredentialBinding,
 		options: { readonly signal: AbortSignal },
-		use: (value: unknown | null, state: "active" | "kept" | "none") => Promise<T>,
+		use: (
+			value: unknown | null,
+			state: "active" | "kept" | "none",
+			signal: AbortSignal,
+		) => Promise<T>,
 	): Promise<T> {
 		try {
 			if (!this.#masterKey) throw unavailable();
@@ -1218,11 +1245,15 @@ export class CredentialVault {
 		reference: string,
 		owner: CredentialBinding,
 		options: { readonly signal: AbortSignal },
-		use: (value: unknown | null, state: "active" | "kept" | "none") => Promise<T>,
+		use: (
+			value: unknown | null,
+			state: "active" | "kept" | "none",
+			signal: AbortSignal,
+		) => Promise<T>,
 	): Promise<T> {
-		// Never a pending use: a revoke, replacement, purge or restore leaves this wait alone, while
-		// destroy and drain end it.
-		const wait = new AbortController();
+		// Never a pending use: a revoke, replacement, purge or restore leaves this read alone, while
+		// destroy and drain end its wait and abort its callback's signal.
+		const controller = new AbortController();
 		let link: Disposable | undefined;
 		try {
 			this.#unlocked();
@@ -1234,12 +1265,11 @@ export class CredentialVault {
 				signalAborted?.call(signal) !== false
 			)
 				throw unavailable();
-			this.#controllers.add(wait);
-			link = addAbortListener(signal, () => wait.abort());
-			return await this.#serialized(reference, wait.signal, async () => {
+			this.#controllers.add(controller);
+			link = addAbortListener(signal, () => controller.abort());
+			return await this.#serialized(reference, controller.signal, async () => {
 				link?.[Symbol.dispose]();
 				link = undefined;
-				this.#controllers.delete(wait);
 				this.#unlocked();
 				const row = readStore.call(this.#store, (db: SqlReader) =>
 					saved(db, reference, bound),
@@ -1253,18 +1283,18 @@ export class CredentialVault {
 					value = this.#unseal(row.value, reference, bound, row.generation);
 					state = "kept";
 				}
-				return await this.#own(() => use(value, state));
+				return await this.#own(() => use(value, state, controller.signal));
 			});
 		} catch {
 			throw unavailable();
 		} finally {
 			link?.[Symbol.dispose]();
-			this.#controllers.delete(wait);
+			this.#controllers.delete(controller);
 		}
 	}
 	/**
-	 * Drops this facade's master key and aborts its own uses and refresh exchanges. Kept values stay
-	 * sealed and unavailable until authorized replacement; every later call refuses.
+	 * Drops this facade's master key and aborts its own uses, refresh exchanges and revocable reads.
+	 * Kept values stay sealed and unavailable until authorized replacement; every later call refuses.
 	 */
 	destroy(): void {
 		this.#masterKey = undefined;
