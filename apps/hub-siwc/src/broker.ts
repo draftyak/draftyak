@@ -112,6 +112,8 @@ const SPENT = "request: the call's one request is spent";
 const UNREADABLE = "request: can't be read";
 const BEFORE = "request: refused before verification";
 const ENDED = "request: ended after verification";
+/** Reports on a request the guard let through, which the inner broker or the network then ended. */
+export const SIWC_OUTAGES: readonly string[] = Object.freeze([BEFORE, ENDED]);
 const OPERATIONS: readonly unknown[] = [
 	"ai_describe",
 	"ai_models_list",

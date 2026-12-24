@@ -334,6 +334,26 @@ export function auditRows(store: HubStore): AuditRows {
 	});
 }
 
+export interface DenialRow {
+	readonly at: number;
+	readonly actor: { readonly kind: string; readonly id: string | null };
+	readonly refs: unknown;
+}
+/** Each refused plan request in the audit chain, oldest first. */
+export function denialRows(store: HubStore): DenialRow[] {
+	return store.read((db) =>
+		db
+			.all<{ at: number | bigint; kind: string; actor: string | null; refs: string }>(
+				"SELECT at, actor_kind AS kind, actor_id AS actor, refs FROM main.audit_events WHERE action = 'broker.denied.on_demand' ORDER BY seq",
+			)
+			.map(({ at, kind, actor, refs }) => ({
+				at: Number(at),
+				actor: { kind, id: actor },
+				refs: JSON.parse(refs) as unknown,
+			})),
+	);
+}
+
 export interface WatchedOutput {
 	text(): string[];
 	restore(): void;

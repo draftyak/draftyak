@@ -20,6 +20,7 @@ import type {
 import type { SiwcAuthBase, SiwcNetwork } from "./auth-host.ts";
 import {
 	createSiwcBroker,
+	SIWC_OUTAGES,
 	type SiwcAudit,
 	type SiwcBroker,
 	type SiwcBrokerHub,
@@ -202,7 +203,7 @@ export async function composeSiwc(
 	hooks: SiwcComposeHooks,
 ): Promise<SiwcComposition> {
 	const input = checked(ports, hooks);
-	const { store, audit, vault, clock, auth, refusal, refreshFailure } = input;
+	const { store, audit, vault, clock, auth, newId, refusal, refreshFailure } = input;
 	if (stores.has(store)) throw refused();
 	stores.add(store);
 	let credentials: SiwcCredentials | undefined;
@@ -215,7 +216,21 @@ export async function composeSiwc(
 		await store.migrate("siwc");
 		const gate = createSiwcInstanceGate();
 		const instances = siwcSignInInstances((instance) => input.instances.describe(instance));
-		const parts = siwcPlanParts(input.broker, () => undefined);
+		// The row names the instance alone, or nobody when no hub call was running.
+		const denied: SiwcAudit = ({ instance, problems }) => {
+			if (problems.some((problem) => SIWC_OUTAGES.includes(problem))) return;
+			const at = Reflect.apply(input.wallMs, clock, []);
+			store.write((tx) =>
+				audit.append(tx, {
+					id: newId(at),
+					at,
+					action: "broker.denied.on_demand",
+					actor: instance === null ? { kind: "hub", id: null } : { kind: "plugin", id: instance },
+					refs: instance === null ? {} : { instance },
+				}),
+			);
+		};
+		const parts = siwcPlanParts(input.broker, denied);
 		const recorded: Recorded[] = [];
 		const recording: SiwcCredentialHooks = Object.freeze({
 			registerCredentialKind(kind: string, registration: SiwcKindRegistration): void {

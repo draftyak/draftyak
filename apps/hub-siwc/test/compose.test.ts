@@ -100,6 +100,7 @@ import {
 	auditRows,
 	CONTEXT_KEYS,
 	type ComposeSeam,
+	denialRows,
 	network,
 	openComposedHub,
 	openComposeSeam,
@@ -4348,7 +4349,7 @@ describe("the composition", () => {
 				"import type ../../hub/src/credentials/registry.ts {CredentialKindRegistry>CredentialKindRegistry:type,CredentialRefusal>CredentialRefusal:type}",
 				"import type ./auth-host.ts {SiwcAuthBase>SiwcAuthBase:type,SiwcNetwork>SiwcNetwork:type}",
 				"import type @draftyak/hub {AdminOpHandler>AdminOpHandler:type,AdminOpRegistry>AdminOpRegistry:type,AiProfileRegistration>AiProfileRegistration:type,AiProfileRegistry>AiProfileRegistry:type,AuditChain>AuditChain:type,CredentialRefreshError>CredentialRefreshError:type,CredentialVault>CredentialVault:type,EgressPolicy>EgressPolicy:type,HubStore>HubStore:type,ProviderHttpBroker>ProviderHttpBroker:type,TimerClock>TimerClock:type}",
-				"import value ./broker.ts {SiwcAudit>SiwcAudit:type,SiwcBroker>SiwcBroker:type,SiwcBrokerHub>SiwcBrokerHub:type,SiwcPlanBroker>SiwcPlanBroker:type,createSiwcBroker>createSiwcBroker:value}",
+				"import value ./broker.ts {SIWC_OUTAGES>SIWC_OUTAGES:value,SiwcAudit>SiwcAudit:type,SiwcBroker>SiwcBroker:type,SiwcBrokerHub>SiwcBrokerHub:type,SiwcPlanBroker>SiwcPlanBroker:type,createSiwcBroker>createSiwcBroker:value}",
 				"import value ./credential.ts {SiwcCredentialDeps>SiwcCredentialDeps:type,SiwcCredentialHooks>SiwcCredentialHooks:type,SiwcCredentials>SiwcCredentials:type,SiwcKindRegistration>SiwcKindRegistration:type,SiwcVaultPort>SiwcVaultPort:type,composeSiwcCredentials>composeSiwcCredentials:value}",
 				"import value ./instance-gate.ts {SiwcInstanceInfo>SiwcInstanceInfo:type,SiwcInstances>SiwcInstances:type,createSiwcInstanceGate>createSiwcInstanceGate:value}",
 				"import value ./registration.ts {siwcNamespace>siwcNamespace:value}",
@@ -4394,6 +4395,8 @@ describe("the composition", () => {
 				"Reflect.apply call",
 				"Reflect.get call",
 				"Reflect.ownKeys call",
+				"SIWC_OUTAGES member:includes",
+				"SIWC_OUTAGES.includes call",
 				"String call",
 				"Symbol member:for",
 				"Symbol.for call",
@@ -6606,7 +6609,7 @@ describe("the composition", () => {
 		}
 	});
 
-	it("The composition records no denial yet", async () => {
+	it("records each refused request by its instance alone, and no request an outage ended", async () => {
 		listen();
 		const seam = await openComposedHub();
 		try {
@@ -6615,9 +6618,23 @@ describe("the composition", () => {
 			const signal = new AbortController().signal;
 			const { candidate, binding } = planRequest();
 			const native = nativeBinding();
-			const start = auditRows(seam.store);
+			const held = seam.brokerVault();
+			const real = createProviderHttpBroker({
+				registry: composition.registry,
+				vault: held.vault,
+				networkPolicy: { deniedAddresses: [], deniedPorts: [] },
+			});
+			const keyed = Object.freeze({
+				ownerKind: "provider",
+				ownerId: plan,
+				kind: "provider-key",
+			}) as CredentialBinding;
+			const unknown = Object.freeze(Object.create(null)) as SiwcCall;
+			const begin = (instance: string) =>
+				composition.beginCall({ instance, operation: "ai_draft_generate", signal });
 			const kept: unknown[] = [];
-			const unchanged = async (label: string, work: () => unknown) => {
+			const attempt = async (label: string, work: () => unknown) => {
+				const [all, denied] = [auditRows(seam.store).count, denialRows(seam.store).length];
 				const outcome = await Promise.resolve()
 					.then(work)
 					.then(
@@ -6627,72 +6644,186 @@ describe("the composition", () => {
 								? "refused"
 								: "thrown",
 					);
-				kept.push({ label, outcome, chain: auditRows(seam.store) });
+				const rows = denialRows(seam.store).slice(denied);
+				kept.push({
+					label,
+					outcome,
+					rows,
+					others: auditRows(seam.store).count - all - rows.length,
+				});
 			};
 			const sent: unknown[][] = [];
 			const guarded = composition.wrap(recordingBroker(sent, []));
 			const send = (call: SiwcCall, owner: string) =>
 				guarded.execute(call, candidate, native, REFERENCE, siwcBinding(owner), signal);
-			const call = composition.beginCall({
-				instance: plan,
-				operation: "ai_draft_generate",
-				signal,
-			});
-			await unchanged("another instance's binding", () => send(call, seam.instances.apiKey));
+			const call = begin(plan);
+			await attempt("another instance's binding", () => send(call, seam.instances.apiKey));
 			await send(call, plan);
-			await unchanged("a second request", () => send(call, plan));
+			await attempt("a second request", () => send(call, plan));
 			composition.closeCall(call);
-			await unchanged("outside a call", () =>
-				send(Object.freeze(Object.create(null)) as SiwcCall, plan),
+			await attempt("after its call", () => send(call, plan));
+			await attempt("outside any call", () => send(unknown, plan));
+			const net = network();
+			await attempt("without the guard, at verify", () =>
+				net.run(() => real.execute(SIWC_PROFILE, candidate, native, held.reference, keyed, signal)),
 			);
+			await attempt("a verify outside any call", () =>
+				verifyAiRequest(composition.registry, SIWC_PROFILE, candidate, binding),
+			);
+			const built = vi.mocked(createSiwcBroker).mock.results.at(0)?.value as SiwcBroker | undefined;
+			const valid = {
+				...candidate,
+				headers: [...candidate.headers, ["authorization", "Bearer brokered"]],
+				body: new TextEncoder().encode(
+					canonicalize(built?.siwcDraftBody({ model: native.draft.model }, native.draft)),
+				),
+			};
+			const owned = (label: string) => {
+				const running = begin(held.binding.ownerId);
+				return attempt(label, () =>
+					net.run(() =>
+						composition
+							.wrap(real)
+							.execute(running, valid, native, held.reference, held.binding, signal),
+					),
+				).finally(() => composition.closeCall(running));
+			};
+			await owned("a refused connection");
+			real.close();
+			await owned("a closed broker");
+			const at = seam.clock.wallMs();
+			const told = { at, actor: { kind: "plugin", id: plan }, refs: { instance: plan } };
+			const untold = { at, actor: { kind: "hub", id: null }, refs: {} };
+			const left = (label: string, ...rows: unknown[]) => ({
+				label,
+				outcome: "refused",
+				rows,
+				others: 0,
+			});
+			expect({ sent: sent.length, dialed: net.dialed.length, kept }).toEqual({
+				sent: 1,
+				dialed: 1,
+				kept: [
+					left("another instance's binding", told),
+					left("a second request", told),
+					left("after its call", told),
+					left("outside any call", untold),
+					left("without the guard, at verify", untold),
+					left("a verify outside any call", untold),
+					left("a refused connection"),
+					left("a closed broker"),
+				],
+			});
+		} finally {
+			await seam.close();
+		}
+	});
+
+	it("records a plan request to another host or path, or one it can't read, and dials nothing for it", async () => {
+		listen();
+		const seam = await openComposedHub();
+		try {
+			const { composition } = seam;
+			const signal = new AbortController().signal;
+			const native = nativeBinding();
 			const held = seam.brokerVault();
-			const after = auditRows(seam.store);
-			const keyed = Object.freeze({
-				ownerKind: "provider",
-				ownerId: plan,
-				kind: "provider-key",
-			}) as CredentialBinding;
+			const instance = held.binding.ownerId;
 			const real = createProviderHttpBroker({
 				registry: composition.registry,
 				vault: held.vault,
 				networkPolicy: { deniedAddresses: [], deniedPorts: [] },
 			});
-			try {
-				const net = network();
-				await unchanged("outside any call through the guard", () =>
-					net.run(() =>
-						composition
-							.wrap(real)
-							.execute(
-								Object.freeze(Object.create(null)) as SiwcCall,
-								candidate,
-								native,
-								held.reference,
-								keyed,
-								signal,
-							),
-					),
-				);
-				await unchanged("without the guard, at verify", () =>
-					net.run(() =>
-						real.execute(SIWC_PROFILE, candidate, native, held.reference, keyed, signal),
-					),
-				);
-				await unchanged("a verify outside any call", () =>
-					verifyAiRequest(composition.registry, SIWC_PROFILE, candidate, binding),
-				);
-			} finally {
-				real.close();
-			}
-			expect({ sent: sent.length, kept }).toEqual({
-				sent: 1,
+			const guarded = composition.wrap(real);
+			const built = vi.mocked(createSiwcBroker).mock.results.at(0)?.value as SiwcBroker | undefined;
+			const bytes = (text: string) => new TextEncoder().encode(text);
+			const bearer = ["authorization", "Bearer brokered"];
+			const draft = {
+				method: "POST",
+				url: SIWC_RESPONSES_URL,
+				headers: [["content-type", "application/json"], bearer],
+				body: bytes(
+					canonicalize(built?.siwcDraftBody({ model: native.draft.model }, native.draft)),
+				),
+			};
+			const list = {
+				method: "GET",
+				url: SIWC_MODELS_URL,
+				headers: [["accept", "application/json"], bearer],
+			};
+			const kept: unknown[] = [];
+			const net = network();
+			const reads = vaultReads.count;
+			const attempt = async (label: string, request: object, listing = false) => {
+				const [all, denied] = [auditRows(seam.store).count, denialRows(seam.store).length];
+				const names = net.resolved.length;
+				const operation = listing ? "ai_models_list" : "ai_draft_generate";
+				const binding = listing
+					? {
+							operation,
+							configuration: { profile: SIWC_PROFILE, endpoint: "https://api.openai.com/v1" },
+							input: {},
+						}
+					: native;
+				const call = composition.beginCall({ instance, operation, signal });
+				const outcome = await net
+					.run(() => guarded.execute(call, request, binding, held.reference, held.binding, signal))
+					.then(
+						() => "passed",
+						(error: unknown) => (error instanceof ProviderHttpError ? "refused" : "thrown"),
+					);
+				composition.closeCall(call);
+				const rows = denialRows(seam.store).slice(denied);
+				kept.push({
+					label,
+					outcome,
+					rows,
+					others: auditRows(seam.store).count - all - rows.length,
+					resolved: net.resolved.slice(names),
+				});
+			};
+			const elsewhere = "https://api.dytest.example/v1";
+			await attempt("another host", { ...draft, url: `${elsewhere}/responses` });
+			await attempt("another path", { ...draft, url: `${SIWC_RESPONSES_URL}/resp_dytest` });
+			await attempt("another method", { ...draft, method: "DELETE" });
+			await attempt("an added query", { ...draft, url: `${SIWC_RESPONSES_URL}?dytest=1` });
+			await attempt("a repeated header", { ...draft, headers: [...draft.headers, bearer] });
+			await attempt("a body that isn't JSON", { ...draft, body: bytes("dytest") });
+			await attempt("a list from another host", { ...list, url: `${elsewhere}/models` }, true);
+			await attempt("a list by another path", { ...list, url: `${SIWC_MODELS_URL}/dytest` }, true);
+			await attempt("a list by another method", { ...list, method: "POST" }, true);
+			await attempt("a list with a body", { ...list, body: bytes("{}") }, true);
+			real.close();
+			await attempt("a draft at a closed broker", draft);
+			await attempt("a list at a closed broker", list, true);
+			const told = {
+				at: seam.clock.wallMs(),
+				actor: { kind: "plugin", id: instance },
+				refs: { instance },
+			};
+			const left = (label: string, rows: unknown[] = [told], resolved: string[] = []) => ({
+				label,
+				outcome: "refused",
+				rows,
+				others: 0,
+				resolved,
+			});
+			expect({ dialed: net.dialed, reads: vaultReads.count - reads, kept }).toEqual({
+				dialed: [],
+				reads: 0,
 				kept: [
-					{ label: "another instance's binding", outcome: "refused", chain: start },
-					{ label: "a second request", outcome: "refused", chain: start },
-					{ label: "outside a call", outcome: "refused", chain: start },
-					{ label: "outside any call through the guard", outcome: "refused", chain: after },
-					{ label: "without the guard, at verify", outcome: "refused", chain: after },
-					{ label: "a verify outside any call", outcome: "refused", chain: after },
+					left("another host"),
+					left("another path"),
+					left("another method"),
+					left("an added query"),
+					left("a repeated header"),
+					// Only its body is wrong, and the broker looks up the host before it has that read.
+					left("a body that isn't JSON", [told], ["api.openai.com"]),
+					left("a list from another host"),
+					left("a list by another path"),
+					left("a list by another method"),
+					left("a list with a body"),
+					left("a draft at a closed broker", []),
+					left("a list at a closed broker", []),
 				],
 			});
 		} finally {
