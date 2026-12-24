@@ -2,8 +2,8 @@ import { HostNotification } from "@draftyak/protocol/host-channel";
 import type { HostSocket } from "./context.ts";
 import { type HostChannel, HostError } from "./host.ts";
 
-const MAX_MESSAGES = 64;
-const MAX_BYTES = 1_048_576;
+export const MAX_MESSAGES = 64;
+export const MAX_BYTES = 1_048_576;
 interface Message {
 	readonly data: string;
 	readonly bytes: number;
@@ -66,7 +66,7 @@ function socketRouter(host: HostChannel): Router {
 		for (const owner of [...pending]) fail(owner, code);
 	};
 	const notify = (notification: HostNotification): void => {
-		if (notification.method !== "host/ws.message") return;
+		if (notification.method !== "host/ws.message" || notification.listener) return;
 		let message: Extract<HostNotification, { method: "host/ws.message" }>;
 		try {
 			const parsed = HostNotification.parse(notification);
@@ -141,9 +141,17 @@ function socketRouter(host: HostChannel): Router {
 	return router;
 }
 
-export async function openHostSocket(
+export function openHostSocket(
 	host: HostChannel,
 	url: string,
+	signal: AbortSignal,
+): Promise<HostSocket> {
+	return hostSocket(host, (opening) => host.request("host/ws.open", { url }, opening), signal);
+}
+/** A handle on the socket that connect names: one it opens, or one the parent already holds. */
+export async function hostSocket(
+	host: HostChannel,
+	connect: (options: { signal: AbortSignal }) => Promise<{ readonly socketId: string }>,
 	requestedSignal: AbortSignal,
 ): Promise<HostSocket> {
 	let signal: AbortSignal;
@@ -203,7 +211,7 @@ export async function openHostSocket(
 		if (signal.aborted) aborted();
 		check();
 		const requestSignal = AbortSignal.any([signal, stop.signal]);
-		const { socketId: id } = await host.request("host/ws.open", { url }, { signal: requestSignal });
+		const { socketId: id } = await connect({ signal: requestSignal });
 		check();
 		lease.bind(id);
 		return Object.freeze({

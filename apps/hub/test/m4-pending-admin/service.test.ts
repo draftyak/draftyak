@@ -240,6 +240,8 @@ describe("what the device channel refuses", () => {
 			"account.connect": 1,
 			"account.disconnect": 1,
 			"security.device-capabilities": 1,
+			"ai.credential-connect": 1,
+			"ai.credential-disconnect": 1,
 		};
 		for (const kind of kinds)
 			expect(

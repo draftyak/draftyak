@@ -78,9 +78,9 @@ MCP `tools/call`. The SDK captures that value for the call and echoes it as
 `host/fetch.params.lookupPermit`. `LookupPermit` is exactly 32 bytes encoded as
 43 canonical unpadded base64url characters, including zero unused terminal bits.
 Padding, whitespace, alternate alphabets, malformed values and coercion are
-refused. The request envelope remains exactly `jsonrpc`, `id`, `method`, `params`;
-its ID is reply correlation, not lookup authority. The optional fetch member is
-shared by both structural fetch variants; it grants no storage or method permission.
+refused. A lookup adds nothing to the request envelope, whose ID is reply correlation,
+not lookup authority. The optional fetch member is shared by both structural fetch
+variants; it grants no storage or method permission.
 
 A permit identifies a parent grant. Presenting active B's permit selects B's
 admitted native account, policy, four-attempt budget and deadline, regardless of
@@ -184,6 +184,48 @@ runtime/testkit consumers requires this host contract and actual conformance
 evidence. Structural schemas/vectors and SDK tests do not establish native ledger,
 process, cancellation, storage or platform enforcement.
 
+## Listener frames
+
+A `channel_listen` call can leave a listener behind, an authority that outlives the call.
+[listener-v1.md](listener-v1.md) defines it, its lease and its end. A frame that uses a
+listener carries its reference as `listener`, beside `method` and `params`:
+
+| Frame | Sent by | `listener` |
+|---|---|---|
+| requests `host/fetch`, `host/ws.open`, `host/ws.send`, `host/ws.close`, `host/changed` | child | optional |
+| notifications `host/ws.message`, `host/stream.chunk` | parent | present when a listener owns the socket or stream |
+| notification `host/listener.disposition`: `controlId`, `status`, optional `adoptedSocketIds` | parent | required |
+| notification `host/listener.ack`: `controlId`, `status` | child | required |
+
+A malformed reference, or one on any other frame, makes the envelope invalid.
+
+A request without a reference has only the authority of an ordinary call that is still
+running. The parent never works out a listener from a socket ID, a URL, the time of the
+request or the fact that there is only one. It checks a reference against its own record
+of a listener it issued on this channel to this plugin instance:
+
+- An active listener may use all five methods: `host/ws.send` and `host/ws.close` only
+  for sockets it owns, and `host/fetch` only without a `sendTicket`, which belongs to the
+  `channel_send` call it came with. A candidate may open sockets and close those it
+  opened while its call is running, and nothing else: the sockets it is to adopt belong
+  to the predecessor until the commit. Any other use, or an unknown, foreign or ended
+  reference, is `DENIED` before any work starts, so a ticket presented that way isn't
+  burned.
+- The listener's deadline bounds the work besides the request's own timeout. The limit of
+  16 active requests counts it like any other request.
+- The reference never appears in an upstream request.
+
+The parent sends `active` before the first message it labels for an adopted socket.
+Messages for a candidate's own sockets may come before its `active`: the child holds
+them, within its buffer limits, and hands them over only once the listener is active. A
+candidate that gets more than that is given up. The child gives a labelled message or
+chunk to that listener alone and an unlabelled one to an ordinary call alone, and drops
+one whose owner is gone.
+
+An acknowledgement has no ID and no reply, and doesn't count as an active request. The
+parent ignores one that matches no outstanding disposition. A disposition sent by the
+child, or an acknowledgement sent by the parent, closes the channel.
+
 ## Decoded JSON-member blobs
 
 `saveAs: 'blob'` continues to store the complete upstream response unchanged.
@@ -258,15 +300,15 @@ Cancellation does not synthesize a second reply or a local stream notification.
 the frame. A frame is at most 1,048,576 bytes and the smallest `host/ws.message`
 frame (one-character `socketId`, empty `data`) is 80 bytes, so `data` is at most
 1,048,496 characters, counted as Unicode code points like JSON Schema
-`maxLength`. Multi-byte characters, JSON escapes and a longer `socketId` take
-more bytes, so the frame bound decides whether a message fits. `data` may span
-lines: JSON escapes LF and CR, so they never end a frame. The hub never
-truncates or splits a message, and never sends a frame over the bound: when a
-message would not fit in one frame, it closes that WebSocket with status 1009
-(Message Too Big) instead and retires its `socketId`, so later requests naming
-it fail with `DENIED`. A `host/ws.message` that fails the schema or the frame
-bound is refused like any other invalid or overlong frame: the child channel
-closes, taking MCP with it, and its pending requests are rejected.
+`maxLength`. Multi-byte characters, JSON escapes, a longer `socketId` and a
+listener reference take more bytes, so the frame bound decides whether a message
+fits. `data` may span lines: JSON escapes LF and CR, so they never end a frame.
+The hub never truncates or splits a message, and never sends a frame over the
+bound: when a message would not fit in one frame, it closes that WebSocket with
+status 1009 (Message Too Big) instead and retires its `socketId`, so later
+requests naming it fail with `DENIED`. A `host/ws.message` that fails the schema
+or the frame bound is refused like any other invalid or overlong frame: the child
+channel closes, taking MCP with it, and its pending requests are rejected.
 
 Host errors have `{jsonrpc:'2.0', id, error:{code,message,data:{code}}}`. The typed
 `data.code` is one of `DENIED`, `TIMEOUT`, `TOO_LARGE`, `BAD_REQUEST`, `UNSUPPORTED`.

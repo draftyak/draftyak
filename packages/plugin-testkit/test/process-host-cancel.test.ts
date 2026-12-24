@@ -9,6 +9,7 @@ import {
 	HOST_MAX_ACTIVE_REQUESTS,
 	type HostNotification,
 } from "@draftyak/protocol/host-channel";
+import type { ListenerAck, ListenerRef } from "@draftyak/protocol/listener-v1";
 import * as pluginStdio from "@draftyak/protocol/plugin-stdio";
 import { createPluginServer, HostError, memoryHost } from "@draftyak/sdk";
 import { parseJSONRPCMessage, type Transport } from "@modelcontextprotocol/server";
@@ -48,6 +49,7 @@ afterEach(async () => {
 
 interface ParentRequest {
 	readonly signal: AbortSignal;
+	readonly listener: ListenerRef | undefined;
 	resolve(value: unknown): void;
 	reject(error: unknown): void;
 }
@@ -59,33 +61,45 @@ async function fixture(fakeClock = false) {
 	writeFileSync(path.join(source, "entry.mjs"), "export {};\n", { flag: "wx" });
 	const entered = Promise.withResolvers<void>();
 	const finish = Promise.withResolvers<void>();
-	const plugin = channelFixture(async () => {
+	const received: unknown[] = [];
+	const plugin = channelFixture(async (args) => {
+		received.push(args);
 		entered.resolve();
 		await finish.promise;
 		return { finished: true };
 	});
-	// Parent requests are keyed by the fetch URL path or kv key, which carry the child's request ID.
+	// Parent requests are keyed by the URL path or kv key, which carry the child's request ID.
 	const requests = new Map<string, ParentRequest>();
+	const acknowledged: { readonly listener: ListenerRef; readonly ack: ListenerAck }[] = [];
+	const endListeners = vi.fn();
 	let listener: ((notification: HostNotification) => void) | undefined;
+	let closeHost = (): void => {};
 	const host = {
+		listeners: {
+			async acknowledge(from: ListenerRef, ack: ListenerAck) {
+				acknowledged.push({ listener: from, ack });
+			},
+		},
 		request(
-			method: string,
+			_method: string,
 			params: { url?: string; key?: string },
-			options?: { signal?: AbortSignal },
+			options?: { signal?: AbortSignal; listener?: ListenerRef },
 		) {
 			if (!options?.signal) throw new Error("Parent cancellation signal missing");
 			const name =
-				method === "host/fetch" ? new URL(params.url ?? "").pathname.slice(1) : (params.key ?? "");
+				params.url === undefined ? (params.key ?? "") : new URL(params.url).pathname.slice(1);
 			const settle = Promise.withResolvers<unknown>();
 			requests.set(name, {
 				signal: options.signal,
+				listener: options.listener,
 				resolve: settle.resolve,
 				reject: settle.reject,
 			});
 			return settle.promise;
 		},
-		subscribe(next: (notification: HostNotification) => void) {
+		subscribe(next: (notification: HostNotification) => void, onclose: () => void) {
 			listener = next;
+			closeHost = onclose;
 			return () => {
 				listener = undefined;
 			};
@@ -181,6 +195,7 @@ async function fixture(fakeClock = false) {
 		bindProcessPlugin(plugin, { directory: source, entry: "entry.mjs", files: ["entry.mjs"] }),
 		host,
 		{ plugin: "host-cancel-proof", instance: "one" },
+		endListeners,
 	);
 	cleanups.push(async () => {
 		finish.resolve();
@@ -206,6 +221,14 @@ async function fixture(fakeClock = false) {
 		outcome: () => outcome,
 		requests,
 		frames,
+		received,
+		acknowledged,
+		endListeners,
+		kill: child.kill,
+		request: adapter.request,
+		close: adapter.close,
+		endInput: adapter.endInput,
+		closeHost: () => closeHost(),
 		finish: () => finish.resolve(),
 		send(frame: unknown): void {
 			outputs[0].write(`${HOST_FRAME_TAG}${JSON.stringify(frame)}\n`);
@@ -227,6 +250,12 @@ const kvFrame = (id: string) => ({
 	id,
 	method: "host/kv.get",
 	params: { key: id },
+});
+const socketFrame = (id: string) => ({
+	jsonrpc: "2.0",
+	id,
+	method: "host/ws.open",
+	params: { url: `wss://socket.invalid/${id}` },
 });
 const cancelFrame = (requestId: string) => ({
 	jsonrpc: "2.0",
@@ -355,4 +384,102 @@ it("records at most sixteen early terminal IDs, so a header past the bound stays
 	expect((await f.call).structuredContent).toEqual({ finished: true });
 	expect(f.requests.get("recorded")?.signal.aborted).toBe(false);
 	expect(f.requests.get("skipped")?.signal.reason).toMatchObject({ code: "DENIED" });
+});
+
+const listener: ListenerRef = { version: 1, id: Buffer.alloc(32, 1).toString("base64url") };
+
+it("keeps a listener's requests going after the call they came from, under its reference", async () => {
+	const f = await fixture();
+	f.send(fetchFrame("ordinary"));
+	f.send({ ...fetchFrame("listening"), listener });
+	await until(() => f.requests.size).toBe(2);
+	f.finish();
+	await f.call;
+	expect(f.requests.get("ordinary")?.signal.reason).toMatchObject({ code: "DENIED" });
+	expect(f.requests.get("ordinary")?.listener).toBeUndefined();
+	expect(f.requests.get("listening")?.signal.aborted).toBe(false);
+	expect(f.requests.get("listening")?.listener).toEqual(listener);
+	f.send({ ...socketFrame("later"), listener });
+	await until(() => f.requests.size).toBe(3);
+	f.requests.get("listening")?.resolve(header("stream"));
+	f.requests.get("later")?.resolve({ socketId: "socket" });
+	await until(() => f.frames.length).toBe(2);
+	expect(f.frames).toEqual([
+		{ jsonrpc: "2.0", id: "listening", result: header("stream") },
+		{ jsonrpc: "2.0", id: "later", result: { socketId: "socket" } },
+	]);
+});
+
+it("refuses a request that neither a running call nor a listener vouches for", async () => {
+	const f = await fixture();
+	f.finish();
+	await f.call;
+	f.send(kvFrame("late"));
+	await until(() => f.frames.length).toBe(1);
+	expect(f.frames[0]).toMatchObject({ id: "late", error: { data: { code: "DENIED" } } });
+	expect(f.requests.size).toBe(0);
+});
+
+it("ends the socket an ordinary call opened with that call, and not a listener's", async () => {
+	const f = await fixture();
+	f.send(socketFrame("ordinary"));
+	f.send({ ...socketFrame("listening"), listener });
+	await until(() => f.requests.size).toBe(2);
+	for (const [socketId, request] of f.requests) request.resolve({ socketId });
+	await until(() => f.frames.length).toBe(2);
+	expect(f.requests.get("ordinary")?.signal.aborted).toBe(false);
+	f.finish();
+	await f.call;
+	expect(f.requests.get("ordinary")?.signal.reason).toMatchObject({ code: "DENIED" });
+	expect(f.requests.get("listening")?.signal.aborted).toBe(false);
+});
+
+it("hands a listener's acknowledgement to the host without a reply", async () => {
+	const f = await fixture();
+	const ack = { controlId: listener.id, status: "active" };
+	f.send({ jsonrpc: "2.0", listener, method: "host/listener.ack", params: ack });
+	await until(() => f.acknowledged).toEqual([{ listener, ack }]);
+	f.finish();
+	await f.call;
+	expect(f.frames).toEqual([]);
+});
+
+it("prepares a queued call's arguments only when the call is sent", async () => {
+	const f = await fixture();
+	const prepare = vi.fn((_args: unknown) => ({ url: "prepared" }));
+	const params = { name: "channel_fetch", arguments: { url: "queued" } };
+	const queued = f.request("tools/call", params, undefined, undefined, prepare);
+	await new Promise((resolve) => setImmediate(resolve));
+	expect(prepare).not.toHaveBeenCalled();
+	f.finish();
+	await queued;
+	expect(prepare).toHaveBeenCalledExactlyOnceWith({ url: "queued" });
+	expect(f.received).toEqual([{ url: "held" }, { url: "prepared" }]);
+});
+
+it("ends its listeners with the process", async () => {
+	const f = await fixture();
+	f.finish();
+	await f.call;
+	expect(f.endListeners).not.toHaveBeenCalled();
+	await f.close();
+	expect(f.endListeners).toHaveBeenCalledOnce();
+});
+
+it("ends its listeners with the process's input", async () => {
+	const f = await fixture();
+	f.finish();
+	await f.call;
+	void f.endInput().catch(() => {});
+	expect(f.endListeners).toHaveBeenCalledOnce();
+	expect(f.kill).not.toHaveBeenCalled();
+});
+
+it("stops the process when its host closes", async () => {
+	const f = await fixture();
+	f.finish();
+	await f.call;
+	f.closeHost();
+	await until(() => f.kill.mock.calls.length).toBe(1);
+	expect(f.endListeners).toHaveBeenCalledOnce();
 });

@@ -47,9 +47,8 @@ import {
 	parseJSONRPCMessage,
 	type Transport,
 } from "@modelcontextprotocol/server";
-import { getProcessLeaseFactory, type ProcessLease } from "./host.ts";
 import { MCP_VERSION } from "./in-memory.ts";
-import { createProcessLeases } from "./process-lease.ts";
+import type { PrepareArguments } from "./listeners.ts";
 import {
 	copyMockCallOptions,
 	type MockCallOptions,
@@ -269,12 +268,15 @@ export function createProcess(
 	plugin: MockPlugin,
 	host: MockHost,
 	identity: { plugin: string; instance: string },
+	/** Called once no more frames can reach the child. */
+	endListeners: () => void = () => {},
 ): {
 	request(
 		method: string,
 		params?: Record<string, unknown>,
 		signal?: AbortSignal,
 		options?: MockCallOptions,
+		prepare?: PrepareArguments,
 	): Promise<Record<string, unknown>>;
 	endInput(): Promise<MockProcessObservation>;
 	readonly whenClosed: Promise<MockProcessObservation>;
@@ -301,8 +303,8 @@ export function createProcess(
 	let client: Client | undefined;
 	let discovery: Record<string, unknown> | undefined;
 	let discoveryId: string | number | undefined;
-	let scope: (<T>(action: () => T) => T) | undefined;
-	let scopeLease: ProcessLease | undefined;
+	/** The running call, and the end of the sockets it opens. */
+	let scope: { run<T>(action: () => T): T; readonly signal: AbortSignal } | undefined;
 	let inputEnding = false;
 	let inputFinished = false;
 	let inputEndIssued = false;
@@ -388,16 +390,13 @@ export function createProcess(
 		  }
 		| undefined;
 	const stop = new AbortController();
-	// Pending host work retains capacity; committed owners can outlive their originating call.
+	// Pending host work retains capacity; a listener's requests can outlive the call it came from.
 	const activeHosts = new Map<
 		string,
 		{
 			readonly controller: AbortController;
 			readonly fetch: boolean;
-			readonly owner: ProcessLease | undefined;
-			readonly method: HostMethod;
-			readonly params: unknown;
-			leased: boolean;
+			readonly listening: boolean;
 			streamId?: string;
 			retired: boolean;
 			settled: boolean;
@@ -415,12 +414,6 @@ export function createProcess(
 		if (!unresolvedFetches()) earlyTerminals.clear();
 		if (abort) record.controller.abort(new HostError("DENIED"));
 	};
-	const leases = createProcessLeases(
-		getProcessLeaseFactory(host, {
-			plugin: checked.manifest.id,
-			instance: identity.instance,
-		}),
-	);
 	let unsubscribe: (() => void) | undefined;
 	const waiting = new Map<
 		string | number,
@@ -463,7 +456,7 @@ export function createProcess(
 		closing = Promise.resolve()
 			.then(async () => {
 				stop.abort(new MockHubError("PROCESS_CLOSED"));
-				leases.close();
+				endListeners();
 				unsubscribe?.();
 				for (const id of activeHosts.keys()) retireHost(id, true);
 				activeHosts.clear();
@@ -517,7 +510,7 @@ export function createProcess(
 				}
 				await io?.destroy();
 				await stdio?.destroy();
-				if (terminationFailed || leases.closeFailed) fail("PROCESS_CLEANUP_FAILED");
+				if (terminationFailed) fail("PROCESS_CLEANUP_FAILED");
 				if (staging) {
 					try {
 						rmSync(staging, { recursive: true, force: true });
@@ -586,6 +579,10 @@ export function createProcess(
 			retireHost(message.params.requestId, true);
 			return;
 		}
+		if ("method" in message && message.method === "host/listener.ack") {
+			void host.listeners?.acknowledge(message.listener, message.params).catch(() => {});
+			return;
+		}
 		if (!("method" in message) || !("id" in message)) fail("PROCESS_FRAME_INVALID");
 		const refuse = (code: "DENIED" | "TOO_LARGE"): void => {
 			void write(
@@ -597,18 +594,12 @@ export function createProcess(
 				true,
 			).catch(writeFailed);
 		};
-		const selected = leases.find(message.method as HostMethod, message.params);
-		if (selected.ambiguous) {
+		const { listener } = message;
+		const call = listener ? undefined : scope;
+		// Only a running call or a listener the request names can vouch for it.
+		if (!listener && !call) {
 			refuse("DENIED");
 			return;
-		}
-		const owned = selected.owner;
-		const owner = owned ?? scopeLease;
-		if (!scope) {
-			if (!owned) {
-				refuse("DENIED");
-				return;
-			}
 		}
 		// Cancelled requests keep capacity until settled but no longer count against the child.
 		const live = [...activeHosts.values()].filter((record) => !record.retired).length;
@@ -622,23 +613,19 @@ export function createProcess(
 		const record = {
 			controller,
 			fetch: message.method === "host/fetch",
-			owner,
-			method: message.method as HostMethod,
-			params: message.params,
-			leased: owned !== undefined,
+			listening: listener !== undefined,
 			streamId: undefined as string | undefined,
 			retired: false,
 			settled: false,
 		};
 		activeHosts.set(message.id, record);
+		// An opened socket lives as long as this signal, long after the request has settled.
+		const lifetime = call && message.method === "host/ws.open" ? [call.signal] : [];
 		const execute = (): void => {
 			void host
 				.request(message.method as HostMethod, message.params as never, {
-					signal: AbortSignal.any([
-						controller.signal,
-						stop.signal,
-						...(owner ? [owner.signal] : []),
-					]),
+					signal: AbortSignal.any([controller.signal, stop.signal, ...lifetime]),
+					...(listener ? { listener } : {}),
 				})
 				.then(
 					(result) => {
@@ -680,16 +667,8 @@ export function createProcess(
 					if (record.retired) activeHosts.delete(message.id);
 				});
 		};
-		try {
-			if (owned) owned.run(execute);
-			else scope!(execute);
-		} catch (error) {
-			// A producer can expire between acceptance and restoring its scope.
-			record.settled = true;
-			retireHost(message.id, true);
-			if (error instanceof HostError) refuse("DENIED");
-			else throw error;
-		}
+		if (call) call.run(execute);
+		else execute();
 	};
 	const line = (raw: Buffer): void => {
 		const tagged = raw[0] === 0x1e;
@@ -1049,11 +1028,9 @@ export function createProcess(
 			inputEndingWork = outcome.promise;
 			inputEnding = true;
 			stop.abort(new MockHubError("PROCESS_INPUT_ENDED"));
-			leases.close();
-			if (leases.closeFailed) observationFailure ??= "PROCESS_LEASE_CLOSE_FAILED";
+			endListeners();
 			progressObserver = undefined;
 			scope = undefined;
-			scopeLease = undefined;
 			unsubscribe?.();
 			unsubscribe = undefined;
 			for (const id of activeHosts.keys()) retireHost(id, true);
@@ -1081,7 +1058,7 @@ export function createProcess(
 			})();
 			return inputEndingWork;
 		},
-		async request(method, params = {}, signal, optionsForCall) {
+		async request(method, params = {}, signal, optionsForCall, prepare) {
 			if (closed || inputEnding) fail("PROCESS_CLOSED");
 			if (signal?.aborted) throw new HostError("DENIED");
 			if (!["server/discover", "tools/list", "tools/call"].includes(method))
@@ -1121,9 +1098,8 @@ export function createProcess(
 			const prior = tail;
 			const released = Promise.withResolvers<void>();
 			tail = prior.then(() => released.promise);
+			const ended = new AbortController();
 			let running = false;
-			let candidate: ProcessLease | undefined;
-			let promoted = false;
 			let origin: Origin | undefined;
 			let cancelled = false;
 			try {
@@ -1131,11 +1107,9 @@ export function createProcess(
 				if (closed || inputEnding) fail("PROCESS_CLOSED");
 				if (signal?.aborted) throw new HostError("DENIED");
 				if (performance.now() >= deadline) fail("PROCESS_REQUEST_TIMEOUT");
+				const sent = prepare ? { ...copied, arguments: prepare(copied.arguments) } : copied;
 				running = true;
-				candidate = snapshot(() => leases.begin(method, copied));
-				const owner = candidate;
-				scope = owner ? <T>(action: () => T): T => owner.run(action) : snapshot;
-				scopeLease = owner;
+				scope = { run: snapshot, signal: ended.signal };
 				const call: Origin = {
 					method,
 					terminal: Promise.withResolvers<void>(),
@@ -1172,24 +1146,11 @@ export function createProcess(
 				progressObserver = observer;
 				const result =
 					method === "tools/call"
-						? connected.callTool(copied as { name: string; arguments?: Record<string, unknown> })
-						: rawRequest(method, copied);
-				const response = jsonCopy(
+						? connected.callTool(sent as { name: string; arguments?: Record<string, unknown> })
+						: rawRequest(method, sent);
+				return jsonCopy(
 					await bounded(result, deadline - performance.now(), "PROCESS_REQUEST_TIMEOUT", signal),
 				) as Record<string, unknown>;
-				if (candidate) {
-					promoted = leases.commit(candidate, response);
-					if (!promoted && response.isError !== true) fail("PROCESS_LEASE_REFUSED");
-					if (promoted)
-						for (const record of activeHosts.values()) {
-							if (
-								record.owner === candidate &&
-								leases.accepts(candidate, record.method, record.params)
-							)
-								record.leased = true;
-						}
-				}
-				return response;
 			} catch (error) {
 				if (progressObserver === observer) progressObserver = undefined;
 				if (
@@ -1218,12 +1179,8 @@ export function createProcess(
 				if (running) {
 					if (progressObserver === observer) progressObserver = undefined;
 					scope = undefined;
-					scopeLease = undefined;
-					if (candidate && !promoted) leases.discard(candidate);
-					for (const [id, record] of activeHosts) {
-						// Already admitted lease work keeps its original signal/deadline until settled.
-						if (!record.leased) retireHost(id, true);
-					}
+					for (const [id, record] of activeHosts) if (!record.listening) retireHost(id, true);
+					ended.abort(new HostError("DENIED"));
 				}
 				// A cancelled queued call retains its place until predecessors settle, bounding tombstones.
 				const retirement =

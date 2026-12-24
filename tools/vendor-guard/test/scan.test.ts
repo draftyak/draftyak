@@ -836,6 +836,32 @@ describe("compressed content", () => {
 		end.writeUInt32LE(0x06054b50, 0);
 		end.writeUInt16LE(1, 10);
 		repo.write("assets/data.bin", Buffer.concat([noise(4096), end]));
+		// What a program that reads zips holds: their signatures, with instructions after them. One end
+		// record's has a field at its zip64 mark; the size in the other leads to before a listing's.
+		const program = Buffer.concat([
+			noise(4096),
+			Buffer.from([0x50, 0x4b, 0x01, 0x02]),
+			noise(64),
+			Buffer.from("504b0506756b8d8544ffffff6a12508bcee81ce0ffff", "hex"),
+			Buffer.from("504b050674044588ac24a20060000000b9ffffff0f00", "hex"),
+			Buffer.from("504b0606740b3d504b03040f85", "hex"),
+			noise(64),
+		]);
+		repo.write("assets/program.bin", program);
+		// Blocks whose signed bytes add up to what a tar header's blank checksum counts as, without the
+		// size that a header with data has, or with one but no blank checksum.
+		const block = (size: string, checksum = ""): Buffer => {
+			const bytes = Buffer.alloc(512);
+			bytes.write(size, 124, "latin1");
+			const sum = bytes.reduce((total, byte) => total + (byte > 127 ? byte - 256 : byte), 256);
+			for (let at = 0, over = sum; over > 0; at++, over -= 128) {
+				bytes.writeInt8(-Math.min(over, 128), at);
+			}
+			bytes.write(checksum, 148);
+			return bytes;
+		};
+		const blocks = [block(""), block("0"), block("\u00003\xd2"), block("\x80A"), block("1", "x")];
+		repo.write("assets/blocks.bin", Buffer.concat(blocks));
 		// A PDF header without its version, in code that names what a PDF holds.
 		repo.write("src/pdf.ts", 'const header = "%PDF-";\nconst lock = "/Encrypt";\n');
 		// With its version too, or a stream that starts as a zlib one would: text isn't a PDF, which

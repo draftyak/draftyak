@@ -260,6 +260,9 @@
                   "additionalProperties": false
                 }
               ]
+            },
+            "listener": {
+              "$ref": "#/$defs/draftyak.listener-v1.ListenerRef"
             }
           },
           "required": [
@@ -306,6 +309,9 @@
                 "url"
               ],
               "additionalProperties": false
+            },
+            "listener": {
+              "$ref": "#/$defs/draftyak.listener-v1.ListenerRef"
             }
           },
           "required": [
@@ -363,6 +369,9 @@
                 "envelopeId"
               ],
               "additionalProperties": false
+            },
+            "listener": {
+              "$ref": "#/$defs/draftyak.listener-v1.ListenerRef"
             }
           },
           "required": [
@@ -410,6 +419,9 @@
                 "socketId"
               ],
               "additionalProperties": false
+            },
+            "listener": {
+              "$ref": "#/$defs/draftyak.listener-v1.ListenerRef"
             }
           },
           "required": [
@@ -595,6 +607,9 @@
                 }
               },
               "additionalProperties": false
+            },
+            "listener": {
+              "$ref": "#/$defs/draftyak.listener-v1.ListenerRef"
             }
           },
           "required": [
@@ -831,6 +846,9 @@
               "type": "string",
               "const": "2.0"
             },
+            "listener": {
+              "$ref": "#/$defs/draftyak.listener-v1.ListenerRef"
+            },
             "method": {
               "type": "string",
               "const": "host/stream.chunk"
@@ -895,6 +913,9 @@
               "type": "string",
               "const": "2.0"
             },
+            "listener": {
+              "$ref": "#/$defs/draftyak.listener-v1.ListenerRef"
+            },
             "method": {
               "type": "string",
               "const": "host/ws.message"
@@ -925,6 +946,90 @@
           },
           "required": [
             "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "type": "string",
+              "const": "2.0"
+            },
+            "listener": {
+              "$ref": "#/$defs/draftyak.listener-v1.ListenerRef"
+            },
+            "method": {
+              "type": "string",
+              "const": "host/listener.disposition"
+            },
+            "params": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "controlId": {
+                      "type": "string",
+                      "minLength": 43,
+                      "maxLength": 43,
+                      "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$(?![\\s\\S])",
+                      "description": "32 fresh random bytes as canonical unpadded base64url."
+                    },
+                    "status": {
+                      "type": "string",
+                      "const": "active"
+                    },
+                    "adoptedSocketIds": {
+                      "minItems": 1,
+                      "maxItems": 64,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "pattern": "^[!-~]+$(?![\\s\\S])"
+                      },
+                      "uniqueItems": true
+                    }
+                  },
+                  "required": [
+                    "controlId",
+                    "status"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "controlId": {
+                      "type": "string",
+                      "minLength": 43,
+                      "maxLength": 43,
+                      "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$(?![\\s\\S])",
+                      "description": "32 fresh random bytes as canonical unpadded base64url."
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "refused",
+                        "retired"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "controlId",
+                    "status"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "listener",
             "method",
             "params"
           ],
@@ -968,6 +1073,78 @@
         "params"
       ],
       "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "jsonrpc": {
+          "type": "string",
+          "const": "2.0"
+        },
+        "listener": {
+          "$ref": "#/$defs/draftyak.listener-v1.ListenerRef"
+        },
+        "method": {
+          "type": "string",
+          "const": "host/listener.ack"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "controlId": {
+              "type": "string",
+              "minLength": 43,
+              "maxLength": 43,
+              "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$(?![\\s\\S])",
+              "description": "32 fresh random bytes as canonical unpadded base64url."
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "active",
+                "refused",
+                "retired"
+              ]
+            }
+          },
+          "required": [
+            "controlId",
+            "status"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "jsonrpc",
+        "listener",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false
     }
-  ]
+  ],
+  "$defs": {
+    "draftyak.listener-v1.ListenerRef": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 43,
+          "maxLength": 43,
+          "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$(?![\\s\\S])",
+          "description": "32 fresh random bytes as canonical unpadded base64url."
+        }
+      },
+      "required": [
+        "version",
+        "id"
+      ],
+      "additionalProperties": false,
+      "description": "Names one listener. Only the parent issues it, and never twice."
+    }
+  }
 }
