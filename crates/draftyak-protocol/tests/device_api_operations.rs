@@ -1,4 +1,8 @@
-use draftyak_protocol::{device_api as api, hash::jcs_sha256};
+use draftyak_protocol::{
+    device_api::{self as api, backup},
+    hash::jcs_sha256,
+    sign::{base64url_decode, base64url_encode},
+};
 use serde_json::{Value, json};
 
 #[test]
@@ -35,5 +39,51 @@ fn no_device_operation_takes_a_value_that_is_not_an_object() {
             assert!(!api::check_route_response(route, &value), "{route}");
             assert!(!api::check_route_request(route, Some(&value)), "{route}");
         }
+    }
+}
+
+#[test]
+fn a_backup_file_of_any_size_is_rebuilt_from_exactly_its_parts() {
+    const ID: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const DEVICE: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+    let part_bytes = usize::try_from(backup::BACKUP_PART_BYTES).unwrap();
+    for length in [
+        1,
+        part_bytes - 1,
+        part_bytes,
+        part_bytes + 1,
+        2 * part_bytes + 77,
+    ] {
+        let bytes: Vec<u8> = (0..length).map(|i| (i % 251) as u8).collect();
+        let file = json!({"state":"ready","id":ID,"device":DEVICE,"byteLength":length,
+            "sha256":"a".repeat(64),"remainingMs":1000});
+        assert!(backup::check_backup_file(
+            &file,
+            &json!({"operation":ID,"device":DEVICE})
+        ));
+        assert!(!backup::check_backup_file(
+            &file,
+            &json!({"operation":ID,"device":ID})
+        ));
+        let ask = |offset: usize| {
+            let request = json!({"id":ID,"offset":offset});
+            assert!(api::check_route_request("backup-part", Some(&request)));
+            let end = length.min(offset + part_bytes);
+            let part = json!({"id":ID,"offset":offset,
+                "data":base64url_encode(&bytes[offset..end])});
+            assert!(api::check_route_response_bytes(
+                "backup-part",
+                &serde_json::to_vec(&part).unwrap()
+            ));
+            assert!(backup::check_backup_part(&part, &request, &file));
+            base64url_decode(part["data"].as_str().unwrap()).unwrap()
+        };
+        let mut saved = Vec::new();
+        while saved.len() < length {
+            saved.extend(ask(saved.len()));
+        }
+        // The device compares the whole file before its last request lets the hub delete it.
+        assert_eq!(saved, bytes);
+        assert!(ask(length).is_empty());
     }
 }

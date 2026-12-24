@@ -281,6 +281,34 @@
       "response": "ListenerRemoved",
       "statementType": null,
       "pairConfirmPolicy": false
+    },
+    {
+      "id": "backup-file",
+      "method": "GET",
+      "path": "/device/v1/operations/<id>/backup",
+      "role": "device",
+      "capability": "admin",
+      "confirmation": "confirmed",
+      "request": "none",
+      "requestBytes": 0,
+      "responseBytes": 1024,
+      "response": "BackupFile",
+      "statementType": null,
+      "pairConfirmPolicy": false
+    },
+    {
+      "id": "backup-part",
+      "method": "POST",
+      "path": "/device/v1/backup/parts",
+      "role": "device",
+      "capability": "admin",
+      "confirmation": "confirmed",
+      "request": "BackupPartRequest",
+      "requestBytes": 1024,
+      "responseBytes": 1048576,
+      "response": "BackupPart",
+      "statementType": null,
+      "pairConfirmPolicy": false
     }
   ],
   "errors": {
@@ -337,6 +365,20 @@
       "FORBIDDEN",
       "NOT_FOUND",
       "TOO_LARGE",
+      "UNAVAILABLE"
+    ],
+    "backup-file": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "UNAVAILABLE"
+    ],
+    "backup-part": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "TOO_LARGE",
+      "STALE",
       "UNAVAILABLE"
     ]
   },

@@ -1,4 +1,4 @@
-use draftyak_protocol::device_api as api;
+use draftyak_protocol::{device_api as api, sign::base64url_encode};
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
 
@@ -18,7 +18,21 @@ fn received(case: &Value) -> Option<Vec<u8>> {
     }
     None
 }
+/// A case with `dataBytes` stands for a part whose data is that many zero bytes.
+fn with_backup_data(case: &Value) -> Value {
+    let mut case = case.clone();
+    if let Some(length) = case["dataBytes"].as_u64() {
+        let member = if case["action"] == "backup-part" {
+            "part"
+        } else {
+            "value"
+        };
+        case[member]["data"] = json!(base64url_encode(&vec![0; length as usize]));
+    }
+    case
+}
 fn run(case: &Value) -> bool {
+    let case = &with_backup_data(case);
     let route = case["route"].as_str().unwrap_or("");
     match case["action"].as_str().unwrap() {
         "schema" => api::check_schema(case["schema"].as_str().unwrap(), &case["value"]),
@@ -65,6 +79,10 @@ fn run(case: &Value) -> bool {
             &case["context"],
         ),
         "access" => api::route_allows(route, &case["peer"], case.get("operation")),
+        "backup-file" => api::backup::check_backup_file(&case["file"], &case["context"]),
+        "backup-part" => {
+            api::backup::check_backup_part(&case["part"], &case["request"], &case["file"])
+        }
         "error" if case.get("receivedHex").is_some() || case.get("padToBytes").is_some() => {
             let Some(bytes) = received(case) else {
                 return false;
@@ -396,5 +414,5 @@ fn agent_session_access_has_no_device_creation_or_future_subject_expansion() {
     let mut extra = json!({"kind":"agent-session.v1","id":SESSION_ID});
     extra["flagsAcked"] = json!([]);
     assert!(!api::check_schema("ChallengeRequest", &extra));
-    assert_eq!(api::DEVICE_API_ROUTES.len(), 20);
+    assert_eq!(api::DEVICE_API_ROUTES.len(), 22);
 }

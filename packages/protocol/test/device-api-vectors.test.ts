@@ -1,10 +1,13 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { withBackupData } from "../scripts/vectors/device-api/backup.ts";
 import type { ApiCase } from "../scripts/vectors/device-api/cases.ts";
 import {
 	checkApiError,
 	checkApiErrorBytes,
+	checkBackupFile,
+	checkBackupPart,
 	checkChallenge,
 	checkEventStream,
 	checkFrameLength,
@@ -29,7 +32,8 @@ const read = (name: string): Record<string, unknown> =>
 	JSON.parse(readFileSync(path.join(directory, name), "utf8"));
 const vectors = readdirSync(directory)
 	.filter((name) => name.endsWith(".json"))
-	.flatMap((name) => (read(name).cases ?? []) as ApiCase[]);
+	.flatMap((name) => (read(name).cases ?? []) as ApiCase[])
+	.map(withBackupData);
 function evaluate(vector: ApiCase): boolean {
 	const route = vector.route as string;
 	const value = vector.present === false ? undefined : vector.value;
@@ -66,6 +70,10 @@ function evaluate(vector: ApiCase): boolean {
 				vector.request,
 				vector.context as { hub: string; device: string },
 			);
+		case "backup-file":
+			return checkBackupFile(vector.file, vector.context as { operation: string; device: string });
+		case "backup-part":
+			return checkBackupPart(vector.part, vector.request, vector.file);
 		case "stream":
 			return checkEventStream(vector.frames as unknown[]);
 		case "length":
