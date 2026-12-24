@@ -686,7 +686,7 @@ function execute(base: Built<NativeAppRelease | NativeReleaseV2>, mode: string):
 					ok: true,
 					capture: "configured-signed-node-fixture",
 					mode,
-					schemas: 19,
+					schemas: 20,
 					bundles: 5,
 				});
 		} catch {

@@ -239,9 +239,9 @@ it.each(compiledSessionModes)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 19,
-				businessTables: 37,
-				bookkeepingTables: 38,
+				schemas: 20,
+				businessTables: 38,
+				bookkeepingTables: 40,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,
 				refused: mode === "positive" ? null : "STORE_UNAVAILABLE",

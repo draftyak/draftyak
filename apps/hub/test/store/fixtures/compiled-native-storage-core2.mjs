@@ -182,7 +182,7 @@ try {
 	let opened = await native(filename);
 	assert.deepEqual(calls, namespaces);
 	const schemas = inspect(opened.store, 0);
-	assert.equal(schemas, 19);
+	assert.equal(schemas, 20);
 	checkpoint = 6;
 	const sameKey = newKey(); opened.store.assertMasterKey(sameKey); sameKey.destroy();
 	const differentSeed = Buffer.from(seed); differentSeed[0] ^= 1;
