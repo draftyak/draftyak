@@ -11,16 +11,19 @@ import {
 	useLayoutEffect,
 	useRef,
 	useState,
+	useSyncExternalStore,
 } from "react";
 import { displayTime } from "../../inbox/presentation.ts";
+import { aiModes } from "../ai-mode-store.ts";
 import { providerSlotOf } from "../ai-modes.ts";
 import { ReliabilityNotice } from "../ai-reliability/ReliabilityNotice.tsx";
 import {
 	type AddProviderRequest,
+	isSameChoice,
 	mountAddProviderFlow,
 	openAddProvider,
-	PROVIDER_CHOICES,
 	type ProviderChoice,
+	providerChoices,
 } from "./add-provider.ts";
 import "./ai-routing.css";
 
@@ -570,9 +573,9 @@ function AddProvider({
 						Nothing is added until you finish in the approval window.{" "}
 						{mode === "api-key"
 							? "You enter your API key with the hub's command line tool, never on this page."
-							: "This kind of provider needs no API key and works only on this computer, the one your DraftYak hub runs on."}
+							: `This kind of provider needs no API key${mode === "none" ? " and works only on this computer, the one your DraftYak hub runs on" : ""}.`}
 					</p>
-					{mode === "api-key" && (
+					{mode !== "none" && (
 						<p>
 							A provider that doesn't run on this computer gets nothing until you also allow it for
 							an account.
@@ -592,6 +595,8 @@ function Providers({
 	intents,
 }: Pick<AiRoutingScreenProps, "providers" | "intents">): ReactElement {
 	const id = useId();
+	// A mode that comes later brings its choice.
+	const modes = useSyncExternalStore(aiModes.subscribe, aiModes.getSnapshot);
 	const [adding, setAdding] = useState<Adding | null>(null);
 	useEffect(
 		() =>
@@ -625,11 +630,11 @@ function Providers({
 					);
 				})}
 			</ul>
-			{PROVIDER_CHOICES.map((choice) => (
+			{providerChoices(modes).map((choice) => (
 				<AddProvider
 					key={choice.label}
 					choice={choice}
-					adding={adding?.choice === choice ? adding : null}
+					adding={adding !== null && isSameChoice(adding.choice, choice) ? adding : null}
 					close={() => setAdding(null)}
 					intents={intents}
 				/>

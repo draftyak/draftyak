@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	AiDraftingScreen,
@@ -9,6 +9,7 @@ import {
 import type { BillingSlotProps, DraftFailureProps } from "./ai-drafting/billing-slots.tsx";
 import { type AiModeSlots, addAiMode } from "./ai-modes.ts";
 import { AiRoutingScreen, type RoutingProvider } from "./ai-routing/AiRoutingScreen.tsx";
+import { openAddProvider } from "./ai-routing/add-provider.ts";
 import type { ProviderSlotProps } from "./ai-routing/provider-slots.tsx";
 
 const id = (value: number): string => String(value).padStart(26, "0");
@@ -134,6 +135,27 @@ describe("a billing mode that a package adds", () => {
 			expect(() => addAiMode(refused)).toThrow(TypeError);
 		render(routing("api-key"));
 		expect(text()).toContain("It uses your own API key");
+	});
+
+	it("may bring a plugin, which the add-provider flow then takes with that mode only", async () => {
+		const plugin = { id: "dytest-ai", label: "DYTEST plan", profiles: [] };
+		const request = { plugin: plugin.id, mode: MODE };
+		const name = "Add a provider: DYTEST plan";
+		render(routing(MODE));
+		expect(screen.queryByRole("button", { name })).toBeNull();
+		let release = (): void => {};
+		act(() => {
+			release = addAiMode({ ...slots(), plugin });
+		});
+		screen.getByRole("button", { name });
+		expect(() => addAiMode({ ...slots("dytest-other"), plugin })).toThrow(TypeError);
+		expect(openAddProvider({ ...request, mode: "api-key" })).toBe(false);
+		await act(async () => void expect(openAddProvider(request)).toBe(true));
+		const dialog = screen.getByRole("dialog", { name });
+		expect(dialog.textContent).toContain("This kind of provider needs no API key.");
+		expect(dialog.textContent).toContain("gets nothing until you also allow it for an account");
+		act(() => release());
+		expect(openAddProvider(request)).toBe(false);
 	});
 
 	it("is gone once released, and can come back", () => {

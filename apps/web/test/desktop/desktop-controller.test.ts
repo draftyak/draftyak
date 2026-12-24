@@ -6,6 +6,7 @@ import {
 	type DesktopSnapshot,
 } from "../../src/desktop/desktop-controller.ts";
 import type { DesktopScreen } from "../../src/desktop/desktop-view.ts";
+import { addAiMode, publishAiModes } from "../../src/features/ai-mode-store.ts";
 import { createEventSession } from "../../src/platform/event-session.ts";
 import {
 	auditEvent,
@@ -24,6 +25,30 @@ import {
 	status,
 	without,
 } from "./desktop-fixtures.ts";
+
+/** Who still listens to how far the app's optional module is. */
+const listening = vi.hoisted(() => new Set<object>());
+vi.mock(import("../../src/platform/snapshot-store.ts"), async (original) => {
+	const real = await original();
+	return {
+		...real,
+		createSnapshotStore(initial) {
+			const store = real.createSnapshotStore(initial);
+			return {
+				...store,
+				subscribe(listener) {
+					const stop = store.subscribe(listener);
+					const entry = { listener };
+					listening.add(entry);
+					return () => {
+						listening.delete(entry);
+						stop();
+					};
+				},
+			};
+		},
+	};
+});
 
 interface Fixture extends DesktopFixture {
 	readonly history: DesktopSnapshot[];
@@ -171,6 +196,91 @@ describe("reading a desktop screen", () => {
 		input.controller.show();
 		expect(await until(input.controller, "ready")).toMatchObject({ screen: "audit" });
 		expect(input.asked()).toEqual(["status", "pageAudit"]);
+	});
+});
+
+describe("the plugins while the app's optional module loads", () => {
+	const added = plugin({
+		id: id(50),
+		pluginId: "dytest-ai",
+		kind: "ai-provider",
+		dataClasses: ["gmail.content"],
+		egress: { profile: "responses-plan-v1", hosts: [], access: [] },
+	});
+	afterEach(() => publishAiModes({ added: [], module: "none" }));
+
+	async function waiting(): Promise<Fixture> {
+		const input = fixture();
+		input.answers.listPlugins = pluginList(plugin(), added);
+		publishAiModes({ module: "loading" });
+		input.controller.show("plugins");
+		await vi.waitFor(() => expect(input.controller.getSnapshot().access).toEqual(status));
+		await flush();
+		expect(input.asked()).toEqual(["status"]);
+		expect(listening.size).toBe(1);
+		expect(input.controller.getSnapshot()).toMatchObject({ status: "loading", view: null });
+		return input;
+	}
+
+	it("are asked for once it has loaded, with the plugin it brought", async () => {
+		const input = await waiting();
+		const slot = { mode: "dytest-mode", component: () => null };
+		addAiMode({
+			provider: slot,
+			billing: { ...slot, label: "DYTEST" },
+			plugin: { id: added.pluginId, label: "DYTEST plan", profiles: ["responses-plan-v1"] },
+		});
+		await flush();
+		expect(input.asked()).toEqual([]);
+		publishAiModes({ module: "loaded" });
+		const { view } = await until(input.controller, "ready");
+		expect(view).toEqual({ screen: "plugins", list: pluginList(plugin(), added) });
+		expect(input.asked()).toEqual(["listPlugins"]);
+		expect(listening.size).toBe(0);
+	});
+
+	it("are shown without its own one when it can't load", async () => {
+		const input = await waiting();
+		publishAiModes({ module: "failed" });
+		const { view } = await until(input.controller, "ready");
+		expect(view).toEqual({ screen: "plugins", list: pluginList(plugin()) });
+		expect(input.asked()).toEqual(["listPlugins"]);
+		expect(listening.size).toBe(0);
+	});
+
+	it("are not asked for once another screen, hiding or closing ends the wait", async () => {
+		const input = await waiting();
+		await shown(input, "audit");
+		expect(input.asked()).toEqual(["status", "pageAudit"]);
+		expect(listening.size).toBe(0);
+		for (const end of [input.controller.hide, input.controller.close]) {
+			input.controller.show("plugins");
+			await vi.waitFor(() => expect(listening.size).toBe(1));
+			await end();
+			await vi.waitFor(() => expect(listening.size).toBe(0));
+			expect(input.asked()).toEqual(["status"]);
+		}
+		publishAiModes({ module: "loaded" });
+		await flush();
+		expect(input.asked()).toEqual([]);
+	});
+
+	it("are not asked for once the refresh that waits is aborted", async () => {
+		const input = await waiting();
+		const session = new AbortController();
+		const refresh = input.controller.refetch(session.signal);
+		await flush();
+		expect(input.asked()).toEqual(["status"]);
+		expect(listening.size).toBe(1);
+		session.abort();
+		await expect(refresh).rejects.toBeInstanceOf(DesktopRefreshError);
+		expect(input.controller.getSnapshot()).toMatchObject({
+			status: "failed",
+			failure: "UNAVAILABLE",
+			view: null,
+		});
+		expect(input.asked()).toEqual([]);
+		expect(listening.size).toBe(0);
 	});
 });
 
