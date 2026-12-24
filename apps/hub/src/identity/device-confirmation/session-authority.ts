@@ -84,12 +84,7 @@ export function createNativeDeviceAuthorityHandle(
 				challenges: () => approvals().challenges(),
 				codeOf,
 			}),
-			revocation: createDeviceRevocation(lifetime, {
-				store,
-				masterKey,
-				clock,
-				recovering: recovery.inProgress,
-			}),
+			revocation: createDeviceRevocation(lifetime, { store, masterKey, clock, recovery }),
 			recovery: recovery.facade,
 		});
 		return facade;

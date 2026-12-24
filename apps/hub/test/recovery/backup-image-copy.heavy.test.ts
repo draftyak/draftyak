@@ -143,6 +143,7 @@ function snapshot(source: HubStore) {
 	return source.read((sql) => ({
 		authority: sql.get("SELECT * FROM device_authority"),
 		devices: sql.all("SELECT * FROM devices ORDER BY id"),
+		recovery: sql.all("SELECT * FROM device_recovery"),
 		users: sql.all("SELECT * FROM users ORDER BY id"),
 		registryIdentities: sql.all("SELECT * FROM plugin_registry_identities ORDER BY id"),
 		candidates: sql.all("SELECT * FROM plugin_candidates ORDER BY id"),
@@ -187,14 +188,18 @@ function seedDeviceCycle(source: HubStore): readonly string[] {
 				"UPDATE devices SET capabilities=3,confirmed_epoch=3,confirmed_via='approver',confirmed_preset='cli',confirmed_by=?,confirmed_at=1000 WHERE id=?",
 				[by ?? null, id ?? null],
 			);
+		put("device_recovery", [1, newId(), 3, 1000, 5000, 1, "d".repeat(64)]);
 	});
 	append(source);
 	return [first, second];
 }
-it("copies epoch above one and a real FK cycle before installing all canonical guards", async () => {
+it("copies epoch above one, a recovery and a real FK cycle before installing all canonical guards", async () => {
 	const ids = seedDeviceCycle(source);
 	const { expected, restored, actual } = roundTrip(source, template);
 	expect(actual.devices).toHaveLength(2);
+	expect(actual.recovery).toEqual([
+		expect.objectContaining({ singleton: 1, epoch: 3, waited_ms: 5000, mac: "d".repeat(64) }),
+	]);
 	for (const id of ids)
 		expect(expected.devices).toContainEqual(expect.objectContaining({ confirmed_by: id }));
 	restored.read((sql) => audit.verify(sql));

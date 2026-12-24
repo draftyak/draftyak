@@ -22,6 +22,7 @@ import {
 } from "../device-confirmation/index.ts";
 import { confirmForRecovery, DeviceRegistry } from "../devices.ts";
 import {
+	lapsed,
 	RECOVERY_DELAY_MS,
 	RECOVERY_LAPSE_MS,
 	type RecoveryRow,
@@ -48,7 +49,7 @@ export interface DeviceRecoveryStatus {
 	readonly id: string;
 	readonly state: "waiting" | "ready";
 	readonly startedAt: number;
-	/** Hub running time still to pass. Sleep, restarts and clock changes never shorten it. */
+	/** Hub running time still to pass. Only sleep can shorten it, by at most 15 s each time. */
 	readonly remainingMs: number;
 	readonly lapsesAt: number;
 }
@@ -70,8 +71,6 @@ export interface NativeDeviceRecovery {
 }
 
 const SAVE_MS = 5 * 60_000;
-// Ticks are at most 15 s apart, so a longer step means that the computer slept.
-const MAX_STEP_MS = 60_000;
 
 const read = HubStore.prototype.read;
 const assertKey = HubStore.prototype.assertMasterKey;
@@ -104,6 +103,8 @@ export function createDeviceRecovery(
 	},
 ): {
 	readonly facade: NativeDeviceRecovery;
+	/** Ends a lapsed request in its own write, which a refusal afterwards can't undo. */
+	readonly settle: () => void;
 	readonly inProgress: (db: SqlReader) => boolean;
 } {
 	const { store, clock, rows, capsule, codeOf } = parts;
@@ -112,22 +113,11 @@ export function createDeviceRecovery(
 	let counting: { readonly id: string; readonly stop: AbortController } | undefined;
 	let proving: Promise<unknown> = Promise.resolve();
 
-	const current = (db: SqlReader): RecoveryRow | undefined => {
-		const { epoch } = registryState.call(lifetime.active().devices, db);
-		return rows.current(db, epoch, clock.wallMs());
-	};
-	const show = (check?: (db: SqlReader) => void): DeviceRecoveryStatus | undefined => {
-		try {
-			lifetime.active();
-			const row = read.call(store, (db: SqlReader) => {
-				check?.(db);
-				return current(db);
-			}) as RecoveryRow | undefined;
-			return row && describe(row);
-		} catch (error) {
-			throw named(error);
-		}
-	};
+	const epochOf = (db: SqlReader): number =>
+		registryState.call(lifetime.active().devices, db).epoch;
+	const stored = (db: SqlReader): RecoveryRow | undefined => rows.stored(db, epochOf(db));
+	const current = (db: SqlReader): RecoveryRow | undefined =>
+		rows.current(db, epochOf(db), clock.wallMs());
 	const decide = <T>(work: (tx: SqlTransaction) => T): T => {
 		try {
 			lifetime.active();
@@ -141,15 +131,39 @@ export function createDeviceRecovery(
 		if (ownerUserId === null) throw new AuthzError("NOT_BOOTSTRAPPED");
 		appendRecoveryChangedInTransaction(events, tx, { userId: ownerUserId, recoveryId: row.id });
 	};
+	/** The request to show or stop. A lapsed one ends here, or a clock set back would revive it. */
+	const settle = (check?: (db: SqlReader) => unknown): RecoveryRow | undefined => {
+		try {
+			lifetime.active();
+			const row = read.call(store, (db: SqlReader) => {
+				check?.(db);
+				return stored(db);
+			}) as RecoveryRow | undefined;
+			if (!row || !lapsed(row, clock.wallMs())) return row;
+			decide((tx) => {
+				rows.end(tx, row, clock.wallMs(), "recovery.lapsed");
+				announce(tx, row);
+			});
+			return undefined;
+		} catch (error) {
+			throw named(error);
+		}
+	};
+	const show = (check?: (db: SqlReader) => unknown): DeviceRecoveryStatus | undefined => {
+		const row = settle(check);
+		return row && describe(row);
+	};
 
-	const save = (id: string, elapsed: number): RecoveryRow | undefined =>
-		decide((tx) => {
-			const row = current(tx);
+	const save = (id: string, elapsed: number): RecoveryRow | undefined => {
+		settle();
+		return decide((tx) => {
+			const row = stored(tx);
 			if (row?.id !== id) return undefined;
 			const next = rows.wait(tx, row, elapsed, clock.wallMs());
 			if (next.waited_ms === RECOVERY_DELAY_MS) announce(tx, next);
 			return next;
 		});
+	};
 	const count = async (id: string, from: number, signal: AbortSignal): Promise<void> => {
 		let waited = from;
 		let unsaved = 0;
@@ -160,7 +174,8 @@ export function createDeviceRecovery(
 			const last = { wall, mono };
 			wall = clock.wallMs();
 			mono = clock.monotonicMs();
-			unsaved += Math.max(0, Math.min(wall - last.wall, mono - last.mono, MAX_STEP_MS));
+			// A step longer than one tick means that the computer slept.
+			unsaved += Math.max(0, Math.min(wall - last.wall, mono - last.mono, MAX_WAIT_MS));
 			if (unsaved < SAVE_MS && waited + unsaved < RECOVERY_DELAY_MS) continue;
 			const elapsed = Math.floor(unsaved);
 			let saved: RecoveryRow | undefined;
@@ -237,10 +252,11 @@ export function createDeviceRecovery(
 		begin(row);
 		return describe(row);
 	};
-	const cancel = (by: (tx: SqlTransaction) => string | undefined): boolean => {
+	const cancel = (by: (db: SqlReader) => string | undefined): boolean => {
+		settle(by);
 		const cancelled = decide((tx) => {
 			const device = by(tx);
-			const row = current(tx);
+			const row = stored(tx);
 			if (!row) return false;
 			rows.end(tx, row, clock.wallMs(), "recovery.cancelled", { by: device });
 			announce(tx, row);
@@ -253,6 +269,7 @@ export function createDeviceRecovery(
 		const input = plainRecord(raw, ["code", "device", "sas"]);
 		if (!input) throw new AuthzError("CANDIDATE_INVALID");
 		await proved(input.code);
+		settle();
 		const confirmed = decide((tx) => {
 			const session = lifetime.active();
 			verifyAudit.call(session.audit, tx);
@@ -278,18 +295,17 @@ export function createDeviceRecovery(
 	const authorizer = new Authorizer(lifetime.active().devices);
 	const facade: NativeDeviceRecovery = Object.freeze({
 		status: (peer: NativeDevicePeer): DeviceRecoveryStatus | undefined =>
-			show((db) => void requirePeer.call(authorizer, db, peer, "read")),
+			show((db) => requirePeer.call(authorizer, db, peer, "read")),
 		cancel: (peer: NativeDevicePeer): boolean =>
-			cancel((tx) => requirePeer.call(authorizer, tx, peer, "approve").deviceId),
+			cancel((db) => requirePeer.call(authorizer, db, peer, "approve").deviceId),
 		statusFromCli: (): DeviceRecoveryStatus | undefined => show(),
 		cancelFromCli: (): boolean => cancel(() => undefined),
 		start: (code: unknown): Promise<DeviceRecoveryStatus> => lifetime.track(() => start(code)),
 		complete: (input: unknown): Promise<ConfirmedDevice> => lifetime.track(() => complete(input)),
 		resume(): void {
-			lifetime.active();
-			const row = read.call(store, current) as RecoveryRow | undefined;
+			const row = settle();
 			if (row) begin(row);
 		},
 	});
-	return { facade, inProgress: (db) => current(db) !== undefined };
+	return { facade, settle, inProgress: (db) => current(db) !== undefined };
 }
