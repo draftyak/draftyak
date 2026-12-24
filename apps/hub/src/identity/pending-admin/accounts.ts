@@ -23,6 +23,7 @@ import { AuditChain } from "../../audit/chain.ts";
 import { Authorizer } from "../../authz/authorizer.ts";
 import type { NativeDevicePeer } from "../../authz/native-peer.ts";
 import { EventLog } from "../../events/log.ts";
+import { isThenable } from "../../extensions/values.ts";
 import { WorkDatabase, type WorkScope } from "../../jobs/database.ts";
 import { MAX_WAIT_MS, type TimerClock } from "../../kernel/clock.ts";
 import { newId } from "../../kernel/ids.ts";
@@ -56,7 +57,10 @@ export interface AccountConnectPort {
 	};
 	/** The transaction for `complete`. */
 	readonly write: Transact;
-	/** Writes the account and its credential. It has to call `consumeAccountApproval` for `context`. */
+	/**
+	 * Writes the account and its credential before it returns. It has to call
+	 * `consumeAccountApproval` for `context`.
+	 */
 	complete(scope: WorkScope, context: AdminAcceptContext): void;
 }
 /** A channel's removal of one account with everything the hub keeps for it. */
@@ -66,7 +70,7 @@ export interface AccountDisconnectPort {
 	readonly write: Transact;
 	/**
 	 * Marks the account as disconnecting and withdraws every message still waiting to be sent, if
-	 * the account is still what `preview` named.
+	 * the account is still what `preview` named. All of it before it returns.
 	 */
 	beginInTransaction(scope: WorkScope, account: MetadataAccountRef): void;
 	/**
@@ -177,6 +181,10 @@ function ask<T>(work: () => T): T {
 		return refuse(code === "NOT_FOUND" || code === "STALE" ? code : "UNAVAILABLE");
 	}
 }
+/** The transaction commits when a channel's part returns, so what a promise still did would be lost. */
+function askAtOnce(work: () => unknown): void {
+	if (isThenable(ask(work))) refuse("UNAVAILABLE");
+}
 const providerIdentity = (account: Account) =>
 	account.channel === "email"
 		? { channel: account.channel, address: account.address }
@@ -265,7 +273,7 @@ export function createAccountApprovals(
 					const context = Object.freeze(Object.create(null)) as AdminAcceptContext;
 					const approval = { sql, scope, facts, used: false };
 					approvals.set(context, approval);
-					ask(() => port.complete(scope, context));
+					askAtOnce(() => port.complete(scope, context));
 					if (!approval.used) refuse("UNAVAILABLE");
 					const stored = accounts.getInTransaction(sql, facts.owner, accountId)?.account;
 					if (
@@ -293,7 +301,7 @@ export function createAccountApprovals(
 				expiresAt: Number.MAX_SAFE_INTEGER,
 				write: (work) => port.write(work),
 				apply(scope, sql, { owner }) {
-					ask(() => port.beginInTransaction(scope, ref));
+					askAtOnce(() => port.beginInTransaction(scope, ref));
 					const left = accounts.getInTransaction(sql, owner, accountId)?.account.status;
 					if (left !== "disconnecting" || sql.get(WAITING_SEND, [accountId])) refuse("UNAVAILABLE");
 				},

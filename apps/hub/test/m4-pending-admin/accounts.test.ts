@@ -317,7 +317,7 @@ describe("connecting an account", () => {
 
 	it("undoes everything when the channel stops before the commit, and lets it be repeated", async () => {
 		const contexts: AdminAcceptContext[] = [];
-		let fault: "fails" | "ignores the approval" | undefined;
+		let fault: "fails" | "goes on later" | "ignores the approval" | undefined;
 		const { f, id, accept } = await signedIn(({ account, connect, save, database }) => ({
 			complete(scope, context) {
 				contexts.push(context);
@@ -331,9 +331,10 @@ describe("connecting an account", () => {
 				// An approval is told once, and an earlier attempt's never.
 				for (const each of contexts) expectUntold(each, sql, scope);
 				if (fault === "fails") throw new ChannelError("GMAIL_FAILED");
+				return fault && Promise.reject(new ChannelError("GMAIL_FAILED"));
 			},
 		}));
-		for (fault of ["ignores the approval", "fails"] as const) {
+		for (fault of ["ignores the approval", "fails", "goes on later"] as const) {
 			const error: unknown = await accept().catch((reason: unknown) => reason);
 			expect(error).toBeInstanceOf(Error);
 			expectQuiet(inspect(error, { depth: null, showHidden: true }));
@@ -493,6 +494,13 @@ describe("disconnecting an account", () => {
 			[waiting.snapshot.account, {}],
 			[f.createAccount(), { beginInTransaction: () => {} }],
 			[f.createAccount(), { write: () => undefined as never }],
+			[
+				f.createAccount(),
+				{
+					beginInTransaction: async (scope, account) =>
+						disconnect.beginInTransaction(scope, account),
+				},
+			],
 			[
 				f.createAccount(),
 				{
