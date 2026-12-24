@@ -27,6 +27,7 @@ import {
 	releaseRoot,
 	SIGNATURE_FILE,
 } from "./paths.ts";
+import { publicKeyDer } from "./trust-source.ts";
 
 type Resource = FileHandle | Dir;
 type Snapshot = ReadonlyMap<string, BigIntStats>;
@@ -34,10 +35,14 @@ interface Tree {
 	readonly files: Snapshot;
 	readonly directories: Snapshot;
 }
+interface Signer {
+	readonly publicKey: KeyObject;
+	readonly sign: (bytes: Uint8Array) => Buffer;
+}
 interface Finalization {
 	readonly metadata: unknown;
 	readonly bundles: unknown;
-	readonly privateKey: KeyObject;
+	readonly signer: () => Signer;
 }
 interface OwnedMetadata {
 	readonly name: string;
@@ -64,6 +69,17 @@ function signingPublicKey(key: KeyObject): KeyObject {
 	const publicKey = createPublicKey(key);
 	if (publicKey.asymmetricKeyType !== "ed25519") refuse("manifest");
 	return publicKey;
+}
+
+/** A signature that was made elsewhere, for the holder of the public half only. */
+function detachedSigner(signature: Uint8Array, publicKey: KeyObject): Signer {
+	if (types.isProxy(signature) || !types.isUint8Array(signature)) refuse("manifest");
+	const bytes = Buffer.from(signature);
+	const der = Buffer.from(publicKeyDer(publicKey), "base64");
+	return {
+		publicKey: createPublicKey({ key: der, format: "der", type: "spki" }),
+		sign: () => bytes,
+	};
 }
 
 function same(a: BigIntStats, b: BigIntStats): boolean {
@@ -134,9 +150,34 @@ export class NativeAppReleaseBuilder {
 		bundles: unknown,
 		privateKey: KeyObject,
 	): Promise<NativeAppReleaseManifest> {
+		return this.#finalize({
+			metadata,
+			bundles,
+			signer: () => ({
+				publicKey: signingPublicKey(privateKey),
+				sign: (bytes) => sign(null, bytes, privateKey),
+			}),
+		});
+	}
+
+	/** Finalize this measured root with a signature that was made elsewhere and fits exactly it. */
+	attachFromBundle(
+		metadata: unknown,
+		bundles: unknown,
+		signature: Uint8Array,
+		publicKey: KeyObject,
+	): Promise<NativeAppReleaseManifest> {
+		return this.#finalize({
+			metadata,
+			bundles,
+			signer: () => detachedSigner(signature, publicKey),
+		});
+	}
+
+	#finalize(finalization: Finalization): Promise<NativeAppReleaseManifest> {
 		if (this.#state !== "ready") return Promise.reject(new NativeAppReleaseError("state"));
 		this.#state = "building";
-		this.#buildJob = this.#build(undefined, { metadata, bundles, privateKey });
+		this.#buildJob = this.#build(undefined, finalization);
 		return this.#buildJob;
 	}
 
@@ -525,7 +566,7 @@ export class NativeAppReleaseBuilder {
 				? captureNativeAppReleaseBundle(finalization.metadata, finalization.bundles)
 				: undefined;
 			const descriptor = captured?.descriptor ?? releaseDescriptor(raw);
-			const publicKey = finalization ? signingPublicKey(finalization.privateKey) : undefined;
+			const signer = finalization?.signer();
 			const chain = await this.#chain();
 			const tree = await this.#scan();
 			if (finalization && [...tree.files.keys()].some(metadata)) refuse("file");
@@ -545,24 +586,20 @@ export class NativeAppReleaseBuilder {
 			const manifest = parseNativeAppRelease(
 				nativeAppReleaseBytes({ v: 1, application: "draftyak", ...descriptor, files }),
 			);
-			if (finalization && captured && publicKey) {
+			if (captured && signer) {
 				assertNativeAppReleaseBundle(manifest, captured);
 				await this.#checkChain(chain);
 				await this.#checkMeasured();
 				this.#active();
-				const signature = sign(
-					null,
-					nativeAppReleaseSigningBytes(manifest),
-					finalization.privateKey,
-				);
+				const signature = signer.sign(nativeAppReleaseSigningBytes(manifest));
 				if (
 					signature.length !== 64 ||
-					!verify(null, nativeAppReleaseSigningBytes(manifest), publicKey, signature)
+					!verify(null, nativeAppReleaseSigningBytes(manifest), signer.publicKey, signature)
 				)
 					refuse("manifest");
 				await this.#writeMetadata(MANIFEST_FILE, nativeAppReleaseBytes(manifest), chain);
 				await this.#writeMetadata(SIGNATURE_FILE, signature, chain);
-				await this.#validateFinalization(tree, chain, publicKey);
+				await this.#validateFinalization(tree, chain, signer.publicKey);
 				this.#committed = true;
 			}
 			return manifest;

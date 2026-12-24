@@ -1,9 +1,10 @@
-import { createSecretKey, generateKeyPairSync, type KeyObject, verify } from "node:crypto";
+import { createSecretKey, generateKeyPairSync, type KeyObject, sign, verify } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, readdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+	buildNativeAppReleaseFromBundle,
 	finalizeNativeAppReleaseFromBundle,
 	NativeAppReleaseBuilder,
 	nativeAppReleaseBytes,
@@ -399,6 +400,38 @@ describe("native application candidate finalizer", () => {
 			"state",
 		);
 		expect(fake.finalizeFromBundle).not.toHaveBeenCalled();
+	});
+	it("takes a signature that was made elsewhere, and writes nothing unless it fits", async () => {
+		const c = await candidate();
+		const builder = (): NativeAppReleaseBuilder => {
+			const tool = new NativeAppReleaseBuilder(c.f.root);
+			builders.push(tool);
+			return tool;
+		};
+		const { bundles } = c.f.descriptor;
+		const bytes = nativeAppReleaseSigningBytes(
+			await buildNativeAppReleaseFromBundle(builder(), c.metadata, bundles),
+		);
+		const { publicKey, privateKey } = c.key;
+		const signature = sign(null, bytes, privateKey);
+		const other = generateKeyPairSync("ed25519");
+		for (const [value, key] of [
+			[sign(null, bytes, other.privateKey), publicKey],
+			[sign(null, bytes.subarray(1), privateKey), publicKey],
+			[signature.subarray(1), publicKey],
+			["text", publicKey],
+			[new Proxy(signature, {}), publicKey],
+			[signature, other.publicKey],
+			[signature, privateKey],
+		])
+			await refused(
+				builder().attachFromBundle(c.metadata, bundles, value as Uint8Array, key as KeyObject),
+				"manifest",
+			);
+		expect(gate.created).toHaveLength(0);
+		const manifest = await builder().attachFromBundle(c.metadata, bundles, signature, publicKey);
+		expect(nativeAppReleaseSigningBytes(manifest)).toEqual(bytes);
+		expect(await readFile(path.join(c.f.root, controls[1]))).toEqual(signature);
 	});
 	it("keeps existing DATA-only build behavior without creating metadata", async () => {
 		const c = await candidate();
