@@ -17,24 +17,30 @@
 !define DRAFTYAK_LOOK_PAUSE_MS 500
 
 ; Leaves the installed program in $R0, or "" on a first install. The registry covers an earlier
-; install in another folder or with another program name.
+; install in another folder or with another program name: its folder stays in $R2 and its program in
+; $R3, for the check for files in use. Without one, they are this folder and its program.
 !macro DRAFTYAK_FIND_INSTALLED
+  ReadRegStr $R2 SHCTX "${MANUPRODUCTKEY}" ""
+  ReadRegStr $R3 SHCTX "${UNINSTKEY}" "MainBinaryName"
+  ${If} $R2 == ""
+  ${OrIf} $R3 == ""
+    StrCpy $R2 $INSTDIR
+    StrCpy $R3 "${MAINBINARYNAME}.exe"
+  ${EndIf}
+  StrCpy $R3 "$R2\$R3"
   StrCpy $R0 "$INSTDIR\${MAINBINARYNAME}.exe"
   ${IfNot} ${FileExists} "$R0"
-    ReadRegStr $1 SHCTX "${MANUPRODUCTKEY}" ""
-    ReadRegStr $2 SHCTX "${UNINSTKEY}" "MainBinaryName"
-    StrCpy $R0 "$1\$2"
-    ${If} $1 == ""
-    ${OrIf} $2 == ""
-    ${OrIfNot} ${FileExists} "$R0"
+    StrCpy $R0 $R3
+    ${IfNot} ${FileExists} "$R0"
       StrCpy $R0 ""
     ${EndIf}
   ${EndIf}
 !macroend
 
-; Runs the program in $R0 with --shutdown-hub and waits for it. Leaves 0 in $0 when it exited with
-; 0, else the reason. A damaged program that Windows cannot start leaves 0 too, so that it can be
-; repaired; the check for files in use still follows. The program is never ended from here.
+; Runs the program in $R0 with --shutdown-hub and waits for it. One that does not start or that
+; fails can still be repaired or removed: only the check for files in use, which follows, gives up.
+; No program is ended from here, so that check finds one that never answers on every try, until a
+; person ends it and removes its file.
 !macro DRAFTYAK_STOP_HUB
   DetailPrint "Stopping ${PRODUCTNAME}"
   StrCpy $0 0
@@ -60,6 +66,9 @@
   ${EndIf}
   System::Free $1
   System::Free $2
+  ${If} $0 != 0
+    DetailPrint "${PRODUCTNAME} did not answer ($0)"
+  ${EndIf}
 !macroend
 
 ; Leaves 1 in $0 when the file exists and cannot be opened for writing, else 0.
@@ -76,6 +85,21 @@
   ${EndIf}
 !macroend
 
+; Gives the old runtime folder another name, which fails while any program uses a file in it.
+; Leaves 1 in $0 when it failed, with every file still in place, else 0.
+!macro DRAFTYAK_SET_RUNTIME_ASIDE
+  StrCpy $0 0
+  ${If} ${FileExists} "$INSTDIR\hub-runtime\*.*"
+    ; An install that was cut short leaves one.
+    RMDir /r "$INSTDIR\hub-runtime.old"
+    ClearErrors
+    Rename "$INSTDIR\hub-runtime" "$INSTDIR\hub-runtime.old"
+    ${If} ${Errors}
+      StrCpy $0 1
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
   ; Someone can still pick the data folder. The template has already created it by now.
   ${If} $INSTDIR == "${DRAFTYAK_DATA}"
@@ -86,16 +110,14 @@
   !insertmacro DRAFTYAK_FIND_INSTALLED
   ${If} $R0 != ""
     !insertmacro DRAFTYAK_STOP_HUB
-    ${If} $0 != 0
-      Abort "${PRODUCTNAME} did not stop ($0), so nothing was changed. Quit it or restart Windows, then run this installer again."
-    ${EndIf}
   ${EndIf}
 !macroend
 
-; An install that cannot answer can still be removed: the check that follows gives up only when
-; its files are in use.
 !macro NSIS_HOOK_PREUNINSTALL
   StrCpy $R0 "$INSTDIR\${MAINBINARYNAME}.exe"
+  ; Files in other folders stay, so nobody has to stop using them.
+  StrCpy $R2 $INSTDIR
+  StrCpy $R3 $R0
   ${If} ${FileExists} "$R0"
     !insertmacro DRAFTYAK_STOP_HUB
   ${EndIf}
@@ -121,7 +143,9 @@
   ${EndIf}
 !macroend
 
-; The template's own check ends a program that is still running. This one waits, then gives up.
+; The template's own check ends a program that is still running. This one waits, then gives up
+; before the first file changes, and says what is in use. It looks at the earlier install in $R2 and
+; $R3 too, whose hub would go on using the same data.
 !ifmacrondef CheckIfAppIsRunning
   !error "Tauri's template no longer has CheckIfAppIsRunning: read how it treats a running app now"
 !endif
@@ -129,19 +153,34 @@
 !macro CheckIfAppIsRunning executablePath productName
   StrCpy $2 ${DRAFTYAK_LOOKS}
   ${Do}
-    !insertmacro DRAFTYAK_IN_USE "${executablePath}"
+    StrCpy $4 "${executablePath}"
+    !insertmacro DRAFTYAK_IN_USE "$4"
     ${If} $0 == 0
+      StrCpy $4 $R3
+      !insertmacro DRAFTYAK_IN_USE "$4"
+    ${EndIf}
+    StrCpy $3 "${productName} is still running. Quit it or restart Windows, then try again. If that does not help, end it in Task Manager, remove $4 and try again."
+    ${If} $0 == 0
+      StrCpy $3 "The Node inside ${productName} is in use, for example by a draftyak command in a terminal. End that or restart Windows, then try again. ${productName} is closed now: open it again if you need it before."
       !insertmacro DRAFTYAK_IN_USE "$INSTDIR\hub-runtime\node.exe"
+    ${EndIf}
+    ${If} $0 == 0
+      !insertmacro DRAFTYAK_IN_USE "$R2\hub-runtime\node.exe"
+    ${EndIf}
+    ${If} $0 == 0
+      StrCpy $3 "Another program uses $INSTDIR\hub-runtime or a file in it. End that program or restart Windows, then try again. ${productName} is closed now: open it again if you need it before."
+      !insertmacro DRAFTYAK_SET_RUNTIME_ASIDE
     ${EndIf}
     ${If} $0 == 0
       ${ExitDo}
     ${EndIf}
     IntOp $2 $2 - 1
     ${If} $2 <= 0
-      Abort "${productName} is still running, so nothing was changed. Quit it or restart Windows, then try again."
+      Abort "No file was replaced or removed. $3"
     ${EndIf}
     Sleep ${DRAFTYAK_LOOK_PAUSE_MS}
   ${Loop}
-  ; The template only adds files, and the CLI refuses to run beside one that its version lacks.
-  RMDir /r "$INSTDIR\hub-runtime"
+  ; The template only adds files. Beside one that their version lacks, the CLI refuses to run and
+  ; the hub installs no plugin.
+  RMDir /r "$INSTDIR\hub-runtime.old"
 !macroend

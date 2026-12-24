@@ -31,10 +31,13 @@ describe("the Windows installer hook", () => {
 	}
 
 	it("installs outside the app's data folder, whatever the letter case", () => {
-		// apps/app names the folder in this file, which is not in this repository yet.
-		const profile = path.resolve(templates, "../../../apps/app/src-tauri/src/profile.rs");
-		const app = existsSync(profile) ? readFileSync(profile, "utf8") : "";
-		const name = /DEFAULT_DIRECTORY: &str = "(.+?)"/.exec(app)?.[1] ?? "draftyak";
+		const app = path.resolve(templates, "../../../apps/app");
+		// apps/app decides the name, and it is not in this repository yet.
+		const name = existsSync(app)
+			? /DEFAULT_DIRECTORY: &str = "(.+?)"/.exec(
+					readFileSync(path.join(app, "src-tauri/src/profile.rs"), "utf8"),
+				)?.[1]
+			: "draftyak";
 		const data = /^!define DRAFTYAK_DATA "(.+)"$/m.exec(code)?.[1];
 		expect(data).toBe(`$LOCALAPPDATA\\${name}`);
 
@@ -69,11 +72,47 @@ describe("the Windows installer hook", () => {
 		]);
 	});
 
-	it("empties the runtime folder after the check, and deletes nothing else", () => {
-		const runtime = `RMDir /r "$INSTDIR\\${RESOURCE_FOLDER}"`;
-		expectInOrder(macro("CheckIfAppIsRunning"), ["Abort ", "{Loop}", runtime]);
+	it("sets the whole runtime folder aside before any file changes, then deletes it", () => {
+		const runtime = `$INSTDIR\\${RESOURCE_FOLDER}`;
+		const rename = `Rename "${runtime}" "${runtime}.old"`;
+		const removal = `RMDir /r "${runtime}.old"`;
+		expectInOrder(macro("CheckIfAppIsRunning"), [
+			`{FileExists} "${runtime}\\*.*"`,
+			// Nothing can take a name that an earlier run left behind.
+			removal,
+			"ClearErrors",
+			rename,
+			"{Errors}",
+			"StrCpy $0 1",
+			"{ExitDo}",
+			"Abort ",
+			"{Loop}",
+			removal,
+		]);
 		// Without /r, NSIS removes an empty folder only.
-		expect(code.match(/\b(?:RMDir|Delete|Rename)\b.*/gi)).toEqual(['RMDir "$INSTDIR"', runtime]);
+		expect(code.match(/\b(?:RMDir|Delete|Rename)\b.*/gi)).toEqual([
+			removal,
+			rename,
+			'RMDir "$INSTDIR"',
+			removal,
+		]);
+	});
+
+	it("finds an earlier install in the registry when the chosen folder has none", () => {
+		expectInOrder(macro("DRAFTYAK_FIND_INSTALLED"), [
+			'ReadRegStr $R2 SHCTX "$' + '{MANUPRODUCTKEY}" ""\n',
+			'ReadRegStr $R3 SHCTX "$' + '{UNINSTKEY}" "MainBinaryName"\n',
+			'{If} $R2 == ""',
+			'{OrIf} $R3 == ""',
+			"StrCpy $R2 $INSTDIR\n",
+			'StrCpy $R3 "$' + '{MAINBINARYNAME}.exe"\n',
+			'StrCpy $R3 "$R2\\$R3"\n',
+			'StrCpy $R0 "$INSTDIR\\$' + '{MAINBINARYNAME}.exe"\n',
+			"{IfNot} $" + '{FileExists} "$R0"',
+			"StrCpy $R0 $R3\n",
+			"{IfNot} $" + '{FileExists} "$R0"',
+			'StrCpy $R0 ""\n',
+		]);
 	});
 
 	it("skips a first install, else asks the installed program to stop and waits for it", () => {
@@ -86,9 +125,17 @@ describe("the Windows installer hook", () => {
 			"kernel32::CreateProcess(t R0, t R1,",
 			"kernel32::WaitForSingleObject(p r4, i $" + "{DRAFTYAK_STOP_LIMIT_MS})",
 			"kernel32::GetExitCodeProcess(p r4, *i .r0)",
-			"{If} $0 != 0",
-			"Abort ",
 		]);
+	});
+
+	it("goes on when the program cannot answer, and leaves the rest to the check for use", () => {
+		const install = macro("NSIS_HOOK_PREINSTALL");
+		const uninstall = macro("NSIS_HOOK_PREUNINSTALL");
+		for (const hook of [install, uninstall]) {
+			const [, after] = hook.split("--shutdown-hub");
+			expect(after).toMatch(/DetailPrint ".* did not answer \(\$0\)"/);
+			expect(after).not.toMatch(/\b(?:Abort|Quit|Return|Goto)\b/);
+		}
 	});
 
 	it("waits longer than the hub's 10-second drain, but not for ever", () => {
@@ -119,24 +166,57 @@ describe("the Windows installer hook", () => {
 		expectInOrder(code, ["!macroundef CheckIfAppIsRunning", "!macro CheckIfAppIsRunning "]);
 	});
 
-	it("gives up when the program or the bundled Node stays in use", () => {
-		const node = `$INSTDIR\\${RESOURCE_FOLDER}\\${hostTarget("win32", "x64").node}`;
-		expect(code).toContain(`!insertmacro DRAFTYAK_IN_USE "${node}"`);
-		expectInOrder(macro("CheckIfAppIsRunning"), [
-			'FileOpen $1 "$' + '{file}" a',
-			"{Errors}",
-			"StrCpy $0 1",
-			"{ExitDo}",
-			"{If} $2 <= 0",
-			"Abort ",
-			"Sleep ",
+	it("keeps the earlier install for that check, and an uninstall looks at its own files only", () => {
+		const [, after] = macro("NSIS_HOOK_PREINSTALL").split('StrCpy $R3 "$R2\\$R3"\n');
+		expect(after).toContain("--shutdown-hub");
+		expect(after).not.toMatch(/(?:StrCpy|ReadRegStr) \$R[23]\b|\.R[23]\b/);
+		expectInOrder(macro("NSIS_HOOK_PREUNINSTALL"), [
+			'StrCpy $R0 "$INSTDIR\\$' + '{MAINBINARYNAME}.exe"\n',
+			"StrCpy $R2 $INSTDIR\n",
+			"StrCpy $R3 $R0\n",
+			"--shutdown-hub",
 		]);
 	});
 
-	it("asks before an uninstall too, and still removes an install that cannot answer", () => {
-		const uninstall = macro("NSIS_HOOK_PREUNINSTALL");
-		expect(uninstall).toContain("--shutdown-hub");
-		expect(uninstall).not.toContain("Abort");
+	it("gives up while something is in use here or in the earlier install, and says what", () => {
+		expectInOrder(macro("DRAFTYAK_IN_USE"), [
+			"StrCpy $0 0\n",
+			'FileOpen $1 "$' + '{file}" a',
+			"{Errors}",
+			"StrCpy $0 1",
+		]);
+		const check = /^!macro CheckIfAppIsRunning .*\n([\s\S]*?)^!macroend$/m.exec(code)?.[1] ?? "";
+		const name = "$" + "{productName}";
+		const reopened = `${name} is closed now: open it again`;
+		const node = `\\${RESOURCE_FOLDER}\\${hostTarget("win32", "x64").node}`;
+		expectInOrder(check, [
+			"{Do}\n",
+			'StrCpy $4 "$' + '{executablePath}"\n',
+			'!insertmacro DRAFTYAK_IN_USE "$4"\n',
+			"{If} $0 == 0\n",
+			"StrCpy $4 $R3\n",
+			'!insertmacro DRAFTYAK_IN_USE "$4"\n',
+			"{EndIf}\n",
+			`StrCpy $3 "${name} is still running. `,
+			// Without its file, nothing starts a program that never answers again.
+			'end it in Task Manager, remove $4 and try again."\n',
+			"{If} $0 == 0\n",
+			`StrCpy $3 "The Node inside ${name} is in use, for example by a draftyak command in a terminal. `,
+			reopened,
+			`!insertmacro DRAFTYAK_IN_USE "$INSTDIR${node}"\n`,
+			"{If} $0 == 0\n",
+			`!insertmacro DRAFTYAK_IN_USE "$R2${node}"\n`,
+			"{If} $0 == 0\n",
+			`StrCpy $3 "Another program uses $INSTDIR\\${RESOURCE_FOLDER} or a file in it. `,
+			reopened,
+			"!insertmacro DRAFTYAK_SET_RUNTIME_ASIDE\n",
+			"{If} $0 == 0\n",
+			"{ExitDo}\n",
+			"{If} $2 <= 0\n",
+			'Abort "No file was replaced or removed. $3"\n',
+			"Sleep ",
+			"{Loop}\n",
+		]);
 	});
 
 	it("passes Windows a STARTUPINFO of the size it declares", () => {
