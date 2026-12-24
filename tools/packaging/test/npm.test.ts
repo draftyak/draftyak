@@ -49,7 +49,7 @@ it("creates a deterministic standard Node-only npm archive", () => {
 		version: f.version,
 		type: "module",
 		license: "Apache-2.0",
-		engines: { node: ">=26.5.1" },
+		engines: { node: ">=26.13.1" },
 		bin: { draftyak: "draftyak.mjs" },
 	});
 	expect(files.get("package/LICENSE")).toEqual(readFileSync(path.join(f.repo, "LICENSE")));
@@ -67,7 +67,7 @@ it("creates a deterministic standard Node-only npm archive", () => {
 	);
 	const metadata = JSON.parse(files.get("package/bundle.json")?.toString() ?? "null");
 	expect(metadata.target).toEqual({ platform: "linux", arch: "x64" });
-	expect(metadata.node).toEqual({ mode: "host", minimumVersion: "26.5.1" });
+	expect(metadata.node).toEqual({ mode: "host", minimumVersion: "26.13.1" });
 	expect(metadata.stagingNode.includedInPackage).toBe(false);
 	expect(metadata.python).toBeUndefined();
 	expect([...files.keys()].some((file) => file.includes("runtime-python"))).toBe(false);

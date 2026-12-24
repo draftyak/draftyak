@@ -170,8 +170,10 @@ export function main(argv: readonly string[]): number {
 			out: values.out,
 			repo: values.repo ?? defaultRepo,
 		});
+		const count = result.artifacts.length;
+		const recordLabel = count === 1 ? "record" : "records";
 		console.log(
-			`release-manifest: wrote ${result.artifacts.length} actual file records; artifact inspection and release readiness are not asserted`,
+			`release-manifest: wrote ${count} actual file ${recordLabel}; artifact inspection and release readiness are not asserted`,
 		);
 		return 0;
 	} catch (error) {

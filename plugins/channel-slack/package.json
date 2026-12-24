@@ -1,0 +1,131 @@
+{
+  "name": "@draftyak/channel-slack",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/reduce.ts",
+    "./reduce": "./src/reduce.ts",
+    "./poll": "./src/poll.ts",
+    "./conversations": "./src/conversations.ts",
+    "./thread-index": "./src/thread-index.ts",
+    "./socket-mode": "./src/socket-mode.ts",
+    "./socket-lease": "./src/socket-lease.ts",
+    "./catalog": "./src/catalog.ts",
+    "./probe": "./src/probe.ts",
+    "./send": "./src/send.ts",
+    "./reconcile": "./src/reconcile.ts",
+    "./sync-state": "./src/sync-state.ts",
+    "./body": "./src/body.ts",
+    "./threads": "./src/threads.ts",
+    "./legacy-sync-state": "./src/legacy-sync-state.ts",
+    "./legacy-sync": "./src/legacy-sync.ts",
+    "./plugin": "./src/plugin.ts",
+    "./manifest": "./src/manifest.ts",
+    "./install-manifest": "./src/install-manifest.ts",
+    "./bootstrap": "./src/bootstrap.ts"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/reduce.d.mts",
+        "default": "./dist/reduce.mjs"
+      },
+      "./reduce": {
+        "types": "./dist/reduce.d.mts",
+        "default": "./dist/reduce.mjs"
+      },
+      "./poll": {
+        "types": "./dist/poll.d.mts",
+        "default": "./dist/poll.mjs"
+      },
+      "./conversations": {
+        "types": "./dist/conversations.d.mts",
+        "default": "./dist/conversations.mjs"
+      },
+      "./thread-index": {
+        "types": "./dist/thread-index.d.mts",
+        "default": "./dist/thread-index.mjs"
+      },
+      "./socket-mode": {
+        "types": "./dist/socket-mode.d.mts",
+        "default": "./dist/socket-mode.mjs"
+      },
+      "./socket-lease": {
+        "types": "./dist/socket-lease.d.mts",
+        "default": "./dist/socket-lease.mjs"
+      },
+      "./catalog": {
+        "types": "./dist/catalog.d.mts",
+        "default": "./dist/catalog.mjs"
+      },
+      "./probe": {
+        "types": "./dist/probe.d.mts",
+        "default": "./dist/probe.mjs"
+      },
+      "./send": {
+        "types": "./dist/send.d.mts",
+        "default": "./dist/send.mjs"
+      },
+      "./reconcile": {
+        "types": "./dist/reconcile.d.mts",
+        "default": "./dist/reconcile.mjs"
+      },
+      "./sync-state": {
+        "types": "./dist/sync-state.d.mts",
+        "default": "./dist/sync-state.mjs"
+      },
+      "./body": {
+        "types": "./dist/body.d.mts",
+        "default": "./dist/body.mjs"
+      },
+      "./threads": {
+        "types": "./dist/threads.d.mts",
+        "default": "./dist/threads.mjs"
+      },
+      "./legacy-sync-state": {
+        "types": "./dist/legacy-sync-state.d.mts",
+        "default": "./dist/legacy-sync-state.mjs"
+      },
+      "./legacy-sync": {
+        "types": "./dist/legacy-sync.d.mts",
+        "default": "./dist/legacy-sync.mjs"
+      },
+      "./plugin": {
+        "types": "./dist/plugin.d.mts",
+        "default": "./dist/plugin.mjs"
+      },
+      "./manifest": {
+        "types": "./dist/manifest.d.mts",
+        "default": "./dist/manifest.mjs"
+      },
+      "./install-manifest": {
+        "types": "./dist/install-manifest.d.mts",
+        "default": "./dist/install-manifest.mjs"
+      },
+      "./bootstrap": {
+        "types": "./dist/bootstrap.d.mts",
+        "default": "./dist/bootstrap.mjs"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "draftyak.plugin.json",
+    "manifest.yaml"
+  ],
+  "scripts": {
+    "typecheck": "tsc -b",
+    "test": "vitest run",
+    "test:heavy": "vitest run --mode heavy",
+    "build": "tsdown"
+  },
+  "dependencies": {
+    "@draftyak/protocol": "workspace:*",
+    "@draftyak/sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@draftyak/fakes": "workspace:*",
+    "tsdown": "0.23.1"
+  }
+}

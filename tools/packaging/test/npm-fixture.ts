@@ -126,7 +126,7 @@ export function npmFixture(
 			version,
 			target,
 			node: {
-				version: "26.12.0",
+				version: canonicalLauncher().policy.bundled,
 				signer: "synthetic fixture signer",
 				archiveSha256: "0".repeat(64),
 				binary: target.platform === "win" ? "node.exe" : "node",

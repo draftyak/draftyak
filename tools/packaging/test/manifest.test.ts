@@ -383,13 +383,16 @@ describe("exclusive workspace output and strict config", () => {
 		const out = path.join(repo, "release.json");
 		const args = ["--config", configPath, "--root", staged, "--out", out, "--repo", repo];
 		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-		vi.spyOn(console, "log").mockImplementation(() => {});
+		const output = vi.spyOn(console, "log").mockImplementation(() => {});
 		put(repo, "config.json", '{"schemaVersion":1,"version":"0.1.0","version":"0.2.0","npm":[]}');
 		expect(main(args)).toBe(1);
 		expect(errors.mock.calls.flat().join(" ")).toContain("duplicate JSON key");
 		expect(existsSync(out)).toBe(false);
 		put(repo, "config.json", JSON.stringify(config()));
 		expect(main(["--", ...args])).toBe(0);
+		expect(output).toHaveBeenCalledWith(
+			"release-manifest: wrote 1 actual file record; artifact inspection and release readiness are not asserted",
+		);
 		expect(inventory(staged)).toHaveLength(1);
 		expect(main(args)).toBe(1);
 		expect(main([])).toBe(2);

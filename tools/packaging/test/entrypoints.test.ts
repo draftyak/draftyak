@@ -58,6 +58,20 @@ afterEach(() => {
 });
 
 describe("linked command entries", () => {
+	it("runs npm artifact help through a linked directory", () => {
+		const base = fixture();
+		const source = path.join(root, "tools/packaging/src/npm.ts");
+		const linked = linkedEntry(base, source);
+		const longHelp = child([linked, "--help"]);
+		const shortHelp = child([linked, "-h"]);
+		expect(longHelp.status, String(longHelp.stderr)).toBe(0);
+		expect(shortHelp.status, String(shortHelp.stderr)).toBe(0);
+		expect(longHelp.stdout).toContain("usage: npm-artifact");
+		expect(shortHelp.stdout).toBe(longHelp.stdout);
+		expect(longHelp.stderr).toBe("");
+		expect(shortHelp.stderr).toBe("");
+	});
+
 	it("runs the manifest entry through a linked directory instead of silently succeeding", () => {
 		const base = fixture();
 		const source = path.join(root, "tools/packaging/src/manifest.ts");

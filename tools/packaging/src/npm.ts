@@ -468,7 +468,7 @@ export function main(argv: readonly string[]): number {
 				bundle: { type: "string" },
 				out: { type: "string" },
 				repo: { type: "string" },
-				help: { type: "boolean" },
+				help: { type: "boolean", short: "h" },
 			},
 		});
 		if (values.help) {

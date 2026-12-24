@@ -36,7 +36,7 @@ jobs:
       heavy: ${{ steps.areas.outputs.heavy }}
       native-transport: ${{ steps.native.outputs.native-transport }}
       ordinary-heavy: ${{ steps.native.outputs.ordinary-heavy }}
-      template-smoke: ${{ steps.areas.outputs.template-smoke || 'false' }}
+      template-smoke: ${{ steps.areas.outputs.template-smoke }}
       source: ${{ steps.source.outputs.source }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -69,7 +69,7 @@ jobs:
     outputs:
       source: ${{ steps.source.outputs.source }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -379,8 +379,6 @@ jobs:
           while IFS= read -r filter; do
             if [ -n "$filter" ]; then filters+=("--filter=$filter"); fi
           done <<< "$HEAVY"
-          # The template smoke packs and installs, so it runs only for its own packages and global
-          # changes, on main and on PRs into main.
           if [ "$SMOKE" != true ] && [ -f packages/create-plugin/package.json ]; then
             filters+=("--filter=!./packages/create-plugin")
           fi
@@ -396,12 +394,117 @@ jobs:
           appendFileSync(process.env.GITHUB_OUTPUT, `completed=${JSON.stringify(process.env.HEAVY.split('\n'))}\n`);
           NODE
 
+  windows-tests:
+    # Typecheck must succeed for this checkout before either test partition starts.
+    needs: [changes, windows]
+    outputs:
+      source: ${{ steps.source.outputs.source }}
+    if: needs.windows.result == 'success' && needs.changes.outputs.docs-only != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && needs.changes.outputs.native-transport == 'true'))
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - id: source
+        run: node tools/ci-checks/src/verification-receipt.ts capture
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master on 2026-10-16
+        if: hashFiles('crates/Cargo.toml') != '' || needs.changes.outputs.native-transport == 'true'
+        with:
+          toolchain: 1.95.0
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        if: needs.changes.outputs.native-transport == 'true'
+        with:
+          workspaces: crates
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          cache: true
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml', '.github/workflows/**', '**/*.ts', '**/*.json', '!**/node_modules/**') }}
+          restore-keys: turbo-${{ runner.os }}-${{ github.job }}-
+      - run: pnpm install --frozen-lockfile
+      # Warm the hosted runner's engine before parallel test capability probes.
+      - name: Initialize the Windows container service
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          Start-Service -Name docker -ErrorAction Stop
+          (Get-Service -Name docker).WaitForStatus('Running', [TimeSpan]::FromSeconds(60))
+          $dockerOs = docker version --format '{{.Server.Os}}'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($dockerOs -notin @('windows', 'linux')) { throw 'Docker engine did not report its platform' }
+          Write-Output "Docker engine platform: $dockerOs"
+      - run: pnpm verify --profile windows-tests
+        env:
+          # Package suites each start their own test workers on this runner.
+          TURBO_CONCURRENCY: '1'
+
+  windows-hub-tests:
+    # The other partition finishes repository policy tests before Hub tests begin.
+    # Drain Hub after an ordinary test failure while required retains that failure.
+    needs: [changes, windows, windows-tests]
+    outputs:
+      source: ${{ steps.source.outputs.source }}
+    if: always() && needs.windows.result == 'success' && (needs.windows-tests.result == 'success' || needs.windows-tests.result == 'failure') && needs.changes.outputs.docs-only != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && needs.changes.outputs.native-transport == 'true'))
+    runs-on: windows-2025
+    timeout-minutes: 31
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - id: source
+        run: node tools/ci-checks/src/verification-receipt.ts capture
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master on 2026-10-16
+        if: hashFiles('crates/Cargo.toml') != '' || needs.changes.outputs.native-transport == 'true'
+        with:
+          toolchain: 1.95.0
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        if: needs.changes.outputs.native-transport == 'true'
+        with:
+          workspaces: crates
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          cache: true
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml', '.github/workflows/**', '**/*.ts', '**/*.json', '!**/node_modules/**') }}
+          restore-keys: turbo-${{ runner.os }}-${{ github.job }}-
+      - run: pnpm install --frozen-lockfile
+      # Warm the hosted runner's engine before parallel test capability probes.
+      - name: Initialize the Windows container service
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          Start-Service -Name docker -ErrorAction Stop
+          (Get-Service -Name docker).WaitForStatus('Running', [TimeSpan]::FromSeconds(60))
+          $dockerOs = docker version --format '{{.Server.Os}}'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($dockerOs -notin @('windows', 'linux')) { throw 'Docker engine did not report its platform' }
+          Write-Output "Docker engine platform: $dockerOs"
+      - run: pnpm verify --profile windows-hub-tests
+        env:
+          # Package suites each start their own test workers on this runner.
+          TURBO_CONCURRENCY: '1'
+
   windows:
     needs: changes
     outputs:
       source: ${{ steps.source.outputs.source }}
       native-transport: ${{ steps.native.outputs.native-transport }}
-    if: needs.changes.outputs.docs-only != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && needs.changes.outputs.native-transport == 'true'))
+    if: needs.changes.outputs.docs-only != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && (needs.changes.outputs.native-transport == 'true' || (contains(fromJSON(needs.changes.outputs.areas), 'heavy:...{./apps/hub}') || contains(fromJSON(needs.changes.outputs.areas), 'heavy:./apps/hub')))))
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -449,10 +552,27 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($dockerOs -notin @('windows', 'linux')) { throw 'Docker engine did not report its platform' }
           Write-Output "Docker engine platform: $dockerOs"
-      - run: pnpm verify
+      - run: pnpm verify --profile windows-core
         env:
           # Package suites each start their own test workers on this runner.
           TURBO_CONCURRENCY: '1'
+      - name: Native event pages on Windows
+        working-directory: apps/hub
+        env:
+          DRAFTYAK_STRICT_SKIPS: '1'
+        run: node "$GITHUB_WORKSPACE/node_modules/vitest/vitest.mjs" run test/api/events-native-page.heavy.test.ts --mode heavy --reporter=default --passWithNoTests=false --exclude '**/*siwc*/**' --exclude '**/*siwc*' --exclude '**/*dynamic-agent*' --exclude '**/*dynamic_agent*'
+      - name: Recover Hub store after process interruption
+        id: store-crash
+        if: (contains(fromJSON(needs.changes.outputs.areas), 'heavy:...{./apps/hub}') || contains(fromJSON(needs.changes.outputs.areas), 'heavy:./apps/hub'))
+        working-directory: apps/hub
+        env:
+          DRAFTYAK_STRICT_SKIPS: '1'
+        run: |
+          node "$GITHUB_WORKSPACE/node_modules/vitest/vitest.mjs" run \
+            test/model/store-crash-recovery.heavy.test.ts \
+            --mode heavy --maxWorkers=1 --reporter=default --passWithNoTests=false \
+            --exclude '**/*siwc*/**' --exclude '**/*siwc*' \
+            --exclude '**/*dynamic-agent*' --exclude '**/*dynamic_agent*'
       - name: Run native transport checks
         id: native
         if: needs.changes.outputs.native-transport == 'true'
@@ -466,7 +586,7 @@ jobs:
     outputs:
       source: ${{ steps.source.outputs.source }}
       native-transport: ${{ steps.native.outputs.native-transport }}
-    if: needs.changes.outputs.docs-only != 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.native-transport == 'true'
+    if: needs.changes.outputs.docs-only != 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.native-transport == 'true' || (contains(fromJSON(needs.changes.outputs.areas), 'heavy:...{./apps/hub}') || contains(fromJSON(needs.changes.outputs.areas), 'heavy:./apps/hub')))
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -480,6 +600,7 @@ jobs:
       - id: source
         run: node tools/ci-checks/src/verification-receipt.ts capture
       - name: Require the selected native platform
+        if: needs.changes.outputs.native-transport == 'true'
         env:
           NATIVE_PLATFORM: darwin
           NATIVE_ARCHITECTURE: arm64
@@ -488,14 +609,29 @@ jobs:
         with:
           cache: true
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master on 2026-10-16
+        if: needs.changes.outputs.native-transport == 'true'
         with:
           toolchain: 1.95.0
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        if: needs.changes.outputs.native-transport == 'true'
         with:
           workspaces: crates
       - run: pnpm install --frozen-lockfile
+      - name: Recover Hub store after process interruption
+        id: store-crash
+        if: (contains(fromJSON(needs.changes.outputs.areas), 'heavy:...{./apps/hub}') || contains(fromJSON(needs.changes.outputs.areas), 'heavy:./apps/hub'))
+        working-directory: apps/hub
+        env:
+          DRAFTYAK_STRICT_SKIPS: '1'
+        run: |
+          node "$GITHUB_WORKSPACE/node_modules/vitest/vitest.mjs" run \
+            test/model/store-crash-recovery.heavy.test.ts \
+            --mode heavy --maxWorkers=1 --reporter=default --passWithNoTests=false \
+            --exclude '**/*siwc*/**' --exclude '**/*siwc*' \
+            --exclude '**/*dynamic-agent*' --exclude '**/*dynamic_agent*'
       - name: Run native transport checks
+        if: needs.changes.outputs.native-transport == 'true'
         id: native
         env:
           NATIVE_PLATFORM: darwin
@@ -505,7 +641,7 @@ jobs:
   required:
     # The merge rule requires `required`, so a draft run's cheap-only result reports under another name.
     name: ${{ github.event.pull_request.draft && 'required (draft)' || 'required' }}
-    needs: [changes, cheap, full, spikes, heavy, windows, macos]
+    needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-hub-tests, macos]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -517,6 +653,12 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
+      - name: Require selected Hub crash recovery on Windows and macOS
+        if: needs.changes.outputs.docs-only != 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (contains(fromJSON(needs.changes.outputs.areas), 'heavy:...{./apps/hub}') || contains(fromJSON(needs.changes.outputs.areas), 'heavy:./apps/hub'))
+        env:
+          WINDOWS_RESULT: ${{ needs.windows.result }}
+          MACOS_RESULT: ${{ needs.macos.result }}
+        run: node --input-type=module -e 'if (process.env.WINDOWS_RESULT !== "success" || process.env.MACOS_RESULT !== "success") process.exit(1)'
       - name: Write verification receipt and enforce required jobs
         env:
           CI_NEEDS: ${{ toJSON(needs) }}

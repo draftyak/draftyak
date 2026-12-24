@@ -19,6 +19,7 @@ import {
 	verifySignature,
 } from "../../fetch-node/fetch-node.mjs";
 import { assertHubMigrations } from "./hub-migrations.ts";
+import { assertHubRelativeImports } from "./hub-module-closure.ts";
 import {
 	checkBytes,
 	digest,
@@ -162,10 +163,10 @@ export function parseSpec(value: unknown, base: string): BundleSpec {
 	if (!/^\d+\.\d+\.\d+(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?$/.test(version)) {
 		throw new Error("bundle spec: invalid release version");
 	}
-	const target = object(row.target, ["platform", "arch"], "target");
+	const { platform, arch } = object(row.target, ["platform", "arch"], "target");
 	if (
-		!["win", "linux", "darwin"].includes(String(target.platform)) ||
-		!["x64", "arm64"].includes(String(target.arch))
+		(platform !== "win" && platform !== "linux" && platform !== "darwin") ||
+		(arch !== "x64" && arch !== "arm64")
 	) {
 		throw new Error("bundle spec: unsupported target");
 	}
@@ -198,10 +199,7 @@ export function parseSpec(value: unknown, base: string): BundleSpec {
 		schemaVersion: 1,
 		...(row.profile === undefined ? {} : { profile: "desktop-snapshot" as const }),
 		version,
-		target: {
-			platform: target.platform as BundleSpec["target"]["platform"],
-			arch: target.arch as BundleSpec["target"]["arch"],
-		},
+		target: { platform, arch },
 		hub: payload(row.hub, "hub"),
 		...(row.cli === undefined ? {} : { cli: payload(row.cli, "cli") }),
 		native: {
@@ -384,6 +382,20 @@ export async function bundle(
 	const stage = mkdtempSync(path.join(parent, ".bundle-hub-"));
 	try {
 		copyPayload(spec.hub, stage, "hub");
+		const hubRows = new Map<string, FileRecord>(spec.hub.files.map((row) => [row.path, row]));
+		assertHubRelativeImports(
+			{
+				has: (name) => hubRows.has(name),
+				get: (name) => {
+					const row = hubRows.get(name);
+					if (!row) return undefined;
+					const bytes = regularBytes(path.join(stage, "hub", row.path));
+					checkBytes(row, bytes);
+					return bytes;
+				},
+			},
+			"hub.mjs",
+		);
 		if (spec.cli) {
 			copyPayload(spec.cli, stage, "cli");
 			assertCliModuleBoundary(regularBytes(path.join(stage, "cli/package.json"), 65_536));

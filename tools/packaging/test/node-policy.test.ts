@@ -57,7 +57,7 @@ describe("authoritative npm Node policy", () => {
 
 	it("rejects staging version drift even when its metadata and inventory agree", () => {
 		const f = fixture();
-		policy('{"minimum":"26.5.1","bundled":"26.13.0"}');
+		policy('{"minimum":"26.13.1","bundled":"26.14.0"}');
 		expect(() => assembleNpm(f)).toThrow("repository bundled pin");
 		expect(readdirSync(f.out)).toEqual([]);
 	});

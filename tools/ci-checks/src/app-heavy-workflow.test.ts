@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { classify } from "./changes.ts";
-import { nativeTransportFilter, nativeTransportSelection } from "./native-transport.ts";
+import { nativeTransportSelection } from "./native-transport.ts";
 import { parseYaml } from "./yaml.ts";
 
 const repository = path.resolve(import.meta.dirname, "..", "..", "..");
@@ -16,53 +16,28 @@ interface Step {
 	readonly env?: Record<string, unknown>;
 }
 interface Job {
-	readonly needs?: string;
 	readonly if?: string;
 	readonly env?: Record<string, unknown>;
 	readonly steps: Step[];
 }
 const workflow = parseYaml(readFileSync(path.join(repository, ".github/workflows/ci.yml"), "utf8"))
-	.value as unknown as { env?: Record<string, unknown>; jobs: { heavy: Job } };
-const job = workflow.jobs.heavy;
-const steps = job.steps;
-const matches = steps.filter((entry) => entry.id === "heavy-test");
-const step = matches[0];
-if (matches.length !== 1 || !step?.run || !step.env)
+	.value as unknown as { jobs: Record<"heavy" | "spike-run", Job> };
+const ordinary = workflow.jobs.heavy;
+const shard = workflow.jobs["spike-run"];
+const step = ordinary.steps.find((entry) => entry.id === "heavy-test");
+const shardStep = shard.steps.find((entry) => entry.id === "heavy-test");
+if (!step?.run || !step.env || !shardStep?.run)
 	throw new Error("missing selected-heavy workflow step");
-const run = step.run;
-const environment = { ...workflow.env, ...job.env, ...step.env };
-
-interface SelectionContext {
-	readonly docsOnly?: boolean;
-	readonly eventName?: string;
-	readonly draft?: boolean;
-}
-
-function shellCondition(value: string | undefined): string {
-	const terms = new Map([
-		["needs.changes.outputs.docs-only != 'true'", '[ "$DOCS_ONLY" != true ]'],
-		["github.event_name != 'pull_request'", '[ "$EVENT_NAME" != pull_request ]'],
-		["!github.event.pull_request.draft", '[ "$PR_DRAFT" != true ]'],
-		["needs.changes.outputs.ordinary-heavy != ''", '[ -n "$ORDINARY_HEAVY" ]'],
-	]);
-	let condition = String(value);
-	let grammar = condition;
-	for (const [term, command] of terms) {
-		if (grammar.split(term).length !== 2) throw new Error("unknown selected-heavy condition");
-		grammar = grammar.replace(term, "T");
-		condition = condition.replace(term, command);
-	}
-	if (!/^(?:T|\s|&&|\|\||[()])+$/.test(grammar))
-		throw new Error("unknown selected-heavy condition");
-	return condition.replaceAll("(", "( ").replaceAll(")", " )");
-}
+const environment = { ...ordinary.env, ...step.env };
+const readySelection =
+	"needs.changes.outputs.docs-only != 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && ";
 const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "/bin/bash";
 
 function exercise(
 	files: string[],
 	fail = false,
-	includeNative = false,
-	context: SelectionContext = {},
+	overlay: Partial<Record<"spikes" | "heavy" | "rust", readonly string[]>> = {},
+	sharded = false,
 ): { status: number | null; calls: unknown[] } {
 	const root = mkdtempSync(path.join(tmpdir(), "draftyak-app-heavy-shell-"));
 	try {
@@ -79,39 +54,59 @@ function exercise(
 		}
 		mkdirSync(path.join(root, "packages", "create-plugin"), { recursive: true });
 		writeFileSync(path.join(root, "packages", "create-plugin", "package.json"), "{}");
-		const selected = classify(
-			files,
-			root,
-			() => [],
-			() => [],
+		const selected = {
+			...classify(
+				files,
+				root,
+				() => [],
+				() => [],
+			),
+			...overlay,
+		};
+		const split = nativeTransportSelection(selected.heavy.join("\n"), selected.rust.join("\n"));
+		const outputs: Record<string, string> = {
+			spikes: selected.spikes.join("\n"),
+			"spike-count": String(selected.spikes.length),
+			heavy: selected.heavy.join("\n"),
+			"ordinary-heavy": split.ordinaryHeavy,
+		};
+		const job = sharded ? shard : ordinary;
+		const commandStep = sharded ? shardStep : step;
+		const effective = { ...job.env, ...commandStep?.env };
+		const condition = String(job.if);
+		if (!condition.startsWith(readySelection)) throw new Error("unknown heavy admission");
+		const guard = /^needs\.changes\.outputs\.([a-z-]+) != '([^']*)'$/.exec(
+			condition.slice(readySelection.length),
 		);
-		const rawHeavy = [...selected.heavy, ...(includeNative ? [nativeTransportFilter] : [])].join(
-			"\n",
-		);
-		const ordinary = nativeTransportSelection(
-			rawHeavy,
-			includeNative ? "crates" : selected.rust.join("\n"),
-		).ordinaryHeavy;
-		const bindings = new Map([
-			[`\${{ needs.changes.outputs.heavy }}`, rawHeavy],
-			[`\${{ needs.changes.outputs.ordinary-heavy }}`, ordinary],
-		]);
-		const heavy = bindings.get(String(environment.HEAVY));
-		if (heavy === undefined) throw new Error("unknown heavy environment binding");
-		const condition = shellCondition(job.if);
+		if (!guard || !Object.hasOwn(outputs, guard[1] ?? ""))
+			throw new Error("unknown heavy condition");
+		if (outputs[guard[1] ?? ""] === guard[2]) return { status: 0, calls: [] };
+		let heavy = "";
+		if (!sharded) {
+			const field = /^\$\{\{ needs\.changes\.outputs\.([a-z-]+) \}\}$/.exec(
+				String(effective.HEAVY),
+			)?.[1];
+			if (field === undefined || !Object.hasOwn(outputs, field))
+				throw new Error("unknown heavy binding");
+			heavy = outputs[field] ?? "";
+		} else if (effective.SPIKE !== "${{ matrix.spike }}" || selected.spikes.length !== 1) {
+			throw new Error("expected one selected shard importer");
+		}
+		const browserPath = path.join(root, "browsers");
 		const capture = path.join(root, "capture.mjs");
 		const output = path.join(root, "calls.jsonl");
 		writeFileSync(
 			capture,
 			[
 				'import {appendFileSync} from "node:fs";',
+				"if(process.env.PLAYWRIGHT_BROWSERS_PATH!==process.env.CAPTURE_BROWSER_EXPECTED)process.exit(24);",
 				'appendFileSync(process.env.CAPTURE_OUTPUT, JSON.stringify({args:process.argv.slice(2), strict:process.env.DRAFTYAK_STRICT_SKIPS})+"\\n");',
 				'if(process.env.CAPTURE_FAIL==="1")process.exit(23);',
 			].join("\n"),
 		);
 		// Absolute executable and script, no PATH interception or fallback. Only fixed argv metadata
 		// reaches this stand-in: neither Turbo nor an application/heavy/live command is executed.
-		const command = `node() { "$CAPTURE_NODE" "$CAPTURE_SCRIPT" "$@"; }\nreadonly -f node\nif ${condition}; then\n${run}\nfi`;
+		const command = `node() { "$CAPTURE_NODE" "$CAPTURE_SCRIPT" "$@"; }\nreadonly -f node\n${commandStep?.run}`;
 		const result = spawnSync(
 			bash,
 			["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", command],
@@ -127,13 +122,16 @@ function exercise(
 					CAPTURE_SCRIPT: capture.replaceAll("\\", "/"),
 					CAPTURE_OUTPUT: output,
 					CAPTURE_FAIL: fail ? "1" : "0",
-					DOCS_ONLY: String(context.docsOnly ?? false),
-					EVENT_NAME: context.eventName ?? "pull_request",
-					PR_DRAFT: String(context.draft ?? false),
+					CAPTURE_BROWSER_EXPECTED: browserPath,
+					SPIKES: selected.spikes.join("\n"),
+					SPIKE: selected.spikes[0] ?? "",
 					HEAVY: heavy,
-					ORDINARY_HEAVY: ordinary,
+					PLAYWRIGHT_BROWSERS_PATH:
+						effective.PLAYWRIGHT_BROWSERS_PATH === "${{ steps.browser-setup.outputs.path }}"
+							? browserPath
+							: String(effective.PLAYWRIGHT_BROWSERS_PATH ?? ""),
 					SMOKE: String(selected.templateSmoke),
-					DRAFTYAK_STRICT_SKIPS: String(environment.DRAFTYAK_STRICT_SKIPS ?? ""),
+					DRAFTYAK_STRICT_SKIPS: String(effective.DRAFTYAK_STRICT_SKIPS ?? ""),
 				},
 			},
 		);
@@ -152,34 +150,25 @@ function exercise(
 }
 
 describe("actual selected-heavy workflow application arguments", () => {
-	it("keeps the job guard, build prerequisite and inherited strict skips", () => {
-		expect(job.needs).toBe("changes");
-		expect(job.if).toBe(
-			"needs.changes.outputs.docs-only != 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.ordinary-heavy != ''",
-		);
+	it("keeps the existing condition, build prerequisite and explicit strict skips", () => {
+		expect(ordinary.if).toBe(`${readySelection}needs.changes.outputs.ordinary-heavy != ''`);
+		expect(shard.if).toBe(`${readySelection}needs.changes.outputs.spike-count != '0'`);
 		expect(step.if).toBeUndefined();
-		expect(environment.HEAVY).toBe(`\${{ needs.changes.outputs.ordinary-heavy }}`);
-		expect(environment.SMOKE).toBe(
-			`\${{ needs.changes.outputs.template-smoke == 'true' || github.ref == 'refs/heads/main' || github.base_ref == 'main' }}`,
-		);
-		expect(job.env?.DRAFTYAK_STRICT_SKIPS).toBe("1");
-		expect(step.env?.DRAFTYAK_STRICT_SKIPS).toBeUndefined();
+		expect(shardStep.if).toBeUndefined();
+		expect(environment.HEAVY).toBe("${{ needs.changes.outputs.ordinary-heavy }}");
+		expect(environment.PLAYWRIGHT_BROWSERS_PATH).toBe("${{ steps.browser-setup.outputs.path }}");
 		expect(environment.DRAFTYAK_STRICT_SKIPS).toBe("1");
-		expect(steps.findIndex((entry) => entry.run === "pnpm build")).toBeGreaterThan(-1);
-		expect(steps.findIndex((entry) => entry.run === "pnpm build")).toBeLessThan(
-			steps.indexOf(step),
-		);
-		expect(exercise(["apps/hub/src/main.ts"], false, false, { docsOnly: true })).toEqual({
-			status: 0,
-			calls: [],
-		});
-		expect(exercise(["apps/hub/src/main.ts"], false, false, { draft: true })).toEqual({
-			status: 0,
-			calls: [],
-		});
-		expect(
-			exercise(["apps/hub/src/main.ts"], false, false, { eventName: "push", draft: true }),
-		).toEqual(exercise(["apps/hub/src/main.ts"]));
+		expect(shard.env?.SPIKE).toBe("${{ matrix.spike }}");
+		for (const [job, commandStep] of [
+			[ordinary, step],
+			[shard, shardStep],
+		] as const) {
+			expect(job.env?.DRAFTYAK_STRICT_SKIPS).toBe("1");
+			expect(commandStep.env?.DRAFTYAK_STRICT_SKIPS).toBeUndefined();
+			const build = job.steps.findIndex((entry) => entry.run === "pnpm build");
+			expect(build).toBeGreaterThan(-1);
+			expect(build).toBeLessThan(job.steps.indexOf(commandStep));
+		}
 	});
 	it.each(["cli", "hub"])("passes the dependent %s filter as one literal argument", (app) => {
 		expect(exercise([`apps/${app}/src/main.ts`])).toEqual({
@@ -200,14 +189,6 @@ describe("actual selected-heavy workflow application arguments", () => {
 				},
 			],
 		});
-	});
-	it("does not start ordinary heavy with empty selectors for a native-only selection", () => {
-		expect(exercise([], false, true)).toEqual({ status: 0, calls: [] });
-	});
-	it("keeps a mixed app/native selection out of the ordinary native suite", () => {
-		expect(exercise(["apps/hub/src/main.ts"], false, true)).toEqual(
-			exercise(["apps/hub/src/main.ts"]),
-		);
 	});
 	it("passes the exact bounded global targets without the optional-smoke exclusion", () => {
 		expect(exercise(["package.json"])).toEqual({
@@ -233,6 +214,60 @@ describe("actual selected-heavy workflow application arguments", () => {
 		const result = exercise(["apps/hub/src/main.ts"], true);
 		expect(result.status).toBe(23);
 		expect(result.calls).toHaveLength(1);
+	});
+	it.each([
+		["no work", { heavy: [] }],
+		["native only", { heavy: ["./tools/transport-tests"], rust: ["crates"] }],
+	] as const)("does not run an empty-filter ordinary command for %s", (_, overlay) => {
+		expect(exercise([], false, overlay)).toEqual({ status: 0, calls: [] });
+	});
+	it("excludes the dedicated native wrapper from real ordinary shell arguments", () => {
+		const result = exercise([], false, {
+			heavy: ["./tools/transport-tests", "...{./apps/cli}"],
+			rust: ["crates"],
+		});
+		expect(result).toEqual({
+			status: 0,
+			calls: [
+				{
+					args: [
+						"tools/verify/turbo.ts",
+						"run",
+						"test:heavy",
+						"--concurrency=1",
+						"--log-order=stream",
+						"--log-prefix=task",
+						"--filter=...{./apps/cli}",
+						"--filter=!./packages/create-plugin",
+					],
+					strict: "1",
+				},
+			],
+		});
+	});
+	it("retains the actual spike-only shell execution with empty ordinary selection", () => {
+		const selected = { spikes: ["spikes/kit"], heavy: [] };
+		expect(exercise([], false, selected)).toEqual({ status: 0, calls: [] });
+		expect(exercise([], false, selected, true)).toEqual({
+			status: 0,
+			calls: [
+				{
+					args: [
+						"tools/verify/turbo.ts",
+						"run",
+						"test:heavy",
+						"--concurrency=1",
+						"--log-order=stream",
+						"--log-prefix=task",
+						"--filter=./spikes/kit",
+					],
+					strict: "1",
+				},
+			],
+		});
+		const failure = exercise([], true, selected, true);
+		expect(failure.status).toBe(23);
+		expect(failure.calls).toHaveLength(1);
 	});
 	it("invalidates the CI test cache when either reviewed app manifest changes", () => {
 		const config = JSON.parse(

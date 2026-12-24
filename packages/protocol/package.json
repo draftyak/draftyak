@@ -13,6 +13,7 @@
     "./digests": "./src/digests.ts",
     "./draft-output": "./src/draft-output.ts",
     "./draft-output-text": "./src/draft-output-text.ts",
+    "./draft-read": "./src/draft-read.ts",
     "./entities": "./src/entities.ts",
     "./entities/account": "./src/entities/account.ts",
     "./entities/account/channels": "./src/entities/account/channels.ts",
@@ -42,6 +43,7 @@
     "./errors": "./src/errors.ts",
     "./extension": "./src/extension.ts",
     "./flags": "./src/flags.ts",
+    "./flags-schema": "./src/flags-schema.ts",
     "./hash": "./src/hash.ts",
     "./host-channel": "./src/host-channel.ts",
     "./hub-runtime": "./src/hub-runtime.ts",
@@ -77,6 +79,7 @@
     "./plugin-stdio": {
       "node": "./src/plugin-stdio.ts"
     },
+    "./retry-after": "./src/retry-after.ts",
     "./scalars": "./src/scalars.ts",
     "./schedule": "./src/schedule.ts",
     "./scheduled-summary": "./src/scheduled-summary.ts",
@@ -136,6 +139,10 @@
       "./draft-output-text": {
         "types": "./dist/draft-output-text.d.mts",
         "default": "./dist/draft-output-text.mjs"
+      },
+      "./draft-read": {
+        "types": "./dist/draft-read.d.mts",
+        "default": "./dist/draft-read.mjs"
       },
       "./entities": {
         "types": "./dist/entities.d.mts",
@@ -252,6 +259,10 @@
       "./flags": {
         "types": "./dist/flags.d.mts",
         "default": "./dist/flags.mjs"
+      },
+      "./flags-schema": {
+        "types": "./dist/flags-schema.d.mts",
+        "default": "./dist/flags-schema.mjs"
       },
       "./hash": {
         "types": "./dist/hash.d.mts",
@@ -380,6 +391,10 @@
           "types": "./dist/plugin-stdio.d.mts",
           "default": "./dist/plugin-stdio.mjs"
         }
+      },
+      "./retry-after": {
+        "types": "./dist/retry-after.d.mts",
+        "default": "./dist/retry-after.mjs"
       },
       "./scalars": {
         "types": "./dist/scalars.d.mts",

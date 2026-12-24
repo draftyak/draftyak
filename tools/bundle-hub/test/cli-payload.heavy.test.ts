@@ -91,7 +91,7 @@ it("preserves the real built CLI catalogue and launches the protected staged ent
 		}
 		const cacheRoot = path.resolve(import.meta.dirname, "../.cache/native-host-inputs");
 		const inputs = await nativeHostInputs(cacheRoot);
-		const bundled = inputs.nodes[1];
+		const bundled = inputs.nodes.at(-1);
 		if (!bundled) throw new Error("canonical bundled Node input is missing");
 		const fetched = await fetchNode(
 			{ version: bundled.version, ...inputs.target },

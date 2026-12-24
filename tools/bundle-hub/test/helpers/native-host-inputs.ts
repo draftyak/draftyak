@@ -70,7 +70,7 @@ export async function nativeHostInputs(cacheRoot: string): Promise<{
 		) as { minimum: string; bundled: string };
 		const nodes: { version: string; binary: "node" | "node.exe"; bytes: Buffer; sha256: string }[] =
 			[];
-		for (const version of [policy.minimum, policy.bundled]) {
+		for (const version of new Set([policy.minimum, policy.bundled])) {
 			const fetched = await fetchNode(
 				{ version, platform: target.platform, arch: target.arch },
 				{ cacheDir: cacheRoot, log: () => {} },
