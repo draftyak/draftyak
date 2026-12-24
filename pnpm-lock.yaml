@@ -372,6 +372,9 @@ importers:
 
   plugins/channel-gmail:
     dependencies:
+      '@draftyak/gmail-mutations':
+        specifier: workspace:*
+        version: link:../../packages/gmail-mutations
       '@draftyak/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol

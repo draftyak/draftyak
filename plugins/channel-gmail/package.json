@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
+    ".": "./src/index.ts",
+    "./manifest": "./src/manifest.ts",
     "./history/initial": "./src/history/initial.ts",
     "./history/page": "./src/history/page.ts",
     "./history/reduce": "./src/history/reduce.ts",
@@ -15,6 +17,14 @@
   },
   "publishConfig": {
     "exports": {
+      ".": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "./manifest": {
+        "types": "./dist/manifest.d.mts",
+        "default": "./dist/manifest.mjs"
+      },
       "./history/initial": {
         "types": "./dist/history/initial.d.mts",
         "default": "./dist/history/initial.mjs"
@@ -50,7 +60,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "draftyak.plugin.json"
   ],
   "scripts": {
     "typecheck": "tsc -b",
@@ -58,6 +69,7 @@
     "build": "tsdown"
   },
   "dependencies": {
+    "@draftyak/gmail-mutations": "workspace:*",
     "@draftyak/protocol": "workspace:*",
     "@draftyak/sdk": "workspace:*"
   },
