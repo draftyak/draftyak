@@ -6,7 +6,7 @@ import { Draft, DraftContent, DraftRevision } from "./entities/draft.ts";
 import { Message } from "./entities/message.ts";
 import { OutboxItem } from "./entities/outbox.ts";
 import { Sha256Hex, Ulid } from "./scalars.ts";
-import { Schedule } from "./snapshot.ts";
+import { Schedule } from "./schedule-schema.ts";
 
 export const INBOX_PAGE_ITEMS = 50;
 export const DRAFT_HISTORY_ITEMS = 32;
