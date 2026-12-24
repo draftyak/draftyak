@@ -90,6 +90,10 @@ describe("verify:m5", () => {
 		expect(scripts["verify:m5"]).toBe("node tools/verify/verify.ts --profile m5");
 	});
 
+	it("tells the reserved step that it runs in a gate, with no filters of its own", () => {
+		expect(m5Profile().heavyFilters?.(repo)).toEqual([]);
+	});
+
 	it("skips every later step when a tool is missing", async () => {
 		const root = newRoot();
 		write(path.join(root, ".node-version"), process.versions.node);

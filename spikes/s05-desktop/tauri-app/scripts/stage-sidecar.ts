@@ -129,6 +129,24 @@ export async function stageSidecar(): Promise<Staged> {
 	};
 }
 
+// What stageSidecar writes, below src-tauri. All of it is ignored, and the listed hub.mjs names the
+// staged sqlite3mc/lib/index.js, so a leftover makes every later gate refuse the checkout.
+const STAGED: readonly string[] = [
+	"binaries",
+	"resources/prebuilds",
+	"resources/sqlite3mc",
+	"../ui/vendor",
+];
+
+// Removes what stageSidecar writes. Windows can't remove a loaded .node or a running binary until
+// its hub has exited, so each removal retries; one that still fails throws.
+export function unstageSidecar(dir: string = tauriDir): void {
+	for (const rel of STAGED) {
+		const options = { recursive: true, force: true, maxRetries: 10, retryDelay: 200 };
+		fs.rmSync(path.join(dir, ...rel.split("/")), options);
+	}
+}
+
 if (import.meta.main) {
 	const staged = await stageSidecar();
 	const what = `Node ${staged.nodeVersion} for ${staged.triple} and ${staged.prebuild.target}.node`;

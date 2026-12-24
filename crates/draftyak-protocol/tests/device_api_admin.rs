@@ -645,6 +645,8 @@ fn review_kinds_are_exactly_the_admin_kinds_with_a_review_member() {
         "chat",
         "device",
         "backup",
+        "ai-connect",
+        "ai-disconnect",
     ]
     .iter()
     .map(|name| case(&vectors, &format!("admin-subject-{name}"))["value"].clone())
@@ -728,6 +730,8 @@ fn admin_statement_binds_op_kind_digest_and_identity_for_every_reviewable_kind()
             "account.connect" => "connect-email",
             "security.device-capabilities" => "device",
             "data.backup" => "backup",
+            "ai.credential-connect" => "ai-connect",
+            "ai.credential-disconnect" => "ai-disconnect",
             _ => "email",
         };
         let original = case(&vectors, &format!("admin-challenge-{kind}-{name}"));

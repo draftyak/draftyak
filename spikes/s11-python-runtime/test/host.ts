@@ -128,6 +128,8 @@ export function specFor(prepared: Prepared, nodeBinary: string): PluginSpec {
 export function hostTcpWatcher(): ((pid: number) => Promise<number>) | undefined {
 	if (process.platform === "win32") {
 		return async (pid: number) => {
+			// The id goes into PowerShell's script as text, so it must be a whole number.
+			if (!Number.isInteger(pid) || pid < 0) return WATCHER_INCONCLUSIVE;
 			const script = [
 				`$n = @(Get-NetTCPConnection -OwningProcess ${pid} -ErrorAction SilentlyContinue).Count`,
 				`if (Get-Process -Id ${pid} -ErrorAction SilentlyContinue) { $n } else { -1 }`,

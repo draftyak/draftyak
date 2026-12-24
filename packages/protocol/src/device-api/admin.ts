@@ -7,6 +7,7 @@ import { accountFields } from "../entities/fields.ts";
 import { DisplayName } from "../pairing.ts";
 import { Sha256Hex, Ulid, UtcMs } from "../scalars.ts";
 import { type AdminKind, SigningKey } from "../statements.ts";
+import type { AdminAiConnectSubject, AdminAiDisconnectSubject } from "./ai-credential.ts";
 
 // The admin kinds that have a review subject, in ADMIN_KINDS order. Every other admin kind fails
 // closed at review and challenge until its contract adds a subject here.
@@ -18,6 +19,8 @@ const reviewKinds = [
 	"account.mode-full",
 	"security.device-capabilities",
 	"data.backup",
+	"ai.credential-connect",
+	"ai.credential-disconnect",
 ] as const;
 export type AdminReviewKind = Extract<AdminKind, (typeof reviewKinds)[number]>;
 export const ADMIN_REVIEW_KINDS: readonly AdminReviewKind[] = Object.freeze([...reviewKinds]);
@@ -351,4 +354,6 @@ export type AdminOperationReview =
 	| AdminReview<"account.disconnect", AdminAccountSubject>
 	| AdminReview<"account.mode-full", AdminAccountSubject>
 	| AdminReview<"security.device-capabilities", AdminDeviceCapabilitiesSubject>
-	| AdminReview<"data.backup", AdminDataBackupSubject>;
+	| AdminReview<"data.backup", AdminDataBackupSubject>
+	| AdminReview<"ai.credential-connect", AdminAiConnectSubject>
+	| AdminReview<"ai.credential-disconnect", AdminAiDisconnectSubject>;
