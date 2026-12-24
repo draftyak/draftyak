@@ -513,6 +513,62 @@ describe("inbox workspace", () => {
 		expect(input.conversationView.intents.selectMessage).not.toHaveBeenCalled();
 	});
 
+	it("keeps the open conversation when a refresh drops it from the loaded rows", () => {
+		const input = props();
+		const result = render(view(input));
+		const body = screen.getByText(BODY);
+		edit("DYTEST unsent local edit");
+		const other = conversation({ id: id(12), subject: text("DYTEST other conversation") });
+		for (const items of [[other], []]) {
+			result.rerender(
+				view({
+					...input,
+					conversationList: { ...input.conversationList, data: { status: "ready", items } },
+				}),
+			);
+			expect(screen.queryByRole("alert")).toBeNull();
+			expect(screen.getByText(BODY)).toBe(body);
+			expect(screen.getByDisplayValue("DYTEST unsent local edit")).toBeDefined();
+			expect(screen.queryByRole("button", { name: /other/, current: true })).toBeNull();
+		}
+	});
+
+	it.each([{ status: "loading" }, { status: "error" }] as const)(
+		"refuses an open conversation without loaded rows: $status",
+		(data) => {
+			const input = props();
+			render(view({ ...input, conversationList: { ...input.conversationList, data } }));
+			expect(screen.getByRole("alert").textContent).toBe("Inbox workspace unavailable");
+			expectNoContent();
+		},
+	);
+
+	it("shows the added controls of the list and the messages only together with these", () => {
+		const input = props();
+		const added = {
+			...input,
+			conversationList: {
+				...input.conversationList,
+				footer: createElement("p", null, "DYTEST list controls"),
+			},
+			conversationView: {
+				...input.conversationView,
+				messagesHeader: createElement("p", null, "DYTEST message controls"),
+			},
+		};
+		const result = render(view(added));
+		const [rows, below, messages, above] = [
+			screen.getByRole("list", { name: "Conversations" }),
+			screen.getByText("DYTEST list controls"),
+			screen.getByRole("list", { name: "Messages" }),
+			screen.getByText("DYTEST message controls"),
+		];
+		expect(rows.compareDocumentPosition(below)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+		expect(messages.compareDocumentPosition(above)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+		result.rerender(view({ ...added, selectedAccountId: id(21) }));
+		expect(screen.queryByText(/DYTEST (?:list|message) controls/)).toBeNull();
+	});
+
 	it.each([
 		["foreign account", { accountId: id(21) }],
 		["different conversation", { conversationId: id(12) }],

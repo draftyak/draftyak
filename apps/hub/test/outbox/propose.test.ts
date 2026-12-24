@@ -9,6 +9,7 @@ import {
 	assertNativeOutboxScope,
 	assertNativeOutboxTarget,
 	NativeOutboxProposals,
+	type NativeProposalFacts,
 	type NativeProposalInput,
 	type NativeProposalProviders,
 	ProposalError,
@@ -351,4 +352,81 @@ it("rejects a foreign master key before deriving a proposal service", async () =
 	} finally {
 		other.destroy();
 	}
+});
+
+/** The fixture's own facts with another watermark, or with none at all. */
+function watermarked(f: Fixture, change: Record<string, unknown> | "missing"): void {
+	const original = f.providers;
+	if (!original) throw new Error("DYTEST providers missing");
+	f.replaceTarget({
+		facts: (...args) => {
+			const facts = original.facts(...args);
+			if (!facts) return undefined;
+			const { inboundWatermark: _, ...others } = facts;
+			return (change === "missing" ? others : { ...facts, ...change }) as NativeProposalFacts;
+		},
+		flags: original.flags,
+	});
+}
+const WATERMARK = 1_800_000_000_123_456;
+
+it("stores the newest inbound message that the native facts name, and shows it to no device", async () => {
+	const f = await setup();
+	watermarked(f, { inboundWatermark: WATERMARK });
+	const p = f.proposal({ channel: "chat" }),
+		read = () => f.target.write((tx) => readNativeOutboxTarget(f.target, tx, p.id));
+	expect(stored(f, p.id)?.inboundWatermark).toBe(WATERMARK);
+	expect(p.record).not.toHaveProperty("inboundWatermark");
+	expect(read()).toEqual(p.record);
+	// A reply that arrives later is for the claim to judge. The item keeps what it was proposed with.
+	watermarked(f, { inboundWatermark: WATERMARK + 1 });
+	expect(read()).toEqual(p.record);
+	expect(stored(f, p.id)?.inboundWatermark).toBe(WATERMARK);
+	const change = (value: number) =>
+		f.native.store.write((tx) =>
+			tx.run(
+				"UPDATE main.outbox SET payload=json_set(payload,'$.inboundWatermark',CAST(? AS INTEGER))",
+				[value],
+			),
+		);
+	change(WATERMARK + 1);
+	expect(() => stored(f, p.id)).toThrow(code("PROPOSAL_STALE"));
+	change(WATERMARK);
+	expect(stored(f, p.id)?.inboundWatermark).toBe(WATERMARK);
+	f.native.store.write((tx) =>
+		tx.run("UPDATE main.outbox SET payload=json_remove(payload,'$.inboundWatermark')"),
+	);
+	expect(() => stored(f, p.id)).toThrow(code("PROPOSAL_STALE"));
+});
+
+it("refuses a missing or malformed watermark, and any for a conversation that is only starting", async () => {
+	const f = await setup(),
+		chat = f.candidate({ channel: "chat" }),
+		mail = f.candidate(),
+		before = counts(f);
+	for (const change of [
+		"missing" as const,
+		...[undefined, String(WATERMARK), WATERMARK + 0.5, -1, Number.NaN, 2 ** 53, true, [1], {}].map(
+			(inboundWatermark) => ({ inboundWatermark }),
+		),
+	]) {
+		watermarked(f, change);
+		for (const { input } of [chat, mail])
+			expect(() => f.target.propose(f.device.peer, input), JSON.stringify(change)).toThrow(
+				code("PROPOSAL_STALE"),
+			);
+	}
+	watermarked(f, { inboundWatermark: WATERMARK });
+	expect(mail.binding.conversationId).toBeNull();
+	expect(() => f.target.propose(f.device.peer, mail.input)).toThrow(code("PROPOSAL_STALE"));
+	expect(counts(f)).toEqual(before);
+	watermarked(f, { inboundWatermark: null });
+	for (const { id, input } of [chat, mail]) {
+		f.target.propose(f.device.peer, input);
+		expect(stored(f, id)?.inboundWatermark).toBeNull();
+	}
+	watermarked(f, "missing");
+	expect(() => f.target.write((tx) => readNativeOutboxTarget(f.target, tx, chat.id))).toThrow(
+		code("PROPOSAL_STALE"),
+	);
 });

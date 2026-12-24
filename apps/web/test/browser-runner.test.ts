@@ -116,45 +116,71 @@ afterEach(async () => {
 	}
 });
 
-it("runs flags then virtual with exact project/catalogues after child close and server join", async () => {
+const FIXTURES = [
+	{
+		vite: "vite.e2e.config.ts",
+		playwright: "e2e/playwright.config.ts",
+		paths: ["/", "/DYTEST.js", "/index.html"],
+	},
+	{
+		vite: "vite.virtual-list-e2e.config.ts",
+		playwright: "e2e/virtual-list.playwright.config.ts",
+		paths: ["/DYTEST.js", "/virtual-list.html"],
+	},
+	{
+		vite: "vite.app-e2e.config.ts",
+		playwright: "e2e/app.playwright.config.ts",
+		paths: ["/", "/DYTEST.js", "/index.html"],
+	},
+	{
+		vite: "vite.config.ts",
+		playwright: "e2e/shipped-app.playwright.config.ts",
+		paths: ["/", "/DYTEST.js", "/index.html"],
+	},
+];
+function lastParts(path: string | undefined, count: number): string | undefined {
+	return path?.split(/[\\/]/u).slice(-count).join("/");
+}
+/** Ends the browser process of one fixture and waits until the runner closes its server. */
+async function passFixture(index: number): Promise<void> {
+	await vi.waitFor(() => expect(invocations).toHaveLength(index + 1));
+	invocations[index]?.child.close(0);
+	await flush();
+	expect(servers[index]?.close).toHaveBeenCalledTimes(1);
+	expect(doubles.build).toHaveBeenCalledTimes(index + 1);
+}
+
+it("runs every fixture with exact project/catalogues after child close and server join", async () => {
 	const run = start();
-	await vi.waitFor(() => expect(invocations).toHaveLength(1));
-	expect(invocations[0]?.args.slice(-1)).toEqual(["--project=chromium"]);
-	expect(invocations[0]?.args.join("/")).toContain("playwright.config.ts");
-	expect(invocations[0]?.paths).toEqual(["/", "/DYTEST.js", "/index.html"]);
-	invocations[0]?.child.close(0);
-	await flush();
-	expect(servers[0]?.close).toHaveBeenCalledTimes(1);
-	expect(doubles.build).toHaveBeenCalledTimes(1);
-	servers[0]?.finish();
-	await vi.waitFor(() => expect(invocations).toHaveLength(2));
-	expect(invocations[1]?.args.join("/")).toContain("virtual-list.playwright.config.ts");
-	expect(invocations[1]?.args.slice(-1)).toEqual(["--project=chromium"]);
-	expect(invocations[1]?.paths).toEqual(["/DYTEST.js", "/virtual-list.html"]);
-	invocations[1]?.child.close(0);
-	await flush();
-	servers[1]?.finish();
+	for (const [index, fixture] of FIXTURES.entries()) {
+		await passFixture(index);
+		for (const double of [doubles.build, doubles.preview])
+			expect(lastParts(double.mock.calls[index]?.[0].configFile, 1)).toBe(fixture.vite);
+		const args = invocations[index]?.args ?? [];
+		expect(lastParts(args[args.indexOf("--config") + 1], 2)).toBe(fixture.playwright);
+		expect(args.slice(-1)).toEqual(["--project=chromium"]);
+		expect(invocations[index]?.paths).toEqual(fixture.paths);
+		servers[index]?.finish();
+	}
 	await run;
 	expect(process.exitCode).toBeUndefined();
-	expect(doubles.build).toHaveBeenCalledTimes(2);
+	expect(doubles.build).toHaveBeenCalledTimes(FIXTURES.length);
 });
 
 it("reports cancellation during the final server cleanup", async () => {
 	const run = start();
-	await vi.waitFor(() => expect(invocations).toHaveLength(1));
-	invocations[0]?.child.close(0);
-	await flush();
-	servers[0]?.finish();
-	await vi.waitFor(() => expect(invocations).toHaveLength(2));
-	invocations[1]?.child.close(0);
-	await flush();
-	expect(servers[1]?.close).toHaveBeenCalledTimes(1);
+	const last = FIXTURES.length - 1;
+	for (let index = 0; index < last; index++) {
+		await passFixture(index);
+		servers[index]?.finish();
+	}
+	await passFixture(last);
 	const stop = process
 		.listeners("SIGTERM")
 		.find((listener) => !originalSignals.get("SIGTERM")?.includes(listener));
 	if (!stop) throw new Error("DYTEST missing own stop callback");
 	Reflect.apply(stop, process, []);
-	servers[1]?.finish();
+	servers[last]?.finish();
 	await run;
 	expect(process.exitCode).toBe(1);
 });

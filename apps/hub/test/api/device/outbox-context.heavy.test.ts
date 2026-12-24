@@ -395,6 +395,7 @@ function domainProposals(f: Awaited<ReturnType<typeof setup>>) {
 				conversationId: binding.conversationId,
 				dataClass: "gmail.content",
 				footer: base.body.footer,
+				inboundWatermark: null,
 				email: { from: account.address, references: [] },
 			});
 		} else {
@@ -415,6 +416,7 @@ function domainProposals(f: Awaited<ReturnType<typeof setup>>) {
 				conversationId: binding.conversationId,
 				dataClass: "slack.content",
 				footer: base.body.footer,
+				inboundWatermark: null,
 				chat,
 			});
 		}

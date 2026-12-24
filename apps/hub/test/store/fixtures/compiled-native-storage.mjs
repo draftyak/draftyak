@@ -177,11 +177,11 @@ async function run() {
 					}
 					const applied = sql.get(`SELECT count(*) AS n FROM _migrations_${namespace}`).n;
 					assert.equal(applied,
-						namespace === "core" || namespace === "credentials" || namespace === "revisions" || namespace === "pluginregistry" || namespace === "tickets" ||
+						namespace === "credentials" ? 3 : namespace === "core" || namespace === "revisions" || namespace === "pluginregistry" || namespace === "tickets" ||
 						namespace === "devices" || namespace === "ownersettings" ? 2 : 1);
 					appliedMigrations += applied;
 				}
-				assert.equal(appliedMigrations, 28);
+				assert.equal(appliedMigrations, 29);
 				assert.equal(sql.get("SELECT count(*) AS n FROM audit_meta").n, 1);
 				assert.equal(sql.get("SELECT count(*) AS n FROM hub_meta").n, 1);
 				const core = sql.get("SELECT singleton,identity_wrapped,statement_wrapped,identity_cert FROM hub_meta");

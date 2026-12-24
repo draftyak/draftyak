@@ -1,5 +1,9 @@
 import { checkedParsedMail, type ParsedMail } from "@draftyak/content";
-import { MAX_EMAIL_LIST_ITEMS, MediaType } from "@draftyak/protocol/entities/common";
+import {
+	MAX_EMAIL_LIST_ITEMS,
+	MediaType,
+	type UntrustedText,
+} from "@draftyak/protocol/entities/common";
 import { EmailMessage } from "@draftyak/protocol/entities/message";
 
 const displayFields = EmailMessage.pick({
@@ -49,7 +53,7 @@ export class NativeProjectionError extends Error {
 	}
 }
 
-function untrustedText(value: string, maximum: number) {
+export function untrustedText(value: string, maximum: number): UntrustedText {
 	if (typeof value !== "string" || !value.isWellFormed()) throw new NativeProjectionError();
 	let count = 0;
 	let end = 0;

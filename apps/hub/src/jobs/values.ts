@@ -52,3 +52,22 @@ export function fields(
 	if (required.some((name) => !Object.hasOwn(result, name))) throw new WorkError("input");
 	return Object.freeze(result);
 }
+
+/** Snapshot an ordinary array of checked values; never invoke caller getters or Proxy traps. */
+export function list<T>(
+	raw: unknown,
+	check: (value: unknown) => T,
+	maximum?: number,
+): readonly T[] {
+	if (types.isProxy(raw) || !Array.isArray(raw) || Object.getPrototypeOf(raw) !== Array.prototype)
+		throw new WorkError("input");
+	const length = integer(Object.getOwnPropertyDescriptor(raw, "length")?.value, 0, maximum);
+	if (Reflect.ownKeys(raw).length !== length + 1) throw new WorkError("input");
+	const copy: T[] = [];
+	for (let index = 0; index < length; index++) {
+		const descriptor = Object.getOwnPropertyDescriptor(raw, String(index));
+		if (!descriptor?.enumerable || !("value" in descriptor)) throw new WorkError("input");
+		copy.push(check(descriptor.value));
+	}
+	return Object.freeze(copy);
+}

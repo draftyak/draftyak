@@ -1,4 +1,4 @@
-import { Link, RouterProvider } from "@tanstack/react-router";
+import { createMemoryHistory, Link, RouterProvider } from "@tanstack/react-router";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import {
 	type AppNavigationPort,
 	type AppRouter,
 	type AppView,
+	addressedView,
 	createAppRouter,
 } from "../src/app/router.tsx";
 
@@ -593,4 +594,60 @@ describe("local application router", () => {
 			expect(item.rendered.length).toBe(rendersBeforeClose);
 		},
 	);
+});
+
+describe("page addresses", () => {
+	const addressed = (href: string) =>
+		addressedView(createMemoryHistory({ initialEntries: [href] }));
+
+	it.each<[string, AppView | undefined]>([
+		["/inbox", "inbox"],
+		["/review", "review"],
+		["/settings", "settings"],
+		["/", undefined],
+		["/admin", undefined],
+		["/Review", undefined],
+		["/review/", undefined],
+		["/review/1", undefined],
+		["/review?platform=other", undefined],
+		["/review#more", undefined],
+	])("reads %s as %s", (href, view) => {
+		expect(addressed(href)).toBe(view);
+	});
+
+	it.each(["/", "/admin", "/settings?platform=other", "/settings"])(
+		"replaces the address %s with the controller's view",
+		(href) => {
+			const history = createMemoryHistory({ initialEntries: ["/inbox", href] });
+			const { port, navigate } = immediatePort("review");
+			const app = createAppRouter(port, () => createElement("p"), history);
+			expect(app.history).toBe(history);
+			expect(history.location.href).toBe("/review");
+			expect(history).toHaveLength(2);
+			expect(navigate).not.toHaveBeenCalled();
+			app.close();
+		},
+	);
+
+	it("leaves an address that already names the controller's view", () => {
+		const history = createMemoryHistory({ initialEntries: ["/review"] });
+		const replace = vi.spyOn(history, "replace");
+		createAppRouter(immediatePort("review").port, () => createElement("p"), history).close();
+		expect(replace).not.toHaveBeenCalled();
+	});
+
+	it("releases the history it was given on close and when it can't start", () => {
+		const used = createMemoryHistory();
+		const unused = createMemoryHistory();
+		const released = [vi.spyOn(used, "destroy"), vi.spyOn(unused, "destroy")];
+		const app = createAppRouter(immediatePort().port, () => createElement("p"), used);
+		expect(released[0]).not.toHaveBeenCalled();
+		app.close();
+		app.close();
+		const broken = { ...immediatePort().port, getSnapshot: () => ({ view: "admin" as AppView }) };
+		expect(() => createAppRouter(broken, () => createElement("p"), unused)).toThrowError(
+			AppNavigationError,
+		);
+		for (const destroy of released) expect(destroy).toHaveBeenCalledTimes(1);
+	});
 });

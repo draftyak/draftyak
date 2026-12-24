@@ -20,7 +20,7 @@ import type { ExtensionLogEntry } from "../../src/extensions/registry.ts";
 import { HubIdentity } from "../../src/identity/hub-key.ts";
 import { systemClock } from "../../src/kernel/clock.ts";
 import { newId } from "../../src/kernel/ids.ts";
-import { HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
+import { CONTENT_NAMESPACES, HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import { SNAPSHOT_RETENTION_MS, SnapshotError } from "../../src/store/snapshots.ts";
 import { HubStore, type SqlReader } from "../../src/store/store.ts";
 import {
@@ -33,12 +33,14 @@ import {
 	sessionFixture,
 } from "./session-helpers.ts";
 
-type Namespace = keyof typeof HUB_NAMESPACES;
-const NAMESPACES = Object.keys(HUB_NAMESPACES) as Namespace[];
+const FOLDERS = { ...HUB_NAMESPACES, ...CONTENT_NAMESPACES };
+type Namespace = keyof typeof FOLDERS;
+const NAMESPACES = Object.keys(FOLDERS) as Namespace[];
 // An earlier hub stops before the outbox; opening it now has to apply the rest.
 const EARLIER = NAMESPACES.slice(0, NAMESPACES.indexOf("outbox"));
 const PENDING = NAMESPACES.slice(EARLIER.length);
 const FIRST = PENDING[0] as Namespace;
+const LAST = NAMESPACES.at(-1) as Namespace;
 const T0 = 1_800_000_000_000;
 const COPY = /^pre-migration-([a-z]+)-([0-9]+)-[0-9A-HJKMNP-TV-Z]{26}\.db$/;
 const migrateStore = HubStore.prototype.migrate;
@@ -145,8 +147,8 @@ const diskFull = (): never => {
 
 /** Stops every upgrade at the first file of this namespace until it is restored. */
 function failingAt(namespace: Namespace) {
-	const [file] = readdirSync(HUB_NAMESPACES[namespace]).toSorted();
-	const faulty = readFileSync(path.join(HUB_NAMESPACES[namespace], file as string), "utf8");
+	const [file] = readdirSync(FOLDERS[namespace]).toSorted();
+	const faulty = readFileSync(path.join(FOLDERS[namespace], file as string), "utf8");
 	const exec = Database.prototype.exec;
 	return vi.spyOn(Database.prototype, "exec").mockImplementation(function (
 		this: Database.Database,
@@ -156,6 +158,21 @@ function failingAt(namespace: Namespace) {
 			throw new Error("DYTEST-PRIVATE migration fault");
 		return exec.call(this, sql);
 	});
+}
+
+/** Opens a session whose last schema is still pending, as if a later version had brought it. */
+async function openWithoutLast(options: Parameters<SessionFixture["open"]>[0] = {}) {
+	const spy = vi.spyOn(HubStore.prototype, "migrate").mockImplementation(function (
+		this: HubStore,
+		namespace: string,
+	) {
+		return namespace === LAST ? Promise.resolve([]) : migrateStore.call(this, namespace);
+	});
+	try {
+		return await f.open({ clock, ...options });
+	} finally {
+		spy.mockRestore();
+	}
 }
 
 /** The hub and the ledgers in a copy, opened elsewhere: an open puts its -wal file beside it. */
@@ -228,7 +245,7 @@ describe("an upgrade", () => {
 			expect(lstatSync(path.join(folder(), name)).mode & 0o777).toBe(0o600);
 	});
 
-	it.each(PENDING.slice(0, 3))(
+	it.each([...PENDING.slice(0, 3), "content", "chatcontent"] as const)(
 		"that fails at %s keeps the copy from before all of it, however often the hub starts",
 		async (stopped) => {
 			const hubId = await earlierHub();
@@ -271,10 +288,10 @@ describe("without an upgrade", () => {
 	);
 
 	it("copies before a later migration of the session, and removes that copy on request", async () => {
-		const session = await f.open({ clock });
+		const session = await openWithoutLast();
 		expect(session.store.removeSnapshots()).toBe(0);
-		expect(await session.store.migrate("rawcontent")).toContain("0001_raw");
-		expect(namespaces(copies())).toEqual(["rawcontent"]);
+		expect(await session.store.migrate(LAST)).toEqual(["0001_chat"]);
+		expect(namespaces(copies())).toEqual([LAST]);
 		expect(session.store.removeSnapshots()).toBe(1);
 		expect(copies()).toEqual([]);
 	});
@@ -381,17 +398,15 @@ describe("a folder that can't be used", () => {
 	/** A start with nothing to upgrade logs the folder and opens; a removal request still refuses. */
 	async function opensBesideIt(): Promise<void> {
 		const logged: ExtensionLogEntry[] = [];
-		const session = await f.open({ clock, log: (entry) => logged.push(entry) });
+		const session = await openWithoutLast({ log: (entry) => logged.push(entry) });
 		expect(logged).toEqual([EXPIRY_FAILED]);
 		expect(() => session.store.removeSnapshots()).toThrow(new SnapshotError("directory"));
-		await expect(session.store.migrate("rawcontent")).rejects.toThrow(
-			new SnapshotError("directory"),
-		);
+		await expect(session.store.migrate(LAST)).rejects.toThrow(new SnapshotError("directory"));
 		await session.close();
 	}
 
 	it.each(["link", "file"])("stops no start that needs no copy: a %s", async (kind) => {
-		await openAndClose();
+		await (await openWithoutLast()).close();
 		const target = f.scratch();
 		if (kind === "link") symlinkSync(target, folder(), "junction");
 		else writeFileSync(folder(), "");
@@ -402,7 +417,7 @@ describe("a folder that can't be used", () => {
 	it("stops no start that needs no copy: one that others can enter", {
 		tags: ["requires:posix"],
 	}, async () => {
-		await openAndClose();
+		await (await openWithoutLast()).close();
 		mkdirSync(folder());
 		chmodSync(folder(), 0o755);
 		await opensBesideIt();

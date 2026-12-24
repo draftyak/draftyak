@@ -29,6 +29,8 @@ const listening = new WeakMap<DeviceRegistry, Set<string>>();
 const tlsKey = HubIdentity.prototype.tlsPrivateKey;
 const socketAddress = TLSSocket.prototype.address;
 const socketCertificate = TLSSocket.prototype.getCertificate;
+const REPLY_GRACE_MS = 1_000;
+const live = new WeakMap<DeviceRegistry, Set<Connection>>();
 const refused = (): never => {
 	throw new AuthzError("PEER_REFUSED");
 };
@@ -188,9 +190,12 @@ export class NativeDeviceTls {
 						const bound: Connection = { registry, socket, spki, listener, active: true };
 						peers.set(peer, bound);
 						this.#connections.add(bound);
+						const open = live.get(registry) ?? new Set<Connection>();
+						live.set(registry, open.add(bound));
 						socket.once("close", () => {
 							bound.active = false;
 							this.#connections.delete(bound);
+							open.delete(bound);
 						});
 						socket.on("error", () => {
 							bound.active = false;
@@ -254,4 +259,25 @@ export class NativeDeviceTls {
 		if (this.#server.listening)
 			await new Promise<void>((resolve) => this.#server.close(() => resolve()));
 	}
+}
+
+/**
+ * Ends every live connection of one transport key; their peers refuse from this call on. The
+ * connection that asked for it may still flush its answer before its socket is destroyed.
+ */
+export function closeNativeDeviceConnections(
+	registry: DeviceRegistry,
+	spkiSha256: string,
+	answering?: NativeDevicePeer,
+): number {
+	const kept = answering === undefined ? undefined : peers.get(answering);
+	let ended = 0;
+	for (const bound of [...(live.get(registry) ?? [])]) {
+		if (bound.spki !== spkiSha256) continue;
+		bound.active = false;
+		ended++;
+		if (bound === kept) setTimeout(() => bound.socket.destroy(), REPLY_GRACE_MS).unref();
+		else bound.socket.destroy();
+	}
+	return ended;
 }

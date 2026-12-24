@@ -5,12 +5,13 @@ import path from "node:path";
 
 const namespaces = [
 	"audit", "core", "devices", "jobs", "events", "revisions", "credentials", "tickets",
-	"accounts", "pluginregistry", "outbox", "challenges", "verifier", "admin", "adminchallenges", "backup",
-	"backupops", "backupchallenges", "ownersettings", "gmailcredentials", "gmailpoll",
+	"accounts", "pluginregistry", "outbox", "challenges", "verifier", "admin", "adminchallenges", "pendingadmin", "backup",
+	"backupops", "backupchallenges", "ownersettings", "replysources", "gmailcredentials", "gmailpoll",
+	"content", "rawcontent", "chatcontent",
 ].sort();
 const approvalTables = [
 	"outbox", "approval_challenges", "pair_confirm_operations", "approvals",
-	"native_admin_operations", "native_admin_challenges",
+	"native_admin_operations", "native_admin_challenges", "pending_admin_operations",
 	"native_backup_operations", "native_backup_challenges",
 ];
 let phase = "arguments";

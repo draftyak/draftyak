@@ -189,15 +189,17 @@ export class NativeApprovalRestore {
 			!timingSafeEqual(Buffer.from(mac, "hex"), Buffer.from(this.#mac(facts), "hex"))
 		)
 			refused();
-		const latest = tx.get<{ seq: number; mac: string; refs: string }>(
+		const latest = tx.get<{ seq: number; mac: string; refs: string; fits: number }>(
 			`SELECT seq,CASE WHEN typeof(mac)='text' AND length(CAST(mac AS BLOB))=64 THEN mac END AS mac,
- CASE WHEN typeof(refs)='text' AND length(CAST(refs AS BLOB))<=4096 THEN refs END AS refs
- FROM main.audit_events WHERE action IN ('approval.accepted','approval.lapsed')
+ CASE WHEN typeof(refs)='text' AND length(CAST(refs AS BLOB))<=4096 THEN refs END AS refs,
+ action<>'approval.consumed' OR (at IS ? AND actor_kind='hub' AND actor_id IS NULL) AS fits
+ FROM main.audit_events WHERE action IN ('approval.accepted','approval.lapsed','approval.consumed')
  AND json_extract(refs,'$.approval')=? ORDER BY seq DESC LIMIT 1`,
-			[row.id],
+			[row.consumed_at, row.id],
 		);
 		if (
 			!latest ||
+			latest.fits !== 1 ||
 			latest.seq !== row.audit_seq ||
 			latest.mac !== row.audit_mac ||
 			latest.refs !== canonicalize({ approval: row.id, outbox: row.outbox_id })
