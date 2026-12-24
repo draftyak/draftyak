@@ -1,11 +1,19 @@
 import type { DraftContent } from "@draftyak/protocol/entities/draft";
 import { type Flag, flagsHash } from "@draftyak/protocol/flags";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { NativeRevision } from "../../src/drafts/revisions.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { Mailbox } from "./mailbox-fixture.ts";
 
 requireLoopbackNetworkGuard();
+// The hub's store takes no mail yet whose sender check failed.
+const sender = vi.hoisted(() => ({ failed: false }));
+vi.mock("@draftyak/content/mail-auth-flags", async (original) => {
+	const module = await original<typeof import("@draftyak/content/mail-auth-flags")>();
+	const classifyMailAuthenticationFlags: typeof module.classifyMailAuthenticationFlags = (auth) =>
+		module.classifyMailAuthenticationFlags(sender.failed ? { dmarc: "fail" } : auth);
+	return { ...module, classifyMailAuthenticationFlags };
+});
 const [
 	{ computeDraftFlags, DraftFlagsError },
 	{ REPLY_SOURCE_MIGRATIONS, REPLY_SOURCE_NAMESPACE },
@@ -160,6 +168,23 @@ describe("a reply", () => {
 		])
 			expect(refused(() => next(saved, { ...edited, ...change }))).toBe("UNAVAILABLE");
 	});
+	it("flags a failed sender check, also after the answered message's deletion", async () => {
+		const mail = await box.receive();
+		const draft = box.answer(mail);
+		const before = box.append(draft, emailContent(), { flags: next(draft, emailContent()) });
+		expect(before.revision.flags).toEqual([NEW]);
+		const failed = [NEW, flag("DMARC_FAIL") as Flag];
+		sender.failed = true;
+		try {
+			expect(checked(before)).toEqual(failed);
+			expect(next(before, emailContent())).toEqual(failed);
+		} finally {
+			sender.failed = false;
+		}
+		const saved = box.append(before, emailContent(), { flags: failed });
+		box.remove(mail);
+		expect(next(saved, emailContent({ body: "DYTEST edited" }))).toEqual(failed);
+	});
 	it("refuses another text under the answered message's id", async () => {
 		const mail = await box.receive();
 		const draft = box.answer(mail);
@@ -208,7 +233,8 @@ describe("data of another conversation", () => {
 		await box.receive({ body: `Order X${number}Y for kim.doe@example.invalid (paid)` });
 		const draft = box.create(body(""));
 		expect(next(draft, body(`About ${number}`))).toEqual([CROSS]);
-		expect(asked(draft, "Ask kim.doe@example.invalid.")).toBe(true);
+		for (const text of ["Ask kim.doe@example.invalid.", "Is it **kim.doe@example.invalid**?"])
+			expect(asked(draft, text)).toBe(true);
 		for (const other of ["47110815", "doe@example.invalid", `9${number}`, "nothing"])
 			expect(asked(draft, `About ${other}`)).toBe(false);
 	});
@@ -232,9 +258,22 @@ describe("data of another conversation", () => {
 		await box.receive({ body: `Start 1212343456 ${"word ".repeat(9000)}` });
 		const draft = box.create(body(""));
 		expect(asked(draft, "Is it 1212343456?")).toBe(true);
+		expect(asked(draft, "Is it 121234345?")).toBe(false);
 		const many = Array.from({ length: 65 }, (_, index) => String(100_000_000 + index));
 		expect(asked(draft, many.slice(1).join(" "))).toBe(false);
 		expect(asked(draft, many.join(" "))).toBe(true);
+	});
+	it("counts a message that it can't compare as a match", () => {
+		const thread = storeChatMessage(native.store, owner(native), "Desk 3344556677 is free");
+		const draft = box.create(body(""));
+		expect(asked(draft, "Desk 334455667?")).toBe(false);
+		native.store.write((tx) =>
+			tx.run(
+				"UPDATE main.chatcontent_messages SET payload_json=json_remove(payload_json,'$.body.links') WHERE conversation_id=?",
+				[thread],
+			),
+		);
+		expect(asked(draft, "Desk 334455667?")).toBe(true);
 	});
 	it("stops comparing after 32 near misses and counts them as a match", async () => {
 		const draft = box.create(body(""));
@@ -252,6 +291,10 @@ describe("a chat draft", () => {
 		expect(next(draft, chatContent("<!here> https://chat.example.invalid OTP 654321"))).toEqual([
 			flag("EXTERNAL_LINK", "chat.example.invalid"),
 			flag("SECRET_PATTERN"),
+			flag("MASS_MENTION", "@here"),
+		]);
+		expect(next(draft, chatContent("<https://chat.example.invalid|here> <!here|all>"))).toEqual([
+			flag("EXTERNAL_LINK", "chat.example.invalid"),
 			flag("MASS_MENTION", "@here"),
 		]);
 		expect(next(draft, chatContent())).toEqual([]);
@@ -350,6 +393,24 @@ describe("a send check", () => {
 		box.remove(other);
 		expect(next(saved, content)).toEqual([NEW]);
 		expect(checked(saved)).toEqual([NEW, CROSS]);
+	});
+	it("keeps the warning while the other message waits to be parsed again", async () => {
+		const other = await box.receive({ body: "Ticket 1732050807" });
+		const mail = save(emailContent({ body: "Ticket 1732050807" }));
+		const chat = save(
+			chatContent("Ticket 1732050807"),
+			box.create(chatContent(), { conversationId: newId(), accountId: newId() }),
+		);
+		const edited = (body: string) => [
+			next(mail, emailContent({ body })),
+			next(chat, chatContent(body)),
+		];
+		expect(edited("Is it 1732050807?")).toEqual([[CROSS, NEW], [CROSS]]);
+		box.relabel(other);
+		expect(edited("Is it 1732050807?")).toEqual([[CROSS, NEW], [CROSS]]);
+		expect(edited("Is it 2236067977?")).toEqual([[NEW], []]);
+		box.remove(other);
+		expect(edited("Is it 1732050807?")).toEqual([[NEW], []]);
 	});
 	it("compares whole flags, not their number or codes", () => {
 		const other = flag("NEW_RECIPIENT", "other@example.invalid") as Flag;
