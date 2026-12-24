@@ -1,0 +1,302 @@
+import { randomBytes } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { type HeaderList, headersSha256, sha256Hex } from "@draftyak/protocol/hash";
+import { AuditChain } from "../../src/audit/chain.ts";
+import { CredentialVault } from "../../src/credentials/vault.ts";
+import type { Clock } from "../../src/kernel/clock.ts";
+import { newId } from "../../src/kernel/ids.ts";
+import { MasterKey } from "../../src/kernel/master-key.ts";
+import type {
+	ChannelSender,
+	DueSend,
+	SendOrder,
+	SendSettlementPort,
+} from "../../src/outbox/executor.ts";
+import type { ClaimPort, ClaimRequest, ClaimResult } from "../../src/outbox/scheduler-ports.ts";
+import {
+	attemptView,
+	type SendAttemptState,
+	SendTicketStorage,
+	type StoredSendBinding,
+} from "../../src/outbox/ticket-storage.ts";
+import { SendTicketLedger } from "../../src/outbox/tickets.ts";
+import { HubStore, type SqlTransaction } from "../../src/store/store.ts";
+import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
+import { migrations, nativeBinding } from "../store/helpers.ts";
+
+requireLoopbackNetworkGuard();
+const source = path.resolve(import.meta.dirname, "../../src");
+
+/** A hub database with the real tickets and a stand-in for the outbox items. */
+export interface TestHub {
+	readonly clock: Clock;
+	readonly store: HubStore;
+	readonly audit: AuditChain;
+	readonly vault: CredentialVault;
+	readonly attempts: SendTicketStorage;
+	/** The store's ledger; the first one ends what an earlier run left open. */
+	readonly openLedger: () => SendTicketLedger;
+	readonly close: () => void;
+}
+export async function openHub(options: {
+	readonly folder: string;
+	readonly masterKey: Uint8Array;
+	readonly clock: Clock;
+	readonly create?: boolean;
+}): Promise<TestHub> {
+	const { folder, clock, create = false } = options,
+		items = path.join(folder, "items"),
+		key = new MasterKey(Buffer.from(options.masterKey)),
+		auditKey = key.derive("audit"),
+		audit = new AuditChain(auditKey);
+	auditKey.fill(0);
+	if (create) {
+		mkdirSync(items);
+		writeFileSync(
+			path.join(items, "0001_items.sql"),
+			"CREATE TABLE outbox(id TEXT PRIMARY KEY, state TEXT NOT NULL) STRICT;",
+		);
+	}
+	const folders = {
+			audit: path.join(migrations, "audit"),
+			credentials: path.join(source, "credentials/migrations"),
+			tickets: path.join(source, "outbox/migrations"),
+			items,
+		},
+		store = new HubStore({
+			filename: path.join(folder, "hub.db"),
+			nativeBinding,
+			masterKey: key,
+			create,
+			migrations: folders,
+		});
+	if (create) for (const name of Object.keys(folders)) await store.migrate(name);
+	const vault = new CredentialVault(store, audit, key),
+		attempts = new SendTicketStorage(store, audit, vault, key, clock),
+		ledgers: SendTicketLedger[] = [];
+	return {
+		clock,
+		store,
+		audit,
+		vault,
+		attempts,
+		openLedger: () => {
+			const ledger = new SendTicketLedger(store, audit, vault, key, clock);
+			ledgers.push(ledger);
+			return ledger;
+		},
+		close: () => {
+			for (const ledger of ledgers) ledger.destroy();
+			attempts.destroy();
+			store.close();
+			audit.destroy();
+			key.destroy();
+		},
+	};
+}
+
+export interface TestAccount {
+	readonly id: string;
+	readonly kind: DueSend["kind"];
+	readonly credential: string;
+}
+export function addAccount(hub: TestHub, kind: DueSend["kind"]): TestAccount {
+	const accountId = newId(),
+		accessToken = `DYTEST-${randomBytes(24).toString("hex")}`,
+		credential = hub.store.write((tx) =>
+			kind === "email"
+				? hub.vault.createInTransaction(
+						tx,
+						{ ownerKind: "account", ownerId: accountId, kind: "gmail-oauth" },
+						{
+							kind: "gmail-oauth",
+							accessToken,
+							refreshToken: `DYTEST-${randomBytes(24).toString("hex")}`,
+							expiresAt: Date.now() + 3_600_000,
+						},
+					)
+				: hub.vault.createInTransaction(
+						tx,
+						{ ownerKind: "account", ownerId: accountId, kind: "slack-token" },
+						{ kind: "slack-token", accessToken, expiresAt: null },
+					),
+		);
+	return { id: accountId, kind, credential };
+}
+/** An approved item, due now and for the next two minutes. */
+export function addItem(hub: TestHub, account: TestAccount, channel = "C1"): DueSend {
+	const outboxId = newId(),
+		now = hub.clock.wallMs();
+	hub.store.write((tx) => tx.run("INSERT INTO outbox(id,state) VALUES(?,'APPROVED')", [outboxId]));
+	return {
+		kind: account.kind,
+		pacingKey: account.kind === "email" ? account.id : `${account.id}/${channel}`,
+		claim: {
+			outboxId,
+			accountId: account.id,
+			from: "APPROVED",
+			window: { notBefore: now, deliverBy: now + 120_000 },
+			second: null,
+			checked: { early: now, late: now },
+			newestInbound: null,
+		},
+	};
+}
+export function itemState(hub: TestHub, due: DueSend): string | undefined {
+	return hub.store.read(
+		(db) =>
+			db.get<{ state: string }>("SELECT state FROM outbox WHERE id=?", [due.claim.outboxId])?.state,
+	);
+}
+export function attemptState(hub: TestHub, due: DueSend): SendAttemptState | undefined {
+	return hub.attempts.read((db) => hub.attempts.find(db, "outbox_id", due.claim.outboxId)?.state);
+}
+
+/** Moves an approved item to SENDING and gives it its one ticket, in one write. */
+export class TestClaims implements ClaimPort {
+	readonly requests: ClaimRequest[] = [];
+	/** Around the claim's own write. */
+	before: (request: ClaimRequest, signal: AbortSignal) => Promise<void> = async () => {};
+	after: (result: ClaimResult) => Promise<ClaimResult> = async (result) => result;
+	readonly #hub: TestHub;
+	readonly #accounts: readonly TestAccount[];
+
+	constructor(hub: TestHub, accounts: readonly TestAccount[]) {
+		this.#hub = hub;
+		this.#accounts = accounts;
+	}
+	async claim(request: ClaimRequest, signal: AbortSignal): Promise<ClaimResult> {
+		this.requests.push(request);
+		await this.before(request, signal);
+		return this.after(this.#hub.store.write((tx) => this.#claim(tx, request)));
+	}
+	#claim(tx: SqlTransaction, { outboxId, accountId, window }: ClaimRequest): ClaimResult {
+		const { attempts } = this.#hub,
+			account = this.#accounts.find((known) => known.id === accountId);
+		if (!account) throw new Error("DYTEST-account");
+		if (attempts.find(tx, "outbox_id", outboxId)) return { kind: "refused", reason: "fenced" };
+		if (
+			tx.run("UPDATE outbox SET state='SENDING' WHERE id=? AND state='APPROVED'", [outboxId])
+				.changes !== 1
+		)
+			return { kind: "refused", reason: "state" };
+		const email = account.kind === "email",
+			contentType = email
+				? `multipart/related; boundary="DYTEST-${randomBytes(12).toString("hex")}"`
+				: "application/json",
+			headers: HeaderList = [["content-type", contentType]],
+			body = Buffer.from(`DYTEST-${randomBytes(24).toString("hex")}`),
+			binding: StoredSendBinding = {
+				accountId,
+				credentialReference: account.credential,
+				credentialGeneration: 1,
+				credentialKind: email ? "gmail-oauth" : "slack-token",
+				epoch: 3,
+				contentHash: sha256Hex("DYTEST content"),
+				flagsHash: sha256Hex("DYTEST flags"),
+				...window,
+			},
+			ticket = attempts.insertInTransaction(tx, {
+				...binding,
+				outboxId,
+				instanceId: newId(),
+				method: "POST",
+				url: email
+					? "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart"
+					: "https://slack.com/api/chat.postMessage",
+				contentType,
+				headers,
+				body,
+				approvedHeadersSha256: headersSha256(headers),
+				approvedBodySha256: sha256Hex(body),
+			}),
+			row = attempts.find(tx, "ticket_id", ticket.id);
+		if (!row) throw new Error("DYTEST-attempt");
+		return { kind: "claimed", attempt: attemptView(row) };
+	}
+}
+
+/** Gives the item the state of its attempt. */
+export class TestSettlement implements SendSettlementPort {
+	readonly calls: { readonly attemptId: string; readonly state: SendAttemptState }[] = [];
+	/** Runs after the item has moved, still inside the write. */
+	last: () => unknown = () => undefined;
+	readonly #hub: TestHub;
+
+	constructor(hub: TestHub) {
+		this.#hub = hub;
+	}
+	settle(attemptId: string, tx: SqlTransaction): undefined {
+		const row = this.#hub.attempts.find(tx, "id", attemptId);
+		if (!row) throw new Error("DYTEST-attempt");
+		this.calls.push({ attemptId, state: row.state });
+		tx.run("UPDATE outbox SET state=? WHERE id=? AND state='SENDING'", [row.state, row.outbox_id]);
+		return this.last() as undefined;
+	}
+}
+
+export interface TestSend {
+	readonly attemptId: string;
+	readonly order: SendOrder;
+	readonly signal: AbortSignal;
+	readonly startedMono: number;
+	/** Uses the ticket, as every sender does right before its request, and returns how to end it. */
+	start(): (outcome: "SENT" | "FAILED" | "UNKNOWN") => void;
+}
+/** Goes through the real ledger, with a scripted provider behind it. */
+export class TestSender implements ChannelSender {
+	readonly sends: TestSend[] = [];
+	act: (send: TestSend) => Promise<unknown> = async (send) => send.start()("SENT");
+	readonly #hub: TestHub;
+	readonly #ledger: SendTicketLedger;
+
+	constructor(hub: TestHub, ledger: SendTicketLedger) {
+		this.#hub = hub;
+		this.#ledger = ledger;
+	}
+	async send(attemptId: string, order: SendOrder, signal: AbortSignal): Promise<unknown> {
+		const send: TestSend = {
+			attemptId,
+			order,
+			signal,
+			startedMono: this.#hub.clock.monotonicMs(),
+			start: () => this.#start(attemptId, order),
+		};
+		this.sends.push(send);
+		return this.act(send);
+	}
+	#start(attemptId: string, order: SendOrder): ReturnType<TestSend["start"]> {
+		const { attempts } = this.#hub,
+			ledger = this.#ledger,
+			row = attempts.read((db) => attempts.find(db, "id", attemptId));
+		if (!row) throw new Error("DYTEST-attempt");
+		const { ticket, headers } = attempts.payload(row),
+			{ instanceId, method, url, contentType } = ticket,
+			{ dispatch, credential } = ledger.beginDispatch(
+				ledger.redeem(
+					{ ticket, instanceId, method, url, contentType, headers, body: row.body },
+					order.within,
+				),
+			);
+		return (outcome) => {
+			if (outcome !== "SENT" || credential.binding.kind !== "gmail-oauth")
+				ledger.recordOutcome(dispatch, outcome);
+			else {
+				ledger.prepareDispatchWrite(dispatch);
+				ledger.completeGmailSend(dispatch, {
+					message: {
+						kind: "email.message",
+						providerId: "DYTEST-message",
+						threadId: "DYTEST-thread",
+						internalDate: 1_800_000_000_000,
+						labelIds: ["SENT"],
+						sizeBytes: 321,
+					},
+					messageIdHeader: "<DYTEST-message@example.test>",
+					bytesRead: 512,
+				});
+			}
+		};
+	}
+}
