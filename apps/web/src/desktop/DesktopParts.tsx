@@ -65,6 +65,8 @@ const REVIEW_NEEDS: Readonly<Record<DesktopReview["kind"], string>> = {
 	"pair-confirm": "Confirm it on a device that holds every right.",
 	"plugin.install": "Review it on a device that may change hub settings.",
 	"plugin.upgrade": "Review it on a device that may change hub settings.",
+	"ai.credential-connect": "Review it on a device that may change hub settings.",
+	"ai.credential-disconnect": "Review it on a device that may change hub settings.",
 };
 
 /** One row's way to the trusted window, which alone shows the statement and asks for the PIN. */
