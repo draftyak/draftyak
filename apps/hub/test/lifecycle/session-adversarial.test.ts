@@ -241,17 +241,20 @@ describe("first run", () => {
 		]);
 	});
 
-	it.each(["ext-probe.db", "plugins"])("refuses a lost database whose %s remains", async (name) => {
-		const first = await f.open();
-		await first.close();
-		if (name === "plugins") mkdirSync(path.join(f.folder, name));
-		else writeFileSync(path.join(f.folder, name), "");
-		rmSync(f.database);
-		const key = f.key();
-		expect((await refusal(f.open({ masterKey: key }))).code).toBe("HUB_STATE_INCOMPLETE");
-		expectErased(key);
-		expect(listing(f.folder)).toEqual([name, "run"]);
-	});
+	it.each(["ext-probe.db", "plugins", "plugin-data"])(
+		"refuses a lost database whose %s remains",
+		async (name) => {
+			const first = await f.open();
+			await first.close();
+			if (name.startsWith("plugin")) mkdirSync(path.join(f.folder, name));
+			else writeFileSync(path.join(f.folder, name), "");
+			rmSync(f.database);
+			const key = f.key();
+			expect((await refusal(f.open({ masterKey: key }))).code).toBe("HUB_STATE_INCOMPLETE");
+			expectErased(key);
+			expect(listing(f.folder)).toEqual([name, "run"]);
+		},
+	);
 
 	it("refuses an invalid native addon before creating a database and admits a repaired binding", async () => {
 		const garbage = path.join(f.scratch(), "garbage.node");

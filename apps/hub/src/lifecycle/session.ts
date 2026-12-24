@@ -152,7 +152,7 @@ const AUDIT_INCOMPLETE =
 	"Audit storage is missing or incomplete. Restore a valid backup; remove and recreate the database only if it was never used.";
 // Without the database, any of these means a lost database rather than a first run.
 const HUB_STATE =
-	/^(?:draftyak\.db-(?:wal|shm|journal)|snapshots|mk\.recovery|plugins|\.backup-image-.+|ext-.+\.db(?:-wal|-shm|-journal)?)$/;
+	/^(?:draftyak\.db-(?:wal|shm|journal)|snapshots|mk\.recovery|plugins|plugin-data|\.backup-image-.+|ext-.+\.db(?:-wal|-shm|-journal)?)$/;
 const AUDIT_TABLE =
 	"SELECT 1 AS found FROM main.sqlite_schema WHERE type='table' AND name='audit_meta'";
 const IDENTITY_TABLE =
@@ -392,6 +392,7 @@ export function nativePluginSession(
 			owner.rootStat = rootDirectory(directory);
 			const database = new WorkDatabase(owner.parts.store);
 			owner.native = Object.freeze({
+				hub: owner.parts.identity.hid,
 				store: owner.parts.store,
 				database,
 				devices: owner.parts.devices,
