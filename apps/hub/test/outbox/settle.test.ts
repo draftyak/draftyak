@@ -30,6 +30,7 @@ const {
 	sends,
 	settle,
 } = await import("./settle-fixture.ts");
+const { SLACK_CHANNEL } = await import("./settle-hub.ts");
 const { canonicalize } = await import("@draftyak/protocol/jcs");
 const { newId } = await import("../../src/kernel/ids.ts");
 const { readNativeOutboxTarget, resetNativeOutboxProposalsForRestoreInTransaction } = await import(
@@ -535,7 +536,6 @@ describe("an item that can't be matched with an attempt", () => {
 
 describe("with the real ticket ledger", () => {
 	it.each([
-		["SENT", "SENT"],
 		["FAILED", "FAILED"],
 		["UNKNOWN", "UNKNOWN"],
 	] as const)("follows a recorded outcome: %s", async (outcome, state) => {
@@ -579,6 +579,26 @@ describe("with the real ticket ledger", () => {
 		ledger.prepareDispatchWrite(dispatch);
 		ledger.completeGmailSend(dispatch, gmailReceipt());
 		expect(settle(s, item.id)).toMatchObject({ state: "SENT", changed: true });
+		ledger.destroy();
+	});
+
+	it.each([
+		["SENT", { ok: true, channel: SLACK_CHANNEL, ts: "1800000000.000100" }],
+		["FAILED", { ok: false, error: "not_in_channel" }],
+		["UNKNOWN", { ok: true, channel: "C0DYTEST02", ts: "1800000000.000100" }],
+	] as const)("follows Slack's own answer: %s", async (state, answer) => {
+		const s = await setup(),
+			ledger = openLedger(s),
+			item = await send(s),
+			{ dispatch } = ledger.beginDispatch(ledger.redeem(requestOf(item)));
+		ledger.prepareDispatchWrite(dispatch);
+		expect(settle(s, item.id)).toMatchObject({ state: "SENDING", changed: false });
+		ledger.completeSlackSend(dispatch, {
+			status: 200,
+			headers: [],
+			body: Buffer.from(JSON.stringify(answer)),
+		});
+		expect(settle(s, item.id)).toMatchObject({ state, changed: true });
 		ledger.destroy();
 	});
 });

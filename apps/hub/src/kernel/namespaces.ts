@@ -69,6 +69,7 @@ const SCHEMAS = Object.freeze([
 	["credentials", "0003_open_credential_kinds.sql"],
 	["tickets", "0001_send_attempts.sql"],
 	["tickets", "0002_gmail_receipts.sql"],
+	["tickets", "0003_slack_receipts.sql"],
 	["accounts", "0001_accounts.sql"],
 	["pluginregistry", "0001_registry.sql"],
 	["pluginregistry", "0002_candidates.sql"],

@@ -605,6 +605,9 @@ function snapshot(store: HubStore): AuthorityImageState {
 			gmailReceipts: db.all<Record<string, unknown>>(
 				"SELECT * FROM main.native_gmail_send_receipts ORDER BY attempt_id",
 			),
+			slackReceipts: db.all<Record<string, unknown>>(
+				"SELECT * FROM main.native_slack_send_receipts ORDER BY attempt_id",
+			),
 			credentials: db.all<Record<string, unknown>>("SELECT * FROM main.credentials ORDER BY id"),
 		};
 	});

@@ -36,6 +36,8 @@ import { migrations, nativeBinding } from "../store/helpers.ts";
 
 requireLoopbackNetworkGuard();
 const source = path.resolve(import.meta.dirname, "../../src");
+/** Where every chat item goes. Slack's answer has to name it again. */
+export const SLACK_CHANNEL = "C0DYTEST01";
 
 /** A hub database with the real tickets and a stand-in for the outbox items. */
 export interface TestHub {
@@ -195,7 +197,8 @@ export class TestClaims implements ClaimPort {
 				? `multipart/related; boundary="DYTEST-${randomBytes(12).toString("hex")}"`
 				: "application/json",
 			headers: HeaderList = [["content-type", contentType]],
-			body = Buffer.from(`DYTEST-${randomBytes(24).toString("hex")}`),
+			text = `DYTEST-${randomBytes(24).toString("hex")}`,
+			body = Buffer.from(email ? text : JSON.stringify({ channel: SLACK_CHANNEL, text })),
 			binding: StoredSendBinding = {
 				accountId,
 				credentialReference: account.credential,
@@ -330,11 +333,19 @@ export class TestSender implements ChannelSender {
 					order.within,
 				),
 			);
+		// Before the request, so that an answer after the item's window can still be stored.
+		ledger.prepareDispatchWrite(dispatch);
 		return (outcome) => {
-			if (outcome !== "SENT" || credential.binding.kind !== "gmail-oauth")
-				ledger.recordOutcome(dispatch, outcome);
-			else {
-				ledger.prepareDispatchWrite(dispatch);
+			if (outcome !== "SENT") ledger.recordOutcome(dispatch, outcome);
+			else if (credential.binding.kind === "slack-token")
+				ledger.completeSlackSend(dispatch, {
+					status: 200,
+					headers: [["content-type", "application/json"]],
+					body: Buffer.from(
+						JSON.stringify({ ok: true, channel: SLACK_CHANNEL, ts: "1800000000.000100" }),
+					),
+				});
+			else
 				ledger.completeGmailSend(dispatch, {
 					message: {
 						kind: "email.message",
@@ -347,7 +358,6 @@ export class TestSender implements ChannelSender {
 					messageIdHeader: "<DYTEST-message@example.test>",
 					bytesRead: 512,
 				});
-			}
 		};
 	}
 }

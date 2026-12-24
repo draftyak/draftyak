@@ -361,7 +361,7 @@ describe("atomic native Gmail receipt persistence", () => {
 		},
 	);
 
-	it("requires its own prepared Gmail dispatch and refuses generic Gmail success", async () => {
+	it("requires its own prepared Gmail dispatch", async () => {
 		const f = await fixture(),
 			other = await fixture(),
 			unprepared = await fixture();
@@ -372,12 +372,19 @@ describe("atomic native Gmail receipt persistence", () => {
 		).toThrow();
 		expect(() => unprepared.ledger.completeGmailSend(unprepared.dispatch, receipt())).toThrow();
 		expect(unprepared.row().state).toBe("SENDING");
-		expect(() => f.ledger.recordOutcome(f.dispatch, "SENT")).toThrow();
-		expect(f.row().state).toBe("SENDING");
-		expect(f.storedReceipt()).toBeUndefined();
-		const slack = await fixture("slack-token");
-		expect(slack.ledger.recordOutcome(slack.dispatch, "SENT").state).toBe("SENT");
 	});
+
+	it.each(["gmail-oauth", "slack-token"] as const)(
+		"refuses a %s success without a receipt and consumes the dispatch",
+		async (kind) => {
+			const f = await fixture(kind);
+			f.prepare();
+			expect(() => f.ledger.recordOutcome(f.dispatch, "SENT" as never)).toThrow();
+			expect(f.row().state).toBe("SENDING");
+			expect(f.receiptCount()).toBe(0);
+			expect(() => f.ledger.recordOutcome(f.dispatch, "UNKNOWN")).toThrow();
+		},
+	);
 
 	it("keeps malformed receipt failure atomic and consumes the attempted completion", async () => {
 		const f = await fixture(),
