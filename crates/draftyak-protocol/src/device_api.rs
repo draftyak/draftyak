@@ -19,6 +19,7 @@ use crate::{
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+mod addresses;
 pub mod admin;
 pub mod ai_credential;
 pub mod backup;
@@ -391,6 +392,8 @@ fn operation_review(value: &Value) -> bool {
             "account.connect" => admin::account_connect_subject(&value["subject"]),
             "account.disconnect" => admin::account_subject(&value["subject"]),
             "account.mode-full" => admin::account_subject(&value["subject"]),
+            "access.bind-address-add" => addresses::bind_subject(&value["subject"]),
+            "access.advertised-addresses-set" => addresses::advertised_subject(&value["subject"]),
             "security.device-capabilities" => admin::device_capabilities_subject(&value["subject"]),
             "data.export" => admin::data_export_subject(&value["subject"]),
             "data.backup" => admin::data_backup_subject(&value["subject"]),
@@ -526,6 +529,8 @@ pub fn check_schema(name: &str, value: &Value) -> bool {
         "AdminPluginUpgradeSubject" => admin::plugin_upgrade_subject(value),
         "AdminAccountConnectSubject" => admin::account_connect_subject(value),
         "AdminAccountSubject" => admin::account_subject(value),
+        "AdminBindAddressSubject" => addresses::bind_subject(value),
+        "AdminAdvertisedAddressesSubject" => addresses::advertised_subject(value),
         "AdminDeviceCapabilitiesSubject" => admin::device_capabilities_subject(value),
         "AdminDataExportSubject" => admin::data_export_subject(value),
         "AdminDataBackupSubject" => admin::data_backup_subject(value),

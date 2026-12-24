@@ -3,6 +3,7 @@ import * as z from "zod";
 import { canConfirm, DeviceCapability } from "../entities/device.ts";
 import { canonicalize, parseStrict } from "../jcs.ts";
 import { ADMIN_KINDS, AgentSessionReviewSubject } from "../statements.ts";
+import { AdminAdvertisedAddressesSubject, AdminBindAddressSubject } from "./addresses.ts";
 import {
 	AdminAccountConnectSubject,
 	AdminAccountSubject,
@@ -433,6 +434,8 @@ export const DEVICE_API_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.fr
 	AgentSessionReviewSubject,
 	AdminAccountConnectSubject,
 	AdminAccountSubject,
+	AdminBindAddressSubject,
+	AdminAdvertisedAddressesSubject,
 	AdminDeviceCapabilitiesSubject,
 	AdminDataExportSubject,
 	AdminDataBackupSubject,

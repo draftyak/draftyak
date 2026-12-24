@@ -154,6 +154,7 @@ those subjects or allow an unknown statement body. Unavailable types fail closed
 
 Admin reviews exist only for `ADMIN_REVIEW_KINDS`: `plugin.install`,
 `plugin.upgrade`, `account.connect`, `account.disconnect`, `account.mode-full`,
+`access.bind-address-add`, `access.advertised-addresses-set`,
 `security.device-capabilities`, `data.export`, `data.backup`,
 `ai.credential-connect` and `ai.credential-disconnect`. Each is an
 OperationReview member of that kind with the digest and remainingMs rules above.
@@ -161,12 +162,15 @@ Its subject is the immutable pending record that `admin.v1` binds through
 `digest`, built from the hub's own records when the operation is created. The
 request's IDs are `[registryId,to.versionId]` for both plugin kinds,
 `[account]` for the account kinds and `data.export`, `[device]` for
-`security.device-capabilities`, `[instance]` for the AI kinds and `[]` for
-`data.backup`. A `security.device-capabilities` request also carries
-`capabilities`, the whole set the device should hold, nonempty, unique and in
-read/draft/organize/approve/admin order; the hub reads the held set from its own
-record. OperationRequest refuses any other count, a missing wanted value and
-every other member for these kinds, so the hub answers `INVALID_REQUEST`.
+`security.device-capabilities`, `[instance]` for the AI kinds and `[]` for the
+address kinds and `data.backup`. Three kinds also carry the wanted value, while
+the hub reads the current one from its own record: `access.bind-address-add` an
+`address` and `access.advertised-addresses-set` its `addresses`, in their
+subject's form, and `security.device-capabilities` its `capabilities`, the whole
+set the device should hold, nonempty, unique and in
+read/draft/organize/approve/admin order. OperationRequest refuses any other
+count, a missing wanted value and every other member for these kinds, so the hub
+answers `INVALID_REQUEST`.
 
 - Plugin kinds have the closed subject
   `{v:1,intent,registryId,pluginId,ownerUserId,epoch,from,to}`.
@@ -209,6 +213,22 @@ every other member for these kinds, so the hub answers `INVALID_REQUEST`.
   account; a chat `teamId` is null when the account has none. The owner can
   rename the alias; only the provider sets the address, team and user. Both
   kinds use these subjects, so kind alone tells their statements apart.
+- `access.bind-address-add`: `{current,address}`: one more address where devices
+  may connect to the hub, and the at most seven that an admin added before it,
+  without the hub's own loopback address. Each is one IP address with a port from
+  1,024, never a name, and never `0.0.0.0` or `[::]`, which would open every
+  interface.
+- `access.advertised-addresses-set`: `{current,addresses}`: the whole
+  `advertisedAddresses` setting before and after, each at most eight addresses in
+  the order that devices try them. Pairing codes carry them, so they decide where
+  a new device looks for the hub. An empty list means that nothing is set, and
+  the two lists differ.
+- Both address kinds write `host:port` in pairing-v1's grammar (section 2), but
+  IPv6 only in RFC 5952's form and, except for `::1`, never from the reserved
+  `::/8`, which holds `::`, the IPv4-mapped and IPv4-compatible addresses and
+  NAT64's well-known prefix. So an address has one spelling, and no list repeats
+  one. The hub's own rules for its addresses and ports still apply, and neither
+  record lets a device in without pairing.
 - `security.device-capabilities`: `{device,name,transportSpkiSha256,signingKey,
   pairedAt,current,capabilities}`: the target's ULID, name, transport pin,
   approval key and pairing time, the set it holds and the set it will hold. Both
@@ -251,17 +271,17 @@ them out: a subject grants nothing by itself. It issues the challenge
 and accepts the statement only for these kinds and only from the device that
 created the operation. At the challenge and at acceptance, each subject member
 that describes the account or device (for a device: name, keys, pairing time and
-current set) must still match the hub's records, the target device must be
-confirmed in the current epoch and not revoked, `account.mode-full` needs a
-read-only account, and for the AI kinds the instance must still exist and its
-`name` and `account` must still match the hub's records; otherwise the hub
-answers `STALE`. `canGrant(capabilities,
-subject)`, in TypeScript and Rust, holds when the signer holds `admin` and every
-capability of the new set; the hub checks it at operation creation, challenge
-and acceptance, and the trusted window checks it before asking for the PIN. No
-device changes its own capabilities. The hub carries out an accepted operation
-from its stored record alone and delivers a backup only to the device that
-signed. The policy kinds, PIN change, key rotation and the tool, access and SMS
+current set) and the address kinds' `current` must still match the hub's records,
+the target device must be confirmed in the current epoch and not revoked,
+`account.mode-full` needs a read-only account, and for the AI kinds the instance
+must still exist and its `name` and `account` must still match the hub's records;
+otherwise the hub answers `STALE`. `canGrant(capabilities,subject)`, in
+TypeScript and Rust, holds when the signer holds `admin` and every capability of
+the new set; the hub checks it at operation creation, challenge and acceptance,
+and the trusted window checks it before asking for the PIN. No device changes its
+own capabilities. The hub carries out an accepted operation from its stored
+record alone and delivers a backup only to the device that signed. The policy
+kinds, PIN change, key rotation, the other access kinds and the tool and SMS
 groups stay closed until a contract adds their subject.
 
 SignedEnvelope is only `{statement,signature,pin}`. Its statement is unchanged

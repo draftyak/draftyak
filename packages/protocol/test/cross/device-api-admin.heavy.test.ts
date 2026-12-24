@@ -8,7 +8,7 @@ import {
 	subjectFor,
 } from "../../scripts/vectors/device-api/admin.ts";
 import { encoded } from "../../scripts/vectors/device-api/cases.ts";
-import { checkChallenge } from "../../src/device-api.ts";
+import { checkChallenge, OperationRequest } from "../../src/device-api.ts";
 import { jcsSha256 } from "../../src/hash.ts";
 import { startXcheck, type Xcheck } from "./xcheck.ts";
 
@@ -130,5 +130,45 @@ describe("cross-language admin reviews and challenges", () => {
 		);
 		expect(compared).toBe(200);
 		expect(widenings).toHaveLength(96);
+	});
+	it("agree on random addresses to bind and to advertise", {
+		tags: ["requires:cargo"],
+	}, async () => {
+		const host = fc.oneof(
+			fc.ipV4(),
+			fc.ipV4Extended(),
+			fc.ipV6().map((text) => `[${text}]`),
+			fc
+				.array(fc.oneof(fc.constant(0), fc.nat(0xffff)), { minLength: 8, maxLength: 8 })
+				.map((groups) => groups.map((group) => group.toString(16)).join(":"))
+				.map((text) => new URL(`ws://[${text}]`).hostname),
+			fc
+				.array(fc.constantFrom("0", "1", "fd00", "ff02", "ffff", "2001", ""), { maxLength: 9 })
+				.map((groups) => `[${groups.join(":")}]`),
+			fc.domain(),
+			fc.string({ unit: fc.constantFrom(..."0123456789abcdefx.-"), maxLength: 12 }),
+		);
+		const port = fc.oneof(
+			{ weight: 4, arbitrary: fc.integer({ min: 1, max: 65_535 }).map(String) },
+			{ weight: 1, arbitrary: fc.constantFrom("", "0", "01", "+1", " 1", "65536") },
+		);
+		const taken = { address: 0, addresses: 0 };
+		await fc.assert(
+			fc.asyncProperty(host, port, async (name, number) => {
+				const address = `${name}:${number}`;
+				for (const [member, value] of [
+					["address", { kind: "access.bind-address-add", ids: [], address }],
+					["addresses", { kind: "access.advertised-addresses-set", ids: [], addresses: [address] }],
+				] as const) {
+					const valid = OperationRequest.safeParse(value).success;
+					const request = { action: "schema", schema: "OperationRequest", value };
+					expect(await checker.run("device-api", request), address).toEqual({ valid });
+					if (valid) taken[member]++;
+				}
+			}),
+			{ numRuns: 2000 },
+		);
+		expect(taken.address).toBeGreaterThan(150);
+		expect(taken.addresses).toBeGreaterThan(400);
 	});
 });
