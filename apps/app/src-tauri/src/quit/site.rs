@@ -15,7 +15,7 @@ pub const SCHEME: &str = "quit";
 const REQUESTED: &str = "quit://localhost";
 /// How the window names it. WebView2 only knows the app's own schemes as host names.
 const SHOWN: &str = if cfg!(windows) {
-    "http://quit.localhost"
+    "https://quit.localhost"
 } else {
     REQUESTED
 };

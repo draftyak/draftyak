@@ -10,9 +10,9 @@ pub(crate) mod native;
 #[cfg(windows)]
 pub mod registry;
 
-use std::fs::{self, File};
+use std::fs::{self, DirBuilder, File};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// What the system has for this profile.
@@ -172,6 +172,9 @@ impl Autostart {
     }
 
     fn note(&self) -> Result<(), &'static str> {
+        // The user can choose before a hub has run here and made the profile's folder.
+        let folder = self.chosen.parent().ok_or(AUTOSTART_UNAVAILABLE)?;
+        private_folder(folder).map_err(unavailable)?;
         match File::create_new(&self.chosen).and_then(|file| file.sync_all()) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
@@ -191,8 +194,16 @@ fn missing_is_done(result: io::Result<()>) -> Result<(), &'static str> {
     }
 }
 
+/// The hub refuses to run in a folder that others can open.
+fn private_folder(path: &Path) -> io::Result<()> {
+    let mut folder = DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+    folder.recursive(true).create(path)
+}
+
 /// Replaces a small file in one step, so a crash leaves the old one or the new one.
-fn replace(path: &std::path::Path, content: &str) -> io::Result<()> {
+fn replace(path: &Path, content: &str) -> io::Result<()> {
     let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(folder)?;
     let draft = path.with_extension("draftyak-new");

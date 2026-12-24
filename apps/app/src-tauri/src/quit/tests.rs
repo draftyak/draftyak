@@ -230,7 +230,7 @@ fn a_recipient_cannot_add_markup_to_the_page() {
 }
 
 const SHOWN: &str = if cfg!(windows) {
-    "http://quit.localhost"
+    "https://quit.localhost"
 } else {
     "quit://localhost"
 };
@@ -276,11 +276,11 @@ fn the_window_can_only_go_to_its_page_and_its_buttons() {
         assert_eq!(at(path), Go::Refuse, "{path}");
     }
     for address in [
-        "https://quit.localhost/keep",
-        "http://quit.localhost.example.test/keep",
-        "http://user@quit.localhost/keep",
+        "http://quit.localhost/keep",
+        "https://quit.localhost.example.test/keep",
+        "https://user@quit.localhost/keep",
         "quit://elsewhere/keep",
-        "http://tauri.localhost/index.html",
+        "https://tauri.localhost/index.html",
         "about:blank",
     ] {
         assert_eq!(site.go(address), Go::Refuse, "{address}");
@@ -338,7 +338,7 @@ fn only_the_quit_window_can_load_the_page_it_shows_now() {
     let own = SHOWN.as_bytes();
     assert_eq!(from(&[own]), 200);
     assert_eq!(from(&[b"null"]), 403);
-    assert_eq!(from(&[own, b"http://tauri.localhost"]), 403);
+    assert_eq!(from(&[own, b"https://tauri.localhost"]), 403);
 }
 
 #[derive(Debug, PartialEq)]

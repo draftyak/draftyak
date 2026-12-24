@@ -30,6 +30,13 @@ impl Folder {
     pub fn join(&self, name: &str) -> PathBuf {
         self.0.join(name)
     }
+
+    /// A file, so nothing can be created below it.
+    pub fn no_folder(&self) -> PathBuf {
+        let path = self.join("file");
+        fs::write(&path, "").unwrap();
+        path
+    }
 }
 
 impl Drop for Folder {
@@ -175,14 +182,36 @@ fn where_the_entry_must_not_be_touched_nothing_is_written_and_the_tray_says_why(
 }
 
 #[test]
+fn the_first_choice_can_come_before_a_hub_made_the_folder() {
+    for on in [true, false] {
+        let folder = Folder::new();
+        let profile = folder.join("base").join("draftyak");
+        let fake = Fake::new(Entry::Missing);
+        let autostart = Autostart::new(Ok(Box::new(fake.clone())), profile.join("chosen"));
+        assert_eq!(autostart.choose(on), Ok(()));
+        let did: &[_] = if on { &["write", "allow"] } else { &["remove"] };
+        assert_eq!(fake.calls(), did);
+        assert_eq!(autostart.started(true), Ok(()));
+        assert!(fake.calls().is_empty(), "the default undid a choice");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&profile).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+    }
+}
+
+#[test]
 fn without_a_place_to_note_the_choice_or_a_readable_entry_nothing_is_turned_on() {
     let folder = Folder::new();
     let fake = Fake::new(Entry::Missing);
     let nowhere = Autostart::new(
         Ok(Box::new(fake.clone())),
-        folder.join("missing").join("chosen"),
+        folder.no_folder().join("chosen"),
     );
-    assert_eq!(nowhere.started(true), Err(AUTOSTART_UNAVAILABLE));
+    // Only Windows says that the note is missing. The others can't tell, which counts as chosen.
+    assert_eq!(nowhere.started(true).is_err(), cfg!(windows));
     assert_eq!(nowhere.choose(true), Err(AUTOSTART_UNAVAILABLE));
     let unreadable = Autostart::new(Ok(Box::new(fake.clone())), folder.join("chosen"));
     fake.set(Err(AUTOSTART_UNAVAILABLE));

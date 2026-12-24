@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, RunEvent, Runtime};
 
-use crate::tray::native::{last_window_closed, resident};
+use crate::tray::native::{close_tray, last_window_closed, resident};
 use crate::tray::resident::Resident;
 
 pub(crate) fn on_event<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
@@ -25,6 +25,7 @@ pub(crate) fn on_event<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
             if let Some(resident) = resident(app) {
                 resident.end_now();
             }
+            close_tray();
         }
         _ => {}
     }

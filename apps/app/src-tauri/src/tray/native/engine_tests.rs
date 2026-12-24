@@ -9,7 +9,8 @@ use serde_json::Value;
 use tauri::utils::config::AppDirectoriesOverride;
 use tauri::{AppHandle, Context, Manager, WebviewWindow, Wry};
 
-use super::{ID, OPEN, QUIT, SystemTray, TrayMenu, on_menu, start};
+use super::icon::{self, OPEN, QUIT, on_menu};
+use super::start;
 use crate::autostart::tests::Folder;
 use crate::autostart::{Autostart, Blocked};
 use crate::profile::ProfileChoice;
@@ -69,8 +70,16 @@ const LIST: &str = "document.querySelectorAll('tbody tr').length === 2 \
 /// Everything a user can do with the tray and the Quit window, up to the choice that ends the app.
 fn drive(app: &AppHandle<Wry>, hub: &FakeHub) {
     let main = until("the main window", || app.get_webview_window(MAIN_LABEL));
-    let tray = app.tray_by_id(ID).expect("a tray");
-    assert!(tray.rect().unwrap().is_some(), "the shell holds the icon");
+    let (sender, holds) = mpsc::channel();
+    let look = move || {
+        let place = icon::with(|tray| tray.icon.rect());
+        let _ = sender.send(place.flatten().is_some());
+    };
+    app.run_on_main_thread(look).unwrap();
+    assert!(
+        holds.recv_timeout(WAIT).unwrap(),
+        "the shell holds the icon"
+    );
     main.close().unwrap();
     gone(app, MAIN_LABEL);
     thread::sleep(Duration::from_millis(500));
@@ -85,7 +94,7 @@ fn drive(app: &AppHandle<Wry>, hub: &FakeHub) {
     let page = window.url().unwrap();
     evaluate(
         &window,
-        "location.href = 'http://tauri.localhost/index.html'",
+        "location.href = 'https://tauri.localhost/index.html'",
     );
     evaluate(&window, "location.href = '/quit.css'");
     thread::sleep(Duration::from_millis(500));
@@ -142,7 +151,7 @@ fn the_tray_and_the_quit_window_work_on_the_real_engine() {
     let app = shell::configure(builder, isolation)
         .setup(move |app| {
             assert!(app.path().app_cache_dir()?.starts_with(&profile));
-            let mut tray = SystemTray::open(app.handle())?;
+            let mut tray = icon::open(app.handle())?;
             let facts = Facts {
                 hub: HubState::Running,
                 summary: Some(summary(&answer('a', &[item(0)], 1, 0))),
@@ -153,11 +162,14 @@ fn the_tray_and_the_quit_window_work_on_the_real_engine() {
             let mut shown = view(&facts);
             shown.next = "you & me".into();
             tray.show(&shown);
-            assert_eq!(tray.items.next.text()?, "you && me");
-            assert_eq!(tray.items.pause.text()?, "Pause sync");
-            assert!(tray.items.pause.is_enabled()? && !tray.items.autostart.is_enabled()?);
-            app.remove_tray_by_id(ID);
-            drop(tray);
+            let seen = icon::with(|tray| {
+                assert_eq!(tray.next.text(), "you && me");
+                assert_eq!(tray.pause.text(), "Pause sync");
+                assert!(tray.pause.is_enabled() && !tray.autostart.is_enabled());
+            });
+            assert!(seen.is_some());
+            icon::close();
+            assert!(icon::with(|_| ()).is_none());
             let choice = ProfileChoice::Default;
             shell::open_main(app.handle())?;
             start(app.handle(), &choice, own, site)?;

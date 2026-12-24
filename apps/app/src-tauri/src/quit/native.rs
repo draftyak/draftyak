@@ -67,6 +67,7 @@ impl<R: Runtime> Screen<R> {
             .title("Quit DraftYak?")
             .inner_size(680.0, 520.0)
             .center()
+            .use_https_scheme(true)
             .devtools(false)
             .incognito(true)
             .data_directory(directory)
