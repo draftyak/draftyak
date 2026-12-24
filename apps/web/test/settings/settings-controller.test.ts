@@ -164,24 +164,26 @@ describe("owner settings controller", () => {
 		expect(input.gets).toHaveLength(1);
 	});
 
-	it("skips unchanged saves while allowing later changed settings to be saved", async () => {
+	it("reloads instead of saving unchanged settings and saves later changes", async () => {
 		const input = fixture();
 		const load = input.controller.load();
 		input.gets[0]?.result.resolve(value());
 		await load;
-		const saved = ready(input.controller);
-		let notifications = 0;
-		input.controller.subscribe(() => {
-			notifications += 1;
-		});
 
-		saved.editor.onEdit(value());
+		ready(input.controller).editor.onEdit(value());
 		expect(input.puts).toHaveLength(0);
-		expect(input.controller.getSnapshot()).toBe(saved);
-		expect(notifications).toBe(0);
+		expect(input.gets).toHaveLength(2);
+		expect(ready(input.controller).refresh?.status).toBe("pending");
+		expect(ready(input.controller).editor.value).toEqual(value());
+		input.gets[1]?.result.resolve(value());
+		await checkpoint();
+		const saved = ready(input.controller);
+		expect(saved.refresh).toBeUndefined();
+		expect(saved.submissionVersion).toBe(0);
 
 		const changed = value("Europe/London");
 		saved.editor.onEdit(changed);
+		expect(input.gets).toHaveLength(2);
 		expect(input.puts).toHaveLength(1);
 		expect(input.puts[0]?.input).toEqual(changed);
 		expect(ready(input.controller).submission).toBe("pending");
@@ -190,6 +192,75 @@ describe("owner settings controller", () => {
 		await joined;
 		expect(ready(input.controller).editor.value).toEqual(changed);
 		expect(ready(input.controller).submissionVersion).toBe(1);
+	});
+
+	it("shows what another window saved when the shown settings are used again", async () => {
+		const input = fixture();
+		const load = input.controller.load();
+		input.gets[0]?.result.resolve(value());
+		await load;
+		const elsewhere = value("Asia/Tokyo");
+
+		ready(input.controller).editor.onEdit(value());
+		input.gets[1]?.result.resolve(elsewhere);
+		await checkpoint();
+		expect(ready(input.controller).editor.value).toEqual(elsewhere);
+
+		// The same press now saves, because the shown settings are the ones in force.
+		ready(input.controller).editor.onEdit(value());
+		expect(input.puts).toHaveLength(1);
+		expect(input.puts[0]?.input).toEqual(value());
+	});
+
+	it("offers a retry when the reload for unchanged settings fails", async () => {
+		const input = fixture();
+		const load = input.controller.load();
+		input.gets[0]?.result.resolve(value());
+		await load;
+		ready(input.controller).editor.onEdit(value());
+		input.gets[1]?.result.reject(new Error("DYTEST reload failed"));
+		await checkpoint();
+		const stale = ready(input.controller);
+		expect(stale.editor.value).toEqual(value());
+		if (stale.refresh?.status !== "failed") throw new Error("DYTEST expected a failed reload");
+		const retried = stale.refresh.retry();
+		expect(input.gets).toHaveLength(3);
+		input.gets[2]?.result.resolve(value());
+		await retried;
+		expect(ready(input.controller).refresh).toBeUndefined();
+		expect(input.puts).toHaveLength(0);
+	});
+
+	it.each([
+		["the days", { days: ["mon"], start: "09:00", end: "17:00" }],
+		["as many other days", { days: ["mon", "wed"], start: "09:00", end: "17:00" }],
+		["the start", { days: ["mon", "tue"], start: "08:30", end: "17:00" }],
+		["the end", { days: ["mon", "tue"], start: "09:00", end: "24:00" }],
+	])("saves a change to only %s", async (_label, workingHours) => {
+		const input = fixture();
+		const load = input.controller.load();
+		input.gets[0]?.result.resolve(value());
+		await load;
+		const changed = OwnerSettings.parse({ zone: "UTC", workingHours });
+		ready(input.controller).editor.onEdit(changed);
+		expect(input.puts).toHaveLength(1);
+		expect(input.puts[0]?.input).toEqual(changed);
+		expect(input.gets).toHaveLength(1);
+	});
+
+	it("doesn't take the same days in another order for a change", async () => {
+		const input = fixture();
+		const load = input.controller.load();
+		input.gets[0]?.result.resolve(value());
+		await load;
+		ready(input.controller).editor.onEdit(
+			OwnerSettings.parse({
+				zone: "UTC",
+				workingHours: { days: ["tue", "mon"], start: "09:00", end: "17:00" },
+			}),
+		);
+		expect(input.puts).toHaveLength(0);
+		expect(input.gets).toHaveLength(2);
 	});
 
 	it("persists unchanged defaults on first setup", async () => {
@@ -480,6 +551,58 @@ describe("owner settings controller", () => {
 		await nextJoin;
 		expect(ready(input.controller).editor.value).toEqual(value("Europe/Berlin"));
 		expect(input.gets).toHaveLength(2);
+	});
+
+	it.each(["at once", "after a waiting refresh"])(
+		"keeps a refused later save beside the settings in force %s",
+		async (moment) => {
+			const input = fixture();
+			const load = input.controller.load();
+			input.gets[0]?.result.resolve(value());
+			await load;
+			ready(input.controller).editor.onEdit(value("Europe/London"));
+			input.puts[0]?.result.resolve(value("Europe/London"));
+			await checkpoint();
+			expect(ready(input.controller).saved).toBe(true);
+			const attempted = value("Europe/Berlin");
+			ready(input.controller).editor.onEdit(attempted);
+			expect(ready(input.controller).unsaved).toBeUndefined();
+			if (moment !== "at once")
+				void input.controller.refetch(new AbortController().signal).catch(() => {});
+			input.puts[1]?.result.reject(new Error("DYTEST refused"));
+			await checkpoint();
+			if (moment === "at once") {
+				const error = failed(input.controller);
+				expect(error.unconfirmed).toBe(true);
+				void error.retry();
+			}
+			input.gets[1]?.result.resolve(value("Europe/London"));
+			await checkpoint();
+			const kept = ready(input.controller);
+			expect(kept.unsaved).toEqual(attempted);
+			expect(kept.editor.value).toEqual(value("Europe/London"));
+			expect(kept.saved).toBeUndefined();
+			expect(kept.submissionVersion).toBe(1);
+			kept.editor.onEdit(attempted);
+			expect(input.puts[2]?.input).toEqual(attempted);
+		},
+	);
+
+	it("counts a save as arrived when the next read finds its settings", async () => {
+		const input = fixture();
+		const load = input.controller.load();
+		input.gets[0]?.result.reject(absent());
+		await load;
+		setup(input.controller).editor.onEdit(value("Europe/London"));
+		input.puts[0]?.result.reject(new Error("DYTEST lost answer"));
+		await checkpoint();
+		void failed(input.controller).retry();
+		input.gets[1]?.result.resolve(value("Europe/London"));
+		await checkpoint();
+		const arrived = ready(input.controller);
+		expect(arrived.saved).toBe(true);
+		expect(arrived.unsaved).toBeUndefined();
+		expect(arrived.submissionVersion).toBe(1);
 	});
 
 	it("a loading observer can close before a new client call without stranding its reserved join", async () => {

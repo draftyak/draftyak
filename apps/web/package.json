@@ -9,14 +9,16 @@
     "./build/react-plugins": "./config/react-plugins.mjs"
   },
   "sideEffects": [
-    "**/*.css"
+    "**/*.css",
+    "./src/app/jitless-schemas.ts"
   ],
   "scripts": {
     "typecheck": "tsc -b",
     "test": "vitest run",
     "test:e2e": "node e2e/run.ts",
     "test:e2e:inbox": "node e2e/run-inbox.ts",
-    "build": "vite build"
+    "build": "vite build",
+    "build:flags": "vite build --config vite.flags.config.ts"
   },
   "dependencies": {
     "@draftyak/client": "workspace:*",

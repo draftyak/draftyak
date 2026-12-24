@@ -195,7 +195,7 @@ function sameBinding(left: DraftBinding, right: DraftBinding): boolean {
 
 /**
  * Immutable email reply-source DATA tied to the original native store transaction.
- * The caller still owns envelope/flags/authorization and must register the migration namespace.
+ * The caller still owns envelope/flags/authorization; every hub creates the table when it opens.
  * No incoming chat producer or verified MAIL/class/approval authority is supplied here.
  */
 export class NativeReplySourceStore {

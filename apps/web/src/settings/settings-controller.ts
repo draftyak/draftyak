@@ -69,8 +69,9 @@ function sameSettings(left: OwnerSettings, right: OwnerSettings): boolean {
 		left.zone === right.zone &&
 		leftHours.start === rightHours.start &&
 		leftHours.end === rightHours.end &&
+		// The schema allows a day only once, and its place in the list means nothing.
 		leftHours.days.length === rightHours.days.length &&
-		leftHours.days.every((day, index) => day === rightHours.days[index])
+		leftHours.days.every((day) => rightHours.days.includes(day))
 	);
 }
 
@@ -107,10 +108,12 @@ export function createOwnerSettingsController(client: SettingsClient): OwnerSett
 	let queuedRefresh: RefreshRequest | undefined;
 	let lastSavedValue: OwnerSettings | undefined;
 	let setupValue: OwnerSettings | undefined;
-	let firstSaveAttempt: OwnerSettings | undefined;
-	let firstAttemptKey: object | undefined;
+	/** What the owner last wanted to save, until it arrives or the owner drops it. */
+	let attempt: OwnerSettings | undefined;
+	let attemptKey: object | undefined;
 	let recoveredKey: object | undefined;
 	let configuredEver = false;
+	let savedHere = false;
 	let submissionVersion = 0;
 	let closed = false;
 	let closing: Promise<void> | undefined;
@@ -142,6 +145,7 @@ export function createOwnerSettingsController(client: SettingsClient): OwnerSett
 	function unavailable(): OwnerSettingsState {
 		const next: OwnerSettingsState = Object.freeze({
 			status: "error",
+			...(attempt === undefined ? {} : { unconfirmed: true as const }),
 			retry(): Promise<void> {
 				return closed || snapshot !== next ? idle : load();
 			},
@@ -160,6 +164,8 @@ export function createOwnerSettingsController(client: SettingsClient): OwnerSett
 			...(status === "setup" && recoveredKey !== undefined
 				? { recoveredAttempt: true as const, recoveryKey: recoveredKey }
 				: {}),
+			...(status === "ready" && savedHere ? { saved: true as const } : {}),
+			...(status === "ready" && attempt !== undefined ? { unsaved: attempt } : {}),
 			submission: pending ? "pending" : "idle",
 			submissionVersion,
 			...(refresh === undefined
@@ -253,13 +259,21 @@ export function createOwnerSettingsController(client: SettingsClient): OwnerSett
 				try {
 					const captured = canonicalSettings(value);
 					if (current(operation)) {
+						// A save whose answer was lost can still have arrived.
+						const arrived =
+							operation.put || (attempt !== undefined && sameSettings(captured, attempt));
+						if (arrived) {
+							submissionVersion += 1;
+							attempt = undefined;
+						}
+						// The hub reports a save here too, so finding the same settings changes nothing.
+						savedHere =
+							arrived ||
+							(savedHere && lastSavedValue !== undefined && sameSettings(captured, lastSavedValue));
 						lastSavedValue = captured;
 						configuredEver = true;
 						setupValue = undefined;
-						firstSaveAttempt = undefined;
-						firstAttemptKey = undefined;
 						recoveredKey = undefined;
-						if (operation.put) submissionVersion += 1;
 						next = editable(captured, "ready");
 						refreshed = true;
 					}
@@ -268,10 +282,10 @@ export function createOwnerSettingsController(client: SettingsClient): OwnerSett
 				}
 			} else if (absent && !operation.put && !configuredEver && current(operation)) {
 				try {
-					const candidate = firstSaveAttempt ?? setupValue ?? initialCandidate();
+					const candidate = attempt ?? setupValue ?? initialCandidate();
 					if (current(operation)) {
 						setupValue = candidate;
-						if (firstSaveAttempt !== undefined) recoveredKey = firstAttemptKey;
+						if (attempt !== undefined) recoveredKey = attemptKey;
 						next = editable(candidate, "setup");
 						// A new current GET can observe absence; a local candidate is never saved data.
 						refreshed = true;
@@ -281,6 +295,7 @@ export function createOwnerSettingsController(client: SettingsClient): OwnerSett
 				}
 			}
 			if (next === undefined) {
+				savedHere = false;
 				next = operation.refresh === undefined ? undefined : cached("failed");
 				if (next === undefined) {
 					// Ambiguity removes editing eligibility, never the configured-history fence.
@@ -446,15 +461,18 @@ export function createOwnerSettingsController(client: SettingsClient): OwnerSett
 		}
 		if (status === "ready" && sameSettings(value, previous)) {
 			active = undefined;
+			attempt = undefined;
 			operation.resolveJoined();
-			pumpRefresh();
+			// Another window may have saved other settings since this one loaded these.
+			if (queuedRefresh === undefined) void refetch(new AbortController().signal).catch(() => {});
+			else pumpRefresh();
 			return;
 		}
-		if (!configuredEver) {
-			firstSaveAttempt = value;
-			firstAttemptKey = Object.freeze({});
-		}
-		publish(editable(previous, status, true));
+		// The fields still hold what was typed, so only a failure brings this attempt to them.
+		const pending = editable(previous, status, true);
+		attempt = value;
+		attemptKey = Object.freeze({});
+		publish(pending);
 		run(operation, (signal) => {
 			if (put === undefined) throw new Error("Settings unavailable");
 			return Reflect.apply(put, client, [value, { signal }]) as Promise<unknown>;

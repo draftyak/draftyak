@@ -10,7 +10,7 @@ import { writeBundle } from "./supervisor-helpers.ts";
  * bundle under `directory`, with no access to the workspace's node_modules at run time.
  */
 export async function sdkBundle(
-	source: "sdk-channel.ts" | "sdk-provider.ts",
+	source: "sdk-channel.ts" | "sdk-configured.ts" | "sdk-provider.ts",
 	directory: string,
 	staging: string,
 ): Promise<InstalledBundle> {

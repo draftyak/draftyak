@@ -1,9 +1,10 @@
+import type { OwnerSettings } from "@draftyak/protocol/entities/settings";
 import type { OwnerSettingsFieldProps } from "./OwnerSettingsField.tsx";
 
 interface SettingsEditorData {
 	readonly editor: OwnerSettingsFieldProps;
 	readonly submission: "idle" | "pending" | "failed";
-	/** Local presentation reset after an actual canonical PUT response, not a server revision. */
+	/** Local presentation reset after a save that arrived, not a server revision. */
 	readonly submissionVersion?: number;
 	readonly refresh?:
 		| { readonly status: "pending" }
@@ -12,8 +13,19 @@ interface SettingsEditorData {
 
 export type OwnerSettingsState =
 	| { readonly status: "loading" }
-	| { readonly status: "error"; readonly retry: () => void | Promise<void> }
-	| ({ readonly status: "ready" } & SettingsEditorData)
+	| {
+			readonly status: "error";
+			/** The last save failed, or its answer was lost. The next load shows which. */
+			readonly unconfirmed?: true;
+			readonly retry: () => void | Promise<void>;
+	  }
+	| ({
+			readonly status: "ready";
+			/** The settings in force are the ones that were last saved here. */
+			readonly saved?: true;
+			/** What the owner last wanted to save. The editor's value stays what is in force. */
+			readonly unsaved?: OwnerSettings;
+	  } & SettingsEditorData)
 	| ({
 			readonly status: "setup";
 			readonly recoveredAttempt?: true;

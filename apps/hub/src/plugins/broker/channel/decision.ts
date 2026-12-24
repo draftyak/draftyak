@@ -41,6 +41,8 @@ const DENIAL_CODES = [
 	"ticket_body_mismatch",
 	"ticket_state_changed",
 	"ticket_unavailable",
+	// Recorded by the guard of a provider request made outside an owner action, never by this policy.
+	"on_demand",
 ] as const;
 export type ChannelDenialCode = (typeof DENIAL_CODES)[number];
 export const CHANNEL_DENIAL_CODES: readonly ChannelDenialCode[] = Object.freeze(DENIAL_CODES);

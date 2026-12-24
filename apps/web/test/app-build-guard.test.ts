@@ -374,6 +374,28 @@ describe("application output guard", () => {
 			},
 		],
 		[
+			"second entry chunk",
+			(value) => {
+				item(value, "assets/App.js").isEntry = true;
+			},
+		],
+		[
+			"second script for the same entry",
+			(value) => {
+				replaceHtml(
+					value,
+					"</body>",
+					'<script type="module" src="./assets/main.js"></script></body>',
+				);
+			},
+		],
+		[
+			"inline code beside the entry's address",
+			(value) => {
+				replaceHtml(value, '"./assets/main.js"></script>', '"./assets/main.js">alert(1)</script>');
+			},
+		],
+		[
 			"event handler attribute",
 			(value) => {
 				replaceHtml(value, '<div id="root">', '<div id="root" onclick="alert(1)">');
@@ -401,6 +423,30 @@ describe("application output guard", () => {
 			"unsafe eval policy",
 			(value) => {
 				replaceHtml(value, "script-src 'self'", "script-src 'self' 'unsafe-eval'");
+			},
+		],
+		[
+			"policy with a remote connection",
+			(value) => {
+				replaceHtml(value, "connect-src 'none'", "connect-src https://example.invalid");
+			},
+		],
+		[
+			"policy without one of its directives",
+			(value) => {
+				replaceHtml(value, " object-src 'none';", "");
+			},
+		],
+		[
+			"policy with another directive",
+			(value) => {
+				replaceHtml(value, "trusted-types 'none'", "trusted-types 'none'; worker-src *");
+			},
+		],
+		[
+			"policy that only reports",
+			(value) => {
+				replaceHtml(value, "Content-Security-Policy", "Content-Security-Policy-Report-Only");
 			},
 		],
 		[
