@@ -317,6 +317,21 @@ describe("native raw staged visibility and terminal operations", () => {
 		expect(counts()).toEqual([0, 0]);
 	});
 
+	it("repeats an abort whose cleanup failed", async () => {
+		const writer = begin();
+		await writer.write(new Uint8Array(RAW_CONTENT_CHUNK_BYTES).fill(1), live());
+		let failing: Promise<void> | undefined;
+		// Another transaction is running, so the store refuses the cleanup.
+		f.store.read(() => {
+			failing = writer.abort();
+		});
+		await expect(failing).rejects.toThrow();
+		expect(counts()).toEqual([1, 1]);
+		await writer.abort();
+		expect(counts()).toEqual([0, 0]);
+		await refused(writer.commit(live()));
+	});
+
 	it("does not resurrect an object when write overlaps abort", async () => {
 		const writer = begin();
 		const writing = writer.write(new Uint8Array(RAW_CONTENT_CHUNK_BYTES).fill(1), live());
@@ -468,6 +483,30 @@ describe("native raw quota and staging expiry", () => {
 		expect(counts()).toEqual([0, 0]);
 		await refused(writer.commit(live()));
 		expect(counts()).toEqual([0, 0]);
+	});
+
+	it("expires a stage from after a clock that was set back, and keeps a current one", async () => {
+		f.clock.wall += 3_600_000;
+		const early = begin();
+		f.clock.wall -= 3_600_000;
+		const current = begin();
+		expect(f.database.write((scope) => f.model.expireStaging(scope))).toEqual({
+			deletedChunks: 0,
+			deletedObjects: 1,
+			more: false,
+		});
+		await refused(early.commit(live()));
+		await current.commit(live());
+		expect(counts()).toEqual([1, 0]);
+	});
+
+	it("reports more work while several stages are due", () => {
+		f.clock.wall += 3_600_000;
+		begin();
+		begin();
+		f.clock.wall -= 3_600_000;
+		const expire = () => f.database.write((scope) => f.model.expireStaging(scope));
+		expect([expire().more, expire().more, expire().deletedObjects]).toEqual([true, false, 0]);
 	});
 
 	it("never expires committed content when its staging deadline passes", async () => {

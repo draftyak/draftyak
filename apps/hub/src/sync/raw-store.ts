@@ -22,9 +22,11 @@ export const RAW_CONTENT_MIGRATIONS: string = fileURLToPath(
 );
 export const RAW_CONTENT_CHUNK_BYTES = 65_536;
 export const RAW_CONTENT_MAX_BYTES: number = HOST_JSON_MEMBER_MAX_DECODED_BYTES;
-const TTL = 60_000;
+export const RAW_CONTENT_STAGING_MS = 60_000;
 const MAX_TIME = 0xffffffffffff;
 const DELETE_BATCH = 64;
+// A writer refuses once the clock is behind its start, so such a row is as dead as an expired one.
+const EXPIRED = "(expires_at<=? OR created_at>?)";
 const sqlFor = WorkDatabase.prototype.sql;
 const poison = WorkDatabase.prototype.abort;
 const write = WorkDatabase.prototype.write;
@@ -267,8 +269,12 @@ export class NativeRawStore {
 				0,
 				RAW_CONTENT_MAX_BYTES,
 			);
-			const ttl = integer(options.ttlMs === undefined ? TTL : options.ttlMs, 1, TTL);
-			const createdAt = integer(this.#clock.wallMs(), 0, MAX_TIME - TTL);
+			const ttl = integer(
+				options.ttlMs === undefined ? RAW_CONTENT_STAGING_MS : options.ttlMs,
+				1,
+				RAW_CONTENT_STAGING_MS,
+			);
+			const createdAt = integer(this.#clock.wallMs(), 0, MAX_TIME - RAW_CONTENT_STAGING_MS);
 			const monotonicAt = monotonic(this.#clock.monotonicMs());
 			if (
 				sql.all(
@@ -365,8 +371,14 @@ export class NativeRawStore {
 			state.phase = "aborted";
 			state.pending.fill(0);
 			state.used = 0;
-			state.cleanup ??= this.#discard(state);
-			return state.cleanup;
+			if (state.cleanup) return state.cleanup;
+			const cleanup = this.#discard(state);
+			state.cleanup = cleanup;
+			// A failed cleanup can be repeated; otherwise its bytes stay until their limit.
+			void cleanup.catch(() => {
+				if (state.cleanup === cleanup) state.cleanup = undefined;
+			});
+			return cleanup;
 		};
 		const failed = async (): Promise<never> => {
 			if (!state.delivered) {
@@ -585,8 +597,8 @@ export class NativeRawStore {
 				) ??
 				sql.get<{ id: string }>(
 					`SELECT id FROM main.rawcontent_objects
- WHERE user_id=? AND state='staged' AND expires_at<=? ORDER BY expires_at,id LIMIT 1`,
-					[owner, now],
+ WHERE user_id=? AND state='staged' AND ${EXPIRED} ORDER BY expires_at,id LIMIT 1`,
+					[owner, now, now],
 				);
 			if (!selected) return Object.freeze({ deletedChunks: 0, deletedObjects: 0, more: false });
 			const blobId = id(selected.id);
@@ -603,8 +615,8 @@ export class NativeRawStore {
 					[owner],
 				) ||
 				!!sql.get(
-					`SELECT 1 FROM main.rawcontent_objects WHERE user_id=? AND state='staged' AND expires_at<=? LIMIT 1`,
-					[owner, now],
+					`SELECT 1 FROM main.rawcontent_objects WHERE user_id=? AND state='staged' AND ${EXPIRED} LIMIT 1`,
+					[owner, now, now],
 				);
 			return Object.freeze({ ...result, more });
 		});
