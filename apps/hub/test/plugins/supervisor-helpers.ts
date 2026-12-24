@@ -120,6 +120,8 @@ export interface LineOptions {
 	readonly startup?: "ok" | "silent" | "crash" | "exit-now" | "unread" | "closed";
 	readonly tools?: readonly string[];
 	readonly nextCursor?: boolean;
+	/** The method that is answered with an error. */
+	readonly failing?: "server/discover" | "tools/list";
 	/** Sends this host request before answering the first discover, so before the plugin is ready. */
 	readonly hostAtStartup?: { readonly method: string; readonly params: unknown };
 }

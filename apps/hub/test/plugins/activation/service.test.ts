@@ -933,6 +933,20 @@ describe("running a plugin", { concurrent: false }, () => {
 		expect(await settled(world.service.start(gmail.id))).toEqual({ code: "inactive" });
 	});
 
+	it("keeps a plugin on whose check answers with an error once", async () => {
+		const world = await open();
+		await world.switchOn(gmail);
+		const activation = await world.service.start(gmail.id);
+		const instance = ulid();
+		const { pid } = await ask(activation, gmail, { do: "facts" }, instance);
+		await ask(activation, gmail, { do: "set", failing: "server/discover" }, instance);
+		world.clock.advance(60_000);
+		await until(() => !isAlive(pid as number));
+		expect(await ask(activation, gmail, { value: 1 }, instance)).toEqual({ echo: 1 });
+		expect(world.registry.get(gmail.id)).toMatchObject({ generation: 1, state: "staged" });
+		expect(world.told).toEqual([]);
+	});
+
 	it("quarantines a plugin that answers with another surface than the approved one", async () => {
 		const world = await open();
 		world.surfaces.set(gmail, "e".repeat(64));

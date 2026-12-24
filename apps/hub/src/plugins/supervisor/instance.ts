@@ -147,7 +147,8 @@ interface LeaseState {
 	ended: boolean;
 }
 
-type Unanswered = { readonly kind: "ended" | "busy" | "refused" };
+/** "failed": the plugin answered with an error. "refused": with another surface than the reviewed one. */
+type Unanswered = { readonly kind: "ended" | "busy" | "failed" | "refused" };
 type Asked = { readonly kind: "ok"; readonly result: Record<string, unknown> } | Unanswered;
 type Probe = { readonly kind: "ok"; readonly names: ReadonlySet<string> } | Unanswered;
 
@@ -651,7 +652,7 @@ export class Instance {
 		}
 		const outcome = await request.outcome;
 		if (outcome.ok) return { kind: "ok", result: outcome.result };
-		return { kind: "ended" in outcome ? "ended" : "refused" };
+		return { kind: "ended" in outcome ? "ended" : "failed" };
 	}
 
 	/** server/discover then tools/list; the reviewed generation's acceptSurface must say exactly true. */
