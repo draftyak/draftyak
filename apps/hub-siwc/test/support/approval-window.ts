@@ -5,9 +5,9 @@ import type { SiwcSubjectBuilder } from "../../src/connect-subject.ts";
 import type { SiwcApproval } from "../../src/registration.ts";
 import { type DeviceCaller, peerOf, ulid } from "./sign-in-harness.ts";
 
-// A double of the hub's pending operations, which don't take the sign-in's kinds yet: admin_open
-// checks the device's right to the kind, asks the kind's subject builder and keeps the record with
-// its digest. The PIN and the approval's signature are the hub's part. Test support only.
+// A double of the hub's pending operations: admin_open checks the device's right to the kind, asks
+// the kind's subject builder and keeps the record with its digest. The PIN and the approval's
+// signature are the hub's part, which approval.test.ts runs. Test support only.
 
 export interface PendingOp {
 	readonly id: string;

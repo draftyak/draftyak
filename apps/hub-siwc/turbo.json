@@ -14,6 +14,9 @@
         "$TURBO_ROOT$/plugins/ai-responses-siwc/test/siwc/helpers.ts"
       ]
     },
+    "test:heavy": {
+      "dependsOn": ["^build", "@draftyak/hub#build"]
+    },
     "typecheck": {
       "inputs": [
         "$TURBO_DEFAULT$",

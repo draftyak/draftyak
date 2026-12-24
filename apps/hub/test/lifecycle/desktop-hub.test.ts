@@ -6,7 +6,10 @@ import path from "node:path";
 import { Readable, Writable } from "node:stream";
 import { SNAPSHOT_UNICODE_VERSION } from "@draftyak/protocol/snapshot";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NativeDeviceContextError, openNativeDeviceApi } from "../../src/api/device/context.ts";
+import {
+	NativeDeviceContextError,
+	type openNativeDeviceApi,
+} from "../../src/api/device/context.ts";
 import { CredentialKindRegistry } from "../../src/credentials/registry.ts";
 import { MAX_WAIT_MS, systemClock, type TimerClock } from "../../src/kernel/clock.ts";
 import type {
@@ -15,7 +18,6 @@ import type {
 	HubCompositionLoader,
 } from "../../src/kernel/composition.ts";
 import { HUB_COMPOSITION_RUNTIME } from "../../src/kernel/composition-runtime.ts";
-import { loadComposition } from "../../src/kernel/compositions.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
 import { ChannelServicesError } from "../../src/lifecycle/channel-services.ts";
 import { type DesktopHubOptions, runDesktopHub } from "../../src/lifecycle/desktop-hub.ts";
@@ -26,7 +28,6 @@ import { HubSessionError } from "../../src/lifecycle/session.ts";
 import { createHubLifecycle } from "../../src/lifecycle/state.ts";
 import type { SchedulerTick } from "../../src/outbox/scheduler-loop.ts";
 import { settle } from "../kernel/fake-clock.ts";
-import { nativeBinding } from "../store/helpers.ts";
 
 const closeFailed = vi.hoisted(() => vi.fn<(error: unknown) => Promise<void>>());
 vi.mock("../../src/api/device/context.ts", async (importOriginal) => ({
@@ -605,23 +606,6 @@ describe("the optional module", () => {
 			expect(hub.stdout.text()).toBe("");
 		},
 	);
-
-	it("connected to the hub, starts with it every time, and its store never opens without it", async () => {
-		// Windows removes no loaded binding, so this opens the built one instead of a copy.
-		const open: Open = (session, ...rest) =>
-			openNativeDeviceApi({ ...session, nativeBinding }, ...rest);
-		const key = randomBytes(32);
-		for (let start = 0; start < 2; start++) {
-			const hub = launch({ open, load: loadComposition });
-			hub.stdin.push(initial(key));
-			await until(() => expect(hub.stdout.frames()).toMatchObject([{ ready: true }]));
-			hub.stdin.push(shutdown());
-			await ended(hub, 0);
-		}
-		const hub = launch({ open });
-		hub.stdin.push(initial(key));
-		await ended(hub, 1, "STORE_UNAVAILABLE");
-	});
 });
 
 describe("standard output and errors", () => {
