@@ -469,7 +469,7 @@ export class NativeDraftRevisions {
 			throw revisionUnavailable();
 		return Object.freeze({ seq: head.audit_seq, mac: head.audit_head });
 	}
-	/** The row's audit event is the latest of its kind and no row from it to the head is altered. */
+	/** The row's audit event is the latest of its kind, and this check or an earlier one has read every row from it to the head. */
 	#linked(
 		db: SqlReader,
 		sql: string,
