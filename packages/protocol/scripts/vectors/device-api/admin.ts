@@ -21,6 +21,7 @@ export const reviewKinds: readonly string[] = [
 	"account.disconnect",
 	"account.mode-full",
 	"security.device-capabilities",
+	"data.export",
 	"data.backup",
 	"ai.credential-connect",
 	"ai.credential-disconnect",
@@ -71,6 +72,9 @@ const offCurveKey = spki(
 	]),
 );
 
+// A fixture key only: Bech32 of the bytes 0 to 31.
+export const ageRecipient = "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m";
+
 const createdAt = Date.parse("2026-10-12T15:00:00.000Z");
 const pairedAt = Date.parse("2026-10-14T16:30:00.000Z");
 const MAX_SAFE = Number.MAX_SAFE_INTEGER;
@@ -80,6 +84,7 @@ export type SubjectName =
 	| "email"
 	| "chat"
 	| "device"
+	| "export"
 	| "backup"
 	| "plugin-install"
 	| "plugin-upgrade"
@@ -167,22 +172,31 @@ export function adminSubject(name: SubjectName): ObjectValue {
 				to: { ...(install.to as ObjectValue), version: "2.0.0", registryGeneration: 2 },
 			};
 		}
+		case "export":
+			return {
+				scope: "export",
+				channel: "email",
+				account: id.account,
+				alias: "gmail-1",
+				address: "owner@example.test",
+				recipient: ageRecipient,
+			};
 		case "backup":
 			return { scope: "backup" };
 	}
 }
+// The first subject that fits each review kind.
+const subjectNames: Readonly<Record<string, SubjectName>> = {
+	"plugin.install": "plugin-install",
+	"plugin.upgrade": "plugin-upgrade",
+	"account.connect": "connect-email",
+	"account.disconnect": "email",
+	"account.mode-full": "email",
+	"security.device-capabilities": "device",
+	"data.export": "export",
+};
 export const subjectFor = (kind: string): SubjectName =>
-	kind === "plugin.install"
-		? "plugin-install"
-		: kind === "plugin.upgrade"
-			? "plugin-upgrade"
-			: kind === "account.connect"
-				? "connect-email"
-				: kind.startsWith("account.")
-					? "email"
-					: kind === "security.device-capabilities"
-						? "device"
-						: (aiSubjectFor(kind) ?? "backup");
+	subjectNames[kind] ?? aiSubjectFor(kind) ?? "backup";
 const decode = (text: unknown): ObjectValue =>
 	JSON.parse(Buffer.from(text as string, "base64url").toString("utf8"));
 
@@ -426,6 +440,7 @@ export function adminCases(): ApiCase[] {
 	const email = adminSubject("email"),
 		chat = adminSubject("chat"),
 		device = adminSubject("device"),
+		exported = adminSubject("export"),
 		backup = adminSubject("backup");
 	const subjects: readonly [SubjectName, ObjectValue][] = [
 		["connect-email", adminSubject("connect-email")],
@@ -433,6 +448,7 @@ export function adminCases(): ApiCase[] {
 		["email", email],
 		["chat", chat],
 		["device", device],
+		["export", exported],
 		["backup", backup],
 		["plugin-install", adminSubject("plugin-install")],
 		["plugin-upgrade", adminSubject("plugin-upgrade")],
@@ -445,6 +461,7 @@ export function adminCases(): ApiCase[] {
 		email: "AdminAccountSubject",
 		chat: "AdminAccountSubject",
 		device: "AdminDeviceCapabilitiesSubject",
+		export: "AdminDataExportSubject",
 		backup: "AdminDataBackupSubject",
 		"plugin-install": "AdminPluginInstallSubject",
 		"plugin-upgrade": "AdminPluginUpgradeSubject",
@@ -457,6 +474,7 @@ export function adminCases(): ApiCase[] {
 		email: "account.disconnect",
 		chat: "account.disconnect",
 		device: "security.device-capabilities",
+		export: "data.export",
 		backup: "data.backup",
 		"plugin-install": "plugin.install",
 		"plugin-upgrade": "plugin.upgrade",
@@ -812,6 +830,50 @@ export function adminCases(): ApiCase[] {
 	accept("device-name-64", "device", { ...device, name: "x".repeat(64) });
 	accept("device-other-key", "device", { ...device, signingKey: otherKey });
 
+	// One mailbox to one age public key, never to a secret one.
+	for (const key of Object.keys(exported))
+		refuse(`export-missing-${key}`, "export", without(exported, key));
+	for (const [label, change] of [
+		["path", { path: "mail-export" }],
+		["created", { createdAt }],
+		["scope-upper-case", { scope: "EXPORT" }],
+		["scope-backup", { scope: "backup" }],
+		["channel-chat", { channel: "chat" }],
+		["account-lower-case", { account: id.account.toLowerCase() }],
+		["alias-upper-case", { alias: "Gmail-1" }],
+		["address-upper-case-domain", { address: "owner@Example.test" }],
+		["recipient-null", { recipient: null }],
+		["recipient-empty", { recipient: "" }],
+		["recipient-list", { recipient: [ageRecipient] }],
+		["recipient-upper-case", { recipient: ageRecipient.toUpperCase() }],
+		["recipient-mixed-case", { recipient: ageRecipient.replace("sy", "SY") }],
+		["recipient-61", { recipient: ageRecipient.slice(0, -1) }],
+		["recipient-63", { recipient: `${ageRecipient}q` }],
+		["recipient-line-feed", { recipient: `${ageRecipient}\n` }],
+		["recipient-leading-space", { recipient: ` ${ageRecipient}` }],
+		["recipient-other-prefix", { recipient: ageRecipient.replace("age1", "agf1") }],
+		...["1", "b", "i", "o"].map(
+			(letter) =>
+				[`recipient-letter-${letter}`, { recipient: ageRecipient.replace("0", letter) }] as const,
+		),
+		// The secret form cut to a public key's length, so that only its text refuses it.
+		["recipient-secret-key", { recipient: `AGE-SECRET-KEY-1${"Q".repeat(46)}` }],
+		["recipient-secret-key-lower-case", { recipient: `age-secret-key-1${"q".repeat(46)}` }],
+	] as const)
+		refuse(`export-${label}`, "export", { ...exported, ...change });
+	refuse("export-chat-account", "export", {
+		...without(exported, "address"),
+		channel: "chat",
+		teamId: "T0123ABCD",
+		selfUserId: "U0123ABCD",
+	});
+	schema(
+		"request-data.export-recipient",
+		"OperationRequest",
+		{ kind: "data.export", ids: [id.account], recipient: ageRecipient },
+		false,
+	);
+
 	// Back up now only.
 	for (const [label, subject] of [
 		["empty", {}],
@@ -933,6 +995,10 @@ export function adminCases(): ApiCase[] {
 		["key", "device", device, "signingKey", otherKey],
 		["paired", "device", device, "pairedAt", pairedAt + 1],
 		["current", "device", device, "current", ["read"]],
+		["account", "export", exported, "account", id.author],
+		["alias", "export", exported, "alias", "gmail-2"],
+		["address", "export", exported, "address", "other@example.test"],
+		["recipient", "export", exported, "recipient", `age1${"q".repeat(58)}`],
 		[
 			"capabilities",
 			"device",

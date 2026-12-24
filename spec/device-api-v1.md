@@ -152,14 +152,14 @@ when its contract exists. Catalogue literals do not create
 those subjects or allow an unknown statement body. Unavailable types fail closed.
 
 Admin reviews exist only for `ADMIN_REVIEW_KINDS`: `plugin.install`,
-`plugin.upgrade`, `account.disconnect`, `account.mode-full`,
-`security.device-capabilities`, `data.backup`, `ai.credential-connect` and
-`ai.credential-disconnect`. Each is an
+`plugin.upgrade`, `account.connect`, `account.disconnect`, `account.mode-full`,
+`security.device-capabilities`, `data.export`, `data.backup`,
+`ai.credential-connect` and `ai.credential-disconnect`. Each is an
 OperationReview member of that kind with the digest and remainingMs rules above.
 Its subject is the immutable pending record that `admin.v1` binds through
 `digest`, built from the hub's own records when the operation is created. The
 request's IDs are `[registryId,to.versionId]` for both plugin kinds,
-`[account]` for the account kinds, `[device]` for
+`[account]` for the account kinds and `data.export`, `[device]` for
 `security.device-capabilities`, `[instance]` for the AI kinds and `[]` for
 `data.backup`. OperationRequest refuses any other count for these kinds, so the
 hub answers `INVALID_REQUEST`.
@@ -192,7 +192,15 @@ hub answers `INVALID_REQUEST`.
   candidate/surface provenance, owner/current-state checks and accepted-operation
   transaction remain obligations of the original producer. Parsing this DATA
   supplies none of them and adds no plugin.enable kind or running authority.
-- Account kinds: `{channel:'email',account,alias,address,createdAt}` or
+- `account.connect`: `{v:1,channel,account,ownerUserId,alias,mode,
+  historyLimitDays,disclosureVersion,pluginInstanceId}`, with `address` for an
+  email account or `teamId` and `selfUserId` for a chat one. `account` is the
+  ULID reserved for the new account. Mode, history (1–365 days) and disclosure
+  version are the owner's choices, and the provider's own answer gives the
+  address, team and user. The record holds no credential, and the issuer checks
+  the credentials, plugin version and disclosure again at acceptance.
+- `account.disconnect` and `account.mode-full`:
+  `{channel:'email',account,alias,address,createdAt}` or
   `{channel:'chat',account,alias,teamId,selfUserId,createdAt}`, copied from the
   account; a chat `teamId` is null when the account has none. The owner can
   rename the alias; only the provider sets the address, team and user. Both
@@ -208,6 +216,14 @@ hub answers `INVALID_REQUEST`.
   without `approve`, such as every mobile device in the MVP, can gain only read,
   draft or organize. The new set is the owner's stored request for that
   device, which grants nothing by itself.
+- `data.export`: `{scope:'export',channel:'email',account,alias,address,
+  recipient}`: one mailbox, and the age public key its files are encrypted to.
+  `recipient` is `age1` and 58 lower-case Bech32 characters. Whoever holds the
+  matching secret key can read the whole mailbox, so the record names the key;
+  a secret key and every other recipient form are refused. This contract checks
+  only the written form, so the executor checks the Bech32 checksum before it
+  reads any mail. The folder is chosen natively and is not part of the record.
+  A chat account has no export.
 - `data.backup`: `{scope:'backup'}`, Back up now's encrypted hub backup. The save
   location is chosen natively and is not part of the record.
 - `ai.credential-connect`: `{instance,name,flow,enablePlan,account}`: the AI
@@ -226,7 +242,8 @@ hub answers `INVALID_REQUEST`.
 
 No subject member holds a credential, secret key, PIN or code.
 
-The hub creates admin operations only for these kinds. It issues the challenge
+The hub creates admin operations only for these kinds, and only once it can carry
+them out: a subject grants nothing by itself. It issues the challenge
 and accepts the statement only for these kinds and only from the device that
 created the operation. At the challenge and at acceptance, each subject member
 that describes the account or device (for a device: name, keys, pairing time and
@@ -240,9 +257,8 @@ capability of the new set; the hub checks it at operation creation, challenge
 and acceptance, and the trusted window checks it before asking for the PIN. No
 device changes its own capabilities. The hub carries out an accepted operation
 from its stored record alone and delivers a backup only to the device that
-signed. Plugin install and upgrade, account connect, the policy kinds,
-`data.export`, PIN change, key rotation and the tool, access and SMS groups stay
-closed until a contract adds their subject.
+signed. The policy kinds, PIN change, key rotation and the tool, access and SMS
+groups stay closed until a contract adds their subject.
 
 SignedEnvelope is only `{statement,signature,pin}`. Its statement is unchanged
 from the challenge and must parse as the signed route's type. Signature is

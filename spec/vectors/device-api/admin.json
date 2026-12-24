@@ -8,6 +8,7 @@
     "account.disconnect",
     "account.mode-full",
     "security.device-capabilities",
+    "data.export",
     "data.backup",
     "ai.credential-connect",
     "ai.credential-disconnect"
@@ -12511,6 +12512,60 @@
       "valid": false
     },
     {
+      "id": "admin-review-plugin.install-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "plugin.install",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-plugin.install-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicGx1Z2luLmluc3RhbGwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "plugin.install",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-review-plugin.install-backup",
       "action": "schema",
       "schema": "OperationReview",
@@ -13108,6 +13163,60 @@
             "draft",
             "organize"
           ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-plugin.upgrade-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "plugin.upgrade",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-plugin.upgrade-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicGx1Z2luLnVwZ3JhZGUiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "plugin.upgrade",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -13735,6 +13844,60 @@
       "valid": false
     },
     {
+      "id": "admin-review-account.connect-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "account.connect",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-account.connect-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjb3VudC5jb25uZWN0Iiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "account.connect",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-review-account.connect-backup",
       "action": "schema",
       "schema": "OperationReview",
@@ -14332,6 +14495,60 @@
             "draft",
             "organize"
           ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-account.disconnect-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "account.disconnect",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-account.disconnect-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjb3VudC5kaXNjb25uZWN0Iiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "account.disconnect",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -14959,6 +15176,60 @@
       "valid": false
     },
     {
+      "id": "admin-review-account.mode-full-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "account.mode-full",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-account.mode-full-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjb3VudC5tb2RlLWZ1bGwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "account.mode-full",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-review-account.mode-full-backup",
       "action": "schema",
       "schema": "OperationReview",
@@ -15571,6 +15842,60 @@
       "valid": true
     },
     {
+      "id": "admin-review-security.device-capabilities-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.device-capabilities",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-security.device-capabilities-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkuZGV2aWNlLWNhcGFiaWxpdGllcyIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.device-capabilities",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-review-security.device-capabilities-backup",
       "action": "schema",
       "schema": "OperationReview",
@@ -15881,6 +16206,672 @@
       "valid": false
     },
     {
+      "id": "admin-review-data.export-connect-email",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "f0c61342b1b46f3e259249a8a071862e4a269c0a53a8c41a19febe88305b5cd7",
+        "subject": {
+          "v": 1,
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
+          "alias": "gmail-1",
+          "mode": "read_only",
+          "historyLimitDays": 30,
+          "disclosureVersion": 1,
+          "pluginInstanceId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "address": "owner@example.test"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-data.export-connect-email",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImYwYzYxMzQyYjFiNDZmM2UyNTkyNDlhOGEwNzE4NjJlNGEyNjljMGE1M2E4YzQxYTE5ZmViZTg4MzA1YjVjZDciLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "f0c61342b1b46f3e259249a8a071862e4a269c0a53a8c41a19febe88305b5cd7",
+        "subject": {
+          "v": 1,
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
+          "alias": "gmail-1",
+          "mode": "read_only",
+          "historyLimitDays": 30,
+          "disclosureVersion": 1,
+          "pluginInstanceId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "address": "owner@example.test"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-data.export-connect-chat",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "6bdc22e93bdc9b8249f64f9dc4a49d201101ed8a79dabe9a49d4cf91f229552b",
+        "subject": {
+          "v": 1,
+          "channel": "chat",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
+          "alias": "slack-1",
+          "mode": "read_only",
+          "historyLimitDays": 30,
+          "disclosureVersion": 1,
+          "pluginInstanceId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "teamId": "T0123ABCD",
+          "selfUserId": "U0123ABCD"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-data.export-connect-chat",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjZiZGMyMmU5M2JkYzliODI0OWY2NGY5ZGM0YTQ5ZDIwMTEwMWVkOGE3OWRhYmU5YTQ5ZDRjZjkxZjIyOTU1MmIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "6bdc22e93bdc9b8249f64f9dc4a49d201101ed8a79dabe9a49d4cf91f229552b",
+        "subject": {
+          "v": 1,
+          "channel": "chat",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
+          "alias": "slack-1",
+          "mode": "read_only",
+          "historyLimitDays": 30,
+          "disclosureVersion": 1,
+          "pluginInstanceId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "teamId": "T0123ABCD",
+          "selfUserId": "U0123ABCD"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-data.export-email",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "5726c85ced3278ab5d1b93cc366e3718ca1416d66ce4e1600cfd7be7abc1a2fc",
+        "subject": {
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "createdAt": 1791817200000
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-data.export-email",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjU3MjZjODVjZWQzMjc4YWI1ZDFiOTNjYzM2NmUzNzE4Y2ExNDE2ZDY2Y2U0ZTE2MDBjZmQ3YmU3YWJjMWEyZmMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "5726c85ced3278ab5d1b93cc366e3718ca1416d66ce4e1600cfd7be7abc1a2fc",
+        "subject": {
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "createdAt": 1791817200000
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-data.export-chat",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "0ac18be3a82d0873dc1520d6f575d3f8af68504d431323806426382b7bdcdddc",
+        "subject": {
+          "channel": "chat",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "slack-1",
+          "teamId": "T0123ABCD",
+          "selfUserId": "U0123ABCD",
+          "createdAt": 1791817200000
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-data.export-chat",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBhYzE4YmUzYTgyZDA4NzNkYzE1MjBkNmY1NzVkM2Y4YWY2ODUwNGQ0MzEzMjM4MDY0MjYzODJiN2JkY2RkZGMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "0ac18be3a82d0873dc1520d6f575d3f8af68504d431323806426382b7bdcdddc",
+        "subject": {
+          "channel": "chat",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "slack-1",
+          "teamId": "T0123ABCD",
+          "selfUserId": "U0123ABCD",
+          "createdAt": 1791817200000
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-data.export-device",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "8aa376b488cb992dadc4f66e3253d2973a2fcfb25ed8becf6a44009a16bb2277",
+        "subject": {
+          "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "name": "Work laptop",
+          "transportSpkiSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "signingKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q",
+          "pairedAt": 1791995400000,
+          "current": [
+            "read",
+            "draft"
+          ],
+          "capabilities": [
+            "read",
+            "draft",
+            "organize"
+          ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-data.export-device",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjhhYTM3NmI0ODhjYjk5MmRhZGM0ZjY2ZTMyNTNkMjk3M2EyZmNmYjI1ZWQ4YmVjZjZhNDQwMDlhMTZiYjIyNzciLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "8aa376b488cb992dadc4f66e3253d2973a2fcfb25ed8becf6a44009a16bb2277",
+        "subject": {
+          "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "name": "Work laptop",
+          "transportSpkiSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "signingKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q",
+          "pairedAt": 1791995400000,
+          "current": [
+            "read",
+            "draft"
+          ],
+          "capabilities": [
+            "read",
+            "draft",
+            "organize"
+          ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-data.export-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": true
+    },
+    {
+      "id": "admin-challenge-data.export-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": true
+    },
+    {
+      "id": "admin-review-data.export-backup",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "4ce76e333b0ccb4e39bbb304936c875eed3d14f5e5a8b6b95b0f944a1319a6a2",
+        "subject": {
+          "scope": "backup"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-data.export-backup",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjRjZTc2ZTMzM2IwY2NiNGUzOWJiYjMwNDkzNmM4NzVlZWQzZDE0ZjVlNWE4YjZiOTViMGY5NDRhMTMxOWE2YTIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "4ce76e333b0ccb4e39bbb304936c875eed3d14f5e5a8b6b95b0f944a1319a6a2",
+        "subject": {
+          "scope": "backup"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-data.export-plugin-install",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "f727269cacd4425bbfc40395f5ff914839fa532089f47a6432fc132664adef51",
+        "subject": {
+          "v": 1,
+          "intent": "install",
+          "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "pluginId": "channel-gmail",
+          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+          "epoch": 1,
+          "from": null,
+          "to": {
+            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+            "version": "1.0.0",
+            "registryGeneration": 1,
+            "appVersion": "1.0.0",
+            "inventoryDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "manifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "egressDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "sendDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "surfaceDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          }
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-data.export-plugin-install",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImY3MjcyNjljYWNkNDQyNWJiZmM0MDM5NWY1ZmY5MTQ4MzlmYTUzMjA4OWY0N2E2NDMyZmMxMzI2NjRhZGVmNTEiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "f727269cacd4425bbfc40395f5ff914839fa532089f47a6432fc132664adef51",
+        "subject": {
+          "v": 1,
+          "intent": "install",
+          "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "pluginId": "channel-gmail",
+          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+          "epoch": 1,
+          "from": null,
+          "to": {
+            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+            "version": "1.0.0",
+            "registryGeneration": 1,
+            "appVersion": "1.0.0",
+            "inventoryDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "manifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "egressDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "sendDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "surfaceDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          }
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-data.export-plugin-upgrade",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "0815e817821e0fb5f08e15cca8dd87647ac6c7f354179210e08897acc53528d7",
+        "subject": {
+          "v": 1,
+          "intent": "upgrade",
+          "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "pluginId": "channel-gmail",
+          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+          "epoch": 1,
+          "from": {
+            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "version": "1.0.0",
+            "registryGeneration": 1,
+            "state": "staged"
+          },
+          "to": {
+            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+            "version": "2.0.0",
+            "registryGeneration": 2,
+            "appVersion": "1.0.0",
+            "inventoryDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "manifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "egressDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "sendDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "surfaceDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          }
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-data.export-plugin-upgrade",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjA4MTVlODE3ODIxZTBmYjVmMDhlMTVjY2E4ZGQ4NzY0N2FjNmM3ZjM1NDE3OTIxMGUwODg5N2FjYzUzNTI4ZDciLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "0815e817821e0fb5f08e15cca8dd87647ac6c7f354179210e08897acc53528d7",
+        "subject": {
+          "v": 1,
+          "intent": "upgrade",
+          "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "pluginId": "channel-gmail",
+          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+          "epoch": 1,
+          "from": {
+            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "version": "1.0.0",
+            "registryGeneration": 1,
+            "state": "staged"
+          },
+          "to": {
+            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+            "version": "2.0.0",
+            "registryGeneration": 2,
+            "appVersion": "1.0.0",
+            "inventoryDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "manifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "egressDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "sendDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "surfaceDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          }
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-data.export-ai-connect",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "96de94a67ebac807556c299184980bcd683edeaa83957b6fde797391dbbc5f49",
+        "subject": {
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RN",
+          "name": "Drafting assistant",
+          "flow": "hub",
+          "enablePlan": false,
+          "account": "owner@example.test"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-data.export-ai-connect",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6Ijk2ZGU5NGE2N2ViYWM4MDc1NTZjMjk5MTg0OTgwYmNkNjgzZWRlYWE4Mzk1N2I2ZmRlNzk3MzkxZGJiYzVmNDkiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "96de94a67ebac807556c299184980bcd683edeaa83957b6fde797391dbbc5f49",
+        "subject": {
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RN",
+          "name": "Drafting assistant",
+          "flow": "hub",
+          "enablePlan": false,
+          "account": "owner@example.test"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-data.export-ai-disconnect",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "e9556270ab58b2d30a559c1e3f06f21f153e8c985ebc5219c043caa53f82c675",
+        "subject": {
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RN",
+          "name": "Drafting assistant",
+          "account": "owner@example.test"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-data.export-ai-disconnect",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImU5NTU2MjcwYWI1OGIyZDMwYTU1OWMxZTNmMDZmMjFmMTUzZThjOTg1ZWJjNTIxOWMwNDNjYWE1M2Y4MmM2NzUiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "e9556270ab58b2d30a559c1e3f06f21f153e8c985ebc5219c043caa53f82c675",
+        "subject": {
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RN",
+          "name": "Drafting assistant",
+          "account": "owner@example.test"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-review-data.backup-connect-email",
       "action": "schema",
       "schema": "OperationReview",
@@ -16168,6 +17159,60 @@
             "draft",
             "organize"
           ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-data.backup-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.backup",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-data.backup-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5iYWNrdXAiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.backup",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -16795,6 +17840,60 @@
       "valid": false
     },
     {
+      "id": "admin-review-ai.credential-connect-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "ai.credential-connect",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-ai.credential-connect-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWkuY3JlZGVudGlhbC1jb25uZWN0Iiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "ai.credential-connect",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-review-ai.credential-connect-backup",
       "action": "schema",
       "schema": "OperationReview",
@@ -17392,6 +18491,60 @@
             "draft",
             "organize"
           ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-ai.credential-disconnect-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "ai.credential-disconnect",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-ai.credential-disconnect-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWkuY3JlZGVudGlhbC1kaXNjb25uZWN0Iiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "ai.credential-disconnect",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -18117,6 +19270,60 @@
       "valid": false
     },
     {
+      "id": "admin-refused-review-policy.routing-loosen-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-policy.routing-loosen-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-refused-review-policy.routing-loosen-backup",
       "action": "schema",
       "schema": "OperationReview",
@@ -18714,6 +19921,60 @@
             "draft",
             "organize"
           ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-review-policy.auto-draft-enable-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.auto-draft-enable",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-policy.auto-draft-enable-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LmF1dG8tZHJhZnQtZW5hYmxlIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.auto-draft-enable",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -19341,6 +20602,60 @@
       "valid": false
     },
     {
+      "id": "admin-refused-review-tool.instance-create-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "tool.instance-create",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-tool.instance-create-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoidG9vbC5pbnN0YW5jZS1jcmVhdGUiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "tool.instance-create",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-refused-review-tool.instance-create-backup",
       "action": "schema",
       "schema": "OperationReview",
@@ -19938,6 +21253,60 @@
             "draft",
             "organize"
           ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-review-tool.secret-set-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "tool.secret-set",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-tool.secret-set-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoidG9vbC5zZWNyZXQtc2V0Iiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "tool.secret-set",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -20565,6 +21934,60 @@
       "valid": false
     },
     {
+      "id": "admin-refused-review-tool.enable-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "tool.enable",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-tool.enable-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoidG9vbC5lbmFibGUiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "tool.enable",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-refused-review-tool.enable-backup",
       "action": "schema",
       "schema": "OperationReview",
@@ -21162,6 +22585,60 @@
             "draft",
             "organize"
           ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-review-tool.posture-no-train-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "tool.posture-no-train",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-tool.posture-no-train-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoidG9vbC5wb3N0dXJlLW5vLXRyYWluIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "tool.posture-no-train",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -21789,6 +23266,60 @@
       "valid": false
     },
     {
+      "id": "admin-refused-review-access.token-mint-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.token-mint",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-access.token-mint-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLnRva2VuLW1pbnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.token-mint",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-refused-review-access.token-mint-backup",
       "action": "schema",
       "schema": "OperationReview",
@@ -22386,6 +23917,60 @@
             "draft",
             "organize"
           ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-review-access.grant-widen-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.grant-widen",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-access.grant-widen-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLmdyYW50LXdpZGVuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.grant-widen",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -23013,6 +24598,60 @@
       "valid": false
     },
     {
+      "id": "admin-refused-review-access.cimd-host-add-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.cimd-host-add",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-access.cimd-host-add-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLmNpbWQtaG9zdC1hZGQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.cimd-host-add",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-refused-review-access.cimd-host-add-backup",
       "action": "schema",
       "schema": "OperationReview",
@@ -23610,6 +25249,60 @@
             "draft",
             "organize"
           ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-review-access.exposure-enable-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.exposure-enable",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-access.exposure-enable-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLmV4cG9zdXJlLWVuYWJsZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.exposure-enable",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -24237,6 +25930,60 @@
       "valid": false
     },
     {
+      "id": "admin-refused-review-access.bind-address-add-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.bind-address-add",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-access.bind-address-add-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLmJpbmQtYWRkcmVzcy1hZGQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.bind-address-add",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-refused-review-access.bind-address-add-backup",
       "action": "schema",
       "schema": "OperationReview",
@@ -24834,6 +26581,60 @@
             "draft",
             "organize"
           ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-review-access.advertised-addresses-set-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.advertised-addresses-set",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-access.advertised-addresses-set-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLmFkdmVydGlzZWQtYWRkcmVzc2VzLXNldCIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.advertised-addresses-set",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -25461,6 +27262,60 @@
       "valid": false
     },
     {
+      "id": "admin-refused-review-security.pin-change-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.pin-change",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-security.pin-change-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkucGluLWNoYW5nZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.pin-change",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-refused-review-security.pin-change-backup",
       "action": "schema",
       "schema": "OperationReview",
@@ -26073,6 +27928,60 @@
       "valid": false
     },
     {
+      "id": "admin-refused-review-security.key-rotate-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-security.key-rotate-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-refused-review-security.key-rotate-backup",
       "action": "schema",
       "schema": "OperationReview",
@@ -26383,618 +28292,6 @@
       "valid": false
     },
     {
-      "id": "admin-refused-review-data.export-connect-email",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "data.export",
-        "digest": "f0c61342b1b46f3e259249a8a071862e4a269c0a53a8c41a19febe88305b5cd7",
-        "subject": {
-          "v": 1,
-          "channel": "email",
-          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
-          "alias": "gmail-1",
-          "mode": "read_only",
-          "historyLimitDays": 30,
-          "disclosureVersion": 1,
-          "pluginInstanceId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-          "address": "owner@example.test"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-data.export-connect-email",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImYwYzYxMzQyYjFiNDZmM2UyNTkyNDlhOGEwNzE4NjJlNGEyNjljMGE1M2E4YzQxYTE5ZmViZTg4MzA1YjVjZDciLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "data.export",
-        "digest": "f0c61342b1b46f3e259249a8a071862e4a269c0a53a8c41a19febe88305b5cd7",
-        "subject": {
-          "v": 1,
-          "channel": "email",
-          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
-          "alias": "gmail-1",
-          "mode": "read_only",
-          "historyLimitDays": 30,
-          "disclosureVersion": 1,
-          "pluginInstanceId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-          "address": "owner@example.test"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-data.export-connect-chat",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "data.export",
-        "digest": "6bdc22e93bdc9b8249f64f9dc4a49d201101ed8a79dabe9a49d4cf91f229552b",
-        "subject": {
-          "v": 1,
-          "channel": "chat",
-          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
-          "alias": "slack-1",
-          "mode": "read_only",
-          "historyLimitDays": 30,
-          "disclosureVersion": 1,
-          "pluginInstanceId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-          "teamId": "T0123ABCD",
-          "selfUserId": "U0123ABCD"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-data.export-connect-chat",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjZiZGMyMmU5M2JkYzliODI0OWY2NGY5ZGM0YTQ5ZDIwMTEwMWVkOGE3OWRhYmU5YTQ5ZDRjZjkxZjIyOTU1MmIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "data.export",
-        "digest": "6bdc22e93bdc9b8249f64f9dc4a49d201101ed8a79dabe9a49d4cf91f229552b",
-        "subject": {
-          "v": 1,
-          "channel": "chat",
-          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
-          "alias": "slack-1",
-          "mode": "read_only",
-          "historyLimitDays": 30,
-          "disclosureVersion": 1,
-          "pluginInstanceId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-          "teamId": "T0123ABCD",
-          "selfUserId": "U0123ABCD"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-data.export-email",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "data.export",
-        "digest": "5726c85ced3278ab5d1b93cc366e3718ca1416d66ce4e1600cfd7be7abc1a2fc",
-        "subject": {
-          "channel": "email",
-          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "alias": "gmail-1",
-          "address": "owner@example.test",
-          "createdAt": 1791817200000
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-data.export-email",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjU3MjZjODVjZWQzMjc4YWI1ZDFiOTNjYzM2NmUzNzE4Y2ExNDE2ZDY2Y2U0ZTE2MDBjZmQ3YmU3YWJjMWEyZmMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "data.export",
-        "digest": "5726c85ced3278ab5d1b93cc366e3718ca1416d66ce4e1600cfd7be7abc1a2fc",
-        "subject": {
-          "channel": "email",
-          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "alias": "gmail-1",
-          "address": "owner@example.test",
-          "createdAt": 1791817200000
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-data.export-chat",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "data.export",
-        "digest": "0ac18be3a82d0873dc1520d6f575d3f8af68504d431323806426382b7bdcdddc",
-        "subject": {
-          "channel": "chat",
-          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "alias": "slack-1",
-          "teamId": "T0123ABCD",
-          "selfUserId": "U0123ABCD",
-          "createdAt": 1791817200000
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-data.export-chat",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBhYzE4YmUzYTgyZDA4NzNkYzE1MjBkNmY1NzVkM2Y4YWY2ODUwNGQ0MzEzMjM4MDY0MjYzODJiN2JkY2RkZGMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "data.export",
-        "digest": "0ac18be3a82d0873dc1520d6f575d3f8af68504d431323806426382b7bdcdddc",
-        "subject": {
-          "channel": "chat",
-          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "alias": "slack-1",
-          "teamId": "T0123ABCD",
-          "selfUserId": "U0123ABCD",
-          "createdAt": 1791817200000
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-data.export-device",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "data.export",
-        "digest": "8aa376b488cb992dadc4f66e3253d2973a2fcfb25ed8becf6a44009a16bb2277",
-        "subject": {
-          "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-          "name": "Work laptop",
-          "transportSpkiSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-          "signingKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q",
-          "pairedAt": 1791995400000,
-          "current": [
-            "read",
-            "draft"
-          ],
-          "capabilities": [
-            "read",
-            "draft",
-            "organize"
-          ]
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-data.export-device",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjhhYTM3NmI0ODhjYjk5MmRhZGM0ZjY2ZTMyNTNkMjk3M2EyZmNmYjI1ZWQ4YmVjZjZhNDQwMDlhMTZiYjIyNzciLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "data.export",
-        "digest": "8aa376b488cb992dadc4f66e3253d2973a2fcfb25ed8becf6a44009a16bb2277",
-        "subject": {
-          "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-          "name": "Work laptop",
-          "transportSpkiSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-          "signingKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q",
-          "pairedAt": 1791995400000,
-          "current": [
-            "read",
-            "draft"
-          ],
-          "capabilities": [
-            "read",
-            "draft",
-            "organize"
-          ]
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-data.export-backup",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "data.export",
-        "digest": "4ce76e333b0ccb4e39bbb304936c875eed3d14f5e5a8b6b95b0f944a1319a6a2",
-        "subject": {
-          "scope": "backup"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-data.export-backup",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjRjZTc2ZTMzM2IwY2NiNGUzOWJiYjMwNDkzNmM4NzVlZWQzZDE0ZjVlNWE4YjZiOTViMGY5NDRhMTMxOWE2YTIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "data.export",
-        "digest": "4ce76e333b0ccb4e39bbb304936c875eed3d14f5e5a8b6b95b0f944a1319a6a2",
-        "subject": {
-          "scope": "backup"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-data.export-plugin-install",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "data.export",
-        "digest": "f727269cacd4425bbfc40395f5ff914839fa532089f47a6432fc132664adef51",
-        "subject": {
-          "v": 1,
-          "intent": "install",
-          "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "pluginId": "channel-gmail",
-          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
-          "epoch": 1,
-          "from": null,
-          "to": {
-            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-            "version": "1.0.0",
-            "registryGeneration": 1,
-            "appVersion": "1.0.0",
-            "inventoryDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "manifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "egressDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-            "sendDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-            "surfaceDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
-          }
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-data.export-plugin-install",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImY3MjcyNjljYWNkNDQyNWJiZmM0MDM5NWY1ZmY5MTQ4MzlmYTUzMjA4OWY0N2E2NDMyZmMxMzI2NjRhZGVmNTEiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "data.export",
-        "digest": "f727269cacd4425bbfc40395f5ff914839fa532089f47a6432fc132664adef51",
-        "subject": {
-          "v": 1,
-          "intent": "install",
-          "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "pluginId": "channel-gmail",
-          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
-          "epoch": 1,
-          "from": null,
-          "to": {
-            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-            "version": "1.0.0",
-            "registryGeneration": 1,
-            "appVersion": "1.0.0",
-            "inventoryDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "manifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "egressDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-            "sendDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-            "surfaceDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
-          }
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-data.export-plugin-upgrade",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "data.export",
-        "digest": "0815e817821e0fb5f08e15cca8dd87647ac6c7f354179210e08897acc53528d7",
-        "subject": {
-          "v": 1,
-          "intent": "upgrade",
-          "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "pluginId": "channel-gmail",
-          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
-          "epoch": 1,
-          "from": {
-            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-            "version": "1.0.0",
-            "registryGeneration": 1,
-            "state": "staged"
-          },
-          "to": {
-            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-            "version": "2.0.0",
-            "registryGeneration": 2,
-            "appVersion": "1.0.0",
-            "inventoryDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "manifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "egressDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-            "sendDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-            "surfaceDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
-          }
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-data.export-plugin-upgrade",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjA4MTVlODE3ODIxZTBmYjVmMDhlMTVjY2E4ZGQ4NzY0N2FjNmM3ZjM1NDE3OTIxMGUwODg5N2FjYzUzNTI4ZDciLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "data.export",
-        "digest": "0815e817821e0fb5f08e15cca8dd87647ac6c7f354179210e08897acc53528d7",
-        "subject": {
-          "v": 1,
-          "intent": "upgrade",
-          "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "pluginId": "channel-gmail",
-          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
-          "epoch": 1,
-          "from": {
-            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-            "version": "1.0.0",
-            "registryGeneration": 1,
-            "state": "staged"
-          },
-          "to": {
-            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-            "version": "2.0.0",
-            "registryGeneration": 2,
-            "appVersion": "1.0.0",
-            "inventoryDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "manifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "egressDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-            "sendDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-            "surfaceDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
-          }
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-data.export-ai-connect",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "data.export",
-        "digest": "96de94a67ebac807556c299184980bcd683edeaa83957b6fde797391dbbc5f49",
-        "subject": {
-          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RN",
-          "name": "Drafting assistant",
-          "flow": "hub",
-          "enablePlan": false,
-          "account": "owner@example.test"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-data.export-ai-connect",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6Ijk2ZGU5NGE2N2ViYWM4MDc1NTZjMjk5MTg0OTgwYmNkNjgzZWRlYWE4Mzk1N2I2ZmRlNzk3MzkxZGJiYzVmNDkiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "data.export",
-        "digest": "96de94a67ebac807556c299184980bcd683edeaa83957b6fde797391dbbc5f49",
-        "subject": {
-          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RN",
-          "name": "Drafting assistant",
-          "flow": "hub",
-          "enablePlan": false,
-          "account": "owner@example.test"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-data.export-ai-disconnect",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "data.export",
-        "digest": "e9556270ab58b2d30a559c1e3f06f21f153e8c985ebc5219c043caa53f82c675",
-        "subject": {
-          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RN",
-          "name": "Drafting assistant",
-          "account": "owner@example.test"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-data.export-ai-disconnect",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImU5NTU2MjcwYWI1OGIyZDMwYTU1OWMxZTNmMDZmMjFmMTUzZThjOTg1ZWJjNTIxOWMwNDNjYWE1M2Y4MmM2NzUiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "data.export",
-        "digest": "e9556270ab58b2d30a559c1e3f06f21f153e8c985ebc5219c043caa53f82c675",
-        "subject": {
-          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RN",
-          "name": "Drafting assistant",
-          "account": "owner@example.test"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
       "id": "admin-refused-review-plugin.enable-connect-email",
       "action": "schema",
       "schema": "OperationReview",
@@ -27282,6 +28579,60 @@
             "draft",
             "organize"
           ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-review-plugin.enable-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "plugin.enable",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-plugin.enable-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicGx1Z2luLmVuYWJsZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "plugin.enable",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -27894,6 +29245,60 @@
             "draft",
             "organize"
           ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-review-unknown.kind-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "unknown.kind",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-unknown.kind-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoidW5rbm93bi5raW5kIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "unknown.kind",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -28648,6 +30053,82 @@
             "draft",
             "organize"
           ]
+        ],
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": true
+    },
+    {
+      "id": "admin-subject-export-unknown-member",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m",
+        "extra": true
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-array",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": [
+        "export",
+        "email",
+        "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "gmail-1",
+        "owner@example.test",
+        "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      ],
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-array",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjFlZDAxNzEzZjYzMTM3ZjY4YmM2YjhmMDU5YmE0NDIwMDdiOWYyNTNmNWZjYTg1ZTdhZDhkNjY3NGI5ZTY5MTMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "1ed01713f63137f68bc6b8f059ba442007b9f253f5fca85e7ad8d6674b9e6913",
+        "subject": [
+          "export",
+          "email",
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "gmail-1",
+          "owner@example.test",
+          "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
         ],
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -34849,6 +36330,1474 @@
       "valid": true
     },
     {
+      "id": "admin-subject-export-missing-scope",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-missing-scope",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImIwZGJlYjVjNTI4MjM4ZGEzM2QwYzhhMDIxNzRhNGJiODVmZDFhMzI4NzY2ZGM3OTEzZTIwZDU4YWZiMjFmOGUiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "b0dbeb5c528238da33d0c8a02174a4bb85fd1a328766dc7913e20d58afb21f8e",
+        "subject": {
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-missing-channel",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-missing-channel",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNjZGI5MTFlNWMxMTg4MzE1YmIzMDljMjQ4NjBlYzI0ZmIzM2ZmZGJlNDQ3ZDY5NzBhMzdiOTE1NjEzZjMxNmYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "3cdb911e5c1188315bb309c24860ec24fb33ffdbe447d6970a37b915613f316f",
+        "subject": {
+          "scope": "export",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-missing-account",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-missing-account",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNlNDRiMjJjNGJjZDc3MGI3NmUyMzU5N2JiMzc2N2E3MWI3YTRiN2NkZmNiOGM2OTQyNjllMDcyNGU2NDY1YWIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "3e44b22c4bcd770b76e23597bb3767a71b7a4b7cdfcb8c694269e0724e6465ab",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-missing-alias",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "address": "owner@example.test",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-missing-alias",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjY0NDY5MTYxYmNiNTE1OTJmOTQ2M2I4NGJlNzIzY2Y1MTMyZTJmYWU0OTJlNGJkYTVjNTVlY2JhYWI3ZTgyZWEiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "64469161bcb51592f9463b84be723cf5132e2fae492e4bda5c55ecbaab7e82ea",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-missing-address",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-missing-address",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNjODAwMmU1NzRmM2VkM2ZjMmE5OTQ4M2Q1MDQwODMwMzIyNzRiODI4ZDJmZjY5OTU3MjZkMjkxNGM3NzZlM2MiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "cc8002e574f3ed3fc2a99483d504083032274b828d2ff6995726d2914c776e3c",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-missing-recipient",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-missing-recipient",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImU1YzM4MmY5NTkxM2U5ODYwNGIwN2VjMGY2NjZlOWQwOTNkMjlkM2EwNDNkZTM3NGE1ODcxNjg2OWViMzVjYjEiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "e5c382f95913e98604b07ec0f666e9d093d29d3a043de374a58716869eb35cb1",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-path",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m",
+        "path": "mail-export"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-path",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjVlMjhjMjFmOTA4YWJlNzY0N2RmOGRkZjQwYTMzN2JjMDBlYTY3ZjA1ZDcwNGJiNDdjZTE0NWMzNjE5Y2YyZDMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "5e28c21f908abe7647df8ddf40a337bc00ea67f05d704bb47ce145c3619cf2d3",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m",
+          "path": "mail-export"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-created",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m",
+        "createdAt": 1791817200000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-created",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjU3Yjk1ODRhYjdhZjRjMWQ1YTZmZDA1M2QzODlhMDk2MDliZWI1ZDlmY2JkMmI5YmJkNDIyYWZkMjNjOGNhNGMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "57b9584ab7af4c1d5a6fd053d389a09609beb5d9fcbd2b9bbd422afd23c8ca4c",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m",
+          "createdAt": 1791817200000
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-scope-upper-case",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "EXPORT",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-scope-upper-case",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjFhMDFhYTM3ZjY5ZmYxZDgxODI5OTZkNThmMGExYTNhMjJkMGVjNjE5M2U0MjYyZjQ0N2U0ZDg4Zjk4ZmZlMmUiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "1a01aa37f69ff1d8182996d58f0a1a3a22d0ec6193e4262f447e4d88f98ffe2e",
+        "subject": {
+          "scope": "EXPORT",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-scope-backup",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "backup",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-scope-backup",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjA1MzA1YTQ3YzRjNzMzOTA0Y2YzNjhlMWZjNjAwZGViMzdkMDU1ZTAxMGYzODM4ZjdhNmFmZTYxMjEyNWZlMDQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "05305a47c4c733904cf368e1fc600deb37d055e010f3838f7a6afe612125fe04",
+        "subject": {
+          "scope": "backup",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-channel-chat",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "chat",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-channel-chat",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImYxNDRjZDUwZWY2YzQ1Y2M3YzgxNTFkNjlhZThjN2Q3ZjA5OGRhMzEzMGFmMWY4NjRiYTU5MjlmNjRmNTRkOTYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "f144cd50ef6c45cc7c8151d69ae8c7d7f098da3130af1f864ba5929f64f54d96",
+        "subject": {
+          "scope": "export",
+          "channel": "chat",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-account-lower-case",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01jaz3w3b6q8m2v0g5t9k4x7rd",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-account-lower-case",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImQzODc3ZGMwOTYwMDQ5YWFiMDRlMzU0NjMwMGRlNzc3ZjFlZjIxNWUyZDljOTdhMTkzMzBhYTJiODkzOTNmZmQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "d3877dc0960049aab04e3546300de777f1ef215e2d9c97a19330aa2b89393ffd",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01jaz3w3b6q8m2v0g5t9k4x7rd",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-alias-upper-case",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "Gmail-1",
+        "address": "owner@example.test",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-alias-upper-case",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjRjN2JiYTE4ZTIzNDI0ZTg3ZDVmZTkwZmQzMDkxZjRmZjM5ODVhZDgwNmYwMWE1MGZjZjhiZDY4MTZlMDRjMjkiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "4c7bba18e23424e87d5fe90fd3091f4ff3985ad806f01a50fcf8bd6816e04c29",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "Gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-address-upper-case-domain",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@Example.test",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-address-upper-case-domain",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjQxMjQ5ZjJhNjNiNjI0MzMyNGE3NTJmMWExZjhiZDBjZTAxZDMzZTVjM2Q2NGYxNDQwOWUyOTcyODE0OGViYjAiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "41249f2a63b6243324a752f1a1f8bd0ce01d33e5c3d64f14409e29728148ebb0",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@Example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-recipient-null",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": null
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-recipient-null",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjlkMTJmZjU5MTI0NTY1MjEwODY0MmQ2NGNmNDg3MWU2MTYyNWYxY2QxZGU1OGYxZjIyOTVkNjEwMjI5MWRmNTUiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "9d12ff591245652108642d64cf4871e61625f1cd1de58f1f2295d6102291df55",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": null
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-recipient-empty",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": ""
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-recipient-empty",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjI2OTY5NGM3ZWVlZGQ5NzZjNmM3YTcwYjE1ZGUwOWZmOWE2ZWY2Mjc1MDhhMDcxNDAxY2QzMzEwMDMxZGM1OGIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "269694c7eeedd976c6c7a70b15de09ff9a6ef627508a071401cd3310031dc58b",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": ""
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-recipient-list",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": [
+          "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-recipient-list",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImIzNWNlMTFiOGZhZjM0YTJmMGM1YjJlMTk0MDcxNjFmMGQyYTM4NzFmNWE5Y2JkNDMwMmQ0YWNmNjlkZDc5MWEiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "b35ce11b8faf34a2f0c5b2e19407161f0d2a3871f5a9cbd4302d4acf69dd791a",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": [
+            "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+          ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-recipient-upper-case",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": "AGE1QQQSYQCYQ5RQWZQFPG9SCRGWPUGPZYSNZS23V9CCRYDPK8QARC0SAVHH7M"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-recipient-upper-case",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjFkOGVkMTlkYmI3OWIwOWZjNzQzMTdmYzY3ZjdlODQ3MTc4OTYwNjRhOTkxOTAxNmUwMjI0Nzk4N2E4NWJiMzgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "1d8ed19dbb79b09fc74317fc67f7e84717896064a9919016e02247987a85bb38",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "AGE1QQQSYQCYQ5RQWZQFPG9SCRGWPUGPZYSNZS23V9CCRYDPK8QARC0SAVHH7M"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-recipient-mixed-case",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": "age1qqqSYqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-recipient-mixed-case",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjM5NmIxOTBlODYzYWM0YTQyOWY4NGYzMjY1MzM3YzZkOGE2ZDg3Y2UwNjNmMWQ1ZDA5YTcyMDZkMjE2YmNiNTYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "396b190e863ac4a429f84f3265337c6d8a6d87ce063f1d5d09a7206d216bcb56",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqSYqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-recipient-61",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-recipient-61",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImMzNjQ2MTRhMDJiMWRlMjY4ZTg5YjhiOTZhMWNmN2FmNmY4NzIyZTg2NDhlMDA3YjFhZjhkYTgyOWEwZjNjZjQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "c364614a02b1de268e89b8b96a1cf7af6f8722e8648e007b1af8da829a0f3cf4",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-recipient-63",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7mq"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-recipient-63",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImYwNjc0YmYzNGI2MDk5Y2U1YWQzN2VhZWU3M2Y1NmI0ZDlkZjlkNmJlOTQxZGZhZWFhZTE0MmNkNTgzNGY0N2MiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "f0674bf34b6099ce5ad37eaee73f56b4d9df9d6be941dfaeaae142cd5834f47c",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7mq"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-recipient-line-feed",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m\n"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-recipient-line-feed",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjA5YjBmMWI0NGNkYWUyZTU0OTkzNTIzZDdjZDUyMTE4MDA5YTk3NzkzODAzZDcyM2UxZTkyMTI0NGFlNmRmNGUiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "09b0f1b44cdae2e54993523d7cd52118009a97793803d723e1e921244ae6df4e",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m\n"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-recipient-leading-space",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": " age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-recipient-leading-space",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjM1YWY4ZTllZmI2MWFiYzE0NmFjNmVmN2MyYjc3YTEzNWI0YzFiZWUxZDI5NjA1ZDViNGVhMjA4YjIzYjdkYTAiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "35af8e9efb61abc146ac6ef7c2b77a135b4c1bee1d29605d5b4ea208b23b7da0",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": " age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-recipient-other-prefix",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": "agf1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-recipient-other-prefix",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6Ijc3YjdhZDBlODhlNTQ1MzMzMjZjNmExNTQ2NjUzYzBlNmE3MDczMzZhZDMyNTg4Zjk5MTc2Mjc0MzA3YjZjODgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "77b7ad0e88e54533326c6a1546653c0e6a707336ad32588f99176274307b6c88",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "agf1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-recipient-letter-1",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc1savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-recipient-letter-1",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjdiZmE3Y2FlMWUzMzY0MmEzMzI4MGRjYzlmM2UxNWUxMzcyZWU2NWE2MGEwNGIwYzhmOTJhNTI4MzAxOTA5MjYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "7bfa7cae1e33642a33280dcc9f3e15e1372ee65a60a04b0c8f92a52830190926",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc1savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-recipient-letter-b",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarcbsavhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-recipient-letter-b",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZjQwY2E0MjNjM2U3MzY1MTZiMjc2NGUzNmQ2YmJhODk3ODgxMDRlNWFjMWUxYWYxZTU0M2NlYjU4ZTU5ZTQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "fbf40ca423c3e736516b2764e36d6bba89788104e5ac1e1af1e543ceb58e59e4",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarcbsavhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-recipient-letter-i",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarcisavhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-recipient-letter-i",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6Ijk2OWViNmY2ZTQzNmQ4MTRkMmRkZTEzZmQ4ZWYwZjFkZDA2ZmJlNjM3YzE3Mjc2MzdmOGZmZDIyNGEyOWFkN2UiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "969eb6f6e436d814d2dde13fd8ef0f1dd06fbe637c1727637f8ffd224a29ad7e",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarcisavhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-recipient-letter-o",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarcosavhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-recipient-letter-o",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjdkMWFjNDY4MmE3N2U0ZTA1ZTRhZjlhYzc3ZmVmNzkyZjQzMzQ3M2U3YTZiOTc4MTRlMjJmZTAxYzc3ODdjZTgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "7d1ac4682a77e4e05e4af9ac77fef792f433473e7a6b97814e22fe01c7787ce8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarcosavhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-recipient-secret-key",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": "AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-recipient-secret-key",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImM1MmI5MTgxNTZkZjlkMzJhMzZlNzMwMGM4N2U3NTQ1MTVlZDExYTNiNjFhZWIzMDYxMjc4MDg2ZTIzMzdiZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "c52b918156df9d32a36e7300c87e754515ed11a3b61aeb3061278086e2337bf3",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-recipient-secret-key-lower-case",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "recipient": "age-secret-key-1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-recipient-secret-key-lower-case",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjJhZTM3Mjk0MzJkOGM4OGQ5NzFjOTNmMDgwNmY1NmI1OThiOTAzYzk3ZDJiZmQ0ODE1ZGE5NTBlNjk2YzI0YTciLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "2ae3729432d8c88d971c93f0806f56b598b903c97d2bfd4815da950e696c24a7",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age-secret-key-1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-export-chat-account",
+      "action": "schema",
+      "schema": "AdminDataExportSubject",
+      "value": {
+        "scope": "export",
+        "channel": "chat",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m",
+        "teamId": "T0123ABCD",
+        "selfUserId": "U0123ABCD"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-export-chat-account",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjgwZGMxNWU0YTU2ODVmNjZlMjExOWNhN2RlNWYzMzFlMDIxZjg1MTIxNWE1MjA4MGJhYjA1NjdiOGMyZjhjZWUiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "80dc15e4a5685f66e2119ca7de5f331e021f851215a52080bab0567b8c2f8cee",
+        "subject": {
+          "scope": "export",
+          "channel": "chat",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m",
+          "teamId": "T0123ABCD",
+          "selfUserId": "U0123ABCD"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-data.export-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-subject-backup-empty",
       "action": "schema",
       "schema": "AdminDataBackupSubject",
@@ -36846,6 +39795,138 @@
       "valid": false
     },
     {
+      "id": "admin-stale-export-account",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "3fa5a064cec54a09fed6f4c42ae0c2a73e1f9b2b0cef61dd5eea56e929c29712",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-stale-export-alias",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "a94fad1d2fefd72a0785fe976a012fab96564c73dd043abaa3ed59d2806a19e3",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-2",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-stale-export-address",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "1b398ce85182d3c13b5d213be213c146d205a3580e06cbb3b50e9cb48b94cd6a",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "other@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-stale-export-recipient",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "b4c9eaa236c7b8f331b242a9fd82c242143cf0eb6f7d6dfdcc4a12630b639508",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-stale-device-capabilities",
       "action": "challenge",
       "challenge": {
@@ -37094,6 +40175,31 @@
       "valid": true
     },
     {
+      "id": "admin-access-operation-review-data.export-desktop",
+      "action": "access",
+      "route": "operation-review",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "data.export"
+      },
+      "valid": true
+    },
+    {
       "id": "admin-access-operation-review-data.backup-desktop",
       "action": "access",
       "route": "operation-review",
@@ -37316,6 +40422,27 @@
       "valid": true
     },
     {
+      "id": "admin-access-operation-review-data.export-admin-only",
+      "action": "access",
+      "route": "operation-review",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "data.export"
+      },
+      "valid": true
+    },
+    {
       "id": "admin-access-operation-review-data.backup-admin-only",
       "action": "access",
       "route": "operation-review",
@@ -37522,6 +40649,27 @@
       },
       "operation": {
         "kind": "security.device-capabilities"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-access-operation-review-data.export-approve-only",
+      "action": "access",
+      "route": "operation-review",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "data.export"
       },
       "valid": false
     },
@@ -37757,6 +40905,30 @@
       "valid": false
     },
     {
+      "id": "admin-access-operation-review-data.export-no-admin",
+      "action": "access",
+      "route": "operation-review",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "data.export"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-access-operation-review-data.backup-no-admin",
       "action": "access",
       "route": "operation-review",
@@ -37958,6 +41130,25 @@
       },
       "operation": {
         "kind": "security.device-capabilities"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-access-operation-review-data.export-pending",
+      "action": "access",
+      "route": "operation-review",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "data.export"
       },
       "valid": false
     },
@@ -38190,6 +41381,31 @@
       },
       "operation": {
         "kind": "security.device-capabilities"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-access-operation-review-data.export-old-epoch",
+      "action": "access",
+      "route": "operation-review",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "data.export"
       },
       "valid": false
     },
@@ -38444,6 +41660,31 @@
       "valid": false
     },
     {
+      "id": "admin-access-operation-review-data.export-revoked",
+      "action": "access",
+      "route": "operation-review",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "data.export"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-access-operation-review-data.backup-revoked",
       "action": "access",
       "route": "operation-review",
@@ -38694,6 +41935,31 @@
       "valid": false
     },
     {
+      "id": "admin-access-operation-review-data.export-unknown",
+      "action": "access",
+      "route": "operation-review",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "data.export"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-access-operation-review-data.backup-unknown",
       "action": "access",
       "route": "operation-review",
@@ -38940,6 +42206,31 @@
       },
       "operation": {
         "kind": "security.device-capabilities"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-access-operation-review-data.export-host",
+      "action": "access",
+      "route": "operation-review",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "data.export"
       },
       "valid": false
     },
@@ -39245,6 +42536,27 @@
             "draft",
             "organize"
           ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": true
+    },
+    {
+      "id": "admin-response-operation-review-data.export",
+      "action": "response",
+      "route": "operation-review",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000

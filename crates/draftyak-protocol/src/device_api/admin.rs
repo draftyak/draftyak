@@ -20,6 +20,7 @@ pub const ADMIN_REVIEW_KINDS: &[&str] = &[
     "account.disconnect",
     "account.mode-full",
     "security.device-capabilities",
+    "data.export",
     "data.backup",
     "ai.credential-connect",
     "ai.credential-disconnect",
@@ -35,6 +36,7 @@ pub(super) fn request_ids(kind: &str) -> (usize, usize) {
         | "account.disconnect"
         | "account.mode-full"
         | "security.device-capabilities"
+        | "data.export"
         | "ai.credential-connect"
         | "ai.credential-disconnect" => (1, 1),
         "data.backup" => (0, 0),
@@ -287,6 +289,35 @@ pub(super) fn device_capabilities_subject(value: &Value) -> bool {
         && is_text(value, "transportSpkiSha256", sha)
         && is_text(value, "signingKey", key)
         && safe(&value["pairedAt"])
+}
+
+/// An age X25519 public key in its written form; the operation's executor checks the checksum.
+pub fn age_recipient(s: &str) -> bool {
+    s.strip_prefix("age1").is_some_and(|data| {
+        data.len() == 58
+            && data
+                .bytes()
+                .all(|b| b"023456789acdefghjklmnpqrstuvwxyz".contains(&b))
+    })
+}
+
+pub(super) fn data_export_subject(value: &Value) -> bool {
+    shape(
+        value,
+        &[
+            "scope",
+            "channel",
+            "account",
+            "alias",
+            "address",
+            "recipient",
+        ],
+    ) && value["scope"] == "export"
+        && value["channel"] == "email"
+        && is_text(value, "account", id)
+        && is_text(value, "alias", alias)
+        && is_text(value, "address", address)
+        && is_text(value, "recipient", age_recipient)
 }
 
 pub(super) fn data_backup_subject(value: &Value) -> bool {
