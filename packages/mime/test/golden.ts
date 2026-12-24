@@ -1,3 +1,4 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ClaimStamp, MimeInput } from "../src/index.ts";
 
@@ -5,6 +6,13 @@ import type { ClaimStamp, MimeInput } from "../src/index.ts";
 // Non-Bcc goldens use 10.1.4; the original 10.1.2 Bcc fixture stays gated by ADR 0010.
 export const GOLDEN_NODEMAILER = "10.1.4";
 export const goldenDir: string = path.join(import.meta.dirname, "fixtures");
+
+/** Writes a golden file only when its bytes change, and says whether it did. */
+export function writeGolden(file: string, raw: Buffer): boolean {
+	if (existsSync(file) && readFileSync(file).equals(raw)) return false;
+	writeFileSync(file, raw);
+	return true;
+}
 
 const stamp = (n: number): ClaimStamp => ({
 	messageId: `<golden-${n}.4f2a9c1e@example.com>`,

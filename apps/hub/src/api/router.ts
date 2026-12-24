@@ -6,6 +6,12 @@ import {
 	NATIVE_ACCOUNT_API_ROUTE_DESCRIPTORS,
 	type NativeAccountApiRouteDescriptor,
 } from "./account-routes.ts";
+import type { NativeSchedulingSources } from "./scheduling-outbox.ts";
+import {
+	createNativeSchedulingApiRoutes,
+	NATIVE_SCHEDULING_API_ROUTE_DESCRIPTORS,
+	type NativeSchedulingApiRouteDescriptor,
+} from "./scheduling-routes.ts";
 import {
 	createOwnerSettings,
 	OWNER_SETTINGS_MAX_BYTES,
@@ -52,7 +58,10 @@ interface SettingsApiRouteDescriptor {
 		capability: "read" | "admin";
 	}>;
 }
-export type NativeApiRouteDescriptor = SettingsApiRouteDescriptor | NativeAccountApiRouteDescriptor;
+export type NativeApiRouteDescriptor =
+	| SettingsApiRouteDescriptor
+	| NativeAccountApiRouteDescriptor
+	| NativeSchedulingApiRouteDescriptor;
 
 const encoder = new TextEncoder();
 const ERROR_STATUS = Object.freeze({
@@ -129,12 +138,20 @@ export const NATIVE_API_ROUTE_DESCRIPTORS: readonly NativeApiRouteDescriptor[] =
 		}),
 	),
 	...NATIVE_ACCOUNT_API_ROUTE_DESCRIPTORS,
+	...NATIVE_SCHEDULING_API_ROUTE_DESCRIPTORS,
 ]);
 
-/** Peer identity comes from the native caller, separately from untrusted request data. */
-export function createNativeApiRouter(session: HubSession): NativeApiRouter {
+/**
+ * Peer identity comes from the native caller, separately from untrusted request data. Without its
+ * scheduling sources the router refuses scheduled lists and cancellation as unavailable.
+ */
+export function createNativeApiRouter(
+	session: HubSession,
+	scheduling?: NativeSchedulingSources,
+): NativeApiRouter {
 	const settings = createOwnerSettings(session);
 	const accounts = createNativeAccountApiRoutes(session);
+	const schedules = createNativeSchedulingApiRoutes(session, scheduling);
 	return Object.freeze({
 		dispatch(
 			peer: NativeDevicePeer,
@@ -146,6 +163,8 @@ export function createNativeApiRouter(session: HubSession): NativeApiRouter {
 				return errorResponse("INVALID_REQUEST");
 			const accountResponse = accounts.dispatch(peer, method, path, body);
 			if (accountResponse !== undefined) return accountResponse;
+			const scheduleResponse = schedules.dispatch(peer, method, path, body);
+			if (scheduleResponse !== undefined) return scheduleResponse;
 			const route = ROUTES.find((entry) => entry.method === method && entry.path === path);
 			if (route === undefined) return errorResponse("NOT_FOUND");
 			try {

@@ -29,7 +29,7 @@ const event = (cursor: string): EventFrame =>
 		ids: ["00000000000000000000000001"],
 	});
 
-function fixture() {
+function fixture(onChange?: (state: EventRefreshState) => void) {
 	const jobs: Array<ReturnType<typeof deferred> & { signal: AbortSignal }> = [];
 	const snapshots: EventRefreshState[] = [];
 	const refetch = vi.fn((signal: AbortSignal) => {
@@ -39,7 +39,10 @@ function fixture() {
 	});
 	const coordinator = createEventRefreshCoordinator({
 		refetch,
-		onChange: (state) => snapshots.push(state),
+		onChange: (state) => {
+			snapshots.push(state);
+			onChange?.(state);
+		},
 	});
 	return { coordinator, jobs, snapshots, refetch };
 }
@@ -93,6 +96,31 @@ describe("event refresh coordinator", () => {
 		jobs[1]?.resolve();
 		await flush();
 		expect(coordinator.getState()).toEqual({ status: "current", cursor: "DYTEST-later-head" });
+		await coordinator.close();
+	});
+
+	it("refreshes a new ready frame received during the current observer callback", async () => {
+		const { coordinator, jobs, snapshots } = fixture((state) => {
+			if (state.status === "current" && state.cursor === "DYTEST-first") {
+				coordinator.receive(ready("DYTEST-next"));
+			}
+		});
+		coordinator.receive(ready("DYTEST-first"));
+		expect(jobs).toHaveLength(1);
+		jobs[0]?.resolve();
+		await flush();
+
+		expect(jobs).toHaveLength(2);
+		expect(coordinator.getState()).toEqual({ status: "refreshing", cursor: "DYTEST-first" });
+		jobs[1]?.resolve();
+		await flush();
+
+		expect(snapshots).toEqual([
+			{ status: "refreshing", cursor: null },
+			{ status: "current", cursor: "DYTEST-first" },
+			{ status: "refreshing", cursor: "DYTEST-first" },
+			{ status: "current", cursor: "DYTEST-next" },
+		]);
 		await coordinator.close();
 	});
 

@@ -26,7 +26,7 @@ export class HubLifecycleError extends Error {
 export interface HubLifecycleSession {
 	close(): void | Promise<void>;
 }
-/** Taken before a claim transaction and held until the attempt's outcome is durable. */
+/** Taken right before the claim transaction and released once the attempt's outcome is durable. */
 export interface ClaimPermit {
 	release(): void;
 }
@@ -44,6 +44,10 @@ export interface HubLifecycle {
 	unlock<Session extends HubLifecycleSession>(open: () => Promise<Session>): Promise<Session>;
 	beginClaim(): ClaimPermit;
 	enterMaintenance(): Promise<MaintenanceLease>;
+	/**
+	 * The stop runs the steps after its drain, the last one added first. A step must settle on its own
+	 * and never await the stop, which waits for each step without a limit.
+	 */
 	addStopStep(step: () => void | Promise<void>): void;
 	stop(reason: string): Promise<HubStopReport>;
 	readonly stopped: Promise<HubStopReport>;

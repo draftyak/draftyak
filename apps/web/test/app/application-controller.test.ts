@@ -283,6 +283,22 @@ afterEach(async () => {
 });
 
 describe("application controller with the real metadata client, Query and both controllers", () => {
+	it("unsubscribes only the registration that returned the cleanup function", async () => {
+		const { application } = fixture();
+		const notify = vi.fn();
+		const stale = application.subscribe(notify);
+		stale();
+
+		const first = application.subscribe(notify);
+		application.subscribe(notify);
+		stale();
+		first();
+		first();
+
+		await application.close();
+		expect(notify).toHaveBeenCalledTimes(1);
+	});
+
 	it("exposes one frozen directory view with original snapshots, actions and closed notification", async () => {
 		const input = fixture();
 		const application = input.application;

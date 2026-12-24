@@ -187,7 +187,7 @@ export async function openHostSocket(
 					if (failure || closed) break;
 					if (!listeners.has(subscription)) continue;
 					try {
-						subscription.listener(message.data);
+						void Promise.resolve(subscription.listener(message.data)).catch(() => {});
 					} catch {
 						// A listener cannot suppress another subscriber's message or later delivery.
 					}

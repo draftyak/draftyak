@@ -38,9 +38,10 @@ function capture(attachments: ParsedMail["attachments"]): readonly AttachmentRow
 			const identity = JSON.stringify([filename ?? null, mimeType, size, sha256]);
 			const occurrence = occurrences.get(identity) ?? 0;
 			occurrences.set(identity, occurrence + 1);
+			const visibleFilename = filename?.trim() ? filename : undefined;
 			rows.push(
 				Object.freeze({
-					...(filename !== undefined ? { filename } : {}),
+					...(visibleFilename === undefined ? {} : { filename: visibleFilename }),
 					mimeType,
 					size,
 					sha256,
@@ -60,11 +61,13 @@ interface Binding {
 	readonly callback: AttachmentDownloadIntent | undefined;
 }
 
+const attachmentNameOrder = new Intl.Collator(undefined, { numeric: true });
+
 function compareNames(left: AttachmentRow, right: AttachmentRow): number {
 	if (!left.filename || !right.filename) {
 		return Number(!left.filename) - Number(!right.filename);
 	}
-	return left.filename.localeCompare(right.filename);
+	return attachmentNameOrder.compare(left.filename, right.filename);
 }
 
 /** Metadata comes from the real parser; the host owns actual incoming-byte lookup and saving. */
@@ -156,7 +159,7 @@ export function MailAttachments(props: MailAttachmentsProps): ReactElement | nul
 						<bdi>{item.filename || `Attachment ${item.index + 1}`}</bdi>
 						<span>
 							{" "}
-							{item.mimeType} · {item.size} bytes{" "}
+							{item.mimeType} · {item.size} {item.size === 1 ? "byte" : "bytes"}{" "}
 						</span>
 						<button
 							type="button"

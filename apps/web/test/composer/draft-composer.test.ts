@@ -240,10 +240,24 @@ describe("DraftComposer", () => {
 	] as const)("does not request a revision for %s input", (_name, body) => {
 		const onEditIntent = vi.fn();
 		render(view(props({ onEditIntent })));
+		const field = screen.getByRole("textbox", { name: "Draft body" });
+		expect(field.hasAttribute("aria-invalid")).toBe(false);
+		expect(field.hasAttribute("aria-describedby")).toBe(false);
 		edit(body);
-		expect(screen.getByRole("alert").textContent).toContain("NFC text and LF line endings");
+		expect(field.getAttribute("aria-invalid")).toBe("true");
+		expect(
+			screen.getByRole("textbox", {
+				name: "Draft body",
+				description: /NFC text and LF line endings/,
+			}),
+		).toBe(field);
+		expect(screen.getByRole("alert").id).toBe(field.getAttribute("aria-describedby"));
 		fireEvent.click(screen.getByRole("button", { name: "Request new revision" }));
 		expect(onEditIntent).not.toHaveBeenCalled();
+		edit("Corrected body");
+		expect(field.hasAttribute("aria-invalid")).toBe(false);
+		expect(field.hasAttribute("aria-describedby")).toBe(false);
+		expect(screen.queryByRole("alert")).toBeNull();
 	});
 
 	it("refuses a non-LF current body without normalizing it", () => {

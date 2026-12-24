@@ -164,6 +164,81 @@ describe("owner settings controller", () => {
 		expect(input.gets).toHaveLength(1);
 	});
 
+	it("skips unchanged saves while allowing later changed settings to be saved", async () => {
+		const input = fixture();
+		const load = input.controller.load();
+		input.gets[0]?.result.resolve(value());
+		await load;
+		const saved = ready(input.controller);
+		let notifications = 0;
+		input.controller.subscribe(() => {
+			notifications += 1;
+		});
+
+		saved.editor.onEdit(value());
+		expect(input.puts).toHaveLength(0);
+		expect(input.controller.getSnapshot()).toBe(saved);
+		expect(notifications).toBe(0);
+
+		const changed = value("Europe/London");
+		saved.editor.onEdit(changed);
+		expect(input.puts).toHaveLength(1);
+		expect(input.puts[0]?.input).toEqual(changed);
+		expect(ready(input.controller).submission).toBe("pending");
+		const joined = input.controller.load();
+		input.puts[0]?.result.resolve(changed);
+		await joined;
+		expect(ready(input.controller).editor.value).toEqual(changed);
+		expect(ready(input.controller).submissionVersion).toBe(1);
+	});
+
+	it("persists unchanged defaults on first setup", async () => {
+		const input = fixture();
+		const load = input.controller.load();
+		input.gets[0]?.result.reject(absent());
+		await load;
+		const initial = setup(input.controller);
+		const defaults = OwnerSettings.parse(initial.editor.value);
+
+		initial.editor.onEdit(defaults);
+		expect(input.puts).toHaveLength(1);
+		expect(input.puts[0]?.input).toEqual(defaults);
+		expect(setup(input.controller).submission).toBe("pending");
+		const joined = input.controller.load();
+		input.puts[0]?.result.resolve(defaults);
+		await joined;
+		expect(ready(input.controller).editor.value).toEqual(defaults);
+	});
+
+	it("drains a refresh queued while canonicalizing an unchanged save", async () => {
+		const input = fixture();
+		const original = value();
+		const load = input.controller.load();
+		input.gets[0]?.result.resolve(original);
+		await load;
+		let refresh: Promise<void> | undefined;
+		ready(input.controller).editor.onEdit({
+			get zone() {
+				if (refresh === undefined) {
+					refresh = input.controller.refetch(new AbortController().signal);
+					void refresh.catch(() => {});
+				}
+				return original.zone;
+			},
+			workingHours: original.workingHours,
+		});
+
+		expect(refresh).toBeInstanceOf(Promise);
+		expect(input.puts).toHaveLength(0);
+		expect(input.gets).toHaveLength(2);
+		expect(ready(input.controller).refresh?.status).toBe("pending");
+		const refreshed = value("Europe/London");
+		input.gets[1]?.result.resolve(refreshed);
+		await refresh;
+		expect(ready(input.controller).editor.value).toEqual(refreshed);
+		expect(ready(input.controller).submissionVersion).toBe(0);
+	});
+
 	it("recovers an ambiguous first-save intent only after fresh absence with a local attempt identity", async () => {
 		const input = fixture();
 		const load = input.controller.load();

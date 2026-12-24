@@ -154,6 +154,15 @@ function matchingReview(
 	}
 }
 
+function proposalTime(value: number | null, absent: string): ReactElement | string {
+	if (value === null) return absent;
+	const date = new Date(value);
+	if (Number.isNaN(date.getTime())) return `${value} UTC milliseconds`;
+	const dateTime = date.toISOString().replace(/^\+/, "");
+	const label = `${dateTime.slice(0, -1).replace("T", " ")} UTC`;
+	return <time dateTime={dateTime}>{label}</time>;
+}
+
 function Proposal({
 	item,
 	review,
@@ -181,10 +190,10 @@ function Proposal({
 				<dd>{item.state === "NEEDS_REAPPROVAL" ? "Needs approval again" : "Pending approval"}</dd>
 				<dt>Required approvals</dt>
 				<dd>{item.requiredApprovals}</dd>
-				<dt>Not before (UTC milliseconds)</dt>
-				<dd>{item.notBefore ?? "Not scheduled"}</dd>
-				<dt>Deliver by (UTC milliseconds)</dt>
-				<dd>{item.deliverBy ?? "Not supplied"}</dd>
+				<dt>Not before</dt>
+				<dd>{proposalTime(item.notBefore, "Not scheduled")}</dd>
+				<dt>Deliver by</dt>
+				<dd>{proposalTime(item.deliverBy, "Not supplied")}</dd>
 			</dl>
 			{item.state === "NEEDS_REAPPROVAL" && <p>{REASONS[item.stateReason]}</p>}
 			{review === undefined ? (

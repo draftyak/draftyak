@@ -21,6 +21,10 @@ const assets = [
 		"store/migrations/core/0002_native_runtime_state.sql",
 	],
 	["identity/devices-migrations/0001_devices.sql", "devices-migrations/0001_devices.sql"],
+	[
+		"identity/devices-migrations/0002_device_listeners.sql",
+		"devices-migrations/0002_device_listeners.sql",
+	],
 	["jobs/jobs-migrations/0001_jobs.sql", "jobs-migrations/0001_jobs.sql"],
 	["events/events-migrations/0001_events.sql", "events-migrations/0001_events.sql"],
 	["drafts/migrations/0001_native_revisions.sql", "drafts/migrations/0001_native_revisions.sql"],
@@ -34,6 +38,7 @@ const assets = [
 		"credentials/migrations/0002_sealed_credentials.sql",
 	],
 	["outbox/migrations/0001_send_attempts.sql", "outbox/migrations/0001_send_attempts.sql"],
+	["outbox/migrations/0002_gmail_receipts.sql", "outbox/migrations/0002_gmail_receipts.sql"],
 	["accounts/migrations/0001_accounts.sql", "accounts/migrations/0001_accounts.sql"],
 	[
 		"plugins/registry/migrations/0001_registry.sql",
@@ -73,6 +78,7 @@ const assets = [
 		"identity/backup-challenge-migrations/0001_backup_challenges.sql",
 	],
 	["api/migrations/0001_owner_settings.sql", "api/migrations/0001_owner_settings.sql"],
+	["api/migrations/0002_scheduling_notice.sql", "api/migrations/0002_scheduling_notice.sql"],
 	[
 		"channels/gmail/connection/credential-migrations/0001_credentials.sql",
 		"credential-migrations/0001_credentials.sql",

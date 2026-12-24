@@ -196,6 +196,47 @@ describe("ApprovalQueue", () => {
 		expect(screen.queryByText(OTHER)).toBeNull();
 	});
 
+	it("displays proposal times in UTC with machine-readable instants", () => {
+		render(
+			createElement(ApprovalQueue, {
+				items: [
+					{
+						...item(),
+						notBefore: Date.UTC(2026, 10, 1, 6, 30),
+						deliverBy: Date.UTC(2026, 10, 1, 7, 30),
+					},
+				],
+			}),
+		);
+		expect(
+			screen
+				.getByText("2026-11-01 06:30:00.000 UTC", { selector: "time" })
+				.getAttribute("datetime"),
+		).toBe("2026-11-01T06:30:00.000Z");
+		expect(
+			screen
+				.getByText("2026-11-01 07:30:00.000 UTC", { selector: "time" })
+				.getAttribute("datetime"),
+		).toBe("2026-11-01T07:30:00.000Z");
+	});
+
+	it("preserves missing values and accepted times outside the calendar range", () => {
+		const { container, rerender } = render(
+			createElement(ApprovalQueue, {
+				items: [{ ...item(), notBefore: null, deliverBy: null }],
+			}),
+		);
+		expect(screen.getByText("Not scheduled")).toBeDefined();
+		expect(screen.getByText("Not supplied")).toBeDefined();
+		rerender(
+			createElement(ApprovalQueue, {
+				items: [{ ...item(), notBefore: Number.MAX_SAFE_INTEGER, deliverBy: null }],
+			}),
+		);
+		expect(screen.getByText(`${Number.MAX_SAFE_INTEGER} UTC milliseconds`)).toBeDefined();
+		expect(container.querySelector("time")).toBeNull();
+	});
+
 	it("distinguishes an empty queue from invalid duplicate item DATA", () => {
 		const rendered = render(createElement(ApprovalQueue, { items: [] }));
 		expect(screen.getByText("No proposals awaiting approval")).toBeDefined();

@@ -83,26 +83,26 @@ before any request is accepted. `createRecorder` returns a `StreamingRecorder` w
 
 Every fault also takes `method` (any case), `path` (the target's exact path, or a `RegExp` tested against it), `times` (1 by default, `Infinity` for every match) and `after: true`, which lets the app answer first, so the request takes effect before the fault: a send that succeeded but whose answer was lost.
 
-`add` throws a `RangeError`, and adds none of the batch, for a fault that couldn't run as scripted: `retryAfter` below 0 or not a number of seconds, an `at` outside 1970–9999, `ms` that isn't whole milliseconds from 0 to 2^31 − 1 or `Infinity` (Node fires a longer timer after 1 ms), a status outside 5xx, or `times` that isn't a positive integer or `Infinity`.
+`add` throws a `RangeError`, and adds none of the batch, for a fault that couldn't run as scripted: `retryAfter` below 0 or not a number of seconds, an `at` outside 1970–9999, `ms` that isn't whole milliseconds from 0 to 2^31 − 1 or `Infinity` (Node fires a longer timer after 1 ms), a status outside 5xx, or `times` that isn't a whole number from 1 to 2^53 − 1 or `Infinity`.
 
 The clock is `{now(): number}` in UTC milliseconds; `systemClock` is the default. `manualClock(start)` moves only through `set(ms)` and `advance(ms)`. Fakes stamp `Date` from it, and the hello fake also expires cursors by it. `httpDate(ms)` formats an IMF-fixdate, `wait(ms, signal)` is the abortable wait the faults use, and `checkDelay(name, ms)` checks a delay option as `add` does.
 
 ## The hello fake
 
-`createHelloFake({clock?, recorder?, conversations?, cursorTtlMs?})`: a chat service at `hello.draftyak.example` for `channel-hello` and the channel template. It starts with `HELLO_SEED`, two conversations, `conv-1` with three messages and `conv-2` with one. `cursorTtlMs` is milliseconds from 0, or `Infinity` for cursors that never expire. Besides the `Fake` members it has `addMessage(conversationId, {author, text})`, a message from someone else as if it had just arrived, and `messages(conversationId)`.
+`createHelloFake({clock?, recorder?, conversations?, cursorTtlMs?})`: a chat service at `hello.draftyak.example` for `channel-hello` and the channel template. It starts with `HELLO_SEED`, two conversations, `conv-1` with three messages and `conv-2` with one, or with `conversations`, whose ids must differ. `cursorTtlMs` is milliseconds from 0, or `Infinity` for cursors that never expire. Besides the `Fake` members it has `addMessage(conversationId, {author, text})`, a message from someone else as if it had just arrived, and `messages(conversationId)`.
 
 | Request | Answer |
 |---|---|
 | `GET /v1/me` | `{id: "me"}`, the account's own user id. |
 | `GET /v1/conversations` | `{conversations: [{id, name}]}` |
-| `GET /v1/conversations/{id}/messages?limit=<n>&cursor=<cursor>` | `{messages, cursor, more}`, oldest first, `limit` 1–200 (50 by default). Without a `cursor`, or with an empty one, the first page. A held `cursor` later returns only what arrived since. A cursor expires `cursorTtlMs` after it was issued (one hour by default): `410 {"error": "cursor_expired"}`. An unknown cursor, or one from another conversation, gets `400 invalid_cursor`; a bad limit `400 invalid_limit`; an unknown conversation `404 unknown_conversation`. |
+| `GET /v1/conversations/{id}/messages?limit=<n>&cursor=<cursor>` | `{messages, cursor, more}`, oldest first, `limit` 1–200 (50 by default). Without a `cursor`, or with an empty one, the first page. A held `cursor` later returns only what arrived since. A cursor expires `cursorTtlMs` after it was issued (one hour by default): `410 {"error": "cursor_expired"}`. An unknown or repeated cursor, or one from another conversation, gets `400 invalid_cursor`; a bad or repeated limit `400 invalid_limit`; an unknown conversation `404 unknown_conversation`. |
 | `POST /v1/conversations/{id}/messages?idempotency_key=` | Body exactly `{"text": "<1 to 4,000 code points>"}` as `application/json`: one member, nothing before or after the object, no byte order mark and no lone surrogate. The limit counts code points, as Python's `len` and Rust's `chars().count()` do, so 4,000 emoji pass. `201 {id, conversationId, createdAt}`, with the provider id `msg_NNNNNN`; the message's author is `me`. The key may come from the query, where a json-template binds the outbox id, or from an `Idempotency-Key` header, but not two different ones (`400 idempotency_key_mismatch`). A repeat of a key with the same conversation and body gets the first answer again, with `Idempotent-Replayed: true`, and creates nothing; any other reuse gets `409 idempotency_key_reused`. Otherwise `415 unsupported_media_type` or `400 invalid_body`. |
 
 Message objects are `{id, conversationId, author, text, createdAt}`, with `createdAt` in UTC milliseconds from the clock. Errors are `{"error": "<code>"}`.
 
 ## The tool upstream
 
-`createToolUpstream({clock?, recorder?, feed?, secretPath?, slowMs?, oversizeBytes?})`: a read-only feed host at `feeds.draftyak.example` for `toolContract()`, its fixtures and the tool template. Besides the `Fake` members it has `secretUrl`, the full secret URL a test stores as the url-secret, and `setFeed(text)`, which replaces the feed and so its `ETag` and `Last-Modified`. It throws a `TypeError` for a `secretPath` that URL parsing would change or that decodes to a public route's path (such as `/feed.ics?token=…`), and a `RangeError` for a `slowMs` or `oversizeBytes` it couldn't keep.
+`createToolUpstream({clock?, recorder?, feed?, secretPath?, slowMs?, oversizeBytes?})`: a read-only feed host at `feeds.draftyak.example` for `toolContract()`, its fixtures and the tool template. Besides the `Fake` members it has `secretUrl`, the full secret URL a test stores as the url-secret, and `setFeed(text)`, which replaces the feed and so its `ETag` and `Last-Modified`. It throws a `TypeError` for a feed that isn't a string and for a `secretPath` that URL parsing would change or that decodes to a public route's path (such as `/feed.ics?token=…`), and a `RangeError` for a `slowMs` or `oversizeBytes` it couldn't keep.
 
 | `GET` or `HEAD` | Answer |
 |---|---|

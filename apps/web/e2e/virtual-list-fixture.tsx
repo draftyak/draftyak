@@ -114,4 +114,8 @@ const element = document.getElementById("root");
 if (element === null) throw new Error("DYTEST missing virtual list root");
 const root = createRoot(element);
 root.render(<Fixture />);
-window.addEventListener("pagehide", () => root.unmount(), { once: true });
+window.addEventListener("pagehide", function disposeOnPageHide(event) {
+	if (event.persisted) return;
+	window.removeEventListener("pagehide", disposeOnPageHide);
+	root.unmount();
+});

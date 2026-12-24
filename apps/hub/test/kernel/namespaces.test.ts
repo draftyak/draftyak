@@ -1,12 +1,17 @@
-import { accessSync, constants } from "node:fs";
+import { accessSync, constants, readFileSync } from "node:fs";
 import path from "node:path";
+import { inspect } from "node:util";
 import { afterEach, expect, it, vi } from "vitest";
-import { HUB_NAMESPACES, migrateHubSchemas } from "../../src/kernel/namespaces.ts";
+import {
+	assertHubSchemaFiles,
+	HUB_NAMESPACES,
+	migrateHubSchemas,
+} from "../../src/kernel/namespaces.ts";
 import type { HubStore } from "../../src/store/store.ts";
 
 vi.mock("node:fs", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("node:fs")>();
-	return { ...actual, accessSync: vi.fn() };
+	return { ...actual, accessSync: vi.fn(), readFileSync: vi.fn(actual.readFileSync) };
 });
 
 const requiredRevisionAsset = path.join(HUB_NAMESPACES.revisions, "0002_immutable_revisions.sql");
@@ -14,6 +19,7 @@ const requiredCredentialAsset = path.join(
 	HUB_NAMESPACES.credentials,
 	"0002_sealed_credentials.sql",
 );
+const requiredReceiptAsset = path.join(HUB_NAMESPACES.tickets, "0002_gmail_receipts.sql");
 const requiredAccountAsset = path.join(HUB_NAMESPACES.accounts, "0001_accounts.sql");
 const requiredRegistryAsset = path.join(HUB_NAMESPACES.pluginregistry, "0001_registry.sql");
 const requiredBackupAsset = path.join(HUB_NAMESPACES.backup, "0001_backup_recovery.sql");
@@ -52,6 +58,7 @@ const requiredAssets = [
 	"store/migrations/core/0001_identity.sql",
 	"store/migrations/core/0002_native_runtime_state.sql",
 	"identity/devices-migrations/0001_devices.sql",
+	"identity/devices-migrations/0002_device_listeners.sql",
 	"jobs/jobs-migrations/0001_jobs.sql",
 	"events/events-migrations/0001_events.sql",
 	"drafts/migrations/0001_native_revisions.sql",
@@ -59,6 +66,7 @@ const requiredAssets = [
 	"credentials/migrations/0001_credentials.sql",
 	"credentials/migrations/0002_sealed_credentials.sql",
 	"outbox/migrations/0001_send_attempts.sql",
+	"outbox/migrations/0002_gmail_receipts.sql",
 	"accounts/migrations/0001_accounts.sql",
 	"plugins/registry/migrations/0001_registry.sql",
 	"plugins/registry/migrations/0002_candidates.sql",
@@ -71,6 +79,7 @@ const requiredAssets = [
 	"identity/backup-migrations/0001_backup_operations.sql",
 	"identity/backup-challenge-migrations/0001_backup_challenges.sql",
 	"api/migrations/0001_owner_settings.sql",
+	"api/migrations/0002_scheduling_notice.sql",
 	"channels/gmail/connection/credential-migrations/0001_credentials.sql",
 	"channels/gmail/poll-journal-migrations/0001_poll_journal.sql",
 ].map((file) => path.join(source, file));
@@ -84,8 +93,12 @@ const approvalAssets = [
 	["backupchallenges", "identity/backup-challenge-migrations/0001_backup_challenges.sql"],
 ] as const;
 const access = vi.mocked(accessSync);
+const read = vi.mocked(readFileSync);
 
-afterEach(() => access.mockReset());
+afterEach(() => {
+	access.mockReset();
+	read.mockReset();
+});
 
 // A recording callback exercises the namespace helper alone, without opening native storage.
 function recorder(): { store: HubStore; calls: string[] } {
@@ -99,7 +112,7 @@ function recorder(): { store: HubStore; calls: string[] } {
 	return { store, calls };
 }
 
-it("checks all twenty-five required assets and migrates all twenty-one namespaces exactly once", async () => {
+it("checks all twenty-eight required assets and migrates all twenty-one namespaces exactly once", async () => {
 	const { store, calls } = recorder();
 	await migrateHubSchemas(store);
 	expect(Object.keys(HUB_NAMESPACES)).toEqual(namespaces);
@@ -127,6 +140,80 @@ it("checks all twenty-five required assets and migrates all twenty-one namespace
 	expect(new Set(calls).size).toBe(21);
 });
 
+it("checks the same required assets before a store exists", () => {
+	assertHubSchemaFiles();
+	expect(access.mock.calls).toEqual(requiredAssets.map((file) => [file, constants.R_OK]));
+});
+
+/** The check's one error for an asset that isn't usable: fixed, and without its name. */
+function expectRefused(asset: string): void {
+	let failure: unknown;
+	try {
+		assertHubSchemaFiles();
+	} catch (error) {
+		failure = error;
+	}
+	expect(failure, asset).toEqual(new Error("Hub schema files are missing or unreadable"));
+	expect(inspect(failure, { showHidden: true })).not.toContain(path.basename(asset));
+}
+
+it.each(requiredAssets.map((file) => path.relative(source, file)))(
+	"refuses a missing %s without naming it",
+	(relative) => {
+		const asset = path.join(source, relative);
+		access.mockImplementation((filename) => {
+			if (filename === asset)
+				throw Object.assign(new Error(`ENOENT: no such file, access '${asset}'`), {
+					code: "ENOENT",
+				});
+		});
+		expectRefused(asset);
+	},
+);
+
+const unusable: [string, (asset: string) => string][] = [
+	[
+		"can't be read",
+		(asset) => {
+			throw Object.assign(new Error(`EPERM: operation not permitted, open '${asset}'`), {
+				code: "EPERM",
+			});
+		},
+	],
+	["is empty", () => ""],
+	["holds only zeros", () => "\0".repeat(512)],
+];
+it.each(unusable)("refuses every asset that passes the access check but %s", (_, content) => {
+	for (const asset of requiredAssets) {
+		read.mockImplementation((filename) => (filename === asset ? content(asset) : "SELECT 1;"));
+		expectRefused(asset);
+	}
+});
+
+it("migrates each namespace right after the last check of its required assets", async () => {
+	const events: string[] = [];
+	access.mockImplementation((filename) => {
+		events.push(`check ${path.dirname(path.resolve(String(filename)))}`);
+	});
+	const store = {
+		async migrate(namespace: string): Promise<string[]> {
+			events.push(
+				`migrate ${path.resolve(HUB_NAMESPACES[namespace as keyof typeof HUB_NAMESPACES])}`,
+			);
+			return [];
+		},
+	} as unknown as HubStore;
+	await migrateHubSchemas(store);
+	// Judged from the observed checks alone, so it holds wherever a namespace's rows sit.
+	const checks = events.filter((event) => event.startsWith("check "));
+	expect(new Set(checks).size).toBe(namespaces.length);
+	expect(events).toEqual(
+		checks.flatMap((event, index) =>
+			checks.lastIndexOf(event) === index ? [event, `migrate ${event.slice(6)}`] : [event],
+		),
+	);
+});
+
 it("refuses a missing revision immutability asset before later namespaces can migrate", async () => {
 	const { store, calls } = recorder();
 	const missing = Object.assign(new Error("Required revision asset missing"), { code: "ENOENT" });
@@ -135,6 +222,7 @@ it("refuses a missing revision immutability asset before later namespaces can mi
 	});
 	await expect(migrateHubSchemas(store)).rejects.toBe(missing);
 	expect(access).toHaveBeenCalledWith(requiredRevisionAsset, constants.R_OK);
+	expect(calls).not.toContain("revisions");
 	expect(calls).not.toContain("credentials");
 	expect(calls).not.toContain("tickets");
 	expect(calls).not.toContain("accounts");
@@ -148,6 +236,21 @@ it("refuses a missing credential sealing asset before tickets can migrate", asyn
 	});
 	await expect(migrateHubSchemas(store)).rejects.toBe(missing);
 	expect(access).toHaveBeenCalledWith(requiredCredentialAsset, constants.R_OK);
+	expect(calls).not.toContain("credentials");
+	expect(calls).not.toContain("tickets");
+	expect(calls).not.toContain("accounts");
+});
+
+it("refuses a missing Gmail receipt asset before tickets can migrate", async () => {
+	const { store, calls } = recorder();
+	const missing = Object.assign(new Error("Required Gmail receipt asset missing"), {
+		code: "ENOENT",
+	});
+	access.mockImplementation((filename) => {
+		if (filename === requiredReceiptAsset) throw missing;
+	});
+	await expect(migrateHubSchemas(store)).rejects.toBe(missing);
+	expect(access).toHaveBeenCalledWith(requiredReceiptAsset, constants.R_OK);
 	expect(calls.filter((namespace) => namespace === "credentials")).toHaveLength(1);
 	expect(calls).not.toContain("tickets");
 	expect(calls).not.toContain("accounts");

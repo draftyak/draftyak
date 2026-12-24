@@ -1728,6 +1728,39 @@ describe("runOnGitHub, the local CLI", () => {
 		expect(readFileSync(path.join(dir, "same.json"), "utf8")).toBe("{}\n");
 	});
 
+	it("backs up local bytes when git status reports a case-only alias", async () => {
+		const run = setup({
+			artifacts: { "evidence_kit_ubuntu-24.04": { "kit/evidence/env.json": evidence(3) } },
+		});
+		run.repo.write("spikes/kit/evidence/env.json", evidence(-1));
+		const deps: Deps = {
+			...run.deps,
+			git: (args, options) => {
+				const response = run.deps.git(args, options);
+				if (args[0] === "status" && args.includes("-z")) {
+					return {
+						...response,
+						stdout: response.stdout.replace(
+							"spikes/kit/evidence/env.json",
+							"spikes/kit/evidence/Env.json",
+						),
+					};
+				}
+				return response;
+			},
+		};
+		expect(await runOnGitHub(cli(), deps)).toBe(0);
+		expect(
+			readFileSync(
+				path.join(run.repo.dir, ".cache/spikes-run/42/replaced/spikes/kit/evidence/env.json"),
+				"utf8",
+			),
+		).toBe(evidence(-1));
+		expect(readFileSync(path.join(run.repo.dir, "spikes/kit/evidence/env.json"), "utf8")).toBe(
+			evidence(3),
+		);
+	});
+
 	it("keeps an uncommitted local version it replaces, and overwrites committed ones", async () => {
 		const artifacts = {
 			"evidence_kit_ubuntu-24.04": {

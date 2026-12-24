@@ -159,6 +159,37 @@ describe("bounded event reconnect scheduler", () => {
 		expect(vi.getTimerCount()).toBe(1);
 	});
 
+	it("joins opening-timeout cleanup before retrying from its observer", async () => {
+		let retried = false;
+		const current = fixture((state) => {
+			if (!retried && state.status === "waiting" && state.delayMs === null) {
+				retried = true;
+				jobAt(current.jobs, 0).markReady();
+				current.scheduler.retry();
+			}
+		});
+		const { scheduler, jobs, notifications } = current;
+		scheduler.start();
+		const old = jobAt(jobs, 0);
+
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(old.signal.aborted).toBe(true);
+		expect(scheduler.getState()).toEqual({ status: "waiting", attempt: 0, delayMs: null });
+		expect(notifications.some(({ status }) => status === "streaming")).toBe(false);
+		expect(vi.getTimerCount()).toBe(0);
+		await vi.advanceTimersByTimeAsync(20_000);
+		expect(jobs).toHaveLength(1);
+
+		old.reject(new Error("DYTEST opening-timeout cleanup rejected"));
+		await flush();
+		expect(jobs).toHaveLength(2);
+		expect(scheduler.getState()).toEqual({ status: "connecting", attempt: 1, delayMs: null });
+		expect(vi.getTimerCount()).toBe(1);
+		jobAt(jobs, 1).markReady();
+		expect(scheduler.getState()).toEqual({ status: "streaming", attempt: 1, delayMs: null });
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
 	it("coalesces pending explicit retries, fences old readiness and joins before one fresh budget", async () => {
 		const { scheduler, jobs } = fixture();
 		scheduler.start();

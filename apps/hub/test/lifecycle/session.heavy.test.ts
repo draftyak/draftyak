@@ -76,12 +76,14 @@ it("refuses every later open after a hard kill between file creation and audit g
 
 const compiledSessionModes = [
 	"positive",
+	"missing-audit",
 	"missing-credentials",
 	"missing-sealed-credentials",
 	"invalid-credentials",
 	"missing-revision-immutability",
 	"missing-devices",
 	"invalid-devices",
+	"missing-gmail-receipts",
 	"missing-accounts",
 	"missing-pluginregistry",
 	"missing-outbox",
@@ -92,6 +94,7 @@ const compiledSessionModes = [
 	"missing-backup",
 	"missing-backupops",
 	"missing-backupchallenges",
+	"missing-ownersettings",
 ] as const;
 it.each(compiledSessionModes)(
 	"opens and reopens a compiled session using all twenty-one staged schemas (%s)",
@@ -126,6 +129,10 @@ it.each(compiledSessionModes)(
 					"store/migrations/core/0002_native_runtime_state.sql",
 				],
 				["identity/devices-migrations/0001_devices.sql", "devices-migrations/0001_devices.sql"],
+				[
+					"identity/devices-migrations/0002_device_listeners.sql",
+					"devices-migrations/0002_device_listeners.sql",
+				],
 				["jobs/jobs-migrations/0001_jobs.sql", "jobs-migrations/0001_jobs.sql"],
 				["events/events-migrations/0001_events.sql", "events-migrations/0001_events.sql"],
 				[
@@ -145,6 +152,7 @@ it.each(compiledSessionModes)(
 					"credentials/migrations/0002_sealed_credentials.sql",
 				],
 				["outbox/migrations/0001_send_attempts.sql", "outbox/migrations/0001_send_attempts.sql"],
+				["outbox/migrations/0002_gmail_receipts.sql", "outbox/migrations/0002_gmail_receipts.sql"],
 				["accounts/migrations/0001_accounts.sql", "accounts/migrations/0001_accounts.sql"],
 				[
 					"plugins/registry/migrations/0001_registry.sql",
@@ -187,6 +195,7 @@ it.each(compiledSessionModes)(
 					"identity/backup-challenge-migrations/0001_backup_challenges.sql",
 				],
 				["api/migrations/0001_owner_settings.sql", "api/migrations/0001_owner_settings.sql"],
+				["api/migrations/0002_scheduling_notice.sql", "api/migrations/0002_scheduling_notice.sql"],
 				[
 					"channels/gmail/connection/credential-migrations/0001_credentials.sql",
 					"credential-migrations/0001_credentials.sql",
@@ -230,7 +239,7 @@ it.each(compiledSessionModes)(
 				ok: true,
 				mode,
 				schemas: 21,
-				businessTables: 34,
+				businessTables: 38,
 				bookkeepingTables: 42,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,
