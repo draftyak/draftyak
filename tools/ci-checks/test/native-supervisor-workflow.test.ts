@@ -26,7 +26,7 @@ function replaceOnce(from: string, to: string): string {
 type Mutation = readonly [name: string, from: string, to: string];
 const uploadGate = "if: ${{ success() && steps.native.outputs.receipt == 'ready' }}";
 const receiptPath = "path: ${{ runner.temp }}/native-supervisor-receipt.json";
-const nodeVersionField = "node-version-file: .node-version";
+const nodeVersionField = "node-version: 26.13.1";
 const controlInput =
 	"      controlSha:\n        description: Exact immutable approved control commit (40 lowercase hex characters)\n        required: true\n        type: string\n";
 const controlRestriction =
@@ -35,6 +35,12 @@ const admissionBindings =
 	"NATIVE_SUPERVISOR_HEAD: ${{ inputs.head }}\n          NATIVE_SUPERVISOR_CONTROL_SHA: ${{ inputs.controlSha }}";
 const executionBindings =
 	"NATIVE_SUPERVISOR_HEAD: ${{ steps.source.outputs.head }}\n          NATIVE_SUPERVISOR_CONTROL_SHA: ${{ inputs.controlSha }}";
+// The source verification and the execution bind the same values, so each change names its step.
+const verification = `- name: Verify the source checkout\n        env:\n          NATIVE_SUPERVISOR_PR: \${{ steps.source.outputs.pr }}\n          `;
+const execution = `id: native\n        env:\n          NATIVE_SUPERVISOR_PR: \${{ steps.source.outputs.pr }}\n          `;
+const trustedCheck =
+	"      - name: Pre-install script check\n        run: node tools/verify/preinstall.ts\n";
+const admission = `      - name: Admit the exact owner PR head\n        id: source\n        env:\n          NATIVE_SUPERVISOR_PR: \${{ inputs.pr }}\n          ${admissionBindings}\n        run: node tools/ci-checks/src/native-supervisor.ts admit\n`;
 const mutations: readonly Mutation[] = [
 	["pull request execution", "workflow_dispatch:", "pull_request:"],
 	["reusable execution", "workflow_dispatch:", "workflow_call:"],
@@ -81,13 +87,25 @@ const mutations: readonly Mutation[] = [
 	],
 	[
 		"output-derived execution pin",
-		executionBindings,
-		executionBindings.replace("inputs.controlSha", "steps.source.outputs.controlSha"),
+		execution + executionBindings,
+		execution + executionBindings.replace("inputs.controlSha", "steps.source.outputs.controlSha"),
+	],
+	[
+		"output-derived verification pin",
+		verification + executionBindings,
+		verification +
+			executionBindings.replace("inputs.controlSha", "steps.source.outputs.controlSha"),
 	],
 	[
 		"command before source admission",
 		"steps:\n",
 		"steps:\n      - name: Build before admission\n        run: pnpm --filter @draftyak/hub... build\n",
+	],
+	["missing trusted pre-install check", trustedCheck, ""],
+	[
+		"trusted pre-install check after the admission",
+		trustedCheck + admission,
+		admission + trustedCheck,
 	],
 	["non-native runner", "runs-on: macos-15", "runs-on: ubuntu-24.04"],
 	["different macOS image", "runs-on: macos-15", "runs-on: macos-14"],
@@ -112,7 +130,8 @@ const mutations: readonly Mutation[] = [
 		"path: source\n          persist-credentials: true",
 	],
 	["Node pin", nodeVersionField, "node-version-file: source/.node-version"],
-	["dependency cache", nodeVersionField, "node-version-file: .node-version\n          cache: pnpm"],
+	["Node version file", nodeVersionField, "node-version-file: .node-version"],
+	["dependency cache", nodeVersionField, "node-version: 26.13.1\n          cache: pnpm"],
 	[
 		"unpinned pnpm action",
 		"pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413",
@@ -125,8 +144,13 @@ const mutations: readonly Mutation[] = [
 	],
 	[
 		"raw head at execution",
-		"NATIVE_SUPERVISOR_HEAD: ${{ steps.source.outputs.head }}",
-		"NATIVE_SUPERVISOR_HEAD: ${{ inputs.head }}",
+		`${execution}NATIVE_SUPERVISOR_HEAD: \${{ steps.source.outputs.head }}`,
+		`${execution}NATIVE_SUPERVISOR_HEAD: \${{ inputs.head }}`,
+	],
+	[
+		"raw head at verification",
+		`${verification}NATIVE_SUPERVISOR_HEAD: \${{ steps.source.outputs.head }}`,
+		`${verification}NATIVE_SUPERVISOR_HEAD: \${{ inputs.head }}`,
 	],
 	[
 		"direct source install",
@@ -180,26 +204,43 @@ describe("dedicated native supervisor workflow", () => {
 		if (!Array.isArray(job.steps)) throw new Error("Missing workflow steps");
 		const steps = job.steps.map(map);
 		expect(steps.flatMap((step) => (typeof step.run === "string" ? [step.run] : []))).toEqual([
+			"node tools/verify/gate.ts",
+			"node tools/verify/preinstall.ts",
 			"node tools/ci-checks/src/native-supervisor.ts admit",
+			"node tools/ci-checks/src/native-supervisor.ts verify-source",
+			"node tools/verify/gate.ts --root source",
+			"node tools/verify/preinstall.ts --root source",
 			"node tools/ci-checks/src/native-supervisor.ts run",
 		]);
+		const at = (run: string): number => steps.findIndex((step) => step.run === run);
+		const gate = at("node tools/verify/gate.ts");
+		const trusted = at("node tools/verify/preinstall.ts");
 		const admission = steps.findIndex((step) => step.id === "source");
 		const source = steps.findIndex((step) => map(step.with ?? {}).path === "source");
+		const verified = at("node tools/ci-checks/src/native-supervisor.ts verify-source");
+		const sourceGate = at("node tools/verify/gate.ts --root source");
+		const sourceCheck = at("node tools/verify/preinstall.ts --root source");
+		const pnpm = steps.findIndex((step) => String(step.uses).startsWith("pnpm/action-setup@"));
 		const native = steps.findIndex((step) => step.id === "native");
-		expect(admission).toBeGreaterThan(0);
+		expect(gate).toBeGreaterThan(0);
+		expect([trusted, admission]).toEqual([gate + 1, gate + 2]);
 		expect(source).toBeGreaterThan(admission);
-		expect(native).toBeGreaterThan(source);
+		expect(verified).toBe(source + 1);
+		expect([sourceGate, sourceCheck, pnpm]).toEqual([verified + 1, verified + 2, verified + 3]);
+		expect(native).toBeGreaterThan(pnpm);
 		expect(steps[admission]?.env).toEqual({
 			NATIVE_SUPERVISOR_PR: "${{ inputs.pr }}",
 			NATIVE_SUPERVISOR_HEAD: "${{ inputs.head }}",
 			NATIVE_SUPERVISOR_CONTROL_SHA: "${{ inputs.controlSha }}",
 		});
 		expect(steps[native]?.["working-directory"]).toBeUndefined();
-		expect(steps[native]?.env).toEqual({
-			NATIVE_SUPERVISOR_PR: "${{ steps.source.outputs.pr }}",
-			NATIVE_SUPERVISOR_HEAD: "${{ steps.source.outputs.head }}",
-			NATIVE_SUPERVISOR_CONTROL_SHA: "${{ inputs.controlSha }}",
-		});
+		for (const step of [verified, native]) {
+			expect(steps[step]?.env).toEqual({
+				NATIVE_SUPERVISOR_PR: "${{ steps.source.outputs.pr }}",
+				NATIVE_SUPERVISOR_HEAD: "${{ steps.source.outputs.head }}",
+				NATIVE_SUPERVISOR_CONTROL_SHA: "${{ inputs.controlSha }}",
+			});
+		}
 	});
 
 	it("refuses checking the control pin only at the workload step", () => {
