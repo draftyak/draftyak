@@ -76,6 +76,17 @@ export function gmailPlugin(mode: AccountMode): MockPlugin {
 	};
 }
 
+/** Google's JSON leaves out an empty list, which FakeGmail sends. */
+async function withoutEmptyLabels(answer: Response): Promise<Response> {
+	if (!answer.headers.get("content-type")?.includes("json")) return answer;
+	const body = JSON.parse(await answer.text(), (key, value) =>
+		key === "labelIds" && Array.isArray(value) && value.length === 0 ? undefined : value,
+	);
+	const headers = new Headers(answer.headers);
+	headers.delete("content-length");
+	return new Response(JSON.stringify(body), { status: answer.status, headers });
+}
+
 /** FakeGmail for one account, with the credential the host's broker would add. */
 export function gmailMailbox(mode: AccountMode): { backend: GmailFake; upstream: Fake } {
 	const backend = createGmailFake({
@@ -101,10 +112,10 @@ export function gmailMailbox(mode: AccountMode): { backend: GmailFake; upstream:
 	});
 	const upstream = createFake(
 		{
-			fetch(request) {
+			async fetch(request) {
 				const headers = new Headers(request.headers);
 				headers.set("authorization", "Bearer synthetic-contract-fixture");
-				return backend.fetch(new Request(request, { headers }));
+				return withoutEmptyLabels(await backend.fetch(new Request(request, { headers })));
 			},
 		},
 		{ host: GMAIL_HOST, recorder: createRecorder({ headerValues: ["accept", "content-type"] }) },

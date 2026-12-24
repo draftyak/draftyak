@@ -2,10 +2,17 @@ import { readFileSync } from "node:fs";
 import { channelContract, createMockHub } from "@draftyak/plugin-testkit";
 import type { AccountMode } from "@draftyak/protocol/entities/common";
 import { validateManifest } from "@draftyak/protocol/manifest";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { createGmailPlugin } from "../src/index.ts";
 import { GMAIL_PLUGIN_MANIFEST } from "../src/manifest.ts";
-import { ACCOUNT, gmailContractFixture, gmailMailbox, gmailPlugin } from "./fixtures.ts";
+import {
+	ACCOUNT,
+	gmailContractFixture,
+	gmailMailbox,
+	gmailPlugin,
+	NOW,
+	THREAD,
+} from "./fixtures.ts";
 import { readOnlyContract } from "./read-only.ts";
 
 const file = (name: string) => readFileSync(new URL(`../${name}`, import.meta.url));
@@ -75,5 +82,43 @@ describe("Gmail plugin entry", () => {
 			}
 		};
 		expect(await surface("read_only")).toEqual(await surface("full"));
+	});
+});
+
+describe("Gmail plugin against a mailbox", () => {
+	const initial = { mode: "initial", since: NOW - 30 * 86_400_000 };
+
+	async function open() {
+		const { backend, upstream } = gmailMailbox("full");
+		const hub = createMockHub({
+			mode: "in-memory",
+			plugin: gmailPlugin("full"),
+			upstreams: [upstream],
+			account: { id: ACCOUNT, mode: "full" },
+		});
+		onTestFinished(() => hub.close());
+		backend.setLabels("question", ["INBOX"]);
+		const call = async (name: string, args: Record<string, unknown>) =>
+			(await hub.call(name, args)).structuredContent as Record<string, unknown>;
+		const { cursor } = await call("channel_sync", initial);
+		return { backend, call, delta: () => call("channel_sync", { mode: "delta", cursor }) };
+	}
+
+	it("archives, syncs and opens a message that has no label left", async () => {
+		const { call, delta } = await open();
+		const message = { kind: "email", providerId: "question" };
+		expect(await call("channel_mutate", { op: "archive", messages: [message] })).toEqual({});
+		const unlabelled = { providerId: "question", threadId: THREAD, labelIds: [] };
+		expect((await delta()).changes).toEqual([{ kind: "email.labels", ...unlabelled }]);
+		expect((await call("channel_sync", initial)).changes).toMatchObject([
+			{ kind: "email.message", ...unlabelled },
+		]);
+		expect(await call("channel_body_fetch", { message })).toMatchObject({ message: unlabelled });
+	});
+
+	it("tells the hub how long Gmail asks change polling to wait", async () => {
+		const { backend, delta } = await open();
+		backend.faults.add({ kind: "rate-limit", retryAfter: 7_200 });
+		expect(await delta()).toEqual({ code: "RATE_LIMITED", retryAfterMs: 7_200_000 });
 	});
 });

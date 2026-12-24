@@ -30,7 +30,8 @@ export function decodeGmailMetadata(value: unknown): GmailMetadata {
 	const data = historyRecord(copyHistoryData(value));
 	const providerId = historyProviderId(data.id);
 	const threadId = historyProviderId(data.threadId);
-	const labelIds = Object.freeze(historyLabels(data.labelIds));
+	// Google leaves out an empty list, as for a read and archived message.
+	const labelIds = Object.freeze(historyLabels(data.labelIds === undefined ? [] : data.labelIds));
 	const internalDate = data.internalDate === undefined ? undefined : date(data.internalDate);
 	const historyId = data.historyId === undefined ? undefined : historyDecimal(data.historyId);
 	const sizeBytes = data.sizeEstimate;
