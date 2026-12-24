@@ -226,6 +226,16 @@ describe("audit pages of a changed log", () => {
 			expect(() => page(beforeId)).toThrow(REFUSED);
 	});
 
+	it("leave a missing row to its own page and to verify when the index still has it", () => {
+		const events = seed(110),
+			gone = idAt(events, 5);
+		change("DELETE FROM audit_events WHERE seq=5");
+		damageIndex(`SELECT seq,id FROM audit_events UNION ALL SELECT 5,'${gone}'`);
+		expect(page()?.events).toEqual(events.slice(0, 50));
+		for (const beforeId of [idAt(events, 11), gone]) expect(() => page(beforeId)).toThrow(REFUSED);
+		expect(() => f.store.read((db) => audit.verify(db))).toThrow(REFUSED);
+	});
+
 	it.each([
 		["past the head", (row: AuditRow) => row],
 		["before the first", (row: AuditRow) => ({ ...row, seq: 0 })],
