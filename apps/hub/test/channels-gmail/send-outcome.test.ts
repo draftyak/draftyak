@@ -46,7 +46,7 @@ describe("Gmail send outcomes", () => {
 	});
 
 	it("keeps every answer without a proven effect uncertain", () => {
-		for (const status of [500, 502, 503, 504, 599, 304])
+		for (const status of [304, 408, 500, 502, 503, 504, 599])
 			expect(
 				classifyGmailSend(answer(status, googleError(status, "no", "backendError")), window),
 			).toEqual(unknown);
@@ -96,7 +96,6 @@ describe("Gmail send outcomes", () => {
 		expect(reason(403, "Quota", "userRateLimitExceeded")).toMatchObject({
 			reason: "rate_limited",
 		});
-		expect(classifyGmailSend(answer(408, {}), window)).toMatchObject({ reason: "http_408" });
 	});
 
 	it("ends a wait past the deadline as missed and never as a late retry", () => {

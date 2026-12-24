@@ -2,12 +2,7 @@ import type { HeaderList } from "@draftyak/protocol/hash";
 import { parseStrict } from "@draftyak/protocol/jcs";
 import { parseGmailRetryAfter } from "@draftyak/protocol/retry-after";
 
-export type GmailRetryReason =
-	| "concurrent"
-	| "http_408"
-	| "mail_sending"
-	| "not_written"
-	| "rate_limited";
+export type GmailRetryReason = "concurrent" | "mail_sending" | "not_written" | "rate_limited";
 export type GmailSendResult =
 	/** Only a candidate: the read-back of this id decides whether the message was sent. */
 	| { readonly state: "ACCEPTED"; readonly providerId: string }
@@ -145,7 +140,8 @@ export function classifyGmailSend(
 			? Object.freeze({ state: "ACCEPTED", providerId })
 			: UNCERTAIN;
 	}
-	if (status < 400 || status > 499) return UNCERTAIN;
+	// A timeout doesn't prove that Gmail did nothing with the request.
+	if (status < 400 || status > 499 || status === 408) return UNCERTAIN;
 	const { messages, reasons } = gmailErrorDetails(body);
 	if (isGmailRateLimit(status, reasons)) {
 		const at = gmailRetryAt(messages, headers, now);
@@ -153,7 +149,6 @@ export function classifyGmailSend(
 		if (messages.some((message) => CONCURRENT.test(message))) return retry("concurrent", at);
 		return retry("rate_limited", at);
 	}
-	if (status === 408) return retry("http_408", gmailRetryAt(messages, headers, now));
 	return Object.freeze({
 		state: "FAILED",
 		reason: "rejected",

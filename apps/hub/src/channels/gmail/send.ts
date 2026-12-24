@@ -128,11 +128,14 @@ export function createGmailSender(options: {
 		// Uncertain first, so a stop at any later point leads to a check and never to a resend.
 		abandonNativeSendClassification(seen.pending);
 		if (result.state === "UNKNOWN") return result;
-		sends.noteCandidate(attemptId, result.providerId);
-		const read = await readBackGmailSend({ reader, sends }, attemptId, signal, order.within);
-		return read.state === "SENT"
-			? Object.freeze({ state: "SENT", reference: read.reference })
-			: UNCERTAIN;
+		try {
+			sends.noteCandidate(attemptId, result.providerId);
+			const read = await readBackGmailSend({ reader, sends }, attemptId, signal, order.within);
+			if (read.state === "SENT") return Object.freeze({ state: "SENT", reference: read.reference });
+		} catch {
+			// Gmail has the message; what the hub couldn't record is looked up again later.
+		}
+		return UNCERTAIN;
 	}
 
 	const drain = async (): Promise<void> => {

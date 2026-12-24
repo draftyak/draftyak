@@ -835,6 +835,7 @@ describe("ticket-gated native HTTP send observations", () => {
 		[400, "FAILED"],
 		[429, "FAILED"],
 		[499, "FAILED"],
+		[408, "UNKNOWN"],
 		[200, "UNKNOWN"],
 		[500, "UNKNOWN"],
 	] as const)(

@@ -153,6 +153,7 @@ describe("Gmail refusals", () => {
 
 	it.each([
 		["a server error", 503, "{}"],
+		["a request timeout", 408, "{}"],
 		["an answer without an id", 200, "{}"],
 		["a page instead of an answer", 200, "<html>"],
 	])("stays uncertain after %s", async (_name, status, body) => {
@@ -191,6 +192,25 @@ describe("Gmail refusals", () => {
 			candidate: "sent_1",
 			sent: null,
 		});
+	});
+
+	it("stays uncertain when the item's own update fails", async () => {
+		const { attemptId } = await f.issue(),
+			report = await f.online(() =>
+				f.sender.send(
+					attemptId,
+					{
+						retryAttempt: 0,
+						within: () => {
+							throw new Error("DYTEST item update failed");
+						},
+					},
+					signal(),
+				),
+			);
+		expect(report).toEqual({ state: "UNKNOWN", reason: "ambiguous" });
+		expect(f.sends.read(attemptId)).toMatchObject({ state: "UNKNOWN", candidate: "sent_1" });
+		expect(posts()).toHaveLength(1);
 	});
 
 	it.each([["DRAFT"], ["SCHEDULED"], []].map((labels) => [labels]))(

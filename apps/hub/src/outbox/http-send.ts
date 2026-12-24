@@ -101,12 +101,16 @@ export function abandonNativeSendClassification(handle: PendingNativeSendClassif
 	if (!pending) throw refused();
 	pending.finish();
 }
-/** Only a 4xx answer proves that the provider refused the request; the attempt ends as FAILED. */
+/**
+ * Only a 4xx answer proves that the provider refused the request, and a 408 doesn't; the attempt
+ * ends as FAILED.
+ */
 export function rejectNativeSendClassification(
 	handle: PendingNativeSendClassification,
 ): SendAttempt {
-	const pending = classifications.get(handle);
-	if (!pending || pending.response.status < 400 || pending.response.status > 499) throw refused();
+	const pending = classifications.get(handle),
+		status = pending?.response.status ?? 0;
+	if (!pending || status < 400 || status > 499 || status === 408) throw refused();
 	classifications.delete(handle);
 	return pending.reject();
 }
