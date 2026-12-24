@@ -1,4 +1,5 @@
 import { types } from "node:util";
+import { BUILTIN_CREDENTIAL_KINDS } from "../credentials/registry.ts";
 import type { SqliteDatabase } from "../store/open.ts";
 import type { SqlReader, SqlValue } from "../store/store.ts";
 
@@ -6,6 +7,8 @@ interface Table {
 	readonly name: string;
 	readonly columns: readonly string[];
 	readonly key: readonly string[];
+	/** An SQL condition: the rows it doesn't select are left out. */
+	readonly rows?: string;
 }
 const table = (name: string, columns: string, key = "id"): Table => ({
 	name,
@@ -39,7 +42,11 @@ export const TABLES: readonly Table[] = [
 	table("native_draft_revisions", "draft_id,rev,payload,previous,mac", "draft_id,rev"),
 	table("native_draft_locks", "id,draft_id,outbox_id,payload,audit_seq,mac"),
 	// data_class is a stored generated column in the canonical credentials table.
-	table("credentials", "id,owner_kind,owner_id,kind,generation,status,value"),
+	{
+		...table("credentials", "id,owner_kind,owner_id,kind,generation,status,value"),
+		// An image holds no credential of a module's kind: after a restore its owner connects again.
+		rows: `"__source"."kind" IN (${BUILTIN_CREDENTIAL_KINDS.map((kind) => `'${kind}'`).join(",")})`,
+	},
 	table(
 		"native_send_attempts",
 		"id,outbox_id,ticket_id,payload,body,state,updated_at,audit_seq,mac",
@@ -212,10 +219,11 @@ function copyTable(source: SqlReader, destination: SqliteDatabase, spec: Table):
 	const insert = destination.prepare(
 		`INSERT INTO ${quote(spec.name)}(${columns}) VALUES(${spec.columns.map(() => "?").join(",")})`,
 	);
+	const selected = spec.rows === undefined ? "" : ` AND ${spec.rows}`;
 	let after: SqlValue[] = [];
 	for (;;) {
-		const where =
-			after.length === 0 ? "" : ` WHERE (${order}) > (${spec.key.map(() => "?").join(",")})`;
+		const later = after.length === 0 ? "1" : `(${order}) > (${spec.key.map(() => "?").join(",")})`;
+		const where = ` WHERE ${later}${selected}`;
 		const rows = source.all<Record<string, unknown>>(
 			`SELECT ${select} FROM main.${quote(spec.name)} AS "__source"${where} ORDER BY ${order} LIMIT 8`,
 			after,

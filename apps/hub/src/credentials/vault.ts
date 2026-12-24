@@ -799,25 +799,27 @@ export class CredentialVault {
 		this.#auditChange(tx, reference, bound, `credential.${status}`, by);
 	}
 	/**
-	 * Offline restore only: revokes every credential still in use and returns how many. A kind needs no
-	 * registration, since no value is read.
+	 * Offline restore only: removes every credential of a kind that isn't built in, revokes the others
+	 * still in use, and returns how many it changed. A kind needs no registration, since no value is
+	 * read.
 	 */
 	revokeForRestoreInTransaction(tx: SqlTransaction): number {
 		try {
 			this.#unlocked();
 			assertStoreTransaction(this.#store, tx);
-			const rows = tx.all<{ id: string } & CredentialBinding>(
-				"SELECT id,owner_kind AS ownerKind,owner_id AS ownerId,kind FROM main.credentials WHERE status IN ('active','refreshing') ORDER BY id",
+			const rows = tx.all<{ id: string; status: string } & CredentialBinding>(
+				"SELECT id,owner_kind AS ownerKind,owner_id AS ownerId,kind,status FROM main.credentials ORDER BY id",
 			);
-			for (const { id, ownerKind, ownerId, kind } of rows)
-				this.#invalidate(
-					tx,
-					id,
-					openBinding({ ownerKind, ownerId, kind } as CredentialBinding),
-					"revoked",
-					HUB_ACTOR,
-				);
-			return rows.length;
+			let changed = 0;
+			for (const { id, status, ownerKind, ownerId, kind } of rows) {
+				const bound = openBinding({ ownerKind, ownerId, kind } as CredentialBinding);
+				if (!isBuiltinCredentialKind(kind)) this.#purge(tx, id, bound, HUB_ACTOR);
+				else if (status === "active" || status === "refreshing")
+					this.#invalidate(tx, id, bound, "revoked", HUB_ACTOR);
+				else continue;
+				changed++;
+			}
+			return changed;
 		} catch {
 			throw unavailable();
 		}
@@ -832,21 +834,27 @@ export class CredentialVault {
 		try {
 			this.#unlocked();
 			assertStoreTransaction(this.#store, tx);
-			const bound = openBinding(owner),
-				by = auditActor(actor),
-				row = saved(tx, reference, bound);
-			this.#abort(reference);
-			if (
-				tx.run("DELETE FROM main.credentials WHERE id=? AND generation=?", [
-					reference,
-					row.generation,
-				]).changes !== 1
-			)
-				throw unavailable();
-			this.#auditChange(tx, reference, bound, "credential.purged", by);
+			this.#purge(tx, reference, openBinding(owner), auditActor(actor));
 		} catch {
 			throw unavailable();
 		}
+	}
+	#purge(
+		tx: SqlTransaction,
+		reference: string,
+		bound: CredentialBinding,
+		by: CredentialActor,
+	): void {
+		const row = saved(tx, reference, bound);
+		this.#abort(reference);
+		if (
+			tx.run("DELETE FROM main.credentials WHERE id=? AND generation=?", [
+				reference,
+				row.generation,
+			]).changes !== 1
+		)
+			throw unavailable();
+		this.#auditChange(tx, reference, bound, "credential.purged", by);
 	}
 	/** Removes every credential row of one owner, in any state, and returns how many it removed. */
 	purgeOwnerInTransaction(
