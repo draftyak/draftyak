@@ -109,7 +109,17 @@ describe("starting", () => {
 		const stranger = await native.device(s.f);
 		for (const { peer } of [stranger, s.second])
 			for (const step of steps(peer)) expect(step).toThrow("FORBIDDEN");
+		const phone = s.secondDevice("mobile");
+		expect(
+			s.f.store.read((sql) => s.f.authorizer.requirePeerDevice(sql, phone.peer, "organize")),
+		).toMatchObject({ capabilities: ["read", "draft", "organize"] });
+		for (const step of steps(phone.peer)) expect(step).toThrow("FORBIDDEN");
 		expect(s.now()).toEqual(flow);
+
+		s.signIn.cancel(s.device.peer, { flowId });
+		s.dropAdmin(s.device);
+		for (const step of steps(s.device.peer)) expect(step).toThrow("FORBIDDEN");
+		expect(s.rows("SELECT count(*) AS n FROM main.gmail_connection_flows")).toEqual([{ n: 1 }]);
 	});
 
 	it("keeps a flow to the device that started it", async () => {

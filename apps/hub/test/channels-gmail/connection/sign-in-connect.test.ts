@@ -202,6 +202,23 @@ describe("an approved new connection", () => {
 		expect(s.signIn.current(second.peer)).toBeNull();
 	});
 
+	it("ends when the device loses the admin right during the review", async () => {
+		await s.signInAs();
+		const context = s.approval(s.review());
+		s.dropAdmin(s.device);
+		expect(
+			s.f.store.read((sql) => s.f.authorizer.requirePeerDevice(sql, s.device.peer, "approve")),
+		).toMatchObject({ capabilities: ["read", "draft", "organize", "approve"] });
+		expect(() => s.complete(context)).toThrow("STALE");
+		await settle();
+		expect(s.rows("SELECT phase,reason,cleanup FROM main.gmail_connection_flows")).toEqual([
+			{ phase: "failed", reason: "device-changed", cleanup: "revoked" },
+		]);
+		expect(s.accounts()).toEqual([]);
+		expect(count("credentials")).toBe(0);
+		expect(count("gmail_account_clients")).toBe(0);
+	});
+
 	it("doesn't connect a mailbox twice, and leaves the permission in use alone", async () => {
 		const account = await s.connected();
 		expect(await s.signInAs()).toMatchObject({

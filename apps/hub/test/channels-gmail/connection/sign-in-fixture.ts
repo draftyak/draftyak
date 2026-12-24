@@ -1,7 +1,9 @@
 import path from "node:path";
 import type { Account } from "@draftyak/protocol/entities/account";
+import { CONFIRMATION_PRESETS, type DeviceCapability } from "@draftyak/protocol/entities/device";
 import { type Mock, vi } from "vitest";
 import { NativeAccounts } from "../../../src/accounts/records.ts";
+import { CAPABILITY_BITS } from "../../../src/authz/decide.ts";
 import type { NativeDevicePeer } from "../../../src/authz/native-peer.ts";
 import { GMAIL_CONNECTION_MIGRATIONS } from "../../../src/channels/gmail/connection/account-clients.ts";
 import type { GmailInstallation } from "../../../src/channels/gmail/connection/flow-accounts.ts";
@@ -44,6 +46,9 @@ export const NEW_ACCOUNT: Readonly<Record<string, unknown>> = Object.freeze({
 });
 const FULL_SCOPE =
 	"openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/gmail.modify";
+
+const capabilityBits = (capabilities: readonly DeviceCapability[]): number =>
+	capabilities.reduce((mask, capability) => mask | CAPABILITY_BITS[capability], 0);
 
 let issued = 0;
 export function granted(scope: string = FULL_SCOPE): Extract<TokenAnswer, { kind: "granted" }> {
@@ -100,8 +105,10 @@ export interface SignInFixture {
 	changeAccount(accountId: string, change: Partial<EmailAccount>): void;
 	tokens(accountId: string): Promise<Extract<CredentialValue, { kind: "gmail-oauth" }>>;
 	rows<T>(sql: string): readonly T[];
-	/** The second desktop, now confirmed for everything the first may do. */
-	secondDevice(): native.TestDevice;
+	/** The second device, now confirmed: as a desktop for all the first may do, or as a phone. */
+	secondDevice(preset?: "desktop" | "mobile"): native.TestDevice;
+	/** Takes the admin right from a device that stays confirmed. */
+	dropAdmin(target: native.TestDevice): void;
 	revoke(target: native.TestDevice): void;
 	close(): Promise<void>;
 }
@@ -276,16 +283,29 @@ export async function signInFixture(): Promise<SignInFixture> {
 		rows<T>(sql: string): readonly T[] {
 			return f.store.read((db) => db.all<T>(sql));
 		},
-		secondDevice(): native.TestDevice {
+		secondDevice(preset: "desktop" | "mobile" = "desktop"): native.TestDevice {
 			f.store.write((tx) =>
 				tx.run(
 					`UPDATE main.devices SET (user_id,capabilities,confirmed_epoch,confirmed_via,
-					 confirmed_preset,confirmed_by,confirmed_at)=(SELECT user_id,capabilities,confirmed_epoch,
-					 'approver',confirmed_preset,id,confirmed_at FROM main.devices WHERE id=?) WHERE id=?`,
-					[native.idOf(device), native.idOf(second)],
+					 confirmed_preset,confirmed_by,confirmed_at)=(SELECT user_id,?,confirmed_epoch,
+					 'approver',?,id,confirmed_at FROM main.devices WHERE id=?) WHERE id=?`,
+					[
+						capabilityBits(CONFIRMATION_PRESETS[preset]),
+						preset,
+						native.idOf(device),
+						native.idOf(second),
+					],
 				),
 			);
 			return second;
+		},
+		dropAdmin(target: native.TestDevice): void {
+			f.store.write((tx) =>
+				tx.run("UPDATE main.devices SET capabilities=capabilities & ~? WHERE id=?", [
+					capabilityBits(["admin"]),
+					native.idOf(target),
+				]),
+			);
 		},
 		revoke(target: native.TestDevice): void {
 			f.store.write((tx) => f.registry.revoke(tx, native.idOf(target), { kind: "cli" }));
