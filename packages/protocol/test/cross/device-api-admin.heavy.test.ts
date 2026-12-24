@@ -5,6 +5,7 @@ import {
 	adminSubject,
 	capabilityOrder,
 	reviewKinds,
+	subjectFor,
 } from "../../scripts/vectors/device-api/admin.ts";
 import { encoded } from "../../scripts/vectors/device-api/cases.ts";
 import { checkChallenge } from "../../src/device-api.ts";
@@ -89,7 +90,7 @@ describe("cross-language admin reviews and challenges", () => {
 												current: sets[0],
 												capabilities: sets[1],
 											}
-										: adminSubject("backup");
+										: adminSubject(subjectFor(kind));
 					const fixture = adminFixture(kind, subject);
 					const review = member(fixture, "review"),
 						challenge = member(fixture, "challenge");

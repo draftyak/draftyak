@@ -36,7 +36,7 @@ function environment(): NodeJS.ProcessEnv {
 }
 
 function context(): NativeSupervisorContext {
-	return nativeSupervisorContext(environment(), "darwin", "arm64", "26.12.0");
+	return nativeSupervisorContext(environment(), "darwin", "arm64", "26.13.1");
 }
 
 describe("the native supervisor's required exact-control restriction", () => {
@@ -50,7 +50,7 @@ describe("the native supervisor's required exact-control restriction", () => {
 		const env = environment();
 		env.GITHUB_SHA = RESOLVED;
 		env.GITHUB_WORKFLOW_SHA = RESOLVED;
-		const captured = nativeSupervisorContext(env, "darwin", "arm64", "26.12.0");
+		const captured = nativeSupervisorContext(env, "darwin", "arm64", "26.13.1");
 		expect(captured.sha).toBe(captured.workflowSha);
 		expect(captured.controlSha).toBe(EXPECTED);
 		// An actual checkout at RESOLVED would also be self-consistent. It still
@@ -61,7 +61,7 @@ describe("the native supervisor's required exact-control restriction", () => {
 	it("does not derive a missing pin from the event or workflow SHA", () => {
 		const env = environment();
 		delete env.NATIVE_SUPERVISOR_CONTROL_SHA;
-		const captured = nativeSupervisorContext(env, "darwin", "arm64", "26.12.0");
+		const captured = nativeSupervisorContext(env, "darwin", "arm64", "26.13.1");
 		expect(captured.sha).toBe(EXPECTED);
 		expect(captured.workflowSha).toBe(EXPECTED);
 		expect(captured.controlSha).toBe("");
@@ -70,14 +70,14 @@ describe("the native supervisor's required exact-control restriction", () => {
 
 	it("captures an explicitly supplied pin without silently replacing or tracking it", () => {
 		const env = environment();
-		const captured = nativeSupervisorContext(env, "darwin", "arm64", "26.12.0");
+		const captured = nativeSupervisorContext(env, "darwin", "arm64", "26.13.1");
 		env.NATIVE_SUPERVISOR_CONTROL_SHA = RESOLVED;
 		env.GITHUB_SHA = RESOLVED;
 		env.GITHUB_WORKFLOW_SHA = RESOLVED;
 		expect(captured.controlSha).toBe(EXPECTED);
 		expect(captured.sha).toBe(EXPECTED);
 		expect(checkNativeSupervisorContext(captured)).toEqual({ pr: "443", head: HEAD });
-		const next = nativeSupervisorContext(env, "darwin", "arm64", "26.12.0");
+		const next = nativeSupervisorContext(env, "darwin", "arm64", "26.13.1");
 		expect(next.controlSha).toBe(RESOLVED);
 		expect(next.sha).toBe(RESOLVED);
 	});
