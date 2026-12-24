@@ -55,7 +55,10 @@ function statusText({ status, view, pageNumber }: DesktopSnapshot, loading: stri
 		case "security":
 			return "The hub reported its security status.";
 		case "settings":
-			return view.settings.status === "error" ? "" : "The hub reported its time zone.";
+			if (view.settings.status === "error") return "";
+			return view.settings.status === "setup"
+				? "The hub reported no saved time zone."
+				: "The hub reported its time zone.";
 		default:
 			return "";
 	}

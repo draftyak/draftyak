@@ -19,13 +19,15 @@ const KEY_CLASSES: Readonly<Record<KeyClass, string>> = {
 const HIDDEN =
 	/(?![\p{Join_Control}\p{Variation_Selector}])[\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
+const BLANK = /^[\s\u2800\p{Join_Control}\p{Variation_Selector}]*$/u;
+
 /** The hub refuses a name with hidden characters; one that has them all the same shows them. */
 function deviceName(name: string): string {
 	const shown = name.replace(HIDDEN, (character) => {
 		const point = character.codePointAt(0) ?? 0;
 		return `[U+${point.toString(16).toUpperCase().padStart(4, "0")}]`;
 	});
-	return shown.trim() === "" ? "Unnamed device" : shown;
+	return BLANK.test(shown) ? "Unnamed device" : shown;
 }
 
 function deviceState({ capabilities, confirmedEpoch, revoked }: DeviceRecord): string {
@@ -49,9 +51,12 @@ function DeviceRow({
 		<li>
 			<h3>
 				<bdi>{name}</bdi>
-				{device.id === snapshot.access?.deviceId && " (this device)"}
 			</h3>
-			<p>{deviceState(device)}</p>
+			<p>
+				{/* Not in the heading: a device chooses its own name. */}
+				{device.id === snapshot.access?.deviceId && "This is the device you are using. "}
+				{deviceState(device)}
+			</p>
 			<dl>
 				<Fact term="May do now">
 					<Capabilities held={device.capabilities} />
