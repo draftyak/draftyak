@@ -90,6 +90,10 @@ describe("channel denial audit", () => {
 		expect(new Set(CHANNEL_DENIAL_CODES).size).toBe(CHANNEL_DENIAL_CODES.length);
 	});
 
+	it("lists the code a guarded provider request is denied with", () => {
+		expect(CHANNEL_DENIAL_CODES).toContain("on_demand");
+	});
+
 	it("leaves the account out when the caller has none and stamps the current time", async () => {
 		const f = await fixture(),
 			instanceId = newId(),

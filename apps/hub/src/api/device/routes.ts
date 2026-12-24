@@ -33,6 +33,7 @@ import {
 import { Ulid } from "@draftyak/protocol/scalars";
 import { ScheduledSummary } from "@draftyak/protocol/scheduled-summary";
 import { deviceApiError } from "../../authz/errors.ts";
+import { ChallengeError } from "../../identity/challenges-support.ts";
 import { DevicePairingRefusal } from "../../identity/devices-pairing.ts";
 import {
 	isNativeHttpPath,
@@ -41,6 +42,16 @@ import {
 	nativeHttpResponseBytes,
 	readNativeHttpOperation,
 } from "../native-http.ts";
+import {
+	type AdminDeviceRequest,
+	type AdminDeviceResult,
+	adminDeviceRequestBytes,
+	adminDeviceRouteMethod,
+	encodeAdminDeviceResult,
+	isAdminDeviceRoute,
+	matchAdminDeviceRoute,
+	readAdminDeviceRequest,
+} from "./admin-routes.ts";
 
 export type NativeDeviceRequest =
 	| { readonly route: "status" }
@@ -52,7 +63,8 @@ export type NativeDeviceRequest =
 	| { readonly route: "pairing-window"; readonly body: PairingWindowRequest }
 	// The listener owns these bytes and clears them once dispatch settles.
 	| { readonly route: "pairing-claim"; readonly body: Uint8Array }
-	| { readonly route: "pairing-reveal"; readonly body: Uint8Array };
+	| { readonly route: "pairing-reveal"; readonly body: Uint8Array }
+	| AdminDeviceRequest;
 export type NativeDeviceRouteResult =
 	| DeviceStatus
 	| SendReview
@@ -61,6 +73,7 @@ export type NativeDeviceRouteResult =
 	| SyncPause
 	| PairingWindow
 	| PairingResult
+	| AdminDeviceResult
 	| undefined;
 
 type Route = NativeDeviceRequest["route"];
@@ -196,6 +209,11 @@ function match(request: IncomingMessage): Route {
 		if (request.method !== "POST") return refuse("INVALID_REQUEST");
 		return "pairing-reveal";
 	}
+	const admin = matchAdminDeviceRoute(target);
+	if (admin !== undefined) {
+		if (request.method !== adminDeviceRouteMethod(admin)) return refuse("INVALID_REQUEST");
+		return admin;
+	}
 	return refuse("NOT_FOUND");
 }
 
@@ -211,7 +229,7 @@ function contentLength(captured: ReadonlyMap<string, string>, limit: number, rou
 		if (route === "pairing-claim" || route === "pairing-reveal") return refuse(bodyRefusal(route));
 		return refuse("INVALID_REQUEST");
 	}
-	if (text.length > 4 || Number(text) > limit) return refuse(bodyRefusal(route));
+	if (text.length > String(limit).length || Number(text) > limit) return refuse(bodyRefusal(route));
 	return Number(text);
 }
 
@@ -310,6 +328,7 @@ function failureCode(error: unknown): string {
 			const parsed = PairingRefusal.safeParse({ code });
 			if (parsed.success) return parsed.data.code;
 		}
+		if (error instanceof ChallengeError) return error.wire;
 		return deviceApiError(error);
 	} catch {
 		return "UNAVAILABLE";
@@ -562,6 +581,22 @@ export function attachNativeDeviceHttp(
 				const connection = captured.get("connection");
 				if (connection !== undefined && connection !== "keep-alive")
 					return refuse("INVALID_REQUEST");
+			}
+			if (isAdminDeviceRoute(route)) {
+				const limit = adminDeviceRequestBytes(route);
+				if (limit === 0 && captured.has("content-length")) return refuse("INVALID_REQUEST");
+				const bytes = await receive(
+					request,
+					limit === 0 ? 0 : contentLength(captured, limit, route),
+					limit,
+					bodyRefusal(route),
+				);
+				const asked =
+					readAdminDeviceRequest(route, target ?? "", bytes) ?? refuse("INVALID_REQUEST");
+				if (closed || ending || socket.destroyed) return;
+				const result = await dispatch(asked);
+				if (closed || ending || socket.destroyed) return;
+				return send(response, 200, encodeAdminDeviceResult(asked, result) ?? refuse("UNAVAILABLE"));
 			}
 			let parsed: NativeDeviceRequest;
 			if (

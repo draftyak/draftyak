@@ -42,12 +42,12 @@ describe("the ai admin group", () => {
 			for (const kind of kinds) expect(kind.startsWith("ai."), kind).toBe(group === "ai");
 	});
 	for (const kind of aiKinds)
-		it(`signs ${kind} as an admin kind that no review admits yet`, () => {
+		it(`signs ${kind} as a reviewed admin kind`, () => {
 			const vector = adminCases.find((item) => item.id === `kind-${kind}`);
 			expect(vector?.valid).toBe(true);
 			expect(AdminStatement.safeParse(vector?.statement).success).toBe(true);
 			expect(requiredCapability(kind)).toBe("admin");
-			expect((ADMIN_REVIEW_KINDS as readonly string[]).includes(kind)).toBe(false);
+			expect((ADMIN_REVIEW_KINDS as readonly string[]).includes(kind)).toBe(true);
 		});
 	it("refuses near-miss ai kinds", () => {
 		const statement = adminCases[0]?.statement as Record<string, unknown>;

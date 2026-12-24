@@ -489,3 +489,30 @@ for (const column of ["owner_id", "account_id", "ref_id"] as const)
 			"Durable work data refused",
 		);
 	});
+
+it("releases a job as it was before its claim, even in its last attempt", () => {
+	enqueue(input(10, { maxAttempts: 1 }));
+	const row = () => f.store.read((sql) => sql.get("SELECT * FROM jobs"));
+	const before = row();
+	f.clock.wall += 1_000;
+	const lease = claim();
+	f.database.write((s) => f.queue.release(s, lease));
+	expect(row()).toEqual(before);
+	const page = f.database.write((s) => f.events.page(s, { userId: OWNER, afterSeq: 0 }));
+	expect(page.events.map(({ ids }) => ids)).toEqual([[testId(10)], [testId(10)], [testId(10)]]);
+	expect(() => f.database.write((s) => f.queue.release(s, lease))).toThrow(WorkError);
+	expect(row()).toEqual(before);
+	expect(claim().job.attempts).toBe(1);
+});
+
+it("releases a job to run at once after a backward wall jump, but never after its lease", () => {
+	enqueue();
+	const first = claim();
+	f.clock.wall -= 5_000;
+	f.database.write((s) => f.queue.release(s, first));
+	const second = claim();
+	expect(second.job).toMatchObject({ attempts: 1, nextAt: f.clock.wall });
+	f.clock.wall += JOB_LEASE_MS;
+	expect(() => f.database.write((s) => f.queue.release(s, second))).toThrow(WorkError);
+	expect(state()).toBe("RUNNING");
+});

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { withMailOperations } from "../../src/api/mail-openapi.ts";
 import {
 	buildNativeApiOpenApi,
 	type NativeApiOpenApiDescriptor,
@@ -27,17 +28,32 @@ function schemas(): Record<string, Schema> {
 	);
 }
 
-function build(routes: readonly unknown[], without: readonly string[] = []) {
+/** The mail reads have a builder and schemas of their own; without `mail` they are left out. */
+function build(routes: readonly unknown[], without: readonly string[] = [], mail = false) {
 	const { [OWNER_SETTINGS]: settings = {}, ...rest } = schemas();
 	for (const id of without) delete rest[id];
-	return buildNativeApiOpenApi(routes as readonly NativeApiOpenApiDescriptor[], settings, rest);
+	const isMail = ([id]: [string, Schema]) => id.startsWith("draftyak.inbox-api.");
+	const own = Object.entries(rest);
+	const builder = mail
+		? withMailOperations(buildNativeApiOpenApi, Object.fromEntries(own.filter(isMail)))
+		: buildNativeApiOpenApi;
+	return builder(
+		routes as readonly NativeApiOpenApiDescriptor[],
+		settings,
+		Object.fromEntries(own.filter((entry) => !isMail(entry))),
+	);
 }
 
 const scheduling = () => structuredClone(NATIVE_SCHEDULING_API_ROUTE_DESCRIPTORS) as unknown[];
 
 describe("the scheduling part of the API document", () => {
 	it("matches the routes the hub serves", () => {
-		expect(build(NATIVE_API_ROUTE_DESCRIPTORS)).toEqual(document);
+		expect(build(NATIVE_API_ROUTE_DESCRIPTORS, [], true)).toEqual(document);
+		expect(Object.keys(build(scheduling()).paths).toSorted()).toEqual([
+			"/api/v1/scheduling/notice",
+			"/api/v1/scheduling/outbox",
+			"/api/v1/scheduling/outbox/{outboxId}/cancel",
+		]);
 		expect(
 			NATIVE_SCHEDULING_API_ROUTE_DESCRIPTORS.map(({ operationId, method, path, security }) => [
 				operationId,

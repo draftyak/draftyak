@@ -36,6 +36,10 @@ const DELIVERED: ReadonlyMap<string, string> = new Map([
 		"adminchallenges",
 		delivered("identity/admin-challenge-migrations", "identity/admin-challenge-migrations"),
 	],
+	[
+		"pendingadmin",
+		delivered("identity/pending-admin/migrations", "identity/pending-admin/migrations"),
+	],
 	["rawcontent", delivered("sync/raw-migrations", "sync/raw-migrations")],
 	["chatcontent", delivered("sync/chat-migrations", "chat-migrations")],
 	["backup", delivered("recovery/backup-migrations", "recovery/backup-migrations")],
@@ -45,6 +49,7 @@ const DELIVERED: ReadonlyMap<string, string> = new Map([
 		delivered("identity/backup-challenge-migrations", "identity/backup-challenge-migrations"),
 	],
 	["ownersettings", delivered("api/migrations", "api/migrations")],
+	["replysources", delivered("drafts/reply-source-migrations", "drafts/reply-source-migrations")],
 	[
 		"gmailcredentials",
 		delivered("channels/gmail/connection/credential-migrations", "credential-migrations"),

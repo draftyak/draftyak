@@ -737,4 +737,8 @@ function entryFailed(error: unknown): void {
 }
 
 // Importing this module never dispatches the bridge. The actual entry has no flags or operands.
+if (typeof import.meta.main !== "boolean") {
+	console.error("nothing ran: this Node can't say if it started this file (see .node-version)");
+	process.exit(1);
+}
 if (import.meta.main) void entryMain().catch(entryFailed);

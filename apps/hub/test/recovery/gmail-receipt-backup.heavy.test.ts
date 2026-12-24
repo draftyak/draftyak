@@ -8,7 +8,7 @@ import { AuditChain } from "../../src/audit/chain.ts";
 import { CredentialVault } from "../../src/credentials/vault.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
-import { HUB_NAMESPACES, migrateHubSchemas } from "../../src/kernel/namespaces.ts";
+import { CONTENT_NAMESPACES, HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import {
 	MAX_GMAIL_RECEIPT_BLOB_BYTES,
 	type NativeGmailSendReceiptData,
@@ -30,6 +30,7 @@ let key: MasterKey;
 let audit: AuditChain;
 let source: HubStore;
 let template: HubStore;
+let content: HubStore;
 const stores: HubStore[] = [];
 const images: SqliteDatabase[] = [];
 const vaults: CredentialVault[] = [];
@@ -51,8 +52,9 @@ beforeEach(async () => {
 	} finally {
 		derived.fill(0);
 	}
-	source = await store("source.db");
-	template = await store("template.db");
+	source = await store("source.db", FOLDERS.source);
+	template = await store("template.db", FOLDERS.template);
+	content = await store("content.db", FOLDERS.content);
 });
 
 afterEach(() => {
@@ -78,16 +80,22 @@ afterEach(() => {
 	rmSync(root, { recursive: true, force: false });
 });
 
-async function store(name: string, extra: Readonly<Record<string, string>> = {}) {
+/** What the running hub, the image and the left-out content consist of. */
+const FOLDERS = {
+	source: { ...HUB_NAMESPACES, ...CONTENT_NAMESPACES },
+	template: HUB_NAMESPACES,
+	content: CONTENT_NAMESPACES,
+} as const;
+async function store(name: string, folders: Readonly<Record<string, string>>) {
 	const created = new HubStore({
 		filename: path.join(root, name),
 		nativeBinding,
 		masterKey: key,
 		create: true,
-		migrations: { ...HUB_NAMESPACES, ...extra },
+		migrations: folders,
 	});
 	stores.push(created);
-	await migrateHubSchemas(created);
+	for (const namespace of Object.keys(folders)) await created.migrate(namespace);
 	return created;
 }
 
@@ -113,7 +121,9 @@ function image(name: string): SqliteDatabase {
 
 function copy(destination: SqliteDatabase): void {
 	source.write((reader) =>
-		template.read((canonical) => copyBackupImageRows(reader, destination, canonical)),
+		template.read((canonical) =>
+			content.read((synced) => copyBackupImageRows(reader, destination, canonical, synced)),
+		),
 	);
 }
 
@@ -302,8 +312,7 @@ it.each(["source", "template"] as const)(
 			"CREATE TABLE unsupported_receipt_scope(id TEXT PRIMARY KEY) STRICT;",
 			{ mode: 0o600 },
 		);
-		const changed = await store(`${side}-extra.db`, { extra });
-		await changed.migrate("extra");
+		const changed = await store(`${side}-extra.db`, { ...FOLDERS[side], extra });
 		if (side === "source") source = changed;
 		else template = changed;
 		const completed = completedGmail(source);

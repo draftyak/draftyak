@@ -192,6 +192,62 @@ describe("event session", () => {
 		expect(session.getState().refresh).toEqual({ status: "current", cursor: "DYTEST-replacement" });
 	});
 
+	it("starts the count of attempts again when retry is pressed during the last automatic one", async () => {
+		const { session, streams } = fixture();
+		session.start();
+		for (const delay of [250, 500, 1000, 2000, 4000, 8000, 8000]) {
+			at(streams, streams.length - 1).resolve();
+			await flush();
+			await vi.advanceTimersByTimeAsync(delay);
+		}
+		expect(session.getState().connection).toEqual({
+			status: "connecting",
+			attempt: 8,
+			delayMs: null,
+		});
+		const opening = at(streams, 7);
+		session.retry();
+		expect(session.getState().connection.attempt).toBe(1);
+		expect(opening.signal.aborted).toBe(false);
+		expect(streams).toHaveLength(8);
+
+		opening.resolve();
+		await flush();
+		expect(session.getState().connection).toEqual({
+			status: "waiting",
+			attempt: 1,
+			delayMs: 250,
+		});
+		await vi.advanceTimersByTimeAsync(250);
+		expect(streams).toHaveLength(9);
+	});
+
+	it("replaces a stream that was reset before it was ready as soon as retry is pressed", async () => {
+		const { session, streams, refreshes } = fixture();
+		session.start();
+		const old = at(streams, 0);
+		old.receive(EventFrame.parse({ type: "reset", reason: "resync_required" }));
+		expect(old.signal.aborted).toBe(true);
+		expect(session.getState().connection.status).toBe("connecting");
+
+		session.retry();
+		expect(session.getState().connection).toEqual({ status: "waiting", attempt: 0, delayMs: null });
+		expect(streams).toHaveLength(1);
+		old.resolve();
+		await flush();
+		expect(streams).toHaveLength(2);
+		expect(at(streams, 1).request).toEqual({ after: null });
+		expect(session.getState().connection).toEqual({
+			status: "connecting",
+			attempt: 1,
+			delayMs: null,
+		});
+		at(streams, 1).receive(ready("DYTEST-after-reset"));
+		at(refreshes, 0).resolve();
+		await flush();
+		expect(session.getState().refresh).toEqual({ status: "current", cursor: "DYTEST-after-reset" });
+	});
+
 	it("opens the reserved stream when its connecting observer asks for a retry", () => {
 		let retried = false;
 		let current!: ReturnType<typeof fixture>;

@@ -42,6 +42,7 @@ it("runs the compiled vault's sealing, refresh, restore and revoke using only ac
 		for (const relative of [
 			"credentials/migrations/0001_credentials.sql",
 			"credentials/migrations/0002_sealed_credentials.sql",
+			"credentials/migrations/0003_open_credential_kinds.sql",
 			"store/migrations/audit/0001_chain.sql",
 		]) {
 			const built = path.join(hub, "dist", relative);

@@ -24,6 +24,11 @@ import {
 	startExtensions,
 } from "../extensions/registry.ts";
 import { dataMember, inertRecord, isPlainFunction } from "../extensions/values.ts";
+import {
+	createNativeDeviceAuthorityHandle,
+	type NativeDeviceAuthority,
+	type NativeDeviceAuthorityHandle,
+} from "../identity/device-confirmation/session-authority.ts";
 import { DeviceRegistry } from "../identity/devices.ts";
 import { HubIdentity } from "../identity/hub-key.ts";
 import {
@@ -35,13 +40,14 @@ import {
 	createNativePairingWindowsHandle,
 	type NativePairingWindows,
 	type NativePairingWindowsHandle,
+	nativePairingSas,
 } from "../identity/pairing-windows.ts";
 import { PinService } from "../identity/pin.ts";
 import { WorkDatabase } from "../jobs/database.ts";
 import { systemClock, type TimerClock } from "../kernel/clock.ts";
 import { admitDataFolder, type DataFolder } from "../kernel/data-directory.ts";
 import { MasterKey } from "../kernel/master-key.ts";
-import { migrateHubSchemas, openHubStore } from "../kernel/namespaces.ts";
+import { migrateHubStore, openHubStore } from "../kernel/namespaces.ts";
 import { PluginActivationLifetime } from "../kernel/plugin-runtime-lifetime.ts";
 import type { BundledPluginPin } from "../plugins/installer/index.ts";
 import { rootDirectory } from "../plugins/installer/tree.ts";
@@ -63,7 +69,6 @@ import {
 	type NativeBackupRecoveryHandle,
 } from "../recovery/backup-recovery.ts";
 import { HubStore } from "../store/store.ts";
-import { RAW_CONTENT_MIGRATIONS } from "../sync/raw-store.ts";
 import { drainNativePlugins, type NativePluginSessionParts } from "./native-session-context.ts";
 import { StartupRefusal } from "./preflight.ts";
 
@@ -197,6 +202,8 @@ interface NativeOwner {
 	pluginsPromise?: Promise<PluginRegistry>;
 	accountApprovals?: NativeAccountApprovalsHandle;
 	accountApprovalsClosed: boolean;
+	deviceAuthority?: NativeDeviceAuthorityHandle;
+	deviceAuthorityClosed: boolean;
 	draftReads?: NativeDraftReadContext;
 	draftReadFacade?: NativeDraftReads;
 	draftReadsClosed: boolean;
@@ -330,6 +337,30 @@ export async function nativePairingWindows(
 	} catch {
 		throw new HubSessionError("SESSION_UNAVAILABLE");
 	}
+}
+
+/** Deep consuming seam; decisions about devices stay outside the public Session shape. */
+export function nativeDeviceAuthority(session: unknown): NativeDeviceAuthority {
+	const owner = sessionOwner(session, "open");
+	owner.deviceAuthority ??= createNativeDeviceAuthorityHandle({
+		admitted: () => {
+			sessionOwner(session, "open");
+			return session as HubSession;
+		},
+		masterKey: owner.config.masterKey,
+		clock: owner.config.clock,
+		approvals: () => {
+			(session as HubSession).accountApprovals();
+			if (!owner.accountApprovals) throw new HubSessionError("SESSION_UNAVAILABLE");
+			return owner.accountApprovals;
+		},
+		codeOf: nativePairingSas(session as HubSession),
+		capsule: () => nativeBackupRecovery(session).readCapsule(),
+	});
+	const facade = owner.deviceAuthority.get();
+	if (sessionOwner(session, "open") !== owner || owner.deviceAuthorityClosed)
+		throw new HubSessionError("SESSION_UNAVAILABLE");
+	return facade;
 }
 
 /** Private association proof only; the cache comparison precedes key or Store work. */
@@ -565,6 +596,7 @@ function session(
 		stopped: false,
 		drained: false,
 		accountApprovalsClosed: false,
+		deviceAuthorityClosed: false,
 		draftReadsClosed: false,
 		pairingWindowsClosed: false,
 		recoveryClosed: false,
@@ -590,6 +622,7 @@ function session(
 			}
 		}
 		const approvals = owner.accountApprovals;
+		const deviceAuthority = owner.deviceAuthority;
 		const drafts = owner.draftReads;
 		const recovery = owner.recovery;
 		const pairingWindows = owner.pairingWindows;
@@ -612,6 +645,13 @@ function session(
 		if (images && !owner.imagesClosed) {
 			try {
 				images.beginClose();
+			} catch {
+				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
+			}
+		}
+		if (deviceAuthority && !owner.deviceAuthorityClosed) {
+			try {
+				deviceAuthority.beginClose();
 			} catch {
 				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
 			}
@@ -664,6 +704,17 @@ function session(
 				draining.push(
 					approvals.close().then(() => {
 						owner.accountApprovalsClosed = true;
+					}),
+				);
+			} catch {
+				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
+			}
+		}
+		if (deviceAuthority && !owner.deviceAuthorityClosed) {
+			try {
+				draining.push(
+					deviceAuthority.close().then(() => {
+						owner.deviceAuthorityClosed = true;
 					}),
 				);
 			} catch {
@@ -793,6 +844,7 @@ function session(
 				result,
 				masterKey,
 				config.clock,
+				nativePairingSas(result),
 			);
 			const approvals = owner.accountApprovals.get();
 			sessionOwner(result, "open");
@@ -904,10 +956,7 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		const filename = path.join(folder, DATABASE);
 		const existing = existingDatabase(folder, filename);
 		try {
-			store = openHubStore(
-				{ filename, nativeBinding, masterKey, create: !existing },
-				{ rawcontent: RAW_CONTENT_MIGRATIONS },
-			);
+			store = openHubStore({ filename, nativeBinding, masterKey, create: !existing });
 		} catch (error) {
 			throw new HubSessionError(notADatabase(error) ? "UNLOCK_REFUSED" : "STORE_UNAVAILABLE");
 		}
@@ -922,7 +971,7 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 			// Before migrating: an upgrade may need their room, and a refused one must not keep them.
 			expireSnapshots(store, log);
 		}
-		await store.upgrade(migrateHubSchemas);
+		await store.upgrade(migrateHubStore);
 		assertFolder(admission, folder, folderStat);
 		// Every session can then remove its copies, and keeps one before any later migration.
 		if (!established) store.enableSnapshots(snapshots);

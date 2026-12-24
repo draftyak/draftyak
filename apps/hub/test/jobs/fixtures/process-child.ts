@@ -2,6 +2,7 @@ import path from "node:path";
 import { EVENT_MIGRATIONS, EventLog } from "../../../src/events/log.ts";
 import { WorkDatabase } from "../../../src/jobs/database.ts";
 import { JOB_MIGRATIONS, type JobLease, JobQueue } from "../../../src/jobs/queue.ts";
+import { JobRunner } from "../../../src/jobs/runner.ts";
 import { WorkError } from "../../../src/jobs/values.ts";
 import { MasterKey } from "../../../src/kernel/master-key.ts";
 import { HubStore } from "../../../src/store/store.ts";
@@ -98,6 +99,28 @@ process.on("message", (request: Request) => {
 			if (!lease) throw new WorkError("lease");
 			database.write((scope) => queue.complete(scope, lease));
 			reply(request.id, null);
+		} else if (request.command === "run") {
+			// The parent kills this owned process while the handler still works.
+			const forever = new Promise<never>(() => {});
+			new JobRunner({
+				clock: {
+					wallMs: () => clock.wall,
+					monotonicMs: () => clock.monotonic,
+					after: () => forever,
+				},
+				gate: { state: () => "running" },
+				database,
+				queue,
+				handlers: {
+					sync: {
+						lease: "runner",
+						run: (job) => {
+							reply(request.id, job);
+							return forever;
+						},
+					},
+				},
+			}).start();
 		} else if (request.command === "uncommitted-claim") {
 			database.write((scope) => {
 				const lease = queue.claim(scope, request.accountId ?? "", request.jobId);

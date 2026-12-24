@@ -14,7 +14,20 @@ import {
 import type { AiProfile } from "@draftyak/protocol/manifest/ai-http";
 import { MAX_INLINE_BYTES } from "@draftyak/protocol/normalized-change";
 import { Ulid } from "@draftyak/protocol/scalars";
-import { type CredentialBinding, CredentialVault } from "../../credentials/vault.ts";
+import {
+	type CredentialKindRegistry,
+	type CredentialRefusalFacts,
+	findProfileCredentialKind,
+	isCredentialKindRegistry,
+	type RegisteredCredentialKind,
+	readCredentialRefusal,
+} from "../../credentials/registry.ts";
+import {
+	type CredentialBinding,
+	type CredentialUse,
+	CredentialVault,
+	type RegisteredCredentialBinding,
+} from "../../credentials/vault.ts";
 import { newId } from "../../kernel/ids.ts";
 import { fields } from "./ai/boundary.ts";
 import {
@@ -454,6 +467,59 @@ function fetchPinned(
 }
 
 /**
+ * Sends one request with the token its credential's kind hands over, for that credential as the
+ * vault holds it now. A refusal the kind throws before handing one over is returned instead.
+ */
+async function withKindToken(
+	kind: RegisteredCredentialKind,
+	vault: CredentialVault,
+	reference: string,
+	binding: RegisteredCredentialBinding,
+	signal: AbortSignal,
+	send: (bearer: string, use: CredentialUse) => Promise<HostFetchResult>,
+): Promise<HostFetchResult | CredentialRefusalFacts> {
+	let sent: Promise<HostFetchResult> | undefined;
+	let answer: HostFetchResult | undefined;
+	try {
+		const result = await kind.token(reference, binding, signal, (bearer, context) => {
+			// Read before the checks, so that no getter of the kind's runs between them and the send.
+			const { reference: named, generation, signal: lease } = context;
+			if (sent !== undefined) throw refused();
+			sent = (async () => {
+				const current = describeCredential.call(vault, reference, binding);
+				if (typeof bearer !== "string" || named !== reference || generation !== current.generation)
+					throw refused();
+				answer = await send(bearer, Object.freeze({ ...current, signal: lease }));
+				// The kind gets a copy, so it can't change the answer.
+				return HostFetchResult.parse(answer);
+			})();
+			// The kind may drop this promise, so its rejection is observed here.
+			void sent.catch(() => undefined);
+			return sent;
+		});
+		// Only what the request itself answered counts, never a value the kind made up.
+		if (answer === undefined || result !== (await sent)) throw refused();
+		return answer;
+	} catch (error) {
+		const refusal = sent === undefined ? readCredentialRefusal(error) : undefined;
+		if (refusal === undefined) throw refused();
+		return refusal;
+	}
+}
+
+function refusalAnswer({ status, code }: CredentialRefusalFacts): HostFetchResult {
+	const body = JSON.stringify({ error: { type: "broker_refused", code } });
+	return {
+		status,
+		headers: [
+			["content-type", "application/json"],
+			["x-should-retry", "false"],
+		],
+		body: { base64: Buffer.from(body).toString("base64url") },
+	};
+}
+
+/**
  * Internal native composition. Installed-generation, account and prompt authority must be
  * established by the native invocation owner before binding this to a host channel.
  */
@@ -461,10 +527,14 @@ export function createProviderHttpBroker(options: {
 	readonly registry: AiProfileRegistry;
 	readonly vault?: CredentialVault;
 	readonly networkPolicy: EgressPolicy;
+	/** A profile that one of these kinds lists takes only that kind; any other takes a provider key. */
+	readonly credentialKinds?: CredentialKindRegistry;
 }): ProviderHttpBroker {
 	const policy = captureEgressPolicy(options.networkPolicy);
 	const registry = options.registry;
 	const vault = options.vault;
+	const credentialKinds = options.credentialKinds;
+	if (credentialKinds !== undefined && !isCredentialKindRegistry(credentialKinds)) throw refused();
 	const active = new Set<AbortController>();
 	let closed = false;
 	const invoke = async (
@@ -514,9 +584,12 @@ export function createProviderHttpBroker(options: {
 				url.hostname.startsWith("[") && url.hostname.endsWith("]")
 					? url.hostname.slice(1, -1)
 					: url.hostname;
-			let keyed: Readonly<{ reference: string; binding: CredentialBinding }> | undefined;
+			// Looked up for each request, so a kind registered after construction counts from then on.
+			const registered = credentialKinds && findProfileCredentialKind(credentialKinds, profile);
+			let keyed: Readonly<{ reference: string; binding: RegisteredCredentialBinding }> | undefined;
 			if (transport.authentication === "none") {
 				if (
+					registered !== undefined ||
 					profile !== "chat-completions-v1" ||
 					transport.expectedDestination !== "local" ||
 					reference !== undefined ||
@@ -526,9 +599,10 @@ export function createProviderHttpBroker(options: {
 			} else {
 				if (vault === undefined || typeof reference !== "string" || reference.length === 0)
 					throw refused();
+				const kind = registered?.kind ?? "provider-key";
 				const selected = fields(credential, ["ownerKind", "ownerId", "kind"]);
 				if (
-					selected.kind !== "provider-key" ||
+					selected.kind !== kind ||
 					selected.ownerKind !== "provider" ||
 					!Ulid.safeParse(selected.ownerId).success
 				)
@@ -538,7 +612,7 @@ export function createProviderHttpBroker(options: {
 					binding: Object.freeze({
 						ownerKind: "provider",
 						ownerId: selected.ownerId as string,
-						kind: "provider-key",
+						kind,
 					}),
 				});
 			}
@@ -579,51 +653,62 @@ export function createProviderHttpBroker(options: {
 				);
 			}
 			if (keyed === undefined || vault === undefined) throw refused();
-			const result = await useCredential.call(
-				vault,
-				keyed.reference,
-				keyed.binding,
-				{ requestClass: "read", signal: controller.signal },
-				async (value, use) => {
-					assertNativeCurrent();
-					if (value.kind !== "provider-key") throw refused();
-					const observer = lifecycle;
-					observer?.bindCredential(vault, use, originalCallSignal);
-					const assertCurrent = (): void => {
-						const actual = describeCredential.call(vault, use.reference, use.binding);
-						if (use.signal.aborted || actual.generation !== use.generation) throw refused();
-					};
-					const observation: ResponseObservation | undefined = observer
-						? {
-								maxResponseBytes: observer.maxResponseBytes,
-								complete(status, body) {
-									assertCurrent();
-									observer.complete(status, body);
-								},
-								acknowledge() {
-									assertCurrent();
-									observer.acknowledge();
-								},
-							}
-						: undefined;
-					return fetchPinned(
-						snapshot,
-						host,
-						pin,
-						policy,
-						value.key,
-						AbortSignal.any([
-							controller.signal,
-							use.signal,
-							...(observer ? [observer.signal] : []),
-						]),
-						assertNativeCurrent,
-						delivery,
-						observation,
-					);
-				},
+			const send = (key: string, use: CredentialUse): Promise<HostFetchResult> => {
+				assertNativeCurrent();
+				const observer = lifecycle;
+				observer?.bindCredential(vault, use, originalCallSignal);
+				const assertCurrent = (): void => {
+					const actual = describeCredential.call(vault, use.reference, use.binding);
+					if (use.signal.aborted || actual.generation !== use.generation) throw refused();
+				};
+				const observation: ResponseObservation | undefined = observer
+					? {
+							maxResponseBytes: observer.maxResponseBytes,
+							complete(status, body) {
+								assertCurrent();
+								observer.complete(status, body);
+							},
+							acknowledge() {
+								assertCurrent();
+								observer.acknowledge();
+							},
+						}
+					: undefined;
+				return fetchPinned(
+					snapshot,
+					host,
+					pin,
+					policy,
+					key,
+					AbortSignal.any([controller.signal, use.signal, ...(observer ? [observer.signal] : [])]),
+					assertNativeCurrent,
+					delivery,
+					observation,
+				);
+			};
+			if (registered === undefined) {
+				const result = await useCredential.call(
+					vault,
+					keyed.reference,
+					keyed.binding,
+					{ requestClass: "read", signal: controller.signal },
+					async (value, use) => {
+						if (value.kind !== "provider-key") throw refused();
+						return send(value.key, use);
+					},
+				);
+				return HostFetchResult.parse(result);
+			}
+			const answer = await untilAbort(
+				withKindToken(registered, vault, keyed.reference, keyed.binding, controller.signal, send),
+				controller.signal,
 			);
-			return HostFetchResult.parse(result);
+			if ("code" in answer) {
+				assertNativeCurrent();
+				lifecycle?.fail();
+				return refusalAnswer(answer);
+			}
+			return HostFetchResult.parse(answer);
 		} catch {
 			if (lifecycle) lifecycle.fail();
 			else failAiRequestCapture(binding);
@@ -652,7 +737,7 @@ export function createProviderHttpBroker(options: {
 			const completion = (async () => {
 				try {
 					if (typeof sink !== "function") throw refused();
-					await invoke(
+					const result = await invoke(
 						profile,
 						candidate,
 						binding,
@@ -663,6 +748,8 @@ export function createProviderHttpBroker(options: {
 						{ streamId: newId(), started, sink, open: resolveResponse },
 						signal,
 					);
+					// Changes nothing once a stream is open; a refused token's answer has no stream.
+					resolveResponse(result);
 				} catch {
 					failAiRequestCapture(binding);
 					rejectResponse(refused());

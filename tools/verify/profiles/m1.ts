@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { withoutReservedTests } from "../../../reserved-tests.ts";
 import type { LockHolder } from "../../../spikes/kit/lock.ts";
 import {
 	fromExitCode,
@@ -90,29 +91,32 @@ export async function checkPrerequisites(
 	return checks;
 }
 
-const prerequisites: Step = {
+const prerequisites = (label: string, extra: Gate["prerequisite"]): Step => ({
 	name: "prerequisites",
 	order: 0,
 	profiles: [],
 	async run(ctx) {
 		const checks = await checkPrerequisites(ctx.root, ctx.capture, ctx.env);
+		if (extra !== undefined) checks.push(await extra(ctx));
 		const width = Math.max(...checks.map((check) => check.name.length));
-		console.log("verify:m1: prerequisites");
+		console.log(`${label}: prerequisites`);
 		for (const { state, name, detail } of checks) {
 			console.log(`  ${state.padEnd(7)}  ${name.padEnd(width)}  ${detail}`);
 		}
 		const missing = checks.filter((check) => check.state === "missing").map((check) => check.name);
 		if (missing.length === 0) return { status: "passed" };
-		console.log("verify:m1: the other steps are skipped; fix the missing prerequisites and rerun");
+		console.log(`${label}: the other steps are skipped; fix the missing prerequisites and rerun`);
 		return { status: "failed", reason: `missing ${missing.join(", ")}` };
 	},
-};
+});
 
 export interface BenchWait {
 	// The kit's machine-wide lock file, unless a test passes its own.
 	readonly path?: string;
 	readonly timeoutMs?: number;
 	readonly pollMs?: number;
+	// Names the waiting gate in the lock file and the output; verify:m1 by default.
+	readonly label?: string;
 }
 
 const span = (ms: number): string =>
@@ -132,9 +136,10 @@ function currentHolder(file: string): LockHolder | null {
 	}
 }
 
-// M0's benchmarks hold the kit's bench lock and need an idle machine, so a heavy M1 run starts only
-// once the lock is free; it takes the lock without the idle check and lets it go at once.
+// M0's benchmarks hold the kit's bench lock and need an idle machine, so a heavy gate run starts
+// only once the lock is free; it takes the lock without the idle check and lets it go at once.
 export function benchLockWait(options: BenchWait = {}): Step {
+	const label = options.label ?? "verify:m1";
 	const timeoutMs = options.timeoutMs ?? 600_000;
 	return {
 		name: "bench-lock",
@@ -146,20 +151,20 @@ export function benchLockWait(options: BenchWait = {}): Step {
 			try {
 				const lock = await kit.acquireBenchLock({
 					path: file,
-					label: "verify:m1",
+					label,
 					timeoutMs,
 					pollMs: options.pollMs,
 					idle: false,
 					onWait: (holder) => {
 						const whom = holderOf(holder);
 						console.log(
-							`verify:m1: waiting up to ${span(timeoutMs)} for ${whom} to release ${file}`,
+							`${label}: waiting up to ${span(timeoutMs)} for ${whom} to release ${file}`,
 						);
 					},
 				});
 				lock.release();
 				const waited = lock.waitedMs >= 1000 ? ` after ${span(lock.waitedMs)}` : "";
-				console.log(`verify:m1: the bench lock is free${waited}`);
+				console.log(`${label}: the bench lock is free${waited}`);
 				return { status: "passed" };
 			} catch (error) {
 				if ((error as { code?: unknown }).code !== "machine-busy") throw error;
@@ -171,15 +176,23 @@ export function benchLockWait(options: BenchWait = {}): Step {
 	};
 }
 
+// The heavy tier's turbo filters (without --filter=) for the folders that exist: turbo refuses a path
+// filter whose folder doesn't exist. verify hands them to every step as ctx.heavyFilters, so the
+// reserved step proves the reserved suites of the same selection.
+export function heavyFilters(root: string): string[] {
+	return ["packages/*", "plugins/*", "tools/verify"]
+		.filter((glob) => existsSync(path.join(root, glob.replace(/\/\*$/, ""))))
+		.map((glob) => `./${glob}`);
+}
+
 export const heavy: Step = {
 	name: "test:heavy",
 	order: 45,
 	profiles: [],
 	async run(ctx) {
-		// turbo refuses a path filter whose folder doesn't exist.
-		const filters = ["packages/*", "plugins/*", "tools/verify"]
-			.filter((glob) => existsSync(path.join(ctx.root, glob.replace(/\/\*$/, ""))))
-			.map((glob) => `--filter=./${glob}`);
+		const filters = (ctx.heavyFilters ?? heavyFilters(ctx.root)).map(
+			(filter) => `--filter=${filter}`,
+		);
 		const args = [
 			"run",
 			"test:heavy",
@@ -188,18 +201,30 @@ export const heavy: Step = {
 			"--concurrency=1",
 			"--continue=dependencies-successful",
 		];
-		return fromExitCode(await ctx.turbo(args, { env: { DRAFTYAK_STRICT_SKIPS: "1" } }));
+		// Without DRAFTYAK_RESERVED_TESTS: the reserved step runs those suites on its own.
+		const env = { DRAFTYAK_STRICT_SKIPS: "1", ...withoutReservedTests(ctx.env) };
+		return fromExitCode(await ctx.turbo(args, { env }));
 	},
 };
+
+export interface Gate {
+	readonly name: string;
+	readonly description: string;
+	// The step that runs the milestone's heavy suites.
+	readonly suites: Step;
+	// What they need besides the tools checkPrerequisites looks for.
+	readonly prerequisite?: (ctx: StepContext) => Promise<Check>;
+}
 
 // The prerequisites and the bench-lock wait run first. The wait runs again right before the rust
 // step and the heavy tests, as an M0 benchmark may have started since. When a check fails, every
 // later step is skipped. A test passes its own lock file and timeout.
-export function m1Profile(wait: BenchWait = {}): Profile {
+export function gateProfile(gate: Gate, wait: BenchWait = {}): Profile {
+	const { name, description, suites } = gate;
+	const label = `verify:${name}`;
 	return {
-		name: "m1",
-		description:
-			"pnpm verify:m1: prerequisites, the default steps, heavy tests with strict skips, pnpm adr; it waits for the bench lock first and before the rust step and the heavy tests",
+		name,
+		description,
 		select(steps) {
 			let blocked: string | undefined;
 			const skipped = (): Promise<StepOutcome> =>
@@ -223,20 +248,28 @@ export function m1Profile(wait: BenchWait = {}): Profile {
 				run: (ctx) => (blocked === undefined ? step.run(ctx) : skipped()),
 			});
 			const lockWait = (order: number): Step =>
-				blocking({ ...benchLockWait(wait), order }, "the bench lock is held");
+				blocking({ ...benchLockWait({ label, ...wait }), order }, "the bench lock is held");
 			const adr = steps.filter((step) => step.name === "adr");
 			const chosen = [
-				...new Set([...stepsFor("default", steps), ...stepsFor("m1", steps), ...adr]),
+				...new Set([...stepsFor("default", steps), ...stepsFor(name, steps), ...adr]),
 			];
 			const ordered = [
 				...chosen.map(gated),
-				gated(heavy),
+				gated(suites),
 				lockWait(rustStep.order - 0.5),
-				lockWait(heavy.order - 0.5),
+				lockWait(suites.order - 0.5),
 			].toSorted((a, b) => a.order - b.order || a.name.localeCompare(b.name));
-			return [blocking(prerequisites, "prerequisites missing"), lockWait(1), ...ordered];
+			const check = prerequisites(label, gate.prerequisite);
+			return [blocking(check, "prerequisites missing"), lockWait(1), ...ordered];
 		},
+		heavyFilters,
 	};
+}
+
+export function m1Profile(wait: BenchWait = {}): Profile {
+	const description =
+		"pnpm verify:m1: prerequisites, the default steps, heavy tests with strict skips, pnpm adr; it waits for the bench lock first and before the rust step and the heavy tests";
+	return gateProfile({ name: "m1", description, suites: heavy }, wait);
 }
 
 export const profile: Profile = m1Profile();

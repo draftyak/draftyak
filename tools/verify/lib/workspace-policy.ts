@@ -30,6 +30,128 @@ export function approvedWorkspace(text: string): boolean {
 	);
 }
 
+// The pnpm the root manifest pins (ADR 0001): Corepack and pnpm start the package manager it names.
+// A bump edits it with the root manifest.
+export const APPROVED_PACKAGE_MANAGER = "pnpm@11.28.6";
+
+const KEY_END = /\s*:/y;
+
+// Whether a JSON text holds a key twice in one object, once JSON decodes its escapes: JSON.parse
+// keeps the last value, and another reader could take the first. Each string followed by a colon is
+// a key of the innermost object around it; a key that doesn't decode counts as repeated.
+export function repeatedKey(text: string): boolean {
+	const objects: (Set<string> | null)[] = [];
+	for (let at = 0; at < text.length; ) {
+		const char = text[at];
+		if (char !== '"') {
+			if (char === "{") objects.push(new Set());
+			else if (char === "[") objects.push(null);
+			else if (char === "}" || char === "]") objects.pop();
+			at++;
+			continue;
+		}
+		let end = at + 1;
+		while (end < text.length && text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
+		const raw = text.slice(at, end + 1);
+		at = end + 1;
+		KEY_END.lastIndex = at;
+		const keys = objects.at(-1);
+		if (keys === undefined || keys === null || !KEY_END.test(text)) continue;
+		let key: unknown;
+		try {
+			key = JSON.parse(raw);
+		} catch {
+			return true;
+		}
+		if (typeof key !== "string" || keys.has(key)) return true;
+		keys.add(key);
+	}
+	return false;
+}
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
+// Whether a root manifest's text pins the approved pnpm once: a JSON object with no key twice in any
+// object, whose packageManager is exactly APPROVED_PACKAGE_MANAGER, and whose devEngines is absent
+// or holds only a packageManager that names the same pnpm by name and version alone.
+export function approvedManager(text: string): boolean {
+	let manifest: unknown;
+	try {
+		manifest = JSON.parse(text);
+	} catch {
+		return false;
+	}
+	if (!isRecord(manifest) || repeatedKey(text)) return false;
+	if (manifest.packageManager !== APPROVED_PACKAGE_MANAGER) return false;
+	if (!Object.hasOwn(manifest, "devEngines")) return true;
+	const engines = manifest.devEngines;
+	if (!isRecord(engines) || Object.keys(engines).join(",") !== "packageManager") return false;
+	const pinned = engines.packageManager;
+	const [name, version] = APPROVED_PACKAGE_MANAGER.split("@");
+	return (
+		isRecord(pinned) &&
+		Object.keys(pinned).toSorted().join(",") === "name,version" &&
+		pinned.name === name &&
+		pinned.version === version
+	);
+}
+
+// The spike-import check: no module outside spikes/ imports spike code, by a @draftyak/spike- name
+// or by a path into spikes/. It reads these module files, outside node_modules and dist folders.
+// Default runs check apps/, packages/ and plugins/ without their reserved files, and the opted-in
+// proof checks those (lib/proof.ts).
+export const SPIKE_IMPORT_EXTENSIONS: readonly string[] = Object.freeze([
+	"ts",
+	"tsx",
+	"mts",
+	"cts",
+	"js",
+	"jsx",
+	"mjs",
+	"cjs",
+]);
+export const SPIKE_IMPORT_SKIPS: readonly string[] = Object.freeze(["node_modules", "dist"]);
+const SPIKE_IMPORT = /(?:from|import|require)\s*\(?\s*["'](?:@draftyak\/spike-|[^"']*\bspikes\/)/;
+const SPIKE_IMPORT_FILE = new RegExp(`\\.(?:${SPIKE_IMPORT_EXTENSIONS.join("|")})$`);
+
+export function importsSpikeCode(text: string): boolean {
+	return SPIKE_IMPORT.test(text);
+}
+
+// Whether the check reads this path (/ separators): a module file outside node_modules and dist.
+export function spikeImportChecked(file: string): boolean {
+	const folders = file.split("/").slice(0, -1);
+	return (
+		SPIKE_IMPORT_FILE.test(file) && !folders.some((folder) => SPIKE_IMPORT_SKIPS.includes(folder))
+	);
+}
+
+// The manifest rules: every dependency exact, every package private, and none outside spikes/ on
+// spike code. Default runs check them without the reserved packages, whose manifests they never read
+// (tools/verify/test/workspace-policy.test.ts), and the opted-in proof checks those (lib/proof.ts).
+// An exact version, an exact npm: alias, or a workspace package.
+export function exactSpec(spec: string): boolean {
+	return (
+		spec.startsWith("workspace:") ||
+		/^(?:npm:(?:@[\w.-]+\/)?[\w.-]+@)?\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(spec)
+	);
+}
+
+// By name, through a workspace: or npm: alias, or by a path into spikes/.
+export function onSpike([name, spec]: readonly [string, string]): boolean {
+	return (
+		name.startsWith("@draftyak/spike-") ||
+		spec.includes("@draftyak/spike-") ||
+		/(?:^|[:/])spikes\//.test(spec)
+	);
+}
+
+// A package.json in a folder of vendored code, fixtures, vectors or templates, which needn't be private.
+export function flagExempt(file: string): boolean {
+	return /(?:^|\/)(?:vendor|fixtures|vectors|templates?)\//.test(file);
+}
+
 interface Kind {
 	isDirectory(): boolean;
 	isSymbolicLink(): boolean;
