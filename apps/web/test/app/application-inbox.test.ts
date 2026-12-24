@@ -1,5 +1,6 @@
 import { EventFrame } from "@draftyak/protocol/device-api";
 import { CurrentDraft } from "@draftyak/protocol/draft-read";
+import type { Draft } from "@draftyak/protocol/entities/draft";
 import type { OutboxItem } from "@draftyak/protocol/entities/outbox";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -172,7 +173,9 @@ const field = () => screen.getByLabelText<HTMLTextAreaElement>("Draft body");
 const question = () => document.querySelector("dialog[open]");
 const alerts = () => screen.queryAllByRole("alert").map(({ textContent }) => textContent);
 const leftText = (reply: number) =>
-	screen.queryByLabelText<HTMLTextAreaElement>(`Your unsaved text for Re: Subject ${reply}`);
+	screen.queryByLabelText<HTMLTextAreaElement>(
+		new RegExp(`^Your unsaved text for Re: Subject ${reply}\\b`),
+	);
 /** True when the browser would ask before it closes the window. */
 function holdsWindow(): boolean {
 	const attempt = new Event("beforeunload", { cancelable: true });
@@ -330,29 +333,63 @@ describe("the inbox of the application", () => {
 		expect(document.activeElement).toBe(screen.getByRole("region", { name: "Reply draft" }));
 	});
 
-	it("puts the cursor into the other draft of the conversation once that is there", async () => {
-		await open();
-		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
-		await openReply();
+	/** Conversation 11 gets a newer open draft. Its first one takes this state, or is gone. */
+	async function beginNewerReply(state: Draft["state"] | "gone"): Promise<void> {
 		const { mail } = hub;
-		const { draft, revision } = CurrentDraft.parse(
+		const first = CurrentDraft.parse(
 			await mail.answer(new Request(`${ORIGIN}${DRAFTS}/${id(411)}`)),
 		);
-		const content = { ...revision.content, body: "A newer reply" };
+		const content = { ...first.revision.content, body: "A newer reply" };
 		const newer = {
-			draft: { ...draft, id: id(511) },
-			revision: { ...revision, draftId: id(511), content },
+			draft: { ...first.draft, id: id(511) },
+			revision: { ...first.revision, draftId: id(511), content },
 		};
+		const known = state === "gone" ? [] : [{ ...first, draft: { ...first.draft, state } }];
+		const all = [newer, ...known];
 		hub.mail = {
 			...mail,
 			async answer(request) {
 				const { pathname } = new URL(request.url);
-				if (pathname === `${DRAFTS}/${newer.draft.id}`) return newer;
-				return pathname === DRAFTS
-					? { conversationId: id(11), drafts: [newer.draft, draft] }
-					: mail.answer(request);
+				if (pathname === DRAFTS)
+					return { conversationId: id(11), drafts: all.map(({ draft }) => draft) };
+				return (
+					all.find(({ draft }) => pathname === `${DRAFTS}/${draft.id}`) ?? mail.answer(request)
+				);
 			},
 		};
+	}
+
+	it.each(["sent", "discarded"] as const)(
+		"keeps a reply that was %s elsewhere until the owner leaves it",
+		async (state) => {
+			await open();
+			act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+			await openReply();
+			await beginNewerReply(state);
+			await event("DYTEST-2");
+			expect(field().value).toBe("Reply 11");
+			expect(screen.getByText(`This draft is ${state} and accepts no new revisions.`)).toBeTruthy();
+			await press("Open the other draft");
+			expect(field().value).toBe("A newer reply");
+		},
+	);
+
+	it("keeps the keyboard at the reply when another one takes the place of a gone one", async () => {
+		await open();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await openReply();
+		field().focus();
+		await beginNewerReply("gone");
+		await event("DYTEST-2");
+		expect(field().value).toBe("A newer reply");
+		expect(document.activeElement).toBe(screen.getByRole("region", { name: "Reply draft" }));
+	});
+
+	it("puts the cursor into the other draft of the conversation once that is there", async () => {
+		await open();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await openReply();
+		await beginNewerReply("open");
 		await event("DYTEST-2");
 		hub.hold = /drafts\?/;
 		screen.getByRole("button", { name: "Open the other draft" }).focus();
@@ -633,7 +670,15 @@ describe("text whose reply left the screen", () => {
 	const gone =
 		"The account of this reply is gone, so your text can't be saved there any more. Copy it if you still need it.";
 	const closed =
-		"This reply was closed before your text was saved. Open its conversation again to go on with it, or copy it from here.";
+		"This text isn't saved yet. Go back to its reply to save it, or copy it from here.";
+	const lost = "Your text isn't saved. If you drop it, it's lost.";
+	const drops = () => screen.queryAllByRole<HTMLButtonElement>("button", { name: /^Drop / });
+	/** The nth click in a row at the place of this button. */
+	async function click(button: HTMLElement | undefined, detail: number): Promise<void> {
+		if (button === undefined) throw new Error("DYTEST missing button");
+		fireEvent.click(button, { detail });
+		await settle();
+	}
 	async function loseAccounts(...left: number[]): Promise<void> {
 		hub.accounts = left;
 		await event(`DYTEST-${10 - left.length}`);
@@ -653,15 +698,27 @@ describe("text whose reply left the screen", () => {
 		await view("Settings");
 		expect(leftText(11)?.value).toBe("My reply");
 		expect(holdsWindow()).toBe(true);
-		screen.getByRole("button", { name: "Drop this text" }).focus();
+		const drop = screen.getByRole("button", { name: "Drop this text" });
+		drop.focus();
 		await press("Drop this text");
+		expect(alerts()).toEqual([gone, lost]);
+		expect(leftText(11)?.value).toBe("My reply");
+		// The key that opened the question answers it with keeping the text.
+		expect(document.activeElement).toBe(drop);
+		expect(drop.textContent).toBe("Keep my text");
+		await press("Keep my text");
+		expect(alerts()).toEqual([gone]);
+		expect([leftText(11)?.value, drops().length]).toEqual(["My reply", 1]);
+		await press("Drop this text");
+		screen.getByRole("button", { name: "Drop my text" }).focus();
+		await press("Drop my text");
 		expect(leftText(11)).toBeNull();
 		expect(holdsWindow()).toBe(false);
 		expect(document.activeElement?.className).toBe("application");
 		expect(hub.saves).toEqual([]);
 	});
 
-	it("is listed for every reply, and the keyboard goes on with the next one", async () => {
+	async function leaveTwo(): Promise<void> {
 		await open();
 		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
 		await openReply();
@@ -670,18 +727,88 @@ describe("text whose reply left the screen", () => {
 		await chooseAccount(/second/);
 		await press(/Subject 21/, "Conversations");
 		await write("Another reply");
-		const inbox = screen.getByRole("button", { name: "Inbox" });
-		inbox.focus();
+		screen.getByRole("button", { name: "Inbox" }).focus();
 		await loseAccounts();
+	}
+
+	it("is listed for every reply, and the keyboard goes on with the next one", async () => {
+		await leaveTwo();
 		expect(alerts()).toEqual([gone, gone]);
-		expect(document.activeElement).toBe(inbox);
-		const [first] = screen.getAllByRole("button", { name: "Drop this text" });
-		first?.focus();
-		if (first !== undefined) fireEvent.click(first);
-		await settle();
+		expect(document.activeElement?.textContent).toBe("Inbox");
+		await click(drops()[0], 0);
+		const drop = screen.getByRole("button", { name: "Drop my text" });
+		drop.focus();
+		await click(drop, 0);
 		expect([leftText(11), leftText(21)?.value]).toEqual([null, "Another reply"]);
 		expect(document.activeElement).toBe(leftText(21));
 		expect(holdsWindow()).toBe(true);
+	});
+
+	it("isn't dropped by a double click, neither the text itself nor the next one", async () => {
+		await leaveTwo();
+		await click(drops()[0], 1);
+		for (const button of screen.getAllByRole("button", { name: /my text$/ }))
+			await click(button, 2);
+		expect([leftText(11)?.value, leftText(21)?.value]).toEqual(["My reply", "Another reply"]);
+		expect(alerts()).toEqual([gone, lost, gone]);
+		await click(screen.getByRole("button", { name: "Drop my text" }), 1);
+		await click(drops()[0], 2);
+		expect(leftText(11)).toBeNull();
+		expect(alerts()).toEqual([gone]);
+	});
+
+	it("names its account, also at its buttons", async () => {
+		await leaveTwo();
+		const names = [
+			"Your unsaved text for Re: Subject 11, account first",
+			"Your unsaved text for Re: Subject 21, account second",
+		];
+		expect(names.map((name) => screen.getByLabelText<HTMLTextAreaElement>(name).value)).toEqual([
+			"My reply",
+			"Another reply",
+		]);
+		await click(drops()[0], 0);
+		const described = screen
+			.getAllByRole("button", { name: /^(Drop|Keep) / })
+			.map((button) => document.getElementById(button.getAttribute("aria-describedby") ?? ""));
+		expect(described.map((label) => label?.textContent)).toEqual([names[0], names[0], names[1]]);
+	});
+
+	it("gets the keyboard from the question that the lost account takes away", async () => {
+		await open();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await openReply();
+		await write("My reply");
+		await press(/^Subject 12Email/, "Conversations");
+		expect(question()).not.toBeNull();
+		screen.getByRole("button", { name: "Stay and keep my text" }).focus();
+		await loseAccounts(2);
+		expect(question()).toBeNull();
+		expect(leftText(11)?.value).toBe("My reply");
+		expect(document.activeElement).toBe(leftText(11));
+	});
+
+	it("is listed while its conversation can't be shown, and then nothing asks", async () => {
+		await open();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await openReply();
+		await write("My reply");
+		field().focus();
+		hub.unknown = /conversations|drafts/;
+		hub.failing = /accounts$/;
+		await event("DYTEST-2");
+		expect(screen.queryByLabelText("Draft body")).toBeNull();
+		expect(alerts()).toEqual(expect.arrayContaining([closed, "Conversations unavailable"]));
+		expect(leftText(11)?.value).toBe("My reply");
+		expect(document.activeElement?.textContent).toBe("firstEmail");
+		await chooseAccount(/second/);
+		expect(question()).toBeNull();
+		expect(leftText(11)?.value).toBe("My reply");
+		hub.unknown = undefined;
+		hub.failing = undefined;
+		await openReply();
+		expect(field().value).toBe("My reply");
+		expect(leftText(11)).toBeNull();
 	});
 
 	it("blocks nothing when a key comes in the moment of leaving, and comes back", async () => {
@@ -694,6 +821,7 @@ describe("text whose reply left the screen", () => {
 		await settle();
 		expect(shownView()).toBe("Settings");
 		expect(holdsWindow()).toBe(true);
+		expect([alerts(), leftText(11)?.value]).toEqual([[closed], "A late key"]);
 		await view("Review");
 		expect(shownView()).toBe("Review");
 		act(() => {
@@ -702,7 +830,27 @@ describe("text whose reply left the screen", () => {
 		await waitFor(() => expect(shownView()).toBe("Settings"));
 		await view("Inbox");
 		expect(field().value).toBe("A late key");
-		expect(question()).toBeNull();
+		expect([question(), leftText(11)]).toEqual([null, null]);
+	});
+
+	it("blocks nothing at an address without a view", async () => {
+		await open();
+		await openReply();
+		await act(async () => {
+			const left = new Promise((done) => {
+				window.addEventListener("hashchange", done, { once: true });
+			});
+			window.location.hash = "#/nowhere";
+			await left;
+			fireEvent.change(field(), { target: { value: "A late key" } });
+		});
+		await settle();
+		expect(screen.getByText("View unavailable.")).toBeTruthy();
+		expect(leftText(11)?.value).toBe("A late key");
+		await view("Settings");
+		expect(shownView()).toBe("Settings");
+		await view("Inbox");
+		expect(field().value).toBe("A late key");
 	});
 
 	it("can be gone on with after another account was chosen elsewhere", async () => {

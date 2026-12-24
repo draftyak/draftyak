@@ -7,6 +7,7 @@ import {
 	type RefObject,
 	useEffect,
 	useId,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -145,10 +146,9 @@ function Editor({
 	const headingId = useId();
 	const sourceHeading = useId();
 	const [own, setState] = useState<BufferState>(() => buffer(view.current));
-	const hosted = useSyncExternalStore(
-		host?.editor.subscribe ?? noStore,
-		host?.editor.getSnapshot ?? noText,
-	);
+	const editor = host?.editor;
+	const hosted = useSyncExternalStore(editor?.subscribe ?? noStore, editor?.getSnapshot ?? noText);
+	useLayoutEffect(() => editor?.mount(), [editor]);
 	const state =
 		hosted === undefined
 			? own

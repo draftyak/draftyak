@@ -166,8 +166,27 @@ test("keeps an unsaved reply in reach when its account goes away", async ({ page
 	await pressTab(page);
 	await expect(page.getByRole("button", { name: "Drop this text" })).toBeFocused();
 	await page.keyboard.press("Enter");
+	await expect(page.getByRole("button", { name: "Keep my text" })).toBeFocused();
+	await expect(text).toHaveValue("Not saved yet");
+	await accessible(page);
+	await pressTab(page);
+	await page.keyboard.press("Enter");
 	await expect(text).toBeHidden();
 	await expect(page.locator(".application")).toBeFocused();
+});
+
+test("hands the keyboard from an open question to the text that it was about", async ({ page }) => {
+	await open(page);
+	await expect(page.getByText("Live updates current.")).toBeVisible();
+	await account(page, /^first/).press("Enter");
+	await conversation(page, /^Subject 11/).press("Enter");
+	await page.getByLabel("Draft body").fill("Not saved yet");
+	// This button goes away with the account, so the closed question can't give the keyboard back.
+	await conversation(page, /^Subject 12/).press("Enter");
+	await expect(page.getByRole("dialog")).toBeVisible();
+	await page.evaluate(() => window.hubForTest.loseAccount(1));
+	await expect(page.getByRole("dialog")).toBeHidden();
+	await expect(page.getByLabel("Your unsaved text for Re: Subject 11")).toBeFocused();
 });
 
 test("comes back to the place in the list where the inbox was left", async ({ page }) => {

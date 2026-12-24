@@ -290,8 +290,10 @@ describe("the reply slot", () => {
 		write("My text");
 		rerender(view(true));
 		expect(screen.queryByRole("textbox", { name: "Draft body" })).toBeNull();
+		expect(ready(h).left).toMatchObject([{ body: "My text" }]);
 		rerender(view(false));
 		expect(field().value).toBe("My text");
+		expect(ready(h).left).toEqual([]);
 		expect(button("Save draft").disabled).toBe(false);
 	});
 });
