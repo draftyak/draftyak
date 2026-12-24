@@ -8,10 +8,9 @@ import {
 } from "./propose.ts";
 import { refuseProposal } from "./propose-errors.ts";
 import { type PreclaimTarget, SchedulerError } from "./scheduler-ports.ts";
-import type { SendWindowMs } from "./scheduler-rules.ts";
+import type { AccountModeView, SendWindowMs } from "./scheduler-rules.ts";
 
 const PAGE_SIZE = 50;
-const MAX_DUE = 100;
 // An account can have 100 scheduled items, and nobody approves another 100 at once.
 const MAX_WAITING = 200;
 
@@ -29,6 +28,8 @@ export interface NativeOutboxDueItem {
 	readonly outboxId: string;
 	readonly accountId: string;
 	readonly accountGeneration: number;
+	/** For the rule before the claim, which cancels or holds the item unless this is "full". */
+	readonly accountMode: AccountModeView;
 	/** The claim refuses unless the item still has this version. */
 	readonly version: number;
 	readonly state: "APPROVED" | "SCHEDULED";
@@ -109,6 +110,11 @@ function preclaim(record: NativeProposalRecord): NativeOutboxDueItem["preclaim"]
 		}),
 	});
 }
+/** Read-only is the owner's decision. A pause or a lost credential can be over soon. */
+function modeOf({ mode, status }: AccountRecord["account"]): AccountModeView {
+	if (mode === "read_only") return "read_only";
+	return status === "active" ? "full" : "unavailable";
+}
 function dueItem(
 	{ record, version }: { readonly record: NativeProposalRecord; readonly version: number },
 	{ account, generation }: AccountRecord,
@@ -127,6 +133,7 @@ function dueItem(
 		outboxId: record.id,
 		accountId: account.id,
 		accountGeneration: generation,
+		accountMode: modeOf(account),
 		version,
 		state,
 		scheduleKind: schedule.kind,
@@ -146,8 +153,9 @@ function waiting(view: NativeOutboxView, account: AccountRecord): NativeOutboxDu
 
 /**
  * The items of one account whose window begins at `until` or earlier, by the start of the window
- * and then by id. An account that may not send now has none. An item whose window is over stays in
- * the page until the sweep of missed items ends it.
+ * and then by id. An item whose window is over stays in the page until the sweep of missed items
+ * ends it. Items of an account that can't send now are here too, because the rule before the claim
+ * has to cancel or hold them. An account that is being disconnected has none.
  */
 export function readNativeOutboxDuePage(
 	target: unknown,
@@ -162,7 +170,6 @@ export function readNativeOutboxDuePage(
 		const account = view.account(wanted);
 		return account ? waiting(view, account).filter(({ window }) => window.notBefore <= end) : [];
 	});
-	if (due.length > MAX_DUE) throw new SchedulerError("SCHEDULE_LIMIT");
 	const rest = due
 		.sort((a, b) => order(place(a), place(b)))
 		.filter((item) => from === null || order(place(item), from) > 0);
