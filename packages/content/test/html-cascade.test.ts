@@ -493,6 +493,48 @@ const cases: { label: string; css?: string; parent?: string; child?: string; hid
 		css: ".child{line-height:0}.child{font:var(--missing,revert-rule)}",
 		hidden: true,
 	},
+	{
+		label: "rule rollback after a shorthand restores a zero line height",
+		css: ".child{line-height:0}.child{font:14px serif;font:revert-rule}",
+		hidden: true,
+	},
+	{
+		label: "line height rule rollback restores a zero line height",
+		css: ".child{line-height:0}.child{font:14px serif;line-height:revert-rule}",
+		hidden: true,
+	},
+	{
+		label: "substituted rule rollback after a shorthand restores a zero line height",
+		css: ".child{line-height:0}.child{font:14px serif;font:var(--missing,revert-rule)}",
+		hidden: true,
+	},
+	{
+		label: "rule rollback before a font size restores a zero line height",
+		css: ".child{line-height:0}.child{font:var(--missing,revert-rule);font-size:14px}",
+		hidden: true,
+	},
+	{
+		label: "rule rollback of all properties restores a zero line height",
+		css: ".child{line-height:0}.child{font:14px serif;all:revert-rule}",
+		hidden: true,
+	},
+	{
+		label: "inline rule rollback restores a zero line height",
+		css: ".child{line-height:0}",
+		child: "font:14px serif;font:revert-rule",
+		hidden: true,
+	},
+	{
+		label: "inline layer rollback retains an unlayered zero line height",
+		css: ".child{line-height:0}",
+		child: "font:revert-layer",
+		hidden: true,
+	},
+	{
+		label: "registered initial size retains a zero line height",
+		css: '@property --size{syntax:"<length>";inherits:false;initial-value:0px}.child{line-height:0;font:var(--size) serif}',
+		hidden: true,
+	},
 ];
 
 it.each(cases)(

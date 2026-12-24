@@ -202,6 +202,7 @@ describe("reviewed static email CSS", () => {
 		"display:none;display:block",
 		"font-size:0;font-size:14px",
 		"font:0/0 a;font:14px serif",
+		"font-size:0;font:calc(14px * progress(5, 0, 10)) serif",
 		"color:white;color:black",
 	])("keeps a valid visible overriding declaration in %s", (style) => {
 		expect(cleanHtml(`<span style='${style}'>Visible</span>`).text).toBe("Visible");
@@ -217,6 +218,14 @@ describe("reviewed static email CSS", () => {
 		"line-height:0;font:oblique .25turn 14px serif",
 		"line-height:0;font:oblique calc(91deg) 14px serif",
 		"line-height:0;font:calc(14px * sibling-index()) serif",
+		"line-height:0;font:clamp(14px, 2vw, 20px)/1.5 serif",
+		"line-height:0;font:calc(1em + 2px) serif",
+		"line-height:0;font:90%/1.4 serif",
+		"line-height:0;font:larger serif",
+		"line-height:0;font:medium serif",
+		"line-height:0;font:caption",
+		"line-height:0;font:inherit",
+		"line-height:0;font:var(--missing)",
 		"line-height:0;font:var(--body);--body:14px serif",
 		"line-height:0;font:var(--body);--body:0",
 	])("lets the later font shorthand supersede line height in %s", (style) => {
@@ -254,6 +263,46 @@ describe("reviewed static email CSS", () => {
 		"-apple-system-body",
 		"env(size 0)",
 	])("retains a zero line height that one browser keeps over font:%s", expectZeroLineHeight);
+	it.each([
+		"env(x, 0px) serif",
+		"env(safe-area-inset-top) serif",
+		"attr(data-x px, 0px) serif",
+		"calc(1rem - 16px) serif",
+		"calc(1em - 16px) serif",
+		"calc(14px * (sibling-index() - 1)) serif",
+		"0.01px serif",
+		"1e39px serif",
+		"var(--size) serif;--size:env(x, 0px)",
+		"var(--font);--font:0 a initial",
+		"14px serif;font:env(x, 0px) serif",
+		"14px serif;font:0 a initial",
+		"14px serif;font-size:if(else: 0px)",
+		"14px serif;font-size:var(--size);--size:random(0px, 0px)",
+	])("retains a zero line height under the uncertain size of font:%s", expectZeroLineHeight);
+	it.each([
+		"14px/calc(1 * progress(1, 0, 2)) serif",
+		"var(--font);--font:14px/calc(1 * progress(1, 0, 2)) serif",
+		"14px serif;font:--size() serif",
+	])("retains a zero line height under an unevaluated function in font:%s", expectZeroLineHeight);
+	it.each([
+		["14px serif", "SampleVisible", 0],
+		["1em serif", "Visible", 6],
+		["var(--font);--font:14px/-1 serif", "Visible", 6],
+		["var(--font);--font:oblique 95grad 14px serif", "Visible", 6],
+	])("reads line-height:0 and font:%s under a parent of uncertain size", (font, text, hidden) => {
+		const result = cleanHtml(
+			`<span style='font-size:env(x, 0px)'><b style='line-height:0;font:${font}'>Sample</b></span>Visible`,
+		);
+		expect(result.text).toBe(text);
+		expect(result.removals.hidden).toBe(hidden);
+	});
+	it("inherits the smaller size where one browser drops the parent's font", () => {
+		const result = cleanHtml(
+			"<span style='font-size:0.5px;font:oblique 1turn 14px serif'><b style='line-height:0;font:1em serif'>Sample</b></span>Visible",
+		);
+		expect(result.text).toBe("Visible");
+		expect(result.removals.hidden).toBe(6);
+	});
 	it.each([
 		["0/-1 serif", "Visible", 0],
 		["oblique 91deg 0px serif", "Visible", 0],

@@ -94,6 +94,8 @@ type Appearance = {
 	hidden: boolean;
 	visibilityHidden: boolean;
 	fontZero: boolean;
+	// A lower bound on the font size in pixels, or zero where the size is uncertain.
+	fontLeast: number;
 	colors: Colors;
 	variables: Variables;
 };
@@ -467,10 +469,12 @@ function declarations(
 ): Declaration[] {
 	const result: Declaration[] = [];
 	if (ast?.type !== "Block" && ast?.type !== "DeclarationList") return result;
+	let unfollowed = 0;
 	for (const node of ast.children) {
 		if (node.type !== "Declaration") continue;
 		const name = ident.decode(node.property);
 		const property = name.startsWith("--") ? name : asciiLower(name);
+		if (FONT_PROPERTY.test(property)) unfollowed++;
 		if (
 			(!PROPERTIES.has(property) && !property.startsWith("--")) ||
 			(node.value.type === "Raw" && !property.startsWith("--"))
@@ -512,6 +516,7 @@ function declarations(
 		const font = fontSyntax(property, value);
 		if (font === "dropped") continue;
 		disputed ||= font === "disputed";
+		if (FONT_PROPERTY.test(property) && followed(value)) unfollowed--;
 		const order = nextOrder();
 		result.push({
 			property,
@@ -527,6 +532,20 @@ function declarations(
 			uncertain: disputed ? [order] : [],
 		});
 	}
+	// Browsers may apply a font declaration that the checks above drop or that this
+	// model does not follow. "all" stands for it and leaves the font size uncertain.
+	if (unfollowed)
+		result.push({
+			property: "all",
+			value: "",
+			important: false,
+			specificity: 0,
+			order: nextOrder(),
+			layer: [],
+			inline: false,
+			hint: false,
+			uncertain: [],
+		});
 	return result;
 }
 
@@ -691,7 +710,10 @@ function mediaConditions(prelude: CssNode | null): (string | undefined)[] {
 	return result;
 }
 
-function styles(root: Document, elements: Element[]): StyleBranch[] {
+function styles(
+	root: Document,
+	elements: Element[],
+): { branches: StyleBranch[]; registered: boolean } {
 	const rawValues = new Map<CssNode, string>();
 	const result = new Map<string, StyleBranch>();
 	result.set("[]", { conditions: [], values: new Map(), layers: [] });
@@ -701,6 +723,7 @@ function styles(root: Document, elements: Element[]): StyleBranch[] {
 	let order = 0;
 	let astNodes = 0;
 	let matchWork = 0;
+	let registered = false;
 	function matchStep(amount = 1): void {
 		matchWork += amount;
 		if (matchWork > MAX_MATCH_WORK) throw new ContentError("STRUCTURE_LIMIT");
@@ -772,13 +795,11 @@ function styles(root: Document, elements: Element[]): StyleBranch[] {
 		if (ast)
 			walk(ast, (node) => {
 				if (++astNodes > 100_000) throw new ContentError("STRUCTURE_LIMIT");
+				const atrule = node.type === "Atrule" ? asciiLower(ident.decode(node.name)) : undefined;
 				// Nested selectors and scope need their own selector/condition model.
 				// Refuse the body rather than discard rules that can hide its text.
-				if (
-					node.type === "Atrule" &&
-					ident.decode(node.name).replace(/[A-Z]/g, (letter) => letter.toLowerCase()) === "scope"
-				)
-					throw new ContentError("STRUCTURE_LIMIT");
+				if (atrule === "scope") throw new ContentError("STRUCTURE_LIMIT");
+				registered ||= atrule === "property";
 				if (node.type === "Rule")
 					for (const child of node.block.children) {
 						if (child.type === "Rule" || child.type === "Atrule")
@@ -931,7 +952,7 @@ function styles(root: Document, elements: Element[]): StyleBranch[] {
 				[],
 			);
 	}
-	return [...result.values()];
+	return { branches: [...result.values()], registered };
 }
 
 // Opaque named-color values from CSS Color 4, section 6.1.
@@ -1197,15 +1218,12 @@ function winning(
 		groups.set(key, group);
 	};
 	for (const declaration of values) {
-		if (declaration.property === "font") {
-			add("font-size", declaration);
-			add("line-height", declaration);
-		} else {
-			add(
-				declaration.property === "background" ? "background-color" : declaration.property,
-				declaration,
-			);
-		}
+		const { property } = declaration;
+		// The shorthand also resets the line height. This group holds the winner of
+		// both, while "line-height" holds the winning longhand alone.
+		if (property === "font" || property === "line-height") add("font", declaration);
+		if (property === "font") add("font-size", declaration);
+		else add(property === "background" ? "background-color" : property, declaration);
 	}
 	const result = new Map<string, Declaration>();
 	for (const [key, group] of groups) {
@@ -1617,6 +1635,8 @@ type Context = {
 	signed: boolean;
 	percent: Amount;
 	font: Amount;
+	// The size of an em, where more is known about it than about the font.
+	em?: Amount;
 };
 
 // The pinned grammar's length units; current Chromium and WebKit accept each.
@@ -1972,6 +1992,7 @@ function unitSize(unit: string, context: Context): Amount {
 	if (fixed !== undefined) return exactly(fixed);
 	if (!unit) return exactly(1);
 	if (unit === "%") return context.percent;
+	if (unit === "em" && context.em) return context.em;
 	return PARENT_FONT_UNITS.has(unit) ? context.font : UNKNOWN;
 }
 
@@ -2141,21 +2162,31 @@ function validCalculations(property: string, value: string): boolean {
 const DROPPED_FUNCTIONS = new Set(
 	"anchor anchor-size calc-size container-progress generic inherit media-progress".split(" "),
 );
-// No check covers the arguments of these functions or the revert-rule keyword.
-// A shorthand that uses one is disputed, because it also resets the line height.
-const UNCHECKED_FONT = /^(?:(?:if|inherit|progress|random|--.*)\(|revert-rule)$/i;
+// The properties that can set the font size or the line height.
+const FONT_PROPERTY = /^(?:all|font(?:-size)?|line-height)$/;
+// The functions this model evaluates in a font value.
+const FONT_FUNCTIONS = new Set([...MATH_FUNCTIONS, "sibling-index", "sibling-count", "var"]);
+
+// Whether this model evaluates every function in a font value and the value rolls
+// back no layer or rule. Browsers and the model can differ on what that restores.
+function followed(value: string): boolean {
+	return valueTokens(value).every((token) => {
+		const name = functionName(token);
+		return name === undefined
+			? !/^revert-(?:layer|rule)$/i.test(token.raw)
+			: FONT_FUNCTIONS.has(name);
+	});
+}
 
 // Whether the engines keep a font value that the checks above accept. Both drop
 // a negative size, line height or weight and an oblique angle beyond 90 degrees,
 // but one compares the angle's number without converting its unit. An engine may
 // also drop a number beyond single precision or a platform's own system font.
 function fontSyntax(property: string, value: string): Syntax {
-	if (!/^(?:font(?:-size)?|line-height)$/.test(property)) return "valid";
+	// Substitution decides a deferred value.
+	if (!FONT_PROPERTY.test(property) || deferred(value)) return "valid";
 	const { tokens, close } = componentTokens(value);
-	let disputed = property === "font" && tokens.some(({ raw }) => UNCHECKED_FONT.test(raw));
-	// Substitution decides the rest of a deferred value.
-	if (deferred(value)) return disputed ? "disputed" : "valid";
-	disputed ||=
+	let disputed =
 		/^-apple-system-/i.test(comparisonValue(value)) ||
 		tokens.some((token) => DROPPED_FUNCTIONS.has(functionName(token) ?? ""));
 	// A calculation clamps to its range, so only a literal can lie outside it.
@@ -2210,6 +2241,23 @@ function nonPositive(value: string, context: Context): boolean {
 	return amount !== undefined && (amount.exact ? !(amount.lo > 0) : amount.hi <= 0);
 }
 
+// The smallest size keyword is 9px at a browser's default settings.
+const KEYWORD_SIZE = 9;
+const ABSOLUTE_SIZE = /^(?:initial|medium|(?:xx?-)?(?:small|large)|xxx-large)$/;
+const SYSTEM_FONT = /^(?:caption|icon|menu|message-box|small-caption|status-bar)$/;
+
+// A lower bound in pixels on a font size, given one on the parent's size. It is
+// zero for a size that this model cannot bound.
+function leastSize(size: string, parent: number): number {
+	const keyword = comparisonValue(size);
+	if (/^(?:inherit|unset)$/.test(keyword)) return parent;
+	if (/^(?:larger|smaller)$/.test(keyword)) return parent / 2;
+	if (ABSOLUTE_SIZE.test(keyword) || SYSTEM_FONT.test(keyword)) return KEYWORD_SIZE;
+	const percent = between(parent / 100, Infinity);
+	const em = between(parent, Infinity);
+	return Math.max(0, measure(size, { ...LENGTH, percent, em })?.amount.lo || 0);
+}
+
 function fontSize(value: string): string | undefined {
 	const keyword = comparisonValue(value);
 	if (/^(?:inherit|initial|unset)$/.test(keyword)) return keyword;
@@ -2251,6 +2299,7 @@ function appearance(
 	values: Declaration[],
 	inherited: Appearance,
 	spend: (count: number) => void,
+	registered: boolean,
 ): Appearance {
 	const variables = computedVariables(values, inherited.variables, spend);
 	const chosen = winning(values, variables, spend);
@@ -2263,7 +2312,7 @@ function appearance(
 		if (value !== undefined && !/^(?:inherit|unset)$/.test(value))
 			visibilityHidden = /^(?:hidden|collapse)$/.test(value);
 	}
-	let fontZero = inherited.fontZero;
+	let { fontZero, fontLeast } = inherited;
 	const font = chosen.get("font-size");
 	if (font) {
 		const value = computedInheritedValue(font, variables, spend);
@@ -2275,22 +2324,46 @@ function appearance(
 					(inherited.fontZero && /^(?:larger|smaller)$/.test(compared)) ||
 					nonPositive(size, inherited.fontZero ? FONT_OF_ZERO : LENGTH);
 			else if (size === undefined) fontZero = false;
+			fontLeast = followed(value) ? leastSize(size ?? value, inherited.fontLeast) : 0;
 			// An engine that drops the substituted value inherits the parent's size.
 			if (substitutes(font.value)) {
 				const syntax = fontSyntax(font.property, value);
-				if (syntax === "dropped") fontZero = inherited.fontZero;
-				else if (syntax === "disputed") fontZero ||= inherited.fontZero;
+				if (syntax === "dropped") {
+					fontZero = inherited.fontZero;
+					fontLeast = inherited.fontLeast;
+				} else if (syntax === "disputed") {
+					fontZero ||= inherited.fontZero;
+					fontLeast = Math.min(fontLeast, inherited.fontLeast);
+				}
 			}
+		} else {
+			// An invalid substitution inherits the parent's size, but the pinned grammar
+			// may reject a word or a function that browsers accept.
+			const result = substituted(font.value, (name) => variable(variables, name), spend);
+			if (
+				result === null ||
+				valueTokens(result ?? "").some(
+					({ type }) => type === tokenTypes.Ident || type === tokenTypes.Function,
+				)
+			)
+				fontLeast = 0;
 		}
 	}
+	if (
+		values.some(({ property }) => property === "all") ||
+		// @property can give a variable another value than the declared one.
+		(registered && font && substitutes(font.value))
+	)
+		fontLeast = 0;
 	let current = inherited.colors.current;
 	let opaqueCurrent = inherited.colors.opaqueCurrent;
 	let fill = inherited.colors.fill;
 	let background = inherited.colors.background;
 	for (const [key, { property, value: original }] of chosen) {
-		// A shorthand can supersede a line-height longhand. Its own line height
-		// is not evidence that the font size or the text is hidden.
-		if (key === "line-height" && property === "font") continue;
+		// A shorthand's own line height is not evidence that the text is hidden.
+		if (key === "font" && property === "font") continue;
+		// A shorthand replaces a longhand only where the size is certainly at least 1px.
+		if (key === "line-height" && fontLeast >= 1) continue;
 		const raw = resolved(original, variables, spend);
 		if (raw === undefined) continue;
 		const value = comparisonValue(raw);
@@ -2374,6 +2447,7 @@ function appearance(
 		hidden,
 		visibilityHidden,
 		fontZero,
+		fontLeast,
 		colors: { foreground, background, current, opaqueCurrent, fill },
 		variables,
 	};
@@ -2383,7 +2457,7 @@ export function cleanHtml(input: string, options: HygieneOptions = {}): HygieneR
 	boundedText(input);
 	hygieneLimits(options);
 	const { root, elements, inertTextUnits } = boundedDom(input);
-	const branches = styles(root, elements);
+	const { branches, registered } = styles(root, elements);
 	const bodyLink = elements.find((element) => element.name === "body")?.attribs.link;
 	let renderWork = 0;
 	function spend(amount: number): void {
@@ -2472,11 +2546,15 @@ export function cleanHtml(input: string, options: HygieneOptions = {}): HygieneR
 						: values,
 					parent,
 					spend,
+					registered,
 				);
 				state.hidden ||= parent.hidden || intrinsicallyHidden;
 				if (parents.length === 1 && !groups.length) return [state];
 				spend(values.length + 1);
-				result.set(readingKey(state), state);
+				const key = readingKey(state);
+				// Readings alike in everything else share the lower font size bound.
+				state.fontLeast = Math.min(state.fontLeast, result.get(key)?.fontLeast ?? Infinity);
+				result.set(key, state);
 			}
 		if (result.size > MAX_READINGS) throw new ContentError("STRUCTURE_LIMIT");
 		return [...result.values()];
@@ -2591,6 +2669,7 @@ export function cleanHtml(input: string, options: HygieneOptions = {}): HygieneR
 			hidden: false,
 			visibilityHidden: false,
 			fontZero: false,
+			fontLeast: KEYWORD_SIZE,
 			colors: {
 				foreground: "000000",
 				background: "ffffff",
