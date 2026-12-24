@@ -13,15 +13,24 @@ import {
 	type SqlReader,
 	type SqlTransaction,
 } from "../store/store.ts";
+import { isBuiltinCredentialKind } from "./registry.ts";
 
 export type CredentialKind = "gmail-oauth" | "slack-token" | "slack-app-token" | "provider-key";
+export { BUILTIN_CREDENTIAL_KINDS } from "./registry.ts";
+/** A kind a CredentialKindRegistry holds; such a kind is always owned by a provider. */
+export interface RegisteredCredentialBinding {
+	readonly ownerKind: "provider";
+	readonly ownerId: string;
+	readonly kind: string;
+}
 export type CredentialBinding =
 	| {
 			readonly ownerKind: "account";
 			readonly ownerId: string;
 			readonly kind: "gmail-oauth" | "slack-token" | "slack-app-token";
 	  }
-	| { readonly ownerKind: "provider"; readonly ownerId: string; readonly kind: "provider-key" };
+	| { readonly ownerKind: "provider"; readonly ownerId: string; readonly kind: "provider-key" }
+	| RegisteredCredentialBinding;
 export interface CredentialOwner {
 	readonly ownerKind: "account" | "provider";
 	readonly ownerId: string;
@@ -263,7 +272,8 @@ function secret(input: unknown): string {
 		throw unavailable();
 	return input;
 }
-function credential(input: CredentialValue, expected: CredentialKind): CredentialValue {
+function credential(input: CredentialValue, expected: string): CredentialValue {
+	if (!isBuiltinCredentialKind(expected)) throw unavailable();
 	const keys =
 		expected === "provider-key"
 			? ["kind", "key"]
