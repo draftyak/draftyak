@@ -964,10 +964,10 @@ export class NativeOutboxProposals {
 		});
 	}
 	/**
-	 * Every tick reads this way, so it checks the audit log only from the oldest item it read to
-	 * the end, and not from the beginning. The claim checks all of it again.
+	 * The scheduler reads this way again and again, so it checks the audit log only from the oldest
+	 * item it read to the end, and only if asked to. The claim checks all of it again.
 	 */
-	view<T>(work: (view: NativeOutboxView) => T): T {
+	view<T>(work: (view: NativeOutboxView) => T, checkLog: boolean): T {
 		try {
 			this.#active();
 			return storeWrite.call(this.#store, (tx: SqlTransaction) => {
@@ -1000,7 +1000,7 @@ export class NativeOutboxProposals {
 						},
 					}),
 				);
-				if (Number.isFinite(oldest)) auditVerifySegment.call(this.#audit, tx, oldest);
+				if (checkLog && Number.isFinite(oldest)) auditVerifySegment.call(this.#audit, tx, oldest);
 				return result;
 			}) as T;
 		} catch (error) {
@@ -1664,8 +1664,12 @@ export function isNativeOutboxDraftLocked(
 		throw error;
 	}
 }
-export function viewNativeOutboxTarget<T>(target: unknown, work: (view: NativeOutboxView) => T): T {
-	return original.view.call(actual(target), work) as T;
+export function viewNativeOutboxTarget<T>(
+	target: unknown,
+	work: (view: NativeOutboxView) => T,
+	checkLog: boolean,
+): T {
+	return original.view.call(actual(target), work, checkLog) as T;
 }
 export function countNativeOutboxScheduled(
 	target: unknown,
