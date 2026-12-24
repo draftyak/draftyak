@@ -238,8 +238,7 @@ function message(capture: Capture, value: unknown): ThreadMessage {
 }
 
 // Punctuation and markup that can stand directly before or after an address in a text.
-const MARKS =
-	"?!'*_~`{}\u00a1\u00bf\u2026\u2018\u2019\u201a\u201c\u201d\u201e\u00ab\u00bb\u2039\u203a";
+const MARKS = "?!'*_~`{}\u00a1\u00bf\u2018\u2019\u201a\u201c\u201d\u201e\u00ab\u00bb\u2039\u203a";
 
 /** A span without the marks around it. A mark that is the whole local part belongs to the address. */
 function withoutMarks(span: string): string {
@@ -263,7 +262,7 @@ function withoutMarks(span: string): string {
 export function crossThreadTokens(text: string): Set<string> {
 	const result = new Set<string>();
 	// Whole spans only: do not recover a valid suffix from a malformed larger mailbox-like span.
-	for (const [candidate] of text.matchAll(/[^\s<>()",;:[\]|]+/gu)) {
+	for (const [candidate] of text.matchAll(/[^\s<>()",;:[\]|\u2013\u2014\u2026]+/gu)) {
 		const literal = withoutMarks(candidate);
 		if (!literal.includes("@") || literal.length > 254) continue;
 		const normalized = normalizeAddress(literal);
