@@ -98,8 +98,10 @@ export {
 	type BillingSlot,
 	type BillingSlotProps,
 	billingSlots,
+	type DraftFailureProps,
 } from "./features/ai-drafting/billing-slots.tsx";
 export type { AutomaticRefusal, DraftFailure } from "./features/ai-drafting/drafting-text.ts";
+export { type AiModeSlots, addAiMode } from "./features/ai-modes.ts";
 export {
 	type AiRoutingIntents,
 	AiRoutingScreen,
