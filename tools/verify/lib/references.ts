@@ -6500,6 +6500,140 @@ export const REVIEWED: readonly Reviewed[] = [
 	// biome-ignore-end lint/suspicious/noTemplateCurlyInString: the scanner's tokens of templates.
 ];
 
+// The uses that files of later branches hold and this branch's files don't hold yet, reviewed there. The gate of this
+// branch also judges those branches' checkouts (gate.ts --root), so they stand here and travel with every merge; `on`
+// is the first branch with the use, and `uses` the file's whole count there.
+export const LATER_USES: readonly (Reviewed & { readonly on: string })[] = [
+	// The case runs a workflow step's own text in bash with an empty PATH. A function named node takes
+	// every command of that text and runs a script the case has just written, which only records the
+	// arguments: no Turbo, test or app command starts.
+	{
+		on: "m1",
+		file: "tools/ci-checks/src/app-heavy-workflow.test.ts",
+		call: "spawnSync",
+		tokens:
+			// biome-ignore lint/suspicious/noTemplateCurlyInString: the workflow's own text
+			'spawnSync ( bash , [ "--noprofile" , "--norc" , "-e" , "-o" , "pipefail" , "-c" , command ] , { cwd : root , encoding : "utf8" , env : { . . . ( process . platform = = = "win32" ? { SystemRoot : process . env . SystemRoot , WINDIR : process . env . WINDIR } : { } ) , PATH : "" , CAPTURE_NODE : process . execPath . replaceAll ( "\\\\" , "/" ) , CAPTURE_SCRIPT : capture . replaceAll ( "\\\\" , "/" ) , CAPTURE_OUTPUT : output , CAPTURE_FAIL : fail ? "1" : "0" , CAPTURE_BROWSER_EXPECTED : browserPath , SPIKES : selected . spikes . join ( "\\n" ) , SPIKE : selected . spikes [ 0 ] ? ? "" , HEAVY : heavy , PLAYWRIGHT_BROWSERS_PATH : effective . PLAYWRIGHT_BROWSERS_PATH = = = "${{ steps.browser-setup.outputs.path }}" ? browserPath : String ( effective . PLAYWRIGHT_BROWSERS_PATH ? ? "" ) , SMOKE : String ( selected . templateSmoke ) , DRAFTYAK_STRICT_SKIPS : String ( effective . DRAFTYAK_STRICT_SKIPS ? ? "" ) , } , } , )',
+	},
+	{
+		on: "m8",
+		file: "tools/ci-checks/src/app-heavy-workflow.test.ts",
+		call: "spawnSync",
+		tokens:
+			'spawnSync ( bash , [ "--noprofile" , "--norc" , "-e" , "-o" , "pipefail" , "-c" , command ] , { cwd : root , encoding : "utf8" , env : { . . . ( process . platform = = = "win32" ? { SystemRoot : process . env . SystemRoot , WINDIR : process . env . WINDIR } : { } ) , PATH : "" , CAPTURE_NODE : process . execPath . replaceAll ( "\\\\" , "/" ) , CAPTURE_SCRIPT : capture . replaceAll ( "\\\\" , "/" ) , CAPTURE_OUTPUT : output , CAPTURE_FAIL : fail ? "1" : "0" , SPIKES : selected . spikes . join ( "\\n" ) , HEAVY : selected . heavy . join ( "\\n" ) , SMOKE : String ( selected . templateSmoke ) , DRAFTYAK_STRICT_SKIPS : String ( environment . DRAFTYAK_STRICT_SKIPS ? ? "" ) , } , } , )',
+	},
+	// The case runs changes.ts beside it as a Node child in a repository it has just made, with the
+	// parent's environment and the names a CI event sets.
+	{
+		on: "m1",
+		file: "tools/ci-checks/src/changes.test.ts",
+		call: "spawnSync",
+		tokens:
+			'spawnSync ( process . execPath , [ script ] , { cwd : repo . dir , encoding : "utf8" , env : { . . . process . env , . . . env } , } )',
+	},
+	{
+		on: "m3",
+		file: "tools/ci-checks/src/changes.test.ts",
+		call: "spawnSync",
+		tokens:
+			'spawnSync ( process . execPath , [ path . join ( import . meta . dirname , "changes.ts" ) ] , { cwd : repo . dir , encoding : "utf8" , windowsHide : true , timeout : 10_000 , maxBuffer : 1024 * 1024 , env : { . . . process . env , BASE_SHA : base , HEAD_SHA : head , GITHUB_OUTPUT : output , GITHUB_STEP_SUMMARY : summary , GIT_CONFIG_GLOBAL : config , GIT_CONFIG_NOSYSTEM : "1" , } , } )',
+	},
+	// The case runs a release step's own text in bash, in a folder it has just made. Functions named pnpm
+	// and node take those two commands and only print and exit, so no build or test starts.
+	{
+		on: "m10",
+		file: "tools/ci-checks/src/release-workflow.test.ts",
+		call: "spawnSync",
+		tokens:
+			'spawnSync ( bash , [ "--noprofile" , "--norc" , "-e" , "-o" , "pipefail" , "-c" , command ] , { cwd : temp , encoding : "utf8" , env : { . . . ( process . platform = = = "win32" ? { SystemRoot : process . env . SystemRoot , WINDIR : process . env . WINDIR } : { } ) , PATH : "" , RUNNER_TEMP : temp , GITHUB_OUTPUT : path . join ( temp , "output" ) , GITHUB_STEP_SUMMARY : path . join ( temp , "summary" ) , . . . env , } , } , )',
+	},
+	// The case runs the Vitest installed for this package on a package it has just made, whose settings
+	// take the shared factory by its file URL. The child gets the parent's environment without Vitest's
+	// and CI's names, and what the gate under test adds, the strict-skips switch.
+	{
+		on: "m10",
+		file: "tools/verify/test/m10.test.ts",
+		call: "capture",
+		tokens: "capture ( command , { cwd : folder , env : { . . . clean , . . . options ?. env } } )",
+	},
+	// The factory loads the real m1 profile and replaces one function, benchLockWait, by a step that
+	// passes; it names no other file.
+	{
+		on: "m1b",
+		file: "tools/verify/test/m1b.test.ts",
+		call: "mock",
+		tokens:
+			'vi . mock ( "../profiles/m1.ts" , async ( importOriginal ) = > { const actual = await importOriginal < typeof import ( "../profiles/m1.ts" ) > ( ) ; return { . . . actual , benchLockWait : ( ) = > ( { name : "bench-lock" , order : 1 , profiles : [ ] , run : async ( ) = > ( { status : "passed" as const } ) , } ) , } ; } )',
+	},
+	// The heavy settings' cases set CI to no word too, and put it back.
+	{
+		on: "m1",
+		file: "tools/verify/tiers.test.ts",
+		call: "vi",
+		tokens: 'vi . stubEnv ( "CI" , "" )',
+		uses: 2,
+	},
+	// The cases read the shared settings with CI and the strict-skips switch set to words they name.
+	// Neither variable makes a program load a file, and each case puts both back.
+	{
+		on: "m1",
+		file: "tools/verify/tiers.test.ts",
+		call: "vi",
+		tokens: 'vi . stubEnv ( "DRAFTYAK_STRICT_SKIPS" , strict )',
+	},
+	// The cases run the Vitest installed for this package on two small heavy files they have just made,
+	// whose settings take the shared factory by its file URL. The child gets the parent's environment
+	// without Vitest's, CI's and the strict-skips names, a PATH without the folders that hold cargo, and
+	// for some runs the strict-skips switch. m11 names the reporter and the reserved excludes too.
+	{
+		on: "m1",
+		file: "tools/verify/tiers.test.ts",
+		call: "capture",
+		tokens:
+			'capture ( { command : process . execPath , args : [ vitest , "run" , "--mode" , "heavy" , "--configLoader" , "native" , . . . filters ] , } , { cwd : dir , env : { . . . env , PATH : withoutCargo , NO_COLOR : "1" , . . . ( strict ? { DRAFTYAK_STRICT_SKIPS : "1" } : { } ) , } , } , )',
+	},
+	{
+		on: "m11",
+		file: "tools/verify/tiers.test.ts",
+		call: "capture",
+		tokens: `capture ( { command : process . execPath , args : [ vitest , "run" , "--mode" , "heavy" , "--configLoader" , "native" , "--reporter=default" , ${SKIPPED_ARGUMENTS} , . . . filters , ] , } , { cwd : dir , env : { . . . env , PATH : withoutCargo , NO_COLOR : "1" , . . . ( strict ? { DRAFTYAK_STRICT_SKIPS : "1" } : { } ) , } , } , )`,
+	},
+	// The cases of the shared settings' workers and time limits set CI to words they name. The variable
+	// makes no program load a file, and each case puts it back.
+	{
+		on: "m2",
+		file: "tools/verify/tiers.test.ts",
+		call: "vi",
+		tokens: 'vi . stubEnv ( "CI" , ci )',
+	},
+	// The case runs the Vitest installed for this package on a project it has just made: six small test
+	// files that check which worker slot they got. The project's settings take the shared factory by its
+	// file URL; the child gets the parent's environment, the case's own CI word and no worker limit.
+	{
+		on: "m2",
+		file: "tools/verify/tiers.test.ts",
+		call: "spawnSync",
+		tokens: `spawnSync ( process . execPath , [ cli , "run" , "--mode" , "test" , "--reporter=default" , ${SKIPPED_ARGUMENTS} , ] , { cwd : project , env : { . . . process . env , CI : ci , VITEST_MAX_WORKERS : "" } , encoding : "utf8" , windowsHide : true , timeout : 20_000 , maxBuffer : 1024 * 1024 , } , )`,
+	},
+	// The cases read the shared settings with CI and the strict-skips switch set to words they name.
+	// Neither variable makes a program load a file, and each case puts both back.
+	{
+		on: "m11",
+		file: "tools/verify/tiers.test.ts",
+		call: "vi",
+		tokens: 'if ( ci ! = = undefined ) vi . stubEnv ( "CI" , ci )',
+	},
+	// heavyVitestConfig's strict-skips plugin adds its reporter to the run's reporters, as the spike
+	// kit's does (spikes/kit/vitest.ts); it loads nothing.
+	{
+		on: "m1",
+		file: "vitest.shared.ts",
+		call: "configureVitest",
+		tokens:
+			"configureVitest ( { vitest } : VitestPluginContext ) { vitest . config . reporters . push ( strictSkipsReporter ( vitest , routed ) ) ; }",
+	},
+];
+
 // A module's scan with each prototype use of a class it imports (classUses) whose origin doesn't hold
 // among its unplaced uses: the origin's specifier reaches, by a path, listed modules that each export
 // a class or a function declaration under the origin's name, which they bind no other way
@@ -7104,13 +7238,13 @@ function runnerExports(input: ReferenceInput): (module: string) => RunnerSpace {
 	return exportsOf;
 }
 
-// A file's scan without the uses REVIEWED names for it, each entry for no more uses than it says: a
+// A file's scan without the uses REVIEWED and LATER_USES name for it, each entry for no more uses than it says: a
 // file that holds an entry's use more often holds one no review read, and each of them stays.
 function unreviewed<T extends { readonly unplaced: readonly Unplaced[] }>(
 	file: string,
 	read: T,
 ): T {
-	const entries = REVIEWED.filter((entry) => entry.file === file);
+	const entries = [...REVIEWED, ...LATER_USES].filter((entry) => entry.file === file);
 	const matches = (entry: Reviewed, item: Unplaced): boolean =>
 		entry.call === item.call && entry.tokens === item.tokens;
 	const within = (entry: Reviewed): boolean =>
