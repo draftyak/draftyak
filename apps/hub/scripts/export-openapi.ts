@@ -253,11 +253,13 @@ function gmailFlowSchemas(
 		members(contract["draftyak.oauth-relay.GmailFlowClientRequest"]).client,
 	);
 	const oneOf = (names: readonly string[]) => ({ type: "string", enum: [...names] });
+	const { min: minimum, max: maximum } = values.GMAIL_HISTORY_DAYS;
+	const chosenDays = { ...object(historyLimitDays), minimum, maximum };
 	return {
 		"draftyak.native.GmailFlowStart": {
 			oneOf: [
 				{
-					...closed({ alias, disclosureVersion, historyLimitDays, mode }, ["alias"]),
+					...closed({ alias, disclosureVersion, historyLimitDays: chosenDays, mode }, ["alias"]),
 					description: "Connects a new mailbox. Without an alias, the hub picks a free one.",
 				},
 				{

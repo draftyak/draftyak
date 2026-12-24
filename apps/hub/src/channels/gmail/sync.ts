@@ -9,6 +9,7 @@ import { NativeSyncCursors, type SyncScan, type SyncScanRef } from "../../sync/c
 import { NativeSyncEngine, type PreparedSyncPage } from "../../sync/engine.ts";
 import { recordGmailRescan } from "../../sync/gmail-rescan.ts";
 import { checkedSyncPage, NativeSyncPages } from "../../sync/pages.ts";
+import { GMAIL_HISTORY_DAYS } from "./connection/flow-values.ts";
 import {
 	advanceGmailSyncState,
 	GmailPageError,
@@ -59,7 +60,6 @@ const resyncScan = NativeSyncEngine.prototype.resync;
 const recordPage = NativeSyncPages.prototype.record;
 
 const DAY_MS = 86_400_000;
-const MAX_HISTORY_DAYS = 90;
 const CALL_DEADLINE_MS = 120_000;
 const BUSY_MS = 1_000;
 // An unchanged mailbox reuses its open scan and job this often before they are closed.
@@ -98,7 +98,7 @@ export class GmailSync {
 			const active = activeScan.call(cursors, scope, ref);
 			if (active) return { scan: active, key, reached };
 			const account = getAccount.call(accounts, scope, ownerId, ref.accountId)?.account;
-			const days = Math.min(integer(account?.historyLimitDays, 1), MAX_HISTORY_DAYS);
+			const days = Math.min(integer(account?.historyLimitDays, 1), GMAIL_HISTORY_DAYS.max);
 			const scanId = newId();
 			const jobId = newId();
 			enqueueJob.call(jobs, scope, {
