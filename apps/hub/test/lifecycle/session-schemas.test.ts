@@ -1,11 +1,10 @@
-import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuditChain } from "../../src/audit/chain.ts";
 import { HubIdentity } from "../../src/identity/hub-key.ts";
 import { newId } from "../../src/kernel/ids.ts";
-import { HUB_NAMESPACES, openHubStore } from "../../src/kernel/namespaces.ts";
+import { CONTENT_NAMESPACES, HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import type { HubSession } from "../../src/lifecycle/session.ts";
 import { openNativeStorage } from "../../src/native-storage.ts";
 import { HubStore, type SqlReader } from "../../src/store/store.ts";
@@ -60,7 +59,21 @@ const EXPECTED = [
 	["backupchallenges", ["0001_backup_challenges"]],
 	["ownersettings", ["0001_owner_settings"]],
 	["replysources", ["0001_reply_source"]],
+	[
+		"content",
+		[
+			"0001_content",
+			"0002_parsed",
+			"0003_sync",
+			"0004_sync_anchors",
+			"0005_parsed_search",
+			"0006_metadata_receipt",
+		],
+	],
+	["rawcontent", ["0001_raw", "0002_account_purge"]],
+	["chatcontent", ["0001_chat"]],
 ] as const;
+const FOLDERS = { ...HUB_NAMESPACES, ...CONTENT_NAMESPACES };
 const DOMAIN_TABLES = [
 	"accounts",
 	"approval_challenges",
@@ -68,6 +81,20 @@ const DOMAIN_TABLES = [
 	"approvals",
 	"audit_events",
 	"audit_meta",
+	"chatcontent_channels",
+	"chatcontent_checkpoints",
+	"chatcontent_messages",
+	"chatcontent_threads",
+	"content_checkpoints",
+	"content_conversations",
+	"content_messages",
+	"content_pages",
+	"content_parsed_fts",
+	"content_parsed_fts_config",
+	"content_parsed_fts_data",
+	"content_parsed_fts_docsize",
+	"content_parsed_fts_idx",
+	"content_parsed_messages",
 	"credentials",
 	"device_authority",
 	"devices",
@@ -95,15 +122,25 @@ const DOMAIN_TABLES = [
 	"plugin_generations",
 	"plugin_registry_identities",
 	"plugin_versions",
+	"rawcontent_chunks",
+	"rawcontent_objects",
+	"sync_page_observations",
+	"sync_scan_anchors",
+	"sync_scan_pages",
+	"sync_scans",
 	"users",
 ];
-// The first file a first run applies in each state, then one from the middle and the last one.
+// The first file a first run applies in each state, one from the middle and the last of the hub's
+// own, then one of each synced content schema.
 const UNUSABLE = [
 	["audit", "0001_chain.sql", "missing"],
 	["audit", "0001_chain.sql", "denied"],
 	["audit", "0001_chain.sql", "empty"],
 	["outbox", "0001_proposals.sql", "missing"],
 	["replysources", "0001_reply_source.sql", "missing"],
+	["content", "0005_parsed_search.sql", "missing"],
+	["rawcontent", "0002_account_purge.sql", "denied"],
+	["chatcontent", "0001_chat.sql", "empty"],
 ] as const;
 const PENDING_IDENTITY =
 	"SELECT identity_wrapped IS NULL AS transport, statement_wrapped IS NULL AS signing, identity_cert IS NULL AS certificate FROM main.hub_meta WHERE singleton=1";
@@ -168,6 +205,22 @@ function expectSchemas(store: HubStore): void {
 			"native_backup_operations",
 			"native_backup_challenges",
 			"native_backup_recovery",
+			"chatcontent_channels",
+			"chatcontent_checkpoints",
+			"chatcontent_messages",
+			"chatcontent_threads",
+			"content_checkpoints",
+			"content_conversations",
+			"content_messages",
+			"content_pages",
+			"content_parsed_fts",
+			"content_parsed_messages",
+			"rawcontent_chunks",
+			"rawcontent_objects",
+			"sync_page_observations",
+			"sync_scan_anchors",
+			"sync_scan_pages",
+			"sync_scans",
 		])
 			expect(db.get(`SELECT COUNT(*) AS count FROM main.${table}`)).toEqual({ count: 0 });
 	});
@@ -295,6 +348,8 @@ describe("native component schemas in an unlocked session", () => {
 		"backup",
 		"backupops",
 		"backupchallenges",
+		"content",
+		"chatcontent",
 	] as const)(
 		"closes the real failed store, erases the handed key and recovers after a %s migration fault",
 		async (failedNamespace) => {
@@ -354,7 +409,7 @@ describe("a schema file that isn't usable", () => {
 	it.each(UNUSABLE)(
 		"creates no hub while the %s file %s is %s and opens afterwards",
 		async (namespace, file, state) => {
-			Object.assign(broken, { file: path.join(HUB_NAMESPACES[namespace], file), state });
+			Object.assign(broken, { file: path.join(FOLDERS[namespace], file), state });
 			const key = f.key();
 			const error = await refusal(f.open({ masterKey: key }));
 			expect(error).toMatchObject({ code: "STORE_UNAVAILABLE", message: "STORE_UNAVAILABLE" });
@@ -372,7 +427,7 @@ describe("a schema file that isn't usable", () => {
 		"creates no native storage while the %s file %s is %s and opens afterwards",
 		async (namespace, file, state) => {
 			const options = { filename: f.database, nativeBinding, masterKey: f.key(), create: true };
-			Object.assign(broken, { file: path.join(HUB_NAMESPACES[namespace], file), state });
+			Object.assign(broken, { file: path.join(FOLDERS[namespace], file), state });
 			await expect(openNativeStorage(options)).rejects.toThrow(
 				new Error("Hub schema files are missing or unreadable"),
 			);
@@ -445,19 +500,4 @@ describe("a hub from before the later schemas", () => {
 			spy.mockRestore();
 		}
 	});
-});
-
-it("registers the checked folders over any that a caller names for them", async () => {
-	const folder = f.scratch();
-	writeFileSync(path.join(folder, "0001_other.sql"), "CREATE TABLE other(id INTEGER) STRICT;");
-	const store = openHubStore(
-		{ filename: f.database, nativeBinding, masterKey: f.key(), create: true },
-		{ audit: folder, other: folder },
-	);
-	try {
-		expect(await store.migrate("audit")).toEqual(["0001_chain"]);
-		expect(await store.migrate("other")).toEqual(["0001_other"]);
-	} finally {
-		store.close();
-	}
 });

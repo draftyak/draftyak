@@ -78,6 +78,15 @@ const assets = [
 		"drafts/reply-source-migrations/0001_reply_source.sql",
 		"drafts/reply-source-migrations/0001_reply_source.sql",
 	],
+	["sync/migrations/0001_content.sql", "sync/migrations/0001_content.sql"],
+	["sync/migrations/0002_parsed.sql", "sync/migrations/0002_parsed.sql"],
+	["sync/migrations/0003_sync.sql", "sync/migrations/0003_sync.sql"],
+	["sync/migrations/0004_sync_anchors.sql", "sync/migrations/0004_sync_anchors.sql"],
+	["sync/migrations/0005_parsed_search.sql", "sync/migrations/0005_parsed_search.sql"],
+	["sync/migrations/0006_metadata_receipt.sql", "sync/migrations/0006_metadata_receipt.sql"],
+	["sync/raw-migrations/0001_raw.sql", "sync/raw-migrations/0001_raw.sql"],
+	["sync/raw-migrations/0002_account_purge.sql", "sync/raw-migrations/0002_account_purge.sql"],
+	["sync/chat-migrations/0001_chat.sql", "chat-migrations/0001_chat.sql"],
 ] as const;
 
 it.each(["cached", "closed-before-use"] as const)(
@@ -139,7 +148,7 @@ it.each(["cached", "closed-before-use"] as const)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 20,
+				schemas: 23,
 				cached: mode === "cached",
 				beforeBootstrap: true,
 				closedRefused: true,

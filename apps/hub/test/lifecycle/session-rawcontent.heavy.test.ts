@@ -1,113 +1,187 @@
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { afterEach, expect, it } from "vitest";
-import { HUB_NAMESPACES, migrateHubSchemas } from "../../src/kernel/namespaces.ts";
-import { HubStore } from "../../src/store/store.ts";
-import { nativeBinding, type SessionFixture, sessionFixture } from "./session-helpers.ts";
+import Database from "better-sqlite3-multiple-ciphers";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { AuditChain } from "../../src/audit/chain.ts";
+import { HubIdentity } from "../../src/identity/hub-key.ts";
+import { newId } from "../../src/kernel/ids.ts";
+import {
+	CONTENT_NAMESPACES,
+	HUB_NAMESPACES,
+	migrateHubSchemas,
+} from "../../src/kernel/namespaces.ts";
+import { HubStore, type SqlReader } from "../../src/store/store.ts";
+import {
+	expectErased,
+	listing,
+	nativeBinding,
+	refusal,
+	type SessionFixture,
+	sessionFixture,
+} from "./session-helpers.ts";
 
-const fixtures: SessionFixture[] = [];
+type ContentNamespace = keyof typeof CONTENT_NAMESPACES;
+const NAMESPACES = Object.keys(CONTENT_NAMESPACES) as ContentNamespace[];
+// The search index keeps rows of its own in its helper tables, even while it is empty.
+const TABLES: Readonly<Record<ContentNamespace, readonly string[]>> = {
+	content: [
+		"content_checkpoints",
+		"content_conversations",
+		"content_messages",
+		"content_pages",
+		"content_parsed_fts",
+		"content_parsed_messages",
+		"sync_page_observations",
+		"sync_scan_anchors",
+		"sync_scan_pages",
+		"sync_scans",
+	],
+	rawcontent: ["rawcontent_chunks", "rawcontent_objects"],
+	chatcontent: [
+		"chatcontent_channels",
+		"chatcontent_checkpoints",
+		"chatcontent_messages",
+		"chatcontent_threads",
+	],
+};
+const USER = newId(1);
 
-function fixture(): SessionFixture {
-	const value = sessionFixture("draftyak-raw-registration-");
-	fixtures.push(value);
-	return value;
-}
-
+let f: SessionFixture;
+beforeEach(() => {
+	f = sessionFixture("draftyak-session-content-");
+});
 afterEach(async () => {
-	let failures = 0;
-	for (const value of fixtures.splice(0).reverse()) {
-		try {
-			await value.remove();
-		} catch {
-			failures++;
-		}
-	}
-	expect(failures).toBe(0);
+	vi.restoreAllMocks();
+	await f.remove();
 });
 
-function rawTables(store: HubStore): string[] {
-	return store.read((db) =>
-		db
-			.all<{ name: string }>(
-				"SELECT name FROM main.sqlite_schema WHERE type='table' AND name IN (?, ?, ?) ORDER BY name",
-				["_migrations_rawcontent", "rawcontent_chunks", "rawcontent_objects"],
-			)
-			.map((row) => String(row.name)),
-	);
+/** The schemas with any object in the file, each of them complete and without rows. */
+function contentSchemas(db: SqlReader): string[] {
+	const found = db
+		.all<{ name: string }>("SELECT name FROM main.sqlite_schema WHERE type='table'")
+		.map(({ name }) => name);
+	return NAMESPACES.filter((namespace) => {
+		const present = TABLES[namespace].filter((name) => found.includes(name));
+		const applied = found.includes(`_migrations_${namespace}`)
+			? db.all<{ name: string }>(`SELECT name FROM main._migrations_${namespace} ORDER BY name`)
+			: [];
+		if (applied.length === 0) {
+			expect(present, namespace).toEqual([]);
+			return false;
+		}
+		expect(present, namespace).toEqual(TABLES[namespace]);
+		expect(
+			applied.map(({ name }) => `${name}.sql`),
+			namespace,
+		).toEqual(readdirSync(CONTENT_NAMESPACES[namespace]).toSorted());
+		for (const name of present)
+			expect(db.get(`SELECT count(*) AS n FROM main.${name}`), name).toEqual({ n: 0 });
+		return true;
+	});
 }
 
-it("registers rawcontent on the original Session without applying it until explicitly requested", async () => {
-	const files = fixture();
-	const session = await files.open();
-	expect(rawTables(session.store)).toEqual([]);
-	expect(Object.hasOwn(HUB_NAMESPACES, "rawcontent")).toBe(false);
-	await expect(session.store.migrate("rawcontent")).resolves.toEqual([
-		"0001_raw",
-		"0002_account_purge",
-	]);
-	expect(rawTables(session.store)).toEqual([
-		"_migrations_rawcontent",
-		"rawcontent_chunks",
-		"rawcontent_objects",
-	]);
-	const actual = session.store.read((db) =>
-		db.all<{ name: string; sql: string }>(
-			"SELECT name, sql FROM main.sqlite_schema WHERE type='table' AND name IN (?, ?) ORDER BY name",
-			["rawcontent_chunks", "rawcontent_objects"],
-		),
-	);
-	expect(actual).toHaveLength(2);
-	for (const row of actual) expect(String(row.sql)).toMatch(/\bSTRICT\b/);
-	expect(
-		Number(
-			session.store.read((db) =>
-				db.get<{ count: number }>("SELECT count(*) AS count FROM rawcontent_objects"),
-			)?.count,
-		),
-	).toBe(0);
-	expect(
-		Number(
-			session.store.read((db) =>
-				db.get<{ count: number }>("SELECT count(*) AS count FROM rawcontent_chunks"),
-			)?.count,
-		),
-	).toBe(0);
-	await expect(session.store.migrate("rawcontent")).resolves.toEqual([]);
-	await session.close();
-	const reopened = await files.open();
-	expect(rawTables(reopened.store)).toEqual(rawTablesForAppliedMigration);
-	await expect(reopened.store.migrate("rawcontent")).resolves.toEqual([]);
-});
-
-const rawTablesForAppliedMigration = [
-	"_migrations_rawcontent",
-	"rawcontent_chunks",
-	"rawcontent_objects",
-];
-
-it("keeps rawcontent unregistered in a genuine Store constructed with kernel defaults only", async () => {
-	const files = fixture();
-	const key = files.key();
-	let store: HubStore | undefined;
+/** A hub from before synced content: the hub's own schemas, its identity, an owner and one event. */
+async function olderHub(): Promise<string> {
+	const key = f.key();
+	const store = new HubStore({
+		filename: f.database,
+		nativeBinding,
+		masterKey: key,
+		create: true,
+		migrations: HUB_NAMESPACES,
+	});
+	const auditKey = key.derive("audit");
+	const audit = new AuditChain(auditKey);
+	auditKey.fill(0);
 	try {
-		store = new HubStore({
-			filename: path.join(files.scratch(), "kernel.db"),
-			nativeBinding,
-			masterKey: key,
-			create: true,
-			migrations: HUB_NAMESPACES,
-		});
 		await migrateHubSchemas(store);
-		expect(Object.hasOwn(HUB_NAMESPACES, "rawcontent")).toBe(false);
-		expect(rawTables(store)).toEqual([]);
-		await expect(store.migrate("rawcontent")).rejects.toThrow(
-			"Migration namespace is not registered",
-		);
-		expect(rawTables(store)).toEqual([]);
+		expect(store.read(contentSchemas)).toEqual([]);
+		const identity = await HubIdentity.loadOrCreate(store, key);
+		identity.lock();
+		store.write((tx) => {
+			tx.run("INSERT INTO main.users(id,created_at) VALUES(?,1)", [USER]);
+			audit.append(tx, {
+				id: newId(1),
+				at: 1,
+				action: "hub.init",
+				actor: { kind: "hub", id: null },
+				refs: {},
+			});
+		});
+		return identity.hubId;
 	} finally {
-		try {
-			store?.close();
-		} finally {
-			key.destroy();
-		}
+		audit.destroy();
+		store.close();
 	}
+}
+
+/** Opens a file of this hub outside any session, on no more than the delivered schemas. */
+function inFile<T>(filename: string, work: (db: SqlReader) => T): T {
+	const store = new HubStore({ filename, nativeBinding, masterKey: f.key() });
+	try {
+		return store.read(work);
+	} finally {
+		store.close();
+	}
+}
+
+/** Stops an upgrade at the last file of this schema, after its earlier files ran. */
+function failingAtEndOf(namespace: ContentNamespace) {
+	const file = readdirSync(CONTENT_NAMESPACES[namespace]).toSorted().at(-1) as string;
+	const faulty = readFileSync(path.join(CONTENT_NAMESPACES[namespace], file), "utf8");
+	const exec = Database.prototype.exec;
+	return vi.spyOn(Database.prototype, "exec").mockImplementation(function (
+		this: Database.Database,
+		sql: string,
+	) {
+		if (this.name === f.database && sql === faulty)
+			throw new Error("DYTEST-PRIVATE migration fault");
+		return exec.call(this, sql);
+	});
+}
+
+it("creates every table for synced mail and chat, all empty, on a first open and keeps them", async () => {
+	for (let open = 0; open < 2; open++) {
+		const session = await f.open();
+		expect(session.store.read(contentSchemas)).toEqual(NAMESPACES);
+		await session.close();
+	}
+	expect(listing(f.folder)).toEqual(["draftyak.db", "run"]);
 });
+
+it("adds the tables to an older hub, keeps its data and takes one copy from before all of them", async () => {
+	const hubId = await olderHub();
+	const session = await f.open();
+	expect(session.hubId).toBe(hubId);
+	expect(session.store.read(contentSchemas)).toEqual(NAMESPACES);
+	expect(session.store.read((db) => db.all("SELECT id FROM main.users"))).toEqual([{ id: USER }]);
+	expect(session.store.read((db) => session.audit.exportVerifiedJsonl(db)).count).toBe(1);
+	await session.close();
+	const copies = listing(path.join(f.folder, "snapshots"));
+	expect(copies.map((name) => name.split("-")[2])).toEqual(["content"]);
+	expect(inFile(path.join(f.folder, "snapshots", copies[0] as string), contentSchemas)).toEqual([]);
+});
+
+it.each(NAMESPACES)(
+	"opens no hub whose upgrade fails in %s, leaves that schema out completely and finishes next time",
+	async (failed) => {
+		const hubId = await olderHub();
+		const fault = failingAtEndOf(failed);
+		const key = f.key();
+		expect((await refusal(f.open({ masterKey: key }))).code).toBe("STORE_UNAVAILABLE");
+		expectErased(key);
+		fault.mockRestore();
+		// Whole schemas only: those before the failed one, and nothing of the failed one or later.
+		expect(inFile(f.database, contentSchemas)).toEqual(
+			NAMESPACES.slice(0, NAMESPACES.indexOf(failed)),
+		);
+		const [copy] = listing(path.join(f.folder, "snapshots"));
+		expect(inFile(path.join(f.folder, "snapshots", copy as string), contentSchemas)).toEqual([]);
+
+		const session = await f.open();
+		expect(session.hubId).toBe(hubId);
+		expect(session.store.read(contentSchemas)).toEqual(NAMESPACES);
+		expect(session.store.read((db) => db.all("SELECT id FROM main.users"))).toEqual([{ id: USER }]);
+		session.store.read((db) => session.audit.verify(db));
+	},
+);

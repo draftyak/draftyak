@@ -165,7 +165,7 @@ interface WriterState {
  * Encrypted, account-confined untrusted bytes for the broker's existing streaming writer.
  * The native caller separately admits its source and keeps the store open through async drain.
  * References and database scopes grant no source, file, send or retention authority.
- * Register RAW_CONTENT_MIGRATIONS explicitly; the reopen catalog never activates this component.
+ * Every hub creates the RAW_CONTENT_MIGRATIONS tables when it opens; that alone activates nothing.
  */
 export class NativeRawStore {
 	readonly #database: WorkDatabase;

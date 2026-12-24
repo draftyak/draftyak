@@ -96,6 +96,15 @@ const assets = [
 		"drafts/reply-source-migrations/0001_reply_source.sql",
 		"drafts/reply-source-migrations/0001_reply_source.sql",
 	],
+	["sync/migrations/0001_content.sql", "sync/migrations/0001_content.sql"],
+	["sync/migrations/0002_parsed.sql", "sync/migrations/0002_parsed.sql"],
+	["sync/migrations/0003_sync.sql", "sync/migrations/0003_sync.sql"],
+	["sync/migrations/0004_sync_anchors.sql", "sync/migrations/0004_sync_anchors.sql"],
+	["sync/migrations/0005_parsed_search.sql", "sync/migrations/0005_parsed_search.sql"],
+	["sync/migrations/0006_metadata_receipt.sql", "sync/migrations/0006_metadata_receipt.sql"],
+	["sync/raw-migrations/0001_raw.sql", "sync/raw-migrations/0001_raw.sql"],
+	["sync/raw-migrations/0002_account_purge.sql", "sync/raw-migrations/0002_account_purge.sql"],
+	["sync/chat-migrations/0001_chat.sql", "chat-migrations/0001_chat.sql"],
 ] as const;
 
 function checkRuntimeNames(directory: string): void {
@@ -278,7 +287,7 @@ function compiled(mode: "healthy" | "missing-asset" | "invalid-sql" | "refused-s
 			path.join(import.meta.dirname, "fixtures/compiled-native-storage-core2.mjs"),
 			path.join(stage, "fixture.mjs"),
 		);
-		expect(assets).toHaveLength(25);
+		expect(assets).toHaveLength(34);
 		for (const [source, built] of assets) {
 			const file = path.join(hub, "dist", built);
 			const original = path.join(hub, "src", source);
@@ -358,7 +367,7 @@ function compiled(mode: "healthy" | "missing-asset" | "invalid-sql" | "refused-s
 				receipt.mode === mode &&
 				receipt.networkAllowed === false &&
 				receipt.nativeAddonPermission === true &&
-				receipt.schemas === 20,
+				receipt.schemas === 23,
 			"Native fixture success receipt",
 		).toBe(true);
 		// Stderr stays opaque. Allowing native addons does not establish OS isolation.
