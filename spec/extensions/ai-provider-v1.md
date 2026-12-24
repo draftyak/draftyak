@@ -32,7 +32,7 @@ The input is the prompt as the hub built it:
 - `prompt`: the owner's context, the `<context-…>` block of lookup results when lookups ran, the `<thread-…>` block of messages and a trusted reminder, at most 1,000,000 code points;
 - `contextIds`: the job's context ids, a subset of `c1`, `c2` and `c3`.
 
-The plugin sends `system` and `prompt` as its endpoint expects them, as instructions and one user message, and adds nothing to them. When the call carries a progress token, it sends `notifications/progress` at least every 10 s while the model works. The hub cancels the call 30 s after it starts or after the last progress notification, and in any case 10 minutes after it starts.
+The plugin sends `system` and `prompt` as its endpoint expects them, as instructions and one user message, and adds nothing to them. When the call carries a progress token, it sends `notifications/progress` at least every 10 s while the model works. The hub cancels the call 30 s after it starts or after its last progress, and in any case 10 minutes after it starts. Progress is a progress notification of this call or a chunk delivered to one of its streamed requests, which end by the same two limits; nothing counts after a cancel. [The host channel](../host-channel-v1.md#streamed-fetches-of-a-draft) has the exact rule. Every other tool has 30 s in total.
 
 The result is one outcome, read from the provider's stop reason before any output is parsed. Every outcome carries `model`, the model that answered after any fallback, `fallback`, whether a fallback model ran, and `usage` as `{input, output}` tokens, `input` null when the provider didn't report it.
 
