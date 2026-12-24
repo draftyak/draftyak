@@ -79,6 +79,8 @@ export interface NativeChatConversation {
 	readonly conversationId: string;
 	readonly channelId: string;
 	readonly threadTs: string;
+	/** False once the thread's first message was deleted, or while it isn't stored. */
+	readonly rootStored: boolean;
 	/** What the provider last said about the channel; null when no page has brought it. */
 	readonly channel: Readonly<ChatConversationChange> | null;
 }
@@ -638,7 +640,12 @@ export class NativeChatStore {
 				[id(conversationId), ref.accountId, ref.generation, ownerId],
 			);
 			if (!thread) return undefined;
-			const channelId = visible(thread.channelId);
+			const channelId = visible(thread.channelId),
+				threadTs = visible(thread.threadTs);
+			const root = sql.get(
+				"SELECT 1 FROM main.chatcontent_messages WHERE account_id=? AND generation=? AND user_id=? AND channel_id=? AND ts=? AND thread_ts=? AND conversation_id=? AND deleted=0",
+				[ref.accountId, ref.generation, ownerId, channelId, threadTs, threadTs, thread.id],
+			);
 			const row = sql.get<{ json: string }>(
 				"SELECT metadata_json AS json FROM main.chatcontent_channels WHERE account_id=? AND generation=? AND user_id=? AND channel_id=?",
 				[ref.accountId, ref.generation, ownerId, channelId],
@@ -648,7 +655,8 @@ export class NativeChatStore {
 			return freeze({
 				conversationId: id(thread.id),
 				channelId,
-				threadTs: visible(thread.threadTs),
+				threadTs,
+				rootStored: root !== undefined,
 				channel,
 			});
 		} catch {

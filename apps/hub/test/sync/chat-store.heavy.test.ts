@@ -559,7 +559,7 @@ describe("native chat storage", () => {
 			const conversationId = changed.changedConversationIds[0] ?? "";
 			const place = (id = conversationId, ref = fixture.ref) =>
 				database.write((scope) => chat.conversationInTransaction(database.sql(scope), ref, id));
-			const known = { conversationId, ...SELECTION };
+			const known = { conversationId, ...SELECTION, rootStored: true };
 			expect(place()).toEqual({ ...known, channel: null });
 			apply(fixture, [channel], "channel");
 			expect(place()).toEqual({ ...known, channel });
@@ -567,6 +567,12 @@ describe("native chat storage", () => {
 			apply(fixture, [renamed], "renamed");
 			expect(place()).toEqual({ ...known, channel: renamed });
 			expect(Object.isFrozen(place()?.channel)).toBe(true);
+			apply(
+				fixture,
+				[{ kind: "chat.deleted", channelId: CHANNEL, ts: SELECTION.threadTs }],
+				"gone",
+			);
+			expect(place()).toEqual({ ...known, rootStored: false, channel: renamed });
 
 			expect(place(newId())).toBeUndefined();
 			expect(() => place("not an id")).toThrow(NativeChatError);

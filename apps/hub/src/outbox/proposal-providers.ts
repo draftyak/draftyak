@@ -83,7 +83,8 @@ function chatFacts(
 		memberCount,
 	} = conversation.channel;
 	if (archived || !member) return undefined;
-	if (threadTs !== null && threadTs !== conversation.threadTs) return undefined;
+	if (threadTs !== null && !(conversation.rootStored && threadTs === conversation.threadTs))
+		return undefined;
 	const direct = type === "dm" || type === "group_dm";
 	if ((name === "" && !direct) || !ChannelName.safeParse(name).success) return undefined;
 	return {

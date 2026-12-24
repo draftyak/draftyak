@@ -67,6 +67,8 @@ interface Corpus {
 	readonly conversationId: string;
 	readonly text: string;
 	readonly body: string;
+	/** Every copy of the draft's thread: once its account changed, it is stored again under a new id. */
+	readonly own: string;
 }
 // Received messages, each with the cleaned body that the drafting model was shown. Nothing else of
 // them is searched: not the sender or the subject, nor a body's text after 40,000 characters.
@@ -78,6 +80,7 @@ const CORPORA: readonly Corpus[] = [
 		conversationId: "m.conversation_id",
 		text: "coalesce(p.cleaned_body,p.parsed_json)",
 		body: "p.parsed_json",
+		own: "SELECT o.id FROM main.content_conversations AS d JOIN main.content_conversations AS o ON o.account_id=d.account_id AND o.provider_id=d.provider_id WHERE d.id=?",
 	},
 	{
 		table: "chatcontent_messages",
@@ -86,6 +89,7 @@ const CORPORA: readonly Corpus[] = [
 		conversationId: "c.conversation_id",
 		text: "c.payload_json",
 		body: "c.payload_json",
+		own: "SELECT o.id FROM main.chatcontent_threads AS d JOIN main.chatcontent_threads AS o ON o.account_id=d.account_id AND o.channel_id=d.channel_id AND o.thread_ts=d.thread_ts WHERE d.id=?",
 	},
 ];
 
@@ -175,14 +179,15 @@ function crossThreadFlags(
 	const tokens = [...crossThreadTokens(content.body)];
 	if (tokens.length === 0) return [];
 	const wide = tokens.length > SEARCH_TOKENS;
-	const matched = CORPORA.some(({ table, from, id, conversationId, text, body }) => {
+	const draftConversation = draft.conversationId;
+	const matched = CORPORA.some(({ table, from, id, conversationId, text, body, own }) => {
 		// A hub without the table has stored no such message.
 		if (!hasTable(tx, table)) return false;
 		const holds = wide ? "1" : tokens.map(() => `instr(${text},?)>0`).join(" OR ");
 		const rows = tx.all<Candidate>(
 			`SELECT ${id} AS id,${conversationId} AS conversationId,json_extract(${body},'$.body') AS body
- FROM ${from} AND ${conversationId} IS NOT ? AND (${holds}) ORDER BY ${id} LIMIT ?`,
-			[draft.conversationId, ...(wide ? [] : tokens), SEARCH_ROWS + 1],
+ FROM ${from} AND ${conversationId} IS NOT ? AND ${conversationId} NOT IN (${own}) AND (${holds}) ORDER BY ${id} LIMIT ?`,
+			[draftConversation, draftConversation, ...(wide ? [] : tokens), SEARCH_ROWS + 1],
 		);
 		return (
 			rows.length > (wide ? 0 : SEARCH_ROWS) || rows.some((row) => holdsToken(draft, content, row))

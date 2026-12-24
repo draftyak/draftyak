@@ -311,6 +311,14 @@ describe("a chat draft's facts", () => {
 		expect(facts(chat.draft("1700000002.000300"))).toBeUndefined();
 		expect(facts(chat.draft("9.9"))).toBeUndefined();
 	});
+	it("are unknown for a reply once the thread's first message is deleted", () => {
+		const chat = room();
+		const [reply, post] = [chat.draft(ROOT), chat.draft(null)];
+		expect(facts(reply)).toBeDefined();
+		chat.apply({ kind: "chat.deleted", channelId: "C-DYTEST", ts: ROOT });
+		expect(facts(reply)).toBeUndefined();
+		expect(facts(post)).toBeDefined();
+	});
 	it("are unknown before the provider described the channel", () => {
 		const chat = chatRoom(partsOf(native));
 		chat.apply(messageChange(ROOT));
@@ -322,6 +330,15 @@ describe("a chat draft's facts", () => {
 		expect(facts(draft)).toBeUndefined();
 		chat.apply(channelChange());
 		expect(facts(draft)?.conversationId).toBe(conversationId);
+	});
+	it("are unknown for a thread that was stored before its account was resumed", () => {
+		const chat = room();
+		const draft = chat.draft(ROOT);
+		expect(facts(draft)).toBeDefined();
+		chat.resume();
+		chat.apply(channelChange(), messageChange(ROOT));
+		expect(facts(draft)).toBeUndefined();
+		expect(facts(chat.draft(ROOT))).toBeDefined();
 	});
 	it("are unknown for an unknown conversation and for another account's", () => {
 		const [chat, other] = [room(), room()];
@@ -425,6 +442,37 @@ describe("a draft's flags", () => {
 			otherSet?.close();
 			await closeFixture(other);
 		}
+	});
+	it("don't take the draft's own thread for another one after its account was resumed", async () => {
+		const [box, chat] = [openMailbox(), chatRoom(partsOf(native))];
+		const [order, desk] = ["Order 5550001234", "Desk 5550005678"];
+		const mail = async (): Promise<NativeRevision> =>
+			box.answer(await box.receive({ threadId: "DYTEST-order", body: order }));
+		const post = (): NativeRevision => {
+			chat.apply(messageChange(ROOT, { text: desk }));
+			const conversationId = chat.conversation(ROOT);
+			return box.create(chatContent(), { accountId: chat.account.id, conversationId });
+		};
+		const [mails, posts] = [[await mail()], [post()]];
+		box.resume();
+		chat.resume();
+		mails.push(await mail());
+		posts.push(post());
+		const found = (drafts: readonly NativeRevision[], body: string): readonly boolean[] => {
+			expect(new Set(drafts.map(({ draft }) => draft.conversationId)).size).toBe(2);
+			return drafts.map((current) => {
+				const mailDraft = current.revision.content.channel === "email";
+				const content = mailDraft ? emailContent({ body }) : chatContent(body);
+				return native.store
+					.write((tx) => computeDraftFlags(tx, box.replies, current, { content }))
+					.some(({ code }) => code === "CROSS_THREAD_DATA");
+			});
+		};
+		expect(found(mails, order)).toEqual([false, false]);
+		expect(found(posts, desk)).toEqual([false, false]);
+		// Each thread stays another conversation for every other draft.
+		expect(found(mails, desk)).toEqual([true, true]);
+		expect(found(posts, order)).toEqual([true, true]);
 	});
 	it("stay as saved when the reason for one goes away", async () => {
 		const box = openMailbox();

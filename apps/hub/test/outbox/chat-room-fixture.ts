@@ -31,7 +31,9 @@ export interface ChatRoom {
 	readonly account: Extract<Account, { channel: "chat" }>;
 	/** Stores one page of changes from the provider. */
 	apply(...changes: readonly NormalizedChange[]): void;
-	/** The hub's own id of a stored thread. */
+	/** Pauses and resumes the account; what the provider then sends is stored under new ids. */
+	resume(): void;
+	/** The hub's own id of a thread as last stored. */
 	conversation(threadTs: string): string;
 }
 
@@ -90,7 +92,7 @@ export function chatRoom({
 		selfUserId: "U-DYTEST-owner",
 	};
 	database.write((scope) => accounts.create(scope, account));
-	const ref: MetadataAccountRef = Object.freeze({
+	let ref: MetadataAccountRef = Object.freeze({
 		accountId: account.id,
 		generation: 1,
 		pluginInstanceId: account.pluginInstanceId,
@@ -124,10 +126,17 @@ export function chatRoom({
 			const applied = database.write((scope) => chats.applyPage(scope, lease, page));
 			database.write((scope) => jobs.complete(scope, applied.lease));
 		},
+		resume(): void {
+			for (const status of ["paused", "active"] as const) {
+				const { generation } = ref;
+				database.write((scope) => accounts.replace(scope, { ...account, status }, generation));
+				ref = Object.freeze({ ...ref, generation: generation + 1 });
+			}
+		},
 		conversation(threadTs): string {
 			const row = store.read((sql) =>
 				sql.get<{ id: string }>(
-					"SELECT id FROM main.chatcontent_threads WHERE account_id=? AND thread_ts=?",
+					"SELECT id FROM main.chatcontent_threads WHERE account_id=? AND thread_ts=? ORDER BY generation DESC LIMIT 1",
 					[account.id, threadTs],
 				),
 			);
