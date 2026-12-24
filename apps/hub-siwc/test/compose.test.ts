@@ -3053,7 +3053,7 @@ describe("the composition", () => {
 				}).toEqual({
 					ops: [DISCONNECT, SIWC_CONNECT_KIND],
 					kinds: ["siwc"],
-					lifecycle: [],
+					lifecycle: ["siwc"],
 				});
 			} finally {
 				await composition.close();
@@ -3393,7 +3393,7 @@ describe("the composition", () => {
 		}
 	});
 
-	it("migrates, writes once, then registers the kind, the disconnect and the connect in that order", async () => {
+	it("migrates, writes once, then registers the kind, the disconnect, the connect and the removal in that order", async () => {
 		listen();
 		const seam = await openComposedHub();
 		try {
@@ -3415,14 +3415,19 @@ describe("the composition", () => {
 			const expected = {
 				holder: ["registerCredentialKind siwc"],
 				ops: [`registerAdminOp ${DISCONNECT}`, `registerAdminOp ${SIWC_CONNECT_KIND}`],
-				lifecycle: [],
+				lifecycle: ["registerBeforeRemove siwc"],
 				kind: {
 					keys: ["ownerKind", "parse", "profiles", "refreshDueAt", "token"],
 					ownerKind: "provider",
 					profiles: ["responses-plan-v1"],
 				},
 			};
-			const hooks = ["registerCredentialKind", "registerAdminOp", "registerAdminOp"];
+			const hooks = [
+				"registerCredentialKind",
+				"registerAdminOp",
+				"registerAdminOp",
+				"registerBeforeRemove",
+			];
 			expect(order(seam)).toEqual({
 				...expected,
 				events: ["migrate siwc", "migrated siwc", "write", ...hooks],
@@ -4303,6 +4308,7 @@ describe("the composition", () => {
 				"import value ./credential.ts {SiwcCredentialDeps>SiwcCredentialDeps:type,SiwcCredentialHooks>SiwcCredentialHooks:type,SiwcCredentials>SiwcCredentials:type,SiwcKindRegistration>SiwcKindRegistration:type,SiwcVaultPort>SiwcVaultPort:type,composeSiwcCredentials>composeSiwcCredentials:value}",
 				"import value ./instance-gate.ts {SiwcInstanceInfo>SiwcInstanceInfo:type,SiwcInstances>SiwcInstances:type,createSiwcInstanceGate>createSiwcInstanceGate:value}",
 				"import value ./registration.ts {siwcNamespace>siwcNamespace:value}",
+				"import value ./removal.ts {siwcBeforeRemove>siwcBeforeRemove:value}",
 				"import value ./signin.ts {SiwcSignIn>SiwcSignIn:type,createSiwcSignIn>createSiwcSignIn:value,registerSiwcSignIn>registerSiwcSignIn:value}",
 				"import value node:util/types {isProxy>isProxy:value}",
 			];
@@ -4354,6 +4360,7 @@ describe("the composition", () => {
 				"createSiwcSignIn call",
 				"isProxy call",
 				"registerSiwcSignIn call",
+				"siwcBeforeRemove call",
 				"siwcNamespace call",
 			]);
 			const GLOBALS: ReadonlySet<string> = new Set([
@@ -5480,6 +5487,7 @@ describe("the composition", () => {
 					"registerCredentialKind",
 					"registerAdminOp",
 					"registerAdminOp",
+					"registerBeforeRemove",
 				],
 				sent: 0,
 				resolved: [],

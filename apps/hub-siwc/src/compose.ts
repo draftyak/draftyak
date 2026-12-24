@@ -39,6 +39,7 @@ import {
 	type SiwcInstances,
 } from "./instance-gate.ts";
 import { siwcNamespace } from "./registration.ts";
+import { siwcBeforeRemove } from "./removal.ts";
 import { createSiwcSignIn, registerSiwcSignIn, type SiwcSignIn } from "./signin.ts";
 
 export const SIWC_SIGN_IN_AUTH_KIND = "oauth2-dynamic-agent";
@@ -242,6 +243,7 @@ export async function composeSiwc(
 		signIn = createSiwcSignIn({ clock, store, audit, auth, sink, hints, instances, gate });
 		const started = signIn;
 		registerSiwcSignIn(input.adminOps, started);
+		Reflect.apply(input.registerBeforeRemove, input.lifecycle, [first[1], siwcBeforeRemove(made)]);
 		let closing: Promise<void> | undefined;
 		const close = (): Promise<void> => {
 			closing ??= (async () => {
