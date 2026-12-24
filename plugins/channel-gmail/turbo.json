@@ -5,11 +5,7 @@
     "test": {
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/apps/hub/src/artifacts/**",
-        "$TURBO_ROOT$/apps/hub/src/drafts/**",
-        "$TURBO_ROOT$/apps/hub/src/kernel/integrity.ts",
-        "$TURBO_ROOT$/apps/hub/src/outbox/renderers/**",
-        "$TURBO_ROOT$/apps/hub/src/plugins/**",
+        "$TURBO_ROOT$/apps/hub/src/**",
         "$TURBO_ROOT$/packages/mime/src/**"
       ]
     },

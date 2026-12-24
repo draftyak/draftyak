@@ -51,7 +51,12 @@ async function requests(): Promise<ChannelRequest[]> {
 			},
 			{ [SEND_TICKET_META]: ticket },
 		);
-		for (const target of [{ rfc822MessageId: REPLY_ID }, { threadId: THREAD }])
+		const targets = [
+			{ rfc822MessageId: REPLY_ID },
+			{ threadId: THREAD },
+			{ threadId: "thread-older" },
+		];
+		for (const target of targets)
 			await call("channel_send_reconcile", {
 				attemptAt: NOW,
 				target: { kind: "email", ...target },
@@ -89,6 +94,7 @@ describe("the hub's broker rules for Gmail", () => {
 			expect(decision).toMatchObject({ method, url, headers: decision.ticketed ? [] : headers });
 		}
 		expect(others).toEqual(["organize", "send"]);
+		expect(made.map(path)).toContain(`/gmail/v1/users/me/threads/${THREAD}`);
 	});
 
 	it("leave a read-only account the plugin's reads", () => {
