@@ -554,6 +554,7 @@ function execute(base: Built<NativeAppRelease | NativeReleaseV2>, mode: string):
 				"unconfigured",
 				...combinedModes,
 				"candidate-installer",
+				"plugin-activation",
 			];
 			const markers = [
 				...diagnostic.matchAll(/^DYTEST native application fixture failed \(([a-z-]+)\)\r?$/gm),
@@ -762,4 +763,8 @@ it("keeps the actual unconfigured production trust build without application aut
 
 it("captures a signed v2 candidate in the original session's cached installer", async () => {
 	execute(await prepareV2(), "candidate-installer");
+});
+
+it("switches a signed release's plugin on, over to its candidate and off", async () => {
+	execute(await prepareV2(), "plugin-activation");
 });
