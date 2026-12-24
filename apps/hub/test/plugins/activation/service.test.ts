@@ -15,6 +15,7 @@ import { CHECK_TTL_MS } from "../../../src/plugins/activation/service.ts";
 import { BUNDLED_PLUGIN_IDS } from "../../../src/plugins/installer/index.ts";
 import { END_BOUND_MS } from "../../../src/plugins/supervisor/policy.ts";
 import { auditActions, idOf, PIN } from "../../authz/native-fixture.ts";
+import { removeUnpacked } from "../installer-fixtures.ts";
 import { isAlive, ulid, until } from "../supervisor-helpers.ts";
 import {
 	type ApprovalChanges,
@@ -198,6 +199,31 @@ describe("switching a reviewed plugin on", { concurrent: false }, () => {
 		const instances = all.map((item) => world.active(item));
 		expect(instances.map((instance) => instance?.generation)).toEqual([1, 1, 1, 1, 1]);
 		expect(new Set(instances.map((instance) => instance?.pluginInstanceId)).size).toBe(5);
+	});
+});
+
+describe("staging a version whose folder is gone", { concurrent: false }, () => {
+	it("unpacks it again for the candidate that is reserved already", async () => {
+		const world = await open();
+		const candidate = await world.stage(gmail);
+		removeUnpacked(candidate.installed.bundle.directory);
+		expect(await settled(world.service.open(world.owner.peer, request(candidate)))).toEqual({
+			code: "files",
+		});
+		expect(await world.stage(gmail)).toEqual(candidate);
+		await world.switchOn(gmail);
+		const activation = await world.service.start(gmail.id);
+		expect(await ask(activation, gmail, { value: 7 })).toEqual({ echo: 7 });
+	});
+
+	it("lets a version that is on run again without another approval", async () => {
+		const world = await open();
+		await world.switchOn(gmail);
+		const directory = world.registry.get(gmail.id)?.installed.bundle.directory ?? "";
+		removeUnpacked(directory);
+		expect(await settled(world.service.start(gmail.id))).toEqual({ code: "files" });
+		await world.stage(gmail);
+		expect((await world.service.start(gmail.id)).generation).toBe("1");
 	});
 });
 

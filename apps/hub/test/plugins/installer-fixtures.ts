@@ -183,6 +183,14 @@ function writable(name: string): void {
 	if (stat.isDirectory()) for (const child of readdirSync(name)) writable(path.join(name, child));
 }
 
+/** Removes one unpacked package from a fixture's plugin folder. */
+export function removeUnpacked(directory: string): void {
+	if (!fixtures.some(({ fixture: f }) => path.dirname(directory) === f.root))
+		throw new Error("Unowned plugin folder");
+	writable(directory);
+	rmSync(directory, { recursive: true });
+}
+
 /** Closes each installer, then removes only the fixture folders created here and checks none is left. */
 export async function removeFixtures(): Promise<void> {
 	for (const { fixture: f, ino, dev } of fixtures.splice(0)) {
