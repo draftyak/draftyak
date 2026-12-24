@@ -31,6 +31,7 @@ import {
 	advanceTo,
 	claimPort,
 	claimRequest,
+	giveToAnotherOwner,
 	type SchedulingFixture,
 	schedulingFixture,
 	stored,
@@ -397,6 +398,18 @@ describe("a cancellation request", () => {
 		expect(call(desktop(), "POST", cancelPath(newId(Date.now())))).toEqual(
 			refusal(404, "NOT_FOUND"),
 		);
+		expect(stored(f.expiry)).toEqual(before);
+	});
+
+	it("never reaches a send of another owner, which no list shows either", async () => {
+		const { id } = await f.expiry.approve("at");
+		expect(find(id)).toBeDefined();
+		const userId = giveToAnotherOwner(f.expiry, id);
+		expect(f.expiry.read(id)).toMatchObject({ userId, state: "SCHEDULED" });
+		const before = stored(f.expiry);
+		expect(find(id)).toBeUndefined();
+		for (const peer of [desktop(), f.cli.peer])
+			expect(call(peer, "POST", cancelPath(id))).toEqual(refusal(404, "NOT_FOUND"));
 		expect(stored(f.expiry)).toEqual(before);
 	});
 
