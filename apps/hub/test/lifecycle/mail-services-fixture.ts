@@ -32,6 +32,8 @@ export interface MailHub {
 	session: HubSession;
 	/** One active mailbox of the owner, created through the session's own services. */
 	mailbox(alias?: string): MetadataAccountRef;
+	/** The same for a chat workspace. */
+	workspace(): MetadataAccountRef;
 	open(options?: Partial<HubSessionOptions>): Promise<HubSession>;
 	/** Closes the session and opens the same folder again. */
 	reopen(): Promise<NativeMailServices>;
@@ -58,36 +60,43 @@ export async function mailHub(): Promise<MailHub> {
 		} finally {
 			await closeSessionTransport(native);
 		}
+		const common = () => ({
+			id: newId(),
+			userId: hub.ownerId,
+			mode: "full" as const,
+			status: "active" as const,
+			deletionDeadline: null,
+			historyLimitDays: 30,
+			disclosureVersion: 1 as const,
+			createdAt: time.wall,
+			pluginInstanceId: newId(),
+		});
+		const create = (account: Account): MetadataAccountRef => {
+			const { database, accounts } = nativeMailServices(hub.session);
+			database.write((scope) => accounts.create(scope, account));
+			return {
+				accountId: account.id,
+				generation: 1,
+				pluginInstanceId: account.pluginInstanceId,
+				ownerEpoch: hub.session.store.read((sql) => hub.session.devices.state(sql).epoch),
+				mode: account.mode,
+			};
+		};
 		const hub: MailHub = {
 			folder: storage.folder,
 			time,
 			ownerId: owner(native),
 			session,
-			mailbox(alias = "dytest-mail-services") {
-				const { database, accounts } = nativeMailServices(hub.session);
-				const account: Extract<Account, { channel: "email" }> = {
-					channel: "email",
-					id: newId(),
-					userId: hub.ownerId,
-					alias,
-					mode: "full",
-					status: "active",
-					deletionDeadline: null,
-					historyLimitDays: 30,
-					disclosureVersion: 1,
-					createdAt: time.wall,
-					pluginInstanceId: newId(),
-					address: `${alias}@example.invalid`,
-				};
-				database.write((scope) => accounts.create(scope, account));
-				return {
-					accountId: account.id,
-					generation: 1,
-					pluginInstanceId: account.pluginInstanceId,
-					ownerEpoch: hub.session.store.read((sql) => hub.session.devices.state(sql).epoch),
-					mode: account.mode,
-				};
-			},
+			mailbox: (alias = "dytest-mail-services") =>
+				create({ ...common(), channel: "email", alias, address: `${alias}@example.invalid` }),
+			workspace: () =>
+				create({
+					...common(),
+					channel: "chat",
+					alias: "dytest-chat",
+					teamId: "T_DYTEST",
+					selfUserId: "U_DYTEST",
+				}),
 			open,
 			async reopen() {
 				await hub.session.close();

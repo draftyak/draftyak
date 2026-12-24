@@ -15,6 +15,7 @@ const [
 	{ nativeMailServices },
 	{ createHubLifecycle },
 	{ readNativeAttachmentBytes },
+	{ createJsonMemberDecoder, writeJsonMember },
 	{ createNativeMailServicesHandle },
 	{ RAW_CONTENT_CHUNK_BYTES, RawContentError },
 	{ leftover, MAIL_KEY, mailHub, rawRows },
@@ -26,6 +27,7 @@ const [
 	import("../../src/lifecycle/session.ts"),
 	import("../../src/lifecycle/state.ts"),
 	import("../../src/outbox/attachment-bytes.ts"),
+	import("../../src/plugins/broker/blob/index.ts"),
 	import("../../src/sync/native-mail-services.ts"),
 	import("../../src/sync/raw-store.ts"),
 	import("./mail-services-fixture.ts"),
@@ -164,11 +166,6 @@ describe("the raw writers of a session", () => {
 
 	const text = (ref: MetadataAccountRef, blob: { ref: string }): string =>
 		Buffer.from(mail.database.write((scope) => mail.raw.read(scope, ref, blob)).bytes).toString();
-	async function store(ref: MetadataAccountRef, bytes: Uint8Array): Promise<{ ref: string }> {
-		const writer = await mail.openRawWriter(ref);
-		await writer.write(bytes, live());
-		return writer.commit(live());
-	}
 
 	it("belong to this hub alone", async () => {
 		const other = await mailHub();
@@ -176,7 +173,7 @@ describe("the raw writers of a session", () => {
 			const foreign = nativeMailServices(other.session);
 			expect(foreign).not.toBe(mail);
 			const ref = hub.mailbox();
-			const blob = await store(ref, Buffer.from("DYTEST first hub"));
+			const blob = await store(mail, ref, Buffer.from("DYTEST first hub"));
 			expect(() => foreign.database.write((scope) => mail.raw.read(scope, ref, blob))).toThrow();
 			expect(() => foreign.database.write((scope) => foreign.raw.read(scope, ref, blob))).toThrow();
 			await refusedRaw(foreign.openRawWriter(ref));
@@ -342,7 +339,7 @@ describe("what an earlier process left", () => {
 	afterEach(() => hub.remove());
 
 	it("goes with the first use once its limit has passed, in short transactions", async () => {
-		leftover(hub, ref, hub.time.wall - 60_000, 200);
+		leftover(hub, ref, hub.time.wall - 60_001, 200);
 		leftover(hub, ref, hub.time.wall - 60_000, 1);
 		const mail = await hub.reopen();
 		// The first pass runs with the first use; the others follow between other work.
@@ -422,11 +419,11 @@ describe("closing a session with mail services", () => {
 		const writer = await mail.openRawWriter(ref);
 		await mail.openRawWriter(ref);
 		const { store } = hub.session;
-		let rowsAtEnd: unknown;
+		let storeAtEnd: unknown;
 		const writing = writer
 			.write(new Uint8Array(RAW_CONTENT_CHUNK_BYTES * 20), live())
 			.finally(() => {
-				rowsAtEnd = store.read((sql) => sql.get("SELECT 1 AS open"));
+				storeAtEnd = store.read((sql) => sql.get("SELECT 1 AS open"));
 			});
 		// One chunk is stored, the others wait for later turns.
 		await new Promise((resolve) => setImmediate(resolve));
@@ -435,7 +432,7 @@ describe("closing a session with mail services", () => {
 		expect(hub.session.close()).toBe(closing);
 		const late = refusedRaw(mail.openRawWriter(ref));
 		await refusedRaw(writing);
-		expect(rowsAtEnd).toEqual({ open: 1 });
+		expect(storeAtEnd).toEqual({ open: 1 });
 		await late;
 		await closing;
 		await hub.session.close();
@@ -529,12 +526,15 @@ describe("closing a session with mail services", () => {
 		}
 	});
 
-	it("retires the chat store before the store closes", async () => {
-		const closing = hub.session.close();
-		expect(() => mail.database.write((scope) => mail.chat.checkpoint(scope, ref))).toThrow(
-			"Chat storage unavailable",
-		);
-		await closing;
+	it("retires the chat store with the first step of the handle", () => {
+		const chat = hub.workspace();
+		const { store, devices, audit } = hub.session;
+		const handle = createNativeMailServicesHandle(hub.session, store, devices, audit, systemClock);
+		const own = handle.get();
+		const checkpoint = () => own.database.write((scope) => own.chat.checkpoint(scope, chat));
+		expect(checkpoint()).toEqual({ cursor: null, revision: 0 });
+		handle.beginClose();
+		expect(checkpoint).toThrow("Chat storage unavailable");
 	});
 });
 
@@ -555,6 +555,19 @@ function attachment(content: string) {
 		sha256: createHash("sha256").update(content).digest("hex"),
 	};
 }
+
+const MESSAGE = Buffer.from(
+	[
+		"From: Sender <sender@example.invalid>",
+		"To: dytest-mail-services@example.invalid",
+		"Subject: DYTEST whole way",
+		"Message-ID: <whole-way@example.invalid>",
+		"Content-Type: text/plain; charset=utf-8",
+		"",
+		"DYTEST body",
+		"",
+	].join("\r\n"),
+);
 
 describe("one message through the shared services", () => {
 	it("goes from its page to its attachment, and is still there after a reopen", async () => {
@@ -596,13 +609,14 @@ describe("one message through the shared services", () => {
 				limit: 100,
 			});
 			if (!lease) throw new Error("Message job was not claimed");
-			const raw = await store(
-				mail,
-				ref,
-				Buffer.from(
-					"From: Sender <sender@example.invalid>\r\nTo: dytest-mail-services@example.invalid\r\nSubject: DYTEST whole way\r\nMessage-ID: <whole-way@example.invalid>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nDYTEST body\r\n",
-				),
-			);
+			// The way a provider's answer takes: decoded from its JSON straight into the writer.
+			const answer = Buffer.from(JSON.stringify({ raw: MESSAGE.toString("base64url") }));
+			const decoder = createJsonMemberDecoder("raw");
+			async function* entity(): AsyncGenerator<Uint8Array> {
+				decoder.countCompressed(answer.byteLength);
+				yield answer;
+			}
+			const raw = await writeJsonMember(decoder, entity(), await mail.openRawWriter(ref), live());
 			const kept = await mail.ingestor.ingest(lease, ref, message.id, raw);
 			expect(kept.mail.subject).toBe("DYTEST whole way");
 			const bytes = await store(mail, ref, Buffer.from("DYTEST attachment"));
