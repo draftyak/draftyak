@@ -19,10 +19,12 @@ import { AuditChain } from "../../src/audit/chain.ts";
 import type { ExtensionLogEntry } from "../../src/extensions/registry.ts";
 import { HubIdentity } from "../../src/identity/hub-key.ts";
 import { systemClock } from "../../src/kernel/clock.ts";
+import type { HubComposition } from "../../src/kernel/composition.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { CONTENT_NAMESPACES, HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import { SNAPSHOT_RETENTION_MS, SnapshotError } from "../../src/store/snapshots.ts";
 import { HubStore, type SqlReader } from "../../src/store/store.ts";
+import { noteModule } from "./composition-helpers.ts";
 import {
 	digest,
 	expectErased,
@@ -137,8 +139,8 @@ async function refusedUpgrade(): Promise<void> {
 	expect(contents()).toEqual(before);
 }
 
-async function openAndClose(): Promise<void> {
-	await (await f.open({ clock })).close();
+async function openAndClose(composition?: HubComposition): Promise<void> {
+	await (await f.open({ clock, composition })).close();
 }
 
 const diskFull = (): never => {
@@ -222,15 +224,28 @@ describe("an upgrade", () => {
 		expect(copies()).toEqual(names);
 	});
 
-	it("needs room for one copy only", async () => {
+	it.each([
+		["", undefined],
+		[", also with a module", noteModule],
+	])("needs room for one copy only%s", async (_, module) => {
 		await earlierHub();
 		const copy = fs.copyFileSync;
 		vi.spyOn(fs, "copyFileSync").mockImplementation((source, target, mode) => {
 			if (copies().length > 0) diskFull();
 			copy(source, target, mode);
 		});
-		await openAndClose();
+		await openAndClose(module?.(f).composition);
 		expect(namespaces(copies())).toEqual([FIRST]);
+	});
+
+	it("of a module's schema alone keeps a copy from before it", async () => {
+		await openAndClose();
+		const { composition } = noteModule(f);
+		await openAndClose(composition);
+		await openAndClose(composition);
+		const names = copies();
+		expect(namespaces(names)).toEqual(["notes"]);
+		expect((await inCopy(names[0] as string)).namespaces).toEqual(NAMESPACES.toSorted());
 	});
 
 	it("keeps its copies to the owner, even of a database others can read", {
@@ -286,6 +301,11 @@ describe("without an upgrade", () => {
 			}
 		},
 	);
+
+	it("makes neither a copy nor the folder on a first run with a module", async () => {
+		await openAndClose(noteModule(f).composition);
+		expect(listing(f.folder)).toEqual(["draftyak.db", "run"]);
+	});
 
 	it("copies before a later migration of the session, and removes that copy on request", async () => {
 		const session = await openWithoutLast();

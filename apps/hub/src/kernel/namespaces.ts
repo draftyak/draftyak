@@ -159,11 +159,15 @@ export function assertHubSchemaFiles(): void {
 
 /**
  * Opens or creates the hub's store on the native schema folders. Their files are read first: a
- * first run without the audit schema would leave a database that every later open refuses.
+ * first run without the audit schema would leave a database that every later open refuses. The
+ * `later` folders are registered unchecked; the caller migrates them after the hub's own.
  */
-export function openHubStore(options: Omit<StoreOptions, "migrations">): HubStore {
+export function openHubStore(
+	options: Omit<StoreOptions, "migrations">,
+	later: Readonly<Record<string, string>> = {},
+): HubStore {
 	assertHubSchemaFiles();
-	return new HubStore({ ...options, migrations: NAMESPACES });
+	return new HubStore({ ...options, migrations: { ...later, ...NAMESPACES } });
 }
 
 async function migrateSchemas(store: HubStore, schemas: SchemaFiles): Promise<void> {

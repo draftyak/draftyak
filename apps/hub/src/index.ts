@@ -306,6 +306,7 @@ export {
 	type HubSessionOptions,
 	openHubSession,
 } from "./lifecycle/session.ts";
+export type { HubSessionComposition } from "./lifecycle/session-composition.ts";
 export {
 	bindSidecarResumes,
 	type SidecarResumeCode,
