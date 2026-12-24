@@ -193,11 +193,39 @@ describe("an e-mail's facts", () => {
 	it.each([
 		["none", []],
 		["one without a domain", ["Message-ID: <local-only>"]],
-		["one that isn't an id", ["Message-ID: local@example.org"]],
+		["one without brackets", ["Message-ID: local@example.org"]],
+		["one with two dots in a row", ["Message-ID: <a..b@example.org>"]],
+		["one with a colon", ["Message-ID: <a:b@example.org>"]],
 		["one longer than a header may carry", [`Message-ID: <${"m".repeat(250)}@example.org>`]],
-	])("are unknown when the answered mail's Message-ID is %s", async (_name, headers) => {
+		["two of them", ["Message-ID: <a@example.org> <b@example.org>"]],
+	])(
+		"have only the references when the answered mail's Message-ID is %s",
+		async (_name, headers) => {
+			const box = openMailbox();
+			const email = async (...more: readonly string[]) => {
+				const mail = await box.receive({ threadId: "DYTEST-odd", headers: [...headers, ...more] });
+				return facts(box.answer(mail))?.email;
+			};
+			const known = { from: box.account.address, threadId: "DYTEST-odd" };
+			expect(await email()).toEqual({ ...known, references: [] });
+			expect(await email("References: <first@example.org> <no-domain>")).toEqual({
+				...known,
+				references: ["<first@example.org>"],
+			});
+		},
+	);
+	it("take no id from a comment", async () => {
 		const box = openMailbox();
-		expect(facts(box.answer(await box.receive({ headers })))).toBeUndefined();
+		const mail = await box.receive({
+			headers: [
+				"Message-ID: (DYTEST) <last@example.org> (added by <gateway@example.org>)",
+				"References: <first@example.org> (not <other@example.org>)",
+			],
+		});
+		expect(facts(box.answer(mail))?.email).toMatchObject({
+			inReplyTo: "<last@example.org>",
+			references: ["<first@example.org>", "<last@example.org>"],
+		});
 	});
 	it("are unknown for a conversation without a stored link to a mail", async () => {
 		const box = openMailbox();
