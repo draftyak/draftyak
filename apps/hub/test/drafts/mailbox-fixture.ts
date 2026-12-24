@@ -1,0 +1,301 @@
+import type { Account } from "@draftyak/protocol/entities/account";
+import type { DraftContent } from "@draftyak/protocol/entities/draft";
+import type { Flag } from "@draftyak/protocol/flags";
+import type { NormalizedChange } from "@draftyak/protocol/normalized-change";
+import type { AuditChain } from "../../src/audit/chain.ts";
+import type { DraftBinding, NativeRevision } from "../../src/drafts/revisions.ts";
+import type { DeviceRegistry } from "../../src/identity/devices.ts";
+import type { MasterKey } from "../../src/kernel/master-key.ts";
+import type { HubStore } from "../../src/store/store.ts";
+import type { MetadataAccountRef } from "../../src/sync/apply.ts";
+import type { NativeParsedRecord } from "../../src/sync/parsed.ts";
+import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
+
+requireLoopbackNetworkGuard();
+const [
+	{ parseMail },
+	{ cleanText },
+	{ NativeAccounts },
+	{ NativeReplySourceStore },
+	{ NativeDraftRevisions },
+	{ EventLog },
+	{ WorkDatabase },
+	{ JobQueue },
+	{ systemClock },
+	{ newId },
+	{ createJsonMemberDecoder, writeJsonMember },
+	{ NativeMetadataStore },
+	{ NativeParsedStore },
+	{ NativeRawStore },
+] = await Promise.all([
+	import("@draftyak/content"),
+	import("@draftyak/content/hygiene"),
+	import("../../src/accounts/records.ts"),
+	import("../../src/drafts/reply-source.ts"),
+	import("../../src/drafts/revisions.ts"),
+	import("../../src/events/log.ts"),
+	import("../../src/jobs/database.ts"),
+	import("../../src/jobs/queue.ts"),
+	import("../../src/kernel/clock.ts"),
+	import("../../src/kernel/ids.ts"),
+	import("../../src/plugins/broker/blob/index.ts"),
+	import("../../src/sync/apply.ts"),
+	import("../../src/sync/parsed.ts"),
+	import("../../src/sync/raw-store.ts"),
+]);
+
+export interface MailboxParts {
+	readonly store: HubStore;
+	readonly audit: AuditChain;
+	readonly devices: DeviceRegistry;
+	readonly key: MasterKey;
+	readonly ownerUserId: string;
+}
+export interface ReceivedMail {
+	readonly from?: string;
+	readonly headers?: readonly string[];
+	readonly body?: string;
+	readonly threadId?: string;
+}
+export type EmailContent = Extract<DraftContent, { channel: "email" }>;
+
+export const emailContent = (overrides: Partial<EmailContent> = {}): EmailContent => ({
+	channel: "email",
+	to: ["sender@example.invalid"],
+	cc: [],
+	bcc: [],
+	subject: "Re: DYTEST original",
+	body: "DYTEST reply",
+	attachments: [],
+	...overrides,
+});
+export const chatContent = (body = "DYTEST chat reply"): DraftContent => ({
+	channel: "chat",
+	threadTs: "100.200",
+	broadcast: false,
+	body,
+});
+
+export interface DraftOptions {
+	readonly conversationId?: string | null;
+	readonly accountId?: string;
+	readonly author?: NativeRevision["revision"]["author"];
+	readonly flags?: readonly Flag[];
+}
+export interface Mailbox {
+	readonly database: import("../../src/jobs/database.ts").WorkDatabase;
+	readonly accounts: import("../../src/accounts/records.ts").NativeAccounts;
+	readonly revisions: import("../../src/drafts/revisions.ts").NativeDraftRevisions;
+	readonly replies: import("../../src/drafts/reply-source.ts").NativeReplySourceStore;
+	readonly account: Extract<Account, { channel: "email" }>;
+	receive(mail?: ReceivedMail): Promise<NativeParsedRecord>;
+	create(content: DraftContent, options?: DraftOptions): NativeRevision;
+	/** Marks the message as read, which drops its parsed row until it is parsed again. */
+	relabel(record: NativeParsedRecord): void;
+	reparse(record: NativeParsedRecord, mail?: ReceivedMail): Promise<NativeParsedRecord>;
+	/** A reply to a received message, linked to it by the hub's own store. */
+	answer(record: NativeParsedRecord, content?: DraftContent): NativeRevision;
+	append(
+		current: NativeRevision,
+		content: DraftContent,
+		options?: Pick<DraftOptions, "author" | "flags">,
+	): NativeRevision;
+	destroy(): void;
+}
+
+/** One mailbox with the hub's own stores: received mail, replies to it and their drafts. */
+export function mailbox(parts: MailboxParts, address = "dytest-owner@example.invalid"): Mailbox {
+	const { store, audit, devices, key, ownerUserId } = parts;
+	const database = new WorkDatabase(store);
+	const events = new EventLog(database, systemClock.wallMs);
+	const accounts = new NativeAccounts(database, events, audit, systemClock.wallMs);
+	const jobs = new JobQueue(database, events, systemClock);
+	const metadata = new NativeMetadataStore(database, accounts, devices, jobs, events, systemClock);
+	const raw = new NativeRawStore(database, accounts, devices, systemClock);
+	const parsed = new NativeParsedStore(database, accounts, devices, jobs, metadata, raw);
+	const revisions = new NativeDraftRevisions(store, audit, key, systemClock);
+	const replies = new NativeReplySourceStore(database, store, revisions, parsed, key);
+	const account: Mailbox["account"] = {
+		channel: "email",
+		id: newId(),
+		userId: ownerUserId,
+		alias: "dytest-mailbox",
+		mode: "full",
+		status: "active",
+		deletionDeadline: null,
+		historyLimitDays: 30,
+		disclosureVersion: 1,
+		createdAt: 1000,
+		pluginInstanceId: newId(),
+		address,
+	};
+	database.write((scope) => accounts.create(scope, account));
+	const ref: MetadataAccountRef = Object.freeze({
+		accountId: account.id,
+		generation: 1,
+		pluginInstanceId: account.pluginInstanceId,
+		ownerEpoch: store.read((sql) => devices.state(sql).epoch),
+		mode: account.mode,
+	});
+	const lease = (refId: string) =>
+		database.write((scope) => {
+			const id = newId();
+			jobs.enqueue(scope, { id, accountId: account.id, ownerId: ownerUserId, kind: "sync", refId });
+			const claimed = jobs.claim(scope, account.id, id);
+			if (!claimed) throw new Error("DYTEST mailbox job not claimed");
+			return claimed;
+		});
+	const apply = (changes: readonly NormalizedChange[]): void => {
+		const current = database.write((scope) => metadata.checkpoint(scope, ref));
+		const handle = lease(newId());
+		database.write((scope) =>
+			metadata.applyPage(scope, handle, {
+				...ref,
+				expectedCursor: current.cursor,
+				expectedRevision: current.revision,
+				cursor: `DYTEST-mailbox-${current.revision + 1}`,
+				changes,
+			}),
+		);
+	};
+	const parse = async (messageId: string, bytes: Uint8Array): Promise<NativeParsedRecord> => {
+		const writer = database.write((scope) => raw.begin(scope, ref));
+		const decoder = createJsonMemberDecoder("raw");
+		const document = new TextEncoder().encode(
+			JSON.stringify({ raw: Buffer.from(bytes).toString("base64url") }),
+		);
+		async function* entity(): AsyncGenerator<Uint8Array> {
+			decoder.countCompressed(document.byteLength);
+			yield document;
+		}
+		const blob = await writeJsonMember(decoder, entity(), writer, new AbortController().signal);
+		const handle = lease(messageId);
+		const source = database.write((scope) => parsed.capture(scope, handle, ref, messageId, blob));
+		for (let pass = 0; pass < 2; pass++)
+			for (let offset: number | null = 0; offset !== null; ) {
+				const at: number = offset;
+				offset = database.write((scope) => parsed.readSource(scope, source, at)).nextOffset;
+			}
+		const mail = await parseMail(bytes, { provider: "generic", ownerAddresses: [address] });
+		return database.write((scope) => parsed.commit(scope, source, mail));
+	};
+	const mailBytes = ({ from, headers = [], body = "DYTEST original" }: ReceivedMail) =>
+		new TextEncoder().encode(
+			[
+				`From: ${from ?? "Sender <sender@example.invalid>"}`,
+				`To: ${address}`,
+				"Subject: DYTEST original",
+				...headers,
+				"Content-Type: text/plain; charset=UTF-8",
+				"",
+				body,
+			].join("\r\n"),
+		);
+	const change = (providerId: string, threadId: string, labelIds: readonly string[]) => ({
+		kind: "email.message" as const,
+		providerId,
+		threadId,
+		internalDate: 990_000,
+		labelIds: [...labelIds],
+		sizeBytes: 123,
+	});
+	const receive = async (mail: ReceivedMail = {}): Promise<NativeParsedRecord> => {
+		const providerId = `DYTEST-${newId()}`;
+		apply([change(providerId, mail.threadId ?? `DYTEST-thread-${newId()}`, ["INBOX", "UNREAD"])]);
+		const row = store.read((sql) =>
+			sql.get<{ id: string }>("SELECT id FROM main.content_messages WHERE provider_id=?", [
+				providerId,
+			]),
+		);
+		if (!row) throw new Error("DYTEST mailbox message missing");
+		return parse(row.id, mailBytes(mail));
+	};
+	const create = (
+		content: DraftContent,
+		{ conversationId = null, flags = [], author, accountId = account.id }: DraftOptions = {},
+	): NativeRevision =>
+		store.write((tx) =>
+			revisions.createInTransaction(tx, {
+				draftId: newId(),
+				accountId,
+				conversationId,
+				channel: content.channel,
+				author: author ?? { kind: "owner", id: ownerUserId },
+				content,
+				flags,
+			}),
+		);
+	return {
+		database,
+		accounts,
+		revisions,
+		replies,
+		account,
+		receive,
+		create,
+		relabel(record): void {
+			apply([change(record.providerId, record.threadId, ["INBOX"])]);
+		},
+		reparse: (record, mail = {}) => parse(record.messageId, mailBytes(mail)),
+		answer(record, content = emailContent()): NativeRevision {
+			const bound: DraftBinding = {
+				draftId: newId(),
+				accountId: account.id,
+				conversationId: record.conversationId,
+				channel: "email",
+			};
+			database.write((scope) =>
+				replies.create(
+					scope,
+					{ ...bound, author: { kind: "owner", id: ownerUserId }, content, flags: [] },
+					{ account: ref, messageId: record.messageId },
+				),
+			);
+			return store.write((tx) => revisions.currentInTransaction(tx, bound));
+		},
+		append(current, content, { author, flags = [] } = {}): NativeRevision {
+			const next = {
+				...bindingOf(current),
+				expectedRev: current.revision.rev,
+				author: author ?? ({ kind: "owner", id: ownerUserId } as const),
+				flags,
+			};
+			return store.write((tx) =>
+				next.author.kind === "ai"
+					? revisions.appendModelBodyInTransaction(tx, { ...next, body: content.body })
+					: revisions.appendInTransaction(tx, { ...next, content }),
+			);
+		},
+		destroy(): void {
+			replies.destroy();
+			revisions.destroy();
+		},
+	};
+}
+export function bindingOf(current: NativeRevision): DraftBinding {
+	const { id: draftId, accountId, conversationId } = current.draft;
+	return { draftId, accountId, conversationId, channel: current.channel };
+}
+
+/** A chat message of another conversation, stored in the shape that the chat store writes. */
+export function storeChatMessage(store: HubStore, userId: string, text: string): string {
+	const [id, accountId, thread] = [newId(), newId(), newId()];
+	const payload = JSON.stringify({
+		channelId: "C1",
+		ts: "1.1",
+		sentAt: 1,
+		author: { kind: "user", id: "U1" },
+		body: cleanText(text),
+	});
+	store.write((tx) => {
+		tx.run(
+			"INSERT INTO main.chatcontent_threads(id,account_id,generation,user_id,channel_id,thread_ts,revision) VALUES(?,?,1,?,'C1','1.1',1)",
+			[thread, accountId, userId],
+		);
+		tx.run(
+			"INSERT INTO main.chatcontent_messages(id,account_id,generation,user_id,channel_id,ts,thread_ts,conversation_id,sent_at,deleted,payload_json,payload_sha256) VALUES(?,?,1,?,'C1','1.1','1.1',?,1,0,?,?)",
+			[id, accountId, userId, thread, payload, "0".repeat(64)],
+		);
+	});
+	return thread;
+}

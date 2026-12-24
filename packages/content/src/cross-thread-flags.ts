@@ -237,10 +237,11 @@ function message(capture: Capture, value: unknown): ThreadMessage {
 	return { id, conversationId, body: hygiene(capture, record.body), direction, dmarc, ...metadata };
 }
 
-function tokens(text: string): Set<string> {
+/** The addresses and long numbers in a text, which the comparison below looks for. */
+export function crossThreadTokens(text: string): Set<string> {
 	const result = new Set<string>();
 	// Whole spans only: do not recover a valid suffix from a malformed larger mailbox-like span.
-	for (const [candidate] of text.matchAll(/[^\s<>()",;:\[\]]+/gu)) {
+	for (const [candidate] of text.matchAll(/[^\s<>()",;:[\]]+/gu)) {
 		// One final period may be prose punctuation only when the entire preceding span is valid.
 		const literal = candidate.endsWith(".") ? candidate.slice(0, -1) : candidate;
 		if (!literal.includes("@") || literal.length > 254) continue;
@@ -278,11 +279,11 @@ export function classifySuppliedCrossThreadEmailAndNumberFlags(
 			seen.add(checked.id);
 			return checked;
 		});
-		const candidates = tokens(checkedContent.body);
+		const candidates = crossThreadTokens(checkedContent.body);
 		let matched = false;
 		for (const source of checkedMessages) {
 			if (source.conversationId === checkedDraft.conversationId) continue;
-			for (const candidate of tokens(source.body.text))
+			for (const candidate of crossThreadTokens(source.body.text))
 				if (candidates.has(candidate)) matched = true;
 		}
 		return Flags.parse(matched ? [{ code: "CROSS_THREAD_DATA", severity: "ack" }] : []);
