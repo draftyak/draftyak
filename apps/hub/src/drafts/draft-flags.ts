@@ -12,6 +12,7 @@ import { classifyEmailNewRecipientFlags } from "@draftyak/content/recipient-flag
 import { classifySecretPatternFlags } from "@draftyak/content/secret-pattern-flags";
 import type { DraftContent } from "@draftyak/protocol/entities/draft";
 import { type Flag, type FlagCode, Flags } from "@draftyak/protocol/flags";
+import { canonicalize } from "@draftyak/protocol/jcs";
 import type { SqlTransaction } from "../store/store.ts";
 import { NativeReplySourceStore } from "./reply-source.ts";
 import { immutableDraftData, type NativeRevision } from "./revisions.ts";
@@ -48,6 +49,8 @@ const UNSTORED: ReadonlySet<FlagCode> = new Set<FlagCode>([
 	"TOOL_CONTEXT_USED",
 	"TOOL_INSTRUCTIONS",
 ]);
+// What the answered message and the recipients decide.
+const SOURCE: ReadonlySet<FlagCode> = new Set<FlagCode>(["REPLY_TO_REDIRECT", "DMARC_FAIL"]);
 const mailInTransaction = NativeReplySourceStore.prototype.mailInTransaction;
 
 interface Corpus {
@@ -143,14 +146,24 @@ function crossThreadFlags(
 	return matched ? [{ code: "CROSS_THREAD_DATA", severity: "ack" }] : [];
 }
 
-function sourceFlags(
-	mail: ParsedMail,
-	content: Extract<DraftContent, { channel: "email" }>,
-): readonly Flag[] {
+type EmailContent = Extract<DraftContent, { channel: "email" }>;
+const recipients = ({ to, cc, bcc }: EmailContent): string => canonicalize({ to, cc, bcc });
+
+function sourceFlags(mail: ParsedMail, content: EmailContent): readonly Flag[] {
 	return [
 		...taken(classifyEmailReplyRedirectFlags(mail, content), "UNAVAILABLE"),
 		...taken(classifyMailAuthenticationFlags(mail.auth), "UNAVAILABLE"),
 	];
+}
+
+/**
+ * The answered message was deleted, or its labels changed and it waits to be parsed again. It said
+ * the same when the revision was saved, so its flags stay as long as the recipients do.
+ */
+function savedSourceFlags({ revision }: NativeRevision, content: EmailContent): readonly Flag[] {
+	if (revision.content.channel !== "email" || recipients(revision.content) !== recipients(content))
+		throw new DraftFlagsError("UNAVAILABLE");
+	return revision.flags.filter(({ code }) => SOURCE.has(code));
 }
 
 function compute(
@@ -168,15 +181,15 @@ function compute(
 	)
 		throw new DraftFlagsError("UNAVAILABLE");
 	// Only an e-mail that starts a conversation answers nothing. Chat has no stored reply source.
-	const mail =
-		channel === "email" && draft.conversationId !== null
-			? mailInTransaction.call(replies, tx, {
-					draftId: draft.id,
-					accountId: draft.accountId,
-					conversationId: draft.conversationId,
-					channel,
-				})
-			: undefined;
+	const answers = channel === "email" && draft.conversationId !== null;
+	const mail = answers
+		? mailInTransaction.call(replies, tx, {
+				draftId: draft.id,
+				accountId: draft.accountId,
+				conversationId: draft.conversationId,
+				channel,
+			})
+		: undefined;
 	const flags: Flag[] = [
 		...taken(classifyBodyLinkAndInvisibleFlags(content), "CONTENT_REFUSED"),
 		...taken(classifySecretPatternFlags(content), "CONTENT_REFUSED"),
@@ -186,7 +199,8 @@ function compute(
 		// The hub stores no contacts yet, so it knows none and every recipient counts as new.
 		flags.push(
 			...taken(classifyEmailNewRecipientFlags(draft.accountId, content, []), "CONTENT_REFUSED"),
-			...(mail === undefined ? [] : sourceFlags(mail, content)),
+			...(mail !== undefined ? sourceFlags(mail, content) : []),
+			...(answers && mail === undefined ? savedSourceFlags(current, content) : []),
 		);
 	} else flags.push(...taken(classifySlackMassMentionTokenFlags(content), "CONTENT_REFUSED"));
 	// What was once suspected about the thread stays with the draft, whoever edits it.
@@ -198,19 +212,28 @@ function compute(
 	return immutableDraftData(Flags.parse(flags));
 }
 
+/** True when the owner hasn't seen one of the fresh flags with the saved revision. */
+export function addsDraftFlags(saved: readonly Flag[], fresh: readonly Flag[]): boolean {
+	const seen = new Set(saved.map((flag) => canonicalize(flag)));
+	return fresh.some((flag) => !seen.has(canonicalize(flag)));
+}
+
 /**
- * The complete flags of a draft, from what the hub has stored. Without a change they are the
- * current revision's own, which a send check compares with the saved ones. `current` is the
- * authenticated revision read in this same transaction. A flag that can't be computed throws.
+ * The complete flags of a draft, from what the hub has stored. `current` is the authenticated
+ * revision read in this same transaction. Without a change this is a send check: it gets the saved
+ * list back, unless the mailbox has since given the text a flag that the owner hasn't seen. A flag
+ * that can't be computed throws.
  */
 export function computeDraftFlags(
 	tx: SqlTransaction,
 	replies: NativeReplySourceStore,
 	current: NativeRevision,
-	change: DraftFlagChange = { content: current.revision.content },
+	change?: DraftFlagChange,
 ): readonly Flag[] {
 	try {
-		return compute(tx, replies, current, change);
+		const { content, flags: saved } = current.revision;
+		const fresh = compute(tx, replies, current, change ?? { content });
+		return change === undefined && !addsDraftFlags(saved, fresh) ? saved : fresh;
 	} catch (error) {
 		throw error instanceof DraftFlagsError ? error : new DraftFlagsError("UNAVAILABLE");
 	}

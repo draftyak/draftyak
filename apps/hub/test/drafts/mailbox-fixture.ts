@@ -93,6 +93,8 @@ export interface Mailbox {
 	/** Marks the message as read, which drops its parsed row until it is parsed again. */
 	relabel(record: NativeParsedRecord): void;
 	reparse(record: NativeParsedRecord, mail?: ReceivedMail): Promise<NativeParsedRecord>;
+	/** The provider reports the message as deleted. */
+	remove(record: NativeParsedRecord): void;
 	/** A reply to a received message, linked to it by the hub's own store. */
 	answer(record: NativeParsedRecord, content?: DraftContent): NativeRevision;
 	append(
@@ -237,6 +239,9 @@ export function mailbox(parts: MailboxParts, address = "dytest-owner@example.inv
 			apply([change(record.providerId, record.threadId, ["INBOX"])]);
 		},
 		reparse: (record, mail = {}) => parse(record.messageId, mailBytes(mail)),
+		remove(record): void {
+			apply([{ kind: "email.deleted", providerId: record.providerId }]);
+		},
 		answer(record, content = emailContent()): NativeRevision {
 			const bound: DraftBinding = {
 				draftId: newId(),
