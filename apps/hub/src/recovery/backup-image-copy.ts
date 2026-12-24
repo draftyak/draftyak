@@ -86,6 +86,13 @@ const tables: readonly Table[] = [
 	),
 	table("_migrations_gmailcredentials", "name,timestamp", "name"),
 	table("_migrations_gmailcredentials_lock", "id,is_locked"),
+	table(
+		"gmail_poll_journal",
+		"account_id,generation,plugin_instance_id,owner_epoch,mode,format_version,revision,payload",
+		"account_id,generation,plugin_instance_id,owner_epoch,mode",
+	),
+	table("_migrations_gmailpoll", "name,timestamp", "name"),
+	table("_migrations_gmailpoll_lock", "id,is_locked"),
 ];
 const nameSet = (names: string): ReadonlySet<string> => new Set(names.split(","));
 const indexes = nameSet(
