@@ -59,6 +59,25 @@ interface Registration<Instance, Value> {
 	readonly callback: (instance: Instance) => Awaitable<Value>;
 }
 
+/** A version changes with every registration and with each one that is taken back. */
+interface Scope<Instance> {
+	readonly beforeHandlers: Set<Registration<Instance, string | undefined>>;
+	readonly hostProviders: Set<Registration<Instance, readonly string[]>>;
+	beforeVersion: object;
+	hostsVersion: object;
+}
+
+const createScope = <Instance>(): Scope<Instance> => ({
+	beforeHandlers: new Set(),
+	hostProviders: new Set(),
+	beforeVersion: {},
+	hostsVersion: {},
+});
+
+// What the module-level operations below register. Every registry asks it in the same round as its
+// own callbacks.
+const shared = createScope<unknown>();
+
 interface NoticeOutcome {
 	readonly notice?: string;
 	readonly failure?: LifecycleFailure;
@@ -150,24 +169,28 @@ async function settleHosts<Instance>(
 export function createInstanceLifecycleRegistry<
 	Instance = unknown,
 >(): InstanceLifecycleRegistry<Instance> {
-	const beforeHandlers = new Set<Registration<Instance, string | undefined>>();
-	const hostProviders = new Set<Registration<Instance, readonly string[]>>();
-	let beforeVersion = {};
-	let hostsVersion = {};
+	const own = createScope<Instance>();
+	return registryOf(own, [shared, own]);
+}
 
+/** Registers with one scope and asks all of them. */
+function registryOf<Instance>(
+	own: Scope<Instance>,
+	scopes: readonly Scope<Instance>[],
+): InstanceLifecycleRegistry<Instance> {
 	const registerBeforeRemove = (kind: string, handler: BeforeRemoveHandler<Instance>) =>
-		register(beforeHandlers, kind, handler, () => {
-			beforeVersion = {};
+		register(own.beforeHandlers, kind, handler, () => {
+			own.beforeVersion = {};
 		});
 
 	const registerInstanceHosts = (kind: string, hostsFor: InstanceHostsProvider<Instance>) =>
-		register(hostProviders, kind, hostsFor, () => {
-			hostsVersion = {};
+		register(own.hostProviders, kind, hostsFor, () => {
+			own.hostsVersion = {};
 		});
 
 	const beforeRemove = async (instance: Instance): Promise<readonly string[]> => {
-		const version = beforeVersion;
-		const snapshot = [...beforeHandlers];
+		const versions = scopes.map((scope) => scope.beforeVersion);
+		const snapshot = scopes.flatMap((scope) => [...scope.beforeHandlers]);
 		// Each job settles its own exception; one failure cannot shorten the barrier.
 		const outcomes = await Promise.all(snapshot.map((entry) => settleNotice(entry, instance)));
 		const notices: string[] = [];
@@ -176,7 +199,7 @@ export function createInstanceLifecycleRegistry<
 			if (outcome.notice !== undefined) notices.push(outcome.notice);
 			if (outcome.failure !== undefined) failures.push(outcome.failure);
 		}
-		if (version !== beforeVersion) {
+		if (scopes.some((scope, index) => scope.beforeVersion !== versions[index])) {
 			failures.push({ kind: null, code: "registrations-changed" });
 		}
 		if (failures.length > 0) throw new InstanceLifecycleError(failures, notices);
@@ -191,8 +214,8 @@ export function createInstanceLifecycleRegistry<
 		if (pluginHosts === undefined) {
 			throw new TypeError("Plugin egress hosts must be nonempty strings");
 		}
-		const version = hostsVersion;
-		const snapshot = [...hostProviders];
+		const versions = scopes.map((scope) => scope.hostsVersion);
+		const snapshot = scopes.flatMap((scope) => [...scope.hostProviders]);
 		const outcomes = await Promise.all(snapshot.map((entry) => settleHosts(entry, instance)));
 		const instanceHosts: string[] = [];
 		const failures: LifecycleFailure[] = [];
@@ -202,7 +225,7 @@ export function createInstanceLifecycleRegistry<
 			}
 			if (outcome.failure !== undefined) failures.push(outcome.failure);
 		}
-		if (version !== hostsVersion) {
+		if (scopes.some((scope, index) => scope.hostsVersion !== versions[index])) {
 			failures.push({ kind: null, code: "registrations-changed" });
 		}
 		if (failures.length > 0) throw new InstanceLifecycleError(failures);
@@ -222,7 +245,7 @@ export function createInstanceLifecycleRegistry<
 }
 
 // All module-level operations share this scope and consistently accept unknown data.
-const registry = createInstanceLifecycleRegistry();
+const registry = registryOf(shared, [shared]);
 export const registerBeforeRemove: InstanceLifecycleRegistry<unknown>["registerBeforeRemove"] =
 	registry.registerBeforeRemove;
 export const registerInstanceHosts: InstanceLifecycleRegistry<unknown>["registerInstanceHosts"] =

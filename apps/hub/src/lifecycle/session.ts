@@ -13,6 +13,11 @@ import type { IdentityProvider } from "@draftyak/extensions";
 import type { HubMode } from "@draftyak/protocol/hub-runtime";
 import { type InstanceLookup, noInstances } from "../ai/instances/lookup.ts";
 import {
+	createNativeAiInstancesHandle,
+	type NativeAiInstances,
+	type NativeAiInstancesHandle,
+} from "../ai/instances/service.ts";
+import {
 	createNativeDraftReadContext,
 	type NativeDraftReadContext,
 	type NativeDraftReads,
@@ -263,6 +268,8 @@ interface NativeOwner {
 	artifactsClosed: boolean;
 	images?: NativeBackupImagesHandle;
 	imagesClosed: boolean;
+	aiInstances?: NativeAiInstancesHandle;
+	aiInstancesClosed: boolean;
 	readonly composed: ComposedModule | undefined;
 	composedClosed: boolean;
 	mailServices?: NativeMailServicesHandle;
@@ -512,6 +519,25 @@ export function nativeMailServices(session: unknown): NativeMailServices {
 		throw new HubSessionError("SESSION_UNAVAILABLE");
 	}
 }
+/** Deep consuming seam; the original Session owns the provider instances' store and closes it. */
+export function nativeAiInstances(session: unknown): NativeAiInstances {
+	const owner = sessionOwner(session, "open");
+	const { composed, config } = owner;
+	owner.aiInstances ??= createNativeAiInstancesHandle({
+		admitted: () => sessionOwner(session, "open").parts,
+		masterKey: config.masterKey,
+		clock: config.clock,
+		module: composed && {
+			profiles: composed.services.registry,
+			credentialKinds: composed.credentialKinds,
+			lifecycle: composed.services.lifecycle,
+		},
+	});
+	const facade = owner.aiInstances.get();
+	if (sessionOwner(session, "open") !== owner || owner.aiInstancesClosed)
+		throw new HubSessionError("SESSION_UNAVAILABLE");
+	return facade;
+}
 /** Internal consuming seam only; not exported from the package root. */
 export function nativePluginSession(
 	session: unknown,
@@ -733,6 +759,7 @@ function session(
 		recoveryClosed: false,
 		artifactsClosed: false,
 		imagesClosed: false,
+		aiInstancesClosed: false,
 		composed,
 		composedClosed: false,
 		mailServicesClosed: false,
@@ -766,6 +793,7 @@ function session(
 		const images = owner.images;
 		const artifacts = owner.artifacts;
 		const mail = owner.mailServices;
+		const aiInstances = owner.aiInstances;
 		if (drafts && !owner.draftReadsClosed) {
 			try {
 				drafts.beginClose();
@@ -790,6 +818,13 @@ function session(
 		if (images && !owner.imagesClosed) {
 			try {
 				images.beginClose();
+			} catch {
+				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
+			}
+		}
+		if (aiInstances && !owner.aiInstancesClosed) {
+			try {
+				aiInstances.beginClose();
 			} catch {
 				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
 			}
@@ -949,6 +984,17 @@ function session(
 				draining.push(
 					mail.close().then(() => {
 						owner.mailServicesClosed = true;
+					}),
+				);
+			} catch {
+				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
+			}
+		}
+		if (aiInstances && !owner.aiInstancesClosed) {
+			try {
+				draining.push(
+					aiInstances.close().then(() => {
+						owner.aiInstancesClosed = true;
 					}),
 				);
 			} catch {

@@ -39,6 +39,8 @@ export interface HubSessionComposition extends Omit<HubComposed, "close"> {
 
 export interface ComposedModule {
 	readonly services: HubSessionComposition;
+	/** The module's own kinds, to which nothing is added any more. */
+	readonly credentialKinds: CredentialKindRegistry;
 	/** Never rejects, and closes once however often it is called. */
 	close(): Promise<void>;
 }
@@ -151,7 +153,7 @@ export async function composeModule(
 					whileOpen(lifecycle.destinationData)(instance, pluginEgress),
 			}),
 		});
-		return Object.freeze({ services, close });
+		return Object.freeze({ services, credentialKinds: composition.credentialKinds, close });
 	} catch {
 		await close();
 		throw refused();

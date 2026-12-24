@@ -25,6 +25,7 @@ export {
 	type LifecycleFailure,
 } from "./ai/instances/lifecycle.ts";
 export type { InstanceLookup } from "./ai/instances/lookup.ts";
+export type { NativeAiInstances } from "./ai/instances/service.ts";
 export {
 	AI_INSTANCE_MIGRATIONS,
 	type AiInstance,
