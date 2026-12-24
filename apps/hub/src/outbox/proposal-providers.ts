@@ -54,23 +54,33 @@ const original = Object.freeze({
 	destroyRevisions: NativeDraftRevisions.prototype.destroy,
 });
 
-const messageIds = (header: string | undefined): readonly string[] =>
-	header?.match(/<[^<>\s]+>/g)?.filter(isMessageId) ?? [];
+/** The usable ids in a header, without the comments that may stand between them. */
+const messageIds = (header = ""): readonly string[] =>
+	header
+		.replace(/\([^()]*\)/g, " ")
+		.match(/<[^<>\s]+>/g)
+		?.filter(isMessageId) ?? [];
 
-/** A long thread keeps its first message and its latest ones. */
-function threading({ threadId, mail }: AnsweredMail): Omit<EmailFacts, "from"> | undefined {
-	const inReplyTo = mail.messageId?.trim();
-	if (inReplyTo === undefined || !isMessageId(inReplyTo)) return undefined;
+/**
+ * As RFC 5322, 3.6.4 has it. A mail without a usable id of its own is answered by its thread and
+ * its references alone. A long thread keeps its first message and its latest ones.
+ */
+function threading({ threadId, mail }: AnsweredMail): Omit<EmailFacts, "from"> {
+	const own = messageIds(mail.messageId);
 	const answered = messageIds(mail.inReplyTo);
 	const earlier = new Set(messageIds(mail.references));
-	// RFC 5322, 3.6.4: the one message that the answered mail answers stands in for its references.
+	// The one message that the answered mail answers stands in for its references.
 	if (earlier.size === 0 && answered.length === 1) for (const one of answered) earlier.add(one);
-	earlier.delete(inReplyTo);
-	const all = [...earlier, inReplyTo];
+	const inReplyTo = own.length === 1 ? own[0] : undefined;
+	if (inReplyTo !== undefined) {
+		earlier.delete(inReplyTo);
+		earlier.add(inReplyTo);
+	}
+	const [first, ...rest] = earlier;
 	return {
 		threadId,
-		inReplyTo,
-		references: [...all.slice(0, 1), ...all.slice(1).slice(1 - MAX_REFERENCES)],
+		...(inReplyTo === undefined ? {} : { inReplyTo }),
+		references: first === undefined ? [] : [first, ...rest.slice(1 - MAX_REFERENCES)],
 	};
 }
 
@@ -195,7 +205,7 @@ export function createNativeProposalProviders(
 			const thread = answered === null ? { references: [] } : threading(answered);
 			const inboundWatermark =
 				answered === null ? null : watermarkMicros("email", String(answered.newestInbound));
-			if (thread === undefined || inboundWatermark === undefined) return undefined;
+			if (inboundWatermark === undefined) return undefined;
 			return {
 				...common,
 				kind: "email",

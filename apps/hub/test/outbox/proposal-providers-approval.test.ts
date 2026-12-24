@@ -7,10 +7,13 @@ import { signStatement } from "@draftyak/protocol/sign";
 import { CurrentSendSnapshotV1 } from "@draftyak/protocol/snapshot";
 import { parseStatement } from "@draftyak/protocol/statements";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import type { CredentialBinding, CredentialValue } from "../../src/credentials/vault.ts";
 import type { NativeRevision } from "../../src/drafts/revisions.ts";
 import type { ChallengeService as ChallengeServiceType } from "../../src/identity/challenges.ts";
 import type { NativeProposalProviderSet } from "../../src/outbox/proposal-providers.ts";
 import type { NativeProposalRecord } from "../../src/outbox/propose.ts";
+import type { ClaimPort, ClaimResult } from "../../src/outbox/scheduler-ports.ts";
+import type { SendTicketStorage as SendTicketStorageType } from "../../src/outbox/ticket-storage.ts";
 import type { SendApprovalVerifier as SendApprovalVerifierType } from "../../src/outbox/verifier.ts";
 import type { Mailbox, MailboxParts } from "../drafts/mailbox-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
@@ -18,29 +21,39 @@ import type { Fixture } from "./propose-fixture.ts";
 
 requireLoopbackNetworkGuard();
 const [
+	{ CredentialVault },
 	{ computeDraftFlags },
 	{ CHALLENGE_MIGRATIONS, ChallengeService },
 	{ newId },
 	{ CONTENT_NAMESPACES, HUB_NAMESPACES },
+	{ createSendClaims },
 	{ createNativeProposalProviders },
 	{ renderGmailRequest },
+	{ SendTicketStorage },
 	{ APPROVAL_MIGRATIONS, SendApprovalVerifier },
+	{ NativeRawStore },
 	{ bindingOf, emailContent, mailbox },
 	{ channelChange, chatRoom, messageChange },
 	{ fixture, native },
 	{ claimStamp },
+	{ observe },
 ] = await Promise.all([
+	import("../../src/credentials/vault.ts"),
 	import("../../src/drafts/draft-flags.ts"),
 	import("../../src/identity/challenges.ts"),
 	import("../../src/kernel/ids.ts"),
 	import("../../src/kernel/namespaces.ts"),
+	import("../../src/outbox/claim.ts"),
 	import("../../src/outbox/proposal-providers.ts"),
 	import("../../src/outbox/renderers/gmail-rfc5322.ts"),
+	import("../../src/outbox/ticket-storage.ts"),
 	import("../../src/outbox/verifier.ts"),
+	import("../../src/sync/raw-store.ts"),
 	import("../drafts/mailbox-fixture.ts"),
 	import("./chat-room-fixture.ts"),
 	import("./propose-fixture.ts"),
 	import("./renderers/fixture.ts"),
+	import("./scheduler-fixture.ts"),
 ]);
 
 const GOLDEN = path.resolve(
@@ -57,6 +70,8 @@ interface Sending {
 	readonly set: NativeProposalProviderSet;
 	readonly verifier: SendApprovalVerifierType;
 	readonly challenges: ChallengeServiceType;
+	readonly attempts: SendTicketStorageType;
+	readonly claims: ClaimPort;
 }
 let f: Fixture;
 let box: Mailbox;
@@ -67,11 +82,22 @@ beforeAll(async () => {
 		extraMigrations: {
 			challenges: CHALLENGE_MIGRATIONS,
 			verifier: APPROVAL_MIGRATIONS,
+			credentials: HUB_NAMESPACES.credentials,
+			tickets: HUB_NAMESPACES.tickets,
 			replysources: HUB_NAMESPACES.replysources,
 			...CONTENT_NAMESPACES,
 		},
 	});
 	box = mailbox(parts());
+	keepCredential(
+		{ ownerKind: "account", ownerId: box.account.id, kind: "gmail-oauth" },
+		{
+			kind: "gmail-oauth",
+			accessToken: "DYTEST-token",
+			refreshToken: "DYTEST-refresh",
+			expiresAt: 4_000_000_000_000,
+		},
+	);
 }, 60_000);
 afterEach(stop);
 afterAll(async () => {
@@ -83,7 +109,13 @@ function parts(): MailboxParts {
 	const { store, audit, registry: devices, key } = f.native;
 	return { store, audit, devices, key, ownerUserId: native.owner(f.native) };
 }
+function keepCredential(binding: CredentialBinding, value: CredentialValue): void {
+	const { store, audit, key } = f.native;
+	const vault = new CredentialVault(store, audit, key);
+	store.write((tx) => vault.createInTransaction(tx, binding, value));
+}
 function stop(): void {
+	sending?.attempts.destroy();
 	sending?.challenges.lock();
 	sending?.verifier.lock();
 	sending?.set.close();
@@ -107,7 +139,24 @@ function start(footer = "DYTEST footer"): Sending {
 		send: verifier,
 		clock,
 	});
-	sending = { set, verifier, challenges };
+	const { accounts, accountDatabase: database, revisions } = f;
+	const vault = new CredentialVault(store, audit, key);
+	const attempts = new SendTicketStorage(store, audit, vault, key, clock);
+	const claims = createSendClaims({
+		store,
+		target,
+		verifier,
+		revisions,
+		accounts,
+		vault,
+		attempts,
+		raw: new NativeRawStore(database, accounts, registry, clock),
+		database,
+		policy: { evaluateSendPolicy: async () => ({ kind: "require", approvals: 1, roles: [] }) },
+		isPluginOn: () => true,
+		clock,
+	});
+	sending = { set, verifier, challenges, attempts, claims };
 	return sending;
 }
 /** The next revision with the flags that the hub computes for it. */
@@ -174,6 +223,29 @@ function stored(id: string): NativeProposalRecord {
 	if (!record) throw new Error("DYTEST proposal missing");
 	return record;
 }
+/** Claims an approved send at its first moment, as the scheduler does once its own checks passed. */
+async function claim({ claims }: Sending, id: string): Promise<ClaimResult> {
+	const { accountId, state, notBefore, deliverBy } = stored(id);
+	if ((state !== "APPROVED" && state !== "SCHEDULED") || notBefore === null || deliverBy === null)
+		throw new Error("DYTEST send not approved");
+	f.time.mono += notBefore - f.time.wall;
+	f.time.wall = notBefore;
+	const { wall, mono } = f.time;
+	const read = { requestWall: wall, requestMono: mono, responseWall: wall, responseMono: mono };
+	const request = {
+		outboxId: id,
+		accountId,
+		from: state,
+		window: { notBefore, deliverBy },
+		second: state === "APPROVED" ? null : observe(notBefore, read, newId(), accountId),
+		checked: { early: notBefore, late: notBefore },
+		newestInbound: null,
+	};
+	return claims.claim(request, new AbortController().signal);
+}
+/** The request that a claim stored for its one send. */
+const claimedBody = ({ attempts }: Sending, id: string): string =>
+	Buffer.from(attempts.read((tx) => attempts.find(tx, "outbox_id", id)?.body) ?? []).toString();
 async function rendered(id: string): Promise<string> {
 	const { snapshot } = stored(id);
 	const { body } = await renderGmailRequest({ snapshot, stamp: claimStamp(), attachments: [] });
@@ -207,6 +279,25 @@ describe("a reply", () => {
 		expect(THREADING).toHaveLength(2);
 		for (const line of THREADING) expect(mail).toContain(`\r\n${line}\r\n`);
 		expect(mail).toContain('\r\n{"threadId":"DYTEST-thread"}\r\n');
+	});
+	it.each([
+		["has none", []],
+		["has one that can't be used", ["Message-ID: <a..b@example.org>"]],
+		["is followed by a comment", ["Message-ID: <thread-2@example.org> (DYTEST comment)"]],
+	])("is approved, claimed and rendered when the answered mail's id %s", async (_name, ids) => {
+		const hub = start();
+		const headers = [...ids, "References: <thread-1@example.org>"];
+		const answered = await box.receive({ threadId: "DYTEST-thread", headers });
+		const id = propose(hub, save(box.answer(answered), emailContent()));
+		await approve(hub, id, ["NEW_RECIPIENT"]);
+		expect(await claim(hub, id)).toMatchObject({ kind: "claimed" });
+		const mail = claimedBody(hub, id);
+		const usable = ids.some((line) => line.includes("<thread-2@"));
+		expect(mail.match(/^(?:In-Reply-To|References): .*$/gm) ?? []).toEqual(
+			usable ? THREADING : ["References: <thread-1@example.org>"],
+		);
+		expect(mail).toContain('\r\n{"threadId":"DYTEST-thread"}\r\n');
+		expect(stored(id).state).toBe("SENDING");
 	});
 	it("in the longest thread still renders", async () => {
 		const hub = start();
