@@ -50,6 +50,7 @@ import {
 import {
 	checkUrlSecret,
 	keepToolHeaders,
+	TOOL_PROBE_TIMEOUT_MS,
 	TOOL_REQUEST_HEADERS,
 	TOOL_REQUESTS_PER_LOOKUP,
 	TOOL_RESPONSE_HEADERS,
@@ -92,7 +93,7 @@ export interface Lookup {
 	readonly generation: symbol;
 	readonly instance: string;
 	readonly account: MockAccount | undefined;
-	readonly kind: ToolKind | undefined;
+	readonly kind: ToolKind | "tool_probe" | undefined;
 	readonly argumentsDigest: string;
 	readonly controller: AbortController;
 	readonly startedAt: number;
@@ -214,7 +215,7 @@ export function createMockHost(
 	endListeners(): void;
 	lookup<T>(
 		action: (signal: AbortSignal, permit?: string) => Promise<T>,
-		kind?: ToolKind,
+		kind?: ToolKind | "tool_probe",
 		args?: unknown,
 	): Promise<T>;
 } {
@@ -1224,7 +1225,7 @@ export function createMockHost(
 		endListeners: () => listeners.end(),
 		async lookup<T>(
 			action: (signal: AbortSignal, permit?: string) => Promise<T>,
-			kind?: ToolKind,
+			kind?: ToolKind | "tool_probe",
 			args?: unknown,
 		): Promise<T> {
 			if (closed || disabled) throw new MockHubError(closed ? "HOST_CLOSED" : "PLUGIN_DISABLED");
@@ -1235,7 +1236,9 @@ export function createMockHost(
 					? draw((drawn) => reserved.has(drawn))
 					: undefined;
 			const budget = kind
-				? toolKindsV1[kind].timeoutMs
+				? kind === "tool_probe"
+					? TOOL_PROBE_TIMEOUT_MS
+					: toolKindsV1[kind].timeoutMs
 				: manifest.kind === "tool"
 					? 15_000
 					: 30_000;
