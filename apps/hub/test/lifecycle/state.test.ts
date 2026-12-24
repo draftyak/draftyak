@@ -236,6 +236,46 @@ describe("maintenance", () => {
 	});
 });
 
+describe("the ready steps", () => {
+	it("run after the unlock and after every maintenance, whatever one of them does", async () => {
+		const clock = manualClock();
+		const hub = createHubLifecycle({ clock });
+		const seen: string[] = [];
+		hub.addReadyStep(() => {
+			throw new Error("DYTEST-STEP-FAILURE");
+		});
+		hub.addReadyStep(() => Promise.reject(new Error("DYTEST-STEP-FAILURE")));
+		hub.addReadyStep(() => void seen.push(hub.state));
+		await hub.unlock(async () => fakeSession());
+		expect(seen).toEqual(["ready"]);
+
+		const lease = await hub.enterMaintenance();
+		expect(seen).toHaveLength(1);
+		lease.release();
+		lease.release();
+		expect(seen).toEqual(["ready", "ready"]);
+
+		// A maintenance that can't begin has closed the gate for a while as well.
+		hub.beginClaim();
+		const entering = hub.enterMaintenance();
+		await settle();
+		clock.waits.at(-1)?.fire();
+		expect(await rejection(entering)).toBe("HUB_BUSY");
+		expect(seen).toHaveLength(3);
+	});
+
+	it("don't run once a stop has begun", async () => {
+		const { hub } = await readyHub();
+		let runs = 0;
+		hub.addReadyStep(() => void runs++);
+		const lease = await hub.enterMaintenance();
+		const stopping = hub.stop("shutdown");
+		lease.release();
+		await stopping;
+		expect(runs).toBe(0);
+	});
+});
+
 describe("stopping", () => {
 	it("is idempotent and keeps the first reason", async () => {
 		const { hub, session } = await readyHub();
