@@ -503,6 +503,18 @@ describe("the installer's own manifest policy", () => {
 			expect(() => admitManifest(checked(manifest(id)), id)).not.toThrow();
 	});
 
+	it("admits the manifest each bundled plugin really ships", () => {
+		const shipped = BUNDLED_PLUGIN_IDS.map((id) => ({
+			id,
+			file: new URL(`../../../../plugins/${id}/draftyak.plugin.json`, import.meta.url),
+		})).filter(({ file }) => existsSync(file));
+		expect(shipped.map(({ id }) => id)).toContain("channel-slack");
+		for (const { id, file } of shipped) {
+			const real = checked(JSON.parse(readFileSync(file, "utf8")));
+			expect(() => admitManifest(real, id), id).not.toThrow();
+		}
+	});
+
 	it("refuses a Python runtime and non-standard isolation in the schema and on its own", () => {
 		expect(validateManifest({ ...manifest(), runtime: "python" })).toEqual({
 			ok: false,
