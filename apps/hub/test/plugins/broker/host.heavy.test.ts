@@ -143,6 +143,7 @@ async function startPlugin(
 			...ports,
 			processFor: (context) => handles.get(context.instanceId),
 			onChanged: async () => {},
+			clock: systemClock,
 		}),
 	});
 	cleanups.push(async () => {

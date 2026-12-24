@@ -43,6 +43,8 @@ const CALL: ProviderHostCall = {
 	reference: "DYTEST-reference",
 	credential: { ownerKind: "provider", ownerId: ulid(), kind: "provider-key" },
 };
+/** The hub's pause between two syncs of one instance. */
+const PAUSE_MS = 2_000;
 const DONE = { result: null };
 const DENIED = { error: "DENIED" };
 
@@ -79,12 +81,14 @@ async function setup(
 	ports: Partial<Omit<PluginHostHandlerOptions, "processFor">> = {},
 ) {
 	const handles = new Map<string, supervision.SupervisedProcess>();
+	const clock = new FakeClock();
 	const handler = createPluginHostHandler({
 		processFor: (context) => handles.get(context.instanceId),
 		channelFetch: unreached,
 		provider: { execute: unreached, stream: unreached },
 		providerCallFor: unreached,
 		onChanged: unreached,
+		clock,
 		...ports,
 	});
 	const supervisor = await supervision.createPluginSupervisor({
@@ -103,7 +107,7 @@ async function setup(
 		return handle;
 	};
 	const activation = await activate("g1");
-	return { handler, handles, activate, adopt, activation, handle: adopt(activation) };
+	return { handler, clock, handles, activate, adopt, activation, handle: adopt(activation) };
 }
 
 /** Has the plugin send these host requests one after another; returns what it received. */
@@ -272,12 +276,14 @@ describe("host requests of a channel plugin", () => {
 			syncs.push(sync);
 			return sync.promise;
 		});
-		const { activate, adopt, activation, handle } = await setup("channel", { onChanged });
+		const { clock, activate, adopt, activation, handle } = await setup("channel", { onChanged });
 		const changed: Step = ["host/changed", {}];
 		// All three are answered while the first sync still runs.
 		expect(await run(handle, [changed, changed, changed])).toEqual([DONE, DONE, DONE]);
 		expect(onChanged).toHaveBeenCalledTimes(1);
 		syncs[0]?.reject(new Error("DYTEST sync failed"));
+		await settle();
+		clock.advance(PAUSE_MS);
 		await settle();
 		expect(onChanged).toHaveBeenCalledTimes(2);
 		// The next generation of the same instance joins the running sync too.
@@ -285,14 +291,34 @@ describe("host requests of a channel plugin", () => {
 		const next = adopt(await activate("g2"), handle.instanceId);
 		expect(await run(next, [changed])).toEqual([DONE]);
 		expect(onChanged).toHaveBeenCalledTimes(2);
+		// The pause after a sync ends early when the generation that asked for it does.
 		syncs[1]?.resolve();
 		await settle();
 		expect(onChanged).toHaveBeenCalledTimes(3);
 		syncs[2]?.resolve();
 		await settle();
+		clock.advance(PAUSE_MS);
+		await settle();
 		expect(onChanged).toHaveBeenCalledTimes(3);
 		await run(next, [changed]);
 		expect(onChanged).toHaveBeenCalledTimes(4);
+	});
+
+	it("pauses between two syncs of an instance that keeps reporting changes", async () => {
+		const onChanged = vi.fn(async () => {});
+		const { clock, activation, adopt, handle } = await setup("channel", { onChanged });
+		const changed: Step = ["host/changed", {}];
+		for (let round = 1; round <= 3; round++) {
+			await run(handle, [changed, changed]);
+			clock.advance(PAUSE_MS - 1);
+			await run(handle, [changed]);
+			expect(onChanged).toHaveBeenCalledTimes(round);
+			clock.advance(1);
+			await settle();
+			expect(onChanged).toHaveBeenCalledTimes(round + 1);
+		}
+		await run(adopt(activation), [changed]);
+		expect(onChanged).toHaveBeenCalledTimes(5);
 	});
 
 	it("counts an instance's log messages by level", async () => {
@@ -350,6 +376,41 @@ describe("host requests of an AI plugin", () => {
 				["host/fetch", POST],
 			]),
 		).toEqual([DENIED, DENIED, DENIED, DENIED, { error: "UNSUPPORTED" }, { result: REPLY }]);
+	});
+
+	it("have four provider requests open at most and leave the rest to other plugins", async () => {
+		const open: PromiseWithResolvers<HostFetchResult>[] = [];
+		const execute = vi.fn<Provider["execute"]>(() => {
+			const reply = Promise.withResolvers<HostFetchResult>();
+			open.push(reply);
+			return reply.promise;
+		});
+		const { activation, adopt, handle } = await setup("ai-provider", {
+			provider: { execute, stream: unreached },
+			providerCallFor: () => CALL,
+		});
+		const many = async (caller: supervision.SupervisedProcess, count: number) => {
+			const requests = Array.from({ length: count }, () => ({
+				method: "host/fetch",
+				params: POST,
+			}));
+			const reply = await caller.callTool("run", { do: "host-many", requests });
+			return (reply as { answers: unknown[] }).answers;
+		};
+		const reached = (count: number) =>
+			vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(count), 10_000);
+		const first = many(handle, 5);
+		await reached(4);
+		const other = many(adopt(activation), 1);
+		await reached(5);
+		for (const reply of open.splice(0)) reply.resolve(REPLY);
+		const answered = { result: REPLY };
+		expect(await first).toEqual([answered, answered, answered, answered, { error: "TOO_LARGE" }]);
+		expect(await other).toEqual([answered]);
+		const again = many(handle, 4);
+		await reached(9);
+		for (const reply of open.splice(0)) reply.resolve(REPLY);
+		expect(await again).toEqual([answered, answered, answered, answered]);
 	});
 
 	it("stop the provider's request when the call ends", async () => {
@@ -469,6 +530,7 @@ it("answers no other kind of plugin", async () => {
 		provider: { execute: async () => REPLY, stream: unreached },
 		providerCallFor: () => CALL,
 		onChanged: async () => {},
+		clock: new FakeClock(),
 	});
 	const context = { kind: "tool", signal } as unknown as supervision.PluginHostRequestContext;
 	await expect(handler.request("host/fetch", READ, context)).rejects.toMatchObject({

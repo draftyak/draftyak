@@ -131,7 +131,17 @@ export function completeNativeGmailSendClassification(
 	}
 }
 export interface NativeHttpSendTransport {
-	send(redemption: SendRedemption, signal: AbortSignal): Promise<NativeSendObservation>;
+	/** Whether send() would take a request now. Otherwise it refuses before the attempt begins. */
+	hasRoom(): boolean;
+	/**
+	 * `allowed`, if given, is asked on the open connection right before the first byte. Unless it
+	 * answers true, nothing is sent and the attempt ends FAILED.
+	 */
+	send(
+		redemption: SendRedemption,
+		signal: AbortSignal,
+		allowed?: () => boolean,
+	): Promise<NativeSendObservation>;
 	close(): void;
 	/** Closes admission and joins only this transport's owned work and cleanup. */
 	drain(): Promise<void>;
@@ -309,6 +319,7 @@ export function createNativeHttpSendTransport(options: {
 		work: OwnedSendWork,
 		redemption: SendRedemption,
 		inputSignal: AbortSignal,
+		allowed?: () => boolean,
 	): Promise<NativeSendObservation> {
 		const signal = captureSignal(inputSignal),
 			controller = new AbortController(),
@@ -464,7 +475,10 @@ export function createNativeHttpSendTransport(options: {
 										() => {
 											attempted = true;
 										},
-										() => assertWriteCurrent.call(ledger, rendered.dispatch),
+										() => {
+											if (allowed !== undefined && allowed() !== true) throw refused();
+											assertWriteCurrent.call(ledger, rendered.dispatch);
+										},
 									);
 								} finally {
 									leaseAbort[Symbol.dispose]();
@@ -698,11 +712,17 @@ export function createNativeHttpSendTransport(options: {
 		});
 		return result;
 	};
+	const hasRoom = (): boolean => !closed && owned.size < HOST_MAX_ACTIVE_REQUESTS;
 	return Object.freeze({
-		send(redemption: SendRedemption, signal: AbortSignal): Promise<NativeSendObservation> {
-			if (closed || owned.size >= HOST_MAX_ACTIVE_REQUESTS) return Promise.reject(refused());
+		hasRoom,
+		send(
+			redemption: SendRedemption,
+			signal: AbortSignal,
+			allowed?: () => boolean,
+		): Promise<NativeSendObservation> {
+			if (!hasRoom()) return Promise.reject(refused());
 			const work = ownSend();
-			const operation = runSend(work, redemption, signal).catch(() => {
+			const operation = runSend(work, redemption, signal, allowed).catch(() => {
 				throw refused();
 			});
 			work.track(operation);

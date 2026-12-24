@@ -613,6 +613,74 @@ describe("ticket-gated native HTTP send observations", () => {
 		});
 		expect(upstream.requests()).toBe(0);
 	});
+	it.each<[string, () => boolean]>([
+		["refuses", () => false],
+		[
+			"throws",
+			() => {
+				throw new Error("DYTEST private detail");
+			},
+		],
+		["answers later", (() => Promise.resolve(true)) as unknown as () => boolean],
+	])(
+		"writes nothing when the caller's check %s right before the first byte",
+		async (_how, check) => {
+			const f = await fixture(),
+				issued = f.issue(),
+				upstream = await f.server((_req, res) => res.end("unreachable")),
+				handle = await withNetworkTestHooks(upstream.hooks, () =>
+					f.transport().send(issued.redemption, new AbortController().signal, check),
+				);
+			expect(consumeNativeSendObservation(handle)).toMatchObject({
+				kind: "transport",
+				written: "none",
+				attempt: { state: "FAILED" },
+			});
+			expect(upstream.requests()).toBe(0);
+			expect(upstream.applicationBytes()).toBe(0);
+		},
+	);
+	it("asks the caller's check once, before any byte, and sends when it answers true", async () => {
+		const f = await fixture(),
+			issued = f.issue(),
+			upstream = await f.server((_req, res) => res.end("synthetic")),
+			asked: unknown[] = [];
+		const handle = await withNetworkTestHooks(upstream.hooks, () =>
+			f.transport().send(issued.redemption, new AbortController().signal, () => {
+				const attempt = f.ledger.getAttempt(issued.input.outboxId);
+				asked.push([attempt?.state, upstream.applicationBytes()]);
+				return true;
+			}),
+		);
+		expect(consumeNativeSendObservation(handle).kind).toBe("response");
+		expect(asked).toEqual([["SENDING", 0]]);
+		expect(upstream.requests()).toBe(1);
+	});
+	it("tells whether it has room, and a send without room leaves the redemption unused", async () => {
+		const f = await fixture(),
+			dns = deferred<readonly { address: string; family: 4 }[]>(),
+			http = f.transport();
+		const send = () => {
+			const { input, redemption } = f.issue(),
+				sent = withNetworkTestHooks({ resolve: () => dns.promise }, () =>
+					http.send(redemption, new AbortController().signal),
+				);
+			return { sent, state: () => f.ledger.getAttempt(input.outboxId)?.state };
+		};
+		const running = Array.from({ length: 16 }, () => {
+			expect(http.hasRoom()).toBe(true);
+			return send();
+		});
+		expect(http.hasRoom()).toBe(false);
+		const refused = send();
+		await expect(refused.sent).rejects.toThrow("Send request unavailable");
+		expect(refused.state()).toBe("REDEEMED");
+		dns.resolve([{ address: "192.0.2.1", family: 4 }]);
+		await Promise.all(running.map(({ sent }) => sent));
+		await expect.poll(http.hasRoom).toBe(true);
+		http.close();
+		expect(http.hasRoom()).toBe(false);
+	});
 	it("never refreshes expired Gmail credentials for send", async () => {
 		const f = await fixture("gmail-oauth", true),
 			issued = f.issue(),
