@@ -73,6 +73,24 @@ export function frozen(sequence: number, words: Words = {}): Email {
 	};
 }
 
+const APPROVED: ReadonlySet<OutboxState> = new Set<OutboxState>([
+	"APPROVED",
+	"SCHEDULED",
+	"SENDING",
+	"RETRY_WAIT",
+	"UNKNOWN",
+	"SENT",
+	"FAILED",
+	"NEEDS_REAPPROVAL",
+]);
+
+/** As the hub stores them: an approved send has both times, whether or not its time was chosen. */
+function timesOf(state: OutboxState): { notBefore: number | null; deliverBy: number | null } {
+	if (!APPROVED.has(state)) return { notBefore: null, deliverBy: null };
+	const notBefore = state === "SCHEDULED" ? NOT_BEFORE : NOT_BEFORE - 90_000;
+	return { notBefore, deliverBy: notBefore + 900_000 };
+}
+
 export function proposal(
 	sequence: number,
 	overrides: Readonly<Record<string, unknown>> = {},
@@ -88,8 +106,7 @@ export function proposal(
 		proposedBy: { kind: "owner", id: OWNER },
 		contentHash: contentHash(snapshot),
 		flagsHash: flagsHash([]),
-		notBefore: null,
-		deliverBy: null,
+		...timesOf(state),
 		requiredApprovals: 1,
 		createdAt: NOT_BEFORE - 120_000,
 		updatedAt: NOT_BEFORE - 60_000,

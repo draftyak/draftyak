@@ -149,11 +149,19 @@ function refuse(code: ApiClientErrorCode): never {
 	throw new ApiClientError(code);
 }
 
-async function readBytes(response: Response, limit: number): Promise<Uint8Array> {
+async function readBytes(
+	response: Response,
+	limit: number,
+	signal: AbortSignal,
+): Promise<Uint8Array> {
 	const reader = response.body?.getReader();
 	if (reader === undefined) return refuse("CLIENT_INVALID_RESPONSE");
 	const bytes = new Uint8Array(limit);
 	let length = 0;
+	// A platform's own body can ignore the signal, and then a stalled read would never end.
+	const stop = (): void => void reader.cancel().catch(() => {});
+	signal.addEventListener("abort", stop, { once: true });
+	if (signal.aborted) stop();
 	try {
 		for (;;) {
 			const { done, value } = await reader.read();
@@ -163,6 +171,7 @@ async function readBytes(response: Response, limit: number): Promise<Uint8Array>
 			length += value.byteLength;
 		}
 	} finally {
+		signal.removeEventListener("abort", stop);
 		await reader.cancel().catch(() => {});
 	}
 }
@@ -208,7 +217,8 @@ export function createReviewReaders({ platform, baseUrl }: ReviewReadersOptions)
 			}
 			if (!/^application\/json\s*(?:;|$)/i.test(response.headers.get("content-type") ?? ""))
 				return refuse("CLIENT_INVALID_RESPONSE");
-			bytes = await readBytes(response, limit);
+			bytes = await readBytes(response, limit, signal);
+			if (signal.aborted) return refuse("CLIENT_ABORTED");
 		} catch (error) {
 			if (signal.aborted) return refuse("CLIENT_ABORTED");
 			return refuse(error instanceof ApiClientError ? error.code : "CLIENT_UNAVAILABLE");

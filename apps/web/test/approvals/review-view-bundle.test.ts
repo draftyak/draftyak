@@ -1,8 +1,9 @@
 // @vitest-environment node
 import { fileURLToPath } from "node:url";
-import { build, mergeConfig } from "vite";
+import { build } from "vite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import webConfig from "../../vite.config.ts";
+import { reactPlugins } from "../../config/react-plugins.mjs";
+import { verifyBrowserBundle } from "../../scripts/verify-build.ts";
 
 const ENTRY = "dytest-review-entry";
 const source = (name: string): string =>
@@ -12,21 +13,12 @@ beforeEach(() => vi.stubEnv("NODE_ENV", "production"));
 afterEach(() => vi.unstubAllEnvs());
 
 it("builds the view, its controller and its two reads without anything from Node", async () => {
-	// The React plugins and the bundle check of the real build stay active.
-	const config = mergeConfig(webConfig, {
+	const result = await build({
 		configFile: false,
 		mode: "production",
 		root: fileURLToPath(new URL("../..", import.meta.url)),
 		envDir: false,
 		logLevel: "silent",
-		build: {
-			write: false,
-			emptyOutDir: false,
-			lib: { entry: ENTRY, formats: ["es"], fileName: "review-view" },
-		},
-	});
-	const result = await build({
-		...config,
 		plugins: [
 			{
 				name: "dytest-review-entry",
@@ -41,25 +33,26 @@ it("builds the view, its controller and its two reads without anything from Node
 							].join("\n")
 						: null,
 			},
-			...(config.plugins ?? []),
+			...reactPlugins(),
 		],
+		build: {
+			write: false,
+			lib: { entry: ENTRY, formats: ["es"], fileName: "review-view" },
+			rolldownOptions: { external: [/^react(?:\/.*)?$/] },
+		},
 	});
 	const outputs = Array.isArray(result) ? result : [result];
 	const chunks = outputs.flatMap((output) => {
 		if (!("output" in output)) throw new Error("DYTEST expected a completed browser build");
 		return output.output.filter((entry) => entry.type === "chunk");
 	});
-	expect(chunks.length).toBeGreaterThan(0);
+	expect(chunks).toHaveLength(1);
 	for (const chunk of chunks) {
 		expect(chunk.exports.toSorted()).toEqual([
 			"ReviewView",
 			"createReviewController",
 			"createReviewReaders",
 		]);
-		expect(chunk.imports.toSorted()).toEqual([
-			"react",
-			"react/compiler-runtime",
-			"react/jsx-runtime",
-		]);
+		verifyBrowserBundle(chunk.code, chunk.imports, chunk.dynamicImports);
 	}
 }, 30_000);

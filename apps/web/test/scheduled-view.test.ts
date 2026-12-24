@@ -212,6 +212,17 @@ describe("scheduled sends snapshot", () => {
 		expect(screen.queryByRole("table")).toBeNull();
 	});
 
+	it("claims nothing about older proposals that aren't loaded", () => {
+		const view = render(createElement(ScheduledView, props({ newestOnly: true })));
+		expect(
+			screen.getByText("1 of 1 scheduled sends shown, from the newest proposals only."),
+		).toBeTruthy();
+		view.rerender(createElement(ScheduledView, props({ newestOnly: true, items: [] })));
+		expect(screen.getByText("None of the newest proposals is scheduled.")).toBeTruthy();
+		view.rerender(createElement(ScheduledView, props()));
+		expect(screen.getByText("1 of 1 scheduled sends shown.")).toBeTruthy();
+	});
+
 	it("keeps stale saved data visible with an explicit warning", () => {
 		render(createElement(ScheduledView, props({ stale: true })));
 		expect(

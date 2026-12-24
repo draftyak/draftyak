@@ -16,6 +16,8 @@ export interface ScheduledViewProps {
 	readonly accountId?: string;
 	readonly accountLabels?: Readonly<Record<string, string>>;
 	readonly status?: "ready" | "loading" | "unavailable";
+	/** Older proposals aren't loaded, so these needn't be all scheduled sends. */
+	readonly newestOnly?: boolean;
 	readonly stale?: boolean;
 	readonly onInspect?: (selection: ScheduledSelection) => void;
 }
@@ -106,6 +108,7 @@ export function ScheduledView({
 	accountId,
 	accountLabels,
 	status = "ready",
+	newestOnly = false,
 	stale = false,
 	onInspect,
 }: ScheduledViewProps): ReactElement {
@@ -162,12 +165,17 @@ export function ScheduledView({
 				<p role="status">Scheduled sends are unavailable.</p>
 			) : model.visibleCount === 0 ? (
 				<p>
-					{accountId === undefined ? "No scheduled sends." : "No scheduled sends for this account."}
+					{newestOnly
+						? "None of the newest proposals is scheduled."
+						: accountId === undefined
+							? "No scheduled sends."
+							: "No scheduled sends for this account."}
 				</p>
 			) : (
 				<>
 					<p>
-						{model.visibleCount} of {model.scheduledCount} scheduled sends shown.
+						{model.visibleCount} of {model.scheduledCount} scheduled sends shown
+						{newestOnly ? ", from the newest proposals only." : "."}
 					</p>
 					{model.groups.map((group, index) => (
 						<AccountSchedules

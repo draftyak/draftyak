@@ -1,11 +1,18 @@
 import type { SendReview } from "@draftyak/protocol/device-api";
 import type { Account } from "@draftyak/protocol/entities/account";
 import type { OutboxItem, OutboxState } from "@draftyak/protocol/entities/outbox";
-import { type ReactElement, useEffect, useId, useMemo, useSyncExternalStore } from "react";
+import {
+	type ReactElement,
+	useEffect,
+	useId,
+	useMemo,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import { ScheduledTimestamp, type ScheduledViewProps } from "../scheduling/ScheduledView.tsx";
 import { displayTime, STATE_LABELS } from "../scheduling/scheduled-view-model.ts";
 import type { MissingReview } from "./ApprovalQueue.tsx";
-import { proposalGroup } from "./proposals.ts";
+import { type ProposalGroup, proposalGroup } from "./proposals.ts";
 import {
 	type ReviewQueueState,
 	ReviewWorkspace,
@@ -120,9 +127,12 @@ function Freshness({
 	const { status, scheduling, proposalsRead, schedulingRead } = snapshot;
 	const oldRows = status === "ready" && proposalsRead.failed;
 	const running = proposalsRead.running || schedulingRead.running;
-	// A new element makes screen readers announce that another attempt failed.
-	const attempt = running ? "running" : "ended";
-	const role = running ? undefined : "alert";
+	const [asked, setAsked] = useState(false);
+	if (asked && !running) setAsked(false);
+	// A new element is announced. The hub's events leave a failure in place, so that it is heard
+	// once, and again only after a try that the owner asked for.
+	const attempt = asked ? "asked" : "ended";
+	const role = asked ? undefined : "alert";
 	return (
 		<div className="review-view-notice">
 			<p>{status === "ready" && running ? "Checking for changes." : null}</p>
@@ -139,7 +149,15 @@ function Freshness({
 				</p>
 			)}
 			{(oldRows || schedulingRead.failed) && (
-				<button type="button" aria-disabled={running} onClick={onRetry}>
+				<button
+					type="button"
+					aria-disabled={running}
+					onClick={() => {
+						if (running) return;
+						setAsked(true);
+						onRetry();
+					}}
+				>
 					Try again
 				</button>
 			)}
@@ -147,15 +165,19 @@ function Freshness({
 	);
 }
 
+function inGroup(items: readonly OutboxItem[], group: ProposalGroup): readonly OutboxItem[] {
+	return items.filter((item) => proposalGroup(item) === group);
+}
+
 function queueState(
 	snapshot: ReviewSnapshot,
 	accountId: string,
 	controller: ReviewController,
-	shown: Pick<Extract<ReviewQueueState, { status: "ready" }>, "ownerZone" | "watch">,
+	shown: Pick<Extract<ReviewQueueState, { status: "ready" }>, "newestOnly" | "ownerZone" | "watch">,
 ): ReviewQueueState {
 	if (snapshot.status === "error") return { accountId, status: "error", onRetry: controller.retry };
 	if (snapshot.status !== "ready") return { accountId, status: "loading" };
-	const items = snapshot.items.filter((item) => proposalGroup(item) === "waiting");
+	const items = inGroup(snapshot.items, "waiting");
 	const reviews: SendReview[] = [];
 	const missing: Record<string, MissingReview> = {};
 	for (const { id } of items) {
@@ -193,20 +215,21 @@ export function ReviewView({
 	const snapshot = latest.accountId === accountId ? latest : SWITCHING;
 	const { items, older, scheduling, proposalsRead, schedulingRead } = snapshot;
 	const loading = snapshot.status === "loading" || (scheduling === null && !schedulingRead.failed);
-	const underWay = items.filter(
-		(item) => proposalGroup(item) === "underWay" && item.notBefore === null,
-	);
+	const underWay = inGroup(items, "underWay");
+	const newestOnly = older !== "none";
 	return (
 		<div className="review-view" {...keptFocus}>
 			<ReviewWorkspace
 				account={account}
 				queue={queueState(snapshot, accountId ?? "", controller, {
+					newestOnly,
 					ownerZone,
 					watch: tracker.watch,
 				})}
 				scheduled={{
 					accountId: accountId ?? "",
-					items: items.filter((item) => proposalGroup(item) !== "ended"),
+					items: inGroup(items, "scheduled"),
+					newestOnly,
 					ownerZone,
 					scheduling,
 					status: snapshot.status === "error" ? "unavailable" : loading ? "loading" : "ready",
@@ -231,7 +254,7 @@ export function ReviewView({
 						<div className="review-workspace-panel">
 							<ProposalList
 								heading="Ended proposals"
-								items={items.filter((item) => proposalGroup(item) === "ended")}
+								items={inGroup(items, "ended")}
 								ownerZone={ownerZone}
 							/>
 						</div>

@@ -2,7 +2,7 @@ import { type FocusEvent, useLayoutEffect, useRef } from "react";
 
 interface KeptFocus {
 	readonly onFocusCapture: (event: FocusEvent<HTMLElement>) => void;
-	readonly onBlurCapture: () => void;
+	readonly onBlurCapture: (event: FocusEvent<HTMLElement>) => void;
 }
 
 /**
@@ -35,9 +35,10 @@ export function useKeptFocus(): KeptFocus {
 			}
 			path.current = elements;
 		},
-		// React removes elements without this event, so it only means that the owner moved on.
-		onBlurCapture() {
-			path.current = [];
+		// React removes elements without this event. It means that the owner moved on, or went to
+		// another window, where the element stays the active one.
+		onBlurCapture({ target }) {
+			if (target.ownerDocument.activeElement !== target) path.current = [];
 		},
 	};
 }

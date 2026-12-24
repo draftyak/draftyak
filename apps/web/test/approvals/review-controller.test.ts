@@ -356,6 +356,29 @@ describe("frozen reviews", () => {
 		expect(h.reviews.keys).toEqual([id(2), id(1), id(2)]);
 	});
 
+	it("stay marked as failed until a refresh has read them again", async () => {
+		const items = [proposal(2), proposal(1)];
+		const h = await loaded(items);
+		h.controller.show([id(2), id(1)]);
+		for (const request of h.reviews.open) request.reject();
+		await settle();
+		const changed = proposal(1, { state: "NEEDS_REAPPROVAL", updatedAt: 9 });
+		const refreshed = h.controller.refetch(new AbortController().signal);
+		await settle();
+		h.pages.next().resolve(page([proposal(2), changed]));
+		h.statuses.next().resolve(RUNNING);
+		await refreshed;
+		// 2 is the same proposal, so its failure stays. 1 changed, so nothing is known about it.
+		expect(h.controller.getSnapshot().details).toEqual({ [id(2)]: { status: "failed" } });
+		expect(h.reviews.keys).toEqual([id(2), id(1), id(2), id(1)]);
+		h.reviews.next().resolve(reviewOf(proposal(2)));
+		h.reviews.next().resolve(reviewOf(changed));
+		await settle();
+		const { details } = h.controller.getSnapshot();
+		expect([details[id(2)]?.status, details[id(1)]?.status]).toEqual(["ready", "ready"]);
+		expect(h.reviews.all).toHaveLength(4);
+	});
+
 	it("keep working when the reader throws at once", async () => {
 		const failing = createReviewController({
 			client: { pageOutboxItems: async () => page([proposal(1)]) },
