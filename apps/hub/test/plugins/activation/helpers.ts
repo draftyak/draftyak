@@ -30,7 +30,11 @@ import {
 } from "../../../src/plugins/activation/index.ts";
 import { PluginActivationLifetime } from "../../../src/plugins/activation/lifetime.ts";
 import type { PluginRelease } from "../../../src/plugins/activation/release.ts";
-import type { BundledPluginId, InstalledPlugin } from "../../../src/plugins/installer/index.ts";
+import {
+	type BundledPluginId,
+	type InstalledPlugin,
+	openNativePluginInstaller,
+} from "../../../src/plugins/installer/index.ts";
 import type { PluginCandidateRecord, PluginRegistry } from "../../../src/plugins/registry/index.ts";
 import type { PluginActivation, PluginHostHandler } from "../../../src/plugins/supervisor/index.ts";
 import type { HubStore, SqlTransaction, SqlValue } from "../../../src/store/store.ts";
@@ -75,6 +79,20 @@ export function plugin(id: BundledPluginId = "channel-gmail", version = "1.0.0")
 			tools.map((name) => ({ name, inputSchema: { type: "object" } })),
 		),
 		tool: tools[0] ?? "",
+	};
+}
+
+/** Stands in for a session's signed release, which only the packaged app has. */
+export async function signedRelease(session: unknown, item: TestPlugin): Promise<PluginRelease> {
+	const installer = await openNativePluginInstaller(session);
+	return {
+		appVersion: "3.2.1",
+		archive: async () => item.bundle.archive,
+		check: async (id, version) => ({
+			installed: await installer.inspect(id, version, item.bundle.archive),
+			surfaceDigest: item.surfaceDigest,
+		}),
+		assertCurrent: () => {},
 	};
 }
 

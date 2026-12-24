@@ -41,6 +41,12 @@ import {
 	type AccountPorts,
 	createAccountApprovals,
 } from "./pending-admin/accounts.ts";
+import { createAdminApprovals } from "./pending-admin/approvals.ts";
+import {
+	createPluginApprovals,
+	type PluginApprovalParts,
+	type PluginExecutors,
+} from "./pending-admin/plugins.ts";
 import { createPendingAdminRecords, type PendingAdminRecords } from "./pending-admin/records.ts";
 
 /** Opens and reviews account mode only; constituent services and keys stay with the session. */
@@ -57,6 +63,8 @@ export interface NativeApprovalPorts extends AccountPorts {
 	readonly pairConfirmSas?: (candidateId: string) => string | undefined;
 	/** Current native facts and flags for a saved draft. */
 	readonly proposals?: NativeProposalProviders;
+	/** The plugin switch of a hub whose app release brings plugins. */
+	readonly plugins?: PluginApprovalParts["activations"];
 }
 
 /** The session's one set of approval services; a second challenge service would retire this one. */
@@ -68,6 +76,10 @@ export interface NativeApprovals {
 	readonly challenges: ChallengeService;
 	/** Connecting and disconnecting accounts, as far as a channel handed in a port. */
 	readonly accountChanges: AccountApprovals["executors"];
+	/** Switching plugins on; none without the plugin switch. */
+	readonly pluginChanges: PluginExecutors;
+	/** The waiting messages that a send approval is about. */
+	readonly proposals: NativeOutboxProposals;
 	/** What the session's `accountApprovals()` returns. */
 	readonly accounts: NativeAccountApprovals;
 	/** The only way to accept: closing waits until it has settled. */
@@ -188,10 +200,20 @@ export function createNativeApprovalsHandle(
 			}),
 			lockNativeChallenges,
 		);
+		const approvals = keep(createAdminApprovals({ session, authorizer, records, clock }), (part) =>
+			part.lock(),
+		);
 		const accountChanges = keep(
-			createAccountApprovals({ session, authorizer, records, clock, running: accepting }, ports),
+			createAccountApprovals({ session, authorizer, approvals, clock, running: accepting }, ports),
 			(part) => part.lock(),
 		);
+		const { plugins: activations } = ports;
+		const pluginChanges = activations
+			? createPluginApprovals({
+					...{ store, authorizer, records, approvals, activations },
+					running: accepting,
+				})
+			: [];
 		const accept = (
 			peer: NativeDevicePeer,
 			statement: string,
@@ -244,6 +266,8 @@ export function createNativeApprovalsHandle(
 			records,
 			challenges,
 			accountChanges: accountChanges.executors,
+			pluginChanges,
+			proposals,
 			accounts,
 			accept,
 		});

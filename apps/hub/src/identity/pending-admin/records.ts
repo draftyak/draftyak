@@ -117,6 +117,12 @@ function describes(review: OperationReview, request: OperationRequest): boolean 
 			review.subject.candidate === request.ids[0] &&
 			review.subject.preset === request.preset
 		);
+	if (review.kind === "plugin.install" || review.kind === "plugin.upgrade")
+		return (
+			request.kind === review.kind &&
+			review.subject.registryId === request.ids[0] &&
+			review.subject.to.versionId === request.ids[1]
+		);
 	return (
 		(review.kind === "account.connect" ||
 			review.kind === "account.disconnect" ||

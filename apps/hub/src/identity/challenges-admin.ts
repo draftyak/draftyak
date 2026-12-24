@@ -65,7 +65,12 @@ export function delegatedAdminApproval(
 export function adminOperationPinScope(
 	operation: string,
 	nonce: string,
-	kind: "account.mode-full" | "account.connect" | "account.disconnect" = "account.mode-full",
+	kind:
+		| "account.mode-full"
+		| "account.connect"
+		| "account.disconnect"
+		| "plugin.install"
+		| "plugin.upgrade" = "account.mode-full",
 ): string {
 	const bytes = typeof nonce === "string" && nonce.length === 22 ? fromBase64Url(nonce) : undefined;
 	if (!Ulid.safeParse(operation).success || bytes?.length !== 16) refuse("CHALLENGE_INVALID");

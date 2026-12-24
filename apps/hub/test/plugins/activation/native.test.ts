@@ -17,7 +17,6 @@ import {
 	openNativePluginActivations,
 } from "../../../src/plugins/activation/native.ts";
 import type { PluginRelease } from "../../../src/plugins/activation/release.ts";
-import { openNativePluginInstaller } from "../../../src/plugins/installer/index.ts";
 import type { PluginHostHandler } from "../../../src/plugins/supervisor/index.ts";
 import {
 	bootstrap,
@@ -32,7 +31,7 @@ import {
 	sessionTransport,
 } from "../../lifecycle/session-helpers.ts";
 import { isAlive, recordingHost, until } from "../supervisor-helpers.ts";
-import { acceptedFacts, ask, plugin, request, settled } from "./helpers.ts";
+import { acceptedFacts, ask, plugin, request, settled, signedRelease } from "./helpers.ts";
 
 const release = vi.hoisted(() => ({
 	/** Stands in for the signed release that only the packaged app has. */
@@ -61,18 +60,7 @@ const switchedOff = (): void => {};
 const surfaceReplaced = (): void => {};
 const options: NativePluginActivationsOptions = { host, approvals, switchedOff, surfaceReplaced };
 
-async function signed(session: unknown): Promise<PluginRelease> {
-	const installer = await openNativePluginInstaller(session);
-	return {
-		appVersion: "3.2.1",
-		archive: async () => gmail.bundle.archive,
-		check: async (id, version) => ({
-			installed: await installer.inspect(id, version, gmail.bundle.archive),
-			surfaceDigest: gmail.surfaceDigest,
-		}),
-		assertCurrent: () => {},
-	};
-}
+const signed = (session: unknown): Promise<PluginRelease> => signedRelease(session, gmail);
 
 let hub: SessionFixture;
 const transports: NativeFixture[] = [];

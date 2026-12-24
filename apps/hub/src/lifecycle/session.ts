@@ -38,6 +38,7 @@ import { HubIdentity } from "../identity/hub-key.ts";
 import {
 	createNativeApprovalsHandle,
 	type NativeAccountApprovals,
+	type NativeApprovalPorts,
 	type NativeApprovalsHandle,
 } from "../identity/native-account-approvals.ts";
 import {
@@ -47,6 +48,7 @@ import {
 	nativePairingSas,
 } from "../identity/pairing-windows.ts";
 import { PinService } from "../identity/pin.ts";
+import { nativeAppReleaseTrust } from "../installer/native-app-trust.ts";
 import { WorkDatabase } from "../jobs/database.ts";
 import { systemClock, type TimerClock } from "../kernel/clock.ts";
 import { admitDataFolder, type DataFolder } from "../kernel/data-directory.ts";
@@ -54,6 +56,12 @@ import { MasterKey } from "../kernel/master-key.ts";
 import { migrateHubStore, openHubStore } from "../kernel/namespaces.ts";
 import { PluginActivationLifetime } from "../kernel/plugin-runtime-lifetime.ts";
 import type { SchedulerLoop } from "../outbox/scheduler-loop.ts";
+import {
+	createNativePluginRuntime,
+	type NativeChannelHost,
+	type NativePluginRuntime,
+} from "../plugins/activation/runtime.ts";
+import type { PluginActivations } from "../plugins/activation/service.ts";
 import type { BundledPluginPin } from "../plugins/installer/index.ts";
 import { rootDirectory } from "../plugins/installer/tree.ts";
 import { openNativePluginRegistry, type PluginRegistry } from "../plugins/registry/index.ts";
@@ -186,6 +194,9 @@ const IDENTITY_TABLE =
 	"SELECT 1 AS found FROM main.sqlite_schema WHERE type='table' AND name='hub_meta'";
 const IDENTITY =
 	"SELECT 1 AS found FROM main.hub_meta WHERE identity_wrapped IS NOT NULL OR statement_wrapped IS NOT NULL OR identity_cert IS NOT NULL";
+/** A signed app release names its plugins itself. A hub without one has none unless it is given some. */
+const RELEASE_BUNDLES: readonly BundledPluginPin[] | undefined =
+	nativeAppReleaseTrust && Object.freeze([]);
 const deriveKey = MasterKey.prototype.derive;
 const destroyKey = MasterKey.prototype.destroy;
 const closeStore = HubStore.prototype.close;
@@ -214,6 +225,7 @@ interface NativeOwner {
 	native?: NativePluginSessionParts;
 	rootStat?: BigIntStats;
 	runtimeLifetime?: PluginActivationLifetime;
+	pluginRuntime?: NativePluginRuntime;
 	pluginsPromise?: Promise<PluginRegistry>;
 	approvals?: NativeApprovalsHandle;
 	approvalsClosed: boolean;
@@ -373,9 +385,42 @@ export function nativeApprovals(session: unknown): NativeApprovalsHandle {
 		session as HubSession,
 		owner.config.masterKey,
 		owner.config.clock,
-		{ pairConfirmSas: nativePairingSas(session as HubSession) },
+		approvalPorts(session as HubSession, owner.config),
 	);
 	return owner.approvals;
+}
+/** All that the approvals get from the hub's other parts. The channels' `accountPorts` go here too. */
+function approvalPorts(session: HubSession, { bundles }: Settings): NativeApprovalPorts {
+	return {
+		pairConfirmSas: nativePairingSas(session),
+		...(bundles && { plugins: () => nativePluginActivations(session) }),
+	};
+}
+
+function pluginRuntime(session: unknown): NativePluginRuntime {
+	const owner = sessionOwner(session, "open");
+	owner.pluginRuntime ??= createNativePluginRuntime(
+		session,
+		owner.config.masterKey,
+		() => nativeApprovals(session).get().proposals,
+	);
+	return owner.pluginRuntime;
+}
+/** Deep consuming seam; the original Session's one plugin switch. Some refusals last until the next start. */
+export async function nativePluginActivations(session: unknown): Promise<PluginActivations> {
+	try {
+		return await pluginRuntime(session).activations();
+	} catch {
+		throw new HubSessionError("PLUGINS_UNAVAILABLE");
+	}
+}
+/** Deep consuming seam for the channels that connect accounts and start plugin processes for them. */
+export function nativeChannelHost(session: unknown): NativeChannelHost {
+	try {
+		return pluginRuntime(session).channels();
+	} catch {
+		throw new HubSessionError("PLUGINS_UNAVAILABLE");
+	}
 }
 
 /** Deep consuming seam; decisions about devices stay outside the public Session shape. */
@@ -575,7 +620,7 @@ function settings(options: unknown): Settings {
 		masterKey,
 		clock: clock as TimerClock,
 		log: log as Settings["log"],
-		bundles: bundles === undefined ? undefined : snapshotPins(bundles),
+		bundles: bundles === undefined ? RELEASE_BUNDLES : snapshotPins(bundles),
 		lifecycle: lifecycle as Settings["lifecycle"],
 	};
 }
