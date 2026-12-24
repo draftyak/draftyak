@@ -969,6 +969,37 @@ export class CredentialVault {
 			throw unavailable();
 		}
 	}
+	/**
+	 * Whether a send has to wait for this credential, as a send never refreshes one: "running" during a
+	 * refresh, "due" if the value ends within `aheadMs`. A refresh that was cut off is "none", because
+	 * waiting doesn't end it.
+	 */
+	refreshStateInTransaction(
+		tx: SqlTransaction,
+		owner: CredentialBinding,
+		aheadMs: number,
+	): "none" | "due" | "running" {
+		try {
+			this.#unlocked();
+			assertStoreTransaction(this.#store, tx);
+			const bound = this.#bind(owner),
+				rows = tx.all<{ id: string }>(
+					"SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))=26 THEN id ELSE NULL END AS id FROM main.credentials WHERE owner_kind=? AND owner_id=? AND kind=? AND status IN ('active','refreshing') ORDER BY id",
+					[bound.ownerKind, bound.ownerId, bound.kind],
+				);
+			let due = false;
+			for (const { id } of rows) {
+				const row = saved(tx, id, bound);
+				if (row.status === "active")
+					due ||= this.#dueWithin(this.#open(row, id, bound), bound, this.#now(), aheadMs);
+				// The exchange holds this lock until it is over.
+				else if (this.#coordination.locks.has(id)) return "running";
+			}
+			return due ? "due" : "none";
+		} catch {
+			throw unavailable();
+		}
+	}
 	async #serialized<T>(reference: string, signal: AbortSignal, work: () => Promise<T>): Promise<T> {
 		signal.throwIfAborted();
 		let lock = this.#coordination.locks.get(reference);
