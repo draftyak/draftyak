@@ -93,6 +93,18 @@ it("every test file of the folder runs in some suite, in both browsers", async (
 	expect([...run].toSorted()).toEqual(all.toSorted());
 });
 
+it("every test file runs under the guard that all pages share", async () => {
+	for (const name of await readdir(folder)) {
+		if (!/\.(?:spec|test)\.[cm]?[jt]sx?$/.test(name)) continue;
+		const text = await readFile(new URL(name, folder), "utf8");
+		const bare = /import \{([^}]*)\} from "@playwright\/test"/.exec(text)?.[1] ?? "";
+		expect(bare.split(","), name).not.toContainEqual(expect.stringMatching(/^\s*test\b/));
+		expect(text, name).toMatch(
+			/\b(?:fixtureTest|applicationTest)\b[^;]* from "\.\/fixture-page\.ts"/,
+		);
+	}
+});
+
 it("only the guard's own tests reach the list of what a page did", async () => {
 	const users: string[] = [];
 	for (const name of await readdir(folder))

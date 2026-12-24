@@ -853,6 +853,30 @@ describe("text whose reply left the screen", () => {
 		expect(field().value).toBe("A late key");
 	});
 
+	it("isn't called lost while its account can be on another page of the directory", async () => {
+		await open();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await openReply();
+		act(() => {
+			fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+			fireEvent.change(field(), { target: { value: "A late key" } });
+		});
+		await settle();
+		hub.accounts = [2];
+		hub.nextAccounts = id(2);
+		await event("DYTEST-2");
+		expect(screen.getByText("Accounts on this page: 1")).toBeTruthy();
+		expect(alerts()).toEqual([closed]);
+		hub.nextAccounts = null;
+		await press("Next page");
+		expect(screen.getByText("End of account directory.")).toBeTruthy();
+		expect(alerts()).toEqual([closed]);
+		// A directory of one page has every account.
+		await press("First page");
+		expect(alerts()).toEqual([gone]);
+		expect(leftText(11)?.value).toBe("A late key");
+	});
+
 	it("can be gone on with after another account was chosen elsewhere", async () => {
 		await open();
 		await openReply();
