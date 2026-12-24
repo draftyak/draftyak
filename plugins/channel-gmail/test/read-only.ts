@@ -18,7 +18,8 @@ import {
 	THREAD,
 } from "./fixtures.ts";
 
-// The mutation, send, reconcile and egress checks need a plugin that may write.
+// The send, reconcile and egress checks send a message. The mutations check wants channel_mutate
+// unlisted when no action is described, but both modes list the same tools.
 const READ_CHECKS = [
 	"surface",
 	"tools",
