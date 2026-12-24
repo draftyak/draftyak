@@ -40,6 +40,15 @@ const opened = (attemptId: string) => {
 	if (!found) throw new Error("DYTEST uncertain attempt required");
 	return found.handle;
 };
+/** Changes one stored value without the key that signs the row. */
+const alter = (attemptId: string, path: string, value: string | number): void =>
+	f.store.write((tx) => {
+		tx.run("UPDATE main.native_gmail_sends SET payload=json_set(payload,?,?) WHERE attempt_id=?", [
+			path,
+			value,
+			attemptId,
+		]);
+	});
 const count = (table: string): unknown =>
 	f.store.read((db) => db.get<{ n: number }>(`SELECT count(*) AS n FROM main.${table}`)?.n);
 
@@ -280,6 +289,39 @@ describe("settling an uncertain send", () => {
 		);
 		expect(() => f.sends.read(attemptId)).toThrow(expect.objectContaining(refused));
 		expect(() => f.sends.openUncertain(attemptId)).toThrow(expect.objectContaining(refused));
+	});
+
+	it.each([
+		["the id Gmail answered with", "$.candidate", "sent_2"],
+		["the Message-ID", "$.evidence.messageId", "<other@mail.example>"],
+		["the date", "$.evidence.dateMs", 1],
+		["the thread", "$.evidence.threadId", "thread_2"],
+		["the recipients", "$.evidence.toSha256", "0".repeat(64)],
+		["the copy recipients", "$.evidence.ccSha256", "0".repeat(64)],
+		["the subject", "$.evidence.subjectSha256", "0".repeat(64)],
+		["the text", "$.evidence.textSha256", "0".repeat(64)],
+	])("refuses an uncertain send with %s changed", async (_name, path, value) => {
+		const attemptId = await unknown();
+		f.sends.noteCandidate(attemptId, "sent_1");
+		alter(attemptId, path, value);
+		for (const use of [
+			() => f.sends.read(attemptId),
+			() => f.sends.openUncertain(attemptId),
+			() => f.sends.uncertain(10),
+		])
+			expect(use).toThrow(expect.objectContaining(refused));
+	});
+
+	it.each([
+		["the thread", "$.sent.threadId", "thread_2"],
+		["the Message-ID", "$.sent.messageId", "<other@mail.example>"],
+		["the date", "$.sent.internalDate", 1],
+	])("refuses a proven send with %s changed", async (_name, path, value) => {
+		const attemptId = await unknown();
+		f.sends.settleSent(opened(attemptId), reference(), "reconcile");
+		alter(attemptId, path, value);
+		expect(() => f.sends.read(attemptId)).toThrow(expect.objectContaining(refused));
+		expect(() => f.sends.verified(f.accountId, "sent_1")).toThrow(expect.objectContaining(refused));
 	});
 });
 
