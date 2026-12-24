@@ -200,7 +200,7 @@ const prerequisites: Step = {
 
 // The heavy tier's turbo filters (without --filter=) for the folders that exist: turbo refuses a path
 // filter whose folder doesn't exist (no spikes/ before M0.6a lands). verify hands them to every step
-// as ctx.heavyFilters, so the reserved step proves the reserved suites of the same selection.
+// as ctx.heavyFilters, which also tells the reserved step that it runs in a gate.
 export function heavyFilters(root: string): string[] {
 	return ["spikes", "tools"]
 		.filter((dir) => existsSync(path.join(root, dir)))

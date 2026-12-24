@@ -1818,8 +1818,8 @@ describe("scan-vitest", () => {
 		const copy = await copyWith([
 			{
 				file: "tools/verify/lib/discovery.ts",
-				from: '(below(rel) && (TSCONFIGS.has(name) || name === "package.json"))',
-				to: '(below(rel) && name === "package.json")',
+				from: '(below(rel) && (TSCONFIGS.has(name) || (name === "package.json" && !typed(rel))))',
+				to: '(below(rel) && name === "package.json" && !typed(rel))',
 			},
 		]);
 		expect(await refused(tree, "scan-vitest", undefined, copy)).toEqual([]);
@@ -1851,8 +1851,8 @@ describe("scan-vitest", () => {
 		const copies: readonly (readonly [string, string, string])[] = [
 			['name.endsWith(".snap") ||', 'baseOf(rel).endsWith(".snap") ||', "a.test.ts.SNAP"],
 			[
-				'(below(rel) && (TSCONFIGS.has(name) || name === "package.json"))',
-				'(below(rel) && (TSCONFIGS.has(name) || baseOf(rel) === "package.json"))',
+				'(below(rel) && (TSCONFIGS.has(name) || (name === "package.json" && !typed(rel))))',
+				'(below(rel) && (TSCONFIGS.has(name) || (baseOf(rel) === "package.json" && !typed(rel))))',
 				"PACKAGE.JSON",
 			],
 			[

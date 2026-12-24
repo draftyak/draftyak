@@ -3944,7 +3944,14 @@ export const REVIEWED: readonly Reviewed[] = [
 		tokens:
 			"configureVitest ( { vitest } : VitestPluginContext ) { vitest . config . reporters . push ( strictSkipsReporter ( vitest , routed ) ) ; }",
 	},
-	// The factory's load hook loads nothing: for a reserved module, when the run doesn't opt in, it
+	// The factory's config hook sets passWithNoTests where nothing else has; it returns no config.
+	{
+		file: "vitest.shared.ts",
+		call: "config",
+		tokens:
+			'config ( { test } : ViteUserConfig ) : void { if ( test ) test . passWithNoTests ? ? = tier ! = = "unit" ; }',
+	},
+	// Its load hook loads nothing: for a reserved module, when the run doesn't opt in, it
 	// throws; otherwise it returns null, so Vite loads each module as it would without it.
 	{
 		file: "vitest.shared.ts",
@@ -3959,7 +3966,7 @@ export const REVIEWED: readonly Reviewed[] = [
 		file: "vitest.shared.ts",
 		call: "configureVitest",
 		tokens:
-			'configureVitest ( { vitest , project , defineCacheKeyGenerator } : VitestPluginContext ) : void { defineCacheKeyGenerator ( ( { id } ) = > reservedModule ( id ) ? false : `draftyak:reserved-tests=${optIn ? 1 : 0}` , ) ; const config = project . config ; const off = ! optIn & & [ config . root , config . dir ] . some ( ( dir ) = > ! ! dir & & reservedPath ( dir ) ) ; if ( off ) config . include = [ ] ; else if ( config . include . length = = = 1 & & config . include [ 0 ] = = = PLUGIN_MISSING ) { config . include = [ tierFiles [ tier ] ] ; } if ( ! optIn ) { config . exclude = withReserved ( config . exclude ) ; if ( config . benchmark ) config . benchmark . exclude = withReserved ( config . benchmark . exclude ) ; if ( config . typecheck ) config . typecheck . exclude = withReserved ( config . typecheck . exclude ) ; } const pass = off | | tier ! = = "unit" | | config . passWithNoTests ; config . passWithNoTests = pass ; vitest . config . passWithNoTests = pass ; if ( off ) process . stderr . write ( `${OFF_NOTICE}\\n` ) ; const counts = process . env . DRAFTYAK_TEST_COUNTS_DIR ; if ( counts & & ! counted . has ( vitest ) ) { counted . add ( vitest ) ; vitest . config . reporters . push ( countsReporter ( counts , tier , optIn , config . root ) ) ; } }',
+			"configureVitest ( { vitest , project , defineCacheKeyGenerator } : VitestPluginContext ) : void { defineCacheKeyGenerator ( ( { id } ) = > reservedModule ( id ) ? false : `draftyak:reserved-tests=${optIn ? 1 : 0}` , ) ; const config = project . config ; const off = ! optIn & & [ config . root , config . dir ] . some ( ( dir ) = > ! ! dir & & reservedPath ( dir ) ) ; if ( off ) config . include = [ ] ; else if ( config . include . length = = = 1 & & config . include [ 0 ] = = = PLUGIN_MISSING ) { config . include = [ tierFiles [ tier ] ] ; } if ( ! optIn ) { config . exclude = withReserved ( config . exclude ) ; if ( config . benchmark ) config . benchmark . exclude = withReserved ( config . benchmark . exclude ) ; if ( config . typecheck ) config . typecheck . exclude = withReserved ( config . typecheck . exclude ) ; } const pass = off | | config . passWithNoTests ; config . passWithNoTests = pass ; vitest . config . passWithNoTests = pass ; if ( off ) process . stderr . write ( `${OFF_NOTICE}\\n` ) ; const counts = process . env . DRAFTYAK_TEST_COUNTS_DIR ; if ( counts & & ! counted . has ( vitest ) ) { counted . add ( vitest ) ; vitest . config . reporters . push ( countsReporter ( counts , tier , optIn , config . root ) ) ; } }",
 	},
 	// NoDefaultCurrentDirectoryInExePath, one of LOADING_VARIABLES: it decides whether Windows' spawn
 	// runs a program of the name it starts from the working folder before PATH. bootstrap.ts's
