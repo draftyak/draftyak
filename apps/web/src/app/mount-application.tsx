@@ -85,12 +85,9 @@ export function mountApplication(
 		if (review.getSnapshot().accountId !== accountId) review.select(null);
 	}
 
-	/** Undefined when nothing is in the way. Only the inbox can show the question about a text. */
+	/** Undefined when nothing is in the way. */
 	function askToLeave(): Promise<boolean> | undefined {
-		const draft = drafts.getSnapshot();
-		const asks =
-			controller.getSnapshot().view === "inbox" && draft.status === "ready" && draft.changed;
-		return asks ? drafts.confirmLeave() : undefined;
+		return drafts.getSnapshot().mustAsk ? drafts.confirmLeave() : undefined;
 	}
 
 	function askForAddress(): Promise<boolean> | undefined {

@@ -131,7 +131,13 @@ export function Application({
 	// Both are kept here, because a view that comes back has forgotten what it knew.
 	const [listPlace] = useState(createListPlace);
 	const [lastPage, setLastPage] = useState<ReadyAccountsSnapshot | null>(null);
-	if (directory.status === "ready" && directory !== lastPage) setLastPage(directory);
+	// An account that went away keeps its name here for the text that it leaves behind.
+	const [aliases, setAliases] = useState<ReadonlyMap<string, string>>(() => new Map());
+	if (directory.status === "ready" && directory !== lastPage) {
+		setLastPage(directory);
+		const names = directory.accounts.map(({ account }) => [account.id, account.alias] as const);
+		setAliases(new Map([...aliases, ...names]));
+	}
 	const viewProps = useMemo(
 		() => ({ controller, mail, lastPage, listPlace, account, chooseAccount }),
 		[controller, mail, lastPage, listPlace, account, chooseAccount],
@@ -152,6 +158,7 @@ export function Application({
 			<div className="application" ref={content} tabIndex={-1} hidden={unreachable}>
 				<UnsavedReplies
 					drafts={mail.drafts}
+					aliases={aliases}
 					isGone={(id) => lastPage !== null && isGone(id, lastPage)}
 					home={content}
 				/>

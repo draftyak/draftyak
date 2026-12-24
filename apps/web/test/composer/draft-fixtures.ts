@@ -214,10 +214,17 @@ export function editorText(h: Harness): string {
 	return ready(h).editor.getSnapshot().body;
 }
 
+/** Shows the draft's text in a field, as the composer does, until the answer is called. */
+export function putOnScreen(h: Harness): () => void {
+	return ready(h).editor.mount();
+}
+
+/** A conversation whose reply is read and on the screen. */
 export async function opened(state: HubState = { current: current(2) }): Promise<Harness> {
 	const h = harness();
 	h.controller.open(ACCOUNT, CONVERSATION);
 	await answerReading(h, state);
+	if (h.controller.getSnapshot().status === "ready") putOnScreen(h);
 	return h;
 }
 

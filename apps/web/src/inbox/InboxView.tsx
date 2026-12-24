@@ -72,8 +72,8 @@ const MESSAGE_WORDS: PageWords = {
 };
 
 const NOTHING_OPEN: ConversationSnapshot = Object.freeze({ status: "none", conversation: null });
-const PANES =
-	".inbox-workspace__list, .inbox-workspace__detail, .inbox-workspace__composer, .inbox-view";
+const REPLY = ".inbox-workspace__composer";
+const PANES = `.inbox-workspace__list, .inbox-workspace__detail, ${REPLY}, .inbox-view`;
 
 function accountNote(account: Account, empty: boolean): string | undefined {
 	const { historyLimitDays: days } = account;
@@ -237,10 +237,12 @@ export function InboxView({
 		if (activeElement !== null && activeElement !== body) return;
 		// The focused control went away with its state. The keyboard goes on in the same pane.
 		const pane = last.pane?.isConnected ? last.pane : root.current;
-		const target =
-			pane?.querySelector<HTMLElement>('[aria-current="true"]') ??
-			pane?.querySelector<HTMLElement>('[tabindex="-1"], button') ??
-			pane;
+		// In a reply that is its start, since the first button can be disabled and the next is far below.
+		const target = pane?.matches(REPLY)
+			? pane
+			: (pane?.querySelector<HTMLElement>('[aria-current="true"]') ??
+				pane?.querySelector<HTMLElement>('[tabindex="-1"], button:enabled') ??
+				pane);
 		target?.focus();
 	});
 

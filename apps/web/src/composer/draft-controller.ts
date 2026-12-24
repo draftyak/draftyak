@@ -56,6 +56,8 @@ export interface DraftEditor {
 	readonly subscribe: (notify: () => void) => () => void;
 	readonly getSnapshot: () => DraftText;
 	readonly type: (body: string) => void;
+	/** To be called once a field shows the text. What it returns is called when the field goes. */
+	readonly mount: () => () => void;
 }
 
 type SaveOutcome = "idle" | "saved" | "conflict" | "locked" | "refused" | "failed";
@@ -102,8 +104,10 @@ export type DraftSnapshot = {
 	readonly conversationId: string | null;
 	/** Some draft has unsaved text, this one or one that was left without an answer. */
 	readonly unsaved: boolean;
-	/** The unsaved text of drafts that aren't shown, for example since their account went away. */
+	/** Unsaved text that no field shows, for example since its account went away. */
 	readonly left: readonly UnsavedText[];
+	/** The field on the screen holds unsaved text, so every way out has to ask. */
+	readonly mustAsk: boolean;
 	/** Someone wants to leave the draft, and the owner has to say what happens to the text. */
 	readonly asking: boolean;
 } & ({ readonly status: "none" | "loading" | "error" | "closed" } | ReadyDraft);
@@ -126,14 +130,11 @@ export interface DraftController {
 	keepMine(): Promise<void>;
 	/** Drops the owner's text and shows the newer revision. */
 	takeNewer(): void;
-	/**
-	 * False when the owner wants to stay with their unsaved text. Ask before every way out.
-	 * Only a mounted pane can show the question, so without one it stays unanswered.
-	 */
+	/** False when the owner wants to stay with the text on the screen. Ask before every way out. */
 	confirmLeave(): Promise<boolean>;
 	stay(): void;
 	leave(): void;
-	/** Drops the text of a draft that isn't shown. The shown one has its own ways to do that. */
+	/** Drops a text of the left ones. The one on the screen has its own ways to do that. */
 	dropLeft(draftId: string): void;
 	close(): Promise<void>;
 }
@@ -164,7 +165,7 @@ interface Found {
 
 interface Shown extends Found {
 	readonly history: readonly DraftRevision[];
-	readonly text: { value: DraftText };
+	readonly text: { value: DraftText; fields: number };
 	readonly editor: DraftEditor;
 }
 
@@ -248,6 +249,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 			conversationId: scope?.conversationId ?? null,
 			unsaved: texts.size > 0,
 			left: leftTexts(),
+			mustAsk: mustAsk(),
 			asking: question !== undefined,
 		};
 		if (closing !== undefined) return { ...common, status: "closed" };
@@ -294,9 +296,18 @@ export function createDraftController(client: DraftsClient): DraftController {
 
 	/** The same list as long as nothing in it changes, so that the snapshot can stay the same too. */
 	function leftTexts(): readonly UnsavedText[] {
-		const next = [...texts.values()].filter(({ draftId }) => draftId !== shown?.current.draft.id);
+		const next = [...texts.values()].filter(({ draftId }) => draftId !== onScreen());
 		if (!same(left, next)) left = Object.freeze(next);
 		return left;
+	}
+
+	/** The draft whose text a field shows. A draft can be known here while its view is gone. */
+	function onScreen(): string | undefined {
+		return shown !== undefined && shown.text.fields > 0 ? shown.current.draft.id : undefined;
+	}
+
+	function mustAsk(): boolean {
+		return onScreen() !== undefined && hasText();
 	}
 
 	function refreshState(): ReadyDraft["refresh"] {
@@ -367,6 +378,17 @@ export function createDraftController(client: DraftsClient): DraftController {
 		publish();
 	}
 
+	function mount(text: Shown["text"]): () => void {
+		text.fields += 1;
+		publish();
+		return () => {
+			text.fields -= 1;
+			// Without its field the text is kept in the list, so there is nothing to ask any more.
+			if (text === shown?.text && text.fields === 0) answer(false);
+			publish();
+		};
+	}
+
 	/** The shown revision's own text needs no saving, unless an open save may replace that revision. */
 	function dropSame({ draft, revision }: CurrentDraft): void {
 		if (!attempts.has(draft.id) && texts.get(draft.id)?.body === revision.content.body)
@@ -405,13 +427,17 @@ export function createDraftController(client: DraftsClient): DraftController {
 		Object.freeze(history);
 		dropSame(found.current);
 		// Each draft has an editor of its own, so a view that is about to go never shows another text.
-		const text = before?.text ?? { value: { body: "", baseRev: revision.rev, saving: false } };
+		const text = before?.text ?? {
+			value: { body: "", baseRev: revision.rev, saving: false },
+			fields: 0,
+		};
 		const editor =
 			before?.editor ??
 			Object.freeze({
 				subscribe,
 				getSnapshot: (): DraftText => text.value,
 				type: (body: string): void => type(draft.id, body),
+				mount: () => mount(text),
 			});
 		shown = { ...found, history, text, editor };
 	}
@@ -439,12 +465,15 @@ export function createDraftController(client: DraftsClient): DraftController {
 		} else if (outcome === "locked" && locks.length === 0) outcome = unsaved();
 	}
 
-	/** Unsaved text keeps its draft on screen, and an open draft isn't replaced by a newer one. */
+	/**
+	 * The shown draft stays until the owner leaves it: it isn't replaced by a newer one, and when it
+	 * was sent or discarded, the page can say so.
+	 */
 	function choose(drafts: readonly Draft[], open: readonly Draft[]): Draft | undefined {
 		const draft = shown?.current.draft;
 		if (draft !== undefined && texts.has(draft.id)) return draft;
 		return (
-			drafts.find(({ id }) => texts.has(id)) ?? open.find(({ id }) => id === draft?.id) ?? open[0]
+			drafts.find(({ id }) => texts.has(id)) ?? drafts.find(({ id }) => id === draft?.id) ?? open[0]
 		);
 	}
 
@@ -722,12 +751,12 @@ export function createDraftController(client: DraftsClient): DraftController {
 	function forget(draftId: string): void {
 		texts.delete(draftId);
 		if (attempts.get(draftId)?.lost) attempts.delete(draftId);
+		if (shown?.current.draft.id === draftId) outcome = "idle";
 	}
 
 	function dropText(): void {
 		if (shown === undefined) return;
 		forget(shown.current.draft.id);
-		outcome = "idle";
 		publish();
 	}
 
@@ -742,7 +771,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 	}
 
 	function confirmLeave(): Promise<boolean> {
-		if (closing !== undefined || !hasText()) return Promise.resolve(true);
+		if (closing !== undefined || !mustAsk()) return Promise.resolve(true);
 		answer(false);
 		question = Promise.withResolvers<boolean>();
 		const { promise } = question;

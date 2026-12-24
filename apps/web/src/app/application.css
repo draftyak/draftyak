@@ -65,6 +65,12 @@ input:where([type="checkbox"], [type="radio"]) {
 	border-inline-start: 0.25rem solid currentColor;
 }
 
+.application__left-choices {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+
 .application__left textarea {
 	box-sizing: border-box;
 	font: inherit;

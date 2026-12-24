@@ -19,6 +19,7 @@ import {
 	opened,
 	press,
 	proposal,
+	putOnScreen,
 	ready,
 	revision,
 	sent,
@@ -844,18 +845,36 @@ describe("refreshing", () => {
 		expect(editorText(h)).toBe("My text");
 	});
 
-	it("leaves an ended draft, but not while it holds unsaved text", async () => {
+	it.each([
+		["sent", "My text"],
+		["sent", "Saved text 2"],
+		["discarded", "My text"],
+		["discarded", "Saved text 2"],
+	] as const)("keeps a draft that was %s, with %s, until it is left", async (state, text) => {
 		const h = await opened();
-		ready(h).editor.type("My text");
-		const ended = current(2, undefined, undefined, { state: "sent" });
+		ready(h).editor.type(text);
+		const ended = current(2, undefined, undefined, { state });
+		const newer = draft(1, { id: OTHER_DRAFT, createdAt: 300 });
 		void refetch(h);
 		await answerReading(h, { current: ended });
-		expect(ready(h)).toMatchObject({ draft: { state: "sent" }, changed: true });
-		expect(editorText(h)).toBe("My text");
+		const changed = text === "My text";
+		expect(ready(h)).toMatchObject({ draft: { state }, changed, otherDraft: false });
+		void refetch(h);
+		await answerReading(h, { current: ended, drafts: [newer, ended.draft] });
+		expect(ready(h)).toMatchObject({ draft: { state }, changed, otherDraft: true });
+		expect(editorText(h)).toBe(text);
 		void h.controller.confirmLeave();
 		h.controller.leave();
-		void refetch(h);
+		h.controller.open(null, null);
+		h.controller.open(ACCOUNT, CONVERSATION);
 		await answerReading(h, { current: null, drafts: [ended.draft] });
+		expect(h.controller.getSnapshot()).toMatchObject({ status: "none", unsaved: false });
+	});
+
+	it("hides a draft that the hub doesn't name any more", async () => {
+		const h = await opened();
+		void refetch(h);
+		await answerReading(h, { current: null });
 		expect(h.controller.getSnapshot().status).toBe("none");
 	});
 });
@@ -1013,6 +1032,7 @@ describe("unsaved text and leaving", () => {
 		h.controller.open(ACCOUNT, OTHER_CONVERSATION);
 		const other = { id: OTHER_DRAFT, conversationId: OTHER_CONVERSATION };
 		await answerReading(h, { current: current(1, "Other draft", "ai", other) });
+		putOnScreen(h);
 		ready(h).editor.type("Other text");
 		const leaving = h.controller.confirmLeave();
 		h.controller.leave();
@@ -1042,6 +1062,53 @@ describe("unsaved text and leaving", () => {
 		expect(h.controller.getSnapshot().unsaved).toBe(true);
 		h.controller.dropLeft(DRAFT);
 		expect(h.controller.getSnapshot()).toMatchObject({ left: [], unsaved: false });
+	});
+
+	it("lists the text of a known draft too while no field shows it", async () => {
+		const h = harness();
+		h.controller.open(ACCOUNT, CONVERSATION);
+		await answerReading(h, { current: current(2) });
+		const takeAway = [putOnScreen(h), putOnScreen(h)];
+		ready(h).editor.type("My text");
+		expect(ready(h)).toMatchObject({ left: [], mustAsk: true });
+		takeAway[0]?.();
+		expect(ready(h)).toMatchObject({ left: [], mustAsk: true });
+		const leaving = h.controller.confirmLeave();
+		takeAway[1]?.();
+		await expect(leaving).resolves.toBe(false);
+		expect(ready(h)).toMatchObject({ left: [{ body: "My text" }], mustAsk: false, asking: false });
+		await expect(h.controller.confirmLeave()).resolves.toBe(true);
+		putOnScreen(h);
+		expect(ready(h)).toMatchObject({ left: [], mustAsk: true, changed: true });
+	});
+
+	it("drops a listed text together with the outcome of its save", async () => {
+		const h = harness();
+		h.controller.open(ACCOUNT, CONVERSATION);
+		await answerReading(h, { current: current(2) });
+		ready(h).editor.type("My text");
+		void press(h);
+		await h.waiting("save").fail(new ApiClientError("FORBIDDEN"));
+		await answerReading(h, { current: current(2) });
+		expect(ready(h)).toMatchObject({ save: "refused", left: [{ body: "My text" }] });
+		h.controller.dropLeft(DRAFT);
+		expect(ready(h)).toMatchObject({ save: "idle", changed: false, left: [], unsaved: false });
+		expect(editorText(h)).toBe("Saved text 2");
+	});
+
+	it("doesn't end a question when the field of an earlier draft goes", async () => {
+		const h = harness();
+		h.controller.open(ACCOUNT, CONVERSATION);
+		await answerReading(h, { current: current(2) });
+		const takeAway = putOnScreen(h);
+		h.controller.open(ACCOUNT, OTHER_CONVERSATION);
+		const other = { id: OTHER_DRAFT, conversationId: OTHER_CONVERSATION };
+		await answerReading(h, { current: current(1, "Other draft", "ai", other) });
+		putOnScreen(h);
+		ready(h).editor.type("Other text");
+		void h.controller.confirmLeave();
+		takeAway();
+		expect(ready(h)).toMatchObject({ asking: true, mustAsk: true, left: [] });
 	});
 
 	it("doesn't list a text any more once its late save is through", async () => {
