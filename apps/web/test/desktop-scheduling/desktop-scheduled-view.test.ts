@@ -173,6 +173,19 @@ describe("the scheduled messages", () => {
 		).toEqual([-1, 2, 2, 2, 0, 1, 0, 1]);
 	});
 
+	it("keep only the planned time once an approval no longer counts", async () => {
+		await mount([send(1), send(2, { reason: "missed" }), send(3, { reason: "not_found" })]);
+		const terms = (sequence: number) =>
+			[...row(sequence).querySelectorAll("dt")].map(({ textContent }) => textContent);
+		expect([1, 2, 3].map(terms)).toEqual([
+			["Goes out", "At the latest", "If a new reply arrives first"],
+			["Was planned for"],
+			["Was planned for"],
+		]);
+		expect(row(2).textContent).toContain("it won't be without your new approval");
+		expect(row(3).textContent).toContain("Without your new approval it won't be sent again.");
+	});
+
 	it("offer no new time or send for a read-only account", async () => {
 		await mount([
 			send(1, { accountMode: "read_only" }),
@@ -298,6 +311,37 @@ describe("changing a scheduled message", () => {
 		);
 		expect(report().textContent).toContain("counts only after you approve it");
 		expect(report().textContent).not.toMatch(/rescheduled|is scheduled/i);
+	});
+
+	it("doesn't contradict a list in which the draft is scheduled again", async () => {
+		const { show } = await mount([send(1)]);
+		await press("Cancel and return to draft");
+		expect(report().textContent).toContain("won't be sent");
+		const next = send(2);
+		await show([
+			{ ...next, item: { ...next.item, draftId: ulid(5001) } } as typeof next,
+			send(3, { reason: "missed" }),
+		]);
+		expect(report().textContent).toBe(
+			"The message to dytest-1@example.invalid was approved again. The list below shows its current state.Dismiss",
+		);
+	});
+
+	it("warns about a message that may be out instead of asking for a new approval", async () => {
+		const { port, requestApproval } = await mount([send(1)]);
+		port.cancelOutboxItem.mockResolvedValueOnce({
+			outboxId: ulid(1),
+			outcome: "unchanged",
+			state: "NEEDS_REAPPROVAL",
+			stateReason: "not_found",
+		});
+		await press("Send now");
+		await press("Continue to approval");
+		expect(within(report()).getByRole("alert").textContent).toBe(
+			"The message to dytest-1@example.invalid may already have gone out. Check the conversation before you schedule or send it again.",
+		);
+		expect(buttons(report())).toEqual(["Dismiss"]);
+		expect(requestApproval).not.toHaveBeenCalled();
 	});
 
 	it("asks before Send now gives up the schedule", async () => {

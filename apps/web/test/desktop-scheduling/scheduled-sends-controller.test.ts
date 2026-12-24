@@ -31,6 +31,12 @@ const unchanged = (
 	stateReason: ApiOutboxCancelResult["stateReason"] = null,
 ): ApiOutboxCancelResult => ({ outboxId: id, outcome: "unchanged", state, stateReason });
 
+/** Another send of the draft that belongs to send(draft). */
+const again = (sequence: number, draft: number, options?: Parameters<typeof send>[1]) => {
+	const other = send(sequence, options);
+	return { ...other, item: { ...other.item, draftId: ulid(5000 + draft) } } as typeof other;
+};
+
 function harness(first: ApiScheduledSendPage = page([send(1), send(2, { reason: "missed" })])) {
 	const order: string[] = [];
 	const port = {
@@ -270,6 +276,85 @@ describe("changing a scheduled send", () => {
 		expect(approval.requestApproval).toHaveBeenCalledTimes(2);
 		expect(statuses.at(-1)).toBe("approval_requested");
 	});
+
+	it("replaces its report when the draft is scheduled again later", async () => {
+		const { port, controller } = harness();
+		await controller.load();
+		await controller.cancel(ulid(1));
+		port.pageScheduledSends.mockResolvedValue(page([again(3, 1, { reason: "missed" })]));
+		await controller.load();
+		expect(controller.getSnapshot().action?.status).toBe("cancelled");
+		port.pageScheduledSends.mockResolvedValue(page([again(4, 1)]));
+		await controller.refetch(new AbortController().signal);
+		expect(controller.getSnapshot().action).toMatchObject({
+			status: "scheduled_again",
+			send: { item: { id: ulid(1) } },
+		});
+		await controller.retry();
+		expect(port.cancelOutboxItem).toHaveBeenCalledOnce();
+		controller.dismiss();
+		expect(controller.getSnapshot().action).toBeNull();
+	});
+
+	it.each(["cancel", "reschedule", "sendNow"] as const)(
+		"%s from an old list never touches a draft that is scheduled again",
+		async (method) => {
+			const { port, approval, controller, statuses } = harness();
+			await controller.load();
+			port.cancelOutboxItem.mockImplementation(async (id) => unchanged(id, "CANCELLED"));
+			port.pageScheduledSends.mockResolvedValue(page([again(3, 1)]));
+			await controller[method](ulid(1), schedule);
+			expect(statuses).toEqual(["cancelling", "scheduled_again"]);
+			expect(approval.requestApproval).not.toHaveBeenCalled();
+		},
+	);
+
+	it("learns from the list what happened to the draft after a lost answer", async () => {
+		const { port, approval, controller, statuses } = harness();
+		await controller.load();
+		port.cancelOutboxItem.mockRejectedValueOnce(new Error("DYTEST lost"));
+		await controller.cancel(ulid(1));
+		port.cancelOutboxItem.mockImplementation(async (id) => unchanged(id, "CANCELLED"));
+		port.pageScheduledSends.mockRejectedValue(new Error("DYTEST offline"));
+		await controller.retry();
+		expect(controller.getSnapshot().action?.status).toBe("unconfirmed");
+		port.pageScheduledSends.mockResolvedValue(page([again(3, 1)]));
+		await controller.retry();
+		expect(statuses).toEqual([
+			"cancelling",
+			"unconfirmed",
+			"cancelling",
+			"unconfirmed",
+			"cancelling",
+			"scheduled_again",
+		]);
+		expect(approval.requestApproval).not.toHaveBeenCalled();
+	});
+
+	it.each(["restored", "not_found"] as const)(
+		"warns first when the hub answers %s for a send listed as scheduled",
+		async (reason) => {
+			const { port, approval, controller, statuses } = harness();
+			await controller.load();
+			port.cancelOutboxItem.mockImplementation(async (id) =>
+				unchanged(id, "NEEDS_REAPPROVAL", reason),
+			);
+			await controller.cancel(ulid(1));
+			await controller.reschedule(ulid(1), schedule);
+			await controller.sendNow(ulid(1));
+			await controller.retry();
+			expect(statuses).toEqual([1, 2, 3].flatMap(() => ["cancelling", "may_have_gone_out"]));
+			expect(approval.requestApproval).not.toHaveBeenCalled();
+			// The refreshed list carries the warning, so its buttons may go on.
+			port.pageScheduledSends.mockResolvedValue(page([send(1, { reason })]));
+			await controller.load();
+			await controller.cancel(ulid(1));
+			expect(controller.getSnapshot().action?.status).toBe("may_have_gone_out");
+			await controller.reschedule(ulid(1), schedule);
+			expect(approval.requestApproval).toHaveBeenCalledOnce();
+			expect(controller.getSnapshot().action?.status).toBe("approval_requested");
+		},
+	);
 
 	it("runs one change at a time", async () => {
 		const { port, approval, controller } = harness();
