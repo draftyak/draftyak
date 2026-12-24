@@ -75,6 +75,48 @@ it("has no browser login, consent, agent, tool, host, mobile, MCP or issuer rout
 	).toEqual(["/device/v1/login", "/device/v1/consents", "/device/v1/agent-sessions"]);
 });
 
+it("has no mail route but the two lists and one message's body, and none that changes mail", () => {
+	const id = "01JAZ3W3B6Q8M2V0G5T9K4X7RH";
+	const before = `before=0.${id}`;
+	for (const target of [
+		"/api/v1/mail",
+		"/api/v1/conversations/",
+		`/api/v1/conversations/${id}`,
+		`/api/v1/conversations/${id}/`,
+		`/api/v1/conversations/${id}?${before}`,
+		`/api/v1/conversations/${id}/messages/`,
+		`/api/v1/conversations/${id}/messages/${id}`,
+		`/api/v1/conversations/${id}/messages/${id}/body`,
+		"/api/v1/conversations//messages",
+		"/api/v1/messages",
+		`/api/v1/messages?conversationId=${id}`,
+		`/api/v1/messages/${id}`,
+		`/api/v1/messages/${id}/body/`,
+		`/api/v1/messages/${id}/body?`,
+		`/api/v1/messages/${id}/body?${before}`,
+		"/api/v1/messages//body",
+		`/api/v1/messages/${id}/raw`,
+		`/api/v1/messages/${id}/html`,
+		`/api/v1/messages/${id}/headers`,
+		`/api/v1/messages/${id}/attachments`,
+		`/api/v1/accounts/${id}/conversations`,
+		"/api/v1/search",
+	])
+		for (const method of METHODS)
+			expect(decideDeviceRequest(strongest, method, target), `${method} ${target}`).toBe(
+				"NOT_FOUND",
+			);
+	for (const target of [
+		`/api/v1/conversations?accountId=${id}`,
+		`/api/v1/conversations/${id}/messages`,
+		`/api/v1/messages/${id}/body`,
+	])
+		for (const method of METHODS)
+			expect(decideDeviceRequest(strongest, method, target), `${method} ${target}`).toBe(
+				method === "GET" ? undefined : "INVALID_REQUEST",
+			);
+});
+
 it("publishes only the settings, mail, account and scheduling routes, for devices, in its API description", () => {
 	const document = JSON.parse(
 		readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),

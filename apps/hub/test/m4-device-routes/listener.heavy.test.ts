@@ -55,6 +55,7 @@ const REQUESTS: Readonly<Record<string, (port: number) => string>> = {
 	claim: (port) => http(port, "POST", "/pair/v1/claim", [], "{}", "keep-alive"),
 	reveal: (port) => http(port, "POST", "/pair/v1/reveal", [], "{}"),
 	putOwnerSettings: (port) => http(port, "PUT", "/api/v1/settings", [], SETTINGS),
+	pageConversations: (port) => http(port, "GET", `/api/v1/conversations?accountId=${ID}`),
 	getAccount: (port) => http(port, "GET", "/api/v1/accounts/not-an-id"),
 };
 const absent = ["403 FORBIDDEN", "403 FORBIDDEN", ...Array(5).fill("404 NOT_FOUND")];
@@ -91,9 +92,9 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	reveal: Array(7).fill("403 PAIR_WINDOW_CLOSED"),
 	getOwnerSettings: forRead("200"),
 	putOwnerSettings: forDesktop("200"),
-	pageConversations: absent,
-	pageMessages: absent,
-	getMessageBody: absent,
+	pageConversations: forRead("404 NOT_FOUND"),
+	pageMessages: forRead("404 NOT_FOUND"),
+	getMessageBody: forRead("404 NOT_FOUND"),
 	pageAccounts: forRead("200"),
 	getAccount: forRead("400 INVALID_REQUEST"),
 	getSchedulingNotice: absent,

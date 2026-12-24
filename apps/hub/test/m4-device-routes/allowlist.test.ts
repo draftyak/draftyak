@@ -61,9 +61,9 @@ it("lists every route of the device listener with its right, confirmation and st
 		"reveal POST /pair/v1/reveal - unpaired served",
 		"getOwnerSettings GET /api/v1/settings read confirmed served",
 		"putOwnerSettings PUT /api/v1/settings admin confirmed served",
-		"pageConversations GET /api/v1/conversations read confirmed reserved",
-		"pageMessages GET /api/v1/conversations/{conversationId}/messages read confirmed reserved",
-		"getMessageBody GET /api/v1/messages/{messageId}/body read confirmed reserved",
+		"pageConversations GET /api/v1/conversations read confirmed served",
+		"pageMessages GET /api/v1/conversations/{conversationId}/messages read confirmed served",
+		"getMessageBody GET /api/v1/messages/{messageId}/body read confirmed served",
 		"pageAccounts GET /api/v1/accounts read confirmed served",
 		"getAccount GET /api/v1/accounts/{accountId} read confirmed served",
 		"getSchedulingNotice GET /api/v1/scheduling/notice read confirmed reserved",
@@ -283,6 +283,53 @@ it("matches whole paths in origin form only", () => {
 		expect(decideDeviceRequest(desktop, method, "/device/v1/status"), String(method)).toBe(
 			"INVALID_REQUEST",
 		);
+});
+
+it("lets a query through to the paged lists only", () => {
+	const asked = (peer: PeerFacts, row: DeviceRouteRow) =>
+		decideDeviceRequest(peer, row.method, `${at(row)}?afterId=${ID}`);
+	const paged = DEVICE_ROUTE_ALLOWLIST.filter((row) => asked(desktop, row) !== "NOT_FOUND");
+	expect(paged.map((row) => row.id)).toEqual(["pageConversations", "pageMessages", "pageAccounts"]);
+	for (const row of paged) {
+		expect(asked(desktop, row), row.id).toBeUndefined();
+		expect(asked(desktop, { ...row, method: "POST" }), row.id).toBe("INVALID_REQUEST");
+		for (const peer of [unknown, revoked, pending, { ...desktop, epoch: 3 }])
+			expect(asked(peer, row), row.id).toBe("FORBIDDEN");
+	}
+});
+
+it("opens mail to the devices that may read an account and to nobody else", () => {
+	const account = `/api/v1/accounts/${ID}`;
+	const mail = [
+		`/api/v1/conversations?accountId=${ID}`,
+		`/api/v1/conversations?accountId=${ID}&before=0.${ID}`,
+		`/api/v1/conversations/${ID}/messages`,
+		`/api/v1/conversations/${ID}/messages?before=0.${ID}`,
+		`/api/v1/messages/${ID}/body`,
+	];
+	const phone: PeerFacts = { ...desktop, capabilities: CONFIRMATION_PRESETS.mobile };
+	const reader: PeerFacts = { ...desktop, capabilities: ["read"] };
+	const blind = CAPABILITIES.filter((capability) => capability !== "read");
+	for (const target of mail) {
+		for (const peer of [desktop, phone, reader])
+			expect(decideDeviceRequest(peer, "GET", target), target).toBeUndefined();
+		for (const peer of [
+			unknown,
+			pending,
+			revoked,
+			{ ...phone, revoked: true },
+			{ ...desktop, epoch: 3 },
+			{ ...desktop, capabilities: blind },
+		])
+			expect(decideDeviceRequest(peer, "GET", target), target).toBe("FORBIDDEN");
+	}
+	const wrong: unknown[] = [];
+	for (const role of ["device", "browser"])
+		for (const peer of peers(role))
+			for (const target of mail)
+				if (decideDeviceRequest(peer, "GET", target) !== decideDeviceRequest(peer, "GET", account))
+					wrong.push([target, peer]);
+	expect(wrong.slice(0, 3)).toEqual([]);
 });
 
 it("names the missing capability when a kind's own right is absent", () => {
