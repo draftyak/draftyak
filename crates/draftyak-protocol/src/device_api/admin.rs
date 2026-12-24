@@ -44,6 +44,18 @@ pub(super) fn request_ids(kind: &str) -> (usize, usize) {
     }
 }
 
+/// The members of an operation request of `kind`: the kind and ids, and beside them the wanted
+/// value where the hub can't know it.
+pub(super) fn wanted(kind: &str, value: &Value) -> bool {
+    match kind {
+        "security.device-capabilities" => {
+            shape(value, &["kind", "ids", "capabilities"])
+                && capability_list(&value["capabilities"]).is_some()
+        }
+        _ => shape(value, &["kind", "ids"]),
+    }
+}
+
 // These subjects are DATA. Parsing never establishes candidate provenance, current selection,
 // surface validation or accepted-operation authority.
 fn plugin_integer(value: &Value, min: u64, max: u64) -> Option<u64> {

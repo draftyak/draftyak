@@ -567,7 +567,6 @@
                 "account.connect",
                 "account.disconnect",
                 "account.mode-full",
-                "security.device-capabilities",
                 "data.export",
                 "ai.credential-connect",
                 "ai.credential-disconnect"
@@ -592,6 +591,39 @@
           "required": [
             "kind",
             "ids"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "security.device-capabilities"
+            },
+            "ids": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "string",
+                  "minLength": 26,
+                  "maxLength": 26,
+                  "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                  "description": "A ULID: 26 upper-case Crockford base32 characters."
+                }
+              ],
+              "items": false,
+              "minItems": 1,
+              "maxItems": 1
+            },
+            "capabilities": {
+              "$ref": "#/$defs/draftyak.entities.DeviceCapabilities"
+            }
+          },
+          "required": [
+            "kind",
+            "ids",
+            "capabilities"
           ],
           "additionalProperties": false
         },
@@ -654,6 +686,27 @@
           "additionalProperties": false
         }
       ]
+    },
+    "draftyak.entities.DeviceCapabilities": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/draftyak.entities.DeviceCapability"
+      },
+      "uniqueItems": true,
+      "anyOf": [
+        {
+          "maxItems": 1
+        },
+        {
+          "not": {
+            "contains": {
+              "pattern": "^host:"
+            }
+          }
+        }
+      ],
+      "description": "A device's capabilities, each once. A host:* capability is exclusive: a device that holds one holds nothing else."
     },
     "draftyak.entities.ConfirmationPreset": {
       "type": "string",
@@ -1798,27 +1851,6 @@
       "maxLength": 122,
       "pattern": "^MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE[A-Za-z0-9_-]{85}[AQgw]$(?![\\s\\S])",
       "description": "A P-256 public key as canonical base64url of its 91-byte SPKI DER, uncompressed point."
-    },
-    "draftyak.entities.DeviceCapabilities": {
-      "minItems": 1,
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/draftyak.entities.DeviceCapability"
-      },
-      "uniqueItems": true,
-      "anyOf": [
-        {
-          "maxItems": 1
-        },
-        {
-          "not": {
-            "contains": {
-              "pattern": "^host:"
-            }
-          }
-        }
-      ],
-      "description": "A device's capabilities, each once. A host:* capability is exclusive: a device that holds one holds nothing else."
     },
     "draftyak.device-api.OperationReview": {
       "oneOf": [

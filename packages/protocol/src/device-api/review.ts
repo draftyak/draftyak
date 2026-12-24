@@ -19,6 +19,7 @@ import {
 	AdminAccountSubject,
 	AdminDataBackupSubject,
 	AdminDataExportSubject,
+	AdminDeviceCapabilitiesRequest,
 	AdminDeviceCapabilitiesSubject,
 	type AdminOperationReview,
 	AdminPluginInstallSubject,
@@ -29,8 +30,12 @@ import { AdminAiConnectSubject, AdminAiDisconnectSubject } from "./ai-credential
 import { presetFitsRole } from "./common.ts";
 
 export type OperationRequest =
-	| { readonly kind: Exclude<AdminKind, "account.connect">; readonly ids: readonly string[] }
+	| {
+			readonly kind: Exclude<AdminKind, "account.connect" | "security.device-capabilities">;
+			readonly ids: readonly string[];
+	  }
 	| { readonly kind: "account.connect"; readonly ids: readonly [string] }
+	| AdminDeviceCapabilitiesRequest
 	| {
 			readonly kind: "pair-confirm";
 			readonly ids: readonly [string];
@@ -48,19 +53,19 @@ export const OperationRequest: z.ZodType<OperationRequest> = z
 			ids: uniqueItems(z.array(Ulid).length(2)),
 		}),
 		// A reviewed kind names the account, device or AI instance its subject describes, or nothing
-		// to back up.
+		// to back up. A wanted value that the hub can't know travels beside the ids.
 		z.strictObject({
 			kind: AdminKind.extract([
 				"account.connect",
 				"account.disconnect",
 				"account.mode-full",
-				"security.device-capabilities",
 				"data.export",
 				"ai.credential-connect",
 				"ai.credential-disconnect",
 			]),
 			ids: z.tuple([Ulid]),
 		}),
+		AdminDeviceCapabilitiesRequest,
 		z.strictObject({ kind: z.literal("data.backup"), ids: z.array(Ulid).max(0) }),
 		z.strictObject({
 			kind: z.literal("pair-confirm"),

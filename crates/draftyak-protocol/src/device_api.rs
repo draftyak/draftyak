@@ -411,10 +411,9 @@ fn operation_request(value: &Value) -> bool {
             && ids(&value["ids"], 1, 1)
             && preset(&value["preset"]).is_some()
     } else {
-        let (min, max) = admin::request_ids(text(value, "kind"));
-        shape(value, &["kind", "ids"])
-            && ADMIN_KINDS.contains(&text(value, "kind"))
-            && ids(&value["ids"], min, max)
+        let kind = text(value, "kind");
+        let (min, max) = admin::request_ids(kind);
+        ADMIN_KINDS.contains(&kind) && ids(&value["ids"], min, max) && admin::wanted(kind, value)
     }
 }
 fn challenge_request(value: &Value) -> bool {
