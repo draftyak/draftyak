@@ -26,7 +26,7 @@ const desktop: PeerFacts = {
 const pending: PeerFacts = { ...desktop, confirmedEpoch: null, capabilities: [] };
 const unknown: PeerFacts = { ...pending, known: false };
 const revoked: PeerFacts = { ...desktop, revoked: true };
-const at = (row: DeviceRouteRow): string => row.path.replace(/<id>|\{accountId\}/, ID);
+const at = (row: DeviceRouteRow): string => row.path.replace(/<id>|\{(?:account|outbox)Id\}/, ID);
 const ask = (peer: PeerFacts, row: DeviceRouteRow): string | undefined =>
 	decideDeviceRequest(peer, row.method, at(row));
 
@@ -62,6 +62,10 @@ it("lists every route of the device listener with its right, confirmation and st
 		"putOwnerSettings PUT /api/v1/settings admin confirmed served",
 		"pageAccounts GET /api/v1/accounts read confirmed served",
 		"getAccount GET /api/v1/accounts/{accountId} read confirmed served",
+		"getSchedulingNotice GET /api/v1/scheduling/notice read confirmed reserved",
+		"acknowledgeSchedulingNotice PUT /api/v1/scheduling/notice admin confirmed reserved",
+		"pageScheduledSends GET /api/v1/scheduling/outbox read confirmed reserved",
+		"cancelOutboxItem POST /api/v1/scheduling/outbox/{outboxId}/cancel draft confirmed reserved",
 	]);
 	expect([DEVICE_ROUTE_ALLOWLIST, ...DEVICE_ROUTE_ALLOWLIST].every(Object.isFrozen)).toBe(true);
 });
@@ -90,6 +94,10 @@ const NEEDS: Readonly<Record<string, readonly DeviceCapability[]>> = {
 	putOwnerSettings: ["admin"],
 	pageAccounts: ["read"],
 	getAccount: ["read"],
+	getSchedulingNotice: ["read"],
+	acknowledgeSchedulingNotice: ["admin"],
+	pageScheduledSends: ["read"],
+	cancelOutboxItem: ["draft"],
 };
 /** The rule in words, kept apart from the tables it checks. */
 function rule(row: DeviceRouteRow, peer: PeerFacts): "FORBIDDEN" | "STALE" | undefined {
@@ -189,7 +197,14 @@ it("gives each confirmation preset exactly its own routes", () => {
 		...open,
 	]);
 	const read = ["events", "scheduling", "scheduling-outbox", ...open];
-	const product = ["getOwnerSettings", "pageAccounts", "getAccount"];
+	const product = [
+		"getOwnerSettings",
+		"pageAccounts",
+		"getAccount",
+		"getSchedulingNotice",
+		"pageScheduledSends",
+		"cancelOutboxItem",
+	];
 	expect(reach({ ...desktop, capabilities: CONFIRMATION_PRESETS.cli })).toEqual([
 		"status",
 		...read,

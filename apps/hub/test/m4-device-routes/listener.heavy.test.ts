@@ -92,6 +92,10 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	putOwnerSettings: [...Array(6).fill("403 FORBIDDEN"), "200"],
 	pageAccounts: forRead("200"),
 	getAccount: forRead("400 INVALID_REQUEST"),
+	getSchedulingNotice: absent,
+	acknowledgeSchedulingNotice: absent,
+	pageScheduledSends: absent,
+	cancelOutboxItem: absent,
 };
 
 it("answers every route by the caller's role, capability, confirmation and epoch over mTLS", async () => {
@@ -102,7 +106,7 @@ it("answers every route by the caller's role, capability, confirmation and epoch
 	for (const row of DEVICE_ROUTE_ALLOWLIST) {
 		const bytes = (
 			REQUESTS[row.id] ??
-			((to: number) => http(to, row.method, row.path.replace(/<id>|\{accountId\}/, ID)))
+			((to: number) => http(to, row.method, row.path.replace(/<id>|\{(?:account|outbox)Id\}/, ID)))
 		)(port);
 		seen[row.id] = await Promise.all(
 			STANDINGS.map((standing) => answer(port, identities[standing], bytes)),
