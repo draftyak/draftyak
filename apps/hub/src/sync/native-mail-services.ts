@@ -22,6 +22,7 @@ import {
 	NativeRawStore,
 	RAW_CONTENT_STAGING_MS,
 	RawContentError,
+	RawContentUnwritableError,
 	type RawWriteLimits,
 } from "./raw-store.ts";
 
@@ -66,10 +67,12 @@ interface OpenWriter {
 
 // Four unfinished objects of 512 chunks fit in the store; one pass removes 64 chunks of one object.
 const CLEANUP_PASSES = 32;
+const SEARCH_EVERY_MS = 86_400_000;
 const ACCOUNT_FIELDS = ["accountId", "generation", "pluginInstanceId", "ownerEpoch", "mode"];
 const write = WorkDatabase.prototype.write;
 const begin = NativeRawStore.prototype.begin;
 const expire = NativeRawStore.prototype.expireStaging;
+const expireUnreferenced = NativeRawStore.prototype.expireUnreferenced;
 const retire = NativeChatStore.prototype.retire;
 
 function refuse(): never {
@@ -104,6 +107,7 @@ export function createNativeMailServicesHandle(
 	let phase: "open" | "closing" | "closed" = "open";
 	let used = false;
 	let closing: Promise<void> | undefined;
+	let searchAt = 0;
 	const writers = new Set<OpenWriter>();
 	const calls = new Set<Promise<unknown>>();
 
@@ -125,6 +129,15 @@ export function createNativeMailServicesHandle(
 		await entry.writer.abort();
 		writers.delete(entry);
 	};
+	/** The end of a session doesn't wait for a full or failing disk: the next start finds the rows. */
+	const leave = async (entry: OpenWriter): Promise<void> => {
+		try {
+			await discard(entry);
+		} catch (error) {
+			if (!(error instanceof RawContentUnwritableError)) throw error;
+			writers.delete(entry);
+		}
+	};
 	/** Never fails: a hub without an owner has nothing to clean, and `begin` keeps its own limits. */
 	const clean = async (): Promise<void> => {
 		const now = clock.monotonicMs();
@@ -139,6 +152,22 @@ export function createNativeMailServicesHandle(
 				return;
 			}
 			await yieldTurn();
+		}
+	};
+	/** Once a day. Stored bytes take no writer's room, so no opening waits for this search. */
+	const search = async (): Promise<void> => {
+		const now = clock.monotonicMs();
+		if (now < searchAt) return;
+		searchAt = now + SEARCH_EVERY_MS;
+		try {
+			do await yieldTurn();
+			while (
+				phase === "open" &&
+				write.call(database, (scope) => expireUnreferenced.call(raw, scope).more)
+			);
+		} catch {
+			// The next opening tries again.
+			searchAt = 0;
 		}
 	};
 	/** A failed step ends its writer. The object of a finished one stays: it isn't listed any more. */
@@ -196,6 +225,7 @@ export function createNativeMailServicesHandle(
 					stopped: false,
 				};
 				writers.add(entry);
+				void track(search());
 				return guarded(entry);
 			}),
 	});
@@ -212,7 +242,7 @@ export function createNativeMailServicesHandle(
 		const task = (async () => {
 			// The caller may still be inside a transaction, where no cleanup can start.
 			await Promise.resolve();
-			await Promise.allSettled([...writers].map(discard));
+			await Promise.allSettled([...writers].map(leave));
 			await Promise.allSettled([...calls]);
 			if (writers.size > 0) refuse();
 			phase = "closed";
@@ -228,7 +258,7 @@ export function createNativeMailServicesHandle(
 			if (phase !== "open") refuse();
 			if (!used) {
 				used = true;
-				void track(clean());
+				void track(clean().then(search));
 			}
 			return services;
 		},
