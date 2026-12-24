@@ -309,16 +309,17 @@ export class GmailCredentials {
 			id(accountId),
 		]);
 		if (!row) throw unavailable();
+		sql.run("UPDATE main.gmail_credentials SET invalid_at=NULL,delete_at=NULL WHERE account_id=?", [
+			accountId,
+		]);
+		this.#notify(scope, row);
+		// Last: it stops a refresh that is running, and a rollback doesn't bring that back.
 		this.#options.vault.replaceInTransaction(
 			sql,
 			row.credential_ref,
 			{ ownerKind: "account", ownerId: accountId, kind: "gmail-oauth" },
 			value,
 		);
-		sql.run("UPDATE main.gmail_credentials SET invalid_at=NULL,delete_at=NULL WHERE account_id=?", [
-			accountId,
-		]);
-		this.#notify(scope, row);
 	}
 	deadline(accountId: string): GmailCredentialDeadline | null {
 		const row = this.#options.store.read((db) =>
