@@ -52,7 +52,9 @@ export type DelegatedAdminKind =
 	| "account.disconnect"
 	| "plugin.install"
 	| "plugin.upgrade"
-	| "security.device-capabilities";
+	| "security.device-capabilities"
+	| "access.bind-address-add"
+	| "access.advertised-addresses-set";
 type DelegatedAdminApprovals = (operation: string) => DelegatedAdminApproval | undefined;
 const delegates = new WeakMap<PendingAdminRecords, DelegatedAdminApprovals>();
 export function delegateAdminApprovals(

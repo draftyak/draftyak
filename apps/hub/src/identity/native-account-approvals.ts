@@ -44,6 +44,7 @@ import {
 	type AccountPorts,
 	createAccountApprovals,
 } from "./pending-admin/accounts.ts";
+import { createAddressApprovals } from "./pending-admin/addresses.ts";
 import { type AdminExecutors, createAdminApprovals } from "./pending-admin/approvals.ts";
 import { type BackupDeliveries, createBackupDeliveries } from "./pending-admin/backup.ts";
 import { createDeviceCapabilityApprovals } from "./pending-admin/device-capabilities.ts";
@@ -94,6 +95,8 @@ export interface NativeApprovals {
 	readonly proposals: NativeOutboxProposals;
 	/** Giving a paired device a right. */
 	readonly deviceChanges: AdminExecutors;
+	/** Adding an address for devices, and setting those that pairing codes name. */
+	readonly addressChanges: AdminExecutors;
 	/** What the session's `accountApprovals()` returns. */
 	readonly accounts: NativeAccountApprovals;
 	/** The only way to accept: closing waits until it has settled. */
@@ -273,6 +276,7 @@ export function createNativeApprovalsHandle(
 			: [];
 		const parts = { session, authorizer, approvals, clock };
 		const deviceChanges = createDeviceCapabilityApprovals(parts);
+		const addressChanges = createAddressApprovals(parts);
 		const accept = (
 			peer: NativeDevicePeer,
 			statement: string,
@@ -333,6 +337,7 @@ export function createNativeApprovalsHandle(
 			pluginChanges,
 			proposals,
 			deviceChanges,
+			addressChanges,
 			accounts,
 			accept,
 		});
