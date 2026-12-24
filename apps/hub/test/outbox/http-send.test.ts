@@ -1323,6 +1323,7 @@ describe("native Slack send completion", () => {
 			"FAILED",
 			rateLimited(30),
 		],
+		["HTTP 429 without a body", (res) => res.writeHead(429).end(), "FAILED", rateLimited(60)],
 		["Slack's own rate limit", json(refusal("ratelimited")), "FAILED", rateLimited(60)],
 		[
 			"a wait to the last moment of the approved window",
@@ -1339,6 +1340,12 @@ describe("native Slack send completion", () => {
 		["a server error", json(posted, 500), "UNKNOWN", ambiguous],
 		["an overloaded server", json(refusal("ratelimited"), 503), "UNKNOWN", ambiguous],
 		["a request timeout", json(refusal("not_in_channel"), 408), "UNKNOWN", ambiguous],
+		[
+			"HTTP 429 that confirms the post",
+			json(posted, 429, { "Retry-After": "30" }),
+			"UNKNOWN",
+			ambiguous,
+		],
 		["an unknown error", json(refusal(canary)), "UNKNOWN", ambiguous],
 		["another channel", json({ ...posted, channel: "C0OTHER01" }), "UNKNOWN", ambiguous],
 		["no timestamp", json({ ...posted, ts: undefined }), "UNKNOWN", ambiguous],
