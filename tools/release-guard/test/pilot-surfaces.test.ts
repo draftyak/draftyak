@@ -263,6 +263,18 @@ describe("postponed files", () => {
 			"a plugin archive holds no programs",
 		],
 		[
+			"programs",
+			"dist/universal-64",
+			Buffer.from("cafebabf00000002", "hex"),
+			"a plugin archive holds no programs",
+		],
+		[
+			"programs",
+			"dist/universal-64-swapped",
+			Buffer.from("bfbafeca02000000", "hex"),
+			"a plugin archive holds no programs",
+		],
+		[
 			"plugins",
 			"nested/draftyak.plugin.json",
 			"inert",
@@ -274,6 +286,29 @@ describe("postponed files", () => {
 			refusal(surface, `${gmailArchive}/package/${file}`, reason),
 		);
 	});
+});
+
+it("judges a native build packed in an archive that lies among the prebuilds", () => {
+	const linux = desktopTargets[2];
+	const archive = "native/prebuilds/linux-x64.node";
+	const files = changedTree(
+		{
+			[gmailArchive]: undefined,
+			[archive]: pluginArchive("channel-gmail", { "dist/addon.node": "inert" }),
+		},
+		linux,
+	);
+	const bundles = signedData(files).bundles.map((bundle) =>
+		bundle.id === "channel-gmail" ? { ...bundle, archive } : bundle,
+	);
+	signAgain(files, { change: { bundles } });
+	expect(judge(files, linux)).toEqual(
+		refusal(
+			"native",
+			`${archive}/package/dist/addon.node`,
+			"native build other than the selected one",
+		),
+	);
 });
 
 describe("signed release", () => {
@@ -293,6 +328,7 @@ describe("signed release", () => {
 		["platform", { platform: "linux" }],
 		["arch", { arch: "arm64" }],
 		["executable", { executable: "draftyak.mjs" }],
+		["entry", { entry: "cli/main.mjs" }],
 	])("refuses a release signed for another %s", (field, change) => {
 		const files = changedTree({});
 		signAgain(files, { change });
@@ -384,11 +420,14 @@ describe("signed release", () => {
 			);
 		});
 
-		it("refuses an inventory that describes a file the release leaves out", () => {
-			const added = { path: releaseManifest, sha256: hash(Buffer.alloc(0)), bytes: 0 };
+		it.each([
+			["a file the release leaves out", releaseManifest],
+			["itself", stageInventory],
+		])("refuses an inventory that describes %s", (_name, name) => {
+			const added = { path: name, sha256: hash(Buffer.alloc(0)), bytes: 0 };
 			const files = [...rows(), added].sort((a, b) => (a.path < b.path ? -1 : 1));
 			expect(described(inventoryOf(files))).toEqual(
-				refusal("release", releaseManifest, "inventory describes an unsigned file"),
+				refusal("release", name, "inventory describes an extra file"),
 			);
 		});
 	});

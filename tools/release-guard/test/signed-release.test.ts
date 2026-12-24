@@ -98,10 +98,11 @@ describe.each([
 		["for Windows", { ...release, platform: "win32" }],
 	])("is read %s", (_case, value) => {
 		const bytes = written(value);
-		const { version, platform, arch, executable, bundles, files, ...rest } = hub(bytes) ?? {};
+		const { version, platform, arch, executable, entry, bundles, files, ...rest } =
+			hub(bytes) ?? {};
 		const candidates = "candidates" in rest ? rest.candidates : [];
 		expect(version).toBeDefined();
-		expect(guard(bytes)).toMatchObject({ version, platform, arch, executable, files });
+		expect(guard(bytes)).toMatchObject({ version, platform, arch, executable, entry, files });
 		expect(guard(bytes)?.bundles.map((row) => [row.id, row.archive, row.package.version])).toEqual(
 			[...(bundles ?? []), ...candidates].map((row) => [row.id, row.archive, row.package.version]),
 		);

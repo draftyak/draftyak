@@ -27,6 +27,7 @@ export interface SignedRelease {
 	readonly platform: string;
 	readonly arch: string;
 	readonly executable: string;
+	readonly entry: string;
 	/** One bundle for each plugin, then the candidates that format 2 may add. */
 	readonly bundles: readonly SignedBundle[];
 	readonly files: readonly FileRecord[];
@@ -161,6 +162,7 @@ export function signedRelease(bytes: Buffer, plugins: readonly string[]): Signed
 		platform: data.platform,
 		arch: data.arch,
 		executable,
+		entry,
 		bundles: [...selected, ...candidates],
 		files,
 	};

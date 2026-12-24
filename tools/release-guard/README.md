@@ -32,10 +32,10 @@ It requires:
 
 `src/checks/pilot-surfaces.ts` compares the tree with its signed release:
 
-- the release must be signed for the version, platform and architecture that the guard judges, and must start the recorded Node;
+- the release must be signed for the version, platform and architecture that the guard judges, and must start `hub/hub.mjs` in the recorded Node;
 - every file it lists must be staged with that size and digest;
 - a staged file it does not list is refused. Only the installer, the notices and the SBOM may lie beside the tree, at the paths the guard's own manifest names. The hub refuses an installed tree with any other file;
-- `inventory.json` must describe the signed files exactly.
+- `inventory.json` must describe every other signed file exactly, and nothing else.
 
 `src/signed-release.ts` reads the release manifest by the rules of the hub's admission code, in both of its formats. A test gives the same manifests to the hub. The guard loads no code from the tools that make a release.
 
