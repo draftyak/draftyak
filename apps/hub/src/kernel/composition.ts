@@ -143,6 +143,8 @@ export interface HubCompositionRuntime {
 }
 
 export type HubCompositionAdapter = (runtime: HubCompositionRuntime) => HubComposition;
+/** Imports the module's code, which gives its adapter as the default export. */
+export type HubCompositionLoader = () => Promise<{ readonly default: HubCompositionAdapter }>;
 
 const refused = (): TypeError => new TypeError("Hub composition refused");
 

@@ -10,7 +10,14 @@ import {
 	NativeDeviceContextError,
 	type openNativeDeviceApi,
 } from "../../src/api/device/context.ts";
+import { CredentialKindRegistry } from "../../src/credentials/registry.ts";
 import type { TimerClock } from "../../src/kernel/clock.ts";
+import type {
+	HubComposed,
+	HubCompositionAdapter,
+	HubCompositionLoader,
+} from "../../src/kernel/composition.ts";
+import { HUB_COMPOSITION_RUNTIME } from "../../src/kernel/composition-runtime.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
 import { type DesktopHubOptions, runDesktopHub } from "../../src/lifecycle/desktop-hub.ts";
 import { HubSessionError } from "../../src/lifecycle/session.ts";
@@ -155,6 +162,24 @@ type Hub = ReturnType<typeof launch>;
 const announced = (hub: Hub): Promise<void> =>
 	until(() => expect(hub.stdout.frames()).toEqual([READY]));
 
+/** An optional module whose code arrives, or fails to, when the test says so. */
+function optionalModule() {
+	const composition = Object.freeze({
+		entry: Object.freeze({ namespace: "notes", migrations: folder }),
+		credentialKinds: new CredentialKindRegistry(),
+		compose: async () => ({}) as HubComposed,
+	});
+	const adapter = vi.fn<HubCompositionAdapter>(() => composition);
+	const { promise, resolve, reject } = Promise.withResolvers<{ default: HubCompositionAdapter }>();
+	return {
+		composition,
+		adapter,
+		load: vi.fn<HubCompositionLoader>(() => promise),
+		arrive: () => resolve({ default: adapter }),
+		fail: () => reject(new Error(CANARY)),
+	};
+}
+
 async function ended(hub: Hub, code: 0 | 1, line = ""): Promise<void> {
 	await hub.done;
 	expect(hub.exit).toHaveBeenCalledExactlyOnceWith(code);
@@ -188,6 +213,7 @@ describe("start and stop", () => {
 		expect(options.folder).toBe(folder);
 		expect(options.nativeBinding).toBe(path.join(entry, "native", BINDING));
 		expect(options.masterKey.derive("db")).toEqual(new MasterKey(key).derive("db"));
+		expect(options.composition).toBeUndefined();
 		expect(bootstrapSecret).toEqual(secret);
 		expect(config).toEqual({ testUpstreams: false, runtimeMode: "sidecar" });
 		expect(Object.isFrozen(config)).toBe(true);
@@ -252,6 +278,51 @@ describe("start and stop", () => {
 		await ended(hub, 1);
 		expect(hub.stdout.text()).toBe("");
 	});
+});
+
+describe("the optional module", () => {
+	it("is loaded once the key is here, before the store opens with its composition", async () => {
+		const { composition, adapter, load, arrive } = optionalModule();
+		const hub = launch({ load });
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(load).not.toHaveBeenCalled();
+		hub.stdin.push(initial());
+		await until(() => expect(load).toHaveBeenCalledTimes(1));
+		expect(hub.open).not.toHaveBeenCalled();
+		arrive();
+		await announced(hub);
+		expect(adapter).toHaveBeenCalledExactlyOnceWith(HUB_COMPOSITION_RUNTIME);
+		const opened = hub.open.mock.calls[0]?.[0].composition;
+		expect(opened).toEqual({ ...composition, compose: expect.any(Function) });
+		expect(opened?.credentialKinds).toBe(composition.credentialKinds);
+		hub.stdin.push(null);
+		await ended(hub, 0);
+		expect(load).toHaveBeenCalledTimes(1);
+	});
+
+	it.each<[string, (hub: Hub) => unknown, 0 | 1, "arrive" | "fail"]>([
+		["a shutdown frame", (hub) => hub.stdin.push(shutdown()), 0, "arrive"],
+		["a closed stdin", (hub) => hub.stdin.push(null), 0, "fail"],
+		["a signal", (hub) => hub.events.emit("SIGTERM", "SIGTERM"), 1, "arrive"],
+	])(
+		"still loading holds up no stop by %s, and nothing opens later",
+		async (_, stop, code, late) => {
+			const destroy = vi.spyOn(MasterKey.prototype, "destroy");
+			const module = optionalModule();
+			const hub = launch({ load: module.load });
+			hub.stdin.push(initial());
+			await until(() => expect(module.load).toHaveBeenCalledTimes(1));
+			stop(hub);
+			await until(() => expect(hub.exit).toHaveBeenCalledExactlyOnceWith(code));
+			const erased = destroy.mock.contexts as MasterKey[];
+			expect(erased).toHaveLength(1);
+			expect(() => erased[0]?.derive("db")).toThrow("locked");
+			module[late]();
+			await ended(hub, code);
+			expect(hub.open).not.toHaveBeenCalled();
+			expect(hub.stdout.text()).toBe("");
+		},
+	);
 });
 
 describe("standard output and errors", () => {
@@ -446,6 +517,28 @@ describe("refused starts", () => {
 	it("refuses to start without the native binding and erases the key", async () => {
 		rmSync(path.join(entry, "native"), { recursive: true });
 		await refusedUnopened(launch(), "NATIVE_BINDING_MISSING");
+	});
+
+	it.each<[string, HubCompositionLoader]>([
+		["can't be imported", () => Promise.reject(new Error(CANARY))],
+		["gives no adapter", async () => ({}) as Awaited<ReturnType<HubCompositionLoader>>],
+		[
+			"refuses the hub's functions",
+			async () => ({
+				default: () => {
+					throw new Error(CANARY);
+				},
+			}),
+		],
+		["makes no composition", async () => ({ default: () => ({}) as never })],
+	])("names an optional module that %s by one code and erases the key", async (_, load) => {
+		await refusedUnopened(launch({ load }), "COMPOSITION_UNAVAILABLE");
+	});
+
+	it("loads no optional module for a data folder it refuses", async () => {
+		const { load } = optionalModule();
+		await refusedUnopened(launch({ env: {}, load }), "DATA_DIR_INVALID");
+		expect(load).not.toHaveBeenCalled();
 	});
 
 	it("falls back to the native package beside the hub in a release bundle", async () => {
