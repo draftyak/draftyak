@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import Database from "better-sqlite3-multiple-ciphers";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { admitDataFolder } from "../../src/kernel/data-directory.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
@@ -17,6 +18,7 @@ import {
 	type RestoreStartErrorCode,
 	restoreFromBackup,
 } from "../../src/lifecycle/restore-start.ts";
+import { openHubSession } from "../../src/lifecycle/session.ts";
 import { generateRecoveryCode, RECOVERY_FILE } from "../../src/recovery/recovery-code.ts";
 import {
 	AuthorityResetFixture,
@@ -24,7 +26,14 @@ import {
 	OLD_PIN,
 	requiredAuthorityResetBinding,
 } from "../recovery/authority-reset-fixture.ts";
-import { backupKey, laterBackup } from "../recovery/restore-files.ts";
+import {
+	backupKey,
+	EARLIER,
+	flipped,
+	laterBackup,
+	rehashed,
+	rewrittenBackup,
+} from "../recovery/restore-files.ts";
 
 const WINDOWS = process.platform === "win32";
 const nativeBinding = requiredAuthorityResetBinding();
@@ -101,6 +110,11 @@ async function refused(attempt: Attempt, code: RestoreStartErrorCode): Promise<s
 	);
 	return folder;
 }
+/** Makes a new hub, which no trace of another may be in the way of. */
+async function usualStart(folder: string): Promise<void> {
+	const masterKey = new MasterKey(randomBytes(32));
+	await (await openHubSession({ folder, nativeBinding, masterKey })).close();
+}
 
 describe("a start from a backup file", () => {
 	it("makes the folder the backup's hub, which the same key opens with the new PIN alone", async () => {
@@ -129,12 +143,43 @@ describe("a start from a backup file", () => {
 	});
 
 	it.each([
-		["before the reset", 1],
-		["before the install", 2],
-	])("gives up %s once the hub was told to stop", async (_, at) => {
-		let asked = 0;
+		["while the file is checked", "read", 3, []],
+		["while it is copied", "write", 2, ["run"]],
+		["before the copy is opened", "sync", 1, ["run"]],
+	] as const)("gives up %s once the hub was told to stop", async (_, call, at, left) => {
+		const { open } = fs;
+		let calls = (): number => 0;
+		vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+			const handle = await open(...args);
+			if ((path.basename(String(args[0])) === "image.db") === (call !== "read")) {
+				const spy = vi.spyOn(handle, call as "sync");
+				calls = () => spy.mock.calls.length;
+			}
+			return handle;
+		});
+		const opened = vi.spyOn(Database.prototype, "key");
 		const folder = emptyFolder();
-		await expect(start({ folder, stopping: () => ++asked === at })).rejects.toMatchObject({
+		await expect(start({ folder, stopping: () => calls() >= at })).rejects.toMatchObject({
+			name: "HubLifecycleError",
+			code: "HUB_STOPPING",
+		});
+		expect(calls()).toBe(at);
+		expect(opened).not.toHaveBeenCalled();
+		expect(listing(folder)).toEqual(left);
+		await usualStart(folder);
+	});
+
+	it.each([
+		["before the reset", 1],
+		["before the install", 0],
+	])("gives up %s once the hub was told to stop", async (_, later) => {
+		let asked = 0;
+		const stoppingAt = (at: number) => (): boolean => ++asked === at;
+		await start({ stopping: stoppingAt(0) });
+		const at = asked - later;
+		asked = 0;
+		const folder = emptyFolder();
+		await expect(start({ folder, stopping: stoppingAt(at) })).rejects.toMatchObject({
 			name: "HubLifecycleError",
 			code: "HUB_STOPPING",
 		});
@@ -154,6 +199,21 @@ describe("a refused start from a backup file", () => {
 		await refused({ code: generateRecoveryCode() }, "RESTORE_BACKUP_REFUSED");
 		await refused({ file: other }, "RESTORE_BACKUP_REFUSED");
 		await refused({ file: damaged }, "RESTORE_BACKUP_REFUSED");
+	});
+
+	it.each([
+		["first", 1_000],
+		["last", -100],
+	])("finds a changed byte in the %s page behind a digest that fits", async (_, at) => {
+		const file = free("damaged.dyk");
+		writeFileSync(file, rehashed(flipped(readFileSync(fixture.artifactFile), at)));
+		await usualStart(await refused({ file }, "RESTORE_BACKUP_REFUSED"));
+	});
+
+	it.each(EARLIER)("names a backup from an earlier version, without %s", async (_, change) => {
+		const file = free("earlier.dyk");
+		rewrittenBackup(fixture.artifactFile, fixture.recoveryCode, nativeBinding, file, change);
+		await usualStart(await refused({ file }, "RESTORE_BACKUP_OLDER"));
 	});
 
 	it("names a backup from a later version", async () => {
@@ -182,6 +242,21 @@ describe("a refused start from a backup file", () => {
 			return handle;
 		});
 		await refused({}, "RESTORE_NO_SPACE");
+	});
+
+	it("leaves nothing on a disk that is full as the copy is opened", async () => {
+		const { pragma } = Database.prototype;
+		vi.spyOn(Database.prototype, "pragma").mockImplementation(function (
+			this: Database.Database,
+			...args
+		) {
+			if (args[0] === "journal_mode = WAL")
+				throw Object.assign(new Error("DYTEST full"), { code: "SQLITE_FULL" });
+			return Reflect.apply(pragma, this, args);
+		});
+		const folder = await refused({}, "RESTORE_NO_SPACE");
+		vi.restoreAllMocks();
+		await usualStart(folder);
 	});
 
 	it("fails without a reason of its own for everything else", async () => {

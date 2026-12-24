@@ -12,7 +12,7 @@ import { HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import { openNativeStorage } from "../../src/native-storage.ts";
 import { captureMigrationPlan, migrate } from "../../src/store/migrator.ts";
 import { openEncrypted, releaseFailedOpen, type SqliteDatabase } from "../../src/store/open.ts";
-import { LaterSchemaError } from "../../src/store/schema.ts";
+import { LaterSchemaError, RefusedSchemaError } from "../../src/store/schema.ts";
 import { HubStore } from "../../src/store/store.ts";
 import {
 	configureModule,
@@ -346,7 +346,27 @@ describe("migration ledger", () => {
 		edit(sql);
 		const error = refusal(() => open({ app }));
 		expect(error.message).toBe(REFUSED);
+		expect(error).toBeInstanceOf(RefusedSchemaError);
 		expect(error).not.toBeInstanceOf(LaterSchemaError);
+	});
+
+	it("refuses a damaged page for what the file holds", async () => {
+		const app = folder("app", { "0001_items.sql": ITEMS });
+		await created({ app });
+		const at = raw((db) => {
+			const page = db
+				.prepare("SELECT rootpage FROM sqlite_schema WHERE name='_migrations_app'")
+				.pluck()
+				.get() as number;
+			return page * (db.pragma("page_size", { simple: true }) as number) - 100;
+		});
+		const bytes = readFileSync(filename);
+		bytes.writeUInt8(bytes.readUInt8(at) ^ 1, at);
+		writeFileSync(filename, bytes);
+		const error = refusal(() => open({ app }));
+		expect(String(error)).toBe(`Error: ${REFUSED}`);
+		expect(error).toBeInstanceOf(RefusedSchemaError);
+		expect(error).not.toHaveProperty("cause");
 	});
 
 	it("refuses applied files the trusted folder no longer holds as a later version's", async () => {
@@ -377,6 +397,8 @@ describe("migration ledger", () => {
 		rmSync(app, { recursive: true });
 		const error = refusal(() => open({ app }));
 		expect(error.message).toBe(REFUSED);
+		// The installation is at fault here, not the file.
+		expect(error).not.toBeInstanceOf(RefusedSchemaError);
 		expect(String(error)).not.toContain(dir);
 	});
 

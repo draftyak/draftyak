@@ -1,17 +1,19 @@
 import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3-multiple-ciphers";
 import { captureMigrationPlan, type MigrationPlan, migrationTables } from "./migrator.ts";
-import type { SqliteDatabase } from "./open.ts";
+import { isDamagedDatabase, type SqliteDatabase } from "./open.ts";
 
 /** Fixed and content-free: no SQL, path or row is carried. */
 export const SCHEMA_REFUSED = "Database schema is not recognized";
 
-/** Reads as every other refused schema; only its class says that a later version migrated the file. */
-export class LaterSchemaError extends Error {
+/** Refused for what the file holds. A check that couldn't finish reads the same, as a plain error. */
+export class RefusedSchemaError extends Error {
 	constructor() {
 		super(SCHEMA_REFUSED);
 	}
 }
+/** Reads as every other refused schema; only its class says that a later version migrated the file. */
+export class LaterSchemaError extends RefusedSchemaError {}
 
 // From source this module is src/store/schema.ts; built, it is part of dist/index.mjs.
 const fromSource = import.meta.url.endsWith(".ts");
@@ -79,7 +81,7 @@ interface Observed {
 }
 
 function refuse(): never {
-	throw new Error(SCHEMA_REFUSED);
+	throw new RefusedSchemaError();
 }
 const entry = ({ type, name, tbl_name, sql }: CatalogRow): string =>
 	JSON.stringify([type, name, tbl_name, sql]);
@@ -229,7 +231,8 @@ export class StoreSchema {
 			if (!same(integrity, ["ok"])) refuse();
 			return schema;
 		} catch (error) {
-			throw error instanceof LaterSchemaError ? error : new Error(SCHEMA_REFUSED);
+			if (error instanceof RefusedSchemaError) throw error;
+			throw isDamagedDatabase(error) ? new RefusedSchemaError() : new Error(SCHEMA_REFUSED);
 		}
 	}
 
