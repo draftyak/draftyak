@@ -162,8 +162,10 @@ export class GmailSync {
 			return CANCELLED;
 		}
 		if (reply.kind === "result") return this.#store(scanRef, open, prepared, lease, reply.value);
-		if (reply.error.code === "CURSOR_EXPIRED") return this.#rescan(scanRef, scan, lease);
-		return this.#failed(scanRef, scan, lease, reply.error);
+		const { code } = reply.error;
+		if (code === "CURSOR_EXPIRED") return this.#rescan(scanRef, scan, lease);
+		// Listed mail can be deleted before it is read. The next listing leaves it out.
+		return this.#failed(scanRef, scan, lease, code === "NOT_FOUND" ? TRANSIENT : reply.error);
 	}
 
 	#store(

@@ -89,6 +89,30 @@ describe("a mailbox behind the real plugin", () => {
 		expect(box.clock.wallMs() - NOW).toBeGreaterThanOrEqual(180_000);
 	});
 
+	it("lists a page again when mail on it was deleted before it was read", async () => {
+		const { channel, fake, add, step, pass, ids } = await setup();
+		add("deleted", DAY_MS);
+		add("kept", DAY_MS);
+		channel.onRead = (path) => {
+			if (path !== "messages") return;
+			channel.onRead = undefined;
+			fake.deleteMessage("deleted");
+		};
+		expect(await step()).toEqual({ kind: "failed", error: { code: "TRANSIENT" } });
+		expect(await pass()).toEqual(["page"]);
+		expect(ids()).toEqual(["kept"]);
+	});
+
+	it("takes a long list of changes in the plugin's own slices", async () => {
+		const { box, fake, add, pass, ids } = await setup();
+		add("first", DAY_MS);
+		await pass();
+		for (let id = 0; id < 9; id++) add(`m${id}`, id * 60_000);
+		expect(await pass()).toEqual(["page", "page"]);
+		expect(ids()).toHaveLength(10);
+		expect(box.state().historyId).toBe(fake.historyId);
+	});
+
 	it("rescans once the provider no longer has the history, and keeps what it holds", async () => {
 		const { box, channel, fake, add, pass, ids } = await setup();
 		add("kept", DAY_MS);

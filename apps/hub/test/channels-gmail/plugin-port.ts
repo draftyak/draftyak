@@ -36,6 +36,8 @@ export class PluginChannel implements GmailChannelPort {
 	readonly requests: SyncRequest[] = [];
 	/** Every provider read, by its path below the mailbox. */
 	readonly reads: string[] = [];
+	/** Changes the mailbox after a read, while the plugin is still at work. */
+	onRead: ((path: string) => void) | undefined;
 	revoked = false;
 	readonly #kv = new Map<string, unknown>();
 	constructor(now: () => number) {
@@ -77,7 +79,8 @@ export class PluginChannel implements GmailChannelPort {
 			const request = HostFetchParams.parse(params);
 			const url = new URL(request.url);
 			units += cost(url);
-			this.reads.push(url.pathname.slice(API.length));
+			const path = url.pathname.slice(API.length);
+			this.reads.push(path);
 			const response = await this.fake.fetch(url, {
 				method: request.method,
 				headers: [
@@ -85,6 +88,7 @@ export class PluginChannel implements GmailChannelPort {
 					["authorization", `Bearer ${TOKEN}`],
 				],
 			});
+			this.onRead?.(path);
 			const headers: [string, string][] = [["content-type", "application/json"]];
 			if (save && request.saveAs && response.status === 200) {
 				const saved = await writeJsonMember(
