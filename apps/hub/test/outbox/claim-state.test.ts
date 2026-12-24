@@ -8,7 +8,6 @@ const { fixture, closeFixture, issue, native, proposal } = await import(
 	"../identity/challenges-fixture.ts"
 );
 const {
-	alterAudit,
 	approvalRows,
 	approve,
 	claim,
@@ -20,14 +19,18 @@ const {
 	resignLock,
 	restart,
 	setWall,
+	tamper,
 	version,
 } = await import("./claim-fixture.ts");
 const { canonicalize } = await import("@draftyak/protocol/jcs");
 const { newId } = await import("../../src/kernel/ids.ts");
 const { revokePinScope } = await import("../../src/authz/scopes.ts");
 const { advanceEpochForRestore } = await import("../../src/identity/devices.ts");
-const { expireNativeOutboxMissed, resetNativeOutboxProposalsForRestoreInTransaction } =
-	await import("../../src/outbox/propose.ts");
+const {
+	claimNativeOutboxTarget,
+	expireNativeOutboxMissed,
+	resetNativeOutboxProposalsForRestoreInTransaction,
+} = await import("../../src/outbox/propose.ts");
 const { NativeApprovalRestore, resetNativeApprovalStorageForRestoreInTransaction } = await import(
 	"../../src/outbox/restore-approvals.ts"
 );
@@ -405,9 +408,12 @@ describe.each(["now", "at"] as const)("claiming an approved send (%s)", (kind) =
 		run(f, "UPDATE main.approvals SET mac=? WHERE outbox_id=?", "0".repeat(64), item.id);
 		expect(refusal(f, item.input)).toBe("STALE");
 		run(f, "UPDATE main.approvals SET mac=? WHERE outbox_id=?", String(approval?.mac), item.id);
-		alterAudit(f, "SET at=at+1 WHERE action='approval.accepted'");
+		tamper(f, "approvals", "SET void_reason=hex(zeroblob(40))");
+		expect(refusal(f, item.input)).toBe("STALE");
+		tamper(f, "approvals", "SET void_reason=NULL");
+		tamper(f, "audit_events", "SET at=at+1 WHERE action='approval.accepted'");
 		expect(() => claim(f, item.input)).toThrow();
-		alterAudit(f, "SET at=at-1 WHERE action='approval.accepted'");
+		tamper(f, "audit_events", "SET at=at-1 WHERE action='approval.accepted'");
 		expect(claimThenUndo(f, item)).toBe("SENDING");
 		// The log is genuine again but says that the approval was used, while its row still looks unused.
 		f.native.store.write((tx) => {
@@ -573,9 +579,36 @@ describe("a claim handle", () => {
 		expect(everything(f)).toEqual(claimed);
 	});
 
+	it("claims one item, not a second one under the first one's checks", async () => {
+		const f = await setup(),
+			item = await approve(f, "now"),
+			second = await approve(f, "now");
+		expect(
+			misuse(f, item, (_, scope, handle) =>
+				claimNativeOutboxTarget(f.target, scope, handle, second.input),
+			),
+		).toBe("PROPOSAL_STALE");
+		claim(f, item.input);
+		claim(f, second.input);
+	});
+
 	it("says nothing any more once its write changed what the claim relied on", async () => {
 		const f = await setup(),
 			item = await approve(f, "now");
+		for (const change of [
+			{ deliverBy: item.deliverBy - 1 },
+			{ notBefore: item.notBefore + 1 },
+			{ updatedAt: f.time.wall + 1 },
+			{ state: "SENT" },
+			{ expiresAt: item.deliverBy + 1 },
+		])
+			expect(
+				misuse(f, item, (tx, scope, handle) => {
+					resignItem(f, item.id, (payload) => Object.assign(payload, change), tx);
+					readSendClaim(f.verifier, tx, scope, handle);
+				}),
+				Object.keys(change)[0],
+			).toBe("STALE");
 		for (const sql of [
 			"UPDATE main.devices SET capabilities=3",
 			"UPDATE main.accounts SET generation=generation+1",
@@ -659,6 +692,27 @@ describe("claims of several items", () => {
 	});
 });
 
+it("reads no item whose sealed approvals cannot exist", async () => {
+	const f = await setup(),
+		item = await approve(f, "at"),
+		pending = proposal(f),
+		seal = { targetVersion: item.pendingVersion, approvalIds: item.approvals },
+		seals = (id: string, sealedApprovals: unknown) => {
+			resignItem(f, id, (payload) => Object.assign(payload, { sealedApprovals }));
+			return () => f.target.write((tx) => f.target.get(tx, id)?.state);
+		};
+	expect(seals(pending.id, { ...seal, targetVersion: 1 })).toThrow();
+	for (const wrong of [
+		{ ...seal, targetVersion: version(f, item.id) },
+		{ ...seal, targetVersion: 0 },
+		{ ...seal, approvalIds: [] },
+		{ ...seal, approvalIds: [...item.approvals, ...item.approvals] },
+		{ ...seal, extra: 1 },
+	])
+		expect(seals(item.id, wrong), JSON.stringify(wrong)).toThrow();
+	expect(seals(item.id, seal)()).toBe("SCHEDULED");
+});
+
 it("spends all approvals of several people together or none of them", async () => {
 	const f = await setup(),
 		item = await approve(f, "at"),
@@ -687,7 +741,21 @@ it("spends all approvals of several people together or none of them", async () =
 		f.time.wall,
 	]);
 	expect(() => spend(both)).toThrow("STALE");
-	expect(() => f.native.store.write((tx) => rows.consumed(tx, both, f.time.wall + 1))).toThrow(
-		"STALE",
-	);
+	const spent = (value: typeof sealed, at = f.time.wall) =>
+		f.native.store.write((tx) => rows.consumed(tx, value, at));
+	expect(spent(both)).toHaveLength(2);
+	expect(() => spent(both, f.time.wall + 1)).toThrow("STALE");
+	for (const wrong of [
+		{ ...both, approvalIds: [extra, newId(f.time.wall)] },
+		{ ...both, contentHash: "0".repeat(64) },
+		{ ...both, flagsHash: "0".repeat(64) },
+		{ ...both, epoch: both.epoch + 1 },
+		{ ...both, targetVersion: both.targetVersion + 1 },
+		{ ...both, accountId: extra },
+		{ ...both, dataClass: "gmail.metadata" },
+		{ ...both, outboxId: extra },
+	])
+		expect(() => spent(wrong)).toThrow("STALE");
+	addApproval(f, item);
+	expect(() => spent(both)).toThrow("STALE");
 });

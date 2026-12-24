@@ -319,6 +319,21 @@ function projection(value: NativeProposalRecord, targetVersion: number): SendTar
 		targetVersion,
 	});
 }
+/** What a claim says about the item it moved on. */
+function claimFacts(
+	value: NativeProposalRecord,
+	targetVersion: number,
+	accountGeneration: number,
+): SendClaimFacts {
+	if (value.notBefore === null || value.deliverBy === null) refused();
+	return Object.freeze({
+		item: projection(value, targetVersion),
+		accountGeneration,
+		claimedAt: value.updatedAt,
+		notBefore: value.notBefore,
+		deliverBy: value.deliverBy,
+	});
+}
 /** Counts current users, never devices; the owner and every required user must be present. */
 export function tallyApprovals(
 	input: {
@@ -1398,13 +1413,7 @@ export class NativeOutboxProposals {
 				false,
 				loaded,
 			);
-			return Object.freeze({
-				item: projection(saved.record, saved.version),
-				accountGeneration: input.accountGeneration,
-				claimedAt: at,
-				notBefore,
-				deliverBy,
-			});
+			return claimFacts(saved.record, saved.version, input.accountGeneration);
 		});
 	}
 	/** Checks everything a claim promises against the stored state, after the last change to it. */
@@ -1414,8 +1423,9 @@ export class NativeOutboxProposals {
 		spent: readonly StoredSendApproval[],
 	): void {
 		this.#mutate(scope, (tx) => {
-			const { record: item, version } = this.#load(tx, facts.item.id) ?? refused();
-			if (canonicalize(projection(item, version)) !== canonicalize(facts.item)) refused();
+			const { record: item, version } = this.#load(tx, facts.item.id) ?? refused(),
+				{ generation } = this.#account(tx, item.userId, item.binding, item.snapshot);
+			if (canonicalize(claimFacts(item, version, generation)) !== canonicalize(facts)) refused();
 			this.#frozenRevision(tx, item);
 			if (
 				!this.#approved(tx, item, spent, facts.claimedAt) ||
@@ -1423,9 +1433,7 @@ export class NativeOutboxProposals {
 					(accepted) =>
 						facts.deliverBy > accepted.deliverBy ||
 						facts.notBefore < (accepted.notBefore ?? accepted.approvedAt + item.undoWindowMs),
-				) ||
-				this.#account(tx, item.userId, item.binding, item.snapshot).generation !==
-					facts.accountGeneration
+				)
 			)
 				refused();
 		});
