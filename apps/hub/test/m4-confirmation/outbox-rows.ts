@@ -1,5 +1,6 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, randomBytes } from "node:crypto";
 import { canonicalize } from "@draftyak/protocol/jcs";
+import { exportSpki } from "@draftyak/protocol/sign";
 import { type CurrentSendSnapshotV1, contentHash } from "@draftyak/protocol/snapshot";
 import type { NativeProposalRecord } from "../../src/outbox/propose.ts";
 import type { SqlTransaction } from "../../src/store/store.ts";
@@ -20,9 +21,15 @@ const [
 ]);
 
 type State = "PENDING_APPROVAL" | "APPROVED" | "SCHEDULED" | "SENDING" | "RETRY_WAIT" | "UNKNOWN";
+export interface Approver {
+	readonly user: string;
+	readonly device: string;
+}
 export interface SeededItem {
 	readonly outbox: string;
 	readonly approval: string;
+	/** The colleague's approval, on an item that has one. */
+	readonly second: string | undefined;
 	readonly record: NativeProposalRecord;
 }
 export interface StoredItem {
@@ -31,6 +38,7 @@ export interface StoredItem {
 	/** True while the draft can't be edited because this message still holds it. */
 	readonly locked: boolean;
 	readonly approval: "live" | "consumed" | string;
+	readonly second: "live" | "consumed" | string | undefined;
 }
 
 const seal = (hub: DeviceHub, purpose: "outbox" | "approvals", domain: string, value: unknown) => {
@@ -43,19 +51,47 @@ const seal = (hub: DeviceHub, purpose: "outbox" | "approvals", domain: string, v
 };
 const sealApproval = (hub: DeviceHub, facts: object): string =>
 	seal(hub, "approvals", "draftyak/native-approval/v1\n", facts);
+const insert = (tx: SqlTransaction, table: string, values: object): void => {
+	const names = Object.keys(values);
+	tx.run(
+		`INSERT INTO main.${table}(${names.join(",")}) VALUES(${names.map(() => "?").join(",")})`,
+		Object.values(values),
+	);
+};
 
-/** One authenticated outbox item and the approval a device gave it, as the hub itself stores them. */
-export function seedItem(hub: DeviceHub, state: State, device: string): SeededItem {
+/** A second person and their device, as rows only: the hub can't add either yet. */
+export function seedColleague(hub: DeviceHub): Approver {
+	const { store, devices } = hub.session;
+	const now = Date.now();
+	const colleague = { user: newId(now), device: newId(now) };
+	const spki = exportSpki(generateKeyPairSync("ec", { namedCurve: "prime256v1" }).publicKey);
+	store.write((tx) => {
+		insert(tx, "users", { id: colleague.user, created_at: now });
+		insert(tx, "devices", {
+			id: colleague.device,
+			user_id: colleague.user,
+			role: "device",
+			name: "DYTEST colleague",
+			spki_sha256: createHash("sha256").update(Buffer.from(spki, "base64url")).digest("hex"),
+			approval_key: spki,
+			claim_window: "pairing",
+			paired_epoch: devices.state(tx).epoch,
+			paired_at: now,
+		});
+	});
+	return colleague;
+}
+
+/** One authenticated outbox item and the approvals it was given, as the hub itself stores them. */
+export function seedItem(
+	hub: DeviceHub,
+	state: State,
+	device: string,
+	colleague?: Approver,
+): SeededItem {
 	const { store, audit, devices, identity } = hub.session;
 	const revisions = new NativeDraftRevisions(store, audit, hub.transport.key);
 	const freeze = new NativeDraftFreeze(revisions);
-	const insert = (tx: SqlTransaction, table: string, values: object): void => {
-		const names = Object.keys(values);
-		tx.run(
-			`INSERT INTO main.${table}(${names.join(",")}) VALUES(${names.map(() => "?").join(",")})`,
-			Object.values(values),
-		);
-	};
 	try {
 		return store.write((tx) => {
 			const { ownerUserId: user, epoch } = devices.state(tx);
@@ -123,8 +159,8 @@ export function seedItem(hub: DeviceHub, state: State, device: string): SeededIt
 				contentHash: contentHash(snapshot),
 				flags: [],
 				flagsHash: created.flagsHash,
-				requiredApprovals: pending ? 2 : 1,
-				requiredUsers: [user],
+				requiredApprovals: (colleague ? 2 : 1) + (pending ? 1 : 0),
+				requiredUsers: [user, ...(colleague ? [colleague.user] : [])].sort(),
 				undoWindowMs: 0,
 				expiresAt: now + 86_400_000,
 				state,
@@ -157,54 +193,62 @@ export function seedItem(hub: DeviceHub, state: State, device: string): SeededIt
 				...row,
 				mac: seal(hub, "outbox", "draftyak/outbox-proposal/v1\n", row),
 			});
-			const approval = newId(now);
-			const challenge = newId(now);
-			insert(tx, "approval_challenges", {
-				id: challenge,
-				nonce: randomBytes(16).toString("base64url"),
-				kind: "approval.send.v1",
-				target_id: outbox,
-				device_id: device,
-				user_id: user,
-				data_class: record.dataClass,
-				epoch,
-				target_version: seq,
-				statement: Buffer.from("DYTEST statement"),
-				issued_at: now,
-				expires_at: now + 120_000,
-			});
-			audit.append(tx, {
-				id: newId(now),
-				at: now,
-				action: "approval.accepted",
-				actor: { kind: "device", id: device },
-				refs: { approval, outbox },
-			});
-			const facts = {
-				id: approval,
-				outbox_id: outbox,
-				account_id: binding.accountId,
-				data_class: record.dataClass,
-				challenge_id: challenge,
-				device_id: device,
-				user_id: user,
-				content_hash: record.contentHash,
-				flags_hash: record.flagsHash,
-				epoch,
-				target_version: seq,
-				iat: now,
-				not_before: scheduled ? at : null,
-				deliver_by: (scheduled ? at : now) + 900_000,
-				accepted_at: now,
-				consumed_at: claimed ? now : null,
-				voided_at: null,
-				void_reason: null,
-				...tx.get<{ audit_seq: number; audit_mac: string }>(
-					"SELECT audit_seq,audit_head AS audit_mac FROM main.audit_meta WHERE singleton=1",
-				),
+			const approve = (by: Approver): string => {
+				const approval = newId(now);
+				const challenge = newId(now);
+				insert(tx, "approval_challenges", {
+					id: challenge,
+					nonce: randomBytes(16).toString("base64url"),
+					kind: "approval.send.v1",
+					target_id: outbox,
+					device_id: by.device,
+					user_id: by.user,
+					data_class: record.dataClass,
+					epoch,
+					target_version: seq,
+					statement: Buffer.from("DYTEST statement"),
+					issued_at: now,
+					expires_at: now + 120_000,
+				});
+				audit.append(tx, {
+					id: newId(now),
+					at: now,
+					action: "approval.accepted",
+					actor: { kind: "device", id: by.device },
+					refs: { approval, outbox },
+				});
+				const facts = {
+					id: approval,
+					outbox_id: outbox,
+					account_id: binding.accountId,
+					data_class: record.dataClass,
+					challenge_id: challenge,
+					device_id: by.device,
+					user_id: by.user,
+					content_hash: record.contentHash,
+					flags_hash: record.flagsHash,
+					epoch,
+					target_version: seq,
+					iat: now,
+					not_before: scheduled ? at : null,
+					deliver_by: (scheduled ? at : now) + 900_000,
+					accepted_at: now,
+					consumed_at: claimed ? now : null,
+					voided_at: null,
+					void_reason: null,
+					...tx.get<{ audit_seq: number; audit_mac: string }>(
+						"SELECT audit_seq,audit_head AS audit_mac FROM main.audit_meta WHERE singleton=1",
+					),
+				};
+				insert(tx, "approvals", { ...facts, mac: sealApproval(hub, facts) });
+				return approval;
 			};
-			insert(tx, "approvals", { ...facts, mac: sealApproval(hub, facts) });
-			return { outbox, approval, record };
+			return {
+				outbox,
+				approval: approve({ user, device }),
+				second: colleague && approve(colleague),
+				record,
+			};
 		});
 	} finally {
 		revisions.destroy();
@@ -228,18 +272,22 @@ export function storedItem(hub: DeviceHub, item: SeededItem): StoredItem {
 	try {
 		return proposals.write((tx) => {
 			const record = proposals.get(tx, item.outbox);
-			const row = tx.get<Record<string, string | number | null>>(
-				"SELECT * FROM main.approvals WHERE id=?",
-				[item.approval],
-			);
-			if (!record || !row) throw new Error("DYTEST item is missing");
-			const { mac, ...facts } = row;
-			if (mac !== sealApproval(hub, facts)) throw new Error("DYTEST approval is not authentic");
+			const standing = (approval: string): string => {
+				const row = tx.get<Record<string, string | number | null>>(
+					"SELECT * FROM main.approvals WHERE id=?",
+					[approval],
+				);
+				const { mac, ...facts } = row ?? {};
+				if (mac !== sealApproval(hub, facts)) throw new Error("DYTEST approval is not authentic");
+				return facts.consumed_at !== null ? "consumed" : String(facts.void_reason ?? "live");
+			};
+			if (!record) throw new Error("DYTEST item is missing");
 			return {
 				state: record.state,
 				reason: record.stateReason,
 				locked: revisions.currentInTransaction(tx, record.binding).lockId !== null,
-				approval: facts.consumed_at !== null ? "consumed" : String(facts.void_reason ?? "live"),
+				approval: standing(item.approval),
+				second: item.second && standing(item.second),
 			};
 		});
 	} finally {

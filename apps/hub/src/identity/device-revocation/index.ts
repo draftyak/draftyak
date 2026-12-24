@@ -1,5 +1,5 @@
 import { Authorizer } from "../../authz/authorizer.ts";
-import { plainRecord } from "../../authz/decide.ts";
+import { effectiveCapabilities, plainRecord } from "../../authz/decide.ts";
 import { AuthzError } from "../../authz/errors.ts";
 import { closeNativeDeviceConnections, type NativeDevicePeer } from "../../authz/native-peer.ts";
 import { revokePinScope } from "../../authz/scopes.ts";
@@ -27,6 +27,7 @@ import {
 	type RevocationActor,
 	revokeDuringRecovery,
 } from "../devices.ts";
+import { currentApprovers } from "../devices-rows.ts";
 import { PinService } from "../pin.ts";
 
 export interface RevokedDevice {
@@ -36,10 +37,11 @@ export interface RevokedDevice {
 	readonly reapproval: number;
 }
 
+/** The last approver goes only once recovery has started, whoever asks. */
 export interface NativeDeviceRevocation {
 	/** A current approver and the PIN. An approver may name itself. */
 	revoke(peer: NativeDevicePeer, input: unknown): Promise<RevokedDevice>;
-	/** Trusted hub surface, without a PIN. The last approver goes only once recovery has started. */
+	/** Trusted hub surface, without a PIN. */
 	revokeFromCli(device: unknown): RevokedDevice;
 }
 
@@ -61,10 +63,13 @@ export function createDeviceRevocation(
 		readonly store: HubStore;
 		readonly masterKey: MasterKey;
 		readonly clock: TimerClock;
-		readonly recovering: (db: SqlReader) => boolean;
+		readonly recovery: {
+			readonly settle: () => void;
+			readonly inProgress: (db: SqlReader) => boolean;
+		};
 	},
 ): NativeDeviceRevocation {
-	const { store, masterKey, clock, recovering } = parts;
+	const { store, masterKey, clock, recovery } = parts;
 	const database = new WorkDatabase(store);
 	const events = new EventLog(database, () => clock.wallMs());
 	// Not the approvals' outbox: asking for that one can replace the challenge service in use.
@@ -101,14 +106,23 @@ export function createDeviceRevocation(
 		try {
 			const session = lifetime.active();
 			const { audit, devices } = session;
+			recovery.settle();
 			const approvals = new ApprovalRows(store, audit, masterKey);
 			const change = (tx: SqlTransaction, outbox: NativeOutboxProposals) => {
 				const facts = registryFacts.call(devices, tx, device);
 				if (!facts) throw new AuthzError("DEVICE_UNKNOWN");
-				const { deviceId } = facts;
+				const { deviceId, epoch } = facts;
 				const actor = by(tx);
+				const recovering = recovery.inProgress(tx);
+				// Only an approver opens a pairing window, so a hub that loses its last one gets no other.
+				if (
+					!recovering &&
+					effectiveCapabilities(facts).includes("approve") &&
+					currentApprovers(tx, epoch) === 1
+				)
+					throw new AuthzError("LAST_APPROVER");
 				const revoked =
-					actor.kind === "cli" && recovering(tx)
+					actor.kind === "cli" && recovering
 						? revokeDuringRecovery(devices, tx, deviceId)
 						: revokeDevice.call(devices, tx, deviceId, actor);
 				let reapproval = 0;

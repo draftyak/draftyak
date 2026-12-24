@@ -266,7 +266,7 @@ export class EventLog {
 		return this.#appendHubState(sql, "devices.changed", userId, deviceId);
 	}
 
-	/** The recovery alert every signed-in surface reads: started, ready, cancelled or completed. */
+	/** The recovery alert every signed-in surface reads: started, ready or ended. */
 	appendRecoveryChangedInTransaction(sql: SqlTransaction, raw: RecoveryChangedInput): EventRecord {
 		const { userId, recoveryId } = fields(raw, ["userId", "recoveryId"]);
 		return this.#appendHubState(sql, "recovery.changed", userId, recoveryId);

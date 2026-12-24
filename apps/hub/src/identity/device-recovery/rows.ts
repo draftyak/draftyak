@@ -25,7 +25,7 @@ export interface RecoveryRow {
 	/** The audit entry of the start. */
 	readonly audit_seq: number;
 }
-export type RecoveryEnd = "recovery.cancelled" | "recovery.completed";
+export type RecoveryEnd = "recovery.cancelled" | "recovery.completed" | "recovery.lapsed";
 
 const derive = MasterKey.prototype.derive;
 const append = AuditChain.prototype.append;
@@ -34,8 +34,11 @@ const HUB: AuditActor = { kind: "hub", id: null };
 const CURRENT =
 	"SELECT id,epoch,started_at,waited_ms,audit_seq,mac FROM main.device_recovery WHERE singleton=1";
 const LATEST = `SELECT seq FROM main.audit_events
- WHERE action IN ('recovery.started','recovery.cancelled','recovery.completed') ORDER BY seq DESC LIMIT 1`;
+ WHERE action IN ('recovery.started','recovery.cancelled','recovery.completed','recovery.lapsed') ORDER BY seq DESC LIMIT 1`;
 const HEAD = "SELECT audit_seq FROM main.audit_meta WHERE singleton=1";
+
+export const lapsed = (row: RecoveryRow, at: number): boolean =>
+	at - row.started_at > RECOVERY_LAPSE_MS;
 
 /** The one authenticated recovery request of this hub. */
 export class RecoveryRows {
@@ -71,19 +74,23 @@ export class RecoveryRows {
 		if (!head) throw new AuthzError("UNAVAILABLE");
 		return head.audit_seq;
 	}
-	/** Undefined unless it is authentic, of this epoch, recent and not ended by a later entry. */
-	current(db: SqlReader, epoch: number, at: number): RecoveryRow | undefined {
+	/** Undefined unless it is authentic, of this epoch and not ended by a later entry. */
+	stored(db: SqlReader, epoch: number): RecoveryRow | undefined {
 		const stored = db.get<RecoveryRow & { mac: string }>(CURRENT);
 		if (!stored) return undefined;
 		const { mac, ...row } = stored;
 		if (
 			row.epoch !== epoch ||
-			at - row.started_at > RECOVERY_LAPSE_MS ||
 			!timingSafeEqual(Buffer.from(mac, "hex"), Buffer.from(this.#mac(row), "hex")) ||
 			db.get<{ seq: number }>(LATEST)?.seq !== row.audit_seq
 		)
 			return undefined;
 		return Object.freeze(row);
+	}
+	/** What a decision may rely on: a clock from before the start can't tell how old it is. */
+	current(db: SqlReader, epoch: number, at: number): RecoveryRow | undefined {
+		const row = this.stored(db, epoch);
+		return row && at >= row.started_at && !lapsed(row, at) ? row : undefined;
 	}
 	start(tx: SqlTransaction, epoch: number, at: number): RecoveryRow {
 		assertStoreTransaction(this.#store, tx);
@@ -130,11 +137,12 @@ export class RecoveryRows {
 			tx.run("DELETE FROM main.device_recovery WHERE singleton=1 AND id=?", [row.id]).changes !== 1
 		)
 			throw new AuthzError("UNAVAILABLE");
+		const by: AuditActor = device.by === undefined ? CLI : { kind: "device", id: device.by };
 		this.#append(
 			tx,
 			at,
 			action,
-			device.by === undefined ? CLI : { kind: "device", id: device.by },
+			action === "recovery.lapsed" ? HUB : by,
 			device.confirmed === undefined
 				? { recovery: row.id }
 				: { recovery: row.id, device: device.confirmed },

@@ -4,10 +4,8 @@ import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { DeviceHub, PairedDevice } from "./fixture.ts";
 
 requireLoopbackNetworkGuard();
-const [{ deviceHub, PIN, refusal, WRONG_PIN }, { seedItem, storedItem }] = await Promise.all([
-	import("./fixture.ts"),
-	import("./outbox-rows.ts"),
-]);
+const [{ deviceHub, PIN, refusal, WRONG_PIN }, { seedColleague, seedItem, storedItem }] =
+	await Promise.all([import("./fixture.ts"), import("./outbox-rows.ts")]);
 
 const DESKTOP = ["read", "draft", "organize", "approve", "admin"];
 const count = (items: readonly string[], item: string): number =>
@@ -99,6 +97,36 @@ describe("revoking a device", { concurrent: false }, () => {
 		).toEqual([1, 3, 3]);
 	});
 
+	it("takes back another person's approval only together with the message", async () => {
+		const lost = await approver();
+		const colleague = seedColleague(hub);
+		const returned = seedItem(hub, "APPROVED", lost.id, colleague);
+		const collecting = seedItem(hub, "PENDING_APPROVAL", lost.id, colleague);
+		const before = { audit: hub.audit(), outbox: hub.events("outbox.changed").length };
+
+		expect(await revoke(hub.owner, lost.id)).toEqual({ revoked: true, reapproval: 1 });
+		expect(storedItem(hub, returned)).toEqual({
+			state: "NEEDS_REAPPROVAL",
+			reason: "approver_revoked",
+			locked: false,
+			approval: "approver_revoked",
+			second: "approver_revoked",
+		});
+		expect(storedItem(hub, collecting)).toEqual({
+			state: "PENDING_APPROVAL",
+			reason: null,
+			locked: true,
+			approval: "approver_revoked",
+			second: "live",
+		});
+		const written = hub.audit().slice(before.audit.length);
+		expect(count(written, "approval.lapsed")).toBe(3);
+		const told = hub.events("outbox.changed").slice(before.outbox);
+		expect(told.flatMap(({ ids }) => ids).sort()).toEqual(
+			[returned.outbox, collecting.outbox].sort(),
+		);
+	});
+
 	it("needs a current approver and the PIN, and changes nothing the second time", async () => {
 		const lost = await approver();
 		const item = seedItem(hub, "APPROVED", lost.id);
@@ -139,7 +167,7 @@ describe("revoking a device", { concurrent: false }, () => {
 		expect(hub.audit()).toEqual([...settled, "pin.verified"]);
 	});
 
-	it("never removes the last approver from the hub's own surface", async () => {
+	it("never removes the last approver, neither at the hub nor from its own device", async () => {
 		const other = await approver();
 		const { revocation } = hub.authority;
 		expect(revocation.revokeFromCli(other.id)).toEqual({ revoked: true, reapproval: 0 });
@@ -148,6 +176,9 @@ describe("revoking a device", { concurrent: false }, () => {
 		expect(await refusal(() => revocation.revokeFromCli({ device: hub.owner.id }))).toBe(
 			"CANDIDATE_INVALID",
 		);
+		const settled = hub.audit();
+		expect(await refusal(() => revoke(hub.owner, hub.owner.id))).toBe("LAST_APPROVER");
+		expect(hub.audit()).toEqual([...settled, "pin.verified"]);
 		expect(hub.held(hub.owner)).toEqual(DESKTOP);
 		const waiting = await hub.pair();
 		expect(revocation.revokeFromCli(waiting.id)).toEqual({ revoked: true, reapproval: 0 });

@@ -1,5 +1,5 @@
 import { canonicalize } from "@draftyak/protocol/jcs";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import { FakeClock, settle } from "../kernel/fake-clock.ts";
 import type { DeviceHub, PairedDevice } from "./fixture.ts";
@@ -49,6 +49,16 @@ describe("recovering without an approver", { concurrent: false }, () => {
 			clock.advance(Math.min(15_000, left));
 			await settle(1);
 		}
+	};
+	const revokeLastFromCli = () =>
+		refusal(() => hub.authority.revocation.revokeFromCli(hub.owner.id));
+	/** Names the owner's device, so a ready request would refuse it for being confirmed already. */
+	const complete = (code: string) =>
+		refusal(() => recovery().complete({ code, device: hub.owner.id, sas: "000000" }));
+	const expectNone = async (code: string): Promise<void> => {
+		expect(recovery().status(hub.owner.device.peer)).toBeUndefined();
+		expect(await revokeLastFromCli()).toBe("LAST_APPROVER");
+		expect(await complete(code)).toBe("RECOVERY_NOT_STARTED");
 	};
 	beforeEach(async () => {
 		clock = new FakeClock(Date.now());
@@ -122,33 +132,34 @@ describe("recovering without an approver", { concurrent: false }, () => {
 
 	it("waits a day of running time that sleep, clock changes and restarts can't shorten", async () => {
 		const code = await enroll();
-		const { id } = await recovery().start(code);
+		const { id, startedAt } = await recovery().start(code);
 		const remaining = () => recovery().statusFromCli()?.remainingMs;
 		await run(10 * HOUR);
 		expect(remaining()).toBe(14 * HOUR);
 		clock.wall += 2 * DAY;
 		await run(HOUR);
 		expect(remaining()).toBe(13 * HOUR);
-		clock.wall -= 2 * DAY;
+		clock.wall -= 3 * DAY;
 		await run(HOUR);
 		// The step back cost one timer; what is not saved yet shows up within five minutes.
 		expect(remaining()).toBe(12 * HOUR + 5 * MINUTE);
+		// The whole sleep counts as one timer.
 		clock.advance(10 * HOUR);
 		await settle();
-		expect(remaining()).toBe(12 * HOUR - 45_000);
+		expect(remaining()).toBe(12 * HOUR);
 
-		await hub.restart();
+		// The hub also goes on counting when it starts with a clock from before the request.
+		await hub.serve(() => run(HOUR));
+		expect(clock.wall).toBeLessThan(startedAt);
+		expect(remaining()).toBe(11 * HOUR);
 		clock.advance(3 * DAY);
 		await settle();
-		expect(remaining()).toBe(12 * HOUR - 45_000);
-		await hub.serve(() => run(HOUR));
-		expect(remaining()).toBe(11 * HOUR - 45_000);
-		const request = { code, device: hub.owner.id, sas: "000000" };
-		expect(await refusal(() => recovery().complete(request))).toBe("RECOVERY_WAITING");
+		expect(remaining()).toBe(11 * HOUR);
+		expect(await complete(code)).toBe("RECOVERY_WAITING");
 
 		recovery().resume();
 		recovery().resume();
-		await run(11 * HOUR - MINUTE);
+		await run(11 * HOUR - 15_000);
 		expect(recovery().statusFromCli()?.state).toBe("waiting");
 		await run(15_000);
 		expect(recovery().statusFromCli()).toMatchObject({ id, state: "ready", remainingMs: 0 });
@@ -215,43 +226,130 @@ describe("recovering without an approver", { concurrent: false }, () => {
 		expect(recovery().statusFromCli()?.state).toBe("ready");
 	});
 
+	it("ends a lapsed request for good, so a clock set back can't bring it back", async () => {
+		const code = await enroll();
+		const { peer } = hub.owner.device;
+		const ways = [
+			async () => expect(recovery().status(peer)).toBeUndefined(),
+			async () => expect(recovery().cancel(peer)).toBe(false),
+			async () => expect(await revokeLastFromCli()).toBe("LAST_APPROVER"),
+			async () => expect(await complete(code)).toBe("RECOVERY_NOT_STARTED"),
+			async () => recovery().resume(),
+			async () => run(5 * MINUTE),
+		];
+		for (const [index, notice] of ways.entries()) {
+			await recovery().start(code);
+			if (index === 0) await run(DAY);
+			clock.wall += 30 * DAY + 1;
+			await notice();
+			clock.wall -= 30 * DAY + 1;
+			expect(recovery().statusFromCli(), `way ${index}`).toBeUndefined();
+		}
+		await expectNone(code);
+		const lapses = hub.session.store.read((db) =>
+			db.all("SELECT actor_kind FROM main.audit_events WHERE action='recovery.lapsed'"),
+		);
+		expect(lapses).toEqual(ways.map(() => ({ actor_kind: "hub" })));
+		expect(hub.events("recovery.changed")).toHaveLength(2 * ways.length + 1);
+
+		// It can also lapse after the hub has looked, while the decision is being made.
+		const { id, lapsesAt } = await recovery().start(code);
+		clock.wall = lapsesAt + 1;
+		vi.spyOn(clock, "wallMs").mockReturnValueOnce(lapsesAt);
+		expect(await revokeLastFromCli()).toBe("LAST_APPROVER");
+		clock.wall = lapsesAt;
+		expect(recovery().statusFromCli()?.id).toBe(id);
+	});
+
+	it("decides nothing by a clock from before the start, but lets an approver stop it", async () => {
+		const code = await enroll();
+		const { peer } = hub.owner.device;
+		const { id, startedAt } = await recovery().start(code);
+		await run(DAY);
+		clock.wall = startedAt - 1;
+		expect(await revokeLastFromCli()).toBe("LAST_APPROVER");
+		expect(await complete(code)).toBe("RECOVERY_NOT_STARTED");
+		clock.wall = startedAt;
+		expect(await complete(code)).toBe("CANDIDATE_NOT_PENDING");
+
+		clock.wall = startedAt - 1;
+		expect(recovery().status(peer)?.id).toBe(id);
+		expect(recovery().cancel(peer)).toBe(true);
+		clock.wall = startedAt;
+		await expectNone(code);
+
+		await recovery().start(code);
+		await run(HOUR);
+		clock.wall -= DAY;
+		expect(await recovery().start(code)).toMatchObject({
+			startedAt: clock.wall,
+			remainingMs: DAY,
+		});
+	});
+
+	it("lets the last approver revoke itself only while a recovery is in progress", async () => {
+		const code = await enroll();
+		const second = await hub.pair();
+		await hub.confirm(hub.owner, second);
+		const leave = ({ id, device }: PairedDevice) =>
+			hub.authority.revocation.revoke(device.peer, { device: id, pin: PIN });
+		// Both see another approver when they ask, and only one of them may go.
+		const outcomes = await Promise.allSettled([leave(hub.owner), leave(second)]);
+		expect(outcomes).toContainEqual({
+			status: "fulfilled",
+			value: { revoked: true, reapproval: 0 },
+		});
+		expect(outcomes).toContainEqual({
+			status: "rejected",
+			reason: expect.objectContaining({ code: "LAST_APPROVER" }),
+		});
+		const last = outcomes[0]?.status === "rejected" ? hub.owner : second;
+		expect(hub.held(last)).toEqual(DESKTOP);
+
+		await recovery().start(code);
+		expect(await leave(last)).toEqual({ revoked: true, reapproval: 0 });
+		expect(hub.held(last)).toEqual([]);
+		expect(recovery().statusFromCli()?.state).toBe("waiting");
+	});
+
 	it("takes no wait from a changed, replayed, forgotten or restored request", async () => {
 		const code = await enroll();
 		const { store } = hub.session;
-		const { revocation } = hub.authority;
 		const columns = "singleton,id,epoch,started_at,waited_ms,audit_seq,mac";
-		const expectNone = async (): Promise<void> => {
-			expect(recovery().status(hub.owner.device.peer)).toBeUndefined();
-			expect(await refusal(() => revocation.revokeFromCli(hub.owner.id))).toBe("LAST_APPROVER");
-			const request = { code, device: hub.owner.id, sas: "000000" };
-			expect(await refusal(() => recovery().complete(request))).toBe("RECOVERY_NOT_STARTED");
-		};
+		const saved = () =>
+			store.read((db) =>
+				db.get<Record<string, string | number>>(`SELECT ${columns} FROM main.device_recovery`),
+			);
+		const replay = (row: ReturnType<typeof saved>): void =>
+			store.write((tx) => {
+				tx.run(
+					`INSERT INTO main.device_recovery(${columns}) VALUES(?,?,?,?,?,?,?)`,
+					Object.values(row ?? {}),
+				);
+			});
 		await recovery().start(code);
 		store.write((tx) => {
 			tx.run("UPDATE main.device_recovery SET waited_ms=?", [DAY]);
 		});
-		await expectNone();
+		await expectNone(code);
 
 		expect((await recovery().start(code)).remainingMs).toBe(DAY);
 		await run(DAY);
 		expect(recovery().statusFromCli()?.state).toBe("ready");
-		const ready = store.read((db) =>
-			db.get<Record<string, string | number>>(`SELECT ${columns} FROM main.device_recovery`),
-		);
+		const ready = saved();
 		expect(recovery().cancelFromCli()).toBe(true);
-		store.write((tx) => {
-			tx.run(
-				`INSERT INTO main.device_recovery(${columns}) VALUES(?,?,?,?,?,?,?)`,
-				Object.values(ready ?? {}),
-			);
-		});
-		await expectNone();
+		replay(ready);
+		await expectNone(code);
 
 		await recovery().start(code);
+		const forgotten = saved();
 		clock.wall += 30 * DAY;
 		expect(recovery().statusFromCli()?.state).toBe("waiting");
 		clock.wall += 1;
-		await expectNone();
+		await expectNone(code);
+		clock.wall -= 1;
+		replay(forgotten);
+		await expectNone(code);
 
 		await recovery().start(code);
 		store.write((tx) => advanceEpochForRestore(hub.session.devices, tx));
