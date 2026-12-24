@@ -57,7 +57,7 @@ const MEMBERS: &str = "members = [\"draftyak-protocol\", \"draftyak-transport\",
 const APP: &str = "draftyak-desktop";
 const PROFILE: &str = "draftyak-native-profile-resource";
 const PLATFORM: &str = "draftyak-sidecar-platform";
-const SOURCE_FILES: [&str; 23] = [
+const SOURCE_FILES: [&str; 25] = [
     "device_events.rs",
     "device_request.rs",
     "key_store/forget_tests.rs",
@@ -72,6 +72,8 @@ const SOURCE_FILES: [&str; 23] = [
     "key_store/platform_controls.rs",
     "key_store/profile_scope.rs",
     "key_store/profile_scope/tests.rs",
+    "key_store/recovery_code.rs",
+    "key_store/recovery_code/tests.rs",
     "key_store/testing.rs",
     "lib.rs",
     "pairing.rs",

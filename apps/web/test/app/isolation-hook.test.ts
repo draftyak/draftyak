@@ -67,6 +67,11 @@ it.each([call("shell_retry", {}), call("shell_watch", { channel: "__CHANNEL__:42
 	},
 );
 
+it("passes on the request for the next setup step", () => {
+	const message = call("shell_open_setup", {});
+	expect(hook(message)).toBe(message);
+});
+
 it.each([
 	call("plugin:app|version", {}),
 	call("plugin:event|listen", { event: "DYTEST", target: { kind: "Any" }, handler: 3 }),
@@ -104,6 +109,10 @@ it.each([
 	call("panel_press", PRESS),
 	call("panel_close", { serial: 3 }),
 	call("Shell_State", {}),
+	call("shell_open_setup", { mode: "hub" }),
+	call("shell_open_setup", { step: "pin" }),
+	call("shell_open_setup", null),
+	call("shell_open_setup", []),
 	call("shell_state", { mode: "hub" }),
 	call("shell_state", null),
 	call("shell_state", []),

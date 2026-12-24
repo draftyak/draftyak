@@ -1,0 +1,6 @@
+[[permission]]
+identifier = "setup"
+description = "Open the next step of the first setup in the approval window."
+commands.allow = [
+  "shell_open_setup",
+]

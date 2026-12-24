@@ -1,6 +1,12 @@
 use super::{Mode, configure, open_main, open_trusted};
-use crate::hub_host::{HubHost, HubPhase, tests::idle};
-use crate::window_security;
+use crate::{
+    hub_host::{HubHost, HubPhase, tests::idle},
+    onboarding::{
+        FirstRun, Work,
+        choice::{self, Choice},
+    },
+    window_security,
+};
 use serde_json::Value;
 use std::{
     path::PathBuf,
@@ -37,10 +43,28 @@ const DOM_SNAPSHOT: &str = r#"(() => {
 // The review page's own script replaces its first text with this.
 const REVIEW_SHOWN: &str = "document.querySelector('main')?.getAttribute('aria-busy') === 'false' && document.querySelector('main p')?.textContent === 'No review is open.'";
 
+/// Saves the page's choice in the test's own profile and hands it to a host without a hub.
+struct Choices(Choice, Arc<HubHost>);
+impl FirstRun for Choices {
+    fn select(self: Arc<Self>, mode: Mode) -> Work {
+        Box::pin(async move { choice::select(&self.0, mode, |mode| self.1.start(mode)) })
+    }
+    fn open_setup(self: Arc<Self>) -> Work {
+        Box::pin(async { Err("NATIVE_NO_SETUP") })
+    }
+}
+
 #[derive(Default)]
 struct Loaded {
     main: AtomicBool,
     review: AtomicBool,
+}
+
+fn stored(handle: &AppHandle<Wry>) -> Result<Choice, &'static str> {
+    let folder = handle.path().app_local_data_dir();
+    folder
+        .map(|folder| Choice::in_folder(&folder))
+        .map_err(|_| "NATIVE_PROFILE_FOLDER")
 }
 
 fn native_mode(handle: &AppHandle<Wry>) -> Result<Option<Mode>, &'static str> {
@@ -166,10 +190,13 @@ fn drive_modes(
     wait_dom(&main, deadline, |v| {
         flag(v, "hubSaved") && !flag(v, "saveEnabled") && flag(v, "noAlert")
     })?;
-    if native_mode(handle)? != Some(Mode::Hub) {
+    let choice = stored(handle)?;
+    if native_mode(handle)? != Some(Mode::Hub) || choice.read() != Ok(Some(Mode::Hub)) {
         return Err("NATIVE_HUB_ACK");
     }
     wait_failed(handle, deadline)?;
+    // The other choice needs this one forgotten first.
+    choice.forget().map_err(|refusal| refusal.code())?;
 
     click(
         &main,
@@ -183,7 +210,7 @@ fn drive_modes(
     wait_dom(&main, deadline, |v| {
         flag(v, "connectSaved") && !flag(v, "saveEnabled") && flag(v, "noAlert")
     })?;
-    if native_mode(handle)? != Some(Mode::Connect) {
+    if native_mode(handle)? != Some(Mode::Connect) || choice.read() != Ok(Some(Mode::Connect)) {
         return Err("NATIVE_CONNECT_ACK");
     }
 
@@ -239,8 +266,10 @@ fn windows_engine_saves_both_modes_and_shows_the_review_page() {
     let loaded = Arc::new(Loaded::default());
     let observe = loaded.clone();
     let setup_profile = expected_profile.clone();
+    let host = Arc::new(idle());
+    let chosen = host.clone();
     let app = configure(tauri::Builder::<Wry>::default().any_thread(), isolation)
-        .manage(Arc::new(idle()))
+        .manage(host)
         .on_page_load(move |webview, payload| {
             let page = if webview.label() == window_security::MAIN_LABEL {
                 &observe.main
@@ -266,6 +295,8 @@ fn windows_engine_saves_both_modes_and_shows_the_review_page() {
                     return Err("NATIVE_APP_DIRECTORY_MISMATCH".into());
                 }
             }
+            let choices = Choices(Choice::in_folder(&setup_profile), chosen);
+            app.manage(Arc::new(choices) as Arc<dyn FirstRun>);
             open_main(app.handle())?;
             Ok(())
         })

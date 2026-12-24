@@ -17,6 +17,8 @@ pub mod instance;
 pub mod master_key;
 #[cfg(any(feature = "desktop", test))]
 pub mod native_profile;
+#[cfg(any(feature = "desktop", feature = "desktop-tests"))]
+pub mod onboarding;
 pub mod power;
 #[cfg(any(feature = "desktop", test))]
 pub mod profile;

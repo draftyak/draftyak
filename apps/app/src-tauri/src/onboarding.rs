@@ -1,0 +1,44 @@
+//! The first run: where the hub is, the PIN that every send needs, and the recovery code. What is
+//! left to do is read from the hub and the credential store each time, so a crash between two steps
+//! loses nothing and repeats nothing.
+
+pub mod choice;
+#[cfg(any(feature = "desktop", test))]
+mod done;
+#[cfg(test)]
+mod fixture;
+#[cfg(any(feature = "desktop", test))]
+mod key_store;
+#[cfg(feature = "desktop")]
+pub mod native;
+#[cfg(any(feature = "desktop", test))]
+pub mod recovery;
+#[cfg(any(feature = "desktop", test))]
+pub mod setup;
+#[cfg(any(feature = "desktop", test))]
+pub mod steps;
+
+use std::{future::Future, pin::Pin, sync::Arc};
+
+use crate::shell::Mode;
+
+pub type Work = Pin<Box<dyn Future<Output = Result<(), &'static str>> + Send>>;
+
+/// What the page's first-run commands do, managed as `Arc<dyn FirstRun>`. Errors are fixed codes.
+pub trait FirstRun: Send + Sync {
+    /// Saves where the hub is and starts it.
+    fn select(self: Arc<Self>, mode: Mode) -> Work;
+    /// Opens the next unfinished step in the approval window, if there is one.
+    fn open_setup(self: Arc<Self>) -> Work;
+}
+
+/// Work that can wait for the disk or for the owner to unlock a keychain, away from the async
+/// workers.
+#[cfg(any(feature = "desktop", test))]
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, &'static str> + Send + 'static,
+) -> Result<T, &'static str> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or(Err("WORK_UNAVAILABLE"))
+}

@@ -99,6 +99,19 @@ impl TestStore {
             .ignore_removes = enabled;
         Ok(())
     }
+    /// A recovery code store on the record `name`, which must not be another store's.
+    pub fn open_recovery_code(
+        &self,
+        name: &str,
+    ) -> Result<super::NativeRecoveryCodeStore, StoreError> {
+        profile(name)?;
+        Ok(super::NativeRecoveryCodeStore {
+            record: Arc::new(TestRecord {
+                state: self.state.clone(),
+                name: name.to_owned(),
+            }),
+        })
+    }
 }
 struct TestRecord {
     state: Arc<Mutex<State>>,
