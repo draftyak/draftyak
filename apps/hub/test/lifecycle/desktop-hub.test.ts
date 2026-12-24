@@ -138,6 +138,7 @@ function launch(overrides: Partial<DesktopHubOptions> = {}) {
 		stderr: stderr.stream,
 		argv: [],
 		execArgv: ["--disable-sigusr1"],
+		ipc: false,
 		unicodeVersion: SNAPSHOT_UNICODE_VERSION,
 		temporal: {},
 		env: { DRAFTYAK_DATA_DIR: folder },
@@ -362,6 +363,7 @@ describe("refused starts", () => {
 		["an argument", { argv: ["serve"] }, "LAUNCH_ARGUMENTS"],
 		["a missing flag", { execArgv: [] }, "LAUNCH_FLAGS"],
 		["an extra flag", { execArgv: ["--disable-sigusr1", "--inspect"] }, "LAUNCH_FLAGS"],
+		["an open IPC channel", { ipc: true }, "LAUNCH_FLAGS"],
 		["another Unicode version", { unicodeVersion: "16.0" }, "UNICODE_VERSION"],
 	])("refuses %s before it reads stdin", async (_, overrides, code) => {
 		const hub = launch(overrides);

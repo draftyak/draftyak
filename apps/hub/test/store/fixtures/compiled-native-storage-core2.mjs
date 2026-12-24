@@ -16,7 +16,7 @@ const migrations = {
 	events: ["0001_events"],
 	revisions: ["0001_native_revisions", "0002_immutable_revisions"],
 	credentials: ["0001_credentials", "0002_sealed_credentials"],
-	tickets: ["0001_send_attempts"],
+	tickets: ["0001_send_attempts", "0002_gmail_receipts"],
 	accounts: ["0001_accounts"],
 	pluginregistry: ["0001_registry", "0002_candidates"],
 	outbox: ["0001_proposals"],
@@ -30,7 +30,7 @@ const migrations = {
 	ownersettings: ["0001_owner_settings"],
 };
 const namespaces = Object.keys(migrations);
-const business = "accounts,approval_challenges,approval_pins,approvals,audit_events,audit_meta,credentials,device_authority,devices,event_meta,events,hub_meta,jobs,jobs_meta,native_admin_challenges,native_admin_operations,native_backup_challenges,native_backup_operations,native_backup_recovery,native_draft_locks,native_draft_revisions,native_drafts,native_runtime_settings,native_send_attempts,outbox,owner_settings,pair_confirm_operations,plugin_candidates,plugin_generations,plugin_registry_identities,plugin_versions,users".split(",");
+const business = "accounts,approval_challenges,approval_pins,approvals,audit_events,audit_meta,credentials,device_authority,devices,event_meta,events,hub_meta,jobs,jobs_meta,native_admin_challenges,native_admin_operations,native_backup_challenges,native_backup_operations,native_backup_recovery,native_draft_locks,native_draft_revisions,native_drafts,native_gmail_send_receipts,native_runtime_settings,native_send_attempts,outbox,owner_settings,pair_confirm_operations,plugin_candidates,plugin_generations,plugin_registry_identities,plugin_versions,users".split(",");
 const bookkeeping = namespaces.flatMap(name => [`_migrations_${name}`, `_migrations_${name}_lock`]);
 const expectedTables = [...business, ...bookkeeping].sort();
 const coreAsset = path.join(stage, "store/migrations/core/0002_native_runtime_state.sql");
@@ -166,9 +166,15 @@ try {
 		try { await openNativeStorage({ filename, nativeBinding: binding, masterKey: key, create: true }); }
 		catch (error) { rejection = error; }
 		assert(rejection !== undefined);
-		if (mode === "invalid-sql") assert.equal(Object.getOwnPropertyDescriptor(rejection, "name")?.value, "MigrationError");
-		closedDatabase(); key.destroy(); assert.throws(() => key.derive("db"));
-		assert.deepEqual(calls, ["audit", "core"]);
+		if (mode === "invalid-sql") {
+			assert.equal(Object.getOwnPropertyDescriptor(rejection, "name")?.value, "MigrationError");
+			closedDatabase();
+		} else {
+			assert.equal(rejection.message, "Hub schema files are missing or unreadable");
+			assert.equal(observed, undefined); assert.equal(fs.existsSync(filename), false);
+		}
+		key.destroy(); assert.throws(() => key.derive("db"));
+		assert.deepEqual(calls, mode === "invalid-sql" ? ["audit", "core"] : []);
 		restoreAsset(); calls.length = 0;
 	}
 	checkpoint = 5;

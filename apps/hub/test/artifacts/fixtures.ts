@@ -12,8 +12,9 @@ export interface TarEntry {
 }
 
 function text(header: Buffer, at: number, width: number, value: string): void {
-	const bytes = Buffer.from(value, "ascii");
-	if (bytes.length > width) throw new Error("fixture field is too long");
+	if (value.length > width) throw new Error("fixture field is too long");
+	const bytes = Buffer.from(value, "utf8");
+	if (bytes.length !== value.length) throw new Error("fixture field must be ASCII");
 	bytes.copy(header, at);
 }
 

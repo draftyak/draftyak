@@ -218,7 +218,7 @@ export function deviceConflict(
 
 export function currentApprovers(db: SqlReader, epoch: number): number {
 	const count = db.get<{ count: unknown }>(
-		"SELECT count(*) AS count FROM main.devices AS d WHERE d.revoked_at IS NULL AND d.confirmed_epoch=? AND (d.capabilities & ?)<>0",
+		"SELECT count(*) AS count FROM main.devices AS d WHERE d.revoked_at IS NULL AND d.key_class IS NOT 'dev' AND d.confirmed_epoch=? AND (d.capabilities & ?)<>0",
 		[epoch, CAPABILITY_BITS.approve],
 	)?.count;
 	return counter(count) ? count : unavailable();

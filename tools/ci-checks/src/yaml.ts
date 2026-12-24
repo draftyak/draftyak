@@ -136,11 +136,15 @@ export function parseYaml(source: string): YamlDocument {
 			if (indentOf(raw) < column) fail("block scalar line indented less than its first line");
 			body.push(raw.slice(column));
 		}
+		if (chomp === "+") {
+			// At EOF the split already represents a final line break as an empty last entry.
+			const finalBreak = index < lines.length && body.length > 0 ? "\n" : "";
+			return record(path, body.join("\n") + finalBreak, no);
+		}
 		let end = body.length;
 		while (end > 0 && body[end - 1] === "") end--;
 		const text = body.slice(0, end).join("\n");
-		const trailing = chomp === "+" ? "\n".repeat(body.length - end) : "";
-		return record(path, chomp === "-" || end === 0 ? text : `${text}\n${trailing}`, no);
+		return record(path, chomp === "-" || end === 0 ? text : `${text}\n`, no);
 	}
 
 	function value(rest: string, indent: number, path: YamlPath, no: number, inMap: boolean): Yaml {
