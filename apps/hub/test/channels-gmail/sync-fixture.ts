@@ -1,6 +1,8 @@
 import type { SyncPage } from "@draftyak/protocol/channel-v1";
-import type { NormalizedChange } from "@draftyak/protocol/normalized-change";
+import type { EmailMessageChange, NormalizedChange } from "@draftyak/protocol/normalized-change";
+import type { GmailSyncState } from "../../src/channels/gmail/cursor.ts";
 import type {
+	GmailBodyCall,
 	GmailChannelCall,
 	GmailChannelPort,
 	GmailChannelReply,
@@ -24,7 +26,7 @@ export const DAY_MS = 86_400_000;
 
 export type SyncCall = Parameters<GmailChannelPort["sync"]>[0];
 type Reply = GmailChannelReply | Promise<GmailChannelReply>;
-type Answer = Reply | ((call: SyncCall) => Reply);
+type Answer<T> = Reply | ((call: T) => Reply);
 
 /** The hub fixture's two clocks, moved together with every wait a test releases. */
 export class MailboxClock extends FakeClock {
@@ -48,7 +50,7 @@ export class MailboxClock extends FakeClock {
 	}
 }
 
-export function mail(id: number, overrides: Parameters<typeof emailMessage>[1] = {}) {
+export function mail(id: number, overrides: Partial<EmailMessageChange> = {}): EmailMessageChange {
 	return emailMessage(`DYTEST-m${id}`, {
 		threadId: `DYTEST-t${id}`,
 		internalDate: NOW - id * 60_000,
@@ -78,17 +80,31 @@ export const refusal = (
 	units: 2,
 });
 
+/** The body tool's answer for a message Gmail still has, saved through the call's own writer. */
+export const body =
+	(overrides: Partial<EmailMessageChange> = {}, raw = "DYTEST raw", units = 80) =>
+	async (call: GmailBodyCall): Promise<GmailChannelReply> => {
+		const writer = call.openRaw();
+		await writer.write(Buffer.from(raw), call.signal);
+		const { providerId } = call.message;
+		const saved = await writer.commit(call.signal);
+		const message = { ...emailMessage(providerId), internalDate: NOW, ...overrides, raw: saved };
+		return reply({ message }, units);
+	};
+
 export interface Mailbox {
 	readonly f: NativeApplyFixture;
 	readonly clock: MailboxClock;
 	services: GmailSyncServices;
 	/** Every call made, and the answers still to give, in order. */
 	readonly calls: SyncCall[];
-	readonly answers: Answer[];
+	readonly answers: Answer<SyncCall>[];
+	readonly bodyCalls: GmailBodyCall[];
+	readonly bodyAnswers: Answer<GmailBodyCall>[];
 	ref(overrides?: Partial<MetadataAccountRef>): MetadataAccountRef;
 	checkpoint(): { cursor: string | null; revision: number };
 	messages(): readonly { id: string; providerId: string; labelIds: readonly string[] }[];
-	state(): ReturnType<typeof readGmailSyncState>;
+	state(): GmailSyncState;
 	rows<T>(sql: string, bindings?: readonly (string | number)[]): T[];
 	/** Replaces every in-memory service, as a new process on the same file would. */
 	restart(): Promise<void>;
@@ -110,14 +126,18 @@ export async function mailbox(
 		f.account = { ...f.account, historyLimitDays };
 	}
 	const calls: SyncCall[] = [];
-	const answers: Answer[] = [];
+	const answers: Answer<SyncCall>[] = [];
+	const bodyCalls: GmailBodyCall[] = [];
+	const bodyAnswers: Answer<GmailBodyCall>[] = [];
+	const take = <T>(call: T, made: T[], left: Answer<T>[]): Promise<GmailChannelReply> => {
+		made.push(call);
+		const answer = left.shift();
+		if (answer === undefined) throw new Error("No scripted answer is left");
+		return Promise.resolve(typeof answer === "function" ? answer(call) : answer);
+	};
 	const channel: GmailChannelPort = {
-		sync(call) {
-			calls.push(call);
-			const answer = answers.shift();
-			if (answer === undefined) throw new Error("No scripted answer is left");
-			return Promise.resolve(typeof answer === "function" ? answer(call) : answer);
-		},
+		sync: (call) => take(call, calls, answers),
+		body: (call) => take(call, bodyCalls, bodyAnswers),
 	};
 	const build = () =>
 		gmailSyncServices({
@@ -135,6 +155,8 @@ export async function mailbox(
 		services: build(),
 		calls,
 		answers,
+		bodyCalls,
+		bodyAnswers,
 		ref: (overrides = {}) => f.ref(overrides),
 		checkpoint: () => f.database.write((scope) => f.model.checkpoint(scope, f.ref())),
 		messages: () => f.database.write((scope) => f.model.messages(scope, f.ref())),

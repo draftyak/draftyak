@@ -1,4 +1,5 @@
 import { syncGmailInitial } from "@draftyak/channel-gmail/history/initial";
+import { fetchGmailBody } from "@draftyak/channel-gmail/read";
 import { syncGmailHistory } from "@draftyak/channel-gmail/sync-history";
 import { createGmailFake, GMAIL_READONLY_SCOPE, type GmailFake } from "@draftyak/fakes";
 import type { SyncRequest } from "@draftyak/protocol/channel-v1";
@@ -11,10 +12,12 @@ import {
 	PluginError,
 } from "@draftyak/sdk";
 import type {
+	GmailBodyCall,
 	GmailChannelCall,
 	GmailChannelPort,
 	GmailChannelReply,
 } from "../../src/channels/gmail/sync-binding.ts";
+import { createJsonMemberDecoder, writeJsonMember } from "../../src/plugins/broker/blob/index.ts";
 
 const API = "/gmail/v1/users/me/";
 const TOKEN = "DYTEST-access-token";
@@ -53,9 +56,13 @@ export class PluginChannel implements GmailChannelPort {
 				: syncGmailInitial(context, request),
 		);
 	}
+	body(call: GmailBodyCall): Promise<GmailChannelReply> {
+		return this.#run(call.signal, (context) => fetchGmailBody(context, call.message), call);
+	}
 	async #run(
 		signal: AbortSignal,
 		tool: (context: PluginContext) => Promise<unknown>,
+		save?: GmailBodyCall,
 	): Promise<GmailChannelReply> {
 		let units = 0;
 		const host = memoryHost(async (method, params) => {
@@ -78,10 +85,20 @@ export class PluginChannel implements GmailChannelPort {
 					["authorization", `Bearer ${TOKEN}`],
 				],
 			});
+			const headers: [string, string][] = [["content-type", "application/json"]];
+			if (save && request.saveAs && response.status === 200) {
+				const saved = await writeJsonMember(
+					createJsonMemberDecoder("raw"),
+					response.body as unknown as AsyncIterable<Uint8Array>,
+					save.openRaw(),
+					signal,
+				);
+				return { status: 200, headers, body: saved };
+			}
 			const body = Buffer.from(await response.arrayBuffer());
 			return {
 				status: response.status,
-				headers: [["content-type", "application/json"]],
+				headers,
 				body: { base64: body.toString("base64url") },
 			};
 		});

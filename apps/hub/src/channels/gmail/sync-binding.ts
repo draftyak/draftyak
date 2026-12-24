@@ -1,4 +1,4 @@
-import type { SyncRequest } from "@draftyak/protocol/channel-v1";
+import type { MessageRef, SyncRequest } from "@draftyak/protocol/channel-v1";
 import { PluginErrorCode } from "@draftyak/protocol/errors";
 import type { NativeAccounts } from "../../accounts/records.ts";
 import type { DeviceRegistry } from "../../identity/devices.ts";
@@ -6,6 +6,7 @@ import { WorkDatabase, type WorkScope } from "../../jobs/database.ts";
 import { JOB_MAX_RETRY_MS, type JobQueue } from "../../jobs/queue.ts";
 import { fields, integer } from "../../jobs/values.ts";
 import { type TimerClock, withDeadline } from "../../kernel/clock.ts";
+import type { JsonMemberWriter } from "../../plugins/broker/blob/projection.ts";
 import type { SqlTransaction } from "../../store/store.ts";
 import type { MetadataAccountRef, NativeMetadataStore } from "../../sync/apply.ts";
 import { NativeSyncCursors } from "../../sync/cursors.ts";
@@ -30,12 +31,20 @@ export interface GmailChannelCall {
 	readonly signal: AbortSignal;
 }
 
+export interface GmailBodyCall extends GmailChannelCall {
+	readonly message: Extract<MessageRef, { kind: "email" }>;
+	/** Opens the only place this call may save the raw message to, as its response arrives. */
+	readonly openRaw: () => JsonMemberWriter;
+}
+
 /**
  * The account's installed channel plugin. The plugin alone reads Gmail's responses; the hub sees
  * only the tool's own result, which stays untrusted.
  */
 export interface GmailChannelPort {
 	sync(call: GmailChannelCall & { readonly request: SyncRequest }): Promise<GmailChannelReply>;
+	/** The result names the reference that the call's `openRaw` writer committed. */
+	body(call: GmailBodyCall): Promise<GmailChannelReply>;
 }
 
 export interface GmailSyncServices {

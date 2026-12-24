@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { GmailSync } from "../../src/channels/gmail/sync.ts";
+import { GmailRescanCheck } from "../../src/sync/gmail-rescan.ts";
 import { settle } from "../kernel/fake-clock.ts";
 import type { NativeApplyFixture } from "../sync/apply-fixture.ts";
 import { PluginChannel, rawMail } from "./plugin-port.ts";
@@ -99,6 +100,33 @@ describe("a mailbox behind the real plugin", () => {
 			labelIds: ["STARRED"],
 		});
 		expect(box.state().historyId).toBe(fake.historyId);
+	});
+
+	it("asks Gmail before it removes mail that a rescan did not list", async () => {
+		const { box, channel, fake, add, pass, ids } = await setup();
+		for (const id of ["kept", "deleted", "trashed"]) add(id, DAY_MS);
+		await pass();
+		box.clock.advance(8 * DAY_MS);
+		fake.deleteMessage("deleted");
+		fake.setLabels("trashed", ["TRASH"]);
+		fake.expireHistory(fake.historyId);
+		expect(await pass()).toEqual(["rescan", "page"]);
+		expect(ids()).toHaveLength(3);
+		channel.reads.length = 0;
+		const check = new GmailRescanCheck({ ...box.services, channel });
+		const signal = new AbortController().signal;
+		for (let step = 0; step < 3; step++)
+			expect((await check.step(box.ref(), signal)).worked).toBe(true);
+		expect(channel.reads.toSorted()).toEqual([
+			"messages/deleted",
+			"messages/trashed",
+			"messages/trashed",
+		]);
+		expect(ids().toSorted()).toEqual(["kept", "trashed"]);
+		expect(box.messages().find(({ providerId }) => providerId === "trashed")?.labelIds).toEqual([
+			"TRASH",
+		]);
+		expect(box.rows("SELECT id FROM jobs WHERE state='RUNNING'")).toEqual([]);
 	});
 
 	it("reports revoked access and leaves the mailbox where it was", async () => {

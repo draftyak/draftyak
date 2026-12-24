@@ -7,6 +7,7 @@ import type { SqlTransaction } from "../../store/store.ts";
 import type { MetadataAccountRef } from "../../sync/apply.ts";
 import { NativeSyncCursors, type SyncScan, type SyncScanRef } from "../../sync/cursors.ts";
 import { NativeSyncEngine, type PreparedSyncPage } from "../../sync/engine.ts";
+import { recordGmailRescan } from "../../sync/gmail-rescan.ts";
 import { checkedSyncPage, NativeSyncPages } from "../../sync/pages.ts";
 import {
 	advanceGmailSyncState,
@@ -205,6 +206,13 @@ export class GmailSync {
 			return transact(database, (scope, sql) => {
 				const recorded = recordPage.call(pages, scope, lease, ref, scan.version, page);
 				advance(sql);
+				if (!page.more)
+					recordGmailRescan(sql, {
+						account: ref,
+						userId: open.key.userId,
+						scan,
+						now: clock.wallMs(),
+					});
 				return paged(page.more, recorded.observationCount);
 			});
 		} catch {

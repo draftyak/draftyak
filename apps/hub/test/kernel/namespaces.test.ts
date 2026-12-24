@@ -143,6 +143,7 @@ const contentAssets = [
 	"sync/chat-migrations/0001_chat.sql",
 	"sync/chat-migrations/0002_message_tokens.sql",
 	"channels/gmail/sync-migrations/0001_sync_state.sql",
+	"channels/gmail/sync-migrations/0002_rescans.sql",
 ].map((file) => path.join(source, file));
 const allAssets = [...requiredAssets, ...contentAssets];
 const laterAssets = [

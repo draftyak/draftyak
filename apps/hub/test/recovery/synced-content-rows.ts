@@ -24,6 +24,7 @@ export const CONTENT_ROW_TABLES = [
 	"chatcontent_messages",
 	"chatcontent_message_tokens",
 	"gmail_sync_state",
+	"gmail_rescans",
 ] as const;
 
 const DIGEST = "a".repeat(64);
@@ -215,6 +216,21 @@ export function insertSyncedContent(sql: SqlTransaction, marker: string): void {
 		...user,
 		history_id: "18446744073709551615",
 		synced_at: 1000,
+	});
+	put("gmail_rescans", {
+		...account,
+		...user,
+		...plugin,
+		owner_epoch: 1,
+		scan_id: scan,
+		since: 1000,
+		scanned_at: 2000,
+		last_id: message,
+		after_id: "",
+		attempts: 1,
+		next_at: 3000,
+		removed: 0,
+		kept: 0,
 	});
 }
 
