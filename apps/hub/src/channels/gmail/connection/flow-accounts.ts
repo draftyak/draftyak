@@ -1,0 +1,221 @@
+import { AdminAccountConnectSubject } from "@draftyak/protocol/device-api";
+import type { Account } from "@draftyak/protocol/entities/account";
+import type { AccountRecord, NativeAccounts } from "../../../accounts/records.ts";
+import type { CredentialActor, CredentialValue } from "../../../credentials/vault.ts";
+import type { WorkDatabase, WorkScope } from "../../../jobs/database.ts";
+import type { GmailAccountClients } from "./account-clients.ts";
+import type { FlowRow } from "./flow-rows.ts";
+import {
+	defaultAlias,
+	type GmailFlowReason,
+	type GmailFlowStart,
+	refuseFlow,
+} from "./flow-values.ts";
+import type { GmailFlowClient } from "./google-oauth.ts";
+
+/** The installed, switched-on Gmail plugin instance that connected mailboxes belong to. */
+export interface GmailInstallation {
+	readonly pluginInstanceId: string;
+	readonly generation: number;
+}
+export type FlowChoice = Pick<
+	FlowRow,
+	"accountId" | "reconnect" | "alias" | "mode" | "historyLimitDays" | "disclosureVersion"
+>;
+export interface SignedInMailbox {
+	readonly address: string;
+	readonly client: GmailFlowClient;
+	readonly tokens: Extract<CredentialValue, { kind: "gmail-oauth" }>;
+}
+
+type EmailAccount = Extract<Account, { channel: "email" }>;
+interface EmailRecord {
+	readonly account: EmailAccount;
+	readonly generation: number;
+}
+function isEmail(record: AccountRecord): record is EmailRecord {
+	return record.account.channel === "email";
+}
+
+/** What a sign-in flow reads and writes of the owner's accounts, always in the caller's write. */
+export class FlowAccounts {
+	readonly #database: WorkDatabase;
+	readonly #accounts: NativeAccounts;
+	readonly #clients: GmailAccountClients;
+	constructor(database: WorkDatabase, accounts: NativeAccounts, clients: GmailAccountClients) {
+		this.#database = database;
+		this.#accounts = accounts;
+		this.#clients = clients;
+	}
+
+	#all(scope: WorkScope, userId: string): readonly AccountRecord[] {
+		const records: AccountRecord[] = [];
+		let after: string | null = null;
+		do {
+			const page = this.#accounts.page(scope, userId, after);
+			records.push(...page.accounts);
+			after = page.nextId;
+		} while (after !== null);
+		return records;
+	}
+
+	/** An existing mailbox of this plugin instance that isn't being disconnected. */
+	#existing(
+		scope: WorkScope,
+		userId: string,
+		accountId: string,
+		installation: GmailInstallation,
+	): EmailRecord | undefined {
+		const record = this.#accounts.get(scope, userId, accountId);
+		return record !== undefined &&
+			isEmail(record) &&
+			record.account.status !== "disconnecting" &&
+			record.account.pluginInstanceId === installation.pluginInstanceId
+			? record
+			: undefined;
+	}
+
+	/** What a new flow is for: a new account under a free alias, or one the owner has. */
+	choose(
+		scope: WorkScope,
+		userId: string,
+		input: GmailFlowStart,
+		installation: GmailInstallation,
+		newAccountId: string,
+	): FlowChoice {
+		const { mode, disclosureVersion } = input;
+		if (input.accountId !== null) {
+			const { account } =
+				this.#existing(scope, userId, input.accountId, installation) ?? refuseFlow("NOT_FOUND");
+			if (disclosureVersion < account.disclosureVersion) return refuseFlow("INVALID_REQUEST");
+			const { id, alias, historyLimitDays } = account;
+			return { accountId: id, reconnect: 1, alias, mode, historyLimitDays, disclosureVersion };
+		}
+		const taken = new Set(this.#all(scope, userId).map(({ account }) => account.alias));
+		const alias = input.alias ?? defaultAlias(taken);
+		if (taken.has(alias)) return refuseFlow("INVALID_REQUEST");
+		const { historyLimitDays } = input;
+		return {
+			accountId: newAccountId,
+			reconnect: 0,
+			alias,
+			mode,
+			historyLimitDays,
+			disclosureVersion,
+		};
+	}
+
+	/** Why the flow can't become a connection any more, or undefined while it still can. */
+	blocked(
+		scope: WorkScope,
+		row: FlowRow,
+		installation: GmailInstallation,
+		address: string | undefined,
+	): GmailFlowReason | undefined {
+		if (row.reconnect === 1) {
+			const record = this.#existing(scope, row.userId, row.accountId, installation);
+			if (record === undefined) return "account-changed";
+			return address === undefined || address === record.account.address
+				? undefined
+				: "wrong-mailbox";
+		}
+		const accounts = this.#all(scope, row.userId).map(({ account }) => account);
+		if (
+			address !== undefined &&
+			accounts.some((account) => account.channel === "email" && account.address === address)
+		)
+			return "already-connected";
+		return accounts.some(({ alias }) => alias === row.alias) ? "account-changed" : undefined;
+	}
+
+	/**
+	 * Whether a permission from this flow may be the one another connection uses. Google keeps one
+	 * per mailbox and client, so an unknown mailbox counts for every account of the same client.
+	 */
+	sharesPermission(
+		scope: WorkScope,
+		row: FlowRow,
+		clientId: string,
+		address: string | undefined,
+	): boolean {
+		const sql = this.#database.sql(scope);
+		return this.#all(scope, row.userId).some(
+			({ account }) =>
+				account.channel === "email" &&
+				account.status !== "disconnecting" &&
+				(account.id === row.accountId ||
+					account.address === address ||
+					(address === undefined && this.#clients.uses(sql, account.id, clientId))),
+		);
+	}
+
+	/** What the owner approves. A reconnect shows the account's own alias and history as they are. */
+	subject(
+		scope: WorkScope,
+		row: FlowRow,
+		installation: GmailInstallation,
+		address: string,
+	): AdminAccountConnectSubject {
+		const kept =
+			row.reconnect === 1
+				? (this.#existing(scope, row.userId, row.accountId, installation)?.account ??
+					refuseFlow("STALE"))
+				: row;
+		return AdminAccountConnectSubject.parse({
+			v: 1,
+			channel: "email",
+			account: row.accountId,
+			ownerUserId: row.userId,
+			alias: kept.alias,
+			mode: row.mode,
+			historyLimitDays: kept.historyLimitDays,
+			disclosureVersion: row.disclosureVersion,
+			pluginInstanceId: installation.pluginInstanceId,
+			address,
+		});
+	}
+
+	/** Writes the account, its tokens and its client together, in the approval's transaction. */
+	connect(
+		scope: WorkScope,
+		row: FlowRow,
+		installation: GmailInstallation,
+		mailbox: SignedInMailbox,
+		actor: CredentialActor,
+	): void {
+		const { accountId, userId, mode, disclosureVersion } = row;
+		if (row.reconnect === 1) {
+			const { account, generation } =
+				this.#existing(scope, userId, accountId, installation) ?? refuseFlow("STALE");
+			this.#accounts.replace(
+				scope,
+				{
+					...account,
+					mode,
+					disclosureVersion,
+					status: account.status === "credential_lost" ? "active" : account.status,
+					deletionDeadline: null,
+				},
+				generation,
+			);
+			this.#clients.credentials.replaceInTransaction(scope, accountId, mailbox.tokens);
+		} else {
+			this.#accounts.create(scope, {
+				id: accountId,
+				userId,
+				alias: row.alias,
+				mode,
+				status: "active",
+				deletionDeadline: null,
+				historyLimitDays: row.historyLimitDays,
+				disclosureVersion,
+				createdAt: row.createdAt,
+				channel: "email",
+				pluginInstanceId: installation.pluginInstanceId,
+				address: mailbox.address,
+			});
+			this.#clients.credentials.createInTransaction(scope, accountId, userId, mailbox.tokens);
+		}
+		this.#clients.bindInTransaction(scope, accountId, mailbox.client, actor);
+	}
+}

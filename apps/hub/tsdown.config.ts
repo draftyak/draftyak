@@ -51,6 +51,10 @@ const config: UserConfig = defineConfig({
 			from: "src/channels/gmail/poll-journal-migrations/*.sql",
 			to: "dist/poll-journal-migrations",
 		},
+		{
+			from: "src/channels/gmail/connection/connection-migrations/*.sql",
+			to: "dist/connection-migrations",
+		},
 	],
 });
 export default config;

@@ -59,6 +59,7 @@ const expectedFolders = [
 	["replysources", "drafts/reply-source-migrations"],
 	["gmailcredentials", "channels/gmail/connection/credential-migrations"],
 	["gmailpoll", "channels/gmail/poll-journal-migrations"],
+	["gmailconnections", "channels/gmail/connection/connection-migrations"],
 ] as const;
 const namespaces = expectedFolders.map(([namespace]) => namespace);
 const expectedContentFolders = [
@@ -101,6 +102,7 @@ const requiredAssets = [
 	"drafts/reply-source-migrations/0001_reply_source.sql",
 	"channels/gmail/connection/credential-migrations/0001_credentials.sql",
 	"channels/gmail/poll-journal-migrations/0001_poll_journal.sql",
+	"channels/gmail/connection/connection-migrations/0001_connections.sql",
 ].map((file) => path.join(source, file));
 const contentAssets = [
 	"sync/migrations/0001_content.sql",
@@ -145,7 +147,7 @@ function recorder(): { store: HubStore; calls: string[] } {
 	return { store, calls };
 }
 
-it("checks all thirty-two required assets and migrates all twenty-three namespaces exactly once", async () => {
+it("checks all thirty-three required assets and migrates all twenty-four namespaces exactly once", async () => {
 	const { store, calls } = recorder();
 	await migrateHubSchemas(store);
 	expect(Object.keys(HUB_NAMESPACES)).toEqual(namespaces);
@@ -170,7 +172,7 @@ it("checks all thirty-two required assets and migrates all twenty-three namespac
 	expect(access).toHaveBeenCalledWith(requiredOwnerSettingsAsset, constants.R_OK);
 	expect(access).toHaveBeenCalledWith(requiredJournalAsset, constants.R_OK);
 	expect(calls).toEqual(namespaces);
-	expect(new Set(calls).size).toBe(23);
+	expect(new Set(calls).size).toBe(24);
 });
 
 it("keeps synced content in its own list of three namespaces, which no backup is built from", () => {
@@ -210,7 +212,7 @@ it("migrates synced content after all of the hub's own schemas, each namespace o
 	await migrateHubStore(store);
 	expect(calls).toEqual([...namespaces, ...contentNamespaces]);
 	expect(access.mock.calls).toEqual(allAssets.map((file) => [file, constants.R_OK]));
-	expect(allAssets).toHaveLength(41);
+	expect(allAssets).toHaveLength(42);
 });
 
 it("requires every schema file in the delivered folders", () => {

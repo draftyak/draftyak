@@ -108,6 +108,13 @@ export const TABLES: readonly Table[] = [
 	),
 	table("_migrations_gmailpoll", "name,timestamp", "name"),
 	table("_migrations_gmailpoll_lock", "id,is_locked"),
+	table("gmail_account_clients", "account_id,client_id,secret_ref", "account_id"),
+	table(
+		"gmail_connection_flows",
+		"id,generation,live,user_id,device_id,account_id,reconnect,alias,mode,history_limit_days,disclosure_version,phase,reason,cleanup,created_at,expires_at",
+	),
+	table("_migrations_gmailconnections", "name,timestamp", "name"),
+	table("_migrations_gmailconnections_lock", "id,is_locked"),
 ];
 const nameSet = (names: string): ReadonlySet<string> => new Set(names.split(","));
 const indexes = nameSet(
@@ -125,7 +132,7 @@ interface Inventory {
 	readonly limit: number;
 }
 /** What an image holds. */
-export const HUB_STATE: Inventory = { tables: tableNames, indexes, triggers, limit: 256 };
+export const HUB_STATE: Inventory = { tables: tableNames, indexes, triggers, limit: 320 };
 /** What the source must hold as well, but an image never does: a restored hub fetches it again. */
 export const SYNCED_CONTENT: Inventory = {
 	tables: nameSet(
