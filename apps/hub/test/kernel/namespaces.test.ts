@@ -33,6 +33,7 @@ const requiredOwnerSettingsAsset = path.join(
 	HUB_NAMESPACES.ownersettings,
 	"0001_owner_settings.sql",
 );
+const requiredContactsAsset = path.join(HUB_NAMESPACES.contacts, "0001_known_contacts.sql");
 const source = path.resolve(import.meta.dirname, "../../src");
 const expectedFolders = [
 	["audit", "store/migrations/audit"],
@@ -55,6 +56,7 @@ const expectedFolders = [
 	["backupchallenges", "identity/backup-challenge-migrations"],
 	["ownersettings", "api/migrations"],
 	["replysources", "drafts/reply-source-migrations"],
+	["contacts", "contacts/migrations"],
 ] as const;
 const namespaces = expectedFolders.map(([namespace]) => namespace);
 const expectedContentFolders = [
@@ -91,6 +93,7 @@ const requiredAssets = [
 	"identity/backup-challenge-migrations/0001_backup_challenges.sql",
 	"api/migrations/0001_owner_settings.sql",
 	"drafts/reply-source-migrations/0001_reply_source.sql",
+	"contacts/migrations/0001_known_contacts.sql",
 ].map((file) => path.join(source, file));
 const contentAssets = [
 	"sync/migrations/0001_content.sql",
@@ -135,7 +138,7 @@ function recorder(): { store: HubStore; calls: string[] } {
 	return { store, calls };
 }
 
-it("checks all twenty-six required assets and migrates all twenty namespaces exactly once", async () => {
+it("checks all twenty-seven required assets and migrates all twenty-one namespaces exactly once", async () => {
 	const { store, calls } = recorder();
 	await migrateHubSchemas(store);
 	expect(Object.keys(HUB_NAMESPACES)).toEqual(namespaces);
@@ -158,8 +161,9 @@ it("checks all twenty-six required assets and migrates all twenty namespaces exa
 	expect(access).toHaveBeenCalledWith(requiredRegistryAsset, constants.R_OK);
 	expect(access).toHaveBeenCalledWith(requiredBackupAsset, constants.R_OK);
 	expect(access).toHaveBeenCalledWith(requiredOwnerSettingsAsset, constants.R_OK);
+	expect(access).toHaveBeenCalledWith(requiredContactsAsset, constants.R_OK);
 	expect(calls).toEqual(namespaces);
-	expect(new Set(calls).size).toBe(20);
+	expect(new Set(calls).size).toBe(21);
 });
 
 it("keeps synced content in its own list of three namespaces, which no backup is built from", () => {
@@ -199,7 +203,7 @@ it("migrates synced content after all of the hub's own schemas, each namespace o
 	await migrateHubStore(store);
 	expect(calls).toEqual([...namespaces, ...contentNamespaces]);
 	expect(access.mock.calls).toEqual(allAssets.map((file) => [file, constants.R_OK]));
-	expect(allAssets).toHaveLength(36);
+	expect(allAssets).toHaveLength(37);
 });
 
 it("requires every schema file in the delivered folders", () => {
@@ -419,6 +423,18 @@ it("refuses a missing owner settings asset before its namespace can migrate", as
 	);
 	expect(calls).toEqual(namespaces.slice(0, namespaces.indexOf("ownersettings")));
 	expect(calls).not.toContain("ownersettings");
+});
+
+it("refuses a missing known contacts asset before its namespace can migrate", async () => {
+	const { store, calls } = recorder();
+	const missing = Object.assign(new Error("Required contacts asset missing"), { code: "ENOENT" });
+	access.mockImplementation((filename) => {
+		if (filename === requiredContactsAsset) throw missing;
+	});
+	await expect(migrateHubSchemas(store)).rejects.toBe(missing);
+	expect(access.mock.calls).toEqual(requiredAssets.map((file) => [file, constants.R_OK]));
+	expect(calls).toEqual(namespaces.slice(0, namespaces.indexOf("contacts")));
+	expect(calls).not.toContain("contacts");
 });
 
 it.each(laterAssets)(

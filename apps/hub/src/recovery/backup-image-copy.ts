@@ -86,6 +86,13 @@ export const TABLES: readonly Table[] = [
 	table("native_reply_sources", "draft_id,initial_rev,payload,mac", "draft_id"),
 	table("_migrations_replysources", "name,timestamp", "name"),
 	table("_migrations_replysources_lock", "id,is_locked"),
+	table(
+		"known_contacts",
+		"account_id,address_norm,first_kind,first_ref,first_at,last_kind,last_ref,last_at",
+		"account_id,address_norm",
+	),
+	table("_migrations_contacts", "name,timestamp", "name"),
+	table("_migrations_contacts_lock", "id,is_locked"),
 ];
 const nameSet = (names: string): ReadonlySet<string> => new Set(names.split(","));
 const indexes = nameSet(

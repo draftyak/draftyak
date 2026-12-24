@@ -59,6 +59,7 @@ const EXPECTED = [
 	["backupchallenges", ["0001_backup_challenges"]],
 	["ownersettings", ["0001_owner_settings"]],
 	["replysources", ["0001_reply_source"]],
+	["contacts", ["0001_known_contacts"]],
 	[
 		"content",
 		[
@@ -104,6 +105,7 @@ const DOMAIN_TABLES = [
 	"hub_meta",
 	"jobs",
 	"jobs_meta",
+	"known_contacts",
 	"native_admin_challenges",
 	"native_admin_operations",
 	"native_backup_challenges",
@@ -138,7 +140,7 @@ const UNUSABLE = [
 	["audit", "0001_chain.sql", "denied"],
 	["audit", "0001_chain.sql", "empty"],
 	["outbox", "0001_proposals.sql", "missing"],
-	["replysources", "0001_reply_source.sql", "missing"],
+	["contacts", "0001_known_contacts.sql", "missing"],
 	["content", "0005_parsed_search.sql", "missing"],
 	["rawcontent", "0002_account_purge.sql", "denied"],
 	["chatcontent", "0001_chat.sql", "empty"],
@@ -206,6 +208,7 @@ function expectSchemas(store: HubStore): void {
 			"native_backup_operations",
 			"native_backup_challenges",
 			"native_backup_recovery",
+			"known_contacts",
 			"chatcontent_channels",
 			"chatcontent_checkpoints",
 			"chatcontent_messages",
