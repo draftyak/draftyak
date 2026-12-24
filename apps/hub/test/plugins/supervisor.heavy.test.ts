@@ -14,7 +14,13 @@ import {
 	type SupervisedProcess,
 	type SupervisorEvent,
 } from "../../src/plugins/supervisor/index.ts";
-import { READING_TIMEOUT_MS, RSS_LIMIT_BYTES } from "../../src/plugins/supervisor/policy.ts";
+import * as memory from "../../src/plugins/supervisor/memory.ts";
+import {
+	READING_TIMEOUT_MS,
+	RSS_INTERVAL_MS,
+	RSS_LIMIT_BYTES,
+	STARTUP_MS,
+} from "../../src/plugins/supervisor/policy.ts";
 import { PluginProcess } from "../../src/plugins/supervisor/process.ts";
 import {
 	validateWindowsPolicyRequest,
@@ -60,6 +66,7 @@ beforeEach(() => {
 
 afterEach(async () => {
 	await supervisor?.close();
+	vi.restoreAllMocks();
 	for (const pid of pids) expect(isAlive(pid)).toBe(false);
 	roots.cleanup();
 });
@@ -360,14 +367,41 @@ describe("plugin-side facts under the production flags", () => {
 	});
 });
 
+/** The longest a tick of the watchdog can take. On Windows its reader may first have to start. */
+const TICK_MS =
+	RSS_INTERVAL_MS + READING_TIMEOUT_MS + (process.platform === "win32" ? STARTUP_MS : 0);
+
+/** Counts the ticks. One that looks at an unreadable process twice does so without a pause. */
+function countTicks(): () => number {
+	const { createSampler } = memory;
+	let ticks = 0;
+	let ended = Number.NEGATIVE_INFINITY;
+	vi.spyOn(memory, "createSampler").mockImplementation((...args) => {
+		const sampler = createSampler(...args);
+		return {
+			async sample(pids) {
+				if (performance.now() - ended > RSS_INTERVAL_MS / 2) ticks++;
+				try {
+					return await sampler.sample(pids);
+				} finally {
+					ended = performance.now();
+				}
+			},
+			close: () => sampler.close(),
+		};
+	});
+	return () => ticks;
+}
+
 describe("memory watchdog with the real sampler", () => {
 	it("kills a growing plugin above 512 MiB within two ticks", async () => {
 		const observed = observeWindowsPrimary("growing");
+		const ticks = countTicks();
 		try {
 			const handle = await line();
 			const pid = await pidOf(handle);
 			observed?.assertPid(pid);
-			const started = Date.now();
+			const before = ticks();
 			// Bounded well below the shared machine's memory: just past the limit, then held.
 			await handle.callTool("run", {
 				do: "grow",
@@ -375,8 +409,8 @@ describe("memory watchdog with the real sampler", () => {
 				everyMs: 60,
 				ceilingBytes: 640 << 20,
 			});
-			await until(() => !isAlive(pid), 20_000);
-			expect(Date.now() - started).toBeLessThan(15_000);
+			await until(() => !isAlive(pid), 2 * TICK_MS);
+			expect(ticks() - before).toBeLessThanOrEqual(2);
 			await until(() => crashed().length > 0);
 			expect(crashed()).toEqual(["memory-limit"]);
 		} finally {
@@ -396,7 +430,7 @@ describe("memory watchdog with the real sampler", () => {
 			expect(await handle.callTool("run", { do: "allocate", bytes: 768 << 20 })).toEqual({
 				allocated: 768 << 20,
 			});
-			await until(() => !isAlive(pid), 20_000);
+			await until(() => !isAlive(pid), 2 * TICK_MS);
 			await until(() => crashed().length > 0);
 			expect(crashed()).toEqual(["memory-limit"]);
 		} finally {
