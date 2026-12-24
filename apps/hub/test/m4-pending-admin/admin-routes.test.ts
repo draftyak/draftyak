@@ -26,6 +26,7 @@ const MOUNTED = [
 	"admin",
 	"backup-file",
 	"backup-part",
+	"operation-secret",
 ];
 const bytes = (value: unknown): Buffer => Buffer.from(canonicalize(value));
 const subject = {
@@ -102,6 +103,37 @@ describe("the operation routes", () => {
 			expect(route(rest), rest).toBeUndefined();
 			expect(readAdminDeviceRequest("operation-review", rest, Buffer.alloc(0))).toBeUndefined();
 		}
+	});
+
+	it("take a secret only as its contract and below one exact operation id", () => {
+		const body = { secret: "482915" };
+		const read = (target: string, sent: Uint8Array = bytes(body)) =>
+			readAdminDeviceRequest("operation-secret", `/device/v1/operations/${target}`, sent);
+		expect(read(`${ID}/secret`)).toEqual({ route: "operation-secret", id: ID, body });
+		for (const target of [
+			"/secret",
+			"secret",
+			`${ID.toLowerCase()}/secret`,
+			`${ID}//secret`,
+			`${ID}0/secret`,
+			`${ID}/${ID}/secret`,
+			"../admin/secret",
+		])
+			expect(read(target), target).toBeUndefined();
+		for (const sent of [
+			Buffer.alloc(0),
+			bytes("482915"),
+			bytes({ secret: "" }),
+			bytes({ secret: 482915 }),
+			bytes({ secret: "482 915" }),
+			bytes({ secret: "1".repeat(8193) }),
+			bytes({ ...body, pin: "738294" }),
+			Buffer.from('{"secret":"482915","secret":"482915"}'),
+			Buffer.concat([bytes(body), Buffer.alloc(32_768, 0x20)]),
+		])
+			expect(read(`${ID}/secret`, sent), String(sent).slice(0, 40)).toBeUndefined();
+		for (const target of [`${ID}/secret/`, `${ID}/secret?x=1`, `${ID}/SECRET`])
+			expect(matchAdminDeviceRoute(`/device/v1/operations/${target}`), target).toBeUndefined();
 	});
 
 	it("read a body only as its own contract", () => {
@@ -188,6 +220,19 @@ describe("the operation routes", () => {
 				challenge,
 			),
 		).toBeUndefined();
+	});
+
+	it("pass a secret on with its operation's id and answer with that id alone", async () => {
+		const body = { secret: "482915" };
+		const ask: AdminDeviceRequest = { route: "operation-secret", id: ID, body };
+		const secret = vi.fn((_peer: unknown, id: string) => ({ id }));
+		const service = { secret } as unknown as PendingAdminService;
+		const peer = {} as never;
+		expect(await dispatchAdminDeviceRequest(service, peer, ask)).toEqual({ id: ID });
+		expect(secret.mock.calls).toEqual([[peer, ID, body]]);
+		expect(encodeAdminDeviceResult(ask, { id: ID })).toEqual(bytes({ id: ID }));
+		for (const wrong of [undefined, { id: OTHER }, { id: ID, ...body }, { id: ID, length: 6 }])
+			expect(encodeAdminDeviceResult(ask, wrong)).toBeUndefined();
 	});
 
 	it("name the statement kind themselves", async () => {

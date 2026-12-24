@@ -28,6 +28,7 @@ import {
 	revokeDuringRecovery,
 } from "../devices.ts";
 import { currentApprovers } from "../devices-rows.ts";
+import { forgetDeviceOperations } from "../pending-admin/records.ts";
 import { PinService } from "../pin.ts";
 
 export interface RevokedDevice {
@@ -154,6 +155,7 @@ export function createDeviceRevocation(
 					return change(tx, outbox);
 				}),
 			);
+			forgetDeviceOperations(store, device);
 			closeNativeDeviceConnections(devices, key, answering);
 			return result;
 		} catch (error) {

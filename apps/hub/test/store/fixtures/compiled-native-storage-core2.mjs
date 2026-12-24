@@ -25,7 +25,7 @@ const migrations = {
 	verifier: ["0001_approvals"],
 	admin: ["0001_operations"],
 	adminchallenges: ["0001_admin_challenges"],
-	pendingadmin: ["0001_pending_operations"],
+	pendingadmin: ["0001_pending_operations", "0002_challenges"],
 	backup: ["0001_backup_recovery"],
 	backupops: ["0001_backup_operations"],
 	backupchallenges: ["0001_backup_challenges"],
@@ -38,7 +38,7 @@ const migrations = {
 	chatcontent: ["0001_chat", "0002_message_tokens"],
 };
 const namespaces = Object.keys(migrations);
-const business = "accounts,approval_challenges,approval_pins,approvals,audit_events,audit_meta,chatcontent_channels,chatcontent_checkpoints,chatcontent_message_tokens,chatcontent_messages,chatcontent_threads,content_checkpoints,content_conversations,content_message_tokens,content_messages,content_pages,content_parsed_fts,content_parsed_fts_config,content_parsed_fts_data,content_parsed_fts_docsize,content_parsed_fts_idx,content_parsed_messages,content_parsed_removed,credentials,device_authority,device_listener_advertised,device_listener_binds,device_recovery,devices,draft_runs,event_meta,events,hub_meta,jobs,jobs_meta,known_contacts,native_admin_challenges,native_admin_operations,native_backup_challenges,native_backup_operations,native_backup_recovery,native_draft_locks,native_draft_revisions,native_drafts,native_gmail_send_receipts,native_reply_sources,native_runtime_settings,native_send_attempts,native_slack_send_receipts,outbox,owner_settings,pair_confirm_operations,pending_admin_operations,plugin_candidates,plugin_generations,plugin_instances,plugin_registry_identities,plugin_versions,rawcontent_chunks,rawcontent_objects,scheduling_notices,sync_page_observations,sync_scan_anchors,sync_scan_pages,sync_scans,users".split(",");
+const business = "accounts,approval_challenges,approval_pins,approvals,audit_events,audit_meta,chatcontent_channels,chatcontent_checkpoints,chatcontent_message_tokens,chatcontent_messages,chatcontent_threads,content_checkpoints,content_conversations,content_message_tokens,content_messages,content_pages,content_parsed_fts,content_parsed_fts_config,content_parsed_fts_data,content_parsed_fts_docsize,content_parsed_fts_idx,content_parsed_messages,content_parsed_removed,credentials,device_authority,device_listener_advertised,device_listener_binds,device_recovery,devices,draft_runs,event_meta,events,hub_meta,jobs,jobs_meta,known_contacts,native_admin_challenges,native_admin_operations,native_backup_challenges,native_backup_operations,native_backup_recovery,native_draft_locks,native_draft_revisions,native_drafts,native_gmail_send_receipts,native_reply_sources,native_runtime_settings,native_send_attempts,native_slack_send_receipts,outbox,owner_settings,pair_confirm_operations,pending_admin_challenges,pending_admin_operations,plugin_candidates,plugin_generations,plugin_instances,plugin_registry_identities,plugin_versions,rawcontent_chunks,rawcontent_objects,scheduling_notices,sync_page_observations,sync_scan_anchors,sync_scan_pages,sync_scans,users".split(",");
 const bookkeeping = namespaces.flatMap(name => [`_migrations_${name}`, `_migrations_${name}_lock`]);
 const expectedTables = [...business, ...bookkeeping].sort();
 const coreAsset = path.join(stage, "store/migrations/core/0002_native_runtime_state.sql");
@@ -189,7 +189,7 @@ try {
 	let opened = await native(filename);
 	assert.deepEqual(calls, namespaces);
 	const schemas = inspect(opened.store, 0);
-	assert.equal(schemas, 27);
+	assert.equal(schemas, namespaces.length);
 	checkpoint = 6;
 	const sameKey = newKey(); opened.store.assertMasterKey(sameKey); sameKey.destroy();
 	const differentSeed = Buffer.from(seed); differentSeed[0] ^= 1;

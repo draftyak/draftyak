@@ -44,6 +44,7 @@ import {
 } from "./pending-admin/accounts.ts";
 import { createAdminApprovals } from "./pending-admin/approvals.ts";
 import { type BackupDeliveries, createBackupDeliveries } from "./pending-admin/backup.ts";
+import { createPinChangeOperations, type PinChangeOperations } from "./pending-admin/pin-change.ts";
 import {
 	createPluginApprovals,
 	type PluginApprovalParts,
@@ -76,6 +77,7 @@ export interface NativeApprovals {
 	readonly accountMode: NativeAccountModeOperations;
 	readonly backups: NativeBackupOperations;
 	readonly deliveries: BackupDeliveries;
+	readonly pinChange: PinChangeOperations;
 	readonly records: PendingAdminRecords;
 	readonly challenges: ChallengeService;
 	/** Connecting and disconnecting accounts, as far as a channel handed in a port. */
@@ -206,6 +208,19 @@ export function createNativeApprovalsHandle(
 			}),
 			(part) => part.lock(),
 		);
+		const pinChange = keep(
+			createPinChangeOperations({
+				store,
+				audit,
+				pins,
+				devices,
+				authorizer,
+				identity,
+				records,
+				clock,
+			}),
+			(part) => part.lock(),
+		);
 		const challenges = keep(
 			new ChallengeService(store, audit, pins, devices, authorizer, {
 				identity,
@@ -213,6 +228,7 @@ export function createNativeApprovalsHandle(
 				send,
 				admin: accountMode,
 				backup: backups,
+				pinChange,
 				pending: records,
 				pairConfirmSas: ports.pairConfirmSas,
 			}),
@@ -284,6 +300,7 @@ export function createNativeApprovalsHandle(
 			accountMode,
 			backups,
 			deliveries,
+			pinChange,
 			records,
 			challenges,
 			accountChanges: accountChanges.executors,

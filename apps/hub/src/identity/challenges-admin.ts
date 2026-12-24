@@ -84,6 +84,13 @@ export function backupOperationPinScope(operation: string, nonce: string): strin
 	return `admin.data-backup:${operation.toLowerCase()}:${Buffer.from(bytes).toString("hex")}`;
 }
 
+/** Fixed domain of a PIN change; the scope string grants no PIN authority. */
+export function pinChangePinScope(operation: string, nonce: string): string {
+	const bytes = typeof nonce === "string" && nonce.length === 22 ? fromBase64Url(nonce) : undefined;
+	if (!Ulid.safeParse(operation).success || bytes?.length !== 16) refuse("CHALLENGE_INVALID");
+	return `admin.security-pin-change:${operation.toLowerCase()}:${Buffer.from(bytes).toString("hex")}`;
+}
+
 export const ADMIN_CHALLENGE_SQL: string = `SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))=26 THEN id END AS id,
  CASE WHEN typeof(nonce)='text' AND length(CAST(nonce AS BLOB))=22 THEN nonce END AS nonce,
  CASE WHEN kind='admin.v1' THEN kind END AS kind,
@@ -100,4 +107,10 @@ export const ADMIN_CHALLENGE_SQL: string = `SELECT CASE WHEN typeof(id)='text' A
 export const BACKUP_CHALLENGE_SQL: string = ADMIN_CHALLENGE_SQL.replace(
 	"FROM main.native_admin_challenges",
 	"FROM main.native_backup_challenges",
+);
+
+/** Challenges of the kinds whose only record is the pending operation itself. */
+export const PENDING_CHALLENGE_SQL: string = ADMIN_CHALLENGE_SQL.replace(
+	"FROM main.native_admin_challenges",
+	"FROM main.pending_admin_challenges",
 );

@@ -76,7 +76,7 @@ export const searchable = (rows: readonly Row[]): Row[] =>
 export type Canaries = Readonly<Record<"body" | "subject" | "raw" | "sent" | "token", string>>;
 
 // Rows for the tables that the scheduled item leaves empty, as the newest files store them.
-function syntheticRows(userId: string, canaries: Canaries): Rows {
+function syntheticRows(userId: string, deviceId: string, canaries: Canaries): Rows {
 	const accountId = id(1);
 	const pluginInstance = id(2);
 	const thread = "DYTEST-thread";
@@ -139,6 +139,19 @@ function syntheticRows(userId: string, canaries: Canaries): Rows {
 		],
 		device_listener_advertised: [
 			{ singleton: 1, epoch: 1, addresses: '["192.0.2.10:8443"]', set_at: T0 },
+		],
+		pending_admin_operations: [
+			{
+				id: id(54),
+				operation: "{}",
+				target_digest: sha("target"),
+				device_id: deviceId,
+				user_id: userId,
+				epoch: 1,
+				opened_at: T0,
+				expires_at: T0 + 60_000,
+				mac: sha("operation"),
+			},
 		],
 		native_send_attempts: [
 			{
@@ -381,7 +394,8 @@ export async function scheduledHub(): Promise<ScheduledHub> {
 			token: newCanary(),
 		};
 		const written = inspect(native.filename, key, allRows);
-		const latest: Rows = { ...written, ...syntheticRows(userId, canaries) };
+		const deviceId = String(written.devices?.[0]?.id);
+		const latest: Rows = { ...written, ...syntheticRows(userId, deviceId, canaries) };
 		return {
 			key,
 			audit,

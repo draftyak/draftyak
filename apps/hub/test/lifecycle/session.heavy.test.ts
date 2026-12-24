@@ -210,6 +210,10 @@ it.each(compiledSessionModes)(
 					"identity/pending-admin/migrations/0001_pending_operations.sql",
 				],
 				[
+					"identity/pending-admin/migrations/0002_challenges.sql",
+					"identity/pending-admin/migrations/0002_challenges.sql",
+				],
+				[
 					"recovery/backup-migrations/0001_backup_recovery.sql",
 					"recovery/backup-migrations/0001_backup_recovery.sql",
 				],
@@ -287,7 +291,7 @@ it.each(compiledSessionModes)(
 				ok: true,
 				mode,
 				schemas: 27,
-				businessTables: 66,
+				businessTables: 67,
 				bookkeepingTables: 54,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,

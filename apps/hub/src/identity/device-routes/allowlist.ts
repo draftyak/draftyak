@@ -43,7 +43,7 @@ const DEVICE_API_STATES: States = {
 	"listener-removal": "reserved",
 	"backup-file": "served",
 	"backup-part": "served",
-	"operation-secret": "reserved",
+	"operation-secret": "served",
 	"export-status": "reserved",
 	"export-part": "reserved",
 	"export-cancel": "reserved",
