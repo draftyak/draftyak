@@ -9,6 +9,9 @@ import { ContentError } from "./limits.ts";
 export type BodyLinkAndInvisibleFlags =
 	| { status: "classified"; flags: readonly Flag[] }
 	| { status: "refused"; code: "INVALID_INPUT" | "STRUCTURE_LIMIT" };
+export type SubjectInvisibleFlags =
+	| { status: "classified"; flags: readonly Flag[] }
+	| { status: "refused"; code: "INVALID_INPUT" };
 
 // Match incoming hygiene's invisible class without changing the stored draft body.
 const INVISIBLE =
@@ -32,7 +35,7 @@ function object(value: unknown): object {
 	return value;
 }
 
-function field(value: object, key: "channel" | "body"): unknown {
+function field(value: object, key: "channel" | "subject" | "body"): unknown {
 	const descriptor = Object.getOwnPropertyDescriptor(value, key);
 	if (!descriptor || !("value" in descriptor)) throw new ContentError("INVALID_INPUT");
 	return descriptor.value;
@@ -101,5 +104,26 @@ export function classifyBodyLinkAndInvisibleFlags(
 					? "STRUCTURE_LIMIT"
 					: "INVALID_INPUT",
 		};
+	}
+}
+
+/** An e-mail's subject gets the body's warning about invisible characters, and no other. */
+export function classifySubjectInvisibleFlags(
+	draft: Pick<EmailDraftContent, "channel" | "subject">,
+): SubjectInvisibleFlags {
+	try {
+		const input = object(draft);
+		const subject = field(input, "subject");
+		if (
+			field(input, "channel") !== "email" ||
+			typeof subject !== "string" ||
+			!EmailDraftContent.shape.subject.safeParse(subject).success
+		)
+			return { status: "refused", code: "INVALID_INPUT" };
+		const flags: Flag[] =
+			subject.search(INVISIBLE) === -1 ? [] : [{ code: "INVISIBLE_CHARS", severity: "ack" }];
+		return { status: "classified", flags: Flags.parse(flags) };
+	} catch {
+		return { status: "refused", code: "INVALID_INPUT" };
 	}
 }

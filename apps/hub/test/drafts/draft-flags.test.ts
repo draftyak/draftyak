@@ -114,6 +114,15 @@ describe("a new e-mail", () => {
 		expect(Object.isFrozen(flags)).toBe(true);
 		expect(Object.isFrozen(flags[0])).toBe(true);
 	});
+	it("flags invisible characters in the subject as in the body, but only once", () => {
+		const draft = box.create(emailContent());
+		const asked = (subject: string, body = "") =>
+			next(draft, emailContent({ to: [], subject, body }));
+		const hidden = "DYTEST \u202eplan";
+		expect(asked(hidden)).toEqual([flag("INVISIBLE_CHARS")]);
+		expect(asked(hidden, "DYTEST\u200b")).toEqual([flag("INVISIBLE_CHARS")]);
+		expect(asked("DYTEST cafe\u0301, see https://example.invalid")).toEqual([]);
+	});
 	it("has no flags about a message it doesn't answer", () => {
 		expect(next(box.create(emailContent({ to: [] })), emailContent({ to: [] }))).toEqual([]);
 	});

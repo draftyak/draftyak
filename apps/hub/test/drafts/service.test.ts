@@ -197,6 +197,57 @@ describe("starting a reply", () => {
 			bcc: [],
 		});
 	});
+	it.each<[string, ReceivedMail, Mode, readonly string[], readonly string[]]>([
+		[
+			"every address of a Reply-To, with a warning for all but the sender's",
+			{ headers: ["Reply-To: A <a@example.invalid>, sender@example.invalid, b@example.invalid"] },
+			"reply",
+			["a@example.invalid", "sender@example.invalid", "b@example.invalid"],
+			["a@example.invalid", "b@example.invalid"],
+		],
+		[
+			"the members of a group in a Reply-To",
+			{ headers: ["Reply-To: DYTEST team: a@example.invalid, b@example.invalid;"] },
+			"reply",
+			["a@example.invalid", "b@example.invalid"],
+			["a@example.invalid", "b@example.invalid"],
+		],
+		[
+			"a Reply-To without the own address in it",
+			{ headers: ["Reply-To: Dytest-OWNER@example.invalid, a@example.invalid"] },
+			"reply",
+			["a@example.invalid"],
+			["a@example.invalid"],
+		],
+		[
+			"the others when the Reply-To holds only the own address",
+			{ to: `${OWN}, other@example.invalid`, headers: [`Reply-To: ${OWN}`] },
+			"reply-all",
+			["other@example.invalid"],
+			[],
+		],
+	])("answers %s", async (_name, mail, mode, to, redirects) => {
+		const { content, flags } = started(await box.receive(mail), mode).revision;
+		expect(content).toMatchObject({ to, cc: [], bcc: [] });
+		expect(flags).toEqual([
+			...to.map((address) => flag("NEW_RECIPIENT", address)),
+			...redirects.map((address) => flag("REPLY_TO_REDIRECT", address)),
+		]);
+	});
+	it("answers nobody whom the message kept hidden from the others", async () => {
+		const mail = await box.receive({
+			to: `${OWN}, other@example.invalid`,
+			headers: ["Cc: third@example.invalid", "Bcc: hidden@example.invalid"],
+		});
+		expect(mail.mail.bcc).toEqual([{ address: "hidden@example.invalid" }]);
+		const { content, flags } = started(mail, "reply-all").revision;
+		expect(content).toMatchObject({
+			to: ["sender@example.invalid", "other@example.invalid"],
+			cc: ["third@example.invalid"],
+			bcc: [],
+		});
+		expect(JSON.stringify([content, flags])).not.toContain("hidden");
+	});
 	it("saves the flags that every later check computes again", async () => {
 		const mails: ReceivedMail[] = [
 			{},
@@ -240,6 +291,16 @@ describe("starting a reply", () => {
 		expect(content).toMatchObject({ subject: expected });
 		expect(normalizeSubject(expected)).toBe(expected);
 	});
+	it("keeps invisible characters of the received subject, but warns about them", async () => {
+		const original = "DYTEST \u202eplan";
+		const subject = `=?utf-8?B?${Buffer.from(original).toString("base64")}?=`;
+		const { content, flags } = started(await box.receive({ subject })).revision;
+		expect(content).toMatchObject({ subject: `Re: ${original}` });
+		expect(flags).toEqual([
+			flag("INVISIBLE_CHARS"),
+			flag("NEW_RECIPIENT", "sender@example.invalid"),
+		]);
+	});
 	it("cuts a long subject between two characters", async () => {
 		const subject = Array.from({ length: 51 }, () => `${"\u{1f600}".repeat(38)}x`).join("\r\n ");
 		const { content } = started(await box.receive({ subject })).revision;
@@ -272,6 +333,24 @@ describe("starting a reply", () => {
 			{ headers: ["Reply-To: a@example.invalid", "Reply-To: b@example.invalid"] },
 			"reply",
 			"AMBIGUOUS_REPLY_TO",
+		],
+		[
+			"a Reply-To group without members",
+			{ headers: ["Reply-To: undisclosed-recipients:;"] },
+			"reply",
+			"AMBIGUOUS_REPLY_TO",
+		],
+		[
+			"a Reply-To without a usable address",
+			{ headers: ["Reply-To: DYTEST nobody"] },
+			"reply-all",
+			"AMBIGUOUS_REPLY_TO",
+		],
+		[
+			"a Reply-To with only the own address",
+			{ to: `${OWN}, other@example.invalid`, headers: [`Reply-To: ${OWN}`] },
+			"reply",
+			"NO_RECIPIENTS",
 		],
 		[
 			"only the own address",
