@@ -160,6 +160,35 @@ describe("email reply target selection from parsed data", () => {
 		});
 	});
 
+	it.each([
+		['"ceo office"@corp.invalid, other@example.invalid'],
+		["boss\u200b@corp.invalid, other@example.invalid"],
+		["boss@[192.0.2.1], other@example.invalid"],
+		['"ceo office"@corp.invalid\r\nFrom: other@example.invalid'],
+		["other@example.invalid\r\nFrom:"],
+		["group: other@example.invalid;"],
+	])("refuses a From that names more than the address it can read: %j", async (from) => {
+		const mail = await parsed([], from);
+		expect(mail.auth).toEqual({ dmarc: "none", reason: "ambiguous-from" });
+		expect(selectEmailReplyTargets(mail, "reply", own)).toEqual({
+			status: "refused",
+			code: "AMBIGUOUS_FROM",
+		});
+	});
+
+	it.each([
+		["other@example.invalid", "other@example.invalid"],
+		["Kim <kim@example.invalid>", "kim@example.invalid"],
+	])("answers one clear sender whose provider verifies nothing: %s", async (from, to) => {
+		const mail = await parsed([], from);
+		expect(mail.auth).toEqual({ dmarc: "none", reason: "unsupported-provider" });
+		expect(selectEmailReplyTargets(mail, "reply", own)).toMatchObject({
+			status: "selected",
+			to: [to],
+			cc: [],
+		});
+	});
+
 	it("requires exactly one From address even without an ambiguous-auth marker", async () => {
 		const mail = await parsed();
 		for (const from of [[], [{ address: sender }, { address: "Other@example.test" }]]) {

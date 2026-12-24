@@ -119,8 +119,9 @@ export function verifyMailAuth(
 	singleFrom: string | undefined,
 ): MailAuth {
 	const unknown = (reason: MailAuthReason): MailAuth => ({ dmarc: "none", reason });
-	if (provider !== "gmail") return unknown("unsupported-provider");
+	// First, because a reply looks for this reason whatever the provider is.
 	if (!singleFrom) return unknown("ambiguous-from");
+	if (provider !== "gmail") return unknown("unsupported-provider");
 	const candidates = headers.filter(({ key }) => key === "authentication-results");
 	if (!candidates.length) return unknown("missing-results");
 	let selected: { header: MailHeader; service: { id: string; end: number } } | undefined;
