@@ -1,7 +1,7 @@
 import path from "node:path";
 import { expect } from "vitest";
 import { reservedWord } from "../../../reserved-tests.ts";
-import { ROOT_SCRIPTS, runGate } from "../lib/gate.ts";
+import { type GateOptions, ROOT_SCRIPTS, runGate } from "../lib/gate.ts";
 import { STOP_LINE } from "../reserved-tripwire.ts";
 import {
 	fixtureBiome,
@@ -27,6 +27,13 @@ const TREE: Readonly<Record<string, string>> = {
 	"packages/a/package.json": '{ "name": "a" }\n',
 };
 
+export interface GateRun {
+	// Changes the checkout once everything is written.
+	readonly last?: (repo: TempRepo) => void;
+	// A changed copy of the gate's module, to run in the real one's place.
+	readonly copy?: typeof import("../lib/gate.ts");
+}
+
 // What the whole gate refuses, as "path (kind)", sorted, in a committed checkout of `files` beside
 // a workspace it passes, with `ignored` written after the commit; nothing for a gate that passes.
 // Every open of a reserved or an absolute path is refused. The checkout goes in `repos`, for the
@@ -35,6 +42,7 @@ export async function gateRefusals(
 	repos: TempRepo[],
 	files: Readonly<Record<string, string>>,
 	ignored: Readonly<Record<string, string>> = {},
+	{ last, copy }: GateRun = {},
 ): Promise<string[]> {
 	const repo = tempRepo();
 	repos.push(repo);
@@ -42,8 +50,9 @@ export async function gateRefusals(
 	repo.commit();
 	repo.ignore(...Object.keys(ignored));
 	for (const [file, text] of Object.entries(ignored)) repo.write(file, text);
+	last?.(repo);
 	const spy = readerSpy(repo.dir, (rel) => reservedWord.test(rel) || path.isAbsolute(rel));
-	const run = await runGate({
+	const options: GateOptions = {
 		root: repo.dir,
 		names: true,
 		env: gitEnvOf(repo),
@@ -51,7 +60,8 @@ export async function gateRefusals(
 		git: spawnSpy(realGit(repo)).git,
 		allowedRoots: [],
 		allowedDocs: [],
-	});
+	};
+	const run = await (copy === undefined ? runGate(options) : copy.runGate(options));
 	expect(spy.refused).toEqual([]);
 	if (run.ok) return [];
 	return run.lines

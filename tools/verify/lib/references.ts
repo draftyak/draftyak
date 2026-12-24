@@ -378,6 +378,23 @@ export function outDirTail(value: string): boolean {
 	return parts.every(plain);
 }
 
+// Whether a path is one a package's own build writes: below the dist folder of a workspace package
+// whose package.json has a build script. A regular file there that git ignores counts as missing
+// where a listed file names it (Candidates.kindOf), so a checkout has one verdict before and after a
+// build: a clean one holds none, and the build makes it from sources held as every listed file is.
+export function buildOutput(
+	input: Pick<ReferenceInput, "packages" | "text">,
+): (rel: string) => boolean {
+	const builds = (dir: string): boolean => {
+		const json = parseJson(input.text(`${dir}/package.json`) ?? "");
+		if (!isObject(json)) return false;
+		const scripts = json.object.findLast(([key]) => key === "scripts")?.[1];
+		return isObject(scripts) && scripts.object.some(([key]) => key === "build");
+	};
+	const folders = input.packages.flatMap(({ dir }) => (builds(dir) ? [fold(`${dir}/dist/`)] : []));
+	return (rel) => folders.some((folder) => fold(rel).startsWith(folder));
+}
+
 // The candidates one check names, each checked once as the platform compares paths, and what it
 // refused, each path once in the spelling it was first refused by.
 export class Candidates {
@@ -385,16 +402,19 @@ export class Candidates {
 	readonly #listed: (rel: string) => boolean;
 	readonly #seen = new Set<string>();
 	#unreviewed: ((rel: string) => boolean) | undefined;
+	readonly #built: ((rel: string) => boolean) | undefined;
 	readonly refused: Refusal[] = [];
 
 	constructor(
 		checkout: Checkout,
 		listed: (rel: string) => boolean,
 		unreviewed?: (rel: string) => boolean,
+		built?: (rel: string) => boolean,
 	) {
 		this.#checkout = checkout;
 		this.#listed = listed;
 		this.#unreviewed = unreviewed;
+		this.#built = built;
 	}
 
 	// From here on, every folder is held alike.
@@ -402,14 +422,18 @@ export class Candidates {
 		this.#unreviewed = undefined;
 	}
 
+	// What is at a path; a regular file that isn't listed in a package's build output (`built`)
+	// counts as missing.
 	kindOf(rel: string): Kind {
-		return this.#checkout.kindOf(rel);
+		const kind = this.#checkout.kindOf(rel);
+		const made = kind === "file" && !this.#listed(rel) && this.#built?.(rel) === true;
+		return made ? "missing" : kind;
 	}
 
 	// A file a reference names: fine when missing, or a regular, listed file.
 	file(rel: string): void {
 		if (!this.#first(`f:${fold(rel)}`) || this.#reserved(rel)) return;
-		const kind = this.#checkout.kindOf(rel);
+		const kind = this.kindOf(rel);
 		if (kind === "missing" || (kind === "file" && this.#listed(rel))) return;
 		this.refuse(rel, kind === "file" ? "unlisted" : kind);
 	}
@@ -474,7 +498,8 @@ const join = (dir: string, name: string): string => (dir === "" ? name : `${dir}
 export function references(check: ReferenceCheck, input: ReferenceInput): Candidates {
 	const lenient = check === "refs-modules" || check === "refs-config";
 	const unread = lenient ? input.unreviewed : undefined;
-	const candidates = new Candidates(input.checkout, input.listed, unread);
+	const built = lenient ? buildOutput(input) : undefined;
+	const candidates = new Candidates(input.checkout, input.listed, unread, built);
 	const read = (kinds: readonly string[], each: (file: string, text: string) => void): void => {
 		for (const file of input.files) {
 			if (!kinds.includes(fileKind(file) ?? "")) continue;
@@ -2533,6 +2558,7 @@ export const REVIEWED: readonly Reviewed[] = [
 	// A copy of the gate's library that mutatedLibrary writes into a new temporary folder from the
 	// checkout's own files, with the case's changes.
 	...[
+		["build-output.test", "lib/gate.ts"],
 		["discovery.test", "lib/discovery.ts"],
 		["discovery.test", "lib/listing.ts"],
 		["discovery.test", "reserved-tripwire.ts"],

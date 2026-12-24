@@ -6392,6 +6392,7 @@ function reviewReasons(once: (text: string, ...snippets: string[]) => boolean): 
 			),
 		// The gate's library copied into the folder beside a case's temporary checkout.
 		"tools/verify/test/bootstrap.test.ts": copiedIn("repo.outside", "base.outside"),
+		"tools/verify/test/build-output.test.ts": copiedIn("base"),
 		"tools/verify/test/computed-prototype-keys.test.ts": copiedIn("copies"),
 		"tools/verify/test/discovery.test.ts": copiedIn("copies"),
 		"tools/verify/test/gate.test.cases.ts": copiedIn("copies"),
