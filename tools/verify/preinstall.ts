@@ -5,10 +5,11 @@ import type { Checkout } from "./lib/safe-fs.ts";
 
 // The pre-install check, the last command before pnpm install: from one git listing of the
 // checkout, the workspace file, .npmrc, the pnpmfile, the other files pnpm loads by name,
-// binding.gyp, every workspace manifest's script names and the root lockfile (lib/hooks.ts), by name and kind and
-// through the checked reader, before an install can run a hook. It never runs pnpm, never reads
-// the opt-in flag and needs no node_modules. Static imports are node: built-ins only: nothing else
-// loads until the start check has passed.
+// binding.gyp, every workspace manifest's script names, whether an allowed root's package is named
+// with a reserved word, and the root lockfile (lib/hooks.ts), by name and kind and through the
+// checked reader, before an install can run a hook. It never runs pnpm, never reads the opt-in flag
+// and needs no node_modules. Static imports are node: built-ins only: nothing else loads until the
+// start check has passed.
 // Exit 0: no problem; 1: a problem, or a failed start check; 2: usage.
 const USAGE = "usage: node tools/verify/preinstall.ts [--names] [--root <dir>] [--help]";
 const SAY = "pre-install check:";
@@ -54,6 +55,7 @@ export async function preinstallMain(
 	const { approvedManager, approvedWorkspace, repeatedKey } = await import(
 		"./lib/workspace-policy.ts"
 	);
+	const { reservedWord } = await import("../../reserved-tests.ts");
 	const target = options.root === undefined ? root : path.resolve(options.root);
 	let listed: Awaited<ReturnType<typeof listCheckout>>;
 	try {
@@ -80,6 +82,7 @@ export async function preinstallMain(
 			lockfileProblems,
 			approvedManager,
 			toolPin,
+			reservedName: (name) => reservedWord.test(name),
 		},
 	);
 	for (const line of checked.lines) deps.print(line);

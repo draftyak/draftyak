@@ -8166,6 +8166,7 @@ function installLines(
 			lockfileProblems,
 			approvedManager,
 			toolPin,
+			reservedName: (name) => reservedWord.test(name),
 		},
 	).lines;
 }

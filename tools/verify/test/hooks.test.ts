@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:f
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { reservedWord } from "../../../reserved-tests.ts";
 import { scriptCommands } from "../lib/gate.ts";
 import {
 	ALLOWED_ROOT_SCRIPTS,
@@ -40,8 +41,10 @@ import {
 	ownPackageManager,
 	ownRepo,
 	readerSpy,
+	scrub,
 	type TempRepo,
 	tempRepo,
+	word,
 } from "./temp-repo.ts";
 
 // The hook rules and the pre-install check's inputs, on synthetic checkouts: a root and three
@@ -57,12 +60,16 @@ const PINNED = { packageManager: ownPackageManager };
 
 // The allowed root's script names, exactly as the contract has them.
 const CONTRACT = { typecheck: "x", test: "x", "test:heavy": "x", "test:live": "x" };
+// Its package's name, which must hold a reserved word, and its manifest with these scripts.
+const HELD_NAME = `@x/held-${word()}`;
+const held = (scripts: Record<string, string>): string => manifest(scripts, { name: HELD_NAME });
+const reservedName = (name: string): boolean => reservedWord.test(name);
 
 const BASE: Readonly<Record<string, string>> = {
 	"package.json": manifest({ build: "x", test: "x", preview: "x" }, PINNED),
 	"pnpm-workspace.yaml": WORKSPACE,
 	"spikes/alpha/package.json": manifest({ test: "x", typecheck: "x", postcss: "x", prettier: "x" }),
-	"spikes/held/package.json": manifest(CONTRACT),
+	"spikes/held/package.json": held(CONTRACT),
 	"tools/beta/package.json": manifest({}),
 };
 const DIRS = ["spikes/alpha", "spikes/held", "tools/beta"];
@@ -120,6 +127,7 @@ function setUp(change: Change = {}) {
 		lockfileProblems,
 		approvedManager,
 		toolPin,
+		reservedName,
 	};
 	const checkout = new Checkout(repo.dir, undefined, { allowedRoots: ALLOWED });
 	return { repo, checkout, listing: listingOf(repo), deps };
@@ -222,7 +230,7 @@ const FIXTURES: Readonly<Record<InstallRule, readonly [Change, string]>> = {
 	"allowed-root-scripts": [
 		{
 			files: {
-				"spikes/held/package.json": manifest({
+				"spikes/held/package.json": held({
 					typecheck: "x",
 					test: "x",
 					"test:heavy": "x",
@@ -231,6 +239,10 @@ const FIXTURES: Readonly<Record<InstallRule, readonly [Change, string]>> = {
 			},
 		},
 		"pre-install check: 2 script name(s) in 1 allowed root manifest(s) are install hooks, missing from its contract or not on it",
+	],
+	"allowed-root-names": [
+		{ files: { "spikes/held/package.json": manifest(CONTRACT) } },
+		"pre-install check: 1 allowed root manifest(s) don't name their package with a reserved word, so an ordinary one could depend on it by a plain name",
 	],
 };
 
@@ -282,6 +294,7 @@ describe("the pre-install inputs", () => {
 			"bin-names",
 			"ordinary-hooks",
 			"allowed-root-scripts",
+			"allowed-root-names",
 		]);
 	});
 
@@ -465,8 +478,7 @@ describe("the pre-install inputs", () => {
 		];
 		expect(run({ "pnpm-lock.yaml": lock("@x/beta", "../../tools/beta") })).toEqual([PASSED]);
 		expect(run({ "pnpm-lock.yaml": lock("@x/alias", "../../tools/beta") })).toEqual(refused);
-		const held = { "spikes/held/package.json": manifest(CONTRACT, { name: "held" }) };
-		expect(run({ ...held, "pnpm-lock.yaml": lock("held", "../held") })).toEqual(refused);
+		expect(run({ "pnpm-lock.yaml": lock(HELD_NAME, "../held") })).toEqual(refused);
 	});
 
 	it("refuses a pnpm field in a package folder's manifest before an install", () => {
@@ -552,6 +564,7 @@ describe("the pre-install inputs", () => {
 			lockfileProblems: lib.lockfileProblems,
 			approvedManager: policy.approvedManager,
 			toolPin: lib.toolPin,
+			reservedName,
 		};
 		const result = hooks.checkInstallInputs({ checkout, listing, names: true }, deps);
 		expect(result.lines).toEqual([RENAMED, STOPPED]);
@@ -609,6 +622,7 @@ describe("the pre-install inputs", () => {
 			lockfileProblems: lib.lockfileProblems,
 			approvedManager: policy.approvedManager,
 			toolPin: lib.toolPin,
+			reservedName,
 		};
 		const result = hooks.checkInstallInputs({ checkout, listing, names: true }, deps);
 		expect(result.lines).toEqual([PASSED]);
@@ -731,7 +745,7 @@ describe("the pre-install inputs", () => {
 			files: {
 				"package.json": manifest({ test: "x", prepare: "x" }, PINNED),
 				"spikes/alpha/package.json": manifest({ postinstall: "x", "pnpm:devPreinstall": "x" }),
-				"spikes/held/package.json": manifest({ test: "x", "held-only": "x", postinstall: "x" }),
+				"spikes/held/package.json": held({ test: "x", "held-only": "x", postinstall: "x" }),
 			},
 		});
 		const counted = checkInstallInputs({ checkout, listing }, deps).lines;
@@ -755,35 +769,31 @@ describe("the pre-install inputs", () => {
 	it("compares the allowed root's script names with its contract as sets, whatever their count", () => {
 		const { typecheck, test, "test:heavy": heavy, "test:live": live } = CONTRACT;
 		const cases: readonly (readonly [string, string, number])[] = [
-			["the contract", manifest(CONTRACT), 0],
+			["the contract", held(CONTRACT), 0],
 			[
 				"the contract in another order",
-				manifest({ "test:live": live, "test:heavy": heavy, test, typecheck }),
+				held({ "test:live": live, "test:heavy": heavy, test, typecheck }),
 				0,
 			],
-			["one name missing", manifest({ typecheck, test, "test:heavy": heavy }), 1],
+			["one name missing", held({ typecheck, test, "test:heavy": heavy }), 1],
 			[
 				"a rename to another kit script",
-				manifest({ typecheck, test, "test:heavy": heavy, "test:device": "x" }),
+				held({ typecheck, test, "test:heavy": heavy, "test:device": "x" }),
 				2,
 			],
-			[
-				"a rename to any other name",
-				manifest({ typecheck, test, "test:heavy": heavy, lint: "x" }),
-				2,
-			],
+			["a rename to any other name", held({ typecheck, test, "test:heavy": heavy, lint: "x" }), 2],
 			[
 				"a hook in place of a name",
-				manifest({ typecheck, test, "test:heavy": heavy, postinstall: "x" }),
+				held({ typecheck, test, "test:heavy": heavy, postinstall: "x" }),
 				2,
 			],
-			["one name more", manifest({ ...CONTRACT, "test:device": "x" }), 1],
-			["a hook more", manifest({ ...CONTRACT, prepare: "x" }), 1],
-			["no scripts", manifest({}), 4],
-			["no scripts field", '{ "private": true }\n', 4],
+			["one name more", held({ ...CONTRACT, "test:device": "x" }), 1],
+			["a hook more", held({ ...CONTRACT, prepare: "x" }), 1],
+			["no scripts", held({}), 4],
+			["no scripts field", JSON.stringify({ private: true, name: HELD_NAME }), 4],
 			[
 				"a name spelled in another case",
-				manifest({ typecheck, test, "test:heavy": heavy, "Test:live": "x" }),
+				held({ typecheck, test, "test:heavy": heavy, "Test:live": "x" }),
 				2,
 			],
 		];
@@ -795,6 +805,39 @@ describe("the pre-install inputs", () => {
 				const expected =
 					differ === 0 ? [PASSED] : [names ? `${line}: spikes/held/package.json` : line, STOPPED];
 				expect([label, ok, lines]).toEqual([label, differ === 0, expected]);
+			}
+		}
+	});
+
+	// A package in an allowed root that no reserved word names: the other checks know reserved code by
+	// its names, so an ordinary package could take this one in by its plain one.
+	it("refuses an allowed root's package without a name that holds a reserved word, and never prints the name", () => {
+		const line =
+			"pre-install check: 1 allowed root manifest(s) don't name their package with a reserved word, so an ordinary one could depend on it by a plain name";
+		const cases: readonly (readonly [string, unknown, boolean])[] = [
+			["the short word", word(), true],
+			["a scoped name holding it", `@draftyak/hub-${word()}`, true],
+			["the word in upper case", `X-${word().toUpperCase()}`, true],
+			["the two-part word, each way", `a-${word("-")}-${word("_")}`, true],
+			["no name", undefined, false],
+			["a plain name", "@draftyak/hub-extra", false],
+			["half of the two-part word", word("-").split("-")[0], false],
+			["an empty name", "", false],
+			["a list holding the word", [word()], false],
+			["an object holding the word", { name: word() }, false],
+		];
+		for (const [label, name, passes] of cases) {
+			const { checkout, listing, deps } = setUp({
+				files: { "spikes/held/package.json": manifest(CONTRACT, { name }) },
+			});
+			for (const names of [false, true]) {
+				const { ok, lines } = checkInstallInputs({ checkout, listing, names }, deps);
+				const expected = [names ? `${line}: spikes/held/package.json` : line, STOPPED];
+				expect([label, ok, lines.map(scrub)]).toEqual([
+					label,
+					passes,
+					passes ? [PASSED] : expected,
+				]);
 			}
 		}
 	});
