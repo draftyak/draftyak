@@ -24,7 +24,7 @@ import { Authorizer } from "../../authz/authorizer.ts";
 import type { NativeDevicePeer } from "../../authz/native-peer.ts";
 import { EventLog } from "../../events/log.ts";
 import { WorkDatabase, type WorkScope } from "../../jobs/database.ts";
-import type { Clock } from "../../kernel/clock.ts";
+import { MAX_WAIT_MS, type TimerClock } from "../../kernel/clock.ts";
 import { newId } from "../../kernel/ids.ts";
 import type { HubSession } from "../../lifecycle/session.ts";
 import { HubStore, type SqlReader, type SqlTransaction } from "../../store/store.ts";
@@ -70,8 +70,9 @@ export interface AccountDisconnectPort {
 	 */
 	beginInTransaction(scope: WorkScope, account: MetadataAccountRef): void;
 	/**
-	 * Deletes step by step until all is gone or `signal` aborts. A later call goes on from there: each
-	 * start of the hub makes one, also when the account itself is already gone.
+	 * Deletes step by step until all is gone or `signal` aborts. A later call goes on from there: one
+	 * comes some time after a call that failed and one at each start of the hub, also when the account
+	 * itself is already gone. Deletions of different accounts run at the same time.
 	 */
 	run(accountId: string, signal: AbortSignal): Promise<unknown>;
 }
@@ -97,7 +98,7 @@ export interface AccountApprovalParts {
 	readonly session: Pick<HubSession, "store" | "audit" | "identity" | "pins">;
 	readonly authorizer: Authorizer;
 	readonly records: PendingAdminRecords;
-	readonly clock: Clock;
+	readonly clock: TimerClock;
 	/** Closing waits for what is in here. */
 	readonly running: Set<Promise<unknown>>;
 }
@@ -133,6 +134,9 @@ const WAITING_SEND = `SELECT 1 FROM main.outbox WHERE account_id=?
 /** The account's own record goes before its purge ends, so an account without one counts too. */
 const DISCONNECTED = `SELECT id FROM main.accounts WHERE account_json IS NULL OR
  CASE WHEN json_valid(account_json) THEN json_extract(account_json,'$.status') END='disconnecting' ORDER BY id`;
+/** The pause after a deletion that failed doubles from the first to the longest one. */
+const FIRST_PAUSE_MS = 15_000,
+	LONGEST_PAUSE_MS = 3_600_000;
 const read = HubStore.prototype.read,
 	write = HubStore.prototype.write;
 const requireRoute = Authorizer.prototype.requirePeerRoute,
@@ -209,16 +213,42 @@ export function createAccountApprovals(
 	const accounts = new NativeAccounts(database, new EventLog(database, wall), audit, wall);
 	const operations = new Map<string, Operation>();
 	const stop = new AbortController();
-	let purges: Promise<unknown> = Promise.resolve();
 
-	/** One at a time. What is left when it fails or stops goes on when the hub starts again. */
+	const reportFailedPurge = (account: string): boolean => {
+		try {
+			write.call(store, (tx: SqlTransaction) =>
+				append.call(audit, tx, {
+					id: newId(),
+					at: wall(),
+					action: "account.purge_failed",
+					actor: { kind: "hub", id: null },
+					refs: { account },
+				}),
+			);
+			return true;
+		} catch {
+			return false;
+		}
+	};
+	/** Tries until all is deleted or the hub stops, and goes on when the hub starts again. */
 	const purge = (accountId: string): void => {
-		const work = purges
+		const work = Promise.resolve()
 			.then(async () => {
-				if (!stop.signal.aborted) await ports.disconnect?.(accountId)?.run(accountId, stop.signal);
+				let reported = false;
+				for (let pause = FIRST_PAUSE_MS; !stop.signal.aborted; pause *= 2) {
+					try {
+						await ports.disconnect?.(accountId)?.run(accountId, stop.signal);
+						return;
+					} catch {
+						if (stop.signal.aborted) return;
+						if (!reported) reported = reportFailedPurge(accountId);
+					}
+					pause = Math.min(pause, LONGEST_PAUSE_MS);
+					for (let waited = 0; waited < pause; waited += MAX_WAIT_MS)
+						await clock.after(MAX_WAIT_MS, stop.signal);
+				}
 			})
 			.catch(() => undefined);
-		purges = work;
 		running.add(work);
 		void work.then(() => running.delete(work));
 	};
@@ -237,8 +267,12 @@ export function createAccountApprovals(
 					approvals.set(context, approval);
 					ask(() => port.complete(scope, context));
 					if (!approval.used) refuse("UNAVAILABLE");
-					const stored = accounts.getInTransaction(sql, facts.owner, accountId);
-					if (!stored || jcsSha256(connected(stored.account)) !== facts.statement.digest)
+					const stored = accounts.getInTransaction(sql, facts.owner, accountId)?.account;
+					if (
+						!stored ||
+						stored.status === "disconnecting" ||
+						jcsSha256(connected(stored)) !== facts.statement.digest
+					)
 						refuse("STALE");
 				},
 			};
