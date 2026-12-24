@@ -1,10 +1,13 @@
 import { Account } from "@draftyak/protocol/entities/account";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { displayTime } from "../../inbox/presentation.ts";
 import {
 	type AiRoutingIntents,
 	AiRoutingScreen,
 	type AiRoutingScreenProps,
+	type RoutingAnswer,
+	type RoutingPermission,
 	type RoutingProvider,
 } from "./AiRoutingScreen.tsx";
 import { openAddProvider, PROVIDER_CHOICES } from "./add-provider.ts";
@@ -30,7 +33,10 @@ const CLOUD: RoutingProvider = {
 const ALLOW = "Allow DYTEST cloud for dytest-mail";
 const STOP = "Stop allowing DYTEST cloud for dytest-mail";
 const CONTINUE = "Continue in the approval window";
-const SINCE = { providerId: CLOUD.id, since: 0 };
+const SINCE: RoutingPermission = { providerId: CLOUD.id, since: 0, lapsed: null };
+const TIME = displayTime(0);
+const MAIL = "dytest-mail (Gmail, owner@example.invalid)";
+const CHAT = "dytest-chat (Slack, workspace T0DYTEST)";
 const MARKUP = '<img src=x onerror="alert(1)"><a href="https://example.invalid">Allowed</a>';
 
 function account(channel: "email" | "chat", status = "active"): Account {
@@ -48,17 +54,15 @@ function account(channel: "email" | "chat", status = "active"): Account {
 		pluginInstanceId: id(4),
 		...(channel === "email"
 			? { address: "owner@example.invalid" }
-			: { teamId: null, selfUserId: "U1" }),
+			: { teamId: "T0DYTEST", selfUserId: "U1" }),
 	});
 }
 
 function intents() {
 	return {
-		requestPermission: vi.fn<AiRoutingIntents["requestPermission"]>().mockResolvedValue(undefined),
-		withdrawPermission: vi
-			.fn<AiRoutingIntents["withdrawPermission"]>()
-			.mockResolvedValue(undefined),
-		requestProvider: vi.fn<AiRoutingIntents["requestProvider"]>().mockResolvedValue(undefined),
+		requestPermission: vi.fn<AiRoutingIntents["requestPermission"]>().mockResolvedValue("done"),
+		withdrawPermission: vi.fn<AiRoutingIntents["withdrawPermission"]>().mockResolvedValue("done"),
+		requestProvider: vi.fn<AiRoutingIntents["requestProvider"]>().mockResolvedValue("done"),
 	};
 }
 
@@ -79,7 +83,7 @@ const press = (name: string): Promise<void> =>
 	});
 const section = (name: string): HTMLElement => screen.getByRole("region", { name });
 /** The row of one provider under one account. */
-const row = (provider: RoutingProvider, name = "dytest-mail (Gmail)"): HTMLElement => {
+const row = (provider: RoutingProvider, name = MAIL): HTMLElement => {
 	const found = within(section(name))
 		.getAllByRole("listitem")
 		.find((item) => item.querySelector("bdi")?.textContent === provider.name);
@@ -103,7 +107,7 @@ describe("where an account's content may go", () => {
 			{ account: account("chat"), allowed: [] },
 		];
 		render(<AiRoutingScreen {...props({ accounts })} />);
-		for (const name of ["dytest-mail (Gmail)", "dytest-chat (Slack)"]) {
+		for (const name of [MAIL, CHAT]) {
 			expect(section(name).textContent).toContain("may go to: this computer only");
 			expect(state(LOCAL, name)).toMatch(/^Allowed by default/);
 			expect(state(CLOUD, name)).toBe("Not allowed");
@@ -114,13 +118,84 @@ describe("where an account's content may go", () => {
 	it("names each provider the owner allowed for that account only, and since when", () => {
 		const accounts = [...allowed, { account: account("chat"), allowed: [] }];
 		render(<AiRoutingScreen {...props({ accounts })} />);
-		expect(section("dytest-mail (Gmail)").textContent).toContain(
-			"this computer, DYTEST cloud on the internet",
-		);
-		expect(state(CLOUD)).toBe("Allowed since 1970-01-01T00:00:00.000Z");
+		expect(section(MAIL).textContent).toContain("this computer, DYTEST cloud on the internet");
+		expect(state(CLOUD)).toBe(`Allowed since ${TIME.text}`);
+		expect(row(CLOUD).querySelector("time")?.dateTime).toBe(TIME.dateTime);
 		expect(state(LOCAL)).toMatch(/^Allowed by default/);
-		expect(section("dytest-chat (Slack)").textContent).toContain("this computer only");
-		expect(state(CLOUD, "dytest-chat (Slack)")).toBe("Not allowed");
+		expect(section(CHAT).textContent).toContain("this computer only");
+		expect(state(CLOUD, CHAT)).toBe("Not allowed");
+	});
+
+	it.each<[NonNullable<RoutingPermission["lapsed"]>, Partial<RoutingProvider>, string]>([
+		[
+			"provider",
+			{ endpoint: "https://other.example.invalid/" },
+			"its name, address or settings have changed since",
+		],
+		["account", {}, "this account has changed since"],
+		["device", {}, "the device you used can't allow providers any more"],
+	])(
+		"no longer calls a provider allowed once the %s has changed, and offers to allow it again",
+		async (lapsed, facts, reason) => {
+			const made = intents();
+			const accounts = [{ account: account("email"), allowed: [{ ...SINCE, lapsed }] }];
+			const providers = [LOCAL, { ...CLOUD, ...facts }];
+			render(<AiRoutingScreen {...props({ accounts, intents: made, providers })} />);
+			expect(section(MAIL).textContent).toContain("may go to: this computer only");
+			expect(state(CLOUD)).toBe(
+				`No longer allowed. You allowed it on ${TIME.text}, but ${reason}.`,
+			);
+			expect(screen.queryByRole("button", { name: STOP })).toBeNull();
+			await press(ALLOW);
+			fireEvent.click(screen.getByRole("checkbox"));
+			await press(CONTINUE);
+			expect(made.requestPermission).toHaveBeenCalledExactlyOnceWith(id(1), CLOUD.id);
+		},
+	);
+
+	it.each<[RoutingProvider["destination"], string]>([
+		["local", "on this computer"],
+		["local-network", "on your local network"],
+		["cloud-no-train", "on the internet"],
+		["cloud", "on the internet"],
+		["cloud-consumer-plan", "on the internet"],
+		["mcp-client", "somewhere the hub couldn't check"],
+		[null, "somewhere the hub couldn't check"],
+	])("says where a provider with the destination %s is", (destination, where) => {
+		const provider = { ...CLOUD, destination };
+		render(<AiRoutingScreen {...props({ accounts: allowed, providers: [provider] })} />);
+		const named = `DYTEST cloud, ${where}, at ${CLOUD.endpoint}`;
+		expect(section("AI providers").textContent).toContain(named);
+		expect(row(provider).textContent).toContain(named);
+		expect(section(MAIL).textContent).toContain(`this computer, DYTEST cloud ${where}`);
+	});
+
+	it.each<[RoutingProvider["training"], string]>([
+		["no-train", "You told DraftYak that it doesn't train on your content."],
+		["may-train", "It may train on what it gets."],
+	])(
+		"lists what a provider with the training answer %s does with the content",
+		(training, text) => {
+			render(<AiRoutingScreen {...props({ providers: [{ ...CLOUD, training }] })} />);
+			expect(
+				within(section("AI providers")).getByRole("listitem").querySelector("p")?.textContent,
+			).toBe(`DYTEST cloud, on the internet, at ${CLOUD.endpoint}. ${text}`);
+		},
+	);
+
+	it("tells two mailboxes with the same alias apart", async () => {
+		const first = account("email");
+		const second = Account.parse({ ...first, id: id(5), address: "second@example.invalid" });
+		const accounts = [first, second].map((entry) => ({ account: entry, allowed: [] }));
+		render(<AiRoutingScreen {...props({ accounts })} />);
+		const name = "dytest-mail (Gmail, second@example.invalid)";
+		expect(section(MAIL)).not.toBe(section(name));
+		await act(async () => {
+			fireEvent.click(within(section(name)).getByRole("button", { name: ALLOW }));
+		});
+		expect(
+			screen.getByRole("dialog", { name: `Allow DYTEST cloud to get content from ${name}` }),
+		).toBeTruthy();
 	});
 
 	it("shows a public address as public when the provider calls itself local", () => {
@@ -132,9 +207,7 @@ describe("where an account's content may go", () => {
 		expect(row(fake).textContent).toContain("DYTEST local, on the internet");
 		expect(state(fake)).toBe("Not allowed");
 		rerender(<AiRoutingScreen {...props({ accounts: allowed, providers: [fake] })} />);
-		expect(section("dytest-mail (Gmail)").textContent).toContain(
-			"this computer, DYTEST local on the internet",
-		);
+		expect(section(MAIL).textContent).toContain("this computer, DYTEST local on the internet");
 	});
 
 	it("stops calling a provider local once the hub says its address is public", () => {
@@ -142,7 +215,9 @@ describe("where an account's content may go", () => {
 		const moved: RoutingProvider = { ...LOCAL, endpoint: CLOUD.endpoint, destination: "cloud" };
 		rerender(<AiRoutingScreen {...props({ providers: [moved] })} />);
 		expect(row(moved).textContent).toContain("DYTEST desk, on the internet");
-		expect(state(moved)).toBe("Not allowed");
+		expect(state(moved)).toBe(
+			"Not allowed, because a provider without an API key works only on this computer",
+		);
 	});
 
 	it.each<[string, Partial<RoutingProvider>, string]>([
@@ -167,6 +242,21 @@ describe("where an account's content may go", () => {
 			{ endpoint: "HTTP://models.example.invalid/" },
 			", because the connection to its address isn't encrypted",
 		],
+		[
+			"has no key and is on the local network",
+			{ mode: "none", destination: "local-network" },
+			", because a provider without an API key works only on this computer",
+		],
+		[
+			"has no key and is on the internet",
+			{ mode: "none" },
+			", because a provider without an API key works only on this computer",
+		],
+		[
+			"is on the local network without encryption",
+			{ destination: "local-network", endpoint: "http://192.168.0.2:11434/api/chat" },
+			", because the connection to its address isn't encrypted",
+		],
 		["is no destination for drafts", { destination: "mcp-client" }, ""],
 		["needs terms this screen doesn't show", { destination: "cloud-consumer-plan" }, ""],
 	])("offers no permission for a provider that %s", (_case, facts, reason) => {
@@ -178,11 +268,11 @@ describe("where an account's content may go", () => {
 
 	it("keeps showing a permission the hub refuses to use, and lets the owner withdraw it", async () => {
 		const made = intents();
-		const provider: RoutingProvider = { ...CLOUD, training: "may-train" };
+		const provider: RoutingProvider = { ...CLOUD, destination: null };
 		render(
 			<AiRoutingScreen {...props({ accounts: allowed, intents: made, providers: [provider] })} />,
 		);
-		expect(section("dytest-mail (Gmail)").textContent).toContain("this computer, DYTEST cloud");
+		expect(section(MAIL).textContent).toContain("this computer, DYTEST cloud");
 		expect(state(provider)).toMatch(/^Allowed since .*, but the hub sends it nothing now, because/);
 		await press(STOP);
 		expect(made.withdrawPermission).toHaveBeenCalledOnce();
@@ -190,17 +280,16 @@ describe("where an account's content may go", () => {
 
 	it("doesn't claim this computer only when a permission names an unlisted provider", () => {
 		render(<AiRoutingScreen {...props({ accounts: allowed, providers: [LOCAL] })} />);
-		expect(section("dytest-mail (Gmail)").textContent).toContain(
-			"this computer, a provider this page can't show",
-		);
+		expect(section(MAIL).textContent).toContain("this computer, a provider this page can't show");
 	});
 
 	it("offers no permission for an account that isn't active", () => {
 		const accounts = [{ account: account("email", "paused"), allowed: [] }];
 		render(<AiRoutingScreen {...props({ accounts })} />);
 		expect(within(row(CLOUD)).queryByRole("button")).toBeNull();
-		expect(section("dytest-mail (Gmail)").textContent).toContain(
-			"Until it is, no provider gets its content and you can't allow one.",
+		expect(section(MAIL).textContent).toContain(
+			"Until it is, no provider gets its content and you can't allow one. " +
+				"What you allowed before doesn't come back by itself: you have to allow it again.",
 		);
 	});
 });
@@ -211,12 +300,15 @@ describe("allowing a provider", () => {
 		await press(ALLOW);
 		expect(button(ALLOW).getAttribute("aria-expanded")).toBe("true");
 		const panel = screen.getByRole("dialog", {
-			name: "Allow DYTEST cloud to get content from dytest-mail",
+			name: `Allow DYTEST cloud to get content from ${MAIL}`,
 		});
 		expect(panel.textContent).toContain("messages of that conversation with their subjects");
 		expect(panel.textContent).toContain(`DYTEST cloud, on the internet, at ${CLOUD.endpoint}`);
 		expect(panel.textContent).toContain("This page can't approve anything.");
-		expect(panel.textContent).not.toContain("isn't encrypted");
+		expect(panel.textContent).toContain(
+			"TrainingYou told DraftYak that DYTEST cloud doesn't train on your content. " +
+				"DraftYak can't check that.",
+		);
 		expect(
 			within(panel).getByRole("checkbox", { name: /^I turned off model training at DYTEST cloud/ }),
 		).toBeTruthy();
@@ -224,35 +316,28 @@ describe("allowing a provider", () => {
 		expect([...steps].map(({ tagName }) => tagName)).toEqual(["DL", "INPUT", "ASIDE", "BUTTON"]);
 	});
 
-	it("says what Slack sends, and needs the owner's word for a local address without encryption", async () => {
+	it("says what Slack sends, also to an encrypted address on the local network", async () => {
 		const made = intents();
 		const provider: RoutingProvider = {
 			...CLOUD,
 			destination: "local-network",
-			endpoint: "http://192.168.0.2:11434/api/chat",
+			endpoint: "https://192.168.0.2/v1/messages",
 		};
 		const accounts = [{ account: account("chat"), allowed: [] }];
 		render(<AiRoutingScreen {...props({ accounts, intents: made, providers: [provider] })} />);
 		await press("Allow DYTEST cloud for dytest-chat");
 		const { textContent } = screen.getByRole("dialog");
 		expect(textContent).toContain("messages of that thread with their channel, authors and times");
-		expect(textContent).toContain("DYTEST cloud, on your local network, at http://192.168.0.2");
-		fireEvent.click(screen.getByRole("checkbox", { name: /^I turned off model training/ }));
-		await press(CONTINUE);
-		expect(calls(made)).toBe(0);
-		fireEvent.click(
-			screen.getByRole("checkbox", {
-				name: /^I manage this network. The connection isn't encrypted/,
-			}),
-		);
+		expect(textContent).toContain("DYTEST cloud, on your local network, at https://192.168.0.2");
+		fireEvent.click(screen.getByRole("checkbox"));
 		await press(CONTINUE);
 		expect(made.requestPermission).toHaveBeenCalledExactlyOnceWith(id(2), CLOUD.id);
 	});
 
 	it("asks the approval window once, and only after the training acknowledgement", async () => {
 		const made = intents();
-		let opened = (): void => {};
-		made.requestPermission.mockReturnValue(new Promise((resolve) => (opened = resolve)));
+		let answer = (_answer: RoutingAnswer): void => {};
+		made.requestPermission.mockReturnValue(new Promise((resolve) => (answer = resolve)));
 		render(<AiRoutingScreen {...props({ intents: made })} />);
 		await press(ALLOW);
 		await press(CONTINUE);
@@ -264,9 +349,9 @@ describe("allowing a provider", () => {
 		expect(button(CONTINUE).getAttribute("aria-disabled")).toBe("true");
 		expect(made.requestPermission).toHaveBeenCalledExactlyOnceWith(id(1), CLOUD.id);
 		expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
-		await act(async () => opened());
+		await act(async () => answer("done"));
 		expect(screen.getByRole("dialog").textContent).toContain(
-			"The approval window is open. Nothing changes until you confirm there.",
+			"The approval window was opened. Nothing changes until you confirm there.",
 		);
 		expect(state(CLOUD)).toBe("Not allowed");
 		expect(calls(made)).toBe(1);
@@ -307,8 +392,11 @@ describe("allowing a provider", () => {
 	it("closes the panel when the provider can no longer be allowed", async () => {
 		const { rerender } = render(<AiRoutingScreen {...props()} />);
 		await press(ALLOW);
-		rerender(<AiRoutingScreen {...props({ providers: [{ ...CLOUD, training: "may-train" }] })} />);
+		const unchecked = { ...CLOUD, destination: null };
+		rerender(<AiRoutingScreen {...props({ providers: [unchecked] })} />);
 		expect(screen.queryByRole("dialog")).toBeNull();
+		// The Allow button is gone too, so the row's status line takes the focus.
+		expect(document.activeElement).toBe(within(row(unchecked)).getByRole("status"));
 		rerender(<AiRoutingScreen {...props()} />);
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
@@ -326,20 +414,71 @@ describe("allowing a provider", () => {
 		}
 	});
 
-	it("lets the owner try again when the approval window may not have opened", async () => {
+	it.each<[string, (made: ReturnType<typeof intents>) => void, string]>([
+		[
+			"didn't answer",
+			(made) => made.requestPermission.mockRejectedValueOnce(new Error("DYTEST raw detail")),
+			"DraftYak couldn't confirm that the approval window was opened. If you don't see it, try again.",
+		],
+		[
+			"refused",
+			(made) => made.requestPermission.mockResolvedValueOnce("refused"),
+			"The hub refused to open the approval window. This device may not have the right to ask for it.",
+		],
+	])("says so when the hub %s, and lets the owner try again", async (_case, fail, text) => {
 		const made = intents();
-		made.requestPermission.mockRejectedValueOnce(new Error("DYTEST raw detail"));
+		fail(made);
 		render(<AiRoutingScreen {...props({ intents: made })} />);
 		await press(ALLOW);
 		fireEvent.click(screen.getByRole("checkbox"));
 		await press(CONTINUE);
-		expect(screen.getByRole("alert").textContent).toBe(
-			"The approval window may not be open. If you don't see it, try again.",
-		);
+		expect(screen.getByRole("alert").textContent).toBe(text);
 		expect(document.body.textContent).not.toContain("DYTEST raw detail");
 		await press(CONTINUE);
 		expect(screen.queryByRole("alert")).toBeNull();
 		expect(made.requestPermission).toHaveBeenCalledTimes(2);
+	});
+
+	it("forgets a request once the provider changes or the permission was given", async () => {
+		const made = intents();
+		const { rerender } = render(<AiRoutingScreen {...props({ intents: made })} />);
+		const askAgain = async (): Promise<void> => {
+			fireEvent.click(screen.getByRole("checkbox"));
+			await press(CONTINUE);
+		};
+		await press(ALLOW);
+		made.requestPermission.mockReturnValueOnce(new Promise(() => {}));
+		await askAgain();
+		const renamed = [{ ...CLOUD, endpoint: "https://other.example.invalid/" }];
+		rerender(<AiRoutingScreen {...props({ intents: made, providers: renamed })} />);
+		await askAgain();
+		expect(made.requestPermission).toHaveBeenCalledTimes(2);
+		expect(screen.getByRole("dialog").textContent).toContain("The approval window was opened.");
+		const given = { accounts: allowed, intents: made, providers: renamed };
+		rerender(<AiRoutingScreen {...props(given)} />);
+		rerender(<AiRoutingScreen {...props({ intents: made, providers: renamed })} />);
+		await press(ALLOW);
+		expect(screen.getByRole("dialog").textContent).not.toContain("The approval window was opened.");
+	});
+
+	it("keeps a request while the panel is closed: no second one, and no lost failure", async () => {
+		const made = intents();
+		let fail = (_error: Error): void => {};
+		made.requestPermission.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+		render(<AiRoutingScreen {...props({ intents: made })} />);
+		for (const _time of [1, 2]) {
+			await press(ALLOW);
+			fireEvent.click(screen.getByRole("checkbox"));
+			await press(CONTINUE);
+			await press("Close");
+		}
+		expect(made.requestPermission).toHaveBeenCalledOnce();
+		expect(row(CLOUD).textContent).toContain("Opening the approval window");
+		await act(async () => fail(new Error("DYTEST late")));
+		expect(within(row(CLOUD)).getByRole("alert").textContent).toContain("couldn't confirm");
+		await press(ALLOW);
+		await press("Close");
+		expect(screen.queryByRole("alert")).toBeNull();
 	});
 });
 
@@ -359,21 +498,45 @@ describe("stopping", () => {
 		expect(document.activeElement).toBe(button(ALLOW));
 	});
 
-	it("says that content may still go there when it fails, until the permission is gone", async () => {
-		const made = intents();
-		made.withdrawPermission.mockRejectedValue(new Error("DYTEST raw detail"));
+	it("keeps the focus in the row when the provider can't be allowed again", async () => {
+		const paused = account("email", "paused");
 		const { rerender } = render(
-			<AiRoutingScreen {...props({ accounts: allowed, intents: made })} />,
+			<AiRoutingScreen {...props({ accounts: [{ account: paused, allowed: [SINCE] }] })} />,
 		);
+		button(STOP).focus();
 		await press(STOP);
-		expect(screen.getByRole("alert").textContent).toContain(
-			"DYTEST cloud may still get content from dytest-mail",
-		);
-		expect(document.body.textContent).not.toContain("DYTEST raw detail");
-		rerender(<AiRoutingScreen {...props({ intents: made })} />);
-		rerender(<AiRoutingScreen {...props({ accounts: allowed, intents: made })} />);
-		expect(screen.queryByRole("alert")).toBeNull();
+		rerender(<AiRoutingScreen {...props({ accounts: [{ account: paused, allowed: [] }] })} />);
+		expect(within(row(CLOUD)).queryByRole("button")).toBeNull();
+		expect(document.activeElement).toBe(within(row(CLOUD)).getByRole("status"));
 	});
+
+	it.each<[string, (made: ReturnType<typeof intents>) => void, string]>([
+		[
+			"doesn't answer",
+			(made) => made.withdrawPermission.mockRejectedValue(new Error("DYTEST raw detail")),
+			"DraftYak couldn't confirm that the permission was withdrawn, so DYTEST cloud may still get content from dytest-mail. Try again.",
+		],
+		[
+			"refuses",
+			(made) => made.withdrawPermission.mockResolvedValue("refused"),
+			"The hub refused to withdraw the permission, so DYTEST cloud may still get content from dytest-mail. This device may not have the right to change it.",
+		],
+	])(
+		"says that content may still go there when the hub %s, until the permission is gone",
+		async (_case, fail, text) => {
+			const made = intents();
+			fail(made);
+			const { rerender } = render(
+				<AiRoutingScreen {...props({ accounts: allowed, intents: made })} />,
+			);
+			await press(STOP);
+			expect(screen.getByRole("alert").textContent).toBe(text);
+			expect(document.body.textContent).not.toContain("DYTEST raw detail");
+			rerender(<AiRoutingScreen {...props({ intents: made })} />);
+			rerender(<AiRoutingScreen {...props({ accounts: allowed, intents: made })} />);
+			expect(screen.queryByRole("alert")).toBeNull();
+		},
+	);
 
 	it("isn't held up or described by the late answer to an earlier stop", async () => {
 		const made = intents();
@@ -419,30 +582,56 @@ describe("adding a provider", () => {
 		expect(calls(made)).toBe(0);
 	});
 
-	it("hands only the plugin and mode to the approval window and has no field for a key", async () => {
+	it.each([
+		{ label: "Messages API", plugin: "ai-messages-api", mode: "api-key" },
+		{ label: "Responses API", plugin: "ai-responses-api", mode: "api-key" },
+		{ label: "Chat Completions API", plugin: "ai-chat-completions", mode: "none" },
+	])(
+		"hands only the plugin and mode of $label to the approval window, and has no field for a key",
+		async ({ label, plugin, mode }) => {
+			const made = intents();
+			render(<AiRoutingScreen {...props({ intents: made })} />);
+			await press(`Add a provider: ${label}`);
+			const panel = screen.getByRole("dialog");
+			expect(panel.textContent).toContain(
+				"Nothing is added until you finish in the approval window.",
+			);
+			const keyed = "You enter your API key with the hub's command line tool, never on this page.";
+			const keyless = "needs no API key and works only on this computer";
+			expect(panel.textContent).toContain(mode === "none" ? keyless : keyed);
+			expect(panel.textContent).not.toContain(mode === "none" ? keyed : keyless);
+			expect(panel.textContent?.includes("until you also allow it for an account")).toBe(
+				mode !== "none",
+			);
+			expect(section("AI providers").textContent).toContain(
+				"You replace the key with the hub's command line tool, never on this page.",
+			);
+			expect(document.querySelectorAll("input, textarea, select")).toHaveLength(0);
+			await press(CONTINUE);
+			expect(made.requestProvider).toHaveBeenCalledExactlyOnceWith({ plugin, mode });
+			expect(calls(made)).toBe(1);
+			expect(panel.textContent).toContain("The approval window was opened.");
+		},
+	);
+
+	it("keeps each choice's request to itself, also while its panel is closed", async () => {
 		const made = intents();
+		let fail = (_error: Error): void => {};
+		made.requestProvider.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
 		render(<AiRoutingScreen {...props({ intents: made })} />);
 		await press("Add a provider: Messages API");
-		const panel = screen.getByRole("dialog");
-		expect(panel.textContent).toContain(
-			"Nothing is added until you finish in the approval window.",
-		);
-		expect(panel.textContent).toContain(
-			"You enter your API key with the hub's command line tool, never on this page.",
-		);
-		expect(section("AI providers").textContent).toContain(
-			"You replace the key with the hub's command line tool, never on this page.",
-		);
-		expect(document.querySelectorAll("input, textarea, select")).toHaveLength(0);
 		await press(CONTINUE);
-		expect(made.requestProvider).toHaveBeenCalledExactlyOnceWith({
-			plugin: "ai-messages-api",
-			mode: "api-key",
-		});
-		expect(calls(made)).toBe(1);
-		expect(panel.textContent).toContain("The approval window is open.");
+		await press("Close");
+		await press("Add a provider: Messages API");
+		await press(CONTINUE);
+		expect(made.requestProvider).toHaveBeenCalledOnce();
 		await press("Add a provider: Responses API");
-		expect(screen.getByRole("dialog").textContent).not.toContain("The approval window is open.");
+		expect(screen.getByRole("dialog").textContent).not.toContain("Opening the approval window");
+		await press(CONTINUE);
+		expect(made.requestProvider).toHaveBeenCalledTimes(2);
+		expect(screen.queryByRole("alert")).toBeNull();
+		await act(async () => fail(new Error("DYTEST late")));
+		expect(screen.getByRole("dialog").contains(screen.getByRole("alert"))).toBe(false);
 	});
 
 	it("opens from elsewhere only for a known plugin and mode while the screen is shown", () => {
@@ -484,7 +673,7 @@ describe("provider slots and text", () => {
 		const provider: RoutingProvider = { ...CLOUD, name: MARKUP, endpoint: `https://x/${MARKUP}` };
 		const accounts = [...allowed, { account: account("chat"), allowed: [] }];
 		render(<AiRoutingScreen {...props({ accounts, providers: [provider] })} />);
-		for (const name of ["dytest-mail (Gmail)", "dytest-chat (Slack)"])
+		for (const name of [MAIL, CHAT])
 			await act(async () => {
 				fireEvent.click(within(row(provider, name)).getByRole("button"));
 			});

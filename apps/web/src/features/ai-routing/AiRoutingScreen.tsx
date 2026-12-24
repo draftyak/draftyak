@@ -4,6 +4,8 @@ import type { TrainingPosture } from "@draftyak/protocol/entities/tool";
 import {
 	type ReactElement,
 	type ReactNode,
+	type RefObject,
+	useCallback,
 	useEffect,
 	useId,
 	useLayoutEffect,
@@ -36,6 +38,11 @@ export interface RoutingProvider {
 export interface RoutingPermission {
 	readonly providerId: string;
 	readonly since: number;
+	/**
+	 * What changed since, if the hub no longer accepts the permission; null while it does. The hub ties
+	 * it to the provider, the account and the approving device exactly as they were.
+	 */
+	readonly lapsed: "provider" | "account" | "device" | null;
 }
 
 export interface RoutingAccount {
@@ -43,17 +50,19 @@ export interface RoutingAccount {
 	readonly allowed: readonly RoutingPermission[];
 }
 
+export type RoutingAnswer = "done" | "refused";
+
 /**
- * The host owns these calls. Each rejects if the hub refused or didn't answer in time. Ids only: the
- * hub and the approval window look up everything else.
+ * The host owns these calls. Each resolves with the hub's answer and rejects if none came in time.
+ * Ids only: the hub and the approval window look up everything else.
  */
 export interface AiRoutingIntents {
-	/** Resolves once the approval window is open; only the owner's PIN there allows the provider. */
-	requestPermission(accountId: string, providerId: string): Promise<void>;
-	/** Needs no approval. Resolves once the props show the result. */
-	withdrawPermission(accountId: string, providerId: string): Promise<void>;
-	/** Resolves once the approval window is open; the provider exists only after the owner finishes. */
-	requestProvider(request: AddProviderRequest): Promise<void>;
+	/** Done once the approval window was opened; only the owner's PIN there allows the provider. */
+	requestPermission(accountId: string, providerId: string): Promise<RoutingAnswer>;
+	/** Needs no approval. Done once the props show the result. */
+	withdrawPermission(accountId: string, providerId: string): Promise<RoutingAnswer>;
+	/** Done once the approval window was opened; the provider exists only after the owner finishes. */
+	requestProvider(request: AddProviderRequest): Promise<RoutingAnswer>;
 }
 
 export interface AiRoutingScreenProps {
@@ -86,16 +95,30 @@ const SENT: Readonly<Record<Account["channel"], string>> = {
 		"instruction, style notes and signature. Files aren't sent.",
 };
 
-const encrypted = ({ endpoint }: RoutingProvider): boolean => endpoint.startsWith("https:");
+const LAPSED: Readonly<Record<NonNullable<RoutingPermission["lapsed"]>, string>> = {
+	provider: "its name, address or settings have changed since",
+	account: "this account has changed since",
+	device: "the device you used can't allow providers any more",
+};
 
 /** Why the hub sends this provider nothing, whatever the owner allowed. */
-function refusal(provider: RoutingProvider): string | null {
-	const { destination, training } = provider;
+function refusal({ destination, endpoint, mode, training }: RoutingProvider): string | null {
 	if (training !== "no-train") return "it may train on your content";
 	if (destination === null) return "the hub couldn't check its address";
-	if (destination.startsWith("cloud") && !encrypted(provider))
-		return "the connection to its address isn't encrypted";
-	return null;
+	if (destination === "local") return null;
+	if (mode === "none") return "a provider without an API key works only on this computer";
+	return endpoint.startsWith("https:") ? null : "the connection to its address isn't encrypted";
+}
+
+/** Two accounts can have the same alias, so the mailbox or workspace is named too. */
+const accountTitle = (account: Account): string =>
+	account.channel === "email"
+		? `${account.alias} (Gmail, ${account.address})`
+		: `${account.alias} (Slack${account.teamId === null ? "" : `, workspace ${account.teamId}`})`;
+
+function Time({ at }: { readonly at: number }): ReactElement {
+	const { text, dateTime } = displayTime(at);
+	return <time dateTime={dateTime ?? undefined}>{text}</time>;
 }
 
 const place = ({ destination }: RoutingProvider): string =>
@@ -123,11 +146,11 @@ interface PanelProps {
 
 interface Sent<Value> {
 	readonly value: Value;
-	readonly status: "pending" | "accepted" | "failed";
+	readonly status: "pending" | RoutingAnswer | "unanswered";
 }
 
 /** Delivers one owner action at a time and keeps the raw error off the screen. */
-function useOwnerAction<Value>(deliver: (value: Value) => Promise<void>) {
+function useOwnerAction<Value>(deliver: (value: Value) => Promise<RoutingAnswer>) {
 	const [sent, setSent] = useState<Sent<Value> | null>(null);
 	const pending = useRef(false);
 	useLayoutEffect(() => {
@@ -138,11 +161,11 @@ function useOwnerAction<Value>(deliver: (value: Value) => Promise<void>) {
 		pending.current = true;
 		const action: Sent<Value> = { value, status: "pending" };
 		setSent(action);
-		let status: Sent<Value>["status"] = "accepted";
+		let status: Sent<Value>["status"];
 		try {
-			await deliver(value);
+			status = await deliver(value);
 		} catch {
-			status = "failed";
+			status = "unanswered";
 		}
 		// The props can show the result first; the answer no longer counts then.
 		setSent((now) => (now === action ? { value, status } : now));
@@ -150,21 +173,27 @@ function useOwnerAction<Value>(deliver: (value: Value) => Promise<void>) {
 	return [sent, send, setSent] as const;
 }
 
-/** Takes the focus while it is open and gives it back to the opener. */
+/** Takes the focus while it is open and gives it back to the opener, or to the heir without one. */
 function Panel({
 	title,
 	opener,
+	heir,
 	close,
 	children,
-}: PanelProps & { readonly title: ReactNode; readonly children: ReactNode }): ReactElement {
+}: PanelProps & {
+	readonly title: ReactNode;
+	readonly heir?: RefObject<HTMLElement | null>;
+	readonly children: ReactNode;
+}): ReactElement {
 	const id = useId();
 	const heading = useRef<HTMLHeadingElement>(null);
 	useEffect(() => {
 		heading.current?.focus();
 		return () => {
-			if (document.activeElement === document.body) opener?.focus();
+			if (document.activeElement !== document.body) return;
+			(opener?.isConnected ? opener : heir?.current)?.focus();
 		};
-	}, [opener]);
+	}, [opener, heir]);
 	return (
 		<dialog
 			open
@@ -181,21 +210,53 @@ function Panel({
 	);
 }
 
+interface Asked {
+	/** The last request for the approval window. It outlives the panel, so its answer isn't lost. */
+	readonly asked: Sent<unknown> | null;
+}
+
+function RequestState({ asked }: Asked): ReactElement {
+	return (
+		<>
+			<p role="status">
+				{asked?.status === "pending"
+					? "Opening the approval window"
+					: asked?.status === "done"
+						? "The approval window was opened. Nothing changes until you confirm there."
+						: ""}
+			</p>
+			{asked?.status === "refused" && (
+				<p role="alert">
+					The hub refused to open the approval window. This device may not have the right to ask for
+					it.
+				</p>
+			)}
+			{asked?.status === "unanswered" && (
+				<p role="alert">
+					DraftYak couldn't confirm that the approval window was opened. If you don't see it, try
+					again.
+				</p>
+			)}
+		</>
+	);
+}
+
 /** The only way on from this screen, always behind the reliability notice. */
 function ApprovalStep({
-	request,
+	asked,
+	ask,
 	close,
 	children,
-}: Pick<PanelProps, "close"> & {
-	readonly request: () => Promise<void>;
-	readonly children?: ReactNode;
-}): ReactElement {
-	const [sent, send] = useOwnerAction<void>(request);
+}: Asked &
+	Pick<PanelProps, "close"> & {
+		readonly ask: () => void;
+		readonly children?: ReactNode;
+	}): ReactElement {
 	return (
 		<form
 			onSubmit={(event) => {
 				event.preventDefault();
-				void send();
+				ask();
 			}}
 		>
 			{children}
@@ -204,22 +265,13 @@ function ApprovalStep({
 				This page can't approve anything. You confirm with your PIN in the approval window, and
 				nothing changes before that.
 			</p>
-			<button type="submit" aria-disabled={sent?.status === "pending"}>
+			<button type="submit" aria-disabled={asked?.status === "pending"}>
 				Continue in the approval window
 			</button>
 			<button type="button" onClick={close}>
-				{sent === null ? "Cancel" : "Close"}
+				{asked === null ? "Cancel" : "Close"}
 			</button>
-			<p role="status">
-				{sent?.status === "pending"
-					? "Opening the approval window"
-					: sent?.status === "accepted"
-						? "The approval window is open. Nothing changes until you confirm there."
-						: ""}
-			</p>
-			{sent?.status === "failed" && (
-				<p role="alert">The approval window may not be open. If you don't see it, try again.</p>
-			)}
+			<RequestState asked={asked} />
 		</form>
 	);
 }
@@ -228,18 +280,26 @@ function Permission({
 	account,
 	provider,
 	opener,
+	heir,
 	close,
-	intents,
-}: RouteProps & PanelProps): ReactElement {
+	asked,
+	ask,
+}: Omit<RouteProps, "intents"> &
+	PanelProps &
+	Asked & {
+		readonly heir: RefObject<HTMLElement | null>;
+		readonly ask: () => void;
+	}): ReactElement {
 	const name = <bdi>{provider.name}</bdi>;
 	return (
 		<Panel
 			title={
 				<>
-					Allow {name} to get content from {account.alias}
+					Allow {name} to get content from {accountTitle(account)}
 				</>
 			}
 			opener={opener}
+			heir={heir}
 			close={close}
 		>
 			<dl>
@@ -255,20 +315,11 @@ function Permission({
 				</dd>
 			</dl>
 			<p>You can stop at any time, but that doesn't take back what was already sent.</p>
-			<ApprovalStep
-				request={() => intents.requestPermission(account.id, provider.id)}
-				close={close}
-			>
+			<ApprovalStep asked={asked} ask={ask} close={close}>
 				<label>
 					<input type="checkbox" required /> I turned off model training at {name}, and its policy
 					forbids training on this content.
 				</label>
-				{!encrypted(provider) && (
-					<label>
-						<input type="checkbox" required /> I manage this network. The connection isn't
-						encrypted, so others on the network could read the content.
-					</label>
-				)}
 			</ApprovalStep>
 		</Panel>
 	);
@@ -277,44 +328,65 @@ function Permission({
 function ProviderRoute({
 	account,
 	provider,
-	since,
+	permission,
 	intents,
 }: RouteProps & {
-	/** When the owner allowed it, if they did. */
-	readonly since: number | undefined;
+	readonly permission: RoutingPermission | undefined;
 }): ReactElement {
 	const [opener, setOpener] = useState<HTMLElement | null>(null);
 	const [sent, send, setSent] = useOwnerAction<number>(() =>
 		intents.withdrawPermission(account.id, provider.id),
 	);
+	const [asked, ask, setAsked] = useOwnerAction<string>(() =>
+		intents.requestPermission(account.id, provider.id),
+	);
+	const status = useRef<HTMLParagraphElement>(null);
+	const passFocusOn = useCallback(
+		(button: HTMLButtonElement) => () => {
+			if (document.activeElement === button) status.current?.focus();
+		},
+		[],
+	);
+	/** When the owner allowed it, if that still counts. */
+	const since = permission?.lapsed === null ? permission.since : undefined;
 	const refused = refusal(provider);
 	const allowable =
 		since === undefined &&
 		refused === null &&
 		account.status === "active" &&
 		ALLOWABLE.includes(provider.destination);
-	// An open panel or a withdrawal must not outlive the state it was about.
+	const facts = JSON.stringify(provider);
+	// An open panel, a request or a withdrawal must not outlive the state it was about.
 	if (opener !== null && !allowable) setOpener(null);
+	if (asked !== null && (asked.value !== facts || !allowable)) setAsked(null);
 	if (sent !== null && sent.value !== since) setSent(null);
-	const allowedAt = displayTime(since ?? null);
+	const close = (): void => {
+		setOpener(null);
+		if (asked?.status !== "pending") setAsked(null);
+	};
 	const name = <bdi>{provider.name}</bdi>;
 	return (
 		<li>
 			<p>
 				<Whereabouts provider={provider} />
 			</p>
-			<p role="status">
+			<p role="status" ref={status} tabIndex={-1}>
 				{sent?.status === "pending" ? (
 					"Withdrawing the permission"
 				) : since !== undefined ? (
 					<>
-						Allowed since <time dateTime={allowedAt.dateTime ?? undefined}>{allowedAt.text}</time>
+						Allowed since <Time at={since} />
 						{refused !== null && `, but the hub sends it nothing now, because ${refused}`}
 					</>
 				) : refused !== null ? (
 					`Not allowed, because ${refused}`
 				) : provider.destination === "local" ? (
 					"Allowed by default, because it runs on this computer"
+				) : permission?.lapsed ? (
+					<>
+						No longer allowed. You allowed it on <Time at={permission.since} />, but{" "}
+						{LAPSED[permission.lapsed]}.
+					</>
 				) : (
 					"Not allowed"
 				)}
@@ -322,32 +394,44 @@ function ProviderRoute({
 			{(allowable || since !== undefined) && (
 				<button
 					type="button"
+					ref={passFocusOn}
 					aria-disabled={sent?.status === "pending"}
 					aria-expanded={allowable ? opener !== null : undefined}
 					onClick={(event) => {
 						if (since !== undefined) void send(since);
-						else setOpener(opener === null ? event.currentTarget : null);
+						else if (opener === null) setOpener(event.currentTarget);
+						else close();
 					}}
 				>
 					{allowable ? "Allow" : "Stop allowing"} {name} for {account.alias}
 				</button>
 			)}
-			{sent?.status === "failed" && (
+			{sent?.status === "refused" && (
 				<p role="alert">
-					The permission wasn't withdrawn, so {name} may still get content from {account.alias}. Try
-					again.
+					The hub refused to withdraw the permission, so {name} may still get content from{" "}
+					{account.alias}. This device may not have the right to change it.
 				</p>
 			)}
-			{opener !== null && (
+			{sent?.status === "unanswered" && (
+				<p role="alert">
+					DraftYak couldn't confirm that the permission was withdrawn, so {name} may still get
+					content from {account.alias}. Try again.
+				</p>
+			)}
+			{opener !== null ? (
 				<Permission
 					// Changed facts need a new acknowledgement.
-					key={JSON.stringify(provider)}
+					key={facts}
 					account={account}
 					provider={provider}
 					opener={opener}
-					close={() => setOpener(null)}
-					intents={intents}
+					heir={status}
+					close={close}
+					asked={asked}
+					ask={() => void ask(facts)}
 				/>
+			) : (
+				asked !== null && asked.status !== "done" && <RequestState asked={asked} />
 			)}
 		</li>
 	);
@@ -361,15 +445,14 @@ function AccountRoutes({
 	readonly entry: RoutingAccount;
 }): ReactElement {
 	const id = useId();
+	const counting = allowed.filter(({ lapsed }) => lapsed === null);
 	return (
 		<section aria-labelledby={id}>
-			<h3 id={id}>
-				{account.alias} ({account.channel === "email" ? "Gmail" : "Slack"})
-			</h3>
+			<h3 id={id}>{accountTitle(account)}</h3>
 			<p>
 				Its content may go to: this computer
-				{allowed.length === 0 && " only"}
-				{allowed.map(({ providerId }) => {
+				{counting.length === 0 && " only"}
+				{counting.map(({ providerId }) => {
 					const provider = providers.find((known) => known.id === providerId);
 					return (
 						<span key={providerId}>
@@ -388,7 +471,7 @@ function AccountRoutes({
 			{account.status !== "active" && (
 				<p>
 					This account isn't active. Until it is, no provider gets its content and you can't allow
-					one.
+					one. What you allowed before doesn't come back by itself: you have to allow it again.
 				</p>
 			)}
 			<ul>
@@ -397,7 +480,7 @@ function AccountRoutes({
 						key={provider.id}
 						account={account}
 						provider={provider}
-						since={allowed.find(({ providerId }) => providerId === provider.id)?.since}
+						permission={allowed.find(({ providerId }) => providerId === provider.id)}
 						intents={intents}
 					/>
 				))}
@@ -406,15 +489,71 @@ function AccountRoutes({
 	);
 }
 
+interface Adding {
+	readonly choice: ProviderChoice;
+	readonly opener: HTMLElement | null;
+}
+
+function AddProvider({
+	choice,
+	adding,
+	close,
+	intents,
+}: Pick<AiRoutingScreenProps, "intents"> & {
+	readonly choice: ProviderChoice;
+	/** Set while this choice's panel is open. */
+	readonly adding: Adding | null;
+	readonly close: () => void;
+}): ReactElement {
+	const { label, mode, plugin } = choice;
+	const [asked, ask, setAsked] = useOwnerAction<null>(() =>
+		intents.requestProvider({ plugin, mode }),
+	);
+	const leave = (): void => {
+		close();
+		if (asked?.status !== "pending") setAsked(null);
+	};
+	return (
+		<div>
+			<button
+				type="button"
+				onClick={(event) => {
+					// WebKit doesn't focus a clicked button, so the focus couldn't come back to it.
+					event.currentTarget.focus();
+					openAddProvider(choice);
+				}}
+			>
+				Add a provider: {label}
+			</button>
+			{adding !== null ? (
+				<Panel title={`Add a provider: ${label}`} opener={adding.opener} close={leave}>
+					<p>
+						Nothing is added until you finish in the approval window.{" "}
+						{mode === "api-key"
+							? "You enter your API key with the hub's command line tool, never on this page."
+							: "This kind of provider needs no API key and works only on this computer, the one your DraftYak hub runs on."}
+					</p>
+					{mode === "api-key" && (
+						<p>
+							A provider that doesn't run on this computer gets nothing until you also allow it for
+							an account.
+						</p>
+					)}
+					<ApprovalStep asked={asked} ask={() => void ask(null)} close={leave} />
+				</Panel>
+			) : (
+				asked !== null && asked.status !== "done" && <RequestState asked={asked} />
+			)}
+		</div>
+	);
+}
+
 function Providers({
 	providers,
 	intents,
 }: Pick<AiRoutingScreenProps, "providers" | "intents">): ReactElement {
 	const id = useId();
-	const [adding, setAdding] = useState<{
-		readonly choice: ProviderChoice;
-		readonly opener: HTMLElement | null;
-	} | null>(null);
+	const [adding, setAdding] = useState<Adding | null>(null);
 	useEffect(
 		() =>
 			mountAddProviderFlow((choice) => {
@@ -423,7 +562,6 @@ function Providers({
 			}),
 		[],
 	);
-	const close = (): void => setAdding(null);
 	return (
 		<section aria-labelledby={id}>
 			<h3 id={id}>AI providers</h3>
@@ -449,43 +587,14 @@ function Providers({
 				})}
 			</ul>
 			{PROVIDER_CHOICES.map((choice) => (
-				<button
+				<AddProvider
 					key={choice.label}
-					type="button"
-					onClick={(event) => {
-						// WebKit doesn't focus a clicked button, so the focus couldn't come back to it.
-						event.currentTarget.focus();
-						openAddProvider(choice);
-					}}
-				>
-					Add a provider: {choice.label}
-				</button>
+					choice={choice}
+					adding={adding?.choice === choice ? adding : null}
+					close={() => setAdding(null)}
+					intents={intents}
+				/>
 			))}
-			{adding !== null && (
-				<Panel
-					key={adding.choice.label}
-					title={`Add a provider: ${adding.choice.label}`}
-					opener={adding.opener}
-					close={close}
-				>
-					<p>
-						Nothing is added until you finish in the approval window.{" "}
-						{adding.choice.mode === "api-key"
-							? "You enter your API key with the hub's command line tool, never on this page."
-							: "This kind of provider needs no API key."}
-					</p>
-					<p>
-						A provider that doesn't run on this computer gets nothing until you also allow it for an
-						account.
-					</p>
-					<ApprovalStep
-						request={() =>
-							intents.requestProvider({ plugin: adding.choice.plugin, mode: adding.choice.mode })
-						}
-						close={close}
-					/>
-				</Panel>
-			)}
 		</section>
 	);
 }
@@ -503,7 +612,8 @@ export function AiRoutingScreen({
 			<p>
 				By default your content stays on this computer, the one your DraftYak hub runs on. An AI
 				provider anywhere else gets an account's content only after you allow that provider for that
-				account and confirm with your PIN in the approval window. Stopping needs no PIN.
+				account and confirm with your PIN in the approval window. If the provider or the account
+				changes, you have to allow it again. Stopping needs no PIN.
 			</p>
 			<Providers providers={providers} intents={intents} />
 			{accounts.map((entry) => (
