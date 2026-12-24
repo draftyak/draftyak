@@ -13,8 +13,8 @@ const mentions = [
 ] as const;
 
 /**
- * Warn on supplied literal token DATA, including quoted/code text; this does not prove a
- * notification occurred or cover the renderer's other ways to mention a group.
+ * Warn on supplied literal token DATA, with or without a label and including quoted/code text; this
+ * does not prove a notification occurred or cover the renderer's other ways to mention a group.
  */
 export function classifySlackMassMentionTokenFlags(
 	draft: Pick<ChatDraftContent, "channel" | "body">,
@@ -43,7 +43,8 @@ export function classifySlackMassMentionTokenFlags(
 
 		const flags: Flag[] = [];
 		for (const [token, detail] of mentions) {
-			if (text.includes(token)) flags.push({ code: "MASS_MENTION", severity: "ack", detail });
+			if (text.includes(token) || text.includes(token.replace(">", "|")))
+				flags.push({ code: "MASS_MENTION", severity: "ack", detail });
 		}
 		return { status: "classified", flags: Flags.parse(flags) };
 	} catch {
