@@ -233,6 +233,25 @@ describe("thread coverage", () => {
 			// Slack lists a reply that the finished read didn't, and the plugin doesn't report it.
 			hub.apply([], answer([3, 4], { cursor: "next-2" }));
 			expect(hub.coverage()).toEqual(unknown("read-unfinished"));
+			// Slack now says that more follows the end of a finished read. Its earlier pages always say so.
+			for (const [middle, last, later] of [
+				[[1, 2], [3], answer([3], { cursor: "next-2", hasMore: true })],
+				[[1, 2], [3], answer([0], { cursor: "next-2", next: "next-3", hasMore: false })],
+				[[1, 2, 3], [], answer([], { cursor: "next-2", limited: true })],
+				[[1, 2], [3], answer([2, 3], { cursor: "other-1", next: "other-2" })],
+			] as const) {
+				const repeated = answer(middle, { cursor: "next-1", next: "next-2" });
+				hub.apply([], answer([0], { next: "next-1" }));
+				hub.apply([], repeated);
+				hub.apply([], answer(last, { cursor: "next-2" }));
+				hub.apply([], repeated);
+				expect(hub.coverage()).toEqual(complete(4));
+				hub.apply([], later);
+				expect(hub.coverage()).toEqual(unknown("read-unfinished"));
+			}
+			hub.apply([], answer([0, 1, 2, 3]));
+			hub.apply([], answer([3], { cursor: "next-2", hasMore: true }));
+			expect(hub.coverage()).toEqual(unknown("read-unfinished"));
 		});
 	});
 

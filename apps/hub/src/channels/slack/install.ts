@@ -64,7 +64,10 @@ export type SlackInstallStep =
 	| (SlackAppSetup &
 			(
 				| { readonly step: "create_app" | "check_failed" }
-				| { readonly step: "replace_token"; readonly reason: "revoked" | "expired" }
+				| {
+						readonly step: "replace_token";
+						readonly reason: "revoked" | "expired" | "no_workspace";
+				  }
 				| {
 						readonly step: "fix_scopes";
 						readonly missing: readonly string[];
@@ -133,6 +136,6 @@ export function nextSlackInstallStep(facts: SlackInstallFacts): SlackInstallStep
 	// Slack may add `identify` to a user token by itself.
 	const extra = granted.some((scope) => scope !== "identify" && !USER_SCOPES.includes(scope));
 	if (missing.length > 0 || extra) return { step: "fix_scopes", missing, extra, ...setup };
-	if (teamId === null) return { step: "check_failed", ...setup };
+	if (teamId === null) return { step: "replace_token", reason: "no_workspace", ...setup };
 	return { step: "confirm", workspace: teamId, user: selfUserId, ...setup };
 }

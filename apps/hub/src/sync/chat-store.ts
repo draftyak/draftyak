@@ -145,10 +145,14 @@ const FAILED_READS = [
 	"thread-too-long",
 	...GAPS,
 ] as const;
+interface SeenRead {
+	readonly seen: readonly string[];
+	/** The cursor of the latest page that counted; null for the first one. */
+	readonly last: string | null;
+	readonly next: string | null;
+}
 /** What a thread row keeps: the ids the hub saw and the page still to read, or why it can't count. */
-type ThreadRead =
-	| { readonly reason: (typeof FAILED_READS)[number] }
-	| { readonly seen: readonly string[]; readonly next: string | null };
+type ThreadRead = SeenRead | { readonly reason: (typeof FAILED_READS)[number] };
 interface MessageData {
 	readonly channelId: string;
 	readonly ts: string;
@@ -321,14 +325,25 @@ function seenPage(value: unknown): SeenThreadPage {
 }
 function threadRead(json: string | null): ThreadRead | null {
 	if (json === null) return null;
-	const row = fields(JSON.parse(json), [], ["reason", "seen", "next"]);
+	const row = fields(JSON.parse(json), [], ["reason", "seen", "last", "next"]);
 	const reason = FAILED_READS.find((known) => known === row.reason);
 	if (reason) return { reason };
 	if (!Array.isArray(row.seen)) refuse();
 	return {
 		seen: row.seen.map((ts) => slackTimestamp(ts)),
+		last: row.last === null ? null : cursor(row.last),
 		next: row.next === null ? null : cursor(row.next),
 	};
+}
+/** Whether a later answer shows that a finished read is out of date. */
+function outdated({ seen, last }: SeenRead, page: SeenThreadPage): boolean {
+	const listed = page.messages.map((message) => message.ts);
+	if (listed.some((ts) => !seen.includes(ts))) return true;
+	if (!page.hasMore && !page.limited && page.next === null) return false;
+	// More follows each page but the last one. If that was empty, the one before it lists the newest message.
+	if (page.cursor === last) return true;
+	const beforeLast = page.next !== null && page.next === last;
+	return !beforeLast && listed.some((ts) => seen.every((other) => tsKey(other) <= tsKey(ts)));
 }
 /** The thread's read after one more answer; only the page it waits for continues it. */
 function followRead(before: ThreadRead | null, page: SeenThreadPage): ThreadRead | null {
@@ -336,11 +351,10 @@ function followRead(before: ThreadRead | null, page: SeenThreadPage): ThreadRead
 	if (page.cursor !== null) {
 		if (!before || "reason" in before) return before;
 		earlier = before.seen;
-		if (before.next !== page.cursor) {
-			// A message the finished read didn't list shows that it is out of date.
-			const stale = before.next === null && page.messages.some(({ ts }) => !earlier.includes(ts));
-			return stale ? { reason: "read-unfinished" } : before;
-		}
+		if (before.next !== page.cursor)
+			return before.next === null && outdated(before, page)
+				? { reason: "read-unfinished" }
+				: before;
 	}
 	if (
 		(page.oldest !== null && tsKey(page.oldest) >= tsKey(page.threadTs)) ||
@@ -353,7 +367,7 @@ function followRead(before: ThreadRead | null, page: SeenThreadPage): ThreadRead
 	if (page.limited || (page.hasMore && page.next === null)) return { reason: "page-cut" };
 	const seen = [...new Set([...earlier, ...page.messages.map((message) => message.ts)])];
 	if (seen.length > CHAT_THREAD_MESSAGES) return { reason: "thread-too-long" };
-	return { seen, next: page.next };
+	return { seen, last: page.cursor, next: page.next };
 }
 function coverageOf(
 	stored: string | null,

@@ -140,8 +140,12 @@ describe("Slack installation steps", () => {
 		});
 	});
 
-	it("never offers a token for confirmation when Slack named no workspace", () => {
-		expect(next({ token: granted(scopes, null) }).step).toBe("check_failed");
+	it("asks for another token when Slack accepted this one but named no workspace", () => {
+		expect(next({ token: granted(scopes, null) })).toEqual({
+			...next(),
+			step: "replace_token",
+			reason: "no_workspace",
+		});
 	});
 
 	it("tells a revoked token from an expired one", () => {

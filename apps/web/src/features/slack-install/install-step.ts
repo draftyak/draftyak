@@ -31,7 +31,10 @@ export type InstallStep =
 	| (Setup &
 			(
 				| { readonly step: "create_app" | "check_failed" }
-				| { readonly step: "replace_token"; readonly reason: "revoked" | "expired" }
+				| {
+						readonly step: "replace_token";
+						readonly reason: "revoked" | "expired" | "no_workspace";
+				  }
 				| {
 						readonly step: "fix_scopes";
 						readonly missing: readonly SlackScope[];
@@ -57,7 +60,7 @@ const Step: z.ZodType<InstallStep> = z.discriminatedUnion("step", [
 	z.strictObject({ step: z.enum(["create_app", "check_failed"]), ...setup }),
 	z.strictObject({
 		step: z.literal("replace_token"),
-		reason: z.enum(["revoked", "expired"]),
+		reason: z.enum(["revoked", "expired", "no_workspace"]),
 		...setup,
 	}),
 	z.strictObject({ step: z.literal("fix_scopes"), missing: Scopes, extra: z.boolean(), ...setup }),

@@ -1,4 +1,4 @@
-import { type ReactElement, useId, useState } from "react";
+import { type ReactElement, useCallback, useId, useRef, useState } from "react";
 import {
 	type InstallStep,
 	readInstallStep,
@@ -17,15 +17,26 @@ export interface SlackInstallProps {
 }
 
 export function SlackInstall({ step, ...actions }: SlackInstallProps): ReactElement {
-	const heading = useId();
+	const id = useId();
+	const heading = useRef<HTMLHeadingElement>(null);
+	const passFocusOn = useCallback(
+		(steps: HTMLDivElement) => () => {
+			if (steps.contains(document.activeElement)) heading.current?.focus();
+		},
+		[],
+	);
 	const current = readInstallStep(step);
 	return (
-		<section aria-labelledby={heading}>
-			<h2 id={heading}>Connect Slack</h2>
+		<section aria-labelledby={id}>
+			<h2 id={id} ref={heading} tabIndex={-1}>
+				Connect Slack
+			</h2>
 			{current === null ? (
 				<p role="alert">Slack setup is unavailable.</p>
 			) : (
-				<Steps key={JSON.stringify(current)} step={current} {...actions} />
+				<div key={JSON.stringify(current)} ref={passFocusOn}>
+					<Steps step={current} {...actions} />
+				</div>
 			)}
 		</section>
 	);
@@ -39,7 +50,10 @@ function Steps({
 }: Omit<SlackInstallProps, "step"> & { readonly step: InstallStep }): ReactElement {
 	const [pending, setPending] = useState(false);
 	const [failed, setFailed] = useState(false);
+	const running = useRef(false);
 	async function run(action: () => Action): Promise<void> {
+		if (running.current) return;
+		running.current = true;
 		setPending(true);
 		setFailed(false);
 		try {
@@ -47,6 +61,7 @@ function Steps({
 		} catch {
 			setFailed(true);
 		}
+		running.current = false;
 		setPending(false);
 	}
 	return (
@@ -60,7 +75,7 @@ function Steps({
 			{step.step === "disclosure" ? (
 				<button
 					type="button"
-					disabled={pending}
+					aria-disabled={pending}
 					onClick={() => void run(() => onDisclosureRead(step.disclosure.version))}
 				>
 					I have read this
@@ -79,21 +94,21 @@ function Steps({
 							<ScopeList scopes={step.scopes} />
 							<button
 								type="button"
-								disabled={pending}
+								aria-disabled={pending}
 								onClick={() => void run(() => onOpenLink(step.link))}
 							>
 								Create the app in Slack
 							</button>
-							<h3>Its tokens</h3>
-							<p>
-								In Slack, copy the user token from OAuth &amp; Permissions and generate an app-level
-								token with <code>connections:write</code> under Basic Information. Enter tokens only
-								in the DraftYak command line or the approval window, never in this web app. The
-								suggested account name is {step.alias}.
-							</p>
 						</>
 					)}
-					<button type="button" disabled={pending} onClick={() => void run(onCheckAgain)}>
+					<h3>The app's tokens</h3>
+					<p>
+						In Slack, copy the user token from OAuth &amp; Permissions and generate an app-level
+						token with <code>connections:write</code> under Basic Information. Enter tokens only in
+						the DraftYak command line or the approval window, never in this web app. The suggested
+						account name is {step.alias}.
+					</p>
+					<button type="button" aria-disabled={pending} onClick={() => void run(onCheckAgain)}>
 						Check again
 					</button>
 				</>
@@ -103,6 +118,14 @@ function Steps({
 		</>
 	);
 }
+
+const REPLACE_TOKEN = {
+	revoked:
+		"The Slack token was revoked or the app was removed. Install the app again and enter its new token.",
+	expired: "The Slack token has expired. Create a new one in Slack and enter it.",
+	no_workspace:
+		"Slack accepted the token but named no workspace. Install the app to one workspace and enter the token from there.",
+} as const;
 
 function NextStep({
 	step,
@@ -118,13 +141,7 @@ function NextStep({
 				</p>
 			);
 		case "replace_token":
-			return (
-				<p role="status">
-					{step.reason === "revoked"
-						? "The Slack token was revoked or the app was removed. Install the app again and enter its new token."
-						: "The Slack token has expired. Create a new one in Slack and enter it."}
-				</p>
-			);
+			return <p role="status">{REPLACE_TOKEN[step.reason]}</p>;
 		case "fix_scopes":
 			return (
 				<div role="status">
@@ -146,7 +163,7 @@ function NextStep({
 				<p role="status">
 					Slack accepted the token for workspace <bdi>{step.workspace}</bdi> and member{" "}
 					<bdi>{step.user}</bdi>. If both are yours, approve the account {step.alias} in the command
-					line or the approval window.
+					line or the approval window. If either isn't, don't approve it and enter another token.
 				</p>
 			);
 	}

@@ -26,7 +26,7 @@ const answer = (
 		disclosureVersion,
 		token,
 	});
-const accepted = (granted: readonly string[], teamId = "TDYTEST001") =>
+const accepted = (granted: readonly string[], teamId: string | null = "TDYTEST001") =>
 	answer({ ok: true, identity: { teamId, selfUserId: "UDYTEST001", scopes: granted } });
 const refused = (error: string) => answer({ ok: false, error });
 
@@ -85,10 +85,21 @@ describe("Slack installation screen", () => {
 		).toBeNull();
 	});
 
-	it("sends the owner to the command line or the approval window with the tokens", () => {
-		const { container } = show(answer());
+	it.each([
+		["the new app", answer()],
+		["the confirmation", accepted(scopes)],
+	])("says where the tokens are and where to enter them at %s", (_, step) => {
+		const { container } = show(step);
+		expect(container.textContent).toContain("copy the user token from OAuth & Permissions");
 		expect(container.textContent).toContain(
 			"Enter tokens only in the DraftYak command line or the approval window, never in this web app.",
+		);
+	});
+
+	it("tells the owner not to approve a workspace or a member that isn't theirs", () => {
+		show(accepted(scopes));
+		expect(statusText()).toBe(
+			"Slack accepted the token for workspace TDYTEST001 and member UDYTEST001. If both are yours, approve the account slack-2 in the command line or the approval window. If either isn't, don't approve it and enter another token.",
 		);
 	});
 
@@ -118,6 +129,13 @@ describe("Slack installation screen", () => {
 		cleanup();
 		show(refused("ratelimited"));
 		expect(statusText()).toContain("nothing was connected");
+	});
+
+	it("asks for a token of one workspace when Slack named none", () => {
+		show(accepted(scopes, null));
+		expect(statusText()).toBe(
+			"Slack accepted the token but named no workspace. Install the app to one workspace and enter the token from there.",
+		);
 	});
 
 	it("shows what Slack answered as text only", () => {
@@ -197,13 +215,19 @@ describe("Slack installation screen", () => {
 		expect(screen.queryByRole("alert")).toBeNull();
 	});
 
-	it("runs one action at a time", async () => {
+	it("runs one action at a time and keeps the focus on its button", async () => {
 		const { onCheckAgain, onOpenLink } = show(answer());
+		const open = button("Create the app in Slack");
 		let finish = () => {};
 		onOpenLink.mockReturnValueOnce(new Promise<void>((resolve) => (finish = resolve)));
-		await click("Create the app in Slack");
+		open.focus();
+		await act(async () => {
+			open.click();
+			open.click();
+		});
 		expect(statusText()).toBe("Please wait.");
-		await click("Create the app in Slack");
+		expect(open.getAttribute("aria-disabled")).toBe("true");
+		expect(document.activeElement).toBe(open);
 		await click("Check again");
 		expect(onOpenLink).toHaveBeenCalledTimes(1);
 		expect(onCheckAgain).not.toHaveBeenCalled();
@@ -211,5 +235,25 @@ describe("Slack installation screen", () => {
 		expect(screen.queryByRole("status")).toBeNull();
 		await click("Check again");
 		expect(onCheckAgain).toHaveBeenCalledTimes(1);
+	});
+
+	it.each([
+		["the next step", answer()],
+		["an answer it refuses", undefined],
+	])("moves the focus from the old step to the heading at %s", (_, later) => {
+		const { rerender, ...actions } = show(answer(null, null));
+		button("I have read this").focus();
+		rerender(createElement(SlackInstall, { step: later, ...actions }));
+		expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Connect Slack" }));
+	});
+
+	it("takes no focus that wasn't in the old step and keeps it while the step stays the same", () => {
+		const { rerender, ...actions } = show(answer());
+		const update = (step: unknown) => rerender(createElement(SlackInstall, { step, ...actions }));
+		update(refused("DYTEST"));
+		expect(document.activeElement).toBe(document.body);
+		button("Check again").focus();
+		update(refused("DYTEST"));
+		expect(document.activeElement).toBe(button("Check again"));
 	});
 });
