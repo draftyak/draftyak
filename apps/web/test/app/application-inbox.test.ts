@@ -1,4 +1,5 @@
 import { EventFrame } from "@draftyak/protocol/device-api";
+import { CurrentDraft } from "@draftyak/protocol/draft-read";
 import type { OutboxItem } from "@draftyak/protocol/entities/outbox";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -309,6 +310,59 @@ describe("the inbox of the application", () => {
 		await view("Inbox");
 		expect(list()).not.toBe(before);
 		expect(list()?.scrollTop).toBe(100);
+	});
+
+	it("keeps the keyboard at the reply when its draft is gone", async () => {
+		await open();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await openReply();
+		field().focus();
+		const { mail } = hub;
+		hub.mail = {
+			...mail,
+			answer: async (request) =>
+				request.url.includes("drafts?")
+					? { conversationId: id(11), drafts: [] }
+					: mail.answer(request),
+		};
+		await event("DYTEST-2");
+		expect(screen.getByText("No reply draft")).toBeTruthy();
+		expect(document.activeElement).toBe(screen.getByRole("region", { name: "Reply draft" }));
+	});
+
+	it("puts the cursor into the other draft of the conversation once that is there", async () => {
+		await open();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await openReply();
+		const { mail } = hub;
+		const { draft, revision } = CurrentDraft.parse(
+			await mail.answer(new Request(`${ORIGIN}${DRAFTS}/${id(411)}`)),
+		);
+		const content = { ...revision.content, body: "A newer reply" };
+		const newer = {
+			draft: { ...draft, id: id(511) },
+			revision: { ...revision, draftId: id(511), content },
+		};
+		hub.mail = {
+			...mail,
+			async answer(request) {
+				const { pathname } = new URL(request.url);
+				if (pathname === `${DRAFTS}/${newer.draft.id}`) return newer;
+				return pathname === DRAFTS
+					? { conversationId: id(11), drafts: [newer.draft, draft] }
+					: mail.answer(request);
+			},
+		};
+		await event("DYTEST-2");
+		hub.hold = /drafts\?/;
+		screen.getByRole("button", { name: "Open the other draft" }).focus();
+		await press("Open the other draft");
+		expect(screen.getByText("Loading reply draft")).toBeTruthy();
+		expect(document.activeElement).toBe(screen.getByRole("region", { name: "Reply draft" }));
+		for (const { release } of hub.held) release();
+		await settle();
+		expect(field().value).toBe("A newer reply");
+		expect(document.activeElement).toBe(field());
 	});
 
 	it("shows what is open while the accounts are read again", async () => {
