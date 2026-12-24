@@ -868,6 +868,7 @@ describe("upgrade()", () => {
 			expect(() => row("between")).toThrow(unavailable);
 			expect(() => store.expireSnapshots()).toThrow(unavailable);
 			expect(() => store.removeSnapshots()).toThrow(unavailable);
+			expect(() => store.enableSnapshots(f.settings)).toThrow(unavailable);
 			await expect(store.upgrade(async () => {})).rejects.toThrow(unavailable);
 			expect(applied(store)).toEqual(["0001_rows", "0002_more"]);
 		});
@@ -1034,6 +1035,14 @@ describe("enableSnapshots", () => {
 		store.read(() => {
 			expect(() => store.enableSnapshots(f.settings)).toThrow(unavailable);
 		});
+		// An upgrade that began without the option takes no snapshot halfway.
+		addPending(f);
+		await store.upgrade(async (upgraded) => {
+			expect(() => store.enableSnapshots(f.settings)).toThrow(unavailable);
+			await upgraded.migrate("fixture");
+		});
+		expect(listDir(f.snapshots)).toEqual([]);
+		store.enableSnapshots(f.settings);
 		store.close();
 		expect(() => store.enableSnapshots(f.settings)).toThrow(unavailable);
 	});

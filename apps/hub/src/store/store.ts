@@ -454,7 +454,8 @@ export class HubStore {
 	}
 	/** Sets the `snapshots` option once after opening, for a caller that has to read the file first. */
 	enableSnapshots(options: SnapshotOptions): void {
-		if (this.#closed || this.#busy) throw new Error("Database is unavailable or already in use");
+		if (this.#closed || this.#busy || this.#upgrade)
+			throw new Error("Database is unavailable or already in use");
 		if (this.#snapshots !== undefined) throw new SnapshotError("options");
 		this.#snapshots = snapshotSettings(options);
 	}
