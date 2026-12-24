@@ -36,7 +36,13 @@ import type { HubStore } from "../store/store.ts";
 import type { TimerClock } from "./clock.ts";
 import type { newId } from "./ids.ts";
 
-/** The module's own schema: its namespace and the absolute folder of its migrations. */
+/**
+ * The module's own schema: its namespace and the absolute folder of its migrations. A backup copies
+ * its tables but no credential of its kinds, so each table is an ordinary one with a primary key,
+ * holds no secret and has no foreign key to a credential. It leaves out the hub's synced mail and
+ * chat tables: an index, a trigger or a foreign key of the module on one of them makes every backup
+ * fail, and so does an index or a trigger on any other table of the hub.
+ */
 export interface HubCompositionEntry {
 	readonly namespace: string;
 	readonly migrations: string;
@@ -134,7 +140,8 @@ export interface HubComposition {
 	readonly credentialKinds: CredentialKindRegistry;
 	/**
 	 * No answer within ten seconds counts as a failure, and a failure ends the hub's open. A later
-	 * answer is dropped and its close() is never called.
+	 * answer is dropped and its close() is never called. After a restore the module finds its tables
+	 * as the backup held them and none of its credentials.
 	 */
 	compose(context: HubCompositionContext): Promise<HubComposed>;
 }

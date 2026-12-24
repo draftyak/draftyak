@@ -16,6 +16,7 @@ import { EventLog } from "../../src/events/log.ts";
 import { HubIdentity } from "../../src/identity/hub-key.ts";
 import { PinError, PinService } from "../../src/identity/pin.ts";
 import { WorkDatabase } from "../../src/jobs/database.ts";
+import { entryMigrations, type HubCompositionEntry } from "../../src/kernel/composition.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
 import { HUB_NAMESPACES, migrateHubSchemas } from "../../src/kernel/namespaces.ts";
@@ -92,6 +93,11 @@ export interface AuthorityArchiveOptions {
 	readonly sentGmailReceipt?: boolean;
 	/** The epoch the backup was made at: 0 in a hub that was never restored, 1 by default. */
 	readonly epoch?: 0 | 1;
+	/** A composed module, whose tables the backup then holds with the rows that seed() writes. */
+	readonly module?: {
+		readonly entry: HubCompositionEntry;
+		seed(store: HubStore, audit: AuditChain, key: MasterKey): void;
+	};
 }
 
 export interface AuthorityImageState {
@@ -755,7 +761,7 @@ export class AuthorityResetFixture {
 			create: true,
 			nativeBinding: this.nativeBinding,
 			masterKey: this.#key,
-			migrations,
+			migrations: { ...migrations, ...entryMigrations(archive.module?.entry) },
 		});
 		this.#source = store;
 		this.#sourceUncertain = false;
@@ -763,6 +769,7 @@ export class AuthorityResetFixture {
 		if (archive.beforeUpdate)
 			for (const namespace of Object.keys(migrations)) await store.migrate(namespace);
 		else await migrateHubSchemas(store);
+		if (archive.module) await store.migrate(archive.module.entry.namespace);
 		this.#initializationStage = "source-identity";
 		const identity = await HubIdentity.loadOrCreate(store, this.#key);
 		this.#sourceIdentity = identity;
@@ -787,6 +794,7 @@ export class AuthorityResetFixture {
 			if (archive.beforeUpdate) store.write(seedEarlierPlugin);
 			this.#initializationStage = "synthetic-account-producer";
 			seedAccounts(store, audit);
+			archive.module?.seed(store, audit, this.#key);
 			if (withProposals) {
 				this.#initializationStage = "synthetic-proposal-data";
 				this.#sourceRevisions = new NativeDraftRevisions(store, audit, this.#key);

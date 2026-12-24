@@ -478,6 +478,7 @@ export {
 	type NativeBackupPreparation,
 	type NativeBackupPreparationInput,
 	NativeBackupRestoreError,
+	type NativeBackupRestoreErrorCode,
 	prepareNativeBackup,
 	resetNativeBackupAuthority,
 } from "./recovery/backup-restore.ts";

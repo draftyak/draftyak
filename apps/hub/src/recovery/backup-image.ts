@@ -19,6 +19,7 @@ import {
 	assertNativeBackupExecutionCurrent,
 	assertNativeBackupExecutionSigner,
 } from "../identity/backup-operations.ts";
+import { entryMigrations, type HubCompositionEntry } from "../kernel/composition.ts";
 import { MasterKey } from "../kernel/master-key.ts";
 import { CONTENT_NAMESPACES, HUB_NAMESPACES } from "../kernel/namespaces.ts";
 import { assertNativeBackupImagesOwner, nativeBackupImages } from "../lifecycle/session.ts";
@@ -299,6 +300,7 @@ export function createNativeBackupImagesHandle(
 	audit: AuditChain,
 	folder: string,
 	nativeBinding: string,
+	entry?: HubCompositionEntry,
 ): NativeBackupImagesHandle {
 	let phase: "open" | "closing" | "closed" = "open";
 	let handle: NativeBackupImagesHandle;
@@ -356,7 +358,7 @@ export function createNativeBackupImagesHandle(
 			files.initialize();
 			const template = await files.createReference(
 				"template.db",
-				HUB_NAMESPACES,
+				{ ...HUB_NAMESPACES, ...entryMigrations(entry) },
 				masterKey,
 				nativeBinding,
 			);
@@ -372,7 +374,13 @@ export function createNativeBackupImagesHandle(
 				original.verify.call(audit, source);
 				recoveryBinding = captureBackupImageBinding(source);
 				if (recoveryBinding) snapshotBindings.add(recoveryBinding);
-				copyBackupImageRows(source, destination, reader(template), reader(content));
+				copyBackupImageRows(
+					source,
+					destination,
+					reader(template),
+					reader(content),
+					entry?.namespace,
+				);
 			});
 			signer(execution, peer);
 			original.verify.call(audit, reader(destination));

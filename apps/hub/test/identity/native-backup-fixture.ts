@@ -16,6 +16,7 @@ import { NativeBackupOperations } from "../../src/identity/backup-operations.ts"
 import { ChallengeService } from "../../src/identity/challenges.ts";
 import { WorkDatabase } from "../../src/jobs/database.ts";
 import { systemClock, type TimerClock } from "../../src/kernel/clock.ts";
+import type { HubComposition } from "../../src/kernel/composition.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import type { MasterKey } from "../../src/kernel/master-key.ts";
 import type { HubSession } from "../../src/lifecycle/session.ts";
@@ -77,7 +78,9 @@ export interface NativeBackupFixture {
 }
 
 /** A genuine original Session and real TLS owner; synthetic account DATA confers no authority. */
-export async function nativeBackupFixture(): Promise<NativeBackupFixture> {
+export async function nativeBackupFixture(
+	compose?: (storage: SessionFixture) => HubComposition,
+): Promise<NativeBackupFixture> {
 	const storage = sessionFixture("draftyak-native-backup-");
 	const key = storage.key();
 	let wall = Date.now(),
@@ -138,7 +141,7 @@ export async function nativeBackupFixture(): Promise<NativeBackupFixture> {
 		return closePromise;
 	};
 	try {
-		session = await storage.open({ masterKey: key, clock });
+		session = await storage.open({ masterKey: key, clock, composition: compose?.(storage) });
 		const original = session;
 		transport = await sessionTransport(original, key, storage.folder);
 		const connected = transport;
