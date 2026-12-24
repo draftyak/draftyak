@@ -172,10 +172,28 @@ describe("a mailbox's own Google client", () => {
 		expect(ids()).toEqual([{ client_id: PUBLIC.clientId }]);
 		expect(secrets()).toBe(0);
 		f.store.read((sql) => {
-			expect(clients.uses(sql, accountId, PUBLIC.clientId)).toBe(true);
-			expect(clients.uses(sql, accountId, FIRST.clientId)).toBe(false);
-			expect(clients.uses(sql, newId(), PUBLIC.clientId)).toBe(false);
+			expect(clients.sharing(sql, accountId, PUBLIC.clientId)).toBe("kept");
+			expect(clients.sharing(sql, accountId, FIRST.clientId)).toBe("unconfirmed");
+			expect(clients.sharing(sql, newId(), PUBLIC.clientId)).toBe("unconfirmed");
 		});
+	});
+
+	it.each([
+		["a client of another project", "100000000002-a.example", undefined],
+		["another client of its project", "100000000001-b.example", "unconfirmed"],
+		["an ID without a number", "DYTEST-second-client", "unconfirmed"],
+		["a number without a dash", "100000000002.example", "unconfirmed"],
+		["an odd number", "0100000000002-a.example", "unconfirmed"],
+	])("shares its permission by Cloud project with %s", (_name, clientId, sharing) => {
+		const accountId = newId();
+		const own = "100000000001-a.example";
+		for (const [bound, given] of [
+			[own, clientId],
+			[clientId, own],
+		] as const) {
+			bind(accountId, { clientId: bound, clientSecret: null });
+			expect(f.store.read((sql) => clients.sharing(sql, accountId, given))).toBe(sharing);
+		}
 	});
 
 	it("goes in a purge, and nothing else is used in its place", async () => {
@@ -197,7 +215,7 @@ describe("a mailbox's own Google client", () => {
 				throw new Error("DYTEST rolled back");
 			}),
 		).toThrow("DYTEST rolled back");
-		expect(f.store.read((sql) => clients.uses(sql, accountId, FIRST.clientId))).toBe(true);
+		expect(f.store.read((sql) => clients.sharing(sql, accountId, FIRST.clientId))).toBe("kept");
 		expect(secrets()).toBe(1);
 	});
 });

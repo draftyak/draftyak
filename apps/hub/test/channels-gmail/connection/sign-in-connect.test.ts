@@ -242,6 +242,43 @@ describe("an approved new connection", () => {
 		]);
 	});
 
+	it.each([
+		["another Cloud project", "100000000002-a.example", "revoked"],
+		["the same Cloud project", "100000000001-b.example", "unconfirmed"],
+		["no known Cloud project", "DYTEST-second-client", "unconfirmed"],
+	])(
+		"settles a connected mailbox's second permission from a client of %s",
+		async (_name, clientId, cleanup) => {
+			const account = await s.connected();
+			s.f.store.write((sql) =>
+				sql.run("UPDATE main.gmail_account_clients SET client_id='100000000001-a.example'"),
+			);
+			const again = { mode: "full", disclosureVersion: 3, accountId: account.id };
+			const attempts: readonly [string, Record<string, unknown>, () => unknown][] = [
+				["already-connected", NEW_ACCOUNT, () => {}],
+				// The mailbox stays unknown in these two.
+				[
+					"scope-refused",
+					NEW_ACCOUNT,
+					() => s.google.exchange.mockResolvedValueOnce(granted("openid email")),
+				],
+				["profile-refused", again, () => s.google.address.mockResolvedValueOnce(undefined)],
+			];
+			for (const [reason, input, arrange] of attempts) {
+				arrange();
+				const { id: flowId } = s.signIn.start(s.device.peer, input);
+				const client = { clientId, clientSecret: null };
+				s.signIn.bindClient(s.device.peer, { flowId, client, redirectUri: REDIRECT });
+				const { authorizationUrl } = s.signIn.authorize(s.device.peer, { flowId });
+				s.relay(flowId, new URL(authorizationUrl).searchParams.get("state") as string);
+				await settle();
+				expect(s.now()).toMatchObject({ reason, cleanup });
+			}
+			expect(s.google.revoke).toHaveBeenCalledTimes(cleanup === "revoked" ? attempts.length : 0);
+			expect(s.accounts()).toEqual([account]);
+		},
+	);
+
 	it("ends when another account took the alias meanwhile", async () => {
 		const account = await s.connected();
 		s.google.address.mockResolvedValue(OTHER_MAILBOX);

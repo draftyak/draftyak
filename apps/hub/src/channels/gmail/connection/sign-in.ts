@@ -697,12 +697,10 @@ export class GmailSignIn {
 		else {
 			let cleanup: GmailFlowCleanup = "unconfirmed";
 			try {
-				if (
-					this.write((scope) =>
-						this.#accounts.sharesPermission(scope, row, client.clientId, address),
-					)
-				)
-					cleanup = "kept";
+				const sharing = this.write((scope) =>
+					this.#accounts.sharing(scope, row, client.clientId, address),
+				);
+				if (sharing !== undefined) cleanup = sharing;
 				else if (
 					permission !== null &&
 					(await this.#options.google.revoke(permission, this.#closing.signal))

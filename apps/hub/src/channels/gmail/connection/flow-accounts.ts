@@ -129,24 +129,25 @@ export class FlowAccounts {
 	}
 
 	/**
-	 * Whether a permission from this flow may be the one another connection uses. Google keeps one
-	 * per mailbox and client, so an unknown mailbox counts for every account of the same client.
+	 * Whether a connection may use the permission this flow was given; undefined if it is free to be
+	 * revoked. An unknown mailbox could be any account's.
 	 */
-	sharesPermission(
+	sharing(
 		scope: WorkScope,
 		row: FlowRow,
 		clientId: string,
 		address: string | undefined,
-	): boolean {
+	): "kept" | "unconfirmed" | undefined {
 		const sql = this.#database.sql(scope);
-		return this.#all(scope, row.userId).some(
-			({ account }) =>
-				account.channel === "email" &&
-				account.status !== "disconnecting" &&
-				(account.id === row.accountId ||
-					account.address === address ||
-					(address === undefined && this.#clients.uses(sql, account.id, clientId))),
-		);
+		const found = this.#all(scope, row.userId)
+			.filter(
+				({ account }) =>
+					account.channel === "email" &&
+					account.status !== "disconnecting" &&
+					(account.id === row.accountId || address === undefined || account.address === address),
+			)
+			.map(({ account }) => this.#clients.sharing(sql, account.id, clientId));
+		return found.includes("kept") ? "kept" : found.find((each) => each !== undefined);
 	}
 
 	/** What the owner approves. A reconnect shows the account's own alias and history as they are. */
