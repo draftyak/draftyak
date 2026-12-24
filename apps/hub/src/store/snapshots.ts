@@ -12,7 +12,10 @@ export const SNAPSHOT_RETENTION_MS: number = 7 * 24 * 60 * 60_000;
 export interface SnapshotOptions {
 	/** An existing directory: absolute, canonical, not a link and, on POSIX, owner-only. */
 	readonly directory: string;
-	/** Lets the directory be missing: the first snapshot makes it, owner-only, in its parent. */
+	/**
+	 * Lets the directory be missing: the first snapshot makes it, owner-only, in its parent. One
+	 * that breaks the rules above is then refused by each use, not by the open.
+	 */
 	readonly create?: boolean;
 	readonly clock: Pick<Clock, "wallMs">;
 }
@@ -46,7 +49,7 @@ interface FileState extends Identity {
 }
 export interface SnapshotSettings {
 	readonly directory: string;
-	/** Unset only while a directory that `create` lets be missing has not been made. */
+	/** Unset only with `create`, for a directory that is not made yet or can't be used. */
 	identity: Identity | undefined;
 	readonly wallMs: () => unknown;
 }
@@ -68,9 +71,8 @@ function privateDirectory(directory: string): Identity {
 	return Object.freeze({ dev: info.dev, ino: info.ino });
 }
 
-// True for a free name in an existing directory whose own path is canonical.
+// True for a free name. Its parent must be an existing directory with a canonical path.
 function isMissing(directory: string): boolean {
-	if (fs.lstatSync(directory, { throwIfNoEntry: false })) return false;
 	const parent = path.dirname(directory);
 	if (
 		path.join(parent, path.basename(directory)) !== directory ||
@@ -78,7 +80,17 @@ function isMissing(directory: string): boolean {
 		fs.realpathSync.native(parent) !== parent
 	)
 		throw new Error();
-	return true;
+	return !fs.lstatSync(directory, { throwIfNoEntry: false });
+}
+
+// Without an identity, directoryExists() refuses whatever has the name.
+function usableDirectory(directory: string): Identity | undefined {
+	if (isMissing(directory)) return undefined;
+	try {
+		return privateDirectory(directory);
+	} catch {
+		return undefined;
+	}
 }
 
 /** Captures the options once; the directory must stay this one, or missing until a snapshot. */
@@ -95,15 +107,14 @@ export function snapshotSettings(options: unknown): SnapshotSettings {
 		if (clock === null || typeof clock !== "object" || types.isProxy(clock)) throw new Error();
 		const wallMs: unknown = (clock as { wallMs?: unknown }).wallMs;
 		if (typeof wallMs !== "function" || types.isProxy(wallMs)) throw new Error();
-		const identity =
-			create === true && isMissing(directory) ? undefined : privateDirectory(directory);
+		const identity = create === true ? usableDirectory(directory) : privateDirectory(directory);
 		return Object.seal({ directory, identity, wallMs: () => Reflect.apply(wallMs, clock, []) });
 	} catch {
 		throw new SnapshotError("options");
 	}
 }
 
-/** False while the directory is still to be made; one that appeared meanwhile is refused. */
+/** False while the directory is still to be made; an unusable or later one is refused. */
 function directoryExists(settings: SnapshotSettings): boolean {
 	try {
 		const { directory, identity } = settings;
@@ -218,6 +229,9 @@ export function takePreMigrationSnapshot(
 	try {
 		const before = regularFile(source);
 		if (walSize(source) !== 0n) throw new Error();
+		// On POSIX, this copy and digest() each close a descriptor of the open database, which drops
+		// SQLite's own locks on it. That is safe only because `run/hub.lock` keeps every other hub out
+		// and nothing in this one opens the file a second time.
 		// COPYFILE_EXCL never replaces a file. On POSIX the copy takes over the source's mode, and a
 		// database put back from an archive can be 0644.
 		fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);

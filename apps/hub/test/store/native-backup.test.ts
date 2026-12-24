@@ -109,7 +109,12 @@ interface Prepared {
 	readonly chain: AuditChain;
 	readonly clock: { now: number; wallMs(): number };
 	readonly settings: SnapshotOptions;
-	open(snapshots: SnapshotOptions | undefined, filename?: string, create?: boolean): HubStore;
+	open(
+		snapshots: SnapshotOptions | undefined,
+		filename?: string,
+		create?: boolean,
+		added?: Record<string, string>,
+	): HubStore;
 	connect(): SqliteDatabase;
 }
 
@@ -148,13 +153,14 @@ async function prepared(): Promise<Prepared> {
 		options: SnapshotOptions | undefined,
 		file = filename,
 		create = false,
+		added: Record<string, string> = {},
 	): HubStore => {
 		const store = new HubStore({
 			filename: file,
 			nativeBinding,
 			masterKey: key,
 			create,
-			migrations: { audit: path.join(migrations, "audit"), fixture: sql },
+			migrations: { audit: path.join(migrations, "audit"), fixture: sql, ...added },
 			snapshots: options,
 		});
 		stores.push(store);
@@ -473,6 +479,19 @@ describe("a snapshot failure stops migrate() before any migration SQL", () => {
 	});
 });
 
+/** The pending fixture file commits a table that no plan has, and then fails. */
+function strayCommit(f: Prepared): void {
+	const exec = Database.prototype.exec;
+	vi.spyOn(Database.prototype, "exec").mockImplementation(function (
+		this: Database.Database,
+		sql: string,
+	) {
+		if (this.name !== f.filename || !sql.includes("more_rows")) return exec.call(this, sql);
+		exec.call(this, "CREATE TABLE stray_rows(id TEXT); COMMIT; BEGIN;");
+		throw new Error("failed after a stray commit");
+	});
+}
+
 describe("a run that applies none of its files", () => {
 	it("removes its copy again, so the retries of a failing file leave none", async () => {
 		const f = await prepared();
@@ -518,17 +537,167 @@ describe("a run that applies none of its files", () => {
 		const f = await prepared();
 		const store = f.open(f.settings);
 		addPending(f);
-		const exec = Database.prototype.exec;
-		vi.spyOn(Database.prototype, "exec").mockImplementation(function (
-			this: Database.Database,
-			sql: string,
-		) {
-			if (this.name !== f.filename || !sql.includes("more_rows")) return exec.call(this, sql);
-			exec.call(this, "CREATE TABLE stray_rows(id TEXT); COMMIT; BEGIN;");
-			throw new Error("failed after a stray commit");
-		});
+		strayCommit(f);
 		await expect(store.migrate("fixture")).rejects.toThrow(SCHEMA_REFUSED);
 		onlySnapshot(f);
+	});
+});
+
+/** Folders of namespaces that a former version doesn't know, each with this one file. */
+function addedNamespaces(f: Prepared, files: Record<string, string>): Record<string, string> {
+	return Object.fromEntries(
+		Object.entries(files).map(([namespace, sql]) => {
+			const dir = path.join(f.dir, namespace);
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(path.join(dir, `0001_${namespace}.sql`), sql);
+			return [namespace, dir];
+		}),
+	);
+}
+const table = (name: string): string => `CREATE TABLE ${name}(id TEXT PRIMARY KEY) STRICT;`;
+const FAULT = "SELECT * FROM missing_rows;";
+
+/** Opens the only snapshot, moved to a new name, as a version without the added namespaces. */
+function formerVersion(f: Prepared): HubStore {
+	const filename = path.join(f.dir, "former.db");
+	copyFileSync(onlySnapshot(f), filename);
+	return f.open(undefined, filename);
+}
+
+describe("a new namespace whose first file fails", () => {
+	it("keeps the first copy, which a version without that namespace still opens", async () => {
+		const f = await prepared();
+		const added = addedNamespaces(f, { later: `${table("later_rows")} ${FAULT}` });
+		const store = f.open(f.settings, f.filename, false, added);
+		await expect(store.migrate("later")).rejects.toThrow(MigrationError);
+		expect(hasTable(store, "later_rows")).toBe(false);
+		const kept = onlySnapshot(f);
+		for (let retry = 0; retry < 2; retry++) {
+			await expect(store.migrate("later")).rejects.toThrow(MigrationError);
+			expect(onlySnapshot(f)).toBe(kept);
+		}
+		store.close();
+		// The failed run left the namespace's empty bookkeeping tables in the database.
+		expect(() => f.open(undefined)).toThrow(SCHEMA_REFUSED);
+		const former = formerVersion(f);
+		expect(applied(former)).toEqual(["0001_rows"]);
+		expect(former.read((db) => db.get("SELECT n FROM test_rows"))).toEqual({ n: 1 });
+	});
+});
+
+describe("upgrade()", () => {
+	it("takes one snapshot, before the first change of several namespaces", async () => {
+		const f = await prepared();
+		const added = addedNamespaces(f, { later: table("later_rows"), last: table("last_rows") });
+		const store = f.open(f.settings, f.filename, false, added);
+		const copies = vi.spyOn(fs, "copyFileSync");
+		const results: string[][] = [];
+		await store.upgrade(async (upgraded) => {
+			expect(upgraded).toBe(store);
+			for (const namespace of ["audit", "fixture", "later", "last"])
+				results.push(await upgraded.migrate(namespace));
+		});
+		expect(results).toEqual([[], [], ["0001_later"], ["0001_last"]]);
+		expect(copies).toHaveBeenCalledTimes(1);
+		expect(path.basename(onlySnapshot(f))).toMatch(/^pre-migration-later-/);
+		copies.mockRestore();
+		expect(applied(formerVersion(f))).toEqual(["0001_rows"]);
+		// Rows can be written after it, so a later migration has a snapshot of its own.
+		addPending(f);
+		expect(await store.migrate("fixture")).toEqual(["0002_more"]);
+		expect(listDir(f.snapshots)).toHaveLength(2);
+	});
+
+	it("keeps that snapshot when a later namespace fails", async () => {
+		const f = await prepared();
+		const added = addedNamespaces(f, { later: table("later_rows"), last: FAULT });
+		const store = f.open(f.settings, f.filename, false, added);
+		const upgrade = (): Promise<void> =>
+			store.upgrade(async (upgraded) => {
+				for (const namespace of ["later", "last"]) await upgraded.migrate(namespace);
+			});
+		await expect(upgrade()).rejects.toThrow(MigrationError);
+		expect(hasTable(store, "later_rows")).toBe(true);
+		const kept = onlySnapshot(f);
+		await expect(upgrade()).rejects.toThrow(MigrationError);
+		expect(onlySnapshot(f)).toBe(kept);
+		expect(applied(formerVersion(f))).toEqual(["0001_rows"]);
+	});
+
+	it("removes its snapshot when nothing changed, and takes none without pending files", async () => {
+		const f = await prepared();
+		const store = f.open(f.settings);
+		const copies = vi.spyOn(fs, "copyFileSync");
+		const upgrade = (): Promise<void> =>
+			store.upgrade(async (upgraded) => {
+				await upgraded.migrate("audit");
+				await upgraded.migrate("fixture");
+			});
+		await upgrade();
+		expect(copies).not.toHaveBeenCalled();
+		writeFileSync(path.join(f.sql, "0002_more.sql"), FAULT);
+		await expect(upgrade()).rejects.toThrow(MigrationError);
+		expect(copies).toHaveBeenCalledTimes(1);
+		expect(listDir(f.snapshots)).toEqual([]);
+	});
+
+	it("keeps its snapshot when the file may have changed", async () => {
+		const f = await prepared();
+		const store = f.open(f.settings);
+		addPending(f);
+		strayCommit(f);
+		await expect(
+			store.upgrade(async (upgraded) => {
+				await upgraded.migrate("fixture");
+			}),
+		).rejects.toThrow(SCHEMA_REFUSED);
+		onlySnapshot(f);
+	});
+
+	it("changes nothing when its snapshot can't be taken", async () => {
+		const f = await prepared();
+		const added = addedNamespaces(f, { later: table("later_rows"), last: table("last_rows") });
+		const store = f.open(f.settings, f.filename, false, added);
+		const upgrade = (): Promise<void> =>
+			store.upgrade(async (upgraded) => {
+				for (const namespace of ["later", "last"]) await upgraded.migrate(namespace);
+			});
+		const full = vi.spyOn(fs, "copyFileSync").mockImplementation(() => {
+			throw Object.assign(new Error("no space"), { code: "ENOSPC" });
+		});
+		refused(await upgrade().catch((error: unknown) => error), "copy");
+		expect(listDir(f.snapshots)).toEqual([]);
+		// A version without the two namespaces accepts the file: it has no bookkeeping of them.
+		store.close();
+		f.open(undefined).close();
+		full.mockRestore();
+		const next = f.open(f.settings, f.filename, false, added);
+		await next.upgrade(async (upgraded) => {
+			for (const namespace of ["later", "last"]) await upgraded.migrate(namespace);
+		});
+		onlySnapshot(f);
+	});
+
+	it("refuses writes, snapshot removals and another upgrade until it ends", async () => {
+		const f = await prepared();
+		const store = f.open(f.settings);
+		addPending(f);
+		const unavailable = "Database is unavailable or already in use";
+		const row = (id: string): void => {
+			store.write((tx) => tx.run("INSERT INTO test_rows VALUES (?, 2)", [id]));
+		};
+		await store.upgrade(async (upgraded) => {
+			await upgraded.migrate("fixture");
+			expect(() => row("between")).toThrow(unavailable);
+			expect(() => store.expireSnapshots()).toThrow(unavailable);
+			expect(() => store.removeSnapshots()).toThrow(unavailable);
+			await expect(store.upgrade(async () => {})).rejects.toThrow(unavailable);
+			expect(applied(store)).toEqual(["0001_rows", "0002_more"]);
+		});
+		row("after");
+		expect(store.removeSnapshots()).toBe(1);
+		store.close();
+		await expect(store.upgrade(async () => {})).rejects.toThrow(unavailable);
 	});
 });
 
@@ -595,6 +764,34 @@ describe("a snapshot directory that may be missing", () => {
 		expect(listDir(outside)).toEqual([]);
 		expect(await store.migrate("fixture")).toEqual(["0002_more"]);
 		onlySnapshot(f);
+	});
+
+	it("is refused by each use, not by the open, when it exists and can't be used", async () => {
+		const f = await withoutDirectory();
+		const outside = path.join(f.dir, "outside");
+		mkdirSync(outside, { mode: 0o700 });
+		for (const take of [
+			() => writeFileSync(f.snapshots, ""),
+			() => symlinkSync(outside, f.snapshots, "junction"),
+		]) {
+			take();
+			const store = f.open(f.settings);
+			expect(await store.migrate("fixture")).toEqual([]);
+			addPending(f);
+			await refusedMigration(f, store, "directory");
+			refused(
+				thrown(() => store.expireSnapshots()),
+				"directory",
+			);
+			refused(
+				thrown(() => store.removeSnapshots()),
+				"directory",
+			);
+			store.close();
+			unlinkSync(f.snapshots);
+			unlinkSync(path.join(f.sql, "0002_more.sql"));
+		}
+		expect(listDir(outside)).toEqual([]);
 	});
 
 	it("refuses a directory made between the check and its own", async () => {
@@ -827,8 +1024,7 @@ describe("snapshot options", () => {
 			{ directory: path.join(dir, "missing", "snapshots"), create: true, clock },
 			{ directory: path.join(file, "missing"), create: true, clock },
 			{ directory: path.join(link, "missing"), create: true, clock },
-			{ directory: file, create: true, clock },
-			{ directory: link, create: true, clock },
+			{ directory: path.join(link, "inner"), create: true, clock },
 			{ directory: 7, clock },
 			{ directory, clock: new Proxy(clock, {}) },
 			{ directory, clock: { wallMs: new Proxy(() => T0, {}) } },

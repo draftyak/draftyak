@@ -791,8 +791,8 @@ function session(
  * created only in a folder without other hub state, and an existing one is never created again. An
  * interrupted first run or a wrong key refuses before any migration, deletes nothing and creates
  * no identity. Reopening a hub first removes copies older than seven days from `snapshots/`. An
- * upgrade then copies the existing database there, once for each namespace it changes; a failed
- * copy refuses.
+ * upgrade then copies the existing database there once, before its first change; a failed copy
+ * refuses.
  */
 export async function openHubSession(options: HubSessionOptions): Promise<HubSession> {
 	const offered = offeredKey(options);
@@ -858,14 +858,14 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		if (existing && !store.read((db) => db.get(AUDIT_TABLE)))
 			throw new HubSessionError("FIRST_RUN_INTERRUPTED", AUDIT_INCOMPLETE);
 		const snapshots = { directory: path.join(folder, SNAPSHOTS), create: true, clock };
-		// Without an identity there is nothing to keep, and a first run would copy for each namespace.
+		// An interrupted first run has no identity yet, and nothing worth a copy.
 		const established = existing && hasIdentity(store);
 		if (established) {
 			store.enableSnapshots(snapshots);
 			// Before migrating: an upgrade may need their room, and a refused one must not keep them.
 			expireSnapshots(store, log);
 		}
-		await migrateHubSchemas(store);
+		await store.upgrade(migrateHubSchemas);
 		assertFolder(admission, folder, folderStat);
 		// Every session can then remove its copies, and keeps one before any later migration.
 		if (!established) store.enableSnapshots(snapshots);

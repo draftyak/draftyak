@@ -234,7 +234,8 @@ export class StoreSchema {
 
 	/**
 	 * After a migration attempt: only that namespace may have advanced, as its captured plan says.
-	 * Returns whether it did.
+	 * Returns whether its ledger changed. New bookkeeping tables alone count: a version without that
+	 * namespace refuses them.
 	 */
 	afterMigration(db: SqliteDatabase, namespace: string, plan: MigrationPlan): boolean {
 		try {
@@ -263,7 +264,7 @@ export class StoreSchema {
 			if (!same(observed.objects, expected)) refuse();
 			this.#observed = observed;
 			this.#plans = plans;
-			return advanced;
+			return !sameLedger(before, after);
 		} catch {
 			throw new Error(SCHEMA_REFUSED);
 		}

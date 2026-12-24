@@ -82,7 +82,7 @@ const after = {
 	applied: { revisions: 2, credentials: 2, pluginregistry: 2 },
 };
 
-it("finishes an upgrade a hard kill interrupted, and its copies open as the hub they were", async () => {
+it("finishes an upgrade a hard kill interrupted, and each run's copy opens as the hub it was", async () => {
 	const f = fixture();
 	const earlier = f.scratch();
 	for (const name of EXTENDED) {
@@ -131,7 +131,7 @@ it("finishes an upgrade a hard kill interrupted, and its copies open as the hub 
 	);
 	const snapshots = path.join(f.folder, "snapshots");
 	const interrupted = listing(snapshots);
-	expect(interrupted.map(namespace).toSorted()).toEqual(["credentials", "revisions"]);
+	expect(interrupted.map(namespace)).toEqual(["revisions"]);
 	expect(await reading(f.database, content)).toEqual({
 		...before,
 		applied: { ...before.applied, revisions: 2 },
@@ -144,10 +144,8 @@ it("finishes an upgrade a hard kill interrupted, and its copies open as the hub 
 	await session.close();
 	const copies = listing(snapshots);
 	expect(copies).toEqual(expect.arrayContaining(interrupted));
-	// The killed run's copy of the credentials step stays beside the finished run's.
-	expect(copies.map(namespace).toSorted()).toEqual(
-		[...EXTENDED, "credentials", ...NAMESPACES.slice(EARLIER.length)].toSorted(),
-	);
+	// The killed run's copy stays beside the finished run's, which began at the credentials step.
+	expect(copies.map(namespace).toSorted()).toEqual(["credentials", "revisions"]);
 	const scratch = f.scratch();
 	for (const [index, copy] of copies.entries()) {
 		const filename = path.join(scratch, `${index}.db`);
