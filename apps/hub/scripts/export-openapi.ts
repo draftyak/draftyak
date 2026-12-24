@@ -8,6 +8,7 @@ import { canonicalize, parseStrict } from "@draftyak/protocol/jcs";
 const artifact = new URL("../openapi.json", import.meta.url);
 const entities = new URL("../../../spec/schemas/entities-v1.schema.json", import.meta.url);
 const OWNER_SETTINGS = "draftyak.entities.OwnerSettings";
+const inbox = new URL("../../../spec/schemas/inbox-api-v1.schema.json", import.meta.url);
 const DEPENDENCIES = [
 	"draftyak.tool-v1.IanaZone",
 	"draftyak.entities.WorkingHours",
@@ -29,6 +30,27 @@ function object(value: unknown): Record<string, unknown> {
 	if (value === null || typeof value !== "object" || Array.isArray(value))
 		throw new Error("Invalid generated entity schema");
 	return value as Record<string, unknown>;
+}
+
+/** Each mail answer with exactly the definitions that it reaches. */
+function mailSchemas(): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
+	const definitions = object(object(parseStrict(readFileSync(inbox))).$defs);
+	return Object.fromEntries(
+		["ConversationPage", "MessagePage", "MessageBody"].map((name) => {
+			const id = `draftyak.inbox-api.${name}`;
+			const reached: Record<string, unknown> = {};
+			const visit = (schema: unknown): void => {
+				for (const [, key = ""] of JSON.stringify(schema).matchAll(/"#\/\$defs\/([^"]+)"/g)) {
+					if (Object.hasOwn(reached, key)) continue;
+					reached[key] = object(definitions[key]);
+					visit(reached[key]);
+				}
+			};
+			const schema = object(definitions[id]);
+			visit(schema);
+			return [id, { ...schema, $defs: reached }];
+		}),
+	);
 }
 
 function ownerSettingsSchema(): Readonly<Record<string, unknown>> {
@@ -116,9 +138,17 @@ function formatDocument(document: unknown): Uint8Array {
 	return formatted.stdout;
 }
 
+async function documentBuilder() {
+	const [{ buildNativeApiOpenApi }, { withMailOperations }] = await Promise.all([
+		import("../src/api/openapi.ts"),
+		import("../src/api/mail-openapi.ts"),
+	]);
+	return { buildNativeApiOpenApi: withMailOperations(buildNativeApiOpenApi, mailSchemas()) };
+}
+
 export async function nativeApiOpenApiBytes(): Promise<Uint8Array> {
 	const [{ buildNativeApiOpenApi }, { NATIVE_API_ROUTE_DESCRIPTORS }] = await Promise.all([
-		import("../src/api/openapi.ts"),
+		documentBuilder(),
 		import("../src/api/router.ts"),
 	]);
 	const document = buildNativeApiOpenApi(

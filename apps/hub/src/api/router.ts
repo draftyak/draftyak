@@ -7,6 +7,11 @@ import {
 	type NativeAccountApiRouteDescriptor,
 } from "./account-routes.ts";
 import {
+	createNativeMailApiRoutes,
+	NATIVE_MAIL_API_ROUTE_DESCRIPTORS,
+	type NativeMailApiRouteDescriptor,
+} from "./mail-routes.ts";
+import {
 	createOwnerSettings,
 	OWNER_SETTINGS_MAX_BYTES,
 	OwnerSettingsError,
@@ -52,7 +57,10 @@ interface SettingsApiRouteDescriptor {
 		capability: "read" | "admin";
 	}>;
 }
-export type NativeApiRouteDescriptor = SettingsApiRouteDescriptor | NativeAccountApiRouteDescriptor;
+export type NativeApiRouteDescriptor =
+	| SettingsApiRouteDescriptor
+	| NativeMailApiRouteDescriptor
+	| NativeAccountApiRouteDescriptor;
 
 const encoder = new TextEncoder();
 const ERROR_STATUS = Object.freeze({
@@ -128,12 +136,14 @@ export const NATIVE_API_ROUTE_DESCRIPTORS: readonly NativeApiRouteDescriptor[] =
 			security: route.security,
 		}),
 	),
+	...NATIVE_MAIL_API_ROUTE_DESCRIPTORS,
 	...NATIVE_ACCOUNT_API_ROUTE_DESCRIPTORS,
 ]);
 
 /** Peer identity comes from the native caller, separately from untrusted request data. */
 export function createNativeApiRouter(session: HubSession): NativeApiRouter {
 	const settings = createOwnerSettings(session);
+	const mail = createNativeMailApiRoutes(session);
 	const accounts = createNativeAccountApiRoutes(session);
 	return Object.freeze({
 		dispatch(
@@ -144,6 +154,8 @@ export function createNativeApiRouter(session: HubSession): NativeApiRouter {
 		): NativeApiResponse {
 			if (typeof method !== "string" || typeof path !== "string")
 				return errorResponse("INVALID_REQUEST");
+			const mailResponse = mail.dispatch(peer, method, path, body);
+			if (mailResponse !== undefined) return mailResponse;
 			const accountResponse = accounts.dispatch(peer, method, path, body);
 			if (accountResponse !== undefined) return accountResponse;
 			const route = ROUTES.find((entry) => entry.method === method && entry.path === path);
