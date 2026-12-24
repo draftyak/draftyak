@@ -67,6 +67,13 @@ it("offers nothing to save in a browser", () => {
 	expect(button(/Save choice/).disabled).toBe(true);
 });
 
+it("says what the hub keeps and promises no more", () => {
+	open(null);
+	expect(
+		screen.getByText("Your hub keeps your conversations. Your decisions stay yours."),
+	).toBeTruthy();
+});
+
 it("shows the choice that the native app already holds", async () => {
 	open(fakeShell("connect"));
 	await ready();
@@ -79,6 +86,7 @@ it("calls a choice saved only after the native app confirmed it", async () => {
 	const shell = fakeShell();
 	open(shell);
 	await ready();
+	expect(screen.getByText("You can change this choice.")).toBeTruthy();
 	expect(button(/Save choice/).disabled).toBe(true);
 	fireEvent.click(hub());
 	fireEvent.click(button(/Save choice/));
@@ -121,8 +129,11 @@ it("offers no choice while the native app cannot be read, and reads it again on 
 	open(shell);
 	expect((await screen.findByRole("alert")).textContent).toContain("We couldn’t read your choice.");
 	expect(choices().disabled).toBe(true);
+	expect(screen.getByText("You can’t change this choice yet.")).toBeTruthy();
+	expect(screen.queryByText("You can change this choice.")).toBeNull();
 	fireEvent.click(button(/Retry/));
 	await ready();
+	expect(screen.queryByText("You can’t change this choice yet.")).toBeNull();
 	expect(hub().checked).toBe(true);
 	expect(shell.state).toHaveBeenCalledTimes(2);
 });
