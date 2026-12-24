@@ -92,7 +92,7 @@ const measured = (stage: string, bundles: unknown): Promise<NativeAppReleaseMani
 		buildNativeAppReleaseFromBundle(builder, bundleOf(stage), bundles),
 	);
 
-/** A power cut, for example, leaves one of the two release files, or a signature that is not whole. */
+/** A power cut can leave only one of the two release files, or a signature that is not whole. */
 export function assertNotHalfSigned(stage: string): void {
 	const size = (file: string): number | undefined =>
 		statSync(path.join(stage, file), { throwIfNoEntry: false })?.size;

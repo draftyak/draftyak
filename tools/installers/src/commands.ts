@@ -14,7 +14,7 @@ export async function succeed(
 	if (code !== 0) throw new Error(`${label} failed with exit code ${code}`);
 }
 
-/** What a command says about a failure. The words of the system and of Node name whole local paths. */
+/** A failure in words that name no local path. The messages of the system and of Node do. */
 export function reason(error: unknown): string {
 	if (!(error instanceof Error)) return "failed";
 	const code = "code" in error ? String(error.code) : "";

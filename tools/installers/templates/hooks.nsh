@@ -9,6 +9,8 @@
 
 ; The app's data folder: DEFAULT_DIRECTORY in the profile code of apps/app.
 !define DRAFTYAK_DATA "$LOCALAPPDATA\draftyak"
+; Every hub keeps this file open while it uses that folder, wherever the hub itself is installed.
+!define DRAFTYAK_HUB_LOCK "${DRAFTYAK_DATA}\run\hub.lock"
 
 ; The hub may finish its work for 10 seconds. The whole stop may take this long.
 !define DRAFTYAK_STOP_LIMIT_MS 30000
@@ -18,13 +20,14 @@
 
 ; Leaves the installed program in $R0, or "" on a first install. The registry covers an earlier
 ; install in another folder or with another program name: its folder stays in $R2 and its program in
-; $R3, for the check for files in use. Without one, they are this folder and its program.
+; $R3, for the check for files in use. Whichever of the two is not there, this install's stands in.
 !macro DRAFTYAK_FIND_INSTALLED
   ReadRegStr $R2 SHCTX "${MANUPRODUCTKEY}" ""
-  ReadRegStr $R3 SHCTX "${UNINSTKEY}" "MainBinaryName"
   ${If} $R2 == ""
-  ${OrIf} $R3 == ""
     StrCpy $R2 $INSTDIR
+  ${EndIf}
+  ReadRegStr $R3 SHCTX "${UNINSTKEY}" "MainBinaryName"
+  ${If} $R3 == ""
     StrCpy $R3 "${MAINBINARYNAME}.exe"
   ${EndIf}
   StrCpy $R3 "$R2\$R3"
@@ -108,6 +111,7 @@
     Abort "${PRODUCTNAME} keeps its data in $INSTDIR. Install it in another folder."
   ${EndIf}
   !insertmacro DRAFTYAK_FIND_INSTALLED
+  StrCpy $R4 "${DRAFTYAK_HUB_LOCK}"
   ${If} $R0 != ""
     !insertmacro DRAFTYAK_STOP_HUB
   ${EndIf}
@@ -115,9 +119,10 @@
 
 !macro NSIS_HOOK_PREUNINSTALL
   StrCpy $R0 "$INSTDIR\${MAINBINARYNAME}.exe"
-  ; Files in other folders stay, so nobody has to stop using them.
+  ; The data and the files in other folders stay, so nobody has to stop using them.
   StrCpy $R2 $INSTDIR
   StrCpy $R3 $R0
+  StrCpy $R4 ""
   ${If} ${FileExists} "$R0"
     !insertmacro DRAFTYAK_STOP_HUB
   ${EndIf}
@@ -145,7 +150,8 @@
 
 ; The template's own check ends a program that is still running. This one waits, then gives up
 ; before the first file changes, and says what is in use. It looks at the earlier install in $R2 and
-; $R3 too, whose hub would go on using the same data.
+; $R3 too, and at the lock in $R4 for a hub from a folder that the registry does not name: it would
+; go on using the same data.
 !ifmacrondef CheckIfAppIsRunning
   !error "Tauri's template no longer has CheckIfAppIsRunning: read how it treats a running app now"
 !endif
@@ -168,6 +174,10 @@
       !insertmacro DRAFTYAK_IN_USE "$R2\hub-runtime\node.exe"
     ${EndIf}
     ${If} $0 == 0
+      StrCpy $3 "Another copy of ${productName} is still running and uses the data in ${DRAFTYAK_DATA}. Quit it or restart Windows, then try again."
+      !insertmacro DRAFTYAK_IN_USE "$R4"
+    ${EndIf}
+    ${If} $0 == 0
       StrCpy $3 "Another program uses $INSTDIR\hub-runtime or a file in it. End that program or restart Windows, then try again. ${productName} is closed now: open it again if you need it before."
       !insertmacro DRAFTYAK_SET_RUNTIME_ASIDE
     ${EndIf}
@@ -180,7 +190,7 @@
     ${EndIf}
     Sleep ${DRAFTYAK_LOOK_PAUSE_MS}
   ${Loop}
-  ; The template only adds files. Beside one that their version lacks, the CLI refuses to run and
+  ; The template only adds files. Beside a file that this version lacks, the CLI refuses to run and
   ; the hub installs no plugin.
   RMDir /r "$INSTDIR\hub-runtime.old"
 !macroend
