@@ -30,6 +30,8 @@ const scheduled = (page: Page) => page.getByRole("region", { name: "Scheduled se
 const asked = (page: Page) => page.evaluate(() => [...window.scheduling.asked]);
 const change = (page: Page, hub: Partial<HubForTest>) =>
 	page.evaluate((value) => window.scheduling.change(value), hub);
+/** WebKit's date field differs from system to system, so only Chromium's is typed into. */
+const inChromium = (page: Page) => page.context().browser()?.browserType().name() === "chromium";
 
 /** Opens the reply and its choice of a time by keyboard. The field has the focus then. */
 async function openTimeChoice(page: Page): Promise<void> {
@@ -38,19 +40,14 @@ async function openTimeChoice(page: Page): Promise<void> {
 	await tabTo(page, panel(page).getByText("Choose a time"));
 	await page.keyboard.press("Enter");
 	await expect(field(page)).toBeVisible();
-	await pressTab(page);
+	// Where WebKit's field has parts, one of them can show the focus in its place.
+	if (inChromium(page)) await tabTo(page, field(page));
+	else await pressTab(page);
 }
 
-/** Enters a time before noon. WebKit's field differs from system to system, so it's filled in. */
 async function enterTime(page: Page, wall: string): Promise<void> {
 	await expect(field(page)).toBeFocused();
-	if (page.context().browser()?.browserType().name() === "chromium") {
-		const [year, month, day, hour, minute] = wall.split(/\D/);
-		for (let part = 0; part < 5; part++) await page.keyboard.press("ArrowLeft");
-		await page.keyboard.type(`${month}${day}${year}`);
-		await page.keyboard.press("ArrowRight");
-		await page.keyboard.type(`${hour}${minute}AM`);
-	} else await field(page).fill(wall);
+	await field(page).fill(wall);
 	await expect(field(page)).toHaveValue(wall);
 }
 
@@ -128,16 +125,25 @@ test("the hour that autumn repeats in the owner's zone offers both", async ({ pa
 		"Use first occurrence (UTC-05:00)",
 		"Use second occurrence (UTC-06:00)",
 	]);
+	await tabTo(page, choices.nth(0));
+	await page.keyboard.press("Enter");
+	await expect(choices).toHaveCount(0);
+	await expect(panel(page)).toContainText("Chosen: 2026-11-01 01:30 (America/Chicago, UTC-05:00).");
+
+	// The focus doesn't come back to the field by itself.
+	await field(page).focus();
+	await enterTime(page, "2026-11-01T01:45");
+	await page.keyboard.press("Enter");
 	await tabTo(page, choices.nth(1));
 	await page.keyboard.press("Enter");
 	await expect(choices).toHaveCount(0);
-	await expect(panel(page)).toContainText("Chosen: 2026-11-01 01:30 (America/Chicago, UTC-06:00).");
+	await expect(panel(page)).toContainText("Chosen: 2026-11-01 01:45 (America/Chicago, UTC-06:00).");
 	await tabTo(page, ask(page));
 	await page.keyboard.press("Enter");
 	expect((await asked(page)).map((request) => JSON.parse(request).schedule)).toEqual([
 		expect.objectContaining({
-			notBefore: Date.UTC(2026, 10, 1, 7, 30),
-			localWallTime: "2026-11-01T01:30-06:00",
+			notBefore: Date.UTC(2026, 10, 1, 7, 45),
+			localWallTime: "2026-11-01T01:45-06:00",
 		}),
 	]);
 });
@@ -147,10 +153,16 @@ test("a send at a chosen time is asked for by keyboard, once, in the owner's zon
 }) => {
 	await openTimeChoice(page);
 	await expect(panel(page)).toContainText("Owner time zone: America/Chicago");
-	await enterTime(page, "2026-03-05T09:15");
+	if (inChromium(page)) {
+		// The computer's language decides if the day or the month comes first, so both are 03.
+		await page.keyboard.type("03032026");
+		await page.keyboard.press("ArrowRight");
+		await page.keyboard.type("0915AM");
+		await expect(field(page)).toHaveValue("2026-03-03T09:15");
+	} else await enterTime(page, "2026-03-03T09:15");
 	await tabTo(page, page.getByRole("button", { name: "Use this time" }));
 	await page.keyboard.press("Space");
-	await expect(page.getByLabel("Selected local time")).toHaveText("2026-03-05T09:15-06:00");
+	await expect(page.getByLabel("Selected local time")).toHaveText("2026-03-03T09:15-06:00");
 	const lateness = page.getByLabel("It may go out late by up to");
 	await tabTo(page, lateness);
 	await page.keyboard.type("4");
@@ -165,7 +177,7 @@ test("a send at a chosen time is asked for by keyboard, once, in the owner's zon
 
 	const waits = panel(page).getByRole("status").filter({ hasText: "Nothing has been sent." });
 	await expect(waits).toContainText("Revision 1 waits for your approval");
-	await expect(waits).toContainText("2026-03-05 09:15 (America/Chicago, UTC-06:00)");
+	await expect(waits).toContainText("2026-03-03 09:15 (America/Chicago, UTC-06:00)");
 	await expect(ask(page)).toBeFocused();
 	await expect(page.locator("body")).not.toContainText(BROWSER_ZONE);
 	expect((await asked(page)).map((request) => JSON.parse(request))).toEqual([
@@ -174,9 +186,9 @@ test("a send at a chosen time is asked for by keyboard, once, in the owner's zon
 			expectedRev: 1,
 			schedule: {
 				kind: "at",
-				notBefore: Date.UTC(2026, 2, 5, 15, 15),
+				notBefore: Date.UTC(2026, 2, 3, 15, 15),
 				zone: "America/Chicago",
-				localWallTime: "2026-03-05T09:15-06:00",
+				localWallTime: "2026-03-03T09:15-06:00",
 				latenessSec: 14_400,
 				holdIfNewInbound: false,
 			},
