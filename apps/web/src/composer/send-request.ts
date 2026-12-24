@@ -149,7 +149,11 @@ export function createSendRequests(
 		const result = await answer;
 		open.delete(ended);
 		if (closing !== undefined) return;
-		if (result === undefined) return put(draft.id, { request, status: "lost" });
+		if (result === undefined) {
+			put(draft.id, { request, status: "lost" });
+			// What became of the request can be on the screen already.
+			return follow();
+		}
 		if (result === null || result.kind === "refused") {
 			const reason = result === null ? null : result.reason;
 			const now = shown(draft.id);

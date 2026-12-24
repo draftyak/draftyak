@@ -1,4 +1,5 @@
 import { ApiClientError } from "@draftyak/client";
+import { StateReason } from "@draftyak/protocol/entities/outbox";
 import type { DraftSendRequest, SendRefusal } from "@draftyak/protocol/inbox-api";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
@@ -408,6 +409,19 @@ describe("a request without an answer", () => {
 		expect(off(now())).toBe(false);
 	});
 
+	it("is settled at once when the page already saw how its send ended", async () => {
+		const h = await shown();
+		press(now());
+		for (const state of ["PENDING_APPROVAL", "REJECTED"] as const) {
+			event(h);
+			await answered(h, { current: current(2), items: [proposal(70, state, { rev: 2 })] });
+		}
+		await act(() => h.waiting("send").fail(new ApiClientError("CLIENT_UNAVAILABLE")));
+		expect(problem()).toBeUndefined();
+		expect(news()).toBe(REJECTED);
+		expect(off(now())).toBe(false);
+	});
+
 	it.each([
 		["that was there before", { rev: 2 }, true],
 		["of another revision", { rev: 1 }, false],
@@ -497,8 +511,8 @@ describe("a refusal", () => {
 		DRAFT_LOCKED: /already has a send .* change the reply and save it\.$/,
 		FLAGS_CHANGED: /new warning .* Save the reply again, look at its warnings, then ask again\.$/,
 		MAIL_MISSING: /isn't stored at the hub, .* Copy your text into a reply to another message\.$/,
-		ACCOUNT_READ_ONLY: /may only read, .* Allow sending for the account first, then ask again\.$/,
-		ACCOUNT_INACTIVE: /paused, disconnected or signed out\. Connect it again, then ask again\.$/,
+		ACCOUNT_READ_ONLY: /^When you asked, .* only allowed to read\. You can ask again once/,
+		ACCOUNT_INACTIVE: /^When you asked, .* paused, .* or signed out\. You can ask again once/,
 		RECIPIENT_MISSING: /has no recipient\. It needs one before it can be sent/,
 		BCC_UNSUPPORTED: /Bcc can't be sent yet\. The recipient has to be removed first/,
 		ATTACHMENTS_UNAVAILABLE: /attached file isn't stored .* has to be attached again/,
@@ -506,10 +520,9 @@ describe("a refusal", () => {
 			/can't be sent as it is, .* Change it and save the reply, then ask again\.$/,
 		SCHEDULE_TIME_INVALID: /Choose a full minute between one minute and 30 days from now\.$/,
 		LOCAL_TIME_MISMATCH: /local time doesn't exist .* Choose the time again\.$/,
-		SCHEDULE_LIMIT: /already has 100 scheduled sends .* Ask to send now, or ask again when one/,
-		SCHEDULING_UNAVAILABLE:
-			/can't work out times in your time zone\. You can still ask to send now\.$/,
-		UNAVAILABLE: /can't prepare this send at the moment\. Try again later\.$/,
+		SCHEDULE_LIMIT: /^When you asked, .* had 100 scheduled sends .* or ask again when one/,
+		SCHEDULING_UNAVAILABLE: /^When you asked, .* times in your time zone\. You can still ask/,
+		UNAVAILABLE: /^The hub couldn't prepare this send\. Try again later\.$/,
 	};
 	const GENERAL = "The hub refused this request, so nothing was asked. Try again later.";
 
@@ -717,6 +730,8 @@ describe("a send that waits", () => {
 describe("a send that is over", () => {
 	const because = (reason: string): string => `Revision 2 wasn't sent, because ${reason}.`;
 	const again = " To send it, ask again and approve it again.";
+	const TWICE =
+		"Look among your sent messages before you ask again, so that it doesn't go out twice.";
 	const voided = (stateReason: string) => ({ stateReason });
 	const ends = [
 		["REJECTED", {}, REJECTED],
@@ -731,6 +746,16 @@ describe("a send that is over", () => {
 			because("its time passed before the hub could send it") + again,
 		],
 		["NEEDS_REAPPROVAL", voided("new_reply"), because("a new message arrived first") + again],
+		[
+			"NEEDS_REAPPROVAL",
+			voided("not_found"),
+			`The hub couldn't confirm whether revision 2 was sent, so it may have gone out. ${TWICE}`,
+		],
+		[
+			"NEEDS_REAPPROVAL",
+			voided("restored"),
+			`The hub was restored from a backup, so revision 2 needs a new approval. The hub that you used before may have sent it or may still send it. ${TWICE}`,
+		],
 	] as const;
 
 	it.each(ends)("says once how, for %s %j", async (state, overrides, words) => {
@@ -750,7 +775,36 @@ describe("a send that is over", () => {
 		event(h);
 		await answered(h, over);
 		expect(news()).toBe("");
-		expect(problem()).toMatch(/^The hub can't prepare this send/);
+		expect(problem()).toMatch(/^The hub couldn't prepare this send/);
+	});
+
+	it.each(StateReason.options)(
+		"says that it wasn't sent only when that is sure, for %s",
+		async (stateReason) => {
+			const h = await shown({ current: current(2), items: [waits()] });
+			event(h);
+			const over = proposal(70, "NEEDS_REAPPROVAL", { rev: 2, stateReason });
+			await answered(h, { current: current(2), items: [over] });
+			const unsure = stateReason === "restored" || stateReason === "not_found";
+			expect(news()?.includes("wasn't sent")).toBe(!unsure);
+			expect(news()?.includes("may have")).toBe(unsure);
+		},
+	);
+
+	// The hub ends the draft in the same step that sends it.
+	it.each([
+		["sent", "SENT", "This reply was sent."],
+		["discarded", "SUPERSEDED", "This reply was discarded, so it can't be sent."],
+	] as const)("is said when it ends the reply on the screen as %s", async (state, end, words) => {
+		const h = await shown({ current: current(2), items: [waits()] });
+		body().focus();
+		event(h);
+		const ended = current(2, undefined, undefined, { state });
+		await answered(h, { current: ended, items: [proposal(70, end, { rev: 2 })] });
+		expect(news()).toBe(words);
+		expect(body().value).toBe("Saved text 2");
+		expect(document.activeElement).toBe(body());
+		expect(inPanel()).toEqual([]);
 	});
 
 	it("allows no other request before the open one is answered", async () => {
