@@ -24,6 +24,9 @@ pub mod trust;
 #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
 pub mod window_security;
 
+pub mod autostart;
+pub mod power;
+
 #[cfg(feature = "desktop")]
 pub fn run() -> Result<(), &'static str> {
     let launch = instance::Launch::from_arguments(std::env::args_os().skip(1))
