@@ -2,6 +2,7 @@ import { Draft, DraftContent, DraftRevision } from "@draftyak/protocol/entities/
 import { OutboxItem } from "@draftyak/protocol/entities/outbox";
 import {
 	type FormEvent,
+	Fragment,
 	type ReactElement,
 	type ReactNode,
 	type RefObject,
@@ -13,6 +14,8 @@ import {
 	useState,
 	useSyncExternalStore,
 } from "react";
+import { AttachmentName } from "../conversation/AttachmentName.tsx";
+import { keyedOccurrences } from "../platform/keyed-occurrences.ts";
 import { DraftHistory } from "./DraftHistory.tsx";
 import type { DraftEditor } from "./draft-controller.ts";
 import { locksDraft } from "./draft-lock.ts";
@@ -249,7 +252,16 @@ function Editor({
 					<dd>{view.current.content.subject || "No subject"}</dd>
 					<dt>Attachments</dt>
 					<dd>
-						{view.current.content.attachments.map((file) => file.filename).join(", ") || "None"}
+						{view.current.content.attachments.length === 0
+							? "None"
+							: keyedOccurrences(view.current.content.attachments, (file) => file.blobId).map(
+									({ key, value: file }, index) => (
+										<Fragment key={key}>
+											{index > 0 && ", "}
+											<AttachmentName name={file.filename} />
+										</Fragment>
+									),
+								)}
 					</dd>
 				</dl>
 			)}

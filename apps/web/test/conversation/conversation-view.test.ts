@@ -166,6 +166,18 @@ describe("conversation view", () => {
 		expect(selectMessage).not.toHaveBeenCalled();
 	});
 
+	it("shows the marks that would turn an attachment's name around", () => {
+		const item = email({
+			attachments: [{ filename: text("DYTEST-\u202efdp.exe"), contentType: "text/plain", size: 7 }],
+		});
+		render(view({ messages: { status: "ready", items: [item] } }));
+		fireEvent.click(messageDetails().summary);
+		expect(
+			within(screen.getByRole("list", { name: "Attachment metadata" })).getByRole("listitem")
+				.textContent,
+		).toBe("DYTEST-\\u{202E}fdp.exe (7 bytes)");
+	});
+
 	it("uses the singular byte label only for one-byte attachments", () => {
 		const item = email({
 			attachments: [0, 1, 7].map((size) => ({

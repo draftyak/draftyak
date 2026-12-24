@@ -2,6 +2,8 @@ import type { Conversation } from "@draftyak/protocol/entities/conversation";
 import { Message } from "@draftyak/protocol/entities/message";
 import { type KeyboardEvent, type ReactElement, type ReactNode, useId, useRef } from "react";
 import { conversationTitle, displayTime, readConversation } from "../inbox/presentation.ts";
+import { keyedOccurrences } from "../platform/keyed-occurrences.ts";
+import { AttachmentName } from "./AttachmentName.tsx";
 import "./conversation.css";
 
 export type ConversationMessages =
@@ -70,19 +72,6 @@ function sender(message: Message): string {
 			)
 			.join(", ") || "Sender unavailable"
 	);
-}
-
-function keyedOccurrences<Value>(
-	values: readonly Value[],
-	identity: (value: Value) => string,
-): readonly { readonly key: string; readonly value: Value }[] {
-	const occurrences = new Map<string, number>();
-	return values.map((value) => {
-		const identityKey = identity(value);
-		const occurrence = occurrences.get(identityKey) ?? 0;
-		occurrences.set(identityKey, occurrence + 1);
-		return { key: JSON.stringify([identityKey, occurrence]), value };
-	});
 }
 
 function MessageTimestamp({ sentAt }: { readonly sentAt: Message["sentAt"] }): ReactElement {
@@ -223,7 +212,7 @@ function MessageMetadata({ message }: { readonly message: Message }): ReactEleme
 								JSON.stringify([attachment.filename, attachment.size]),
 							).map(({ key, value: attachment }) => (
 								<li key={key}>
-									<bdi>{attachment.filename.text}</bdi> ({attachment.size}{" "}
+									<AttachmentName name={attachment.filename.text} /> ({attachment.size}{" "}
 									{attachment.size === 1 ? "byte" : "bytes"})
 									{attachment.filename.truncated && " — filename truncated"}
 								</li>

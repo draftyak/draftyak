@@ -127,6 +127,26 @@ describe("DraftComposer", () => {
 		expect(screen.queryByText(/saved successfully/i)).toBeNull();
 	});
 
+	it("lists every attachment and shows the marks that would turn a name around", () => {
+		const content = email();
+		if (content.channel !== "email") throw new Error("Expected an email draft");
+		const [file] = content.attachments;
+		if (file === undefined) throw new Error("Expected an attachment");
+		const names = (attachments: (typeof content)["attachments"]) => {
+			const { unmount } = render(
+				view(props({ currentRevision: revision(2, { ...content, attachments }) })),
+			);
+			const shown = screen.getByText("Attachments", { selector: "dt" }).nextElementSibling;
+			const text = shown?.textContent;
+			unmount();
+			return text;
+		};
+		expect(names([file, file, { ...file, filename: "DYTEST-\u202efdp.exe" }])).toBe(
+			"note.txt, note.txt, DYTEST-\\u{202E}fdp.exe",
+		);
+		expect(names([])).toBe("None");
+	});
+
 	it("preserves actual chat thread and broadcast fields in an edit intent", () => {
 		const onEditIntent = vi.fn();
 		const content = DraftContent.parse({
