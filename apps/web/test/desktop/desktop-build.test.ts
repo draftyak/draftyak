@@ -2,13 +2,24 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { build, type InlineConfig, mergeConfig } from "vite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { verifyNativeAppBuild } from "../../build/verify-app-build.ts";
 import desktopConfig from "../../vite.desktop.config.ts";
 
-const NATIVE_CONFIG = new URL("../../../app/src-tauri/tauri.conf.json", import.meta.url);
+const NATIVE_CONFIG = fileURLToPath(
+	new URL("../../../app/src-tauri/tauri.conf.json", import.meta.url),
+);
+// The page's own build reads the desktop app's file. A test names the file it reads instead.
+const replaced = vi.hoisted(() => new Map<unknown, string>());
+vi.mock("node:fs/promises", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("node:fs/promises")>();
+	return {
+		...actual,
+		lstat: (file: string) => actual.lstat(replaced.get(file) ?? file),
+		open: (file: string, flags: string) => actual.open(replaced.get(file) ?? file, flags),
+	};
+});
 let directory: string;
 
 beforeEach(async () => {
@@ -16,20 +27,18 @@ beforeEach(async () => {
 	directory = await mkdtemp(join(tmpdir(), "draftyak-app-build-"));
 });
 afterEach(async () => {
+	replaced.clear();
 	vi.unstubAllEnvs();
 	await rm(directory, { recursive: true, force: true });
 });
 
-function config(changes: InlineConfig = {}): InlineConfig {
-	return mergeConfig(
-		mergeConfig(desktopConfig, {
-			configFile: false,
-			mode: "production",
-			logLevel: "silent",
-			build: { write: false, emptyOutDir: false },
-		}),
-		changes,
-	);
+function config(): InlineConfig {
+	return mergeConfig(desktopConfig, {
+		configFile: false,
+		mode: "production",
+		logLevel: "silent",
+		build: { write: false, emptyOutDir: false },
+	});
 }
 
 it("builds the page for the desktop app under its content policy", async () => {
@@ -51,9 +60,8 @@ it("refuses the build once the desktop app declares a wider content policy", asy
 	native.app.security.csp["script-src"].push("'unsafe-eval'");
 	const changed = join(directory, "tauri.conf.json");
 	await writeFile(changed, JSON.stringify(native));
-	await expect(
-		build(
-			config({ plugins: [verifyNativeAppBuild({ nativeConfigFile: pathToFileURL(changed) })] }),
-		).then(() => undefined),
-	).rejects.toThrow("Invalid application build output");
+	replaced.set(NATIVE_CONFIG, changed);
+	await expect(build(config()).then(() => undefined)).rejects.toThrow(
+		"Invalid application build output",
+	);
 }, 60_000);
