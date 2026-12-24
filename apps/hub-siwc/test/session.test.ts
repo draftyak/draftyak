@@ -1,3 +1,5 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { findProfileCredentialKind } from "../../hub/src/credentials/registry.ts";
 import {
 	captureEgressPolicy,
 	HUB_COMPOSITION_RUNTIME,
@@ -5,9 +7,7 @@ import {
 	type HubComposition,
 	type HubCompositionContext,
 	type HubSession,
-} from "@draftyak/hub";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { findProfileCredentialKind } from "../../hub/src/credentials/registry.ts";
+} from "../../hub/src/index.ts";
 import { type SessionFixture, sessionFixture } from "../../hub/test/lifecycle/session-helpers.ts";
 import { SIWC_ISSUER } from "../src/auth-host.ts";
 import adapter from "../src/compose.ts";

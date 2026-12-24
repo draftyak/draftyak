@@ -1,14 +1,14 @@
 import fs from "node:fs";
 import { connect, createServer, type Server } from "node:net";
 import { format, inspect } from "node:util";
+import { afterAll, afterEach, beforeAll, expect, it, type TestContext, vi } from "vitest";
 import {
 	BLOCKED_LOOPBACK_PORTS,
 	captureEgressPolicy,
 	egressPort,
 	HUB_DENIED_PORTS,
 	validateEgressAnswers,
-} from "@draftyak/hub";
-import { afterAll, afterEach, beforeAll, expect, it, type TestContext, vi } from "vitest";
+} from "../../hub/src/index.ts";
 import { SIWC_CALLBACK } from "../src/auth-host.ts";
 import { openSiwcListener, SIWC_CALLBACK_PAGES, SIWC_LISTENER_ROUTES } from "../src/listener.ts";
 import { SiwcSignInError } from "../src/sign-in-error.ts";

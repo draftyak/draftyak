@@ -3,9 +3,9 @@ import { request } from "node:http";
 import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { format, inspect } from "node:util";
-import type { AdminOpResult } from "@draftyak/hub";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { checkSiwcAuthorizationUrl } from "../../../packages/protocol-siwc/src/siwc-l2.ts";
+import type { AdminOpResult } from "../../hub/src/index.ts";
 import { SIWC_ANSWER_MAX_BYTES, SIWC_WINDOW_MS, SiwcAuthError } from "../src/auth-host.ts";
 import * as gateModule from "../src/instance-gate.ts";
 import { SIWC_CALLBACK_PAGES } from "../src/listener.ts";
@@ -2279,7 +2279,7 @@ it("Structure", () => {
 	const specifiers = /\b(?:from|import)\s*["'`]([^"'`]+)["'`]/g;
 	const calls =
 		/\b(?:import|require)\s*\(|\b(?:fetch|WebSocket|EventSource|Worker|createRequire)\b/g;
-	const hubTypes = /\bimport\s+type\s*\{[^}]*\}\s*from\s*"@draftyak\/hub"/g;
+	const hubTypes = /\bimport\s+type\s*\{[^}]*\}\s*from\s*"\.\.\/\.\.\/hub\/src\/index\.ts"/g;
 	const found: string[] = [];
 	for (const name of [
 		"instance-gate",
@@ -2295,11 +2295,11 @@ it("Structure", () => {
 		for (const [match] of source.matchAll(calls)) found.push(`${name}: ${match}`);
 		let hub = 0;
 		for (const [, specifier = ""] of source.matchAll(specifiers)) {
-			if (specifier === "@draftyak/hub") hub++;
+			if (specifier === "../../hub/src/index.ts") hub++;
 			else if (!allow.some((pattern) => pattern.test(specifier)))
 				found.push(`${name}: ${specifier}`);
 		}
-		if (hub !== [...source.matchAll(hubTypes)].length) found.push(`${name}: @draftyak/hub values`);
+		if (hub !== [...source.matchAll(hubTypes)].length) found.push(`${name}: hub values`);
 	}
 	expect(found).toEqual([]);
 });

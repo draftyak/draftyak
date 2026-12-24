@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import type { AdminOpResult } from "@draftyak/hub";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { AdminOpResult } from "../../hub/src/index.ts";
 import { closeFixture, fixture, type NativeFixture } from "../../hub/test/authz/native-fixture.ts";
 import { SIWC_DISCONNECT_LINES } from "../src/credential.ts";
 import type { SiwcAdminOp, SiwcTokenSink } from "../src/registration.ts";

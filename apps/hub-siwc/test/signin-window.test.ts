@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { createServer } from "node:net";
-import type { AdminOpResult } from "@draftyak/hub";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { afterAll, afterEach, beforeEach, expect, it } from "vitest";
 import {
@@ -8,6 +7,7 @@ import {
 	parseSiwcAuthorizationBytes,
 	type SiwcAuthorization,
 } from "../../../packages/protocol-siwc/src/siwc-l2.ts";
+import type { AdminOpResult } from "../../hub/src/index.ts";
 import {
 	type SiwcAskingDevice,
 	SiwcSubjectRefused,

@@ -1,16 +1,16 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isPromise } from "node:util/types";
+import type { DraftRequest } from "@draftyak/protocol/ai-provider-v1";
+import type { HostFetchResult } from "@draftyak/protocol/host-channel";
+import { canonicalize, parseStrict } from "@draftyak/protocol/jcs";
+import { Ulid } from "@draftyak/protocol/scalars";
 import type {
 	CredentialBinding,
 	ProviderHttpBroker,
 	ProviderHttpError,
 	ProviderHttpStream,
 	ProviderStreamSink,
-} from "@draftyak/hub";
-import type { DraftRequest } from "@draftyak/protocol/ai-provider-v1";
-import type { HostFetchResult } from "@draftyak/protocol/host-channel";
-import { canonicalize, parseStrict } from "@draftyak/protocol/jcs";
-import { Ulid } from "@draftyak/protocol/scalars";
+} from "../../hub/src/index.ts";
 import type {
 	AiMetadataVerifierInput,
 	AiProfileRegistration,

@@ -3,7 +3,6 @@ import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:
 import { createServer } from "node:https";
 import type { AddressInfo, Socket } from "node:net";
 import { createSecureContext } from "node:tls";
-import type { PinnedAddress } from "@draftyak/hub";
 import {
 	createSiwcAuthFake,
 	SIWC_AUTH_ACCOUNT,
@@ -21,6 +20,7 @@ import {
 	type SiwcAuthFake,
 } from "../../../../packages/fakes-siwc/src/siwc-auth.ts";
 import { SIWC_API_HOST } from "../../../../packages/protocol-siwc/src/siwc-l2.ts";
+import type { PinnedAddress } from "../../../hub/src/index.ts";
 import { withNetworkTestHooks } from "../../../hub/src/plugins/broker/network/test-context.ts";
 import { createTlsFixture } from "../../../hub/test/plugins/broker/tls-fixture.ts";
 

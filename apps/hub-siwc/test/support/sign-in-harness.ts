@@ -1,4 +1,5 @@
 import { request } from "node:http";
+import { createAdminOps } from "../../../hub/src/authz/admin-ops.ts";
 import {
 	type AdminOpHandler,
 	type AdminOpRegistry,
@@ -13,8 +14,7 @@ import {
 	type SqlReader,
 	type SqlTransaction,
 	validateEgressAnswers,
-} from "@draftyak/hub";
-import { createAdminOps } from "../../../hub/src/authz/admin-ops.ts";
+} from "../../../hub/src/index.ts";
 import {
 	admit,
 	bootstrap,

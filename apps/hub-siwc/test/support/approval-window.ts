@@ -1,5 +1,5 @@
-import type { DeviceFacts } from "@draftyak/hub";
 import { jcsSha256 } from "@draftyak/protocol/hash";
+import type { DeviceFacts } from "../../../hub/src/index.ts";
 import type { NativeFixture } from "../../../hub/test/authz/native-fixture.ts";
 import type { SiwcSubjectBuilder } from "../../src/connect-subject.ts";
 import type { SiwcApproval } from "../../src/registration.ts";

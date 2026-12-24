@@ -118,9 +118,6 @@ importers:
       '@draftyak/fakes':
         specifier: workspace:*
         version: link:../../packages/fakes
-      '@draftyak/hub':
-        specifier: workspace:*
-        version: link:../hub
       '@draftyak/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk

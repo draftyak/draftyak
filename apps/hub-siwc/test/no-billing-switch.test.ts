@@ -1,25 +1,45 @@
 import { createResponsesApiFake } from "@draftyak/fakes/responses-api";
+import type { PluginErrorCode } from "@draftyak/protocol/errors";
+import { HostFetchParams, type HostFetchResult } from "@draftyak/protocol/host-channel";
+import { canonicalize } from "@draftyak/protocol/jcs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+	RESPONSES_SIWC_PATHS,
+	type ResponsesSiwcErrorCode,
+	type ResponsesSiwcStep,
+	withSiwc,
+} from "../../../packages/fakes-siwc/src/responses-siwc.ts";
+import {
+	SIWC_API_HOST,
+	SIWC_PLAN_SCOPE,
+	SIWC_SCOPES,
+} from "../../../packages/protocol-siwc/src/siwc-l2.ts";
+import { type PlanChoice, planChoice } from "../../../plugins/ai-responses-siwc/src/siwc/errors.ts";
+import {
+	type MountedReply,
+	mountedPlan,
+} from "../../../plugins/ai-responses-siwc/test/siwc/helpers.ts";
 import {
 	type CredentialBinding,
 	createProductionProviderBroker,
 	ProviderHttpError,
-} from "@draftyak/hub";
-import { canonicalize } from "@draftyak/protocol/jcs";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { RESPONSES_SIWC_PATHS, withSiwc } from "../../../packages/fakes-siwc/src/responses-siwc.ts";
-import { SIWC_API_HOST } from "../../../packages/protocol-siwc/src/siwc-l2.ts";
+} from "../../hub/src/index.ts";
 import { createSiwcBroker, type SiwcCall, type SiwcOperation } from "../src/broker.ts";
 import type { SiwcComposition } from "../src/compose.ts";
 import { createSiwcSignIn } from "../src/signin.ts";
 import { SIWC_MODELS_URL, SIWC_PROFILE, SIWC_RESPONSES_URL } from "../src/verifier.ts";
-import { SIGN_IN_AUTH, ulid } from "./credential-fixture.ts";
+import { canary, SIGN_IN_AUTH, tokenAnswer, ulid } from "./credential-fixture.ts";
 import {
 	type ComposeSeam,
 	denialRows,
 	openComposeSeam,
 	SEAM_POLICY,
 } from "./support/compose-seam.ts";
-import { SIWC_AUTH_HOST, SIWC_AUTH_PATHS } from "./support/siwc-auth-front.ts";
+import {
+	SIWC_AUTH_HOST,
+	SIWC_AUTH_PATHS,
+	type SiwcAuthFrontAnswer,
+} from "./support/siwc-auth-front.ts";
 
 // The plan is used only for the owner's own action: the composed hub sends nothing by itself, a
 // request no hub call asked for is refused and recorded, and an action sends its one request.
@@ -39,6 +59,7 @@ const DRAFT = Object.freeze({
 	prompt: "DYTEST prompt",
 	contextIds: Object.freeze(["c1"]),
 });
+const BENIGN: readonly ResponsesSiwcStep[] = [{ kind: "model", model: "benign", times: 8 }];
 const REFRESH = `POST ${SIWC_AUTH_PATHS.token}`;
 const SENT: Readonly<Record<Action, string>> = {
 	ai_probe: `GET ${RESPONSES_SIWC_PATHS.models}`,
@@ -53,7 +74,14 @@ afterEach(async () => {
 });
 
 /** One signed-in instance in the composed hub, whose provider broker reaches only fakes. */
-async function planHub() {
+async function planHub(
+	options: {
+		readonly scopes?: readonly string[];
+		/** The plan's answers to drafts, in order. */
+		readonly answers?: readonly ResponsesSiwcStep[];
+	} = {},
+) {
+	const { scopes = SIWC_SCOPES, answers = BENIGN } = options;
 	const instance = ulid();
 	let name = "DYTEST plan";
 	const seam = await openComposeSeam({
@@ -65,7 +93,7 @@ async function planHub() {
 	await front.net(() => seam.compose());
 	const sink = vi.mocked(createSiwcSignIn).mock.lastCall?.[0].sink;
 	if (sink === undefined) throw new Error("dytest: no token sink");
-	const { reference } = await seam.grant(sink, { instance });
+	const { reference, refreshToken } = await seam.grant(sink, { instance, scopes });
 	front.reset();
 	const composed = (): SiwcComposition => {
 		if (seam.composition === undefined) throw new Error("dytest: nothing composed");
@@ -78,9 +106,30 @@ async function planHub() {
 	};
 	const { schema } = drafted.text.format;
 	const api = withSiwc(createResponsesApiFake({ clock: seam.clock.time }), front.fake, { schema });
-	api.enqueue({ kind: "model", model: "benign", times: 8 });
+	api.enqueue(...answers);
 	front.serveApi((url, init) => api.fetch(url, init));
 
+	const credential = {
+		ownerKind: "provider",
+		ownerId: instance,
+		kind: "siwc",
+	} as unknown as CredentialBinding;
+	const draftBinding = {
+		draft: DRAFT,
+		settings: { kind: "responses" },
+		endpoint: SIWC_RESPONSES_URL,
+	};
+	const productionBroker = (call: SiwcCall | undefined) => {
+		const { registry, wrap } = composed();
+		return createProductionProviderBroker({
+			registry,
+			wrap,
+			vault: seam.vault.own,
+			networkPolicy: SEAM_POLICY,
+			credentialKinds: seam.holder,
+			currentCall: () => call,
+		});
+	};
 	/** The request the plan plugin sends for one operation, through the hub's production broker. */
 	const send = (call: SiwcCall | undefined, operation: Action): Promise<string> => {
 		const drafting = operation === "ai_draft_generate";
@@ -94,34 +143,16 @@ async function planHub() {
 			...(drafting && { body: new TextEncoder().encode(canonicalize(drafted)) }),
 		};
 		const binding = drafting
-			? { draft: DRAFT, settings: { kind: "responses" }, endpoint: SIWC_RESPONSES_URL }
+			? draftBinding
 			: {
 					operation,
 					configuration: { profile: SIWC_PROFILE, endpoint: "https://api.openai.com/v1" },
 					input: {},
 				};
-		const credential = { ownerKind: "provider", ownerId: instance, kind: "siwc" };
 		const { signal } = new AbortController();
-		const { registry, wrap } = composed();
-		const broker = createProductionProviderBroker({
-			registry,
-			wrap,
-			vault: seam.vault.own,
-			networkPolicy: SEAM_POLICY,
-			credentialKinds: seam.holder,
-			currentCall: () => call,
-		});
+		const broker = productionBroker(call);
 		return front
-			.net(() =>
-				broker.execute(
-					SIWC_PROFILE,
-					candidate,
-					binding,
-					reference,
-					credential as unknown as CredentialBinding,
-					signal,
-				),
-			)
+			.net(() => broker.execute(SIWC_PROFILE, candidate, binding, reference, credential, signal))
 			.then(
 				({ status }) => String(status),
 				(error: unknown) => (error instanceof ProviderHttpError ? "refused" : "thrown"),
@@ -131,12 +162,66 @@ async function planHub() {
 	const begin = (operation: SiwcOperation): SiwcCall =>
 		composed().beginCall({ instance, operation, signal: new AbortController().signal });
 	const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 10));
+	const bytes = (body: HostFetchResult["body"]): Uint8Array | undefined =>
+		body && "base64" in body ? new Uint8Array(Buffer.from(body.base64, "base64url")) : undefined;
+
+	/** One owner's draft by the plan plugin itself, over the hub's production broker. */
+	const draft = async (): Promise<Drafted> => {
+		const call = begin("ai_draft_generate");
+		const broker = productionBroker(call);
+		const given: HostFetchResult[] = [];
+		let reply: MountedReply = {};
+		let deliver: (chunk: unknown) => void = () => {};
+		const fetch = async (method: string, raw: unknown, signal: AbortSignal) => {
+			if (method !== "host/fetch") throw new Error(`dytest: ${method}`);
+			const { method: verb, url, headers, body } = HostFetchParams.parse(raw);
+			const candidate = { method: verb, url, headers, body: bytes(body) };
+			const stream = broker.stream(
+				SIWC_PROFILE,
+				candidate,
+				draftBinding,
+				reference,
+				credential,
+				signal,
+				async (chunk) => deliver(chunk),
+			);
+			void stream.completion.catch(() => undefined);
+			const answer = await stream.response;
+			given.push(answer);
+			if (answer.streamId !== undefined) setImmediate(() => stream.start());
+			return answer;
+		};
+		try {
+			await mountedPlan(fetch, async ({ ask, host }) => {
+				deliver = (chunk) => host.notify(chunk as never);
+				reply = await front.net(() =>
+					ask("tools/call", { name: "ai_draft_generate", arguments: { ...DRAFT } }),
+				);
+			});
+		} finally {
+			broker.close();
+			composed().closeCall(call);
+		}
+		const { isError = false, structuredContent } = reply.result ?? {};
+		const { code } = (structuredContent ?? {}) as { readonly code?: PluginErrorCode };
+		return {
+			ended: isError && code !== undefined ? [code, planChoice(code)] : "drafted",
+			answers: given.map(({ status, headers, body }) =>
+				headers.some(([name]) => name === "x-should-retry")
+					? { status, headers, body: new TextDecoder().decode(bytes(body)) }
+					: status,
+			),
+		};
+	};
 
 	return {
 		instance,
 		seam,
+		front,
+		refreshToken,
 		begin,
 		send,
+		draft,
 		rename: (to: string): void => {
 			name = to;
 		},
@@ -164,6 +249,23 @@ async function planHub() {
 }
 
 const SILENT = { lookups: [], auth: [], plan: [], apiKey: 0, reads: 0 };
+/** A request refused at its credential: the hub looks its host up first, and sends nothing. */
+const REFUSED = { ...SILENT, lookups: [SIWC_API_HOST] };
+/** How a draft ended for its job: drafted, or an error code with the choice it leaves the owner. */
+interface Drafted {
+	readonly ended: "drafted" | readonly [PluginErrorCode, PlanChoice | null];
+	/** The hub's answers to the plugin: a status, or the whole answer when it is a refusal. */
+	readonly answers: readonly unknown[];
+}
+/** The hub's own refusal, as the plugin gets it. */
+const refusal = (status: number, code: string) => ({
+	status,
+	headers: [
+		["content-type", "application/json"],
+		["x-should-retry", "false"],
+	],
+	body: JSON.stringify({ error: { type: "broker_refused", code } }),
+});
 
 describe("without the owner", () => {
 	it("sends nothing past the token's expiry, after a restart or for a new name", async () => {
@@ -258,13 +360,109 @@ describe("an owner's action", () => {
 	);
 });
 
-// These need the hub's draft job and routing, with an API-key and an Anthropic instance enabled
-// beside the plan's; both of their fakes must record no request.
+const DOCUMENTED = {
+	subscription_sharing_usage_limit_exceeded: [429, "QUOTA_EXCEEDED", "manage-usage"],
+	subscription_sharing_usage_unavailable: [503, "TRANSIENT", "wait"],
+	subscription_sharing_user_unavailable: [503, "TRANSIENT", "wait"],
+	subscription_sharing_user_not_eligible: [403, "PERMISSION_DENIED", "use-api-key"],
+	subscription_sharing_unsupported_capability: [400, "UNSUPPORTED", "use-api-key"],
+	subscription_sharing_route_not_supported: [403, "UNSUPPORTED", "use-api-key"],
+	subscription_sharing_invalid_user: [401, "AUTH_REVOKED", "sign-in"],
+	chatpass_v2_scope_not_authorized: [403, "PERMISSION_DENIED", "use-api-key"],
+	chatpass_v2_invalid_authorization_context: [403, "PERMISSION_DENIED", "use-api-key"],
+} as const satisfies Readonly<
+	Record<ResponsesSiwcErrorCode, readonly [number, PluginErrorCode, PlanChoice]>
+>;
+
+// The plugin's draft over the hub's broker, whose one end the draft job gets. The API-key route
+// shares the plan's host, so its fake counts every request that would have been billed another way.
 describe("a failed plan draft", () => {
-	it.todo("ends with its own error for each documented error, as a status and inside a stream");
-	it.todo("ends with its own error when the grant lacks the plan scope");
-	it.todo("ends with the hub's own refusal for PLAN_USAGE_DISABLED and REAUTH_REQUIRED");
-	it.todo("ends UNAVAILABLE with the tokens kept when a refresh fails on the network, 429 or 503");
+	it("ends with its own error for each documented error, as a status and inside a stream", async () => {
+		const cases = Object.entries(DOCUMENTED).flatMap(([code, [status, ...ended]]) => [
+			{ code: code as ResponsesSiwcErrorCode, form: "http" as const, ended, answers: [status] },
+			{ code: code as ResponsesSiwcErrorCode, form: "stream" as const, ended, answers: [200] },
+		]);
+		const hub = await planHub({
+			answers: cases.map(({ code, form }) => ({ kind: "error", code, form })),
+		});
+		const kept = hub.seam.row(hub.instance);
+		const drafts: unknown[] = [];
+		for (const { code, form } of cases) drafts.push({ code, form, ...(await hub.draft()) });
+		expect(drafts).toEqual(cases);
+		expect(hub.traffic()).toEqual({
+			lookups: drafts.map(() => SIWC_API_HOST),
+			auth: [],
+			plan: drafts.map(() => SENT.ai_draft_generate),
+			apiKey: 0,
+			reads: drafts.length,
+		});
+		expect(hub.seam.row(hub.instance)).toEqual(kept);
+		expect(denialRows(hub.seam.store)).toEqual([]);
+	});
+
+	it("ends with its own error when the grant lacks the plan scope", async () => {
+		const ended = ["PERMISSION_DENIED", "use-api-key"];
+		const off = { ended, answers: [refusal(403, "PLAN_USAGE_DISABLED")] };
+		const scopes = SIWC_SCOPES.filter((scope) => scope !== SIWC_PLAN_SCOPE);
+		const without = await planHub({ scopes });
+		expect(await without.draft()).toEqual(off);
+		expect(without.traffic()).toEqual(REFUSED);
+
+		// A refresh can lose the scope later on.
+		const hub = await planHub();
+		await hub.idle(2 * HOUR);
+		hub.front.answerNext(
+			tokenAnswer({
+				access_token: canary("access"),
+				refresh_token: canary("refresh"),
+				token_type: "Bearer",
+				expires_in: 3_600,
+				scope: scopes.join(" "),
+			}),
+		);
+		expect([await hub.draft(), await hub.draft()]).toEqual([off, off]);
+		expect(hub.traffic()).toMatchObject({ auth: [REFRESH], plan: [], apiKey: 0 });
+	});
+
+	it.each([
+		["PLAN_USAGE_DISABLED", 403, { planUsage: "off" }, ["PERMISSION_DENIED", "use-api-key"]],
+		["REAUTH_REQUIRED", 401, { signIn: "reauth-required" }, ["AUTH_REVOKED", "sign-in"]],
+	] as const)(
+		"ends with the hub's own refusal for %s, and sends nothing",
+		async (code, status, change, ended) => {
+			const hub = await planHub();
+			hub.seam.state(hub.instance, change);
+			expect(await hub.draft()).toEqual({ ended, answers: [refusal(status, code)] });
+			expect(hub.traffic()).toEqual(REFUSED);
+		},
+	);
+
+	it.each<[string, SiwcAuthFrontAnswer]>([
+		["on the network", { drop: true }],
+		["with a 429", { status: 429 }],
+		["with a 503", { status: 503 }],
+	])("ends UNAVAILABLE with the tokens kept when a refresh fails %s", async (_, answer) => {
+		const hub = await planHub();
+		await hub.idle(2 * HOUR);
+		hub.front.answerNext(answer);
+		expect(await hub.draft()).toEqual({
+			ended: ["TRANSIENT", "wait"],
+			answers: [refusal(503, "UNAVAILABLE")],
+		});
+		expect(hub.traffic()).toMatchObject({ auth: [REFRESH], plan: [], apiKey: 0 });
+		expect(hub.seam.row(hub.instance)).toMatchObject({ signIn: "signed-in", planUsage: "on" });
+		// The owner's next draft refreshes with the same token.
+		expect(await hub.draft()).toEqual({ ended: "drafted", answers: [200] });
+		const sent = hub.front.requests
+			.filter(({ target }) => target === SIWC_AUTH_PATHS.token)
+			.map(({ body }) => new URLSearchParams(Buffer.from(body).toString()).get("refresh_token"));
+		expect(sent).toEqual([hub.refreshToken, hub.refreshToken]);
+		expect(hub.traffic()).toMatchObject({ plan: [SENT.ai_draft_generate], apiKey: 0 });
+	});
+
+	// These need the hub's draft job with its one repair, and its routing: an API-key and an
+	// Anthropic instance are enabled for the same account, and their fakes must record no request.
 	it.todo("repairs a draft that breaks the schema once, on the same instance");
 	it.todo("ends with its own error when the opt-in is withdrawn before the repair");
+	it.todo("sends nothing to the API-key and Anthropic instances its account has enabled too");
 });

@@ -1,5 +1,6 @@
 import { request } from "node:https";
 import { isProxy } from "node:util/types";
+import { parseStrict } from "@draftyak/protocol/jcs";
 import type {
 	Clock,
 	captureEgressPolicy,
@@ -7,8 +8,7 @@ import type {
 	EgressPolicy,
 	resolveEgressAnswers,
 	validateEgressAnswers,
-} from "@draftyak/hub";
-import { parseStrict } from "@draftyak/protocol/jcs";
+} from "../../hub/src/index.ts";
 
 // The only code that sends anything to the Sign in with ChatGPT auth host. It runs over the hub's
 // own network functions, handed in as a port, and never over the global HTTP client. Ported from

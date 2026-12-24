@@ -4,6 +4,13 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
+import type { HostFetchResult } from "@draftyak/protocol/host-channel";
+import { vi } from "vitest";
+import {
+	type CredentialKindRegistration,
+	CredentialKindRegistry,
+	CredentialRefusal,
+} from "../../../hub/src/credentials/registry.ts";
 import {
 	AuditChain,
 	type CredentialBinding,
@@ -26,14 +33,7 @@ import {
 	resolveEgressAnswers,
 	type StoreOptions,
 	validateEgressAnswers,
-} from "@draftyak/hub";
-import type { HostFetchResult } from "@draftyak/protocol/host-channel";
-import { vi } from "vitest";
-import {
-	type CredentialKindRegistration,
-	CredentialKindRegistry,
-	CredentialRefusal,
-} from "../../../hub/src/credentials/registry.ts";
+} from "../../../hub/src/index.ts";
 import { newId } from "../../../hub/src/kernel/ids.ts";
 import { HUB_NAMESPACES, migrateHubSchemas } from "../../../hub/src/kernel/namespaces.ts";
 import {
@@ -125,7 +125,7 @@ let nativePath: string | undefined;
 // The native binding of the hub's own SQLite build, as the credential fixture finds it.
 function nativeBinding(): string {
 	if (nativePath !== undefined) return nativePath;
-	const hubRequire = createRequire(createRequire(import.meta.url).resolve("@draftyak/hub"));
+	const hubRequire = createRequire(new URL("../../../hub/src/index.ts", import.meta.url));
 	const { header } = process.report.getReport() as unknown as {
 		header: { glibcVersionRuntime?: string };
 	};

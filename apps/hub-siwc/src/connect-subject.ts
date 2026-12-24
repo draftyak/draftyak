@@ -1,7 +1,7 @@
-import type { DeviceFacts } from "@draftyak/hub";
 import type { HubMode } from "@draftyak/protocol/hub-runtime";
 import { DisplayName } from "@draftyak/protocol/pairing";
 import { Ulid } from "@draftyak/protocol/scalars";
+import type { DeviceFacts } from "../../hub/src/index.ts";
 import type { SiwcInstances } from "./instance-gate.ts";
 import type { SiwcInstanceFacts } from "./signin.ts";
 

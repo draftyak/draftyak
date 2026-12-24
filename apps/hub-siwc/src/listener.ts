@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { type AddressInfo, connect, type Socket } from "node:net";
-import type { TimerClock } from "@draftyak/hub";
+import type { TimerClock } from "../../hub/src/index.ts";
 import { SIWC_CALLBACK, SIWC_WINDOW_MS, siwcIdentifier } from "./auth-host.ts";
 import { SiwcSignInError } from "./sign-in-error.ts";
 

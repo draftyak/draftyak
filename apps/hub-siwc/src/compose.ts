@@ -1,4 +1,5 @@
 import { isProxy } from "node:util/types";
+import type { SiwcState } from "../../../packages/protocol-siwc/src/siwc-state.ts";
 import type {
 	AdminOpHandler,
 	AdminOpRegistry,
@@ -14,8 +15,7 @@ import type {
 	InstanceLifecycleRegistrar,
 	ProviderHttpBroker,
 	TimerClock,
-} from "@draftyak/hub";
-import type { SiwcState } from "../../../packages/protocol-siwc/src/siwc-state.ts";
+} from "../../hub/src/index.ts";
 import type { SiwcAuthBase } from "./auth-host.ts";
 import {
 	createSiwcBroker,

@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import net, { isIP } from "node:net";
 import { inspect } from "node:util";
 import { gzipSync } from "node:zlib";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import {
 	type Clock,
 	captureEgressPolicy,
@@ -11,8 +12,7 @@ import {
 	type EgressPolicy,
 	resolveEgressAnswers,
 	validateEgressAnswers,
-} from "@draftyak/hub";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+} from "../../hub/src/index.ts";
 import { requireLoopbackNetworkGuard } from "../../hub/test/helpers/loopback-network.ts";
 import {
 	SIWC_FIXED_VALUES,

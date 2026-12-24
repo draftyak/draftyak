@@ -1,9 +1,9 @@
 import { inspect } from "node:util";
-import type { HubStore } from "@draftyak/hub";
 import { afterEach, describe, expect, it } from "vitest";
 import { SIWC_FIXED_VALUES } from "../../../packages/protocol-siwc/src/siwc-l2.ts";
 import { SiwcState } from "../../../packages/protocol-siwc/src/siwc-state.ts";
 import { createInstanceLifecycleRegistry } from "../../hub/src/ai/instances/lifecycle.ts";
+import type { HubStore } from "../../hub/src/index.ts";
 import { SIWC_PLAN_SCOPE, SIWC_SCOPES } from "../src/auth-host.ts";
 import { siwcSignInInstances } from "../src/compose.ts";
 import { type SiwcCredentialValue, siwcRefreshDueAt } from "../src/credential.ts";

@@ -1,6 +1,11 @@
 import { request } from "node:http";
-import { type AdminOpResult, type AdminOps, createAdminOps, runCliAdminOp } from "@draftyak/hub";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import {
+	type AdminOpResult,
+	type AdminOps,
+	createAdminOps,
+	runCliAdminOp,
+} from "../../hub/src/index.ts";
 import {
 	bootstrap,
 	closeFixture,

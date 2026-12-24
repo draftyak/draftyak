@@ -6,13 +6,6 @@ import type { AddressInfo, Socket } from "node:net";
 import { createSecureContext } from "node:tls";
 import { isArrayBuffer } from "node:util/types";
 import {
-	createProviderHttpBroker,
-	type ProviderHttpBroker,
-	ProviderHttpError,
-	type ProviderHttpStream,
-	type ProviderStreamSink,
-} from "@draftyak/hub";
-import {
 	HostFetchParams,
 	type HostFetchResult,
 	type HostStreamChunk,
@@ -30,6 +23,13 @@ import {
 	siwcHostileTable,
 } from "../../../packages/fakes-siwc/src/siwc-hostile-requests.ts";
 import { type CredentialBinding, CredentialVault } from "../../hub/src/credentials/vault.ts";
+import {
+	createProviderHttpBroker,
+	type ProviderHttpBroker,
+	ProviderHttpError,
+	type ProviderHttpStream,
+	type ProviderStreamSink,
+} from "../../hub/src/index.ts";
 import { newId } from "../../hub/src/kernel/ids.ts";
 import { copyBytes, MAX_AI_REQUEST_BYTES } from "../../hub/src/plugins/broker/ai/boundary.ts";
 import {

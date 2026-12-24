@@ -4,6 +4,12 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import {
+	BUILTIN_CREDENTIAL_KINDS,
+	type CredentialKindRegistration,
+	CredentialKindRegistry,
+	CredentialRefusal,
+} from "../../hub/src/credentials/registry.ts";
+import {
 	type AdminOpHandler,
 	AuditChain,
 	type CredentialBinding,
@@ -25,13 +31,7 @@ import {
 	type StoreOptions,
 	type TimerClock,
 	validateEgressAnswers,
-} from "@draftyak/hub";
-import {
-	BUILTIN_CREDENTIAL_KINDS,
-	type CredentialKindRegistration,
-	CredentialKindRegistry,
-	CredentialRefusal,
-} from "../../hub/src/credentials/registry.ts";
+} from "../../hub/src/index.ts";
 import { HUB_NAMESPACES } from "../../hub/src/kernel/namespaces.ts";
 import { unsealWith } from "../../hub/test/credentials/helpers.ts";
 import {
@@ -116,7 +116,7 @@ export const hintCanary = (): string =>
 	`${canary("idt")}.${randomBytes(18).toString("base64url")}.${canary("sig")}`;
 
 // The native binding of the hub's own SQLite build, as the hub's store helpers find it.
-const hubRequire = createRequire(createRequire(import.meta.url).resolve("@draftyak/hub"));
+const hubRequire = createRequire(new URL("../../hub/src/index.ts", import.meta.url));
 const { header } = process.report.getReport() as unknown as {
 	header: { glibcVersionRuntime?: string };
 };
@@ -976,5 +976,5 @@ export async function until(ready: () => boolean, ms = 10_000): Promise<void> {
 export const tokenPath: string = SIWC_AUTH_PATHS.token;
 export const revokePath: string = SIWC_AUTH_PATHS.revocation;
 
-export type { AdminOpResult, AdminOpRun } from "@draftyak/hub";
-export { CredentialError, CredentialRefreshError, CredentialVault } from "@draftyak/hub";
+export type { AdminOpResult, AdminOpRun } from "../../hub/src/index.ts";
+export { CredentialError, CredentialRefreshError, CredentialVault } from "../../hub/src/index.ts";

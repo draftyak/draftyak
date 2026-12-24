@@ -1,4 +1,4 @@
-import type { TimerClock } from "@draftyak/hub";
+import type { TimerClock } from "../../../hub/src/index.ts";
 
 // Ported from apps/hub/test/extensions/helpers.ts (manualClock), with the hub's wait checks.
 

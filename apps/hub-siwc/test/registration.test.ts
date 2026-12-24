@@ -7,6 +7,8 @@ import { isIP } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
+import { AuditActor, AuditEvent } from "@draftyak/protocol/entities/audit";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import {
 	type Clock,
 	captureEgressPolicy,
@@ -16,9 +18,7 @@ import {
 	MasterKey,
 	resolveEgressAnswers,
 	validateEgressAnswers,
-} from "@draftyak/hub";
-import { AuditActor, AuditEvent } from "@draftyak/protocol/entities/audit";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+} from "../../hub/src/index.ts";
 import { requireLoopbackNetworkGuard } from "../../hub/test/helpers/loopback-network.ts";
 import {
 	isSiwcScopeList,
@@ -118,7 +118,7 @@ const U_UMLAUT = String.fromCharCode(0xfc);
 const E_DIAERESIS = String.fromCharCode(0xeb);
 
 // Ported from apps/hub/test/store/helpers.ts: the native binding of the hub's own SQLite build.
-const hubRequire = createRequire(createRequire(import.meta.url).resolve("@draftyak/hub"));
+const hubRequire = createRequire(new URL("../../hub/src/index.ts", import.meta.url));
 const { header } = process.report.getReport() as unknown as {
 	header: { glibcVersionRuntime?: string };
 };

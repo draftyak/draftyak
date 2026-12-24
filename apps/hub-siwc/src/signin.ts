@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { Ulid } from "@draftyak/protocol/scalars";
 import type {
 	AdminOpHandler,
 	AdminOpRegistry,
@@ -8,8 +9,7 @@ import type {
 	SqlReader,
 	SqlTransaction,
 	TimerClock,
-} from "@draftyak/hub";
-import { Ulid } from "@draftyak/protocol/scalars";
+} from "../../hub/src/index.ts";
 import {
 	isSiwcClientId,
 	SIWC_ANSWER_MAX_BYTES,

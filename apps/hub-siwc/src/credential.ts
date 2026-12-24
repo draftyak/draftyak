@@ -10,7 +10,7 @@ import type {
 	SqlReader,
 	SqlTransaction,
 	TimerClock,
-} from "@draftyak/hub";
+} from "../../hub/src/index.ts";
 import {
 	isSiwcClientId,
 	isSiwcScopeList,

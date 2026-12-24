@@ -1,11 +1,11 @@
 import { isProxy } from "node:util/types";
-import type { HubStore } from "@draftyak/hub";
 import type { HubMode } from "@draftyak/protocol/hub-runtime";
 import type {
 	SiwcNotice,
 	SiwcSignInPath,
 	SiwcState,
 } from "../../../packages/protocol-siwc/src/siwc-state.ts";
+import type { HubStore } from "../../hub/src/index.ts";
 import { SIWC_API_HOST, SIWC_ISSUER_HOST } from "./auth-host.ts";
 import type { SiwcInstances } from "./instance-gate.ts";
 import { readSiwcRegistration, type SiwcRegistration } from "./registration.ts";

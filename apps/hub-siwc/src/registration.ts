@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { isProxy } from "node:util/types";
-import type { AdminOp, SqlReader, SqlTransaction } from "@draftyak/hub";
 import { EmailAddress } from "@draftyak/protocol/entities/common";
 import { Ulid, UtcMs } from "@draftyak/protocol/scalars";
+import type { AdminOp, SqlReader, SqlTransaction } from "../../hub/src/index.ts";
 import {
 	isSiwcClientId,
 	isSiwcToken,

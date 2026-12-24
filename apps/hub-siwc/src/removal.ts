@@ -1,4 +1,4 @@
-import type { BeforeRemoveHandler } from "@draftyak/hub";
+import type { BeforeRemoveHandler } from "../../hub/src/index.ts";
 import type { SiwcCredentials } from "./credential.ts";
 
 // The siwc credential kind's removal hook. The hub awaits it for every AI instance it is about to
