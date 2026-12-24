@@ -56,4 +56,12 @@ export interface PinnedFile {
 
 // In the order of their paths. The entries of later branches stand here too, as LATER_USES do
 // (lib/references.ts): this branch's gate judges those branches' checkouts as well.
-export const PINNED_FILES: readonly PinnedFile[] = Object.freeze([]);
+export const PINNED_FILES: readonly PinnedFile[] = Object.freeze([
+	{
+		on: "m7",
+		file: "apps/hub/src/kernel/compositions.ts",
+		sha256: "19cf390033d03b010aeb44e2ee4f7e938cb6a3631fdb59c5f2bf5fd4ec5f1ea0",
+		root: "apps/hub-siwc/",
+		name: "@draftyak/hub-siwc",
+	},
+]);

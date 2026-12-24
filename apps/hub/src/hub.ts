@@ -1,4 +1,5 @@
 import manifest from "../package.json" with { type: "json" };
+import { loadComposition } from "./kernel/compositions.ts";
 import { runDesktopHub } from "./lifecycle/desktop-hub.ts";
 
 await runDesktopHub({
@@ -15,4 +16,5 @@ await runDesktopHub({
 	events: process,
 	version: manifest.version,
 	exit: (code) => process.exit(code),
+	load: loadComposition,
 });

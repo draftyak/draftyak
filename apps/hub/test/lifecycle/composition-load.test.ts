@@ -2,6 +2,7 @@ import { mkdirSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HubCompositionEntry, HubCompositionLoader } from "../../src/kernel/composition.ts";
+import { loadComposition } from "../../src/kernel/compositions.ts";
 import { loadHubComposition } from "../../src/lifecycle/composition-load.ts";
 import { openNativeStorage } from "../../src/native-storage.ts";
 import { installNativeBackup } from "../../src/recovery/backup-install.ts";
@@ -40,6 +41,7 @@ it.each<[string, () => HubCompositionLoader]>([
 			return async () => ({ default: () => composition });
 		},
 	],
+	["the connected module", () => loadComposition],
 ])("one load of %s opens its backup, the restored file and the next session", async (_, made) => {
 	const load = vi.fn(made());
 	const composition = await loadHubComposition(load);

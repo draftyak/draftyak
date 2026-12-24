@@ -46,7 +46,7 @@ const [
 	{ draftyak },
 	{ openFakeDevice },
 	{ candidateRequest, exchange, pairingRequest, PIN, request },
-	{ configureModule, sessionFixture },
+	{ configureModule, refusal, sessionFixture },
 	{ envelope },
 ] = await Promise.all([
 	import("../support/draftyak.ts"),
@@ -181,8 +181,9 @@ describe("the built hub as the desktop app runs it", () => {
 		second.send(frame({ power: "resumed" }));
 		second.end();
 		await second.stopped(0);
-		const session = await fixture.open({ masterKey: new MasterKey(key) });
-		expect(session.hid).toBe(announced.hid);
+		// The built hub composed the connected module, so its store never opens without that.
+		const masterKey = new MasterKey(key);
+		expect((await refusal(fixture.open({ masterKey }))).code).toBe("STORE_UNAVAILABLE");
 	});
 
 	it("backs up with the recovery code of the first start, which no later start changes", async () => {

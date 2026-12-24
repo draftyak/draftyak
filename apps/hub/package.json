@@ -19,6 +19,7 @@
     "@draftyak/bounded-files": "workspace:*",
     "@draftyak/content": "workspace:*",
     "@draftyak/extensions": "workspace:*",
+    "@draftyak/hub-siwc": "workspace:*",
     "@draftyak/mime": "workspace:*",
     "@draftyak/protocol": "workspace:*",
     "@draftyak/sdk": "workspace:*",

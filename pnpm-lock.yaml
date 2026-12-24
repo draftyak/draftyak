@@ -56,6 +56,9 @@ importers:
       '@draftyak/extensions':
         specifier: workspace:*
         version: link:../../packages/extensions
+      '@draftyak/hub-siwc':
+        specifier: workspace:*
+        version: link:../hub-siwc
       '@draftyak/mime':
         specifier: workspace:*
         version: link:../../packages/mime
