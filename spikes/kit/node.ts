@@ -26,9 +26,15 @@ export function hostTarget(): NodeTarget {
 // The two Nodes every spike runs on, from fetch-node's versions.json, the single bump point.
 export function nodeVersions(root: string = repoRoot): { minimum: string; bundled: string } {
 	const file = path.join(root, "tools", "fetch-node", "versions.json");
-	const versions: Record<string, string> = JSON.parse(readFileSync(file, "utf8"));
-	const { minimum = "", bundled = "" } = versions;
-	if (!VERSION.test(minimum) || !VERSION.test(bundled)) throw new Error(`${file}: bad versions`);
+	const { minimum, bundled }: { minimum?: unknown; bundled?: unknown } =
+		JSON.parse(readFileSync(file, "utf8")) ?? {};
+	if (
+		typeof minimum !== "string" ||
+		typeof bundled !== "string" ||
+		!VERSION.test(minimum) ||
+		!VERSION.test(bundled)
+	)
+		throw new Error(`${file}: bad versions`);
 	return { minimum, bundled };
 }
 
