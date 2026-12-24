@@ -217,7 +217,7 @@ export function canGrant(
 	}
 }
 
-// The key's written form only: the operation's executor checks its Bech32 checksum.
+// The key's written form only: the hub checks its Bech32 checksum.
 export const AgeRecipient: z.ZodString = z
 	.string()
 	.length(62)
@@ -247,6 +247,25 @@ export const AdminDataExportSubject: z.ZodType<AdminDataExportSubject> = z
 			"encrypted to. Whoever holds the matching secret key can read the whole mailbox, so the " +
 			"key is part of the record. The folder is chosen natively and isn't.",
 	});
+
+// The owner's key, which the hub can't know; it takes the account's identity from its own record.
+export interface AdminDataExportRequest {
+	readonly kind: "data.export";
+	readonly ids: readonly [string];
+	readonly recipient: string;
+}
+export const AdminDataExportRequest: z.ZodObject<
+	{
+		kind: z.ZodLiteral<"data.export">;
+		ids: z.ZodTuple<[typeof Ulid], null>;
+		recipient: typeof AgeRecipient;
+	},
+	z.core.$strict
+> = z.strictObject({
+	kind: z.literal("data.export"),
+	ids: z.tuple([Ulid]),
+	recipient: AgeRecipient,
+});
 
 export interface AdminDataBackupSubject {
 	readonly scope: "backup";

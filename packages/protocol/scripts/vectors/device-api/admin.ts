@@ -6,7 +6,14 @@ import type { VectorFile } from "../../vectors.ts";
 import { SNAPSHOT_IAT, SNAPSHOT_IDS } from "../snapshot.ts";
 import { statementBase } from "../statements/shared.ts";
 import { type AiSubjectName, aiSubject, aiSubjectFor } from "./ai-credential.ts";
-import { type ApiCase, agentSessionFixture, encoded, pairFixture, publicKey } from "./cases.ts";
+import {
+	type ApiCase,
+	agentSessionFixture,
+	ageRecipient,
+	encoded,
+	pairFixture,
+	publicKey,
+} from "./cases.ts";
 import { adminKinds, presets } from "./catalogue.ts";
 
 type ObjectValue = Record<string, unknown>;
@@ -73,9 +80,6 @@ const offCurveKey = spki(
 		Buffer.from([1]),
 	]),
 );
-
-// A fixture key only: Bech32 of the bytes 0 to 31.
-export const ageRecipient = "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m";
 
 const createdAt = Date.parse("2026-10-12T15:00:00.000Z");
 const pairedAt = Date.parse("2026-10-14T16:30:00.000Z");
@@ -879,7 +883,25 @@ export function adminCases(): ApiCase[] {
 	accept("device-name-64", "device", { ...device, name: "x".repeat(64) });
 	accept("device-other-key", "device", { ...device, signingKey: otherKey });
 
-	// One mailbox to one age public key, never to a secret one.
+	// One mailbox to one age public key, never to a secret one, in the request and in the record.
+	const badRecipients = [
+		["null", null],
+		["empty", ""],
+		["list", [ageRecipient]],
+		["upper-case", ageRecipient.toUpperCase()],
+		["mixed-case", ageRecipient.replace("sy", "SY")],
+		["61", ageRecipient.slice(0, -1)],
+		["63", `${ageRecipient}q`],
+		["line-feed", `${ageRecipient}\n`],
+		["leading-space", ` ${ageRecipient}`],
+		["other-prefix", ageRecipient.replace("age1", "agf1")],
+		...["1", "b", "i", "o"].map(
+			(letter) => [`letter-${letter}`, ageRecipient.replace("0", letter)] as const,
+		),
+		// The secret form cut to a public key's length, so that only its text refuses it.
+		["secret-key", `AGE-SECRET-KEY-1${"Q".repeat(46)}`],
+		["secret-key-lower-case", `age-secret-key-1${"q".repeat(46)}`],
+	] as const;
 	for (const key of Object.keys(exported))
 		refuse(`export-missing-${key}`, "export", without(exported, key));
 	for (const [label, change] of [
@@ -891,37 +913,32 @@ export function adminCases(): ApiCase[] {
 		["account-lower-case", { account: id.account.toLowerCase() }],
 		["alias-upper-case", { alias: "Gmail-1" }],
 		["address-upper-case-domain", { address: "owner@Example.test" }],
-		["recipient-null", { recipient: null }],
-		["recipient-empty", { recipient: "" }],
-		["recipient-list", { recipient: [ageRecipient] }],
-		["recipient-upper-case", { recipient: ageRecipient.toUpperCase() }],
-		["recipient-mixed-case", { recipient: ageRecipient.replace("sy", "SY") }],
-		["recipient-61", { recipient: ageRecipient.slice(0, -1) }],
-		["recipient-63", { recipient: `${ageRecipient}q` }],
-		["recipient-line-feed", { recipient: `${ageRecipient}\n` }],
-		["recipient-leading-space", { recipient: ` ${ageRecipient}` }],
-		["recipient-other-prefix", { recipient: ageRecipient.replace("age1", "agf1") }],
-		...["1", "b", "i", "o"].map(
-			(letter) =>
-				[`recipient-letter-${letter}`, { recipient: ageRecipient.replace("0", letter) }] as const,
-		),
-		// The secret form cut to a public key's length, so that only its text refuses it.
-		["recipient-secret-key", { recipient: `AGE-SECRET-KEY-1${"Q".repeat(46)}` }],
-		["recipient-secret-key-lower-case", { recipient: `age-secret-key-1${"q".repeat(46)}` }],
 	] as const)
 		refuse(`export-${label}`, "export", { ...exported, ...change });
+	for (const [label, recipient] of badRecipients)
+		refuse(`export-recipient-${label}`, "export", { ...exported, recipient });
 	refuse("export-chat-account", "export", {
 		...without(exported, "address"),
 		channel: "chat",
 		teamId: "T0123ABCD",
 		selfUserId: "U0123ABCD",
 	});
-	schema(
-		"request-data.export-recipient",
-		"OperationRequest",
-		{ kind: "data.export", ids: [id.account], recipient: ageRecipient },
-		false,
-	);
+	for (const [label, change, valid] of [
+		["recipient", {}, true],
+		...badRecipients.map(
+			([label, recipient]) => [`recipient-${label}`, { recipient }, false] as const,
+		),
+		["bad-id", { ids: [id.account.toLowerCase()] }, false],
+		["scope", { scope: "export" }, false],
+		["address", { address: "owner@example.test" }, false],
+		["path", { path: "mail-export" }, false],
+	] as const)
+		schema(
+			`request-data.export-${label}`,
+			"OperationRequest",
+			{ kind: "data.export", ids: [id.account], recipient: ageRecipient, ...change },
+			valid,
+		);
 
 	// Back up now only.
 	for (const [label, subject] of [

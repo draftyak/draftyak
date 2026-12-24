@@ -8,7 +8,7 @@ import {
 	subjectFor,
 } from "../../scripts/vectors/device-api/admin.ts";
 import { encoded } from "../../scripts/vectors/device-api/cases.ts";
-import { checkChallenge, OperationRequest } from "../../src/device-api.ts";
+import { AdminDataExportSubject, checkChallenge, OperationRequest } from "../../src/device-api.ts";
 import { jcsSha256 } from "../../src/hash.ts";
 import { startXcheck, type Xcheck } from "./xcheck.ts";
 
@@ -91,7 +91,12 @@ describe("cross-language admin reviews and challenges", () => {
 												capabilities: sets[1],
 											}
 										: kind === "data.export"
-											? { ...adminSubject("export"), alias, address }
+											? {
+													...adminSubject("export"),
+													alias,
+													address,
+													recipient: `age1${Buffer.from(pin).toString("hex").replace(/[1b]/g, "q").slice(0, 58)}`,
+												}
 											: adminSubject(subjectFor(kind));
 					const fixture = adminFixture(kind, subject);
 					const review = member(fixture, "review"),
@@ -170,5 +175,42 @@ describe("cross-language admin reviews and challenges", () => {
 		);
 		expect(taken.address).toBeGreaterThan(150);
 		expect(taken.addresses).toBeGreaterThan(400);
+	});
+	it("agree on random keys to export to, in the request and in the record", {
+		tags: ["requires:cargo"],
+	}, async () => {
+		const letters = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+		const key = fc
+			.string({ unit: fc.constantFrom(...letters), minLength: 58, maxLength: 58 })
+			.map((data) => `age1${data}`);
+		const recipient = fc.oneof(
+			key,
+			fc
+				.tuple(key, fc.nat(61), fc.constantFrom("", "qq", ..."age1bioQ \n\u0131"))
+				.map(([text, at, other]) => text.slice(0, at) + other + text.slice(at + 1)),
+			fc.string({ unit: fc.constantFrom(...letters, ..."1bioAGE-"), maxLength: 70 }),
+		);
+		const subject = adminSubject("export");
+		const seen = { taken: 0, refused: 0 };
+		await fc.assert(
+			fc.asyncProperty(recipient, async (text) => {
+				const request = { kind: "data.export", ids: [subject.account], recipient: text };
+				const record = { ...subject, recipient: text };
+				const valid = OperationRequest.safeParse(request).success;
+				expect(AdminDataExportSubject.safeParse(record).success, text).toBe(valid);
+				for (const [schema, value] of [
+					["OperationRequest", request],
+					["AdminDataExportSubject", record],
+				] as const)
+					expect(
+						await checker.run("device-api", { action: "schema", schema, value }),
+						text,
+					).toEqual({ valid });
+				seen[valid ? "taken" : "refused"]++;
+			}),
+			{ numRuns: 1000 },
+		);
+		expect(seen.taken).toBeGreaterThan(200);
+		expect(seen.refused).toBeGreaterThan(200);
 	});
 });
