@@ -39,9 +39,12 @@ const names: readonly SubjectName[] = [
 	"email",
 	"chat",
 	"secret-set",
+	"routing-loosen",
+	"auto-draft",
 	"bind-address",
 	"advertised-addresses",
 	"device",
+	"pin-change",
 	"export",
 	"backup",
 	"plugin-install",
@@ -200,6 +203,11 @@ describe("admin review kinds", () => {
 		expect(api.DEVICE_API_SCHEMAS.AdminAdvertisedAddressesSubject).toBe(
 			api.AdminAdvertisedAddressesSubject,
 		);
+		expect(api.DEVICE_API_SCHEMAS.AdminRoutingLoosenSubject).toBe(api.AdminRoutingLoosenSubject);
+		expect(api.DEVICE_API_SCHEMAS.AdminAutoDraftEnableSubject).toBe(
+			api.AdminAutoDraftEnableSubject,
+		);
+		expect(api.DEVICE_API_SCHEMAS.AdminPinChangeSubject).toBe(api.AdminPinChangeSubject);
 		expect(api.DEVICE_API_SCHEMAS.AdminPluginInstallSubject).toBe(api.AdminPluginInstallSubject);
 		expect(api.DEVICE_API_SCHEMAS.AdminPluginUpgradeSubject).toBe(api.AdminPluginUpgradeSubject);
 	});
@@ -247,15 +255,33 @@ describe("admin subjects", () => {
 		expect(required("AdminDataBackupSubject")).toEqual([["scope"]]);
 		expect(required("AdminBindAddressSubject")).toEqual([["address", "current"]]);
 		expect(required("AdminAdvertisedAddressesSubject")).toEqual([["addresses", "current"]]);
+		expect(required("AdminPinChangeSubject")).toEqual([["ownerUserId", "pinVersion", "scope"]]);
+		const provider = [
+			"destination",
+			"disclosureVersion",
+			"endpoint",
+			"instance",
+			"profile",
+			"providerName",
+		];
+		const accounts = required("AdminAccountSubject");
+		for (const [id, own] of [
+			["AdminRoutingLoosenSubject", [...provider, "acknowledgements", "training"]],
+			["AdminAutoDraftEnableSubject", provider],
+		] as const)
+			expect(required(id)).toEqual(accounts.map((account) => [...account, ...own].toSorted()));
 		const schemas = {
 			"connect-email": api.AdminAccountConnectSubject,
 			"connect-chat": api.AdminAccountConnectSubject,
 			email: api.AdminAccountSubject,
 			chat: api.AdminAccountSubject,
 			"secret-set": api.AdminSecretSetSubject,
+			"routing-loosen": api.AdminRoutingLoosenSubject,
+			"auto-draft": api.AdminAutoDraftEnableSubject,
 			"bind-address": api.AdminBindAddressSubject,
 			"advertised-addresses": api.AdminAdvertisedAddressesSubject,
 			device: api.AdminDeviceCapabilitiesSubject,
+			"pin-change": api.AdminPinChangeSubject,
 			export: api.AdminDataExportSubject,
 			backup: api.AdminDataBackupSubject,
 			"plugin-install": api.AdminPluginInstallSubject,

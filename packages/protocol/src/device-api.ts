@@ -7,6 +7,7 @@ export * from "./device-api/challenge.ts";
 export * from "./device-api/common.ts";
 export * from "./device-api/events.ts";
 export * from "./device-api/listeners.ts";
+export * from "./device-api/policy.ts";
 export * from "./device-api/recovery.ts";
 export * from "./device-api/review.ts";
 export * from "./device-api/revocation.ts";

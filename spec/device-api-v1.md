@@ -86,12 +86,13 @@ window. The device sends it once, with the `operation-secret` route of
 [Device operations](#device-operations), before the operation's challenge. The
 body never says what the secret is for; the operation's own record does.
 
-Each secret's contract says when it comes. So far there is one: an AI provider's
-API key on `tool.secret-set` comes after the review, which shows where the key
-will go. A Slack token or a tool's URL secret will have to come before the
-review, because the hub learns what that review must show only by trying the
-secret: the workspace and user, or the URL's answer. The contract that adds one
-also says what the review answers until then, and names the facts it may show.
+Each secret's contract says when it comes. So far there are two, and both come
+after the review: an AI provider's API key on `tool.secret-set`, whose review
+shows where the key will go, and the new PIN on `security.pin-change`. A Slack
+token or a tool's URL secret will have to come before the review, because the
+hub learns what that review must show only by trying the secret: the workspace
+and user, or the URL's answer. The contract that adds one also says what the
+review answers until then, and names the facts it may show.
 
 - An operation that the hub doesn't know, that another device created or that
   takes no secret is `NOT_FOUND`. One that has ended is `STALE`, and so is one
@@ -190,24 +191,25 @@ those subjects or allow an unknown statement body. Unavailable types fail closed
 
 Admin reviews exist only for `ADMIN_REVIEW_KINDS`: `plugin.install`,
 `plugin.upgrade`, `account.connect`, `account.disconnect`, `account.mode-full`,
-`tool.secret-set`, `access.bind-address-add`, `access.advertised-addresses-set`,
-`security.device-capabilities`, `data.export`, `data.backup`,
-`ai.credential-connect` and `ai.credential-disconnect`. Each is an
+`policy.routing-loosen`, `policy.auto-draft-enable`, `tool.secret-set`,
+`access.bind-address-add`, `access.advertised-addresses-set`,
+`security.device-capabilities`, `security.pin-change`, `data.export`,
+`data.backup`, `ai.credential-connect` and `ai.credential-disconnect`. Each is an
 OperationReview member of that kind with the digest and remainingMs rules above.
 Its subject is the immutable pending record that `admin.v1` binds through
 `digest`, built from the hub's own records when the operation is created. The
 request's IDs are `[registryId,to.versionId]` for both plugin kinds,
-`[account]` for the account kinds and `data.export`, `[instanceId]` for
-`tool.secret-set`, `[device]` for `security.device-capabilities`, `[instance]`
-for the AI kinds and `[]` for the address kinds and `data.backup`. Four kinds
-also carry the wanted value, while the hub reads everything else from its own
-records: `access.bind-address-add` an `address`,
-`access.advertised-addresses-set` its `addresses` and `data.export` its
-`recipient`, in their subject's form, and `security.device-capabilities` its
-`capabilities`, the whole set the device should hold, nonempty, unique and in
-read/draft/organize/approve/admin order. OperationRequest refuses any other
-count, a missing wanted value and every other member for these kinds, so the hub
-answers `INVALID_REQUEST`.
+`[account]` for the account kinds and `data.export`, `[account,instance]` for
+the policy kinds, `[instanceId]` for `tool.secret-set`, `[device]` for
+`security.device-capabilities`, `[instance]` for the AI kinds and `[]` for the
+address kinds, `security.pin-change` and `data.backup`. Four kinds also carry
+the wanted value, while the hub reads everything else from its own records:
+`access.bind-address-add` an `address`, `access.advertised-addresses-set` its
+`addresses` and `data.export` its `recipient`, in their subject's form, and
+`security.device-capabilities` its `capabilities`, the whole set the device
+should hold, nonempty, unique and in read/draft/organize/approve/admin order.
+OperationRequest refuses any other count, a missing wanted value and every other
+member for these kinds, so the hub answers `INVALID_REQUEST`.
 
 An ID that the hub has no record of is `NOT_FOUND`. A well-formed request can
 still make no valid subject from the hub's current records: an address that was
@@ -280,6 +282,31 @@ answers `STALE`.
   the owner enters it again in a new operation. Any other change, such as the
   model, keeps it. Removing a key is never an admin operation. Any other secret
   this kind may take, such as a tool's URL secret, needs its own subject.
+- `policy.routing-loosen`: that account subject with `{instance,providerName,
+  profile,endpoint,destination,training:'no-train',disclosureVersion,
+  acknowledgements}`: one account's mail or messages may also go to this one AI
+  provider instance. `destination` is `local-network`, `cloud-no-train` or
+  `cloud-consumer-plan`, as the hub itself classifies the endpoint, and
+  `training` is the owner's declaration that the provider doesn't train on what
+  it gets. `acknowledgements` lists what the owner confirms by signing, in this
+  order and only what is needed: `training-off` for `cloud-consumer-plan`, that
+  training is turned off in the plan's settings, and `provider-named` for a chat
+  account, that the window named the provider. `local` is the default and needs no
+  consent, and a `cloud` provider may train on what it gets, so both are refused,
+  as are `mcp-client` and `cloud-tool`, which need their own subjects.
+- `policy.auto-draft-enable`: that account subject with `{instance,providerName,
+  profile,endpoint,destination,disclosureVersion}`: what is new in the account
+  gets a suggested draft without the owner asking each time, so its content goes
+  to this provider by itself. It never sends anything. `destination` is only
+  `local` or `cloud-no-train`. Another provider for the same account needs a new
+  operation.
+- Both policy kinds name two different IDs, the account and then the instance.
+  `providerName` is a [display name](pairing-v1.md#2-the-payload), `profile` is a
+  profile of the manifest's `ai-http` providers and `disclosureVersion`, from 1,
+  is the version of the disclosure text that the trusted window shows. `endpoint`
+  is where the content will go, in the one form `tool.secret-set` has above, and a
+  cloud destination needs `https`. Turning automatic drafts off, or
+  taking a routing consent back, is a tightening and never an admin operation.
 - `access.bind-address-add`: `{current,address}`: one more address where devices
   may connect to the hub, and the at most seven that an admin added before it,
   without the hub's own loopback address. Each is one IP address with a port from
@@ -307,6 +334,13 @@ answers `STALE`.
   without `approve`, such as every mobile device in the MVP, can gain only read,
   draft or organize. The new set is the owner's stored request for that
   device, which grants nothing by itself.
+- `security.pin-change`: `{scope:'pin',ownerUserId,pinVersion}`: whose PIN
+  changes, and the version of it, from 1 through MAX_SAFE_INTEGER-1, that the
+  change replaces, so the record is of no use after another change. The new PIN,
+  6–64 ASCII digits, travels as the operation's secret and never stands in a
+  request, a subject, a digest or a statement. The statement is signed with the
+  PIN that is still in force. A forgotten PIN isn't changed this way: that is
+  recovery.
 - `data.export`: `{scope:'export',channel:'email',account,alias,address,
   recipient}`: one mailbox, and the age public key its files are encrypted to.
   `recipient` is `age1` and 58 lower-case Bech32 characters. Whoever holds the
@@ -340,17 +374,20 @@ them out: a subject grants nothing by itself. It issues the challenge
 and accepts the statement only for these kinds and only from the device that
 created the operation. At the challenge and at acceptance, each subject member
 that describes the account or device (for a device: name, keys, pairing time and
-current set) and the address kinds' `current` must still match the hub's records,
-the target device must be confirmed in the current epoch and not revoked,
-`account.mode-full` needs a read-only account, and for the AI kinds the instance
-must still exist and its `name` and `account` must still match the hub's records;
-otherwise the hub answers `STALE`. `canGrant(capabilities,subject)`, in
-TypeScript and Rust, holds when the signer holds `admin` and every capability of
-the new set; the hub checks it at operation creation, challenge and acceptance,
-and the trusted window checks it before asking for the PIN. No device changes its
-own capabilities. The hub carries out an accepted operation from its stored
-record alone and delivers a backup only to the device that signed. Every other
-admin kind stays closed until a contract adds its subject.
+current set), the address kinds' `current` and the PIN's version must still match
+the hub's records. For the policy kinds so must the instance's name, profile and
+endpoint, its destination as the hub classifies it at that moment, and the
+declared training posture. For the AI kinds the instance must still exist, and
+its `name` and `account` must still match. The target device must be confirmed in
+the current epoch and not revoked, and `account.mode-full` needs a read-only
+account; otherwise the hub answers `STALE`.
+`canGrant(capabilities,subject)`, in TypeScript and Rust, holds when the signer
+holds `admin` and every capability of the new set; the hub checks it at operation
+creation, challenge and acceptance, and the trusted window checks it before asking
+for the PIN. No device changes its own capabilities. The hub carries out an
+accepted operation from its stored record alone and delivers a backup only to the
+device that signed. Every other admin kind stays closed until a contract adds its
+subject.
 
 SignedEnvelope is only `{statement,signature,pin}`. Its statement is unchanged
 from the challenge and must parse as the signed route's type. Signature is

@@ -19,10 +19,13 @@ pub const ADMIN_REVIEW_KINDS: &[&str] = &[
     "account.connect",
     "account.disconnect",
     "account.mode-full",
+    "policy.routing-loosen",
+    "policy.auto-draft-enable",
     "tool.secret-set",
     "access.bind-address-add",
     "access.advertised-addresses-set",
     "security.device-capabilities",
+    "security.pin-change",
     "data.export",
     "data.backup",
     "ai.credential-connect",
@@ -30,12 +33,15 @@ pub const ADMIN_REVIEW_KINDS: &[&str] = &[
 ];
 
 /// The fewest and most ids an operation request of `kind` names. A reviewed kind names the
-/// registry and candidate version, the account, device or AI instance its subject describes, or
-/// nothing where that is the hub; every other admin kind keeps up to 100 until its contract adds
-/// a subject.
+/// registry and candidate version, the account and provider instance, the one account, provider
+/// instance, device or AI instance its subject describes, or nothing where that is the hub or its
+/// owner's PIN; every other admin kind keeps up to 100 until its contract adds a subject.
 pub(super) fn request_ids(kind: &str) -> (usize, usize) {
     match kind {
-        "plugin.install" | "plugin.upgrade" => (2, 2),
+        "plugin.install"
+        | "plugin.upgrade"
+        | "policy.routing-loosen"
+        | "policy.auto-draft-enable" => (2, 2),
         "account.connect"
         | "account.disconnect"
         | "account.mode-full"
@@ -44,7 +50,10 @@ pub(super) fn request_ids(kind: &str) -> (usize, usize) {
         | "data.export"
         | "ai.credential-connect"
         | "ai.credential-disconnect" => (1, 1),
-        "access.bind-address-add" | "access.advertised-addresses-set" | "data.backup" => (0, 0),
+        "access.bind-address-add"
+        | "access.advertised-addresses-set"
+        | "security.pin-change"
+        | "data.backup" => (0, 0),
         _ => (0, 100),
     }
 }

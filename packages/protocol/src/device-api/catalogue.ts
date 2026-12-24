@@ -31,6 +31,11 @@ import {
 } from "./common.ts";
 import { EventFrame, EventsRequest } from "./events.ts";
 import { ListenerRemovalRequest, ListenerRemoved, ListenerStatus } from "./listeners.ts";
+import {
+	AdminAutoDraftEnableSubject,
+	AdminPinChangeSubject,
+	AdminRoutingLoosenSubject,
+} from "./policy.ts";
 import { RecoveryCancelled, RecoveryCancelRequest, RecoveryStatus } from "./recovery.ts";
 import { OperationRequest, OperationReview, PairConfirmSubject, SendReview } from "./review.ts";
 import { DeviceRevocation, DeviceRevocationRequest } from "./revocation.ts";
@@ -456,10 +461,13 @@ export const DEVICE_API_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.fr
 	AgentSessionReviewSubject,
 	AdminAccountConnectSubject,
 	AdminAccountSubject,
+	AdminRoutingLoosenSubject,
+	AdminAutoDraftEnableSubject,
 	AdminSecretSetSubject,
 	AdminBindAddressSubject,
 	AdminAdvertisedAddressesSubject,
 	AdminDeviceCapabilitiesSubject,
+	AdminPinChangeSubject,
 	AdminDataExportSubject,
 	AdminDataBackupSubject,
 	AdminPluginInstallSubject,

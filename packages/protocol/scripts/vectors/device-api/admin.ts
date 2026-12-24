@@ -27,10 +27,13 @@ export const reviewKinds: readonly string[] = [
 	"account.connect",
 	"account.disconnect",
 	"account.mode-full",
+	"policy.routing-loosen",
+	"policy.auto-draft-enable",
 	"tool.secret-set",
 	"access.bind-address-add",
 	"access.advertised-addresses-set",
 	"security.device-capabilities",
+	"security.pin-change",
 	"data.export",
 	"data.backup",
 	"ai.credential-connect",
@@ -91,9 +94,12 @@ export type SubjectName =
 	| "email"
 	| "chat"
 	| "secret-set"
+	| "routing-loosen"
+	| "auto-draft"
 	| "bind-address"
 	| "advertised-addresses"
 	| "device"
+	| "pin-change"
 	| "export"
 	| "backup"
 	| "plugin-install"
@@ -153,6 +159,22 @@ export function adminSubject(name: SubjectName): ObjectValue {
 				endpoint: "http://127.0.0.1:11434/v1/chat/completions",
 				profile: "chat-completions-v1",
 			};
+		case "routing-loosen":
+			return {
+				...adminSubject("email"),
+				instance: id.candidate,
+				providerName: "Drafting assistant",
+				profile: "messages-api-v1",
+				endpoint: "https://api.example.test/v1/messages",
+				destination: "cloud-no-train",
+				training: "no-train",
+				disclosureVersion: 1,
+				acknowledgements: [],
+			};
+		case "auto-draft": {
+			const { training: _, acknowledgements: __, ...subject } = adminSubject("routing-loosen");
+			return subject;
+		}
 		case "bind-address":
 			return { current: ["192.168.1.20:8443"], address: "[fd7a:115c:a1e0::1]:8443" };
 		case "advertised-addresses":
@@ -170,6 +192,8 @@ export function adminSubject(name: SubjectName): ObjectValue {
 				current: ["read", "draft"],
 				capabilities: ["read", "draft", "organize"],
 			};
+		case "pin-change":
+			return { scope: "pin", ownerUserId: id.author, pinVersion: 1 };
 		case "plugin-install":
 			return {
 				v: 1,
@@ -221,9 +245,12 @@ const subjectNames: Readonly<Record<string, SubjectName>> = {
 	"account.disconnect": "email",
 	"account.mode-full": "email",
 	"tool.secret-set": "secret-set",
+	"policy.routing-loosen": "routing-loosen",
+	"policy.auto-draft-enable": "auto-draft",
 	"access.bind-address-add": "bind-address",
 	"access.advertised-addresses-set": "advertised-addresses",
 	"security.device-capabilities": "device",
+	"security.pin-change": "pin-change",
 	"data.export": "export",
 };
 export const subjectFor = (kind: string): SubjectName =>
@@ -479,9 +506,12 @@ export function adminCases(): ApiCase[] {
 		["email", email],
 		["chat", chat],
 		["secret-set", adminSubject("secret-set")],
+		["routing-loosen", adminSubject("routing-loosen")],
+		["auto-draft", adminSubject("auto-draft")],
 		["bind-address", adminSubject("bind-address")],
 		["advertised-addresses", adminSubject("advertised-addresses")],
 		["device", device],
+		["pin-change", adminSubject("pin-change")],
 		["export", exported],
 		["backup", backup],
 		["plugin-install", adminSubject("plugin-install")],
@@ -495,9 +525,12 @@ export function adminCases(): ApiCase[] {
 		email: "AdminAccountSubject",
 		chat: "AdminAccountSubject",
 		"secret-set": "AdminSecretSetSubject",
+		"routing-loosen": "AdminRoutingLoosenSubject",
+		"auto-draft": "AdminAutoDraftEnableSubject",
 		"bind-address": "AdminBindAddressSubject",
 		"advertised-addresses": "AdminAdvertisedAddressesSubject",
 		device: "AdminDeviceCapabilitiesSubject",
+		"pin-change": "AdminPinChangeSubject",
 		export: "AdminDataExportSubject",
 		backup: "AdminDataBackupSubject",
 		"plugin-install": "AdminPluginInstallSubject",
@@ -511,9 +544,12 @@ export function adminCases(): ApiCase[] {
 		email: "account.disconnect",
 		chat: "account.disconnect",
 		"secret-set": "tool.secret-set",
+		"routing-loosen": "policy.routing-loosen",
+		"auto-draft": "policy.auto-draft-enable",
 		"bind-address": "access.bind-address-add",
 		"advertised-addresses": "access.advertised-addresses-set",
 		device: "security.device-capabilities",
+		"pin-change": "security.pin-change",
 		export: "data.export",
 		backup: "data.backup",
 		"plugin-install": "plugin.install",
@@ -1166,7 +1202,7 @@ export function adminCases(): ApiCase[] {
 		);
 	add("response-operation-review-refused-kind", "response", {
 		route: "operation-review",
-		value: part(adminFixture("security.pin-change", device), "review"),
+		value: part(adminFixture("security.key-rotate", device), "review"),
 	});
 	add("response-operation-review-refused-export", "response", {
 		route: "operation-review",
