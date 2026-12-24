@@ -880,7 +880,7 @@ describe("Gmail history transport", () => {
 		{ id: "other", threadId: "t0", internalDate: String(DATE), labelIds: ["INBOX"] },
 		{ ...metadata(), threadId: "other" },
 		{ id: "m0", threadId: "t0", labelIds: ["INBOX"] },
-		{ id: "m0", threadId: "t0", internalDate: String(DATE) },
+		{ ...metadata(), labelIds: null },
 		{ ...metadata(), internalDate: "-1" },
 	])("refuses mismatched or incomplete hydration metadata %#", async (message) => {
 		const f = fixture({
