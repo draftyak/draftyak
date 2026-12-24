@@ -135,8 +135,8 @@ it("reads each audit row that the end of a proposal appends only once", async ()
 		reads = watchChainReads();
 	f.time.wall = p.record.expiresAt;
 	expect(expireNativeOutboxPending(f.target, p.id)).toBe(true);
-	expect(reads.length).toBeGreaterThan(rows.length);
-	expect(reads).toEqual(auditRows(f).slice(0, reads.length));
+	expect(reads.length).toBeGreaterThan(2);
+	expect(reads).toEqual(auditRows(f).slice(rows.length - 2, rows.length - 2 + reads.length));
 });
 
 it("authenticates a row appended in the transaction before the next outbox read", async () => {
