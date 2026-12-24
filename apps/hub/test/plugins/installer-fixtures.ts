@@ -75,6 +75,8 @@ export function bundle(
 		readonly manifestText?: string;
 		readonly version?: string;
 		readonly entry?: string;
+		/** The entry module's own text; by default it only marks that it ran. */
+		readonly body?: string;
 		readonly metadata?: Record<string, unknown>;
 		readonly extras?: readonly TarEntry[];
 		readonly missingManifest?: boolean;
@@ -100,7 +102,7 @@ export function bundle(
 	const entry = entries.find((entry) => entry.name === "package/index.mjs");
 	if (!entry) throw new Error("DYTEST missing entry");
 	entry.name = `package/${entryName}`;
-	entry.body = entryBody;
+	entry.body = options.body ?? entryBody;
 	return {
 		id,
 		...makePinnedPackage(entries, { name, version, entry: entryName }),

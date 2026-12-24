@@ -17,6 +17,12 @@ export interface ApprovedInstance extends ActivePluginInstance {
 	readonly artifactDigest: string;
 	readonly surfaceDigest: string;
 }
+/** A plugin that is switched off, by the instance its accounts belong to. */
+export interface SwitchedOffInstance {
+	readonly pluginId: BundledPluginId;
+	readonly pluginInstanceId: string;
+	readonly state: "disabled" | "quarantined";
+}
 export interface InstanceApproval extends Omit<ApprovedInstance, "pluginInstanceId"> {
 	readonly pluginId: BundledPluginId;
 	readonly registryId: string;
@@ -34,6 +40,9 @@ const ACTIVE = `SELECT i.id AS pluginInstanceId,i.generation AS generation,i.ver
  JOIN main.device_authority AS a ON a.singleton=1 AND a.bootstrap_done=1 AND a.epoch=i.epoch
   AND a.owner_user_id=g.owner_user_id
  WHERE i.plugin_id=?`;
+const SWITCHED_OFF = `SELECT i.id AS pluginInstanceId,g.state AS state FROM main.plugin_instances AS i
+ JOIN main.plugin_generations AS g ON g.id=i.registry_id AND g.plugin_id=i.plugin_id
+ WHERE i.plugin_id=? AND g.state IN ('disabled','quarantined')`;
 
 export function bundledPlugin(raw: unknown): BundledPluginId {
 	return BUNDLED_PLUGIN_IDS.find((id) => id === raw) ?? refuseActivation("input");
@@ -71,6 +80,25 @@ export function activePluginInstance(
 	const row = approvedInstance(sql, plugin);
 	return (
 		row && Object.freeze({ pluginInstanceId: row.pluginInstanceId, generation: row.generation })
+	);
+}
+
+/** None for a plugin that is on, and none for one that the owner has never approved. */
+export function switchedOffInstance(
+	sql: SqlReader,
+	pluginId: BundledPluginId,
+): SwitchedOffInstance | undefined {
+	const row = sql.get<{ pluginInstanceId: unknown; state: SwitchedOffInstance["state"] }>(
+		SWITCHED_OFF,
+		[pluginId],
+	);
+	return (
+		row &&
+		Object.freeze({
+			pluginId,
+			pluginInstanceId: ulid(row.pluginInstanceId),
+			state: row.state,
+		})
 	);
 }
 

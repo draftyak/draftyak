@@ -488,7 +488,7 @@ export function start(options = {}) {
 			const discovered = () =>
 				reply(message.id, {
 					supportedVersions: ["2026-07-28"],
-					capabilities: { tools: {} },
+					capabilities: options.capabilities ?? { tools: {} },
 					serverInfo: { name: "dytest-line-plugin", version: "1.0.0" },
 				});
 			if (options.hostAtStartup && !state.startupHostDone) {
@@ -502,7 +502,7 @@ export function start(options = {}) {
 			}
 			return reply(message.id, {
 				supportedVersions: ["2026-07-28"],
-				capabilities: { tools: {} },
+				capabilities: options.capabilities ?? { tools: {} },
 				serverInfo: { name: "dytest-line-plugin", version: "1.0.0" },
 			});
 		}
