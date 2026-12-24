@@ -24,6 +24,11 @@ export const suites: readonly Suite[] = Object.freeze([
 		file: "test/channels-gmail/credentials/default-native-storage.heavy.test.ts",
 	},
 	{
+		id: "gmail-plugin-channel",
+		folder: "apps/hub",
+		file: "test/channels-gmail/plugin-channel.heavy.test.ts",
+	},
+	{
 		id: "gmail-receipt-backup",
 		folder: "apps/hub",
 		file: "test/recovery/gmail-receipt-backup.heavy.test.ts",
