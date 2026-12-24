@@ -264,10 +264,11 @@ describe("devices", () => {
 		open(({ answers }) => {
 			answers.pageDevices = devicePage([
 				device(1),
-				device(2, { capabilities: ["read", "draft"], keyClass: "dev" }),
+				device(2, { capabilities: ["read", "draft"] }),
 				pending,
 				device(4, { capabilities: [], confirmedEpoch: 3 }),
 				device(5, { capabilities: [], revoked: true }),
+				device(6, { capabilities: [], keyClass: "dev" }),
 			]);
 		});
 		await screen.findByRole("heading", { name: "dytest-desktop-1" });
@@ -275,7 +276,6 @@ describe("devices", () => {
 		expect(row(/desktop-1/).textContent).toContain("This is the device you are using. Confirmed.");
 		expect(fact("Private keys", row(/desktop-1/))).toBe("In the system's credential store");
 		expect(fact("May do now", row(/desktop-2/))).toBe("Read conversationsWrite drafts");
-		expect(fact("Private keys", row(/desktop-2/))).toContain("Test keys");
 		expect(fact("Transport key SHA-256", row(/desktop-2/))).toBe(digest(2));
 		expect(fact("Approval key", row(/desktop-2/))).toBe(device(2).approvalKey);
 		expect(fact("Paired", row(/desktop-2/))).toBe(utc(device(2).pairedAt));
@@ -284,6 +284,8 @@ describe("devices", () => {
 		expect(fact("Private keys", row("dytest-new-laptop"))).toBe("Not reported");
 		expect(row(/desktop-4/).textContent).toContain("confirmed again");
 		expect(row(/desktop-5/).textContent).toContain("Revoked.");
+		expect(row(/desktop-6/).textContent).toContain("It has test keys, so it has no access.");
+		expect(fact("Private keys", row(/desktop-6/))).toContain("Test keys");
 		expect(
 			screen.getAllByRole("button", { name: /^Review / }).map((each) => each.textContent),
 		).toEqual(["Review dytest-new-laptop", "Review dytest-desktop-4"]);

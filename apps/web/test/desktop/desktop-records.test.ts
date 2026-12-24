@@ -147,12 +147,13 @@ it("types both lists as the hub's API description does", () => {
 describe("device pages", () => {
 	const accepts = (value: unknown): boolean => DevicePage.safeParse(value).success;
 
-	it("accepts confirmed, pending, older-epoch and revoked devices", () => {
+	it("accepts confirmed, pending, older-epoch, revoked and test-key devices", () => {
 		const page = devicePage([
 			device(1),
 			device(2, { capabilities: [], confirmedEpoch: null, keyClass: null }),
 			device(3, { capabilities: [], confirmedEpoch: 3 }),
 			device(4, { capabilities: [], revoked: true }),
+			device(5, { capabilities: [], keyClass: "dev" }),
 		]);
 		expect(DevicePage.parse(page)).toEqual(page);
 		expect(PublicKeySpki.safeParse(device(1).approvalKey).success).toBe(true);
@@ -162,6 +163,7 @@ describe("device pages", () => {
 		["capabilities without confirmation", { confirmedEpoch: null }],
 		["capabilities from an older epoch", { confirmedEpoch: 3 }],
 		["capabilities on a revoked device", { revoked: true }],
+		["capabilities with test keys", { keyClass: "dev" }],
 		["a confirmed device that may do nothing", { capabilities: [] }],
 		["a future confirmation", { confirmedEpoch: 5, capabilities: [] }],
 		["a name over 64 characters", { name: "n".repeat(65) }],
