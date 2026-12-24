@@ -112,6 +112,8 @@ export interface Mailbox {
 		content: DraftContent,
 		options?: Pick<DraftOptions, "author" | "flags">,
 	): NativeRevision;
+	/** Pauses and resumes the account; mail received from then on is stored under new ids. */
+	resume(): void;
 	destroy(): void;
 }
 
@@ -298,6 +300,13 @@ export function mailbox(
 					? revisions.appendModelBodyInTransaction(tx, { ...next, body: content.body })
 					: revisions.appendInTransaction(tx, { ...next, content }),
 			);
+		},
+		resume(): void {
+			for (const status of ["paused", "active"] as const) {
+				const { generation } = ref;
+				database.write((scope) => accounts.replace(scope, { ...account, status }, generation));
+				ref = Object.freeze({ ...ref, generation: generation + 1 });
+			}
 		},
 		destroy(): void {
 			replies.destroy();
