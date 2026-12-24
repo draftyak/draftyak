@@ -1,11 +1,11 @@
-import type { AiModeSlots } from "@draftyak/web";
+import type { AiModeSlots } from "../../../apps/web/src/index.ts";
 import type { PlanHost } from "./host.ts";
 import { PlanBilling, PlanFailure, PlanProvider } from "./plan-parts.tsx";
 
 /** The billing mode of an instance that drafts on the owner's ChatGPT plan, as the hub names it. */
 export const PLAN_MODE = "siwc";
 
-/** The plan's entry for each AI screen; the app's entry hands them to `addAiMode`. */
+/** The plan's entry for each AI screen, which the app adds once it has loaded this package. */
 export function planSlots(host: PlanHost): AiModeSlots {
 	return {
 		provider: {

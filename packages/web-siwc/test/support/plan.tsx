@@ -77,8 +77,14 @@ export const press = (name: string): Promise<void> =>
 	act(async () => {
 		fireEvent.click(button(name));
 	});
+/** How often the hub is asked while an approval is open. */
+export const RECHECK_MS = 2_000;
 export const pass = (ms: number): Promise<void> =>
 	act(async () => {
 		await vi.advanceTimersByTimeAsync(ms);
 	});
 export const text = (): string => document.body.textContent ?? "";
+/** What the owner reads where the approval was asked for, until the hub says something else. */
+export const OPEN = "Confirm or cancel in the approval window. The result shows here.";
+export const SIGNED_IN = "Signed in with ChatGPT. ChatGPT plan usage is on.";
+export const ENDED = "The sign-in with ChatGPT ended. Sign in again to use your plan.";

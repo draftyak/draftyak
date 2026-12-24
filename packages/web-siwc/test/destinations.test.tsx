@@ -1,4 +1,4 @@
-import { AiDestinations } from "@draftyak/web";
+import { AiDestinations } from "../../../apps/web/src/index.ts";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { SIWC_API_HOST, SIWC_ISSUER_HOST } from "../../protocol-siwc/src/siwc-l2.ts";

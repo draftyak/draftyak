@@ -1,11 +1,11 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	AiRoutingScreen,
 	addAiMode,
 	type DesktopReviewResult,
 	openAddProvider,
-} from "@draftyak/web";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+} from "../../../apps/web/src/index.ts";
 import type { SiwcState } from "../../protocol-siwc/src/siwc-state.ts";
 import { PLAN_MODE, planSlots } from "../src/index.ts";
 import {
@@ -15,12 +15,16 @@ import {
 	buttons,
 	CONTINUE,
 	DISCONNECT,
+	ENDED,
 	INSTANCE,
+	OPEN,
 	off,
 	pass,
 	planHost,
 	planState,
 	press,
+	RECHECK_MS,
+	SIGNED_IN,
 	show,
 	TURN_ON,
 	text,
@@ -29,8 +33,6 @@ import {
 const CONNECT = ["ai.credential-connect", [INSTANCE]] as const;
 const REMOVE = "Remove DraftYak in ChatGPT: Settings > Security and login > Sign in with ChatGPT.";
 const APP_ONLY = "You can do this only in the DraftYak desktop app.";
-const OPEN = "The approval window is open. Nothing changes until you confirm there.";
-const RECHECK_MS = 2_000;
 
 beforeEach(() => {
 	vi.useFakeTimers();
@@ -42,12 +44,8 @@ afterEach(() => {
 
 const NEEDS_SIGN_IN = [
 	["none", "Not signed in with ChatGPT.", [CONTINUE]],
-	["signed-out", "Signed out of ChatGPT.", [CONTINUE]],
-	[
-		"reauth-required",
-		"The sign-in with ChatGPT ended. Sign in again to use your plan.",
-		[CONTINUE, DISCONNECT],
-	],
+	["signed-out", "DraftYak is signed out of ChatGPT.", [CONTINUE]],
+	["reauth-required", ENDED, [CONTINUE, DISCONNECT]],
 ] as const;
 const PLAN_OFF = [
 	["declined", "The sign-in with ChatGPT was declined, so DraftYak can't use your plan."],
@@ -67,10 +65,29 @@ describe("the plan's part of the routing screen", () => {
 
 	it("shows a signed-in instance with its account, and no sign-in", async () => {
 		await show("provider", planHost(planState()).host);
-		screen.getByText("Signed in with ChatGPT. ChatGPT plan usage is on.");
+		screen.getByText(SIGNED_IN);
 		expect(screen.getByText(ACCOUNT).tagName).toBe("BDI");
 		expect(buttons()).toEqual([DISCONNECT]);
-		expect(text()).toContain("Drafts count toward your ChatGPT plan's limits.");
+	});
+
+	it.each([
+		...NEEDS_SIGN_IN.map(([signIn]) => off(signIn)),
+		...PLAN_OFF.map(([signIn]) => off(signIn)),
+		planState(),
+	])("says who pays, what is shared and how to stop (%o)", async (state) => {
+		await show("provider", planHost(state).host);
+		const terms = screen.getAllByRole("term").map((term) => term.textContent);
+		expect(terms).toEqual(["Who pays", "What is shared", "How to stop"]);
+		const [pays, shared, stop] = screen
+			.getAllByRole("definition")
+			.map((definition) => definition.textContent ?? "");
+		expect(pays).toMatch(/^Your ChatGPT plan\. .*limits.*credits only if/);
+		expect(shared).toContain("When you ask for a draft, OpenAI gets that conversation");
+		expect(shared).toContain("DraftYak gets your ChatGPT account's name and email address");
+		// It points at the control only while there is one.
+		expect(stop?.startsWith("Once you are signed in, ")).toBe(!buttons().includes(DISCONNECT));
+		expect(stop).toContain("hoose Disconnect and confirm with your PIN.");
+		expect(stop).toContain("asks OpenAI to end its access");
 	});
 
 	it.each([
@@ -103,6 +120,8 @@ describe("the plan's part of the routing screen", () => {
 		const { host, adminOpen, openAddProvider: addProvider } = planHost(off(signIn));
 		await show("provider", host);
 		screen.getByText(line);
+		screen.getByText("While ChatGPT plan usage is off, this provider writes no drafts.");
+		screen.getByText("OpenAI bills an API key separately, on top of your ChatGPT plan.");
 		expect(buttons()).toEqual([TURN_ON, API_KEY, DISCONNECT]);
 
 		await press(API_KEY);
@@ -232,6 +251,53 @@ describe("the plan's part of the routing screen", () => {
 		expect(readState).toHaveBeenCalledTimes(reads);
 	});
 
+	it.each<[DesktopReviewResult, string]>([
+		["FORBIDDEN", "The hub doesn't let this device do this."],
+		["STALE", "This changed after it was shown"],
+		["UNAVAILABLE", "The approval window may not be open."],
+	])("stays with the open approval when the next press opens none (%s)", async (result, line) => {
+		const { host, adminOpen, readState } = planHost(off("reauth-required"));
+		await show("provider", host);
+		await press(CONTINUE);
+		adminOpen.mockResolvedValue(result);
+		await press(DISCONNECT);
+		expect(screen.getByRole("alert").textContent).toContain(line);
+		screen.getByText(OPEN);
+		readState.mockResolvedValue(planState());
+		await pass(RECHECK_MS);
+		screen.getByText(SIGNED_IN);
+		expect(text()).not.toContain(OPEN);
+	});
+
+	it("waits for the result of the last approval, whatever an earlier one still brings", async () => {
+		const { host, readState } = planHost(off("reauth-required"));
+		await show("provider", host);
+		await press(CONTINUE);
+		await press(DISCONNECT);
+		readState.mockResolvedValue(planState());
+		await pass(RECHECK_MS);
+		screen.getByText(SIGNED_IN);
+		screen.getByText(OPEN);
+		readState.mockResolvedValue(off("signed-out", { account: null }));
+		await pass(RECHECK_MS);
+		screen.getByText("Disconnected. OpenAI confirmed the revocation.");
+		await press(CONTINUE);
+		screen.getByText(OPEN);
+	});
+
+	it("waits as long for each approval, however long the one before was open", async () => {
+		const { host, readState } = planHost(off("reauth-required"));
+		await show("provider", host);
+		await press(CONTINUE);
+		await pass(8 * 60_000);
+		await press(DISCONNECT);
+		await pass(8 * 60_000);
+		screen.getByText(OPEN);
+		readState.mockResolvedValue(off("signed-out", { account: null }));
+		await pass(RECHECK_MS);
+		screen.getByText("Disconnected. OpenAI confirmed the revocation.");
+	});
+
 	it("keeps an error's text off the page", async () => {
 		const { host, adminOpen } = planHost(off("none"));
 		adminOpen.mockRejectedValue(new Error("DYTEST-CANARY"));
@@ -259,7 +325,74 @@ describe("the plan's part of the routing screen", () => {
 		await act(async () => {
 			window.dispatchEvent(new Event("focus"));
 		});
-		screen.getByText("Signed in with ChatGPT. ChatGPT plan usage is on.");
+		screen.getByText(SIGNED_IN);
+	});
+
+	it("asks the hub on a timer only while an approval is open and a part shows it", async () => {
+		const { host, readState } = planHost(off("none"));
+		/** What still runs a minute later, when jsdom's own timer after a focus change is over. */
+		const timers = async (): Promise<number> => {
+			await pass(60_000);
+			return vi.getTimerCount();
+		};
+		await show("provider", host);
+		expect(await timers()).toBe(0);
+		expect(readState).toHaveBeenCalledOnce();
+		await press(CONTINUE);
+		expect(await timers()).toBe(1);
+
+		cleanup();
+		const asked = readState.mock.calls.length;
+		expect(await timers()).toBe(0);
+		window.dispatchEvent(new Event("focus"));
+		expect(readState).toHaveBeenCalledTimes(asked);
+
+		// The owner may still be signing in, so a part that comes back asks on.
+		await show("provider", host);
+		expect(await timers()).toBe(1);
+		readState.mockResolvedValue(planState());
+		await pass(RECHECK_MS);
+		screen.getByText(SIGNED_IN);
+		expect(await timers()).toBe(0);
+	});
+
+	it("waits for a slow answer instead of asking over it", async () => {
+		const { host, readState } = planHost(off("none"));
+		await show("provider", host);
+		await press(CONTINUE);
+		let answer: (answer: unknown) => void = () => undefined;
+		readState.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+		await pass(4 * RECHECK_MS);
+		expect(readState).toHaveBeenCalledTimes(2);
+		await act(async () => answer(planState()));
+		screen.getByText(SIGNED_IN);
+	});
+
+	it("goes on with an open sign-in on the next screen, without starting over", async () => {
+		const { host, readState } = planHost(off("none"));
+		const { provider, billing } = planSlots(host);
+		const [Routing, Drafting] = [provider.component, billing.component];
+		const { rerender } = await act(async () => render(<Routing instanceId={INSTANCE} />));
+		await press(CONTINUE);
+		let answer: (answer: unknown) => void = () => undefined;
+		readState.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+		await act(async () => rerender(<Drafting instanceId={INSTANCE} />));
+		screen.getByText("Not signed in with ChatGPT.");
+		await act(async () => answer(off("none")));
+		readState.mockResolvedValue(planState());
+		await pass(RECHECK_MS);
+		screen.getByText("Using ChatGPT plan");
+	});
+
+	it("shows nothing old to a part that comes back after none was there", async () => {
+		const { host, readState } = planHost(planState());
+		await show("provider", host);
+		cleanup();
+		await pass(0);
+		readState.mockImplementation(() => new Promise(() => undefined));
+		await show("provider", host);
+		screen.getByText("Checking the sign-in with ChatGPT");
+		expect(text()).not.toContain(ACCOUNT);
 	});
 
 	it("lets no older answer replace a newer one", async () => {
@@ -271,7 +404,7 @@ describe("the plan's part of the routing screen", () => {
 			window.dispatchEvent(new Event("focus"));
 		});
 		await act(async () => answerLate(off("none")));
-		screen.getByText("Signed in with ChatGPT. ChatGPT plan usage is on.");
+		screen.getByText(SIGNED_IN);
 	});
 
 	it("gives the focus to the state when the button that had it goes away", async () => {
@@ -281,9 +414,7 @@ describe("the plan's part of the routing screen", () => {
 		expect(document.activeElement).toBe(button(CONTINUE));
 		readState.mockResolvedValue(planState());
 		await pass(RECHECK_MS);
-		expect(document.activeElement?.textContent).toBe(
-			"Signed in with ChatGPT. ChatGPT plan usage is on.",
-		);
+		expect(document.activeElement?.textContent).toBe(SIGNED_IN);
 	});
 
 	it.each([

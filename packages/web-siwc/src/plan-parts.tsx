@@ -1,4 +1,3 @@
-import type { DesktopReviewResult } from "@draftyak/web";
 import {
 	type FocusEvent,
 	type ReactElement,
@@ -9,10 +8,11 @@ import {
 	useRef,
 	useState,
 } from "react";
+import type { DesktopReviewResult } from "../../../apps/web/src/index.ts";
 import type { SiwcNotice, SiwcState } from "../../protocol-siwc/src/siwc-state.ts";
 import type { PlanHost } from "./host.ts";
 import { planChoice } from "./plan-choice.ts";
-import { type Plan, type PlanRequest, usePlan } from "./plan-state.ts";
+import { type Plan, usePlan } from "./plan-state.ts";
 
 /** The app opens this page by the id; only a browser gets the address. */
 const USAGE_PAGE = { id: "manage-usage", url: "https://chatgpt.com/settings/usage" } as const;
@@ -51,6 +51,9 @@ const inUse = ({ signIn, planUsage }: SiwcState): boolean =>
 const planOff = ({ signIn, planUsage }: SiwcState): boolean =>
 	signIn === "declined" || (signIn === "signed-in" && planUsage === "off");
 
+/** There is something at OpenAI or here that a disconnect takes away. */
+const connected = ({ signIn }: SiwcState): boolean => signIn !== "none" && signIn !== "signed-out";
+
 function signInText({ signIn, planUsage }: SiwcState): string {
 	switch (signIn) {
 		case "none":
@@ -58,7 +61,7 @@ function signInText({ signIn, planUsage }: SiwcState): string {
 		case "declined":
 			return "The sign-in with ChatGPT was declined, so DraftYak can't use your plan.";
 		case "signed-out":
-			return "Signed out of ChatGPT.";
+			return "DraftYak is signed out of ChatGPT.";
 		case "reauth-required":
 			return "The sign-in with ChatGPT ended. Sign in again to use your plan.";
 		case "signed-in":
@@ -99,24 +102,21 @@ function useFocusFallback(target: RefObject<HTMLElement | null>): {
 }
 
 function RequestStatus({
+	press,
 	request,
 	state,
-}: {
-	readonly request: PlanRequest | null;
-	readonly state: SiwcState | null;
-}): ReactElement {
+}: Pick<Plan, "press" | "request"> & { readonly state: SiwcState | null }): ReactElement {
 	let text = "";
-	let refusal = "";
-	if (request?.status === "changed") {
-		if (request.kind === "ai.credential-disconnect" && state !== null) text = disconnectText(state);
-	} else if (request?.status === "opening") text = "Opening the approval window";
+	if (press?.status === "opening") text = "Opening the approval window";
 	else if (request?.status === "opened")
-		text = "The approval window is open. Nothing changes until you confirm there.";
-	else if (request !== null) refusal = REFUSALS[request.status];
+		// Nobody tells the page that the owner confirmed or cancelled, so this holds after both.
+		text = "Confirm or cancel in the approval window. The result shows here.";
+	else if (request?.kind === "ai.credential-disconnect" && state !== null)
+		text = disconnectText(state);
 	return (
 		<>
 			<p role="status">{text}</p>
-			{refusal !== "" && <p role="alert">{refusal}</p>}
+			{press !== null && press.status !== "opening" && <p role="alert">{REFUSALS[press.status]}</p>}
 		</>
 	);
 }
@@ -133,7 +133,7 @@ function PlanFrame({
 	readonly summary?: (state: SiwcState) => string;
 	readonly children: (controls: Controls) => ReactNode;
 }): ReactElement {
-	const { read, request, retry, ask } = usePlan(host, instanceId);
+	const { read, opening, press, request, retry, ask } = usePlan(host, instanceId);
 	const line = useRef<HTMLParagraphElement>(null);
 	const { onFocus, onBlur } = useFocusFallback(line);
 	const inertId = useId();
@@ -161,11 +161,11 @@ function PlanFrame({
 					instanceId,
 					state,
 					ask,
-					opening: request?.status === "opening",
+					opening,
 					inert,
 					inertId,
 				})}
-			<RequestStatus request={request} state={state} />
+			<RequestStatus press={press} request={request} state={state} />
 		</section>
 	);
 }
@@ -229,6 +229,7 @@ function ApiKeyOffer({ controls }: StepProps): ReactElement {
 	const { host } = controls;
 	return (
 		<>
+			<p>OpenAI bills an API key separately, on top of your ChatGPT plan.</p>
 			<Control
 				controls={controls}
 				act={() =>
@@ -252,6 +253,7 @@ function NextStep({ controls }: StepProps): ReactElement | null {
 	if (!planOff(controls.state)) return <Connect controls={controls}>Continue with ChatGPT</Connect>;
 	return (
 		<>
+			<p>While ChatGPT plan usage is off, this provider writes no drafts.</p>
 			<Connect controls={controls}>Turn on ChatGPT plan usage</Connect>
 			<ApiKeyOffer controls={controls} />
 		</>
@@ -302,6 +304,31 @@ function ManageUsage({ host: { openLink } }: Pick<PlanPartProps, "host">): React
 	);
 }
 
+/** What the owner agrees to with the sign-in, there before it and as long as it lasts. */
+function PlanTerms({ state }: { readonly state: SiwcState }): ReactElement {
+	return (
+		<dl>
+			<dt>Who pays</dt>
+			<dd>
+				Your ChatGPT plan. Every draft counts toward its limits. Drafts use credits only if your
+				ChatGPT settings let other apps do that.
+			</dd>
+			<dt>What is shared</dt>
+			<dd>
+				When you ask for a draft, OpenAI gets that conversation with your instruction, style notes
+				and signature, and only if you allowed it for the account. DraftYak gets your ChatGPT
+				account's name and email address, not your chats or files.
+			</dd>
+			<dt>How to stop</dt>
+			<dd>
+				{connected(state) ? "Choose" : "Once you are signed in, choose"} Disconnect and confirm with
+				your PIN. DraftYak then deletes its sign-in and asks OpenAI to end its access. That doesn't
+				take back what was already sent.
+			</dd>
+		</dl>
+	);
+}
+
 /** The AI routing screen's part: the sign-in, the plan's use and the disconnect. */
 export function PlanProvider({ host, instanceId }: PlanPartProps): ReactElement {
 	return (
@@ -316,12 +343,9 @@ export function PlanProvider({ host, instanceId }: PlanPartProps): ReactElement 
 							</p>
 						)}
 						<Notice notice={state.notice} />
-						<p>
-							Drafts count toward your ChatGPT plan's limits. They use credits only if your ChatGPT
-							settings let other apps do that.
-						</p>
+						<PlanTerms state={state} />
 						<NextStep controls={controls} />
-						{state.signIn !== "none" && state.signIn !== "signed-out" && (
+						{connected(state) && (
 							<Control controls={controls} act={() => ask("ai.credential-disconnect")}>
 								Disconnect
 							</Control>
@@ -370,7 +394,10 @@ export function PlanFailure({
 		case "manage-usage":
 			return (
 				<>
-					<p>Wait until your ChatGPT plan's limit resets, or see in ChatGPT what is left.</p>
+					<p>
+						Wait until your ChatGPT plan's limit resets, or see in ChatGPT what is left. ChatGPT's
+						usage settings can let other apps use your credits after the limit.
+					</p>
 					<ManageUsage host={host} />
 				</>
 			);

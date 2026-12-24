@@ -1,22 +1,28 @@
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	AiDraftingScreen,
 	type AiDraftingScreenProps,
 	addAiMode,
 	openAddProvider,
-} from "@draftyak/web";
-import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { PLAN_MODE, planSlots } from "../src/index.ts";
+} from "../../../apps/web/src/index.ts";
+import { PLAN_MODE, type PlanHost, planSlots } from "../src/index.ts";
 import {
 	API_KEY,
 	button,
 	buttons,
 	CONTINUE,
+	ENDED,
 	INSTANCE,
+	OPEN,
 	off,
+	pass,
 	planHost,
 	planState,
 	press,
+	RECHECK_MS,
+	SIGNED_IN,
 	show,
 	showFailure,
 	TURN_ON,
@@ -28,7 +34,58 @@ const MANAGE = "Manage usage";
 const USAGE_URL = "https://chatgpt.com/settings/usage";
 const CONNECT = ["ai.credential-connect", [INSTANCE]] as const;
 
-afterEach(cleanup);
+const requestDraft = vi.fn(async (): Promise<void> => {});
+let remove = (): void => {};
+
+afterEach(() => {
+	cleanup();
+	remove();
+	remove = () => {};
+});
+
+/** The app's own drafting screen, whose last draft failed if there is a reason. */
+function Drafting({ reason }: { readonly reason?: string }): ReactElement {
+	const provider = { id: INSTANCE, name: "DYTEST plan", model: "dytest-1", mode: PLAN_MODE };
+	const failed = {
+		id: "00000000000000000000000041",
+		provider,
+		startedBy: "owner",
+		result: { status: "failed", reason, providerText: null },
+	};
+	const thread = {
+		conversation: {
+			channel: "email",
+			id: "00000000000000000000000021",
+			accountId: "00000000000000000000000001",
+			workspaceId: null,
+			assigneeUserId: null,
+			archived: false,
+			read: false,
+			lastMessageAt: 0,
+			threadId: "DYTEST-thread",
+			subject: { untrusted: true, text: "DYTEST subject" },
+			labelIds: [],
+		},
+		lastAttempt: reason === undefined ? null : failed,
+		automaticRefusal: null,
+	} as AiDraftingScreenProps["thread"];
+	const intent = async (): Promise<void> => {};
+	return (
+		<AiDraftingScreen
+			thread={thread}
+			providers={[provider]}
+			accounts={[]}
+			styleNotes=""
+			intents={{
+				requestDraft,
+				openSuggestion: () => {},
+				saveStyleNotes: intent,
+				requestAutomaticDrafting: intent,
+				stopAutomaticDrafting: intent,
+			}}
+		/>
+	);
+}
 
 /** The page's own link in a browser; the app gets no address at all. */
 function expectBrowserLink(): void {
@@ -100,6 +157,10 @@ describe("what a failed draft on the plan leaves to the owner", () => {
 	it("is the usage page once the plan's limit is used up", async () => {
 		const { host, openLink } = planHost(planState());
 		await showFailure(host, "QUOTA_EXCEEDED");
+		screen.getByText(
+			"Wait until your ChatGPT plan's limit resets, or see in ChatGPT what is left. ChatGPT's usage settings can let other apps use your credits after the limit.",
+		);
+		expect(buttons()).toEqual([MANAGE]);
 		await press(MANAGE);
 		expect(openLink.mock.calls).toEqual([["manage-usage"]]);
 		cleanup();
@@ -166,58 +227,73 @@ describe("what a failed draft on the plan leaves to the owner", () => {
 
 	it("shows below the failed draft, and says where an API key is added", async () => {
 		const { host } = planHost(planState(), { openAddProvider });
-		const remove = addAiMode(planSlots(host));
-		const provider = { id: INSTANCE, name: "DYTEST plan", model: "dytest-1", mode: PLAN_MODE };
-		const thread = {
-			conversation: {
-				channel: "email",
-				id: "00000000000000000000000021",
-				accountId: "00000000000000000000000001",
-				workspaceId: null,
-				assigneeUserId: null,
-				archived: false,
-				read: false,
-				lastMessageAt: 0,
-				threadId: "DYTEST-thread",
-				subject: { untrusted: true, text: "DYTEST subject" },
-				labelIds: [],
-			},
-			lastAttempt: {
-				id: "00000000000000000000000041",
-				provider,
-				startedBy: "owner",
-				result: { status: "failed", reason: "UNSUPPORTED", providerText: null },
-			},
-			automaticRefusal: null,
-		} as AiDraftingScreenProps["thread"];
-		const intent = async (): Promise<void> => {};
-		const requestDraft = vi.fn(intent);
-		try {
-			await act(async () =>
-				render(
-					<AiDraftingScreen
-						thread={thread}
-						providers={[provider]}
-						accounts={[]}
-						styleNotes=""
-						intents={{
-							requestDraft,
-							openSuggestion: () => {},
-							saveStyleNotes: intent,
-							requestAutomaticDrafting: intent,
-							stopAutomaticDrafting: intent,
-						}}
-					/>,
-				),
-			);
-			expect(text()).toContain("billing mode ChatGPT plan");
-			await press(API_KEY);
-			screen.getByText(
-				'On the AI routing screen, choose "Add a provider: Responses API", then ask for the draft with it.',
-			);
-			expect(requestDraft).not.toHaveBeenCalled();
-		} finally {
-			remove();
-		}
+		remove = addAiMode(planSlots(host));
+		await act(async () => render(<Drafting reason="UNSUPPORTED" />));
+		expect(text()).toContain("billing mode ChatGPT plan");
+		await press(API_KEY);
+		screen.getByText(
+			'On the AI routing screen, choose "Add a provider: Responses API", then ask for the draft with it.',
+		);
+		expect(requestDraft).not.toHaveBeenCalled();
+	});
+});
+
+describe("the plan's two parts on one drafting screen", () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+	});
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	const billing = () => within(screen.getByRole("region", { name: "ChatGPT plan" }));
+	const failure = () => within(screen.getByRole("region", { name: "After the failed draft" }));
+	const click = (control: HTMLElement): Promise<void> =>
+		act(async () => {
+			fireEvent.click(control);
+		});
+
+	/** The screen with the plan chosen. The result lets the last draft fail. */
+	async function showDrafting(host: PlanHost): Promise<(reason: string) => Promise<void>> {
+		remove = addAiMode(planSlots(host));
+		const { rerender } = await act(async () => render(<Drafting />));
+		await click(screen.getByRole("radio"));
+		return (reason) => act(async () => rerender(<Drafting reason={reason} />));
+	}
+
+	it("tells the end of the sign-in in both once a draft fails", async () => {
+		const { host, readState } = planHost(planState());
+		const fail = await showDrafting(host);
+		billing().getByText(IN_USE);
+		readState.mockResolvedValue(off("reauth-required"));
+		await fail("AUTH_EXPIRED");
+		billing().getByText(ENDED);
+		failure().getByText(ENDED);
+	});
+
+	it("tells a sign-in from one part in both, though the window never lost the focus", async () => {
+		const { host, readState } = planHost(off("reauth-required"));
+		await (await showDrafting(host))("AUTH_EXPIRED");
+		await click(failure().getByRole("button", { name: CONTINUE }));
+		failure().getByText(OPEN);
+		expect(billing().queryByText(OPEN)).toBeNull();
+		readState.mockResolvedValue(planState());
+		await pass(RECHECK_MS);
+		billing().getByText(IN_USE);
+		expect(billing().queryByRole("button", { name: CONTINUE })).toBeNull();
+		failure().getByText(SIGNED_IN);
+	});
+
+	it("opens one approval at a time for both", async () => {
+		const { host, adminOpen } = planHost(off("reauth-required"));
+		await (await showDrafting(host))("AUTH_EXPIRED");
+		adminOpen.mockImplementation(() => new Promise(() => undefined));
+		await click(failure().getByRole("button", { name: CONTINUE }));
+		failure().getByText("Opening the approval window");
+		expect(billing().queryByText("Opening the approval window")).toBeNull();
+		const other = billing().getByRole("button", { name: CONTINUE });
+		expect(other.getAttribute("aria-disabled")).toBe("true");
+		await click(other);
+		expect(adminOpen).toHaveBeenCalledOnce();
 	});
 });
