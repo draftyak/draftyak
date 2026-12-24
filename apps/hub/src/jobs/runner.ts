@@ -32,15 +32,15 @@ const RETRY_MS = 1_000;
 const FAILED_MS = { first: 15_000, most: 3_600_000 } as const;
 const UNCLAIMED_MS = { first: 1_000, most: 300_000 } as const;
 
-/** The work is done, or it needs another attempt after this wait. Both use up an attempt. */
+/** The work is done, or it needs another attempt after this wait. */
 export type JobAnswer = "done" | { readonly retryInMs: number };
 
 /** The runner claims the job, renews its lease while `run` works and stores the answer. */
 export interface LeasedJobHandler {
 	readonly lease: "runner";
 	/**
-	 * A handler that leaves early because of its signal has to throw. Any other answer, nothing
-	 * included, counts as a failed attempt, so that no job ends without its work.
+	 * Only "done" completes the job. A throw and any other answer, or none, use up an attempt.
+	 * Once the signal is aborted they don't: the job goes back as it was, without the wait.
 	 */
 	readonly run: (job: Job, signal: AbortSignal) => JobAnswer | Promise<JobAnswer>;
 }
@@ -50,6 +50,11 @@ export interface SelfClaimingJobHandler {
 	readonly lease: "handler";
 	readonly run: (job: JobReference, signal: AbortSignal) => unknown;
 }
+/**
+ * A handler needs a time limit of its own: as many hanging ones as the runner has places stop every
+ * account, and no trouble is told. An abort listener on its signal must not throw, because Node
+ * would end the whole process.
+ */
 export type JobHandlers = Readonly<
 	Partial<Record<JobKind, LeasedJobHandler | SelfClaimingJobHandler>>
 >;
@@ -213,7 +218,7 @@ export class JobRunner {
 
 	/**
 	 * Idempotent; aborts every handler's signal and resolves once all of them have ended and their
-	 * results are stored. A handler must not wait for it.
+	 * results are stored, or the database has refused them. A handler must not wait for it.
 	 */
 	stop(): Promise<void> {
 		this.#stopped ??= this.#stop();
@@ -372,10 +377,10 @@ export class JobRunner {
 			}
 			this.#troubles.delete(job.kind);
 		} catch {
-			result = signal.aborted ? "interrupted" : "failed";
+			result = "failed";
 			if (!signal.aborted) this.#trouble(job.kind, "JOBS_HANDLER");
 		}
-		run.result = result;
+		run.result = signal.aborted && result !== "done" ? "interrupted" : result;
 		run.at = 0;
 		// Handlers that end at once would otherwise keep the rest of the hub from its turn.
 		await yieldTurn();
@@ -394,10 +399,8 @@ export class JobRunner {
 		try {
 			this.#write((scope) => {
 				if (result === "done") complete.call(this.#queue, scope, lease);
-				// fail() would end the last attempt as FAILED although only the stop cut it off.
-				else if (result === "interrupted" && job.attempts >= job.maxAttempts)
-					release.call(this.#queue, scope, lease);
-				else if (result === "interrupted") fail.call(this.#queue, scope, lease, 0);
+				// fail() would count an attempt that only the stop cut off, and end the job at its last.
+				else if (result === "interrupted") release.call(this.#queue, scope, lease);
 				else if (result === "failed")
 					fail.call(this.#queue, scope, lease, growing(FAILED_MS, job.attempts));
 				else fail.call(this.#queue, scope, lease, result.retryInMs);

@@ -174,6 +174,16 @@ describe("JobQueue.due", () => {
 		expect(due().nextAt).toBe(start + 50_000);
 	});
 
+	it("tells the end of the first of several leases, whichever job is older", () => {
+		add(100);
+		add(110, { accountId: OTHER });
+		const start = f.clock.wall;
+		claim(OTHER);
+		f.clock.wall += 1_000;
+		claim();
+		expect(due()).toEqual({ at: start + 1_000, jobs: [], nextAt: start + JOB_LEASE_MS });
+	});
+
 	it("passes over kinds and jobs that the caller can't start, also for the next time", () => {
 		add(100, { kind: "retention" });
 		add(101);

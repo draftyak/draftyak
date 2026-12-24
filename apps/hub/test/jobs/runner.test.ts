@@ -257,6 +257,16 @@ describe("starting jobs", () => {
 		expect(h.started().at(-1)).toBe(101);
 	});
 
+	it("lets four accounts work side by side unless it is told otherwise", async () => {
+		const h = await harness();
+		for (let n = 0; n < 5; n++) h.add(100 + n, { accountId: testId(20 + n) });
+		const runner = await h.run();
+		expect(runner.status().handlers).toBe(4);
+		expect(h.started()).toEqual([100, 101, 102, 103]);
+		await h.finish(102);
+		expect(h.started()).toEqual([100, 101, 102, 103, 104]);
+	});
+
 	it("keeps to its number of accounts, the longest due first", async () => {
 		const h = await harness();
 		h.add(100, { accountId: THIRD });
@@ -794,7 +804,7 @@ describe("the gate", () => {
 describe("stop", () => {
 	it("aborts a handler, renews its lease until it has ended and gives the job back at once", async () => {
 		const h = await harness();
-		h.add(100);
+		const before = h.add(100);
 		h.add(101);
 		const runner = await h.run();
 		const { signal, fail } = h.last(100);
@@ -808,71 +818,84 @@ describe("stop", () => {
 		expect(h.stored(100)).toMatchObject({ state: "RUNNING", attempts: 1 });
 		fail();
 		await stopping;
-		expect(h.stored(100)).toMatchObject({
-			state: "PENDING",
-			attempts: 1,
-			nextAt: h.clock.wall,
-		});
+		expect(h.stored(100)).toEqual(before);
 		expect(h.started()).toEqual([100]);
 		expect(h.troubles).toEqual([]);
 		await h.run();
-		expect(h.last(100).job.attempts).toBe(2);
-	});
-
-	it("doesn't let a job fail that it cut off in its last attempt", async () => {
-		const h = await harness();
-		h.add(100, { maxAttempts: 1 });
-		for (let turn = 0; turn < 3; turn++) {
-			const runner = await h.run();
-			expect(h.last(100).job).toMatchObject({ state: "RUNNING", attempts: 1 });
-			const stopping = runner.stop();
-			h.last(100).fail();
-			await stopping;
-			expect(h.stored(100)).toMatchObject({ state: "PENDING", attempts: 0 });
-		}
-		await h.run();
-		expect(h.calls).toHaveLength(4);
-		await h.breaks(100);
-		expect(h.stored(100)).toMatchObject({ state: "FAILED", attempts: 1 });
+		expect(h.started()).toEqual([100, 100]);
 	});
 
 	it.each([
-		["done", { state: "SUCCEEDED" }],
-		[{ retryInMs: 5_000 }, { state: "PENDING", nextAt: START + 5_000 }],
-	])("still stores the answer %j of a handler that finishes", async (answer, expected) => {
+		["throws", (call: Call) => call.fail()],
+		["asks for a wait", (call: Call) => call.end({ retryInMs: 5_000 })],
+		["asks for another attempt at once", (call: Call) => call.end({ retryInMs: 0 })],
+		["gives no answer", (call: Call) => call.end(undefined)],
+	])("leaves a job open in its last attempt when the handler %s", async (_name, leave) => {
+		const h = await harness();
+		const before = h.add(100, { maxAttempts: 1 });
+		const runner = await h.run();
+		expect(h.last(100).job).toMatchObject({ state: "RUNNING", attempts: 1 });
+		const stopping = runner.stop();
+		leave(h.last(100));
+		await stopping;
+		expect(h.stored(100)).toEqual(before);
+		expect(h.troubles).toEqual([]);
+	});
+
+	it("uses up no attempt, however often it cuts a job off", async () => {
+		const h = await harness();
+		const before = h.add(100);
+		for (let turn = 0; turn < 10; turn++) {
+			const runner = await h.run();
+			expect(h.last(100).job.attempts).toBe(1);
+			const stopping = runner.stop();
+			h.last(100).fail();
+			await stopping;
+			expect(h.stored(100)).toEqual(before);
+		}
+		await h.run();
+		expect(h.calls).toHaveLength(11);
+		await h.breaks(100);
+		expect(h.stored(100)).toMatchObject({ state: "PENDING", attempts: 1 });
+	});
+
+	it("still completes a job whose handler finishes its work", async () => {
 		const h = await harness();
 		h.add(100);
 		const runner = await h.run();
 		const stopping = runner.stop();
-		h.last(100).end(answer);
+		h.last(100).end("done");
 		await stopping;
-		expect(h.stored(100)).toMatchObject({ ...expected, attempts: 1 });
+		expect(h.stored(100)).toMatchObject({ state: "SUCCEEDED", attempts: 1 });
 	});
 
-	it.each([
-		[5, 1],
-		[1, 0],
-	])(
-		"during a claim starts no handler and gives the job back (%i attempts)",
-		async (maxAttempts, attempts) => {
-			const h = await harness();
-			h.add(100, { maxAttempts });
-			h.add(110, { accountId: OTHER });
-			const runner = h.build({ draft: h.manual });
-			h.hooks.event = () => void runner.stop();
-			runner.start();
-			await settle();
-			expect(h.hooks.event).toBeUndefined();
-			await runner.stop();
-			expect(h.calls).toEqual([]);
-			expect(h.stored(100)).toMatchObject({
-				state: "PENDING",
-				attempts,
-				nextAt: h.clock.wall,
-			});
-			expect(h.stored(110)).toMatchObject({ state: "PENDING", attempts: 0 });
-		},
-	);
+	it("changes nothing about an answer that was there before it", async () => {
+		const h = await harness();
+		h.add(100);
+		const runner = await h.run();
+		h.last(100).end({ retryInMs: 5_000 });
+		// The runner has the answer now, but not yet its turn to store it.
+		await new Promise((resolve) => process.nextTick(resolve));
+		await runner.stop();
+		expect(h.stored(100)).toMatchObject({
+			state: "PENDING",
+			attempts: 1,
+			nextAt: START + 5_000,
+		});
+	});
+
+	it("during a claim starts no handler and gives the job back", async () => {
+		const h = await harness();
+		const before = [h.add(100), h.add(110, { accountId: OTHER })];
+		const runner = h.build({ draft: h.manual });
+		h.hooks.event = () => void runner.stop();
+		runner.start();
+		await settle();
+		expect(h.hooks.event).toBeUndefined();
+		await runner.stop();
+		expect(h.calls).toEqual([]);
+		expect([h.stored(100), h.stored(110)]).toEqual(before);
+	});
 
 	it("during a renewal keeps the renewed lease until the handler has ended", async () => {
 		const h = await harness();
@@ -886,7 +909,7 @@ describe("stop", () => {
 		expect(h.stored(100)?.leaseUntil).toBe(h.clock.wall + JOB_LEASE_MS);
 		h.last(100).fail();
 		await runner.stop();
-		expect(h.stored(100)).toMatchObject({ state: "PENDING", attempts: 1 });
+		expect(h.stored(100)).toMatchObject({ state: "PENDING", attempts: 0 });
 	});
 
 	it("during a round starts nothing more", async () => {
