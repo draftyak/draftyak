@@ -1,0 +1,520 @@
+import { randomBytes } from "node:crypto";
+import { EventEmitter, once } from "node:events";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Readable, Writable } from "node:stream";
+import { SNAPSHOT_UNICODE_VERSION } from "@draftyak/protocol/snapshot";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	type NativeDeviceContext,
+	NativeDeviceContextError,
+	type openNativeDeviceApi,
+} from "../../src/api/device/context.ts";
+import type { TimerClock } from "../../src/kernel/clock.ts";
+import { MasterKey } from "../../src/kernel/master-key.ts";
+import { type DesktopHubOptions, runDesktopHub } from "../../src/lifecycle/desktop-hub.ts";
+import { HubSessionError } from "../../src/lifecycle/session.ts";
+import { createHubLifecycle } from "../../src/lifecycle/state.ts";
+
+const closeFailed = vi.hoisted(() => vi.fn<(error: unknown) => Promise<void>>());
+vi.mock("../../src/api/device/context.ts", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../src/api/device/context.ts")>()),
+	closeFailedNativeDeviceContext: closeFailed,
+}));
+
+type Open = typeof openNativeDeviceApi;
+
+/** A slow CI disk can stretch a start past the one second that waitFor allows by default. */
+const until = (check: () => void): Promise<void> => vi.waitFor(check, { timeout: 15_000 });
+
+const CANARY = "DYTEST-PRIVATE-DETAIL";
+const HID = "0cdac297491e0980".padEnd(64, "ab");
+const READY = { ready: true, l2Port: 47_614, hubId: "DYK-0CDA-C297-491E-0980", hid: HID };
+const BINDING = `${process.platform}-${process.arch}.node`;
+
+let root: string;
+let folder: string;
+let entry: string;
+
+function placeBinding(directory: string): string {
+	mkdirSync(directory, { recursive: true });
+	const file = path.join(directory, BINDING);
+	writeFileSync(file, "DYTEST binding");
+	return file;
+}
+
+beforeEach(() => {
+	const temporary = realpathSync.native(os.tmpdir());
+	root = realpathSync.native(mkdtempSync(path.join(temporary, "draftyak-desktop-hub-")));
+	folder = path.join(root, "data");
+	entry = path.join(root, "app", "hub");
+	mkdirSync(folder);
+	placeBinding(path.join(entry, "native"));
+	closeFailed.mockReset().mockResolvedValue(undefined);
+	// The launch check reads the live environment, where a developer's own Node settings may be.
+	for (const name of Object.keys(process.env))
+		if (/^(?:NODE_(?!ENV$)|OPENSSL_CONF$|CREDENTIALS_DIRECTORY$|DRAFTYAK_MASTER_KEY$)/i.test(name))
+			vi.stubEnv(name, undefined);
+});
+afterEach(() => {
+	vi.unstubAllEnvs();
+	vi.restoreAllMocks();
+	rmSync(root, { recursive: true, force: true });
+});
+
+function frame(value: unknown): Buffer {
+	const body = Buffer.from(JSON.stringify(value), "utf8");
+	const header = Buffer.alloc(4);
+	header.writeUInt32BE(body.length);
+	return Buffer.concat([header, body]);
+}
+const initial = (key: Uint8Array = randomBytes(32), secret: Uint8Array = randomBytes(16)): Buffer =>
+	frame({
+		masterKey: Buffer.from(key).toString("hex"),
+		bootstrapSecret: Buffer.from(secret).toString("hex"),
+	});
+const shutdown = (): Buffer => frame({ shutdown: true });
+
+function sink() {
+	const chunks: Buffer[] = [];
+	const stream = new Writable({
+		write(chunk: Buffer, _encoding, done) {
+			chunks.push(Buffer.from(chunk));
+			done();
+		},
+	});
+	return {
+		stream,
+		text: (): string => Buffer.concat(chunks).toString("utf8"),
+		/** Every byte has to belong to a frame. */
+		frames(): unknown[] {
+			const bytes = Buffer.concat(chunks);
+			const frames: unknown[] = [];
+			for (let at = 0; at < bytes.length; ) {
+				const end = at + 4 + bytes.readUInt32BE(at);
+				expect(end).toBeLessThanOrEqual(bytes.length);
+				frames.push(JSON.parse(bytes.toString("utf8", at + 4, end)));
+				at = end;
+			}
+			return frames;
+		},
+	};
+}
+
+function manualClock() {
+	const waits: { readonly ms: number; readonly fire: () => void }[] = [];
+	const clock: TimerClock = {
+		wallMs: () => 0,
+		monotonicMs: () => 0,
+		after: (ms, signal) =>
+			new Promise<void>((resolve, reject) => {
+				waits.push({ ms, fire: resolve });
+				signal?.addEventListener("abort", () => reject(new Error("DYTEST-ABORTED")), {
+					once: true,
+				});
+			}),
+	};
+	return { clock, waits };
+}
+
+const devices = (close: () => Promise<void>): NativeDeviceContext =>
+	({
+		endpoint: { address: "127.0.0.1", port: READY.l2Port, hid: HID },
+		close,
+	}) as unknown as NativeDeviceContext;
+
+function launch(overrides: Partial<DesktopHubOptions> = {}) {
+	const stdin = new Readable({ read() {} });
+	const stdout = sink();
+	const stderr = sink();
+	const events = new EventEmitter();
+	const exit = vi.fn((_code: 0 | 1) => {});
+	const close = vi.fn(async () => {});
+	const open = vi.fn<Open>(async () => devices(close));
+	const done = runDesktopHub({
+		stdin,
+		stdout: stdout.stream,
+		stderr: stderr.stream,
+		argv: [],
+		execArgv: ["--disable-sigusr1"],
+		unicodeVersion: SNAPSHOT_UNICODE_VERSION,
+		temporal: {},
+		env: { DRAFTYAK_DATA_DIR: folder },
+		entryFolder: entry,
+		events,
+		exit,
+		open,
+		...overrides,
+	});
+	return { stdin, stdout, stderr, events, exit, close, open, done };
+}
+type Hub = ReturnType<typeof launch>;
+
+const announced = (hub: Hub): Promise<void> =>
+	until(() => expect(hub.stdout.frames()).toEqual([READY]));
+
+async function ended(hub: Hub, code: 0 | 1, line = ""): Promise<void> {
+	await hub.done;
+	expect(hub.exit).toHaveBeenCalledExactlyOnceWith(code);
+	expect(hub.stderr.text()).toBe(line === "" ? "" : `hub: ${line}\n`);
+	expect(hub.stdin.destroyed).toBe(true);
+}
+
+describe("start and stop", () => {
+	it.each(["shutdown", "eof"] as const)(
+		"announces itself once and exits with 0 after closing its services on %s",
+		async (reason) => {
+			const hub = launch();
+			hub.stdin.push(initial());
+			await announced(hub);
+			expect(hub.close).not.toHaveBeenCalled();
+			hub.stdin.push(reason === "shutdown" ? shutdown() : null);
+			await ended(hub, 0);
+			expect(hub.close).toHaveBeenCalledTimes(1);
+			expect(hub.stdout.frames()).toEqual([READY]);
+		},
+	);
+
+	it("opens the app's folder once with the frame's own key and secret", async () => {
+		const key = randomBytes(32);
+		const secret = randomBytes(16);
+		const hub = launch();
+		hub.stdin.push(initial(key, secret));
+		await announced(hub);
+		expect(hub.open).toHaveBeenCalledTimes(1);
+		const [options, config, bootstrapSecret] = hub.open.mock.calls[0] ?? expect.unreachable();
+		expect(options.folder).toBe(folder);
+		expect(options.nativeBinding).toBe(path.join(entry, "native", BINDING));
+		expect(options.masterKey.derive("db")).toEqual(new MasterKey(key).derive("db"));
+		expect(bootstrapSecret).toEqual(secret);
+		expect(config).toEqual({ testUpstreams: false, runtimeMode: "sidecar" });
+		expect(Object.isFrozen(config)).toBe(true);
+		hub.stdin.push(null);
+		await ended(hub, 0);
+	});
+
+	it("closes a store that was still opening when the stop came and never announces it", async () => {
+		const opening = Promise.withResolvers<NativeDeviceContext>();
+		const open = vi.fn<Open>(() => opening.promise);
+		const hub = launch({ open });
+		hub.stdin.push(initial());
+		await until(() => expect(open).toHaveBeenCalledTimes(1));
+		hub.stdin.push(shutdown());
+		await until(() => expect(hub.stdin.destroyed).toBe(true));
+		expect(hub.exit).not.toHaveBeenCalled();
+		opening.resolve(devices(hub.close));
+		await ended(hub, 0);
+		expect(hub.close).toHaveBeenCalledTimes(1);
+		expect(hub.stdout.text()).toBe("");
+	});
+
+	it("isn't held up by resumed frames that nothing reads", async () => {
+		const hub = launch();
+		hub.stdin.push(initial());
+		await announced(hub);
+		for (let wake = 0; wake < 3; wake++) {
+			hub.stdin.push(frame({ power: "resumed" }));
+			await new Promise((resolve) => setImmediate(resolve));
+		}
+		expect(hub.stdin.readableLength).toBe(0);
+		hub.stdin.push(shutdown());
+		await ended(hub, 0);
+	});
+
+	it("exits with 1 when a claim is still open after ten seconds", async () => {
+		const { clock, waits } = manualClock();
+		const lifecycle = createHubLifecycle({ clock });
+		const hub = launch({ clock, lifecycle });
+		hub.stdin.push(initial());
+		await announced(hub);
+		lifecycle.beginClaim();
+		hub.stdin.push(shutdown());
+		await until(() => expect(waits.map(({ ms }) => ms)).toEqual([10_000, 10_000]));
+		expect(hub.exit).not.toHaveBeenCalled();
+		for (const { fire } of [...waits]) fire();
+		await ended(hub, 1);
+	});
+
+	it.each(["SIGINT", "SIGTERM"])("closes its services on %s and exits with 1", async (signal) => {
+		const hub = launch();
+		hub.stdin.push(initial());
+		await announced(hub);
+		hub.events.emit(signal, signal);
+		await ended(hub, 1);
+		expect(hub.close).toHaveBeenCalledTimes(1);
+	});
+
+	it("ends without a word when the signal comes before the first frame", async () => {
+		const hub = launch();
+		hub.events.emit("SIGTERM", "SIGTERM");
+		await ended(hub, 1);
+		expect(hub.stdout.text()).toBe("");
+	});
+});
+
+describe("standard output and errors", () => {
+	it("sends every other writer to stderr", async () => {
+		const stdout = sink();
+		const open = vi.fn<Open>(async () => {
+			stdout.stream.write("a dependency's console line\n");
+			return devices(async () => {});
+		});
+		const hub = launch({ stdout: stdout.stream, open });
+		hub.stdin.push(initial());
+		await until(() => expect(stdout.frames()).toEqual([READY]));
+		stdout.stream.write("another one\n");
+		expect(stdout.frames()).toEqual([READY]);
+		expect(hub.stderr.text()).toBe("a dependency's console line\nanother one\n");
+		hub.stdin.push(null);
+		await hub.done;
+	});
+
+	it("stops by itself when stdout is lost after the ready frame", async () => {
+		const hub = launch();
+		hub.stdin.push(initial());
+		await announced(hub);
+		hub.stdout.stream.destroy();
+		await ended(hub, 1, "SIDECAR_OUTPUT_LOST");
+		expect(hub.close).toHaveBeenCalledTimes(1);
+	});
+
+	it("stops by itself when the ready frame can't be written", async () => {
+		const stdout = new Writable({ write: (_frame, _encoding, done) => done(new Error(CANARY)) });
+		const hub = launch({ stdout });
+		hub.stdin.push(initial());
+		await ended(hub, 1, "SIDECAR_OUTPUT_LOST");
+		expect(hub.close).toHaveBeenCalledTimes(1);
+	});
+
+	it.each(["uncaughtException", "unhandledRejection"])(
+		"stops on %s with a fixed code instead of the error",
+		async (event) => {
+			const hub = launch();
+			hub.stdin.push(initial());
+			await announced(hub);
+			hub.events.emit(event, new Error(CANARY));
+			hub.events.emit(event, new Error(CANARY));
+			await ended(hub, 1, "UNEXPECTED_ERROR");
+			expect(hub.close).toHaveBeenCalledTimes(1);
+		},
+	);
+
+	/** A hub whose services are still closing after a shutdown frame. */
+	async function closingHub(): Promise<{ hub: Hub; finish: () => void }> {
+		const { promise, resolve } = Promise.withResolvers<void>();
+		const close = vi.fn(() => promise);
+		const hub = launch({ open: async () => devices(close) });
+		hub.stdin.push(initial());
+		await announced(hub);
+		hub.stdin.push(shutdown());
+		await until(() => expect(close).toHaveBeenCalledTimes(1));
+		return { hub, finish: resolve };
+	}
+
+	it("doesn't call a stop clean when an error escapes during it", async () => {
+		const { hub, finish } = await closingHub();
+		hub.events.emit("uncaughtException", new Error(CANARY));
+		finish();
+		await ended(hub, 1, "UNEXPECTED_ERROR");
+	});
+
+	it("stays clean when the app closes stdout after it asked for a stop", async () => {
+		const { hub, finish } = await closingHub();
+		hub.stdout.stream.destroy();
+		await once(hub.stdout.stream, "close");
+		finish();
+		await ended(hub, 0);
+	});
+
+	it.each(["the line is taken", "half a second has passed"])(
+		"exits after a refusal only once %s",
+		async (release) => {
+			const { clock, waits } = manualClock();
+			const lines: { readonly text: string; readonly taken: () => void }[] = [];
+			const stderr = new Writable({
+				write: (chunk: Buffer, _encoding, taken) =>
+					void lines.push({ text: chunk.toString("utf8"), taken }),
+			});
+			const hub = launch({ clock, stderr, argv: ["serve"] });
+			await until(() => expect(waits.map(({ ms }) => ms)).toEqual([500]));
+			expect(lines.map(({ text }) => text)).toEqual(["hub: LAUNCH_ARGUMENTS\n"]);
+			expect(hub.exit).not.toHaveBeenCalled();
+			if (release === "the line is taken") lines[0]?.taken();
+			else waits[0]?.fire();
+			await hub.done;
+			expect(hub.exit).toHaveBeenCalledExactlyOnceWith(1);
+		},
+	);
+
+	it("keeps running when stderr breaks", async () => {
+		const stderr = new Writable({ write: (_line, _encoding, done) => done(new Error(CANARY)) });
+		const hub = launch({ stderr, temporal: undefined });
+		hub.stdin.push(initial());
+		await announced(hub);
+		hub.stdin.push(shutdown());
+		await ended(hub, 0);
+	});
+});
+
+describe("refused starts", () => {
+	it.each([
+		["an argument", { argv: ["serve"] }, "LAUNCH_ARGUMENTS"],
+		["a missing flag", { execArgv: [] }, "LAUNCH_FLAGS"],
+		["an extra flag", { execArgv: ["--disable-sigusr1", "--inspect"] }, "LAUNCH_FLAGS"],
+		["another Unicode version", { unicodeVersion: "16.0" }, "UNICODE_VERSION"],
+	])("refuses %s before it reads stdin", async (_, overrides, code) => {
+		const hub = launch(overrides);
+		hub.stdin.push(initial());
+		await hub.done;
+		expect(hub.exit).toHaveBeenCalledExactlyOnceWith(1);
+		expect(hub.stderr.text()).toBe(`hub: ${code}\n`);
+		expect(hub.stdout.text()).toBe("");
+		expect(hub.stdin.readableDidRead).toBe(false);
+		expect(hub.open).not.toHaveBeenCalled();
+	});
+
+	it("only warns when Temporal is missing", async () => {
+		const hub = launch({ temporal: undefined });
+		hub.stdin.push(initial());
+		await announced(hub);
+		hub.stdin.push(shutdown());
+		await ended(hub, 0, "TEMPORAL_MISSING");
+	});
+
+	it("refuses a stdin that something else has read", async () => {
+		const stdin = new Readable({ read() {} });
+		stdin.on("data", () => {});
+		const hub = launch({ stdin });
+		await hub.done;
+		expect(hub.exit).toHaveBeenCalledExactlyOnceWith(1);
+		expect(hub.stderr.text()).toBe("hub: SIDECAR_INPUT_SOURCE\n");
+	});
+
+	const oversized = Buffer.alloc(4);
+	oversized.writeUInt32BE(1_048_577);
+	it.each([
+		["a malformed frame", () => [frame({ masterKey: CANARY })], "SIDECAR_INPUT_FORMAT"],
+		["an oversized frame", () => [Buffer.from(oversized)], "SIDECAR_INPUT_BOUNDS"],
+		["a partial frame", () => [initial().subarray(0, 40), null], "SIDECAR_INPUT_TRUNCATED"],
+		["no frame at all", () => [null], "SIDECAR_INPUT_TRUNCATED"],
+		["a control frame first", () => [shutdown()], "SIDECAR_INPUT_ORDER"],
+		["a repeated first frame", () => [initial(), initial()], "SIDECAR_INPUT_ORDER"],
+	])("refuses %s", async (_, input, code) => {
+		const hub = launch();
+		for (const chunk of input()) hub.stdin.push(chunk);
+		await ended(hub, 1, code);
+		expect(hub.open).not.toHaveBeenCalled();
+		expect(hub.stdout.text()).toBe("");
+	});
+
+	it("names a frame that breaks the order after the hub is ready", async () => {
+		const hub = launch();
+		hub.stdin.push(initial());
+		await announced(hub);
+		hub.stdin.push(initial());
+		await ended(hub, 1, "SIDECAR_INPUT_ORDER");
+		expect(hub.close).toHaveBeenCalledTimes(1);
+		expect(hub.stdout.frames()).toEqual([READY]);
+	});
+
+	/** The receiver still holds the key when nothing was opened, and erases it as the hub stops. */
+	async function refusedUnopened(hub: Hub, code: string): Promise<void> {
+		const destroy = vi.spyOn(MasterKey.prototype, "destroy");
+		hub.stdin.push(initial());
+		await ended(hub, 1, code);
+		expect(hub.open).not.toHaveBeenCalled();
+		expect(hub.stdout.text()).toBe("");
+		const erased = destroy.mock.contexts as MasterKey[];
+		expect(erased).toHaveLength(1);
+		expect(() => erased[0]?.derive("db")).toThrow("locked");
+	}
+
+	it.each([
+		["no data folder", () => undefined],
+		["an empty data folder name", () => ""],
+		["a relative data folder", () => "."],
+		["a data folder that doesn't exist", () => path.join(root, CANARY)],
+		["another spelling of the data folder", () => `${folder}${path.sep}`],
+	])("refuses %s and erases the key", async (_, name) => {
+		const hub = launch({ env: { DRAFTYAK_DATA_DIR: name() } });
+		await refusedUnopened(hub, "DATA_DIR_INVALID");
+	});
+
+	it("refuses to start without the native binding and erases the key", async () => {
+		rmSync(path.join(entry, "native"), { recursive: true });
+		await refusedUnopened(launch(), "NATIVE_BINDING_MISSING");
+	});
+
+	it("falls back to the native package beside the hub in a release bundle", async () => {
+		const bundled = placeBinding(path.join(root, "app", "native", "prebuilds"));
+		for (const expected of [path.join(entry, "native", BINDING), bundled]) {
+			const hub = launch();
+			hub.stdin.push(initial());
+			await announced(hub);
+			expect(hub.open.mock.calls[0]?.[0].nativeBinding).toBe(expected);
+			hub.stdin.push(null);
+			await ended(hub, 0);
+			rmSync(path.join(entry, "native"), { recursive: true, force: true });
+		}
+	});
+
+	it.each([
+		["a wrong key", () => new HubSessionError("UNLOCK_REFUSED"), "UNLOCK_REFUSED"],
+		["a folder in use", () => new HubSessionError("SESSION_ACTIVE"), "SESSION_ACTIVE"],
+		["a refused listener", () => new NativeDeviceContextError("OPEN_REFUSED"), "OPEN_REFUSED"],
+		["an unknown error", () => new Error(CANARY), "START_FAILED"],
+		["an object that only looks like ours", () => ({ code: CANARY }), "START_FAILED"],
+	])("names %s by a fixed code and erases the key and the secret", async (_, reason, code) => {
+		const open = vi.fn<Open>(async () => {
+			throw reason();
+		});
+		const hub = launch({ open });
+		hub.stdin.push(initial());
+		await ended(hub, 1, code);
+		expect(hub.stdout.text()).toBe("");
+		expect(open).toHaveBeenCalledTimes(1);
+		const [options, , secret] = open.mock.calls[0] ?? expect.unreachable();
+		expect(() => options.masterKey.derive("db")).toThrow("locked");
+		expect(secret).toEqual(Buffer.alloc(16));
+		expect(closeFailed).not.toHaveBeenCalled();
+	});
+});
+
+describe("an open that failed and couldn't close everything", () => {
+	it("is closed once more, with its key still in place", async () => {
+		const failure = new NativeDeviceContextError("OPEN_INCOMPLETE");
+		const open = vi.fn<Open>(async () => {
+			throw failure;
+		});
+		closeFailed.mockImplementation(async () => {
+			expect(open.mock.calls[0]?.[0].masterKey.derive("db")).toHaveLength(32);
+		});
+		const hub = launch({ open });
+		hub.stdin.push(initial());
+		await ended(hub, 1, "OPEN_INCOMPLETE");
+		expect(closeFailed).toHaveBeenCalledExactlyOnceWith(failure);
+		await expect(closeFailed.mock.results[0]?.value).resolves.toBeUndefined();
+		expect(hub.stdout.text()).toBe("");
+	});
+
+	it.each([
+		["works", 0],
+		["fails too", 1],
+	] as const)(
+		"decides the exit code after a requested stop: the second close %s",
+		async (outcome, code) => {
+			const opening = Promise.withResolvers<NativeDeviceContext>();
+			const open = vi.fn<Open>(() => opening.promise);
+			if (outcome === "fails too") closeFailed.mockRejectedValue(new Error(CANARY));
+			const hub = launch({ open });
+			hub.stdin.push(initial());
+			await until(() => expect(open).toHaveBeenCalledTimes(1));
+			hub.stdin.push(shutdown());
+			await until(() => expect(hub.stdin.destroyed).toBe(true));
+			opening.reject(new NativeDeviceContextError("OPEN_INCOMPLETE"));
+			await ended(hub, code);
+			expect(closeFailed).toHaveBeenCalledTimes(1);
+		},
+	);
+});
