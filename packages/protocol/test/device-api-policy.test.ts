@@ -119,10 +119,12 @@ describe("policy subjects", () => {
 			"email local-network http ",
 			"email local-network https ",
 			"email cloud-no-train https ",
+			"email cloud https ",
 			"email cloud-consumer-plan https training-off",
-			"chat local-network http provider-named",
-			"chat local-network https provider-named",
-			"chat cloud-no-train https provider-named",
+			"chat local-network http training-off+provider-named",
+			"chat local-network https training-off+provider-named",
+			"chat cloud-no-train https training-off+provider-named",
+			"chat cloud https training-off+provider-named",
 			"chat cloud-consumer-plan https training-off+provider-named",
 		]);
 	});

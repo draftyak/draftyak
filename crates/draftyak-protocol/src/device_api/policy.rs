@@ -54,13 +54,13 @@ fn account_and_provider(value: &Value, more: &[&str], destinations: &[&str]) -> 
         && destinations.contains(&destination)
         && plugin_integer(&value["disclosureVersion"], 1, MAX_SAFE).is_some()
         // Without TLS, content goes only to the owner's own machine or network.
-        && (!destination.starts_with("cloud-") || text(value, "endpoint").starts_with("https:"))
+        && (!destination.starts_with("cloud") || text(value, "endpoint").starts_with("https:"))
 }
 
 pub(super) fn routing_loosen_subject(value: &Value) -> bool {
     // One that isn't needed isn't listed, so each record has one form.
     let mut needed = Vec::new();
-    if value["destination"] == "cloud-consumer-plan" {
+    if value["channel"] == "chat" || value["destination"] == "cloud-consumer-plan" {
         needed.push("training-off");
     }
     if value["channel"] == "chat" {
@@ -69,7 +69,12 @@ pub(super) fn routing_loosen_subject(value: &Value) -> bool {
     account_and_provider(
         value,
         &["training", "acknowledgements"],
-        &["local-network", "cloud-no-train", "cloud-consumer-plan"],
+        &[
+            "local-network",
+            "cloud-no-train",
+            "cloud",
+            "cloud-consumer-plan",
+        ],
     ) && value["training"] == "no-train"
         && value["acknowledgements"] == json!(needed)
 }

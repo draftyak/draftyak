@@ -57,7 +57,7 @@ fn loosen(channel: &str) -> Value {
     let mut subject = account(channel);
     subject["training"] = json!("no-train");
     subject["acknowledgements"] = if channel == "chat" {
-        json!(["provider-named"])
+        json!(["training-off", "provider-named"])
     } else {
         json!([])
     };
@@ -140,9 +140,11 @@ fn a_consent_holds_exactly_what_its_account_and_destination_need() {
                     subject["acknowledgements"] = list.clone();
                     let needed = match (destination, channel) {
                         ("cloud-consumer-plan", "email") => Some(1),
-                        ("cloud-consumer-plan", _) => Some(3),
-                        ("cloud-no-train" | "local-network", "email") => Some(0),
-                        ("cloud-no-train" | "local-network", _) => Some(2),
+                        ("local-network" | "cloud-no-train" | "cloud", "email") => Some(0),
+                        (
+                            "local-network" | "cloud-no-train" | "cloud" | "cloud-consumer-plan",
+                            _,
+                        ) => Some(3),
                         _ => None,
                     };
                     let valid =
@@ -163,7 +165,7 @@ fn a_consent_holds_exactly_what_its_account_and_destination_need() {
             ));
         }
     }
-    assert_eq!(taken, 8);
+    assert_eq!(taken, 10);
 }
 
 #[test]

@@ -26,13 +26,14 @@ const instance = {
 	disclosureVersion: 1,
 };
 export const channels = ["email", "chat"] as const;
-type Loosened = "local-network" | "cloud-no-train" | "cloud-consumer-plan";
+type Loosened = "local-network" | "cloud-no-train" | "cloud" | "cloud-consumer-plan";
 type Automatic = "local" | "cloud-no-train";
-// Each destination that a kind takes, with an endpoint and the acknowledgements a chat account
-// adds "provider-named" to, transcribed apart from the schemas.
+// Each destination that a kind takes, with an endpoint and what an email account's owner confirms
+// for it, transcribed apart from the schemas. A chat account's owner always confirms both.
 const loosened: Readonly<Record<Loosened, readonly [string, readonly string[]]>> = {
 	"local-network": ["http://192.168.1.20:8000/v1/messages", []],
 	"cloud-no-train": [`${https}/v1/messages`, []],
+	cloud: [`${https}/v1/chat/completions`, []],
 	"cloud-consumer-plan": [`${https}/v1/messages`, ["training-off"]],
 };
 const automatic: Readonly<Record<Automatic, string>> = {
@@ -50,7 +51,7 @@ export function loosenSubject(
 		endpoint,
 		destination,
 		training: "no-train",
-		acknowledgements: channel === "chat" ? [...needed, "provider-named"] : needed,
+		acknowledgements: channel === "chat" ? ["training-off", "provider-named"] : needed,
 	};
 }
 export function autoDraftSubject(
@@ -288,7 +289,6 @@ export function policyCases(): ApiCase[] {
 			["disclosure-unsafe", { disclosureVersion: 2 ** 53 }],
 			["disclosure-string", { disclosureVersion: "1" }],
 			["disclosure-null", { disclosureVersion: null }],
-			["destination-cloud", { destination: "cloud" }],
 			["destination-mcp-client", { destination: "mcp-client" }],
 			["destination-cloud-tool", { destination: "cloud-tool" }],
 			["destination-upper-case", { destination: "CLOUD-NO-TRAIN" }],
@@ -301,6 +301,8 @@ export function policyCases(): ApiCase[] {
 			["endpoint-query", { endpoint: `${https}/v1?key=DYTEST-key` }],
 		] as const)
 			form(`${name}-${label}`, kind, { ...base, ...change }, false);
+		// A consent may name a provider by its address alone. Drafting by itself may not.
+		form(`${name}-destination-cloud`, kind, { ...base, destination: "cloud" }, kind === LOOSEN);
 		for (const [member, value] of Object.entries(
 			base.channel === "email"
 				? { address: "owner@Example.test" }
@@ -333,7 +335,7 @@ export function policyCases(): ApiCase[] {
 		subject(`${name}-chat-no-team`, kind, { ...chat, teamId: null }, true);
 	}
 
-	// The three destinations of a consent, each with exactly what the owner confirms for it.
+	// The four destinations of a consent, each with exactly what the owner confirms for it.
 	for (const channel of channels)
 		for (const destination of Object.keys(loosened) as Loosened[]) {
 			const base = loosenSubject(channel, destination);
@@ -375,10 +377,22 @@ export function policyCases(): ApiCase[] {
 	subject("loosen-network-tls", LOOSEN, { ...network, endpoint: `${https}/v1` }, true);
 	subject("loosen-network-as-local", LOOSEN, { ...network, destination: "local" }, false);
 	bound("loosen-email-destination", LOOSEN, loosenSubject(), { destination: "local-network" });
-	bound("loosen-chat-acknowledgements", LOOSEN, loosenSubject("chat"), {
+	bound("loosen-chat-destination", LOOSEN, loosenSubject("chat"), { destination: "cloud" });
+	bound("loosen-email-acknowledgements", LOOSEN, loosenSubject(), {
 		destination: "cloud-consumer-plan",
-		acknowledgements: ["training-off", "provider-named"],
+		acknowledgements: ["training-off"],
 	});
+	for (const channel of channels) {
+		const cloud = loosenSubject(channel, "cloud");
+		const plain = { ...cloud, endpoint: "http://api.example.test/v1/chat/completions" };
+		subject(`loosen-${channel}-destination-cloud-without-tls`, LOOSEN, plain, false);
+		subject(
+			`loosen-${channel}-cloud-may-train`,
+			LOOSEN,
+			{ ...cloud, training: "may-train" },
+			false,
+		);
+	}
 
 	// Drafting by itself takes only loopback or a cloud that doesn't train, and no consent's members.
 	const local = autoDraftSubject("email", "local");

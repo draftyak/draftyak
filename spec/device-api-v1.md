@@ -285,15 +285,16 @@ answers `STALE`.
 - `policy.routing-loosen`: that account subject with `{instance,providerName,
   profile,endpoint,destination,training:'no-train',disclosureVersion,
   acknowledgements}`: one account's mail or messages may also go to this one AI
-  provider instance. `destination` is `local-network`, `cloud-no-train` or
-  `cloud-consumer-plan`, as the hub itself classifies the endpoint, and
-  `training` is the owner's declaration that the provider doesn't train on what
-  it gets. `acknowledgements` lists what the owner confirms by signing, in this
-  order and only what is needed: `training-off` for `cloud-consumer-plan`, that
-  training is turned off in the plan's settings, and `provider-named` for a chat
-  account, that the window named the provider. `local` is the default and needs no
-  consent, and a `cloud` provider may train on what it gets, so both are refused,
-  as are `mcp-client` and `cloud-tool`, which need their own subjects.
+  provider instance. `destination` is `local-network`, `cloud-no-train`, `cloud`
+  or `cloud-consumer-plan`, as the hub itself classifies the endpoint: `cloud` is
+  a public address that only the owner's own settings name. `training` is the
+  owner's declaration that the provider doesn't train on what it gets; one that
+  may train is refused. `acknowledgements` lists what the owner confirms by
+  signing, in this order and only what is needed: `training-off` for a chat
+  account and for `cloud-consumer-plan`, that training on this content is turned
+  off, and `provider-named` for a chat account, that the window named the
+  provider. `local` is the default and needs no consent, so it is refused, as are
+  `mcp-client` and `cloud-tool`, which need their own subjects.
 - `policy.auto-draft-enable`: that account subject with `{instance,providerName,
   profile,endpoint,destination,disclosureVersion}`: what is new in the account
   gets a suggested draft without the owner asking each time, so its content goes

@@ -1363,6 +1363,67 @@
       "valid": true
     },
     {
+      "id": "policy-subject-loosen-email-cloud",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/chat/completions",
+        "disclosureVersion": 1,
+        "destination": "cloud",
+        "training": "no-train",
+        "acknowledgements": []
+      },
+      "valid": true
+    },
+    {
+      "id": "policy-challenge-loosen-email-cloud",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImQyYjg4ZTkzMjFhMThkOTM4MWFhZDA2YTM1Njg0MDg4OWUyYjhhNzU4ZWJhYzY1ZmY0MDYyNDM1YmI5ZDk0YWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "d2b88e9321a18d9381aad06a356840889e2b8a758ebac65ff4062435bb9d94ad",
+        "subject": {
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/chat/completions",
+          "disclosureVersion": 1,
+          "destination": "cloud",
+          "training": "no-train",
+          "acknowledgements": []
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": true
+    },
+    {
       "id": "policy-subject-loosen-email-cloud-consumer-plan",
       "action": "schema",
       "schema": "AdminRoutingLoosenSubject",
@@ -1560,6 +1621,7 @@
         "destination": "local-network",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -1571,12 +1633,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6Ijc5YTA3OTMyNWIxNzY1M2E4NTJiNzZmNzVhZDA5MmFmZDZlZTA0ZDAxYmRkNGU5ZWM5NmRiNzdlYjIyYTFkNzYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjZlNzE2NzRjNjNmMGU1NTNkMzI4YjQ0NzFiYmVjM2E5YTRmYjU1NzNjNzA2MzkxMDVmMGI1YjM0NmFkODNiODAiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "policy.routing-loosen",
-        "digest": "79a079325b17653a852b76f75ad092afd6ee04d01bdd4e9ec96db77eb22a1d76",
+        "digest": "6e71674c63f0e553d328b4471bbec3a9a4fb5573c70639105f0b5b346ad83b80",
         "subject": {
           "channel": "chat",
           "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
@@ -1592,6 +1654,7 @@
           "destination": "local-network",
           "training": "no-train",
           "acknowledgements": [
+            "training-off",
             "provider-named"
           ]
         },
@@ -1627,6 +1690,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -1638,12 +1702,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjI0NTcwNDkzMWIxZmFiNWMzZWQ2NGNjNGVkMjMxMTQwMzhiNDQ5ZGQ4YTk2NzMxZWEwNGY3NGI4ODFiZGM5YjkiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjIxYTM4NzAyNTZhMzFmYTFmYzFmNTRjMWRjYWRlYjFiNjYxNmI1YmZiMjZlMjJhMmY0N2JhYzEwYTFhYWM4MDIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "policy.routing-loosen",
-        "digest": "245704931b1fab5c3ed64cc4ed23114038b449dd8a96731ea04f74b881bdc9b9",
+        "digest": "21a3870256a31fa1fc1f54c1dcadeb1b6616b5bfb26e22a2f47bac10a1aac802",
         "subject": {
           "channel": "chat",
           "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
@@ -1659,6 +1723,76 @@
           "destination": "cloud-no-train",
           "training": "no-train",
           "acknowledgements": [
+            "training-off",
+            "provider-named"
+          ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": true
+    },
+    {
+      "id": "policy-subject-loosen-chat-cloud",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "chat",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "slack-1",
+        "teamId": "T0123ABCD",
+        "selfUserId": "U0123ABCD",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/chat/completions",
+        "disclosureVersion": 1,
+        "destination": "cloud",
+        "training": "no-train",
+        "acknowledgements": [
+          "training-off",
+          "provider-named"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "policy-challenge-loosen-chat-cloud",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjFiZGRhZWNlYzgzMWU0ZWI1OTZkNjc1YzViNGQxOWMwMGJjZDVmNzNkM2RkNzI3YzYwMDE5Mjc1N2NjOWQ0N2EiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "1bddaecec831e4eb596d675c5b4d19c00bcd5f73d3dd727c600192757cc9d47a",
+        "subject": {
+          "channel": "chat",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "slack-1",
+          "teamId": "T0123ABCD",
+          "selfUserId": "U0123ABCD",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/chat/completions",
+          "disclosureVersion": 1,
+          "destination": "cloud",
+          "training": "no-train",
+          "acknowledgements": [
+            "training-off",
             "provider-named"
           ]
         },
@@ -2953,27 +3087,6 @@
       "valid": false
     },
     {
-      "id": "policy-subject-loosen-email-destination-cloud",
-      "action": "schema",
-      "schema": "AdminRoutingLoosenSubject",
-      "value": {
-        "channel": "email",
-        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-        "alias": "gmail-1",
-        "address": "owner@example.test",
-        "createdAt": 1791817200000,
-        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-        "providerName": "Drafting assistant",
-        "profile": "messages-api-v1",
-        "endpoint": "https://api.example.test/v1/messages",
-        "disclosureVersion": 1,
-        "destination": "cloud",
-        "training": "no-train",
-        "acknowledgements": []
-      },
-      "valid": false
-    },
-    {
       "id": "policy-subject-loosen-email-destination-mcp-client",
       "action": "schema",
       "schema": "AdminRoutingLoosenSubject",
@@ -3163,6 +3276,27 @@
         "acknowledgements": []
       },
       "valid": false
+    },
+    {
+      "id": "policy-subject-loosen-email-destination-cloud",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/messages",
+        "disclosureVersion": 1,
+        "destination": "cloud",
+        "training": "no-train",
+        "acknowledgements": []
+      },
+      "valid": true
     },
     {
       "id": "policy-subject-loosen-email-wrong-address",
@@ -3752,6 +3886,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -3775,6 +3910,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -3798,6 +3934,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -3821,6 +3958,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -3844,6 +3982,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -3867,6 +4006,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -3890,6 +4030,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -3913,6 +4054,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -3936,6 +4078,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -3959,6 +4102,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -3982,6 +4126,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4005,6 +4150,7 @@
         "disclosureVersion": 1,
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4028,6 +4174,7 @@
         "disclosureVersion": 1,
         "destination": "cloud-no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4073,6 +4220,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ],
         "pin": "DYTEST-key"
@@ -4098,6 +4246,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ],
         "secret": "DYTEST-key"
@@ -4123,6 +4272,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ],
         "apiKey": "DYTEST-key"
@@ -4148,6 +4298,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ],
         "token": "DYTEST-key"
@@ -4173,6 +4324,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ],
         "credential": "DYTEST-key"
@@ -4198,6 +4350,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ],
         "model": "DYTEST-key"
@@ -4223,6 +4376,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ],
         "ownerUserId": "DYTEST-key"
@@ -4248,6 +4402,7 @@
         "cloud-no-train",
         "no-train",
         [
+          "training-off",
           "provider-named"
         ]
       ],
@@ -4272,6 +4427,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4296,6 +4452,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4320,6 +4477,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4344,6 +4502,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4368,6 +4527,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4392,6 +4552,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4416,6 +4577,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4440,6 +4602,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4466,6 +4629,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4490,6 +4654,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4514,6 +4679,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4538,6 +4704,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4562,6 +4729,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4586,6 +4754,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4610,6 +4779,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4634,6 +4804,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4658,6 +4829,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4682,6 +4854,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4706,6 +4879,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4730,6 +4904,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4754,6 +4929,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4778,6 +4954,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4802,6 +4979,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4826,6 +5004,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4852,6 +5031,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4876,6 +5056,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4900,6 +5081,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4924,6 +5106,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4948,6 +5131,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4972,6 +5156,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -4996,30 +5181,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
-          "provider-named"
-        ]
-      },
-      "valid": false
-    },
-    {
-      "id": "policy-subject-loosen-chat-destination-cloud",
-      "action": "schema",
-      "schema": "AdminRoutingLoosenSubject",
-      "value": {
-        "channel": "chat",
-        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-        "alias": "slack-1",
-        "teamId": "T0123ABCD",
-        "selfUserId": "U0123ABCD",
-        "createdAt": 1791817200000,
-        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-        "providerName": "Drafting assistant",
-        "profile": "messages-api-v1",
-        "endpoint": "https://api.example.test/v1/messages",
-        "disclosureVersion": 1,
-        "destination": "cloud",
-        "training": "no-train",
-        "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -5044,6 +5206,7 @@
         "destination": "mcp-client",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -5068,6 +5231,7 @@
         "destination": "cloud-tool",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -5092,6 +5256,7 @@
         "destination": "CLOUD-NO-TRAIN",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -5118,6 +5283,7 @@
         },
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -5142,6 +5308,7 @@
         "destination": null,
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -5166,6 +5333,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -5190,6 +5358,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -5214,6 +5383,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -5238,10 +5408,36 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
       "valid": false
+    },
+    {
+      "id": "policy-subject-loosen-chat-destination-cloud",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "chat",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "slack-1",
+        "teamId": "T0123ABCD",
+        "selfUserId": "U0123ABCD",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/messages",
+        "disclosureVersion": 1,
+        "destination": "cloud",
+        "training": "no-train",
+        "acknowledgements": [
+          "training-off",
+          "provider-named"
+        ]
+      },
+      "valid": true
     },
     {
       "id": "policy-subject-loosen-chat-wrong-teamId",
@@ -5262,6 +5458,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -5286,6 +5483,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -5310,6 +5508,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -5321,12 +5520,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjI0NTcwNDkzMWIxZmFiNWMzZWQ2NGNjNGVkMjMxMTQwMzhiNDQ5ZGQ4YTk2NzMxZWEwNGY3NGI4ODFiZGM5YjkiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjIxYTM4NzAyNTZhMzFmYTFmYzFmNTRjMWRjYWRlYjFiNjYxNmI1YmZiMjZlMjJhMmY0N2JhYzEwYTFhYWM4MDIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "policy.routing-loosen",
-        "digest": "981e317bd8ceafad3a36c77e3e7115723754d69faef309b6026505ccd466b61f",
+        "digest": "3a16ecfab05acc982c5ec7246029a5298cdab939e45457eaf154bfa02b87919c",
         "subject": {
           "channel": "chat",
           "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
@@ -5342,6 +5541,7 @@
           "destination": "cloud-no-train",
           "training": "no-train",
           "acknowledgements": [
+            "training-off",
             "provider-named"
           ]
         },
@@ -5377,6 +5577,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -5388,12 +5589,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjI0NTcwNDkzMWIxZmFiNWMzZWQ2NGNjNGVkMjMxMTQwMzhiNDQ5ZGQ4YTk2NzMxZWEwNGY3NGI4ODFiZGM5YjkiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjIxYTM4NzAyNTZhMzFmYTFmYzFmNTRjMWRjYWRlYjFiNjYxNmI1YmZiMjZlMjJhMmY0N2JhYzEwYTFhYWM4MDIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "policy.routing-loosen",
-        "digest": "79ab61ffaa722fb05e313a8b3070fd096a709da987d06501690edfda873f8f5e",
+        "digest": "f2b5090e714b08265ae0c4580f2fe1b31c2d9bf5d3bade3911a66106dd3f6cae",
         "subject": {
           "channel": "chat",
           "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
@@ -5409,6 +5610,7 @@
           "destination": "cloud-no-train",
           "training": "no-train",
           "acknowledgements": [
+            "training-off",
             "provider-named"
           ]
         },
@@ -5444,6 +5646,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -5455,12 +5658,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjI0NTcwNDkzMWIxZmFiNWMzZWQ2NGNjNGVkMjMxMTQwMzhiNDQ5ZGQ4YTk2NzMxZWEwNGY3NGI4ODFiZGM5YjkiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjIxYTM4NzAyNTZhMzFmYTFmYzFmNTRjMWRjYWRlYjFiNjYxNmI1YmZiMjZlMjJhMmY0N2JhYzEwYTFhYWM4MDIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "policy.routing-loosen",
-        "digest": "d1e4019f65cea383f05836bc06c6969c3aa7173b17dcbc56256aca8f2d36662a",
+        "digest": "c51db7bd5c8840ddef23f6b538a3919248183332fe7b1307907ed1b18b1219ad",
         "subject": {
           "channel": "chat",
           "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
@@ -5476,6 +5679,7 @@
           "destination": "cloud-no-train",
           "training": "no-train",
           "acknowledgements": [
+            "training-off",
             "provider-named"
           ]
         },
@@ -5511,6 +5715,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -5522,12 +5727,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjI0NTcwNDkzMWIxZmFiNWMzZWQ2NGNjNGVkMjMxMTQwMzhiNDQ5ZGQ4YTk2NzMxZWEwNGY3NGI4ODFiZGM5YjkiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjIxYTM4NzAyNTZhMzFmYTFmYzFmNTRjMWRjYWRlYjFiNjYxNmI1YmZiMjZlMjJhMmY0N2JhYzEwYTFhYWM4MDIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "policy.routing-loosen",
-        "digest": "845a5d3e1be86b222a7514f910bb00c686f9c60d64b4a799a8ff9ac30e6d9c79",
+        "digest": "0c23f7f4aae0e61c735c8e87872094d7ef4977b545a36533070c47e47aac43c7",
         "subject": {
           "channel": "chat",
           "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
@@ -5543,6 +5748,7 @@
           "destination": "cloud-no-train",
           "training": "no-train",
           "acknowledgements": [
+            "training-off",
             "provider-named"
           ]
         },
@@ -5578,6 +5784,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -5589,12 +5796,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjI0NTcwNDkzMWIxZmFiNWMzZWQ2NGNjNGVkMjMxMTQwMzhiNDQ5ZGQ4YTk2NzMxZWEwNGY3NGI4ODFiZGM5YjkiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjIxYTM4NzAyNTZhMzFmYTFmYzFmNTRjMWRjYWRlYjFiNjYxNmI1YmZiMjZlMjJhMmY0N2JhYzEwYTFhYWM4MDIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "policy.routing-loosen",
-        "digest": "7426a414905c0b025fe97252bf64a1b02e3b9611149c7981aa4564d671d2548a",
+        "digest": "d3915a28ef1626b3b5c338936fa0608902314e3004dafbf6fb8c307fd5bd3088",
         "subject": {
           "channel": "chat",
           "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
@@ -5610,6 +5817,7 @@
           "destination": "cloud-no-train",
           "training": "no-train",
           "acknowledgements": [
+            "training-off",
             "provider-named"
           ]
         },
@@ -5645,6 +5853,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -5656,12 +5865,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjI0NTcwNDkzMWIxZmFiNWMzZWQ2NGNjNGVkMjMxMTQwMzhiNDQ5ZGQ4YTk2NzMxZWEwNGY3NGI4ODFiZGM5YjkiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjIxYTM4NzAyNTZhMzFmYTFmYzFmNTRjMWRjYWRlYjFiNjYxNmI1YmZiMjZlMjJhMmY0N2JhYzEwYTFhYWM4MDIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "policy.routing-loosen",
-        "digest": "1ec9ad34025e7ea59d9ffe696a602b0e6f1bec735bca17f97ec1621a3a674a3c",
+        "digest": "edd1dcf4c7414e526bbdc80193a42263ad21d00352d13d87f1c35402514fdc67",
         "subject": {
           "channel": "chat",
           "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
@@ -5677,6 +5886,7 @@
           "destination": "cloud-no-train",
           "training": "no-train",
           "acknowledgements": [
+            "training-off",
             "provider-named"
           ]
         },
@@ -5712,6 +5922,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -5723,12 +5934,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjI0NTcwNDkzMWIxZmFiNWMzZWQ2NGNjNGVkMjMxMTQwMzhiNDQ5ZGQ4YTk2NzMxZWEwNGY3NGI4ODFiZGM5YjkiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjIxYTM4NzAyNTZhMzFmYTFmYzFmNTRjMWRjYWRlYjFiNjYxNmI1YmZiMjZlMjJhMmY0N2JhYzEwYTFhYWM4MDIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "policy.routing-loosen",
-        "digest": "bd917d3d91f186df0f4c4e9a3a04ab8d61d4920135b2016b72840550bf73fd0f",
+        "digest": "10d038fef7ec275a5513e28dbed571cbb324daffa150a1a4359cc3d02b953368",
         "subject": {
           "channel": "chat",
           "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
@@ -5744,6 +5955,7 @@
           "destination": "cloud-no-train",
           "training": "no-train",
           "acknowledgements": [
+            "training-off",
             "provider-named"
           ]
         },
@@ -5779,6 +5991,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -5790,12 +6003,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjI0NTcwNDkzMWIxZmFiNWMzZWQ2NGNjNGVkMjMxMTQwMzhiNDQ5ZGQ4YTk2NzMxZWEwNGY3NGI4ODFiZGM5YjkiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjIxYTM4NzAyNTZhMzFmYTFmYzFmNTRjMWRjYWRlYjFiNjYxNmI1YmZiMjZlMjJhMmY0N2JhYzEwYTFhYWM4MDIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "policy.routing-loosen",
-        "digest": "f3abde59fb0a3f85a145904c63df85ee9cdf700667f5dc77a6f37dadc276ea55",
+        "digest": "1dbe304479a2bab4c640640d2b23ce149ea85c6794fb23cb6450249327a5d7e3",
         "subject": {
           "channel": "chat",
           "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
@@ -5811,6 +6024,7 @@
           "destination": "cloud-no-train",
           "training": "no-train",
           "acknowledgements": [
+            "training-off",
             "provider-named"
           ]
         },
@@ -5846,6 +6060,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -5857,12 +6072,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjI0NTcwNDkzMWIxZmFiNWMzZWQ2NGNjNGVkMjMxMTQwMzhiNDQ5ZGQ4YTk2NzMxZWEwNGY3NGI4ODFiZGM5YjkiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjIxYTM4NzAyNTZhMzFmYTFmYzFmNTRjMWRjYWRlYjFiNjYxNmI1YmZiMjZlMjJhMmY0N2JhYzEwYTFhYWM4MDIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "policy.routing-loosen",
-        "digest": "5ed37b802b714a2d13a4230bff525ac43d4180a729db1f6d82f9cdc1240d8170",
+        "digest": "eb0c0e1de90d0bdae6e1d12b7c28b8d72db98fe9b7c1eb9d297a001b9c53f754",
         "subject": {
           "channel": "chat",
           "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
@@ -5878,6 +6093,7 @@
           "destination": "cloud-no-train",
           "training": "no-train",
           "acknowledgements": [
+            "training-off",
             "provider-named"
           ]
         },
@@ -5913,6 +6129,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -5924,12 +6141,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjI0NTcwNDkzMWIxZmFiNWMzZWQ2NGNjNGVkMjMxMTQwMzhiNDQ5ZGQ4YTk2NzMxZWEwNGY3NGI4ODFiZGM5YjkiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjIxYTM4NzAyNTZhMzFmYTFmYzFmNTRjMWRjYWRlYjFiNjYxNmI1YmZiMjZlMjJhMmY0N2JhYzEwYTFhYWM4MDIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "policy.routing-loosen",
-        "digest": "7c3413b4c55ad0c79f5d8df29a4f71619fa328ad3cc7c67f747cc2dfb6ea6cf2",
+        "digest": "d30214921a05301e8bba7f0989c9c9b4752729a6b46853505c121854a7692be3",
         "subject": {
           "channel": "chat",
           "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
@@ -5945,6 +6162,7 @@
           "destination": "cloud-no-train",
           "training": "no-train",
           "acknowledgements": [
+            "training-off",
             "provider-named"
           ]
         },
@@ -6912,25 +7130,6 @@
       "valid": false
     },
     {
-      "id": "policy-subject-auto-draft-email-destination-cloud",
-      "action": "schema",
-      "schema": "AdminAutoDraftEnableSubject",
-      "value": {
-        "channel": "email",
-        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-        "alias": "gmail-1",
-        "address": "owner@example.test",
-        "createdAt": 1791817200000,
-        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-        "providerName": "Drafting assistant",
-        "profile": "messages-api-v1",
-        "endpoint": "https://api.example.test/v1/messages",
-        "disclosureVersion": 1,
-        "destination": "cloud"
-      },
-      "valid": false
-    },
-    {
       "id": "policy-subject-auto-draft-email-destination-mcp-client",
       "action": "schema",
       "schema": "AdminAutoDraftEnableSubject",
@@ -7100,6 +7299,25 @@
         "endpoint": "https://api.example.test/v1?key=DYTEST-key",
         "disclosureVersion": 1,
         "destination": "cloud-no-train"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-auto-draft-email-destination-cloud",
+      "action": "schema",
+      "schema": "AdminAutoDraftEnableSubject",
+      "value": {
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/messages",
+        "disclosureVersion": 1,
+        "destination": "cloud"
       },
       "valid": false
     },
@@ -8655,26 +8873,6 @@
       "valid": false
     },
     {
-      "id": "policy-subject-auto-draft-chat-destination-cloud",
-      "action": "schema",
-      "schema": "AdminAutoDraftEnableSubject",
-      "value": {
-        "channel": "chat",
-        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-        "alias": "slack-1",
-        "teamId": "T0123ABCD",
-        "selfUserId": "U0123ABCD",
-        "createdAt": 1791817200000,
-        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-        "providerName": "Drafting assistant",
-        "profile": "messages-api-v1",
-        "endpoint": "https://api.example.test/v1/messages",
-        "disclosureVersion": 1,
-        "destination": "cloud"
-      },
-      "valid": false
-    },
-    {
       "id": "policy-subject-auto-draft-chat-destination-mcp-client",
       "action": "schema",
       "schema": "AdminAutoDraftEnableSubject",
@@ -8853,6 +9051,26 @@
         "endpoint": "https://api.example.test/v1?key=DYTEST-key",
         "disclosureVersion": 1,
         "destination": "cloud-no-train"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-auto-draft-chat-destination-cloud",
+      "action": "schema",
+      "schema": "AdminAutoDraftEnableSubject",
+      "value": {
+        "channel": "chat",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "slack-1",
+        "teamId": "T0123ABCD",
+        "selfUserId": "U0123ABCD",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/messages",
+        "disclosureVersion": 1,
+        "destination": "cloud"
       },
       "valid": false
     },
@@ -9566,6 +9784,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -9577,12 +9796,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6Ijc0YTFkYmY3NDg3NTI4N2Q2ZDcyMzQ4YjIwMDVlY2QxNGJiYzBhZTQwNDRhM2QxM2FhNjNkOTMwNjdiNGE0ZTEiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImJmMTBlNDczMzA2MDkxZTdjNmM1ODEwZmFkNzY4NGMxNjliYzVhYWVlOWI4NzkxN2E4ZmZiZWZhOGQ5NTBjNTMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "policy.routing-loosen",
-        "digest": "74a1dbf74875287d6d72348b2005ecd14bbc0ae4044a3d13aa63d93067b4a4e1",
+        "digest": "bf10e473306091e7c6c5810fad7684c169bc5aaee9b87917a8ffbefa8d950c53",
         "subject": {
           "channel": "email",
           "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
@@ -9598,6 +9817,7 @@
           "destination": "cloud-no-train",
           "training": "no-train",
           "acknowledgements": [
+            "training-off",
             "provider-named"
           ]
         },
@@ -9696,6 +9916,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ],
         "address": "owner@example.test"
@@ -9708,12 +9929,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImYyZDRlY2YzMzUzMDIxNmY2OGZjZDZjMmE1ZGU0MjMwYjQ2NDNmMmJlOTczZjAxM2Y1MzNlZmZkMzliOGU3OWYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjI3YjU4MzYxMThiMGQwZWQ5NDcxOGQxOWMzZTI0ZmVmOWU0MmJmZjZiMmUyYzA2NGZhNGQ5NzhmNDJjMTgzOTIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "policy.routing-loosen",
-        "digest": "f2d4ecf33530216f68fcd6c2a5de4230b4643f2be973f013f533effd39b8e79f",
+        "digest": "27b5836118b0d0ed94718d19c3e24fef9e42bff6b2e2c064fa4d978f42c18392",
         "subject": {
           "channel": "chat",
           "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
@@ -9729,6 +9950,7 @@
           "destination": "cloud-no-train",
           "training": "no-train",
           "acknowledgements": [
+            "training-off",
             "provider-named"
           ],
           "address": "owner@example.test"
@@ -9765,6 +9987,7 @@
         "destination": "cloud-no-train",
         "training": "no-train",
         "acknowledgements": [
+          "training-off",
           "provider-named"
         ]
       },
@@ -9776,12 +9999,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImMxNDRlNGQ0ZmE1NmJiNzY0NWFjNGViMDRiM2I4YmEzNWIwNTNmM2JlNjlmMDMwN2IzNWRhODhlZDNlMzZkNGQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImVkNjc4MmQ1ODAwMzAwNjVjOTEyOTkzMDRkYzkwMGViMDc0MzllYTQwNzBlMWZmNjM0ZmU5ZTJjNjRhNzc0YzgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "policy.routing-loosen",
-        "digest": "c144e4d4fa56bb7645ac4eb04b3b8ba35b053f3be69f0307b35da88ed3e36d4d",
+        "digest": "ed6782d580030065c91299304dc900eb07439ea4070e1ff634fe9e2c64a774c8",
         "subject": {
           "channel": "chat",
           "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
@@ -9797,6 +10020,7 @@
           "destination": "cloud-no-train",
           "training": "no-train",
           "acknowledgements": [
+            "training-off",
             "provider-named"
           ]
         },
@@ -11027,6 +11251,465 @@
       "valid": false
     },
     {
+      "id": "policy-subject-loosen-email-cloud-acknowledged-none",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/chat/completions",
+        "disclosureVersion": 1,
+        "destination": "cloud",
+        "training": "no-train",
+        "acknowledgements": []
+      },
+      "valid": true
+    },
+    {
+      "id": "policy-challenge-loosen-email-cloud-acknowledged-none",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImQyYjg4ZTkzMjFhMThkOTM4MWFhZDA2YTM1Njg0MDg4OWUyYjhhNzU4ZWJhYzY1ZmY0MDYyNDM1YmI5ZDk0YWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "d2b88e9321a18d9381aad06a356840889e2b8a758ebac65ff4062435bb9d94ad",
+        "subject": {
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/chat/completions",
+          "disclosureVersion": 1,
+          "destination": "cloud",
+          "training": "no-train",
+          "acknowledgements": []
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": true
+    },
+    {
+      "id": "policy-subject-loosen-email-cloud-acknowledged-training-off",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/chat/completions",
+        "disclosureVersion": 1,
+        "destination": "cloud",
+        "training": "no-train",
+        "acknowledgements": [
+          "training-off"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-challenge-loosen-email-cloud-acknowledged-training-off",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjM3NDc3M2ZiMTkzZTIwMGNlYmE3Yzg3NWRkYmY5NDczNzU0YWMxNjVmOTdjMTVkYmI3MDM0NmVkOTFhZDk1MjYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "374773fb193e200ceba7c875ddbf9473754ac165f97c15dbb70346ed91ad9526",
+        "subject": {
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/chat/completions",
+          "disclosureVersion": 1,
+          "destination": "cloud",
+          "training": "no-train",
+          "acknowledgements": [
+            "training-off"
+          ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-loosen-email-cloud-acknowledged-provider-named",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/chat/completions",
+        "disclosureVersion": 1,
+        "destination": "cloud",
+        "training": "no-train",
+        "acknowledgements": [
+          "provider-named"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-challenge-loosen-email-cloud-acknowledged-provider-named",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZmNDIyNThjNzcyZGVjZjIzMWQ1Mjg3Y2NlYzcxMjliYzA3MTc0ZWVmMjZjY2Y5ZWJiMmM1NDljMTcxYjNiOTgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "ff42258c772decf231d5287ccec7129bc07174eef26ccf9ebb2c549c171b3b98",
+        "subject": {
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/chat/completions",
+          "disclosureVersion": 1,
+          "destination": "cloud",
+          "training": "no-train",
+          "acknowledgements": [
+            "provider-named"
+          ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-loosen-email-cloud-acknowledged-both",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/chat/completions",
+        "disclosureVersion": 1,
+        "destination": "cloud",
+        "training": "no-train",
+        "acknowledgements": [
+          "training-off",
+          "provider-named"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-challenge-loosen-email-cloud-acknowledged-both",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjMzOGRkNDRmZTAzNjBkNzgzNzQ4ZGIwODM4NDQ4YjZmMmQ3ZjA1YWQ0YzM3OWFmMTM2NTA4OWI1NzFlZDMwZTIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "338dd44fe0360d783748db0838448b6f2d7f05ad4c379af1365089b571ed30e2",
+        "subject": {
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/chat/completions",
+          "disclosureVersion": 1,
+          "destination": "cloud",
+          "training": "no-train",
+          "acknowledgements": [
+            "training-off",
+            "provider-named"
+          ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-loosen-email-cloud-acknowledged-both-reversed",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/chat/completions",
+        "disclosureVersion": 1,
+        "destination": "cloud",
+        "training": "no-train",
+        "acknowledgements": [
+          "provider-named",
+          "training-off"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-challenge-loosen-email-cloud-acknowledged-both-reversed",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjI4MzI5NTFiMDhkYThhZjM4MmU5YzgwM2I2MzA1ZjZlZTlkYmUxMzU0MGIyZTRhMDU2NTI1MjJlYWJhNDQwNGUiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "2832951b08da8af382e9c803b6305f6ee9dbe13540b2e4a05652522eaba4404e",
+        "subject": {
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/chat/completions",
+          "disclosureVersion": 1,
+          "destination": "cloud",
+          "training": "no-train",
+          "acknowledgements": [
+            "provider-named",
+            "training-off"
+          ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-loosen-email-cloud-acknowledged-training-off-twice",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/chat/completions",
+        "disclosureVersion": 1,
+        "destination": "cloud",
+        "training": "no-train",
+        "acknowledgements": [
+          "training-off",
+          "training-off"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-challenge-loosen-email-cloud-acknowledged-training-off-twice",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjdmOTcyMTU3ODI5M2M4MGQ5Mzc1ZTk1OTUxMzZmMGQxNjVhZWZmMmMyNmMwYzlmODc1NmUyMjVkY2I4NGFjMDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "7f9721578293c80d9375e9595136f0d165aeff2c26c0c9f8756e225dcb84ac06",
+        "subject": {
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/chat/completions",
+          "disclosureVersion": 1,
+          "destination": "cloud",
+          "training": "no-train",
+          "acknowledgements": [
+            "training-off",
+            "training-off"
+          ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-loosen-email-cloud-acknowledged-provider-named-twice",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/chat/completions",
+        "disclosureVersion": 1,
+        "destination": "cloud",
+        "training": "no-train",
+        "acknowledgements": [
+          "provider-named",
+          "provider-named"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-challenge-loosen-email-cloud-acknowledged-provider-named-twice",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjA2YTJiMWZkZjdlNGEwYjVjZWY3MjY0YjM3M2JhODdiMjYwM2MyYTcxMmNjMjEyMzUxYjY4NTYzYzg2YjBkYjciLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "06a2b1fdf7e4a0b5cef7264b373ba87b2603c2a712cc212351b68563c86b0db7",
+        "subject": {
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/chat/completions",
+          "disclosureVersion": 1,
+          "destination": "cloud",
+          "training": "no-train",
+          "acknowledgements": [
+            "provider-named",
+            "provider-named"
+          ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "policy-subject-loosen-email-cloud-consumer-plan-acknowledged-none",
       "action": "schema",
       "schema": "AdminRoutingLoosenSubject",
@@ -11637,7 +12320,7 @@
           "provider-named"
         ]
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "policy-challenge-loosen-chat-local-network-acknowledged-provider-named",
@@ -11680,7 +12363,7 @@
         "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "policy-subject-loosen-chat-local-network-acknowledged-both",
@@ -11705,7 +12388,7 @@
           "provider-named"
         ]
       },
-      "valid": false
+      "valid": true
     },
     {
       "id": "policy-challenge-loosen-chat-local-network-acknowledged-both",
@@ -11749,7 +12432,7 @@
         "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
       },
-      "valid": false
+      "valid": true
     },
     {
       "id": "policy-subject-loosen-chat-local-network-acknowledged-both-reversed",
@@ -12110,7 +12793,7 @@
           "provider-named"
         ]
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "policy-challenge-loosen-chat-cloud-no-train-acknowledged-provider-named",
@@ -12153,7 +12836,7 @@
         "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "policy-subject-loosen-chat-cloud-no-train-acknowledged-both",
@@ -12178,7 +12861,7 @@
           "provider-named"
         ]
       },
-      "valid": false
+      "valid": true
     },
     {
       "id": "policy-challenge-loosen-chat-cloud-no-train-acknowledged-both",
@@ -12222,7 +12905,7 @@
         "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
       },
-      "valid": false
+      "valid": true
     },
     {
       "id": "policy-subject-loosen-chat-cloud-no-train-acknowledged-both-reversed",
@@ -12412,6 +13095,479 @@
           "endpoint": "https://api.example.test/v1/messages",
           "disclosureVersion": 1,
           "destination": "cloud-no-train",
+          "training": "no-train",
+          "acknowledgements": [
+            "provider-named",
+            "provider-named"
+          ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-loosen-chat-cloud-acknowledged-none",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "chat",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "slack-1",
+        "teamId": "T0123ABCD",
+        "selfUserId": "U0123ABCD",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/chat/completions",
+        "disclosureVersion": 1,
+        "destination": "cloud",
+        "training": "no-train",
+        "acknowledgements": []
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-challenge-loosen-chat-cloud-acknowledged-none",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZlMzRjOTFlZGQ1NjAwNzQ3NWExMTk3MDE0N2NhMDQxMWVmMjNkMmQ0ZWZlZTZlOGI1NDVlMmNjOGU5NmExNzYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "fe34c91edd56007475a11970147ca0411ef23d2d4efee6e8b545e2cc8e96a176",
+        "subject": {
+          "channel": "chat",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "slack-1",
+          "teamId": "T0123ABCD",
+          "selfUserId": "U0123ABCD",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/chat/completions",
+          "disclosureVersion": 1,
+          "destination": "cloud",
+          "training": "no-train",
+          "acknowledgements": []
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-loosen-chat-cloud-acknowledged-training-off",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "chat",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "slack-1",
+        "teamId": "T0123ABCD",
+        "selfUserId": "U0123ABCD",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/chat/completions",
+        "disclosureVersion": 1,
+        "destination": "cloud",
+        "training": "no-train",
+        "acknowledgements": [
+          "training-off"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-challenge-loosen-chat-cloud-acknowledged-training-off",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjMwNTEwYzUzNDE0OGYyODU5YTJlNDlkY2Y1NmE0NDdiMTdkYWFhOGYzMGVlNGIzZDVhZjE4ZmViMTUyNDljZjQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "30510c534148f2859a2e49dcf56a447b17daaa8f30ee4b3d5af18feb15249cf4",
+        "subject": {
+          "channel": "chat",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "slack-1",
+          "teamId": "T0123ABCD",
+          "selfUserId": "U0123ABCD",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/chat/completions",
+          "disclosureVersion": 1,
+          "destination": "cloud",
+          "training": "no-train",
+          "acknowledgements": [
+            "training-off"
+          ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-loosen-chat-cloud-acknowledged-provider-named",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "chat",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "slack-1",
+        "teamId": "T0123ABCD",
+        "selfUserId": "U0123ABCD",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/chat/completions",
+        "disclosureVersion": 1,
+        "destination": "cloud",
+        "training": "no-train",
+        "acknowledgements": [
+          "provider-named"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-challenge-loosen-chat-cloud-acknowledged-provider-named",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmYTQyMTZiMzlhYTc5NDc5Y2ZiM2ZhYzI3NzcxZDE2NTc0N2EwMGZhZTZkZjY2ZmM4NDRhMWM0OTgyMDkwYmEiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "cfa4216b39aa79479cfb3fac27771d165747a00fae6df66fc844a1c4982090ba",
+        "subject": {
+          "channel": "chat",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "slack-1",
+          "teamId": "T0123ABCD",
+          "selfUserId": "U0123ABCD",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/chat/completions",
+          "disclosureVersion": 1,
+          "destination": "cloud",
+          "training": "no-train",
+          "acknowledgements": [
+            "provider-named"
+          ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-loosen-chat-cloud-acknowledged-both",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "chat",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "slack-1",
+        "teamId": "T0123ABCD",
+        "selfUserId": "U0123ABCD",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/chat/completions",
+        "disclosureVersion": 1,
+        "destination": "cloud",
+        "training": "no-train",
+        "acknowledgements": [
+          "training-off",
+          "provider-named"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "policy-challenge-loosen-chat-cloud-acknowledged-both",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjFiZGRhZWNlYzgzMWU0ZWI1OTZkNjc1YzViNGQxOWMwMGJjZDVmNzNkM2RkNzI3YzYwMDE5Mjc1N2NjOWQ0N2EiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "1bddaecec831e4eb596d675c5b4d19c00bcd5f73d3dd727c600192757cc9d47a",
+        "subject": {
+          "channel": "chat",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "slack-1",
+          "teamId": "T0123ABCD",
+          "selfUserId": "U0123ABCD",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/chat/completions",
+          "disclosureVersion": 1,
+          "destination": "cloud",
+          "training": "no-train",
+          "acknowledgements": [
+            "training-off",
+            "provider-named"
+          ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": true
+    },
+    {
+      "id": "policy-subject-loosen-chat-cloud-acknowledged-both-reversed",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "chat",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "slack-1",
+        "teamId": "T0123ABCD",
+        "selfUserId": "U0123ABCD",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/chat/completions",
+        "disclosureVersion": 1,
+        "destination": "cloud",
+        "training": "no-train",
+        "acknowledgements": [
+          "provider-named",
+          "training-off"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-challenge-loosen-chat-cloud-acknowledged-both-reversed",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjVjNzM2ZjExODdhYWU1ZjQ2Y2ViNTEzNTI1ODhiMzQ4NTZiNGZlNTIzZjU0YWE1NTZiYzJhNzVjZjQ0Yzc5YjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "5c736f1187aae5f46ceb51352588b34856b4fe523f54aa556bc2a75cf44c79b3",
+        "subject": {
+          "channel": "chat",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "slack-1",
+          "teamId": "T0123ABCD",
+          "selfUserId": "U0123ABCD",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/chat/completions",
+          "disclosureVersion": 1,
+          "destination": "cloud",
+          "training": "no-train",
+          "acknowledgements": [
+            "provider-named",
+            "training-off"
+          ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-loosen-chat-cloud-acknowledged-training-off-twice",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "chat",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "slack-1",
+        "teamId": "T0123ABCD",
+        "selfUserId": "U0123ABCD",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/chat/completions",
+        "disclosureVersion": 1,
+        "destination": "cloud",
+        "training": "no-train",
+        "acknowledgements": [
+          "training-off",
+          "training-off"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-challenge-loosen-chat-cloud-acknowledged-training-off-twice",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImRlMTJjMDI2ZDBiYWMyMzE2OThkYWI1OTRjMGExYWY4NWQyNDU3NjhkZjYyOTQwYTY4ZDc5YjNmNjE1NjhmNzciLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "de12c026d0bac231698dab594c0a1af85d245768df62940a68d79b3f61568f77",
+        "subject": {
+          "channel": "chat",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "slack-1",
+          "teamId": "T0123ABCD",
+          "selfUserId": "U0123ABCD",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/chat/completions",
+          "disclosureVersion": 1,
+          "destination": "cloud",
+          "training": "no-train",
+          "acknowledgements": [
+            "training-off",
+            "training-off"
+          ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-loosen-chat-cloud-acknowledged-provider-named-twice",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "chat",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "slack-1",
+        "teamId": "T0123ABCD",
+        "selfUserId": "U0123ABCD",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/chat/completions",
+        "disclosureVersion": 1,
+        "destination": "cloud",
+        "training": "no-train",
+        "acknowledgements": [
+          "provider-named",
+          "provider-named"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-challenge-loosen-chat-cloud-acknowledged-provider-named-twice",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjU3NzIxMGQ5YTdhZmJmZGYwMTllYzczYjFhNTA0ZTgxYWY4MTAyMzhmODAyN2E0NWQyMWI3ZWJjNjQ1ZWJjODkiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "577210d9a7afbfdf019ec73b1a504e81af810238f8027a45d21b7ebc645ebc89",
+        "subject": {
+          "channel": "chat",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "slack-1",
+          "teamId": "T0123ABCD",
+          "selfUserId": "U0123ABCD",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/chat/completions",
+          "disclosureVersion": 1,
+          "destination": "cloud",
           "training": "no-train",
           "acknowledgements": [
             "provider-named",
@@ -13977,7 +15133,7 @@
       "valid": false
     },
     {
-      "id": "policy-subject-changed-loosen-chat-acknowledgements",
+      "id": "policy-subject-changed-loosen-chat-destination",
       "action": "schema",
       "schema": "AdminRoutingLoosenSubject",
       "value": {
@@ -13992,7 +15148,7 @@
         "profile": "messages-api-v1",
         "endpoint": "https://api.example.test/v1/messages",
         "disclosureVersion": 1,
-        "destination": "cloud-consumer-plan",
+        "destination": "cloud",
         "training": "no-train",
         "acknowledgements": [
           "training-off",
@@ -14002,17 +15158,17 @@
       "valid": true
     },
     {
-      "id": "policy-stale-loosen-chat-acknowledgements",
+      "id": "policy-stale-loosen-chat-destination",
       "action": "challenge",
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjI0NTcwNDkzMWIxZmFiNWMzZWQ2NGNjNGVkMjMxMTQwMzhiNDQ5ZGQ4YTk2NzMxZWEwNGY3NGI4ODFiZGM5YjkiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjIxYTM4NzAyNTZhMzFmYTFmYzFmNTRjMWRjYWRlYjFiNjYxNmI1YmZiMjZlMjJhMmY0N2JhYzEwYTFhYWM4MDIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "policy.routing-loosen",
-        "digest": "acc15774d31d48748bd709c83d7fc80fc017e18f1aca1286da7231bcde514b48",
+        "digest": "f4c378f72e4166d71bb51e6aa1f393067d9ba75261f41f7fbffaa3f2dbcfa489",
         "subject": {
           "channel": "chat",
           "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
@@ -14025,8 +15181,333 @@
           "profile": "messages-api-v1",
           "endpoint": "https://api.example.test/v1/messages",
           "disclosureVersion": 1,
+          "destination": "cloud",
+          "training": "no-train",
+          "acknowledgements": [
+            "training-off",
+            "provider-named"
+          ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-changed-loosen-email-acknowledgements",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/messages",
+        "disclosureVersion": 1,
+        "destination": "cloud-consumer-plan",
+        "training": "no-train",
+        "acknowledgements": [
+          "training-off"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "policy-stale-loosen-email-acknowledgements",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjI3MzQyOGZlMTAzNzQ4Y2ZlM2U0ZDNhMzQ0ZmI0ZDNhYjhkOWYwNDhmNDI2ZTVkZWFiMmFjZjFhMjg1NGU3MDgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "b98c23ee40e230654d829d7830fe1db3c636a5cca249ae9208cf4c7a58b9d92a",
+        "subject": {
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/messages",
+          "disclosureVersion": 1,
           "destination": "cloud-consumer-plan",
           "training": "no-train",
+          "acknowledgements": [
+            "training-off"
+          ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-loosen-email-destination-cloud-without-tls",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "http://api.example.test/v1/chat/completions",
+        "disclosureVersion": 1,
+        "destination": "cloud",
+        "training": "no-train",
+        "acknowledgements": []
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-challenge-loosen-email-destination-cloud-without-tls",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImM5NDY5NDllYjlmZTIxYTRiNGI1NzJmNTcwMzUxMWFlM2VhZjBjOGE1NTdjMjA5OWU4NmVkYWVmMzczNzMzNWIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "c946949eb9fe21a4b4b572f5703511ae3eaf0c8a557c2099e86edaef3737335b",
+        "subject": {
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "http://api.example.test/v1/chat/completions",
+          "disclosureVersion": 1,
+          "destination": "cloud",
+          "training": "no-train",
+          "acknowledgements": []
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-loosen-email-cloud-may-train",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/chat/completions",
+        "disclosureVersion": 1,
+        "destination": "cloud",
+        "training": "may-train",
+        "acknowledgements": []
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-challenge-loosen-email-cloud-may-train",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjY1ZTI5MWMxNWVhOWM2NDZlYjU5NTk3ZmU1MmQ2MGE4ZGY2NmE5Y2M4ZmNiM2M2MTcwYzEzYTllNjQ0ZWQwN2EiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "65e291c15ea9c646eb59597fe52d60a8df66a9cc8fcb3c6170c13a9e644ed07a",
+        "subject": {
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/chat/completions",
+          "disclosureVersion": 1,
+          "destination": "cloud",
+          "training": "may-train",
+          "acknowledgements": []
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-loosen-chat-destination-cloud-without-tls",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "chat",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "slack-1",
+        "teamId": "T0123ABCD",
+        "selfUserId": "U0123ABCD",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "http://api.example.test/v1/chat/completions",
+        "disclosureVersion": 1,
+        "destination": "cloud",
+        "training": "no-train",
+        "acknowledgements": [
+          "training-off",
+          "provider-named"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-challenge-loosen-chat-destination-cloud-without-tls",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjFmOTA1MDgwN2FmMTI4YzE0OTg0Y2JhMTQwYTkwYTllYmE5ZDg5NzZiYjBlZTQyYzc0NzE0MjVhZmNkYWU3NjYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "1f9050807af128c14984cba140a90a9eba9d8976bb0ee42c7471425afcdae766",
+        "subject": {
+          "channel": "chat",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "slack-1",
+          "teamId": "T0123ABCD",
+          "selfUserId": "U0123ABCD",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "http://api.example.test/v1/chat/completions",
+          "disclosureVersion": 1,
+          "destination": "cloud",
+          "training": "no-train",
+          "acknowledgements": [
+            "training-off",
+            "provider-named"
+          ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-loosen-chat-cloud-may-train",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "chat",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "slack-1",
+        "teamId": "T0123ABCD",
+        "selfUserId": "U0123ABCD",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/chat/completions",
+        "disclosureVersion": 1,
+        "destination": "cloud",
+        "training": "may-train",
+        "acknowledgements": [
+          "training-off",
+          "provider-named"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-challenge-loosen-chat-cloud-may-train",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImYzMWNmZGY4NDU4Y2FiYThmYjc5MDIwNDRhNzdlZGMzODgwNWU3Y2Q3Yjg5YmQxYzY5ZDU2YzkzMTVjM2E5N2UiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "f31cfdf8458caba8fb7902044a77edc38805e7cd7b89bd1c69d56c9315c3a97e",
+        "subject": {
+          "channel": "chat",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "slack-1",
+          "teamId": "T0123ABCD",
+          "selfUserId": "U0123ABCD",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/chat/completions",
+          "disclosureVersion": 1,
+          "destination": "cloud",
+          "training": "may-train",
           "acknowledgements": [
             "training-off",
             "provider-named"

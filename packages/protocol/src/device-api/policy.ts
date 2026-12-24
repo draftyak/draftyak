@@ -86,25 +86,25 @@ const withAccount = <Fields extends z.ZodRawShape>(fields: Fields) =>
 	]);
 // Without TLS, content goes only to the owner's own machine or network.
 const cloudUsesTls = (subject: { destination: string; endpoint: string }): boolean =>
-	!subject.destination.startsWith("cloud-") || subject.endpoint.startsWith("https:");
+	!subject.destination.startsWith("cloud") || subject.endpoint.startsWith("https:");
 // The request names two different ids, so its subject does too.
 const twoIds = (subject: { account: string; instance: string }): boolean =>
 	subject.account !== subject.instance;
 
-// What the owner confirms by signing, in the order a record lists it: that training on their
-// content is turned off in the plan's settings, and that they were shown which provider gets it.
+// What the owner confirms by signing, in the order a record lists it: that the provider doesn't
+// train on their content, and that they were shown which provider gets it.
 const acknowledgements = ["training-off", "provider-named"] as const;
 export type RoutingAcknowledgement = (typeof acknowledgements)[number];
 // One that isn't needed isn't listed, so each record has one form.
 function neededAcknowledgements(channel: string, destination: string): RoutingAcknowledgement[] {
 	const needed: RoutingAcknowledgement[] = [];
-	if (destination === "cloud-consumer-plan") needed.push("training-off");
+	if (channel === "chat" || destination === "cloud-consumer-plan") needed.push("training-off");
 	if (channel === "chat") needed.push("provider-named");
 	return needed;
 }
 
 export type AdminRoutingLoosenSubject = AdminAccountSubject &
-	ProviderFields<"local-network" | "cloud-no-train" | "cloud-consumer-plan"> & {
+	ProviderFields<"local-network" | "cloud-no-train" | "cloud" | "cloud-consumer-plan"> & {
 		readonly training: Extract<TrainingPosture, "no-train">;
 		readonly acknowledgements: readonly RoutingAcknowledgement[];
 	};
@@ -113,6 +113,7 @@ export const AdminRoutingLoosenSubject: z.ZodType<AdminRoutingLoosenSubject> = w
 	destination: RoutingDestination.extract([
 		"local-network",
 		"cloud-no-train",
+		"cloud",
 		"cloud-consumer-plan",
 	]),
 	training: z.literal("no-train"),
@@ -131,9 +132,10 @@ export const AdminRoutingLoosenSubject: z.ZodType<AdminRoutingLoosenSubject> = w
 			"A policy.routing-loosen operation: the account whose content may go to one more AI " +
 			"provider instance, that instance as the hub knows it, where its endpoint leads, the " +
 			"owner's declaration that it doesn't train on what it gets, and what the owner confirms by " +
-			"signing. A chat account needs provider-named and cloud-consumer-plan needs training-off; " +
-			"no other acknowledgement is listed. A cloud destination needs https, and the account and " +
-			"the instance have different ids. JSON Schema can't state these rules.",
+			"signing. A chat account needs training-off and provider-named, and an email account needs " +
+			"training-off for cloud-consumer-plan; no other acknowledgement is listed. A cloud " +
+			"destination needs https, and the account and the instance have different ids. JSON Schema " +
+			"can't state these rules.",
 	});
 
 export type AdminAutoDraftEnableSubject = AdminAccountSubject &

@@ -116,7 +116,13 @@ describe("cross-language PIN and policy reviews", () => {
 						)
 						.map(([scheme, port]) => `${scheme}://api.example.test${port}/v1`),
 					destination: mostly(
-						fc.constantFrom("local", "local-network", "cloud-no-train", "cloud-consumer-plan"),
+						fc.constantFrom(
+							"local",
+							"local-network",
+							"cloud-no-train",
+							"cloud",
+							"cloud-consumer-plan",
+						),
 						fc.constantFrom(...RoutingDestination.options, "", null),
 					),
 					disclosureVersion: version,
