@@ -7,7 +7,7 @@ import { Sha256Hex } from "@draftyak/protocol/scalars";
 import { exportSpki } from "@draftyak/protocol/sign";
 import { SigningKey } from "@draftyak/protocol/statements/common";
 import { AuditChain } from "../audit/chain.ts";
-import { decideCapability, effectiveCapabilities, peerOf, plainRecord } from "../authz/decide.ts";
+import { decideCapability, peerOf, plainRecord } from "../authz/decide.ts";
 import { AuthzError } from "../authz/errors.ts";
 import { revokePinScope } from "../authz/scopes.ts";
 import { type Clock, systemClock } from "../kernel/clock.ts";
@@ -36,9 +36,9 @@ import {
 import { takeCandidate, type VerifiedCandidate } from "./devices-pairing.ts";
 import {
 	advanceEpoch,
-	currentApprovers,
 	deviceConflict,
 	insertCandidate,
+	isLastApprover,
 	readAuthority,
 	readDeviceList,
 	readDevicePage,
@@ -432,11 +432,7 @@ export class DeviceRegistry {
 					revokePinScope(facts.deviceId),
 				);
 				actorId = approver.deviceId;
-			} else if (
-				effectiveCapabilities(facts).includes("approve") &&
-				currentApprovers(tx, authority.epoch) === 1
-			)
-				return refuse("LAST_APPROVER");
+			} else if (isLastApprover(tx, facts)) return refuse("LAST_APPROVER");
 			const at = now(context);
 			revokeDevice(context.store, tx, facts.deviceId, at);
 			appendEvent(
