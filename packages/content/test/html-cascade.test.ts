@@ -1,6 +1,9 @@
 import { expect, it } from "vitest";
 import { cleanHtml } from "../src/html.ts";
 
+const dependent = (length: number): string =>
+	`${Array.from({ length }, (_, index) => `--v${index}:${index + 1 < length ? `var(--v${index + 1})` : "hidden"}`).join(";")};visibility:var(--v0,hidden)`;
+
 const cases: { label: string; css?: string; parent?: string; child?: string; hidden: boolean }[] = [
 	{
 		label: "custom initial uses hidden fallback",
@@ -206,15 +209,10 @@ const cases: { label: string; css?: string; parent?: string; child?: string; hid
 		hidden: true,
 	},
 	{
-		label: "bounded unknown value does not activate fallback",
-		child: `--gate:${"x".repeat(5_000)};visibility:var(--gate,hidden)`,
-		hidden: false,
+		label: "custom dependency depth 8 within the bounded model",
+		child: dependent(8),
+		hidden: true,
 	},
-	...[8, 9].map((length) => ({
-		label: `custom dependency depth ${length} respects the bounded model`,
-		child: `${Array.from({ length }, (_, index) => `--v${index}:${index + 1 < length ? `var(--v${index + 1})` : "hidden"}`).join(";")};visibility:var(--v0,hidden)`,
-		hidden: length === 8,
-	})),
 	{
 		label: "variable number cannot form a dimension token",
 		child: "--n:0;font-size:var(--n)px",
@@ -554,6 +552,22 @@ it.each(cases)(
 		expect(result.removals.hidden).toBe(css.length + (hidden ? 6 : 0));
 	},
 );
+
+it.each([
+	[
+		"a custom value of 5,000 characters",
+		`--gate:${"x".repeat(5_000)};visibility:var(--gate,hidden)`,
+	],
+	["custom dependency depth 9", dependent(9)],
+])("refuses %s", (_label, child) => {
+	for (const html of [
+		`<span style='${child}'>Sample</span>`,
+		`<style>.child{${child}}</style><span class='child'>Sample</span>`,
+	])
+		expect(() => cleanHtml(html)).toThrowError(
+			expect.objectContaining({ code: "STRUCTURE_LIMIT" }),
+		);
+});
 
 it("keeps existing HTML color hints below authored layers", () => {
 	const css = "@layer base{font{color:blue;background-color:blue}}";

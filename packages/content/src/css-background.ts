@@ -1,5 +1,6 @@
 import { tokenTypes } from "css-tree";
 import {
+	apart,
 	type Color,
 	type ColorScope,
 	colorOf,
@@ -9,7 +10,7 @@ import {
 	mixture,
 	type Part,
 	pixelOver,
-	remembered,
+	stripped,
 } from "./css-color.ts";
 import { lexer, type Match, named } from "./css-grammar.ts";
 import { ContentError } from "./limits.ts";
@@ -32,21 +33,25 @@ function words(node: Match | undefined): string {
 }
 
 // What a background shorthand gives each longhand that this model follows.
-export const longhands: (shorthand: string) => ReadonlyMap<string, string> = remembered(
-	(shorthand) => {
-		const layers = named(lexer.matchProperty("background", shorthand).matched, /bg-layer$/);
-		const list = (pattern: RegExp, initial: string): string =>
-			layers.map((layer) => words(named(layer, pattern).at(-1)) || initial).join();
-		return new Map([
-			["background-color", words(named(layers.at(-1), /^background-color$/)[0]) || "transparent"],
-			["background-image", list(/^bg-image$/, "none")],
-			["background-size", list(/^bg-size$/, "auto")],
-			["background-repeat", list(/^repeat-style$/, "repeat")],
-			// One box sets the origin and the clip; the second of two sets the clip.
-			["background-clip", list(/^(?:visual-box|bg-clip)$/, "border-box")],
-		]);
-	},
-);
+export function longhands(
+	shorthand: string,
+	spend: (count: number) => void,
+): ReadonlyMap<string, string> {
+	const { matched, iterations } = lexer.matchProperty("background", shorthand);
+	spend(iterations);
+	const layers = named(matched, /bg-layer$/);
+	const list = (pattern: RegExp, initial: string): string =>
+		layers.map((layer) => words(named(layer, pattern).at(-1)) || initial).join();
+	return new Map([
+		["background-color", words(named(layers.at(-1), /^background-color$/)[0]) || "transparent"],
+		["background-image", list(/^bg-image$/, "none")],
+		["background-size", list(/^bg-size$/, "auto")],
+		["background-repeat", list(/^repeat-style$/, "repeat")],
+		["background-position", list(/^bg-position$/, "0% 0%")],
+		// One box sets the origin and the clip; the second of two sets the clip.
+		["background-clip", list(/^(?:visual-box|bg-clip)$/, "border-box")],
+	]);
+}
 
 // Every colour in a gradient, with some of those it passes on the way round the
 // hue circle.
@@ -70,13 +75,23 @@ function stops(lists: readonly Part[][], scope: ColorScope): Color[] {
 // The colours that an image paints, or undefined for unknown pixels.
 function imageColors(image: Part, scope: ColorScope): Color[] | undefined {
 	const { type, name, text, parts } = image;
-	if (/^(?:none|url\(\s*(?:""|'')?\s*\))$/.test(type === tokenTypes.Ident ? name : text)) return [];
+	const empty = text.startsWith("url(") && /^(?:""|'')?$/.test(stripped(text.slice(4, -1)));
+	if (empty || (type === tokenTypes.Ident && name === "none")) return [];
 	const lists = commaSeparated(parts);
 	if (name === "light-dark") {
 		const [chosen] = lists[scope.dark ? 1 : 0] ?? [];
 		return chosen && imageColors(chosen, scope);
 	}
 	return name === "image" || name.endsWith("-gradient") ? stops(lists, scope) : undefined;
+}
+
+// Two pixels far apart stand for any number, since opaque text comes near only
+// one of them.
+function fewer(pixels: readonly string[]): string[] {
+	const [first = ""] = pixels;
+	const far = pixels.find((pixel) => apart(first, pixel));
+	if (far === undefined) throw new ContentError("STRUCTURE_LIMIT");
+	return [first, far];
 }
 
 // Puts each possible colour of a layer on each possible pixel beneath it.
@@ -94,7 +109,7 @@ function layered(
 			spend(4);
 			const pixel = pixelOver(color, under);
 			if (pixel === undefined) return undefined;
-			if (pixels.add(pixel).size > MAX_PIXELS) throw new ContentError("STRUCTURE_LIMIT");
+			if (pixels.add(pixel).size > MAX_PIXELS) return fewer([...pixels]);
 		}
 	return [...pixels];
 }
@@ -110,6 +125,7 @@ export function backdropOver(
 	const images = layers("background-image", "none");
 	const sizes = layers("background-size", "auto");
 	const repeats = layers("background-repeat", "repeat");
+	const positions = layers("background-position", "0% 0%");
 	const clips = layers("background-clip", "border-box");
 	const of = (lists: Part[][], index: number): Part[] => lists[index % lists.length] ?? [];
 	// A layer clipped to the text or to the border lies behind no text.
@@ -120,15 +136,25 @@ export function backdropOver(
 	if (behind(images.length - 1))
 		backdrop = layered(backdrop, color ? stops([[color]], scope) : [], true, scope.spend);
 	for (const [index, [image]] of [...images.entries()].reverse()) {
-		if (!image || !behind(index)) continue;
+		if (!image) continue;
+		scope.spend(image.parts.length);
+		if (!behind(index)) continue;
 		const [width, height] = of(sizes, index);
 		const [first, second = first] = of(repeats, index).map(({ name }) => name);
+		// A length moves an image that does not repeat off a part of the box.
+		const moved = of(positions, index).some(
+			({ type, text }) =>
+				type !== tokenTypes.Ident &&
+				type !== tokenTypes.Percentage &&
+				Number.parseFloat(text) !== 0,
+		);
 		const axes = [width, height].map((size, axis) => {
 			const own = size ? scope.reach(size.text) : "all";
 			const way = axis ? second : first;
 			const repeated =
 				way === (axis ? "repeat-y" : "repeat-x") || /^(?:repeat|round)$/.test(way ?? "");
-			return own !== "none" && repeated ? "all" : way === "space" && own === "line" ? "part" : own;
+			if (own !== "none" && repeated) return "all";
+			return (moved && own === "all") || (way === "space" && own === "line") ? "part" : own;
 		});
 		if (axes.includes("none") || axes.includes("line")) continue;
 		const covers = axes.every((reach) => reach === "all");
