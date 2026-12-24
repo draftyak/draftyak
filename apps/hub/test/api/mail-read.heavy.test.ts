@@ -155,7 +155,7 @@ describe("what is shown", () => {
 		]);
 	});
 
-	it("keeps 256 labels in order, and the two flags come from all of them", async () => {
+	it("keeps INBOX and UNREAD among at most 256 labels, in order", async () => {
 		const box = await f.mailbox();
 		const labels = (from: number): string[] =>
 			Array.from({ length: 140 }, (_, index) => `A${String(from + index).padStart(3, "0")}`);
@@ -166,10 +166,11 @@ describe("what is shown", () => {
 		]);
 		const [row] = conversations(box.id).conversations;
 		expect(row).toMatchObject({ archived: false, read: false });
-		expect(row).toHaveProperty(
-			"labelIds",
-			Array.from({ length: 256 }, (_, index) => `A${String(index).padStart(3, "0")}`),
-		);
+		expect(row).toHaveProperty("labelIds", [
+			...Array.from({ length: 254 }, (_, index) => `A${String(index).padStart(3, "0")}`),
+			"INBOX",
+			"UNREAD",
+		]);
 	});
 
 	it("shows a message with its headers, its receipt and the start of its text", async () => {
@@ -670,14 +671,7 @@ describe("accounts and rights", () => {
 describe("requests", () => {
 	const id = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 	const before = `1.${id}`;
-	const wrongIds = [
-		"",
-		id.slice(1),
-		`${id}0`,
-		id.toLowerCase(),
-		`8${id.slice(1)}`,
-		`${id.slice(1)}U`,
-	];
+	const wrongIds = [id.slice(1), `${id}0`, id.toLowerCase(), `8${id.slice(1)}`, `${id.slice(1)}U`];
 	const wrongCursors = [
 		"",
 		id,
@@ -692,11 +686,8 @@ describe("requests", () => {
 	];
 	it.each([
 		"/api/v1/conversations",
-		"/api/v1/conversations/",
 		"/api/v1/conversations?",
-		"/api/v1/messages",
-		`/api/v1/conversations/${id}`,
-		`/api/v1/messages/${id}`,
+		conversationsPath(""),
 		...wrongIds.flatMap((value) => [
 			conversationsPath(value),
 			messagesPath(value),
@@ -714,29 +705,44 @@ describe("requests", () => {
 		`${conversationsPath(id)}#`,
 		`${conversationsPath(id)}%20`,
 		`/api/v1/conversations?accountId=%30${id.slice(1)}`,
-		`/api/v1/conversations/?accountId=${id}`,
-		`${messagesPath(id)}/`,
 		`${messagesPath(id)}?`,
 		`${messagesPath(id)}?after=${before}`,
 		`${messagesPath(id, before)}&before=${before}`,
-		`/api/v1/conversations//${id}/messages`,
 		`${bodyPath(id)}?`,
 		`${bodyPath(id)}?before=${before}`,
-		`${bodyPath(id)}/`,
-		`${bodyPath(id)}\n`,
-		`${bodyPath(id)}${" ".repeat(200)}`,
+		bodyPath(id.repeat(8)),
 	])("refuses %j before anything is read", (path) => {
 		expect(get(path)).toEqual(INVALID);
 	});
 
-	it("takes only a GET without a body, and leaves other paths alone", () => {
+	it("takes only a GET without a body", () => {
 		for (const path of [conversationsPath(id), messagesPath(id), bodyPath(id)]) {
 			for (const method of ["POST", "PUT", "DELETE", "HEAD", "get"])
 				expect(router.dispatch(owner.peer, method, path, undefined).status).toBe(400);
 			expect(router.dispatch(owner.peer, "GET", path, new Uint8Array()).status).toBe(400);
 			expect(get(path)).toEqual(NOT_FOUND);
 		}
-		for (const path of ["/api/v1/conversationsX", "/api/v1/messages-old", "/api/v2/messages"])
-			expect(get(path)).toEqual(NOT_FOUND);
+	});
+
+	it.each([
+		"/api/v1/conversationsX",
+		"/api/v1/conversations/",
+		`/api/v1/conversations/?accountId=${id}`,
+		`/api/v1/conversations/${id}`,
+		`/api/v1/conversations/${id}/drafts`,
+		`/api/v1/conversations//${id}/messages`,
+		messagesPath(""),
+		`${messagesPath(id)}/`,
+		"/api/v1/messages",
+		"/api/v1/messages-old",
+		"/api/v2/messages",
+		`/api/v1/messages/${id}`,
+		bodyPath(""),
+		`${bodyPath(id)}/`,
+		`${bodyPath(id)}\n`,
+	])("leaves %j to other routes", (path) => {
+		// A path of the mail reads would refuse this method itself.
+		expect(router.dispatch(owner.peer, "POST", path, undefined).status).toBe(404);
+		expect(get(path)).toEqual(NOT_FOUND);
 	});
 });

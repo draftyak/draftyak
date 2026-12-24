@@ -82,7 +82,9 @@ describe("native HTTP operation DATA", () => {
 			"/api/v1/account",
 			"/api/v1/accounts-extra",
 			"/api/v1/conversations-extra",
+			"/api/v1/conversations/01ARZ3NDEKTSV4RRFFQ69G5FAV/drafts",
 			"/api/v1/message",
+			"/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV",
 		]) {
 			expect(isNativeHttpPath(path)).toBe(false);
 		}
