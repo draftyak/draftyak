@@ -56,6 +56,19 @@ describe("MailAttachments", () => {
 		expect(buttons()[0]?.disabled).toBe(true);
 	});
 
+	it("shows the marks that would turn a name around, and a plain label for no name", () => {
+		render(
+			createElement(MailAttachments, {
+				attachments: [
+					attachment({ filename: "DYTEST-\u202efdp.exe" }),
+					attachment({ filename: "" }),
+				],
+			}),
+		);
+		expect(screen.getByText("DYTEST-\\u{202E}fdp.exe")).toBeDefined();
+		expect(screen.getByText("Attachment 2")).toBeDefined();
+	});
+
 	it("uses the singular size label only for a one-byte attachment", () => {
 		render(
 			createElement(MailAttachments, {
