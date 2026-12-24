@@ -298,7 +298,7 @@ export interface RunbookResult {
 	readonly outcome: Outcome;
 }
 
-function fields<K extends string>(
+export function fields<K extends string>(
 	value: unknown,
 	keys: readonly K[],
 	row?: number,
