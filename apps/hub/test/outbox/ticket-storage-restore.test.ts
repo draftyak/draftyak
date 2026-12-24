@@ -159,7 +159,7 @@ async function fixture(readbackFault = false) {
 				? `
 CREATE TABLE ticket_readback_target(id TEXT PRIMARY KEY NOT NULL);
 CREATE TRIGGER ticket_readback_fault AFTER UPDATE OF state ON native_send_attempts
-WHEN NEW.state='NEEDS_REAPPROVAL' AND EXISTS(SELECT 1 FROM ticket_readback_target WHERE id=NEW.id)
+WHEN NEW.state IN ('NEEDS_REAPPROVAL','UNKNOWN') AND EXISTS(SELECT 1 FROM ticket_readback_target WHERE id=NEW.id)
 BEGIN
   UPDATE native_send_attempts SET body=X'00' WHERE id=NEW.id;
 END;
@@ -336,7 +336,7 @@ function expectSingleReduction(f: Fixture, prior: StoredAttempt, beforeHead: num
 	expect(after).toHaveLength(1);
 	const actual = after[0];
 	if (!actual) throw new Error("Missing reduced storage DATA record");
-	expect(actual.state).toBe("NEEDS_REAPPROVAL");
+	expect(actual.state).toBe("UNKNOWN");
 	expect(actual.updated_at).toBe(f.time.wall);
 	expect(actual.audit_seq).toBe(beforeHead + 1);
 	expect(actual.mac).not.toBe(prior.mac);
@@ -367,12 +367,10 @@ describe("restored send-ticket storage DATA restriction", () => {
 			for (const prior of before) {
 				const current = after.find((row) => row.id === prior.id);
 				if (!current) throw new Error("Missing restored DATA record");
-				const expected =
-					prior.state === "SENDING"
-						? "UNKNOWN"
-						: prior.state === "ISSUED" || prior.state === "REDEEMED"
-							? "NEEDS_REAPPROVAL"
-							: prior.state;
+				// The original hub may have sent any of the live ones after the backup was made.
+				const expected = ["ISSUED", "REDEEMED", "SENDING"].includes(prior.state)
+					? "UNKNOWN"
+					: prior.state;
 				expect(current.state).toBe(expected);
 				if (expected === prior.state) expect(current).toEqual(prior);
 				else {
@@ -410,8 +408,7 @@ describe("restored send-ticket storage DATA restriction", () => {
 			expect(before).toHaveLength(130);
 			expect(f.store.write((tx) => resetSendTicketStorageForRestore(f.storage, tx))).toBe(129);
 			const after = f.store.read((db) => rows(db).map(encoded));
-			expect(after.filter((row) => row.state === "NEEDS_REAPPROVAL")).toHaveLength(128);
-			expect(after.filter((row) => row.state === "UNKNOWN")).toHaveLength(1);
+			expect(after.filter((row) => row.state === "UNKNOWN")).toHaveLength(129);
 			expect(after.find((row) => row.id === terminal?.id)).toEqual(terminal);
 			expect(f.store.read(head)).toBe(beforeHead + 129);
 			verify(f);
@@ -556,7 +553,7 @@ describe("restored send-ticket storage DATA restriction", () => {
 			f.time.onWall = () => {
 				if (++clockCalls !== 2 || !txInUse) return;
 				sawEarlierReduction =
-					original.find.call(f.storage, txInUse, "id", first.id)?.state === "NEEDS_REAPPROVAL" &&
+					original.find.call(f.storage, txInUse, "id", first.id)?.state === "UNKNOWN" &&
 					head(txInUse) === beforeHead + 1;
 			};
 			try {
@@ -745,7 +742,7 @@ describe("restored send-ticket storage DATA restriction", () => {
 			f.time.onWall = () => {
 				if (++clockCalls !== 2 || !txInUse) return;
 				sawEarlierReduction =
-					original.find.call(f.storage, txInUse, "id", first.id)?.state === "NEEDS_REAPPROVAL" &&
+					original.find.call(f.storage, txInUse, "id", first.id)?.state === "UNKNOWN" &&
 					head(txInUse) > beforeHead;
 			};
 			try {
@@ -784,7 +781,7 @@ describe("restored send-ticket storage DATA restriction", () => {
 			).toThrow();
 			expect(reachedEnd).toBe(true);
 			expect(count).toBe(2);
-			expect(insideStates).toEqual(["NEEDS_REAPPROVAL", "UNKNOWN"]);
+			expect(insideStates).toEqual(["UNKNOWN", "UNKNOWN"]);
 			expect(f.store.read(fingerprint)).toBe(before);
 			verify(f);
 		}));
@@ -811,7 +808,7 @@ describe("restored send-ticket storage DATA restriction", () => {
 				if (!row) throw new Error("Missing reentrant DATA record");
 				original.transition.call(f.storage, txInUse, row, "REDEEMED");
 				sawPriorReduction =
-					original.find.call(f.storage, txInUse, "id", first.id)?.state === "NEEDS_REAPPROVAL";
+					original.find.call(f.storage, txInUse, "id", first.id)?.state === "UNKNOWN";
 				sawReentry =
 					original.find.call(f.storage, txInUse, "id", second.id)?.state === "REDEEMED" &&
 					head(txInUse) >= beforeHead + 2;

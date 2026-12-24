@@ -77,14 +77,15 @@ export function credential(
 		),
 	);
 }
-/** Claims the item and issues its ticket in one write. */
+/** Claims the item and issues its ticket in one write. The ticket can be made to say something wrong. */
 export function issueTicket(
 	s: Sends,
 	item: ApprovedItem,
 	kind: "slack-token" | "gmail-oauth" = "slack-token",
+	wrong: Partial<SendTicketInsert> = {},
 ): ClaimedItem {
 	const { f, storage } = s,
-		credentialReference = credential(s, item.binding.accountId, kind);
+		credentialReference = credential(s, wrong.accountId ?? item.binding.accountId, kind);
 	return f.target.write((tx, scope) => {
 		const facts = readSendClaim(
 				f.verifier,
@@ -92,7 +93,7 @@ export function issueTicket(
 				scope,
 				claimApprovedSend(f.verifier, tx, scope, item.input),
 			),
-			request = ticketFor(facts, credentialReference, kind);
+			request = { ...ticketFor(facts, credentialReference, kind), ...wrong };
 		return { ...item, request, ticket: storage.insertInTransaction(tx, request) };
 	});
 }
@@ -169,6 +170,15 @@ export function attemptRow({ f }: Sends, id: string): StoredAttempt {
 	);
 	if (!row) throw new Error("DYTEST attempt missing");
 	return row;
+}
+/** Puts a stored outbox row back as it once was, with the signature that it had then. */
+export function putBack({ f }: Sends, { id, ...columns }: Row): void {
+	f.native.store.write((tx) =>
+		tx.run(`UPDATE main.outbox SET ${Object.keys(columns).map((name) => `${name}=?`)} WHERE id=?`, [
+			...Object.values(columns),
+			String(id),
+		]),
+	);
 }
 /** Everything that was written to the audit log and the event log after this point. */
 export function journal({ f }: Sends): () => { audit: Row[]; events: Row[] } {

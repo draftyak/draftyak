@@ -1,4 +1,5 @@
 import type { OutboxState, StateReason } from "@draftyak/protocol/entities/outbox";
+import { Ulid } from "@draftyak/protocol/scalars";
 import type { WorkScope } from "../jobs/database.ts";
 import type { SqlTransaction } from "../store/store.ts";
 import {
@@ -6,7 +7,7 @@ import {
 	settleNativeOutboxTarget,
 	writeNativeOutboxTarget,
 } from "./propose.ts";
-import { refuseProposal } from "./propose-errors.ts";
+import { ProposalError, refuseProposal } from "./propose-errors.ts";
 import type { SendAttempt, SendAttemptState } from "./ticket-storage.ts";
 
 export interface SendSettlement {
@@ -26,6 +27,15 @@ export interface SendEnding {
 	/** What becomes of the draft. Without it the draft stays locked. */
 	readonly draft?: "sent" | "returned";
 }
+/** The item at which the settling after a restart stopped. It says nothing else about it. */
+export class SendSettlementError extends ProposalError {
+	readonly outboxId: string;
+	constructor(outboxId: string) {
+		super();
+		this.name = "SendSettlementError";
+		this.outboxId = outboxId;
+	}
+}
 
 const PAGE = 8;
 /** An attempt that isn't listed is under way. Nothing is retried by itself; a retry would be a line here. */
@@ -43,9 +53,10 @@ export function sendEnding(
 	attempt: SendAttempt | undefined,
 	afterRestart: boolean,
 ): SendEnding | undefined {
-	if (attempt) return endings[attempt.state];
 	// Nothing can go out without a ticket. After a restart nobody can still be about to issue one.
-	return afterRestart ? endings.NEEDS_REAPPROVAL : refuseProposal();
+	if (!attempt) return afterRestart ? endings.NEEDS_REAPPROVAL : refuseProposal();
+	// An attempt that is still under way after a restart means that the ledger hasn't ended it yet.
+	return endings[attempt.state] ?? (afterRestart ? refuseProposal() : undefined);
 }
 
 /**
@@ -88,7 +99,7 @@ export function settleNativeOutboxAttempt(
 /**
  * After a restart, ends every item that is still being sent the way its attempt ended. Call it once
  * the ticket ledger is open, which ends the attempts it finds under way, and before the first claim.
- * Returns how many items ended.
+ * Returns how many items ended. At an item that it can't end it stops with a `SendSettlementError`.
  */
 export function settleNativeOutboxSends(target: unknown): number {
 	let after = "",
@@ -100,7 +111,13 @@ export function settleNativeOutboxSends(target: unknown): number {
 					"SELECT id FROM main.outbox WHERE state='SENDING' AND id>? ORDER BY id LIMIT ?",
 					[after, PAGE],
 				)
-				.map(({ id }) => settleNativeOutboxTarget(target, tx, scope, id, true)),
+				.map(({ id }) => {
+					try {
+						return settleNativeOutboxTarget(target, tx, scope, id, true);
+					} catch {
+						throw new SendSettlementError(Ulid.parse(id));
+					}
+				}),
 		);
 		settled += page.filter(({ changed }) => changed).length;
 		const last = page.at(-1);
