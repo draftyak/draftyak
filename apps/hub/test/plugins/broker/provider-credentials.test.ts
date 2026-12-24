@@ -1,7 +1,6 @@
 import { getEventListeners } from "node:events";
 import {
 	type AiProfileRegistry,
-	beginMessagesMetadataCall,
 	type CredentialBinding,
 	CredentialKindRegistry,
 	type CredentialRecovery,
@@ -35,6 +34,7 @@ import {
 	complete,
 	type Entry,
 	entries,
+	messagesMetadata,
 	modelList,
 	type ProviderAnswer,
 	type ProviderCall,
@@ -77,6 +77,15 @@ const permissive = (): AiProfileRegistry =>
 	createAiProfileRegistry(
 		builtinRegistrations.map(({ profile }) => ({ profile, verify() {}, verifyMetadata() {} })),
 	);
+/** What the Messages API answers for one model, and for a page that holds only it. */
+const model = (id: string) => ({
+	id,
+	display_name: "DYTEST Model",
+	lifecycle: "active",
+	max_input_tokens: null,
+});
+const page = (id: string, more = false): string =>
+	JSON.stringify({ data: [model(id)], has_more: more, last_id: id });
 
 /** A broker and vault sharing one registry, where example-kind lists the given profiles. */
 async function fixture(
@@ -193,6 +202,56 @@ describe("a provider request bound to a registered credential kind", () => {
 		};
 		expect(f.asked).toEqual([asked, asked]);
 	});
+
+	it.each(
+		entries.flatMap((entry) => [
+			{ entry, operation: "ai_models_list", path: "/v1/models?limit=100" } as const,
+			{ entry, operation: "ai_probe", path: "/v1/models/model-2026-01" } as const,
+		]),
+	)(
+		"answers $operation of a Messages profile its kind lists, from $entry",
+		async ({ entry, operation, path }) => {
+			const f = await fixture(["messages-api-v1"]),
+				{ signal } = new AbortController(),
+				request = messagesMetadata(operation, signal);
+			peer.reply = (response) =>
+				response.end(
+					operation === "ai_probe" ? JSON.stringify(model("DYTEST-alias")) : page("DYTEST-only"),
+				);
+			const result = await f.send(entry, request(path), { signal });
+			expect(result.answer.status).toBe(200);
+			expect(JSON.stringify(result)).not.toContain(f.bearer);
+			expect(peer.requests).toEqual([
+				{ line: `GET ${path}`, headers: expect.objectContaining({ "x-api-key": f.bearer }) },
+			]);
+			expect(peer.requests[0]?.headers).not.toHaveProperty("authorization");
+			expect(f.asked).toHaveLength(1);
+			await expect(f.send(entry, request(path), { signal })).rejects.toThrow(ProviderHttpError);
+			expect(peer.dials).toBe(1);
+		},
+	);
+
+	it.each(entries)(
+		"gets every page of a model list from %s with the credential the first one used",
+		async (entry) => {
+			const f = await fixture(["messages-api-v1"]);
+			for (const replaced of [false, true]) {
+				const { signal } = new AbortController(),
+					request = messagesMetadata("ai_models_list", signal);
+				peer.requests.length = 0;
+				peer.reply = (response) => response.end(page("DYTEST-first", true));
+				await f.send(entry, request("/v1/models?limit=100"), { signal });
+				if (replaced) f.replace();
+				peer.reply = (response) => response.end(page("DYTEST-last"));
+				const next = f.send(entry, request("/v1/models?limit=100&after_id=DYTEST-first"), {
+					signal,
+				});
+				if (replaced) await expect(next).rejects.toThrow(ProviderHttpError);
+				else await expect(next).resolves.toMatchObject({ answer: { status: 200 } });
+				expect(peer.requests).toHaveLength(replaced ? 1 : 2);
+			}
+		},
+	);
 
 	it("leaves a profile to provider keys until a kind lists it", async () => {
 		const f = await fixture(),
@@ -350,35 +409,16 @@ describe("a credential kind's refusal", () => {
 	});
 
 	it("ends the model-list call it was asked for", async () => {
-		const f = await fixture(["messages-api-v1"], permissive()),
-			original = new AbortController();
-		const call = beginMessagesMetadataCall(
-			{
-				operation: "ai_models_list",
-				configuration: { profile: "messages-api-v1", endpoint: "https://api.anthropic.com" },
-				input: {},
-			},
-			original.signal,
-		);
+		const f = await fixture(["messages-api-v1"]),
+			{ signal } = new AbortController(),
+			request = messagesMetadata("ai_models_list", signal);
 		f.hand = async () => {
 			throw refusal();
 		};
-		expect(getEventListeners(original.signal, "abort")).toHaveLength(1);
-		const { answer } = await f.send(
-			"execute",
-			{
-				profile: "messages-api-v1",
-				candidate: {
-					method: "GET",
-					url: "https://api.anthropic.com/v1/models?limit=100",
-					headers: [["x-api-key", "brokered"]],
-				},
-				binding: { operation: "ai_models_list", call },
-			},
-			{ signal: original.signal },
-		);
+		expect(getEventListeners(signal, "abort")).toHaveLength(1);
+		const { answer } = await f.send("execute", request("/v1/models?limit=100"), { signal });
 		expect(answer.status).toBe(403);
-		expect(getEventListeners(original.signal, "abort")).toHaveLength(0);
+		expect(getEventListeners(signal, "abort")).toHaveLength(0);
 	});
 });
 
