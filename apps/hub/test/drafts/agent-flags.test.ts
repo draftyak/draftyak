@@ -216,6 +216,22 @@ describe("what an agent brought into a draft", () => {
 			expect(marks(box.append(draft, mail({ body: `Ask ${address}` }))), body).toEqual(added);
 		}
 	});
+	it("holds a contact with an invisible character in it, also once the owner takes that out", () => {
+		const added = ["AGENT_AUTHORED", "AGENT_INSERTED_CONTACT"];
+		for (const contact of [
+			"555\u200b0\u2060109999",
+			"+49 (0)30 \u00ad1234567",
+			"help@exam\u200bple.invalid",
+		]) {
+			const draft = box.create(mail({ body: `Ask ${contact}` }), { author: by("agent") });
+			expect(marks(draft), contact).toEqual(added);
+			const body = `Ask ${contact.replace(/[\u200b\u2060\u00ad]/g, "")}`;
+			expect(marks(box.append(draft, mail({ body }))), contact).toEqual(added);
+		}
+		const mine = box.create(mail({ body: "Call 555 0109999" }));
+		const hidden = mail({ body: "Call 555 01\u200b09999" });
+		expect(marks(box.append(mine, hidden, { author: by("agent") }))).toEqual(["AGENT_AUTHORED"]);
+	});
 	it("tells an address from the owner's by the characters in front of it", () => {
 		const mine = "Ask mine@example.invalid";
 		const rewritten = (body: string) =>
