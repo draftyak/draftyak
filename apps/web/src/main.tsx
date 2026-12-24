@@ -1,3 +1,4 @@
+import { loadComposition } from "./app/compositions.ts";
 import { mountApplication } from "./app/mount-application.tsx";
 import { createUnavailableSpaPlatform } from "./platform/spa-platform.ts";
 
@@ -8,6 +9,7 @@ const application = mountApplication(element, {
 	// A normal browser can't sign in to a hub yet. The desktop app passes its own platform here.
 	platform: createUnavailableSpaPlatform(),
 	baseUrl: new URL("https://hub.invalid/"),
+	load: loadComposition,
 });
 
 window.addEventListener("pagehide", function leave(event) {

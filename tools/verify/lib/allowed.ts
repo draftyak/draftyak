@@ -64,4 +64,11 @@ export const PINNED_FILES: readonly PinnedFile[] = Object.freeze([
 		root: "apps/hub-siwc/",
 		name: "@draftyak/hub-siwc",
 	},
+	{
+		on: "m7",
+		file: "apps/web/src/app/compositions.ts",
+		sha256: "a24b01f342762425af293199cf8360ebb61002f7f3561ab88f3da7b66aae913f",
+		root: "packages/web-siwc/",
+		name: "@draftyak/web-siwc",
+	},
 ]);

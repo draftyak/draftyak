@@ -4,8 +4,8 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 // Reserved code sits only in the reserved-only roots, which no general package depends on but the
-// hub, whose one connecting file loads this package; outside them only these documents may carry a
-// reserved name.
+// hub and the web app, each of which loads its reserved package in one connecting file; outside
+// them only these documents may carry a reserved name.
 const ROOTS: readonly string[] = [
 	"apps/hub-siwc/",
 	"packages/fakes-siwc/",
@@ -19,7 +19,10 @@ const DOCUMENTS: readonly string[] = [
 	"docs/adr/0009-s07-siwc-sign-in-with-chatgpt.md",
 	"docs/runbooks/m7-siwc.md",
 ];
-const LINKS: readonly string[] = ["apps/hub/package.json dependencies: @draftyak/hub-siwc"];
+const LINKS: readonly string[] = [
+	"apps/hub/package.json dependencies: @draftyak/hub-siwc",
+	"apps/web/package.json dependencies: @draftyak/web-siwc",
+];
 const RESERVED = /siwc|dynamic[-_]agent/i;
 const DEPENDENCY_FIELDS = [
 	"dependencies",
@@ -29,7 +32,7 @@ const DEPENDENCY_FIELDS = [
 ] as const;
 
 describe("the reserved-only packages", () => {
-	it("hold every reserved file, and no general package but the hub depends on one", () => {
+	it("hold every reserved file, and only the hub and the web app depend on one", () => {
 		const root = execFileSync("git", ["rev-parse", "--show-toplevel"], {
 			cwd: import.meta.dirname,
 			encoding: "utf8",
