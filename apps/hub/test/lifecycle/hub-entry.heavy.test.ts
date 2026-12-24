@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { MasterKey } from "../../src/kernel/master-key.ts";
+import { openRecoveryFile } from "../../src/recovery/recovery-code.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { FakeDevice, FakeDeviceIdentity } from "../support/fake-device/client.ts";
 import {
@@ -53,6 +54,21 @@ async function connect({ l2Port, hid }: Ready, identity?: FakeDeviceIdentity): P
 	devices.push(device);
 	return device;
 }
+/** The app's first setup: it pairs by the secret that it sent and sets the owner's PIN. */
+async function setUp(hub: Ready, secret: Uint8Array): Promise<FakeDevice> {
+	const port = hub.l2Port;
+	const app = await connect(hub);
+	const { claim, reveal } = app.pairing(secret);
+	const claimed = await exchange(app, candidateRequest(port, "claim", claim), true);
+	expect(claimed.status).toBe(200);
+	expect((await exchange(app, candidateRequest(port, "reveal", reveal))).status).toBe(204);
+
+	const pin = Buffer.from(JSON.stringify({ pin: PIN }));
+	const headers = ["Content-Type: application/json", `Content-Length: ${pin.length}`];
+	const confirm = request(port, "POST", "/device/v1/bootstrap", headers, pin);
+	expect((await exchange(await connect(hub, app), confirm)).status).toBe(200);
+	return app;
+}
 
 afterEach(async () => {
 	for (const device of devices.splice(0)) await device.close();
@@ -70,22 +86,13 @@ describe("the built hub as the desktop app runs it", () => {
 		const first = start({ folder });
 		first.send(initial(key, secret));
 		const announced = await first.ready();
-		const port = announced.l2Port;
-		const app = await connect(announced);
-		const { claim, reveal } = app.pairing(secret);
-		const claimed = await exchange(app, candidateRequest(port, "claim", claim), true);
-		expect(claimed.status).toBe(200);
-		expect((await exchange(app, candidateRequest(port, "reveal", reveal))).status).toBe(204);
-
-		const pin = Buffer.from(JSON.stringify({ pin: PIN }));
-		const headers = ["Content-Type: application/json", `Content-Length: ${pin.length}`];
-		const confirm = request(port, "POST", "/device/v1/bootstrap", headers, pin);
-		expect((await exchange(await connect(announced, app), confirm)).status).toBe(200);
+		const app = await setUp(announced, secret);
 		// The first pairing window loads modules that the build inlines from a lazy import.
-		const open = pairingRequest(port, Buffer.from(JSON.stringify({ role: "device", pin: PIN })));
+		const device = Buffer.from(JSON.stringify({ role: "device", pin: PIN }));
+		const open = pairingRequest(announced.l2Port, device);
 		expect((await exchange(await connect(announced, app), open, true)).status).toBe(200);
 		// The scheduled list needs the hub's running mode, which only this entry can tell it.
-		const list = request(port, "GET", "/api/v1/scheduling/outbox");
+		const list = request(announced.l2Port, "GET", "/api/v1/scheduling/outbox");
 		const { status, body } = await exchange(await connect(announced, app), list);
 		expect([status, JSON.parse(body.toString("utf8"))]).toEqual([
 			200,
@@ -108,6 +115,50 @@ describe("the built hub as the desktop app runs it", () => {
 		await second.stopped(0);
 		const session = await fixture.open({ masterKey: new MasterKey(key) });
 		expect(session.hid).toBe(announced.hid);
+	});
+
+	it("keeps the recovery code of the first start, which no later start changes", async () => {
+		const { folder } = dataFolder();
+		const [key, secret, code] = [randomBytes(32), randomBytes(16), randomBytes(20)];
+		const first = start({ folder });
+		first.send(initial(key, secret, code));
+		const announced = await first.ready();
+		await setUp(announced, secret);
+		first.send(shutdown());
+		await first.stopped(0);
+
+		for (const [sent, line] of [
+			[code, ""],
+			[randomBytes(20), "hub: RECOVERY_CODE_IGNORED\n"],
+			[code, ""],
+		] as const) {
+			const next = start({ folder });
+			next.send(initial(key, undefined, sent));
+			expect((await next.ready()).hid).toBe(announced.hid);
+			next.send(shutdown());
+			await next.stopped(0, line);
+			const recovered = openRecoveryFile(folder, code);
+			expect(recovered.derive("db").equals(new MasterKey(key).derive("db"))).toBe(true);
+		}
+	});
+
+	it("refuses another recovery code by a code of its own while it has no owner", async () => {
+		const { folder } = dataFolder();
+		const [key, code] = [randomBytes(32), randomBytes(20)];
+		for (const [sent, refused] of [
+			[code, false],
+			[randomBytes(20), true],
+			[code, false],
+		] as const) {
+			const hub = start({ folder });
+			hub.send(initial(key, undefined, sent));
+			if (refused) await hub.refused("RECOVERY_CODE_REFUSED");
+			else {
+				await hub.ready();
+				hub.end();
+				await hub.stopped(0);
+			}
+		}
 	});
 
 	it("refuses a second hub on its folder and keeps running", async () => {

@@ -17,10 +17,12 @@ export function frame(value: unknown): Buffer {
 export const initial = (
 	key: Uint8Array = randomBytes(32),
 	secret: Uint8Array = randomBytes(16),
+	code?: Uint8Array,
 ): Buffer =>
 	frame({
 		masterKey: Buffer.from(key).toString("hex"),
 		bootstrapSecret: Buffer.from(secret).toString("hex"),
+		...(code && { recoveryCode: Buffer.from(code).toString("hex") }),
 	});
 export const shutdown = (): Buffer => frame({ shutdown: true });
 

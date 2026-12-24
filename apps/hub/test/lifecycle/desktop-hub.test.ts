@@ -75,11 +75,17 @@ function frame(value: unknown): Buffer {
 	header.writeUInt32BE(body.length);
 	return Buffer.concat([header, body]);
 }
-const initial = (key: Uint8Array = randomBytes(32), secret: Uint8Array = randomBytes(16)): Buffer =>
+const initial = (
+	key: Uint8Array = randomBytes(32),
+	secret: Uint8Array = randomBytes(16),
+	code?: Uint8Array,
+): Buffer =>
 	frame({
 		masterKey: Buffer.from(key).toString("hex"),
 		bootstrapSecret: Buffer.from(secret).toString("hex"),
+		...(code && { recoveryCode: Buffer.from(code).toString("hex") }),
 	});
+const firstStart = (): Buffer => initial(undefined, undefined, randomBytes(20));
 const shutdown = (): Buffer => frame({ shutdown: true });
 
 function sink() {
@@ -157,6 +163,12 @@ const devices = (
 		startServices: services,
 	}) as unknown as Devices;
 
+/** A hub that has an owner and was given a code that isn't its own. */
+const ownersHub = (close: () => Promise<void>): Devices => ({
+	...devices(close),
+	recoveryCodeIgnored: true,
+});
+
 function launch(overrides: Partial<DesktopHubOptions> = {}) {
 	const stdin = new Readable({ read() {} });
 	const stdout = sink();
@@ -233,6 +245,41 @@ describe("start and stop", () => {
 		expect(Object.isFrozen(config.footerPolicy)).toBe(true);
 		hub.stdin.push(null);
 		await ended(hub, 0);
+	});
+
+	it("hands over the recovery code that a frame has, and none for a frame without", async () => {
+		const code = randomBytes(20);
+		for (const sent of [code, undefined]) {
+			const hub = launch();
+			hub.stdin.push(initial(undefined, undefined, sent));
+			await announced(hub);
+			expect(hub.open.mock.calls[0]?.[3]).toEqual(sent);
+			hub.stdin.push(shutdown());
+			await ended(hub, 0);
+		}
+	});
+
+	it("goes on with a hint when an owner's hub doesn't take the recovery code", async () => {
+		const hub = launch({ open: async () => ownersHub(hub.close) });
+		hub.stdin.push(firstStart());
+		await announced(hub);
+		expect(hub.stderr.text()).toBe("hub: RECOVERY_CODE_IGNORED\n");
+		hub.stdin.push(shutdown());
+		await ended(hub, 0, "RECOVERY_CODE_IGNORED");
+		expect(hub.close).toHaveBeenCalledTimes(1);
+	});
+
+	it("doesn't let that hint follow the reason why a start ends", async () => {
+		const opening = Promise.withResolvers<Devices>();
+		const open = vi.fn<Open>(() => opening.promise);
+		const hub = launch({ open });
+		hub.stdin.push(firstStart());
+		await until(() => expect(open).toHaveBeenCalledTimes(1));
+		hub.stdout.stream.destroy();
+		await until(() => expect(hub.stdin.destroyed).toBe(true));
+		opening.resolve(ownersHub(hub.close));
+		await ended(hub, 1, "SIDECAR_OUTPUT_LOST");
+		expect(hub.close).toHaveBeenCalledTimes(1);
 	});
 
 	it("closes a store that was still opening when the stop came and never announces it", async () => {
@@ -683,20 +730,25 @@ describe("refused starts", () => {
 		["a wrong key", () => new HubSessionError("UNLOCK_REFUSED"), "UNLOCK_REFUSED"],
 		["a folder in use", () => new HubSessionError("SESSION_ACTIVE"), "SESSION_ACTIVE"],
 		["a refused listener", () => new NativeDeviceContextError("OPEN_REFUSED"), "OPEN_REFUSED"],
+		[
+			"a refused recovery code",
+			() => new NativeDeviceContextError("RECOVERY_CODE_REFUSED"),
+			"RECOVERY_CODE_REFUSED",
+		],
 		["an unknown error", () => new Error(CANARY), "START_FAILED"],
 		["an object that only looks like ours", () => ({ code: CANARY }), "START_FAILED"],
-	])("names %s by a fixed code and erases the key and the secret", async (_, reason, code) => {
+	])("names %s by a fixed code and erases what the app sent", async (_, reason, code) => {
 		const open = vi.fn<Open>(async () => {
 			throw reason();
 		});
 		const hub = launch({ open });
-		hub.stdin.push(initial());
+		hub.stdin.push(firstStart());
 		await ended(hub, 1, code);
 		expect(hub.stdout.text()).toBe("");
 		expect(open).toHaveBeenCalledTimes(1);
-		const [options, , secret] = open.mock.calls[0] ?? expect.unreachable();
+		const [options, , ...sent] = open.mock.calls[0] ?? expect.unreachable();
 		expect(() => options.masterKey.derive("db")).toThrow("locked");
-		expect(secret).toEqual(Buffer.alloc(16));
+		expect(sent).toEqual([Buffer.alloc(16), Buffer.alloc(20)]);
 		expect(closeFailed).not.toHaveBeenCalled();
 	});
 });
@@ -799,10 +851,12 @@ describe("an open that failed and couldn't close everything", () => {
 			throw failure;
 		});
 		closeFailed.mockImplementation(async () => {
-			expect(open.mock.calls[0]?.[0].masterKey.derive("db")).toHaveLength(32);
+			const [options, , ...sent] = open.mock.calls[0] ?? expect.unreachable();
+			expect(options.masterKey.derive("db")).toHaveLength(32);
+			expect(sent).toEqual([Buffer.alloc(16), Buffer.alloc(20)]);
 		});
 		const hub = launch({ open });
-		hub.stdin.push(initial());
+		hub.stdin.push(firstStart());
 		await ended(hub, 1, "OPEN_INCOMPLETE");
 		expect(closeFailed).toHaveBeenCalledExactlyOnceWith(failure);
 		await expect(closeFailed.mock.results[0]?.value).resolves.toBeUndefined();
