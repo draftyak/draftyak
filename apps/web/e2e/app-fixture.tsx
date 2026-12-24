@@ -1,0 +1,112 @@
+import type { EventFrame } from "@draftyak/protocol/device-api";
+import { mountApplication } from "../src/app/mount-application.tsx";
+import type { SpaPlatform } from "../src/platform/spa-platform.ts";
+
+export interface ScriptedHub {
+	readonly requests: readonly string[];
+	readonly streams: number;
+	readonly closed: boolean;
+	setReachable(reachable: boolean): void;
+	sendEvent(): void;
+	close(): Promise<void>;
+}
+declare global {
+	interface Window {
+		readonly hubForTest: ScriptedHub;
+		/** Set before the page starts, for a hub that is off at first. */
+		readonly hubOffForTest?: boolean;
+	}
+}
+
+const id = (value: number): string => String(value).padStart(26, "0");
+let reachable = window.hubOffForTest !== true;
+let closed = false;
+let streams = 0;
+let cursor = 0;
+let receiveFrame: ((frame: EventFrame) => void) | undefined;
+let settings: unknown = {
+	zone: "UTC",
+	workingHours: { days: ["mon", "tue"], start: "09:00", end: "17:00" },
+};
+const requests: string[] = [];
+
+function json(value: unknown, status = 200): Response {
+	return new Response(JSON.stringify(value), {
+		status,
+		headers: { "content-type": "application/json" },
+	});
+}
+
+function account(value: number, alias: string) {
+	return {
+		account: {
+			channel: "email",
+			id: id(value),
+			userId: id(800),
+			alias,
+			mode: "full",
+			status: "active",
+			deletionDeadline: null,
+			historyLimitDays: 30,
+			disclosureVersion: 1,
+			createdAt: 0,
+			pluginInstanceId: id(801),
+			address: `mailbox${value}@example.test`,
+		},
+		generation: 1,
+	};
+}
+
+const platform: SpaPlatform = {
+	async fetch(request) {
+		const url = new URL(request.url);
+		requests.push(`${request.method} ${url.pathname}${url.search}`);
+		if (!reachable) throw new Error("DYTEST private transport detail");
+		if (url.pathname === "/api/v1/accounts")
+			return json({ accounts: [account(1, "first"), account(2, "second")], nextId: null });
+		if (request.method === "PUT") settings = await request.json();
+		return json(settings);
+	},
+	events(_request, signal, receive) {
+		if (!reachable) return Promise.reject(new Error("DYTEST private stream detail"));
+		streams++;
+		receiveFrame = receive;
+		receive({ type: "ready", cursor: `DYTEST-${cursor}` });
+		return new Promise((resolve) => signal.addEventListener("abort", () => resolve()));
+	},
+	async close() {
+		closed = true;
+	},
+};
+
+const element = document.getElementById("root");
+if (element === null) throw new Error("DYTEST missing application root");
+const application = mountApplication(element, {
+	platform,
+	baseUrl: new URL("https://dytest-hub.invalid/"),
+});
+const scripted: ScriptedHub = {
+	get requests() {
+		return [...requests];
+	},
+	get streams() {
+		return streams;
+	},
+	get closed() {
+		return closed;
+	},
+	setReachable(next) {
+		reachable = next;
+	},
+	sendEvent() {
+		cursor++;
+		receiveFrame?.({
+			type: "event",
+			cursor: `DYTEST-${cursor}`,
+			kind: "account.changed",
+			ids: [id(1)],
+		} as EventFrame);
+	},
+	close: () => application.close(),
+};
+Object.defineProperty(window, "hubForTest", { value: scripted });

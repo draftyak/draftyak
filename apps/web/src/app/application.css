@@ -1,0 +1,50 @@
+html {
+	background: #fff;
+	color: #102a43;
+	font-family: system-ui, sans-serif;
+	line-height: 1.5;
+}
+
+body {
+	margin: 0;
+}
+
+button,
+input,
+select,
+summary {
+	font: inherit;
+	min-block-size: 2.75rem;
+}
+
+input:where([type="checkbox"], [type="radio"]) {
+	block-size: 1.5rem;
+	inline-size: 1.5rem;
+	min-block-size: 0;
+	vertical-align: middle;
+}
+
+.application {
+	display: grid;
+	gap: 1.25rem;
+	min-inline-size: 0;
+}
+
+.application:focus {
+	outline: none;
+}
+
+.application__accounts,
+.application__view {
+	min-inline-size: 0;
+}
+
+@media (min-width: 60rem) {
+	.application {
+		grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr);
+	}
+
+	.application > section[aria-label="Live updates"] {
+		grid-column: 1 / -1;
+	}
+}
