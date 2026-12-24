@@ -1476,7 +1476,7 @@ describe("prepared native backup authority reset", () => {
 	);
 
 	it(
-		"preserves in-flight proposals while invalidating only stored live approvals",
+		"keeps in-flight proposals unresolved while invalidating only stored live approvals",
 		retained(async () => {
 			const { fixture, token } = await prepared(true, true, true, { inFlightProposals: true });
 			const before = fixture.before!;
@@ -1491,15 +1491,26 @@ describe("prepared native backup authority reset", () => {
 			for (const [id] of IN_FLIGHT_PROPOSALS) {
 				const prior = before.outbox.find((row) => row.id === id);
 				if (!prior) throw new Error("Original in-flight proposal missing");
-				expect(state.outbox.find((row) => row.id === id)).toEqual(prior);
+				const row = state.outbox.find((current) => current.id === id);
+				// The original hub may have sent it after the backup, so nobody may send its draft again.
+				const sending = prior.state === "SENDING";
+				if (sending)
+					expect(JSON.parse(String(row?.payload))).toEqual({
+						...JSON.parse(String(prior.payload)),
+						state: "UNKNOWN",
+						updatedAt: expect.any(Number),
+					});
+				else expect(row).toEqual(prior);
 				expect(state.draftLocks.filter((row) => row.draft_id === prior.draft_id)).toEqual(
 					before.draftLocks.filter((row) => row.draft_id === prior.draft_id),
 				);
 				expect(
 					state.events
 						.slice(before.events.length)
-						.filter((row) => row.kind === "outbox.changed" && JSON.parse(row.ids).includes(id)),
-				).toEqual([]);
+						.filter(
+							(event) => event.kind === "outbox.changed" && JSON.parse(event.ids).includes(id),
+						),
+				).toHaveLength(sending ? 1 : 0);
 			}
 			expect(state.outbox.find((row) => row.id === EXPIRED_PENDING_PROPOSAL)?.state).toBe(
 				"EXPIRED",

@@ -39,6 +39,8 @@ import {
 	type SqlTransaction,
 } from "../store/store.ts";
 import { ProposalError, refuseProposal as refused } from "./propose-errors.ts";
+import { sendEnding } from "./settle.ts";
+import { readSendAttemptInTransaction } from "./ticket-storage.ts";
 import { consumeVerifiedSendApproval, spendSealedApprovals } from "./verifier.ts";
 import { ApprovalRows } from "./verifier-rows.ts";
 import type {
@@ -176,11 +178,14 @@ interface Move {
 	readonly state: OutboxState;
 	readonly reasons: readonly (StateReason | null)[];
 }
-/** Where a stored item can go, from which states and with which reason. */
+/**
+ * Where a stored item can go, from which states and with which reason. No attempt leaves UNKNOWN yet;
+ * once one can, `outbox.sent` and `outbox.failed` may start there too.
+ */
 const moves = {
 	"outbox.superseded": { from: ["PENDING_APPROVAL"], state: "SUPERSEDED", reasons: [null] },
 	"outbox.missed": {
-		from: ["APPROVED", "SCHEDULED"],
+		from: ["APPROVED", "SCHEDULED", "SENDING"],
 		state: "NEEDS_REAPPROVAL",
 		reasons: ["missed"],
 	},
@@ -190,6 +195,10 @@ const moves = {
 		reasons: NATIVE_OUTBOX_VOID_REASONS,
 	},
 	"outbox.claimed": { from: ["APPROVED", "SCHEDULED"], state: "SENDING", reasons: [null] },
+	"outbox.sent": { from: ["SENDING"], state: "SENT", reasons: [null] },
+	"outbox.failed": { from: ["SENDING"], state: "FAILED", reasons: [null] },
+	"outbox.refused": { from: ["SENDING"], state: "NEEDS_REAPPROVAL", reasons: ["policy"] },
+	"outbox.unknown": { from: ["SENDING"], state: "UNKNOWN", reasons: [null] },
 } as const satisfies Record<string, Move>;
 const owners = new WeakMap<object, HubStore>();
 const apply = Reflect.apply;
@@ -227,6 +236,7 @@ const auditVerifySegment = AuditChain.prototype.verifySegment;
 const auditAppend = AuditChain.prototype.append;
 const workAssertTransaction = WorkDatabase.prototype.assertTransaction;
 const workWrite = WorkDatabase.prototype.write;
+const workJoin = WorkDatabase.prototype.join;
 const workSql = WorkDatabase.prototype.sql;
 const workAbort = WorkDatabase.prototype.abort;
 const appendEvent = EventLog.prototype.append;
@@ -606,7 +616,7 @@ export class NativeOutboxProposals {
 		)
 			refused();
 		const latest = tx.get<{ seq: number }>(
-			"SELECT seq FROM main.audit_events WHERE refs=? AND action IN ('outbox.proposed','outbox.superseded','outbox.approved','outbox.missed','outbox.restored','outbox.expired','outbox.claimed','outbox.voided') ORDER BY seq DESC LIMIT 1",
+			"SELECT seq FROM main.audit_events WHERE refs=? AND action IN ('outbox.proposed','outbox.superseded','outbox.approved','outbox.missed','outbox.restored','outbox.expired','outbox.claimed','outbox.voided','outbox.sent','outbox.failed','outbox.refused','outbox.unknown') ORDER BY seq DESC LIMIT 1",
 			[canonicalize({ outbox: value.id })],
 		);
 		if (latest?.seq !== row.audit_seq) refused();
@@ -623,6 +633,8 @@ export class NativeOutboxProposals {
 		this.#restoreReader(tx);
 		const before = loaded.record;
 		const expiring = expiredAt !== undefined;
+		// The original hub may have sent it after the backup was made, so its draft stays locked.
+		const sending = before.state === "SENDING";
 		if (expiredAt !== undefined) {
 			if (
 				before.state !== "PENDING_APPROVAL" ||
@@ -630,7 +642,7 @@ export class NativeOutboxProposals {
 				expiredAt < before.expiresAt
 			)
 				refused();
-		} else if (before.state !== "APPROVED" && before.state !== "SCHEDULED") {
+		} else if (before.state !== "APPROVED" && before.state !== "SCHEDULED" && !sending) {
 			refused();
 		}
 		const current = apply(revision.currentInTransaction, this.#revisions, [tx, before.binding]);
@@ -643,11 +655,11 @@ export class NativeOutboxProposals {
 			refused();
 		const at = Math.max(expiredAt ?? this.#now(), before.updatedAt);
 		this.#restoreReader(tx);
-		apply(freeze.releaseInTransaction, this.#freeze, [tx, before.binding, before.id]);
+		if (!sending) apply(freeze.releaseInTransaction, this.#freeze, [tx, before.binding, before.id]);
 		const value = record({
 			...before,
-			state: expiring ? "EXPIRED" : "NEEDS_REAPPROVAL",
-			stateReason: expiring ? null : "restored",
+			state: expiring ? "EXPIRED" : sending ? "UNKNOWN" : "NEEDS_REAPPROVAL",
+			stateReason: expiring || sending ? null : "restored",
 			updatedAt: at,
 		});
 		apply(auditAppend, this.#audit, [
@@ -655,7 +667,7 @@ export class NativeOutboxProposals {
 			{
 				id: newId(at),
 				at,
-				action: expiring ? "outbox.expired" : "outbox.restored",
+				action: expiring ? "outbox.expired" : sending ? "outbox.unknown" : "outbox.restored",
 				actor: { kind: "hub", id: null },
 				refs: { outbox: value.id },
 			},
@@ -711,7 +723,7 @@ export class NativeOutboxProposals {
 			!saved ||
 			saved.version !== signed.audit_seq ||
 			canonicalize(saved.record) !== signed.payload ||
-			finalCurrent.lockId !== null ||
+			finalCurrent.lockId !== (sending ? before.lockId : null) ||
 			finalCurrent.revision.rev !== before.rev ||
 			finalCurrent.flagsHash !== before.flagsHash ||
 			finalCurrent.revision.contentSha256 !== before.revisionContentHash
@@ -735,7 +747,7 @@ export class NativeOutboxProposals {
 					const outboxId = id(row.id);
 					if (outboxId <= after) refused();
 					const loaded = this.#authenticatedLoad(tx, outboxId) ?? refused();
-					if (loaded.record.state === "APPROVED" || loaded.record.state === "SCHEDULED") {
+					if (["APPROVED", "SCHEDULED", "SENDING"].includes(loaded.record.state)) {
 						this.#restoreOne(tx, loaded);
 						changed = integer(changed + 1, 1);
 					}
@@ -841,21 +853,35 @@ export class NativeOutboxProposals {
 	write<T>(work: (tx: SqlTransaction, scope: WorkScope) => T): T {
 		this.#active();
 		if (typeof work !== "function" || types.isProxy(work) || types.isAsyncFunction(work)) refused();
-		return workWrite.call(this.#database, (scope: WorkScope) => {
-			const tx = workSql.call(this.#database, scope);
-			this.#scopes.set(tx, scope);
-			this.#currentScope = scope;
-			try {
-				this.#reader(tx);
-				return work(tx, scope);
-			} catch (error) {
-				workAbort.call(this.#database, scope);
-				throw error instanceof ProposalError ? error : new ProposalError();
-			} finally {
-				this.#scopes.delete(tx);
-				this.#currentScope = undefined;
-			}
-		}) as T;
+		return workWrite.call(this.#database, (scope: WorkScope) => this.#within(scope, work)) as T;
+	}
+	/** Works in a write that another module of this store opened. A refusal undoes all of that write. */
+	join<T>(tx: SqlTransaction, work: (tx: SqlTransaction, scope: WorkScope) => T): T {
+		this.#active();
+		if (typeof work !== "function" || types.isProxy(work) || types.isAsyncFunction(work)) refused();
+		if (this.#currentScope) refused();
+		try {
+			return workJoin.call(this.#database, tx, (scope: WorkScope) =>
+				this.#within(scope, work),
+			) as T;
+		} catch (error) {
+			throw error instanceof ProposalError ? error : new ProposalError();
+		}
+	}
+	#within<T>(scope: WorkScope, work: (tx: SqlTransaction, scope: WorkScope) => T): T {
+		const tx = workSql.call(this.#database, scope);
+		this.#scopes.set(tx, scope);
+		this.#currentScope = scope;
+		try {
+			this.#reader(tx);
+			return work(tx, scope);
+		} catch (error) {
+			workAbort.call(this.#database, scope);
+			throw error instanceof ProposalError ? error : new ProposalError();
+		} finally {
+			this.#scopes.delete(tx);
+			this.#currentScope = undefined;
+		}
 	}
 	assertScope(tx: SqlTransaction, scope: WorkScope): void {
 		this.#mutate(scope, (actualTx) => {
@@ -1600,6 +1626,49 @@ export class NativeOutboxProposals {
 				refused();
 		});
 	}
+	/** Ends a claimed item the way its own stored attempt ended. The caller only names the item. */
+	settle(
+		tx: SqlTransaction,
+		scope: WorkScope,
+		outboxId: string,
+		afterRestart: boolean,
+	): { readonly item: NativeProposalRecord; readonly changed: boolean } {
+		return this.#mutate(scope, (actualTx) => {
+			if (actualTx !== tx) refused();
+			const loaded = this.#load(tx, outboxId) ?? refused(),
+				item = loaded.record,
+				ending = sendEnding(readSendAttemptInTransaction(this.#store, tx, item.id), afterRestart);
+			if (!ending) {
+				if (item.state !== "SENDING") refused();
+				return { item, changed: false };
+			}
+			const {
+				state,
+				reasons: [stateReason],
+			} = moves[ending.action];
+			if (item.state === state && item.stateReason === stateReason) return { item, changed: false };
+			if (ending.draft)
+				revision.settleConsumedInTransaction.call(this.#revisions, tx, {
+					...item.binding,
+					expectedRev: item.rev,
+					lockId: item.lockId,
+					outboxId: item.id,
+					outcome: ending.draft,
+				});
+			else if (
+				revision.currentInTransaction.call(this.#revisions, tx, item.binding).lockId !== item.lockId
+			)
+				refused();
+			const saved = this.#save(
+				scope,
+				{ ...item, state, stateReason, updatedAt: Math.max(this.#now(), item.updatedAt) },
+				ending.action,
+				false,
+				loaded,
+			);
+			return { item: saved.record, changed: true };
+		});
+	}
 	/** Restriction only: the original receiver supplies clock, authentication and transaction. */
 	expireMissed(outboxId: string): boolean {
 		return this.#sweep(outboxId, (tx, scope, loaded) => {
@@ -1661,11 +1730,13 @@ export class NativeOutboxProposals {
 const original = Object.freeze({
 	assertActive: NativeOutboxProposals.prototype.assertActive,
 	write: NativeOutboxProposals.prototype.write,
+	join: NativeOutboxProposals.prototype.join,
 	item: NativeOutboxProposals.prototype.item,
 	apply: NativeOutboxProposals.prototype.apply,
 	claim: NativeOutboxProposals.prototype.claim,
 	assertClaimed: NativeOutboxProposals.prototype.assertClaimed,
 	voidItem: NativeOutboxProposals.prototype.voidItem,
+	settle: NativeOutboxProposals.prototype.settle,
 	expireMissed: NativeOutboxProposals.prototype.expireMissed,
 	expirePending: NativeOutboxProposals.prototype.expirePending,
 	resetForRestoreInTransaction: NativeOutboxProposals.prototype.resetForRestoreInTransaction,
@@ -1698,6 +1769,14 @@ export function writeNativeOutboxTarget<T>(
 	work: (tx: SqlTransaction, scope: WorkScope) => T,
 ): T {
 	return original.write.call(actual(target), work) as T;
+}
+/** For a write that the target can't open itself, because store writes don't nest. */
+export function joinNativeOutboxTarget<T>(
+	target: unknown,
+	tx: SqlTransaction,
+	work: (tx: SqlTransaction, scope: WorkScope) => T,
+): T {
+	return original.join.call(actual(target), tx, work) as T;
 }
 export function readNativeOutboxTarget(
 	target: unknown,
@@ -1757,6 +1836,16 @@ export function voidNativeOutboxTarget(
 	reason: StateReason,
 ): boolean {
 	return original.voidItem.call(actual(target), tx, scope, outboxId, reason);
+}
+/** The identifier conveys no outcome: the target reads the attempt itself. */
+export function settleNativeOutboxTarget(
+	target: unknown,
+	tx: SqlTransaction,
+	scope: WorkScope,
+	outboxId: string,
+	afterRestart: boolean,
+): { readonly item: NativeProposalRecord; readonly changed: boolean } {
+	return original.settle.call(actual(target), tx, scope, outboxId, afterRestart);
 }
 /** Tightens one native target; the identifier conveys no approval or clock authority. */
 export function expireNativeOutboxMissed(target: unknown, outboxId: string): boolean {

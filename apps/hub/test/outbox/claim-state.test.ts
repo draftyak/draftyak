@@ -172,7 +172,7 @@ describe.each(["now", "at"] as const)("claiming an approved send (%s)", (kind) =
 		expect(refusal(f, { ...item.input, version: version(f, item.id) })).toBe("STALE");
 	});
 
-	it("leaves a claimed item readable, its draft locked and nothing to restore", async () => {
+	it("leaves a claimed item readable and its draft locked, also after a restore", async () => {
 		const f = await setup(),
 			item = await approve(f, kind);
 		claim(f, item.input);
@@ -186,8 +186,7 @@ describe.each(["now", "at"] as const)("claiming an approved send (%s)", (kind) =
 			locked: true,
 			scheduled: kind === "at" ? 1 : 0,
 		});
-		const claimed = everything(f),
-			{ revision } = f.revisions.current(item.binding);
+		const { lockId, revision } = f.revisions.current(item.binding);
 		expect(() =>
 			f.target.appendRevision(f.device.peer, {
 				...item.binding,
@@ -206,10 +205,11 @@ describe.each(["now", "at"] as const)("claiming an approved send (%s)", (kind) =
 			f.clock,
 		);
 		f.native.store.write((tx) => {
-			expect(resetNativeOutboxProposalsForRestoreInTransaction(f.target, tx)).toBe(0);
+			expect(resetNativeOutboxProposalsForRestoreInTransaction(f.target, tx)).toBe(1);
 			expect(resetNativeApprovalStorageForRestoreInTransaction(restore, tx)).toBe(0);
 		});
-		expect(everything(f)).toEqual(claimed);
+		expect(f.target.write((tx) => f.target.get(tx, item.id))?.state).toBe("UNKNOWN");
+		expect(f.revisions.current(item.binding).lockId).toBe(lockId);
 	});
 
 	it("claims from the first to the last millisecond of the window and undoes a later error", async () => {
@@ -270,9 +270,9 @@ describe.each(["now", "at"] as const)("claiming an approved send (%s)", (kind) =
 		expect(expireNativeOutboxMissed(f.target, missed.id)).toBe(true);
 		expect(
 			f.native.store.write((tx) => resetNativeOutboxProposalsForRestoreInTransaction(f.target, tx)),
-		).toBe(2);
+		).toBe(3);
 		expect([claimed, missed, restored, pending].map(({ id }) => read(id))).toMatchObject([
-			{ state: "SENDING", inboundWatermark: null },
+			{ state: "UNKNOWN", inboundWatermark: null },
 			{ stateReason: "missed", inboundWatermark: null },
 			{ stateReason: "restored", inboundWatermark: null },
 			{ stateReason: "restored", inboundWatermark: null },

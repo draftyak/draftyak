@@ -393,11 +393,33 @@ describe("proposal restore in the original native write", () => {
 		});
 	}
 
+	test("takes DATA that was being sent for unknown and keeps its freeze", async () => {
+		const f = await fixture();
+		const item = f.store.write((tx) => f.seed(tx, "SENDING"));
+		f.wall += 1_000;
+		expect(
+			f.store.write((tx) => resetNativeOutboxProposalsForRestoreInTransaction(f.target, tx)),
+		).toBe(1);
+		expect(f.target.write((tx) => f.target.get(tx, item.id))).toEqual({
+			...item,
+			state: "UNKNOWN",
+			updatedAt: NOW + 1_000,
+		});
+		f.store.write((tx) => {
+			expect(f.revisions.currentInTransaction(tx, item.binding).lockId).toBe(item.lockId);
+			f.audit.verify(tx);
+		});
+		const beforeRepeat = f.snapshot();
+		expect(
+			f.store.write((tx) => resetNativeOutboxProposalsForRestoreInTransaction(f.target, tx)),
+		).toBe(0);
+		expect(f.snapshot()).toEqual(beforeRepeat);
+	});
+
 	test("preserves every nonselected proposal state and its settled history byte for byte", async () => {
 		const f = await fixture();
 		const states: State[] = [
 			"PENDING_APPROVAL",
-			"SENDING",
 			"RETRY_WAIT",
 			"UNKNOWN",
 			"SENT",
