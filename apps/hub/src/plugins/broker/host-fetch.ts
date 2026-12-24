@@ -99,7 +99,10 @@ export interface ChannelHostFetchOptions {
 		maxBytes: number,
 		signal: AbortSignal,
 	) => Promise<Uint8Array>;
-	/** The plugin itself broke the send rules: its instance is to be disabled, devices alerted. */
+	/**
+	 * The plugin itself broke the send rules or repeats refused requests: its instance is to be
+	 * disabled, devices alerted.
+	 */
 	readonly onMisuse?: (context: PluginHostRequestContext) => void;
 }
 
@@ -124,6 +127,11 @@ const BOUND_FACTS = ["accountId", "profile", "accountMode", "credential", "appCr
 const BODY_CREDENTIALS = ["access_token", "key", "oauth_token", "token"];
 const JSON_TYPE = /^application\/json(?: ?; ?charset=utf-8)?$/i;
 const FORM_TYPE = /^application\/x-www-form-urlencoded(?: ?; ?charset=utf-8)?$/i;
+const MINUTE_MS = 60_000;
+/** Denials of one instance recorded one by one in a minute; one more record stands for the rest. */
+const MAX_RECORDED_DENIALS = 20;
+/** More denials than this in a minute are misuse. */
+const MAX_DENIALS = 100;
 
 const refusal = (code: HostErrorCode): PluginHostRefusal => new PluginHostRefusal(code);
 const replyLimit = (params: HostFetchParams): number =>
@@ -270,6 +278,9 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 	const reading = new Set<string>();
 	/** Replies in memory until the plugin has them. */
 	const held = new Set<HeldReply>();
+	/** Each instance's denials in the current minute. */
+	const denials = new Map<string, number>();
+	let minuteStart = clock.monotonicMs();
 
 	/** Counts one more chunk; false once the instance's open replies are over one stream's limit. */
 	function hold(reply: HeldReply, bytes: number): boolean {
@@ -285,13 +296,31 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 		accountId?: string,
 		misuse = false,
 	): never {
-		const caller = { instanceId: context.instanceId, ...(accountId ? { accountId } : {}) };
+		const { instanceId } = context;
+		const now = clock.monotonicMs();
+		if (now - minuteStart >= MINUTE_MS) {
+			minuteStart = now;
+			denials.clear();
+		}
+		const count = (denials.get(instanceId) ?? 0) + 1;
+		denials.set(instanceId, count);
+		const caller = { instanceId, ...(accountId ? { accountId } : {}) };
 		try {
-			store.write((tx) => auditChannelDenial(audit, tx, caller, code, clock.wallMs()));
+			// Audit rows are never deleted and each send reads them all, so one plugin adds only a few.
+			if (count <= MAX_RECORDED_DENIALS + 1) {
+				const recorded = count > MAX_RECORDED_DENIALS ? "more_unrecorded" : code;
+				store.write((tx) => auditChannelDenial(audit, tx, caller, recorded, clock.wallMs()));
+			}
 		} finally {
-			if (misuse) onMisuse?.(context);
+			if (misuse || count === MAX_DENIALS + 1) onMisuse?.(context);
 		}
 		throw refusal("DENIED");
+	}
+
+	/** Whether the instance still has the account that the request was admitted with. */
+	function isCurrent(context: PluginHostRequestContext, binding: ChannelHostBinding): boolean {
+		const now = bindingFor(context);
+		return now !== undefined && BOUND_FACTS.every((fact) => now[fact] === binding[fact]);
 	}
 
 	/** The ledger's durable record is the outcome; the plugin only gets the provider's reply. */
@@ -299,13 +328,15 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 		redemption: SendRedemption,
 		params: HostFetchParams,
 		context: PluginHostRequestContext,
-		profile: ChannelProfile,
+		binding: ChannelHostBinding,
 	): Promise<HostFetchResult> {
 		let reply: BufferedReply;
 		try {
-			const seen = consumeNativeSendObservation(await sends.send(redemption, context.signal));
+			const seen = consumeNativeSendObservation(
+				await sends.send(redemption, context.signal, () => isCurrent(context, binding)),
+			);
 			if (seen.kind === "transport") throw refusal(seen.written === "none" ? "DENIED" : "TIMEOUT");
-			if (profile === "slack-v1") abandonNativeSendClassification(seen.pending);
+			if (binding.profile === "slack-v1") abandonNativeSendClassification(seen.pending);
 			else await completeNativeGmailSendClassification(seen.pending).catch(() => undefined);
 			reply = { status: seen.status, headers: seen.headers, body: Buffer.from(seen.body) };
 		} catch (error) {
@@ -331,10 +362,6 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 			failure ??= refusal(code);
 			return failure;
 		};
-		const isCurrent = (): boolean => {
-			const now = bindingFor(context);
-			return now !== undefined && BOUND_FACTS.every((fact) => now[fact] === binding[fact]);
-		};
 
 		async function* entity(
 			response: IncomingMessage,
@@ -356,7 +383,7 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 				throw fail("TIMEOUT");
 			}
 			if (!response.complete) throw fail("TIMEOUT");
-			if (!isCurrent()) throw fail("DENIED");
+			if (!isCurrent(context, binding)) throw fail("DENIED");
 		}
 
 		async function receive(
@@ -418,7 +445,7 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 				});
 				request = opened;
 				const response = await begin(opened, connection, signal, () => {
-					if (!isCurrent()) throw fail("DENIED");
+					if (!isCurrent(context, binding)) throw fail("DENIED");
 					opened.setHeader("authorization", `Bearer ${token}`);
 					opened.end(body);
 				});
@@ -527,6 +554,8 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 		let redemption: SendRedemption | undefined;
 		let ticket: ChannelTicket = { state: "absent" };
 		if (ticketed) {
+			// Without a place no attempt begins, so a ticket used up here would never end.
+			if (!sends.hasRoom()) throw refusal("TOO_LARGE");
 			const type = contentType(params.headers);
 			try {
 				redemption = tickets.redeem({
@@ -555,7 +584,7 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 			throw error;
 		}
 		const { binding, decision } = admitted;
-		if (redemption !== undefined) return send(redemption, params, context, binding.profile);
+		if (redemption !== undefined) return send(redemption, params, context, binding);
 		if (params.saveAs !== undefined && blobWriter === undefined) throw refusal("UNSUPPORTED");
 		const body = inlineBody(params);
 		const denial = bodyDenial(binding.profile, decision, body);

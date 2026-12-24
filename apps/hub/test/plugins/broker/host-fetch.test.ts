@@ -9,6 +9,7 @@ import path from "node:path";
 import { inspect } from "node:util";
 import { headersSha256, sha256Hex } from "@draftyak/protocol/hash";
 import {
+	HOST_MAX_ACTIVE_REQUESTS,
 	HOST_MAX_STREAM_BYTES,
 	type HostFetchParams,
 	type HostFetchResult,
@@ -501,6 +502,72 @@ describe("host/fetch for channel plugins", () => {
 		expect(await f.run(request)).toBe("DENIED");
 		expect(f.denials().map(([action]) => action)).toEqual([`broker.denied.${code}`]);
 		expect([state(), f.lookups]).toEqual(["FAILED", 0]);
+	});
+
+	it.each(
+		(["gmail-v1", "slack-v1"] as const).flatMap((profile) => [
+			[profile, "turned read-only", "resolve", { accountMode: "read_only" }] as const,
+			[profile, "turned read-only", "dial", { accountMode: "read_only" }] as const,
+			[profile, "was unbound", "resolve", undefined] as const,
+			[profile, "was unbound", "dial", undefined] as const,
+		]),
+	)("sends nothing on %s once the account %s at the %s step", async (profile, _what, step, now) => {
+		const f = await fixture(profile);
+		const { request, state } = f.approve();
+		f[step] = async () => f.rebind(now);
+		expect(await f.run(request)).toBe("DENIED");
+		expect(state()).toBe("FAILED");
+		await expect.poll(() => f.sockets.size).toBe(0);
+		expect([f.connections, f.bytes, f.seen]).toEqual([1, 0, []]);
+	});
+
+	it("keeps the ticket of a send while every place for one is taken", async () => {
+		const f = await fixture("slack-v1");
+		const { promise: found, resolve: find } = Promise.withResolvers<void>();
+		f.resolve = () => found;
+		const approve = () => {
+			const { request, bytes, state } = f.approve();
+			const inlined = { ...request, ...inline("application/json", bytes) };
+			return { state, ask: () => f.run(inlined) };
+		};
+		const running = Array.from({ length: HOST_MAX_ACTIVE_REQUESTS }, () => approve().ask());
+		await expect.poll(() => f.lookups).toBe(HOST_MAX_ACTIVE_REQUESTS);
+		const next = approve();
+		expect(await next.ask()).toBe("TOO_LARGE");
+		f.rebind({ accountMode: "read_only" });
+		expect(await next.ask()).toBe("TOO_LARGE");
+		expect([next.state(), f.denials()]).toEqual(["ISSUED", []]);
+		f.rebind({});
+		find();
+		await Promise.all(running);
+		await expect.poll(next.ask).toMatchObject({ status: 200 });
+	});
+
+	it("records only so many denials of an instance in a minute and reports a flood once", async () => {
+		let now = 5_000;
+		const f = await fixture("slack-v1", { clock: { ...systemClock, monotonicMs: () => now } });
+		const { instanceId, instances } = f;
+		const scheduled = { method: "POST", url: `${SLACK}/chat.scheduleMessage` } as const;
+		const deny = async (times: number, caller = instanceId) => {
+			for (let asked = 0; asked < times; asked++)
+				expect(await f.run(scheduled, undefined, caller)).toBe("DENIED");
+		};
+		const recorded = () =>
+			f.denials().map(([action, actor]) => [action.split(".").at(-1), instances.indexOf(actor)]);
+		const own = Array.from({ length: 20 }, () => ["slack_scheduling", 0]);
+		const minute = [...own, ["more_unrecorded", 0]];
+		await deny(100);
+		expect(f.misuse).toEqual([]);
+		await deny(900);
+		expect(f.misuse).toEqual([instanceId]);
+		await deny(1, instances[1]);
+		now += 59_999;
+		await deny(1);
+		expect(recorded()).toEqual([...minute, ["slack_scheduling", 1]]);
+		now += 1;
+		await deny(101);
+		expect(recorded()).toEqual([...minute, ["slack_scheduling", 1], ...minute]);
+		expect(f.misuse).toEqual([instanceId, instanceId]);
 	});
 
 	it("reads one send body at a time, and only while its request lasts", async () => {
