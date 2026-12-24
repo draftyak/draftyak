@@ -1,11 +1,13 @@
 import { createMockHub } from "@draftyak/plugin-testkit";
 import type { AccountMode } from "@draftyak/protocol/entities/common";
+import type { ChannelProfile } from "@draftyak/protocol/manifest";
 import { SEND_TICKET_META } from "@draftyak/protocol/send-ticket";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
 	type ChannelRequest,
 	decideChannelRequest,
 } from "../../../apps/hub/src/plugins/broker/channel/decision.ts";
+import { GMAIL_PLUGIN_MANIFEST } from "../src/manifest.ts";
 import {
 	ACCOUNT,
 	CONTENT_TYPE,
@@ -71,23 +73,25 @@ async function requests(): Promise<ChannelRequest[]> {
 	}
 }
 
+it("declares the same Gmail profile for full and read-only accounts", () => {
+	expect(GMAIL_PLUGIN_MANIFEST.egress).toEqual({ profile: "gmail-v1" });
+});
+
 describe("the hub's broker rules for Gmail", () => {
 	let made: ChannelRequest[];
 	beforeAll(async () => {
 		made = await requests();
 	});
 	const path = ({ url }: ChannelRequest) => new URL(url).pathname;
-	const decide = (accountMode: AccountMode, request: ChannelRequest) =>
-		decideChannelRequest(
-			{ profile: accountMode === "full" ? "gmail-v1" : "gmail-readonly-v1", accountMode },
-			request,
-			{ state: path(request).endsWith("/messages/send") ? "redeemed" : "absent" },
-		);
+	const decide = (profile: ChannelProfile, accountMode: AccountMode, request: ChannelRequest) =>
+		decideChannelRequest({ profile, accountMode }, request, {
+			state: path(request).endsWith("/messages/send") ? "redeemed" : "absent",
+		});
 
 	it("let through everything the plugin requests for a full account, unchanged", () => {
 		const others: string[] = [];
 		for (const { method, url, headers } of made) {
-			const decision = decide("full", { method, url, headers });
+			const decision = decide("gmail-v1", "full", { method, url, headers });
 			if (!decision.allowed) throw new Error(`${decision.code}: ${method} ${url}`);
 			if (decision.class !== "read") others.push(decision.class);
 			// A ticketed send carries the rendered headers instead of the plugin's.
@@ -97,14 +101,20 @@ describe("the hub's broker rules for Gmail", () => {
 		expect(made.map(path)).toContain(`/gmail/v1/users/me/threads/${THREAD}`);
 	});
 
-	it("leave a read-only account the plugin's reads", () => {
-		const refused = made.flatMap((request) => {
-			const decision = decide("read_only", request);
-			return decision.allowed ? [] : [[request.method, path(request), decision.code]];
-		});
-		expect(refused).toEqual([
-			["POST", "/gmail/v1/users/me/messages/question/modify", "off_profile"],
-			["POST", "/upload/gmail/v1/users/me/messages/send", "ticket_off_profile"],
-		]);
-	});
+	it.each([
+		["gmail-v1", "account_read_only", "account_read_only"],
+		["gmail-readonly-v1", "off_profile", "ticket_off_profile"],
+	] as const)(
+		"leave a read-only account the plugin's reads under %s",
+		(profile, organize, send) => {
+			const refused = made.flatMap((request) => {
+				const decision = decide(profile, "read_only", request);
+				return decision.allowed ? [] : [[request.method, path(request), decision.code]];
+			});
+			expect(refused).toEqual([
+				["POST", "/gmail/v1/users/me/messages/question/modify", organize],
+				["POST", "/upload/gmail/v1/users/me/messages/send", send],
+			]);
+		},
+	);
 });
