@@ -20,7 +20,7 @@ import { fields } from "../jobs/values.ts";
 import { systemClock } from "../kernel/clock.ts";
 import { admitDataFolder, type DataFolder } from "../kernel/data-directory.ts";
 import { MasterKey } from "../kernel/master-key.ts";
-import { HUB_NAMESPACES, migrateHubSchemas } from "../kernel/namespaces.ts";
+import { HUB_NAMESPACES, LATER_NAMESPACES, migrateHubSchemas } from "../kernel/namespaces.ts";
 import {
 	expireNativeOutboxPendingForRestoreInTransaction,
 	NativeOutboxProposals,
@@ -493,8 +493,8 @@ function validateStore(owner: RestoreOwner, header: BackupArtifactHeader): boole
 		const chain = audit;
 		readStore.call(store, (db: SqlReader) => {
 			// StoreSchema has already checked canonical SQL and index/table integrity. A hub that
-			// makes backups has run all migrations of its version, so a namespace is either missing
-			// or holds an exact beginning of today's list with at least one file.
+			// makes backups has run all migrations of its version, so a namespace holds an exact
+			// beginning of today's list with at least one file, or came with a later version.
 			const present = new Set(
 				db
 					.all<{ name: string }>(
@@ -508,6 +508,7 @@ function validateStore(owner: RestoreOwner, header: BackupArtifactHeader): boole
 				const recorded = present.delete(table);
 				if (present.delete(lock) !== recorded) refuse();
 				if (!recorded) {
+					if (!LATER_NAMESPACES.includes(namespace)) refuse();
 					older = true;
 					continue;
 				}
