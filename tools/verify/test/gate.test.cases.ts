@@ -3164,8 +3164,8 @@ describe("refusals before any read or child start", () => {
 		const copy = await copyWith([
 			{
 				file: "tools/verify/lib/discovery.ts",
-				from: '(POSTCSS_CONFIG(name) || ENV_FILE(name) || name === "node_modules")',
-				to: "(POSTCSS_CONFIG(name) || ENV_FILE(name))",
+				from: "return below(rel) && !built(rel);",
+				to: "return false;",
 			},
 		]);
 		// A package.json below a package folder is held on its own, so the copy refuses that one.
@@ -3477,8 +3477,8 @@ describe("refusals before any read or child start", () => {
 			},
 			{
 				file: "tools/verify/lib/discovery.ts",
-				from: "(POSTCSS_CONFIG(name) || ENV_FILE(name) ||",
-				to: "(ENV_FILE(name) ||",
+				from: "(POSTCSS_CONFIG(name) || ENV_FILE(name))",
+				to: "ENV_FILE(name)",
 			},
 		]);
 		for (const ignored of [configBelow, rcBelow, manifestBelow]) {
@@ -3537,8 +3537,8 @@ describe("refusals before any read or child start", () => {
 		const copy = await copyWith([
 			{
 				file: "tools/verify/lib/discovery.ts",
-				from: "(POSTCSS_CONFIG(name) || ENV_FILE(name) ||",
-				to: "(POSTCSS_CONFIG(name) ||",
+				from: "(POSTCSS_CONFIG(name) || ENV_FILE(name))",
+				to: "POSTCSS_CONFIG(name)",
 			},
 		]);
 		passed(await gate(fixture({ ignored: envBelow }), { forbidden: isEnv, library: copy }));

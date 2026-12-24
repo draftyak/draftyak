@@ -24,6 +24,7 @@ import {
 import {
 	absolutePath,
 	belowRoot,
+	buildOutput,
 	Candidates,
 	cargoFile,
 	configClosure,
@@ -560,7 +561,8 @@ const mocked = (rel: string): boolean =>
 // options, every package.json, whose postcss key Vite's PostCSS search reads, every PostCSS, Babel
 // or browserslist config or .env file, which no check here reads (a package folder's own are the
 // tool-configs and package checks'), and every node_modules entry, of any kind and in any case,
-// from which Node and Vite would resolve a package before the install's in the package folder.
+// from which Node and Vite would resolve a package before the install's in the package folder, but a
+// folder a build writes in its own output (buildOutput), which only the files beside it use.
 // Each listed runner config's own include, includeSource and projects globs, and those of the
 // local modules it imports, are walked too (vitestGlob); a folder a projects glob matches is a
 // start of its own.
@@ -575,6 +577,7 @@ function vitestScan(input: ScanInput, run: Scan): void {
 		}
 	};
 	for (const start of starts) configs(start);
+	const built = buildOutput({ packages: input.workspace ?? [], text: input.text });
 	for (const dir of input.packages.dirs) {
 		const below = (rel: string): boolean => fold(dirOf(rel)) !== fold(dir);
 		const picker: Picker = {
@@ -593,7 +596,8 @@ function vitestScan(input: ScanInput, run: Scan): void {
 			refuses: (rel) => {
 				const name = anyCase(baseOf(rel));
 				if (below(rel) && BABEL_CONFIG(name)) return true;
-				return below(rel) && (POSTCSS_CONFIG(name) || ENV_FILE(name) || name === "node_modules");
+				if (name === "node_modules") return below(rel) && !built(rel);
+				return below(rel) && (POSTCSS_CONFIG(name) || ENV_FILE(name));
 			},
 		};
 		run.pickUp(dir, picker);

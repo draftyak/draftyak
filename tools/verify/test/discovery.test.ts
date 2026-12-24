@@ -1856,13 +1856,13 @@ describe("scan-vitest", () => {
 				"PACKAGE.JSON",
 			],
 			[
-				"(POSTCSS_CONFIG(name) || ENV_FILE(name) ||",
-				"(POSTCSS_CONFIG(name) || ENV_FILE(baseOf(rel)) ||",
+				"(POSTCSS_CONFIG(name) || ENV_FILE(name))",
+				"(POSTCSS_CONFIG(name) || ENV_FILE(baseOf(rel)))",
 				".ENV.local",
 			],
 			[
-				"(POSTCSS_CONFIG(name) || ENV_FILE(name) ||",
-				"(POSTCSS_CONFIG(baseOf(rel)) || ENV_FILE(name) ||",
+				"(POSTCSS_CONFIG(name) || ENV_FILE(name))",
+				"(POSTCSS_CONFIG(baseOf(rel)) || ENV_FILE(name))",
 				"POSTCSS.CONFIG.JS",
 			],
 		];
@@ -1892,8 +1892,8 @@ describe("scan-vitest", () => {
 		const copy = await copyWith([
 			{
 				file: "tools/verify/lib/discovery.ts",
-				from: '(POSTCSS_CONFIG(name) || ENV_FILE(name) || name === "node_modules")',
-				to: "(POSTCSS_CONFIG(name) || ENV_FILE(name))",
+				from: "return below(rel) && !built(rel);",
+				to: "return false;",
 			},
 		]);
 		expect(await refused({ files: pkg, ignored }, "scan-vitest", undefined, copy)).toEqual([]);
