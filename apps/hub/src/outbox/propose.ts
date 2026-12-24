@@ -1045,6 +1045,7 @@ export class NativeOutboxProposals {
 		action: "outbox.proposed" | "outbox.approved" | keyof typeof moves,
 		insert = false,
 		expected?: Loaded,
+		by: "hub" | "cli" = "hub",
 	): Loaded {
 		const tx = workSql.call(this.#database, scope),
 			value = record(raw),
@@ -1076,6 +1077,7 @@ export class NativeOutboxProposals {
 				tx,
 				action,
 				value.id,
+				by,
 			).seq,
 			signed = {
 				id: value.id,
@@ -1205,6 +1207,7 @@ export class NativeOutboxProposals {
 		action: "outbox.superseded" | "outbox.missed" | "outbox.cancelled" | "outbox.voided",
 		reason: StateReason,
 		now: number,
+		by: "hub" | "cli" = "hub",
 	): Loaded {
 		const tx = workSql.call(this.#database, scope),
 			item = loaded.record,
@@ -1229,6 +1232,7 @@ export class NativeOutboxProposals {
 			action,
 			false,
 			loaded,
+			by,
 		);
 	}
 	/**
@@ -1758,13 +1762,27 @@ export class NativeOutboxProposals {
 				),
 				loaded = this.#load(tx, id(outboxId));
 			if (!loaded || loaded.record.userId !== grant.ownerUserId) return undefined;
-			const open: readonly OutboxState[] = moves["outbox.cancelled"].from;
-			if (!open.includes(loaded.record.state))
-				return Object.freeze({ cancelled: false, record: loaded.record });
-			// No void reason says "cancelled". Ending an item's approvals with it is the hub's own policy.
-			const { record } = this.#end(scope, loaded, "outbox.cancelled", "policy", this.#now());
-			return Object.freeze({ cancelled: true, record });
+			return this.#withdraw(scope, loaded, "hub");
 		});
+	}
+	/** Trusted hub surface, without a device or a PIN: the same withdrawal through the same lock. */
+	cancelFromCli(outboxId: string): NativeOutboxCancellation | undefined {
+		return original.write.call(this, (_tx: SqlTransaction, scope: WorkScope) =>
+			this.#mutate(scope, (tx) => {
+				const loaded = this.#load(tx, id(outboxId)),
+					{ ownerUserId } = registry.state.call(this.#registry, tx);
+				if (!loaded || loaded.record.userId !== ownerUserId) return undefined;
+				return this.#withdraw(scope, loaded, "cli");
+			}),
+		) as NativeOutboxCancellation | undefined;
+	}
+	#withdraw(scope: WorkScope, loaded: Loaded, by: "hub" | "cli"): NativeOutboxCancellation {
+		const open: readonly OutboxState[] = moves["outbox.cancelled"].from;
+		if (!open.includes(loaded.record.state))
+			return Object.freeze({ cancelled: false, record: loaded.record });
+		// No void reason says "cancelled". Ending an item's approvals with it is the hub's own policy.
+		const { record } = this.#end(scope, loaded, "outbox.cancelled", "policy", this.#now(), by);
+		return Object.freeze({ cancelled: true, record });
 	}
 	/** Spends a due item's sealed approvals and its draft lock, and moves it on to SENDING. */
 	claim(scope: WorkScope, claim: SendClaim, input: SendClaimInput): SendClaimFacts {
@@ -1960,6 +1978,7 @@ const original = Object.freeze({
 	settle: NativeOutboxProposals.prototype.settle,
 	expireMissed: NativeOutboxProposals.prototype.expireMissed,
 	expirePending: NativeOutboxProposals.prototype.expirePending,
+	cancelFromCli: NativeOutboxProposals.prototype.cancelFromCli,
 	resetForRestoreInTransaction: NativeOutboxProposals.prototype.resetForRestoreInTransaction,
 	expirePendingForRestoreInTransaction:
 		NativeOutboxProposals.prototype.expirePendingForRestoreInTransaction,
@@ -2095,6 +2114,13 @@ export function expireNativeOutboxMissed(target: unknown, outboxId: string): boo
 /** The same for a proposal that is still waiting when its time to be approved ends. */
 export function expireNativeOutboxPending(target: unknown, outboxId: string): boolean {
 	return original.expirePending.call(actual(target), outboxId);
+}
+/** Withdraws one send for the person at the hub's computer; it names no device and proves none. */
+export function cancelNativeOutboxFromCli(
+	target: unknown,
+	outboxId: string,
+): NativeOutboxCancellation | undefined {
+	return original.cancelFromCli.call(actual(target), outboxId);
 }
 /** Fixed restore reduction only; this entry creates no scope, transaction or approval authority. */
 export function resetNativeOutboxProposalsForRestoreInTransaction(

@@ -106,6 +106,35 @@ it("persists every fixed outbox action with exact references and its real audit 
 	}
 });
 
+it("names the hub's own computer for a cancellation and for nothing else", async () => {
+	const f = await fixture(),
+		outbox = newId(f.time.now);
+	const actors = () =>
+		f.store.read((db) =>
+			db.all("SELECT action,actor_kind,actor_id FROM main.audit_events ORDER BY seq"),
+		);
+	f.store.write((tx) => {
+		f.revisions.auditOutboxInTransaction(tx, "outbox.cancelled", outbox);
+		f.revisions.auditOutboxInTransaction(tx, "outbox.cancelled", outbox, "cli");
+	});
+	const before = actors();
+	expect(before.slice(-2)).toEqual([
+		{ action: "outbox.cancelled", actor_kind: "hub", actor_id: null },
+		{ action: "outbox.cancelled", actor_kind: "cli", actor_id: null },
+	]);
+	const refused = [
+		...actions.filter((action) => action !== "outbox.cancelled").map((action) => [action, "cli"]),
+		["outbox.cancelled", "device"],
+		["outbox.cancelled", null],
+	] as [(typeof actions)[number], "cli"][];
+	for (const [action, by] of refused)
+		expect(() =>
+			f.store.write((tx) => f.revisions.auditOutboxInTransaction(tx, action, outbox, by)),
+		).toThrow(expect.objectContaining({ code: "DRAFT_REVISION_UNAVAILABLE" }));
+	expect(actors()).toEqual(before);
+	f.store.read((db) => f.audit.verify(db));
+});
+
 it("refuses runtime actions and invalid outbox IDs without changing audit rows or head when caught", async () => {
 	const f = await fixture(),
 		outbox = newId(f.time.now);

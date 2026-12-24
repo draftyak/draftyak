@@ -56,7 +56,8 @@ import { admitDataFolder, type DataFolder } from "../kernel/data-directory.ts";
 import { MasterKey } from "../kernel/master-key.ts";
 import { migrateHubStore, openHubStore } from "../kernel/namespaces.ts";
 import { PluginActivationLifetime } from "../kernel/plugin-runtime-lifetime.ts";
-import type { NativeProposalProviders } from "../outbox/propose.ts";
+import { cancelOutboxFromCli } from "../outbox/cancel-from-cli.ts";
+import type { NativeOutboxCancellation, NativeProposalProviders } from "../outbox/propose.ts";
 import type { SchedulerLoop } from "../outbox/scheduler-loop.ts";
 import {
 	createNativePluginRuntime,
@@ -481,6 +482,27 @@ export function nativeDeviceAuthority(session: unknown): NativeDeviceAuthority {
 	if (sessionOwner(session, "open") !== owner || owner.deviceAuthorityClosed)
 		throw new HubSessionError("SESSION_UNAVAILABLE");
 	return facade;
+}
+
+/** What the control channel of the hub's own computer takes from the original open session. */
+export interface NativeHubControlParts {
+	/** The owner-only folder that holds the single-hub lock. */
+	readonly runPath: string;
+	readonly clock: TimerClock;
+	/** Withdraws one send without a device or a PIN; undefined for a message the hub doesn't know. */
+	cancelOutbox(outboxId: string): NativeOutboxCancellation | undefined;
+}
+/** Deep consuming seam; it hands out no key, store or other service part. */
+export function nativeHubControl(session: unknown): NativeHubControlParts {
+	const { admission, config } = sessionOwner(session, "open");
+	return Object.freeze({
+		runPath: admission.runPath,
+		clock: config.clock,
+		cancelOutbox: (outboxId: string): NativeOutboxCancellation | undefined => {
+			const { parts } = sessionOwner(session, "open");
+			return cancelOutboxFromCli(parts, config.masterKey, config.clock, outboxId);
+		},
+	});
 }
 
 /** Private association proof only; the cache comparison precedes key or Store work. */
