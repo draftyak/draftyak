@@ -108,6 +108,7 @@ const triggers = nameSet(
 );
 const tableNames = new Set([...TABLES.map((value) => value.name), "sqlite_sequence"]);
 interface Inventory {
+	/** The views too. */
 	readonly tables: ReadonlySet<string>;
 	readonly indexes: ReadonlySet<string>;
 	readonly triggers: ReadonlySet<string>;
@@ -119,13 +120,13 @@ export const HUB_STATE: Inventory = { tables: tableNames, indexes, triggers, lim
 /** What the source must hold as well, but an image never does: a restored hub fetches it again. */
 export const SYNCED_CONTENT: Inventory = {
 	tables: nameSet(
-		"content_checkpoints,content_conversations,content_messages,content_message_tokens,content_pages,content_parsed_messages,content_parsed_fts,content_parsed_fts_config,content_parsed_fts_data,content_parsed_fts_docsize,content_parsed_fts_idx,sync_scans,sync_scan_pages,sync_page_observations,sync_scan_anchors,_migrations_content,_migrations_content_lock,rawcontent_objects,rawcontent_chunks,_migrations_rawcontent,_migrations_rawcontent_lock,chatcontent_checkpoints,chatcontent_channels,chatcontent_threads,chatcontent_messages,chatcontent_message_tokens,_migrations_chatcontent,_migrations_chatcontent_lock",
+		"content_checkpoints,content_conversations,content_messages,content_message_tokens,content_pages,content_parsed_messages,content_parsed_removed,content_parsed_texts,content_parsed_fts,content_parsed_fts_config,content_parsed_fts_data,content_parsed_fts_docsize,content_parsed_fts_idx,sync_scans,sync_scan_pages,sync_page_observations,sync_scan_anchors,_migrations_content,_migrations_content_lock,rawcontent_objects,rawcontent_chunks,_migrations_rawcontent,_migrations_rawcontent_lock,chatcontent_checkpoints,chatcontent_channels,chatcontent_threads,chatcontent_messages,chatcontent_message_tokens,_migrations_chatcontent,_migrations_chatcontent_lock",
 	),
 	indexes: nameSet(
 		"content_checkpoints_owner,content_conversations_owner,content_messages_owner,content_messages_conversation,content_messages_page,content_messages_raw,content_message_tokens_message,content_parsed_owner,content_parsed_page,content_parsed_thread,content_parsed_search_page,sync_scans_active,sync_scans_owner,sync_scan_continuations,sync_scan_pages_account,sync_page_observations_account,rawcontent_staging,rawcontent_expiry,rawcontent_account_purge,chatcontent_checkpoints_owner,chatcontent_channels_owner,chatcontent_threads_owner,chatcontent_messages_owner,chatcontent_messages_thread,chatcontent_message_tokens_message",
 	),
 	triggers: nameSet(
-		"content_messages_ingress_immutable,content_parsed_invalidate_update,content_parsed_fts_ai,content_parsed_fts_ad,content_parsed_fts_au",
+		"content_messages_ingress_immutable,content_parsed_invalidate_update,content_parsed_fts_ai,content_parsed_fts_ad,content_parsed_fts_au,content_parsed_removed_ad",
 	),
 	limit: 128,
 };
@@ -156,7 +157,7 @@ function catalog(values: SchemaObject[], known: Inventory): SchemaObject[] {
 	for (const value of values) {
 		if (!known.tables.has(value.tbl_name) || found.has(value.name)) refuse();
 		found.add(value.name);
-		if (value.type === "table") {
+		if (value.type === "table" || value.type === "view") {
 			if (value.name !== value.tbl_name || !known.tables.has(value.name)) refuse();
 		} else if (value.type === "index") {
 			if (value.sql === null) {

@@ -9,6 +9,7 @@ export const CONTENT_ROW_TABLES = [
 	"content_message_tokens",
 	"content_pages",
 	"content_parsed_messages",
+	"content_parsed_removed",
 	"content_parsed_fts",
 	"sync_scans",
 	"sync_scan_pages",
@@ -95,6 +96,12 @@ export function insertSyncedContent(sql: SqlTransaction, marker: string): void {
 			hex(plugin.mode),
 			DIGEST,
 		].join("z"),
+		cleaned_body: marker,
+	});
+	put("content_parsed_removed", {
+		seq: 2,
+		account_id: account.account_id,
+		scope_token: marker,
 		cleaned_body: marker,
 	});
 

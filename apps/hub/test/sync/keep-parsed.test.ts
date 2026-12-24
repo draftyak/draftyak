@@ -12,8 +12,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { NativeParsedError, type NativeParsedRecord } from "../../src/sync/parsed.ts";
 import { emailMessage, fixture, type NativeParsedFixture } from "./parsed-fixture.ts";
 
-const [{ CONTENT_MIGRATIONS }, { NativeThreadReader }] = await Promise.all([
+const [{ CONTENT_MIGRATIONS }, { clearRemovedTexts }, { NativeThreadReader }] = await Promise.all([
 	import("../../src/sync/apply.ts"),
+	import("../../src/sync/removed-texts.ts"),
 	import("../../src/sync/thread.ts"),
 ]);
 
@@ -231,11 +232,12 @@ describe("a stored text", () => {
 			"raw_ref",
 		]);
 		// No page changes a mail's provider id, but nothing may keep the text if something does.
-		f.store.write((sql) =>
+		f.store.write((sql) => {
 			sql.run("UPDATE main.content_messages SET provider_id=provider_id||'x' WHERE id=?", [
 				mail.messageId,
-			]),
-		);
+			]);
+			clearRemovedTexts(sql);
+		});
 		expect(indexed(f, mail.word)).toBe(0);
 	});
 
@@ -376,8 +378,11 @@ describe("a text stored before the labels were left out", () => {
 		add(files.filter((name) => name < FILE));
 		expect(readdirSync(dir)).toHaveLength(6);
 		old = await fixture(dir);
+		// Today's pages look for removed texts, which had no table then.
+		old.changeSchema("CREATE TABLE content_parsed_removed(seq,account_id,cleaned_body)");
 		mails = [await receive(old), await receive(old), await receive(old)];
 		for (const mail of mails) storeThen(mail);
+		old.changeSchema("DROP TABLE content_parsed_removed");
 		add(files.filter((name) => name >= FILE));
 		expect((await old.store.migrate("content"))[0]).toBe(path.basename(FILE, ".sql"));
 	}, 60_000);

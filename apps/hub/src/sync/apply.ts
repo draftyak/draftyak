@@ -15,6 +15,7 @@ import type { Clock } from "../kernel/clock.ts";
 import { newId } from "../kernel/ids.ts";
 import type { SqlTransaction } from "../store/store.ts";
 import { firstMetadataReceipt, readMetadataReceipt } from "./receipt.ts";
+import { clearRemovedTexts } from "./removed-texts.ts";
 
 export const CONTENT_MIGRATIONS: string = fileURLToPath(
 	new URL(
@@ -362,9 +363,10 @@ function purgeRawAccount(
   WHERE account_id=? AND user_id=? ORDER BY generation,user_id,message_id LIMIT ?)`,
 		[accountId, ownerId, CONTENT_PURGE_BATCH],
 	).changes;
-	// DELETE reaches the parsed/FTS trigger in this same transaction. Do not start
-	// chunk deletion while another bounded batch of derived rows is still present.
+	// Do not start chunk deletion while another bounded batch of derived rows is still
+	// present, or a text of them in the search index.
 	if (
+		clearRemovedTexts(sql, accountId).more ||
 		sql.get(
 			"SELECT 1 FROM main.content_parsed_messages INDEXED BY content_parsed_owner WHERE account_id=? LIMIT 1",
 			[accountId],
@@ -726,6 +728,7 @@ export class NativeMetadataStore {
 				"INSERT INTO main.content_pages(account_id,generation,job_id,payload_digest,cursor,revision) VALUES(?,?,?,?,?,?)",
 				[value.accountId, value.generation, jobId, digest, value.cursor, revision],
 			);
+			clearRemovedTexts(sql);
 			// A forged, retired or expired lease aborts every preceding metadata write too.
 			completeJob.call(this.#jobs, scope, lease);
 			this.#announce(scope, owner, value.accountId, [...changed], [...threads]);
@@ -798,6 +801,7 @@ export class NativeMetadataStore {
 					[ref.accountId, CONTENT_PURGE_BATCH],
 				).changes;
 			}
+			clearRemovedTexts(sql, ref.accountId);
 			// A reply draft's link to its message names the account only in its payload.
 			deleted += sql.run(
 				`DELETE FROM main.native_reply_sources WHERE draft_id IN
@@ -814,6 +818,7 @@ export class NativeMetadataStore {
 				"sync_page_observations",
 				"sync_scan_pages",
 				"sync_scans",
+				"content_parsed_removed",
 				"content_messages",
 				"content_conversations",
 				"content_pages",
