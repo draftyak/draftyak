@@ -11,15 +11,19 @@ export type DesktopOperation =
 	| "pageMessages"
 	| "getMessageBody"
 	| "pageAccounts"
-	| "getAccount";
+	| "getAccount"
+	| "getSchedulingNotice"
+	| "acknowledgeSchedulingNotice"
+	| "pageScheduledSends"
+	| "cancelOutboxItem";
 
 export interface DesktopCall {
 	readonly operation: DesktopOperation;
-	/** The record to read or to list from, or the last id of the page before; null without one. */
+	/** The record to read, cancel or list from, or the last id of the page before; null without one. */
 	readonly id: string | null;
 	/** Where an older page of mail starts, as the hub named it; null for every other call. */
 	readonly before: string | null;
-	/** Owner settings as the typed client serialized them; null for every read. */
+	/** Owner settings as the typed client serialized them; null for every other operation. */
 	readonly body: Uint8Array | null;
 }
 
