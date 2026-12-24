@@ -1,8 +1,11 @@
 import type { DraftContent } from "@draftyak/protocol/entities/draft";
 import {
+	DRAFT_COMMAND_BYTES,
 	DRAFT_REQUEST_BYTES,
 	DRAFT_RESPONSE_BYTES,
+	DraftDiscardRequest,
 	type DraftSaveRequest,
+	ReplyDraftRequest,
 } from "@draftyak/protocol/inbox-api";
 import { canonicalize, parseStrict } from "@draftyak/protocol/jcs";
 import { Ulid } from "@draftyak/protocol/scalars";
@@ -11,7 +14,7 @@ import type { NativeDevicePeer } from "../authz/native-peer.ts";
 import { normalizeDraftContent } from "../drafts/normalize.ts";
 import { draftRecord } from "../drafts/revisions.ts";
 import type { HubSession } from "../lifecycle/session.ts";
-import { DRAFTS_PATH } from "./draft-paths.ts";
+import { DRAFTS_PATH, isReplyDraftPath } from "./draft-paths.ts";
 import { createNativeDrafts } from "./drafts.ts";
 import { outboxErrorResponse as errorResponse } from "./outbox-policy.ts";
 import type { NativeApiResponse } from "./router.ts";
@@ -27,7 +30,8 @@ export interface NativeDraftApiRoutes {
 }
 
 const TARGET =
-	/^(?:\?conversationId=([^&]{26})|\/([^/?]{26})(?:(\/revisions)(?:\?afterRev=(0|[1-9][0-9]{0,14}))?)?)$/;
+	/^(?:\?conversationId=([^&]{26})|\/([^/?]{26})(?:(\/revisions)(?:\?afterRev=(0|[1-9][0-9]{0,14}))?|(\/discard))?)$/;
+const REPLY = /^\/api\/v1\/messages\/([^/?]{26})\/drafts$/;
 const encoder = new TextEncoder();
 const isId = (value: string | undefined): value is string => Ulid.safeParse(value).success;
 
@@ -58,23 +62,54 @@ function saveRequest(body: unknown): DraftSaveRequest | undefined {
 	}
 }
 
+/** What the contract doesn't describe is refused before any read. */
+function command<T>(
+	schema: { parse(value: unknown): T },
+	body: unknown,
+	run: (request: T) => object | undefined,
+): NativeApiResponse {
+	let request: T;
+	try {
+		request = schema.parse(parseStrict(captureRequestBytes(body, DRAFT_COMMAND_BYTES)));
+	} catch {
+		return errorResponse("INVALID_REQUEST");
+	}
+	return response(run(request));
+}
+
 /** The owner's drafts, on the caller's own session. No route here can approve or send. */
 export function createNativeDraftApiRoutes(session: HubSession): NativeDraftApiRoutes {
 	const drafts = createNativeDrafts(session);
+	function reply(
+		peer: NativeDevicePeer,
+		method: string,
+		path: string,
+		body: Uint8Array | undefined,
+	): NativeApiResponse {
+		const [, messageId] = REPLY.exec(path) ?? [];
+		return method === "POST" && isId(messageId)
+			? command(ReplyDraftRequest, body, (request) => drafts.startReply(peer, messageId, request))
+			: errorResponse("INVALID_REQUEST");
+	}
 	function route(
 		peer: NativeDevicePeer,
 		method: string,
 		target: string,
 		body: Uint8Array | undefined,
 	): NativeApiResponse {
-		const [, conversationId, draftId, revisions, afterRev] = TARGET.exec(target) ?? [];
+		const [, conversationId, draftId, revisions, afterRev, discard] = TARGET.exec(target) ?? [];
+		if (method === "POST" && isId(draftId) && discard !== undefined)
+			return command(DraftDiscardRequest, body, (request) =>
+				drafts.discard(peer, draftId, request),
+			);
 		if (method === "POST" && isId(draftId) && revisions !== undefined && afterRev === undefined) {
 			const request = saveRequest(body);
 			return request === undefined
 				? errorResponse("INVALID_REQUEST")
 				: response(drafts.save(peer, draftId, request));
 		}
-		if (method !== "GET" || body !== undefined) return errorResponse("INVALID_REQUEST");
+		if (method !== "GET" || body !== undefined || discard !== undefined)
+			return errorResponse("INVALID_REQUEST");
 		if (isId(conversationId)) return response(drafts.list(peer, conversationId));
 		if (!isId(draftId)) return errorResponse("INVALID_REQUEST");
 		return response(
@@ -92,12 +127,13 @@ export function createNativeDraftApiRoutes(session: HubSession): NativeDraftApiR
 		): NativeApiResponse | undefined {
 			if (typeof method !== "string" || typeof path !== "string")
 				return errorResponse("INVALID_REQUEST");
-			if (!path.startsWith(DRAFTS_PATH)) return undefined;
+			const isReply = isReplyDraftPath(path);
+			if (!isReply && !path.startsWith(DRAFTS_PATH)) return undefined;
 			const target = path.slice(DRAFTS_PATH.length);
 			// Other complete path segments belong to the surrounding router.
-			if (/^[A-Za-z0-9_.~-]/.test(target)) return undefined;
+			if (!isReply && /^[A-Za-z0-9_.~-]/.test(target)) return undefined;
 			try {
-				return route(peer, method, target, body);
+				return isReply ? reply(peer, method, path, body) : route(peer, method, target, body);
 			} catch (error) {
 				return errorResponse(deviceApiError(error) === "FORBIDDEN" ? "FORBIDDEN" : "UNAVAILABLE");
 			}

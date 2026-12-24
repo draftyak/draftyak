@@ -1466,6 +1466,491 @@
         "required": ["accountId", "conversations", "nextBefore"],
         "type": "object"
       },
+      "draftyak.inbox-api.DraftDiscardRequest": {
+        "$defs": {},
+        "additionalProperties": false,
+        "description": "The revision that the owner saw when discarding the draft.",
+        "properties": {
+          "expectedRev": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": ["expectedRev"],
+        "type": "object"
+      },
+      "draftyak.inbox-api.DraftDiscardResult": {
+        "$defs": {
+          "draftyak.draft-read.CurrentDraft": {
+            "additionalProperties": false,
+            "description": "A draft header and its current revision from one read. The draft ids and revision numbers must match; the runtime validator checks that join. This data grants no authority.",
+            "properties": {
+              "draft": {
+                "$ref": "#/components/schemas/draftyak.inbox-api.DraftDiscardResult/$defs/draftyak.entities.Draft"
+              },
+              "revision": {
+                "$ref": "#/components/schemas/draftyak.inbox-api.DraftDiscardResult/$defs/draftyak.entities.DraftRevision"
+              }
+            },
+            "required": ["draft", "revision"],
+            "type": "object"
+          },
+          "draftyak.entities.ChatDraftContent": {
+            "additionalProperties": false,
+            "anyOf": [
+              {
+                "properties": {
+                  "broadcast": {
+                    "const": false
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "threadTs": {
+                    "type": "string"
+                  }
+                }
+              }
+            ],
+            "description": "A chat draft in its conversation: a top-level post (threadTs null) or a thread reply, which broadcast also posts to the channel.",
+            "properties": {
+              "body": {
+                "description": "In NFC with LF line ends: the hub turns CR LF and a lone CR into LF and normalizes to NFC before it stores a revision.",
+                "maxLength": 40000,
+                "not": {
+                  "pattern": "\\r"
+                },
+                "type": "string"
+              },
+              "broadcast": {
+                "type": "boolean"
+              },
+              "channel": {
+                "const": "chat",
+                "type": "string"
+              },
+              "threadTs": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/draftyak.inbox-api.DraftDiscardResult/$defs/draftyak.normalized-change.ProviderId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": ["channel", "threadTs", "broadcast", "body"],
+            "type": "object"
+          },
+          "draftyak.entities.Draft": {
+            "additionalProperties": false,
+            "description": "A draft and its latest revision number, which an edit names as the one it expects. conversationId is null for a new email conversation; a chat draft always has one.",
+            "properties": {
+              "accountId": {
+                "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                "maxLength": 26,
+                "minLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "type": "string"
+              },
+              "conversationId": {
+                "anyOf": [
+                  {
+                    "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                    "maxLength": 26,
+                    "minLength": 26,
+                    "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "createdAt": {
+                "description": "An instant as UTC milliseconds since the epoch, a safe integer.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "id": {
+                "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                "maxLength": 26,
+                "minLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "type": "string"
+              },
+              "rev": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "state": {
+                "$ref": "#/components/schemas/draftyak.inbox-api.DraftDiscardResult/$defs/draftyak.entities.DraftState"
+              },
+              "updatedAt": {
+                "description": "An instant as UTC milliseconds since the epoch, a safe integer.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "accountId",
+              "conversationId",
+              "rev",
+              "state",
+              "createdAt",
+              "updatedAt"
+            ],
+            "type": "object"
+          },
+          "draftyak.entities.DraftAttachment": {
+            "additionalProperties": false,
+            "description": "A file the hub holds as a blob, with the name, type, size and hash it sends. The hub lower-cases the media type it was given and drops its parameters, and uses application/octet-stream for one it can't read.",
+            "properties": {
+              "blobId": {
+                "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                "maxLength": 26,
+                "minLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "type": "string"
+              },
+              "contentType": {
+                "$ref": "#/components/schemas/draftyak.inbox-api.DraftDiscardResult/$defs/draftyak.normalized-change.MediaType"
+              },
+              "filename": {
+                "maxLength": 256,
+                "minLength": 1,
+                "not": {
+                  "pattern": "[\\r\\n]"
+                },
+                "type": "string"
+              },
+              "sha256": {
+                "description": "A SHA-256 digest as 64 lower-case hex characters.",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+                "type": "string"
+              },
+              "size": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": ["blobId", "filename", "contentType", "size", "sha256"],
+            "type": "object"
+          },
+          "draftyak.entities.DraftAuthor": {
+            "additionalProperties": false,
+            "description": "Who wrote a revision: the owner (a user id), the hub's AI (an AI run id), an agent (a grant or agent token id) or a plugin (a plugin instance id).",
+            "properties": {
+              "id": {
+                "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                "maxLength": 26,
+                "minLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "type": "string"
+              },
+              "kind": {
+                "enum": ["owner", "ai", "agent", "plugin"],
+                "type": "string"
+              }
+            },
+            "required": ["kind", "id"],
+            "type": "object"
+          },
+          "draftyak.entities.DraftContent": {
+            "description": "What a revision says and to whom, in its account's channel.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/draftyak.inbox-api.DraftDiscardResult/$defs/draftyak.entities.ChatDraftContent"
+              },
+              {
+                "$ref": "#/components/schemas/draftyak.inbox-api.DraftDiscardResult/$defs/draftyak.entities.EmailDraftContent"
+              }
+            ]
+          },
+          "draftyak.entities.DraftRevision": {
+            "additionalProperties": false,
+            "description": "An immutable revision: its content, contentSha256 the SHA-256 of the JCS of that content, and the flags computed against it.",
+            "properties": {
+              "author": {
+                "$ref": "#/components/schemas/draftyak.inbox-api.DraftDiscardResult/$defs/draftyak.entities.DraftAuthor"
+              },
+              "content": {
+                "$ref": "#/components/schemas/draftyak.inbox-api.DraftDiscardResult/$defs/draftyak.entities.DraftContent"
+              },
+              "contentSha256": {
+                "description": "A SHA-256 digest as 64 lower-case hex characters.",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+                "type": "string"
+              },
+              "createdAt": {
+                "description": "An instant as UTC milliseconds since the epoch, a safe integer.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "draftId": {
+                "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                "maxLength": 26,
+                "minLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "type": "string"
+              },
+              "flags": {
+                "description": "A revision's flags, in any order; flagsHash sorts them.",
+                "items": {
+                  "$ref": "#/components/schemas/draftyak.inbox-api.DraftDiscardResult/$defs/draftyak.flags.Flag"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              "rev": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "draftId",
+              "rev",
+              "author",
+              "content",
+              "contentSha256",
+              "flags",
+              "createdAt"
+            ],
+            "type": "object"
+          },
+          "draftyak.entities.DraftState": {
+            "description": "sent and discarded drafts take no new revisions.",
+            "enum": ["open", "sent", "discarded"],
+            "type": "string"
+          },
+          "draftyak.entities.EmailAddress": {
+            "description": "An address as the hub normalizes it: a dot-atom local part as given, without spaces, quotes or invisible characters, and a lower-case DNS domain with IDN labels as A-labels.",
+            "maxLength": 254,
+            "not": {
+              "pattern": "\\n"
+            },
+            "pattern": "^[-A-Za-z0-9!#$%&'*+/=?^_`{|}~\\u00a1-\\u00ac\\u00ae-\\u034e\\u0350-\\u05ff\\u0606-\\u061b\\u061d-\\u06dc\\u06de-\\u070e\\u0710-\\u088f\\u0892-\\u08e1\\u08e3-\\u115e\\u1161-\\u167f\\u1681-\\u17b3\\u17b6-\\u180a\\u1810-\\u1fff\\u2010-\\u2027\\u2030-\\u205e\\u2070-\\u27ff\\u2801-\\u2fff\\u3001-\\u3163\\u3165-\\ud7ff\\uf900-\\ufdcf\\ufdf0-\\ufdff\\ufe10-\\ufefe\\uff00-\\uff9f\\uffa1-\\uffef]+(?:[.][-A-Za-z0-9!#$%&'*+/=?^_`{|}~\\u00a1-\\u00ac\\u00ae-\\u034e\\u0350-\\u05ff\\u0606-\\u061b\\u061d-\\u06dc\\u06de-\\u070e\\u0710-\\u088f\\u0892-\\u08e1\\u08e3-\\u115e\\u1161-\\u167f\\u1681-\\u17b3\\u17b6-\\u180a\\u1810-\\u1fff\\u2010-\\u2027\\u2030-\\u205e\\u2070-\\u27ff\\u2801-\\u2fff\\u3001-\\u3163\\u3165-\\ud7ff\\uf900-\\ufdcf\\ufdf0-\\ufdff\\ufe10-\\ufefe\\uff00-\\uff9f\\uffa1-\\uffef]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$(?![\\s\\S])",
+            "type": "string"
+          },
+          "draftyak.entities.EmailDraftContent": {
+            "additionalProperties": false,
+            "description": "The recipients, subject, body and attachments of an email draft, at most 100 of each list. For a reply the hub fills to and cc from the thread, and adds threading when it freezes a snapshot.",
+            "properties": {
+              "attachments": {
+                "items": {
+                  "$ref": "#/components/schemas/draftyak.inbox-api.DraftDiscardResult/$defs/draftyak.entities.DraftAttachment"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              "bcc": {
+                "items": {
+                  "$ref": "#/components/schemas/draftyak.inbox-api.DraftDiscardResult/$defs/draftyak.entities.EmailAddress"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              "body": {
+                "description": "In NFC with LF line ends: the hub turns CR LF and a lone CR into LF and normalizes to NFC before it stores a revision.",
+                "maxLength": 100000,
+                "not": {
+                  "pattern": "\\r"
+                },
+                "type": "string"
+              },
+              "cc": {
+                "items": {
+                  "$ref": "#/components/schemas/draftyak.inbox-api.DraftDiscardResult/$defs/draftyak.entities.EmailAddress"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              "channel": {
+                "const": "email",
+                "type": "string"
+              },
+              "subject": {
+                "maxLength": 2000,
+                "not": {
+                  "pattern": "[\\r\\n]"
+                },
+                "type": "string"
+              },
+              "to": {
+                "items": {
+                  "$ref": "#/components/schemas/draftyak.inbox-api.DraftDiscardResult/$defs/draftyak.entities.EmailAddress"
+                },
+                "maxItems": 100,
+                "type": "array"
+              }
+            },
+            "required": ["channel", "to", "cc", "bcc", "subject", "body", "attachments"],
+            "type": "object"
+          },
+          "draftyak.flags.Flag": {
+            "description": "A flag on a draft revision: its code, the code's severity, and an optional detail (1 to 1,000 Unicode scalar values) that the composer and the approval window show as data.",
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "NEW_RECIPIENT",
+                      "RECIPIENT_ADDED_BY_AGENT",
+                      "REPLY_TO_REDIRECT",
+                      "AGENT_AUTHORED",
+                      "DMARC_FAIL",
+                      "EXTERNAL_LINK",
+                      "AGENT_INSERTED_CONTACT",
+                      "ATTACHMENT_ADDED_BY_AGENT",
+                      "INVISIBLE_CHARS",
+                      "MASS_MENTION",
+                      "CROSS_THREAD_DATA",
+                      "SECRET_PATTERN",
+                      "TOOL_DATA_IN_BODY"
+                    ],
+                    "type": "string"
+                  },
+                  "detail": {
+                    "maxLength": 1000,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "severity": {
+                    "const": "ack",
+                    "type": "string"
+                  }
+                },
+                "required": ["code", "severity"],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "enum": ["TOOL_CONTEXT_USED"],
+                    "type": "string"
+                  },
+                  "detail": {
+                    "maxLength": 1000,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "severity": {
+                    "const": "info",
+                    "type": "string"
+                  }
+                },
+                "required": ["code", "severity"],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "enum": ["SUSPECTED_INSTRUCTIONS", "TOOL_INSTRUCTIONS"],
+                    "type": "string"
+                  },
+                  "detail": {
+                    "maxLength": 1000,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "severity": {
+                    "const": "advisory",
+                    "type": "string"
+                  }
+                },
+                "required": ["code", "severity"],
+                "type": "object"
+              }
+            ]
+          },
+          "draftyak.normalized-change.MediaType": {
+            "description": "A lower-case type/subtype without parameters, such as image/png.",
+            "maxLength": 255,
+            "minLength": 3,
+            "not": {
+              "pattern": "\\n"
+            },
+            "pattern": "^[a-z0-9!#$&^_.+-]+[/][a-z0-9!#$&^_.+-]+$(?![\\s\\S])",
+            "type": "string"
+          },
+          "draftyak.normalized-change.ProviderId": {
+            "description": "A provider's own id, opaque to the hub: visible ASCII, no spaces.",
+            "maxLength": 256,
+            "minLength": 1,
+            "not": {
+              "pattern": "\\n"
+            },
+            "pattern": "^[!-~]+$(?![\\s\\S])",
+            "type": "string"
+          }
+        },
+        "description": "discarded: the draft takes no new revision any more. conflict: the draft was changed or sent first. locked: a send proposal holds the draft, and reason says whether it still waits for approval. Only discarded changed anything, and current is always what the hub holds now.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "current": {
+                "$ref": "#/components/schemas/draftyak.inbox-api.DraftDiscardResult/$defs/draftyak.draft-read.CurrentDraft"
+              },
+              "outcome": {
+                "const": "discarded",
+                "type": "string"
+              }
+            },
+            "required": ["outcome", "current"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "current": {
+                "$ref": "#/components/schemas/draftyak.inbox-api.DraftDiscardResult/$defs/draftyak.draft-read.CurrentDraft"
+              },
+              "outcome": {
+                "const": "conflict",
+                "type": "string"
+              }
+            },
+            "required": ["outcome", "current"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "current": {
+                "$ref": "#/components/schemas/draftyak.inbox-api.DraftDiscardResult/$defs/draftyak.draft-read.CurrentDraft"
+              },
+              "outcome": {
+                "const": "locked",
+                "type": "string"
+              },
+              "reason": {
+                "enum": ["PENDING_APPROVAL", "APPROVED"],
+                "type": "string"
+              }
+            },
+            "required": ["outcome", "reason", "current"],
+            "type": "object"
+          }
+        ]
+      },
       "draftyak.inbox-api.DraftRevisionPage": {
         "$defs": {
           "draftyak.entities.ChatDraftContent": {
@@ -3509,6 +3994,479 @@
         "required": ["accountId", "items", "nextBefore"],
         "type": "object"
       },
+      "draftyak.inbox-api.ReplyDraftRequest": {
+        "$defs": {},
+        "additionalProperties": false,
+        "description": "Whether a reply goes to a message's sender or to everyone on it. The hub chooses the recipients, the subject and the flags itself.",
+        "properties": {
+          "mode": {
+            "enum": ["reply", "reply-all"],
+            "type": "string"
+          }
+        },
+        "required": ["mode"],
+        "type": "object"
+      },
+      "draftyak.inbox-api.ReplyDraftResult": {
+        "$defs": {
+          "draftyak.draft-read.CurrentDraft": {
+            "additionalProperties": false,
+            "description": "A draft header and its current revision from one read. The draft ids and revision numbers must match; the runtime validator checks that join. This data grants no authority.",
+            "properties": {
+              "draft": {
+                "$ref": "#/components/schemas/draftyak.inbox-api.ReplyDraftResult/$defs/draftyak.entities.Draft"
+              },
+              "revision": {
+                "$ref": "#/components/schemas/draftyak.inbox-api.ReplyDraftResult/$defs/draftyak.entities.DraftRevision"
+              }
+            },
+            "required": ["draft", "revision"],
+            "type": "object"
+          },
+          "draftyak.entities.ChatDraftContent": {
+            "additionalProperties": false,
+            "anyOf": [
+              {
+                "properties": {
+                  "broadcast": {
+                    "const": false
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "threadTs": {
+                    "type": "string"
+                  }
+                }
+              }
+            ],
+            "description": "A chat draft in its conversation: a top-level post (threadTs null) or a thread reply, which broadcast also posts to the channel.",
+            "properties": {
+              "body": {
+                "description": "In NFC with LF line ends: the hub turns CR LF and a lone CR into LF and normalizes to NFC before it stores a revision.",
+                "maxLength": 40000,
+                "not": {
+                  "pattern": "\\r"
+                },
+                "type": "string"
+              },
+              "broadcast": {
+                "type": "boolean"
+              },
+              "channel": {
+                "const": "chat",
+                "type": "string"
+              },
+              "threadTs": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/draftyak.inbox-api.ReplyDraftResult/$defs/draftyak.normalized-change.ProviderId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": ["channel", "threadTs", "broadcast", "body"],
+            "type": "object"
+          },
+          "draftyak.entities.Draft": {
+            "additionalProperties": false,
+            "description": "A draft and its latest revision number, which an edit names as the one it expects. conversationId is null for a new email conversation; a chat draft always has one.",
+            "properties": {
+              "accountId": {
+                "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                "maxLength": 26,
+                "minLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "type": "string"
+              },
+              "conversationId": {
+                "anyOf": [
+                  {
+                    "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                    "maxLength": 26,
+                    "minLength": 26,
+                    "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "createdAt": {
+                "description": "An instant as UTC milliseconds since the epoch, a safe integer.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "id": {
+                "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                "maxLength": 26,
+                "minLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "type": "string"
+              },
+              "rev": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "state": {
+                "$ref": "#/components/schemas/draftyak.inbox-api.ReplyDraftResult/$defs/draftyak.entities.DraftState"
+              },
+              "updatedAt": {
+                "description": "An instant as UTC milliseconds since the epoch, a safe integer.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "accountId",
+              "conversationId",
+              "rev",
+              "state",
+              "createdAt",
+              "updatedAt"
+            ],
+            "type": "object"
+          },
+          "draftyak.entities.DraftAttachment": {
+            "additionalProperties": false,
+            "description": "A file the hub holds as a blob, with the name, type, size and hash it sends. The hub lower-cases the media type it was given and drops its parameters, and uses application/octet-stream for one it can't read.",
+            "properties": {
+              "blobId": {
+                "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                "maxLength": 26,
+                "minLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "type": "string"
+              },
+              "contentType": {
+                "$ref": "#/components/schemas/draftyak.inbox-api.ReplyDraftResult/$defs/draftyak.normalized-change.MediaType"
+              },
+              "filename": {
+                "maxLength": 256,
+                "minLength": 1,
+                "not": {
+                  "pattern": "[\\r\\n]"
+                },
+                "type": "string"
+              },
+              "sha256": {
+                "description": "A SHA-256 digest as 64 lower-case hex characters.",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+                "type": "string"
+              },
+              "size": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": ["blobId", "filename", "contentType", "size", "sha256"],
+            "type": "object"
+          },
+          "draftyak.entities.DraftAuthor": {
+            "additionalProperties": false,
+            "description": "Who wrote a revision: the owner (a user id), the hub's AI (an AI run id), an agent (a grant or agent token id) or a plugin (a plugin instance id).",
+            "properties": {
+              "id": {
+                "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                "maxLength": 26,
+                "minLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "type": "string"
+              },
+              "kind": {
+                "enum": ["owner", "ai", "agent", "plugin"],
+                "type": "string"
+              }
+            },
+            "required": ["kind", "id"],
+            "type": "object"
+          },
+          "draftyak.entities.DraftContent": {
+            "description": "What a revision says and to whom, in its account's channel.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/draftyak.inbox-api.ReplyDraftResult/$defs/draftyak.entities.ChatDraftContent"
+              },
+              {
+                "$ref": "#/components/schemas/draftyak.inbox-api.ReplyDraftResult/$defs/draftyak.entities.EmailDraftContent"
+              }
+            ]
+          },
+          "draftyak.entities.DraftRevision": {
+            "additionalProperties": false,
+            "description": "An immutable revision: its content, contentSha256 the SHA-256 of the JCS of that content, and the flags computed against it.",
+            "properties": {
+              "author": {
+                "$ref": "#/components/schemas/draftyak.inbox-api.ReplyDraftResult/$defs/draftyak.entities.DraftAuthor"
+              },
+              "content": {
+                "$ref": "#/components/schemas/draftyak.inbox-api.ReplyDraftResult/$defs/draftyak.entities.DraftContent"
+              },
+              "contentSha256": {
+                "description": "A SHA-256 digest as 64 lower-case hex characters.",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+                "type": "string"
+              },
+              "createdAt": {
+                "description": "An instant as UTC milliseconds since the epoch, a safe integer.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "draftId": {
+                "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                "maxLength": 26,
+                "minLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "type": "string"
+              },
+              "flags": {
+                "description": "A revision's flags, in any order; flagsHash sorts them.",
+                "items": {
+                  "$ref": "#/components/schemas/draftyak.inbox-api.ReplyDraftResult/$defs/draftyak.flags.Flag"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              "rev": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "draftId",
+              "rev",
+              "author",
+              "content",
+              "contentSha256",
+              "flags",
+              "createdAt"
+            ],
+            "type": "object"
+          },
+          "draftyak.entities.DraftState": {
+            "description": "sent and discarded drafts take no new revisions.",
+            "enum": ["open", "sent", "discarded"],
+            "type": "string"
+          },
+          "draftyak.entities.EmailAddress": {
+            "description": "An address as the hub normalizes it: a dot-atom local part as given, without spaces, quotes or invisible characters, and a lower-case DNS domain with IDN labels as A-labels.",
+            "maxLength": 254,
+            "not": {
+              "pattern": "\\n"
+            },
+            "pattern": "^[-A-Za-z0-9!#$%&'*+/=?^_`{|}~\\u00a1-\\u00ac\\u00ae-\\u034e\\u0350-\\u05ff\\u0606-\\u061b\\u061d-\\u06dc\\u06de-\\u070e\\u0710-\\u088f\\u0892-\\u08e1\\u08e3-\\u115e\\u1161-\\u167f\\u1681-\\u17b3\\u17b6-\\u180a\\u1810-\\u1fff\\u2010-\\u2027\\u2030-\\u205e\\u2070-\\u27ff\\u2801-\\u2fff\\u3001-\\u3163\\u3165-\\ud7ff\\uf900-\\ufdcf\\ufdf0-\\ufdff\\ufe10-\\ufefe\\uff00-\\uff9f\\uffa1-\\uffef]+(?:[.][-A-Za-z0-9!#$%&'*+/=?^_`{|}~\\u00a1-\\u00ac\\u00ae-\\u034e\\u0350-\\u05ff\\u0606-\\u061b\\u061d-\\u06dc\\u06de-\\u070e\\u0710-\\u088f\\u0892-\\u08e1\\u08e3-\\u115e\\u1161-\\u167f\\u1681-\\u17b3\\u17b6-\\u180a\\u1810-\\u1fff\\u2010-\\u2027\\u2030-\\u205e\\u2070-\\u27ff\\u2801-\\u2fff\\u3001-\\u3163\\u3165-\\ud7ff\\uf900-\\ufdcf\\ufdf0-\\ufdff\\ufe10-\\ufefe\\uff00-\\uff9f\\uffa1-\\uffef]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$(?![\\s\\S])",
+            "type": "string"
+          },
+          "draftyak.entities.EmailDraftContent": {
+            "additionalProperties": false,
+            "description": "The recipients, subject, body and attachments of an email draft, at most 100 of each list. For a reply the hub fills to and cc from the thread, and adds threading when it freezes a snapshot.",
+            "properties": {
+              "attachments": {
+                "items": {
+                  "$ref": "#/components/schemas/draftyak.inbox-api.ReplyDraftResult/$defs/draftyak.entities.DraftAttachment"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              "bcc": {
+                "items": {
+                  "$ref": "#/components/schemas/draftyak.inbox-api.ReplyDraftResult/$defs/draftyak.entities.EmailAddress"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              "body": {
+                "description": "In NFC with LF line ends: the hub turns CR LF and a lone CR into LF and normalizes to NFC before it stores a revision.",
+                "maxLength": 100000,
+                "not": {
+                  "pattern": "\\r"
+                },
+                "type": "string"
+              },
+              "cc": {
+                "items": {
+                  "$ref": "#/components/schemas/draftyak.inbox-api.ReplyDraftResult/$defs/draftyak.entities.EmailAddress"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              "channel": {
+                "const": "email",
+                "type": "string"
+              },
+              "subject": {
+                "maxLength": 2000,
+                "not": {
+                  "pattern": "[\\r\\n]"
+                },
+                "type": "string"
+              },
+              "to": {
+                "items": {
+                  "$ref": "#/components/schemas/draftyak.inbox-api.ReplyDraftResult/$defs/draftyak.entities.EmailAddress"
+                },
+                "maxItems": 100,
+                "type": "array"
+              }
+            },
+            "required": ["channel", "to", "cc", "bcc", "subject", "body", "attachments"],
+            "type": "object"
+          },
+          "draftyak.flags.Flag": {
+            "description": "A flag on a draft revision: its code, the code's severity, and an optional detail (1 to 1,000 Unicode scalar values) that the composer and the approval window show as data.",
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "NEW_RECIPIENT",
+                      "RECIPIENT_ADDED_BY_AGENT",
+                      "REPLY_TO_REDIRECT",
+                      "AGENT_AUTHORED",
+                      "DMARC_FAIL",
+                      "EXTERNAL_LINK",
+                      "AGENT_INSERTED_CONTACT",
+                      "ATTACHMENT_ADDED_BY_AGENT",
+                      "INVISIBLE_CHARS",
+                      "MASS_MENTION",
+                      "CROSS_THREAD_DATA",
+                      "SECRET_PATTERN",
+                      "TOOL_DATA_IN_BODY"
+                    ],
+                    "type": "string"
+                  },
+                  "detail": {
+                    "maxLength": 1000,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "severity": {
+                    "const": "ack",
+                    "type": "string"
+                  }
+                },
+                "required": ["code", "severity"],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "enum": ["TOOL_CONTEXT_USED"],
+                    "type": "string"
+                  },
+                  "detail": {
+                    "maxLength": 1000,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "severity": {
+                    "const": "info",
+                    "type": "string"
+                  }
+                },
+                "required": ["code", "severity"],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "enum": ["SUSPECTED_INSTRUCTIONS", "TOOL_INSTRUCTIONS"],
+                    "type": "string"
+                  },
+                  "detail": {
+                    "maxLength": 1000,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "severity": {
+                    "const": "advisory",
+                    "type": "string"
+                  }
+                },
+                "required": ["code", "severity"],
+                "type": "object"
+              }
+            ]
+          },
+          "draftyak.normalized-change.MediaType": {
+            "description": "A lower-case type/subtype without parameters, such as image/png.",
+            "maxLength": 255,
+            "minLength": 3,
+            "not": {
+              "pattern": "\\n"
+            },
+            "pattern": "^[a-z0-9!#$&^_.+-]+[/][a-z0-9!#$&^_.+-]+$(?![\\s\\S])",
+            "type": "string"
+          },
+          "draftyak.normalized-change.ProviderId": {
+            "description": "A provider's own id, opaque to the hub: visible ASCII, no spaces.",
+            "maxLength": 256,
+            "minLength": 1,
+            "not": {
+              "pattern": "\\n"
+            },
+            "pattern": "^[!-~]+$(?![\\s\\S])",
+            "type": "string"
+          }
+        },
+        "description": "created: current is a new, empty reply. existing: an open draft answers this message already, so nothing was added. refused: the message doesn't say clearly whom to answer, and reason says why.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "current": {
+                "$ref": "#/components/schemas/draftyak.inbox-api.ReplyDraftResult/$defs/draftyak.draft-read.CurrentDraft"
+              },
+              "outcome": {
+                "enum": ["created", "existing"],
+                "type": "string"
+              }
+            },
+            "required": ["outcome", "current"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "outcome": {
+                "const": "refused",
+                "type": "string"
+              },
+              "reason": {
+                "enum": [
+                  "INVALID_INPUT",
+                  "AMBIGUOUS_FROM",
+                  "AMBIGUOUS_REPLY_TO",
+                  "NO_RECIPIENTS",
+                  "RECIPIENT_LIMIT"
+                ],
+                "type": "string"
+              }
+            },
+            "required": ["outcome", "reason"],
+            "type": "object"
+          }
+        ]
+      },
       "draftyak.native.AccountPage": {
         "$defs": {
           "draftyak.entities.Account": {
@@ -4844,6 +5802,135 @@
         "x-draftyak-native-only": true
       }
     },
+    "/api/v1/drafts/{draftId}/discard": {
+      "post": {
+        "operationId": "discardDraft",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draftId",
+            "required": true,
+            "schema": {
+              "description": "A ULID: 26 upper-case Crockford base32 characters.",
+              "maxLength": 26,
+              "minLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/draftyak.inbox-api.DraftDiscardRequest"
+              },
+              "x-draftyak-max-bytes": 4096
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/draftyak.inbox-api.DraftDiscardResult"
+                },
+                "x-draftyak-max-bytes": 2162688
+              }
+            },
+            "description": "Outcome of the discard and the draft as the hub holds it now"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "INVALID_REQUEST"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["INVALID_REQUEST"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["FORBIDDEN"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["NOT_FOUND"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "UNAVAILABLE"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["UNAVAILABLE"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "x-draftyak-capability": "draft",
+        "x-draftyak-native-only": true
+      }
+    },
     "/api/v1/drafts/{draftId}/revisions": {
       "get": {
         "operationId": "pageDraftRevisions",
@@ -5214,6 +6301,135 @@
           }
         },
         "x-draftyak-capability": "read",
+        "x-draftyak-native-only": true
+      }
+    },
+    "/api/v1/messages/{messageId}/drafts": {
+      "post": {
+        "operationId": "startReplyDraft",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "messageId",
+            "required": true,
+            "schema": {
+              "description": "A ULID: 26 upper-case Crockford base32 characters.",
+              "maxLength": 26,
+              "minLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/draftyak.inbox-api.ReplyDraftRequest"
+              },
+              "x-draftyak-max-bytes": 4096
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/draftyak.inbox-api.ReplyDraftResult"
+                },
+                "x-draftyak-max-bytes": 2162688
+              }
+            },
+            "description": "The new or already open reply to a message, or why there is none"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "INVALID_REQUEST"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["INVALID_REQUEST"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["FORBIDDEN"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["NOT_FOUND"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "UNAVAILABLE"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["UNAVAILABLE"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "x-draftyak-capability": "draft",
         "x-draftyak-native-only": true
       }
     },

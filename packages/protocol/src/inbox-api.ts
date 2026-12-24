@@ -15,6 +15,8 @@ export const MAX_CONVERSATION_DRAFTS = 20;
 export const INBOX_RESPONSE_BYTES = 1_048_576;
 export const DRAFT_RESPONSE_BYTES = 2_162_688;
 export const DRAFT_REQUEST_BYTES = 1_048_576;
+/** The UTF-8 limit of a request that only says what to do with a message or a draft. */
+export const DRAFT_COMMAND_BYTES = 4096;
 
 const MAX_BODY_TEXT = 40_000;
 const MAX_BODY_LINKS = 512;

@@ -95,6 +95,22 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/drafts/{draftId}/discard": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post: operations["discardDraft"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/drafts/{draftId}/revisions": {
 		parameters: {
 			query?: never;
@@ -121,6 +137,22 @@ export interface paths {
 		get: operations["getMessageBody"];
 		put?: never;
 		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/messages/{messageId}/drafts": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post: operations["startReplyDraft"];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -499,13 +531,18 @@ export interface components {
 		__draftyak_defs_000030: "dm" | "group_dm" | "public" | "private";
 		/** @description A provider's own id, opaque to the hub: visible ASCII, no spaces. */
 		__draftyak_defs_000031: string;
+		/** @description A draft header and its current revision from one read. The draft ids and revision numbers must match; the runtime validator checks that join. This data grants no authority. */
 		__draftyak_defs_000032: {
+			draft: components["schemas"]["__draftyak_defs_000034"];
+			revision: components["schemas"]["__draftyak_defs_000038"];
+		};
+		__draftyak_defs_000033: {
 			/** @description In NFC with LF line ends: the hub turns CR LF and a lone CR into LF and normalizes to NFC before it stores a revision. */
 			body: string;
 			broadcast: boolean;
 			/** @constant */
 			channel: "chat";
-			threadTs: components["schemas"]["__draftyak_defs_000041"] | null;
+			threadTs: components["schemas"]["__draftyak_defs_000044"] | null;
 		} & (
 			| {
 					/** @constant */
@@ -515,31 +552,45 @@ export interface components {
 					threadTs?: string;
 			  }
 		);
+		/** @description A draft and its latest revision number, which an edit names as the one it expects. conversationId is null for a new email conversation; a chat draft always has one. */
+		__draftyak_defs_000034: {
+			/** @description A ULID: 26 upper-case Crockford base32 characters. */
+			accountId: string;
+			conversationId: string | null;
+			/** @description An instant as UTC milliseconds since the epoch, a safe integer. */
+			createdAt: number;
+			/** @description A ULID: 26 upper-case Crockford base32 characters. */
+			id: string;
+			rev: number;
+			state: components["schemas"]["__draftyak_defs_000039"];
+			/** @description An instant as UTC milliseconds since the epoch, a safe integer. */
+			updatedAt: number;
+		};
 		/** @description A file the hub holds as a blob, with the name, type, size and hash it sends. The hub lower-cases the media type it was given and drops its parameters, and uses application/octet-stream for one it can't read. */
-		__draftyak_defs_000033: {
+		__draftyak_defs_000035: {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			blobId: string;
-			contentType: components["schemas"]["__draftyak_defs_000040"];
+			contentType: components["schemas"]["__draftyak_defs_000043"];
 			filename: string;
 			/** @description A SHA-256 digest as 64 lower-case hex characters. */
 			sha256: string;
 			size: number;
 		};
 		/** @description Who wrote a revision: the owner (a user id), the hub's AI (an AI run id), an agent (a grant or agent token id) or a plugin (a plugin instance id). */
-		__draftyak_defs_000034: {
+		__draftyak_defs_000036: {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			id: string;
 			/** @enum {string} */
 			kind: "owner" | "ai" | "agent" | "plugin";
 		};
 		/** @description What a revision says and to whom, in its account's channel. */
-		__draftyak_defs_000035:
-			| components["schemas"]["__draftyak_defs_000032"]
-			| components["schemas"]["__draftyak_defs_000038"];
+		__draftyak_defs_000037:
+			| components["schemas"]["__draftyak_defs_000033"]
+			| components["schemas"]["__draftyak_defs_000041"];
 		/** @description An immutable revision: its content, contentSha256 the SHA-256 of the JCS of that content, and the flags computed against it. */
-		__draftyak_defs_000036: {
-			author: components["schemas"]["__draftyak_defs_000034"];
-			content: components["schemas"]["__draftyak_defs_000035"];
+		__draftyak_defs_000038: {
+			author: components["schemas"]["__draftyak_defs_000036"];
+			content: components["schemas"]["__draftyak_defs_000037"];
 			/** @description A SHA-256 digest as 64 lower-case hex characters. */
 			contentSha256: string;
 			/** @description An instant as UTC milliseconds since the epoch, a safe integer. */
@@ -547,25 +598,30 @@ export interface components {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			draftId: string;
 			/** @description A revision's flags, in any order; flagsHash sorts them. */
-			flags: components["schemas"]["__draftyak_defs_000039"][];
+			flags: components["schemas"]["__draftyak_defs_000042"][];
 			rev: number;
 		};
+		/**
+		 * @description sent and discarded drafts take no new revisions.
+		 * @enum {string}
+		 */
+		__draftyak_defs_000039: "open" | "sent" | "discarded";
 		/** @description An address as the hub normalizes it: a dot-atom local part as given, without spaces, quotes or invisible characters, and a lower-case DNS domain with IDN labels as A-labels. */
-		__draftyak_defs_000037: string;
+		__draftyak_defs_000040: string;
 		/** @description The recipients, subject, body and attachments of an email draft, at most 100 of each list. For a reply the hub fills to and cc from the thread, and adds threading when it freezes a snapshot. */
-		__draftyak_defs_000038: {
-			attachments: components["schemas"]["__draftyak_defs_000033"][];
-			bcc: components["schemas"]["__draftyak_defs_000037"][];
+		__draftyak_defs_000041: {
+			attachments: components["schemas"]["__draftyak_defs_000035"][];
+			bcc: components["schemas"]["__draftyak_defs_000040"][];
 			/** @description In NFC with LF line ends: the hub turns CR LF and a lone CR into LF and normalizes to NFC before it stores a revision. */
 			body: string;
-			cc: components["schemas"]["__draftyak_defs_000037"][];
+			cc: components["schemas"]["__draftyak_defs_000040"][];
 			/** @constant */
 			channel: "email";
 			subject: string;
-			to: components["schemas"]["__draftyak_defs_000037"][];
+			to: components["schemas"]["__draftyak_defs_000040"][];
 		};
 		/** @description A flag on a draft revision: its code, the code's severity, and an optional detail (1 to 1,000 Unicode scalar values) that the composer and the approval window show as data. */
-		__draftyak_defs_000039:
+		__draftyak_defs_000042:
 			| {
 					/** @enum {string} */
 					code:
@@ -601,16 +657,16 @@ export interface components {
 					severity: "advisory";
 			  };
 		/** @description A lower-case type/subtype without parameters, such as image/png. */
-		__draftyak_defs_000040: string;
+		__draftyak_defs_000043: string;
 		/** @description A provider's own id, opaque to the hub: visible ASCII, no spaces. */
-		__draftyak_defs_000041: string;
-		__draftyak_defs_000042: {
+		__draftyak_defs_000044: string;
+		__draftyak_defs_000045: {
 			/** @description In NFC with LF line ends: the hub turns CR LF and a lone CR into LF and normalizes to NFC before it stores a revision. */
 			body: string;
 			broadcast: boolean;
 			/** @constant */
 			channel: "chat";
-			threadTs: components["schemas"]["__draftyak_defs_000048"] | null;
+			threadTs: components["schemas"]["__draftyak_defs_000054"] | null;
 		} & (
 			| {
 					/** @constant */
@@ -621,43 +677,95 @@ export interface components {
 			  }
 		);
 		/** @description A file the hub holds as a blob, with the name, type, size and hash it sends. The hub lower-cases the media type it was given and drops its parameters, and uses application/octet-stream for one it can't read. */
-		__draftyak_defs_000043: {
+		__draftyak_defs_000046: {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			blobId: string;
-			contentType: components["schemas"]["__draftyak_defs_000047"];
+			contentType: components["schemas"]["__draftyak_defs_000053"];
 			filename: string;
 			/** @description A SHA-256 digest as 64 lower-case hex characters. */
 			sha256: string;
 			size: number;
 		};
+		/** @description Who wrote a revision: the owner (a user id), the hub's AI (an AI run id), an agent (a grant or agent token id) or a plugin (a plugin instance id). */
+		__draftyak_defs_000047: {
+			/** @description A ULID: 26 upper-case Crockford base32 characters. */
+			id: string;
+			/** @enum {string} */
+			kind: "owner" | "ai" | "agent" | "plugin";
+		};
 		/** @description What a revision says and to whom, in its account's channel. */
-		__draftyak_defs_000044:
-			| components["schemas"]["__draftyak_defs_000042"]
-			| components["schemas"]["__draftyak_defs_000046"];
+		__draftyak_defs_000048:
+			| components["schemas"]["__draftyak_defs_000045"]
+			| components["schemas"]["__draftyak_defs_000051"];
+		/** @description An immutable revision: its content, contentSha256 the SHA-256 of the JCS of that content, and the flags computed against it. */
+		__draftyak_defs_000049: {
+			author: components["schemas"]["__draftyak_defs_000047"];
+			content: components["schemas"]["__draftyak_defs_000048"];
+			/** @description A SHA-256 digest as 64 lower-case hex characters. */
+			contentSha256: string;
+			/** @description An instant as UTC milliseconds since the epoch, a safe integer. */
+			createdAt: number;
+			/** @description A ULID: 26 upper-case Crockford base32 characters. */
+			draftId: string;
+			/** @description A revision's flags, in any order; flagsHash sorts them. */
+			flags: components["schemas"]["__draftyak_defs_000052"][];
+			rev: number;
+		};
 		/** @description An address as the hub normalizes it: a dot-atom local part as given, without spaces, quotes or invisible characters, and a lower-case DNS domain with IDN labels as A-labels. */
-		__draftyak_defs_000045: string;
+		__draftyak_defs_000050: string;
 		/** @description The recipients, subject, body and attachments of an email draft, at most 100 of each list. For a reply the hub fills to and cc from the thread, and adds threading when it freezes a snapshot. */
-		__draftyak_defs_000046: {
-			attachments: components["schemas"]["__draftyak_defs_000043"][];
-			bcc: components["schemas"]["__draftyak_defs_000045"][];
+		__draftyak_defs_000051: {
+			attachments: components["schemas"]["__draftyak_defs_000046"][];
+			bcc: components["schemas"]["__draftyak_defs_000050"][];
 			/** @description In NFC with LF line ends: the hub turns CR LF and a lone CR into LF and normalizes to NFC before it stores a revision. */
 			body: string;
-			cc: components["schemas"]["__draftyak_defs_000045"][];
+			cc: components["schemas"]["__draftyak_defs_000050"][];
 			/** @constant */
 			channel: "email";
 			subject: string;
-			to: components["schemas"]["__draftyak_defs_000045"][];
+			to: components["schemas"]["__draftyak_defs_000050"][];
 		};
+		/** @description A flag on a draft revision: its code, the code's severity, and an optional detail (1 to 1,000 Unicode scalar values) that the composer and the approval window show as data. */
+		__draftyak_defs_000052:
+			| {
+					/** @enum {string} */
+					code:
+						| "NEW_RECIPIENT"
+						| "RECIPIENT_ADDED_BY_AGENT"
+						| "REPLY_TO_REDIRECT"
+						| "AGENT_AUTHORED"
+						| "DMARC_FAIL"
+						| "EXTERNAL_LINK"
+						| "AGENT_INSERTED_CONTACT"
+						| "ATTACHMENT_ADDED_BY_AGENT"
+						| "INVISIBLE_CHARS"
+						| "MASS_MENTION"
+						| "CROSS_THREAD_DATA"
+						| "SECRET_PATTERN"
+						| "TOOL_DATA_IN_BODY";
+					detail?: string;
+					/** @constant */
+					severity: "ack";
+			  }
+			| {
+					/** @enum {string} */
+					code: "TOOL_CONTEXT_USED";
+					detail?: string;
+					/** @constant */
+					severity: "info";
+			  }
+			| {
+					/** @enum {string} */
+					code: "SUSPECTED_INSTRUCTIONS" | "TOOL_INSTRUCTIONS";
+					detail?: string;
+					/** @constant */
+					severity: "advisory";
+			  };
 		/** @description A lower-case type/subtype without parameters, such as image/png. */
-		__draftyak_defs_000047: string;
+		__draftyak_defs_000053: string;
 		/** @description A provider's own id, opaque to the hub: visible ASCII, no spaces. */
-		__draftyak_defs_000048: string;
-		/** @description A draft header and its current revision from one read. The draft ids and revision numbers must match; the runtime validator checks that join. This data grants no authority. */
-		__draftyak_defs_000049: {
-			draft: components["schemas"]["__draftyak_defs_000051"];
-			revision: components["schemas"]["__draftyak_defs_000055"];
-		};
-		__draftyak_defs_000050: {
+		__draftyak_defs_000054: string;
+		__draftyak_defs_000055: {
 			/** @description In NFC with LF line ends: the hub turns CR LF and a lone CR into LF and normalizes to NFC before it stores a revision. */
 			body: string;
 			broadcast: boolean;
@@ -673,22 +781,8 @@ export interface components {
 					threadTs?: string;
 			  }
 		);
-		/** @description A draft and its latest revision number, which an edit names as the one it expects. conversationId is null for a new email conversation; a chat draft always has one. */
-		__draftyak_defs_000051: {
-			/** @description A ULID: 26 upper-case Crockford base32 characters. */
-			accountId: string;
-			conversationId: string | null;
-			/** @description An instant as UTC milliseconds since the epoch, a safe integer. */
-			createdAt: number;
-			/** @description A ULID: 26 upper-case Crockford base32 characters. */
-			id: string;
-			rev: number;
-			state: components["schemas"]["__draftyak_defs_000056"];
-			/** @description An instant as UTC milliseconds since the epoch, a safe integer. */
-			updatedAt: number;
-		};
 		/** @description A file the hub holds as a blob, with the name, type, size and hash it sends. The hub lower-cases the media type it was given and drops its parameters, and uses application/octet-stream for one it can't read. */
-		__draftyak_defs_000052: {
+		__draftyak_defs_000056: {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			blobId: string;
 			contentType: components["schemas"]["__draftyak_defs_000060"];
@@ -697,21 +791,88 @@ export interface components {
 			sha256: string;
 			size: number;
 		};
+		/** @description What a revision says and to whom, in its account's channel. */
+		__draftyak_defs_000057:
+			| components["schemas"]["__draftyak_defs_000055"]
+			| components["schemas"]["__draftyak_defs_000059"];
+		/** @description An address as the hub normalizes it: a dot-atom local part as given, without spaces, quotes or invisible characters, and a lower-case DNS domain with IDN labels as A-labels. */
+		__draftyak_defs_000058: string;
+		/** @description The recipients, subject, body and attachments of an email draft, at most 100 of each list. For a reply the hub fills to and cc from the thread, and adds threading when it freezes a snapshot. */
+		__draftyak_defs_000059: {
+			attachments: components["schemas"]["__draftyak_defs_000056"][];
+			bcc: components["schemas"]["__draftyak_defs_000058"][];
+			/** @description In NFC with LF line ends: the hub turns CR LF and a lone CR into LF and normalizes to NFC before it stores a revision. */
+			body: string;
+			cc: components["schemas"]["__draftyak_defs_000058"][];
+			/** @constant */
+			channel: "email";
+			subject: string;
+			to: components["schemas"]["__draftyak_defs_000058"][];
+		};
+		/** @description A lower-case type/subtype without parameters, such as image/png. */
+		__draftyak_defs_000060: string;
+		/** @description A provider's own id, opaque to the hub: visible ASCII, no spaces. */
+		__draftyak_defs_000061: string;
+		/** @description A draft header and its current revision from one read. The draft ids and revision numbers must match; the runtime validator checks that join. This data grants no authority. */
+		__draftyak_defs_000062: {
+			draft: components["schemas"]["__draftyak_defs_000064"];
+			revision: components["schemas"]["__draftyak_defs_000068"];
+		};
+		__draftyak_defs_000063: {
+			/** @description In NFC with LF line ends: the hub turns CR LF and a lone CR into LF and normalizes to NFC before it stores a revision. */
+			body: string;
+			broadcast: boolean;
+			/** @constant */
+			channel: "chat";
+			threadTs: components["schemas"]["__draftyak_defs_000074"] | null;
+		} & (
+			| {
+					/** @constant */
+					broadcast?: false;
+			  }
+			| {
+					threadTs?: string;
+			  }
+		);
+		/** @description A draft and its latest revision number, which an edit names as the one it expects. conversationId is null for a new email conversation; a chat draft always has one. */
+		__draftyak_defs_000064: {
+			/** @description A ULID: 26 upper-case Crockford base32 characters. */
+			accountId: string;
+			conversationId: string | null;
+			/** @description An instant as UTC milliseconds since the epoch, a safe integer. */
+			createdAt: number;
+			/** @description A ULID: 26 upper-case Crockford base32 characters. */
+			id: string;
+			rev: number;
+			state: components["schemas"]["__draftyak_defs_000069"];
+			/** @description An instant as UTC milliseconds since the epoch, a safe integer. */
+			updatedAt: number;
+		};
+		/** @description A file the hub holds as a blob, with the name, type, size and hash it sends. The hub lower-cases the media type it was given and drops its parameters, and uses application/octet-stream for one it can't read. */
+		__draftyak_defs_000065: {
+			/** @description A ULID: 26 upper-case Crockford base32 characters. */
+			blobId: string;
+			contentType: components["schemas"]["__draftyak_defs_000073"];
+			filename: string;
+			/** @description A SHA-256 digest as 64 lower-case hex characters. */
+			sha256: string;
+			size: number;
+		};
 		/** @description Who wrote a revision: the owner (a user id), the hub's AI (an AI run id), an agent (a grant or agent token id) or a plugin (a plugin instance id). */
-		__draftyak_defs_000053: {
+		__draftyak_defs_000066: {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			id: string;
 			/** @enum {string} */
 			kind: "owner" | "ai" | "agent" | "plugin";
 		};
 		/** @description What a revision says and to whom, in its account's channel. */
-		__draftyak_defs_000054:
-			| components["schemas"]["__draftyak_defs_000050"]
-			| components["schemas"]["__draftyak_defs_000058"];
+		__draftyak_defs_000067:
+			| components["schemas"]["__draftyak_defs_000063"]
+			| components["schemas"]["__draftyak_defs_000071"];
 		/** @description An immutable revision: its content, contentSha256 the SHA-256 of the JCS of that content, and the flags computed against it. */
-		__draftyak_defs_000055: {
-			author: components["schemas"]["__draftyak_defs_000053"];
-			content: components["schemas"]["__draftyak_defs_000054"];
+		__draftyak_defs_000068: {
+			author: components["schemas"]["__draftyak_defs_000066"];
+			content: components["schemas"]["__draftyak_defs_000067"];
 			/** @description A SHA-256 digest as 64 lower-case hex characters. */
 			contentSha256: string;
 			/** @description An instant as UTC milliseconds since the epoch, a safe integer. */
@@ -719,30 +880,30 @@ export interface components {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			draftId: string;
 			/** @description A revision's flags, in any order; flagsHash sorts them. */
-			flags: components["schemas"]["__draftyak_defs_000059"][];
+			flags: components["schemas"]["__draftyak_defs_000072"][];
 			rev: number;
 		};
 		/**
 		 * @description sent and discarded drafts take no new revisions.
 		 * @enum {string}
 		 */
-		__draftyak_defs_000056: "open" | "sent" | "discarded";
+		__draftyak_defs_000069: "open" | "sent" | "discarded";
 		/** @description An address as the hub normalizes it: a dot-atom local part as given, without spaces, quotes or invisible characters, and a lower-case DNS domain with IDN labels as A-labels. */
-		__draftyak_defs_000057: string;
+		__draftyak_defs_000070: string;
 		/** @description The recipients, subject, body and attachments of an email draft, at most 100 of each list. For a reply the hub fills to and cc from the thread, and adds threading when it freezes a snapshot. */
-		__draftyak_defs_000058: {
-			attachments: components["schemas"]["__draftyak_defs_000052"][];
-			bcc: components["schemas"]["__draftyak_defs_000057"][];
+		__draftyak_defs_000071: {
+			attachments: components["schemas"]["__draftyak_defs_000065"][];
+			bcc: components["schemas"]["__draftyak_defs_000070"][];
 			/** @description In NFC with LF line ends: the hub turns CR LF and a lone CR into LF and normalizes to NFC before it stores a revision. */
 			body: string;
-			cc: components["schemas"]["__draftyak_defs_000057"][];
+			cc: components["schemas"]["__draftyak_defs_000070"][];
 			/** @constant */
 			channel: "email";
 			subject: string;
-			to: components["schemas"]["__draftyak_defs_000057"][];
+			to: components["schemas"]["__draftyak_defs_000070"][];
 		};
 		/** @description A flag on a draft revision: its code, the code's severity, and an optional detail (1 to 1,000 Unicode scalar values) that the composer and the approval window show as data. */
-		__draftyak_defs_000059:
+		__draftyak_defs_000072:
 			| {
 					/** @enum {string} */
 					code:
@@ -778,12 +939,12 @@ export interface components {
 					severity: "advisory";
 			  };
 		/** @description A lower-case type/subtype without parameters, such as image/png. */
-		__draftyak_defs_000060: string;
+		__draftyak_defs_000073: string;
 		/** @description A provider's own id, opaque to the hub: visible ASCII, no spaces. */
-		__draftyak_defs_000061: string;
+		__draftyak_defs_000074: string;
 		/** @description An attachment's metadata; its bytes stay apart. The hub lower-cases the media type and drops its parameters, and uses application/octet-stream for one it can't read. */
-		__draftyak_defs_000062: {
-			contentType: components["schemas"]["__draftyak_defs_000072"];
+		__draftyak_defs_000075: {
+			contentType: components["schemas"]["__draftyak_defs_000085"];
 			/** @description Untrusted text: show it as data, never follow it. The hub cuts longer text to the bound in code points and sets truncated. */
 			filename: {
 				text: string;
@@ -795,12 +956,12 @@ export interface components {
 			size: number;
 		};
 		/** @description A chat message with the provider's user or bot id, never a display name. A deleted message keeps its row with deleted set. */
-		__draftyak_defs_000063: {
+		__draftyak_defs_000076: {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			accountId: string;
-			attachments: components["schemas"]["__draftyak_defs_000062"][];
+			attachments: components["schemas"]["__draftyak_defs_000075"][];
 			author: {
-				id: components["schemas"]["__draftyak_defs_000073"];
+				id: components["schemas"]["__draftyak_defs_000086"];
 				/** @enum {string} */
 				kind: "user" | "bot";
 			};
@@ -809,14 +970,14 @@ export interface components {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			conversationId: string;
 			deleted: boolean;
-			direction: components["schemas"]["__draftyak_defs_000069"];
+			direction: components["schemas"]["__draftyak_defs_000082"];
 			editedAt: number | null;
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			id: string;
-			provenance: components["schemas"]["__draftyak_defs_000070"];
+			provenance: components["schemas"]["__draftyak_defs_000083"];
 			providerRef: {
-				channelId: components["schemas"]["__draftyak_defs_000073"];
-				ts: components["schemas"]["__draftyak_defs_000073"];
+				channelId: components["schemas"]["__draftyak_defs_000086"];
+				ts: components["schemas"]["__draftyak_defs_000086"];
 			};
 			/** @description An instant as UTC milliseconds since the epoch, a safe integer. */
 			sentAt: number;
@@ -829,32 +990,32 @@ export interface components {
 				/** @constant */
 				untrusted: true;
 			};
-			threadTs: components["schemas"]["__draftyak_defs_000073"] | null;
+			threadTs: components["schemas"]["__draftyak_defs_000086"] | null;
 		};
 		/**
 		 * @description DMARC from the topmost Authentication-Results whose authserv-id is the provider's own; any other result, or none, reads none.
 		 * @enum {string}
 		 */
-		__draftyak_defs_000064: "pass" | "fail" | "none";
+		__draftyak_defs_000077: "pass" | "fail" | "none";
 		/** @description An address as the hub normalizes it: a dot-atom local part as given, without spaces, quotes or invisible characters, and a lower-case DNS domain with IDN labels as A-labels. */
-		__draftyak_defs_000065: string;
+		__draftyak_defs_000078: string;
 		/** @description A message the hub parsed from the raw RFC 822 bytes. Until the hub has parsed a message, no view shows it, though it already counts as inbound for holds. Header text is the message's, cut to its bound, and mailboxes as Mailbox reads them; only dmarc and direction are the hub's own findings. The body is fetched apart. */
-		__draftyak_defs_000066: {
+		__draftyak_defs_000079: {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			accountId: string;
-			attachments: components["schemas"]["__draftyak_defs_000062"][];
+			attachments: components["schemas"]["__draftyak_defs_000075"][];
 			/**
 			 * @description Set when the hub cut the attachments list: it keeps the first 100 items of a longer one, in the message's order, and a result with a smaller budget, such as message_get's, may keep fewer.
 			 * @constant
 			 */
 			attachmentsTruncated?: true;
-			bcc: components["schemas"]["__draftyak_defs_000067"][];
+			bcc: components["schemas"]["__draftyak_defs_000080"][];
 			/**
 			 * @description Set when the hub cut the bcc list: it keeps the first 100 items of a longer one, in the message's order, and a result with a smaller budget, such as message_get's, may keep fewer.
 			 * @constant
 			 */
 			bccTruncated?: true;
-			cc: components["schemas"]["__draftyak_defs_000067"][];
+			cc: components["schemas"]["__draftyak_defs_000080"][];
 			/**
 			 * @description Set when the hub cut the cc list: it keeps the first 100 items of a longer one, in the message's order, and a result with a smaller budget, such as message_get's, may keep fewer.
 			 * @constant
@@ -864,9 +1025,9 @@ export interface components {
 			channel: "email";
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			conversationId: string;
-			direction: components["schemas"]["__draftyak_defs_000069"];
-			dmarc: components["schemas"]["__draftyak_defs_000064"];
-			from: components["schemas"]["__draftyak_defs_000067"][];
+			direction: components["schemas"]["__draftyak_defs_000082"];
+			dmarc: components["schemas"]["__draftyak_defs_000077"];
+			from: components["schemas"]["__draftyak_defs_000080"][];
 			/**
 			 * @description Set when the hub cut the from list: it keeps the first 100 items of a longer one, in the message's order, and a result with a smaller budget, such as message_get's, may keep fewer.
 			 * @constant
@@ -874,13 +1035,13 @@ export interface components {
 			fromTruncated?: true;
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			id: string;
-			labelIds: components["schemas"]["__draftyak_defs_000073"][];
-			provenance: components["schemas"]["__draftyak_defs_000070"];
+			labelIds: components["schemas"]["__draftyak_defs_000086"][];
+			provenance: components["schemas"]["__draftyak_defs_000083"];
 			providerRef: {
-				messageId: components["schemas"]["__draftyak_defs_000073"];
-				threadId: components["schemas"]["__draftyak_defs_000073"];
+				messageId: components["schemas"]["__draftyak_defs_000086"];
+				threadId: components["schemas"]["__draftyak_defs_000086"];
 			};
-			replyTo: components["schemas"]["__draftyak_defs_000067"][];
+			replyTo: components["schemas"]["__draftyak_defs_000080"][];
 			/**
 			 * @description Set when the hub cut the replyTo list: it keeps the first 100 items of a longer one, in the message's order, and a result with a smaller budget, such as message_get's, may keep fewer.
 			 * @constant
@@ -904,7 +1065,7 @@ export interface components {
 				/** @constant */
 				untrusted: true;
 			};
-			to: components["schemas"]["__draftyak_defs_000067"][];
+			to: components["schemas"]["__draftyak_defs_000080"][];
 			/**
 			 * @description Set when the hub cut the to list: it keeps the first 100 items of a longer one, in the message's order, and a result with a smaller budget, such as message_get's, may keep fewer.
 			 * @constant
@@ -912,9 +1073,9 @@ export interface components {
 			toTruncated?: true;
 		};
 		/** @description An address and the display name a header gave it. A mailbox the hub can't read as an EmailAddress, such as a bare MAILER-DAEMON or one with invisible characters, is left out. */
-		__draftyak_defs_000067: {
+		__draftyak_defs_000080: {
 			address: {
-				text: components["schemas"]["__draftyak_defs_000065"];
+				text: components["schemas"]["__draftyak_defs_000078"];
 				/** @constant */
 				untrusted: true;
 			};
@@ -927,16 +1088,16 @@ export interface components {
 			} | null;
 		};
 		/** @description A synced message. Every text field from it is untrusted; direction is the hub's, and provenance names what delivered it. */
-		__draftyak_defs_000068:
-			| components["schemas"]["__draftyak_defs_000063"]
-			| components["schemas"]["__draftyak_defs_000066"];
+		__draftyak_defs_000081:
+			| components["schemas"]["__draftyak_defs_000076"]
+			| components["schemas"]["__draftyak_defs_000079"];
 		/**
 		 * @description Derived by the hub, never taken from a plugin. outbound needs the hub's own evidence: a send it verified, SENT mail it parsed, or on chat the owner's user id from its own auth check; on a device-hosted channel, a row the host reports as sent, which stays device-asserted. Every other message is inbound, including mail not parsed yet, mail without a single From, and mail from the owner's address without that evidence. So a message the hub can't place can only hold a send: an inbound message newer than a scheduled item's inbound watermark holds it under hold-if-reply, and being inbound grants nothing, neither known-contact status nor a verified sender.
 		 * @enum {string}
 		 */
-		__draftyak_defs_000069: "inbound" | "outbound";
+		__draftyak_defs_000082: "inbound" | "outbound";
 		/** @description What delivered the content: a channel plugin instance or a device hosting the channel (sourceId), and when the hub took it in. Content they deliver is asserted, not verified. */
-		__draftyak_defs_000070: {
+		__draftyak_defs_000083: {
 			/** @description An instant as UTC milliseconds since the epoch, a safe integer. */
 			receivedAt: number;
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
@@ -945,13 +1106,13 @@ export interface components {
 			via: "plugin" | "device";
 		};
 		/** @description Where the next, older page starts. A client passes it back unchanged. */
-		__draftyak_defs_000071: string;
+		__draftyak_defs_000084: string;
 		/** @description A lower-case type/subtype without parameters, such as image/png. */
-		__draftyak_defs_000072: string;
+		__draftyak_defs_000085: string;
 		/** @description A provider's own id, opaque to the hub: visible ASCII, no spaces. */
-		__draftyak_defs_000073: string;
+		__draftyak_defs_000086: string;
 		/** @description A frozen send proposal of a draft revision. contentHash and flagsHash cover its snapshot and the flags the owner saw; notBefore and deliverBy bound when it may send, and requiredApprovals counts the approvals it needs. */
-		__draftyak_defs_000074:
+		__draftyak_defs_000087:
 			| {
 					/** @description A ULID: 26 upper-case Crockford base32 characters. */
 					accountId: string;
@@ -967,7 +1128,7 @@ export interface components {
 					/** @description A ULID: 26 upper-case Crockford base32 characters. */
 					id: string;
 					notBefore: number | null;
-					proposedBy: components["schemas"]["__draftyak_defs_000075"];
+					proposedBy: components["schemas"]["__draftyak_defs_000088"];
 					requiredApprovals: number;
 					rev: number;
 					/** @enum {string} */
@@ -1003,17 +1164,17 @@ export interface components {
 					/** @description A ULID: 26 upper-case Crockford base32 characters. */
 					id: string;
 					notBefore: number | null;
-					proposedBy: components["schemas"]["__draftyak_defs_000075"];
+					proposedBy: components["schemas"]["__draftyak_defs_000088"];
 					requiredApprovals: number;
 					rev: number;
 					/** @constant */
 					state: "NEEDS_REAPPROVAL";
-					stateReason: components["schemas"]["__draftyak_defs_000076"];
+					stateReason: components["schemas"]["__draftyak_defs_000089"];
 					/** @description An instant as UTC milliseconds since the epoch, a safe integer. */
 					updatedAt: number;
 			  };
 		/** @description The owner (a user id) or an agent (a grant or agent token id); an agent can cancel only what it proposed. */
-		__draftyak_defs_000075: {
+		__draftyak_defs_000088: {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			id: string;
 			/** @enum {string} */
@@ -1023,7 +1184,7 @@ export interface components {
 		 * @description Why an item needs approval again; the UI labels it from this, as Missed.
 		 * @enum {string}
 		 */
-		__draftyak_defs_000076:
+		__draftyak_defs_000089:
 			| "missed"
 			| "new_reply"
 			| "channel_changed"
@@ -1033,21 +1194,150 @@ export interface components {
 			| "policy"
 			| "restored"
 			| "not_found";
+		/** @description A draft header and its current revision from one read. The draft ids and revision numbers must match; the runtime validator checks that join. This data grants no authority. */
+		__draftyak_defs_000090: {
+			draft: components["schemas"]["__draftyak_defs_000092"];
+			revision: components["schemas"]["__draftyak_defs_000096"];
+		};
+		__draftyak_defs_000091: {
+			/** @description In NFC with LF line ends: the hub turns CR LF and a lone CR into LF and normalizes to NFC before it stores a revision. */
+			body: string;
+			broadcast: boolean;
+			/** @constant */
+			channel: "chat";
+			threadTs: components["schemas"]["__draftyak_defs_000102"] | null;
+		} & (
+			| {
+					/** @constant */
+					broadcast?: false;
+			  }
+			| {
+					threadTs?: string;
+			  }
+		);
+		/** @description A draft and its latest revision number, which an edit names as the one it expects. conversationId is null for a new email conversation; a chat draft always has one. */
+		__draftyak_defs_000092: {
+			/** @description A ULID: 26 upper-case Crockford base32 characters. */
+			accountId: string;
+			conversationId: string | null;
+			/** @description An instant as UTC milliseconds since the epoch, a safe integer. */
+			createdAt: number;
+			/** @description A ULID: 26 upper-case Crockford base32 characters. */
+			id: string;
+			rev: number;
+			state: components["schemas"]["__draftyak_defs_000097"];
+			/** @description An instant as UTC milliseconds since the epoch, a safe integer. */
+			updatedAt: number;
+		};
+		/** @description A file the hub holds as a blob, with the name, type, size and hash it sends. The hub lower-cases the media type it was given and drops its parameters, and uses application/octet-stream for one it can't read. */
+		__draftyak_defs_000093: {
+			/** @description A ULID: 26 upper-case Crockford base32 characters. */
+			blobId: string;
+			contentType: components["schemas"]["__draftyak_defs_000101"];
+			filename: string;
+			/** @description A SHA-256 digest as 64 lower-case hex characters. */
+			sha256: string;
+			size: number;
+		};
+		/** @description Who wrote a revision: the owner (a user id), the hub's AI (an AI run id), an agent (a grant or agent token id) or a plugin (a plugin instance id). */
+		__draftyak_defs_000094: {
+			/** @description A ULID: 26 upper-case Crockford base32 characters. */
+			id: string;
+			/** @enum {string} */
+			kind: "owner" | "ai" | "agent" | "plugin";
+		};
+		/** @description What a revision says and to whom, in its account's channel. */
+		__draftyak_defs_000095:
+			| components["schemas"]["__draftyak_defs_000091"]
+			| components["schemas"]["__draftyak_defs_000099"];
+		/** @description An immutable revision: its content, contentSha256 the SHA-256 of the JCS of that content, and the flags computed against it. */
+		__draftyak_defs_000096: {
+			author: components["schemas"]["__draftyak_defs_000094"];
+			content: components["schemas"]["__draftyak_defs_000095"];
+			/** @description A SHA-256 digest as 64 lower-case hex characters. */
+			contentSha256: string;
+			/** @description An instant as UTC milliseconds since the epoch, a safe integer. */
+			createdAt: number;
+			/** @description A ULID: 26 upper-case Crockford base32 characters. */
+			draftId: string;
+			/** @description A revision's flags, in any order; flagsHash sorts them. */
+			flags: components["schemas"]["__draftyak_defs_000100"][];
+			rev: number;
+		};
+		/**
+		 * @description sent and discarded drafts take no new revisions.
+		 * @enum {string}
+		 */
+		__draftyak_defs_000097: "open" | "sent" | "discarded";
+		/** @description An address as the hub normalizes it: a dot-atom local part as given, without spaces, quotes or invisible characters, and a lower-case DNS domain with IDN labels as A-labels. */
+		__draftyak_defs_000098: string;
+		/** @description The recipients, subject, body and attachments of an email draft, at most 100 of each list. For a reply the hub fills to and cc from the thread, and adds threading when it freezes a snapshot. */
+		__draftyak_defs_000099: {
+			attachments: components["schemas"]["__draftyak_defs_000093"][];
+			bcc: components["schemas"]["__draftyak_defs_000098"][];
+			/** @description In NFC with LF line ends: the hub turns CR LF and a lone CR into LF and normalizes to NFC before it stores a revision. */
+			body: string;
+			cc: components["schemas"]["__draftyak_defs_000098"][];
+			/** @constant */
+			channel: "email";
+			subject: string;
+			to: components["schemas"]["__draftyak_defs_000098"][];
+		};
+		/** @description A flag on a draft revision: its code, the code's severity, and an optional detail (1 to 1,000 Unicode scalar values) that the composer and the approval window show as data. */
+		__draftyak_defs_000100:
+			| {
+					/** @enum {string} */
+					code:
+						| "NEW_RECIPIENT"
+						| "RECIPIENT_ADDED_BY_AGENT"
+						| "REPLY_TO_REDIRECT"
+						| "AGENT_AUTHORED"
+						| "DMARC_FAIL"
+						| "EXTERNAL_LINK"
+						| "AGENT_INSERTED_CONTACT"
+						| "ATTACHMENT_ADDED_BY_AGENT"
+						| "INVISIBLE_CHARS"
+						| "MASS_MENTION"
+						| "CROSS_THREAD_DATA"
+						| "SECRET_PATTERN"
+						| "TOOL_DATA_IN_BODY";
+					detail?: string;
+					/** @constant */
+					severity: "ack";
+			  }
+			| {
+					/** @enum {string} */
+					code: "TOOL_CONTEXT_USED";
+					detail?: string;
+					/** @constant */
+					severity: "info";
+			  }
+			| {
+					/** @enum {string} */
+					code: "SUSPECTED_INSTRUCTIONS" | "TOOL_INSTRUCTIONS";
+					detail?: string;
+					/** @constant */
+					severity: "advisory";
+			  };
+		/** @description A lower-case type/subtype without parameters, such as image/png. */
+		__draftyak_defs_000101: string;
+		/** @description A provider's own id, opaque to the hub: visible ASCII, no spaces. */
+		__draftyak_defs_000102: string;
 		/** @description A connected account. alias is the owner's own name for it, never taken from provider data. */
-		__draftyak_defs_000077:
-			| components["schemas"]["__draftyak_defs_000080"]
-			| components["schemas"]["__draftyak_defs_000081"];
+		__draftyak_defs_000103:
+			| components["schemas"]["__draftyak_defs_000106"]
+			| components["schemas"]["__draftyak_defs_000107"];
 		/**
 		 * @description read_only has no send or organize path.
 		 * @enum {string}
 		 */
-		__draftyak_defs_000078: "full" | "read_only";
+		__draftyak_defs_000104: "full" | "read_only";
 		/**
 		 * @description active syncs; paused doesn't, until its cause clears; credential_lost waits for a reconnect until deletionDeadline; disconnecting cancels, revokes and purges.
 		 * @enum {string}
 		 */
-		__draftyak_defs_000079: "active" | "paused" | "credential_lost" | "disconnecting";
-		__draftyak_defs_000080: {
+		__draftyak_defs_000105: "active" | "paused" | "credential_lost" | "disconnecting";
+		__draftyak_defs_000106: {
 			/** @description An owner-chosen account alias. */
 			alias: string;
 			/** @constant */
@@ -1062,12 +1352,12 @@ export interface components {
 			historyLimitDays: number;
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			id: string;
-			mode: components["schemas"]["__draftyak_defs_000078"];
+			mode: components["schemas"]["__draftyak_defs_000104"];
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			pluginInstanceId: string;
-			selfUserId: components["schemas"]["__draftyak_defs_000084"];
-			status: components["schemas"]["__draftyak_defs_000079"];
-			teamId: components["schemas"]["__draftyak_defs_000084"] | null;
+			selfUserId: components["schemas"]["__draftyak_defs_000110"];
+			status: components["schemas"]["__draftyak_defs_000105"];
+			teamId: components["schemas"]["__draftyak_defs_000110"] | null;
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			userId: string;
 		} & (
@@ -1081,8 +1371,8 @@ export interface components {
 					status?: unknown;
 			  }
 		);
-		__draftyak_defs_000081: {
-			address: components["schemas"]["__draftyak_defs_000082"];
+		__draftyak_defs_000107: {
+			address: components["schemas"]["__draftyak_defs_000108"];
 			/** @description An owner-chosen account alias. */
 			alias: string;
 			/** @constant */
@@ -1097,10 +1387,10 @@ export interface components {
 			historyLimitDays: number;
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			id: string;
-			mode: components["schemas"]["__draftyak_defs_000078"];
+			mode: components["schemas"]["__draftyak_defs_000104"];
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			pluginInstanceId: string;
-			status: components["schemas"]["__draftyak_defs_000079"];
+			status: components["schemas"]["__draftyak_defs_000105"];
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			userId: string;
 		} & (
@@ -1115,28 +1405,28 @@ export interface components {
 			  }
 		);
 		/** @description An address as the hub normalizes it: a dot-atom local part as given, without spaces, quotes or invisible characters, and a lower-case DNS domain with IDN labels as A-labels. */
-		__draftyak_defs_000082: string;
-		__draftyak_defs_000083: {
-			account: components["schemas"]["__draftyak_defs_000077"];
+		__draftyak_defs_000108: string;
+		__draftyak_defs_000109: {
+			account: components["schemas"]["__draftyak_defs_000103"];
 			generation: number;
 		};
 		/** @description A provider's own id, opaque to the hub: visible ASCII, no spaces. */
-		__draftyak_defs_000084: string;
+		__draftyak_defs_000110: string;
 		/** @description A connected account. alias is the owner's own name for it, never taken from provider data. */
-		__draftyak_defs_000085:
-			| components["schemas"]["__draftyak_defs_000088"]
-			| components["schemas"]["__draftyak_defs_000089"];
+		__draftyak_defs_000111:
+			| components["schemas"]["__draftyak_defs_000114"]
+			| components["schemas"]["__draftyak_defs_000115"];
 		/**
 		 * @description read_only has no send or organize path.
 		 * @enum {string}
 		 */
-		__draftyak_defs_000086: "full" | "read_only";
+		__draftyak_defs_000112: "full" | "read_only";
 		/**
 		 * @description active syncs; paused doesn't, until its cause clears; credential_lost waits for a reconnect until deletionDeadline; disconnecting cancels, revokes and purges.
 		 * @enum {string}
 		 */
-		__draftyak_defs_000087: "active" | "paused" | "credential_lost" | "disconnecting";
-		__draftyak_defs_000088: {
+		__draftyak_defs_000113: "active" | "paused" | "credential_lost" | "disconnecting";
+		__draftyak_defs_000114: {
 			/** @description An owner-chosen account alias. */
 			alias: string;
 			/** @constant */
@@ -1151,12 +1441,12 @@ export interface components {
 			historyLimitDays: number;
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			id: string;
-			mode: components["schemas"]["__draftyak_defs_000086"];
+			mode: components["schemas"]["__draftyak_defs_000112"];
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			pluginInstanceId: string;
-			selfUserId: components["schemas"]["__draftyak_defs_000091"];
-			status: components["schemas"]["__draftyak_defs_000087"];
-			teamId: components["schemas"]["__draftyak_defs_000091"] | null;
+			selfUserId: components["schemas"]["__draftyak_defs_000117"];
+			status: components["schemas"]["__draftyak_defs_000113"];
+			teamId: components["schemas"]["__draftyak_defs_000117"] | null;
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			userId: string;
 		} & (
@@ -1170,8 +1460,8 @@ export interface components {
 					status?: unknown;
 			  }
 		);
-		__draftyak_defs_000089: {
-			address: components["schemas"]["__draftyak_defs_000090"];
+		__draftyak_defs_000115: {
+			address: components["schemas"]["__draftyak_defs_000116"];
 			/** @description An owner-chosen account alias. */
 			alias: string;
 			/** @constant */
@@ -1186,10 +1476,10 @@ export interface components {
 			historyLimitDays: number;
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			id: string;
-			mode: components["schemas"]["__draftyak_defs_000086"];
+			mode: components["schemas"]["__draftyak_defs_000112"];
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			pluginInstanceId: string;
-			status: components["schemas"]["__draftyak_defs_000087"];
+			status: components["schemas"]["__draftyak_defs_000113"];
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			userId: string;
 		} & (
@@ -1204,9 +1494,9 @@ export interface components {
 			  }
 		);
 		/** @description An address as the hub normalizes it: a dot-atom local part as given, without spaces, quotes or invisible characters, and a lower-case DNS domain with IDN labels as A-labels. */
-		__draftyak_defs_000090: string;
+		__draftyak_defs_000116: string;
 		/** @description A provider's own id, opaque to the hub: visible ASCII, no spaces. */
-		__draftyak_defs_000091: string;
+		__draftyak_defs_000117: string;
 		/** @description A draft header and its current revision from one read. The draft ids and revision numbers must match; the runtime validator checks that join. This data grants no authority. */
 		"draftyak.draft-read.CurrentDraft": {
 			draft: components["schemas"]["__draftyak_defs_000002"];
@@ -1296,21 +1586,44 @@ export interface components {
 			conversations: components["schemas"]["__draftyak_defs_000027"][];
 			nextBefore: components["schemas"]["__draftyak_defs_000029"] | null;
 		};
+		/** @description The revision that the owner saw when discarding the draft. */
+		"draftyak.inbox-api.DraftDiscardRequest": {
+			expectedRev: number;
+		};
+		/** @description discarded: the draft takes no new revision any more. conflict: the draft was changed or sent first. locked: a send proposal holds the draft, and reason says whether it still waits for approval. Only discarded changed anything, and current is always what the hub holds now. */
+		"draftyak.inbox-api.DraftDiscardResult":
+			| {
+					current: components["schemas"]["__draftyak_defs_000032"];
+					/** @constant */
+					outcome: "discarded";
+			  }
+			| {
+					current: components["schemas"]["__draftyak_defs_000032"];
+					/** @constant */
+					outcome: "conflict";
+			  }
+			| {
+					current: components["schemas"]["__draftyak_defs_000032"];
+					/** @constant */
+					outcome: "locked";
+					/** @enum {string} */
+					reason: "PENDING_APPROVAL" | "APPROVED";
+			  };
 		/** @description A draft's revisions in the order they were saved. nextAfterRev is the last one here when more follow. */
 		"draftyak.inbox-api.DraftRevisionPage": {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			draftId: string;
 			nextAfterRev: number | null;
-			revisions: components["schemas"]["__draftyak_defs_000036"][];
+			revisions: components["schemas"]["__draftyak_defs_000049"][];
 		};
 		/** @description The owner's new text for a draft and the revision it was written on. The hub names the author and computes the flags itself. */
 		"draftyak.inbox-api.DraftSaveRequest": {
-			content: components["schemas"]["__draftyak_defs_000044"];
+			content: components["schemas"]["__draftyak_defs_000057"];
 			expectedRev: number;
 		};
 		/** @description saved: current is the new revision. conflict: another revision came first. locked: an approved send holds the draft. Only saved changed anything, and current is always what the hub holds now. */
 		"draftyak.inbox-api.DraftSaveResult": {
-			current: components["schemas"]["__draftyak_defs_000049"];
+			current: components["schemas"]["__draftyak_defs_000062"];
 			/** @enum {string} */
 			outcome: "saved" | "conflict" | "locked";
 		};
@@ -1362,22 +1675,45 @@ export interface components {
 		"draftyak.inbox-api.MessagePage": {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			conversationId: string;
-			messages: components["schemas"]["__draftyak_defs_000068"][];
-			nextBefore: components["schemas"]["__draftyak_defs_000071"] | null;
+			messages: components["schemas"]["__draftyak_defs_000081"][];
+			nextBefore: components["schemas"]["__draftyak_defs_000084"] | null;
 		};
 		/** @description One account's send proposals in any state, newest first. nextBefore is the last one here when older ones follow. An item's state is data, never an approval. */
 		"draftyak.inbox-api.OutboxPage": {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			accountId: string;
-			items: components["schemas"]["__draftyak_defs_000074"][];
+			items: components["schemas"]["__draftyak_defs_000087"][];
 			nextBefore: string | null;
 		};
+		/** @description Whether a reply goes to a message's sender or to everyone on it. The hub chooses the recipients, the subject and the flags itself. */
+		"draftyak.inbox-api.ReplyDraftRequest": {
+			/** @enum {string} */
+			mode: "reply" | "reply-all";
+		};
+		/** @description created: current is a new, empty reply. existing: an open draft answers this message already, so nothing was added. refused: the message doesn't say clearly whom to answer, and reason says why. */
+		"draftyak.inbox-api.ReplyDraftResult":
+			| {
+					current: components["schemas"]["__draftyak_defs_000090"];
+					/** @enum {string} */
+					outcome: "created" | "existing";
+			  }
+			| {
+					/** @constant */
+					outcome: "refused";
+					/** @enum {string} */
+					reason:
+						| "INVALID_INPUT"
+						| "AMBIGUOUS_FROM"
+						| "AMBIGUOUS_REPLY_TO"
+						| "NO_RECIPIENTS"
+						| "RECIPIENT_LIMIT";
+			  };
 		"draftyak.native.AccountPage": {
-			accounts: components["schemas"]["__draftyak_defs_000083"][];
+			accounts: components["schemas"]["__draftyak_defs_000109"][];
 			nextId: string | null;
 		};
 		"draftyak.native.AccountRecord": {
-			account: components["schemas"]["__draftyak_defs_000085"];
+			account: components["schemas"]["__draftyak_defs_000111"];
 			generation: number;
 		};
 	};
@@ -1898,6 +2234,100 @@ export interface operations {
 			};
 		};
 	};
+	discardDraft: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				draftId: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["draftyak.inbox-api.DraftDiscardRequest"];
+			};
+		};
+		responses: {
+			/** @description Outcome of the discard and the draft as the hub holds it now */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["draftyak.inbox-api.DraftDiscardResult"];
+				};
+			};
+			/** @description Invalid request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "INVALID_REQUEST"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "INVALID_REQUEST";
+					};
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "FORBIDDEN"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "FORBIDDEN";
+					};
+				};
+			};
+			/** @description Not found */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "NOT_FOUND"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "NOT_FOUND";
+					};
+				};
+			};
+			/** @description Unavailable */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "UNAVAILABLE"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "UNAVAILABLE";
+					};
+				};
+			};
+		};
+	};
 	pageDraftRevisions: {
 		parameters: {
 			query?: {
@@ -2102,6 +2532,100 @@ export interface operations {
 				};
 				content: {
 					"application/json": components["schemas"]["draftyak.inbox-api.MessageBody"];
+				};
+			};
+			/** @description Invalid request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "INVALID_REQUEST"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "INVALID_REQUEST";
+					};
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "FORBIDDEN"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "FORBIDDEN";
+					};
+				};
+			};
+			/** @description Not found */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "NOT_FOUND"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "NOT_FOUND";
+					};
+				};
+			};
+			/** @description Unavailable */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "UNAVAILABLE"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "UNAVAILABLE";
+					};
+				};
+			};
+		};
+	};
+	startReplyDraft: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				messageId: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["draftyak.inbox-api.ReplyDraftRequest"];
+			};
+		};
+		responses: {
+			/** @description The new or already open reply to a message, or why there is none */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["draftyak.inbox-api.ReplyDraftResult"];
 				};
 			};
 			/** @description Invalid request */

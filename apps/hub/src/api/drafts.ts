@@ -5,10 +5,14 @@ import {
 	type ConversationDrafts,
 	DRAFT_HISTORY_ITEMS,
 	DRAFT_RESPONSE_BYTES,
+	type DraftDiscardRequest,
+	type DraftDiscardResult,
 	type DraftRevisionPage,
 	type DraftSaveRequest,
 	type DraftSaveResult,
 	MAX_CONVERSATION_DRAFTS,
+	type ReplyDraftRequest,
+	type ReplyDraftResult,
 } from "@draftyak/protocol/inbox-api";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { NativeAccounts } from "../accounts/records.ts";
@@ -20,13 +24,18 @@ import {
 	NativeDraftRevisions,
 	type NativeRevision,
 } from "../drafts/revisions.ts";
+import { NativeDraftService } from "../drafts/service.ts";
 import type { DeviceGrant } from "../identity/devices.ts";
 import type { WorkScope } from "../jobs/database.ts";
 import { type HubSession, nativeOutboxContext } from "../lifecycle/session.ts";
 import { NativeOutboxProposals } from "../outbox/propose.ts";
 import type { SqlTransaction } from "../store/store.ts";
 import { draftBinding } from "./device/draft-context.ts";
-import { type OutboxDraftStores, operateNativeOutbox } from "./device/outbox-context.ts";
+import {
+	type OutboxDraftStores,
+	operateNativeDrafts,
+	operateNativeOutbox,
+} from "./device/outbox-context.ts";
 
 export interface NativeDrafts {
 	/** Empty for a conversation without drafts, whether or not the hub knows it. */
@@ -44,6 +53,17 @@ export interface NativeDrafts {
 		draftId: string,
 		request: DraftSaveRequest,
 	): DraftSaveResult | "INVALID_REQUEST" | undefined;
+	/** Undefined for a message that isn't in one of the owner's mailboxes. */
+	startReply(
+		peer: NativeDevicePeer,
+		messageId: string,
+		request: ReplyDraftRequest,
+	): ReplyDraftResult | undefined;
+	discard(
+		peer: NativeDevicePeer,
+		draftId: string,
+		request: DraftDiscardRequest,
+	): DraftDiscardResult | undefined;
 }
 
 interface Operation {
@@ -63,6 +83,8 @@ const history = NativeDraftRevisions.prototype.historyInTransaction;
 const accountGet = NativeAccounts.prototype.getInTransaction;
 const draftLocked = NativeOutboxProposals.prototype.draftLocked;
 const appendRevision = NativeOutboxProposals.prototype.appendRevisionInTransaction;
+const startReply = NativeDraftService.prototype.startReply;
+const discard = NativeDraftService.prototype.discard;
 // These row fields choose ids only; every listed draft is then authenticated. When not all of them
 // fit, the open ones are chosen first, so that newer ones that ended can't push them out.
 const LISTED = `SELECT id FROM (
@@ -133,6 +155,16 @@ export function createNativeDrafts(session: HubSession): NativeDrafts {
 				return work({ proposals, tx, grant, scope, stores });
 			},
 		);
+	}
+
+	function change<T>(
+		peer: NativeDevicePeer,
+		work: (service: NativeDraftService, scope: WorkScope) => T,
+	): T {
+		return operateNativeDrafts(nativeOutboxContext(session), peer, (scope, grant, stores) => {
+			if (grant.userId !== grant.ownerUserId) throw new AuthzError("PRINCIPAL_REFUSED");
+			return work(new NativeDraftService(stores), scope);
+		});
 	}
 
 	function owned({ tx, grant, stores }: Operation, draftId: string): OwnedDraft | undefined {
@@ -247,6 +279,22 @@ export function createNativeDrafts(session: HubSession): NativeDrafts {
 					}),
 				);
 			});
+		},
+		startReply(
+			peer: NativeDevicePeer,
+			messageId: string,
+			{ mode }: ReplyDraftRequest,
+		): ReplyDraftResult | undefined {
+			return change(peer, (service, scope) => startReply.call(service, scope, { messageId, mode }));
+		},
+		discard(
+			peer: NativeDevicePeer,
+			draftId: string,
+			{ expectedRev }: DraftDiscardRequest,
+		): DraftDiscardResult | undefined {
+			return change(peer, (service, scope) =>
+				discard.call(service, scope, { draftId, expectedRev }),
+			);
 		},
 	});
 }

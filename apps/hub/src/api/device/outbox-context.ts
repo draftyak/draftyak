@@ -18,6 +18,7 @@ import { AuthzError } from "../../authz/errors.ts";
 import type { NativeDevicePeer } from "../../authz/native-peer.ts";
 import { NativeReplySourceStore } from "../../drafts/reply-source.ts";
 import { immutableDraftData, NativeDraftRevisions } from "../../drafts/revisions.ts";
+import type { DraftServiceStores } from "../../drafts/service.ts";
 import { EventLog } from "../../events/log.ts";
 import type { DeviceGrant } from "../../identity/devices.ts";
 import { WorkDatabase, type WorkScope } from "../../jobs/database.ts";
@@ -88,13 +89,11 @@ const assertGrant = Authorizer.prototype.assertCurrentGrant;
 const destroyRevisions = NativeDraftRevisions.prototype.destroy;
 const destroyReplies = NativeReplySourceStore.prototype.destroy;
 const accountGet = NativeAccounts.prototype.getInTransaction;
+const writeDrafts = WorkDatabase.prototype.write;
+const draftsSql = WorkDatabase.prototype.sql;
 
-/** What drafts are read, checked and flagged with. The stores end with their operation. */
-export interface OutboxDraftStores {
-	readonly accounts: NativeAccounts;
-	readonly revisions: NativeDraftRevisions;
-	readonly replies: NativeReplySourceStore;
-}
+/** What drafts are read, checked, flagged and started with. The stores end with their operation. */
+export type OutboxDraftStores = DraftServiceStores;
 interface Operation {
 	revisions?: NativeDraftRevisions;
 	drafts?: OutboxDraftStores;
@@ -108,10 +107,13 @@ type OutboxWork<T> = (
 	scope: WorkScope,
 	drafts: OutboxDraftStores,
 ) => T;
+/** Whose scope the work gets: the proposals and the draft stores each refuse the other's. */
+type Writer = "proposals" | "drafts";
 type Operate = <T>(
 	peer: NativeDevicePeer,
 	capability: "approve" | "read" | "draft",
 	work: OutboxWork<T>,
+	writer?: Writer,
 ) => T;
 const operators = new WeakMap<object, Operate>();
 
@@ -125,6 +127,22 @@ export function operateNativeOutbox<T>(
 	const operate = operators.get(context);
 	if (operate === undefined) throw new AuthzError("UNAVAILABLE");
 	return operate(peer, capability, work);
+}
+
+/** As operateNativeOutbox, for a change that the draft stores make in their own scope. */
+export function operateNativeDrafts<T>(
+	context: NativeOutboxReadContext,
+	peer: NativeDevicePeer,
+	work: (scope: WorkScope, grant: DeviceGrant, drafts: OutboxDraftStores) => T,
+): T {
+	const operate = operators.get(context);
+	if (operate === undefined) throw new AuthzError("UNAVAILABLE");
+	return operate(
+		peer,
+		"draft",
+		(_proposals, _tx, grant, scope, drafts) => work(scope, grant, drafts),
+		"drafts",
+	);
 }
 
 export interface OwnedOutboxRecord {
@@ -201,7 +219,7 @@ function draftStores(
 	const raw = new NativeRawStore(database, accounts, devices, systemClock);
 	const parsed = new NativeParsedStore(database, accounts, devices, jobs, metadata, raw);
 	const replies = new NativeReplySourceStore(database, store, revisions, parsed, masterKey);
-	return Object.freeze({ accounts, revisions, replies });
+	return Object.freeze({ database, devices, accounts, events, parsed, revisions, replies });
 }
 
 /** Same-session native composition. No SQL scope, device grant or derived key is exported. */
@@ -255,6 +273,7 @@ export function createNativeOutboxReadContext(
 		peer: NativeDevicePeer,
 		capability: "approve" | "read" | "draft",
 		work: OutboxWork<T>,
+		writer: Writer = "proposals",
 	): T {
 		admitted();
 		if (active || retained.size !== 0) throw new AuthzError("UNAVAILABLE");
@@ -275,11 +294,17 @@ export function createNativeOutboxReadContext(
 				session.identity,
 			);
 			const proposals = operation.proposals;
+			const inWrite = (run: (tx: SqlTransaction, scope: WorkScope) => T): T =>
+				(writer === "proposals"
+					? write.call(proposals, run)
+					: writeDrafts.call(drafts.database, (scope) =>
+							run(draftsSql.call(drafts.database, scope), scope),
+						)) as T;
 			let authorizationError: AuthzError | undefined;
 			try {
 				// The domain reader requires this receiver's real write scope. Its jobs_meta
 				// guards execute UPDATEs, and the store advances its in-memory revision.
-				return write.call(proposals, (tx: SqlTransaction, scope: WorkScope) => {
+				return inWrite((tx, scope) => {
 					try {
 						admitted();
 						if (capability === "approve") requireRoute.call(authorizer, tx, peer, "send-review");
@@ -296,7 +321,7 @@ export function createNativeOutboxReadContext(
 						if (error instanceof AuthzError) authorizationError = error;
 						throw error;
 					}
-				}) as T;
+				});
 			} catch (error) {
 				// The domain writer rolls back and wraps foreign errors. Preserve the actual
 				// authorization refusal only after that original write has unwound.
