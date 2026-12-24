@@ -382,6 +382,10 @@ function purgeRawAccount(
 		).changes;
 		if (removed !== 1) refuse();
 		deleted += removed;
+		sql.run("UPDATE main.content_messages SET raw_ref=NULL WHERE account_id=? AND raw_ref=?", [
+			accountId,
+			blobId,
+		]);
 	}
 	return {
 		deleted,

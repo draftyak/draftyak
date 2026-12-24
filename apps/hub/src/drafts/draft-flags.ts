@@ -185,8 +185,8 @@ function sourceFlags(mail: ParsedMail, content: EmailContent): readonly Flag[] {
 }
 
 /**
- * The answered message was deleted, or its labels changed and it waits to be parsed again. It said
- * the same when the revision was saved, so its flags stay as long as the recipients do.
+ * The answered message was deleted or moved, or it waits to be parsed again. It said the same when
+ * the revision was saved, so its flags stay as long as the recipients do.
  */
 function savedSourceFlags({ revision }: NativeRevision, content: EmailContent): readonly Flag[] {
 	if (revision.content.channel !== "email" || recipients(revision.content) !== recipients(content))

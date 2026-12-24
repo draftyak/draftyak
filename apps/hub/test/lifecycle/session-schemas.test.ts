@@ -68,6 +68,7 @@ const EXPECTED = [
 			"0004_sync_anchors",
 			"0005_parsed_search",
 			"0006_metadata_receipt",
+			"0007_keep_parsed",
 		],
 	],
 	["rawcontent", ["0001_raw", "0002_account_purge"]],

@@ -110,6 +110,7 @@ const CONTENT_SCHEMAS: SchemaFiles = Object.freeze([
 	["content", "0004_sync_anchors.sql"],
 	["content", "0005_parsed_search.sql"],
 	["content", "0006_metadata_receipt.sql"],
+	["content", "0007_keep_parsed.sql"],
 	["rawcontent", "0001_raw.sql"],
 	["rawcontent", "0002_account_purge.sql"],
 	["chatcontent", "0001_chat.sql"],

@@ -29,7 +29,7 @@ const migrations = {
 	backupchallenges: ["0001_backup_challenges"],
 	ownersettings: ["0001_owner_settings"],
 	replysources: ["0001_reply_source"],
-	content: ["0001_content", "0002_parsed", "0003_sync", "0004_sync_anchors", "0005_parsed_search", "0006_metadata_receipt"],
+	content: ["0001_content", "0002_parsed", "0003_sync", "0004_sync_anchors", "0005_parsed_search", "0006_metadata_receipt", "0007_keep_parsed"],
 	rawcontent: ["0001_raw", "0002_account_purge"],
 	chatcontent: ["0001_chat"],
 };

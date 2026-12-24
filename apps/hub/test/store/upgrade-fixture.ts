@@ -81,12 +81,13 @@ function syntheticRows(userId: string, canaries: Canaries): Rows {
 		provider_id: `DYTEST-message-${value}`,
 		conversation_id: id(10),
 		internal_date: T0 + value,
-		label_json: '["INBOX"]',
+		label_json: JSON.stringify(["INBOX", `DYTEST-label-${value}`]),
 		size_bytes: 7,
 		state: "unparsed",
 		direction: "inbound",
 		received_at: T0 + value,
 		ingress_source_id: pluginInstance,
+		raw_ref: value === 22 ? null : id(40),
 	});
 	const parsed = (value: number, text: string): Row => {
 		const removals = { hidden: 0, invisible: 0, quoted: 0, truncated: 0, uris: 0 };
@@ -107,6 +108,7 @@ function syntheticRows(userId: string, canaries: Canaries): Rows {
 			parsed_json: json,
 			parsed_digest: sha(json),
 			association: "unverified",
+			digest_labels: null,
 		};
 	};
 	const registry = { id: id(50), plugin_id: "dytest-plugin", owner_user_id: userId, epoch: 0 };

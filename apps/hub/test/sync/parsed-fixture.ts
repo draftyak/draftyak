@@ -1,5 +1,9 @@
 import type { Account } from "@draftyak/protocol/entities/account";
-import type { BlobRef, EmailMessageChange } from "@draftyak/protocol/normalized-change";
+import type {
+	BlobRef,
+	EmailMessageChange,
+	NormalizedChange,
+} from "@draftyak/protocol/normalized-change";
 import type { JobLease } from "../../src/jobs/queue.ts";
 import type { MetadataAccountRef } from "../../src/sync/apply.ts";
 import type { NativeParsedSource } from "../../src/sync/parsed.ts";
@@ -60,7 +64,7 @@ export interface NativeParsedFixture {
 	clock: { wall: number; monotonic: number };
 	ref(overrides?: Partial<MetadataAccountRef>): MetadataAccountRef;
 	lease(messageId: string, kind?: "sync" | "retention"): JobLease;
-	apply(changes: readonly EmailMessageChange[]): void;
+	apply(changes: readonly NormalizedChange[]): void;
 	project(bytes: Uint8Array): Promise<BlobRef>;
 	capture(messageId: string, blob: BlobRef): NativeParsedSource;
 	scan(source: NativeParsedSource, maxBytes?: number): Uint8Array;
@@ -68,8 +72,8 @@ export interface NativeParsedFixture {
 	cleanup(): ReturnType<typeof import("../authz/native-fixture.ts").closeFixture>;
 }
 
-/** Uses the original native services. The content 0002 migration must be owner-delivered first. */
-export async function fixture(): Promise<NativeParsedFixture> {
+/** Uses the original native services, and another folder's content migrations for an older schema. */
+export async function fixture(content: string = CONTENT_MIGRATIONS): Promise<NativeParsedFixture> {
 	const observed = captureConnections();
 	let native: NativeParsedFixture["native"];
 	try {
@@ -79,7 +83,7 @@ export async function fixture(): Promise<NativeParsedFixture> {
 					([name]) => !["audit", "core", "devices"].includes(name),
 				),
 			),
-			content: CONTENT_MIGRATIONS,
+			content,
 			rawcontent: RAW_CONTENT_MIGRATIONS,
 		});
 	} finally {
@@ -151,7 +155,7 @@ export async function fixture(): Promise<NativeParsedFixture> {
 				if (!claimed) throw new Error("Synthetic parse job was not claimed");
 				return claimed;
 			});
-		const apply = (changes: readonly EmailMessageChange[]): void => {
+		const apply = (changes: readonly NormalizedChange[]): void => {
 			const current = database.write((scope) => metadata.checkpoint(scope, ref()));
 			const handle = lease(newId());
 			database.write((scope) =>

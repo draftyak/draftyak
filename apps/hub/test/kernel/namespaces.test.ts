@@ -99,6 +99,7 @@ const contentAssets = [
 	"sync/migrations/0004_sync_anchors.sql",
 	"sync/migrations/0005_parsed_search.sql",
 	"sync/migrations/0006_metadata_receipt.sql",
+	"sync/migrations/0007_keep_parsed.sql",
 	"sync/raw-migrations/0001_raw.sql",
 	"sync/raw-migrations/0002_account_purge.sql",
 	"sync/chat-migrations/0001_chat.sql",
@@ -198,7 +199,7 @@ it("migrates synced content after all of the hub's own schemas, each namespace o
 	await migrateHubStore(store);
 	expect(calls).toEqual([...namespaces, ...contentNamespaces]);
 	expect(access.mock.calls).toEqual(allAssets.map((file) => [file, constants.R_OK]));
-	expect(allAssets).toHaveLength(35);
+	expect(allAssets).toHaveLength(36);
 });
 
 it("requires every schema file in the delivered folders", () => {
