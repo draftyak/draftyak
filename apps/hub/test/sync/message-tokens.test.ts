@@ -12,7 +12,7 @@ requireLoopbackNetworkGuard();
 const [
 	{ newId },
 	{ CONTENT_NAMESPACES, HUB_NAMESPACES },
-	{ heldElsewhere, storeMessageTokens },
+	{ heldElsewhere, storeMessageTokens, tokenRows },
 	{ bootstrap, closeFixture, fixture, owner },
 	{ mailbox, storeChatMessage },
 	{ chatRoom, messageChange },
@@ -130,6 +130,22 @@ describe("what another conversation holds", () => {
 		expect(held("Desk 8080112244", chat.account.id, chat.conversation(theirs))).toBe(true);
 		expect(held("Desk 8080112244", chat.account.id, newId())).toBe(true);
 	});
+	it.each([
+		"寄给@，谢谢",
+		"请联系@。谢谢",
+		"Пишите на@сейчас",
+		"Write to @.Thanks",
+		"Write to @.2 people read it",
+		"Write to @.Thanks.Then call",
+		"The @-address",
+	])("includes an address that other text is written onto: %s", (form) => {
+		const address = `kim${++sent}.doe@example.invalid`;
+		say(form.replace("@", address));
+		expect(held(`Ask ${address}`)).toBe(true);
+		expect(held(form.replace("@", address))).toBe(true);
+		for (const other of [`x${address}`, `${address}.org`, address.replace("doe", "roe")])
+			expect(held(`Ask ${other}`), other).toBe(false);
+	});
 	it("is found through the index alone", () => {
 		const empty = new Database(":memory:");
 		try {
@@ -142,17 +158,78 @@ describe("what another conversation holds", () => {
 					if (/^0001_|_message_tokens/.test(name))
 						empty.exec(readFileSync(path.join(folder, name), "utf8"));
 			const steps: string[] = [];
-			const get = (query: string, params: readonly unknown[]): undefined => {
+			const plan = (query: string, params: readonly unknown[]): void => {
 				for (const row of empty.prepare(`EXPLAIN QUERY PLAN ${query}`).all(...params))
 					steps.push((row as { detail: string }).detail);
 			};
+			const reader = {
+				get: plan,
+				all: (query: string, params: readonly unknown[]) => {
+					plan(query, params);
+					return [{ id: newId(), held: "\n471108\n" }];
+				},
+			} as unknown as SqlReader;
 			const draft = { accountId: newId(), conversationId: newId() };
-			expect(heldElsewhere({ get } as unknown as SqlReader, draft, "No 471108")).toBe(false);
-			expect(steps.filter((step) => step.includes("_message_tokens_token"))).toHaveLength(2);
+			expect(heldElsewhere(reader, draft, "No 471108")).toBe(false);
+			expect(steps.filter((step) => step.includes("PRIMARY KEY (token=?)"))).toHaveLength(4);
 			expect(steps.filter((step) => /^SCAN (?!found)/.test(step))).toEqual([]);
 		} finally {
 			empty.close();
 		}
+	});
+});
+
+describe("a message with thousands of addresses and numbers", () => {
+	const numbers = Array.from({ length: 5714 }, (_, index) => String(200_000 + 7 * index));
+	const addresses = Array.from({ length: 1300 }, (_, index) => `kim${index}@many.example.invalid`);
+
+	const some = (values: readonly string[]) => values.filter((_, index) => index % 97 === 0);
+	const listed = (table: string, messageId: string): readonly string[] =>
+		native.store
+			.read((sql) =>
+				sql.all<{ held: string }>(`SELECT held FROM main.${table} WHERE message_id=?`, [messageId]),
+			)
+			.flatMap(({ held }) => held.trim().split("\n"));
+
+	it.each(["mail", "chat"] as const)(
+		"holds each of them in 64 rows, and nothing else (%s)",
+		async (kind) => {
+			const table = kind === "mail" ? "content_message_tokens" : "chatcontent_message_tokens";
+			for (const values of [numbers, addresses]) {
+				const body = values.join(" ");
+				let id: string | undefined;
+				let forget: () => void;
+				if (kind === "mail") {
+					const mail = await box.receive({ body });
+					id = mail.messageId;
+					forget = () => box.remove(mail);
+				} else {
+					const ts = say(body);
+					id = native.store.read((sql) =>
+						sql.get<{ id: string }>("SELECT id FROM main.chatcontent_messages WHERE ts=?", [ts]),
+					)?.id;
+					forget = () => chat.apply({ kind: "chat.deleted", channelId: "C-DYTEST", ts });
+				}
+				if (id === undefined) throw new Error("DYTEST message missing");
+				expect(tokensOf(native, table, id)).toHaveLength(64);
+				expect([...listed(table, id)].sort()).toEqual([...values].sort());
+				for (const value of some(values)) expect(held(`Ask ${value}`), value).toBe(true);
+				expect(held(body)).toBe(true);
+				for (const other of ["200001", "2000", "kim1300@many.example.invalid", "example.invalid"])
+					expect(held(`Ask ${other}`), other).toBe(false);
+				forget();
+				expect(tokensOf(native, table, id)).toEqual([]);
+				for (const value of some(values)) expect(held(`Ask ${value}`), value).toBe(false);
+			}
+		},
+	);
+	it("is only compared with a draft of another conversation of the same user", () => {
+		const ts = say(numbers.join(" "));
+		const asked = "Room 200007";
+		expect(held(asked, chat.account.id, chat.conversation(ts))).toBe(false);
+		expect(held(asked, chat.account.id, newId())).toBe(true);
+		storeChatMessage(native.store, newId(), addresses.join(" "));
+		expect(held("Ask kim7@many.example.invalid")).toBe(false);
 	});
 });
 
@@ -263,10 +340,10 @@ describe("messages stored before their addresses and numbers were", () => {
 			for (const text of ["No 123456", "Ask kim@example.invalid"])
 				expect(heldThen(text)).toBe(true);
 			expect(heldThen("No 12345 and no address")).toBe(false);
-			older.store.write((tx) => storeMessageTokens(tx, "chat", message, "Desk 654321"));
+			older.store.write((tx) => storeMessageTokens(tx, "chat", message, tokenRows("Desk 654321")));
 			expect(heldThen("No 123456")).toBe(true);
 			expect(heldThen("No 123456", conversation)).toBe(false);
-			older.store.write((tx) => storeMessageTokens(tx, "mail", mail, "Ticket 765432"));
+			older.store.write((tx) => storeMessageTokens(tx, "mail", mail, tokenRows("Ticket 765432")));
 			expect(["123456", "654321", "765432"].map((text) => heldThen(text))).toEqual([
 				false,
 				true,
@@ -280,7 +357,7 @@ describe("messages stored before their addresses and numbers were", () => {
 });
 
 describe("an account's purge", () => {
-	it("removes at most 500 of them at once, each before its message", async () => {
+	it("removes them with their messages", async () => {
 		const f = await parsedFixture();
 		try {
 			const COUNTS = `SELECT (SELECT count(*) FROM main.content_messages) AS messages,
@@ -288,34 +365,21 @@ describe("an account's purge", () => {
 			const counts = () =>
 				f.store.read((sql) => sql.get<{ messages: number; tokens: number }>(COUNTS));
 			f.apply(["a", "b", "c"].map((name) => emailMessage(`DYTEST-${name}`)));
-			const numbers = Array.from({ length: 600 }, (_, index) => 100_000 + index).join(" ");
+			const numbers = Array.from({ length: 6000 }, (_, index) => 100_000 + index).join(" ");
 			f.store.write((tx) => {
-				const messages = tx.all<{ id: string }>(
-					"SELECT id FROM main.content_messages ORDER BY provider_id",
-				);
-				for (const [index, { id }] of messages.entries())
-					storeMessageTokens(tx, "mail", id, index === 2 ? "" : numbers);
+				for (const { id } of tx.all<{ id: string }>("SELECT id FROM main.content_messages"))
+					storeMessageTokens(tx, "mail", id, tokenRows(numbers));
 			});
-			expect(counts()).toEqual({ messages: 3, tokens: 1200 });
+			expect(counts()).toEqual({ messages: 3, tokens: 3 * 64 });
 			f.database.write((scope) =>
 				f.accounts.replace(scope, { ...f.account, status: "disconnecting" }, 1),
 			);
-			const ref = f.ref({ generation: 2 });
-			const steps: unknown[] = [];
-			let lease: ReturnType<typeof f.lease> | null = f.lease(newId(), "retention");
-			while (lease !== null && steps.length < 10) {
-				const current: ReturnType<typeof f.lease> = lease;
-				const progress: ReturnType<typeof f.metadata.purge> = f.database.write((scope) =>
-					f.metadata.purge(scope, current, ref),
-				);
-				steps.push(counts());
-				lease = progress.lease;
-			}
-			expect(steps).toEqual([
-				{ messages: 2, tokens: 700 },
-				{ messages: 1, tokens: 200 },
-				{ messages: 0, tokens: 0 },
-			]);
+			const lease = f.lease(newId(), "retention");
+			const done = f.database.write((scope) =>
+				f.metadata.purge(scope, lease, f.ref({ generation: 2 })),
+			);
+			expect(done).toMatchObject({ more: false });
+			expect(counts()).toEqual({ messages: 0, tokens: 0 });
 		} finally {
 			await f.cleanup();
 		}

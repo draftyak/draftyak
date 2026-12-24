@@ -32,7 +32,16 @@ const RECEIVED: Readonly<Record<Kind, Received>> = {
 /** The migrations gave it to every message stored before them: its text may hold any token. */
 const UNKNOWN = "?";
 const MAX_TOKEN = 320;
+/** A message with more tokens lists them in this many rows, so that no message slows a page down. */
+const MAX_ROWS = 64;
+/** A token, or the key of a row that lists several of them in `held`. */
+export type TokenRow = readonly [token: string, held: string | null];
+
 const digest = (token: string): string => createHash("sha256").update(token).digest("hex");
+const listed = (tokens: readonly string[]): string => `\n${tokens.join("\n")}\n`;
+/** Which rows a token can be in, besides one of its own. */
+const listOf = (token: string): string =>
+	`#${Number.parseInt(digest(token).slice(0, 8), 16) % MAX_ROWS}`;
 
 /** Each address, without its case and the punctuation around it, and each number of 6 or more digits. */
 function tokensOf(text: string): readonly string[] {
@@ -48,25 +57,33 @@ function tokensOf(text: string): readonly string[] {
 	];
 }
 
-/** Belongs in the transaction that stores the message's cleaned text, or removes a chat message's. */
+/** The rows for a message's cleaned text. It takes a while for a long one, so work it out first. */
+export function tokenRows(text: string): readonly TokenRow[] {
+	const tokens = tokensOf(text);
+	return tokens.length <= MAX_ROWS
+		? tokens.map((token) => [token, null])
+		: [...Map.groupBy(tokens, listOf)].map(([list, held]) => [list, listed(held)]);
+}
+
+/** Belongs in the transaction that stores the message's text, or removes a chat message's. */
 export function storeMessageTokens(
 	sql: SqlTransaction,
 	kind: Kind,
 	messageId: string,
-	text: string,
+	rows: readonly TokenRow[],
 ): void {
 	const { tokens } = RECEIVED[kind];
 	sql.run(`DELETE FROM main.${tokens} WHERE message_id=?`, [messageId]);
 	sql.run(
-		`INSERT INTO main.${tokens}(message_id,token) SELECT ?,found.value FROM json_each(?) AS found`,
-		[messageId, JSON.stringify(tokensOf(text))],
+		`INSERT INTO main.${tokens}(token,message_id,held)
+ SELECT row.value->>0,?,row.value->>1 FROM json_each(?) AS row`,
+		[messageId, JSON.stringify(rows)],
 	);
 }
 
-const lookup = ({ tokens, messages, threads, thread }: Received): string =>
-	`SELECT 1 FROM json_each(?) AS found
- CROSS JOIN main.${tokens} AS t ON t.token=found.value
- CROSS JOIN main.${messages} AS m ON m.id=t.message_id
+const elsewhere = ({ messages, threads, thread }: Received, source: string, id: string): string =>
+	`SELECT 1 FROM json_each(?) AS found ${source}
+ CROSS JOIN main.${messages} AS m ON m.id=${id}
  CROSS JOIN main.${threads} AS c ON c.id=m.conversation_id
  LEFT JOIN main.${threads} AS own ON own.id=?
  LEFT JOIN main.accounts AS a ON a.id=?
@@ -86,8 +103,29 @@ export function heldElsewhere(
 ): boolean {
 	const found = tokensOf(text);
 	if (found.length === 0) return false;
-	const searched = JSON.stringify([UNKNOWN, ...found]);
-	return Object.values(RECEIVED).some(
-		(kind) => sql.get(lookup(kind), [searched, conversationId, accountId]) !== undefined,
-	);
+	const lists = Map.groupBy(found, listOf);
+	return Object.values(RECEIVED).some((kind) => {
+		const any = (query: string, values: readonly string[]): boolean =>
+			sql.get(query, [JSON.stringify(values), conversationId, accountId]) !== undefined;
+		const own = `CROSS JOIN main.${kind.tokens} AS t ON t.token=found.value`;
+		if (any(elsewhere(kind, own, "t.message_id"), [UNKNOWN, ...found])) return true;
+		for (const [list, tokens] of lists) {
+			const wanted = tokens.map((token) => listed([token]));
+			const holding = sql
+				.all<{ id: string; held: string }>(
+					`SELECT message_id AS id,held FROM main.${kind.tokens} WHERE token=?`,
+					[list],
+				)
+				.filter(({ held }) => wanted.some((token) => held.includes(token)));
+			if (
+				holding.length > 0 &&
+				any(
+					elsewhere(kind, "", "found.value"),
+					holding.map(({ id }) => id),
+				)
+			)
+				return true;
+		}
+		return false;
+	});
 }
