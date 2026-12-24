@@ -8,6 +8,11 @@ import {
 } from "./account-routes.ts";
 import type { NativeOutboxFooterPolicy } from "./device/outbox-context.ts";
 import {
+	dispatchNativeDeviceCapabilities,
+	NATIVE_DEVICE_CAPABILITIES_ROUTE_DESCRIPTOR,
+	type NativeDeviceCapabilitiesRouteDescriptor,
+} from "./device-capabilities-routes.ts";
+import {
 	NATIVE_DRAFT_API_ROUTE_DESCRIPTORS,
 	type NativeDraftApiRouteDescriptor,
 } from "./draft-openapi.ts";
@@ -87,7 +92,8 @@ export type NativeApiRouteDescriptor =
 	| NativeAccountApiRouteDescriptor
 	| NativeSchedulingApiRouteDescriptor
 	| NativeDraftApiRouteDescriptor
-	| NativePolicyApiRouteDescriptor;
+	| NativePolicyApiRouteDescriptor
+	| NativeDeviceCapabilitiesRouteDescriptor;
 
 const encoder = new TextEncoder();
 const ERROR_STATUS = Object.freeze({
@@ -169,6 +175,7 @@ export const NATIVE_API_ROUTE_DESCRIPTORS: readonly NativeApiRouteDescriptor[] =
 	...NATIVE_SCHEDULING_API_ROUTE_DESCRIPTORS,
 	...NATIVE_DRAFT_API_ROUTE_DESCRIPTORS,
 	...NATIVE_POLICY_API_ROUTE_DESCRIPTORS,
+	NATIVE_DEVICE_CAPABILITIES_ROUTE_DESCRIPTOR,
 ]);
 
 /**
@@ -211,6 +218,8 @@ export function createNativeApiRouter(
 			if (draftResponse !== undefined) return draftResponse;
 			const policyResponse = policy.dispatch(peer, method, path, body);
 			if (policyResponse !== undefined) return policyResponse;
+			const rights = dispatchNativeDeviceCapabilities(session, peer, method, path, body);
+			if (rights !== undefined) return rights;
 			const route = ROUTES.find((entry) => entry.method === method && entry.path === path);
 			if (route === undefined) return errorResponse("NOT_FOUND");
 			try {

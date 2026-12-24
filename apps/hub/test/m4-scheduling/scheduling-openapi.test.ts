@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { withDeviceCapabilities } from "../../src/api/device-capabilities-openapi.ts";
+import { DEVICE_CAPABILITIES_PATH } from "../../src/api/device-capabilities-paths.ts";
 import { withMailOperations } from "../../src/api/mail-openapi.ts";
 import { NATIVE_MAIL_API_ROUTE_DESCRIPTORS } from "../../src/api/mail-routes.ts";
 import {
@@ -14,6 +16,7 @@ type Schema = Record<string, unknown>;
 type Route = Record<string, unknown>;
 
 const OWNER_SETTINGS = "draftyak.entities.OwnerSettings";
+const RIGHTS = /^draftyak\.native\.(?:KeptCapabilities|NarrowedDevice)$/;
 const INVALID = /^Invalid native API description$/;
 const document = JSON.parse(
 	readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
@@ -33,24 +36,34 @@ function schemas(): Record<string, Schema> {
 	);
 }
 
-/** The mail reads have a builder and schemas of their own; without `mail` they are left out. */
+/**
+ * Mail reads and device rights have builders and schemas of their own; without `all` they are left
+ * out.
+ */
 function build(
 	routes: readonly unknown[],
 	without: readonly string[] = [],
-	mail = false,
+	all = false,
 	changed: Record<string, Schema> = {},
 ) {
 	const { [OWNER_SETTINGS]: settings = {}, ...rest } = { ...schemas(), ...changed };
 	for (const id of without) delete rest[id];
-	const isMail = ([id]: [string, Schema]) => mailSchemas.has(id);
-	const own = Object.entries(rest);
-	const builder = mail
-		? withMailOperations(buildNativeApiOpenApi, Object.fromEntries(own.filter(isMail)))
+	const own = (wanted: (id: string) => boolean) =>
+		Object.fromEntries(Object.entries(rest).filter(([id]) => wanted(id)));
+	const [parameter] = document.paths[DEVICE_CAPABILITIES_PATH]?.put?.parameters ?? [];
+	const builder = all
+		? withDeviceCapabilities(
+				withMailOperations(
+					buildNativeApiOpenApi,
+					own((id) => mailSchemas.has(id)),
+				),
+				{ deviceId: parameter?.schema ?? {}, bodies: own((id) => RIGHTS.test(id)) },
+			)
 		: buildNativeApiOpenApi;
 	return builder(
 		routes as readonly NativeApiOpenApiDescriptor[],
 		settings,
-		Object.fromEntries(own.filter((entry) => !isMail(entry))),
+		own((id) => !mailSchemas.has(id) && !RIGHTS.test(id)),
 	);
 }
 

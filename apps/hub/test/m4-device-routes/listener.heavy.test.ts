@@ -88,6 +88,8 @@ const REQUESTS: Readonly<Record<string, (port: number) => string>> = {
 	requestDraftSend: (port) =>
 		http(port, "POST", `/api/v1/drafts/${ID}/send-requests`, [], SEND_NOW),
 	pageOutboxItems: (port) => http(port, "GET", `/api/v1/outbox?accountId=${ID}`),
+	narrowDeviceCapabilities: (port) =>
+		http(port, "PUT", `/api/v1/devices/${ID}/capabilities`, [], '{"capabilities":["read"]}'),
 };
 const absent = ["403 FORBIDDEN", "403 FORBIDDEN", ...Array(5).fill("404 NOT_FOUND")];
 const forRead = (served: string): string[] => [
@@ -164,6 +166,7 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	getOutboxItem: forRead("404 NOT_FOUND"),
 	withdrawProvider: forDesktop("200"),
 	stopAutoDraft: forDesktop("200"),
+	narrowDeviceCapabilities: forDesktop("404 NOT_FOUND"),
 };
 
 it("answers every route by the caller's role, capability, confirmation and epoch over mTLS", async () => {
@@ -179,7 +182,7 @@ it("answers every route by the caller's role, capability, confirmation and epoch
 					to,
 					row.method,
 					row.path.replace(
-						/<id>|\{(?:account|conversation|draft|instance|message|outbox)Id\}/g,
+						/<id>|\{(?:account|conversation|device|draft|instance|message|outbox)Id\}/g,
 						ID,
 					),
 				))

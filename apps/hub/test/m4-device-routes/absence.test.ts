@@ -183,7 +183,7 @@ it("has no draft or outbox route that approves, sends or cancels", () => {
 			);
 });
 
-it("publishes only the settings, device, audit, mail, account, scheduling, draft, outbox and policy routes, for devices, in its API description", () => {
+it("publishes only the settings, device, audit, mail, account, scheduling, draft, outbox, policy and device rights routes, for devices, in its API description", () => {
 	const document = JSON.parse(
 		readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
 	) as {
@@ -220,6 +220,7 @@ it("publishes only the settings, device, audit, mail, account, scheduling, draft
 		"POST /api/v1/policy/auto-draft/{accountId}/stop admin",
 		"POST /api/v1/policy/providers/{accountId}/{instanceId}/withdraw admin",
 		"POST /api/v1/scheduling/outbox/{outboxId}/cancel draft",
+		"PUT /api/v1/devices/{deviceId}/capabilities admin",
 		"PUT /api/v1/scheduling/notice admin",
 		"PUT /api/v1/settings admin",
 	]);
