@@ -42,7 +42,8 @@ const PENDING = NAMESPACES.slice(EARLIER.length);
 const FIRST = PENDING[0] as Namespace;
 const LAST = NAMESPACES.at(-1) as Namespace;
 const T0 = 1_800_000_000_000;
-const COPY = /^pre-migration-([a-z]+)-([0-9]+)-[0-9A-HJKMNP-TV-Z]{26}\.db$/;
+const DAY = 24 * 60 * 60_000;
+const COPY = /^pre-migration-([a-z]+)-([a-z0-9-]+)-[0-9A-HJKMNP-TV-Z]{26}\.db$/;
 const migrateStore = HubStore.prototype.migrate;
 
 let f: SessionFixture;
@@ -61,6 +62,8 @@ const folder = (): string => path.join(f.folder, "snapshots");
 const copies = (): string[] => listing(folder());
 const namespaces = (names: readonly string[]): (string | undefined)[] =>
 	names.map((name) => COPY.exec(name)?.[1]).toSorted();
+/** What each copy's name says of it: `partial`, `unfinished` or when its upgrade ended. */
+const states = (): (string | undefined)[] => copies().map((name) => COPY.exec(name)?.[2]);
 
 function ledgers(db: SqlReader): Record<string, string[]> {
 	const names = (sql: string): string[] => db.all<{ name: string }>(sql).map((row) => row.name);
@@ -141,12 +144,61 @@ async function openAndClose(): Promise<void> {
 	await (await f.open({ clock })).close();
 }
 
+/** One start on each of the next `days` days. */
+async function openDaily(days: number): Promise<void> {
+	for (let day = 0; day < days; day++) {
+		now += DAY;
+		await openAndClose();
+	}
+}
+
 const diskFull = (): never => {
 	throw Object.assign(new Error(`DYTEST-PRIVATE ${f.folder}`), { code: "ENOSPC" });
 };
 
+/** Leaves room for one copy of the database beside it. */
+function roomForOneCopy(): void {
+	const copy = fs.copyFileSync;
+	vi.spyOn(fs, "copyFileSync").mockImplementation((source, target, mode) => {
+		if (copies().length > 0) diskFull();
+		copy(source, target, mode);
+	});
+}
+
+/**
+ * A start that ends where `arm` lets something call `kill`, with the files as they are then: what
+ * the ending start still does to them is undone.
+ */
+async function killedStart(arm: (kill: () => never) => void): Promise<void> {
+	const saved = f.scratch();
+	const copyAll = (from: string, to: string): void => {
+		rmSync(path.join(to, "snapshots"), { recursive: true, force: true });
+		mkdirSync(path.join(to, "snapshots"), { mode: 0o700 });
+		const kept = listing(path.join(from, "snapshots")).map((name) => path.join("snapshots", name));
+		for (const name of ["draftyak.db", "draftyak.db-wal", ...kept])
+			copyFileSync(path.join(from, name), path.join(to, name));
+	};
+	let kills = 0;
+	arm(() => {
+		if (kills++ === 0) copyAll(f.folder, saved);
+		throw new Error("DYTEST killed");
+	});
+	await f.open({ clock }).then(
+		(session) => session.close(),
+		() => undefined,
+	);
+	expect(kills).toBeGreaterThan(0);
+	vi.restoreAllMocks();
+	copyAll(saved, f.folder);
+}
+
 /** Stops every upgrade at the first file of this namespace until it is restored. */
-function failingAt(namespace: Namespace) {
+function failingAt(
+	namespace: Namespace,
+	stop = (): never => {
+		throw new Error("DYTEST-PRIVATE migration fault");
+	},
+) {
 	const [file] = readdirSync(FOLDERS[namespace]).toSorted();
 	const faulty = readFileSync(path.join(FOLDERS[namespace], file as string), "utf8");
 	const exec = Database.prototype.exec;
@@ -154,8 +206,7 @@ function failingAt(namespace: Namespace) {
 		this: Database.Database,
 		sql: string,
 	) {
-		if (this.name === f.database && sql === faulty)
-			throw new Error("DYTEST-PRIVATE migration fault");
+		if (this.name === f.database && sql === faulty) stop();
 		return exec.call(this, sql);
 	});
 }
@@ -224,11 +275,7 @@ describe("an upgrade", () => {
 
 	it("needs room for one copy only", async () => {
 		await earlierHub();
-		const copy = fs.copyFileSync;
-		vi.spyOn(fs, "copyFileSync").mockImplementation((source, target, mode) => {
-			if (copies().length > 0) diskFull();
-			copy(source, target, mode);
-		});
+		roomForOneCopy();
 		await openAndClose();
 		expect(namespaces(copies())).toEqual([FIRST]);
 	});
@@ -252,18 +299,66 @@ describe("an upgrade", () => {
 			const fault = failingAt(stopped);
 			expect(await failedStart()).toEqual([FIRST]);
 			const names = copies();
+			const [kept] = names as [string];
+			expect(COPY.exec(kept)?.[2]).toBe("unfinished");
+			const bytes = digest(path.join(folder(), kept));
+			roomForOneCopy();
 			for (let start = 0; start < 2; start++) {
 				await failedStart();
 				expect(copies()).toEqual(names);
 			}
-			expect(await inCopy(names[0] as string)).toEqual({ hubId, namespaces: EARLIER.toSorted() });
+			expect(await inCopy(kept)).toEqual({ hubId, namespaces: EARLIER.toSorted() });
 			fault.mockRestore();
+			now += DAY;
 			await openAndClose();
-			// The finished upgrade began at the namespace that failed.
-			expect(namespaces(copies())).toEqual([FIRST, stopped].toSorted());
-			expect(copies()).toEqual(expect.arrayContaining(names));
+			// The attempt that got through goes on with it, and its seven days begin.
+			const done = kept.replace("unfinished", String(T0 + DAY));
+			expect(copies()).toEqual([done]);
+			expect(digest(path.join(folder(), done))).toBe(bytes);
 		},
 	);
+
+	const kills: [string, string[], (kill: () => never) => void][] = [
+		[
+			"while it writes the copy",
+			["partial"],
+			(kill) => {
+				vi.spyOn(fs, "copyFileSync").mockImplementation((source, target) => {
+					writeFileSync(target, readFileSync(source).subarray(0, 8192));
+					kill();
+				});
+			},
+		],
+		["before its first change", ["unfinished"], (kill) => failingAt(FIRST, kill)],
+		["between two schemas", ["unfinished"], (kill) => failingAt("chatcontent", kill)],
+		[
+			"after its last change",
+			["unfinished"],
+			(kill) => {
+				const rename = fs.renameSync;
+				vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+					if (path.basename(String(to)).includes(`-${T0}-`)) kill();
+					rename(from, to);
+				});
+			},
+		],
+	];
+	it.each(kills)("killed %s goes on with room for one copy", async (_when, left, arm) => {
+		const hubId = await earlierHub();
+		await killedStart(arm);
+		expect(states()).toEqual(left);
+		const [interrupted] = copies() as [string];
+		roomForOneCopy();
+		now += DAY;
+		await openAndClose();
+		const [kept, ...more] = copies() as [string];
+		expect(more).toEqual([]);
+		expect(states()).toEqual([String(T0 + DAY)]);
+		if (left[0] === "unfinished")
+			expect(kept).toBe(interrupted.replace("unfinished", String(T0 + DAY)));
+		expect(await inCopy(kept)).toEqual({ hubId, namespaces: EARLIER.toSorted() });
+		expect(Object.keys(contents().ledgers)).toEqual(NAMESPACES.toSorted());
+	});
 });
 
 describe("without an upgrade", () => {
@@ -429,51 +524,57 @@ describe("expiry", () => {
 	it("removes copies at the first open more than seven days later", async () => {
 		await earlierHub();
 		await openAndClose();
-		const names = copies();
-		expect(names).toHaveLength(1);
-		now = T0 + SNAPSHOT_RETENTION_MS;
-		await openAndClose();
-		expect(copies()).toEqual(names);
+		await openDaily(7);
+		expect(namespaces(copies())).toEqual([FIRST]);
 		now += 1;
 		await openAndClose();
 		expect(copies()).toEqual([]);
-		expect(SNAPSHOT_RETENTION_MS).toBe(7 * 24 * 60 * 60_000);
+		expect(SNAPSHOT_RETENTION_MS).toBe(7 * DAY);
 	});
 
-	it("removes the copy of an upgrade that is still refused seven days later", async () => {
+	it("keeps the copy of an unfinished upgrade until seven days after its end", async () => {
 		await earlierHub();
-		failingAt("challenges");
+		const fault = failingAt("challenges");
 		expect(await failedStart()).toEqual([FIRST]);
-		now = T0 + SNAPSHOT_RETENTION_MS;
-		expect(await failedStart()).toEqual([FIRST]);
+		const names = copies();
+		for (let start = 0; start < 9; start++) {
+			now += DAY;
+			await failedStart();
+		}
+		expect(copies()).toEqual(names);
+		fault.mockRestore();
+		await openAndClose();
+		await openDaily(7);
+		expect(namespaces(copies())).toEqual([FIRST]);
 		now += 1;
-		expect(await failedStart()).toEqual([]);
+		await openAndClose();
+		expect(copies()).toEqual([]);
 	});
 
 	it("removes an expired copy before an upgrade that needs its room", async () => {
 		await earlierHub();
-		const fault = failingAt("challenges");
-		expect(await failedStart()).toEqual([FIRST]);
-		fault.mockRestore();
-		const copy = fs.copyFileSync;
-		vi.spyOn(fs, "copyFileSync").mockImplementation((source, target, mode) => {
-			if (copies().length > 0) diskFull();
-			copy(source, target, mode);
-		});
-		now = T0 + SNAPSHOT_RETENTION_MS;
+		await (await openWithoutLast()).close();
+		expect(namespaces(copies())).toEqual([FIRST]);
+		for (let day = 0; day < 7; day++) {
+			now += DAY;
+			await (await openWithoutLast()).close();
+		}
+		roomForOneCopy();
 		expect(await failedStart()).toEqual([FIRST]);
 		now += 1;
 		await openAndClose();
-		expect(namespaces(copies())).toEqual(["challenges"]);
+		expect(namespaces(copies())).toEqual([LAST]);
 	});
 
 	it("logs a failure without content and still upgrades and opens the hub", async () => {
 		const hubId = await earlierHub();
-		const stopped = failingAt("challenges");
-		expect(await failedStart()).toEqual([FIRST]);
-		stopped.mockRestore();
+		await (await openWithoutLast()).close();
+		for (let day = 0; day < 7; day++) {
+			now += DAY;
+			await (await openWithoutLast()).close();
+		}
 		const [expired] = copies();
-		now = T0 + SNAPSHOT_RETENTION_MS + 1;
+		now += 1;
 		const fault = vi.spyOn(fs, "unlinkSync").mockImplementation(() => {
 			throw new Error(`DYTEST-PRIVATE ${f.folder}`);
 		});
@@ -488,7 +589,7 @@ describe("expiry", () => {
 		expect(logged).toEqual([EXPIRY_FAILED]);
 		const names = copies();
 		expect(names).toContain(expired);
-		expect(namespaces(names)).toEqual([FIRST, "challenges"].toSorted());
+		expect(namespaces(names)).toEqual([FIRST, LAST].toSorted());
 		fault.mockRestore();
 		await openAndClose();
 		expect(copies()).toEqual(names.filter((name) => name !== expired));

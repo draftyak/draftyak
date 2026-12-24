@@ -196,6 +196,10 @@ const hasTable = (store: HubStore, table: string): boolean =>
 		(db) => db.get("SELECT 1 AS found FROM sqlite_schema WHERE name = ?", [table]) !== undefined,
 	);
 
+/** What each copy's name says of it: `partial`, `unfinished` or when its upgrade ended. */
+const states = (f: Prepared): string[] =>
+	listDir(f.snapshots).map((name) => name.split("-")[3] as string);
+
 function onlySnapshot(f: Prepared): string {
 	const names = listDir(f.snapshots);
 	expect(names).toHaveLength(1);
@@ -322,7 +326,7 @@ describe("pre-migration snapshots", () => {
 		);
 	});
 
-	it("flushes the snapshot, then its directory, and the directory again after removals", async () => {
+	it("proves the snapshot before it names it, and flushes every new name", async () => {
 		const f = await prepared();
 		const store = f.open(f.settings);
 		addPending(f);
@@ -334,16 +338,21 @@ describe("pre-migration snapshots", () => {
 			const files = listDir(f.snapshots).map((name) =>
 				identity(lstatSync(path.join(f.snapshots, name), { bigint: true })),
 			);
-			events.push(
-				flushed === directory ? "directory" : files.includes(flushed) ? "snapshot" : "other",
-			);
+			const kind =
+				flushed === directory ? "directory" : files.includes(flushed) ? "snapshot" : "other";
+			events.push([kind, ...states(f)].join(" "));
 			fsync(descriptor);
 		});
 		const directoryFlushes = vi.mocked(flushDirectory).mock;
 		const posix = process.platform === "win32" ? [] : ["directory"];
 		await store.migrate("fixture");
-		expect(events).toEqual(["snapshot", ...posix]);
-		expect(directoryFlushes.calls).toEqual([[f.snapshots]]);
+		expect(events).toEqual([
+			"snapshot partial",
+			...(process.platform === "win32"
+				? ["snapshot unfinished"]
+				: ["directory unfinished", `directory ${T0}`]),
+		]);
+		expect(directoryFlushes.calls).toEqual([[f.snapshots], [f.snapshots]]);
 		expect(flushes.mock.invocationCallOrder[0]).toBeLessThan(
 			directoryFlushes.invocationCallOrder[0] as number,
 		);
@@ -447,7 +456,7 @@ describe("a snapshot failure stops migrate() before any migration SQL", () => {
 		expect(applied(store)).toEqual(["0001_rows"]);
 	});
 
-	it("removes its copy when a flush or the comparison fails", async () => {
+	it("removes its copy when a flush, the comparison or the rename fails", async () => {
 		const f = await prepared();
 		const store = f.open(f.settings);
 		addPending(f);
@@ -459,6 +468,10 @@ describe("a snapshot failure stops migrate() before any migration SQL", () => {
 			throw new Error("flush failed");
 		});
 		await refusedMigration(f, store, "flush");
+		vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
+			throw new Error("rename failed");
+		});
+		await refusedMigration(f, store, "copy");
 		const copy = fs.copyFileSync;
 		const copies = vi.spyOn(fs, "copyFileSync").mockImplementation((source, target, mode) => {
 			copy(source, target, mode);
@@ -571,6 +584,7 @@ describe("a new namespace whose first file fails", () => {
 		const store = f.open(f.settings, f.filename, false, added);
 		await expect(store.migrate("later")).rejects.toThrow(MigrationError);
 		expect(hasTable(store, "later_rows")).toBe(false);
+		expect(states(f)).toEqual(["unfinished"]);
 		const kept = onlySnapshot(f);
 		for (let retry = 0; retry < 2; retry++) {
 			await expect(store.migrate("later")).rejects.toThrow(MigrationError);
@@ -622,6 +636,134 @@ describe("upgrade()", () => {
 		await expect(upgrade()).rejects.toThrow(MigrationError);
 		expect(onlySnapshot(f)).toBe(kept);
 		expect(applied(formerVersion(f))).toEqual(["0001_rows"]);
+	});
+
+	it("goes on with the snapshot of a failed attempt, whose seven days begin at the end", async () => {
+		const f = await prepared();
+		const added = addedNamespaces(f, { later: table("later_rows"), last: FAULT });
+		const namespaces = ["later", "last"];
+		const attempt = async (): Promise<HubStore> => {
+			const store = f.open(f.settings, f.filename, false, added);
+			expect(store.expireSnapshots()).toBe(0);
+			await store.upgrade(async (upgraded) => {
+				for (const namespace of namespaces) await upgraded.migrate(namespace);
+			});
+			return store;
+		};
+		await expect(attempt()).rejects.toThrow(MigrationError);
+		const kept = onlySnapshot(f);
+		const bytes = readFileSync(kept);
+		expect(states(f)).toEqual(["unfinished"]);
+		// No attempt needs room for a second one, however long the upgrade stays unfinished.
+		const copies = vi.spyOn(fs, "copyFileSync");
+		f.clock.now = T0 + 30 * DAY;
+		await expect(attempt()).rejects.toThrow(MigrationError);
+		expect(onlySnapshot(f)).toBe(kept);
+		addedNamespaces(f, { last: table("last_rows") });
+		const store = await attempt();
+		expect(copies).not.toHaveBeenCalled();
+		copies.mockRestore();
+		expect(states(f)).toEqual([`${f.clock.now}`]);
+		expect(onlySnapshot(f)).toBe(kept.replace("unfinished", `${f.clock.now}`));
+		expect(readFileSync(onlySnapshot(f)).equals(bytes)).toBe(true);
+		expect(applied(formerVersion(f))).toEqual(["0001_rows"]);
+		f.clock.now += SNAPSHOT_RETENTION_MS;
+		expect(store.expireSnapshots()).toBe(0);
+		f.clock.now += 1;
+		expect(store.expireSnapshots()).toBe(1);
+	});
+
+	it("ends the unfinished snapshot of a version that finds nothing left to apply", async () => {
+		const f = await prepared();
+		const added = addedNamespaces(f, { later: table("later_rows"), last: FAULT });
+		const store = f.open(f.settings, f.filename, false, added);
+		const upgrade = (namespaces: readonly string[]): Promise<void> =>
+			store.upgrade(async (upgraded) => {
+				for (const namespace of namespaces) await upgraded.migrate(namespace);
+			});
+		await expect(upgrade(["later", "last"])).rejects.toThrow(MigrationError);
+		expect(states(f)).toEqual(["unfinished"]);
+		f.clock.now += DAY;
+		await upgrade(["fixture", "later"]);
+		expect(states(f)).toEqual([`${T0 + DAY}`]);
+	});
+
+	it("never goes on with a half-written snapshot, and removes it at the next expiry", async () => {
+		const f = await prepared();
+		const store = f.open(f.settings);
+		addPending(f);
+		const half = snapshotName("fixture", T0).replace(`-${T0}-`, "-partial-");
+		writeFileSync(path.join(f.snapshots, half), readFileSync(f.filename).subarray(0, 4096));
+		await store.migrate("fixture");
+		expect(states(f).toSorted()).toEqual([`${T0}`, "partial"]);
+		expect(store.expireSnapshots()).toBe(1);
+		expect(states(f)).toEqual([`${T0}`]);
+		expect(applied(formerVersion(f))).toEqual(["0001_rows"]);
+	});
+
+	it("goes on only with a file of its own, not with a link or a folder of that name", async () => {
+		const f = await prepared();
+		const store = f.open(f.settings);
+		addPending(f);
+		const named = (): string => snapshotName("fixture", T0).replace(`-${T0}-`, "-unfinished-");
+		const [linked, folder] = [path.join(f.snapshots, named()), path.join(f.snapshots, named())];
+		writeFileSync(path.join(f.dir, "outside.db"), "outside");
+		linkSync(path.join(f.dir, "outside.db"), linked);
+		mkdirSync(folder);
+		await store.migrate("fixture");
+		expect(states(f).toSorted()).toEqual([`${T0}`, "unfinished", "unfinished"]);
+		expect(store.removeSnapshots()).toBe(1);
+		expect(readFileSync(linked, "utf8")).toBe("outside");
+		expect(listDir(folder)).toEqual([]);
+	});
+
+	it("takes another once the upgrade is through, even if the last one kept its name", async () => {
+		const f = await prepared();
+		const store = f.open(f.settings);
+		addPending(f);
+		const rename = fs.renameSync;
+		const renames = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+			if (path.basename(String(to)).includes(`-${T0}-`)) throw new Error("rename failed");
+			rename(from, to);
+		});
+		expect(await store.migrate("fixture")).toEqual(["0002_more"]);
+		expect(states(f)).toEqual(["unfinished"]);
+		const first = onlySnapshot(f);
+		store.write((tx) => tx.run("INSERT INTO test_rows VALUES ('between', 2)"));
+		addPending(f, "0003_last.sql", "last_rows");
+		expect(await store.migrate("fixture")).toEqual(["0003_last"]);
+		expect(states(f)).toEqual(["unfinished", "unfinished"]);
+		expect(thrown(() => store.expireSnapshots())).toMatchObject({ code: "remove" });
+		renames.mockRestore();
+		// The next expiry starts their seven days.
+		f.clock.now += DAY;
+		expect(store.expireSnapshots()).toBe(0);
+		expect(states(f)).toEqual([`${T0 + DAY}`, `${T0 + DAY}`]);
+		rmSync(first.replace("unfinished", `${T0 + DAY}`));
+		const former = formerVersion(f);
+		expect(applied(former)).toEqual(["0001_rows", "0002_more"]);
+		expect(former.read((db) => db.get("SELECT n FROM test_rows WHERE id = 'between'"))).toEqual({
+			n: 2,
+		});
+	});
+
+	it("takes another after a run that changed nothing and couldn't remove its own", async () => {
+		const f = await prepared();
+		const store = f.open(f.settings);
+		writeFileSync(path.join(f.sql, "0002_more.sql"), FAULT);
+		vi.spyOn(fs, "unlinkSync").mockImplementationOnce(() => {
+			throw new Error("unlink failed");
+		});
+		await expect(store.migrate("fixture")).rejects.toThrow(MigrationError);
+		const left = onlySnapshot(f);
+		store.write((tx) => tx.run("INSERT INTO test_rows VALUES ('between', 2)"));
+		addPending(f);
+		await store.migrate("fixture");
+		expect(states(f)).toEqual([`${T0}`, `${T0}`]);
+		rmSync(left.replace("unfinished", `${T0}`));
+		expect(
+			formerVersion(f).read((db) => db.get("SELECT n FROM test_rows WHERE id = 'between'")),
+		).toEqual({ n: 2 });
 	});
 
 	it("removes its snapshot when nothing changed, and takes none without pending files", async () => {
@@ -720,11 +862,12 @@ describe("a snapshot directory that may be missing", () => {
 		addPending(f);
 		expect(await store.migrate("fixture")).toEqual(["0002_more"]);
 		onlySnapshot(f);
-		expect(flushes.calls).toEqual([[f.dir], [f.snapshots]]);
+		// The copy's own name, then the one it gets at the end of its upgrade.
+		expect(flushes.calls).toEqual([[f.dir], [f.snapshots], [f.snapshots]]);
 		addPending(f, "0003_last.sql", "last_rows");
 		expect(await store.migrate("fixture")).toEqual(["0003_last"]);
 		expect(listDir(f.snapshots)).toHaveLength(2);
-		expect(flushes.calls).toEqual([[f.dir], [f.snapshots], [f.snapshots]]);
+		expect(flushes.calls).toEqual([[f.dir], ...Array(4).fill([f.snapshots])]);
 		expect(store.removeSnapshots()).toBe(2);
 		expect(listDir(f.snapshots)).toEqual([]);
 	});

@@ -52,10 +52,19 @@ export interface SnapshotSettings {
 	/** Unset only with `create`, for a directory that is not made yet or can't be used. */
 	identity: Identity | undefined;
 	readonly wallMs: () => unknown;
+	/** Whether an unfinished copy is the next upgrade's too; not once the one it was made for is over. */
+	resumable: boolean;
 }
 
 const NAMESPACE = /^[a-z][a-z0-9]*$/;
-const NAME = /^pre-migration-[a-z][a-z0-9]*-(0|[1-9][0-9]{0,14})-[0-7][0-9A-HJKMNP-TV-Z]{25}\.db$/;
+// The middle of a copy's name is its state: `partial` until the copy is proved whole, `unfinished`
+// until its upgrade is through, and from then on the time at which its seven days began.
+const PARTIAL = "partial";
+const UNFINISHED = "unfinished";
+const NAME =
+	/^pre-migration-([a-z][a-z0-9]*)-(partial|unfinished|0|[1-9][0-9]{0,14})-([0-7][0-9A-HJKMNP-TV-Z]{25})\.db$/;
+const nameOf = (namespace: string, state: string, id: string): string =>
+	`pre-migration-${namespace}-${state}-${id}.db`;
 const MAX_TIME = 0xffffffffffff;
 const CHUNK = 1024 * 1024;
 
@@ -108,7 +117,12 @@ export function snapshotSettings(options: unknown): SnapshotSettings {
 		const wallMs: unknown = (clock as { wallMs?: unknown }).wallMs;
 		if (typeof wallMs !== "function" || types.isProxy(wallMs)) throw new Error();
 		const identity = create === true ? usableDirectory(directory) : privateDirectory(directory);
-		return Object.seal({ directory, identity, wallMs: () => Reflect.apply(wallMs, clock, []) });
+		return Object.seal({
+			directory,
+			identity,
+			wallMs: () => Reflect.apply(wallMs, clock, []),
+			resumable: true,
+		});
 	} catch {
 		throw new SnapshotError("options");
 	}
@@ -199,10 +213,25 @@ function removeCreated(filename: string, created: Identity): void {
 	}
 }
 
+function holdsUnfinished(settings: SnapshotSettings): boolean {
+	try {
+		return fs
+			.readdirSync(settings.directory)
+			.some(
+				(name) =>
+					NAME.exec(name)?.[2] === UNFINISHED && isOwnFile(path.join(settings.directory, name)),
+			);
+	} catch {
+		throw new SnapshotError("directory");
+	}
+}
+
 /**
  * A byte copy of the store's file, with its key and salt, after a TRUNCATE checkpoint moved every
  * -wal frame into it. It is flushed and compared with the file before migrate() writes anything.
- * The returned function removes this copy again, if it is still the same file.
+ * An upgrade that was killed or failed halfway left such a copy, and a former version can open
+ * nothing else by then, so the next attempt goes on with that one and makes no other.
+ * The returned function removes the copy that this call made, if it is still the same file.
  */
 export function takePreMigrationSnapshot(
 	db: SqliteDatabase,
@@ -211,6 +240,8 @@ export function takePreMigrationSnapshot(
 ): () => void {
 	if (!NAMESPACE.test(namespace)) throw new SnapshotError("options");
 	const exists = directoryExists(settings);
+	if (exists && settings.resumable && holdsUnfinished(settings)) return () => undefined;
+	settings.resumable = false;
 	try {
 		const [result] = db.pragma("wal_checkpoint(TRUNCATE)") as { busy: number }[];
 		if (result?.busy !== 0) throw new Error();
@@ -220,10 +251,10 @@ export function takePreMigrationSnapshot(
 	const now = wallTime(settings);
 	if (!exists) makeDirectory(settings);
 	const source = db.name;
-	const target = path.join(
-		settings.directory,
-		`pre-migration-${namespace}-${now}-${newId(now)}.db`,
-	);
+	const id = newId(now);
+	const named = (state: string): string =>
+		path.join(settings.directory, nameOf(namespace, state, id));
+	let target = named(PARTIAL);
 	let code: SnapshotErrorCode = "copy";
 	let created: FileState | undefined;
 	try {
@@ -258,24 +289,36 @@ export function takePreMigrationSnapshot(
 			(process.platform !== "win32" && (copy.mode & 0o777n) !== 0o600n)
 		)
 			throw new Error();
+		code = "copy";
+		fs.renameSync(target, named(UNFINISHED));
+		target = named(UNFINISHED);
 		code = "flush";
+		// Windows can't flush a directory; there, the new name becomes durable through its file.
+		if (process.platform === "win32") flushFile(target);
 		flushDirectory(settings.directory);
+		settings.resumable = true;
 		const taken = created;
-		return () => removeCreated(target, taken);
+		return () => {
+			settings.resumable = false;
+			removeCreated(target, taken);
+		};
 	} catch {
 		if (created) removeCreated(target, created);
 		throw new SnapshotError(code);
 	}
 }
 
-function snapshotTime(name: string): number | undefined {
-	const digits = NAME.exec(name)?.[1];
-	const time = digits === undefined ? Number.NaN : Number(digits);
-	return time <= MAX_TIME ? time : undefined;
+// Only regular files with one link and an exact snapshot name; anything else stays.
+function isOwnFile(filename: string): boolean {
+	const info = fs.lstatSync(filename, { bigint: true });
+	return info.isFile() && info.nlink === 1n;
 }
 
-// Only regular files with one link and an exact snapshot name; anything else stays.
-function removeSnapshotFiles(settings: SnapshotSettings, due: (time: number) => boolean): number {
+/** Gives each copy the state that `next` returns, or removes it for undefined; counts the removed. */
+function changeSnapshots(
+	settings: SnapshotSettings,
+	next: (state: string) => string | undefined,
+): number {
 	if (!directoryExists(settings)) return 0;
 	let names: string[];
 	try {
@@ -284,21 +327,28 @@ function removeSnapshotFiles(settings: SnapshotSettings, due: (time: number) => 
 		throw new SnapshotError("remove");
 	}
 	let removed = 0;
+	let renamed = 0;
 	let failed = false;
 	for (const name of names) {
-		const time = snapshotTime(name);
-		if (time === undefined || !due(time)) continue;
+		const [, namespace = "", state = "", id = ""] = NAME.exec(name) ?? [];
+		if (id === "" || Number(state) > MAX_TIME) continue;
+		const wanted = next(state);
+		if (wanted === state) continue;
 		try {
 			const filename = path.join(settings.directory, name);
-			const info = fs.lstatSync(filename, { bigint: true });
-			if (!info.isFile() || info.nlink !== 1n) continue;
-			fs.unlinkSync(filename);
-			removed++;
+			if (!isOwnFile(filename)) continue;
+			if (wanted === undefined) {
+				fs.unlinkSync(filename);
+				removed++;
+			} else {
+				fs.renameSync(filename, path.join(settings.directory, nameOf(namespace, wanted, id)));
+				renamed++;
+			}
 		} catch {
 			failed = true;
 		}
 	}
-	if (removed > 0) {
+	if (removed + renamed > 0) {
 		try {
 			flushDirectory(settings.directory);
 		} catch {
@@ -309,13 +359,27 @@ function removeSnapshotFiles(settings: SnapshotSettings, due: (time: number) => 
 	return removed;
 }
 
-/** Removes snapshots whose time plus SNAPSHOT_RETENTION_MS is earlier than the clock's time. */
+/** Lets the seven days of an upgrade's copy begin: the upgrade is through. */
+export function finishPreMigrationSnapshots(settings: SnapshotSettings): void {
+	settings.resumable = false;
+	const now = wallTime(settings);
+	changeSnapshots(settings, (state) => (state === UNFINISHED ? `${now}` : state));
+}
+
+/**
+ * Removes snapshots whose time plus SNAPSHOT_RETENTION_MS is earlier than the clock's time, and
+ * what a process killed while copying left. The copy of an unfinished upgrade has no time yet.
+ */
 export function expirePreMigrationSnapshots(settings: SnapshotSettings): number {
 	const now = wallTime(settings);
-	return removeSnapshotFiles(settings, (time) => time + SNAPSHOT_RETENTION_MS < now);
+	return changeSnapshots(settings, (state) => {
+		if (state === PARTIAL) return undefined;
+		if (state === UNFINISHED) return settings.resumable ? state : `${now}`;
+		return Number(state) + SNAPSHOT_RETENTION_MS < now ? undefined : state;
+	});
 }
 
 /** Removes every snapshot, for the purge paths. */
 export function removePreMigrationSnapshots(settings: SnapshotSettings): number {
-	return removeSnapshotFiles(settings, () => true);
+	return changeSnapshots(settings, () => undefined);
 }
