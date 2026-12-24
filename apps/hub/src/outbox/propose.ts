@@ -134,6 +134,15 @@ interface Loaded {
 	readonly record: NativeProposalRecord;
 	readonly version: number;
 }
+/** What the scheduler can read. Nothing here writes, and none of it outlives the read. */
+export interface NativeOutboxView {
+	/** Finds candidates only: what it returns isn't authenticated. */
+	readonly db: SqlReader;
+	/** The owner's account, if it may send now. */
+	account(accountId: string): AccountRecord | undefined;
+	/** The authenticated item, if it still waits for its send under today's owner, hub and epoch. */
+	item(outboxId: string): Loaded | undefined;
+}
 const live = new Set<OutboxState>(["APPROVED", "SCHEDULED", "SENDING", "RETRY_WAIT", "UNKNOWN"]);
 const terminal = new Set<OutboxState>([
 	"SENT",
@@ -153,6 +162,7 @@ const owners = new WeakMap<object, HubStore>();
 const apply = Reflect.apply;
 const accountGet = NativeAccounts.prototype.getInTransaction;
 const storeRead = HubStore.prototype.read;
+const storeWrite = HubStore.prototype.write;
 const assertMasterKey = HubStore.prototype.assertMasterKey;
 const derive = MasterKey.prototype.derive;
 const revision = Object.freeze({
@@ -179,6 +189,7 @@ const registry = Object.freeze({
 });
 const auditVerify = AuditChain.prototype.verify;
 const auditVerifyScope = AuditChain.prototype.verifyScope;
+const auditVerifySegment = AuditChain.prototype.verifySegment;
 const auditAppend = AuditChain.prototype.append;
 const workAssertTransaction = WorkDatabase.prototype.assertTransaction;
 const workWrite = WorkDatabase.prototype.write;
@@ -952,6 +963,50 @@ export class NativeOutboxProposals {
 			return rows.length === 1;
 		});
 	}
+	/**
+	 * Every tick reads this way, so it checks the audit log only from the oldest item it read to
+	 * the end, and not from the beginning. The claim checks all of it again.
+	 */
+	view<T>(work: (view: NativeOutboxView) => T): T {
+		try {
+			this.#active();
+			return storeWrite.call(this.#store, (tx: SqlTransaction) => {
+				const { ownerUserId, epoch } = registry.state.call(this.#registry, tx);
+				let oldest = Number.POSITIVE_INFINITY;
+				const result = work(
+					Object.freeze({
+						db: Object.freeze({ get: tx.get, all: tx.all }),
+						account: (accountId: string): AccountRecord | undefined => {
+							const found: AccountRecord | undefined = apply(accountGet, this.#accounts, [
+								tx,
+								ownerUserId,
+								accountId,
+							]);
+							return found?.account.mode === "full" && found.account.status === "active"
+								? found
+								: undefined;
+						},
+						item: (outboxId: string): Loaded | undefined => {
+							const loaded = this.#authenticatedLoad(tx, outboxId);
+							if (!loaded) return undefined;
+							oldest = Math.min(oldest, loaded.version);
+							const { state, userId, snapshot } = loaded.record;
+							return (state === "APPROVED" || state === "SCHEDULED") &&
+								userId === ownerUserId &&
+								snapshot.hub === this.#identity.hid &&
+								snapshot.epoch === epoch
+								? loaded
+								: undefined;
+						},
+					}),
+				);
+				if (Number.isFinite(oldest)) auditVerifySegment.call(this.#audit, tx, oldest);
+				return result;
+			}) as T;
+		} catch (error) {
+			throw error instanceof ProposalError ? error : new ProposalError();
+		}
+	}
 	scheduledCount(db: SqlReader, accountId: string, excludeOutboxId: string): number {
 		return this.#reading(db, () => {
 			const tx = this.#reader(db),
@@ -1499,6 +1554,7 @@ const original = Object.freeze({
 	expirePendingForRestoreInTransaction:
 		NativeOutboxProposals.prototype.expirePendingForRestoreInTransaction,
 	draftLocked: NativeOutboxProposals.prototype.draftLocked,
+	view: NativeOutboxProposals.prototype.view,
 	scheduledCount: NativeOutboxProposals.prototype.scheduledCount,
 	assertScope: NativeOutboxProposals.prototype.assertScope,
 	abortScope: NativeOutboxProposals.prototype.abortScope,
@@ -1607,6 +1663,9 @@ export function isNativeOutboxDraftLocked(
 		}
 		throw error;
 	}
+}
+export function viewNativeOutboxTarget<T>(target: unknown, work: (view: NativeOutboxView) => T): T {
+	return original.view.call(actual(target), work) as T;
 }
 export function countNativeOutboxScheduled(
 	target: unknown,
