@@ -8,6 +8,10 @@ use draftyak_native_profile_resource::{NativeProfileOwner, NativeProfileResource
 
 use crate::instance::LaunchRequest;
 
+#[cfg(feature = "desktop")]
+#[path = "native_profile/desktop.rs"]
+pub(crate) mod desktop;
+
 const RETRY: Duration = Duration::from_millis(200);
 
 #[derive(Debug)]

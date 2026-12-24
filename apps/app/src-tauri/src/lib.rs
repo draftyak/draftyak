@@ -17,13 +17,24 @@ pub mod window_security;
 
 #[cfg(feature = "desktop")]
 pub fn run() -> Result<(), &'static str> {
-    let choice = profile::selection::select_native_profile(std::env::args_os().skip(1))
-        .map_err(|_| "DESKTOP_PROFILE_UNAVAILABLE")?;
+    let launch = instance::Launch::from_arguments(std::env::args_os().skip(1))
+        .map_err(|_| "DESKTOP_ARGUMENTS_REFUSED")?;
+    let choice = launch.profile;
     let mut context = tauri::generate_context!();
     profile::context::configure_context(&mut context, &choice)
         .map_err(|_| "DESKTOP_PROFILE_UNAVAILABLE")?;
     let isolation = window_security::prepare_context(&mut context)?;
-    let builder = shell::configure(tauri::Builder::default(), isolation);
-    startup::start(builder, context, &choice)?.run(|_, _| {});
+    let builder = shell::configure(tauri::Builder::default(), isolation)
+        .manage(sidecar::desktop::Hub::default());
+    let app = startup::start(builder, context, &choice, |app| {
+        native_profile::desktop::hold(app, choice.clone(), launch.request)
+    })?;
+    if let Some(app) = app {
+        app.run(|app, event| {
+            instance::desktop::on_event(app, &event);
+            sidecar::desktop::on_event(app, &event);
+            native_profile::desktop::on_event(app, &event);
+        });
+    }
     Ok(())
 }

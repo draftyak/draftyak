@@ -9,6 +9,9 @@ use std::time::{Duration, Instant};
 use crate::hub_child::wire::{ControlFrame, HubEndpoint, HubFrame, StartFrame};
 use crate::hub_child::{HubEvent, HubLaunch, HubProcess};
 
+#[cfg(feature = "desktop")]
+#[path = "sidecar/desktop.rs"]
+pub mod desktop;
 #[path = "sidecar/health.rs"]
 mod health;
 #[path = "sidecar/policy.rs"]
