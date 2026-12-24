@@ -75,7 +75,7 @@ export interface DueItems {
 }
 
 export interface ExpirySweep {
-	/** Candidates only: all proposals whose time is over, or every approved item. */
+	/** Candidates only: overdue proposals and items that lost their ground, or every approved item. */
 	page(after: string | null): ExpiryCandidatePage;
 	/** Checks the time and the state again in its own write; false when the item stays as it is. */
 	expire(outboxId: string): boolean;
@@ -112,7 +112,7 @@ export interface OutboxTickOptions {
 	/** Items of a channel without hooks are held, as in an account that isn't available. */
 	readonly channels: Readonly<Partial<Record<PlanRow["kind"], ChannelHooks>>>;
 	readonly items: DueItems;
-	/** Proposals that nobody approved in time. */
+	/** Proposals that nobody approved in time, and items whose account can't send them any more. */
 	readonly pending: ExpirySweep;
 	/** Approved items whose window has passed. */
 	readonly missed: ExpirySweep;
@@ -370,7 +370,8 @@ export function createOutboxTick(options: OutboxTickOptions): OutboxTick {
 					if (read().mono >= until) return pass.sweep === pending;
 					const { done, value } = pass.rest.next();
 					if (done) break;
-					if (!due.has(value) && !lapsed.has(value)) expire(pass.sweep, value);
+					if (pass.sweep === missed && (due.has(value) || lapsed.has(value))) continue;
+					if (expire(pass.sweep, value)) drop(value);
 				}
 			} catch (error) {
 				pass.rest = undefined;

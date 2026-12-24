@@ -266,7 +266,7 @@ describe("an account that can't send", () => {
 		expect([s.checks, s.reads, s.sent, s.errors, s.body.holds()]).toEqual([[], [], [], [], []]);
 	});
 
-	it("needs a new approval after it was read-only, also once it may send again", async () => {
+	it("has its item cancelled once it is read-only, even if it may send again", async () => {
 		const p = await setup();
 		const item = await approved(p, "at", "email");
 		const s = scheduler(p);
@@ -274,7 +274,7 @@ describe("an account that can't send", () => {
 			p.f.replaceAccount(item.binding.accountId, (account) => ({ ...account, mode: value }));
 		mode("read_only");
 		await s.tick();
-		expect(stateOf(p, item.id)).toEqual(["NEEDS_REAPPROVAL", "policy"]);
+		expect(stateOf(p, item.id)).toEqual(["CANCELLED", null]);
 		expect(draftOf(p, item)).toEqual({ state: "open", locked: false });
 		mode("full");
 		await s.run(MINUTE);
@@ -282,22 +282,50 @@ describe("an account that can't send", () => {
 		expect([s.told, s.errors, s.body.holds()]).toEqual([[], [], []]);
 	});
 
-	it("still has its missed item ended while it is being disconnected", async () => {
-		const p = await setup();
-		const item = await approved(p, "at", "email");
-		const s = scheduler(p);
-		p.f.replaceAccount(item.binding.accountId, (account) => ({
-			...account,
-			status: "disconnecting",
-		}));
-		await s.run(MINUTE);
-		expect([stateOf(p, item.id), s.body.nextDue()]).toEqual([["SCHEDULED", null], null]);
-		setWall(p.f, item.deliverBy + 1);
-		await s.run(5 * MINUTE);
-		expect(stateOf(p, item.id)).toEqual(["NEEDS_REAPPROVAL", "missed"]);
-		expect(logged(p, "outbox.missed")).toBe(1);
-		expect([s.checks, s.reads, s.sent, s.errors]).toEqual([[], [], [], []]);
-	});
+	it.each([
+		["is being disconnected", ["CANCELLED", null], { status: "disconnecting" }],
+		[
+			"has lost its sign-in",
+			["NEEDS_REAPPROVAL", "credential_lost"],
+			{ status: "credential_lost", deletionDeadline: 4_000_000_000_000 },
+		],
+		["has no credential left", ["NEEDS_REAPPROVAL", "credential_lost"], undefined],
+	] as const)(
+		"has every item ended that is still open when it %s, due or not",
+		async (_, end, change) => {
+			const p = await setup();
+			const { f, options } = p;
+			const { vault } = options;
+			const pending = proposal(f);
+			const { accountId } = pending.binding;
+			f.native.store.write((tx) =>
+				vault.createInTransaction(
+					tx,
+					{ ownerKind: "account", ownerId: accountId, kind: "gmail-oauth" },
+					credential("email"),
+				),
+			);
+			const due = await approved(p, "at", "email");
+			setWall(f, due.notBefore - 10 * MINUTE);
+			const s = scheduler(p);
+			await s.tick("start");
+			expect([due, pending].map(({ id }) => stateOf(p, id)[0])).toEqual([
+				"SCHEDULED",
+				"PENDING_APPROVAL",
+			]);
+			for (const ownerId of [due.binding.accountId, accountId])
+				if (change) f.replaceAccount(ownerId, (account) => ({ ...account, ...change }));
+				else
+					f.native.store.write((tx) =>
+						vault.purgeOwnerInTransaction(tx, { ownerKind: "account", ownerId }),
+					);
+			await s.run(6 * MINUTE);
+			expect([due, pending].map(({ id }) => stateOf(p, id))).toEqual([end, end]);
+			expect(draftOf(p, due)).toEqual({ state: "open", locked: false });
+			expect([s.reads, s.sent, s.told, s.errors]).toEqual([[], [], [], []]);
+			expect([s.body.holds(), s.body.nextDue()]).toEqual([[], null]);
+		},
+	);
 });
 
 describe("the first tick after a start or a sleep", () => {
@@ -385,6 +413,25 @@ describe("a damaged item", () => {
 		expect(s.told).toMatchObject([{ accountId: damaged.binding.accountId }]);
 		expect(s.errors).toEqual(["SCHEDULER_STORE"]);
 		expect(itemRow(p.f, damaged.id).state).toBe("SCHEDULED");
+	});
+
+	it("doesn't stop the sweep from ending the others whose account can't send any more", async () => {
+		const p = await setup();
+		const items = [];
+		for (let left = 3; left > 0; left--) items.push(await approved(p, "at", "email"));
+		const [first, damaged, last] = items.sort((a, b) => (a.id < b.id ? -1 : 1));
+		if (!first || !damaged || !last) throw new Error("DYTEST items missing");
+		put(p, damaged.id, "mac", "0".repeat(64));
+		for (const { binding } of items)
+			p.f.replaceAccount(binding.accountId, (account) => ({ ...account, status: "disconnecting" }));
+		const s = scheduler(p);
+		await s.tick("start");
+		expect([first, damaged, last].map(({ id }) => itemRow(p.f, id).state)).toEqual([
+			"CANCELLED",
+			"SCHEDULED",
+			"CANCELLED",
+		]);
+		expect([s.sent, s.errors]).toEqual([[], ["SCHEDULER_STORE"]]);
 	});
 
 	it("holds up no account when its own can't even be named", async () => {

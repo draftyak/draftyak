@@ -46,11 +46,13 @@ export interface DraftCreation extends DraftBinding {
 export interface DraftAppend extends DraftCreation {
 	readonly expectedRev: number;
 }
-/** Storage data only. The native caller must establish the actual send outcome. */
-export interface ConsumedDraftDisposition extends DraftBinding {
+export interface ConsumedDraftLock extends DraftBinding {
 	readonly expectedRev: number;
 	readonly lockId: string;
 	readonly outboxId: string;
+}
+/** Storage data only. The native caller must establish the actual send outcome. */
+export interface ConsumedDraftDisposition extends ConsumedDraftLock {
 	readonly outcome: "sent" | "returned";
 }
 export interface ModelBodyAppend extends DraftBinding {
@@ -400,6 +402,7 @@ export class NativeDraftRevisions {
 			| "outbox.superseded"
 			| "outbox.approved"
 			| "outbox.missed"
+			| "outbox.cancelled"
 			| "outbox.claimed"
 			| "outbox.sent"
 			| "outbox.failed"
@@ -415,6 +418,7 @@ export class NativeDraftRevisions {
 				"outbox.superseded",
 				"outbox.approved",
 				"outbox.missed",
+				"outbox.cancelled",
 				"outbox.claimed",
 				"outbox.sent",
 				"outbox.failed",
@@ -1017,6 +1021,46 @@ export class NativeDraftRevisions {
 			throw revisionUnavailable();
 		}
 	}
+	/** The open draft and its consumed lock, while both are as the claim of the named item left them. */
+	#consumed(tx: SqlTransaction, data: Record<string, unknown>) {
+		if (
+			!Number.isSafeInteger(data.expectedRev) ||
+			Number(data.expectedRev) < 1 ||
+			!Ulid.safeParse(data.lockId).success ||
+			!Ulid.safeParse(data.outboxId).success
+		)
+			throw revisionUnavailable();
+		const bound = asBinding(data),
+			loaded = this.#loadedHeader(tx, bound),
+			current = this.#facts(tx, bound, loaded.header);
+		if (
+			current.draft.state !== "open" ||
+			current.draft.rev !== data.expectedRev ||
+			current.lockId !== data.lockId
+		)
+			throw revisionUnavailable();
+		const consumed = this.#lock(tx, bound.draftId, data.lockId as string),
+			{ payload } = consumed;
+		if (
+			payload.status !== "consumed" ||
+			consumed.row.outbox_id !== data.outboxId ||
+			canonicalize(payload.binding) !== canonicalize(bound) ||
+			payload.revisionContentHash !== current.revision.contentSha256 ||
+			payload.flagsHash !== current.flagsHash
+		)
+			throw revisionUnavailable();
+		matches(current, bound, payload.snapshot);
+		return { bound, loaded, current, consumed };
+	}
+	/** Refuses unless this consumed lock could be settled right now. It changes nothing. */
+	assertConsumedInTransaction(tx: SqlTransaction, input: ConsumedDraftLock): void {
+		try {
+			this.#assertTransaction(tx);
+			this.#consumed(tx, draftRecord(input, [...bindingKeys, "expectedRev", "lockId", "outboxId"]));
+		} catch {
+			throw revisionUnavailable();
+		}
+	}
 	/**
 	 * Record a native caller's reconciled outcome for an already consumed data lock.
 	 * Consuming a revision does not establish delivery. Uncertain/inflight outcomes
@@ -1033,34 +1077,9 @@ export class NativeDraftRevisions {
 				"outboxId",
 				"outcome",
 			]);
-			if (
-				!Number.isSafeInteger(data.expectedRev) ||
-				Number(data.expectedRev) < 1 ||
-				!Ulid.safeParse(data.lockId).success ||
-				!Ulid.safeParse(data.outboxId).success ||
-				(data.outcome !== "sent" && data.outcome !== "returned")
-			)
-				throw revisionUnavailable();
-			const bound = asBinding(data),
-				loaded = this.#loadedHeader(tx, bound),
-				current = this.#facts(tx, bound, loaded.header);
-			if (
-				current.draft.state !== "open" ||
-				current.draft.rev !== data.expectedRev ||
-				current.lockId !== data.lockId
-			)
-				throw revisionUnavailable();
-			const consumed = this.#lock(tx, bound.draftId, data.lockId as string),
-				payload = consumed.payload;
-			if (
-				payload.status !== "consumed" ||
-				consumed.row.outbox_id !== data.outboxId ||
-				canonicalize(payload.binding) !== canonicalize(bound) ||
-				payload.revisionContentHash !== current.revision.contentSha256 ||
-				payload.flagsHash !== current.flagsHash
-			)
-				throw revisionUnavailable();
-			matches(current, bound, payload.snapshot);
+			if (data.outcome !== "sent" && data.outcome !== "returned") throw revisionUnavailable();
+			const { bound, loaded, current, consumed } = this.#consumed(tx, data),
+				{ payload } = consumed;
 			const observedAt = this.#now(tx),
 				at = Math.max(
 					observedAt,

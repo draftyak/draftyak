@@ -14,6 +14,7 @@ import {
 import { readExpiryCandidatePage } from "./scheduler-expiry-candidates.ts";
 import type { DueItems, EndItem, ExpirySweep, OutboxTickOptions } from "./tick.ts";
 import { voidNativeOutboxItem } from "./void.ts";
+import { endGroundlessItem, GROUNDLESS } from "./void-triggers.ts";
 
 /** The hub's own outbox, as the scheduler's tick reads it and ends its items. */
 export function nativeTickPorts(
@@ -27,17 +28,21 @@ export function nativeTickPorts(
 		nextDue: (after) => readNativeOutboxNextDue(target, after),
 	};
 	const pending: ExpirySweep = {
-		page: (after) => readPendingExpiryPage(target, clock.wallMs(), after),
-		expire: (outboxId) => expireNativeOutboxPending(target, outboxId),
+		page: (after) => readPendingExpiryPage(target, clock.wallMs(), after, GROUNDLESS),
+		expire: (outboxId) =>
+			expireNativeOutboxPending(target, outboxId) || endGroundlessItem(target, outboxId),
 	};
 	const missed: ExpirySweep = {
 		page: (after) => readExpiryCandidatePage(target, after),
 		expire: (outboxId) => expireNativeOutboxMissed(target, outboxId),
 	};
 	const end: EndItem = ({ outboxId }, reason) =>
-		writeNativeOutboxTarget(target, (tx, scope) =>
-			voidNativeOutboxItem(target, tx, scope, outboxId, reason),
-		);
+		// The tick says "policy" for a read-only account, which ends its items by itself.
+		reason === "policy"
+			? endGroundlessItem(target, outboxId)
+			: writeNativeOutboxTarget(target, (tx, scope) =>
+					voidNativeOutboxItem(target, tx, scope, outboxId, reason),
+				);
 	return Object.freeze({
 		items: Object.freeze(items),
 		pending: Object.freeze(pending),
