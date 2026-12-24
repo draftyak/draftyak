@@ -64,6 +64,25 @@ it("uses header sentinel encoding, preserves empty values and omits undefined he
 	expect(request.headers.get("x-empty")).toBe("");
 	expect(request.headers.has("x-omit")).toBe(false);
 });
+it("applies request header overrides without regard to their casing", () => {
+	const request = modernRequest(
+		"tools/list",
+		{},
+		{ headers: { "Content-Type": "application/vnd.draftyak.test+json", Accept: undefined } },
+	);
+	expect(request.headers.get("content-type")).toBe("application/vnd.draftyak.test+json");
+	expect(request.headers.has("accept")).toBe(false);
+	expect(request.headers.get("mcp-method")).toBe("tools/list");
+});
+it.each(["tools/list", undefined])(
+	"lets an override replace a default the request would refuse (%s)",
+	async (value) => {
+		const method = "tools/\u0100list";
+		const request = modernRequest(method, {}, { headers: { "MCP-Method": value } });
+		expect(request.headers.get("mcp-method")).toBe(value ?? null);
+		expect(await request.json()).toMatchObject({ method });
+	},
+);
 it("rejects the legacy era in the actual in-memory handler", async () => {
 	const plugin = channelFixture();
 	const hub = createMockHub({ mode: "in-memory", plugin, upstreams: [] });
