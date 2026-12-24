@@ -198,6 +198,7 @@ describe("draft body acknowledgement flags", () => {
 		["https://example.invalid/a|https://other.invalid/b", ["example.invalid", "other.invalid"]],
 		["https://[::1]|here", ["[::1]"]],
 		["https://shown.invalid|name@example.invalid/", ["example.invalid", "shown.invalid"]],
+		["https://example.invalid|file_www.txt", ["example.invalid"]],
 	] as const)("ends an address at a bar, unless it is part of it: %s", (text, hosts) => {
 		for (const channel of ["email", "chat"] as const)
 			expectFlags(body(text, channel), hosts.map(link));
@@ -211,14 +212,18 @@ describe("draft body acknowledgement flags", () => {
 		["_www.example.invalid_", ["www.example.invalid"]],
 		["__www.example.invalid__", ["www.example.invalid"]],
 		["_https://example.invalid_", ["example.invalid"]],
+		["_https:example.invalid_", ["example.invalid"]],
+		["Seehttps:\\\\example.invalid", ["example.invalid"]],
 		["Seehttps://example.invalid|http://other.invalid", ["example.invalid", "other.invalid"]],
 		["https://other.invalid|Seehttps://example.invalid", ["example.invalid", "other.invalid"]],
+		["https://example.invalid|_www.other.invalid", ["example.invalid", "www.other.invalid"]],
 	] as const)("finds an address without a scheme or a gap before it: %s", (text, hosts) => {
 		expectFlags(body(text), hosts.map(link));
 	});
 
 	it.each([
 		["nohttp:/https://example.invalid", ["example.invalid"]],
+		["nohttp:/https:\\\\example.invalid", ["example.invalid"]],
 		["nohttp:/nohttps://example.invalid/path", ["example.invalid", "no"]],
 		["Seehttps://other.invalid/http://example.invalid", ["example.invalid", "other.invalid"]],
 		["_www.https://example.invalid", ["example.invalid"]],
