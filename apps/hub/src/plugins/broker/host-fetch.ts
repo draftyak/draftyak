@@ -53,6 +53,7 @@ import {
 	type NativeMetadataConnection,
 } from "./channel/native-connection.ts";
 import { createNativeMetadataDelivery } from "./channel/native-metadata-delivery.ts";
+import { DenialCounts } from "./denials.ts";
 import {
 	captureEgressPolicy,
 	type EgressPolicy,
@@ -127,11 +128,6 @@ const BOUND_FACTS = ["accountId", "profile", "accountMode", "credential", "appCr
 const BODY_CREDENTIALS = ["access_token", "key", "oauth_token", "token"];
 const JSON_TYPE = /^application\/json(?: ?; ?charset=utf-8)?$/i;
 const FORM_TYPE = /^application\/x-www-form-urlencoded(?: ?; ?charset=utf-8)?$/i;
-const MINUTE_MS = 60_000;
-/** Denials of one instance recorded one by one in a minute; one more record stands for the rest. */
-const MAX_RECORDED_DENIALS = 20;
-/** More denials than this in a minute are misuse. */
-const MAX_DENIALS = 100;
 
 const refusal = (code: HostErrorCode): PluginHostRefusal => new PluginHostRefusal(code);
 const replyLimit = (params: HostFetchParams): number =>
@@ -278,9 +274,7 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 	const reading = new Set<string>();
 	/** Replies in memory until the plugin has them. */
 	const held = new Set<HeldReply>();
-	/** Each instance's denials in the current minute. */
-	const denials = new Map<string, number>();
-	let minuteStart = clock.monotonicMs();
+	const denials = new DenialCounts(clock.monotonicMs());
 
 	/** Counts one more chunk; false once the instance's open replies are over one stream's limit. */
 	function hold(reply: HeldReply, bytes: number): boolean {
@@ -296,23 +290,17 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 		accountId?: string,
 		misuse = false,
 	): never {
-		const { instanceId } = context;
-		const now = clock.monotonicMs();
-		if (now - minuteStart >= MINUTE_MS) {
-			minuteStart = now;
-			denials.clear();
-		}
-		const count = (denials.get(instanceId) ?? 0) + 1;
-		denials.set(instanceId, count);
+		const { instanceId, generation } = context;
+		const count = denials.add(`${instanceId} ${generation}`, code, clock.monotonicMs());
 		const caller = { instanceId, ...(accountId ? { accountId } : {}) };
 		try {
-			// Audit rows are never deleted and each send reads them all, so one plugin adds only a few.
-			if (count <= MAX_RECORDED_DENIALS + 1) {
-				const recorded = count > MAX_RECORDED_DENIALS ? "more_unrecorded" : code;
-				store.write((tx) => auditChannelDenial(audit, tx, caller, recorded, clock.wallMs()));
-			}
+			if (count.records.length > 0)
+				store.write((tx) => {
+					for (const recorded of count.records)
+						auditChannelDenial(audit, tx, caller, recorded, clock.wallMs());
+				});
 		} finally {
-			if (misuse || count === MAX_DENIALS + 1) onMisuse?.(context);
+			if (misuse || count.misuse) onMisuse?.(context);
 		}
 		throw refusal("DENIED");
 	}
