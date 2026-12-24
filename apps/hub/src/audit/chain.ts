@@ -397,8 +397,9 @@ export class AuditChain {
 				(_row, event) => events.unshift(event),
 			);
 			if (page.previous !== mac || !sameHead(head, this.#head(db))) throw headFailure();
-			this.#complete(db, head);
-			if (stamp && !sameReadStamp(stamp, readStamp(db))) throw chainFailure();
+			// An unchanged stamp says that nothing was written since the first count.
+			if (!stamp) this.#complete(db, head);
+			else if (!sameReadStamp(stamp, readStamp(db))) throw chainFailure();
 			return Object.freeze({
 				events: Object.freeze(events),
 				nextId: start === 0 ? null : (events.at(-1)?.id ?? null),
