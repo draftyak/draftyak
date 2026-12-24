@@ -77,7 +77,8 @@ function tarball(files: Readonly<Record<string, Buffer>>): Buffer {
 		header[154] = 0;
 		blocks.push(header, content, Buffer.alloc(-content.length & 511));
 	}
-	const archive = gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]), { level: 9 });
+	// Stored, since what zlib compresses to depends on the processor and version it runs on.
+	const archive = gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]), { level: 0 });
 	// zlib writes the operating system of the machine it runs on here; 255 is "unknown".
 	archive[9] = 255;
 	return archive;
