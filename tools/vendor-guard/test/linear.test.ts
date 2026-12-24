@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { rules } from "../rules/index.ts";
 import { find, glue, identifiers, lineHits, lines, type PatternRule } from "../src/rules.ts";
 import { CAPS, unpack } from "../src/unpack.ts";
+import { tarEntry } from "./archives.ts";
 
 // Every long line grows by fours up to 128 KiB and stops at the first size over the limit, so a
 // pattern that backtracks fails within seconds instead of stalling the run. At 128 KiB the slowest
@@ -159,19 +160,26 @@ describe("unpacking", () => {
 		],
 		[
 			"data before a zip",
-			markers("MZ", ["PK\u0005\u0006", "PK\u0001\u0002\u0000\u0000PK\u0005\u0006"]),
+			markers("MZ", [
+				"PK\u0005\u0006",
+				"PK\u0001\u0002\u0000\u0000PK\u0005\u0006",
+				"PK\u0006\u0006",
+			]),
 			"",
 		],
 		[
 			"a tar",
-			// The last two: a checksum in every block, none of them right.
-			markers("", [
-				header("0"),
-				header("1"),
-				`${header("777")}a`,
-				header("0", "0000000"),
-				header("1", "\t000000"),
-			]),
+			// The last two of these: a checksum in every block, none of them right. Then one that is.
+			[
+				...markers("", [
+					header("0"),
+					header("1"),
+					`${header("777")}a`,
+					header("0", "0000000"),
+					header("1", "\t000000"),
+				]),
+				(size): string => tarEntry("a", fill("PK\u0005\u0006", size)).toString("latin1"),
+			],
 			"",
 		],
 	])("stays linear on %s full of its markers", (_kind, family, name) => {

@@ -1,5 +1,5 @@
 import { isUtf8 } from "node:buffer";
-import { gunzipSync, inflateRawSync, zstdDecompressSync } from "node:zlib";
+import { crc32, gunzipSync, inflateRawSync, zstdDecompressSync } from "node:zlib";
 
 // Compressed content, decompressed for the scan: gzip and zstd streams, zip entries (stored or
 // deflated, so .docx and .xlsx too) and PDF streams (FlateDecode, ASCIIHexDecode and
@@ -34,8 +34,9 @@ interface State {
 	readonly caps: Caps;
 	readonly limit: number;
 	left: number;
-	// Bytes of zip listings, PDF objects and encoded PDF data still to go through: as many as the
-	// content may expand to, so that ones that overlap can't make the reading slow.
+	// Bytes of zip listings, of zip entries with their sizes after them, and of PDF objects and encoded
+	// PDF data still to go through: as many as the content may expand to, so that ones that overlap
+	// can't make the reading slow.
 	work: number;
 	readonly parts: Part[];
 }
@@ -101,9 +102,25 @@ const startsWith = (bytes: Buffer, magic: readonly number[], at = 0): boolean =>
 
 const GZIP = [0x1f, 0x8b, 0x08];
 // A zstd frame, or a skippable frame (magic 0x184D2A50 to 0x184D2A5F), which pzstd writes first.
+const SKIPPABLE = Buffer.from([0x2a, 0x4d, 0x18]);
 const isZstd = (bytes: Buffer): boolean =>
 	startsWith(bytes, [0x28, 0xb5, 0x2f, 0xfd]) ||
-	(((bytes[0] ?? 0) & 0xf0) === 0x50 && startsWith(bytes, [0x2a, 0x4d, 0x18], 1));
+	(((bytes[0] ?? 0) & 0xf0) === 0x50 && bytes.subarray(1, 4).equals(SKIPPABLE));
+
+// Whether a zip's end record lies where zip readers find it but the stream's own readers pass it
+// over: in a gzip member's extra field or a skippable zstd frame. `reach`: where the one with the
+// given magic at `at` ends.
+function zipPassedOver(bytes: Buffer, magic: Buffer, reach: (at: number) => number): boolean {
+	let covered = 0;
+	let at = bytes.indexOf(magic);
+	for (let end = bytes.indexOf(ZIP_END); end >= 0; end = bytes.indexOf(ZIP_END, end + 4)) {
+		for (; at >= 0 && at < end; at = bytes.indexOf(magic, at + 1)) {
+			covered = Math.max(covered, reach(at));
+		}
+		if (end < covered) return true;
+	}
+	return false;
+}
 
 // gzip members up to `end`, one after another or after NUL padding, as gzip reads them.
 function gunzipAll(bytes: Buffer, end: number, label: string, state: State): Buffer {
@@ -116,6 +133,13 @@ function gunzipAll(bytes: Buffer, end: number, label: string, state: State): Buf
 		while (at < end && bytes[at] === 0) at++;
 	} while (at < end && startsWith(bytes, GZIP, at));
 	if (at < end) throw unreadable(label, "other data after it");
+	const extra = (from: number): number =>
+		((bytes[from + 3] ?? 0) & 4) === 0
+			? 0
+			: from + 12 + (bytes[from + 10] ?? 0) + 256 * (bytes[from + 11] ?? 0);
+	if (zipPassedOver(bytes, Buffer.from(GZIP), extra)) {
+		throw unreadable(label, "a zip archive in its extra field");
+	}
 	return members.length === 1 ? (members[0] as Buffer) : Buffer.concat(members);
 }
 
@@ -123,6 +147,11 @@ function gunzipAll(bytes: Buffer, end: number, label: string, state: State): Buf
 function unzstdAll(bytes: Buffer, end: number, label: string, state: State): Buffer {
 	const { out, used } = decompress(unzstd, bytes.subarray(0, end), label, state);
 	if (used !== end) throw unreadable(label, "other data after it");
+	const skippable = (from: number): number =>
+		((bytes[from - 1] ?? 0) & 0xf0) === 0x50 ? from + 7 + bytes.readUInt32LE(from + 3) : 0;
+	if (zipPassedOver(bytes, SKIPPABLE, skippable)) {
+		throw unreadable(label, "a zip archive in a skippable frame");
+	}
 	return out;
 }
 
@@ -130,6 +159,8 @@ interface ZipEntry {
 	readonly name: string;
 	readonly flags: number;
 	readonly method: number;
+	// Its size once inflated, as listed.
+	readonly length: number;
 	readonly data: Buffer;
 }
 
@@ -139,82 +170,161 @@ interface Zip {
 	readonly start: number;
 }
 
+// A zip as one central directory lists it.
+interface Listing extends Zip {
+	// What none of its entries covers up to that directory: from, to.
+	readonly gaps: [number, number][];
+}
+
 const LOCAL = 0x04034b50;
 const CENTRAL = 0x02014b50;
 const LOCATOR = 0x07064b50;
 const LOCAL_MAGIC = [0x50, 0x4b, 0x03, 0x04];
 const END_MAGIC = [0x50, 0x4b, 0x05, 0x06];
+// What a split archive starts with: in one part, or in several.
+const SPLIT_MAGICS = [
+	[0x50, 0x4b, 0x30, 0x30],
+	[0x50, 0x4b, 0x07, 0x08],
+];
 const ZIP_LOCAL = Buffer.from(LOCAL_MAGIC);
+const ZIP_CENTRAL = Buffer.from([0x50, 0x4b, 0x01, 0x02]);
 const ZIP_END = Buffer.from(END_MAGIC);
+const ZIP64_END = Buffer.from([0x50, 0x4b, 0x06, 0x06]);
+const ZIP_SIZES = Buffer.from([0x50, 0x4b, 0x07, 0x08]);
 
-// Where the central directory that a zip's end record at `end` names starts, and how far the
-// archive's offsets are off: data before it, such as a self-extractor's, that they may not count.
-function directory(bytes: Buffer, end: number): readonly [number, number] | undefined {
-	if (end < 0 || end + 22 > bytes.length) return undefined;
-	const at = bytes.readUInt32LE(end + 16);
-	for (const shift of [0, end - bytes.readUInt32LE(end + 12) - at]) {
-		const start = at + shift;
-		if (shift >= 0 && start + 4 <= end && bytes.readUInt32LE(start) === CENTRAL) {
-			return [start, shift];
+// Whether a streaming reader takes the file for a zip that starts with an entry: at its local
+// header, or at a split archive's mark, from which it searches for one.
+const startsWithEntry = (bytes: Buffer): boolean =>
+	startsWith(bytes, LOCAL_MAGIC) ||
+	(SPLIT_MAGICS.some((magic) => startsWith(bytes, magic)) && bytes.includes(ZIP_LOCAL));
+
+// Where a central directory starts, and how far the archive's offsets are off.
+type Directory = readonly [start: number, shift: number];
+
+// The central directories that a zip's end record at `end` may name: at the offset it gives, or as
+// far before it as the size it gives, wherever data added or lost at the archive's front has moved
+// it. Readers go by either, even to one after the end record.
+function directories(
+	bytes: Buffer,
+	end: number,
+	size = bytes.readUInt32LE(end + 12),
+	offset = bytes.readUInt32LE(end + 16),
+): Directory[] {
+	const found: Directory[] = [];
+	for (const at of new Set([offset, end - size])) {
+		if (at >= 0 && at + 4 <= bytes.length && bytes.readUInt32LE(at) === CENTRAL) {
+			found.push([at, at - offset]);
 		}
-	}
-	return undefined;
-}
-
-// Each end-record signature, last first, in the last 64 KiB, where an end record and comment fit.
-function endSignatures(bytes: Buffer): number[] {
-	const from = Math.max(0, bytes.length - 0xffff - 22);
-	const tail = bytes.subarray(from);
-	const found: number[] = [];
-	let at = tail.lastIndexOf(ZIP_END);
-	while (at >= 0) {
-		found.push(from + at);
-		at = at > 0 ? tail.lastIndexOf(ZIP_END, at - 1) : -1;
 	}
 	return found;
 }
 
-// Whether a zip64 locator sits just before the end record at `end`, where zip64 readers look for
-// one: it leads them to another central directory.
-const zip64 = (bytes: Buffer, end: number): boolean =>
+// Whether the size in the end record at `end` leads to a place before a central directory, not to
+// one: some readers search on from there, if its disk numbers are 0.
+function searched(bytes: Buffer, end: number): boolean {
+	const from = end - bytes.readUInt32LE(end + 12);
+	if (from < 0 || bytes.readUInt32LE(end + 4) !== 0) return false;
+	return bytes.subarray(from, end).indexOf(ZIP_CENTRAL) > 0;
+}
+
+// Whether a field of the end record at `end` is at its zip64 mark, where some readers go by a zip64
+// end record instead.
+const marked = (bytes: Buffer, end: number): boolean =>
+	[4, 6, 8, 10].some((at) => bytes.readUInt16LE(end + at) === 0xffff) ||
+	[12, 16].some((at) => bytes.readUInt32LE(end + at) === 0xffffffff);
+
+// Whether a zip64 locator sits just before the end record at `end`, where most zip64 readers look
+// for one: it leads them to a zip64 end record.
+const located = (bytes: Buffer, end: number): boolean =>
 	end >= 20 && bytes.readUInt32LE(end - 20) === LOCATOR;
 
-// A zip after other data: an end record naming a central directory, or with a zip64 locator before
-// it. Anywhere in the file, as some readers look for one all the way through.
-function zipAfterData(bytes: Buffer): boolean {
-	for (let end = bytes.indexOf(ZIP_END); end >= 0; end = bytes.indexOf(ZIP_END, end + 4)) {
-		if (zip64(bytes, end) || directory(bytes, end) !== undefined) return true;
+// Whether a zip64 end record anywhere names a central directory: some readers find it by a locator
+// that isn't in its place, or without one.
+function zip64(bytes: Buffer): boolean {
+	let end = bytes.indexOf(ZIP64_END);
+	for (; end >= 0 && end + 56 <= bytes.length; end = bytes.indexOf(ZIP64_END, end + 4)) {
+		const [size, offset] = [40, 48].map((at) => Number(bytes.readBigUInt64LE(end + at)));
+		if (directories(bytes, end, size, offset).length > 0) return true;
 	}
 	return false;
 }
 
-// A zip's end record where the format puts it: the last one whose comment reaches the file's end.
-function zipEnd(bytes: Buffer): number | undefined {
-	return endSignatures(bytes).find(
-		(end) => end + 22 <= bytes.length && end + 22 + bytes.readUInt16LE(end + 20) === bytes.length,
-	);
+// Each end record, last first, in the last 64 KiB, where an end record and its comment fit.
+function endRecords(bytes: Buffer): number[] {
+	const from = Math.max(0, bytes.length - 0xffff - 22);
+	const tail = bytes.subarray(from);
+	const found: number[] = [];
+	for (let at = tail.length - 22; at >= 0; at--) {
+		at = tail.lastIndexOf(ZIP_END, at);
+		if (at >= 0) found.push(from + at);
+	}
+	return found;
 }
 
-// The entries that the central directory of the end record at `end` lists, each checked against
-// its local header as a streaming reader sees it. Zip64 archives aren't read, nor entries that hold
+// A zip after other data, anywhere in the file, as some readers look for one all the way through: an
+// end record, zip64 or not, that names a central directory, or one with a zip64 locator before it.
+// Of an end record in one of a tar's `entries`, only a directory that the scan of the entry doesn't
+// see counts.
+function zipAfterData(bytes: Buffer, entries: readonly TarEntry[] = []): boolean {
+	if (zip64(bytes)) return true;
+	let next = 0;
+	let end = bytes.indexOf(ZIP_END);
+	for (; end >= 0 && end + 22 <= bytes.length; end = bytes.indexOf(ZIP_END, end + 4)) {
+		if (located(bytes, end)) return true;
+		let entry = entries[next];
+		while (entry !== undefined && entry.start + entry.data.length < end + 22) {
+			entry = entries[++next];
+		}
+		const start = entry?.start ?? 0;
+		const own = entry === undefined || start > end ? [] : directories(entry.data, end - start);
+		const seen = own.map(([at]) => at + start);
+		if (directories(bytes, end).some(([at]) => !seen.includes(at))) return true;
+	}
+	const [last] = endRecords(bytes);
+	return last !== undefined && searched(bytes, last);
+}
+
+// A zip's end record where the format puts it: the last one whose comment reaches the file's end.
+const zipEnd = (bytes: Buffer): number | undefined =>
+	endRecords(bytes).find((end) => end + 22 + bytes.readUInt16LE(end + 20) === bytes.length);
+
+// Whether a local header's extra field holds a zip64 record, by which some readers take the sizes
+// after the data for 64-bit ones, and so read past them.
+function longSizes(extra: Buffer): boolean {
+	for (let at = 0; at + 4 <= extra.length; at += 4 + extra.readUInt16LE(at + 2)) {
+		if (extra.readUInt16LE(at) === 1) return true;
+	}
+	return false;
+}
+
+// The entries that a central directory of the end record at `end` lists, each checked against its
+// local header as a streaming reader sees it. Zip64 archives aren't read, nor entries that hold
 // more data in all than the archive: they share it, and the scan would inflate it over and over.
 // `main`: the end record that ends the file. Its central directory must end where it starts, as
-// only zip64 records go between them; and in a file that starts with a local header, local headers
-// no entry covers are looked for from the file's start, not its first entry.
-function archive(bytes: Buffer, end: number, label: string, state: State, main: boolean): Zip {
+// only zip64 records go between them; and in a file that starts with an entry, its gaps are taken
+// from the file's start, not its first entry.
+function archive(
+	bytes: Buffer,
+	end: number,
+	directory: Directory | undefined,
+	label: string,
+	state: State,
+	main: boolean,
+): Listing {
 	const count = bytes.readUInt16LE(end + 10);
-	if (count === 0xffff || bytes.readUInt32LE(end + 16) === 0xffffffff) {
-		throw unreadable(label, "zip64");
-	}
+	if (bytes.readUInt16LE(end + 8) !== count) throw unreadable(label, "two entry counts");
 	// A zip is empty only when it is nothing but its end record: one listing nothing after other
 	// data, such as an entry's local header, would hide that data.
 	if (count === 0 && end > 0) throw unreadable(label, "lists no entries but holds data");
-	if (count === 0) return { entries: [], start: end };
-	const found = directory(bytes, end);
-	if (found === undefined) throw unreadable(label, "damaged central directory");
-	const [first, shift] = found;
+	if (count === 0) return { entries: [], start: end, gaps: [] };
+	// An archive whose offsets are too high has lost data at its front.
+	if (directory === undefined || directory[1] < 0) {
+		throw unreadable(label, "damaged central directory");
+	}
+	const [first, shift] = directory;
 	const entries: ZipEntry[] = [];
 	const spans: [number, number][] = [];
+	const extras: Buffer[] = [];
 	let at = first;
 	let total = 0;
 	for (let number = 1; number <= count; number++) {
@@ -225,6 +335,8 @@ function archive(bytes: Buffer, end: number, label: string, state: State, main: 
 		const method = bytes.readUInt16LE(at + 10);
 		const size = bytes.readUInt32LE(at + 20);
 		const length = bytes.readUInt32LE(at + 24);
+		// Its CRC and both sizes.
+		const listed = bytes.subarray(at + 16, at + 28);
 		const local = bytes.readUInt32LE(at + 42) + shift;
 		const names = at + 46 + bytes.readUInt16LE(at + 28);
 		const name = bytes.toString("latin1", at + 46, names);
@@ -236,21 +348,38 @@ function archive(bytes: Buffer, end: number, label: string, state: State, main: 
 		}
 		const start = local + 30 + bytes.readUInt16LE(local + 26) + bytes.readUInt16LE(local + 28);
 		if (start + size > bytes.length) throw unreadable(label, `entry ${number} is cut off`);
-		// With flag bit 3, the sizes follow the data instead.
-		const sizes =
-			(flags & 8) !== 0 ||
-			(bytes.readUInt32LE(local + 18) === size && bytes.readUInt32LE(local + 22) === length);
+		// With flag bit 3, the sizes follow the data, and the local header may leave out either.
+		const late = (flags & 8) !== 0;
+		const told = (from: number, value: number): boolean =>
+			[value, late ? 0 : value].includes(bytes.readUInt32LE(local + from));
 		if (
 			bytes.readUInt16LE(local + 6) !== flags ||
 			bytes.readUInt16LE(local + 8) !== method ||
-			!sizes
+			!told(18, size) ||
+			!told(22, length)
 		) {
 			throw unreadable(label, `entry ${number}'s local header doesn't match its listing`);
 		}
 		total += size;
 		if (total > bytes.length) throw unreadable(label, "entries that share data");
-		entries.push({ name, flags, method, data: bytes.subarray(start, start + size) });
-		spans.push([local, start + size]);
+		const data = bytes.subarray(start, start + size);
+		const after = bytes.subarray(start + size, start + size + (late ? 16 : 0));
+		if (late && !(after.subarray(0, 4).equals(ZIP_SIZES) && after.subarray(4).equals(listed))) {
+			throw unreadable(label, `entry ${number}'s sizes don't follow its data as listed`);
+		}
+		// What is looked through below, once for each listing that has the entry.
+		if (late) spend(state, start - local + (method === 0 ? size : 0));
+		// A streaming reader takes stored data to end at the first such mark, or at the first one with
+		// the CRC of the data before it.
+		if (late && method === 0 && data.includes(ZIP_SIZES)) {
+			throw unreadable(label, `entry ${number}'s stored data holds the mark of its sizes`);
+		}
+		if (late && method === 0 && crc32(data) !== listed.readUInt32LE(0)) {
+			throw unreadable(label, `entry ${number}'s stored data doesn't match its CRC`);
+		}
+		if (late) extras.push(bytes.subarray(local + 30 + bytes.readUInt16LE(local + 26), start));
+		entries.push({ name, flags, method, length, data });
+		spans.push([local, start + size + after.length]);
 	}
 	if (at > end) throw unreadable(label, "damaged central directory");
 	if (at + 4 <= end && bytes.readUInt32LE(at) === CENTRAL) {
@@ -259,38 +388,62 @@ function archive(bytes: Buffer, end: number, label: string, state: State, main: 
 	if (main && at < end) {
 		throw unreadable(label, "data between its central directory and end record");
 	}
-	// A local header that no listed entry's data covers: a streaming reader would extract it.
+	// A streaming reader that misses the start of the directory searches it for entries.
+	spans.push([first, at]);
 	spans.sort(([a], [b]) => a - b);
-	const begins = Math.min(first, spans[0]?.[0] ?? first);
-	let covered = main && startsWith(bytes, LOCAL_MAGIC) ? 0 : begins;
-	spans.push([first, first]);
-	for (const [from, to] of spans) {
-		if (from > covered && bytes.subarray(covered, from).includes(ZIP_LOCAL)) {
-			throw unreadable(label, "an entry it doesn't list");
-		}
-		covered = Math.max(covered, to);
+	if (spans.some(([from], index) => from < (spans[index - 1]?.[1] ?? 0))) {
+		throw unreadable(label, "entries that share data");
 	}
-	return { entries, start: begins };
+	if (extras.some(longSizes)) throw unreadable(label, "zip64");
+	const begins = spans[0]?.[0] ?? first;
+	const gaps: [number, number][] = [];
+	let covered = main && startsWithEntry(bytes) ? 0 : begins;
+	for (const [from, to] of spans) {
+		if (from > covered) gaps.push([covered, from]);
+		covered = to;
+	}
+	return { entries, start: begins, gaps };
+}
+
+// Whether a gap in one of the listings holds a local header, whose entry a streaming reader would
+// extract. Gaps may overlap, so each byte is looked at once; a gap ends where another signature
+// starts, so no local header runs past its end.
+function unlisted(bytes: Buffer, listings: readonly Listing[]): boolean {
+	let done = 0;
+	for (const [from, to] of listings.flatMap(({ gaps }) => gaps).sort(([a], [b]) => a - b)) {
+		if (bytes.subarray(Math.max(from, done), to).includes(ZIP_LOCAL)) return true;
+		done = Math.max(done, to);
+	}
+	return false;
 }
 
 // A zip's entries: by the end record that ends it, and by any other end record in the last 64 KiB
 // that names a central directory, such as one in the comment, which other zip readers may take.
+// Each is read by every directory it may name.
 function zipArchives(bytes: Buffer, label: string, state: State): Zip {
 	try {
-		const ends = endSignatures(bytes);
-		if (ends.some((end) => zip64(bytes, end))) throw unreadable(label, "zip64");
 		const main = zipEnd(bytes);
 		if (main === undefined) throw unreadable(label, "no end record at its end");
-		const zip = archive(bytes, main, label, state, true);
-		let entries = zip.entries;
-		const seen = new Set([directory(bytes, main)?.[0]]);
-		for (const end of ends) {
-			const found = directory(bytes, end);
-			if (found === undefined || seen.has(found[0])) continue;
-			seen.add(found[0]);
-			entries = entries.concat(archive(bytes, end, label, state, false).entries);
+		const ends = endRecords(bytes);
+		// The one that most readers take.
+		const [last = main] = ends;
+		if (marked(bytes, last) || ends.some((end) => located(bytes, end)) || zip64(bytes)) {
+			throw unreadable(label, "zip64");
 		}
-		return { entries, start: zip.start };
+		if (searched(bytes, last)) throw unreadable(label, "damaged central directory");
+		const [first] = directories(bytes, main);
+		const zip = archive(bytes, main, first, label, state, true);
+		const listings = [zip];
+		const seen = new Set([String(first)]);
+		for (const end of ends) {
+			for (const directory of directories(bytes, end)) {
+				if (seen.has(String(directory))) continue;
+				seen.add(String(directory));
+				listings.push(archive(bytes, end, directory, label, state, end === main));
+			}
+		}
+		if (unlisted(bytes, listings)) throw unreadable(label, "an entry it doesn't list");
+		return { entries: listings.flatMap(({ entries }) => entries), start: zip.start };
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== "ERR_OUT_OF_RANGE") throw error;
 		throw unreadable(label, "damaged");
@@ -299,18 +452,22 @@ function zipArchives(bytes: Buffer, label: string, state: State): Zip {
 
 interface TarEntry {
 	readonly name: string;
+	// Where its data starts.
+	readonly start: number;
 	readonly data: Buffer;
 }
 
 // Octal digits as every tar reader takes them: after spaces, with only spaces or NULs after them.
 const PLAIN = /^ *([0-7]+)[ \0]*$/;
-// As GNU tar and others may too: after white space, NULs or a plus sign, up to white space or a
-// NUL. A field that starts with one of those but holds no such digits is blank, which counts as 0.
-const LENIENT = /^[\0\s+]*([0-7]*)(?:[\0\s]|$)/;
+// As only some take them: after a NUL, white space or a sign too, whatever follows them.
+const LENIENT = /^\0?\s*[+-]?([0-7]+)/;
+// A size over 0 as some reader may take it: such digits, or base-64 after a plus sign, up to white
+// space or a NUL.
+const SIZED = /^\0?\s*(?:0*[1-7][0-7]*|\+[A-Za-z0-9+/]+)(?:[\0\s]|$)/;
 
 function octal(bytes: Buffer, from: number, to: number, form: RegExp): number | undefined {
 	const digits = form.exec(bytes.toString("latin1", from, to))?.[1];
-	return digits === undefined ? undefined : Number.parseInt(digits || "0", 8);
+	return digits === undefined ? undefined : Number.parseInt(digits, 8);
 }
 
 // A tar number: octal digits, or base-256 as GNU tar writes large ones.
@@ -344,22 +501,42 @@ function tarHeader(bytes: Buffer, at: number): boolean {
 // The magic and version of a POSIX and of an old GNU tar header.
 const TAR_MAGICS = ["ustar\u000000", "ustar  \0"];
 
-// Whether some tar reader may take the block at `at` for a header, or it is a damaged one.
-function likeTarHeader(bytes: Buffer, at: number): boolean {
+// The checksums that some tar reader may take from the field at `at`, negative ones without their
+// sign: the number in it, or in the 12 bytes that one reader takes; 0 where it starts with a NUL or
+// is blank; or a negative base-256 number.
+function storedSums(bytes: Buffer, at: number): number[] {
+	const sums = [at + 8, at + 12].map((to) => tarNumber(bytes, at, to, LENIENT));
+	if (/^\s*(?:\0|$)/.test(bytes.toString("latin1", at, at + 8))) sums.push(0);
+	if (bytes[at] === 0xff) sums.push(-Number(bytes.readBigInt64BE(at)));
+	return sums.filter((sum) => sum !== undefined);
+}
+
+// Whether some tar reader may take the block at `at` for a header, or it is a damaged one; `plain`:
+// only one with a plain checksum or a magic.
+function likeTarHeader(bytes: Buffer, at: number, plain: boolean): boolean {
 	if (TAR_MAGICS.includes(bytes.toString("latin1", at + 257, at + 265))) return true;
 	if (tarHeader(bytes, at)) return true;
-	const stored = tarNumber(bytes, at + 148, at + 156, LENIENT);
-	if (stored === undefined || !tarSums(bytes, at).includes(stored)) return false;
+	if (plain) return false;
+	const stored = storedSums(bytes, at + 148);
+	if (stored.length === 0) return false;
+	const sums = tarSums(bytes, at).map(Math.abs);
 	// Under 256, what the 8 spaces add up to, only a signed sum can match. Bytes of any other file may
-	// have one by chance, most of all 0, which a blank field counts as, but hardly a size as well.
-	return stored >= 256 || (tarNumber(bytes, at + 124, at + 136, LENIENT) ?? 0) > 0;
+	// have one by chance, most of all 0, which a blank field counts as, but hardly a size as well: in
+	// digits, or in base-256 and small enough to read.
+	const sized =
+		bytes.readUInt32BE(at + 124) === 0x80000000 ||
+		SIZED.test(bytes.toString("latin1", at + 124, at + 136));
+	return stored.some((sum) => sums.includes(sum) && (sum >= 256 || sized));
 }
 
 // Whether any block looks like a tar header: GNU tar skips blocks that don't, a damaged first one
-// too, and extracts from the first that does.
+// too, and extracts from the first that does. The digits of a large text may be a block's checksum
+// by chance, so text needs a plain header, unless it may hold a zip's entry or a PDF's stream, all
+// that can be compressed in it.
 function hasTarHeader(bytes: Buffer): boolean {
+	const plain = isUtf8(bytes) && !bytes.includes(ZIP_LOCAL) && !bytes.includes("stream");
 	for (let at = 0; at + 512 <= bytes.length; at += 512) {
-		if (likeTarHeader(bytes, at)) return true;
+		if (likeTarHeader(bytes, at, plain)) return true;
 	}
 	return false;
 }
@@ -393,28 +570,38 @@ const DATALESS = new Set(["1", "2", "3", "4", "5", "6"]);
 
 // The entries of a tar archive up to `end` that hold data, with their names: pax sizes and paths
 // and GNU long names applied, zero blocks passed over as tar --ignore-zeros does. A block that
-// isn't a header, data that runs past the end, or data that isn't laid out plainly fails it.
+// isn't a header, data that runs past the end, or data that isn't laid out plainly fails it, as
+// tar readers would go on from different blocks.
 function tarEntries(bytes: Buffer, end: number, label: string): TarEntry[] {
 	const entries: TarEntry[] = [];
-	let next: { size?: number | undefined; name?: string | undefined } = {};
+	// What the headers before an entry say of it; `pax`: there was a pax header.
+	let next: { size?: number | undefined; name?: string | undefined; pax?: boolean } = {};
+	const settled = (): void => {
+		if (next.pax) throw unreadable(label, "a pax header without its entry");
+	};
 	let at = 0;
 	while (at + 512 <= end) {
 		if (zeros(bytes, at, at + 512)) {
+			settled();
 			at += 512;
 			continue;
 		}
 		if (!tarHeader(bytes, at)) throw unreadable(label, `a damaged header at byte ${at}`);
 		const type = String.fromCharCode(bytes[at + 156] as number);
-		const meta = type === "x" || type === "g" || type === "L" || type === "K";
-		const size = (meta ? undefined : next.size) ?? tarNumber(bytes, at + 124, at + 136, PLAIN);
-		if (size === undefined) throw unreadable(label, `a damaged size at byte ${at}`);
+		// Solaris writes X for x.
+		const pax = type === "x" || type === "X";
+		const meta = pax || type === "g" || type === "L" || type === "K";
+		const own = tarNumber(bytes, at + 124, at + 136, PLAIN);
+		if (own === undefined) throw unreadable(label, `a damaged size at byte ${at}`);
+		const size = meta ? own : (next.size ?? own);
+		if (own !== 0 && own !== size) throw unreadable(label, `two sizes at byte ${at}`);
 		const start = at + 512;
 		if (start + size > end) throw unreadable(label, `an entry cut off at byte ${at}`);
 		const data = bytes.subarray(start, start + size);
 		const name = next.name ?? bytes.toString("latin1", at, at + 100).replace(/\0.*$/s, "");
 		if (!meta) next = {};
 		at = start + Math.ceil(size / 512) * 512;
-		if (type === "x" || type === "g") {
+		if (pax || type === "g") {
 			const records = paxRecords(data, label);
 			const paxSize = records.get("size");
 			if ([...records.keys()].some((key) => key.startsWith("GNU.sparse."))) {
@@ -423,10 +610,12 @@ function tarEntries(bytes: Buffer, end: number, label: string): TarEntry[] {
 			if (paxSize !== undefined && (type === "g" || !/^\d+$/.test(paxSize))) {
 				throw unreadable(label, "a damaged pax header");
 			}
-			if (type === "x") {
+			if (pax) {
+				settled();
 				next = {
 					size: paxSize === undefined ? undefined : Number(paxSize),
 					name: records.get("path"),
+					pax,
 				};
 			}
 		} else if (type === "L") {
@@ -436,10 +625,19 @@ function tarEntries(bytes: Buffer, end: number, label: string): TarEntry[] {
 		} else if (DATALESS.has(type)) {
 			if (size !== 0) throw unreadable(label, `a type ${type} entry that holds data`);
 		} else if (type !== "K") {
-			entries.push({ name, data });
+			entries.push({ name, start, data });
+		}
+		// Some readers take an entry's data for headers, as where its name ends in a slash. Only a tar in
+		// the tar may hold any, in the whole blocks of its data, which are walked in turn.
+		const walked = !meta && !startsWith(data, GZIP) && !isZstd(data);
+		if (hasTarHeader(bytes.subarray(walked ? start + size - (size % 512) : start, at))) {
+			throw unreadable(label, `a header in the data at byte ${start}`);
 		}
 	}
+	settled();
 	if (!zeros(bytes, at, end)) throw unreadable(label, "a partial block at its end");
+	// In a zip that starts at `end`.
+	if (hasTarHeader(bytes.subarray(at))) throw unreadable(label, "more headers after its end");
 	return entries;
 }
 
@@ -977,14 +1175,15 @@ function open(
 ): void {
 	const gzip = startsWith(bytes, GZIP);
 	const zstd = isZstd(bytes);
-	const zip = startsWith(bytes, LOCAL_MAGIC) || startsWith(bytes, END_MAGIC);
-	// GNU tar reads what it doesn't decompress, a zip too, as a tar; the walk fails at the first
-	// block that is neither zeros nor a header.
-	const tar = !gzip && !zstd && hasTarHeader(bytes);
+	const zip = startsWithEntry(bytes) || startsWith(bytes, END_MAGIC);
+	// GNU tar reads what it doesn't decompress as a tar, a zip and a skippable zstd frame too, and a
+	// compressed file whose first block is a header. Others may read any file so. The walk fails at the
+	// first block that is neither zeros nor a header.
+	const tar = hasTarHeader(bytes);
 	// Readers take a PDF's header anywhere, or do without one, so any file named one and any binary
-	// file is looked through for streams. A PDF holds binary data, so text that only quotes PDF
-	// syntax, as code may, is one only by its name.
-	const pdf = !gzip && !zstd && !zip && !tar && (named || !isUtf8(bytes));
+	// file, unless it starts as an archive, is looked through for streams. A PDF holds binary data, so
+	// text that only quotes PDF syntax, as code may, is one only by its name.
+	const pdf = named || (!gzip && !zstd && !zip && !tarHeader(bytes, 0) && !isUtf8(bytes));
 	// A zip after other data: after a gzip, zstd or tar stream, one whose end record ends the file,
 	// which zip readers find there; after anything else, one that any end record names.
 	const appended =
@@ -1011,18 +1210,29 @@ function open(
 		add(gunzipAll(bytes, end, at("the gzip stream"), state), "the gzip stream");
 	} else if (zstd) {
 		add(unzstdAll(bytes, end, at("the zstd stream"), state), "the zstd stream");
-	} else if (tar) {
+	}
+	if (pdf) readPdf(bytes, named, at, add, state);
+	if (tar) {
+		const entries = tarEntries(bytes, end, at("the tar archive"));
 		// The archive's own text is read as it is; only compressed files in it need opening.
-		for (const [index, entry] of tarEntries(bytes, end, at("the tar archive")).entries()) {
+		for (const [index, entry] of entries.entries()) {
 			open(entry.data, at(`tar entry ${index + 1}`), depth + 1, state, pdfName(entry.name));
 		}
-	} else if (pdf) {
-		readPdf(bytes, named, at, add, state);
+		// The scan of a compressed entry looks for a zip only at its end.
+		const plain = entries.filter(({ data }) => !startsWith(data, GZIP) && !isZstd(data));
+		if (archive === undefined && zipAfterData(bytes, plain)) {
+			throw unreadable(at("the zip archive"), "no end record at its end");
+		}
 	}
-	for (const [index, { name: file, flags, method, data }] of (archive?.entries ?? []).entries()) {
+	for (const [index, entry] of (archive?.entries ?? []).entries()) {
+		const { name: file, flags, method, length, data } = entry;
 		const name = `zip entry ${index + 1}`;
 		if (flags & 1) throw unreadable(at(name), "encrypted");
 		if (method !== 0 && method !== 8) throw unreadable(at(name), `compression method ${method}`);
+		// Data that isn't deflated has one size, which readers take from either field.
+		if (length !== data.length && (method === 0 || data.length === 0)) {
+			throw unreadable(at(name), "two sizes");
+		}
 		if (data.length === 0) continue;
 		if (method === 0) {
 			take(state, data.length);

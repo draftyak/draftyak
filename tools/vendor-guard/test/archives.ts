@@ -1,5 +1,12 @@
 import { createHash } from "node:crypto";
-import { constants, crc32, deflateRawSync, deflateSync } from "node:zlib";
+import {
+	constants,
+	crc32,
+	deflateRawSync,
+	deflateSync,
+	gzipSync,
+	zstdCompressSync,
+} from "node:zlib";
 
 export interface Entry {
 	readonly name: string;
@@ -106,6 +113,19 @@ export function afterData(data: Buffer, archive: Buffer, counted: boolean): Buff
 			46 + whole.readUInt16LE(at + 28) + whole.readUInt16LE(at + 30) + whole.readUInt16LE(at + 32);
 	}
 	return whole;
+}
+
+// Streams of "ok" that start with `blocks`, all but the first few bytes in a field that gzip and
+// zstd readers pass over.
+export function gzipOver(blocks: Buffer): Buffer {
+	const start = Buffer.from([0x1f, 0x8b, 8, 4, 0, 0, 0, 0, 0, 0xff, 0, 0]);
+	start.writeUInt16LE(blocks.length - start.length, 10);
+	return Buffer.concat([start, blocks.subarray(start.length), gzipSync("ok\n").subarray(10)]);
+}
+export function zstdOver(blocks: Buffer): Buffer {
+	const start = Buffer.from([0x50, 0x2a, 0x4d, 0x18, 0, 0, 0, 0]);
+	start.writeUInt32LE(blocks.length - start.length, 4);
+	return Buffer.concat([start, blocks.subarray(start.length), zstdCompressSync("ok\n")]);
 }
 
 export interface TarHeader {
