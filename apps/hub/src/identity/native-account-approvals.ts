@@ -36,9 +36,14 @@ import {
 	lockNativeChallenges,
 } from "./challenges.ts";
 import { dataCopy, refuse } from "./challenges-support.ts";
+import {
+	type AccountApprovals,
+	type AccountPorts,
+	createAccountApprovals,
+} from "./pending-admin/accounts.ts";
 import { createPendingAdminRecords, type PendingAdminRecords } from "./pending-admin/records.ts";
 
-/** Native account-mode approval only; constituent services and keys stay with the session. */
+/** Opens and reviews account mode only; constituent services and keys stay with the session. */
 export interface NativeAccountApprovals {
 	open(peer: NativeDevicePeer, request: OperationRequest): OperationReview;
 	review(peer: NativeDevicePeer, operationId: string): OperationReview;
@@ -47,7 +52,7 @@ export interface NativeAccountApprovals {
 }
 
 /** Facts other hub services own. An operation that needs an absent one refuses. */
-export interface NativeApprovalPorts {
+export interface NativeApprovalPorts extends AccountPorts {
 	/** The six digits kept for a candidate by the pairing window that admitted it. */
 	readonly pairConfirmSas?: (candidateId: string) => string | undefined;
 	/** Current native facts and flags for a saved draft. */
@@ -61,6 +66,8 @@ export interface NativeApprovals {
 	readonly accountMode: NativeAccountModeOperations;
 	readonly records: PendingAdminRecords;
 	readonly challenges: ChallengeService;
+	/** Connecting and disconnecting accounts, as far as a channel handed in a port. */
+	readonly accountChanges: AccountApprovals["executors"];
 	/** What the session's `accountApprovals()` returns. */
 	readonly accounts: NativeAccountApprovals;
 	/** The only way to accept: closing waits until it has settled. */
@@ -88,7 +95,7 @@ export function createNativeApprovalsHandle(
 	clock: TimerClock,
 	ports: NativeApprovalPorts,
 ): NativeApprovalsHandle {
-	const accepting = new Set<Promise<Accepted>>();
+	const accepting = new Set<Promise<unknown>>();
 	const releases: Array<() => void> = [];
 	let composed: NativeApprovals | undefined;
 	let started = false;
@@ -181,6 +188,10 @@ export function createNativeApprovalsHandle(
 			}),
 			lockNativeChallenges,
 		);
+		const accountChanges = keep(
+			createAccountApprovals({ session, authorizer, records, clock, running: accepting }, ports),
+			(part) => part.lock(),
+		);
 		const accept = (
 			peer: NativeDevicePeer,
 			statement: string,
@@ -232,6 +243,7 @@ export function createNativeApprovalsHandle(
 			accountMode,
 			records,
 			challenges,
+			accountChanges: accountChanges.executors,
 			accounts,
 			accept,
 		});

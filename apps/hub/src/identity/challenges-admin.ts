@@ -1,9 +1,11 @@
 import { fileURLToPath } from "node:url";
+import type { Accepted, Challenge, SignedEnvelope } from "@draftyak/protocol/device-api";
 import { fromBase64Url, Ulid } from "@draftyak/protocol/scalars";
 import type { AdminStatement } from "@draftyak/protocol/statements/admin";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
 import type { ClockSample } from "./challenges-support.ts";
 import { refuse } from "./challenges-support.ts";
+import type { PendingAdminRecords } from "./pending-admin/records.ts";
 
 export const ADMIN_CHALLENGE_MIGRATIONS: string = fileURLToPath(
 	new URL(
@@ -38,11 +40,36 @@ export interface AdminAcceptedFacts {
 	readonly challengeId: string;
 }
 
+/** An operation that its own service challenges and applies, in that service's transaction. */
+export interface DelegatedAdminApproval {
+	issue(peer: NativeDevicePeer): Challenge;
+	/** `ready` refuses once the coordinator that handed the approval over has ended. */
+	accept(peer: NativeDevicePeer, envelope: SignedEnvelope, ready: () => void): Promise<Accepted>;
+}
+type DelegatedAdminApprovals = (operation: string) => DelegatedAdminApproval | undefined;
+const delegates = new WeakMap<PendingAdminRecords, DelegatedAdminApprovals>();
+export function delegateAdminApprovals(
+	records: PendingAdminRecords,
+	find: DelegatedAdminApprovals,
+): void {
+	delegates.set(records, find);
+}
+export function delegatedAdminApproval(
+	records: PendingAdminRecords | undefined,
+	operation: string,
+): DelegatedAdminApproval | undefined {
+	return records && delegates.get(records)?.(operation);
+}
+
 /** Domain separation only; a scope string is never proof of a PIN or approval. */
-export function adminOperationPinScope(operation: string, nonce: string): string {
+export function adminOperationPinScope(
+	operation: string,
+	nonce: string,
+	kind: "account.mode-full" | "account.connect" | "account.disconnect" = "account.mode-full",
+): string {
 	const bytes = typeof nonce === "string" && nonce.length === 22 ? fromBase64Url(nonce) : undefined;
 	if (!Ulid.safeParse(operation).success || bytes?.length !== 16) refuse("CHALLENGE_INVALID");
-	return `admin.account-mode-full:${operation.toLowerCase()}:${Buffer.from(bytes).toString("hex")}`;
+	return `admin.${kind.replace(".", "-")}:${operation.toLowerCase()}:${Buffer.from(bytes).toString("hex")}`;
 }
 
 /** Fixed backup domain; an operation id or scope string grants no PIN authority. */

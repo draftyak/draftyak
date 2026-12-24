@@ -74,6 +74,7 @@ import {
 	adminOperationPinScope,
 	BACKUP_CHALLENGE_SQL,
 	backupOperationPinScope,
+	delegatedAdminApproval,
 } from "./challenges-admin.ts";
 import { PairConfirmOperations } from "./challenges-pair-confirm.ts";
 import {
@@ -544,6 +545,9 @@ export class ChallengeService {
 			request.kind !== "admin.v1"
 		)
 			refuse("KIND_UNAVAILABLE");
+		const delegated =
+			request.kind === "admin.v1" ? delegatedAdminApproval(this.#pending, request.id) : undefined;
+		if (delegated) return delegated.issue(peer);
 		const now = guard(() => sample(this.#clock));
 		const adminIssuer =
 			request.kind === "admin.v1" ? guard(() => this.#ownedAdmin(request.id)) : undefined;
@@ -795,6 +799,11 @@ export class ChallengeService {
 		if (!decodeDeviceStatement(kind, envelope.data.statement)) refuse("INVALID_REQUEST");
 		const shape = parseStatement(kind, bytes);
 		if (!shape) refuse("INVALID_REQUEST");
+		const delegated =
+			kind === "admin.v1"
+				? delegatedAdminApproval(this.#pending, (shape as AdminStatement).op)
+				: undefined;
+		if (delegated) return delegated.accept(peer, envelope.data, () => this.#ready());
 		let item: OpenChallenge | undefined;
 		let pin: PinProof | undefined;
 		let context: SendAcceptContext | undefined;

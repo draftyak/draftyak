@@ -46,7 +46,9 @@ const requireKind = Authorizer.prototype.requirePeerKind;
 
 /** The device's way to the session's one set of approval services; closing it closes them. */
 export function createPendingAdminService(approvals: NativeApprovalsHandle): PendingAdminService {
-	const { store, authorizer, accountMode, records, challenges } = guard(() => approvals.get());
+	const { store, authorizer, accountMode, records, challenges, accountChanges } = guard(() =>
+		approvals.get(),
+	);
 	// Every other kind lacks a merged subject or an executor, and refuses with one fixed code.
 	const executors: ReadonlyMap<string, Executor> = new Map<string, Executor>([
 		[
@@ -70,6 +72,7 @@ export function createPendingAdminService(approvals: NativeApprovalsHandle): Pen
 				review: (peer, id) => reviewNativePairConfirmation(challenges, peer, id),
 			},
 		],
+		...accountChanges,
 	]);
 	const executor = (kind: string): Executor => executors.get(kind) ?? refuse("KIND_UNAVAILABLE");
 	const entry = <T>(work: () => T): T =>
