@@ -4,6 +4,8 @@ import { createElement, StrictMode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { DesktopScreens } from "../../src/desktop/DesktopScreens.tsx";
 import {
+	auditEvent,
+	auditPage,
 	closeDesktopFixtures,
 	type DesktopFixture,
 	desktopFixture,
@@ -15,10 +17,11 @@ import {
 	pluginList,
 	reply,
 	status,
+	THIS_DEVICE,
 	without,
 } from "./desktop-fixtures.ts";
 
-const SCREENS = ["Devices", "Plugins"];
+const SCREENS = ["Devices", "Plugins", "Security", "Audit log"];
 const pending = device(3, {
 	name: "dytest-new-laptop",
 	capabilities: [],
@@ -82,6 +85,8 @@ describe("DesktopScreens", () => {
 		open();
 		for (const [label, loading, ready] of [
 			["Plugins", "Loading plugins.", /reports: 1/],
+			["Security", "Loading the security status.", /reported/],
+			["Audit log", "Loading the audit log.", /Events on this page: 1/],
 			["Devices", "Loading devices.", /Devices on this page: 2/],
 		] as const) {
 			button(label).focus();
@@ -191,6 +196,26 @@ describe("DesktopScreens", () => {
 		},
 	);
 
+	it("says when the list ends before the hub's does", async () => {
+		const input = desktopFixture();
+		input.answers.pageAudit = auditPage([auditEvent(9)], id(9));
+		input.controller.show("audit");
+		await waitFor(() => expect(input.controller.getSnapshot().status).toBe("ready"));
+		const last = { ...input.controller.getSnapshot(), canNext: false, limitReached: true };
+		render(
+			createElement(DesktopScreens, {
+				controller: {
+					getSnapshot: () => last,
+					subscribe: () => () => {},
+					show: () => {},
+					hide: () => {},
+				},
+			}),
+		);
+		expect(disabled("Next page")).toBe("true");
+		expect(screen.getByText("More entries exist, but this list ends here.")).toBeDefined();
+	});
+
 	it("puts only operation names and ids on the wire", async () => {
 		const hostile = `<a href="https://attacker.example/">dytest</a>`;
 		const input = open(({ answers }) => {
@@ -198,6 +223,7 @@ describe("DesktopScreens", () => {
 			answers.listPlugins = pluginList(
 				plugin({ candidate: { versionId: id(42), version: "1.3.0" } }),
 			);
+			answers.pageAudit = auditPage([auditEvent(9)], id(9));
 		});
 		await screen.findByRole("heading", { level: 3, name: /dytest-new-laptop/ });
 		for (const label of SCREENS) {
@@ -445,5 +471,106 @@ describe("plugins", () => {
 		expect(fact("Declared functions SHA-256", provider)).toBe(digest(13));
 		expect(within(provider).queryByRole("button")).toBeNull();
 		expect(provider.textContent).toContain("may change hub settings");
+	});
+});
+
+describe("security", () => {
+	it("shows this device's rights and how the hub runs", async () => {
+		open();
+		await go("Security", /reported/);
+		expect(
+			[
+				"Confirmed",
+				"Device id",
+				"Services it talks to",
+				"Epoch",
+				"How it runs",
+				"Scheduled sends",
+				"Sync",
+			].map((term) => fact(term)),
+		).toEqual([
+			"Yes",
+			THIS_DEVICE,
+			"Real services",
+			"4",
+			"Inside this app, so it stops when the app quits",
+			"Running",
+			"On",
+		]);
+		expect(screen.queryByText("Test mode is on.")).toBeNull();
+	});
+
+	it("warns about test services, a stopped scheduler and paused sync", async () => {
+		open(({ answers }) => {
+			answers.status = { ...status, testUpstreams: true };
+			answers.scheduling = { mode: "service", scheduler: "unavailable", syncPaused: true };
+		});
+		await go("Security", /reported/);
+		const warning = screen.getByText("Test mode is on.").parentElement;
+		expect(warning?.className).toBe("desktop-screens__test-mode");
+		expect(
+			["Services it talks to", "How it runs", "Scheduled sends", "Sync"].map((term) => fact(term)),
+		).toEqual(["Test services", "As a service of its own", "Unavailable", "Paused"]);
+	});
+
+	it("still reports a device that waits for confirmation", async () => {
+		open(({ answers }) => {
+			answers.status = { ...status, confirmed: false, capabilities: [] };
+		});
+		await go("Security", /reported/);
+		expect(["Confirmed", "May do now", "How it runs"].map((term) => fact(term))).toEqual([
+			"No. It has no access until it is confirmed.",
+			"Nothing",
+			"Not reported",
+		]);
+	});
+});
+
+describe("audit log", () => {
+	it("shows time, event, actor and ids in a table with headers", async () => {
+		open(({ answers }) => {
+			answers.pageAudit = auditPage([
+				auditEvent(9, {
+					actor: { kind: "agent", id: id(7) },
+					refs: { device: id(2), outbox: id(3) },
+				}),
+				auditEvent(8, {
+					action: "admin.plugin_install",
+					actor: { kind: "hub", id: null },
+					refs: {},
+				}),
+			]);
+		});
+		await go("Audit log", /Events on this page: 2/);
+		const table = screen.getByRole("table", { name: "Newest first" });
+		expect(
+			within(table)
+				.getAllByRole("columnheader")
+				.map((each) => each.textContent),
+		).toEqual(["Time", "Event", "Done by", "About"]);
+		expect(
+			within(table)
+				.getAllByRole("rowheader")
+				.map((each) => each.textContent),
+		).toEqual(["pin.failed", "admin.plugin_install"]);
+		const cells = within(table)
+			.getAllByRole("cell")
+			.map((each) => each.textContent?.trim());
+		expect(cells).toEqual([
+			new Date(auditEvent(9).at).toISOString(),
+			`Automation ${id(7)}`,
+			`device ${id(2)}outbox ${id(3)}`,
+			new Date(auditEvent(8).at).toISOString(),
+			"Hub",
+			"",
+		]);
+	});
+
+	it("handles an empty log", async () => {
+		open(({ answers }) => {
+			answers.pageAudit = auditPage([]);
+		});
+		await go("Audit log", /Events on this page: 0/);
+		expect(screen.getByText("No events on this page.")).toBeDefined();
 	});
 });

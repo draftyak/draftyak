@@ -9,10 +9,12 @@ import {
 	useRef,
 	useSyncExternalStore,
 } from "react";
+import { AuditScreen } from "./AuditScreen.tsx";
 import { DevicesScreen } from "./DevicesScreen.tsx";
 import type { DesktopController, DesktopFailure, DesktopSnapshot } from "./desktop-controller.ts";
 import { type DesktopScreen, showsRow } from "./desktop-view.ts";
 import { PluginsScreen } from "./PluginsScreen.tsx";
+import { SecurityScreen } from "./SecurityScreen.tsx";
 import "./desktop-screens.css";
 
 export interface DesktopScreensProps {
@@ -26,9 +28,12 @@ const SCREENS: readonly {
 }[] = [
 	{ screen: "devices", label: "Devices", loading: "Loading devices." },
 	{ screen: "plugins", label: "Plugins", loading: "Loading plugins." },
+	{ screen: "security", label: "Security", loading: "Loading the security status." },
+	{ screen: "audit", label: "Audit log", loading: "Loading the audit log." },
 ];
 const FAILURES: Readonly<Record<DesktopFailure, string>> = {
-	NOT_CONFIRMED: "This device is not confirmed, so the hub shows it nothing here.",
+	NOT_CONFIRMED:
+		"This device is not confirmed, so the hub shows it nothing here. Security shows its status.",
 	FORBIDDEN: "The hub does not let this device see this.",
 	NOT_PROVIDED: "This hub does not provide this information yet.",
 	INVALID_DATA: "The hub's answer failed its checks, so it is not shown.",
@@ -41,20 +46,29 @@ function statusText({ status, view, pageNumber }: DesktopSnapshot, loading: stri
 	switch (view?.screen) {
 		case "devices":
 			return `Page ${pageNumber}. Devices on this page: ${view.page.devices.length}.`;
+		case "audit":
+			return `Page ${pageNumber}. Events on this page: ${view.page.events.length}.`;
 		case "plugins":
 			return `Plugins the hub reports: ${view.list.plugins.length}.`;
+		case "security":
+			return "The hub reported its security status.";
 		default:
 			return "";
 	}
 }
 
 function ScreenContent({ snapshot }: { readonly snapshot: DesktopSnapshot }): ReactElement | null {
-	const { view } = snapshot;
+	const { access, view } = snapshot;
+	if (access === null) return null;
 	switch (view?.screen) {
 		case "devices":
 			return <DevicesScreen snapshot={snapshot} page={view.page} />;
 		case "plugins":
 			return <PluginsScreen snapshot={snapshot} list={view.list} />;
+		case "security":
+			return <SecurityScreen access={access} scheduling={view.scheduling} />;
+		case "audit":
+			return <AuditScreen page={view.page} />;
 		default:
 			return null;
 	}
@@ -62,7 +76,7 @@ function ScreenContent({ snapshot }: { readonly snapshot: DesktopSnapshot }): Re
 
 function Pages({ snapshot }: { readonly snapshot: DesktopSnapshot }): ReactElement | null {
 	const { canNext, canPrevious, limitReached, nextPage, pageNumber, previousPage, view } = snapshot;
-	if (view?.screen !== "devices") return null;
+	if (view?.screen !== "devices" && view?.screen !== "audit") return null;
 	if (pageNumber === 1 && view.page.nextId === null) return null;
 	return (
 		<nav aria-label="Pages" className="desktop-screens__pages">
@@ -100,7 +114,7 @@ function useFocusFallback(target: RefObject<HTMLElement | null>): {
 	};
 }
 
-/** The devices and plugins screens of the desktop app. */
+/** The devices, plugins, security and audit screens of the desktop app. */
 export function DesktopScreens({ controller }: DesktopScreensProps): ReactElement {
 	const headingId = useId();
 	const heading = useRef<HTMLHeadingElement>(null);
