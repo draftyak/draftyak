@@ -5,19 +5,19 @@ import type {
 	AiProfileRegistration,
 	AiProfileRegistry,
 	AuditChain,
-	CredentialRefreshError,
 	CredentialVault,
-	EgressPolicy,
+	HubComposition,
+	HubCompositionAdapter,
+	HubCompositionContext,
+	HubCompositionRuntime,
+	HubStateAsk,
 	HubStore,
+	InstanceLifecycleRegistrar,
 	ProviderHttpBroker,
 	TimerClock,
 } from "@draftyak/hub";
-import type { InstanceLifecycleRegistry } from "../../hub/src/ai/instances/lifecycle.ts";
-import type {
-	CredentialKindRegistry,
-	CredentialRefusal,
-} from "../../hub/src/credentials/registry.ts";
-import type { SiwcAuthBase, SiwcNetwork } from "./auth-host.ts";
+import type { SiwcState } from "../../../packages/protocol-siwc/src/siwc-state.ts";
+import type { SiwcAuthBase } from "./auth-host.ts";
 import {
 	createSiwcBroker,
 	SIWC_OUTAGES,
@@ -43,7 +43,7 @@ import { siwcNamespace } from "./registration.ts";
 import { siwcBeforeRemove } from "./removal.ts";
 import { createSiwcSignIn, registerSiwcSignIn, type SiwcSignIn } from "./signin.ts";
 import { type SiwcSignInWindow, type SiwcWindowHub, siwcSignInWindow } from "./signin-window.ts";
-import { siwcHostsFor } from "./state.ts";
+import { readSiwcState, siwcHostsFor } from "./state.ts";
 
 export const SIWC_SIGN_IN_AUTH_KIND = "oauth2-dynamic-agent";
 
@@ -93,39 +93,6 @@ export function siwcPlanParts(hub: SiwcBrokerHub, audit: SiwcAudit): SiwcPlanPar
 	});
 }
 
-// The hub's composition types, with the members that this package serves so far.
-type Lifecycle = InstanceLifecycleRegistry<string>;
-export interface HubCompositionContext {
-	readonly store: HubStore;
-	readonly audit: AuditChain;
-	readonly clock: TimerClock;
-	readonly egressPolicy: EgressPolicy;
-	readonly vault: CredentialVault;
-	readonly lookup: (instance: string) => SiwcInstanceInfo | undefined;
-	readonly adminOps: AdminOpRegistry;
-	readonly lifecycle: Pick<Lifecycle, "registerBeforeRemove" | "registerInstanceHosts">;
-}
-export interface HubComposed {
-	readonly registry: AiProfileRegistry;
-	readonly wrap: (inner: ProviderHttpBroker) => SiwcPlanBroker;
-	beginCall(options: Parameters<SiwcBroker["beginSiwcCall"]>[0]): object;
-	closeCall(call: object): void;
-	approvalWindow(hub: SiwcWindowHub): SiwcSignInWindow;
-	close(): Promise<void>;
-}
-export interface HubComposition {
-	readonly entry: { readonly namespace: string; readonly migrations: string };
-	readonly credentialKinds: CredentialKindRegistry;
-	compose(context: HubCompositionContext): Promise<HubComposed>;
-}
-export interface HubCompositionRuntime extends SiwcNetwork, SiwcBrokerHub {
-	readonly CredentialRefusal: typeof CredentialRefusal;
-	readonly CredentialKindRegistry: new () => CredentialKindRegistry;
-	readonly CredentialRefreshError: typeof CredentialRefreshError;
-	readonly newId: (now: number) => string;
-}
-export type HubCompositionAdapter = (runtime: HubCompositionRuntime) => HubComposition;
-
 export interface SiwcComposePorts {
 	readonly store: HubStore;
 	readonly audit: AuditChain;
@@ -140,11 +107,12 @@ export interface SiwcComposePorts {
 }
 export interface SiwcComposeHooks {
 	readonly adminOps: AdminOpRegistry;
-	readonly credentialKinds: Pick<CredentialKindRegistry, "registerCredentialKind">;
-	readonly lifecycle: Pick<Lifecycle, "registerBeforeRemove" | "registerInstanceHosts">;
+	readonly credentialKinds: Pick<HubComposition["credentialKinds"], "registerCredentialKind">;
+	readonly lifecycle: InstanceLifecycleRegistrar<string>;
 }
 export interface SiwcComposition extends SiwcPlanParts {
 	approvalWindow(hub: SiwcWindowHub): SiwcSignInWindow;
+	readState(ask: HubStateAsk): SiwcState;
 	close(): Promise<void>;
 	settled(): Promise<void>;
 	toJSON(): "[REDACTED]";
@@ -281,6 +249,8 @@ export async function composeSiwc(
 			beginCall: parts.beginCall,
 			closeCall: parts.closeCall,
 			approvalWindow: (hub: SiwcWindowHub) => siwcSignInWindow(started, instances, hub),
+			// No sign-in by transfer is registered here.
+			readState: (ask: HubStateAsk) => readSiwcState(store, instances, { ...ask, transfer: false }),
 			close,
 			settled,
 			toJSON: redacted,
@@ -373,7 +343,7 @@ function runtimeList(runtime: HubCompositionRuntime): HubCompositionRuntime {
 	return { ...list, builtinRegistrations: registrations(list.builtinRegistrations) };
 }
 
-function holder(list: HubCompositionRuntime): CredentialKindRegistry {
+function holder(list: HubCompositionRuntime): HubComposition["credentialKinds"] {
 	try {
 		return new list.CredentialKindRegistry();
 	} catch {

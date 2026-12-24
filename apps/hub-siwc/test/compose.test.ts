@@ -22,6 +22,9 @@ import {
 	createPinnedHttpsConnection,
 	createProviderHttpBroker,
 	type EgressPolicy,
+	type HubCompositionContext,
+	type HubCompositionRuntime,
+	type HubStateAsk,
 	type ProviderHttpBroker,
 	ProviderHttpError,
 	resolveEgressAnswers,
@@ -2663,7 +2666,7 @@ describe("the composition", () => {
 			Object.freeze({ deniedAddresses: [], deniedPorts: [], allowLocal });
 		const captured =
 			(allowLocal: boolean) =>
-			(list: compose.HubCompositionRuntime): compose.HubCompositionRuntime => ({
+			(list: HubCompositionRuntime): HubCompositionRuntime => ({
 				...list,
 				captureEgressPolicy: (raw) => ({ ...captureEgressPolicy(raw), allowLocal }),
 			});
@@ -3568,7 +3571,7 @@ describe("the composition", () => {
 			let retrying = false;
 			let hook: ReturnType<typeof createHook> | undefined;
 			try {
-				const over = (): compose.HubCompositionContext =>
+				const over = (): HubCompositionContext =>
 					failed.seamContext({ store: { value: bare }, clock: { value: facade } });
 				for (
 					let at: object | null = Object.getPrototypeOf(bare);
@@ -4156,7 +4159,7 @@ describe("the composition", () => {
 					];
 				});
 			type Taken = { readonly name: string; readonly of: object; readonly entries: unknown[][] };
-			const snapshot = (context: compose.HubCompositionContext): Taken[] => {
+			const snapshot = (context: HubCompositionContext): Taken[] => {
 				const objects: [string, unknown][] = [
 					...CONTEXT_KEYS.map((key): [string, unknown] => [key, Reflect.get(context, key)]),
 					["the fixture clock", seam.clock],
@@ -4351,10 +4354,9 @@ describe("the composition", () => {
 				readonly aliases: Map<number, string>;
 			};
 			const IMPORTS: readonly string[] = [
-				"import type ../../hub/src/ai/instances/lifecycle.ts {InstanceLifecycleRegistry>InstanceLifecycleRegistry:type}",
-				"import type ../../hub/src/credentials/registry.ts {CredentialKindRegistry>CredentialKindRegistry:type,CredentialRefusal>CredentialRefusal:type}",
-				"import type ./auth-host.ts {SiwcAuthBase>SiwcAuthBase:type,SiwcNetwork>SiwcNetwork:type}",
-				"import type @draftyak/hub {AdminOpHandler>AdminOpHandler:type,AdminOpRegistry>AdminOpRegistry:type,AiProfileRegistration>AiProfileRegistration:type,AiProfileRegistry>AiProfileRegistry:type,AuditChain>AuditChain:type,CredentialRefreshError>CredentialRefreshError:type,CredentialVault>CredentialVault:type,EgressPolicy>EgressPolicy:type,HubStore>HubStore:type,ProviderHttpBroker>ProviderHttpBroker:type,TimerClock>TimerClock:type}",
+				"import type ../../../packages/protocol-siwc/src/siwc-state.ts {SiwcState>SiwcState:type}",
+				"import type ./auth-host.ts {SiwcAuthBase>SiwcAuthBase:type}",
+				"import type @draftyak/hub {AdminOpHandler>AdminOpHandler:type,AdminOpRegistry>AdminOpRegistry:type,AiProfileRegistration>AiProfileRegistration:type,AiProfileRegistry>AiProfileRegistry:type,AuditChain>AuditChain:type,CredentialVault>CredentialVault:type,HubComposition>HubComposition:type,HubCompositionAdapter>HubCompositionAdapter:type,HubCompositionContext>HubCompositionContext:type,HubCompositionRuntime>HubCompositionRuntime:type,HubStateAsk>HubStateAsk:type,HubStore>HubStore:type,InstanceLifecycleRegistrar>InstanceLifecycleRegistrar:type,ProviderHttpBroker>ProviderHttpBroker:type,TimerClock>TimerClock:type}",
 				"import value ./broker.ts {SIWC_OUTAGES>SIWC_OUTAGES:value,SiwcAudit>SiwcAudit:type,SiwcBroker>SiwcBroker:type,SiwcBrokerHub>SiwcBrokerHub:type,SiwcPlanBroker>SiwcPlanBroker:type,createSiwcBroker>createSiwcBroker:value}",
 				"import value ./credential.ts {SiwcCredentialDeps>SiwcCredentialDeps:type,SiwcCredentialHooks>SiwcCredentialHooks:type,SiwcCredentials>SiwcCredentials:type,SiwcKindRegistration>SiwcKindRegistration:type,SiwcVaultPort>SiwcVaultPort:type,composeSiwcCredentials>composeSiwcCredentials:value}",
 				"import value ./instance-gate.ts {SiwcInstanceInfo>SiwcInstanceInfo:type,SiwcInstances>SiwcInstances:type,createSiwcInstanceGate>createSiwcInstanceGate:value}",
@@ -4362,7 +4364,7 @@ describe("the composition", () => {
 				"import value ./removal.ts {siwcBeforeRemove>siwcBeforeRemove:value}",
 				"import value ./signin-window.ts {SiwcSignInWindow>SiwcSignInWindow:type,SiwcWindowHub>SiwcWindowHub:type,siwcSignInWindow>siwcSignInWindow:value}",
 				"import value ./signin.ts {SiwcSignIn>SiwcSignIn:type,createSiwcSignIn>createSiwcSignIn:value,registerSiwcSignIn>registerSiwcSignIn:value}",
-				"import value ./state.ts {siwcHostsFor>siwcHostsFor:value}",
+				"import value ./state.ts {readSiwcState>readSiwcState:value,siwcHostsFor>siwcHostsFor:value}",
 				"import value node:util/types {isProxy>isProxy:value}",
 			];
 			const FREE: ReadonlySet<string> = new Set([
@@ -4414,6 +4416,7 @@ describe("the composition", () => {
 				"createSiwcInstanceGate call",
 				"createSiwcSignIn call",
 				"isProxy call",
+				"readSiwcState call",
 				"registerSiwcSignIn call",
 				"siwcBeforeRemove call",
 				"siwcHostsFor call",
@@ -5689,6 +5692,7 @@ describe("the composition", () => {
 				["beginCall", ["beginSiwcCall", 1]],
 				["closeCall", ["closeSiwcCall", 1]],
 				["approvalWindow", ["approvalWindow", 1]],
+				["readState", ["readState", 1]],
 				["close", ["close", 0]],
 				["settled", ["settled", 0]],
 				["toJSON", ["redacted", 0]],
@@ -5788,6 +5792,7 @@ describe("the composition", () => {
 					"beginCall",
 					"close",
 					"closeCall",
+					"readState",
 					"registry",
 					"settled",
 					"toJSON",
@@ -5808,6 +5813,7 @@ describe("the composition", () => {
 					beginCall: "Function.prototype",
 					close: "Function.prototype",
 					closeCall: "Function.prototype",
+					readState: "Function.prototype",
 					registry: "null",
 					settled: "AsyncFunction.prototype",
 					toJSON: "Function.prototype",
@@ -5960,6 +5966,37 @@ describe("the composition", () => {
 				ended: { status: 409, body: { code: "STALE" } },
 				unknown: { status: 404, body: { code: "NOT_FOUND" } },
 			});
+		} finally {
+			await seam.close();
+		}
+	});
+
+	it("answers an instance's sign-in from its own lookup and namespace, with no transfer", async () => {
+		listen();
+		const seam = await openComposedHub();
+		try {
+			const { signIn: instance, apiKey } = seam.instances;
+			await seam.grant(signInDeps().sink, { instance });
+			const state = { signIn: "signed-in", planUsage: "on", notice: null };
+			const account = seam.row(instance)?.account;
+			const device = { kind: "device", admin: true, ownApp: false } as const;
+			const { readState } = seam.composition;
+			expect(readState({ instance, caller: { kind: "session" }, mode: "sidecar" })).toEqual({
+				...state,
+				account,
+				path: null,
+			});
+			expect(readState({ instance, caller: device, mode: "sidecar" })).toMatchObject({
+				path: "hub-app",
+			});
+			expect(readState({ instance, caller: device, mode: "service" })).toMatchObject({
+				path: "cli",
+			});
+			for (const [ask, code] of [
+				[{ instance: apiKey, caller: device, mode: "sidecar" }, "NOT_FOUND"],
+				[{ instance, caller: { kind: "agent" }, mode: "sidecar" }, "FORBIDDEN"],
+			] as const)
+				expect(() => readState(ask as HubStateAsk)).toThrow(expect.objectContaining({ code }));
 		} finally {
 			await seam.close();
 		}
@@ -7437,7 +7474,7 @@ describe("the composition", () => {
 		]);
 		const outcomes = variants.map(([label, make]) => {
 			try {
-				compose.default(make() as compose.HubCompositionRuntime);
+				compose.default(make() as HubCompositionRuntime);
 				return [label, "returned"];
 			} catch (error) {
 				const fixed =
@@ -7475,7 +7512,7 @@ describe("the composition", () => {
 		const bare = Object.assign(Object.create(null) as object, seamRuntime(bareKinds));
 		let answered: unknown;
 		try {
-			answered = compose.default(bare as compose.HubCompositionRuntime);
+			answered = compose.default(bare as HubCompositionRuntime);
 		} catch (error) {
 			answered = error instanceof Error ? error.message : error;
 		}
@@ -7505,7 +7542,7 @@ describe("the composition", () => {
 			const seam = await openComposeSeam({
 				runtime: (made) => {
 					given = { ...made };
-					return given as unknown as compose.HubCompositionRuntime;
+					return given as unknown as HubCompositionRuntime;
 				},
 			});
 			try {
@@ -7679,7 +7716,7 @@ describe("the composition", () => {
 			for (const [label, make] of variants) {
 				let result: unknown;
 				try {
-					result = net.run(() => seam.adapted.compose(make() as compose.HubCompositionContext));
+					result = net.run(() => seam.adapted.compose(make() as HubCompositionContext));
 				} catch {
 					outcomes.push([label, "threw"]);
 					continue;
@@ -7728,7 +7765,7 @@ describe("the composition", () => {
 			};
 			const context: Record<string, unknown> = { ...held.seamContext() };
 			const lookup = context.lookup as (instance: string) => unknown;
-			const composition = await held.compose(context as unknown as compose.HubCompositionContext);
+			const composition = await held.compose(context as unknown as HubCompositionContext);
 			for (const name of Reflect.ownKeys(context))
 				Reflect.set(context, name, decoy(String(name), Reflect.get(context, name) as object));
 			const known = held.instances.signIn;
@@ -7768,7 +7805,7 @@ describe("the composition", () => {
 		try {
 			const outcome = await bare
 				.compose(
-					Object.assign(Object.create(null) as object, bare.seamContext()) as compose.HubCompositionContext,
+					Object.assign(Object.create(null) as object, bare.seamContext()) as HubCompositionContext,
 				)
 				.then(
 					() => "composed",

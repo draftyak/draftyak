@@ -13,6 +13,9 @@ import {
 	createInstanceLifecycleRegistry,
 	createPinnedHttpsConnection,
 	type EgressPolicy,
+	type HubComposition,
+	type HubCompositionContext,
+	type HubCompositionRuntime,
 	type HubStore,
 	type InstanceHostsProvider,
 	type InstanceLifecycleRegistry,
@@ -44,9 +47,6 @@ import { withNetworkTestHooks } from "../../../hub/src/plugins/broker/network/te
 import { SIWC_ISSUER, type SiwcAuthBase } from "../../src/auth-host.ts";
 import type { SiwcPlanBroker } from "../../src/broker.ts";
 import adapter, {
-	type HubComposition,
-	type HubCompositionContext,
-	type HubCompositionRuntime,
 	type SiwcComposeHooks,
 	type SiwcComposePorts,
 	type SiwcComposition,
