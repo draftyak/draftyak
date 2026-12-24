@@ -3,6 +3,7 @@ import { OutboxItem, type OutboxState, type StateReason } from "@draftyak/protoc
 import type { SchedulingStatus } from "@draftyak/protocol/hub-runtime";
 import { UtcMs } from "@draftyak/protocol/scalars";
 import type { ScheduledItem } from "@draftyak/protocol/scheduled-summary";
+import { Authorizer } from "../authz/authorizer.ts";
 import { AuthzError } from "../authz/errors.ts";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
 import { immutableDraftData } from "../drafts/revisions.ts";
@@ -11,6 +12,7 @@ import {
 	nativeRuntimeStatusInTransaction,
 } from "../lifecycle/native-runtime-state.ts";
 import type { HubSession } from "../lifecycle/session.ts";
+import { requireNativeOutboxCancelPermission } from "../outbox/cancel-permission.ts";
 import { NativeOutboxProposals, type NativeProposalRecord } from "../outbox/propose.ts";
 import type { HoldKind, HoldView } from "../outbox/scheduler-ports.ts";
 import {
@@ -120,6 +122,7 @@ export function createSchedulingOutbox(
 	session: HubSession,
 	{ outbox, runtime, holds: source }: NativeSchedulingSources,
 ): SchedulingOutboxHandle {
+	const authorizer = new Authorizer(session.devices);
 	return Object.freeze({
 		page(peer: NativeDevicePeer, afterId: string | null): ScheduledSendPage {
 			return operateNativeOutbox(outbox, peer, "read", (proposals, tx, grant) => {
@@ -150,7 +153,9 @@ export function createSchedulingOutbox(
 			});
 		},
 		cancel(peer: NativeDevicePeer, outboxId: string): OutboxCancelResult | undefined {
-			return operateNativeOutbox(outbox, peer, "draft", (proposals, _tx, _grant, scope) => {
+			return operateNativeOutbox(outbox, peer, "draft", (proposals, tx, _grant, scope) => {
+				// The cancellation checks this too, but reports every refusal as the same failure.
+				requireNativeOutboxCancelPermission(session.store, session.devices, authorizer, tx, peer);
 				const result = cancelInTransaction.call(proposals, scope, peer, outboxId);
 				if (result === undefined) return undefined;
 				const { id, state, stateReason } = result.record;
