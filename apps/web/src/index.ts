@@ -101,6 +101,20 @@ export {
 } from "./features/ai-drafting/billing-slots.tsx";
 export type { AutomaticRefusal, DraftFailure } from "./features/ai-drafting/drafting-text.ts";
 export {
+	type AiRoutingIntents,
+	AiRoutingScreen,
+	type AiRoutingScreenProps,
+	type RoutingAccount,
+	type RoutingPermission,
+	type RoutingProvider,
+} from "./features/ai-routing/AiRoutingScreen.tsx";
+export { type AddProviderRequest, openAddProvider } from "./features/ai-routing/add-provider.ts";
+export {
+	type ProviderSlot,
+	type ProviderSlotProps,
+	providerSlots,
+} from "./features/ai-routing/provider-slots.tsx";
+export {
 	ConversationList,
 	type ConversationListData,
 	type ConversationListIntents,
