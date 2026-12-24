@@ -1,5 +1,5 @@
--- One row per sign-in flow. State, verifier, code, client secret and tokens stay in memory, so no
--- live row outlives the hub process that opened it.
+-- One row per sign-in flow. State, verifier, code, client secret and tokens stay in memory, so a
+-- live row left by an earlier hub process can't go on; the sign-in service ends it when it opens.
 CREATE TABLE gmail_connection_flows (
  id TEXT PRIMARY KEY NOT NULL CHECK(length(CAST(id AS BLOB))=26),
  generation INTEGER UNIQUE NOT NULL CHECK(generation BETWEEN 1 AND 9007199254740991),
