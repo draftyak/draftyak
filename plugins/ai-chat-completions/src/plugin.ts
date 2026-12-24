@@ -30,7 +30,7 @@ export const manifest: PluginManifestV1 = {
 	auth: { kind: "none", scopes: [], requiredGrantedScopes: [] },
 	credentials: { mode: "brokered", urlSecrets: [] },
 	permissions: {},
-	dataClasses: ["gmail.content", "slack.content"],
+	dataClasses: ["gmail.metadata", "gmail.content", "slack.metadata", "slack.content"],
 	egress: { profile: "chat-completions-v1" },
 	license: "Apache-2.0",
 };

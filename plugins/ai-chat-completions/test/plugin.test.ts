@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { DraftOutcome } from "@draftyak/protocol/ai-provider-v1";
 import { headersSha256 } from "@draftyak/protocol/hash";
 import { HOST_MAX_ACTIVE_REQUESTS, HOST_REQUEST_TIMEOUT_MS } from "@draftyak/protocol/host-channel";
+import { validateManifest } from "@draftyak/protocol/manifest";
 import {
 	createPluginContext,
 	HostError,
@@ -13,12 +14,14 @@ import {
 	type PluginRequestContext,
 } from "@draftyak/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import manifestFile from "../draftyak.plugin.json" with { type: "json" };
 import { type CompatibleFormat, MAX_RESPONSE_BYTES } from "../src/index.ts";
 import {
 	COMPATIBLE_CALL_TIMEOUT_MS,
 	COMPATIBLE_MAX_ACTIVE_CALLS,
 	COMPATIBLE_PROGRESS_INTERVAL_MS,
 	createPlugin,
+	manifest,
 } from "../src/plugin.ts";
 import { core, MODEL, OUTPUT, REQUEST } from "./helpers.ts";
 
@@ -105,6 +108,22 @@ function mounted(format: CompatibleFormat = "json_schema", transport?: HostFetch
 }
 
 describe("compatible provider SDK tools", () => {
+	it("declares Gmail and Slack metadata and content in both manifest copies", () => {
+		expect(validateManifest(manifestFile).ok).toBe(true);
+		expect(manifestFile.id).toBe("@draftyak/ai-chat-completions");
+		expect(manifestFile.auth).toEqual({ kind: "none", scopes: [], requiredGrantedScopes: [] });
+		expect(manifestFile.credentials).toEqual({ mode: "brokered", urlSecrets: [] });
+		expect(manifestFile.egress).toEqual({ profile: "chat-completions-v1" });
+		expect(manifestFile.permissions).toEqual({});
+		expect([...manifestFile.dataClasses].sort()).toEqual([
+			"gmail.content",
+			"gmail.metadata",
+			"slack.content",
+			"slack.metadata",
+		]);
+		expect(manifest).toEqual(manifestFile);
+	});
+
 	it("mounts exactly the provider contract and describes without network activity", async () => {
 		const h = mounted();
 		try {
