@@ -93,6 +93,7 @@ export function start(options = {}) {
 	const tools = () => state.tools ?? options.tools ?? ["run", "channel_sync"];
 	const state = {
 		ignoreDiscover: false,
+		failing: options.failing,
 		tools: undefined,
 		hostCounter: 0,
 		pendingHost: new Map(),
@@ -248,6 +249,7 @@ export function start(options = {}) {
 		meta: (id, _args, meta) => reply(id, { meta }),
 		set: (id, args) => {
 			if (args.ignoreDiscover !== undefined) state.ignoreDiscover = args.ignoreDiscover;
+			if (args.failing !== undefined) state.failing = args.failing;
 			if (args.tools !== undefined) state.tools = args.tools;
 			reply(id, { set: true });
 		},
@@ -482,6 +484,8 @@ export function start(options = {}) {
 		}
 		state.received.requests[message.method] = (state.received.requests[message.method] ?? 0) + 1;
 		state.received.lastMeta = message.params?._meta ?? null;
+		if (message.method === state.failing)
+			return send({ jsonrpc: "2.0", id: message.id, error: { code: -32603, message: "fixture failure" } });
 		if (message.method === "server/discover") {
 			if (options.startup === "crash") process.exit(3);
 			if (options.startup === "silent" || state.ignoreDiscover) return;
