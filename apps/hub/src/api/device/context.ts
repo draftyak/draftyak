@@ -10,6 +10,7 @@ import type { HubMode } from "@draftyak/protocol/hub-runtime";
 import { Authorizer, type RouteGrant } from "../../authz/authorizer.ts";
 import { AuthzError } from "../../authz/errors.ts";
 import { type NativeDevicePeer, NativeDeviceTls } from "../../authz/native-peer.ts";
+import { dispatchGmailRelay, isGmailRelay } from "../../channels/gmail/connection/flow-routes.ts";
 import {
 	createDeviceConnections,
 	type DeviceConnections,
@@ -36,6 +37,7 @@ import {
 	type HubSession,
 	type HubSessionOptions,
 	nativeDeviceAuthority,
+	nativeGmailSignIn,
 	nativePairingWindows,
 	openHubSession,
 } from "../../lifecycle/session.ts";
@@ -372,6 +374,11 @@ function dispatch(
 				requiredUsers: record.requiredUsers,
 				expiresAt: record.expiresAt,
 			});
+		}
+		if (isGmailRelay(request)) {
+			const result = dispatchGmailRelay(nativeGmailSignIn(session), peer, request);
+			admitted(owner);
+			return result;
 		}
 		if (
 			(request.route === "pairing-claim" || request.route === "pairing-reveal") &&

@@ -16,6 +16,11 @@ import {
 	type NativeDraftReads,
 } from "../api/device/draft-context.ts";
 import { AuditChain } from "../audit/chain.ts";
+import {
+	createNativeGmailSignInHandle,
+	type NativeGmailSignInHandle,
+} from "../channels/gmail/connection/native-sign-in.ts";
+import type { GmailSignIn } from "../channels/gmail/connection/sign-in.ts";
 import { EventLog } from "../events/log.ts";
 import { singleOwnerIdentity } from "../extensions/free/identity.ts";
 import {
@@ -209,6 +214,8 @@ interface NativeOwner {
 	draftReadsClosed: boolean;
 	pairingWindows?: NativePairingWindowsHandle;
 	pairingWindowsClosed: boolean;
+	gmailSignIn?: NativeGmailSignInHandle;
+	gmailSignInClosed: boolean;
 	recovery?: NativeBackupRecoveryHandle;
 	recoveryClosed: boolean;
 	artifacts?: NativeBackupArtifactsHandle;
@@ -361,6 +368,17 @@ export function nativeDeviceAuthority(session: unknown): NativeDeviceAuthority {
 	if (sessionOwner(session, "open") !== owner || owner.deviceAuthorityClosed)
 		throw new HubSessionError("SESSION_UNAVAILABLE");
 	return facade;
+}
+
+/** Deep consuming seam; the original Session keeps the one Gmail sign-in and closes it. */
+export function nativeGmailSignIn(session: unknown): GmailSignIn {
+	const owner = sessionOwner(session, "open");
+	owner.gmailSignIn ??= createNativeGmailSignInHandle(
+		owner.parts,
+		owner.config.masterKey,
+		owner.config.clock,
+	);
+	return owner.gmailSignIn.get();
 }
 
 /** Private association proof only; the cache comparison precedes key or Store work. */
@@ -599,6 +617,7 @@ function session(
 		deviceAuthorityClosed: false,
 		draftReadsClosed: false,
 		pairingWindowsClosed: false,
+		gmailSignInClosed: false,
 		recoveryClosed: false,
 		artifactsClosed: false,
 		imagesClosed: false,
@@ -626,6 +645,7 @@ function session(
 		const drafts = owner.draftReads;
 		const recovery = owner.recovery;
 		const pairingWindows = owner.pairingWindows;
+		const gmailSignIn = owner.gmailSignIn;
 		const images = owner.images;
 		const artifacts = owner.artifacts;
 		if (drafts && !owner.draftReadsClosed) {
@@ -659,6 +679,13 @@ function session(
 		if (pairingWindows && !owner.pairingWindowsClosed) {
 			try {
 				pairingWindows.beginClose();
+			} catch {
+				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
+			}
+		}
+		if (gmailSignIn && !owner.gmailSignInClosed) {
+			try {
+				gmailSignIn.beginClose();
 			} catch {
 				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
 			}
@@ -737,6 +764,17 @@ function session(
 				draining.push(
 					pairingWindows.close().then(() => {
 						owner.pairingWindowsClosed = true;
+					}),
+				);
+			} catch {
+				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
+			}
+		}
+		if (gmailSignIn && !owner.gmailSignInClosed) {
+			try {
+				draining.push(
+					gmailSignIn.close().then(() => {
+						owner.gmailSignInClosed = true;
 					}),
 				);
 			} catch {

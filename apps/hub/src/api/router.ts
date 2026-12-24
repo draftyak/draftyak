@@ -1,6 +1,7 @@
 import { canonicalize } from "@draftyak/protocol/jcs";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
-import type { HubSession } from "../lifecycle/session.ts";
+import { dispatchGmailFlow } from "../channels/gmail/connection/flow-routes.ts";
+import { type HubSession, nativeGmailSignIn } from "../lifecycle/session.ts";
 import {
 	createNativeAccountApiRoutes,
 	NATIVE_ACCOUNT_API_ROUTE_DESCRIPTORS,
@@ -171,6 +172,14 @@ export function createNativeApiRouter(
 				return errorResponse("INVALID_REQUEST");
 			const mailResponse = mail.dispatch(peer, method, path, body);
 			if (mailResponse !== undefined) return mailResponse;
+			const flowResponse = dispatchGmailFlow(
+				() => nativeGmailSignIn(session),
+				peer,
+				method,
+				path,
+				body,
+			);
+			if (flowResponse !== undefined) return flowResponse;
 			const accountResponse = accounts.dispatch(peer, method, path, body);
 			if (accountResponse !== undefined) return accountResponse;
 			const scheduleResponse = schedules.dispatch(peer, method, path, body);

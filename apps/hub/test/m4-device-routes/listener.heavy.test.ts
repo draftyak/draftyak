@@ -44,6 +44,8 @@ async function start(): Promise<PreparedStandings & { readonly port: number }> {
 const ID = "01JAZ3W3B6Q8M2V0G5T9K4X7RH";
 const SETTINGS =
 	'{"workingHours":{"days":["mon","wed","fri"],"end":"17:00","start":"09:00"},"zone":"America/Chicago"}';
+const relayStep = (id: string) => (port: number) =>
+	http(port, "POST", `/device/v1/accounts/gmail/flow/${id}`, [], "{}");
 // A well-formed request where one answers, and a body only its handler can refuse elsewhere.
 const REQUESTS: Readonly<Record<string, (port: number) => string>> = {
 	bootstrap: (port) => http(port, "POST", "/device/v1/bootstrap", [], '{"pin":"000000"}'),
@@ -52,6 +54,9 @@ const REQUESTS: Readonly<Record<string, (port: number) => string>> = {
 	"send-review": (port) => http(port, "GET", "/device/v1/outbox/not-an-id/snapshot"),
 	"sync-pause": (port) => http(port, "POST", "/device/v1/sync/pause", [], '{"paused":true}'),
 	events: (port) => upgrade(port),
+	client: relayStep("client"),
+	authorize: relayStep("authorize"),
+	relay: relayStep("relay"),
 	claim: (port) => http(port, "POST", "/pair/v1/claim", [], "{}", "keep-alive"),
 	reveal: (port) => http(port, "POST", "/pair/v1/reveal", [], "{}"),
 	putOwnerSettings: (port) => http(port, "PUT", "/api/v1/settings", [], SETTINGS),
@@ -84,9 +89,9 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	events: forRead("101"),
 	scheduling: forRead("200"),
 	"scheduling-outbox": forRead("200"),
-	client: absent,
-	authorize: absent,
-	relay: absent,
+	client: [...Array(6).fill("403 FORBIDDEN"), "400 INVALID_REQUEST"],
+	authorize: [...Array(6).fill("403 FORBIDDEN"), "400 INVALID_REQUEST"],
+	relay: [...Array(6).fill("403 FORBIDDEN"), "400 INVALID_REQUEST"],
 	claim: Array(7).fill("403 PAIR_CLAIM_INVALID"),
 	reveal: Array(7).fill("403 PAIR_WINDOW_CLOSED"),
 	getOwnerSettings: forRead("200"),
