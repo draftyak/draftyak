@@ -112,6 +112,11 @@ describe("what another conversation holds", () => {
 		for (const other of ["47110", "4711081", long.slice(1), "nothing"])
 			expect(held(other), other).toBe(false);
 	});
+	it("includes what a mail holds besides the imitation of a link", async () => {
+		await box.receive({ body: "See [link javascript:x 5: a.example.invalid] Case 5550001112225" });
+		expect(held("Case 5550001112225")).toBe(true);
+		expect(held("Case 5550001112226")).toBe(false);
+	});
 	it("isn't what another user's messages hold, unless the draft's account is unknown", () => {
 		storeChatMessage(native.store, newId(), "Desk 8080112233");
 		expect(held("Desk 8080112233")).toBe(false);
