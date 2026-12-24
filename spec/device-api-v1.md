@@ -70,10 +70,46 @@ scheduling summaries, code relay and hub-key delivery retain their own contracts
   devices cannot create those kinds.
 - OperationCreated is `{id}`. SyncPause is `{paused:boolean}`. Accepted is
   `{kind,id}`, with the signed route's statement type and accepted record id.
+- OperationSecret is `{secret}`: 1–8,192 visible ASCII characters, U+0021 to
+  U+007E, so one byte each. A space, a line break, another control or a
+  non-ASCII character is refused, never trimmed. OperationSecretHeld is `{id}`,
+  the operation's id.
 - Every PIN body holds 6–64 ASCII digits, with no final CR, LF or Unicode line
   separator. Confirmation's caller must hold approve and every granted preset
   capability. The server checks this at operation creation, challenge and signed
   confirmation. Desktop/mobile/CLI presets fit role device only.
+
+## Operation secrets
+
+An operation may need a secret that the owner types or pastes into the trusted
+window. The device sends it once, with the `operation-secret` route of
+[Device operations](#device-operations), before the operation's challenge. The
+body never says what the secret is for; the operation's own record does.
+
+Each secret's contract says when it comes. So far there is one: an AI provider's
+API key on `tool.secret-set` comes after the review, which shows where the key
+will go. A Slack token or a tool's URL secret will have to come before the
+review, because the hub learns what that review must show only by trying the
+secret: the workspace and user, or the URL's answer. The contract that adds one
+also says what the review answers until then, and names the facts it may show.
+
+- An operation that the hub doesn't know, that another device created or that
+  takes no secret is `NOT_FOUND`. One that has ended is `STALE`, and so is one
+  that already holds its secret: the first secret stays.
+- Until an operation that takes a secret holds it, its challenge is `STALE`.
+- Until the signed statement is accepted, the hub holds the secret in memory
+  only. The transaction that accepts it stores the secret, encrypted, for what
+  the review named and nothing else.
+- An operation ends when its statement is accepted, when it expires, and when
+  the hub locks or restarts, the epoch changes or the device is revoked. The hub
+  then drops its copy in memory but keeps the operation's record, so a late call
+  is `STALE`, not `NOT_FOUND`. A device that the route is no longer open to gets
+  `FORBIDDEN` first.
+- No answer, error, event, log line, review, digest or statement carries the
+  secret, a part of it, its length or its hash. The one exception is a fact that
+  a contract lets the review show, such as the host of a URL secret.
+- Only the desktop's native code calls this route. The main window's page never
+  receives the secret.
 
 ## Reviews and challenges
 
@@ -154,19 +190,20 @@ those subjects or allow an unknown statement body. Unavailable types fail closed
 
 Admin reviews exist only for `ADMIN_REVIEW_KINDS`: `plugin.install`,
 `plugin.upgrade`, `account.connect`, `account.disconnect`, `account.mode-full`,
-`access.bind-address-add`, `access.advertised-addresses-set`,
+`tool.secret-set`, `access.bind-address-add`, `access.advertised-addresses-set`,
 `security.device-capabilities`, `data.export`, `data.backup`,
 `ai.credential-connect` and `ai.credential-disconnect`. Each is an
 OperationReview member of that kind with the digest and remainingMs rules above.
 Its subject is the immutable pending record that `admin.v1` binds through
 `digest`, built from the hub's own records when the operation is created. The
 request's IDs are `[registryId,to.versionId]` for both plugin kinds,
-`[account]` for the account kinds and `data.export`, `[device]` for
-`security.device-capabilities`, `[instance]` for the AI kinds and `[]` for the
-address kinds and `data.backup`. Four kinds also carry the wanted value, while
-the hub reads everything else from its own records: `access.bind-address-add` an
-`address`, `access.advertised-addresses-set` its `addresses` and `data.export`
-its `recipient`, in their subject's form, and `security.device-capabilities` its
+`[account]` for the account kinds and `data.export`, `[instanceId]` for
+`tool.secret-set`, `[device]` for `security.device-capabilities`, `[instance]`
+for the AI kinds and `[]` for the address kinds and `data.backup`. Four kinds
+also carry the wanted value, while the hub reads everything else from its own
+records: `access.bind-address-add` an `address`,
+`access.advertised-addresses-set` its `addresses` and `data.export` its
+`recipient`, in their subject's form, and `security.device-capabilities` its
 `capabilities`, the whole set the device should hold, nonempty, unique and in
 read/draft/organize/approve/admin order. OperationRequest refuses any other
 count, a missing wanted value and every other member for these kinds, so the hub
@@ -219,6 +256,30 @@ answers `STALE`.
   account; a chat `teamId` is null when the account has none. The owner can
   rename the alias; only the provider sets the address, team and user. Both
   kinds use these subjects, so kind alone tells their statements apart.
+- `tool.secret-set`: `{v:1,intent,instanceId,configurationRevision,pluginId,
+  providerName,endpoint,profile}`, the AI provider instance an API key is
+  entered for. `intent` is `set` when the instance has no key and `replace` when
+  it has one. `configurationRevision`, a positive safe integer, is the revision
+  of the instance's settings that the review shows. `pluginId` has the
+  manifest's id form, in at most 64 characters, and `providerName` is a
+  [display name](pairing-v1.md#2-the-payload). `profile` is `messages-api-v1`,
+  `responses-api-v1` or `chat-completions-v1`. `endpoint` is the full address,
+  not the provider's base address, that the profile's draft requests go to with
+  the key. It has at most 2,048 characters in one form: `http` or `https`, a host
+  as the address kinds below write it, a port only if it isn't the scheme's own,
+  and a path of ASCII letters, digits and ``-._~!$&'()*+,;=:@/`` with no `.` or
+  `..` segment. User information, an escape, a query and a fragment are refused.
+  The form can't tell a key in the path from a path, and the review shows the
+  path as it is, so the settings screen warns against putting a key there. At the
+  challenge and at acceptance every member must still match the instance, or the
+  hub answers `STALE`.
+
+  The hub sends the stored key only to `endpoint` and, for the profile's other
+  calls such as a model list, to the same scheme, host and port. When the
+  instance's plugin, profile or endpoint changes, the hub deletes the key, and
+  the owner enters it again in a new operation. Any other change, such as the
+  model, keeps it. Removing a key is never an admin operation. Any other secret
+  this kind may take, such as a tool's URL secret, needs its own subject.
 - `access.bind-address-add`: `{current,address}`: one more address where devices
   may connect to the hub, and the at most seven that an admin added before it,
   without the hub's own loopback address. Each is one IP address with a port from
@@ -288,9 +349,8 @@ TypeScript and Rust, holds when the signer holds `admin` and every capability of
 the new set; the hub checks it at operation creation, challenge and acceptance,
 and the trusted window checks it before asking for the PIN. No device changes its
 own capabilities. The hub carries out an accepted operation from its stored
-record alone and delivers a backup only to the device that signed. The policy
-kinds, PIN change, key rotation, the other access kinds and the tool and SMS
-groups stay closed until a contract adds their subject.
+record alone and delivers a backup only to the device that signed. Every other
+admin kind stays closed until a contract adds its subject.
 
 SignedEnvelope is only `{statement,signature,pin}`. Its statement is unchanged
 from the challenge and must parse as the signed route's type. Signature is
@@ -317,6 +377,7 @@ serve the route yet.
 | listener-removal | `POST /device/v1/listeners/remove` | confirmed admin | ListenerRemovalRequest / 1 KiB | ListenerRemoved / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
 | backup-file | `GET /device/v1/operations/<id>/backup` | confirmed admin, and the device that signed the operation | none | BackupFile / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, UNAVAILABLE |
 | backup-part | `POST /device/v1/backup/parts` | confirmed admin, and the device that signed the operation | BackupPartRequest / 1 KiB | BackupPart / 1 MiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, STALE, UNAVAILABLE |
+| operation-secret | `POST /device/v1/operations/<id>/secret` | confirmed admin, and the device that created the operation | OperationSecret / 32 KiB | OperationSecretHeld / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, STALE, UNAVAILABLE |
 
 **Revocation.** DeviceRevocationRequest is `{device,pin}`: the device to revoke,
 which may be the asking one, and the PIN of the approver who asks. A device the

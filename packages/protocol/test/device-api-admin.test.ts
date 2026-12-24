@@ -38,6 +38,7 @@ const names: readonly SubjectName[] = [
 	"connect-chat",
 	"email",
 	"chat",
+	"secret-set",
 	"bind-address",
 	"advertised-addresses",
 	"device",
@@ -189,6 +190,7 @@ describe("admin review kinds", () => {
 	it("hold their subjects in the schema catalogue as the exported objects", () => {
 		expect(api.DEVICE_API_SCHEMAS.AdminAccountConnectSubject).toBe(api.AdminAccountConnectSubject);
 		expect(api.DEVICE_API_SCHEMAS.AdminAccountSubject).toBe(api.AdminAccountSubject);
+		expect(api.DEVICE_API_SCHEMAS.AdminSecretSetSubject).toBe(api.AdminSecretSetSubject);
 		expect(api.DEVICE_API_SCHEMAS.AdminDeviceCapabilitiesSubject).toBe(
 			api.AdminDeviceCapabilitiesSubject,
 		);
@@ -216,6 +218,18 @@ describe("admin subjects", () => {
 			["account", "address", "alias", "channel", "createdAt"],
 			["account", "alias", "channel", "createdAt", "selfUserId", "teamId"],
 		]);
+		expect(required("AdminSecretSetSubject")).toEqual([
+			[
+				"configurationRevision",
+				"endpoint",
+				"instanceId",
+				"intent",
+				"pluginId",
+				"profile",
+				"providerName",
+				"v",
+			],
+		]);
 		expect(required("AdminDeviceCapabilitiesSubject")).toEqual([
 			[
 				"capabilities",
@@ -238,6 +252,7 @@ describe("admin subjects", () => {
 			"connect-chat": api.AdminAccountConnectSubject,
 			email: api.AdminAccountSubject,
 			chat: api.AdminAccountSubject,
+			"secret-set": api.AdminSecretSetSubject,
 			"bind-address": api.AdminBindAddressSubject,
 			"advertised-addresses": api.AdminAdvertisedAddressesSubject,
 			device: api.AdminDeviceCapabilitiesSubject,

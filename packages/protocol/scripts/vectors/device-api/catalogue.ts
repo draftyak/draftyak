@@ -181,6 +181,16 @@ export const routes: readonly RouteVector[] = [
 		1048576,
 		"BackupPart",
 	),
+	route(
+		"operation-secret",
+		"POST",
+		"operations/<id>/secret",
+		"admin",
+		"OperationSecret",
+		32768,
+		1024,
+		"OperationSecretHeld",
+	),
 ];
 export const errors: Readonly<Record<string, number>> = {
 	INVALID_REQUEST: 400,
@@ -218,6 +228,14 @@ export const routeErrors: Readonly<Record<string, readonly string[]>> = {
 	"listener-removal": ["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "TOO_LARGE", "UNAVAILABLE"],
 	"backup-file": ["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "UNAVAILABLE"],
 	"backup-part": ["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "TOO_LARGE", "STALE", "UNAVAILABLE"],
+	"operation-secret": [
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
+		"STALE",
+		"UNAVAILABLE",
+	],
 };
 export const adminKinds = [
 	"plugin.install",

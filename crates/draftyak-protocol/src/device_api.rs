@@ -26,6 +26,7 @@ pub mod backup;
 mod listeners;
 mod recovery;
 mod revocation;
+mod secret;
 
 pub const STATEMENT_BYTES: usize = 16_384;
 pub const FRAME_BYTES: usize = 65_536;
@@ -75,6 +76,7 @@ routes! {
     "listener-removal","POST","/device/v1/listeners/remove",Some("admin"),"confirmed","ListenerRemovalRequest",1024,1024,"ListenerRemoved",None,false;
     "backup-file","GET","/device/v1/operations/<id>/backup",Some("admin"),"confirmed","none",0,1024,"BackupFile",None,false;
     "backup-part","POST","/device/v1/backup/parts",Some("admin"),"confirmed","BackupPartRequest",1024,1048576,"BackupPart",None,false;
+    "operation-secret","POST","/device/v1/operations/<id>/secret",Some("admin"),"confirmed","OperationSecret",32768,1024,"OperationSecretHeld",None,false;
 }
 pub const DEVICE_API_ERRORS: &[(&str, u16)] = &[
     ("INVALID_REQUEST", 400),
@@ -144,6 +146,17 @@ pub const DEVICE_API_ROUTE_ERRORS: &[(&str, &[&str])] = &[
     ),
     (
         "backup-part",
+        &[
+            "INVALID_REQUEST",
+            "FORBIDDEN",
+            "NOT_FOUND",
+            "TOO_LARGE",
+            "STALE",
+            "UNAVAILABLE",
+        ],
+    ),
+    (
+        "operation-secret",
         &[
             "INVALID_REQUEST",
             "FORBIDDEN",
@@ -392,6 +405,7 @@ fn operation_review(value: &Value) -> bool {
             "account.connect" => admin::account_connect_subject(&value["subject"]),
             "account.disconnect" => admin::account_subject(&value["subject"]),
             "account.mode-full" => admin::account_subject(&value["subject"]),
+            "tool.secret-set" => secret::secret_set_subject(&value["subject"]),
             "access.bind-address-add" => addresses::bind_subject(&value["subject"]),
             "access.advertised-addresses-set" => addresses::advertised_subject(&value["subject"]),
             "security.device-capabilities" => admin::device_capabilities_subject(&value["subject"]),
@@ -516,6 +530,8 @@ pub fn check_schema(name: &str, value: &Value) -> bool {
         }
         "OperationRequest" => operation_request(value),
         "OperationCreated" => shape(value, &["id"]) && is_text(value, "id", id),
+        "OperationSecret" => secret::operation_secret(value),
+        "OperationSecretHeld" => secret::operation_secret_held(value),
         "SyncPause" => shape(value, &["paused"]) && value["paused"].is_boolean(),
         "Accepted" => {
             shape(value, &["kind", "id"])
@@ -529,6 +545,7 @@ pub fn check_schema(name: &str, value: &Value) -> bool {
         "AdminPluginUpgradeSubject" => admin::plugin_upgrade_subject(value),
         "AdminAccountConnectSubject" => admin::account_connect_subject(value),
         "AdminAccountSubject" => admin::account_subject(value),
+        "AdminSecretSetSubject" => secret::secret_set_subject(value),
         "AdminBindAddressSubject" => addresses::bind_subject(value),
         "AdminAdvertisedAddressesSubject" => addresses::advertised_subject(value),
         "AdminDeviceCapabilitiesSubject" => admin::device_capabilities_subject(value),

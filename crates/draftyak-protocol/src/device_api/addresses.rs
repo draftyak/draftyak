@@ -46,6 +46,11 @@ fn dns_name(host: &str) -> bool {
     host.len() <= 253 && host.split('.').all(label) && !number
 }
 
+/// An IPv4 address, a bracketed IPv6 one or a DNS name, each in its one spelling.
+pub(super) fn host(text: &str) -> bool {
+    ipv4(text) || ipv6(text) || dns_name(text)
+}
+
 fn split(address: &str) -> Option<(&str, u16)> {
     let (host, number) = address.rsplit_once(':')?;
     Some((host, port(number)?))
@@ -54,7 +59,7 @@ fn ip_address(address: &str) -> bool {
     split(address).is_some_and(|(host, port)| port >= 1024 && (ipv4(host) || ipv6(host)))
 }
 fn any_address(address: &str) -> bool {
-    split(address).is_some_and(|(host, _)| ipv4(host) || ipv6(host) || dns_name(host))
+    split(address).is_some_and(|(name, _)| host(name))
 }
 
 fn list(value: &Value, max: usize, check: fn(&str) -> bool) -> bool {

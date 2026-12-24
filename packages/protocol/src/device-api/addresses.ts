@@ -10,7 +10,7 @@ const MAX_ADDRESSES = 8;
 // The pairing grammar, with a single spelling of each address, so that a record names exactly what
 // the hub opens. The reserved ::/8 is out except ::1: it holds "::", the IPv4-mapped and
 // IPv4-compatible addresses and NAT64's well-known prefix.
-function isExactAddress(address: string): boolean {
+export function isExactAddress(address: string): boolean {
 	if (!PairingAddress.safeParse(address).success) return false;
 	const host = address.slice(0, address.lastIndexOf(":"));
 	if (!host.startsWith("[") || host === "[::1]") return true;

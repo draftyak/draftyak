@@ -10,3 +10,4 @@ export * from "./device-api/listeners.ts";
 export * from "./device-api/recovery.ts";
 export * from "./device-api/review.ts";
 export * from "./device-api/revocation.ts";
+export * from "./device-api/secret.ts";

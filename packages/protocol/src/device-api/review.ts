@@ -35,6 +35,7 @@ import {
 } from "./admin.ts";
 import { AdminAiConnectSubject, AdminAiDisconnectSubject } from "./ai-credential.ts";
 import { presetFitsRole } from "./common.ts";
+import { AdminSecretSetSubject } from "./secret.ts";
 
 type WantedRequest =
 	| AdminBindAddressRequest
@@ -71,6 +72,7 @@ export const OperationRequest: z.ZodType<OperationRequest> = z
 				"account.connect",
 				"account.disconnect",
 				"account.mode-full",
+				"tool.secret-set",
 				"ai.credential-connect",
 				"ai.credential-disconnect",
 			]),
@@ -204,6 +206,7 @@ export const OperationReview: z.ZodType<OperationReview> = z
 		adminReview("account.connect", AdminAccountConnectSubject),
 		adminReview("account.disconnect", AdminAccountSubject),
 		adminReview("account.mode-full", AdminAccountSubject),
+		adminReview("tool.secret-set", AdminSecretSetSubject),
 		adminReview("access.bind-address-add", AdminBindAddressSubject),
 		adminReview("access.advertised-addresses-set", AdminAdvertisedAddressesSubject),
 		adminReview("security.device-capabilities", AdminDeviceCapabilitiesSubject),

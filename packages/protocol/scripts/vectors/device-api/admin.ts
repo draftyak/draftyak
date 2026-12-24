@@ -27,6 +27,7 @@ export const reviewKinds: readonly string[] = [
 	"account.connect",
 	"account.disconnect",
 	"account.mode-full",
+	"tool.secret-set",
 	"access.bind-address-add",
 	"access.advertised-addresses-set",
 	"security.device-capabilities",
@@ -89,6 +90,7 @@ export type SubjectName =
 	| "connect-chat"
 	| "email"
 	| "chat"
+	| "secret-set"
 	| "bind-address"
 	| "advertised-addresses"
 	| "device"
@@ -139,6 +141,17 @@ export function adminSubject(name: SubjectName): ObjectValue {
 				teamId: "T0123ABCD",
 				selfUserId: "U0123ABCD",
 				createdAt,
+			};
+		case "secret-set":
+			return {
+				v: 1,
+				intent: "set",
+				instanceId: id.candidate,
+				configurationRevision: 1,
+				pluginId: "ai-chat-completions",
+				providerName: "DYTEST provider",
+				endpoint: "http://127.0.0.1:11434/v1/chat/completions",
+				profile: "chat-completions-v1",
 			};
 		case "bind-address":
 			return { current: ["192.168.1.20:8443"], address: "[fd7a:115c:a1e0::1]:8443" };
@@ -207,6 +220,7 @@ const subjectNames: Readonly<Record<string, SubjectName>> = {
 	"account.connect": "connect-email",
 	"account.disconnect": "email",
 	"account.mode-full": "email",
+	"tool.secret-set": "secret-set",
 	"access.bind-address-add": "bind-address",
 	"access.advertised-addresses-set": "advertised-addresses",
 	"security.device-capabilities": "device",
@@ -464,6 +478,7 @@ export function adminCases(): ApiCase[] {
 		["connect-chat", adminSubject("connect-chat")],
 		["email", email],
 		["chat", chat],
+		["secret-set", adminSubject("secret-set")],
 		["bind-address", adminSubject("bind-address")],
 		["advertised-addresses", adminSubject("advertised-addresses")],
 		["device", device],
@@ -479,6 +494,7 @@ export function adminCases(): ApiCase[] {
 		"connect-chat": "AdminAccountConnectSubject",
 		email: "AdminAccountSubject",
 		chat: "AdminAccountSubject",
+		"secret-set": "AdminSecretSetSubject",
 		"bind-address": "AdminBindAddressSubject",
 		"advertised-addresses": "AdminAdvertisedAddressesSubject",
 		device: "AdminDeviceCapabilitiesSubject",
@@ -494,6 +510,7 @@ export function adminCases(): ApiCase[] {
 		"connect-chat": "account.connect",
 		email: "account.disconnect",
 		chat: "account.disconnect",
+		"secret-set": "tool.secret-set",
 		"bind-address": "access.bind-address-add",
 		"advertised-addresses": "access.advertised-addresses-set",
 		device: "security.device-capabilities",

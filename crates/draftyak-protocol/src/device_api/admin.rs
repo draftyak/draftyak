@@ -19,6 +19,7 @@ pub const ADMIN_REVIEW_KINDS: &[&str] = &[
     "account.connect",
     "account.disconnect",
     "account.mode-full",
+    "tool.secret-set",
     "access.bind-address-add",
     "access.advertised-addresses-set",
     "security.device-capabilities",
@@ -38,6 +39,7 @@ pub(super) fn request_ids(kind: &str) -> (usize, usize) {
         "account.connect"
         | "account.disconnect"
         | "account.mode-full"
+        | "tool.secret-set"
         | "security.device-capabilities"
         | "data.export"
         | "ai.credential-connect"
@@ -72,7 +74,7 @@ pub(super) fn wanted(kind: &str, value: &Value) -> bool {
 
 // These subjects are DATA. Parsing never establishes candidate provenance, current selection,
 // surface validation or accepted-operation authority.
-fn plugin_integer(value: &Value, min: u64, max: u64) -> Option<u64> {
+pub(super) fn plugin_integer(value: &Value, min: u64, max: u64) -> Option<u64> {
     if let Some(number) = value.as_u64() {
         return (min..=max).contains(&number).then_some(number);
     }
