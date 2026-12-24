@@ -16,7 +16,12 @@ import {
 } from "../../src/outbox/executor.ts";
 import { createNativeHttpSendTransport } from "../../src/outbox/http-send.ts";
 import type { ClaimResult } from "../../src/outbox/scheduler-ports.ts";
-import { type HoldClock, PACING_MS } from "../../src/outbox/scheduler-rules.ts";
+import {
+	type HoldClock,
+	isBrokerDateSample,
+	observeBrokerDate,
+	PACING_MS,
+} from "../../src/outbox/scheduler-rules.ts";
 import type { SendAttemptState } from "../../src/outbox/ticket-storage.ts";
 import type { SqlTransaction } from "../../src/store/store.ts";
 import { FakeClock, settle } from "../kernel/fake-clock.ts";
@@ -261,6 +266,23 @@ describe("one send", () => {
 		Object.assign(due.claim, { outboxId: newId(), accountId: f.chat.id });
 		await expect(sending).resolves.toEqual(ended("SENT"));
 		expect(f.claims.requests).toEqual([expected]);
+	});
+
+	it("hands the claim the broker's own Date sample, not a copy", async () => {
+		const f = await fixture(),
+			{ claim, ...due } = f.item(f.email),
+			{ wall, mono } = f.clock,
+			second = observeBrokerDate({
+				header: new Date(wall).toUTCString(),
+				readId: newId(),
+				accountId: f.email.id,
+				requestWall: wall,
+				requestMono: mono,
+				responseWall: wall,
+				responseMono: mono,
+			});
+		await f.send({ ...due, claim: { ...claim, from: "SCHEDULED", second } });
+		expect(isBrokerDateSample(f.claims.requests[0]?.second)).toBe(true);
 	});
 
 	it("refuses a malformed item without reading its getters or claiming anything", async () => {
