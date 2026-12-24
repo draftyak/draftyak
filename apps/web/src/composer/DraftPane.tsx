@@ -12,6 +12,8 @@ import {
 import type { InboxWorkspaceComposer } from "../inbox/InboxWorkspace.tsx";
 import { AUTHORS } from "./DraftHistory.tsx";
 import type { DraftController, DraftSnapshot, ReadyDraft } from "./draft-controller.ts";
+import { SendRequestPanel } from "./SendRequestPanel.tsx";
+import type { SendRequests } from "./send-request.ts";
 import "./draft-pane.css";
 
 export interface DraftPaneProps {
@@ -21,6 +23,10 @@ export interface DraftPaneProps {
 	readonly conversationId: string | null;
 	/** The body of the message being answered, as the inbox shows it. */
 	readonly sourceBody?: ReactNode;
+	/** With this the owner can ask for a send of the saved reply. */
+	readonly sendRequests?: SendRequests;
+	/** The owner's time zone, null while it isn't known. */
+	readonly ownerZone?: string | null;
 	readonly renderInbox: (composer: InboxWorkspaceComposer) => ReactNode;
 }
 
@@ -53,7 +59,11 @@ function textMessage(snapshot: ReadyDraft): Message | undefined {
 			}`,
 		);
 	if (save === "refused")
-		return problem("The hub refused to save your text. It's kept here, but it isn't saved.");
+		return problem(
+			changed
+				? "The hub refused to save your text. It's kept here, but it isn't saved."
+				: "The hub refused to save this reply again.",
+		);
 	if (superseded)
 		return news(
 			save === "conflict"
@@ -240,7 +250,14 @@ function LeaveQuestion({
 }
 
 function composerSlot(
-	{ controller, accountId, conversationId, sourceBody }: Omit<DraftPaneProps, "renderInbox">,
+	{
+		controller,
+		accountId,
+		conversationId,
+		sourceBody,
+		sendRequests,
+		ownerZone = null,
+	}: Omit<DraftPaneProps, "renderInbox">,
 	snapshot: DraftSnapshot,
 	field: TextField,
 	onOtherDraft: () => void,
@@ -267,12 +284,22 @@ function composerSlot(
 				editor: snapshot.editor,
 				field,
 				notice: (
-					<DraftNotice
-						controller={controller}
-						snapshot={snapshot}
-						field={field}
-						onOtherDraft={onOtherDraft}
-					/>
+					<>
+						<DraftNotice
+							controller={controller}
+							snapshot={snapshot}
+							field={field}
+							onOtherDraft={onOtherDraft}
+						/>
+						{sendRequests !== undefined && (
+							<SendRequestPanel
+								requests={sendRequests}
+								snapshot={snapshot}
+								ownerZone={ownerZone}
+								onSaveAgain={controller.saveAgain}
+							/>
+						)}
+					</>
 				),
 				olderRevisions: <OlderRevisions older={snapshot.older} onLoad={controller.loadOlder} />,
 			},
@@ -286,6 +313,8 @@ export function DraftPane({
 	accountId,
 	conversationId,
 	sourceBody,
+	sendRequests,
+	ownerZone,
 	renderInbox,
 }: DraftPaneProps): ReactElement {
 	const snapshot = useSyncExternalStore(
@@ -320,12 +349,12 @@ export function DraftPane({
 			void controller.openOtherDraft();
 		};
 		return composerSlot(
-			{ controller, accountId, conversationId, sourceBody },
+			{ controller, accountId, conversationId, sourceBody, sendRequests, ownerZone },
 			snapshot,
 			field,
 			openOther,
 		);
-	}, [controller, accountId, conversationId, sourceBody, snapshot]);
+	}, [controller, accountId, conversationId, sourceBody, sendRequests, ownerZone, snapshot]);
 	return (
 		<>
 			{renderInbox(composer)}

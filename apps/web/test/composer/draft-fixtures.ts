@@ -9,6 +9,11 @@ import {
 	type DraftSnapshot,
 	type DraftsClient,
 } from "../../src/composer/draft-controller.ts";
+import {
+	createSendRequests,
+	type SendRequests,
+	type SendRequestsClient,
+} from "../../src/composer/send-request.ts";
 
 export const id = (value: number): string => String(value).padStart(26, "0");
 export const ACCOUNT: string = id(20);
@@ -96,7 +101,7 @@ export function proposal(
 	});
 }
 
-export type CallName = "list" | "current" | "history" | "save" | "outbox";
+export type CallName = "list" | "current" | "history" | "save" | "outbox" | "send";
 
 export interface Call {
 	readonly name: CallName;
@@ -110,6 +115,7 @@ export interface Call {
 
 export interface Harness {
 	readonly controller: DraftController;
+	readonly requests: SendRequests;
 	readonly calls: readonly Call[];
 	readonly names: () => readonly CallName[];
 	/** The oldest call of this name that still waits for its answer. */
@@ -144,7 +150,7 @@ export function harness(): Harness {
 		});
 		return promise;
 	}
-	const client: DraftsClient = {
+	const client: DraftsClient & SendRequestsClient = {
 		listConversationDrafts: (conversationId, options) =>
 			send("list", [conversationId], options?.signal),
 		getCurrentDraft: (draftId, options) => send("current", [draftId], options?.signal),
@@ -153,9 +159,12 @@ export function harness(): Harness {
 		saveDraftRevision: (draftId, value, options) => send("save", [draftId, value], options?.signal),
 		pageOutboxItems: (accountId, before, options) =>
 			send("outbox", [accountId, before], options?.signal),
+		requestDraftSend: (draftId, value, options) => send("send", [draftId, value], options?.signal),
 	};
+	const controller = createDraftController(client);
 	const value: Harness = {
-		controller: createDraftController(client),
+		controller,
+		requests: createSendRequests(client, controller),
 		calls,
 		names: () => calls.map(({ name }) => name),
 		waiting(name) {
@@ -171,7 +180,7 @@ export function harness(): Harness {
 
 export async function closeHarnesses(): Promise<void> {
 	for (const h of harnesses.splice(0)) {
-		const closing = h.controller.close();
+		const closing = Promise.all([h.requests.close(), h.controller.close()]);
 		for (const call of h.openCalls()) await call.fail();
 		await closing;
 	}

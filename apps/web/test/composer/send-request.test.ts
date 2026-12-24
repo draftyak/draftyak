@@ -1,0 +1,596 @@
+import { ApiClientError } from "@draftyak/client";
+import type { DraftSendRequest, SendRefusal } from "@draftyak/protocol/inbox-api";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { createElement } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DraftComposer } from "../../src/composer/DraftComposer.tsx";
+import { DraftPane, type DraftPaneProps } from "../../src/composer/DraftPane.tsx";
+import {
+	ACCOUNT,
+	answerReading,
+	type Call,
+	CONVERSATION,
+	closeHarnesses,
+	content,
+	current,
+	DRAFT,
+	type Harness,
+	type HubState,
+	harness,
+	id,
+	OTHER_CONVERSATION,
+	OTHER_DRAFT,
+	proposal,
+	ready,
+	sent,
+	settled,
+} from "./draft-fixtures.ts";
+
+const ZONE = "America/Chicago";
+const WALL = "2027-01-01T10:00";
+const INSTANT = Date.UTC(2027, 0, 1, 16);
+const TIME = "2027-01-01 10:00 (America/Chicago, UTC-06:00)";
+const AT = {
+	kind: "at",
+	notBefore: INSTANT,
+	zone: ZONE,
+	localWallTime: "2027-01-01T10:00-06:00",
+	latenessSec: 3600,
+	holdIfNewInbound: true,
+};
+const NOW = { expectedRev: 2, schedule: { kind: "now" } };
+const waits = (rev = 2, notBefore: number | null = null) =>
+	proposal(70, "PENDING_APPROVAL", { rev, notBefore });
+
+function pane(h: Harness, props: Partial<DraftPaneProps> = {}) {
+	return createElement(DraftPane, {
+		controller: h.controller,
+		accountId: ACCOUNT,
+		conversationId: CONVERSATION,
+		sendRequests: h.requests,
+		ownerZone: ZONE,
+		renderInbox: (composer) =>
+			composer.status === "ready" ? createElement(DraftComposer, composer.props) : null,
+		...props,
+	});
+}
+
+const answered = (h: Harness, state: HubState): Promise<void> => act(() => answerReading(h, state));
+const reply = (h: Harness, value: unknown): Promise<void> =>
+	act(() => h.waiting("send").answer(value));
+const event = (h: Harness): void =>
+	act(() => {
+		void h.controller.refetch(new AbortController().signal).catch(() => {});
+	});
+
+async function shown(
+	state: HubState = { current: current(2) },
+	props?: Partial<DraftPaneProps>,
+): Promise<Harness> {
+	const h = harness();
+	render(pane(h, props));
+	await answered(h, state);
+	return h;
+}
+
+const panel = (): HTMLElement => screen.getByRole("region", { name: "Send this reply" });
+const button = (name: string): HTMLButtonElement => screen.getByRole("button", { name });
+const now = (): HTMLButtonElement => button("Ask to send now");
+const later = (): HTMLButtonElement => button("Ask to send at a chosen time");
+const press = (target: HTMLElement): void => {
+	target.focus();
+	fireEvent.click(target);
+};
+const off = (target: HTMLElement): boolean => target.getAttribute("aria-disabled") === "true";
+const why = (target: HTMLElement): string =>
+	(target.getAttribute("aria-describedby") ?? "")
+		.split(" ")
+		.map((name) => document.getElementById(name)?.textContent ?? "")
+		.join(" ");
+// The time field has a status of its own once a time is chosen.
+const news = (): string | null | undefined =>
+	panel().querySelector('p[role="status"]')?.textContent;
+const problem = (): string | null | undefined => within(panel()).queryByRole("alert")?.textContent;
+const sends = (h: Harness): readonly Call[] => h.calls.filter(({ name }) => name === "send");
+const body = (): HTMLTextAreaElement => screen.getByRole("textbox", { name: "Draft body" });
+const write = (value: string): void => {
+	body().focus();
+	fireEvent.change(body(), { target: { value } });
+};
+const timeField = (): HTMLElement => screen.getByLabelText("Local date and time");
+const choose = (wall = WALL): void => {
+	fireEvent.change(timeField(), { target: { value: wall } });
+	fireEvent.keyDown(timeField(), { key: "Enter" });
+};
+
+const WAITING =
+	"Nothing has been sent. Revision 2 waits for your approval in the trusted window of the desktop app. If you change the reply and save it, this request is withdrawn.";
+const LOST = /^The hub didn't answer, so it isn't clear whether it took your request\./;
+
+afterEach(async () => {
+	cleanup();
+	await closeHarnesses();
+});
+
+describe("asking for a send", () => {
+	it("sends one request for one press and then says that the send waits", async () => {
+		const h = await shown();
+		expect(off(now())).toBe(false);
+		press(now());
+		press(now());
+		expect(sends(h).map(({ args }) => args)).toEqual([[DRAFT, NOW]]);
+		expect(news()).toBe("Asking the hub. Nothing has been sent.");
+		expect(off(now())).toBe(true);
+		await reply(h, { kind: "waiting", item: waits() });
+		expect(news()).toBe(WAITING);
+		expect(problem()).toBeUndefined();
+		expect(off(now())).toBe(true);
+		expect(off(later())).toBe(true);
+		expect(document.activeElement).toBe(now());
+		press(now());
+		expect(sends(h)).toHaveLength(1);
+		expect(h.openCalls()).toEqual([]);
+	});
+
+	it("asks for a chosen time with its zone, one hour of lateness and the hold", async () => {
+		const h = await shown();
+		expect(off(later())).toBe(true);
+		expect(why(later())).toBe("No time is chosen yet.");
+		press(later());
+		expect(sends(h)).toEqual([]);
+		choose();
+		expect(why(later())).toBe(`Chosen: ${TIME}.`);
+		press(later());
+		expect(sent(h.waiting("send"))).toEqual({ expectedRev: 2, schedule: AT });
+		await reply(h, { kind: "waiting", item: waits(2, INSTANT) });
+		expect(news()).toContain(`It's planned for ${TIME}.`);
+		expect(document.activeElement).toBe(later());
+	});
+
+	it("takes over the lateness and the hold that the owner chose", async () => {
+		const h = await shown();
+		choose();
+		const lateness = screen.getByRole("combobox", { name: "It may go out late by up to" });
+		expect(
+			within(lateness)
+				.getAllByRole("option")
+				.map((row) => row.textContent),
+		).toEqual(["15 minutes", "1 hour", "4 hours", "1 day"]);
+		fireEvent.change(lateness, { target: { value: "14400" } });
+		fireEvent.click(screen.getByRole("checkbox", { name: "Hold it if a new message arrives" }));
+		press(later());
+		expect(sent(h.waiting("send"))).toEqual({
+			expectedRev: 2,
+			schedule: { ...AT, latenessSec: 14400, holdIfNewInbound: false },
+		});
+	});
+
+	it("doesn't ask for a time that was changed after it was chosen", async () => {
+		const h = await shown();
+		choose();
+		fireEvent.change(timeField(), { target: { value: "2027-01-01T11:00" } });
+		expect(off(later())).toBe(true);
+		press(later());
+		expect(sends(h)).toEqual([]);
+	});
+
+	it("gives up the chosen time when the owner's zone changes", async () => {
+		const h = harness();
+		const { rerender } = render(pane(h));
+		await answered(h, { current: current(2) });
+		choose();
+		expect(off(later())).toBe(false);
+		rerender(pane(h, { ownerZone: "Europe/Berlin" }));
+		expect(off(later())).toBe(true);
+		press(later());
+		expect(sends(h)).toEqual([]);
+	});
+
+	it("offers no time without the owner's zone, but still a send now", async () => {
+		const h = await shown(undefined, { ownerZone: null });
+		expect(screen.queryByText("Choose a time")).toBeNull();
+		expect(within(panel()).getByText(/^Your time zone isn't loaded yet/)).toBeDefined();
+		press(now());
+		await reply(h, { kind: "waiting", item: waits(2, INSTANT) });
+		expect(news()).toContain("It's planned for 2027-01-01 16:00:00 UTC.");
+	});
+
+	it("works with native controls in a sensible order", async () => {
+		await shown();
+		const controls = panel().querySelectorAll<HTMLElement>("button,summary,input,select");
+		expect(
+			[...controls].map((element) => element.textContent || element.getAttribute("type")),
+		).toEqual([
+			"Ask to send now",
+			"Choose a time",
+			"datetime-local",
+			"Use this time",
+			"15 minutes1 hour4 hours1 day",
+			"checkbox",
+			"Ask to send at a chosen time",
+		]);
+		for (const element of controls) {
+			expect(element.getAttribute("tabindex")).toBeNull();
+			expect(element.matches(":disabled")).toBe(false);
+		}
+	});
+});
+
+describe("only the saved reply", () => {
+	it("can't be sent while there is unsaved text, and saves nothing by itself", async () => {
+		const h = await shown();
+		write("My text");
+		press(now());
+		expect(off(now())).toBe(true);
+		expect(why(now())).toContain("Save your text first. Only the saved reply can be sent.");
+		expect(document.activeElement).toBe(now());
+		expect(h.openCalls()).toEqual([]);
+	});
+
+	it("can't be sent during a save or before its outcome is known", async () => {
+		const h = await shown();
+		write("My text");
+		press(button("Save draft"));
+		press(now());
+		expect(why(now())).toContain("Wait until your text is saved.");
+		await act(() => h.waiting("save").fail());
+		expect(why(now())).toContain("Wait until your text is saved.");
+		await act(() => h.waiting("list").fail());
+		press(now());
+		expect(why(now())).toContain("Wait until your text is saved.");
+		expect(sends(h)).toEqual([]);
+	});
+
+	it("can't be sent while two texts are open, and then goes out as the one that was saved", async () => {
+		const h = await shown();
+		write("My text");
+		event(h);
+		await answered(h, { current: current(3, "Their text", "agent") });
+		press(now());
+		expect(why(now())).toContain("Decide first which text to keep.");
+		expect(sends(h)).toEqual([]);
+		press(button("Save my text on top of revision 3"));
+		await act(() => h.waiting("save").answer({ outcome: "saved", current: current(4, "My text") }));
+		press(now());
+		expect(sent(h.waiting("send"))).toEqual({ ...NOW, expectedRev: 4 });
+	});
+
+	it.each(["APPROVED", "SCHEDULED", "SENDING", "RETRY_WAIT", "UNKNOWN"] as const)(
+		"can't be sent while a send that is %s holds it",
+		async (state) => {
+			const h = await shown({ current: current(2), items: [proposal(60, state)] });
+			press(now());
+			expect(why(now())).toContain("An approved send holds this reply");
+			expect(sends(h)).toEqual([]);
+		},
+	);
+
+	it("is only asked for as the revision and the draft on the screen", async () => {
+		const h = await shown();
+		const request = NOW as DraftSendRequest;
+		await h.requests.ask(DRAFT, { ...request, expectedRev: 1 });
+		await h.requests.ask(OTHER_DRAFT, request);
+		await h.requests.ask(DRAFT, { expectedRev: 2, schedule: { kind: "at" } } as DraftSendRequest);
+		await h.requests.tryAgain(DRAFT);
+		expect(sends(h)).toEqual([]);
+	});
+
+	it("isn't offered for a draft that has ended", async () => {
+		const h = await shown();
+		write("My text");
+		event(h);
+		await answered(h, { current: current(2, undefined, undefined, { state: "sent" }) });
+		expect(screen.queryByRole("region", { name: "Send this reply" })).toBeNull();
+	});
+});
+
+describe("a request without an answer", () => {
+	async function lost(way: () => void = () => press(now())): Promise<Harness> {
+		const h = await shown();
+		choose();
+		way();
+		await act(() => h.waiting("send").fail(new ApiClientError("CLIENT_UNAVAILABLE")));
+		expect(problem()).toMatch(LOST);
+		return h;
+	}
+
+	it("is repeated word for word, and nothing else can be asked before", async () => {
+		const h = await lost(() => press(later()));
+		expect(document.activeElement).toBe(later());
+		press(now());
+		press(later());
+		expect(sends(h)).toHaveLength(1);
+		for (const name of ["Local date and time", "It may go out late by up to"])
+			expect(screen.getByLabelText(name).matches(":disabled")).toBe(true);
+		press(button("Try again"));
+		expect(document.activeElement).toBe(panel());
+		expect(sends(h)).toHaveLength(2);
+		const [first, second] = sends(h).map(({ args }) => JSON.stringify(args));
+		expect(second).toBe(first);
+		expect(first).toBe(JSON.stringify([DRAFT, { expectedRev: 2, schedule: AT }]));
+		expect(news()).toBe("Asking the hub. Nothing has been sent.");
+		await reply(h, { kind: "waiting", item: waits(2, INSTANT) });
+		expect(news()).toContain(TIME);
+		expect(problem()).toBeUndefined();
+	});
+
+	it("can be repeated again, also with unsaved text", async () => {
+		const h = await lost();
+		press(button("Try again"));
+		await act(() => h.waiting("send").answer({ kind: "waiting" }));
+		expect(problem()).toMatch(LOST);
+		write("My text");
+		press(button("Try again"));
+		await reply(h, { kind: "refused", reason: "UNAVAILABLE" });
+		expect(sends(h)).toHaveLength(3);
+		expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+	});
+
+	it.each([
+		["another draft's send", { kind: "waiting", item: { ...waits(), draftId: OTHER_DRAFT } }],
+		["another revision's send", { kind: "waiting", item: waits(1) }],
+		["another account's send", { kind: "waiting", item: { ...waits(), accountId: id(21) } }],
+		["a send that doesn't wait", { kind: "waiting", item: proposal(70, "APPROVED", { rev: 2 }) }],
+		[
+			"another draft",
+			{ kind: "conflict", current: current(3, "Text", "owner", { id: OTHER_DRAFT }) },
+		],
+	])("is what an answer with %s counts as", async (_name, answer) => {
+		const h = await shown();
+		press(now());
+		await reply(h, answer);
+		expect(problem()).toMatch(LOST);
+		expect(ready(h).waiting).toBeNull();
+	});
+
+	it("is settled when the draft shows the send", async () => {
+		const h = await lost();
+		event(h);
+		await answered(h, { current: current(2) });
+		expect(problem()).toMatch(LOST);
+		event(h);
+		await answered(h, { current: current(2), items: [waits()] });
+		expect(news()).toBe(WAITING);
+		expect(problem()).toBeUndefined();
+		event(h);
+		await answered(h, { current: current(2), items: [proposal(70, "REJECTED", { rev: 2 })] });
+		expect(problem()).toBeUndefined();
+		expect(off(now())).toBe(false);
+	});
+
+	it("is settled by a newer revision", async () => {
+		const h = await lost();
+		event(h);
+		await answered(h, { current: current(3) });
+		expect(problem()).toBeUndefined();
+		press(now());
+		expect(sent(h.waiting("send"))).toEqual({ ...NOW, expectedRev: 3 });
+	});
+});
+
+describe("a conflict", () => {
+	it("shows the newer revision and asks for that one only on another press", async () => {
+		const h = await shown();
+		press(now());
+		await reply(h, { kind: "conflict", current: current(3, "Their text", "agent") });
+		expect(body().value).toBe("Their text");
+		expect(news()).toBe(
+			"Revision 3 (Agent) came first, so nothing was asked. Look at it before you ask again.",
+		);
+		expect(document.activeElement).toBe(now());
+		expect(h.openCalls()).toEqual([]);
+		press(now());
+		expect(sent(h.waiting("send"))).toEqual({ ...NOW, expectedRev: 3 });
+	});
+
+	it("keeps the text that was typed meanwhile", async () => {
+		const h = await shown();
+		press(now());
+		write("My text");
+		await reply(h, { kind: "conflict", current: current(3, "Their text", "agent") });
+		expect(body().value).toBe("My text");
+		expect(ready(h)).toMatchObject({ changed: true, superseded: true });
+		expect(why(now())).toContain("Decide first which text to keep.");
+	});
+
+	it("closes the panel when the draft was sent elsewhere", async () => {
+		const h = await shown();
+		press(now());
+		const ended = current(2, undefined, undefined, { state: "sent" });
+		await reply(h, { kind: "conflict", current: ended });
+		expect(ready(h).draft.state).toBe("sent");
+		expect(screen.queryByRole("region", { name: "Send this reply" })).toBeNull();
+	});
+
+	it("doesn't go back to an older revision for a late answer", async () => {
+		const h = await shown();
+		press(now());
+		event(h);
+		await answered(h, { current: current(4, "Newest text", "agent") });
+		await reply(h, { kind: "conflict", current: current(3, "Their text", "ai") });
+		expect(body().value).toBe("Newest text");
+		expect(news()).toMatch(/^Revision 4 \(Agent\) came first/);
+	});
+});
+
+describe("a refusal", () => {
+	const REASONS: Readonly<Record<SendRefusal, RegExp>> = {
+		DRAFT_LOCKED: /already has a send .* change the reply and save it\.$/,
+		FLAGS_CHANGED: /new warning .* Save the reply again, look at its warnings, then ask again\.$/,
+		MAIL_MISSING: /isn't stored at the hub, .* Copy your text into a reply to another message\.$/,
+		ACCOUNT_READ_ONLY: /may only read, .* Allow sending for the account first, then ask again\.$/,
+		ACCOUNT_INACTIVE: /paused, disconnected or signed out\. Connect it again, then ask again\.$/,
+		RECIPIENT_MISSING: /has no recipient\. It needs one before it can be sent/,
+		BCC_UNSUPPORTED: /Bcc can't be sent yet\. The recipient has to be removed first/,
+		ATTACHMENTS_UNAVAILABLE: /attached file isn't stored .* has to be attached again/,
+		CONTENT_UNSUPPORTED:
+			/can't be sent as it is, .* Change it and save the reply, then ask again\.$/,
+		SCHEDULE_TIME_INVALID: /Choose a full minute between one minute and 30 days from now\.$/,
+		LOCAL_TIME_MISMATCH: /local time doesn't exist .* Choose the time again\.$/,
+		SCHEDULE_LIMIT: /already has 100 scheduled sends .* Ask to send now, or ask again when one/,
+		SCHEDULING_UNAVAILABLE:
+			/can't work out times in your time zone\. You can still ask to send now\.$/,
+		UNAVAILABLE: /can't prepare this send at the moment\. Try again later\.$/,
+	};
+	const GENERAL = "The hub refused this request, so nothing was asked. Try again later.";
+
+	it.each(Object.entries(REASONS))(
+		"explains %s and allows another request",
+		async (reason, text) => {
+			const h = await shown();
+			press(now());
+			await reply(h, { kind: "refused", reason });
+			expect(problem()).toMatch(text);
+			expect(document.activeElement).toBe(now());
+			expect(news()).toBe("");
+			if (reason === "DRAFT_LOCKED") await answered(h, { current: current(2) });
+			expect(h.openCalls()).toEqual([]);
+			press(now());
+			expect(problem()).toBeUndefined();
+			expect(sends(h).map(({ args }) => args)).toEqual([
+				[DRAFT, NOW],
+				[DRAFT, NOW],
+			]);
+		},
+	);
+
+	it.each([
+		[
+			"a reason that this page doesn't know",
+			(call: Call) => call.answer({ kind: "refused", reason: "NEW" }),
+		],
+		...(["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "CLIENT_INVALID_REQUEST"] as const).map(
+			(code) => [code, (call: Call) => call.fail(new ApiClientError(code))] as const,
+		),
+	] as const)(
+		"gives a general sentence for %s and reads the draft again",
+		async (_name, refuse) => {
+			const h = await shown();
+			press(now());
+			await act(() => refuse(h.waiting("send")));
+			expect(problem()).toBe(GENERAL);
+			await answered(h, { current: current(2) });
+			expect(problem()).toBe(GENERAL);
+			expect(document.body.textContent).not.toMatch(/FORBIDDEN|INVALID|NOT_FOUND|\bNEW\b/);
+		},
+	);
+
+	it("lets the owner save the same text again to see a new warning", async () => {
+		const h = await shown();
+		press(now());
+		await reply(h, { kind: "refused", reason: "FLAGS_CHANGED" });
+		press(button("Save the reply again"));
+		expect(document.activeElement).toBe(panel());
+		expect(sent(h.waiting("save"))).toEqual({ expectedRev: 2, content: content("Saved text 2") });
+		expect(ready(h)).toMatchObject({ save: "saving", changed: false, unsaved: false });
+		expect(screen.queryByRole("button", { name: "Save the reply again" })).toBeNull();
+		await act(() =>
+			h.waiting("save").answer({ outcome: "saved", current: current(3, "Saved text 2") }),
+		);
+		expect(problem()).toBeUndefined();
+		press(now());
+		expect(sent(h.waiting("send"))).toEqual({ ...NOW, expectedRev: 3 });
+	});
+
+	it("says when the hub refuses to save the same text again", async () => {
+		const h = await shown();
+		press(now());
+		await reply(h, { kind: "refused", reason: "FLAGS_CHANGED" });
+		press(button("Save the reply again"));
+		await act(() => h.waiting("save").fail(new ApiClientError("FORBIDDEN")));
+		await answered(h, { current: current(2) });
+		expect(screen.getByText("The hub refused to save this reply again.")).toBeDefined();
+	});
+
+	it("shows the other send that is in the way, with its time", async () => {
+		const h = await shown();
+		press(now());
+		await reply(h, { kind: "refused", reason: "DRAFT_LOCKED" });
+		await answered(h, { current: current(2), items: [waits(2, INSTANT)] });
+		expect(problem()).toMatch(REASONS.DRAFT_LOCKED);
+		expect(news()).toContain(`It's planned for ${TIME}.`);
+		expect(off(now())).toBe(true);
+	});
+});
+
+describe("a send that waits", () => {
+	it("is known after a reload, and no second one is offered", async () => {
+		const h = await shown({ current: current(2), items: [waits()] });
+		expect(news()).toBe(WAITING);
+		press(now());
+		await act(async () => {
+			await h.requests.ask(DRAFT, NOW as DraftSendRequest);
+		});
+		expect(sends(h)).toEqual([]);
+		expect(body().readOnly).toBe(false);
+	});
+
+	it("doesn't count for another revision or in another state", async () => {
+		const h = await shown({
+			current: current(2),
+			items: [waits(1), proposal(60, "REJECTED", { rev: 2 })],
+		});
+		expect(ready(h).waiting).toBeNull();
+		expect(off(now())).toBe(false);
+	});
+
+	it("is withdrawn by a saved change, which can then be sent", async () => {
+		const h = await shown({ current: current(2), items: [waits()] });
+		write("My text");
+		expect(news()).toBe(WAITING);
+		press(button("Save draft"));
+		await act(() => h.waiting("save").answer({ outcome: "saved", current: current(3, "My text") }));
+		expect(news()).toBe("");
+		press(now());
+		expect(sent(h.waiting("send"))).toEqual({ ...NOW, expectedRev: 3 });
+	});
+
+	it("isn't lost to a reading that began before the answer", async () => {
+		const h = await shown();
+		event(h);
+		press(now());
+		await reply(h, { kind: "waiting", item: waits() });
+		await answered(h, { current: current(2) });
+		expect(news()).toBe(WAITING);
+		await answered(h, { current: current(2), items: [waits()] });
+		expect(news()).toBe(WAITING);
+	});
+});
+
+describe("leaving and closing", () => {
+	it("never shows the answer for one draft at another", async () => {
+		const h = harness();
+		const { rerender } = render(pane(h));
+		await answered(h, { current: current(2) });
+		press(now());
+		rerender(pane(h, { conversationId: OTHER_CONVERSATION }));
+		const other = { id: OTHER_DRAFT, conversationId: OTHER_CONVERSATION };
+		await answered(h, { current: current(2, "Other draft", "owner", other) });
+		await reply(h, { kind: "refused", reason: "DRAFT_LOCKED" });
+		expect(problem()).toBeUndefined();
+		expect(news()).toBe("");
+		expect(off(now())).toBe(false);
+		expect(h.openCalls()).toEqual([]);
+		press(now());
+		expect(h.waiting("send").args).toEqual([OTHER_DRAFT, NOW]);
+	});
+
+	it("waits for the open request, aborts it and starts nothing afterwards", async () => {
+		const h = await shown();
+		press(now());
+		const request = h.waiting("send");
+		const closed = vi.fn();
+		const closing = h.requests.close();
+		void closing.then(closed);
+		expect(h.requests.close()).toBe(closing);
+		expect(request.signal.aborted).toBe(true);
+		await settled();
+		expect(closed).not.toHaveBeenCalled();
+		await act(() => request.answer({ kind: "waiting", item: waits() }));
+		await closing;
+		expect(ready(h).waiting).toBeNull();
+		await h.requests.ask(DRAFT, NOW as DraftSendRequest);
+		await h.requests.tryAgain(DRAFT);
+		expect(sends(h)).toHaveLength(1);
+	});
+});

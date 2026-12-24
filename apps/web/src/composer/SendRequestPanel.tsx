@@ -1,0 +1,218 @@
+import type { OutboxItem } from "@draftyak/protocol/entities/outbox";
+import type { SendRefusal } from "@draftyak/protocol/inbox-api";
+import { renderLocalWallTime } from "@draftyak/protocol/schedule";
+import type { Schedule } from "@draftyak/protocol/snapshot";
+import { type ReactElement, useId, useRef, useState, useSyncExternalStore } from "react";
+import { displayTime } from "../inbox/presentation.ts";
+import { ScheduleTimeField, type ScheduleTimeSelection } from "../scheduling/ScheduleTimeField.tsx";
+import { AUTHORS } from "./DraftHistory.tsx";
+import type { ReadyDraft } from "./draft-controller.ts";
+import { type SendBlock, type SendRequests, sendBlock } from "./send-request.ts";
+
+export interface SendRequestPanelProps {
+	readonly requests: SendRequests;
+	readonly snapshot: ReadyDraft;
+	/** The owner's time zone, null while it isn't known. */
+	readonly ownerZone: string | null;
+	readonly onSaveAgain: () => Promise<void>;
+}
+
+type Lateness = Extract<Schedule, { readonly kind: "at" }>["latenessSec"];
+
+const LATENESS: readonly (readonly [Lateness, string])[] = [
+	[900, "15 minutes"],
+	[3600, "1 hour"],
+	[14400, "4 hours"],
+	[86400, "1 day"],
+];
+
+const REFUSALS: Readonly<Record<SendRefusal, string>> = {
+	DRAFT_LOCKED:
+		"This reply already has a send that waits with another time, is approved or is on its way. To withdraw one that still waits, change the reply and save it.",
+	FLAGS_CHANGED:
+		"There's a new warning about this reply that you haven't seen. Save the reply again, look at its warnings, then ask again.",
+	MAIL_MISSING:
+		"The message that this reply answers isn't stored at the hub, so the reply can't be sent. Copy your text into a reply to another message.",
+	ACCOUNT_READ_ONLY:
+		"This account may only read, so nothing can be sent from it. Allow sending for the account first, then ask again.",
+	ACCOUNT_INACTIVE:
+		"This account is paused, disconnected or signed out. Connect it again, then ask again.",
+	RECIPIENT_MISSING:
+		"This reply has no recipient. It needs one before it can be sent, and this page can't add one yet.",
+	BCC_UNSUPPORTED:
+		"This reply has a Bcc recipient, and Bcc can't be sent yet. The recipient has to be removed first, and this page can't do that yet.",
+	ATTACHMENTS_UNAVAILABLE:
+		"An attached file isn't stored at the hub, so this reply can't be sent. The file has to be attached again, and this page can't do that yet.",
+	CONTENT_UNSUPPORTED:
+		"The text, the subject or an address can't be sent as it is, for example because it's empty or too long. Change it and save the reply, then ask again.",
+	SCHEDULE_TIME_INVALID:
+		"That time can't be used. Choose a full minute between one minute and 30 days from now.",
+	LOCAL_TIME_MISMATCH:
+		"That local time doesn't exist or doesn't fit your time zone. Choose the time again.",
+	SCHEDULE_LIMIT:
+		"This account already has 100 scheduled sends and can't have more. Ask to send now, or ask again when one of them is done.",
+	SCHEDULING_UNAVAILABLE:
+		"The hub can't work out times in your time zone. You can still ask to send now.",
+	UNAVAILABLE: "The hub can't prepare this send at the moment. Try again later.",
+};
+const REFUSED = "The hub refused this request, so nothing was asked. Try again later.";
+const LOST =
+	"The hub didn't answer, so it isn't clear whether it took your request. Trying again repeats the same request and never adds a second one.";
+
+const BLOCKS: Readonly<Partial<Record<SendBlock, string>>> = {
+	locked: "An approved send holds this reply, so you can't ask for another one now.",
+	saving: "Wait until your text is saved. Only the saved reply can be sent.",
+	undecided: "Decide first which text to keep. Only the saved reply can be sent.",
+	unsaved: "Save your text first. Only the saved reply can be sent.",
+};
+
+function localTime(instant: number, zone: string | null): string {
+	try {
+		if (zone !== null) {
+			const wall = renderLocalWallTime(instant, zone);
+			return `${wall.slice(0, 10)} ${wall.slice(11, 16)} (${zone}, UTC${wall.slice(16)})`;
+		}
+	} catch {
+		// Without a usable zone the time is shown in UTC.
+	}
+	return displayTime(instant).text;
+}
+
+function waitingText({ rev, notBefore }: OutboxItem, zone: string | null): string {
+	const time = notBefore === null ? "" : ` It's planned for ${localTime(notBefore, zone)}.`;
+	return `Nothing has been sent. Revision ${rev} waits for your approval in the trusted window of the desktop app.${time} If you change the reply and save it, this request is withdrawn.`;
+}
+
+/** Turns the saved reply into a send that waits for the owner's approval elsewhere. */
+export function SendRequestPanel({
+	requests,
+	snapshot,
+	ownerZone,
+	onSaveAgain,
+}: SendRequestPanelProps): ReactElement | null {
+	const { draft, revision, waiting } = snapshot;
+	const read = () => requests.get(draft.id);
+	const last = useSyncExternalStore(requests.subscribe, read, read);
+	const id = useId();
+	const panel = useRef<HTMLElement>(null);
+	const [selection, select] = useState<ScheduleTimeSelection>();
+	const [latenessSec, setLateness] = useState<Lateness>(3600);
+	const [holdIfNewInbound, setHold] = useState(true);
+	const block = sendBlock(snapshot, last);
+	if (block === "ended") return null;
+
+	const chosen = selection?.zone === ownerZone ? selection : undefined;
+	const running = block === "asking" || block === "lost";
+	const refusal =
+		last?.status === "refused" &&
+		last.request.expectedRev === revision.rev &&
+		(waiting === null || last.reason === "DRAFT_LOCKED")
+			? last.reason
+			: undefined;
+	const problem =
+		block === "lost" ? LOST : refusal === null ? REFUSED : refusal && REFUSALS[refusal];
+	const news =
+		waiting !== null
+			? waitingText(waiting, ownerZone)
+			: block === "asking"
+				? "Asking the hub. Nothing has been sent."
+				: last?.status === "conflict" && last.rev === revision.rev
+					? `Revision ${revision.rev} (${AUTHORS[revision.author.kind]}) came first, so nothing was asked. Look at it before you ask again.`
+					: "";
+	const why = block === null ? undefined : BLOCKS[block];
+	const ask = (schedule: Schedule): void =>
+		void requests.ask(draft.id, { expectedRev: revision.rev, schedule });
+	const act = (action: () => Promise<void>) => () => {
+		// The pressed button leaves the screen, so the focus goes to where the answer appears.
+		panel.current?.focus();
+		void action();
+	};
+	return (
+		<section ref={panel} className="send-request" aria-labelledby={`${id}-title`} tabIndex={-1}>
+			<h3 id={`${id}-title`}>Send this reply</h3>
+			{waiting === null && (
+				<p>
+					Asking sends nothing. You approve every send in the trusted window of the desktop app.
+				</p>
+			)}
+			<div id={`${id}-state`}>
+				<p role="status">{news}</p>
+				{problem !== undefined && <p role="alert">{problem}</p>}
+				{why !== undefined && <p>{why}</p>}
+			</div>
+			{block === "lost" && (
+				<button type="button" onClick={act(() => requests.tryAgain(draft.id))}>
+					Try again
+				</button>
+			)}
+			{block === null && refusal === "FLAGS_CHANGED" && (
+				<button type="button" onClick={act(onSaveAgain)}>
+					Save the reply again
+				</button>
+			)}
+			<button
+				type="button"
+				aria-disabled={block !== null || undefined}
+				aria-describedby={block === null ? undefined : `${id}-state`}
+				onClick={() => ask({ kind: "now" })}
+			>
+				Ask to send now
+			</button>
+			{ownerZone === null ? (
+				<p>Your time zone isn't loaded yet, so you can't choose a time.</p>
+			) : (
+				<details>
+					<summary>Choose a time</summary>
+					{/* The field doesn't say when its time is given up, so a change in it clears the choice. */}
+					<div onChange={() => select(undefined)}>
+						<ScheduleTimeField ownerZone={ownerZone} onSelect={select} disabled={running} />
+					</div>
+					<p>
+						<label htmlFor={`${id}-late`}>It may go out late by up to</label>{" "}
+						<select
+							id={`${id}-late`}
+							value={latenessSec}
+							disabled={running}
+							onChange={({ currentTarget: { value } }) =>
+								setLateness(LATENESS.find(([seconds]) => String(seconds) === value)?.[0] ?? 3600)
+							}
+						>
+							{LATENESS.map(([seconds, label]) => (
+								<option key={seconds} value={seconds}>
+									{label}
+								</option>
+							))}
+						</select>
+					</p>
+					<p>
+						<label>
+							<input
+								type="checkbox"
+								checked={holdIfNewInbound}
+								disabled={running}
+								onChange={(event) => setHold(event.currentTarget.checked)}
+							/>{" "}
+							Hold it if a new message arrives
+						</label>
+					</p>
+					<p id={`${id}-time`}>
+						{chosen === undefined
+							? "No time is chosen yet."
+							: `Chosen: ${localTime(chosen.notBefore, chosen.zone)}.`}
+					</p>
+					<button
+						type="button"
+						aria-disabled={block !== null || chosen === undefined || undefined}
+						aria-describedby={`${id}-time${block === null ? "" : ` ${id}-state`}`}
+						onClick={() => {
+							if (chosen !== undefined)
+								ask({ kind: "at", ...chosen, latenessSec, holdIfNewInbound });
+						}}
+					>
+						Ask to send at a chosen time
+					</button>
+				</details>
+			)}
+		</section>
+	);
+}
