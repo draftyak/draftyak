@@ -1,0 +1,268 @@
+import type { DeviceStatus, EventFrame, EventsRequest } from "@draftyak/protocol/device-api";
+import type { SchedulingStatus } from "@draftyak/protocol/hub-runtime";
+import { parseStrict } from "@draftyak/protocol/jcs";
+import { Ulid } from "@draftyak/protocol/scalars";
+import type * as z from "zod";
+import type { SpaPlatform } from "../platform/spa-platform.ts";
+import type {
+	DesktopBridge,
+	DesktopCall,
+	DesktopOperation,
+	DesktopReply,
+	DesktopReview,
+} from "./desktop-bridge.ts";
+import {
+	AuditPage,
+	DesktopReviewRequest,
+	DevicePage,
+	DeviceStatusReply,
+	EventCursor,
+	EventFrameReply,
+	PluginList,
+	SchedulingReply,
+} from "./desktop-records.ts";
+
+/** The typed client's base. It names no real host, and no request takes it past this adapter. */
+export const DESKTOP_API_ORIGIN = "https://hub.invalid";
+
+export type DesktopErrorCode =
+	| "INVALID_REQUEST"
+	| "FORBIDDEN"
+	| "NOT_FOUND"
+	| "INVALID_RESPONSE"
+	| "UNAVAILABLE";
+
+export class DesktopPlatformError extends Error {
+	readonly code: DesktopErrorCode;
+
+	constructor(code: DesktopErrorCode) {
+		super("Desktop request failed");
+		this.name = "DesktopPlatformError";
+		this.code = code;
+	}
+}
+
+export type DesktopReviewResult = "opened" | "FORBIDDEN" | "STALE" | "UNAVAILABLE";
+
+/** Reads for the desktop screens. Every answer is checked DATA about the hub, never authority. */
+export interface DesktopHub {
+	status(signal: AbortSignal): Promise<DeviceStatus>;
+	scheduling(signal: AbortSignal): Promise<SchedulingStatus>;
+	pageDevices(afterId: string | null, signal: AbortSignal): Promise<DevicePage>;
+	listPlugins(signal: AbortSignal): Promise<PluginList>;
+	pageAudit(beforeId: string | null, signal: AbortSignal): Promise<AuditPage>;
+	openReview(review: DesktopReview, signal: AbortSignal): Promise<DesktopReviewResult>;
+}
+
+export interface DesktopPlatform extends SpaPlatform, DesktopHub {}
+
+type Target = Pick<DesktopCall, "operation" | "id">;
+interface OwnedReply extends DesktopReply {
+	readonly body: Uint8Array<ArrayBuffer>;
+}
+
+const REPLY_BYTES: Readonly<Record<DesktopOperation, number>> = Object.freeze({
+	status: 1024,
+	scheduling: 4096,
+	pageDevices: 65_536,
+	listPlugins: 65_536,
+	pageAudit: 262_144,
+	getOwnerSettings: 4096,
+	putOwnerSettings: 4096,
+	pageAccounts: 1_048_576,
+	getAccount: 1_048_576,
+});
+const SETTINGS_BYTES = 4096;
+const FRAME_LENGTH = 65_536;
+const FAILURES: ReadonlyMap<number, DesktopErrorCode> = new Map([
+	[400, "INVALID_REQUEST"],
+	[403, "FORBIDDEN"],
+	[404, "NOT_FOUND"],
+	[503, "UNAVAILABLE"],
+]);
+const REVIEW_RESULTS: ReadonlyMap<unknown, DesktopReviewResult> = new Map([
+	["opened", "opened"],
+	["FORBIDDEN", "FORBIDDEN"],
+	["POLICY_DENIED", "FORBIDDEN"],
+	["NOT_FOUND", "STALE"],
+	["STALE", "STALE"],
+]);
+
+function refuse(code: DesktopErrorCode): never {
+	throw new DesktopPlatformError(code);
+}
+
+function ownReply(reply: DesktopReply, operation: DesktopOperation): OwnedReply {
+	try {
+		const { status, body } = reply;
+		if (
+			Number.isInteger(status) &&
+			status >= 200 &&
+			status <= 599 &&
+			ArrayBuffer.isView(body) &&
+			body.byteLength > 0 &&
+			body.byteLength <= REPLY_BYTES[operation]
+		)
+			return {
+				status,
+				body: new Uint8Array(body.buffer, body.byteOffset, body.byteLength).slice(),
+			};
+	} catch {
+		// An unreadable reply is an invalid one.
+	}
+	return refuse("INVALID_RESPONSE");
+}
+
+/** The typed client's four requests by name. Any other method, origin, path or query is refused. */
+function targetOf(request: Request): Target {
+	const url = new URL(request.url);
+	const line = `${request.method} ${url.pathname}${url.search}${url.hash}`;
+	if (url.origin === DESKTOP_API_ORIGIN) {
+		if (line === "GET /api/v1/settings") return { operation: "getOwnerSettings", id: null };
+		if (line === "PUT /api/v1/settings") return { operation: "putOwnerSettings", id: null };
+		if (line === "GET /api/v1/accounts") return { operation: "pageAccounts", id: null };
+		const [, form, id] = /^GET \/api\/v1\/accounts([/]|[?]afterId=)(.+)$/.exec(line) ?? [];
+		if (id !== undefined && Ulid.safeParse(id).success)
+			return { operation: form === "/" ? "getAccount" : "pageAccounts", id };
+	}
+	return refuse("INVALID_REQUEST");
+}
+
+function checked<Value>(schema: z.ZodType<Value>, { status, body }: OwnedReply): Value {
+	let value: unknown;
+	try {
+		value = parseStrict(body);
+	} catch {
+		return refuse("INVALID_RESPONSE");
+	}
+	if (status !== 200) {
+		const code = FAILURES.get(status);
+		const named = JSON.stringify(value) === JSON.stringify({ code });
+		return refuse(code !== undefined && named ? code : "INVALID_RESPONSE");
+	}
+	const parsed = schema.safeParse(value);
+	return parsed.success ? parsed.data : refuse("INVALID_RESPONSE");
+}
+
+/**
+ * The one desktop transport: named operations and ids go out, checked data comes back. No address,
+ * header, statement or secret passes through it in either direction.
+ */
+export function createDesktopPlatform(bridge: DesktopBridge): DesktopPlatform {
+	const live = new Map<AbortController, Promise<void>>();
+	let closing: Promise<void> | undefined;
+
+	/** Runs one native call, which also ends with the platform. */
+	async function own<Result>(
+		signal: AbortSignal,
+		action: (active: AbortSignal) => Promise<Result>,
+	): Promise<Result> {
+		if (closing !== undefined || signal.aborted) return refuse("UNAVAILABLE");
+		const controller = new AbortController();
+		const settled = Promise.withResolvers<void>();
+		const abort = (): void => controller.abort();
+		live.set(controller, settled.promise);
+		signal.addEventListener("abort", abort, { once: true });
+		try {
+			return await action(controller.signal);
+		} catch (error) {
+			return refuse(error instanceof DesktopPlatformError ? error.code : "UNAVAILABLE");
+		} finally {
+			signal.removeEventListener("abort", abort);
+			live.delete(controller);
+			settled.resolve();
+		}
+	}
+
+	async function invoke(
+		{ operation, id }: Target,
+		body: Uint8Array | null,
+		active: AbortSignal,
+	): Promise<OwnedReply> {
+		const reply = await bridge.request(Object.freeze({ operation, id, body }), active);
+		return active.aborted ? refuse("UNAVAILABLE") : ownReply(reply, operation);
+	}
+
+	function read<Value>(
+		operation: DesktopOperation,
+		id: string | null,
+		schema: z.ZodType<Value>,
+		signal: AbortSignal,
+	): Promise<Value> {
+		return own(signal, async (active) => {
+			if (id !== null && !Ulid.safeParse(id).success) return refuse("INVALID_REQUEST");
+			return checked(schema, await invoke({ operation, id }, null, active));
+		});
+	}
+
+	return Object.freeze({
+		status: (signal: AbortSignal) => read("status", null, DeviceStatusReply, signal),
+		scheduling: (signal: AbortSignal) => read("scheduling", null, SchedulingReply, signal),
+		pageDevices: (afterId: string | null, signal: AbortSignal) =>
+			read("pageDevices", afterId, DevicePage, signal),
+		listPlugins: (signal: AbortSignal) => read("listPlugins", null, PluginList, signal),
+		pageAudit: (beforeId: string | null, signal: AbortSignal) =>
+			read("pageAudit", beforeId, AuditPage, signal),
+		openReview: (review: DesktopReview, signal: AbortSignal) =>
+			own(signal, async (active) => {
+				const request = DesktopReviewRequest.safeParse(review);
+				if (!request.success) return refuse("INVALID_REQUEST");
+				const result: unknown = await bridge.openReview(Object.freeze(request.data), active);
+				return REVIEW_RESULTS.get(result) ?? "UNAVAILABLE";
+			}),
+		fetch: (request: Request) =>
+			own(request.signal, async (active) => {
+				const target = targetOf(request);
+				let body: Uint8Array | null = null;
+				if (target.operation === "putOwnerSettings") {
+					body = new Uint8Array(await request.arrayBuffer());
+					if (body.byteLength === 0 || body.byteLength > SETTINGS_BYTES)
+						return refuse("INVALID_REQUEST");
+				}
+				const reply = await invoke(target, body, active);
+				return new Response(reply.body, {
+					status: reply.status,
+					headers: { "content-type": "application/json" },
+				});
+			}),
+		events: ({ after }: EventsRequest, signal: AbortSignal, receive: (frame: EventFrame) => void) =>
+			own(signal, async (active) => {
+				if (!EventCursor.safeParse(after).success) return refuse("INVALID_REQUEST");
+				const stream = new AbortController();
+				const stop = (): void => stream.abort();
+				let open = false;
+				let malformed = false;
+				active.addEventListener("abort", stop, { once: true });
+				await bridge.subscribe(after, stream.signal, (text) => {
+					if (stream.signal.aborted) return;
+					let frame: EventFrame | undefined;
+					try {
+						if (typeof text === "string" && text.length <= FRAME_LENGTH)
+							frame = EventFrameReply.safeParse(parseStrict(text)).data;
+					} catch {
+						// A frame that does not parse ends the stream below.
+					}
+					if (frame === undefined || (!open && frame.type === "event")) {
+						malformed = true;
+						stop();
+						return;
+					}
+					open = true;
+					if (frame.type === "reset") stop();
+					receive(frame);
+				});
+				if (malformed) return refuse("INVALID_RESPONSE");
+			}),
+		close(): Promise<void> {
+			if (closing !== undefined) return closing;
+			const finished = Promise.withResolvers<void>();
+			closing = finished.promise;
+			const joins = [...live.values()];
+			for (const controller of [...live.keys()]) controller.abort();
+			void Promise.all(joins)
+				.then(() => bridge.close())
+				.then(finished.resolve, () => finished.reject(new DesktopPlatformError("UNAVAILABLE")));
+			return closing;
+		},
+	});
+}
