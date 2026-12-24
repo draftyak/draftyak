@@ -10,7 +10,7 @@ import { classifyEmailReplyRedirectFlags } from "@draftyak/content/mail-flags";
 import { classifySlackMassMentionTokenFlags } from "@draftyak/content/mass-mention-flags";
 import { classifyEmailNewRecipientFlags } from "@draftyak/content/recipient-flags";
 import { classifySecretPatternFlags } from "@draftyak/content/secret-pattern-flags";
-import type { DraftContent } from "@draftyak/protocol/entities/draft";
+import type { Draft, DraftContent, DraftRevision } from "@draftyak/protocol/entities/draft";
 import { type Flag, type FlagCode, Flags } from "@draftyak/protocol/flags";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import type { SqlTransaction } from "../store/store.ts";
@@ -96,11 +96,11 @@ interface Candidate {
 	readonly conversationId: string;
 	readonly body: string | null;
 }
-function holdsToken(current: NativeRevision, content: DraftContent, row: Candidate): boolean {
+function holdsToken(draft: Draft, content: DraftContent, row: Candidate): boolean {
 	try {
 		const body = JSON.parse(row.body ?? "");
 		return (
-			classifySuppliedCrossThreadEmailAndNumberFlags(current.draft, content, [
+			classifySuppliedCrossThreadEmailAndNumberFlags(draft, content, [
 				{
 					id: row.id,
 					conversationId: row.conversationId,
@@ -127,13 +127,14 @@ const hasTable = (tx: SqlTransaction, name: string): boolean =>
  */
 function keepsCrossThreadFlag(
 	tx: SqlTransaction,
-	{ draft, revision }: NativeRevision,
+	draft: Draft,
+	saved: DraftRevision,
 	tokens: readonly string[],
 ): boolean {
-	if (!revision.flags.some(({ code }) => code === "CROSS_THREAD_DATA")) return false;
-	const saved = crossThreadTokens(revision.content.body);
+	if (!saved.flags.some(({ code }) => code === "CROSS_THREAD_DATA")) return false;
+	const savedTokens = crossThreadTokens(saved.content.body);
 	return (
-		tokens.some((token) => saved.has(token)) &&
+		tokens.some((token) => savedTokens.has(token)) &&
 		hasTable(tx, "content_messages") &&
 		tx.get(
 			`SELECT 1 FROM main.content_messages AS m WHERE m.conversation_id IS NOT ?
@@ -143,14 +144,24 @@ function keepsCrossThreadFlag(
 	);
 }
 
+/** A revision that is saved already or is about to be. */
+interface Classifiable {
+	readonly draft: Draft;
+	readonly content: DraftContent;
+	/** The saved revision, whose warning about other conversations may have to stay. */
+	readonly saved?: DraftRevision;
+	/** What the message that an e-mail answers says about it. */
+	readonly answered: (content: EmailContent) => readonly Flag[];
+	readonly suspectedInstructions: boolean;
+}
+
 /**
  * Addresses and long numbers that another stored conversation holds too. Received links are stored
  * as hosts only, so links aren't compared; EXTERNAL_LINK asks for the same acknowledgement.
  */
 function crossThreadFlags(
 	tx: SqlTransaction,
-	current: NativeRevision,
-	content: DraftContent,
+	{ draft, content, saved }: Classifiable,
 ): readonly Flag[] {
 	const tokens = [...crossThreadTokens(content.body)];
 	if (tokens.length === 0) return [];
@@ -162,14 +173,13 @@ function crossThreadFlags(
 		const rows = tx.all<Candidate>(
 			`SELECT ${id} AS id,${conversationId} AS conversationId,json_extract(${body},'$.body') AS body
  FROM ${from} AND ${conversationId} IS NOT ? AND (${holds}) ORDER BY ${id} LIMIT ?`,
-			[current.draft.conversationId, ...(wide ? [] : tokens), SEARCH_ROWS + 1],
+			[draft.conversationId, ...(wide ? [] : tokens), SEARCH_ROWS + 1],
 		);
 		return (
-			rows.length > (wide ? 0 : SEARCH_ROWS) ||
-			rows.some((row) => holdsToken(current, content, row))
+			rows.length > (wide ? 0 : SEARCH_ROWS) || rows.some((row) => holdsToken(draft, content, row))
 		);
 	});
-	return matched || keepsCrossThreadFlag(tx, current, tokens)
+	return matched || (saved !== undefined && keepsCrossThreadFlag(tx, draft, saved, tokens))
 		? [{ code: "CROSS_THREAD_DATA", severity: "ack" }]
 		: [];
 }
@@ -192,6 +202,24 @@ function savedSourceFlags({ revision }: NativeRevision, content: EmailContent): 
 	if (revision.content.channel !== "email" || recipients(revision.content) !== recipients(content))
 		throw new DraftFlagsError("UNAVAILABLE");
 	return revision.flags.filter(({ code }) => SOURCE.has(code));
+}
+
+function classify(tx: SqlTransaction, revision: Classifiable): readonly Flag[] {
+	const { draft, content, answered, suspectedInstructions } = revision;
+	const flags: Flag[] = [
+		...taken(classifyBodyLinkAndInvisibleFlags(content), "CONTENT_REFUSED"),
+		...taken(classifySecretPatternFlags(content), "CONTENT_REFUSED"),
+		...crossThreadFlags(tx, revision),
+	];
+	if (content.channel === "email") {
+		// The hub stores no contacts yet, so it knows none and every recipient counts as new.
+		flags.push(
+			...taken(classifyEmailNewRecipientFlags(draft.accountId, content, []), "CONTENT_REFUSED"),
+			...answered(content),
+		);
+	} else flags.push(...taken(classifySlackMassMentionTokenFlags(content), "CONTENT_REFUSED"));
+	flags.push(...taken(classifyInstructionSignalFlags({ suspectedInstructions }), "UNAVAILABLE"));
+	return immutableDraftData(Flags.parse(flags));
 }
 
 function compute(
@@ -218,26 +246,28 @@ function compute(
 				channel,
 			})
 		: undefined;
-	const flags: Flag[] = [
-		...taken(classifyBodyLinkAndInvisibleFlags(content), "CONTENT_REFUSED"),
-		...taken(classifySecretPatternFlags(content), "CONTENT_REFUSED"),
-		...crossThreadFlags(tx, current, content),
-	];
-	if (content.channel === "email") {
-		// The hub stores no contacts yet, so it knows none and every recipient counts as new.
-		flags.push(
-			...taken(classifyEmailNewRecipientFlags(draft.accountId, content, []), "CONTENT_REFUSED"),
-			...(mail !== undefined ? sourceFlags(mail, content) : []),
-			...(answers && mail === undefined ? savedSourceFlags(current, content) : []),
-		);
-	} else flags.push(...taken(classifySlackMassMentionTokenFlags(content), "CONTENT_REFUSED"));
-	// What was once suspected about the thread stays with the draft, whoever edits it.
-	const suspectedInstructions =
-		change.suspectedInstructions === true ||
-		mail?.body.suspectedInstructions === true ||
-		revision.flags.some(({ code }) => code === "SUSPECTED_INSTRUCTIONS");
-	flags.push(...taken(classifyInstructionSignalFlags({ suspectedInstructions }), "UNAVAILABLE"));
-	return immutableDraftData(Flags.parse(flags));
+	return classify(tx, {
+		draft,
+		content,
+		saved: revision,
+		answered: (email) => {
+			if (!answers) return [];
+			return mail === undefined ? savedSourceFlags(current, email) : sourceFlags(mail, email);
+		},
+		// What was once suspected about the thread stays with the draft, whoever edits it.
+		suspectedInstructions:
+			change.suspectedInstructions === true ||
+			mail?.body.suspectedInstructions === true ||
+			revision.flags.some(({ code }) => code === "SUSPECTED_INSTRUCTIONS"),
+	});
+}
+
+function classified(work: () => readonly Flag[]): readonly Flag[] {
+	try {
+		return work();
+	} catch (error) {
+		throw error instanceof DraftFlagsError ? error : new DraftFlagsError("UNAVAILABLE");
+	}
 }
 
 /** True when the owner hasn't seen one of the fresh flags with the saved revision. */
@@ -260,11 +290,26 @@ export function computeDraftFlags(
 	current: NativeRevision,
 	change?: DraftFlagChange,
 ): readonly Flag[] {
-	try {
+	return classified(() => {
 		const { content, flags: saved } = current.revision;
 		const fresh = compute(tx, replies, current, change ?? { content });
 		return change === undefined && !addsDraftFlags(saved, fresh) ? saved : fresh;
-	} catch (error) {
-		throw error instanceof DraftFlagsError ? error : new DraftFlagsError("UNAVAILABLE");
-	}
+	});
+}
+
+/** The flags of the owner's new reply to this mail: what computeDraftFlags finds once it's saved. */
+export function computeReplyFlags(
+	tx: SqlTransaction,
+	draft: Draft,
+	mail: ParsedMail,
+	content: EmailContent,
+): readonly Flag[] {
+	return classified(() =>
+		classify(tx, {
+			draft,
+			content,
+			answered: (email) => sourceFlags(mail, email),
+			suspectedInstructions: mail.body.suspectedInstructions,
+		}),
+	);
 }

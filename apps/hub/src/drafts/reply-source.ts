@@ -55,6 +55,14 @@ const SOURCE_FIELDS = [
 const MAIL_SQL = `SELECT CASE WHEN typeof(p.parsed_json)='text' AND length(CAST(p.parsed_json AS BLOB)) BETWEEN 1 AND ${MAX_PARSED_JSON_BYTES} THEN p.parsed_json END AS json
  FROM main.content_parsed_messages p JOIN main.content_messages m ON m.id=p.message_id
  WHERE p.message_id=? AND m.conversation_id=?`;
+// These row fields choose an id only; the draft and its link are then authenticated.
+const OPEN_REPLY_SQL = `SELECT d.id AS id FROM main.native_reply_sources AS s
+ JOIN main.native_drafts AS d ON d.id=s.draft_id
+ WHERE json_extract(s.payload,'$.source.messageId')=?
+  AND json_extract(d.payload,'$.draft.conversationId')=?
+  AND json_extract(d.payload,'$.draft.accountId')=?
+  AND json_extract(d.payload,'$.draft.state')='open'
+ ORDER BY json_extract(d.payload,'$.draft.createdAt') DESC,d.id DESC LIMIT 1`;
 const original = Object.freeze({
 	sql: WorkDatabase.prototype.sql,
 	abort: WorkDatabase.prototype.abort,
@@ -70,6 +78,11 @@ const original = Object.freeze({
 
 export interface EmailReplySourceSelection {
 	readonly account: MetadataAccountRef;
+	readonly messageId: string;
+}
+export interface AnsweredMessage {
+	readonly accountId: string;
+	readonly conversationId: string;
 	readonly messageId: string;
 }
 export interface EmailReplySourceAnchor {
@@ -313,7 +326,7 @@ export class NativeReplySourceStore {
 		return captured;
 	}
 	/** The link's MAC, the revision it was made with and that creation's audit event. */
-	#linked(tx: SqlTransaction, bound: DraftBinding): { stored: Payload; currentRev: number } {
+	#linked(tx: SqlTransaction, bound: DraftBinding): { stored: Payload; current: NativeRevision } {
 		const stored = this.#stored(tx, bound);
 		const current = original.current.call(this.#revisions, tx, bound);
 		const [initial] = original.history.call(this.#revisions, tx, bound, 0, 1);
@@ -328,10 +341,10 @@ export class NativeReplySourceStore {
 			this.#createdMac(tx, bound.draftId) !== stored.auditEventMac
 		)
 			refuse();
-		return { stored, currentRev: current.revision.rev };
+		return { stored, current };
 	}
 	#read(scope: WorkScope, tx: SqlTransaction, bound: DraftBinding): ReplySourceAssociation {
-		const { stored, currentRev } = this.#linked(tx, bound);
+		const { stored, current } = this.#linked(tx, bound);
 		const live = this.#source(scope, {
 			account: stored.source.account,
 			messageId: stored.source.messageId,
@@ -341,7 +354,7 @@ export class NativeReplySourceStore {
 			binding: stored.binding,
 			initialRev: 1,
 			initialRevisionSha256: stored.initialRevisionSha256,
-			currentRev,
+			currentRev: current.revision.rev,
 			source: stored.source,
 			association: "unverified",
 		});
@@ -435,6 +448,28 @@ export class NativeReplySourceStore {
 			const mail = JSON.parse(row.json) as ParsedMail;
 			if (jcsSha256(mail) !== stored.source.mailSha256) refuse();
 			return immutableDraftData(mail);
+		} catch {
+			throw new ReplySourceError();
+		}
+	}
+	/** The newest open draft that answers this message, as long as its stored link proves it. */
+	openReplyInTransaction(
+		tx: SqlTransaction,
+		answered: AnsweredMessage,
+	): NativeRevision | undefined {
+		try {
+			this.#live();
+			assertStoreTransaction(this.#store, tx);
+			const value = draftRecord(answered, ["accountId", "conversationId", "messageId"]);
+			const messageId = id(value.messageId);
+			const conversationId = id(value.conversationId);
+			const accountId = id(value.accountId);
+			const row = tx.get<{ id: string }>(OPEN_REPLY_SQL, [messageId, conversationId, accountId]);
+			if (row === undefined) return undefined;
+			const bound = emailBinding({ draftId: row.id, accountId, conversationId, channel: "email" });
+			const { stored, current } = this.#linked(tx, bound);
+			if (stored.source.messageId !== messageId || current.draft.state !== "open") refuse();
+			return current;
 		} catch {
 			throw new ReplySourceError();
 		}

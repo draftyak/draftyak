@@ -7,6 +7,8 @@ import { schema, path as schemaPath } from "../scripts/spec/inbox-api.ts";
 import {
 	ConversationDrafts,
 	ConversationPage,
+	DraftDiscardRequest,
+	DraftDiscardResult,
 	DraftRevisionPage,
 	DraftSaveRequest,
 	DraftSaveResult,
@@ -18,6 +20,8 @@ import {
 	MessagePage,
 	OutboxPage,
 	PageCursor,
+	ReplyDraftRequest,
+	ReplyDraftResult,
 } from "../src/inbox-api.ts";
 import {
 	draft,
@@ -84,6 +88,8 @@ const saved = {
 	outcome: "saved",
 	current: { draft: { ...draft, rev: 5 }, revision: revision(5) },
 };
+const { current } = saved;
+const discardedDraft = { ...current, draft: { ...current.draft, state: "discarded" } };
 const send = {
 	expectedRev: 5,
 	schedule: {
@@ -121,6 +127,12 @@ describe("inbox API contract", () => {
 		["DraftRevisionPage", history],
 		["DraftSaveRequest", save],
 		["DraftSaveResult", saved],
+		["ReplyDraftRequest", { mode: "reply" }],
+		["ReplyDraftResult", { outcome: "created", current }],
+		["ReplyDraftResult", { outcome: "refused", reason: "NO_RECIPIENTS" }],
+		["DraftDiscardRequest", { expectedRev: 5 }],
+		["DraftDiscardResult", { outcome: "discarded", current: discardedDraft }],
+		["DraftDiscardResult", { outcome: "locked", reason: "APPROVED", current }],
 		["DraftSendRequest", send],
 		["DraftSendResult", waiting],
 		["OutboxPage", outbox],
@@ -150,7 +162,7 @@ describe("inbox API contract", () => {
 
 	it("exports every contract in one schema file", () => {
 		expect(schemaPath).toBe("schemas/inbox-api-v1.schema.json");
-		expect(Object.keys(INBOX_API_SCHEMAS)).toHaveLength(10);
+		expect(Object.keys(INBOX_API_SCHEMAS)).toHaveLength(14);
 		const validator = new Validator(jsonSchemaOf(schema) as Schema, "2020-12", false);
 		for (const value of [conversations, body, save, saved, send, waiting, refusedSend, outbox])
 			expect(validator.validate(value).valid).toBe(true);
@@ -281,6 +293,47 @@ describe("inbox API contract", () => {
 		);
 		expect(DraftSaveRequest.safeParse({ ...save, flags: [] }).success).toBe(false);
 		expect(DraftSaveRequest.safeParse({ ...save, expectedRev: 0 }).success).toBe(false);
+	});
+
+	it("starts a reply with a mode only", () => {
+		expect(ReplyDraftRequest.safeParse({ mode: "reply-all" }).success).toBe(true);
+		expect(ReplyDraftRequest.safeParse({ mode: "forward" }).success).toBe(false);
+		expect(ReplyDraftRequest.safeParse({}).success).toBe(false);
+	});
+
+	it("reports a started reply as an open draft, or why there is none", () => {
+		expect(ReplyDraftResult.safeParse({ outcome: "existing", current }).success).toBe(true);
+		expect(refused(ReplyDraftResult, { outcome: "created", current: discardedDraft })).toEqual([
+			"not an open draft",
+		]);
+		for (const reason of ["INVALID_INPUT", "AMBIGUOUS_FROM", "AMBIGUOUS_REPLY_TO"])
+			expect(ReplyDraftResult.safeParse({ outcome: "refused", reason }).success).toBe(true);
+		expect(ReplyDraftResult.safeParse({ outcome: "refused", reason: "RECIPIENT_LIMIT" })).toEqual({
+			success: true,
+			data: { outcome: "refused", reason: "RECIPIENT_LIMIT" },
+		});
+		for (const value of [
+			{ outcome: "refused" },
+			{ outcome: "refused", reason: "OTHER" },
+			{ outcome: "created" },
+			{ outcome: "created", reason: "NO_RECIPIENTS", current },
+		])
+			expect(ReplyDraftResult.safeParse(value).success).toBe(false);
+	});
+
+	it("says discarded only of a discarded draft, and what holds a locked one", () => {
+		expect(DraftDiscardRequest.safeParse({ expectedRev: 0 }).success).toBe(false);
+		expect(refused(DraftDiscardResult, { outcome: "discarded", current })).toEqual([
+			"the draft isn't discarded",
+		]);
+		for (const value of [current, discardedDraft])
+			expect(DraftDiscardResult.safeParse({ outcome: "conflict", current: value }).success).toBe(
+				true,
+			);
+		const locked = { outcome: "locked", reason: "PENDING_APPROVAL", current };
+		expect(DraftDiscardResult.safeParse(locked).success).toBe(true);
+		expect(DraftDiscardResult.safeParse({ ...locked, reason: "SENT" }).success).toBe(false);
+		expect(DraftDiscardResult.safeParse({ outcome: "locked", current }).success).toBe(false);
 	});
 
 	it("reports every outcome of a save with the draft as the hub holds it", () => {
