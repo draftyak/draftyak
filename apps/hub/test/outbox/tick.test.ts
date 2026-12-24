@@ -1135,10 +1135,67 @@ describe("sends", () => {
 		hub.claim = async (request) =>
 			hub.claims.length === 1 ? { kind: "busy", retryInMs: 1e9 } : hub.claimNow(request);
 		hub.clock.advance(await hub.tick());
-		expect(kinds(hub)).toEqual([["account", "item", item.id]]);
+		expect(kinds(hub)).toEqual([["account", "account", null]]);
 		await hub.tick();
 		expect(item.state).toBe("SENDING");
 		expect([hub.told.length, hub.body.holds()]).toEqual([1, []]);
+	});
+
+	it("wait together while their account can't send, and are tried again after 15 seconds", async () => {
+		const hub = new TickHub();
+		const items = [hub.add(), hub.add({ state: "APPROVED" }), hub.add({ channel: "C1" })];
+		hub.claim = async (request) =>
+			hub.claims.length < 3 ? { kind: "busy", retryInMs: 15 * SECOND } : hub.claimNow(request);
+		hub.loop.start();
+		for (const tried of [1, 2]) {
+			await hub.run(14 * SECOND);
+			expect(hub.claims).toHaveLength(tried);
+			expect(kinds(hub)).toEqual([["account", "account", null]]);
+		}
+		await hub.run(3 * SECOND);
+		expect([hub.sent.length, hub.body.holds()]).toEqual([2, []]);
+		await hub.run(5 * SECOND);
+		await hub.loop.stop();
+		expect(items.map(({ state }) => state)).toEqual(["SENDING", "SENDING", "SENDING"]);
+		expect([hub.claims.length, hub.told.length]).toEqual([5, 1]);
+	});
+
+	it("show their account's hold no longer once its answer is about the item alone", async () => {
+		const hub = new TickHub();
+		const item = hub.add();
+		hub.claim = async () =>
+			hub.claims.length === 1
+				? { kind: "busy", retryInMs: 15 * SECOND }
+				: { kind: "refused", reason: "fenced" };
+		hub.clock.advance(await hub.tick());
+		await hub.tick();
+		expect(kinds(hub)).toEqual([["data", "item", item.id]]);
+	});
+
+	it("leave their places to other accounts while a token can't be refreshed", async () => {
+		const hub = new TickHub();
+		const stuck = new Set(Array.from({ length: 8 }, (_, n) => ulidFor(700 + n)));
+		for (const accountId of stuck) for (let n = 0; n < 4; n++) hub.add({ accountId });
+		const healthy = hub.add({
+			accountId: ulidFor(800),
+			channel: "C1",
+			deliverBy: START + 2 * MINUTE,
+		});
+		// The executor has eight places, and a refresh that hangs takes one for ten seconds.
+		let running = 0;
+		hub.claim = async (request) => {
+			if (running === 8) return { kind: "busy", retryInMs: SECOND };
+			if (!stuck.has(request.accountId)) return hub.claimNow(request);
+			running++;
+			await hub.clock.after(10 * SECOND);
+			running--;
+			return { kind: "busy", retryInMs: 15 * SECOND };
+		};
+		hub.loop.start();
+		await hub.run(3 * MINUTE);
+		await hub.loop.stop();
+		expect(healthy.state).toBe("SENDING");
+		expect(hub.body.holds()).toHaveLength(stuck.size);
 	});
 
 	it("end the item when its claim finds a new reply or the window over", async () => {

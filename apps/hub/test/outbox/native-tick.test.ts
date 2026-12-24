@@ -217,7 +217,7 @@ describe("a due item of the hub's own outbox", () => {
 		const s = scheduler(p);
 		await s.run(MINUTE);
 		expect(stateOf(p, item.id)).toEqual(["SCHEDULED", null]);
-		expect(kinds(s.body)).toEqual([["account", "item", item.id]]);
+		expect(kinds(s.body)).toEqual([["account", "account", null]]);
 		expect([s.sent, s.told.length, s.errors]).toEqual([[], 1, []]);
 		renew(Date.now() + 60 * MINUTE);
 		await s.run(MINUTE);

@@ -95,7 +95,7 @@ export interface PlannedSend extends Pick<PlanRow, "kind" | "pacingKey"> {
 export type SendResult =
 	/** It was claimed, and its attempt is over. */
 	| { readonly kind: "ended" }
-	/** Nothing was claimed. An item that is busy for HOLD_RETRY_MS or longer counts as held. */
+	/** Nothing was claimed. Busy for HOLD_RETRY_MS or longer holds every item of the account. */
 	| Exclude<ClaimResult, { readonly kind: "claimed" }>;
 
 /** The executor. It claims an item through its ClaimPort and sends it at most once. */
@@ -321,7 +321,7 @@ export function createOutboxTick(options: OutboxTickOptions): OutboxTick {
 		episodes.set(key, { view, told });
 		if (!told.has(kind) && open() && notified(() => onHold?.(view))) told.add(kind);
 	}
-	function release(accountId: string, kind: "clock" | "data" | "preflight"): void {
+	function release(accountId: string, kind: "account" | "clock" | "data" | "preflight"): void {
 		episodes.delete(accountKey(accountId, kind));
 	}
 	function drop(outboxId: string): void {
@@ -588,9 +588,10 @@ export function createOutboxTick(options: OutboxTickOptions): OutboxTick {
 		if (answer?.kind === "busy") {
 			// Short waits are normal. A long one says that the account can't send for now, for
 			// example because its token can't be refreshed.
-			if (answer.retryInMs >= HOLD_RETRY_MS) hold(accountId, id, "account");
+			if (answer.retryInMs >= HOLD_RETRY_MS) hold(accountId, null, "account");
 			return false;
 		}
+		release(accountId, "account");
 		if (reread(row) === undefined) return true;
 		const reason = answer?.reason;
 		// The claim looks once more, so it can find a new reply or the end of the window.
@@ -609,10 +610,15 @@ export function createOutboxTick(options: OutboxTickOptions): OutboxTick {
 		sending.set(accountId, claim.window);
 		const sent = answered(() => executor.execute({ claim, kind, pacingKey }, running)).then(
 			(result) => {
-				if (result?.kind === "ended") drop(id);
-				else {
+				if (result?.kind === "ended") {
+					drop(id);
+					release(accountId, "account");
+				} else {
 					const inMs = result?.kind === "busy" ? result.retryInMs : HOLD_RETRY_MS;
 					retry(id, inMs > MIN_RETRY_MS ? Math.min(inMs, HOLD_RETRY_MS) : MIN_RETRY_MS);
+					// Its other items would fail the same way, one after the other, and each would take a
+					// place that another account needs.
+					if (result?.kind === "busy" && inMs >= HOLD_RETRY_MS) retry(accountId);
 					answers.set(id, { version: item.version, answer: result });
 				}
 				sending.delete(accountId);
