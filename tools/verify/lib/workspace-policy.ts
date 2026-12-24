@@ -30,6 +30,73 @@ export function approvedWorkspace(text: string): boolean {
 	);
 }
 
+// The pnpm the root manifest pins (ADR 0001): Corepack and pnpm start the package manager it names.
+// A bump edits it with the root manifest.
+export const APPROVED_PACKAGE_MANAGER = "pnpm@11.28.6";
+
+const KEY_END = /\s*:/y;
+
+// Whether a JSON text holds a key twice in one object, once JSON decodes its escapes: JSON.parse
+// keeps the last value, and another reader could take the first. Each string followed by a colon is
+// a key of the innermost object around it; a key that doesn't decode counts as repeated.
+export function repeatedKey(text: string): boolean {
+	const objects: (Set<string> | null)[] = [];
+	for (let at = 0; at < text.length; ) {
+		const char = text[at];
+		if (char !== '"') {
+			if (char === "{") objects.push(new Set());
+			else if (char === "[") objects.push(null);
+			else if (char === "}" || char === "]") objects.pop();
+			at++;
+			continue;
+		}
+		let end = at + 1;
+		while (end < text.length && text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
+		const raw = text.slice(at, end + 1);
+		at = end + 1;
+		KEY_END.lastIndex = at;
+		const keys = objects.at(-1);
+		if (keys === undefined || keys === null || !KEY_END.test(text)) continue;
+		let key: unknown;
+		try {
+			key = JSON.parse(raw);
+		} catch {
+			return true;
+		}
+		if (typeof key !== "string" || keys.has(key)) return true;
+		keys.add(key);
+	}
+	return false;
+}
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
+// Whether a root manifest's text pins the approved pnpm once: a JSON object with no key twice in any
+// object, whose packageManager is exactly APPROVED_PACKAGE_MANAGER, and whose devEngines is absent
+// or holds only a packageManager that names the same pnpm by name and version alone.
+export function approvedManager(text: string): boolean {
+	let manifest: unknown;
+	try {
+		manifest = JSON.parse(text);
+	} catch {
+		return false;
+	}
+	if (!isRecord(manifest) || repeatedKey(text)) return false;
+	if (manifest.packageManager !== APPROVED_PACKAGE_MANAGER) return false;
+	if (!Object.hasOwn(manifest, "devEngines")) return true;
+	const engines = manifest.devEngines;
+	if (!isRecord(engines) || Object.keys(engines).join(",") !== "packageManager") return false;
+	const pinned = engines.packageManager;
+	const [name, version] = APPROVED_PACKAGE_MANAGER.split("@");
+	return (
+		isRecord(pinned) &&
+		Object.keys(pinned).toSorted().join(",") === "name,version" &&
+		pinned.name === name &&
+		pinned.version === version
+	);
+}
+
 interface Kind {
 	isDirectory(): boolean;
 	isSymbolicLink(): boolean;
