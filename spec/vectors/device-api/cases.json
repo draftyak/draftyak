@@ -623,6 +623,72 @@
       "valid": false
     },
     {
+      "id": "RecoveryStatus-base",
+      "action": "schema",
+      "schema": "RecoveryStatus",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "waiting",
+          "startedAt": 1792342800000,
+          "remainingMs": 86399999,
+          "lapsesAt": 1794934800000
+        }
+      },
+      "valid": true
+    },
+    {
+      "id": "RecoveryStatus-unknown-member",
+      "action": "schema",
+      "schema": "RecoveryStatus",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "waiting",
+          "startedAt": 1792342800000,
+          "remainingMs": 86399999,
+          "lapsesAt": 1794934800000
+        },
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "RecoveryCancelRequest-base",
+      "action": "schema",
+      "schema": "RecoveryCancelRequest",
+      "value": {},
+      "valid": true
+    },
+    {
+      "id": "RecoveryCancelRequest-unknown-member",
+      "action": "schema",
+      "schema": "RecoveryCancelRequest",
+      "value": {
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "RecoveryCancelled-base",
+      "action": "schema",
+      "schema": "RecoveryCancelled",
+      "value": {
+        "cancelled": true
+      },
+      "valid": true
+    },
+    {
+      "id": "RecoveryCancelled-unknown-member",
+      "action": "schema",
+      "schema": "RecoveryCancelled",
+      "value": {
+        "cancelled": true,
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
       "id": "DeviceStatus-pending-testUpstreams-undefined",
       "action": "schema",
       "schema": "DeviceStatus",
@@ -5592,6 +5658,41 @@
       "value": {
         "revoked": true,
         "reapproval": 3,
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "RecoveryStatus-sas-member",
+      "action": "schema",
+      "schema": "RecoveryStatus",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "waiting",
+          "startedAt": 1792342800000,
+          "remainingMs": 86399999,
+          "lapsesAt": 1794934800000
+        },
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "RecoveryCancelRequest-sas-member",
+      "action": "schema",
+      "schema": "RecoveryCancelRequest",
+      "value": {
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "RecoveryCancelled-sas-member",
+      "action": "schema",
+      "schema": "RecoveryCancelled",
+      "value": {
+        "cancelled": true,
         "sas": "004917"
       },
       "valid": false
@@ -13820,6 +13921,488 @@
       "valid": false
     },
     {
+      "id": "access-recovery-status-allowed",
+      "action": "access",
+      "route": "recovery-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-recovery-status-role",
+      "action": "access",
+      "route": "recovery-status",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-status-known",
+      "action": "access",
+      "route": "recovery-status",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-status-revoked",
+      "action": "access",
+      "route": "recovery-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-status-pending",
+      "action": "access",
+      "route": "recovery-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-status-old-epoch",
+      "action": "access",
+      "route": "recovery-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-status-no-capabilities",
+      "action": "access",
+      "route": "recovery-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-status-capability-alone",
+      "action": "access",
+      "route": "recovery-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-recovery-status-other-capabilities",
+      "action": "access",
+      "route": "recovery-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-recovery-status-request-0",
+      "action": "cap",
+      "route": "recovery-status",
+      "direction": "request",
+      "length": 0,
+      "valid": true
+    },
+    {
+      "id": "cap-recovery-status-request-1",
+      "action": "cap",
+      "route": "recovery-status",
+      "direction": "request",
+      "length": 1,
+      "valid": false
+    },
+    {
+      "id": "cap-recovery-status-response-1024",
+      "action": "cap",
+      "route": "recovery-status",
+      "direction": "response",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-recovery-status-response-1025",
+      "action": "cap",
+      "route": "recovery-status",
+      "direction": "response",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "access-recovery-cancel-allowed",
+      "action": "access",
+      "route": "recovery-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-recovery-cancel-role",
+      "action": "access",
+      "route": "recovery-cancel",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-cancel-known",
+      "action": "access",
+      "route": "recovery-cancel",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-cancel-revoked",
+      "action": "access",
+      "route": "recovery-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-cancel-pending",
+      "action": "access",
+      "route": "recovery-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-cancel-old-epoch",
+      "action": "access",
+      "route": "recovery-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-cancel-no-capabilities",
+      "action": "access",
+      "route": "recovery-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-cancel-capability-alone",
+      "action": "access",
+      "route": "recovery-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-recovery-cancel-other-capabilities",
+      "action": "access",
+      "route": "recovery-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-recovery-cancel-request-1024",
+      "action": "cap",
+      "route": "recovery-cancel",
+      "direction": "request",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-recovery-cancel-request-1025",
+      "action": "cap",
+      "route": "recovery-cancel",
+      "direction": "request",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "cap-recovery-cancel-response-1024",
+      "action": "cap",
+      "route": "recovery-cancel",
+      "direction": "response",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-recovery-cancel-response-1025",
+      "action": "cap",
+      "route": "recovery-cancel",
+      "direction": "response",
+      "length": 1025,
+      "valid": false
+    },
+    {
       "id": "access-status-pending-device",
       "action": "access",
       "route": "status",
@@ -16055,6 +16638,133 @@
       "value": {
         "revoked": true,
         "reapproval": 3
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "request-recovery-status-absent",
+      "action": "request",
+      "route": "recovery-status",
+      "present": false,
+      "valid": true
+    },
+    {
+      "id": "request-recovery-status-body-null",
+      "action": "request",
+      "route": "recovery-status",
+      "value": null,
+      "valid": false
+    },
+    {
+      "id": "request-recovery-status-body-[object Object]",
+      "action": "request",
+      "route": "recovery-status",
+      "value": {},
+      "valid": false
+    },
+    {
+      "id": "request-recovery-status-empty-received-body",
+      "action": "request",
+      "route": "recovery-status",
+      "receivedHex": "",
+      "valid": false
+    },
+    {
+      "id": "response-recovery-status-base",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "waiting",
+          "startedAt": 1792342800000,
+          "remainingMs": 86399999,
+          "lapsesAt": 1794934800000
+        }
+      },
+      "valid": true
+    },
+    {
+      "id": "response-recovery-status-received-1024",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "waiting",
+          "startedAt": 1792342800000,
+          "remainingMs": 86399999,
+          "lapsesAt": 1794934800000
+        }
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "response-recovery-status-received-1025",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "waiting",
+          "startedAt": 1792342800000,
+          "remainingMs": 86399999,
+          "lapsesAt": 1794934800000
+        }
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "request-recovery-cancel-base",
+      "action": "request",
+      "route": "recovery-cancel",
+      "value": {},
+      "valid": true
+    },
+    {
+      "id": "request-recovery-cancel-received-1024",
+      "action": "request",
+      "route": "recovery-cancel",
+      "value": {},
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "request-recovery-cancel-received-1025",
+      "action": "request",
+      "route": "recovery-cancel",
+      "value": {},
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "response-recovery-cancel-base",
+      "action": "response",
+      "route": "recovery-cancel",
+      "value": {
+        "cancelled": true
+      },
+      "valid": true
+    },
+    {
+      "id": "response-recovery-cancel-received-1024",
+      "action": "response",
+      "route": "recovery-cancel",
+      "value": {
+        "cancelled": true
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "response-recovery-cancel-received-1025",
+      "action": "response",
+      "route": "recovery-cancel",
+      "value": {
+        "cancelled": true
       },
       "padToBytes": 1025,
       "valid": false

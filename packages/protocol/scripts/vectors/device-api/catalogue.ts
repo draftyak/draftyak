@@ -148,6 +148,17 @@ export const routes: readonly RouteVector[] = [
 		1024,
 		"DeviceRevocation",
 	),
+	route("recovery-status", "GET", "recovery", "read", "none", 0, 1024, "RecoveryStatus"),
+	route(
+		"recovery-cancel",
+		"POST",
+		"recovery/cancel",
+		"approve",
+		"RecoveryCancelRequest",
+		1024,
+		1024,
+		"RecoveryCancelled",
+	),
 ];
 export const errors: Readonly<Record<string, number>> = {
 	INVALID_REQUEST: 400,
@@ -179,6 +190,8 @@ export const routeErrors: Readonly<Record<string, readonly string[]>> = {
 		"PIN_LOCKED",
 		"UNAVAILABLE",
 	],
+	"recovery-status": ["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "UNAVAILABLE"],
+	"recovery-cancel": ["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "TOO_LARGE", "UNAVAILABLE"],
 };
 export const adminKinds = [
 	"plugin.install",

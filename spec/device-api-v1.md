@@ -263,6 +263,8 @@ serve the route yet.
 | ID | Method/path | Authority | Request/cap | Answer/cap | Errors |
 |---|---|---|---|---|---|
 | device-revocation | `POST /device/v1/devices/revoke` | confirmed approve and the PIN | DeviceRevocationRequest / 1 KiB | DeviceRevocation / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, PIN_INVALID, PIN_LOCKED, UNAVAILABLE |
+| recovery-status | `GET /device/v1/recovery` | confirmed read | none | RecoveryStatus / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, UNAVAILABLE |
+| recovery-cancel | `POST /device/v1/recovery/cancel` | confirmed approve | RecoveryCancelRequest / 1 KiB | RecoveryCancelled / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
 
 **Revocation.** DeviceRevocationRequest is `{device,pin}`: the device to revoke,
 which may be the asking one, and the PIN of the approver who asks. A device the
@@ -274,6 +276,21 @@ approved, scheduled or retrying messages that need approval again. The hub close
 the revoked device's connections either way; a device that revokes itself gets its
 answer first. A new revocation sends the other devices a `devices.changed` event
 with the revoked device's id.
+
+**Recovery.** A zero-approver recovery ([Pairing v1](pairing-v1.md) section 10)
+starts and completes only on the hub's own trusted surfaces. No route of this
+API does either; a device can only see it and stop it. RecoveryStatus is
+`{recovery}`: null when none is in progress, otherwise
+`{id,state,startedAt,remainingMs,lapsesAt}`. `remainingMs`, 0–86,400,000, is the
+hub running time still to pass, and `state` is `ready` exactly when it is 0,
+otherwise `waiting`. At `lapsesAt`, which is later than `startedAt`, a recovery
+that nobody completed ends. RecoveryCancelRequest is `{}`: it names no recovery,
+so a device with an old view still stops the one in progress. RecoveryCancelled
+is `{cancelled}`, false when none was in progress. Cancelling takes no PIN,
+because it only keeps access from being given. The alert is the
+`recovery.changed` event with the recovery's id, sent when one starts, becomes
+ready, is cancelled, completes or lapses; a device then reads the status. The
+event of a lapse can come later than `lapsesAt`.
 
 ## Events and failures
 
