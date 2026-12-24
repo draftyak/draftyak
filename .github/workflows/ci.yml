@@ -125,6 +125,7 @@ jobs:
     outputs:
       source: ${{ steps.source.outputs.source }}
       native-transport: ${{ steps.native.outputs.native-transport }}
+      desktop-app: ${{ steps.desktop-app.outcome }}
     if: needs.changes.outputs.docs-only != 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -193,6 +194,7 @@ jobs:
         if: contains(fromJSON(needs.changes.outputs.areas), 'rust:crates')
         run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev
       - name: Rust checks for crates/ and the desktop app (fmt, dependencies, clippy, tests, build)
+        id: desktop-app
         if: contains(fromJSON(needs.changes.outputs.areas), 'rust:crates')
         env:
           CARGO_NET_OFFLINE: 'true'
@@ -618,7 +620,8 @@ jobs:
     outputs:
       source: ${{ steps.source.outputs.source }}
       native-transport: ${{ steps.native.outputs.native-transport }}
-    if: needs.changes.outputs.docs-only != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && (needs.changes.outputs.native-transport == 'true' || (contains(fromJSON(needs.changes.outputs.areas), 'heavy:...{./apps/hub}') || contains(fromJSON(needs.changes.outputs.areas), 'heavy:./apps/hub')))))
+      desktop-app: ${{ steps.desktop-app.outcome }}
+    if: needs.changes.outputs.docs-only != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && (needs.changes.outputs.native-transport == 'true' || contains(fromJSON(needs.changes.outputs.areas), 'rust:crates') || (contains(fromJSON(needs.changes.outputs.areas), 'heavy:...{./apps/hub}') || contains(fromJSON(needs.changes.outputs.areas), 'heavy:./apps/hub')))))
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -645,7 +648,7 @@ jobs:
           toolchain: 1.95.0
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        if: needs.changes.outputs.native-transport == 'true'
+        if: needs.changes.outputs.native-transport == 'true' || contains(fromJSON(needs.changes.outputs.areas), 'rust:crates')
         with:
           workspaces: crates
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -706,6 +709,10 @@ jobs:
             --mode heavy --maxWorkers=1 --reporter=default --passWithNoTests=false \
             --exclude '**/*siwc*/**' --exclude '**/*siwc*' \
             --exclude '**/*dynamic-agent*' --exclude '**/*dynamic_agent*'
+      - name: Test and build the desktop app and its crates on this system
+        id: desktop-app
+        if: contains(fromJSON(needs.changes.outputs.areas), 'rust:crates')
+        run: node tools/verify/verify.ts --profile desktop-app
       - name: Run native transport checks
         id: native
         if: needs.changes.outputs.native-transport == 'true'
@@ -726,7 +733,8 @@ jobs:
     outputs:
       source: ${{ steps.source.outputs.source }}
       native-transport: ${{ steps.native.outputs.native-transport }}
-    if: needs.changes.outputs.docs-only != 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.native-transport == 'true' || (contains(fromJSON(needs.changes.outputs.areas), 'heavy:...{./apps/hub}') || contains(fromJSON(needs.changes.outputs.areas), 'heavy:./apps/hub')))
+      desktop-app: ${{ steps.desktop-app.outcome }}
+    if: needs.changes.outputs.docs-only != 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.native-transport == 'true' || contains(fromJSON(needs.changes.outputs.areas), 'rust:crates') || (contains(fromJSON(needs.changes.outputs.areas), 'heavy:...{./apps/hub}') || contains(fromJSON(needs.changes.outputs.areas), 'heavy:./apps/hub')))
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -753,12 +761,12 @@ jobs:
         with:
           cache: ${{ github.ref == 'refs/heads/main' }}
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master on 2026-10-16
-        if: needs.changes.outputs.native-transport == 'true'
+        if: needs.changes.outputs.native-transport == 'true' || contains(fromJSON(needs.changes.outputs.areas), 'rust:crates')
         with:
           toolchain: 1.95.0
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        if: needs.changes.outputs.native-transport == 'true'
+        if: needs.changes.outputs.native-transport == 'true' || contains(fromJSON(needs.changes.outputs.areas), 'rust:crates')
         with:
           workspaces: crates
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -788,6 +796,10 @@ jobs:
             --mode heavy --maxWorkers=1 --reporter=default --passWithNoTests=false \
             --exclude '**/*siwc*/**' --exclude '**/*siwc*' \
             --exclude '**/*dynamic-agent*' --exclude '**/*dynamic_agent*'
+      - name: Test and build the desktop app and its crates on this system
+        id: desktop-app
+        if: contains(fromJSON(needs.changes.outputs.areas), 'rust:crates')
+        run: node tools/verify/verify.ts --profile desktop-app
       - name: Run native transport checks
         if: needs.changes.outputs.native-transport == 'true'
         id: native
@@ -837,8 +849,8 @@ jobs:
           DRAFTYAK_RESERVED_TESTS: '1'
         run: node tools/verify/reserved-proof.ts --tier unit
 
-  # The same opted-in unit proof on Windows, wherever the windows job runs, since the Windows jobs'
-  # pnpm verify leaves the reserved suites out.
+  # The same opted-in unit proof on Windows, wherever the windows job runs but for the app's crates
+  # alone, since the Windows jobs' pnpm verify leaves the reserved suites out.
   reserved-windows:
     needs: changes
     outputs:

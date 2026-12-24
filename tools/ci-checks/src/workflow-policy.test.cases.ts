@@ -2606,10 +2606,15 @@ describe("workflow policy", () => {
 			run: "node tools/verify/reserved-proof.ts --tier unit",
 		};
 		expect(reserved?.steps.at(-1)).toEqual(unitProof);
-		// The same proof on Windows, wherever the windows job runs, after the same engine warm-up.
+		// The same proof on Windows, wherever the windows job runs but for the app's crates alone, after
+		// the same engine warm-up.
 		const windows = ci.jobs.windows;
 		const reservedWindows = ci.jobs["reserved-windows"];
-		expect(reservedWindows).toMatchObject({ "runs-on": "windows-2025", if: windows?.if });
+		expect(reservedWindows).toMatchObject({
+			"runs-on": "windows-2025",
+			if: "needs.changes.outputs.docs-only != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && (needs.changes.outputs.native-transport == 'true' || (contains(fromJSON(needs.changes.outputs.areas), 'heavy:...{./apps/hub}') || contains(fromJSON(needs.changes.outputs.areas), 'heavy:./apps/hub')))))",
+		});
+		expect(windows?.if?.replace(` || ${cratesSelected}`, "")).toBe(reservedWindows?.if);
 		expect(reservedWindows?.steps.at(-1)).toEqual(unitProof);
 		const warmUp = (job: Job | undefined) =>
 			job?.steps.find((step) => step.name === "Initialize the Windows container service");
@@ -2655,7 +2660,7 @@ describe("workflow policy", () => {
 			}
 		).jobs;
 		expect(ci.windows?.if).toBe(
-			"needs.changes.outputs.docs-only != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && (needs.changes.outputs.native-transport == 'true' || (contains(fromJSON(needs.changes.outputs.areas), 'heavy:...{./apps/hub}') || contains(fromJSON(needs.changes.outputs.areas), 'heavy:./apps/hub')))))",
+			"needs.changes.outputs.docs-only != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && (needs.changes.outputs.native-transport == 'true' || contains(fromJSON(needs.changes.outputs.areas), 'rust:crates') || (contains(fromJSON(needs.changes.outputs.areas), 'heavy:...{./apps/hub}') || contains(fromJSON(needs.changes.outputs.areas), 'heavy:./apps/hub')))))",
 		);
 		expect(
 			ci.windows?.steps.find((step) => step.run === "pnpm verify --profile windows-core"),
@@ -13097,8 +13102,8 @@ describe("the workflow readers with one rule removed from a copy", () => {
 		],
 		[
 			"reserved-windows",
-			'"reserved-windows": { needs: "changes", if: windowsIf, "runs-on": "windows-2025" },',
-			'"reserved-windows": { needs: "changes", if: windowsIf },',
+			'"reserved-windows": { needs: "changes", if: reservedWindowsIf, "runs-on": "windows-2025" },',
+			'"reserved-windows": { needs: "changes", if: reservedWindowsIf },',
 			"    runs-on: windows-2025\n    timeout-minutes: 20\n    steps:",
 		],
 	] as const)(
@@ -13473,6 +13478,91 @@ describe("Windows native event-page execution", () => {
 	});
 });
 
+describe("desktop app checks on Linux, Windows and macOS", () => {
+	const file = ".github/workflows/ci.yml";
+	const source = (): string => read(file).replaceAll("\r\n", "\n");
+	const legs = [
+		["full", "node tools/verify/verify.ts --profile rust"],
+		["windows", "node tools/verify/verify.ts --profile desktop-app"],
+		["macos", "node tools/verify/verify.ts --profile desktop-app"],
+	] as const;
+	const output = `      desktop-app: \${{ steps.desktop-app.outcome }}\n`;
+	const step = `        id: desktop-app\n        if: ${cratesSelected}\n`;
+	const transport = "needs.changes.outputs.native-transport == 'true'";
+
+	it("runs in the jobs that exist, before the transport checks, without new rights or uploads", () => {
+		expect(checkWorkflow(file, source(), toolchain)).toEqual([]);
+		for (const [job, command] of legs) {
+			const text = ciJobSource(source(), job);
+			expect(text.split(command)).toHaveLength(2);
+			expect(text.indexOf(command)).toBeLessThan(text.indexOf("native-transport.ts run"));
+			expect(text).not.toMatch(/secrets\.|permissions:|upload-artifact/);
+		}
+	});
+
+	it.each(
+		legs.flatMap(([job, command]) =>
+			(
+				[
+					["a step that never runs", step, step.replace(cratesSelected, "false")],
+					["a step for transport changes only", step, step.replace(cratesSelected, transport)],
+					["a step under another id", step, step.replace("desktop-app", "app")],
+					["an ignored failure", step, `${step}        continue-on-error: true\n`],
+					["a command that always succeeds", command, `${command} || true`],
+					["another command", command, "node tools/verify/verify.ts --profile docs"],
+					["no reported outcome", output, ""],
+					["a claimed outcome", output, "      desktop-app: success\n"],
+					["a forgiving outcome", output, output.replace("outcome", "conclusion")],
+				] as const
+			).map(([what, before, after]) => [job, what, before, after] as const),
+		),
+	)("refuses the %s job with %s", (job, _, before, after) => {
+		const mutated = ciJobChange(source(), job, before, after);
+		expect(checkWorkflow(file, mutated, toolchain).join("\n")).toMatch(
+			new RegExp(`must preserve (?:${job} command|source and native completion outputs)`),
+		);
+	});
+
+	it.each(["windows", "macos"])("refuses the %s job without the step", (job) => {
+		const text = ciJobSource(source(), job);
+		const start = text.indexOf("      - name: Test and build the desktop app");
+		const end = text.indexOf("      - name: Run native transport checks", start);
+		expect(start).toBeGreaterThan(0);
+		expect(end).toBeGreaterThan(start);
+		const without = source().replace(text, text.slice(0, start) + text.slice(end));
+		expect(checkWorkflow(file, without, toolchain).join("\n")).toContain(
+			`must preserve ${job} command and its execution controls`,
+		);
+	});
+
+	it.each([
+		["windows", "Swatinem/rust-cache@", "the selected native Rust cache"],
+		["macos", "Swatinem/rust-cache@", "the selected native Rust cache"],
+		["macos", "dtolnay/rust-toolchain@", "the pinned native Rust setup"],
+	])("refuses the %s job when %s ignores the app", (job, action, problem) => {
+		const text = ciJobSource(source(), job);
+		const start = text.indexOf(`      - uses: ${action}`);
+		const changed = text.slice(start).replace(` || ${cratesSelected}`, "");
+		expect(changed).not.toBe(text.slice(start));
+		const mutated = source().replace(text, text.slice(0, start) + changed);
+		expect(checkWorkflow(file, mutated, toolchain).join("\n")).toContain(
+			`must preserve ${problem}`,
+		);
+	});
+
+	it.each(["windows", "macos"])("refuses to select the %s job without the app", (job) => {
+		const mutated = ciJobChange(
+			source(),
+			job,
+			`(${transport} || ${cratesSelected} || (`,
+			`(${transport} || (`,
+		);
+		expect(checkWorkflow(file, mutated, toolchain).join("\n")).toContain(
+			`must preserve ${job} job execution controls`,
+		);
+	});
+});
+
 describe("Windows verification workload partition", () => {
 	const file = ".github/workflows/ci.yml";
 	const source = (): string => read(file).replaceAll("\r\n", "\n");
@@ -13502,7 +13592,9 @@ describe("Windows verification workload partition", () => {
 		const storeCrash =
 			"(contains(fromJSON(needs.changes.outputs.areas), 'heavy:...{./apps/hub}') || contains(fromJSON(needs.changes.outputs.areas), 'heavy:./apps/hub'))";
 		const shardSelection = eventPrefix + nativeTransport + "))";
-		expect(core.if).toBe(eventPrefix + "(" + nativeTransport + " || " + storeCrash + ")))");
+		expect(core.if).toBe(
+			eventPrefix + "(" + [nativeTransport, cratesSelected, storeCrash].join(" || ") + ")))",
+		);
 		expect(tests.needs).toEqual(["changes", "windows"]);
 		expect(tests.if).toBe("needs.windows.result == 'success' && " + shardSelection);
 		expect(hub.needs).toEqual(["changes", "windows", "windows-tests"]);
