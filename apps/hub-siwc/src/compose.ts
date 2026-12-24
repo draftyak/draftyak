@@ -41,6 +41,7 @@ import {
 import { siwcNamespace } from "./registration.ts";
 import { siwcBeforeRemove } from "./removal.ts";
 import { createSiwcSignIn, registerSiwcSignIn, type SiwcSignIn } from "./signin.ts";
+import { siwcHostsFor } from "./state.ts";
 
 export const SIWC_SIGN_IN_AUTH_KIND = "oauth2-dynamic-agent";
 
@@ -137,7 +138,7 @@ export interface SiwcComposePorts {
 export interface SiwcComposeHooks {
 	readonly adminOps: AdminOpRegistry;
 	readonly credentialKinds: Pick<CredentialKindRegistry, "registerCredentialKind">;
-	readonly lifecycle: Pick<Lifecycle, "registerBeforeRemove">;
+	readonly lifecycle: Pick<Lifecycle, "registerBeforeRemove" | "registerInstanceHosts">;
 }
 export interface SiwcComposition extends SiwcPlanParts {
 	close(): Promise<void>;
@@ -192,6 +193,7 @@ function checked(ports: SiwcComposePorts, hooks: SiwcComposeHooks) {
 		registerAdminOp: member(hook.adminOps, "registerAdminOp"),
 		registerCredentialKind: member(hook.credentialKinds, "registerCredentialKind"),
 		registerBeforeRemove: member(hook.lifecycle, "registerBeforeRemove"),
+		registerInstanceHosts: member(hook.lifecycle, "registerInstanceHosts"),
 	};
 }
 
@@ -244,6 +246,8 @@ export async function composeSiwc(
 		const started = signIn;
 		registerSiwcSignIn(input.adminOps, started);
 		Reflect.apply(input.registerBeforeRemove, input.lifecycle, [first[1], siwcBeforeRemove(made)]);
+		const hostsFor = siwcHostsFor(instances);
+		Reflect.apply(input.registerInstanceHosts, input.lifecycle, [first[1], hostsFor]);
 		let closing: Promise<void> | undefined;
 		const close = (): Promise<void> => {
 			closing ??= (async () => {

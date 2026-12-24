@@ -2809,7 +2809,13 @@ describe("the composition", () => {
 				["adminOps", "registerAdminOp"],
 				["credentialKinds", "registerCredentialKind"],
 				["lifecycle", "registerBeforeRemove"],
+				["lifecycle", "registerInstanceHosts"],
 			] as const;
+			const lifecycleWith = (change: object): object => ({
+				registerBeforeRemove: () => undefined,
+				registerInstanceHosts: () => undefined,
+				...change,
+			});
 			type Inputs = readonly [unknown, unknown];
 			const inputs = (): { ports: object; hooks: object } => seam.ports();
 			const port = (name: string | symbol, descriptor: PropertyDescriptor | undefined): Inputs => {
@@ -2859,9 +2865,12 @@ describe("the composition", () => {
 				variants.push([`${name} null`, () => hook(name, value(null))]);
 				variants.push([
 					`${name} whose ${member} isn't callable`,
-					() => hook(name, value({ [member]: "dytest" })),
+					() => hook(name, value(lifecycleWith({ [member]: "dytest" }))),
 				]);
-				variants.push([`${name} without ${member}`, () => hook(name, value({}))]);
+				variants.push([
+					`${name} without ${member}`,
+					() => hook(name, value(lifecycleWith({ [member]: undefined }))),
+				]);
 			}
 			variants.push(["a callback port among the hooks", () => hook("callbackPort", value(1455))]);
 			const wrapped = (inside: (made: { ports: object; hooks: object }) => Inputs) => () =>
@@ -2975,7 +2984,11 @@ describe("the composition", () => {
 			]);
 			variants.push([
 				"a null-prototype lifecycle whose registerBeforeRemove isn't callable",
-				() => hook("lifecycle", value(nullPrototype({ registerBeforeRemove: "dytest" }))),
+				() =>
+					hook(
+						"lifecycle",
+						value(nullPrototype(lifecycleWith({ registerBeforeRemove: "dytest" }))),
+					),
 			]);
 			const deeper = (of: object): object =>
 				Object.assign(Object.create(Object.create(null)) as object, of);
@@ -3032,8 +3045,13 @@ describe("the composition", () => {
 			}
 			class DytestLifecycle {
 				readonly kinds: string[] = [];
+				readonly hosts: string[] = [];
 				registerBeforeRemove(kind: string): () => void {
 					this.kinds.push(kind);
+					return () => undefined;
+				}
+				registerInstanceHosts(kind: string): () => void {
+					this.hosts.push(kind);
 					return () => undefined;
 				}
 			}
@@ -3050,10 +3068,12 @@ describe("the composition", () => {
 					ops: ops.kinds,
 					kinds: [...holder.kinds.keys()],
 					lifecycle: lifecycle.kinds,
+					hosts: lifecycle.hosts,
 				}).toEqual({
 					ops: [DISCONNECT, SIWC_CONNECT_KIND],
 					kinds: ["siwc"],
 					lifecycle: ["siwc"],
+					hosts: ["siwc"],
 				});
 			} finally {
 				await composition.close();
@@ -3393,7 +3413,7 @@ describe("the composition", () => {
 		}
 	});
 
-	it("migrates, writes once, then registers the kind, the disconnect, the connect and the removal in that order", async () => {
+	it("migrates, writes once, then registers the kind, the disconnect, the connect, the removal and the hosts in that order", async () => {
 		listen();
 		const seam = await openComposedHub();
 		try {
@@ -3415,7 +3435,7 @@ describe("the composition", () => {
 			const expected = {
 				holder: ["registerCredentialKind siwc"],
 				ops: [`registerAdminOp ${DISCONNECT}`, `registerAdminOp ${SIWC_CONNECT_KIND}`],
-				lifecycle: ["registerBeforeRemove siwc"],
+				lifecycle: ["registerBeforeRemove siwc", "registerInstanceHosts siwc"],
 				kind: {
 					keys: ["ownerKind", "parse", "profiles", "refreshDueAt", "token"],
 					ownerKind: "provider",
@@ -3427,12 +3447,20 @@ describe("the composition", () => {
 				"registerAdminOp",
 				"registerAdminOp",
 				"registerBeforeRemove",
+				"registerInstanceHosts",
 			];
 			expect(order(seam)).toEqual({
 				...expected,
 				events: ["migrate siwc", "migrated siwc", "write", ...hooks],
 				vault: [],
 			});
+			const { signIn, apiKey } = seam.instances;
+			const hostsFor = seam.lifecycle.hosts.get("siwc");
+			expect([signIn, apiKey, ulid()].map((instance) => hostsFor?.(instance))).toEqual([
+				["auth.openai.com", "api.openai.com"],
+				[],
+				[],
+			]);
 			const recording: unknown = vi.mocked(composeSiwcCredentials).mock.calls.at(-1)?.[0];
 			expect({
 				frozen: typeof recording === "object" && recording !== null && Object.isFrozen(recording),
@@ -3818,11 +3846,18 @@ describe("the composition", () => {
 				k1: { kinds: [], ops: [], token: "unregistered", disconnect: undefined },
 				k2: { kinds: ["siwc"], ops: [], token: ["UNAVAILABLE", 503], disconnect: undefined },
 				k3: { kinds: ["siwc"], ops: [DISCONNECT], token: ["UNAVAILABLE", 503], disconnect: notRun },
+				k4: {
+					kinds: ["siwc"],
+					ops: [DISCONNECT, SIWC_CONNECT_KIND],
+					token: ["UNAVAILABLE", 503],
+					disconnect: notRun,
+				},
 			};
-			for (const at of ["k1", "k2", "k3"] as const) {
+			for (const at of ["k1", "k2", "k3", "k4"] as const) {
 				const needle = canary(at);
+				const both = at === "k3" || at === "k4";
 				const ops =
-					at === "k1"
+					at === "k1" || at === "k4"
 						? hooksRecorder(seam.events)
 						: throwsAt(at === "k2" ? DISCONNECT : SIWC_CONNECT_KIND, `dytest ${needle}`);
 				await seam.stop();
@@ -3832,6 +3867,10 @@ describe("the composition", () => {
 					seam.holder.registerCredentialKind = (): void => {
 						throw new Error(`dytest ${needle}`);
 					};
+				if (at === "k4")
+					seam.lifecycle.registerInstanceHosts = (): never => {
+						throw new Error(`dytest ${needle}`);
+					};
 				const signIns = vi.mocked(createSiwcSignIn).mock.results.length;
 				const credentialCalls = vi.mocked(composeSiwcCredentials).mock.calls.length;
 				const signInSaved = vi.mocked(createSiwcSignIn).getMockImplementation();
@@ -3839,7 +3878,7 @@ describe("the composition", () => {
 				if (signInSaved === undefined || credentialsSaved === undefined)
 					throw new Error("dytest: no recorders");
 				const closes: string[] = [];
-				if (at === "k3") {
+				if (both) {
 					vi.mocked(composeSiwcCredentials).mockImplementationOnce((hooks, deps) => {
 						const made = credentialsSaved(hooks, deps);
 						return Object.freeze({
@@ -3870,14 +3909,19 @@ describe("the composition", () => {
 					}
 					expect({ at, closes }).toEqual({
 						at,
-						closes: at === "k3" ? ["sign-in close", "credentials close"] : [],
+						closes: both ? ["sign-in close", "credentials close"] : [],
 					});
 					expect({
 						at,
 						kinds: [...seam.holder.kinds.keys()],
 						ops: [...ops.adminOps.keys()],
 						lifecycle: [...seam.lifecycle.calls],
-					}).toEqual({ at, kinds: expected[at].kinds, ops: expected[at].ops, lifecycle: [] });
+					}).toEqual({
+						at,
+						kinds: expected[at].kinds,
+						ops: expected[at].ops,
+						lifecycle: at === "k4" ? ["registerBeforeRemove siwc"] : [],
+					});
 					const net = network();
 					let used = 0;
 					const registration = seam.holder.kinds.get("siwc");
@@ -3924,7 +3968,7 @@ describe("the composition", () => {
 						dialed: 0,
 						leaked: [],
 					});
-					if (at === "k3") {
+					if (both) {
 						const made = vi.mocked(createSiwcSignIn).mock.results.length - signIns;
 						const started: unknown = await signInMade()
 							.start(
@@ -3944,7 +3988,7 @@ describe("the composition", () => {
 						}).toEqual({ made: 1, started: ["SIGN_IN_FAILED", "closed"] });
 					}
 				} finally {
-					if (at === "k3") {
+					if (both) {
 						if (vi.mocked(composeSiwcCredentials).mock.calls.length === credentialCalls)
 							vi.mocked(composeSiwcCredentials).mockReset();
 						if (vi.mocked(createSiwcSignIn).mock.results.length === signIns)
@@ -4303,13 +4347,14 @@ describe("the composition", () => {
 				"import type ../../hub/src/ai/instances/lifecycle.ts {InstanceLifecycleRegistry>InstanceLifecycleRegistry:type}",
 				"import type ../../hub/src/credentials/registry.ts {CredentialKindRegistry>CredentialKindRegistry:type,CredentialRefusal>CredentialRefusal:type}",
 				"import type ./auth-host.ts {SiwcAuthBase>SiwcAuthBase:type,SiwcNetwork>SiwcNetwork:type}",
-				"import type @draftyak/hub {AdminOpHandler>AdminOpHandler:type,AdminOpRegistry>AdminOpRegistry:type,AiProfileRegistry>AiProfileRegistry:type,AuditChain>AuditChain:type,CredentialRefreshError>CredentialRefreshError:type,CredentialVault>CredentialVault:type,EgressPolicy>EgressPolicy:type,HubStore>HubStore:type,ProviderHttpBroker>ProviderHttpBroker:type,TimerClock>TimerClock:type}",
+				"import type @draftyak/hub {AdminOpHandler>AdminOpHandler:type,AdminOpRegistry>AdminOpRegistry:type,AiProfileRegistration>AiProfileRegistration:type,AiProfileRegistry>AiProfileRegistry:type,AuditChain>AuditChain:type,CredentialRefreshError>CredentialRefreshError:type,CredentialVault>CredentialVault:type,EgressPolicy>EgressPolicy:type,HubStore>HubStore:type,ProviderHttpBroker>ProviderHttpBroker:type,TimerClock>TimerClock:type}",
 				"import value ./broker.ts {SiwcAudit>SiwcAudit:type,SiwcBroker>SiwcBroker:type,SiwcBrokerHub>SiwcBrokerHub:type,SiwcPlanBroker>SiwcPlanBroker:type,createSiwcBroker>createSiwcBroker:value}",
 				"import value ./credential.ts {SiwcCredentialDeps>SiwcCredentialDeps:type,SiwcCredentialHooks>SiwcCredentialHooks:type,SiwcCredentials>SiwcCredentials:type,SiwcKindRegistration>SiwcKindRegistration:type,SiwcVaultPort>SiwcVaultPort:type,composeSiwcCredentials>composeSiwcCredentials:value}",
 				"import value ./instance-gate.ts {SiwcInstanceInfo>SiwcInstanceInfo:type,SiwcInstances>SiwcInstances:type,createSiwcInstanceGate>createSiwcInstanceGate:value}",
 				"import value ./registration.ts {siwcNamespace>siwcNamespace:value}",
 				"import value ./removal.ts {siwcBeforeRemove>siwcBeforeRemove:value}",
 				"import value ./signin.ts {SiwcSignIn>SiwcSignIn:type,createSiwcSignIn>createSiwcSignIn:value,registerSiwcSignIn>registerSiwcSignIn:value}",
+				"import value ./state.ts {siwcHostsFor>siwcHostsFor:value}",
 				"import value node:util/types {isProxy>isProxy:value}",
 			];
 			const FREE: ReadonlySet<string> = new Set([
@@ -4361,6 +4406,7 @@ describe("the composition", () => {
 				"isProxy call",
 				"registerSiwcSignIn call",
 				"siwcBeforeRemove call",
+				"siwcHostsFor call",
 				"siwcNamespace call",
 			]);
 			const GLOBALS: ReadonlySet<string> = new Set([
@@ -5488,6 +5534,7 @@ describe("the composition", () => {
 					"registerAdminOp",
 					"registerAdminOp",
 					"registerBeforeRemove",
+					"registerInstanceHosts",
 				],
 				sent: 0,
 				resolved: [],
@@ -5736,7 +5783,6 @@ describe("the composition", () => {
 				proxies: [],
 				names: Object.fromEntries(named),
 				prototypes: {
-					approvalWindow: "Function.prototype",
 					beginCall: "Function.prototype",
 					close: "Function.prototype",
 					closeCall: "Function.prototype",
@@ -7356,10 +7402,17 @@ describe("the composition", () => {
 					}),
 			]);
 			variants.push(["an empty lifecycle", () => seam.seamContext({ lifecycle: { value: {} } })]);
-			variants.push([
-				"a lifecycle whose registerBeforeRemove isn't callable",
-				() => seam.seamContext({ lifecycle: { value: { registerBeforeRemove: "dytest" } } }),
-			]);
+			for (const name of ["registerBeforeRemove", "registerInstanceHosts"])
+				variants.push([
+					`a lifecycle whose ${name} isn't callable`,
+					() => {
+						const callable = {
+							registerBeforeRemove: () => undefined,
+							registerInstanceHosts: () => undefined,
+						};
+						return seam.seamContext({ lifecycle: { value: { ...callable, [name]: "dytest" } } });
+					},
+				]);
 			const nullPrototype = (of: object): object =>
 				Object.freeze(
 					Object.defineProperties(

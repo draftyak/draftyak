@@ -214,6 +214,7 @@ describe("before an instance or the plugin is removed", () => {
 			registerBeforeRemove(): never {
 				throw new Error("DYTEST lifecycle");
 			},
+			registerInstanceHosts: () => undefined,
 		};
 		const seam = await openComposeSeam({ hooks: { lifecycle } });
 		seams.push(seam);
