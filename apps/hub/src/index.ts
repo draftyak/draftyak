@@ -37,6 +37,12 @@ export { AuthzError, type AuthzErrorCode, deviceApiError } from "./authz/errors.
 export { type NativeDevicePeer, NativeDeviceTls } from "./authz/native-peer.ts";
 export { cliConfirmPinScope, pairConfirmPinScope, revokePinScope } from "./authz/scopes.ts";
 export {
+	type CredentialKindRegistration,
+	CredentialKindRegistry,
+	type CredentialRecovery,
+	CredentialRefusal,
+} from "./credentials/registry.ts";
+export {
 	type CredentialBinding,
 	type CredentialDescriptor,
 	CredentialError,
@@ -47,6 +53,7 @@ export {
 	type CredentialUse,
 	type CredentialValue,
 	CredentialVault,
+	type RegisteredCredentialBinding,
 } from "./credentials/vault.ts";
 export {
 	type FrozenRevisionFacts,
@@ -334,6 +341,7 @@ export {
 	type ProviderHttpBroker,
 	ProviderHttpError,
 	type ProviderHttpStream,
+	type ProviderNativeCurrentnessFence,
 	type ProviderStreamSink,
 } from "./plugins/broker/provider-http.ts";
 export {
