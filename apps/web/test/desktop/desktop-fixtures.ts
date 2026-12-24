@@ -1,12 +1,23 @@
+import { createApiClient } from "@draftyak/client";
 import type { DeviceStatus } from "@draftyak/protocol/device-api";
 import type { AuditEvent } from "@draftyak/protocol/entities/audit";
 import type { OwnerSettings } from "@draftyak/protocol/entities/settings";
 import type {
 	DesktopBridge,
 	DesktopCall,
+	DesktopOperation,
 	DesktopReply,
 	DesktopReview,
 } from "../../src/desktop/desktop-bridge.ts";
+import {
+	createDesktopController,
+	type DesktopController,
+} from "../../src/desktop/desktop-controller.ts";
+import {
+	createDesktopPlatform,
+	DESKTOP_API_ORIGIN,
+	type DesktopPlatform,
+} from "../../src/desktop/desktop-platform.ts";
 import type {
 	AuditPage,
 	DevicePage,
@@ -154,4 +165,84 @@ export function fakeBridge(
 		},
 	};
 	return bridge;
+}
+
+export interface DesktopFixture {
+	/** Each operation's answer: a value, an HTTP status for a refusal, or undefined for no answer. */
+	readonly answers: Partial<Record<DesktopOperation, unknown>>;
+	readonly bridge: FakeBridge;
+	readonly platform: DesktopPlatform;
+	readonly controller: DesktopController;
+	/** Operations asked since the last call. */
+	readonly asked: () => readonly string[];
+	/** Holds an operation's answers until the returned function runs. */
+	readonly hold: (operation: DesktopOperation) => () => void;
+}
+const REFUSALS: Readonly<Record<number, string>> = { 403: "FORBIDDEN", 404: "NOT_FOUND" };
+const opened: DesktopFixture[] = [];
+/** The real controller, platform and typed client over a scripted native bridge. */
+export function desktopFixture(): DesktopFixture {
+	const answers: DesktopFixture["answers"] = {
+		status,
+		scheduling,
+		pageDevices: devicePage([device(1), device(2)]),
+		listPlugins: pluginList(plugin()),
+		pageAudit: auditPage([auditEvent(9)]),
+		getOwnerSettings: settings,
+	};
+	const bridge = fakeBridge(({ operation }) => {
+		const answer = answers[operation];
+		if (answer === undefined) throw new Error("DYTEST-private native failure");
+		return typeof answer === "number"
+			? reply({ code: REFUSALS[answer] ?? "UNAVAILABLE" }, answer)
+			: reply(answer);
+	});
+	const platform = createDesktopPlatform(bridge);
+	const client = createApiClient({ transport: platform, baseUrl: new URL(DESKTOP_API_ORIGIN) });
+	const controller = createDesktopController({
+		hub: platform,
+		// jsdom's addEventListener refuses Node's signals, so its tests call the client without one.
+		settings:
+			typeof document === "undefined"
+				? client
+				: {
+						getOwnerSettings: () => client.getOwnerSettings(),
+						putOwnerSettings: (value) => client.putOwnerSettings(value),
+					},
+	});
+	let seen = 0;
+	const fixture: DesktopFixture = {
+		answers,
+		bridge,
+		platform,
+		controller,
+		asked() {
+			const asked = bridge.calls.slice(seen).map(({ call }) => call.operation);
+			seen = bridge.calls.length;
+			return asked;
+		},
+		hold(operation) {
+			const held = Promise.withResolvers<void>();
+			const answer = bridge.answer;
+			bridge.answer = async (call, signal) => {
+				if (call.operation === operation) await held.promise;
+				return answer(call, signal);
+			};
+			return held.resolve;
+		},
+	};
+	opened.push(fixture);
+	return fixture;
+}
+export async function closeDesktopFixtures(): Promise<void> {
+	for (const { controller, platform } of opened.splice(0)) {
+		await controller.close();
+		await platform.close();
+	}
+}
+export function without(...lost: readonly string[]): DeviceStatus {
+	return {
+		...status,
+		capabilities: status.capabilities.filter((capability) => !lost.includes(capability)),
+	};
 }
