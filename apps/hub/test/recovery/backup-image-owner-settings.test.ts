@@ -133,6 +133,10 @@ function populateSettingsData(source: HubStore): void {
 			DATA_USER_ID,
 			SETTINGS_JSON,
 		]);
+		tx.run("INSERT INTO scheduling_notices(user_id,acknowledged_at) VALUES(?,?)", [
+			DATA_USER_ID,
+			CREATED_AT + 1,
+		]);
 	});
 }
 
@@ -140,6 +144,7 @@ function settingsData(source: HubStore) {
 	return source.read((db) => ({
 		users: db.all("SELECT id,created_at FROM main.users ORDER BY id"),
 		settings: db.all("SELECT user_id,settings_json FROM main.owner_settings ORDER BY user_id"),
+		notices: db.all("SELECT user_id,acknowledged_at FROM main.scheduling_notices ORDER BY user_id"),
 		ledger: db.all("SELECT name,timestamp FROM main._migrations_ownersettings ORDER BY name"),
 		lock: db.all("SELECT id,is_locked FROM main._migrations_ownersettings_lock ORDER BY id"),
 	}));
@@ -159,8 +164,11 @@ it("copies populated owner settings into an encrypted image without changing the
 	const before = settingsData(source);
 	expect(before.users).toEqual([{ id: DATA_USER_ID, created_at: CREATED_AT }]);
 	expect(before.settings).toEqual([{ user_id: DATA_USER_ID, settings_json: SETTINGS_JSON }]);
-	expect(before.ledger).toHaveLength(1);
-	expect(before.ledger[0]).toMatchObject({ name: "0001_owner_settings" });
+	expect(before.notices).toEqual([{ user_id: DATA_USER_ID, acknowledged_at: CREATED_AT + 1 }]);
+	expect(before.ledger).toMatchObject([
+		{ name: "0001_owner_settings" },
+		{ name: "0002_scheduling_notice" },
+	]);
 	expect(before.lock).toHaveLength(1);
 	expect(before.lock[0]).toMatchObject({ is_locked: 0 });
 	expect(settingsData(template).settings).toEqual([]);

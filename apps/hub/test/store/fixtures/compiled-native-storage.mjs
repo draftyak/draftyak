@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 let checkpoint = 1;
@@ -23,7 +23,7 @@ async function run() {
 	const namespaces = [
 		"audit", "core", "devices", "jobs", "events", "revisions", "credentials", "tickets", "accounts", "pluginregistry",
 		"outbox", "challenges", "verifier", "admin", "adminchallenges", "backup",
-		"backupops", "backupchallenges", "ownersettings", "gmailcredentials",
+		"backupops", "backupchallenges", "ownersettings", "gmailcredentials", "gmailpoll",
 	];
 	const approvalTables = [
 		"outbox", "approval_challenges", "pair_confirm_operations", "approvals", "native_admin_operations", "native_admin_challenges",
@@ -59,7 +59,7 @@ async function run() {
 			try {
 				unlinkSync(asset);
 				checkpoint = 13;
-				await assert.rejects(() => openNativeStorage(options), /^Error: Database schema is not recognized$/);
+				await assert.rejects(() => openNativeStorage(options), /^Error: Hub schema files are missing or unreadable$/);
 				assert.throws(() => new HubStore(options), /^Error: Database schema is not recognized$/);
 				assert.equal(migrations, 0, "A refused schema must not reach migration bookkeeping");
 			} finally {
@@ -87,6 +87,7 @@ async function run() {
 			checkpoint = 16;
 			store = await openNativeStorage(options);
 		} else if (mode !== "healthy") {
+			const missing = mode === "missing-asset";
 			const asset = path.join(import.meta.dirname, "credentials/migrations/0001_credentials.sql");
 			const delivered = readFileSync(asset);
 			HubStore.prototype.close = function () {
@@ -97,21 +98,29 @@ async function run() {
 				return result;
 			};
 			try {
-				if (mode === "missing-asset") unlinkSync(asset);
+				if (missing) unlinkSync(asset);
 				else writeFileSync(asset, "CREATE TABLE broken_bootstrap(;");
 				checkpoint = 4;
-				await assert.rejects(() => openNativeStorage({ ...options, create: true }));
+				await assert.rejects(
+					() => openNativeStorage({ ...options, create: true }),
+					missing ? /^Error: Hub schema files are missing or unreadable$/ : undefined,
+				);
 				checkpoint = 5;
-				assert.equal(closeCalls, 1, "Failed migration must close its genuine HubStore");
-				assert.equal(originalCloseReturned, true, "Original native close must complete");
-				assert.ok(failedStore);
-				assert.throws(() => failedStore.read(() => undefined), /Database is unavailable/);
+				if (missing) {
+					assert.equal(closeCalls, 0, "A missing asset must refuse before any store opens");
+					assert.equal(existsSync(filename), false, "A missing asset must create no database");
+				} else {
+					assert.equal(closeCalls, 1, "Failed migration must close its genuine HubStore");
+					assert.equal(originalCloseReturned, true, "Original native close must complete");
+					assert.ok(failedStore);
+					assert.throws(() => failedStore.read(() => undefined), /Database is unavailable/);
+				}
 			} finally {
 				HubStore.prototype.close = originalClose;
 				writeFileSync(asset, delivered);
 			}
 			checkpoint = 6;
-			store = await openNativeStorage(options);
+			store = await openNativeStorage({ ...options, create: missing });
 		} else {
 			// Extra runtime fields cannot replace the factory's fixed namespace registration.
 			const callerSql = path.join(import.meta.dirname, "caller-sql");
@@ -140,9 +149,9 @@ async function run() {
 				}
 				for (const name of [
 					"device_authority", "devices", "jobs", "jobs_meta", "events", "event_meta", "native_drafts",
-					"native_draft_revisions", "native_draft_locks", "credentials", "native_send_attempts", "accounts",
+					"native_draft_revisions", "native_draft_locks", "credentials", "native_send_attempts", "native_gmail_send_receipts", "accounts",
 					"plugin_versions", "plugin_generations", "plugin_registry_identities", "plugin_candidates", "native_backup_recovery",
-					...approvalTables, "owner_settings", "gmail_credentials",
+					...approvalTables, "owner_settings", "gmail_credentials", "gmail_poll_journal",
 				]) {
 					assert.ok(ordinal("audit_meta") < ordinal(name), "Audit schema must migrate first");
 					assert.ok(ordinal("audit_events") < ordinal(name), "Audit events must migrate first");
@@ -150,7 +159,7 @@ async function run() {
 						assert.ok(ordinal(coreTable) < ordinal(name), "Core schema must precede component schemas");
 					}
 				}
-				assert.equal(namespaces.length, 20);
+				assert.equal(namespaces.length, 21);
 				assert.deepEqual(
 					rows.map(({ name }) => name).filter((name) => name.startsWith("_migrations_")).sort(),
 					namespaces.flatMap((namespace) => [`_migrations_${namespace}`, `_migrations_${namespace}_lock`]).sort(),
@@ -168,10 +177,11 @@ async function run() {
 					}
 					const applied = sql.get(`SELECT count(*) AS n FROM _migrations_${namespace}`).n;
 					assert.equal(applied,
-						namespace === "core" || namespace === "credentials" || namespace === "revisions" || namespace === "pluginregistry" ? 2 : 1);
+						namespace === "core" || namespace === "credentials" || namespace === "revisions" || namespace === "pluginregistry" || namespace === "tickets" ||
+						namespace === "devices" || namespace === "ownersettings" ? 2 : 1);
 					appliedMigrations += applied;
 				}
-				assert.equal(appliedMigrations, 24);
+				assert.equal(appliedMigrations, 28);
 				assert.equal(sql.get("SELECT count(*) AS n FROM audit_meta").n, 1);
 				assert.equal(sql.get("SELECT count(*) AS n FROM hub_meta").n, 1);
 				const core = sql.get("SELECT singleton,identity_wrapped,statement_wrapped,identity_cert FROM hub_meta");
@@ -181,6 +191,7 @@ async function run() {
 				assert.deepEqual(sql.get("SELECT singleton,epoch,bootstrap_done,owner_user_id FROM device_authority"),
 					{ singleton: 1, epoch: 0, bootstrap_done: 0, owner_user_id: null });
 				assert.equal(sql.get("SELECT count(*) AS n FROM devices").n, 0);
+				assert.equal(sql.get("SELECT count(*) AS n FROM native_gmail_send_receipts").n, 0);
 				assert.equal(sql.get("SELECT count(*) AS n FROM plugin_versions").n, 0);
 				assert.equal(sql.get("SELECT count(*) AS n FROM plugin_generations").n, 0);
 				assert.equal(sql.get("SELECT count(*) AS n FROM plugin_registry_identities").n, 0);

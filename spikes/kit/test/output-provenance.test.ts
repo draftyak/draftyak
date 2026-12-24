@@ -201,6 +201,32 @@ it("preserves status uncertainty instead of an earlier clean fingerprint", async
 	).toBeNull();
 });
 
+it.each([
+	{ name: "clean", run: () => ({ code: 0, stdout: "" }) },
+	{ name: "failed", run: () => ({ code: 1, stdout: "" }) },
+	{
+		name: "throws",
+		run: () => {
+			throw new Error("synthetic unavailable");
+		},
+	},
+])("detects output changes during $name status", async ({ run }) => {
+	const f = fixture();
+	const p = f.tracker(() => {
+		f.write("spike/evidence/own.json", "[]\n");
+		return run();
+	});
+	await p.write(f.output(), async () => f.write("spike/evidence/own.json"));
+	expect(p.dirty()).toBe(true);
+});
+
+it("keeps unknown status null when the owned output is unchanged", async () => {
+	const f = fixture();
+	const p = f.tracker(() => ({ code: 1, stdout: "" }));
+	await p.write(f.output(), async () => f.write("spike/evidence/own.json"));
+	expect(p.dirty()).toBeNull();
+});
+
 it("keeps a positively changed output dirty even when status fails", async () => {
 	const f = fixture();
 	const p = f.tracker(() => ({ code: 1, stdout: "" }));

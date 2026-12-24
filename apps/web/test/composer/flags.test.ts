@@ -65,6 +65,30 @@ describe("FlagList", () => {
 		expect(within(list).getAllByText("Advisory warning")).toHaveLength(2);
 	});
 
+	it("summarizes acknowledgement-required flags in a multi-flag list", () => {
+		const information = { code: "TOOL_CONTEXT_USED", severity: "info" };
+		const advisory = { code: "SUSPECTED_INSTRUCTIONS", severity: "advisory" };
+		const rendered = render(view([VALID, information]));
+		expect(screen.getByText("1 flag requires acknowledgement.")).toBeDefined();
+
+		rendered.rerender(
+			view([VALID, information, { code: "DMARC_FAIL", severity: "ack" }, advisory]),
+		);
+		expect(screen.getByText("2 flags require acknowledgement.")).toBeDefined();
+		const rows = within(screen.getByRole("list", { name: "Flags" })).getAllByRole("listitem");
+		expect(rows.map((row) => row.getAttribute("data-flag-code"))).toEqual([
+			"NEW_RECIPIENT",
+			"TOOL_CONTEXT_USED",
+			"DMARC_FAIL",
+			"SUSPECTED_INSTRUCTIONS",
+		]);
+
+		rendered.rerender(view([information, advisory]));
+		expect(screen.queryByText(/flags? requires? acknowledgement/)).toBeNull();
+		rendered.rerender(view([VALID]));
+		expect(screen.queryByText(/flags? requires? acknowledgement/)).toBeNull();
+	});
+
 	const invalidInputs: ReadonlyArray<readonly [string, unknown]> = [
 		["null", null],
 		["undefined", undefined],

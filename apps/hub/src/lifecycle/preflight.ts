@@ -5,6 +5,7 @@ export type StartupRefusalCode =
 	| "LAUNCH_FLAGS"
 	| "KEY_SOURCE_POSTPONED"
 	| "UNICODE_VERSION"
+	| "NATIVE_BINDING_MISSING"
 	| "DATA_DIR_INVALID"
 	| "DATA_DIR_SYNCED"
 	| "DATA_DIR_OWNERSHIP"
@@ -25,6 +26,11 @@ export interface LaunchInput {
 	/** The arguments after the entry script. */
 	readonly argv: readonly string[];
 	readonly execArgv: readonly string[];
+	/**
+	 * `process.channel !== undefined`: Node removes the variables that open an IPC channel before
+	 * user code runs, and a closed channel is null.
+	 */
+	readonly ipc: boolean;
 	/** `process.versions.unicode`. */
 	readonly unicodeVersion: string | undefined;
 	/** `globalThis.Temporal`. */
@@ -43,6 +49,7 @@ const FLAG_VARIABLES = [
 	"NODE_OPTIONS",
 	"NODE_PATH",
 	"NODE_PRESERVE_SYMLINKS",
+	"NODE_PRESERVE_SYMLINKS_MAIN",
 	"NODE_COMPILE_CACHE",
 	"NODE_TLS_REJECT_UNAUTHORIZED",
 	"NODE_EXTRA_CA_CERTS",
@@ -57,17 +64,19 @@ const FLAG_VARIABLES = [
 const POSTPONED_KEY_SOURCES = ["DRAFTYAK_MASTER_KEY", "CREDENTIALS_DIRECTORY"] as const;
 
 /**
- * Refuses unexpected arguments, flags, key sources or Unicode; missing Temporal only warns. The
- * environment is always the live `process.env`: a copy would hold every value and, on Windows,
- * miss a name in another letter case that Node still applies.
+ * Refuses unexpected arguments, flags, key sources or Unicode and any Node IPC channel; missing
+ * Temporal only warns. The environment is always the live `process.env`: a copy would hold every
+ * value and, on Windows, miss a name in another letter case that Node still applies.
  */
 export function checkLaunch(input: LaunchInput): LaunchCheck {
-	const { argv, execArgv, unicodeVersion, temporal } = input;
+	const { argv, execArgv, ipc, unicodeVersion, temporal } = input;
 	const env = process.env;
 	if (argv.length !== 0) throw new StartupRefusal("LAUNCH_ARGUMENTS");
+	// A cluster worker always has a channel: its primary would open the hub's listeners.
 	if (
 		execArgv.length !== 1 ||
 		execArgv[0] !== "--disable-sigusr1" ||
+		ipc !== false ||
 		FLAG_VARIABLES.some((name) => name in env)
 	)
 		throw new StartupRefusal("LAUNCH_FLAGS");

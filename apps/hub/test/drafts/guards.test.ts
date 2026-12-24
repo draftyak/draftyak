@@ -53,6 +53,14 @@ function editLock(f: RevisionFixture, id: string, edit: (payload: LockPayload) =
 		tx.run("UPDATE native_draft_locks SET payload=? WHERE id=?", [canonicalize(payload), id]);
 	});
 }
+const stored = (f: RevisionFixture) =>
+	f.store.read((db) => ({
+		locks: db.all("SELECT * FROM native_draft_locks"),
+		headers: db.all("SELECT * FROM native_drafts"),
+		revisions: db.all("SELECT * FROM native_draft_revisions"),
+		events: db.all("SELECT * FROM audit_events"),
+		head: db.all("SELECT * FROM audit_meta"),
+	}));
 const activeLocks = (f: RevisionFixture, draftId: string): number =>
 	f.store
 		.read((db) =>
@@ -227,6 +235,63 @@ describe("native draft guards each refuse on their own", () => {
 			),
 		).toThrow(refused);
 		expect(activeLocks(f, input.draftId)).toBe(1);
+	});
+	it("refuses a prepared clear while its lock row is still active", async () => {
+		const f = await fixture(),
+			input = f.make(),
+			bound = f.bind(input),
+			one = f.snapshot(f.create(input));
+		f.store.write((tx) => f.freeze.freezeInTransaction(tx, bound, 1, one));
+		const live = lockRow(f, one.outbox).id,
+			before = stored(f);
+		let prepared = false;
+		expect(() =>
+			f.store.write((tx) => {
+				const operation = f.revisions.prepareLockInTransaction(tx, bound, 1, live, null);
+				prepared = true;
+				return f.revisions.setPreparedLockInTransaction(tx, operation);
+			}),
+		).toThrow(refused);
+		expect(prepared).toBe(true);
+		expect(stored(f)).toEqual(before);
+		expect(f.revisions.current(bound).lockId).toBe(live);
+		expect(activeLocks(f, input.draftId)).toBe(1);
+		expect(() =>
+			f.store.write((tx) =>
+				f.freeze.freezeInTransaction(tx, bound, 1, { ...one, outbox: newId() }),
+			),
+		).toThrow(refused);
+		f.store.write((tx) => f.freeze.releaseInTransaction(tx, bound, one.outbox));
+		expect(statusOf(f, live)).toBe("released");
+		expect(f.revisions.current(bound).lockId).toBeNull();
+		f.store.read((db) => f.audit.verify(db));
+	});
+	it("refuses a prepared clear carried across a consume of the same lock", async () => {
+		const f = await fixture(),
+			input = f.make(),
+			bound = f.bind(input),
+			one = f.snapshot(f.create(input)),
+			proof = f.store.write((tx) => f.freeze.freezeInTransaction(tx, bound, 1, one)),
+			live = lockRow(f, one.outbox).id,
+			before = stored(f);
+		let consumed = false;
+		expect(() =>
+			f.store.write((tx) => {
+				const operation = f.revisions.prepareLockInTransaction(tx, bound, 1, live, null);
+				f.freeze.consumeInTransaction(tx, proof);
+				consumed = true;
+				return f.revisions.setPreparedLockInTransaction(tx, operation);
+			}),
+		).toThrow(refused);
+		expect(consumed).toBe(true);
+		expect(stored(f)).toEqual(before);
+		expect(statusOf(f, live)).toBe("active");
+		f.store.write((tx) =>
+			f.freeze.consumeInTransaction(tx, f.freeze.proofInTransaction(tx, bound, one.outbox)),
+		);
+		expect(statusOf(f, live)).toBe("consumed");
+		expect(f.revisions.current(bound).lockId).toBe(live);
+		f.store.read((db) => f.audit.verify(db));
 	});
 	it.each(["schedule", "footer"] as const)(
 		"refuses a keyless edit of the frozen %s",
@@ -538,23 +603,15 @@ describe("native draft guards each refuse on their own", () => {
 			other = f.make(),
 			otherSnapshot = f.snapshot(f.create(other));
 		f.store.write((tx) => f.freeze.freezeInTransaction(tx, f.bind(other), 1, otherSnapshot));
-		const stored = () =>
-			f.store.read((db) => ({
-				locks: db.all("SELECT * FROM native_draft_locks"),
-				headers: db.all("SELECT * FROM native_drafts"),
-				revisions: db.all("SELECT * FROM native_draft_revisions"),
-				events: db.all("SELECT * FROM audit_events"),
-				head: db.all("SELECT * FROM audit_meta"),
-			}));
 		const refuseBind = (lockId: string) => {
-			const before = stored();
+			const before = stored(f);
 			expect(() =>
 				f.store.write((tx) => {
 					const operation = f.revisions.prepareLockInTransaction(tx, bound, 1, null, lockId);
 					return f.revisions.setPreparedLockInTransaction(tx, operation);
 				}),
 			).toThrow(refused);
-			expect(stored()).toEqual(before);
+			expect(stored(f)).toEqual(before);
 		};
 		expect(Reflect.get(f.revisions, "setLockInTransaction")).toBeUndefined();
 		refuseBind(newId());
@@ -580,14 +637,14 @@ describe("native draft guards each refuse on their own", () => {
 			proof = f.store.write((tx) => f.freeze.freezeInTransaction(tx, bound, 1, next));
 		f.store.write((tx) => f.freeze.consumeInTransaction(tx, proof));
 		const consumed = lockRow(f, next.outbox).id;
-		const before = stored();
+		const before = stored(f);
 		expect(() =>
 			f.store.write((tx) => f.revisions.prepareLockInTransaction(tx, bound, 1, consumed, null)),
 		).toThrow(refused);
 		expect(() =>
 			f.store.write((tx) => f.freeze.releaseInTransaction(tx, bound, next.outbox)),
 		).toThrow(refused);
-		expect(stored()).toEqual(before);
+		expect(stored(f)).toEqual(before);
 		expect(statusOf(f, consumed)).toBe("consumed");
 		expect(f.revisions.current(bound).lockId).toBe(consumed);
 		f.store.read((db) => f.audit.verify(db));
