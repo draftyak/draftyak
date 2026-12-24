@@ -75,6 +75,22 @@ afterEach(async () => {
 const start = () => screen.getByLabelText<HTMLInputElement>("Working hours start");
 const save = () => screen.getByRole("button", { name: "Use these settings" });
 const status = (text: string) => screen.getByText(text);
+const from = (time: string) => ({
+	...defaults,
+	workingHours: { ...defaults.workingHours, start: time },
+});
+const NOT_SAVED = "Your last settings weren't saved. Check them and use them again.";
+const UNCONFIRMED = "Your settings may not have been saved. What you typed is kept.";
+const type = (value: string) => fireEvent.change(start(), { target: { value } });
+async function press(button: HTMLElement): Promise<void> {
+	button.focus();
+	fireEvent.click(button);
+	await settle();
+}
+async function trySaving(value: string): Promise<void> {
+	type(value);
+	await press(save());
+}
 function refetch(): void {
 	act(() => void controller.refetch(new AbortController().signal).catch(() => {}));
 }
@@ -169,26 +185,98 @@ describe("settings view", () => {
 		expect(start().disabled).toBe(false);
 	});
 
-	it("offers a new load when the settings can't be loaded or saved", async () => {
+	it("offers a new load when the settings can't be loaded", async () => {
 		await last("GET").answer({ code: "UNAVAILABLE", detail: "DYTEST private" }, 503);
-		const reload = async () => {
-			expect(screen.getByRole("alert").textContent).toBe("Settings unavailable");
-			expect(document.body.textContent).not.toContain("DYTEST");
-			const retry = screen.getByRole("button", { name: "Retry settings" });
-			retry.focus();
-			fireEvent.click(retry);
-			await settle();
-			expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Settings" }));
-			await last("GET").answer(defaults);
-		};
-		await reload();
-		fireEvent.change(start(), { target: { value: "08:30" } });
-		start().focus();
-		fireEvent.keyDown(start(), { key: "Enter" });
-		await settle();
-		await last("PUT").answer({ code: "UNAVAILABLE", detail: "DYTEST private" }, 503);
+		expect(screen.getByRole("alert").textContent).toBe("Settings unavailable");
+		expect(document.body.textContent).not.toContain("DYTEST");
+		await press(screen.getByRole("button", { name: "Retry settings" }));
 		expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Settings" }));
-		await reload();
+		await last("GET").answer(defaults);
+		expect(start().value).toBe("09:00");
+	});
+
+	it("says that settings are saved until the owner types again", async () => {
+		await last("GET").answer(defaults);
+		await trySaving("08:30");
+		await last("PUT").answer(from("08:30"));
+		status("Settings saved.");
+		refetch();
+		await settle();
+		await last("GET").answer(from("08:30"));
+		status("Settings saved.");
+		type("07:00");
+		expect(screen.queryByText("Settings saved.")).toBeNull();
+	});
+
+	it("doesn't call what another window saved its own save", async () => {
+		await last("GET").answer(defaults);
+		await trySaving("08:30");
+		await last("PUT").answer(from("08:30"));
+		refetch();
+		await settle();
+		await last("GET").answer(from("10:00"));
+		expect(start().value).toBe("10:00");
+		expect(screen.queryByText("Settings saved.")).toBeNull();
+	});
+
+	it("keeps what was typed when the hub refuses a later save", async () => {
+		await last("GET").answer(defaults);
+		await trySaving("08:30");
+		await last("PUT").answer(from("08:30"));
+		await trySaving("07:00");
+		await last("PUT").answer({ code: "UNAVAILABLE", detail: "DYTEST private" }, 503);
+		expect(screen.getByRole("alert").textContent).toBe(UNCONFIRMED);
+		expect(document.body.textContent).not.toContain("DYTEST");
+		expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Settings" }));
+		await press(screen.getByRole("button", { name: "Check the saved settings" }));
+		await last("GET").answer(from("08:30"));
+		expect(status(NOT_SAVED).getAttribute("role")).toBe("status");
+		expect(screen.queryByText("Settings saved.")).toBeNull();
+		expect(start().value).toBe("07:00");
+		await press(save());
+		await last("PUT").answer(from("07:00"));
+		status("Settings saved.");
+		expect(start().value).toBe("07:00");
+		expect(exchanges.map(({ method }) => method)).toEqual(["GET", "PUT", "PUT", "GET", "PUT"]);
+	});
+
+	it("keeps what was typed when a refresh waits for the refused save", async () => {
+		await last("GET").answer(defaults);
+		await trySaving("08:30");
+		await last("PUT").answer(from("08:30"));
+		await trySaving("07:00");
+		refetch();
+		await last("PUT").answer({ code: "UNAVAILABLE" }, 503);
+		await last("GET").answer({ code: "UNAVAILABLE" }, 503);
+		expect(screen.getByRole("alert").textContent).toBe(UNCONFIRMED);
+		refetch();
+		await settle();
+		await last("GET").answer(from("08:30"));
+		status(NOT_SAVED);
+		expect(screen.queryByText("Settings saved.")).toBeNull();
+		expect(start().value).toBe("07:00");
+	});
+
+	it("finds a save whose answer was lost", async () => {
+		await last("GET").answer(defaults);
+		await trySaving("08:30");
+		await last("PUT").answer({ code: "UNAVAILABLE" }, 503);
+		await press(screen.getByRole("button", { name: "Check the saved settings" }));
+		await last("GET").answer(from("08:30"));
+		status("Settings saved.");
+		expect(start().value).toBe("08:30");
+	});
+
+	it("drops what wasn't saved when the owner goes back to the settings in force", async () => {
+		await last("GET").answer(defaults);
+		await trySaving("08:30");
+		refetch();
+		await last("PUT").answer({ code: "UNAVAILABLE" }, 503);
+		await last("GET").answer(defaults);
+		status(NOT_SAVED);
+		await trySaving("09:00");
+		await last("GET").answer(defaults);
+		expect(screen.queryByText(NOT_SAVED)).toBeNull();
 		expect(start().value).toBe("09:00");
 	});
 

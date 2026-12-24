@@ -553,6 +553,58 @@ describe("owner settings controller", () => {
 		expect(input.gets).toHaveLength(2);
 	});
 
+	it.each(["at once", "after a waiting refresh"])(
+		"keeps a refused later save beside the settings in force %s",
+		async (moment) => {
+			const input = fixture();
+			const load = input.controller.load();
+			input.gets[0]?.result.resolve(value());
+			await load;
+			ready(input.controller).editor.onEdit(value("Europe/London"));
+			input.puts[0]?.result.resolve(value("Europe/London"));
+			await checkpoint();
+			expect(ready(input.controller).saved).toBe(true);
+			const attempted = value("Europe/Berlin");
+			ready(input.controller).editor.onEdit(attempted);
+			expect(ready(input.controller).unsaved).toBeUndefined();
+			if (moment !== "at once")
+				void input.controller.refetch(new AbortController().signal).catch(() => {});
+			input.puts[1]?.result.reject(new Error("DYTEST refused"));
+			await checkpoint();
+			if (moment === "at once") {
+				const error = failed(input.controller);
+				expect(error.unconfirmed).toBe(true);
+				void error.retry();
+			}
+			input.gets[1]?.result.resolve(value("Europe/London"));
+			await checkpoint();
+			const kept = ready(input.controller);
+			expect(kept.unsaved).toEqual(attempted);
+			expect(kept.editor.value).toEqual(value("Europe/London"));
+			expect(kept.saved).toBeUndefined();
+			expect(kept.submissionVersion).toBe(1);
+			kept.editor.onEdit(attempted);
+			expect(input.puts[2]?.input).toEqual(attempted);
+		},
+	);
+
+	it("counts a save as arrived when the next read finds its settings", async () => {
+		const input = fixture();
+		const load = input.controller.load();
+		input.gets[0]?.result.reject(absent());
+		await load;
+		setup(input.controller).editor.onEdit(value("Europe/London"));
+		input.puts[0]?.result.reject(new Error("DYTEST lost answer"));
+		await checkpoint();
+		void failed(input.controller).retry();
+		input.gets[1]?.result.resolve(value("Europe/London"));
+		await checkpoint();
+		const arrived = ready(input.controller);
+		expect(arrived.saved).toBe(true);
+		expect(arrived.unsaved).toBeUndefined();
+		expect(arrived.submissionVersion).toBe(1);
+	});
+
 	it("a loading observer can close before a new client call without stranding its reserved join", async () => {
 		const input = fixture();
 		const first = input.controller.load();

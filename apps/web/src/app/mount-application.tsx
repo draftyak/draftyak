@@ -47,8 +47,8 @@ export function mountApplication(
 	let closing: Promise<void> | undefined;
 
 	async function refetch(signal: AbortSignal): Promise<void> {
-		// The controllers hold only one more request in reserve, so the first load ends first.
-		await firstLoad;
+		// The controllers hold only one more request in reserve, so the page's own load ends first.
+		await ownLoad;
 		signal.throwIfAborted();
 		const outcomes = await Promise.allSettled([
 			controller.refetch(signal),
@@ -58,11 +58,11 @@ export function mountApplication(
 			throw new Error("Application refresh unavailable");
 	}
 
-	async function retry(): Promise<void> {
+	function retry(): Promise<void> {
 		session.retry();
-		await firstLoad;
 		// Each part keeps its own failure; the page only needs to know that the attempt is over.
-		await controller.refetch(new AbortController().signal).catch(() => {});
+		ownLoad = ownLoad.then(() => controller.refetch(new AbortController().signal)).catch(() => {});
+		return ownLoad;
 	}
 
 	function onRefresh(refetch: Refetch): () => void {
@@ -109,7 +109,7 @@ export function mountApplication(
 			/>
 		</StrictMode>,
 	);
-	const firstLoad = controller.start();
+	let ownLoad = controller.start();
 	session.start();
 	return Object.freeze({ close });
 }

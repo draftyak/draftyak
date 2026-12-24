@@ -30,6 +30,10 @@ input:where([type="checkbox"], [type="radio"]) {
 	min-inline-size: 0;
 }
 
+.application[hidden] {
+	display: none;
+}
+
 .application:focus {
 	outline: none;
 }

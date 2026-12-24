@@ -71,8 +71,8 @@ function recordingHub(): Hub {
 		expect(url.origin).toBe(origin);
 		const target = url.pathname + url.search;
 		hub.requests.push(`${request.method} ${target}`);
-		if (hub.mode === "unreachable") throw new Error("DYTEST private transport detail");
 		if (hub.mode === "silent") await new Promise<void>((resolve) => waiting.push(resolve));
+		if (hub.mode === "unreachable") throw new Error("DYTEST private transport detail");
 		if (hub.mode === "failing") return json({ code: "UNAVAILABLE" }, 503);
 		if (request.method === "PUT") {
 			hub.settings = OwnerSettings.parse(await request.json());
@@ -117,6 +117,8 @@ function recordingHub(): Hub {
 			},
 			async close() {
 				closes += 1;
+				// The platform still sees every abort.
+				expect(hub.streams.every(({ signal }) => signal.aborted)).toBe(true);
 			},
 		},
 	};
@@ -170,6 +172,14 @@ function stream(hub: Hub, index = 0): Stream {
 
 const view = (name: string) =>
 	within(screen.getByRole("navigation", { name: "Primary views" })).getByRole("button", { name });
+const marked = () =>
+	screen.getAllByRole("button").find((button) => button.getAttribute("aria-current") === "page")
+		?.textContent;
+
+async function visit(name: string): Promise<void> {
+	fireEvent.click(view(name));
+	await settle();
+}
 
 beforeEach(() => vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true));
 afterEach(async () => {
@@ -240,6 +250,33 @@ describe("mounted application", () => {
 		]);
 		expect(screen.getByText("Settings saved.")).toBeTruthy();
 		expect(screen.getByLabelText<HTMLInputElement>("Working hours start").value).toBe("08:30");
+	});
+
+	it("says once that settings were saved and keeps the ones that weren't over a visit elsewhere", async () => {
+		const hub = recordingHub();
+		await open(hub, "#/settings");
+		const start = () => screen.getByLabelText<HTMLInputElement>("Working hours start");
+		const save = async (time: string) => {
+			fireEvent.change(start(), { target: { value: time } });
+			fireEvent.click(screen.getByRole("button", { name: "Use these settings" }));
+			await settle();
+		};
+		await save("08:30");
+		expect(screen.getByText("Settings saved.")).toBeTruthy();
+		await visit("Inbox");
+		await visit("Settings");
+		expect(screen.queryByText("Settings saved.")).toBeNull();
+		hub.mode = "failing";
+		await save("07:00");
+		hub.mode = "answer";
+		await visit("Inbox");
+		await visit("Settings");
+		fireEvent.click(screen.getByRole("button", { name: "Check the saved settings" }));
+		await settle();
+		expect(screen.queryByText("Settings saved.")).toBeNull();
+		expect(screen.getByText(/^Your last settings weren't saved\./)).toBeTruthy();
+		expect(start().value).toBe("07:00");
+		expect(hub.settings.workingHours.start).toBe("08:30");
 	});
 
 	it("reloads the shown data once for one event", async () => {
@@ -384,6 +421,14 @@ describe("closing the application", () => {
 		expect(window.history.pushState).toBe(pushState);
 	});
 
+	it("still writes a corrected address when it closes at once", async () => {
+		window.location.hash = "#/admin";
+		const hub = recordingHub();
+		const application = mount(hub.platform, endStreams(hub));
+		act(() => void application.close());
+		expect(window.location.hash).toBe("#/inbox");
+	});
+
 	it("reports a platform that can't close without its reason", async () => {
 		const hub = recordingHub();
 		const application = await open(hub);
@@ -437,10 +482,66 @@ describe("a hub that can't be reached", () => {
 		hub.mode = "answer";
 		hub.release();
 		await settle();
+		expect(hub.requests).toHaveLength(4);
 		expect(screen.queryByText(UNREACHABLE)).toBeNull();
 		expect(screen.getByLabelText("Owner time zone")).toBeTruthy();
 		expect(screen.getByRole("list", { name: "Accounts on this page" })).toBeTruthy();
 		// The focused button is gone, so the focus moves to what replaced it.
 		expect(document.activeElement).toBe(document.querySelector(".application"));
+	});
+
+	it.each(["was never there", "is lost during the first load"])(
+		"keeps the address and the marked view together when the hub %s",
+		async (outage) => {
+			const hub = recordingHub();
+			hub.mode = "silent";
+			window.location.hash = "";
+			mount(
+				outage === "was never there" ? createUnavailableSpaPlatform() : hub.platform,
+				endStreams(hub),
+			);
+			await settle();
+			// This navigation still waits for its view when the requests fail.
+			fireEvent.click(view("Review"));
+			hub.mode = "unreachable";
+			hub.release();
+			await settle();
+			for (const name of ["Settings", "Review", "Inbox", "Settings"]) {
+				await visit(name);
+				expect([marked(), window.location.hash]).toEqual([name, `#/${name.toLowerCase()}`]);
+			}
+			act(() => window.history.back());
+			await waitFor(() => expect(marked()).toBe("Inbox"));
+			expect(window.location.hash).toBe("#/inbox");
+			expect(screen.getAllByRole("alert").map(({ textContent }) => textContent)).toEqual([
+				UNREACHABLE,
+			]);
+		},
+	);
+
+	it("lets a refresh wait for the reload that a press started", async () => {
+		const hub = recordingHub();
+		hub.mode = "silent";
+		let refuse = true;
+		mount(
+			{
+				...hub.platform,
+				async fetch(request) {
+					if (refuse && request.url.endsWith(SETTINGS)) throw new Error("DYTEST no hub");
+					return hub.platform.fetch(request);
+				},
+			},
+			endStreams(hub),
+		);
+		await settle();
+		refuse = false;
+		fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+		act(() => stream(hub).send({ type: "ready", cursor: "DYTEST-1" }));
+		await settle();
+		hub.mode = "answer";
+		hub.release();
+		await waitFor(() => expect(screen.getByText("Live updates current.")).toBeTruthy());
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(screen.getByRole("list", { name: "Accounts on this page" })).toBeTruthy();
 	});
 });

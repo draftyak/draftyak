@@ -16,5 +16,10 @@ test("the shipped page says calmly that it has no hub", async ({ page }) => {
 	await expect(settings).toHaveAttribute("aria-current", "page");
 	await expect(page).toHaveURL(/\/#\/settings$/u);
 	await expect(alert).toHaveText(message);
+	await page.goBack();
+	await expect(page).toHaveURL(/\/#\/inbox$/u);
+	const inbox = page.getByRole("button", { name: "Inbox", exact: true });
+	await expect(inbox).toHaveAttribute("aria-current", "page");
+	await expect(alert).toHaveText(message);
 	await expect(page.locator("body")).not.toContainText("HUB_UNAVAILABLE");
 });
