@@ -16,6 +16,8 @@ const plan = JSON.parse(readFileSync(path.join(data, "plan.json"), "utf8"));
 const { receiveSidecarInput } = await import(pathToFileURL(plan.reader).href);
 
 const note = (entry) => appendFileSync(journal, `${JSON.stringify(entry)}\n`);
+// As the hub does while it opens its store: no timer, no read and no exit in the meantime.
+const block = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 function earlierRuns() {
 	try {
@@ -112,8 +114,13 @@ note({
 	secret: bootstrapSecret.toString("hex"),
 });
 
-if (run === "refuse-key") await fail("DYTEST_KEY_REFUSED");
 if (extras.includes("child")) await startCompanion();
+const opening = '{"opening":true}';
+if (run !== "never-opens" && run !== "no-opening") await send(opening);
+if (run === "opening-twice") await send(opening);
+if (run === "refuse-key") await fail("DYTEST_KEY_REFUSED");
+if (run === "opens-slowly") block(plan.opensFor);
+if (run === "opens-forever") block();
 if (run === "partial-frame") {
 	await send('{"ready":tr', 60);
 	process.exit(0);
@@ -121,7 +128,7 @@ if (run === "partial-frame") {
 if (run === "oversized-frame") await send("", 4097);
 if (run === "console-line")
 	await new Promise((resolve) => process.stdout.write("hello\n", resolve));
-if (run !== "never-ready") {
+if (run !== "never-opens") {
 	const { hid, ...tlsIdentity } = identity();
 	const hubId = `DYK-${hid.slice(0, 16).toUpperCase().match(/.{4}/g).join("-")}`;
 	const l2Port = run === "deaf" ? await unusedPort() : await listen(tlsIdentity);
@@ -130,9 +137,10 @@ if (run !== "never-ready") {
 	await send(ready);
 	if (extras.includes("awake")) await send('{"keepAwake":1800000000000}');
 	if (run === "ready-twice") await send(ready);
+	if (run === "opening-late") await send(opening);
 }
 if (run === "crash") setTimeout(() => process.kill(process.pid, "SIGKILL"), 50);
-if (run === "hang") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+if (run === "hang") block();
 
 for (;;) {
 	const control = await input.nextControl();

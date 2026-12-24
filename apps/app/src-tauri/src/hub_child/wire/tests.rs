@@ -81,6 +81,13 @@ fn reads_the_port_and_the_key_hash_of_a_ready_hub() {
     );
 }
 
+// The hub's own test writes exactly this text too.
+#[test]
+fn reads_that_the_hub_opens_its_store() {
+    let frame = read(r#"{"opening":true}"#).expect("the hub's own frame");
+    assert_eq!(frame, HubFrame::Opening);
+}
+
 #[test]
 fn reads_keep_awake_and_its_release() {
     for (payload, until) in [
@@ -146,6 +153,15 @@ fn refuses_every_other_frame() {
         r#"{"keepAwake":null,"until":1}"#,
         r#"{"keepAwake":null}{"keepAwake":null}"#,
         r#"{"keepawake":null}"#,
+        r#"{"opening":false}"#,
+        r#"{"opening":null}"#,
+        r#"{"opening":1}"#,
+        r#"{"opening":[true]}"#,
+        r#"{"opening":true,"opening":true}"#,
+        r#"{"opening":true,"ready":true}"#,
+        r#"{"opening":true,"keepAwake":null}"#,
+        r#"{"Opening":true}"#,
+        "[true]",
         r#"{"v":1,"type":"stopped"}"#,
         r#"{"shutdown":true}"#,
         "a console line\n",

@@ -8,7 +8,7 @@ use std::ffi::{c_int, c_void};
 use std::fs::{self, File, OpenOptions};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -278,6 +278,16 @@ fn actual_acl_removal_is_accepted_without_changing_owner_or_mode() {
         Ok(()),
         "actual NoACL fixture must be supported"
     );
+}
+
+#[test]
+fn files_and_folders_that_never_had_a_list_are_accepted() {
+    let tree = TemporaryTree::new();
+    assert_eq!(verify(&tree.file()), Ok(()), "a new file has no list");
+    for path in [tree.root.as_path(), Path::new("/")] {
+        let folder = must(File::open(path), "fixture folder unavailable");
+        assert_eq!(verify(&folder), Ok(()), "a folder without a list");
+    }
 }
 
 #[test]

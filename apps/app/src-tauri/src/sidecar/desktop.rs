@@ -1,7 +1,8 @@
 //! Ties the bundled hub to the app: one hub at most, and a quit waits for its drain.
 
+use std::io;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::thread;
+use std::thread::{self, JoinHandle};
 
 use tauri::{AppHandle, Manager, RESTART_EXIT_CODE, RunEvent, Runtime};
 
@@ -17,7 +18,8 @@ enum State {
     #[default]
     Off,
     On(HubSupervisor),
-    Draining,
+    /// The thread that waits for the hub and then ends the app.
+    Draining(JoinHandle<()>),
 }
 
 impl Hub {
@@ -40,7 +42,7 @@ pub fn start<R: Runtime>(
         State::Off => {}
         // This one gave up earlier.
         State::On(supervisor) if !supervisor.is_active() => {}
-        State::On(_) | State::Draining => return Err("SIDECAR_ALREADY_RUNNING"),
+        State::On(_) | State::Draining(_) => return Err("SIDECAR_ALREADY_RUNNING"),
     }
     let data = native_profile::desktop::data_directory(app).ok_or("SIDECAR_PROFILE_UNAVAILABLE")?;
     let resources = app
@@ -79,20 +81,35 @@ pub(crate) fn on_event<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
         } if *code != RESTART_EXIT_CODE => {
             let hub = app.state::<Hub>();
             let mut state = hub.lock();
-            match std::mem::replace(&mut *state, State::Draining) {
-                State::Off => *state = State::Off,
-                State::Draining => api.prevent_exit(),
+            match std::mem::take(&mut *state) {
+                State::Off => {}
+                State::Draining(worker) => {
+                    api.prevent_exit();
+                    *state = State::Draining(worker);
+                }
                 State::On(supervisor) => {
                     api.prevent_exit();
-                    drop(state);
-                    drain(app, supervisor, *code);
+                    if let Ok(worker) = drain(app, supervisor, *code) {
+                        *state = State::Draining(worker);
+                    } else {
+                        // The supervisor is gone with the thread, and that ended the hub.
+                        drop(state);
+                        app.exit(*code);
+                    }
                 }
             }
         }
+        // The app doesn't outlive this, so it waits here. A session that ends asks nobody first.
         RunEvent::Exit => {
             let state = std::mem::take(&mut *app.state::<Hub>().lock());
-            if let State::On(supervisor) = state {
-                supervisor.stop(Policy::default().stop_within);
+            match state {
+                State::Off => {}
+                State::On(supervisor) => {
+                    supervisor.stop(Policy::default().stop_within);
+                }
+                State::Draining(worker) => {
+                    let _ = worker.join();
+                }
             }
         }
         _ => {}
@@ -100,24 +117,23 @@ pub(crate) fn on_event<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
 }
 
 // Runs beside the event loop, so the windows stay responsive until the app exits.
-fn drain<R: Runtime>(app: &AppHandle<R>, supervisor: HubSupervisor, code: i32) {
+fn drain<R: Runtime>(
+    app: &AppHandle<R>,
+    supervisor: HubSupervisor,
+    code: i32,
+) -> io::Result<JoinHandle<()>> {
     instance::desktop::stop_listening(app);
     let quitting = app.clone();
-    let worker = thread::Builder::new()
+    thread::Builder::new()
         .name("hub-drain".into())
         .spawn(move || {
             supervisor.stop(Policy::default().stop_within);
-            exit(&quitting, code);
-        });
-    // Without the thread its supervisor is gone too, and that ended the hub.
-    if worker.is_err() {
-        exit(app, code);
-    }
-}
-
-fn exit<R: Runtime>(app: &AppHandle<R>, code: i32) {
-    *app.state::<Hub>().lock() = State::Off;
-    app.exit(code);
+            let state = std::mem::take(&mut *quitting.state::<Hub>().lock());
+            // Off when the app is ending already and only waits for this thread.
+            if matches!(state, State::Draining(_)) {
+                quitting.exit(code);
+            }
+        })
 }
 
 #[cfg(all(test, windows, feature = "native-engine-tests"))]

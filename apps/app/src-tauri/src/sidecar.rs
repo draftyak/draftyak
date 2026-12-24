@@ -2,7 +2,8 @@
 //! stops it when the app quits.
 
 use std::io;
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -25,7 +26,8 @@ use policy::Restarts;
 pub struct StartMaterialUnavailable;
 
 /// Supplies the start frame. It is asked again before every start, so a bootstrap secret can be
-/// new each time and no key has to be kept here.
+/// new each time and no key has to be kept here. It may take long, as when the system first has to
+/// ask the user: it has a thread of its own, which no quit waits for.
 pub trait StartMaterial: Send + 'static {
     fn start_frame(&mut self) -> Result<StartFrame, StartMaterialUnavailable>;
 }
@@ -42,6 +44,8 @@ where
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HubStatus {
     Starting,
+    /// The hub opens its store, which can take minutes when that is large.
+    Opening,
     Ready(HubEndpoint),
     /// The hub ended or stopped answering. The next start follows after this wait.
     Restarting {
@@ -76,6 +80,7 @@ pub enum StopOutcome {
 }
 
 enum Signal {
+    Material(Result<StartFrame, StartMaterialUnavailable>),
     Hub { run: u64, event: HubEvent },
     Resumed,
     Stop { by: Instant },
@@ -101,7 +106,7 @@ impl HubSupervisor {
         let (signals, inbox) = mpsc::channel();
         let supervision = Supervision {
             launch,
-            material,
+            requests: serve_material(material, signals.clone())?,
             policy,
             on_change,
             on_keep_awake,
@@ -157,6 +162,28 @@ impl Drop for HubSupervisor {
     }
 }
 
+/// Answers each request with a start frame. Nobody waits for this thread: one that is still reading
+/// when the supervisor has ended drops what it read.
+fn serve_material(
+    mut material: impl StartMaterial,
+    signals: mpsc::Sender<Signal>,
+) -> io::Result<mpsc::Sender<()>> {
+    let (requests, asked) = mpsc::channel();
+    thread::Builder::new()
+        .name("hub-material".into())
+        .spawn(move || {
+            while asked.recv().is_ok() {
+                // Without an answer the supervisor would wait for ever.
+                let frame = catch_unwind(AssertUnwindSafe(|| material.start_frame()))
+                    .unwrap_or(Err(StartMaterialUnavailable));
+                if signals.send(Signal::Material(frame)).is_err() {
+                    return;
+                }
+            }
+        })?;
+    Ok(requests)
+}
+
 enum RunEnd {
     Stop(StopOutcome),
     Failed {
@@ -167,9 +194,9 @@ enum RunEnd {
     GiveUp(HubFailure),
 }
 
-struct Supervision<M, C, K> {
+struct Supervision<C, K> {
     launch: HubLaunch,
-    material: M,
+    requests: mpsc::Sender<()>,
     policy: Policy,
     on_change: C,
     on_keep_awake: K,
@@ -181,9 +208,8 @@ struct Supervision<M, C, K> {
     run: u64,
 }
 
-impl<M, C, K> Supervision<M, C, K>
+impl<C, K> Supervision<C, K>
 where
-    M: StartMaterial,
     C: FnMut(HubStatus),
     K: FnMut(Option<u64>),
 {
@@ -224,13 +250,34 @@ where
 
     fn next_signal(&mut self, until: Instant) -> Option<Signal> {
         let wait = until.saturating_duration_since(Instant::now());
-        match self.inbox.recv_timeout(wait) {
-            Ok(signal) => {
-                self.stop_requested |= matches!(signal, Signal::Stop { .. });
-                Some(signal)
+        // `signals` keeps the channel open, so without a signal the time is up.
+        let signal = self.inbox.recv_timeout(wait).ok()?;
+        self.stop_requested |= matches!(signal, Signal::Stop { .. });
+        Some(signal)
+    }
+
+    /// Waits for the start material, however long that takes, or for a stop.
+    fn start_frame(&mut self) -> Result<StartFrame, RunEnd> {
+        let mut answer = None;
+        if self.requests.send(()).is_err() {
+            answer = Some(Err(StartMaterialUnavailable));
+        }
+        loop {
+            // Behind the answer only what is queued already, so that no hub starts after a stop.
+            let signal = if answer.is_none() {
+                self.inbox.recv().ok()
+            } else {
+                self.inbox.try_recv().ok()
+            };
+            match signal {
+                Some(Signal::Material(material)) => answer = Some(material),
+                Some(Signal::Stop { .. }) => return Err(RunEnd::Stop(StopOutcome::NotRunning)),
+                Some(Signal::Hub { .. } | Signal::Resumed) => {}
+                None => {
+                    let material = answer.and_then(Result::ok);
+                    return material.ok_or(RunEnd::GiveUp(HubFailure::StartMaterial));
+                }
             }
-            // `signals` keeps the channel open.
-            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => None,
         }
     }
 
@@ -241,8 +288,9 @@ where
 
     fn run_once(&mut self) -> RunEnd {
         (self.on_change)(HubStatus::Starting);
-        let Ok(start) = self.material.start_frame() else {
-            return RunEnd::GiveUp(HubFailure::StartMaterial);
+        let start = match self.start_frame() {
+            Ok(start) => start,
+            Err(end) => return end,
         };
         self.run += 1;
         let run = self.run;
@@ -278,42 +326,53 @@ where
     }
 
     fn watch(&mut self, hub: &mut HubProcess, ready_since: &mut Option<Instant>) -> Watched {
-        let mut port = None;
-        let mut misses = 0;
-        let mut next_check = Instant::now() + self.policy.ready_within;
+        let mut phase = Phase::Starting;
+        let mut next_check = Instant::now() + self.policy.start_within;
         loop {
             match self.next_signal(next_check) {
                 Some(Signal::Stop { by }) => return Watched::Stop { by },
                 Some(Signal::Resumed) => hub.send(ControlFrame::Resumed),
+                Some(Signal::Material(_)) => {}
                 Some(Signal::Hub { run, .. }) if run != self.run => {}
-                Some(Signal::Hub { event, .. }) => match event {
-                    HubEvent::Frame(HubFrame::KeepAwake(until)) => self.keep_awake(until),
-                    HubEvent::Frame(HubFrame::Ready(endpoint)) if port.is_none() => {
-                        port = Some(endpoint.port);
+                Some(Signal::Hub { event, .. }) => match (event, &phase) {
+                    (HubEvent::Frame(HubFrame::KeepAwake(until)), _) => self.keep_awake(until),
+                    (HubEvent::Frame(HubFrame::Opening), Phase::Starting) => {
+                        let within = self.policy.opens_within(self.launch.store_bytes());
+                        let by = Instant::now() + within;
+                        phase = Phase::Opening { by };
+                        next_check = by.min(Instant::now() + self.policy.health_every);
+                        (self.on_change)(HubStatus::Opening);
+                    }
+                    (HubEvent::Frame(HubFrame::Ready(endpoint)), Phase::Opening { .. }) => {
+                        let port = endpoint.port;
+                        phase = Phase::Ready { port, misses: 0 };
                         *ready_since = Some(Instant::now());
                         next_check = Instant::now() + self.policy.health_every;
                         (self.on_change)(HubStatus::Ready(endpoint));
                     }
-                    HubEvent::Frame(HubFrame::Ready(_)) | HubEvent::Lost => {
-                        return Watched::Failed;
-                    }
+                    // Its output is closed, or the frame has no place here.
+                    _ => return Watched::Failed,
                 },
                 None => {
-                    let Some(port) = port else {
-                        return Watched::Failed;
-                    };
                     if !matches!(hub.poll_exit(), Ok(None)) {
                         return Watched::Failed;
                     }
-                    if health::answers(port, self.policy.health_timeout) {
-                        misses = 0;
-                    } else {
-                        misses += 1;
-                        if misses >= self.policy.health_misses {
-                            return Watched::Failed;
+                    let goes_on = match &mut phase {
+                        Phase::Starting => false,
+                        Phase::Opening { by } => Instant::now() < *by,
+                        Phase::Ready { port, misses } => {
+                            let answers = health::answers(*port, self.policy.health_timeout);
+                            *misses = if answers { 0 } else { *misses + 1 };
+                            *misses < self.policy.health_misses
                         }
+                    };
+                    if !goes_on {
+                        return Watched::Failed;
                     }
                     next_check = Instant::now() + self.policy.health_every;
+                    if let Phase::Opening { by } = phase {
+                        next_check = next_check.min(by);
+                    }
                 }
             }
         }
@@ -339,6 +398,12 @@ where
             }
         }
     }
+}
+
+enum Phase {
+    Starting,
+    Opening { by: Instant },
+    Ready { port: u16, misses: u32 },
 }
 
 enum Watched {

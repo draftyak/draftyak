@@ -102,10 +102,11 @@ function nativeBinding(entryFolder: string): string {
 
 /**
  * The hub as the desktop app runs it. The first frame on stdin unlocks it, or first makes it from a
- * backup file, and one ready frame on stdout announces it. A shutdown frame, a closed stdin, a signal
- * and every failure end it the same way: through its input and the one binding that stops the
- * lifecycle and exits. A failure leaves one fixed code on stderr, and so does a recovery code that an
- * owner's hub went on without. Settles once the exit was requested.
+ * backup file. On stdout an opening frame comes before it restores or opens its store, and a ready
+ * frame announces it. A shutdown frame, a closed stdin, a signal and every failure end it the same
+ * way: through its input and the one binding that stops the lifecycle and exits. A failure leaves
+ * one fixed code on stderr, and so does a recovery code that an owner's hub went on without.
+ * Settles once the exit was requested.
  */
 export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 	const {
@@ -264,6 +265,7 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 		await input.initialReady;
 		const folder = dataFolder(options.env.DRAFTYAK_DATA_DIR);
 		const binding = nativeBinding(options.entryFolder);
+		if (!stopping()) await output.opening();
 		const context = await lifecycle.unlock(() => openDevices(folder, binding));
 		if (context.recoveryCodeIgnored) say("RECOVERY_CODE_IGNORED");
 		await output.ready(context.endpoint);

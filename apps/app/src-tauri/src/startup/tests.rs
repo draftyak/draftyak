@@ -2,7 +2,7 @@ use super::{start, when_ready};
 use crate::{
     autostart::launch::How,
     profile::{ProfileChoice, ProfileName, context::configure_context},
-    shell,
+    shell::{self, OpeningMain},
     window_security::{MAIN_LABEL, prepare_context},
 };
 use std::{cell::Cell, fs, path::PathBuf};
@@ -90,6 +90,35 @@ fn a_started_app_has_opened_its_main_window() {
         [MAIN_LABEL]
     );
     assert!(folder.0.join("webview/main").is_dir());
+}
+
+#[test]
+fn a_main_window_that_is_there_already_is_not_opened_again() {
+    let choice = named("dytest-startup-once");
+    let _folder = ProfileFolder::of(&choice);
+    let started = start_held(mock_builder(), &choice, &choice, How::Normally, |app| {
+        shell::open_main(app.handle()).expect("DYTEST window refused");
+        Ok(true)
+    });
+    let app = started.expect("DYTEST start refused").expect("an app");
+    assert_eq!(app.webview_windows().len(), 1);
+}
+
+#[test]
+fn a_main_window_that_another_thread_is_opening_is_left_to_it() {
+    let choice = named("dytest-startup-opening");
+    let _folder = ProfileFolder::of(&choice);
+    let started = start_held(mock_builder(), &choice, &choice, How::Minimized, |_| {
+        Ok(true)
+    });
+    let app = started.expect("DYTEST start refused").expect("an app");
+    let opening = app.state::<OpeningMain>();
+    let held = opening.0.lock().expect("DYTEST lock refused");
+    shell::open_main_once(app.handle()).expect("DYTEST window refused");
+    assert!(app.webview_windows().is_empty());
+    drop(held);
+    shell::open_main_once(app.handle()).expect("DYTEST window refused");
+    assert_eq!(app.webview_windows().len(), 1);
 }
 
 #[test]

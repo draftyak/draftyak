@@ -34,7 +34,7 @@ impl Installation {
     }
 
     fn launch(&self) -> io::Result<ContainedCommand> {
-        HubLaunch::bundled(&self.0, &self.0, []).map(|launch| launch.0)
+        HubLaunch::bundled(&self.0, &self.0, []).map(|launch| launch.command)
     }
 }
 
@@ -104,7 +104,7 @@ fn a_launch_needs_real_files_and_an_absolute_data_directory() {
     let folder = file.parent().expect("its folder").to_owned();
     let missing = folder.join("DYTEST-missing");
     let start = |node: &Path, entry: &Path, data: &Path| {
-        HubLaunch::new(node, entry, data, []).map(|launch| launch.0)
+        HubLaunch::new(node, entry, data, []).map(|launch| launch.command)
     };
     for (node, entry, data) in [
         (&missing, &file, &folder),
@@ -138,6 +138,17 @@ fn the_bundled_hub_needs_both_of_its_files() {
         let refused = installation.launch().err().expect("refuse the launch");
         assert_eq!(refused.kind(), ErrorKind::NotFound);
         fs::write(&file, "DYTEST").expect("put it back");
+    }
+}
+
+#[test]
+fn the_size_of_the_store_includes_its_log() {
+    let installation = Installation::new();
+    let launch = HubLaunch::bundled(&installation.0, &installation.0, []).expect("a launch");
+    assert_eq!(launch.store_bytes(), 0);
+    for (name, length, total) in [("draftyak.db", 300, 300), ("draftyak.db-wal", 20, 320)] {
+        fs::write(installation.0.join(name), vec![0; length]).expect("write a store file");
+        assert_eq!(launch.store_bytes(), total);
     }
 }
 

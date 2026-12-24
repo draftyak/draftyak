@@ -267,7 +267,7 @@ describe("the built hub as the desktop app runs it", () => {
 		const announced = await first.ready();
 		const second = start({ folder });
 		second.send(initial(key));
-		await second.refused("SESSION_ACTIVE");
+		await second.refusedOpening("SESSION_ACTIVE");
 		await connect(announced);
 		expect(await draftyak(folder, ["status"])).toEqual({ exit: 0, text: RUNNING });
 		first.send(shutdown());
@@ -413,15 +413,6 @@ describe("a refused start", () => {
 			"DATA_DIR_INVALID",
 			({ folder }) => ({ folder: path.join(folder, CANARY) }),
 		],
-		[
-			"a data folder that another app syncs",
-			"STORE_UNAVAILABLE",
-			(fixture) => {
-				const folder = path.join(fixture.scratch(), "Dropbox", CANARY);
-				mkdirSync(folder, { recursive: true });
-				return { folder };
-			},
-		],
 		["no native binding", "NATIVE_BINDING_MISSING", () => ({ entry: unboundEntry() })],
 	])("names %s by one code", async (_, code, options) => {
 		const fixture = dataFolder();
@@ -435,7 +426,15 @@ describe("a refused start", () => {
 		await (await fixture.open()).close();
 		const hub = start({ folder: fixture.folder });
 		hub.send(initial());
-		await hub.refused("UNLOCK_REFUSED");
+		await hub.refusedOpening("UNLOCK_REFUSED");
+	});
+
+	it("names a data folder that another app syncs by one code", async () => {
+		const folder = path.join(dataFolder().scratch(), "Dropbox", CANARY);
+		mkdirSync(folder, { recursive: true });
+		const hub = start({ folder });
+		hub.send(initial());
+		await hub.refusedOpening("STORE_UNAVAILABLE");
 	});
 
 	it.each<[string, string, () => Buffer]>([

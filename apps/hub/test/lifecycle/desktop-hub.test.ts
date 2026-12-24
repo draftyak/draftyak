@@ -36,6 +36,7 @@ const until = (check: () => void): Promise<void> => vi.waitFor(check, { timeout:
 
 const CANARY = "DYTEST-PRIVATE-DETAIL";
 const HID = "0cdac297491e0980".padEnd(64, "ab");
+const OPENING = { opening: true };
 const READY = { ready: true, l2Port: 47_614, hubId: "DYK-0CDA-C297-491E-0980", hid: HID };
 const BINDING = `${process.platform}-${process.arch}.node`;
 
@@ -199,7 +200,7 @@ function launch(overrides: Partial<DesktopHubOptions> = {}) {
 type Hub = ReturnType<typeof launch>;
 
 const announced = (hub: Hub): Promise<void> =>
-	until(() => expect(hub.stdout.frames()).toEqual([READY]));
+	until(() => expect(hub.stdout.frames()).toEqual([OPENING, READY]));
 
 async function ended(hub: Hub, code: 0 | 1, line = ""): Promise<void> {
 	await hub.done;
@@ -219,9 +220,48 @@ describe("start and stop", () => {
 			hub.stdin.push(reason === "shutdown" ? shutdown() : null);
 			await ended(hub, 0);
 			expect(hub.close).toHaveBeenCalledTimes(1);
-			expect(hub.stdout.frames()).toEqual([READY]);
+			expect(hub.stdout.frames()).toEqual([OPENING, READY]);
 		},
 	);
+
+	/** A hub whose frames stay on their way until the test takes them. */
+	function unreadHub() {
+		const writes: { readonly bytes: Buffer; readonly taken: () => void }[] = [];
+		const stdout = new Writable({
+			write: (chunk: Buffer, _encoding, taken) =>
+				void writes.push({ bytes: Buffer.from(chunk), taken }),
+		});
+		return { hub: launch({ stdout }), writes };
+	}
+
+	it("opens the store only once the app's pipe has the opening frame", async () => {
+		const { hub, writes } = unreadHub();
+		hub.stdin.push(initial());
+		await until(() => expect(writes).toHaveLength(1));
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(hub.open).not.toHaveBeenCalled();
+		writes[0]?.taken();
+		await until(() => expect(writes).toHaveLength(2));
+		expect(hub.open).toHaveBeenCalledTimes(1);
+		expect(writes.map(({ bytes }) => bytes)).toEqual([frame(OPENING), frame(READY)]);
+		writes[1]?.taken();
+		hub.stdin.push(shutdown());
+		await ended(hub, 0);
+	});
+
+	it("opens nothing after a stop that came while the opening frame was on its way", async () => {
+		const destroy = vi.spyOn(MasterKey.prototype, "destroy");
+		const { hub, writes } = unreadHub();
+		hub.stdin.push(initial());
+		await until(() => expect(writes).toHaveLength(1));
+		hub.stdin.push(shutdown());
+		await until(() => expect(hub.stdin.destroyed).toBe(true));
+		expect(destroy).toHaveBeenCalledTimes(1);
+		writes[0]?.taken();
+		await ended(hub, 0);
+		expect(hub.open).not.toHaveBeenCalled();
+		expect(writes).toHaveLength(1);
+	});
 
 	it("opens the app's folder once with the frame's own key and secret", async () => {
 		const key = randomBytes(32);
@@ -312,7 +352,7 @@ describe("start and stop", () => {
 		opening.resolve(devices(hub.close));
 		await ended(hub, 0);
 		expect(hub.close).toHaveBeenCalledTimes(1);
-		expect(hub.stdout.text()).toBe("");
+		expect(hub.stdout.frames()).toEqual([OPENING]);
 	});
 
 	it("starts sending after the ready frame and stops it before the devices close", async () => {
@@ -546,9 +586,9 @@ describe("standard output and errors", () => {
 		});
 		const hub = launch({ stdout: stdout.stream, open });
 		hub.stdin.push(initial());
-		await until(() => expect(stdout.frames()).toEqual([READY]));
+		await until(() => expect(stdout.frames()).toEqual([OPENING, READY]));
 		stdout.stream.write("another one\n");
-		expect(stdout.frames()).toEqual([READY]);
+		expect(stdout.frames()).toEqual([OPENING, READY]);
 		expect(hub.stderr.text()).toBe("a dependency's console line\nanother one\n");
 		hub.stdin.push(null);
 		await hub.done;
@@ -563,12 +603,20 @@ describe("standard output and errors", () => {
 		expect(hub.close).toHaveBeenCalledTimes(1);
 	});
 
-	it("stops by itself when the ready frame can't be written", async () => {
-		const stdout = new Writable({ write: (_frame, _encoding, done) => done(new Error(CANARY)) });
+	it.each([
+		["opening", 0],
+		["ready", 1],
+	])("stops by itself when the %s frame can't be written", async (_, opened) => {
+		let written = 0;
+		const stdout = new Writable({
+			write: (_frame, _encoding, done) =>
+				done(written++ === opened ? new Error(CANARY) : undefined),
+		});
 		const hub = launch({ stdout });
 		hub.stdin.push(initial());
 		await ended(hub, 1, "SIDECAR_OUTPUT_LOST");
-		expect(hub.close).toHaveBeenCalledTimes(1);
+		expect(hub.open).toHaveBeenCalledTimes(opened);
+		expect(hub.close).toHaveBeenCalledTimes(opened);
 	});
 
 	it.each(["uncaughtException", "unhandledRejection"])(
@@ -731,7 +779,7 @@ describe("refused starts", () => {
 		hub.stdin.push(initial());
 		await ended(hub, 1, "SIDECAR_INPUT_ORDER");
 		expect(hub.close).toHaveBeenCalledTimes(1);
-		expect(hub.stdout.frames()).toEqual([READY]);
+		expect(hub.stdout.frames()).toEqual([OPENING, READY]);
 	});
 
 	/** The receiver still holds the key when nothing was opened, and erases it as the hub stops. */
@@ -793,7 +841,7 @@ describe("refused starts", () => {
 		const hub = launch({ open });
 		hub.stdin.push(firstStart());
 		await ended(hub, 1, code);
-		expect(hub.stdout.text()).toBe("");
+		expect(hub.stdout.frames()).toEqual([OPENING]);
 		expect(open).toHaveBeenCalledTimes(1);
 		const [options, , ...sent] = open.mock.calls[0] ?? expect.unreachable();
 		expect(() => options.masterKey.derive("db")).toThrow("locked");
@@ -864,7 +912,7 @@ describe("a start from a backup file", () => {
 		const hub = launch({ restore });
 		hub.stdin.push(restoring());
 		await ended(hub, 1, line);
-		expect(hub.stdout.text()).toBe("");
+		expect(hub.stdout.frames()).toEqual([OPENING]);
 		expect(hub.open).not.toHaveBeenCalled();
 		expect(() => restore.mock.calls[0]?.[0].masterKey.derive("db")).toThrow("locked");
 	});
@@ -887,7 +935,7 @@ describe("a start from a backup file", () => {
 			else restored.reject(new RestoreStartError("RESTORE_FAILED"));
 			await ended(hub, 0);
 			expect(hub.open).not.toHaveBeenCalled();
-			expect(hub.stdout.text()).toBe("");
+			expect(hub.stdout.frames()).toEqual([OPENING]);
 			expect(() => start.masterKey.derive("db")).toThrow("locked");
 		},
 	);
@@ -909,7 +957,7 @@ describe("an open that failed and couldn't close everything", () => {
 		await ended(hub, 1, "OPEN_INCOMPLETE");
 		expect(closeFailed).toHaveBeenCalledExactlyOnceWith(failure);
 		await expect(closeFailed.mock.results[0]?.value).resolves.toBeUndefined();
-		expect(hub.stdout.text()).toBe("");
+		expect(hub.stdout.frames()).toEqual([OPENING]);
 	});
 
 	it.each([
