@@ -250,6 +250,38 @@ test("uses actual AST printing for unions, intersections and open objects", asyn
 	assert.doesNotThrow(() => stripTypeScriptTypes(output));
 });
 
+test("types a record by its values and leaves the rule for its keys to runtime validation", async () => {
+	const keyed = (propertyNames: unknown) =>
+		documentWith({
+			"DYTEST.Refs": { type: "object", additionalProperties: { type: "string" }, propertyNames },
+		});
+	const document = keyed({
+		type: "string",
+		minLength: 1,
+		maxLength: 32,
+		pattern: "^[a-z][A-Za-z0-9]*$",
+		not: { pattern: "\\n" },
+	});
+	const output = await generateOpenApiTypes(document);
+	assert.equal(output, await actualLibraryOutput(document));
+	assert.match(blockAfter(output, quoted("DYTEST.Refs")), /^\{\s*\[key: string\]: string;\s*\}$/);
+	for (const names of [
+		true,
+		false,
+		{},
+		{ type: "integer" },
+		{ type: ["string", "null"] },
+		{ type: "string", enum: ["DYTEST"] },
+		{ type: "string", const: "DYTEST" },
+		{ type: "string", anyOf: [{ const: "DYTEST" }] },
+		{ $ref: "#/components/schemas/DYTEST.Refs" },
+		{ type: "string", not: { enum: ["DYTEST"], pattern: "x" } },
+	])
+		refuses(keyed(names), "OPENAPI_UNSUPPORTED");
+	refuses(keyed({ type: "string", maxLength: -1 }), "OPENAPI_INVALID");
+	refuses(keyed([]), "OPENAPI_INVALID");
+});
+
 test("passes hostile-looking names and productive recursion to the actual generator as DATA", async () => {
 	const key = 'key"\\\n\u2028\u2029';
 	const document = documentWith({
