@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import { createServer, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Account } from "@draftyak/protocol/entities/account";
 import type { ScheduleAt } from "@draftyak/protocol/snapshot";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -80,6 +81,12 @@ const find = (id: string): ScheduledSend | undefined =>
 	page().sends.find(({ item }) => item.id === id);
 
 const refusal = (status: number, code: string) => ({ status, body: { code } });
+
+function retire({ id, userId }: Account): void {
+	const { accountDatabase, accounts, replaceAccount } = f.expiry.base;
+	const { generation } = replaceAccount(id, (value) => ({ ...value, status: "disconnecting" }));
+	accountDatabase.write((scope) => accounts.retire(scope, userId, id, generation));
+}
 
 function inTenMinutes(): ScheduleAt {
 	const notBefore = Math.ceil(f.expiry.base.time.wall / 60_000) * 60_000 + 600_000;
@@ -187,6 +194,49 @@ describe("the scheduled sends", () => {
 		const { id, account } = await f.expiry.approve("at");
 		f.expiry.base.replaceAccount(account.id, (value) => ({ ...value, mode: "read_only" }));
 		expect(find(id)).toMatchObject({ item: { state: "SCHEDULED" }, accountMode: "read_only" });
+	});
+
+	it("leave out a retired account and keep every other one, in the tray too", async () => {
+		const kept = await f.expiry.approve("at");
+		const { id, account } = await f.expiry.approve("at");
+		const waiting = f.expiry.base.proposal({ schedule: inTenMinutes() });
+		const tray = () => {
+			const { items, scheduledCount, ...pending } = outbox.summary(desktop());
+			return {
+				ids: [...items.map(({ outboxId }) => outboxId), ...pending.pendingApprovalIds],
+				counts: [scheduledCount, pending.pendingApprovalCount],
+			};
+		};
+		const before = tray();
+		expect(before.ids).toEqual(expect.arrayContaining([kept.id, id, waiting.id]));
+		for (const retired of [account, waiting.account]) retire(retired);
+		expect(f.expiry.read(id)?.state).toBe("SCHEDULED");
+		expect(find(id)).toBeUndefined();
+		expect(find(kept.id)?.item.state).toBe("SCHEDULED");
+		expect(tray()).toEqual({
+			ids: before.ids.filter((listed) => listed !== id && listed !== waiting.id),
+			counts: before.counts.map((count) => count - 1),
+		});
+	});
+
+	it.each([
+		["missing", "DELETE FROM main.accounts WHERE id=?"],
+		["damaged", "UPDATE main.accounts SET account_json='{{' WHERE id=?"],
+	])("are refused as a whole when the row of an account is %s", async (_state, change) => {
+		const { id, account } = await f.expiry.approve("at");
+		const { store } = f.expiry.base.native;
+		const row = store.read((db) =>
+			db.get<Record<string, string | number>>("SELECT * FROM main.accounts WHERE id=?", [
+				account.id,
+			]),
+		);
+		store.write((tx) => tx.run(change, [account.id]));
+		const listed = call(desktop(), "GET", SENDS);
+		store.write((tx) =>
+			tx.run("INSERT OR REPLACE INTO main.accounts VALUES(?,?,?,?,?)", Object.values(row ?? {})),
+		);
+		expect(listed).toEqual(refusal(503, "UNAVAILABLE"));
+		expect(find(id)?.item.state).toBe("SCHEDULED");
 	});
 
 	it("leave out proposals that wait for approval and sends without a schedule", async () => {
