@@ -758,7 +758,7 @@ let report;
 try {
 	const { build, mergeConfig } = await import("vite");
 	stage = "config";
-	const { default: webConfig } = await import(pathToFileURL(resolve(root, "vite.config.ts")).href);
+	const { default: webConfig } = await import(pathToFileURL(resolve(root, "vite.flags.config.ts")).href);
 	const config = mergeConfig(webConfig, {
 		configFile: false,
 		mode: "production",
