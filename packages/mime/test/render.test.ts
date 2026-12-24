@@ -58,6 +58,15 @@ describe("shared native MIME bytes", () => {
 		expect(one.raw.toString()).toContain(`--_NmP-${stamp.mimeBoundary}-Part_1`);
 		expect(one.raw.toString("latin1").replace(/\r\n/g, "")).not.toMatch(/[^\x20-\x7e]/);
 	});
+	it.each([
+		["=?utf-8?q?Lunch=3F?=", "=?UTF-8?Q?=3D=3Futf-8=3Fq=3FLunch=3D3F=3F=3D?="],
+		["Lunch  on Thursday", "=?UTF-8?Q?Lunch__on_Thursday?="],
+		[" Lunch", "=?UTF-8?Q?_Lunch?="],
+		["Lunch ", "=?UTF-8?Q?Lunch=20?="],
+	])("encodes the subject %j, so that it is shown as it was written", async (subject, wire) => {
+		const { raw } = await renderMime({ ...input, subject }, stamp);
+		expect(raw.toString()).toContain(`\r\nSubject: ${wire}\r\n`);
+	});
 	it("copies attachment and mailbox inputs before the asynchronous composer completes", async () => {
 		const content = Buffer.from("ATTACHMENT_ORIGINAL"),
 			to = [{ address: "before@example.test" }];

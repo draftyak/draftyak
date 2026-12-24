@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { domainToASCII } from "node:url";
 import { EmailAddress } from "@draftyak/protocol/entities/common";
 import MailComposer, { type MailComposerOptions } from "nodemailer/lib/mail-composer";
+import { encodeWord } from "nodemailer/lib/mime-funcs";
 import { copyAddresses, copyClaimStamp, copyMimeInput } from "./data.ts";
 import {
 	type ClaimStamp,
@@ -84,6 +85,12 @@ export function normalizeSubject(subject: string): string {
 	return subject.replace(/\s+/g, " ").trim();
 }
 
+// Sent as it is, such a subject would be shown decoded, or folding it would leave a line of nothing
+// but white space, which some readers take for the end of the headers.
+function subjectText(subject: string): string {
+	return /=\?|^[ \t]|[ \t]{2}|[ \t]$/.test(subject) ? encodeWord(subject, "Q", 52) : subject;
+}
+
 function messageId(value: string): void {
 	header(value);
 	if (!ID.test(value) || Buffer.byteLength(value) > 250) throw new MimeError("BAD_MESSAGE_ID");
@@ -162,7 +169,7 @@ function options(input: MimeInput, stamp: ClaimStamp): MailComposerOptions {
 		to: input.to.map(mailbox),
 		cc: (input.cc ?? []).map(mailbox),
 		bcc: (input.bcc ?? []).map(mailbox),
-		subject: input.subject,
+		subject: subjectText(input.subject),
 		text: input.text,
 		...(input.inReplyTo === undefined ? {} : { inReplyTo: input.inReplyTo }),
 		...(input.references === undefined ? {} : { references: [...input.references] }),
