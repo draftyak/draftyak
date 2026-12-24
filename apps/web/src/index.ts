@@ -37,6 +37,11 @@ export {
 	type MailAttachmentsProps,
 } from "./conversation/MailAttachments.tsx";
 export { MessageBody, type MessageBodyProps } from "./conversation/MessageBody.tsx";
+export {
+	AiDestinations,
+	type AiDestinationsProps,
+	type AiProviderHosts,
+} from "./desktop/AiDestinations.tsx";
 export { DesktopScreens, type DesktopScreensProps } from "./desktop/DesktopScreens.tsx";
 export type {
 	DesktopBridge,
