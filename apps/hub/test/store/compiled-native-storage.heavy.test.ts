@@ -100,6 +100,7 @@ const assets = [
 		"drafts/reply-source-migrations/0001_reply_source.sql",
 		"drafts/reply-source-migrations/0001_reply_source.sql",
 	],
+	["contacts/migrations/0001_known_contacts.sql", "contacts/migrations/0001_known_contacts.sql"],
 	["sync/migrations/0001_content.sql", "sync/migrations/0001_content.sql"],
 	["sync/migrations/0002_parsed.sql", "sync/migrations/0002_parsed.sql"],
 	["sync/migrations/0003_sync.sql", "sync/migrations/0003_sync.sql"],
@@ -292,7 +293,7 @@ function compiled(mode: "healthy" | "missing-asset" | "invalid-sql" | "refused-s
 			path.join(import.meta.dirname, "fixtures/compiled-native-storage-core2.mjs"),
 			path.join(stage, "fixture.mjs"),
 		);
-		expect(assets).toHaveLength(36);
+		expect(assets).toHaveLength(37);
 		for (const [source, built] of assets) {
 			const file = path.join(hub, "dist", built);
 			const original = path.join(hub, "src", source);
@@ -372,7 +373,7 @@ function compiled(mode: "healthy" | "missing-asset" | "invalid-sql" | "refused-s
 				receipt.mode === mode &&
 				receipt.networkAllowed === false &&
 				receipt.nativeAddonPermission === true &&
-				receipt.schemas === 23,
+				receipt.schemas === 24,
 			"Native fixture success receipt",
 		).toBe(true);
 		// Stderr stays opaque. Allowing native addons does not establish OS isolation.

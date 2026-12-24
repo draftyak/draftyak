@@ -75,6 +75,7 @@ export {
 export { AuthzError, type AuthzErrorCode, deviceApiError } from "./authz/errors.ts";
 export { type NativeDevicePeer, NativeDeviceTls } from "./authz/native-peer.ts";
 export { cliConfirmPinScope, pairConfirmPinScope, revokePinScope } from "./authz/scopes.ts";
+export { NativeContacts, NativeContactsError } from "./contacts/service.ts";
 export * from "./content/ingest.ts";
 export {
 	type CredentialKindRegistration,

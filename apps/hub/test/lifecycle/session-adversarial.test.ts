@@ -305,6 +305,7 @@ describe("first run", () => {
 				["backupchallenges"],
 				["ownersettings"],
 				["replysources"],
+				["contacts"],
 				["content"],
 				["rawcontent"],
 				["chatcontent"],

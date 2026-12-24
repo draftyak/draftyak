@@ -46,6 +46,7 @@ const DELIVERED: ReadonlyMap<string, string> = new Map([
 	],
 	["ownersettings", delivered("api/migrations", "api/migrations")],
 	["replysources", delivered("drafts/reply-source-migrations", "drafts/reply-source-migrations")],
+	["contacts", delivered("contacts/migrations", "contacts/migrations")],
 ]);
 
 const CATALOG = "SELECT type, name, tbl_name, sql FROM main.sqlite_schema";

@@ -82,6 +82,7 @@ const assets = [
 		"drafts/reply-source-migrations/0001_reply_source.sql",
 		"drafts/reply-source-migrations/0001_reply_source.sql",
 	],
+	["contacts/migrations/0001_known_contacts.sql", "contacts/migrations/0001_known_contacts.sql"],
 	["sync/migrations/0001_content.sql", "sync/migrations/0001_content.sql"],
 	["sync/migrations/0002_parsed.sql", "sync/migrations/0002_parsed.sql"],
 	["sync/migrations/0003_sync.sql", "sync/migrations/0003_sync.sql"],
@@ -153,7 +154,7 @@ it.each(["cached", "closed-before-use"] as const)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 23,
+				schemas: 24,
 				cached: mode === "cached",
 				beforeBootstrap: true,
 				closedRefused: true,

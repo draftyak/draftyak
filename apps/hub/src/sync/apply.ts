@@ -5,6 +5,7 @@ import { Cursor } from "@draftyak/protocol/channel-v1";
 import type { Provenance } from "@draftyak/protocol/entities/common";
 import { MAX_CHANGES, NormalizedChange } from "@draftyak/protocol/normalized-change";
 import { type AccountRecord, NativeAccounts } from "../accounts/records.ts";
+import { purgeKnownContacts } from "../contacts/store.ts";
 import { EVENT_PAGE_SIZE, EventLog } from "../events/log.ts";
 import { DeviceRegistry } from "../identity/devices.ts";
 import { WorkDatabase, type WorkScope } from "../jobs/database.ts";
@@ -711,7 +712,8 @@ export class NativeMetadataStore {
 			const record = this.#account(scope, sql, ref, true);
 			this.#lease(lease, record, "retention");
 			const raw = purgeRawAccount(sql, ref.accountId, record.account.userId);
-			let deleted = raw.deleted;
+			const contacts = purgeKnownContacts(sql, ref.accountId, CONTENT_PURGE_BATCH);
+			let deleted = raw.deleted + contacts.deleted;
 			// Drain bounded journal children before deleting their metadata parents.
 			deleted += sql.run(
 				`DELETE FROM main.sync_page_observations WHERE rowid IN
@@ -778,7 +780,7 @@ export class NativeMetadataStore {
 					sql.get(`SELECT 1 FROM main.${table} WHERE account_id=? LIMIT 1`, [ref.accountId]) !==
 					undefined,
 			);
-			const more = raw.more || metadataMore;
+			const more = raw.more || contacts.more || metadataMore;
 			let next: JobLease | null = null;
 			if (more) next = renewJob.call(this.#jobs, scope, lease);
 			else completeJob.call(this.#jobs, scope, lease);

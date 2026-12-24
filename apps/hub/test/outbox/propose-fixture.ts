@@ -76,6 +76,7 @@ export interface CandidateOptions {
 	readonly account?: ((value: Account) => Account) | null;
 	readonly flags?: readonly Flag[];
 	readonly channel?: "email" | "chat";
+	readonly recipients?: { readonly to?: string[]; readonly cc?: string[]; readonly bcc?: string[] };
 	readonly schedule?: Schedule;
 	readonly requiredApprovals?: number;
 	readonly requiredUsers?: readonly string[];
@@ -204,6 +205,7 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 							to: ["dytest-recipient@example.invalid"],
 							cc: [],
 							bcc: [],
+							...input.recipients,
 							subject: "DYTEST subject",
 							body: "DYTEST draft body",
 							attachments: [],
