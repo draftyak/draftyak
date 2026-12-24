@@ -173,8 +173,8 @@ describe("draft body acknowledgement flags", () => {
 		"mailto:owner@example.invalid",
 		"//example.invalid/path",
 		"File: notes data: see appendix javascript: notes",
-		"file_name.txt, backup_www.tar.gz, 10:30_11:45",
-		"WinHTTP:5.1, nohttp:yes, is_https:true",
+		"file_name.txt, backup_www.tar.gz, backup__www.tar.gz, 10:30_11:45",
+		"WinHTTP:5.1, nohttp:yes, is_https:true, is__https:true",
 	])("does not invent a link flag for non-HTTP or empty token %s", (text) => {
 		expectFlags(body(text), []);
 	});
@@ -212,7 +212,22 @@ describe("draft body acknowledgement flags", () => {
 		["__www.example.invalid__", ["www.example.invalid"]],
 		["_https://example.invalid_", ["example.invalid"]],
 		["Seehttps://example.invalid|http://other.invalid", ["example.invalid", "other.invalid"]],
+		["https://other.invalid|Seehttps://example.invalid", ["example.invalid", "other.invalid"]],
 	] as const)("finds an address without a scheme or a gap before it: %s", (text, hosts) => {
+		expectFlags(body(text), hosts.map(link));
+	});
+
+	it.each([
+		["nohttp:/https://example.invalid", ["example.invalid"]],
+		["nohttp:/nohttps://example.invalid/path", ["example.invalid", "no"]],
+		["Seehttps://other.invalid/http://example.invalid", ["example.invalid", "other.invalid"]],
+		["_www.https://example.invalid", ["example.invalid"]],
+		[
+			"https://other.invalid|nohttp:/https://example.invalid|",
+			["example.invalid", "other.invalid"],
+		],
+		["Seehttps://other.invalid|name@example.invalid/", ["example.invalid", "other.invalid"]],
+	] as const)("names the address that one inside a word leads to: %s", (text, hosts) => {
 		expectFlags(body(text), hosts.map(link));
 	});
 
@@ -250,6 +265,20 @@ describe("draft body acknowledgement flags", () => {
 		const result = classifyBodyLinkAndInvisibleFlags(input);
 		const elapsed = process.cpuUsage(started);
 		expect(result).toEqual({ status: "classified", flags: [link("example.invalid")] });
+		expect(elapsed.user + elapsed.system).toBeLessThan(500_000);
+	});
+
+	it.each([
+		["brackets in a user name", "https://", "@[", "]b]", [unreadable]],
+		["underscores before a word", "", "_", "www.example.invalid", [link("www.example.invalid")]],
+		["addresses inside words", "", "nohttps://", "", [link("no")]],
+	])("bounds CPU for a maximum-length text of %s", (_name, start, repeated, end, flags) => {
+		const count = Math.floor((100_000 - start.length - end.length) / repeated.length);
+		const input = body(`${start}${repeated.repeat(count)}${end}`);
+		const started = process.cpuUsage();
+		const result = classifyBodyLinkAndInvisibleFlags(input);
+		const elapsed = process.cpuUsage(started);
+		expect(result).toEqual({ status: "classified", flags });
 		expect(elapsed.user + elapsed.system).toBeLessThan(500_000);
 	});
 

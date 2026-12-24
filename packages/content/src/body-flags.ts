@@ -17,12 +17,13 @@ export type SubjectInvisibleFlags =
 const INVISIBLE =
 	// biome-ignore lint/suspicious/noControlCharactersInRegex: Detect the controls that require a warning.
 	/[\p{Default_Ignorable_Code_Point}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu;
-// After a letter or a digit, only a scheme with a slash starts an address: names hold the rest.
 // Consume outer dangerous URI tokens too, so their nested HTTP text is not a separate link.
 const URI =
-	/(?:https?:(?=[/\\])|(?<![a-z0-9]|[a-z0-9]_)(?:https?:(?=[^\s<>"'])|(?<![@./-])www\.(?=[\w\u0080-\uffff]))|\b(?:javascript|vbscript):(?=[^\s<>"'])|\bfile:(?=\/)|\bdata:(?=(?:[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+|,)))[^\s<>"']*/gi;
-// One address of such a run, which starts by the same rule. A bar or a caret ends it.
-const PART = /(?:https?:(?=[/\\])|(?<![a-z0-9]|[a-z0-9]_)(?:https?:|www\.))[^|^]+/gi;
+	/\b(?:https?:(?=[^\s<>"'])|(?<![@./-])www\.(?=[\w\u0080-\uffff])|(?:javascript|vbscript):(?=[^\s<>"'])|file:(?=\/)|data:(?=(?:[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+|,)))[^\s<>"']*/gi;
+// Inside a word, only a scheme with a slash starts an address: names hold the rest. Underscores
+// before a word are markup. The address ends where the next one starts, which may be the real one.
+const INSIDE =
+	/(?:(?<=\w)https?:(?=[/\\])|(?<=(?<!\w)_+)(?:https?:|www\.(?=[\w\u0080-\uffff])))(?:(?!https?:[/\\])[^\s<>"'])+/gi;
 
 // Punctuation and markup after an address, which its host never ends with.
 const TAIL = "),.;!?]}*_~`\u2026\u2019\u201d\u00bb\u203a";
@@ -74,7 +75,7 @@ export function classifyBodyLinkAndInvisibleFlags(
 			let tail = value.slice(tailStart);
 			// A bare IPv6 authority's first trailing bracket belongs to the hostname.
 			const authority = value.slice(0, value.length - tail.length + 1);
-			if (tail.startsWith("]") && /^https?:\/\/(?:[^/?#]*@)?\[[^\]]+\]$/i.test(authority))
+			if (tail.startsWith("]") && /^https?:\/\/(?:[^/?#]*@)?\[[^\]@]+\]$/i.test(authority))
 				tail = tail.slice(1);
 			const address = value.slice(0, value.length - tail.length);
 			const known = linkMarker(address, links) !== "";
@@ -84,10 +85,10 @@ export function classifyBodyLinkAndInvisibleFlags(
 			return known || !/^https?:\/*[^/]/i.test(address);
 		};
 		let unreadable = false;
-		for (const [run] of scan.matchAll(URI)) {
+		for (const [run] of [...scan.matchAll(URI), ...scan.matchAll(INSIDE)]) {
 			if (!/^(?:https?:|www\.)/i.test(run)) continue;
 			// A bar ends the address of a labelled chat link and of a table cell.
-			const parts = run.match(PART) ?? [run];
+			const parts = run.match(/\b(?:https?:|www\.)[^|^]+/gi) ?? [run];
 			for (const part of parts) if (!read(part)) unreadable = true;
 			// A path or a user name can hold a bar too, so the whole run counts as well.
 			if (parts[0] !== run) read(run);
