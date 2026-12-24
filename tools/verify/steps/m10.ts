@@ -6,7 +6,7 @@ import type { Step, StepContext } from "../lib/registry.ts";
 // A suite under the backlog item (row) that owns it. heavy: one file of the package's test:heavy
 // script, which the gate runs. unit: one file of its unit tier, which the test step runs, so the
 // gate only checks that it exists. A pending suite names the item it waits for; the change that
-// lands it sets it to run.
+// lands it sets it to run, and m10.test.ts fails until then.
 export interface Suite {
 	readonly id: string;
 	readonly row: string;
@@ -59,18 +59,19 @@ const byHand = (id: string, row: string, check: string): HandCheck => ({
 export const cells: readonly Cell[] = Object.freeze([
 	unit("cli-outbox", "M10.2", "apps/cli", "test/commands/outbox.test.ts", pending("M10.2")),
 	unit("cli-doctor-offline", "M10.2", "apps/cli", "test/doctor/offline.test.ts"),
+	heavy("cli-build-provenance", "M10.2", "apps/cli", "build-provenance"),
 	heavy("cli-payload-adversarial", "M10.2", "apps/cli", "payload-adversarial"),
 	heavy("cli-payload-build", "M10.2", "apps/cli", "payload-build"),
 	heavy("cli-runtime-loaders", "M10.2", "apps/cli", "runtime-loaders"),
 	heavy("cli-runtime-parent-loader", "M10.2", "apps/cli", "runtime-parent-loader"),
-	unit("bundle-pilot", "M10.4", "tools/bundle-hub", "test/pilot-bundle.test.ts", pending("M10.4")),
+	unit("bundle-pilot", "M10.4", "tools/bundle-hub", "test/pilot-bundle.test.ts"),
 	unit("bundle-signing", "M10.4", "tools/bundle-hub", "test/signing.test.ts", pending("M10.4")),
 	heavy("bundle-cli-payload", "M10.4", "tools/bundle-hub", "cli-payload"),
 	heavy("bundle-native-load", "M10.4", "tools/bundle-hub", "native-load"),
-	unit("installer-overlay", "M10.5", "tools/installers", "test/overlay.test.ts", pending("M10.5")),
-	unit("installer-stage", "M10.5", "tools/installers", "test/stage.test.ts", pending("M10.5")),
-	unit("installer-hooks", "M10.5", "tools/installers", "test/hooks.test.ts", pending("M10.5")),
-	unit("installer-build", "M10.5", "tools/installers", "test/build.test.ts", pending("M10.5")),
+	unit("installer-overlay", "M10.5", "tools/installers", "test/overlay.test.ts"),
+	unit("installer-stage", "M10.5", "tools/installers", "test/stage.test.ts"),
+	unit("installer-hooks", "M10.5", "tools/installers", "test/hooks.test.ts"),
+	unit("installer-build", "M10.5", "tools/installers", "test/build.test.ts"),
 	unit(
 		"translocation",
 		"M10.5",
@@ -98,27 +99,9 @@ export const cells: readonly Cell[] = Object.freeze([
 	unit("web-backup", "M10.7", "apps/web", "test/recovery/backup.test.ts", pending("M10.7")),
 	unit("web-restore", "M10.7", "apps/web", "test/recovery/restore.test.ts", pending("M10.7")),
 	unit("workflow-policy", "M10.8", "tools/ci-checks", "src/workflow-policy.test.ts"),
-	unit(
-		"release-workflow",
-		"M10.8",
-		"tools/ci-checks",
-		"src/release-workflow.test.ts",
-		pending("M10.8"),
-	),
-	unit(
-		"guard-pilot-surfaces",
-		"M10.8",
-		"tools/release-guard",
-		"test/pilot-surfaces.test.ts",
-		pending("M10.8"),
-	),
-	unit(
-		"guard-desktop-scope",
-		"M10.8",
-		"tools/release-guard",
-		"test/desktop-scope.test.ts",
-		pending("M10.8"),
-	),
+	unit("release-workflow", "M10.8", "tools/ci-checks", "src/release-workflow.test.ts"),
+	unit("guard-pilot-surfaces", "M10.8", "tools/release-guard", "test/pilot-surfaces.test.ts"),
+	unit("guard-desktop-scope", "M10.8", "tools/release-guard", "test/desktop-scope.test.ts"),
 	heavy("guard-node-signature", "M10.8", "tools/release-guard", "node-signature"),
 	heavy("guard-schedule", "M10.8", "tools/release-guard", "schedule"),
 	heavy("guard-trusted-node", "M10.8", "tools/release-guard", "trusted-node"),
@@ -272,7 +255,7 @@ async function settle(ctx: StepContext, cell: Cell): Promise<Verdict> {
 	return { ...verdict, detail: `${file}: ${verdict.detail}` };
 }
 
-function tableProblems(root: string, table: readonly Cell[]): string[] {
+export function tableProblems(root: string, table: readonly Cell[]): string[] {
 	const ids = table.map(({ id }) => id);
 	const repeated = ids.filter((id, index) => ids.indexOf(id) !== index);
 	const named = new Set(
