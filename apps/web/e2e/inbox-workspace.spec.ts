@@ -191,6 +191,25 @@ for (const width of [360, 1280]) {
 		expect(
 			await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
 		).toBe(true);
+		const metadata = page.getByRole("article", { name: "Selected message" }).locator(":scope > dl");
+		const { term, value } = await metadata.evaluate((element) => {
+			const term = element.querySelector("dt")?.getBoundingClientRect();
+			const value = element.querySelector("dd")?.getBoundingClientRect();
+			if (term === undefined || value === undefined) {
+				throw new Error("DYTEST message metadata is incomplete");
+			}
+			return {
+				term: { left: term.left, right: term.right, top: term.top, bottom: term.bottom },
+				value: { left: value.left, top: value.top },
+			};
+		});
+		if (width === 360) {
+			expect(value.left).toBe(term.left);
+			expect(value.top).toBeGreaterThanOrEqual(term.bottom);
+		} else {
+			expect(value.left).toBeGreaterThan(term.right);
+			expect(value.top).toBe(term.top);
+		}
 		const account = page.getByRole("button", { name: "dytest-mail-2 Email", exact: true });
 		await page.getByRole("button", { name: "dytest-mail-1 Email", exact: true }).focus();
 		await page.keyboard.press("Tab");

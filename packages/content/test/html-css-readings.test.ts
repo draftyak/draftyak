@@ -78,8 +78,8 @@ const followedCycles: readonly Case[] = [
 ];
 
 // Both engines drop a declaration whose reference names nothing as they parse
-// it. One engine drops one with another invalid reference, while the other
-// computes it as invalid, so text either reading hides is removed.
+// it. One engine drops one with another invalid reference or an index, while
+// the other keeps it, so text either reading hides is removed.
 const substitutionSyntax: readonly Case[] = [
 	[
 		"invalid reference before a hidden fallback",
@@ -149,6 +149,7 @@ const substitutionSyntax: readonly Case[] = [
 		true,
 	],
 	["numeric attribute name over a hidden display", "", "display:none;display:attr(1)", true],
+	["environment index over a hidden display", "", "display:none;display:env(x 1)", true],
 	["unknown environment name over a hidden display", "", "display:none;display:env(x)", false],
 	["missing attribute over a hidden display", "", "display:none;display:attr(data-x)", false],
 	[

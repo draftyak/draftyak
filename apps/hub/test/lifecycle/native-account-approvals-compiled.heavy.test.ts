@@ -21,6 +21,14 @@ const assets = [
 		"store/migrations/core/0002_native_runtime_state.sql",
 	],
 	["identity/devices-migrations/0001_devices.sql", "devices-migrations/0001_devices.sql"],
+	[
+		"identity/devices-migrations/0002_device_listeners.sql",
+		"devices-migrations/0002_device_listeners.sql",
+	],
+	[
+		"identity/devices-migrations/0003_device_recovery.sql",
+		"devices-migrations/0003_device_recovery.sql",
+	],
 	["jobs/jobs-migrations/0001_jobs.sql", "jobs-migrations/0001_jobs.sql"],
 	["events/events-migrations/0001_events.sql", "events-migrations/0001_events.sql"],
 	["drafts/migrations/0001_native_revisions.sql", "drafts/migrations/0001_native_revisions.sql"],
@@ -33,7 +41,12 @@ const assets = [
 		"credentials/migrations/0002_sealed_credentials.sql",
 		"credentials/migrations/0002_sealed_credentials.sql",
 	],
+	[
+		"credentials/migrations/0003_open_credential_kinds.sql",
+		"credentials/migrations/0003_open_credential_kinds.sql",
+	],
 	["outbox/migrations/0001_send_attempts.sql", "outbox/migrations/0001_send_attempts.sql"],
+	["outbox/migrations/0002_gmail_receipts.sql", "outbox/migrations/0002_gmail_receipts.sql"],
 	["accounts/migrations/0001_accounts.sql", "accounts/migrations/0001_accounts.sql"],
 	[
 		"plugins/registry/migrations/0001_registry.sql",
@@ -61,6 +74,10 @@ const assets = [
 		"identity/admin-challenge-migrations/0001_admin_challenges.sql",
 	],
 	[
+		"identity/pending-admin/migrations/0001_pending_operations.sql",
+		"identity/pending-admin/migrations/0001_pending_operations.sql",
+	],
+	[
 		"recovery/backup-migrations/0001_backup_recovery.sql",
 		"recovery/backup-migrations/0001_backup_recovery.sql",
 	],
@@ -74,8 +91,26 @@ const assets = [
 	],
 	["api/migrations/0001_owner_settings.sql", "api/migrations/0001_owner_settings.sql"],
 	[
+		"drafts/reply-source-migrations/0001_reply_source.sql",
+		"drafts/reply-source-migrations/0001_reply_source.sql",
+	],
+	["sync/migrations/0001_content.sql", "sync/migrations/0001_content.sql"],
+	["sync/migrations/0002_parsed.sql", "sync/migrations/0002_parsed.sql"],
+	["sync/migrations/0003_sync.sql", "sync/migrations/0003_sync.sql"],
+	["sync/migrations/0004_sync_anchors.sql", "sync/migrations/0004_sync_anchors.sql"],
+	["sync/migrations/0005_parsed_search.sql", "sync/migrations/0005_parsed_search.sql"],
+	["sync/migrations/0006_metadata_receipt.sql", "sync/migrations/0006_metadata_receipt.sql"],
+	["sync/raw-migrations/0001_raw.sql", "sync/raw-migrations/0001_raw.sql"],
+	["sync/raw-migrations/0002_account_purge.sql", "sync/raw-migrations/0002_account_purge.sql"],
+	["sync/chat-migrations/0001_chat.sql", "chat-migrations/0001_chat.sql"],
+	["api/migrations/0002_scheduling_notice.sql", "api/migrations/0002_scheduling_notice.sql"],
+	[
 		"channels/gmail/connection/credential-migrations/0001_credentials.sql",
 		"credential-migrations/0001_credentials.sql",
+	],
+	[
+		"channels/gmail/poll-journal-migrations/0001_poll_journal.sql",
+		"poll-journal-migrations/0001_poll_journal.sql",
 	],
 ] as const;
 
@@ -138,7 +173,7 @@ it.each(["cached", "closed-before-use"] as const)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 20,
+				schemas: 26,
 				cached: mode === "cached",
 				beforeBootstrap: true,
 				closedRefused: true,

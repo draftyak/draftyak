@@ -14,7 +14,7 @@ import {
 	type HostFetchResult,
 	HostNotification,
 } from "@draftyak/protocol/host-channel";
-import { MessageBody } from "@draftyak/protocol/normalized-change";
+import { MAX_INLINE_BYTES, MessageBody } from "@draftyak/protocol/normalized-change";
 import {
 	createPluginContext,
 	HostError,
@@ -66,6 +66,16 @@ const referenceReply = (): HostFetchResult => ({
 	headers: [["content-type", "application/json"]],
 	body: { ref: REF },
 });
+
+async function withFakeTimers(run: () => Promise<void>): Promise<void> {
+	vi.useFakeTimers();
+	try {
+		await run();
+	} finally {
+		vi.useRealTimers();
+	}
+}
+
 interface Wire {
 	readonly context: PluginContext;
 	readonly host: MemoryHost;
@@ -118,7 +128,18 @@ function pad(value: unknown, length: number): Uint8Array {
 	if (json.length > length) throw new Error("DYTEST padding unavailable");
 	return new TextEncoder().encode(json + " ".repeat(length - json.length));
 }
-function streaming(bytes: Uint8Array, isProfile: boolean, chunkSize = 65_536): Wire {
+function streaming(
+	bytes: Uint8Array,
+	isProfile: boolean,
+	chunkSize = 65_536,
+	answer: Pick<HostFetchResult, "status" | "headers"> = {
+		status: 200,
+		headers: [
+			["content-type", "application/json"],
+			["content-length", "1"],
+		],
+	},
+): Wire {
 	const f = wire((request) => {
 		if (request.saveAs) return referenceReply();
 		if (isProfile && !request.url.endsWith("/profile")) throw new HostError("BAD_REQUEST");
@@ -140,14 +161,7 @@ function streaming(bytes: Uint8Array, isProfile: boolean, chunkSize = 65_536): W
 				);
 			}
 		});
-		return {
-			status: 200,
-			headers: [
-				["content-type", "application/json"],
-				["content-length", "1"],
-			],
-			streamId: STREAM_ID,
-		};
+		return { ...answer, streamId: STREAM_ID };
 	});
 	return f;
 }
@@ -335,6 +349,47 @@ describe("Gmail fixed read DATA through the real SDK wire", () => {
 	});
 
 	it.each([
+		[429, "rateLimitExceeded", "DYTEST-vendor-private-text", "120", 120_000],
+		[403, "userRateLimitExceeded", "DYTEST-vendor-private-text", "120", 120_000],
+		[403, "rateLimitExceeded", "Retry after 1970-01-01T00:00:00Z", null, 0],
+		[429, "rateLimitExceeded", "Retry after 1970-01-01T00:00:00Z", null, 0],
+	])(
+		"keeps only the wait from HTTP %s/%s",
+		async (status, reason, message, retryAfter, retryAfterMs) => {
+			const f = wire(() => ({
+				...jsonReply({ error: { message, errors: [{ reason }] } }, status),
+				headers: retryAfter === null ? [] : [["retry-after", retryAfter]],
+			}));
+			try {
+				const error = await body(f).catch((thrown: unknown) => thrown);
+				if (!(error instanceof PluginError)) throw new Error("Expected a plugin error");
+				expect(error.message).toBe("RATE_LIMITED");
+				expect(error.result).toEqual({ code: "RATE_LIMITED", retryAfterMs });
+				expect(f.requests.length).toBe(1);
+			} finally {
+				f.close();
+			}
+		},
+	);
+
+	it.each([
+		["malformed", "{"],
+		["oversized", " ".repeat(MAX_INLINE_BYTES + 1)],
+	])("still names the limit when a 429 has %s text", async (_name, text) => {
+		const f = streaming(new TextEncoder().encode(text), true, 65_536, {
+			status: 429,
+			headers: [["retry-after", "120"]],
+		});
+		try {
+			const error = await probeGmail(f.context).catch((thrown: unknown) => thrown);
+			if (!(error instanceof PluginError)) throw new Error("Expected a plugin error");
+			expect(error.result).toEqual({ code: "RATE_LIMITED", retryAfterMs: 120_000 });
+		} finally {
+			f.close();
+		}
+	});
+
+	it.each([
 		["UNSUPPORTED", "UNSUPPORTED"],
 		["DENIED", "PERMISSION_DENIED"],
 		["TOO_LARGE", "QUOTA_EXCEEDED"],
@@ -483,17 +538,17 @@ describe("Gmail fixed read DATA through the real SDK wire", () => {
 	});
 
 	it("uses the real thirty-second bound without waiting on the wire", async () => {
-		vi.useFakeTimers();
 		const delayed = Promise.withResolvers<HostFetchResult>();
 		const f = wire(() => delayed.promise);
 		try {
-			const result = refuses(() => probeGmail(f.context), "TRANSIENT");
-			await vi.advanceTimersByTimeAsync(HOST_REQUEST_TIMEOUT_MS);
-			expect(await result).toBe(true);
+			await withFakeTimers(async () => {
+				const result = refuses(() => probeGmail(f.context), "TRANSIENT");
+				await vi.advanceTimersByTimeAsync(HOST_REQUEST_TIMEOUT_MS);
+				expect(await result).toBe(true);
+			});
 		} finally {
 			delayed.resolve(jsonReply(profile));
 			f.close();
-			vi.useRealTimers();
 		}
 	});
 });
@@ -608,6 +663,7 @@ describe("Gmail read DATA with the actual current testkit and FakeGmail", () => 
 		try {
 			const { message } = await fetchGmailBody(f.context, { kind: "email", providerId: ID });
 			expect(message).toMatchObject({ providerId: ID, threadId: "DYTEST-thread-1" });
+			expect(Object.keys(message.raw)).toEqual(["ref"]);
 			expect(f.hub.host.readBlob(message.raw.ref)).toEqual(new TextEncoder().encode(raw));
 			expect(f.requests()).toBe(2);
 			expect(f.hub.host.denials).toEqual([]);
@@ -847,18 +903,18 @@ describe("Gmail send receipt literal provider DATA", () => {
 	);
 
 	it("retains the shared thirty-second deadline and consumes a late response", async () => {
-		vi.useFakeTimers();
 		const delayed = Promise.withResolvers<HostFetchResult>(),
 			f = wire(() => delayed.promise);
 		try {
-			const result = refuses(() => receipt(f), "TRANSIENT");
-			await vi.advanceTimersByTimeAsync(HOST_REQUEST_TIMEOUT_MS);
-			expect(await result).toBe(true);
-			expect(f.requests).toHaveLength(1);
+			await withFakeTimers(async () => {
+				const result = refuses(() => receipt(f), "TRANSIENT");
+				await vi.advanceTimersByTimeAsync(HOST_REQUEST_TIMEOUT_MS);
+				expect(await result).toBe(true);
+				expect(f.requests).toHaveLength(1);
+			});
 		} finally {
 			delayed.resolve(jsonReply(receiptDocument()));
 			f.close();
-			vi.useRealTimers();
 		}
 	});
 

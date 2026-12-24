@@ -14,6 +14,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { main } from "../src/cli.ts";
 import * as release from "../src/guard.ts";
+import { releaseCliEnvironment } from "./helpers/cli-environment.ts";
 
 const repo = path.resolve(import.meta.dirname, "../../..");
 const entry = path.resolve(import.meta.dirname, "../src/cli.ts");
@@ -58,12 +59,9 @@ function fixture(): {
 	};
 }
 function run(cwd: string, args: readonly string[]): ReturnType<typeof spawnSync> {
-	const env = { ...process.env };
-	delete env.NODE_OPTIONS;
-	delete env.NODE_PATH;
 	return spawnSync(process.execPath, ["--disable-sigusr1", entry, ...args], {
 		cwd,
-		env,
+		env: releaseCliEnvironment(process.env),
 		encoding: "utf8",
 		timeout: 5_000,
 		maxBuffer: 16_384,

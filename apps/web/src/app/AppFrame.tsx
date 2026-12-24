@@ -65,6 +65,9 @@ export function AppFrame({ activeView, onNavigate, children }: AppFrameProps): R
 	}
 
 	function skipToContent(event: MouseEvent<HTMLAnchorElement>): void {
+		if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+			return;
+		}
 		event.preventDefault();
 		mainRef.current?.focus();
 	}

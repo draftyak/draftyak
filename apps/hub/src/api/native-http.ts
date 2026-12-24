@@ -1,5 +1,13 @@
 import type { IncomingMessage } from "node:http";
 import { types } from "node:util";
+import { INBOX_RESPONSE_BYTES } from "@draftyak/protocol/inbox-api";
+import { isMailPath } from "./mail-paths.ts";
+import {
+	isBodylessSchedulingWrite,
+	SCHEDULED_PAGE_MAX_BYTES,
+	SCHEDULED_SENDS_PATH,
+	SCHEDULING_BASE,
+} from "./scheduling-paths.ts";
 
 export interface NativeHttpResponse {
 	readonly status: 200 | 400 | 403 | 404 | 503;
@@ -38,12 +46,14 @@ const copyBytes = Uint8Array.prototype.set;
 export function isNativeHttpPath(path: string | undefined): path is string {
 	return (
 		typeof path === "string" &&
-		(path === "/api/v1/accounts" ||
+		(isMailPath(path) ||
+			path === "/api/v1/accounts" ||
 			path.startsWith("/api/v1/accounts?") ||
 			path.startsWith("/api/v1/accounts/") ||
 			path === "/api/v1/settings" ||
 			path.startsWith("/api/v1/settings?") ||
-			path.startsWith("/api/v1/settings/"))
+			path.startsWith("/api/v1/settings/") ||
+			path.startsWith(SCHEDULING_BASE))
 	);
 }
 
@@ -67,7 +77,7 @@ export async function readNativeHttpOperation(
 		)
 			throw new NativeHttpRequestError();
 		expected = Number(length);
-	} else if (length !== undefined) {
+	} else if (length !== undefined && !(length === "0" && isBodylessSchedulingWrite(method, path))) {
 		// Supplying even zero bytes differs from an absent operation body.
 		throw new NativeHttpRequestError();
 	}
@@ -136,12 +146,16 @@ export function nativeHttpResponseBytes(
 		throw new Error("UNAVAILABLE");
 	const buffer = backingBuffer?.call(body);
 	const size = byteLength?.call(body);
-	const limit = request.path.startsWith("/api/v1/accounts") ? ACCOUNT_BYTES : SETTINGS_BYTES;
+	const limit = request.path.startsWith("/api/v1/accounts")
+		? ACCOUNT_BYTES
+		: request.method === "GET" && request.path.startsWith(SCHEDULED_SENDS_PATH)
+			? SCHEDULED_PAGE_MAX_BYTES
+			: SETTINGS_BYTES;
 	if (
 		types.isSharedArrayBuffer(buffer) ||
 		resizable?.call(buffer) === true ||
 		typeof size !== "number" ||
-		size > limit
+		size > (isMailPath(request.path) ? INBOX_RESPONSE_BYTES : limit)
 	)
 		throw new Error("UNAVAILABLE");
 	const captured = Buffer.alloc(size);

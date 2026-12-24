@@ -1,0 +1,215 @@
+name: release
+
+# An owner-approved m10-rc-* tag runs this on the three desktop systems. Until installers exist, it
+# only shows that the packaged native module and Node load there and that the release guard runs. It
+# publishes and uploads nothing, and restores no cache, so a tag tests only what its commit pins.
+on:
+  push:
+    tags: ['m10-rc-*']
+
+permissions:
+  contents: read
+
+env:
+  DO_NOT_TRACK: '1'
+  TURBO_TELEMETRY_DISABLED: '1'
+  DRAFTYAK_STRICT_SKIPS: '1'
+
+# Naming bash turns pipefail on, so a failing suite still fails its step behind tee.
+defaults:
+  run:
+    shell: bash
+
+# The three jobs run the same steps, which release-workflow.test.ts checks.
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      NATIVE_PLATFORM: win32
+      NATIVE_ARCHITECTURE: x64
+      DRAFTYAK_CACHE_DIR: ${{ github.workspace }}/.cache/draftyak
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Require this job's platform
+        run: node tools/ci-checks/src/native-transport.ts platform
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master on 2026-10-16
+        with:
+          toolchain: 1.95.0
+          components: clippy, rustfmt
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Fetch the crates that the guard compiles offline
+        run: cargo fetch --locked --manifest-path crates/Cargo.toml
+      - name: Fetch the bundled Node that the guard authenticates
+        id: node
+        run: |
+          binary="$(node tools/fetch-node/fetch-node.mjs --version bundled --print-path)"
+          echo "cache=$(dirname "$(dirname "$binary")")" >> "$GITHUB_OUTPUT"
+      - name: Load the native module and the CLI on the packaged Node
+        id: bundle-hub
+        run: pnpm --filter @draftyak/bundle-hub --fail-if-no-match exec vitest run --mode heavy --maxWorkers=1 --passWithNoTests=false | tee "$RUNNER_TEMP/bundle-hub.log"
+      - name: Run the release guard
+        id: release-guard
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        env:
+          DRAFTYAK_TEST_NODE_CACHE: ${{ steps.node.outputs.cache }}
+        run: pnpm --filter @draftyak/release-guard --fail-if-no-match run test:heavy --maxWorkers=1 --passWithNoTests=false | tee "$RUNNER_TEMP/release-guard.log"
+      - name: Install the npm archive offline
+        id: packaging
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: pnpm --filter @draftyak/packaging --fail-if-no-match run test:heavy --passWithNoTests=false | tee "$RUNNER_TEMP/packaging.log"
+      - name: Summarize the results
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        env:
+          BUNDLE_HUB: ${{ steps.bundle-hub.outcome }}
+          RELEASE_GUARD: ${{ steps.release-guard.outcome }}
+          PACKAGING: ${{ steps.packaging.outcome }}
+        run: |
+          {
+            echo "### Heavy suites on $RUNNER_OS $RUNNER_ARCH"
+            echo
+            echo "- bundle-hub: $BUNDLE_HUB"
+            echo "- release-guard: $RELEASE_GUARD"
+            echo "- packaging: $PACKAGING"
+            echo
+            echo '```json'
+            sed -n '/{"check":/p' "$RUNNER_TEMP/bundle-hub.log" "$RUNNER_TEMP/release-guard.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  macos:
+    name: macOS arm64
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      NATIVE_PLATFORM: darwin
+      NATIVE_ARCHITECTURE: arm64
+      DRAFTYAK_CACHE_DIR: ${{ github.workspace }}/.cache/draftyak
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Require this job's platform
+        run: node tools/ci-checks/src/native-transport.ts platform
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master on 2026-10-16
+        with:
+          toolchain: 1.95.0
+          components: clippy, rustfmt
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Fetch the crates that the guard compiles offline
+        run: cargo fetch --locked --manifest-path crates/Cargo.toml
+      - name: Fetch the bundled Node that the guard authenticates
+        id: node
+        run: |
+          binary="$(node tools/fetch-node/fetch-node.mjs --version bundled --print-path)"
+          echo "cache=$(dirname "$(dirname "$binary")")" >> "$GITHUB_OUTPUT"
+      - name: Load the native module and the CLI on the packaged Node
+        id: bundle-hub
+        run: pnpm --filter @draftyak/bundle-hub --fail-if-no-match exec vitest run --mode heavy --maxWorkers=1 --passWithNoTests=false | tee "$RUNNER_TEMP/bundle-hub.log"
+      - name: Run the release guard
+        id: release-guard
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        env:
+          DRAFTYAK_TEST_NODE_CACHE: ${{ steps.node.outputs.cache }}
+        run: pnpm --filter @draftyak/release-guard --fail-if-no-match run test:heavy --maxWorkers=1 --passWithNoTests=false | tee "$RUNNER_TEMP/release-guard.log"
+      - name: Install the npm archive offline
+        id: packaging
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: pnpm --filter @draftyak/packaging --fail-if-no-match run test:heavy --passWithNoTests=false | tee "$RUNNER_TEMP/packaging.log"
+      - name: Summarize the results
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        env:
+          BUNDLE_HUB: ${{ steps.bundle-hub.outcome }}
+          RELEASE_GUARD: ${{ steps.release-guard.outcome }}
+          PACKAGING: ${{ steps.packaging.outcome }}
+        run: |
+          {
+            echo "### Heavy suites on $RUNNER_OS $RUNNER_ARCH"
+            echo
+            echo "- bundle-hub: $BUNDLE_HUB"
+            echo "- release-guard: $RELEASE_GUARD"
+            echo "- packaging: $PACKAGING"
+            echo
+            echo '```json'
+            sed -n '/{"check":/p' "$RUNNER_TEMP/bundle-hub.log" "$RUNNER_TEMP/release-guard.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  ubuntu:
+    name: Ubuntu 24.04 x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      NATIVE_PLATFORM: linux
+      NATIVE_ARCHITECTURE: x64
+      DRAFTYAK_CACHE_DIR: ${{ github.workspace }}/.cache/draftyak
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Require this job's platform
+        run: node tools/ci-checks/src/native-transport.ts platform
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master on 2026-10-16
+        with:
+          toolchain: 1.95.0
+          components: clippy, rustfmt
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Fetch the crates that the guard compiles offline
+        run: cargo fetch --locked --manifest-path crates/Cargo.toml
+      - name: Fetch the bundled Node that the guard authenticates
+        id: node
+        run: |
+          binary="$(node tools/fetch-node/fetch-node.mjs --version bundled --print-path)"
+          echo "cache=$(dirname "$(dirname "$binary")")" >> "$GITHUB_OUTPUT"
+      - name: Load the native module and the CLI on the packaged Node
+        id: bundle-hub
+        run: pnpm --filter @draftyak/bundle-hub --fail-if-no-match exec vitest run --mode heavy --maxWorkers=1 --passWithNoTests=false | tee "$RUNNER_TEMP/bundle-hub.log"
+      - name: Run the release guard
+        id: release-guard
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        env:
+          DRAFTYAK_TEST_NODE_CACHE: ${{ steps.node.outputs.cache }}
+        run: pnpm --filter @draftyak/release-guard --fail-if-no-match run test:heavy --maxWorkers=1 --passWithNoTests=false | tee "$RUNNER_TEMP/release-guard.log"
+      - name: Install the npm archive offline
+        id: packaging
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: pnpm --filter @draftyak/packaging --fail-if-no-match run test:heavy --passWithNoTests=false | tee "$RUNNER_TEMP/packaging.log"
+      - name: Summarize the results
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        env:
+          BUNDLE_HUB: ${{ steps.bundle-hub.outcome }}
+          RELEASE_GUARD: ${{ steps.release-guard.outcome }}
+          PACKAGING: ${{ steps.packaging.outcome }}
+        run: |
+          {
+            echo "### Heavy suites on $RUNNER_OS $RUNNER_ARCH"
+            echo
+            echo "- bundle-hub: $BUNDLE_HUB"
+            echo "- release-guard: $RELEASE_GUARD"
+            echo "- packaging: $PACKAGING"
+            echo
+            echo '```json'
+            sed -n '/{"check":/p' "$RUNNER_TEMP/bundle-hub.log" "$RUNNER_TEMP/release-guard.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

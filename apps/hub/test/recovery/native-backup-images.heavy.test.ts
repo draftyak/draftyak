@@ -20,12 +20,14 @@ import {
 	takeNativeBackupLease,
 } from "../../src/identity/backup-operations.ts";
 import * as dataDirectory from "../../src/kernel/data-directory.ts";
+import { newId } from "../../src/kernel/ids.ts";
 import {
 	createNativeBackupImagesHandle,
 	type NativeBackupImage,
 	NativeBackupImageError,
 	openNativeBackupImages,
 } from "../../src/recovery/backup-image.ts";
+import { openEncrypted } from "../../src/store/open.ts";
 import { HubStore } from "../../src/store/store.ts";
 import {
 	type NativeBackupFixture,
@@ -34,6 +36,7 @@ import {
 	originalKeyLength,
 } from "../identity/native-backup-fixture.ts";
 import { closeSessionTransport, nativeBinding } from "../lifecycle/session-helpers.ts";
+import { insertReplySource, insertSyncedContent } from "./synced-content-rows.ts";
 
 type Gate = ReturnType<typeof gate>;
 const actualOpen = fs.open;
@@ -288,6 +291,35 @@ it("produces immutable digest metadata and ciphertext recoverable only by the or
 		expect(f.session.store.read((db) => db.get<{ ok: number }>("SELECT 1 AS ok"))?.ok).toBe(1);
 	} finally {
 		bytes.fill(0);
+	}
+});
+it("holds what a draft answers and none of the hub's synced mail, raw bytes or chat", async () => {
+	const f = await fixture();
+	const synced = "DYTEST-SYNCED-CONTENT";
+	const answered = "DYTEST-REPLY-SOURCE";
+	const draft = newId();
+	const mac = "0".repeat(64);
+	f.session.store.write((sql) => {
+		sql.run("INSERT INTO native_drafts VALUES(?,'{}',1,?)", [draft, mac]);
+		sql.run("INSERT INTO native_draft_revisions VALUES(?,1,'{}','',?)", [draft, mac]);
+		insertReplySource(sql, draft, answered);
+		insertSyncedContent(sql, synced);
+	});
+	const filename = path.join(f.storage.scratch(), "image.db");
+	const bytes = await ciphertext(await image(f), f.owner.device.peer);
+	writeFileSync(filename, bytes, { mode: 0o600, flag: "wx" });
+	const key = f.storage.key();
+	const opened = openEncrypted({ filename, nativeBinding }, key);
+	try {
+		// The decrypted pages, free space included.
+		const pages = opened.serialize();
+		expect([synced, answered].map((text) => pages.includes(text))).toEqual([false, true]);
+		const names = opened.prepare("SELECT name FROM main.sqlite_schema").pluck().all() as string[];
+		expect(names).toContain("native_reply_sources");
+		expect(names.filter((name) => /content|^sync_/.test(name))).toEqual([]);
+	} finally {
+		opened.close();
+		key.destroy();
 	}
 });
 it.each([3, 4] as const)(

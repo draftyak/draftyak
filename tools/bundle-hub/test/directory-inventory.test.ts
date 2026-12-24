@@ -4,16 +4,25 @@ import path from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { emptyDirectoryRecords, exactTree, inventoryOf, treeFiles } from "../src/inventory.ts";
 
-const scratch = fs.mkdtempSync(path.join(import.meta.dirname, ".tmp-directory-inventory-"));
+const fixtureParent = fs.realpathSync.native(import.meta.dirname);
+const fixturePrefix = ".tmp-directory-inventory-";
+const scratch = fs.mkdtempSync(path.join(fixtureParent, fixturePrefix));
+const scratchIdentity = fs.lstatSync(scratch, { bigint: true });
 const nativeOpen = fs.opendirSync;
 afterEach(() => {
 	vi.restoreAllMocks();
 	syncBuiltinESMExports();
 });
 afterAll(() => {
+	const current = fs.lstatSync(scratch, { bigint: true });
 	if (
-		path.dirname(path.resolve(scratch)) !== import.meta.dirname ||
-		!path.basename(scratch).startsWith(".tmp-directory-inventory-")
+		path.dirname(scratch) !== fixtureParent ||
+		!path.basename(scratch).startsWith(fixturePrefix) ||
+		current.isSymbolicLink() ||
+		!current.isDirectory() ||
+		current.dev !== scratchIdentity.dev ||
+		current.ino !== scratchIdentity.ino ||
+		fs.realpathSync.native(scratch) !== scratch
 	)
 		throw new Error("unsafe scratch root");
 	fs.rmSync(scratch, { recursive: true, force: true });

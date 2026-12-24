@@ -35,11 +35,15 @@ export function helloApp(state: HelloState): Hono {
 	app.get("/v1/me", (c) => c.json({ id: SELF }));
 	app.get("/v1/conversations", (c) => c.json({ conversations: state.conversations() }));
 	app.get("/v1/conversations/:id/messages", (c) => {
-		const raw = c.req.query("limit") ?? "50";
+		const limits = c.req.queries("limit") ?? [];
+		if (limits.length > 1) return refuse(c, 400, "invalid_limit");
+		const raw = limits[0] ?? "50";
 		const limit = /^\d{1,3}$/.test(raw) ? Number(raw) : 0;
 		if (limit < 1 || limit > MAX_LIMIT) return refuse(c, 400, "invalid_limit");
+		const cursors = c.req.queries("cursor") ?? [];
+		if (cursors.length > 1) return refuse(c, 400, "invalid_cursor");
 		// An empty cursor, as a template leaves it on the first sync, asks for the first page.
-		const page = state.page(c.req.param("id"), c.req.query("cursor") || undefined, limit);
+		const page = state.page(c.req.param("id"), cursors[0] || undefined, limit);
 		return typeof page === "string" ? refuse(c, PAGE_STATUS[page], page) : c.json(page);
 	});
 	app.post("/v1/conversations/:id/messages", async (c) => {

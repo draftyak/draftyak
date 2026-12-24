@@ -19,12 +19,14 @@ export const isModel = (value: unknown): value is string =>
 	typeof value === "string" && /^claude-[a-z0-9.-]{1,64}$/.test(value);
 
 export function boundedText(value: unknown, maximum: number): value is string {
-	return (
-		typeof value === "string" &&
-		value.length <= maximum * 2 &&
-		value.isWellFormed() &&
-		[...value].length <= maximum
-	);
+	if (typeof value !== "string" || !(value.length <= maximum * 2) || !value.isWellFormed())
+		return false;
+	if (value.length <= maximum) return true;
+	let codePoints = 0;
+	for (const _character of value) {
+		if (++codePoints > maximum) return false;
+	}
+	return true;
 }
 
 // Snapshot before validation so only the validated values reach reconstruction.

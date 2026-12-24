@@ -130,14 +130,17 @@ async function closeKnown(f: Fixture): Promise<void> {
 	await original;
 }
 afterAll(async () => {
-	for (const held of gates) held.released.resolve();
-	await Promise.allSettled(bodies);
-	await Promise.allSettled(jobs);
-	await Promise.allSettled(gates.flatMap((held) => held.jobs));
-	const closed = await Promise.allSettled([...fixtures].map(closeKnown));
-	if (closed.some((result) => result.status === "rejected") || fixtures.size !== 0)
-		throw new Error("DYTEST original PIN-lock fixture cleanup incomplete");
-	Object.defineProperty(PinService.prototype, "consume", originalDescriptor);
+	try {
+		for (const held of gates) held.released.resolve();
+		await Promise.allSettled(bodies);
+		await Promise.allSettled(jobs);
+		await Promise.allSettled(gates.flatMap((held) => held.jobs));
+		const closed = await Promise.allSettled([...fixtures].map(closeKnown));
+		if (closed.some((result) => result.status === "rejected") || fixtures.size !== 0)
+			throw new Error("DYTEST original PIN-lock fixture cleanup incomplete");
+	} finally {
+		Object.defineProperty(PinService.prototype, "consume", originalDescriptor);
+	}
 	const restored = Object.getOwnPropertyDescriptor(PinService.prototype, "consume");
 	if (!restored) throw new Error("DYTEST PIN consumer descriptor missing after cleanup");
 	expect(

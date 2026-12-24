@@ -57,8 +57,17 @@ net.createConnection = (options) => {
  observed.attempts++;
  const connection = new EventEmitter();
  connection.setTimeout = (milliseconds) => { observed.timeout = milliseconds; return connection; };
- connection.destroy = () => { observed.destroyed++; return connection; };
- queueMicrotask(() => connection.emit(process.env.DYTEST_PROBE_RESULT, new Error("DYTEST_OFFLINE")));
+ connection.destroy = () => {
+  observed.destroyed++;
+  connection.destroyed = true;
+  return connection;
+ };
+ queueMicrotask(() => {
+  const outcome = process.env.DYTEST_PROBE_RESULT;
+  if (outcome === "close") connection.destroyed = true;
+  connection.emit(outcome, new Error("DYTEST_OFFLINE"));
+  if (outcome === "connect") connection.emit("close");
+ });
  return connection;
 };
 syncBuiltinESMExports();
@@ -96,13 +105,14 @@ for (const [name, linked, outcome, code] of [
 	["direct failure", false, "error", 1],
 	["linked failure", true, "error", 1],
 	["linked timeout", true, "timeout", 1],
+	["linked premature close", true, "close", 1],
 	["linked success", true, "connect", 0],
 ]) {
 	test(`healthcheck executes its probe for ${name}`, { timeout: 20_000 }, (context) => {
 		const f = fixture(context);
 		assert.deepEqual(run(f, outcome, [linked ? f.linkedEntry : f.entry]), {
 			code,
-			observed: { attempts: 1, destroyed: 1, timeout: 1500 },
+			observed: { attempts: 1, destroyed: outcome === "close" ? 0 : 1, timeout: 1500 },
 		});
 	});
 }

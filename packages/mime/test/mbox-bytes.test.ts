@@ -215,6 +215,17 @@ describe("portable mbox byte preservation", () => {
 		},
 	);
 
+	it.each([
+		{ size: 65_535, lengths: [65_535] },
+		{ size: 65_536, lengths: [65_536] },
+		{ size: 65_537, lengths: [65_536, 1] },
+	])("splits a $size-byte record at the 64 KiB chunk size only", async ({ size, lengths }) => {
+		const raw = new Uint8Array(size - ascii(envelope).length - 1).fill(0x61);
+		const result = await collect([message(raw)]);
+		expect(result.chunks.map((chunk) => chunk.length)).toEqual(lengths);
+		expect(result.bytes).toEqual(concat([ascii(envelope), raw, Uint8Array.of(LF)]));
+	});
+
 	it("snapshots each raw message before its first output and keeps yielded chunks stable", async () => {
 		const raw = concat([
 			ascii("From snapshot\n"),

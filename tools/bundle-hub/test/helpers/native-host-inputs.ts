@@ -7,11 +7,20 @@ import {
 	authenticateNodeBytes,
 } from "../../../release-guard/src/trusted-node.ts";
 import { type BundleSpec, NATIVE_INTEGRITY, NATIVE_REQUIRED } from "../../src/bundle.ts";
-import { digest, jsonValue, noLinks, regularBytes } from "../../src/inventory.ts";
+import { digest, noLinks, regularBytes } from "../../src/inventory.ts";
+import { canonicalLauncher } from "../../src/launcher.ts";
 
 const MAX_ARCHIVE_BYTES = 128 * 1024 * 1024;
 const artifactUrl =
 	"https://registry.npmjs.org/better-sqlite3-multiple-ciphers/-/better-sqlite3-multiple-ciphers-13.0.3.tgz";
+
+/** Every pinned Node version once: the minimum may equal the bundled version. */
+export function pinnedNodeVersions(policy: {
+	readonly minimum: string;
+	readonly bundled: string;
+}): readonly string[] {
+	return [...new Set([policy.minimum, policy.bundled])];
+}
 
 async function publicNativeArchive(file: string): Promise<Buffer> {
 	try {
@@ -62,15 +71,9 @@ export async function nativeHostInputs(cacheRoot: string): Promise<{
 		if (!["win", "linux", "darwin"].includes(platform) || !["x64", "arm64"].includes(arch))
 			throw new Error("unsupported host");
 		const target = { platform, arch } as BundleSpec["target"];
-		const policy = jsonValue(
-			regularBytes(
-				path.resolve(import.meta.dirname, "../../../fetch-node/versions.json"),
-				4096,
-			).toString("utf8"),
-		) as { minimum: string; bundled: string };
 		const nodes: { version: string; binary: "node" | "node.exe"; bytes: Buffer; sha256: string }[] =
 			[];
-		for (const version of new Set([policy.minimum, policy.bundled])) {
+		for (const version of pinnedNodeVersions(canonicalLauncher().policy)) {
 			const fetched = await fetchNode(
 				{ version, platform: target.platform, arch: target.arch },
 				{ cacheDir: cacheRoot, log: () => {} },

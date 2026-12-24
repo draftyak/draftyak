@@ -236,6 +236,22 @@ function errorResult(
 		"CHANNEL_ERROR_RETRY",
 	);
 }
+/** A fixture can't know the reference of mail the hub stored, so inline mail there is compared by its bytes. */
+function storedMail(
+	hub: MockHub,
+	actual: readonly MessageBody[],
+	expected: readonly MessageBody[],
+): MessageBody[] {
+	return actual.map((message, index) => {
+		const wanted = expected[index];
+		if (message.kind !== "email.message" || !("ref" in message.raw)) return message;
+		if (wanted?.kind !== "email.message" || !("base64" in wanted.raw)) return message;
+		const bytes = hub.host.readBlob(message.raw.ref);
+		return bytes === undefined
+			? message
+			: { ...message, raw: { base64: Buffer.from(bytes).toString("base64url") } };
+	});
+}
 async function description(hub: MockHub): Promise<Output<"channel_describe">> {
 	return result("channel_describe", await hub.call("channel_describe", {}));
 }
@@ -566,7 +582,11 @@ export async function checkChannelBody(
 			"channel_body_fetch",
 			await hub.call("channel_body_fetch", { message: fixture.body.message }),
 		);
-		requireCheck(equal(body.message, fixture.body.expected), "CHANNEL_BODY_MISMATCH");
+		const expected = [fixture.body.expected];
+		requireCheck(
+			equal(storedMail(hub, [body.message], expected), expected),
+			"CHANNEL_BODY_MISMATCH",
+		);
 	});
 }
 
@@ -720,7 +740,11 @@ export async function checkChannelReconcile(
 			"channel_send_reconcile",
 			await session.hub.call("channel_send_reconcile", { ...expected.arguments }),
 		);
-		requireCheck(equal(reconciled, expected.expected), "CHANNEL_RECONCILE_MISMATCH");
+		const candidates = storedMail(session.hub, reconciled.candidates, expected.expected.candidates);
+		requireCheck(
+			equal({ ...reconciled, candidates }, expected.expected),
+			"CHANNEL_RECONCILE_MISMATCH",
+		);
 	});
 }
 

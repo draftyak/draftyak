@@ -1,9 +1,8 @@
 import { validateHeaderValue } from "node:http";
+import { types } from "node:util";
 import { checkDelay, wait } from "../faults.ts";
 
 interface Delivery {
-	/** 200 by default; any status from 200 to 599 that allows a body. */
-	readonly status?: number;
 	/**
 	 * Any header but Content-Length, Transfer-Encoding and Trailer, with values node:http can send;
 	 * Date comes from the clock.
@@ -11,6 +10,11 @@ interface Delivery {
 	readonly headers?: HeadersInit;
 	/** Wait before the response headers; Infinity waits until the request aborts. */
 	readonly delayMs?: number;
+}
+
+interface BodyDelivery extends Delivery {
+	/** 200 by default; any status from 200 to 599 that allows a body. */
+	readonly status?: number;
 	/** Bytes per body chunk, 1 to 65,536 (the default). */
 	readonly chunkBytes?: number;
 	/** Wait between body chunks, never before the first; Infinity waits until the body ends. */
@@ -20,16 +24,21 @@ interface Delivery {
 /**
  * One scripted response, encoded when it is enqueued. `json` sends JSON.stringify(body) as
  * application/json; `raw` sends exact text or bytes, as application/json unless contentType says.
+ * `empty` sends a status that prohibits a response body, without a default content type.
  */
-export type CompatibleStep = Delivery &
-	(
-		| { readonly kind: "json"; readonly body: unknown }
-		| {
-				readonly kind: "raw";
-				readonly body: string | Uint8Array;
-				readonly contentType?: string;
-		  }
-	);
+export type CompatibleStep =
+	| (Delivery & {
+			readonly kind: "empty";
+			readonly status: 204 | 205 | 304;
+			readonly chunkBytes?: never;
+			readonly chunkDelayMs?: never;
+	  })
+	| (BodyDelivery & { readonly kind: "json"; readonly body: unknown })
+	| (BodyDelivery & {
+			readonly kind: "raw";
+			readonly body: string | Uint8Array;
+			readonly contentType?: string;
+	  });
 
 export interface Prepared {
 	readonly bytes: Uint8Array<ArrayBuffer>;
@@ -71,7 +80,7 @@ function bytesOf(body: unknown, cap: number): Uint8Array<ArrayBuffer> {
 	if (typeof body === "string") {
 		if (body.length > cap) throw new RangeError("Compatible fake byte limit");
 		bytes = encoder.encode(body);
-	} else if (body instanceof Uint8Array) {
+	} else if (types.isUint8Array(body)) {
 		if (body.byteLength > cap) throw new RangeError("Compatible fake byte limit");
 		bytes = new Uint8Array(body);
 	} else throw new TypeError("A raw compatible step body is text or bytes");
@@ -94,18 +103,24 @@ function prepare(step: CompatibleStep, available: number): Prepared {
 	const kind = step.kind;
 	const cap = Math.min(MAX_BYTES, available);
 	const status = step.status ?? 200;
-	if (!Number.isInteger(status) || status < 200 || status > 599 || NO_BODY.has(status))
+	if (kind === "empty") {
+		if (!NO_BODY.has(status))
+			throw new RangeError("An empty compatible step needs status 204, 205 or 304");
+	} else if (!Number.isInteger(status) || status < 200 || status > 599 || NO_BODY.has(status)) {
 		throw new RangeError("A compatible step needs a status from 200 to 599 that allows a body");
+	}
 	const delayMs = step.delayMs ?? 0;
-	const chunkBytes = step.chunkBytes ?? MAX_CHUNK;
-	const chunkDelayMs = step.chunkDelayMs ?? 0;
+	const chunkBytes = kind === "empty" ? MAX_CHUNK : (step.chunkBytes ?? MAX_CHUNK);
+	const chunkDelayMs = kind === "empty" ? 0 : (step.chunkDelayMs ?? 0);
 	checkDelay("Compatible fake delayMs", delayMs);
 	checkDelay("Compatible fake chunkDelayMs", chunkDelayMs);
 	if (!(Number.isInteger(chunkBytes) && chunkBytes >= 1 && chunkBytes <= MAX_CHUNK))
 		throw new RangeError("Compatible fake chunkBytes must be from 1 to 65536");
 	let bytes: Uint8Array<ArrayBuffer>;
-	let contentType: string;
-	if (kind === "json") {
+	let contentType: string | undefined;
+	if (kind === "empty") {
+		bytes = new Uint8Array();
+	} else if (kind === "json") {
 		bytes = bytesOf(json(step.body), cap);
 		contentType = "application/json";
 	} else if (kind === "raw") {
@@ -120,7 +135,8 @@ function prepare(step: CompatibleStep, available: number): Prepared {
 	const headers = new Headers(step.headers);
 	if (FRAMING.some((name) => headers.has(name)))
 		throw new TypeError("A compatible step leaves its framing headers to the server");
-	if (!headers.has("content-type")) headers.set("content-type", contentType);
+	if (contentType !== undefined && !headers.has("content-type"))
+		headers.set("content-type", contentType);
 	const sent = [...headers];
 	for (const [name, value] of sent) checkSendable(name, value);
 	return { bytes, status, headers: sent, delayMs, chunkBytes, chunkDelayMs };
@@ -164,8 +180,12 @@ export function createScript(): Script {
 	};
 }
 
-/** The step's body in chunks; an abort errors it with the signal's reason and ends any wait. */
-export function streamed(step: Prepared, signal: AbortSignal): ReadableStream<Uint8Array> {
+/**
+ * The step's body in chunks, or null for a status that prohibits one; an abort errors the body with
+ * the signal's reason and ends any wait.
+ */
+export function streamed(step: Prepared, signal: AbortSignal): ReadableStream<Uint8Array> | null {
+	if (NO_BODY.has(step.status)) return null;
 	const local = new AbortController();
 	let offset = 0;
 	let ended = false;

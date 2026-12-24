@@ -1,6 +1,14 @@
 import { Account } from "@draftyak/protocol/entities/account";
 import { Draft } from "@draftyak/protocol/entities/draft";
-import { type ReactElement, useId, useLayoutEffect, useMemo, useRef } from "react";
+import {
+	type ReactElement,
+	type ReactNode,
+	useCallback,
+	useId,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+} from "react";
 import { DraftComposer, type DraftComposerProps } from "../composer/DraftComposer.tsx";
 import { ConversationView, type ConversationViewProps } from "../conversation/ConversationView.tsx";
 import { ConversationList, type ConversationListProps } from "./ConversationList.tsx";
@@ -29,6 +37,8 @@ export interface InboxWorkspaceProps {
 	readonly onSelectAccount: (id: Account["id"]) => void;
 	readonly conversationList: ConversationListProps & {
 		readonly accountId: Account["id"] | null;
+		/** Shown below the list, for example to load more rows. */
+		readonly footer?: ReactNode;
 	};
 	readonly conversationView: ConversationViewProps & {
 		readonly accountId: Account["id"] | null;
@@ -71,7 +81,7 @@ function boundConversation(
 			return undefined;
 		if (
 			!["loading", "error", "ready"].includes(list.data.status) ||
-			!["loading", "error", "ready"].includes(view.messages.status) ||
+			!["loading", "error", "missing", "ready"].includes(view.messages.status) ||
 			!["none", "loading", "error", "ready"].includes(composer.status)
 		)
 			return undefined;
@@ -92,7 +102,8 @@ function boundConversation(
 			conversation.id !== list.selectedConversationId ||
 			conversation.accountId !== account.id ||
 			conversation.channel !== account.channel ||
-			!rows?.some((row) => row.id === conversation.id)
+			// It may be missing in the rows: a refresh can drop the open conversation from them.
+			rows === undefined
 		)
 			return undefined;
 		if (composer.status === "ready") {
@@ -128,6 +139,33 @@ export function InboxWorkspace({
 			? undefined
 			: boundConversation(selected, conversationList, conversationView, composer);
 	const scope = selected ? JSON.stringify([selected.id, conversation?.id ?? null]) : "";
+	const replyStatus =
+		conversation === undefined || conversation === null ? undefined : composer.status;
+	const replyPane = useRef<HTMLElement>(null);
+	const replyFocusScope = useRef<string | null>(null);
+	const bindReplyRetry = useCallback(
+		(button: HTMLButtonElement | null) => {
+			if (button === null) return;
+			return () => {
+				// Capture focus before React removes the retry button.
+				if (button.ownerDocument.activeElement === button) replyFocusScope.current = scope;
+			};
+		},
+		[scope],
+	);
+	useLayoutEffect(() => {
+		const focusScope = replyFocusScope.current;
+		replyFocusScope.current = null;
+		const pane = replyPane.current;
+		if (
+			focusScope === scope &&
+			replyStatus !== "error" &&
+			pane !== null &&
+			pane.ownerDocument.activeElement === pane.ownerDocument.body
+		) {
+			pane.focus();
+		}
+	}, [replyStatus, scope]);
 	const callbackBinding = useMemo(
 		() => ({
 			accounts,
@@ -217,6 +255,7 @@ export function InboxWorkspace({
 									},
 								}}
 							/>
+							{conversationList.footer}
 						</div>
 						<div className="inbox-workspace__detail">
 							<ConversationView
@@ -225,6 +264,7 @@ export function InboxWorkspace({
 								messages={conversationView.messages}
 								selectedMessageId={conversationView.selectedMessageId}
 								bodyPresentation={conversationView.bodyPresentation}
+								messagesHeader={conversationView.messagesHeader}
 								intents={{
 									back: () => {
 										if (current()) conversationView.intents.back();
@@ -239,7 +279,12 @@ export function InboxWorkspace({
 							/>
 						</div>
 						{conversation !== null && (
-							<div className="inbox-workspace__composer">
+							<section
+								ref={replyPane}
+								className="inbox-workspace__composer"
+								aria-label="Reply draft"
+								tabIndex={-1}
+							>
 								{composer.status === "ready" ? (
 									<DraftComposer
 										key={scope}
@@ -254,6 +299,7 @@ export function InboxWorkspace({
 									<>
 										<p role="alert">Reply draft unavailable</p>
 										<button
+											ref={bindReplyRetry}
 											type="button"
 											onClick={() => {
 												if (current()) composer.retry();
@@ -265,7 +311,7 @@ export function InboxWorkspace({
 								) : (
 									<p>No reply draft</p>
 								)}
-							</div>
+							</section>
 						)}
 					</>
 				))}

@@ -20,7 +20,7 @@ import {
 	assertNativeBackupExecutionSigner,
 } from "../identity/backup-operations.ts";
 import { MasterKey } from "../kernel/master-key.ts";
-import { HUB_NAMESPACES } from "../kernel/namespaces.ts";
+import { CONTENT_NAMESPACES, HUB_NAMESPACES } from "../kernel/namespaces.ts";
 import { assertNativeBackupImagesOwner, nativeBackupImages } from "../lifecycle/session.ts";
 import { DATABASE_FILE_SUFFIXES, flushDirectory } from "../store/durable-file.ts";
 import { captureMigrationPlan, migrate } from "../store/migrator.ts";
@@ -71,7 +71,8 @@ const original = Object.freeze({
 	verify: AuditChain.prototype.verify,
 	close: Database.prototype.close,
 });
-const bases = ["template.db", "image.db"];
+type ReferenceName = "template.db" | "content.db";
+const bases = ["template.db", "content.db", "image.db"];
 const names = new Set(
 	bases.flatMap((name) => DATABASE_FILE_SUFFIXES.map((suffix) => name + suffix)),
 );
@@ -155,7 +156,7 @@ class ImageFiles {
 	}
 	/** The only key is the original Session capture, never a caller or a restored copy. */
 	async create(
-		name: "template.db" | "image.db",
+		name: ReferenceName | "image.db",
 		key: MasterKey,
 		nativeBinding: string,
 	): Promise<SqliteDatabase> {
@@ -189,6 +190,22 @@ class ImageFiles {
 		} finally {
 			bytes.fill(0);
 		}
+	}
+	/** A new database with exactly these delivered schemas, to compare the source with. */
+	async createReference(
+		name: ReferenceName,
+		namespaces: Readonly<Record<string, string>>,
+		key: MasterKey,
+		nativeBinding: string,
+	): Promise<SqliteDatabase> {
+		const db = await this.create(name, key, nativeBinding);
+		this.assertActive();
+		for (const [namespace, directory] of Object.entries(namespaces)) {
+			await migrate(db, namespace, captureMigrationPlan(directory));
+			this.capture();
+			this.assertActive();
+		}
+		return db;
 	}
 	closeDatabase(db: SqliteDatabase): void {
 		try {
@@ -337,20 +354,25 @@ export function createNativeBackupImagesHandle(
 			files = new ImageFiles(folder, held, () => signer(execution, peer));
 			resources.add(files);
 			files.initialize();
-			const template = await files.create("template.db", masterKey, nativeBinding);
-			signer(execution, peer);
-			for (const [namespace, directory] of Object.entries(HUB_NAMESPACES)) {
-				await migrate(template, namespace, captureMigrationPlan(directory));
-				files.capture();
-				signer(execution, peer);
-			}
+			const template = await files.createReference(
+				"template.db",
+				HUB_NAMESPACES,
+				masterKey,
+				nativeBinding,
+			);
+			const content = await files.createReference(
+				"content.db",
+				CONTENT_NAMESPACES,
+				masterKey,
+				nativeBinding,
+			);
 			const destination = await files.create("image.db", masterKey, nativeBinding);
 			signer(execution, peer);
 			original.write.call(store, (source) => {
 				original.verify.call(audit, source);
 				recoveryBinding = captureBackupImageBinding(source);
 				if (recoveryBinding) snapshotBindings.add(recoveryBinding);
-				copyBackupImageRows(source, destination, reader(template));
+				copyBackupImageRows(source, destination, reader(template), reader(content));
 			});
 			signer(execution, peer);
 			original.verify.call(audit, reader(destination));
@@ -360,7 +382,7 @@ export function createNativeBackupImagesHandle(
 				(destination.pragma("foreign_key_check") as unknown[]).length !== 0
 			)
 				unavailable();
-			for (const db of [template, destination]) {
+			for (const db of [template, content, destination]) {
 				const result = db.pragma("wal_checkpoint(TRUNCATE)") as { busy: number }[];
 				if (result[0]?.busy !== 0) unavailable();
 				files.closeDatabase(db);

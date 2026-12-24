@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
+import { isKnownSyncedPath } from "@draftyak/bounded-files";
 import { test } from "vitest";
-import { isKnownSyncedPath } from "../synced-folders.ts";
 
 test("known sync components and managed Apple containers match at any depth", () => {
 	for (const component of [
@@ -33,6 +33,13 @@ test("known sync components and managed Apple containers match at any depth", ()
 		);
 		assert.equal(isKnownSyncedPath(`/HOME/EXAMPLE/${component.toUpperCase()}`), true, component);
 	}
+});
+
+test("mixed separators preserve complete components in UNC path spellings", () => {
+	assert.equal(isKnownSyncedPath(String.raw`\\dytest\share/OneDrive - Team\hub`), true);
+	assert.equal(isKnownSyncedPath(String.raw`\\dytest\share\Library//CloudStorage\hub`), true);
+	assert.equal(isKnownSyncedPath(String.raw`\\dytest\share/OneDrive backup\hub`), false);
+	assert.equal(isKnownSyncedPath(String.raw`\\dytest\share\Library//CloudStorage-old\hub`), false);
 });
 
 test("only complete components match", () => {

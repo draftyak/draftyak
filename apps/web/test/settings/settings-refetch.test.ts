@@ -188,6 +188,32 @@ afterEach(async () => {
 });
 
 describe("settings freshness reads", () => {
+	it("keeps the last saved settings when a refresh returns invalid data and accepts a later valid refresh", async () => {
+		const input = owner();
+		await load(input);
+		const saved = ready(input.controller).editor.value;
+		const malformed = value("Europe/London");
+		const refresh = observe(input.controller.refetch(new AbortController().signal));
+		input.gets[1]?.result.resolve({
+			...malformed,
+			workingHours: { ...malformed.workingHours, start: "25:00" },
+		});
+		await failed(refresh);
+		const stale = ready(input.controller);
+		expect(stale.editor.value).toEqual(saved);
+		expect(stale.refresh?.status).toBe("failed");
+
+		const retry = observe(input.controller.refetch(new AbortController().signal));
+		expect(input.gets).toHaveLength(3);
+		const updated = value("Asia/Tokyo");
+		input.gets[2]?.result.resolve(updated);
+		await retry.joined;
+		expect(retry.fulfilled).toBe(true);
+		const current = ready(input.controller);
+		expect(current.editor.value).toEqual(updated);
+		expect(current.refresh).toBeUndefined();
+	});
+
 	it("waits for a new GET after an old load and refuses an occupied queue without coalescing", async () => {
 		const input = owner();
 		const oldLoad = input.controller.load();

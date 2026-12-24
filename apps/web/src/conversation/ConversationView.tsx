@@ -7,6 +7,7 @@ import "./conversation.css";
 export type ConversationMessages =
 	| { readonly status: "loading" }
 	| { readonly status: "error" }
+	| { readonly status: "missing" }
 	| { readonly status: "ready"; readonly items: readonly Message[] };
 
 export type MessageBodyPresentation =
@@ -25,6 +26,8 @@ export interface ConversationViewProps {
 	readonly selectedMessageId: Message["id"] | null;
 	/** Presentation from the owning body renderer, not a client response or authority. */
 	readonly bodyPresentation: MessageBodyPresentation | null;
+	/** Shown above the messages, for example to load older ones. */
+	readonly messagesHeader?: ReactNode;
 	readonly intents: ConversationViewIntents;
 }
 
@@ -82,8 +85,16 @@ function keyedOccurrences<Value>(
 	});
 }
 
+function MessageTimestamp({ sentAt }: { readonly sentAt: Message["sentAt"] }): ReactElement {
+	const time = displayTime(sentAt);
+	return time.dateTime === null ? (
+		<span>{time.text}</span>
+	) : (
+		<time dateTime={time.dateTime}>{time.text}</time>
+	);
+}
+
 function MessageOverview({ message }: { readonly message: Message }): ReactElement {
-	const time = displayTime(message.sentAt);
 	return (
 		<dl className="conversation-view__metadata">
 			<dt>Direction</dt>
@@ -94,7 +105,7 @@ function MessageOverview({ message }: { readonly message: Message }): ReactEleme
 			</dd>
 			<dt>Sent</dt>
 			<dd>
-				<time dateTime={time.dateTime ?? undefined}>{time.text}</time>
+				<MessageTimestamp sentAt={message.sentAt} />
 			</dd>
 			{message.channel === "email" && (
 				<>
@@ -212,7 +223,8 @@ function MessageMetadata({ message }: { readonly message: Message }): ReactEleme
 								JSON.stringify([attachment.filename, attachment.size]),
 							).map(({ key, value: attachment }) => (
 								<li key={key}>
-									<bdi>{attachment.filename.text}</bdi> ({attachment.size} bytes)
+									<bdi>{attachment.filename.text}</bdi> ({attachment.size}{" "}
+									{attachment.size === 1 ? "byte" : "bytes"})
 									{attachment.filename.truncated && " — filename truncated"}
 								</li>
 							))}
@@ -229,6 +241,7 @@ export function ConversationView({
 	messages,
 	selectedMessageId,
 	bodyPresentation,
+	messagesHeader,
 	intents,
 }: ConversationViewProps): ReactElement {
 	const headingId = useId();
@@ -239,8 +252,7 @@ export function ConversationView({
 			? readMessages(messages.items, conversation)
 			: undefined;
 	const selected = rows?.find((message) => message.id === selectedMessageId);
-	const invalidStatus =
-		messages.status !== "ready" && messages.status !== "loading" && messages.status !== "error";
+	const invalidStatus = !["ready", "loading", "error", "missing"].includes(messages.status);
 	const mismatch =
 		conversation === undefined ||
 		invalidStatus ||
@@ -249,7 +261,7 @@ export function ConversationView({
 				(selectedMessageId !== null && !selected) ||
 				(bodyPresentation != null && bodyPresentation.messageId !== selected?.id)));
 	const moveFocus = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
-		if (event.altKey || event.ctrlKey || event.metaKey || !rows?.length) return;
+		if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !rows?.length) return;
 		let next: number;
 		switch (event.key) {
 			case "ArrowDown":
@@ -289,6 +301,8 @@ export function ConversationView({
 						Retry messages
 					</button>
 				</>
+			) : messages.status === "missing" ? (
+				<p role="alert">This conversation is no longer available.</p>
 			) : messages.status === "loading" ? (
 				<p role="status">Loading messages</p>
 			) : messages.status === "error" ? (
@@ -299,12 +313,15 @@ export function ConversationView({
 					</button>
 				</>
 			) : rows?.length === 0 ? (
-				<p>No messages</p>
+				<>
+					{messagesHeader}
+					<p>No messages</p>
+				</>
 			) : (
 				<>
+					{messagesHeader}
 					<ul className="conversation-view__messages" aria-label="Messages">
 						{rows?.map((message, index) => {
-							const time = displayTime(message.sentAt);
 							return (
 								<li key={message.id}>
 									<button
@@ -316,8 +333,7 @@ export function ConversationView({
 										onClick={() => intents.selectMessage(message.id)}
 										onKeyDown={(event) => moveFocus(event, index)}
 									>
-										<bdi>{sender(message)}</bdi>{" "}
-										<time dateTime={time.dateTime ?? undefined}>{time.text}</time>
+										<bdi>{sender(message)}</bdi> <MessageTimestamp sentAt={message.sentAt} />
 										{message.channel === "chat" && message.deleted && " — deleted"}
 									</button>
 								</li>

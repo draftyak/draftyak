@@ -163,8 +163,11 @@ export async function acquireBenchLock(options: BenchLockOptions = {}): Promise<
 	const release = (): void => {
 		if (released) return;
 		released = true;
-		fs.rmSync(ownerFile(file), { force: true });
-		held();
+		try {
+			fs.rmSync(ownerFile(file), { force: true });
+		} finally {
+			held();
+		}
 	};
 	try {
 		signal?.throwIfAborted();
