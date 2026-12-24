@@ -1,30 +1,29 @@
+import type { KeyObject } from "node:crypto";
 import {
 	existsSync,
 	lstatSync,
 	mkdirSync,
-	mkdtempSync,
 	readdirSync,
 	readFileSync,
 	realpathSync,
 	renameSync,
-	rmSync,
 	writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { type FileRecord, jsonValue, regularBytes, text } from "../../bundle-hub/src/inventory.ts";
 import {
-	type FileRecord,
-	jsonValue,
-	noDotComponents,
-	noLinks,
-	regularBytes,
-	text,
-} from "../../bundle-hub/src/inventory.ts";
-import { type Invocation, type RunOptions, run } from "../../verify/lib/spawn.ts";
+	assertNotHalfSigned,
+	checkSignedRelease,
+	releasePublicKey,
+} from "../../native-app-release/src/handover.ts";
+import { run } from "../../verify/lib/spawn.ts";
+import { codesignWith, type Runner, reason, succeed } from "./commands.ts";
+import { assertOutside, newFolder, publish, stageFolder } from "./folders.ts";
 import { overlay, RESOURCE_FOLDER } from "./overlay.ts";
-import { nestedNativeFiles, runSigningPlan, signingPlan } from "./sign-macos.ts";
-import { checkStage, copyStage, measure, recordSigned } from "./stage.ts";
+import { checkApp } from "./sign-macos.ts";
+import { checkStage, copyStage, measure } from "./stage.ts";
 import { hostTarget, type InstallerTarget } from "./targets.ts";
 
 export const NO_APP =
@@ -34,6 +33,7 @@ const REPOSITORY = path.resolve(import.meta.dirname, "../../..");
 const TEMPLATES = path.resolve(import.meta.dirname, "../templates");
 const FEATURES: readonly string[] = ["desktop"];
 const MAX_CONFIG_BYTES = 1024 * 1024;
+const MAX_KEY_BYTES = 64 * 1024;
 // release-guard reads no larger artifact.
 const MAX_INSTALLER_BYTES = 256 * 1024 * 1024;
 
@@ -144,30 +144,17 @@ function buildEnvironment(tauri: string, targetFolder: string): NodeJS.ProcessEn
 	};
 }
 
-/** An existing folder as the disk spells it. The file readers refuse other spellings, even c:\. */
-function realFolder(value: string, refusal: string): string {
+/** The public half of the owner's key. Whoever packs a release never has the other half. */
+function publicKeyIn(file: string): KeyObject {
+	let source: string;
 	try {
-		noLinks(value);
-		if (lstatSync(value).isDirectory()) return realpathSync.native(value);
-	} catch (error) {
-		// Only the system's own errors have a code, and they name the whole path.
-		if (!(error instanceof Error && "code" in error)) throw error;
+		source = regularBytes(realpathSync.native(path.resolve(file)), MAX_KEY_BYTES).toString(
+			"latin1",
+		);
+	} catch {
+		throw new Error("--public-key must be a file with the public half of the release key");
 	}
-	throw new Error(refusal);
-}
-
-function newFolder(value: string): string {
-	noDotComponents(value);
-	const folder = path.resolve(value);
-	const refusal = "--out must be a new folder in an existing one";
-	const parent = realFolder(path.dirname(folder), refusal);
-	if (existsSync(folder)) throw new Error(refusal);
-	return path.join(parent, path.basename(folder));
-}
-
-function inside(folder: string, file: string): boolean {
-	const relative = path.relative(folder, file);
-	return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+	return releasePublicKey(source);
 }
 
 function requireApp(repository: string): string {
@@ -177,13 +164,14 @@ function requireApp(repository: string): string {
 }
 
 export interface BuildOptions {
+	/** A stage that installers:prepare made and the owner signed. */
 	readonly stage: string;
+	/** A file with the public half of the key that signed it. */
+	readonly publicKey: string;
 	readonly out: string;
 	readonly repository?: string;
 	readonly target?: InstallerTarget;
 }
-
-export type Runner = (invocation: Invocation, options?: RunOptions) => Promise<number>;
 
 /**
  * Builds one installer in a private folder and publishes it by renaming that folder to `out`:
@@ -200,28 +188,27 @@ export async function buildInstaller(
 	const out = newFolder(options.out);
 	const { version, productName } = appSettings(tauri, target);
 	const cli = tauriCli();
-	const stage = checkStage(realFolder(options.stage, "--stage must be an existing folder"), target);
+	const publicKey = publicKeyIn(options.publicKey);
+	const given = stageFolder(options.stage);
+	assertNotHalfSigned(given);
+	const stage = checkStage(given, target, true);
 	if (stage.version !== version)
 		throw new Error(`the stage is version ${stage.version} and apps/app is version ${version}`);
-	if (inside(stage.root, out)) throw new Error("--out must not be inside the stage");
-	const command = async (label: string, invocation: Invocation, where?: RunOptions) => {
-		const code = await runner(invocation, where);
-		if (code !== 0) throw new Error(`${label} failed with exit code ${code}`);
-	};
-	const work = mkdtempSync(path.join(path.dirname(out), ".installers-"));
-	const write = (file: string, value: unknown): string => {
-		const destination = path.join(work, file);
-		writeFileSync(destination, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" });
-		return destination;
-	};
-	try {
+	assertOutside(stage.root, out);
+	return publish(out, async (work) => {
+		const write = (file: string, value: unknown): string => {
+			const destination = path.join(work, file);
+			writeFileSync(destination, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" });
+			return destination;
+		};
 		const folder = path.join(work, RESOURCE_FOLDER);
 		const config = write(
 			"overlay.json",
 			overlay({ target, stage: folder, app: tauri, templates: TEMPLATES }),
 		);
-		let copy = copyStage(stage, folder);
-		const bundles = path.join(work, "target", target.triple, "release/bundle");
+		// What is checked here is what gets packed, whatever happens to the stage meanwhile.
+		const copy = copyStage(stage, folder);
+		await checkSignedRelease(folder, publicKey);
 		const args = [
 			cli.script,
 			"build",
@@ -237,24 +224,10 @@ export async function buildInstaller(
 			"--locked",
 		];
 		const env = buildEnvironment(tauri, path.join(work, "target"));
-		const bundle = (): Promise<void> =>
-			command("the Tauri CLI", { command: process.execPath, args }, { cwd: app, env });
-		if (target.platform === "darwin") {
-			const nested = nestedNativeFiles(copy);
-			const plan = signingPlan({
-				stage: folder,
-				node: copy.node.path,
-				nested,
-				app: path.join(bundles, "macos", `${productName}.app`),
-			});
-			await runSigningPlan(plan, {
-				run: (name, args) => command(path.basename(name), { command: name, args }),
-				bundle: () => {
-					copy = recordSigned(copy, nested);
-					return bundle();
-				},
-			});
-		} else await bundle();
+		await succeed(runner, "the Tauri CLI", { command: process.execPath, args }, { cwd: app, env });
+		const bundles = path.join(work, "target", target.triple, "release/bundle");
+		if (target.platform === "darwin")
+			await checkApp(copy, path.join(bundles, "macos", `${productName}.app`), codesignWith(runner));
 		const written = path.join(bundles, target.bundle);
 		const found = existsSync(written)
 			? readdirSync(written).filter((name) => name.endsWith(target.extension))
@@ -276,40 +249,47 @@ export async function buildInstaller(
 			tauriCli: cli.version,
 			node: copy.node,
 			inventorySha256: copy.inventorySha256,
+			release: copy.release,
 		});
-		if (existsSync(out)) throw new Error("--out appeared during the build");
-		renameSync(path.join(work, "out"), out);
-		return installer;
-	} finally {
-		rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-	}
+		return { folder: path.join(work, "out"), result: installer };
+	});
 }
 
-const usage = `usage: pnpm --filter @draftyak/installers installers:build --stage <folder> --out <new folder>
-  Builds this system's installer from a release stage that bundle-hub made and from apps/app.
+const usage = `usage: pnpm --filter @draftyak/installers installers:build --stage <folder> --public-key <file> --out <new folder>
+  Builds this system's installer from apps/app and from a stage that installers:prepare made and
+  the owner signed. The signature has to fit the stage and the public key in <file>.
   <new folder> gets files/ with the installer, release.json for release-guard and build.json.
-  On Windows <new folder> must be on the repository's drive.`;
+  On Windows <new folder> must be on the repository's drive.
+  Give full paths, because pnpm runs this command in tools/installers.`;
 
 export async function main(
 	argv: readonly string[],
 	repository: string = REPOSITORY,
+	runner: Runner = run,
 ): Promise<number> {
 	try {
 		const { values } = parseArgs({
 			args: argv[0] === "--" ? argv.slice(1) : [...argv],
-			options: { stage: { type: "string" }, out: { type: "string" }, help: { type: "boolean" } },
+			options: {
+				stage: { type: "string" },
+				"public-key": { type: "string" },
+				out: { type: "string" },
+				help: { type: "boolean" },
+			},
 		});
 		if (values.help) {
 			console.log(usage);
 			return 0;
 		}
 		requireApp(repository);
-		if (!values.stage || !values.out) throw new Error("--stage and --out are required");
-		const installer = await buildInstaller({ stage: values.stage, out: values.out, repository });
+		const { stage, "public-key": publicKey, out } = values;
+		if (!stage || !publicKey || !out)
+			throw new Error("--stage, --public-key and --out are required");
+		const installer = await buildInstaller({ stage, publicKey, out, repository }, runner);
 		console.log(`installers: wrote ${installer.path} (${installer.bytes} bytes)`);
 		return 0;
 	} catch (error) {
-		console.error(`installers: ${error instanceof Error ? error.message : "failed"}`);
+		console.error(`installers: ${reason(error)}`);
 		return 1;
 	}
 }

@@ -1,9 +1,9 @@
 import path from "node:path";
-import { digest, regularBytes } from "../../bundle-hub/src/inventory.ts";
+import { regularBytes } from "../../bundle-hub/src/inventory.ts";
 import { RESOURCE_FOLDER } from "./overlay.ts";
-import type { Stage } from "./stage.ts";
+import { checkStage, recordSigned, type Stage } from "./stage.ts";
 
-const CODESIGN = "/usr/bin/codesign";
+export const CODESIGN = "/usr/bin/codesign";
 // Mach-O files for one processor in either byte order, then universal ones.
 const MACH_O: ReadonlySet<string> = new Set([
 	"cffaedfe",
@@ -13,6 +13,9 @@ const MACH_O: ReadonlySet<string> = new Set([
 	"cafebabe",
 	"cafebabf",
 ]);
+
+/** Runs codesign and rejects unless it succeeds. */
+export type Codesign = (args: readonly string[]) => Promise<void>;
 
 /** The stage's native files by content, whatever their names. Node keeps its official signature. */
 export function nestedNativeFiles(stage: Stage): readonly string[] {
@@ -24,57 +27,25 @@ export function nestedNativeFiles(stage: Stage): readonly string[] {
 		);
 }
 
-export type SigningStep =
-	| { readonly kind: "remember"; readonly file: string }
-	| { readonly kind: "codesign"; readonly args: readonly string[] }
-	| { readonly kind: "bundle" }
-	| { readonly kind: "unchanged"; readonly file: string };
-
-export interface SigningInput {
-	/** The private copy of the stage. */
-	readonly stage: string;
-	readonly node: string;
-	readonly nested: readonly string[];
-	/** The app folder the bundler will write. */
-	readonly app: string;
-}
-
 /**
- * An app's signature seals the files inside it, so nested files are signed first, in the stage
- * copy, and nothing is signed after the app. Every signature is ad hoc and needs no credential.
+ * Signs the nested files of a private copy and records their new bytes. The release manifest lists
+ * the bytes, so it comes after this. The signatures are ad hoc and need no credential.
  */
-export function signingPlan({ stage, node, nested, app }: SigningInput): readonly SigningStep[] {
+export async function signNested(copy: Stage, codesign: Codesign): Promise<Stage> {
+	const nested = nestedNativeFiles(copy);
+	for (const file of nested)
+		await codesign(["--force", "--sign", "-", "--timestamp=none", path.join(copy.root, file)]);
+	return recordSigned(copy, nested);
+}
+
+/** Checks the app that the bundler made and signed: it holds exactly the stage it was given. */
+export async function checkApp(stage: Stage, app: string, codesign: Codesign): Promise<void> {
 	const packaged = path.join(app, "Contents", "Resources", RESOURCE_FOLDER);
-	const codesign = (...args: string[]): SigningStep => ({ kind: "codesign", args });
-	return [
-		{ kind: "remember", file: path.join(stage, node) },
-		...nested.map((file) =>
-			codesign("--force", "--sign", "-", "--timestamp=none", path.join(stage, file)),
-		),
-		{ kind: "bundle" },
-		{ kind: "unchanged", file: path.join(packaged, node) },
-		...[...nested, node].map((file) => codesign("--verify", "--strict", path.join(packaged, file))),
-		codesign("--verify", "--deep", "--strict", app),
-	];
-}
-
-export interface SigningDeps {
-	/** Runs one program and rejects unless it succeeds. */
-	readonly run: (command: string, args: readonly string[]) => Promise<void>;
-	/** Has the bundler put the stage copy into the app and sign the app. */
-	readonly bundle: () => Promise<void>;
-}
-
-export async function runSigningPlan(
-	plan: readonly SigningStep[],
-	deps: SigningDeps,
-): Promise<void> {
-	let official: string | undefined;
-	for (const step of plan) {
-		if (step.kind === "remember") official = digest(regularBytes(step.file));
-		else if (step.kind === "codesign") await deps.run(CODESIGN, step.args);
-		else if (step.kind === "bundle") await deps.bundle();
-		else if (digest(regularBytes(step.file)) !== official)
-			throw new Error("the app does not hold the official Node of the stage");
-	}
+	const found = checkStage(packaged, stage.target, true);
+	const bytes = ({ inventorySha256, release }: Stage): string =>
+		[inventorySha256, ...release.map((row) => row.sha256)].join();
+	if (bytes(found) !== bytes(stage)) throw new Error("the app does not hold the signed stage");
+	for (const file of [...nestedNativeFiles(stage), stage.node.path])
+		await codesign(["--verify", "--strict", path.join(packaged, file)]);
+	await codesign(["--verify", "--deep", "--strict", app]);
 }

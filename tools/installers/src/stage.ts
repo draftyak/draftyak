@@ -13,11 +13,16 @@ import {
 	regularBytes,
 	text,
 } from "../../bundle-hub/src/inventory.ts";
+import {
+	INVENTORY_FILE as INVENTORY,
+	MANIFEST_FILE,
+	SIGNATURE_FILE,
+} from "../../native-app-release/src/paths.ts";
 import type { InstallerTarget } from "./targets.ts";
 
-const INVENTORY = "inventory.json";
 const LAUNCHER = "draftyak.mjs";
 const MAX_INVENTORY_BYTES = 8 * 1024 * 1024;
+const RELEASE_FILES: readonly string[] = [MANIFEST_FILE, SIGNATURE_FILE];
 
 /** A bundle-hub output whose files have all been read and matched to its inventory. */
 export interface Stage {
@@ -25,9 +30,11 @@ export interface Stage {
 	readonly target: InstallerTarget;
 	readonly version: string;
 	readonly node: FileRecord & { readonly version: string };
-	/** Every file except inventory.json itself. */
+	/** Every file except inventory.json itself and the two files that sign the release. */
 	readonly files: readonly FileRecord[];
 	readonly inventorySha256: string;
+	/** The release manifest, which lists inventory.json too, and its signature. */
+	readonly release: readonly FileRecord[];
 }
 
 export function measure(root: string, file: string, maximum?: number): FileRecord {
@@ -35,12 +42,31 @@ export function measure(root: string, file: string, maximum?: number): FileRecor
 	return { path: file, sha256: digest(bytes), bytes: bytes.length };
 }
 
-/** Reads a stage in full. Anything its inventory doesn't describe exactly is refused. */
-export function checkStage(folder: string, target: InstallerTarget): Stage {
+function releaseFiles(root: string, signed: boolean): readonly FileRecord[] {
+	const there = (file: string): boolean => existsSync(path.join(root, file));
+	if (!signed) {
+		if (RELEASE_FILES.some(there))
+			throw new Error("the stage is signed already: start again from what bundle-hub made");
+		return [];
+	}
+	const missing = RELEASE_FILES.find((file) => !there(file));
+	if (missing !== undefined)
+		throw new Error(
+			`the stage has no ${missing}: the owner has to sign it first, as tools/installers/README.md explains`,
+		);
+	return RELEASE_FILES.map((file) => measure(root, file, MAX_INVENTORY_BYTES));
+}
+
+/**
+ * Reads a stage in full. Anything its inventory doesn't describe exactly is refused. Whether the
+ * signature of a signed stage is right is for checkSignedRelease to say.
+ */
+export function checkStage(folder: string, target: InstallerTarget, signed = false): Stage {
 	noLinks(folder);
 	const root = path.resolve(folder);
 	if (!existsSync(path.join(root, INVENTORY)))
 		throw new Error("not a bundle-hub stage: inventory.json is missing");
+	const release = releaseFiles(root, signed);
 	const source = regularBytes(path.join(root, INVENTORY), MAX_INVENTORY_BYTES);
 	const inventory = object(
 		jsonValue(source.toString("utf8")),
@@ -53,7 +79,11 @@ export function checkStage(folder: string, target: InstallerTarget): Stage {
 		throw new Error("the stage has empty folders, which an installer cannot carry");
 	const files = records(inventory.files);
 	const inventorySha256 = digest(source);
-	const tree = [...files, { path: INVENTORY, sha256: inventorySha256, bytes: source.length }];
+	const tree = [
+		...files,
+		{ path: INVENTORY, sha256: inventorySha256, bytes: source.length },
+		...release,
+	];
 	exactTree(root, tree);
 	let bundle: Buffer | undefined;
 	for (const row of files) {
@@ -63,7 +93,7 @@ export function checkStage(folder: string, target: InstallerTarget): Stage {
 	}
 	if (!bundle) throw new Error("the stage has no bundle.json");
 	exactTree(root, tree);
-	return { root, target, files, inventorySha256, ...contents(bundle, files, target) };
+	return { root, target, files, inventorySha256, release, ...contents(bundle, files, target) };
 }
 
 function contents(
@@ -132,14 +162,14 @@ export function copyStage(stage: Stage, destination: string): Stage {
 	noLinks(path.dirname(root));
 	mkdirSync(root);
 	try {
-		for (const row of stage.files) {
+		for (const row of [...stage.files, ...stage.release]) {
 			const bytes = regularBytes(path.join(stage.root, row.path));
 			checkBytes(row, bytes);
 			const executable = row.path === stage.node.path || row.path === LAUNCHER;
 			write(root, row.path, bytes, executable ? 0o755 : 0o644);
 		}
 		writeInventory(root, stage.files);
-		return checkStage(root, stage.target);
+		return checkStage(root, stage.target, stage.release.length > 0);
 	} catch (error) {
 		rmSync(root, { recursive: true, force: true });
 		throw error;
