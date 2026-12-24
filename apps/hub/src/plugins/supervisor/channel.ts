@@ -387,6 +387,8 @@ export class Endpoint {
 		if (
 			binding === undefined ||
 			binding.signal.aborted ||
+			// This hub issues no listener yet, so it knows none of them.
+			frame.listener !== undefined ||
 			// Lookup permits belong to the postponed tool host; they are never honoured here.
 			(frame.method === "host/fetch" &&
 				(frame.params as HostFetchParams).lookupPermit !== undefined) ||
