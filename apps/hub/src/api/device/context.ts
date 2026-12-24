@@ -63,6 +63,7 @@ import { RecoveryError } from "../../recovery/recovery-code.ts";
 import type { NativeHttpOperation, NativeHttpResponse } from "../native-http.ts";
 import { createNativeApiRouter, type NativeApiRouter } from "../router.ts";
 import { dispatchAdminDeviceRequest, isAdminDeviceRequest } from "./admin-routes.ts";
+import { dispatchAuthorityDeviceRequest, isAuthorityDeviceRequest } from "./authority-routes.ts";
 import { createNativeEventWebSocket, type NativeEventWebSocket } from "./events-websocket.ts";
 import {
 	captureNativeOutboxFooterPolicy,
@@ -410,6 +411,17 @@ function dispatch(
 		if (isAdminDeviceRequest(request)) {
 			const admin = owner.admin ?? unavailable();
 			const result = await dispatchAdminDeviceRequest(admin, peer, request, sent);
+			admitted(owner);
+			return result;
+		}
+		if (isAuthorityDeviceRequest(request)) {
+			session.store.read((db) => authorizer.requirePeerRoute(db, peer, request.route));
+			const result = await dispatchAuthorityDeviceRequest(
+				nativeDeviceAuthority(session),
+				peer,
+				request,
+				() => owner.connections?.recheck(peer),
+			);
 			admitted(owner);
 			return result;
 		}

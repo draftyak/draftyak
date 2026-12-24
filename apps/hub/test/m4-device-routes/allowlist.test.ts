@@ -53,7 +53,7 @@ it("lists every route of the device listener with its right, confirmation and st
 		"admin POST /device/v1/admin admin confirmed served",
 		"sync-pause POST /device/v1/sync/pause organize confirmed served",
 		"events GET /device/v1/events read confirmed served",
-		"device-revocation POST /device/v1/devices/revoke approve confirmed reserved",
+		"device-revocation POST /device/v1/devices/revoke approve confirmed served",
 		"recovery-status GET /device/v1/recovery read confirmed reserved",
 		"recovery-cancel POST /device/v1/recovery/cancel approve confirmed reserved",
 		"listener-status GET /device/v1/listeners admin confirmed reserved",

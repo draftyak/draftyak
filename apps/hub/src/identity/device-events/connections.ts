@@ -15,8 +15,9 @@ export interface DeviceConnections {
 	/**
 	 * Ends every connection whose device has since been revoked or lost a right it held. Whoever
 	 * commits a revocation, an epoch change or a capability edit calls this right after the commit.
+	 * The connection that asked for the change can still answer; the next check ends it as well.
 	 */
-	recheck(): void;
+	recheck(answering?: NativeDevicePeer): void;
 	/** Stops following connections; the listener closes them itself. */
 	close(): void;
 }
@@ -27,6 +28,7 @@ interface Standing {
 	readonly capabilities: readonly DeviceCapability[];
 }
 interface Tracked {
+	readonly peer: NativeDevicePeer;
 	readonly socket: TLSSocket;
 	readonly spki: string;
 	standing: Standing;
@@ -67,7 +69,7 @@ export function createDeviceConnections(
 		}
 		if (!streamed) entry.socket.destroy();
 	};
-	const recheck = (): void => {
+	const recheck = (answering?: NativeDevicePeer): void => {
 		if (closed || tracked.size === 0) return;
 		const entries = [...tracked];
 		let current: readonly Standing[];
@@ -80,6 +82,7 @@ export function createDeviceConnections(
 			return;
 		}
 		for (const [index, entry] of entries.entries()) {
+			if (entry.peer === answering) continue;
 			const now = current[index];
 			const before = entry.standing;
 			if (
@@ -96,10 +99,15 @@ export function createDeviceConnections(
 		track(peer: NativeDevicePeer, socket: TLSSocket): void {
 			if (closed) throw new Error("Device connections are closed");
 			const spki = nativePeerSpki(devices, peer);
-			const entry: Tracked = { socket, spki, standing: store.read((db) => standing(db, spki)) };
+			const entry: Tracked = {
+				peer,
+				socket,
+				spki,
+				standing: store.read((db) => standing(db, spki)),
+			};
 			tracked.add(entry);
 			socket.once("close", () => forget(entry));
-			timer ??= setInterval(recheck, RECHECK_MS);
+			timer ??= setInterval(() => recheck(), RECHECK_MS);
 		},
 		recheck,
 		close(): void {
