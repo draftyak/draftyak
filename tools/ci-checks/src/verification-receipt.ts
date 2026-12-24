@@ -65,6 +65,7 @@ export interface Selection {
 	readonly nativeTransport: boolean;
 	readonly ordinaryHeavy: readonly string[];
 	readonly reservedRequired: boolean;
+	readonly gateTests: boolean;
 }
 
 export interface Receipt {
@@ -225,6 +226,7 @@ function parseSelection(outputs: Record<string, unknown>): Selection {
 			text(outputs["template-smoke"], /^(true|false)$/, "template-smoke output") === "true",
 		reservedRequired:
 			text(outputs["reserved-required"], /^(true|false)$/, "reserved-required output") === "true",
+		gateTests: text(outputs["gate-tests"], /^(true|false)$/, "gate-tests output") === "true",
 	};
 }
 
@@ -423,6 +425,7 @@ export function renderSummary(receipt: Receipt): string {
 					`| Native transport selected | ${selection.nativeTransport ? "yes" : "no"} |`,
 					`| Template-smoke output | ${selection.templateSmoke ? "yes" : "no"} |`,
 					`| Reserved suites required | ${selection.reservedRequired ? "yes" : "no"} |`,
+					`| Gate's slow tests selected | ${selection.gateTests ? "yes" : "no"} |`,
 				]),
 		"",
 		"Selection is classifier output, not proof of execution. Compare GitHub's job and step conclusions with the item's acceptance commands and run checks CI did not select.",

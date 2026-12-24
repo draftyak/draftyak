@@ -12,6 +12,7 @@ import {
 	changedFiles,
 	classify,
 	consumingSpikes,
+	gateTests,
 	RESERVED_INVENTORY,
 	reservedControl,
 	reservedControls,
@@ -652,6 +653,7 @@ console.log("absolute paths rejected without manifest probes");
 			"spikes",
 			"reserved-required",
 			"reserved-heavy-matrix",
+			"gate-tests",
 		]);
 		// A base git can't diff against selects every area too, as no base does.
 		expect(outputValues(outputs("1".repeat(40)))).toEqual(outputValues(every));
@@ -956,6 +958,63 @@ describe("the classifier with one rule removed from a copy", () => {
 
 // When the reserved suites must pass, and when their failures are only advisory. The reserved
 // words are built here.
+describe("the gate's slow tests", () => {
+	const product = [
+		"apps/hub/src/a.ts",
+		"apps/hub/src/package.json.ts",
+		"crates/a/src/lib.rs",
+		"docs/pins.json",
+		"packages/x/test/y.test.ts",
+		"plugins/p/src/index.ts",
+		"spikes/s01-a/README.md",
+		"tools/verify/README.md",
+		"LICENSE",
+	];
+	const named = (file: string): boolean => file === "apps/hub/test/named.ts";
+	const pull = (files: readonly string[] | null): boolean =>
+		gateTests("pull_request", files, named);
+
+	it("run outside pull requests, and for a pull request whose files no diff gave", () => {
+		for (const event of ["push", "workflow_dispatch", ""]) {
+			expect([event, gateTests(event, product, named)]).toEqual([event, true]);
+		}
+		expect(pull(null)).toBe(true);
+		expect(pull([])).toBe(true);
+	});
+
+	it("are left out when only documents and product code changed", () => {
+		for (const file of product) expect([file, pull([file])]).toEqual([file, false]);
+		expect(pull(product)).toBe(false);
+	});
+
+	it("run for one change to anything they read beside product code", () => {
+		for (const file of [
+			...reservedControls,
+			".github/workflows/dco.yml",
+			".gitattributes",
+			"package.json",
+			"pnpm-lock.yaml",
+			"tools/ci-checks/src/dco.ts",
+			"tools/vendor-guard/src/cli.ts",
+			"tools/verify/test/gate.1.test.ts",
+			"tools/verify/vitest.config.ts",
+			"apps/hub/package.json",
+			"apps/hub/test/named.ts",
+			"apps/hub/tsconfig.build.json",
+			"apps/hub/turbo.json",
+			"apps/hub/vitest.config.ts",
+			"crates/a/Cargo.toml",
+			"packages/x/.npmrc",
+			"spikes/kit/src/a.ts",
+			"spikes/s01-a/src/a.ts",
+			`apps/hub-${["si", "wc"].join("")}/src/a.ts`,
+			"elsewhere/a.ts",
+		]) {
+			expect([file, pull([...product, file])]).toEqual([file, true]);
+		}
+	});
+});
+
 describe("reserved suites required", () => {
 	const word = ["si", "wc"].join("");
 	const manifest = (more: Record<string, unknown> = {}): string => {
@@ -1302,6 +1361,29 @@ describe("reserved suites required", () => {
 		expect(required(lockfile, scripts)).toBe("true");
 		// Compared as the run tests it, not with the head's own tree: only the gate script changed.
 		expect(required(scripts, gate)).toBe("false");
+	});
+
+	it("writes whether the gate's slow tests run, from the event and the tested merge", () => {
+		const repo = repository();
+		const seed = repo.commit(2, {
+			"package.json": manifest(),
+			"pnpm-workspace.yaml": "packages:\n  - apps/*\n",
+			"pnpm-lock.yaml": "lockfileVersion: '9.0'\nimporters:\n  .: {}\n  apps/a: {}\n",
+			"apps/a/package.json": "{}",
+			"tools/verify/lib/list.ts": 'export const files = ["apps/a/src/named.ts"];\n',
+			[RESERVED_INVENTORY]: JSON.stringify({ files: [] }),
+		});
+		const product = repo.commit(3, { "apps/a/src/a.ts": "export const a = 1;\n" });
+		const reviewed = repo.commit(4, { "apps/a/src/named.ts": "export const a = 1;\n" });
+		const tool = repo.commit(5, { "tools/verify/lib/a.ts": "export const a = 1;\n" });
+		const said = (history: History, event: string): string | undefined =>
+			outputValues(commandOutputs(history, event))["gate-tests"];
+		const pull = merged(repo, seed, product);
+		expect(said(pull, "pull_request")).toBe("false");
+		expect(said(pull, "push")).toBe("true");
+		expect(said({ ...pull, base: "" }, "pull_request")).toBe("true");
+		expect(said(merged(repo, product, reviewed), "pull_request")).toBe("true");
+		expect(said(merged(repo, reviewed, tool), "pull_request")).toBe("true");
 	});
 
 	it("requires them for a renamed, moved, deleted or mode-changed control and a reserved path moved out of its root", () => {

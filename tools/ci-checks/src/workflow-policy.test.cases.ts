@@ -1687,6 +1687,7 @@ const classifierOutputs = [
 	["source", `\${{ steps.source.outputs.source }}`],
 	["reserved-required", `\${{ steps.areas.outputs.reserved-required }}`],
 	["reserved-heavy-matrix", `\${{ steps.areas.outputs.reserved-heavy-matrix }}`],
+	["gate-tests", `\${{ steps.areas.outputs.gate-tests }}`],
 ] as const;
 
 describe("workflow policy", () => {
@@ -2011,13 +2012,33 @@ describe("workflow policy", () => {
 		["cheap command removal", "        run: pnpm verify --profile cheap\n", ""],
 		[
 			"cheap command condition",
-			"      - if: needs.changes.outputs.docs-only != 'true'\n        run: pnpm verify --profile cheap",
-			"      - if: false\n        run: pnpm verify --profile cheap",
+			"      - if: needs.changes.outputs.docs-only != 'true'\n        env:\n          DRAFTYAK_GATE_TESTS",
+			"      - if: false\n        env:\n          DRAFTYAK_GATE_TESTS",
 		],
 		[
 			"cheap condition removal",
-			"      - if: needs.changes.outputs.docs-only != 'true'\n        run: pnpm verify --profile cheap",
-			"      - run: pnpm verify --profile cheap",
+			"      - if: needs.changes.outputs.docs-only != 'true'\n        env:\n          DRAFTYAK_GATE_TESTS",
+			"      - env:\n          DRAFTYAK_GATE_TESTS",
+		],
+		[
+			"cheap gate tests switched off",
+			`          DRAFTYAK_GATE_TESTS: \${{ needs.changes.outputs.gate-tests }}\n        run: pnpm verify --profile cheap\n`,
+			"          DRAFTYAK_GATE_TESTS: 'false'\n        run: pnpm verify --profile cheap\n",
+		],
+		[
+			"cheap gate tests variable removal",
+			`        env:\n          DRAFTYAK_GATE_TESTS: \${{ needs.changes.outputs.gate-tests }}\n        run: pnpm verify --profile cheap\n`,
+			"        run: pnpm verify --profile cheap\n",
+		],
+		[
+			"Windows gate tests switched off",
+			`          DRAFTYAK_GATE_TESTS: \${{ needs.changes.outputs.gate-tests }}\n          # Package suites`,
+			"          DRAFTYAK_GATE_TESTS: 'false'\n          # Package suites",
+		],
+		[
+			"Windows gate tests variable removal",
+			`          DRAFTYAK_GATE_TESTS: \${{ needs.changes.outputs.gate-tests }}\n          # Package suites`,
+			"          # Package suites",
 		],
 		[
 			"full job condition",
@@ -2390,6 +2411,7 @@ describe("workflow policy", () => {
 		]);
 		expect(ci.jobs.cheap?.steps.at(-2)).toEqual({
 			if: "needs.changes.outputs.docs-only != 'true'",
+			env: { DRAFTYAK_GATE_TESTS: `\${{ needs.changes.outputs.gate-tests }}` },
 			run: "pnpm verify --profile cheap",
 		});
 		// Each reserved heavy shard proves one package's heavy suites, from the job's matrix entry,
@@ -2500,7 +2522,10 @@ describe("workflow policy", () => {
 		);
 		expect(ci.windows?.steps.find((step) => step.run === "pnpm verify")).toEqual({
 			run: "pnpm verify",
-			env: { TURBO_CONCURRENCY: "1" },
+			env: {
+				DRAFTYAK_GATE_TESTS: `\${{ needs.changes.outputs.gate-tests }}`,
+				TURBO_CONCURRENCY: "1",
+			},
 		});
 		expect(ci.windows?.steps.at(-2)?.run).toBe(
 			"pnpm exec node tools/ci-checks/src/native-transport.ts run",
@@ -3853,8 +3878,9 @@ describe("one-task CI heavy shards", () => {
 		).toContain("must preserve");
 	});
 	it.each([
+		["cheap", 60],
 		["full", 30],
-		["windows", 70],
+		["windows", 90],
 		["macos", 30],
 	] as const)("holds the %s job to its %i minutes", (job, minutes) => {
 		expect(checkWorkflow(file, source(), toolchain)).toEqual([]);
@@ -3865,8 +3891,8 @@ describe("one-task CI heavy shards", () => {
 				`    timeout-minutes: ${minutes}\n`,
 				`    timeout-minutes: ${other}\n`,
 			);
-			expect(checkWorkflow(file, drifted, toolchain).join("\n")).toContain(
-				"must preserve the native runner and time budget",
+			expect(checkWorkflow(file, drifted, toolchain).join("\n")).toMatch(
+				/must preserve (?:the native runner and|its) time budget/,
 			);
 		}
 	});

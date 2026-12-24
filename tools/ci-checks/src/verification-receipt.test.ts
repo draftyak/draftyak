@@ -64,6 +64,7 @@ const needs = (docsOnly = false): Needs => ({
 			"spike-matrix": JSON.stringify({ include: [{ id: "spike-empty", spike: "" }] }),
 			"spike-count": "0",
 			"reserved-required": "true",
+			"gate-tests": "true",
 		},
 	},
 	cheap: job(),
@@ -133,6 +134,7 @@ describe("CI verification receipts", () => {
 			nativeTransport: false,
 			ordinaryHeavy: [],
 			reservedRequired: true,
+			gateTests: true,
 		});
 		expect(Object.keys(receipt).sort()).toEqual(
 			[
@@ -345,14 +347,26 @@ describe("CI verification receipts", () => {
 	);
 
 	it.each([undefined, "", "yes", "TRUE"])(
-		"refuses a successful changes job whose reserved-required output is %j",
+		"refuses a successful changes job whose reserved-required or gate-tests output is %j",
 		(value) => {
-			const jobs = needs();
-			if (value === undefined) delete jobs.changes.outputs["reserved-required"];
-			else jobs.changes.outputs["reserved-required"] = value;
-			expect(() => buildReceipt(input({}, jobs))).toThrow("invalid reserved-required output");
+			for (const name of ["reserved-required", "gate-tests"]) {
+				const jobs = needs();
+				if (value === undefined) delete jobs.changes.outputs[name];
+				else jobs.changes.outputs[name] = value;
+				expect(() => buildReceipt(input({}, jobs))).toThrow(`invalid ${name} output`);
+			}
 		},
 	);
+
+	it("says whether the gate's slow tests were selected", () => {
+		const row = (value: string): string => {
+			const jobs = needs();
+			jobs.changes.outputs["gate-tests"] = value;
+			return renderSummary(buildReceipt(input({}, jobs)));
+		};
+		expect(row("true")).toContain("| Gate's slow tests selected | yes |");
+		expect(row("false")).toContain("| Gate's slow tests selected | no |");
+	});
 
 	it.each(baseRequiredJobNames)(
 		"fails when required %s is skipped, failed or cancelled",
@@ -1042,6 +1056,7 @@ describe("verification receipt selection metadata", () => {
 				nativeTransport: false,
 				ordinaryHeavy: [],
 				reservedRequired: true,
+				gateTests: true,
 			});
 		},
 	);
@@ -1085,6 +1100,7 @@ describe("verification receipt selection metadata", () => {
 			nativeTransport: false,
 			ordinaryHeavy: selection.heavy,
 			reservedRequired: true,
+			gateTests: true,
 		};
 		expect(receipt.selection).toEqual(expected);
 		expect(JSON.parse(JSON.stringify(receipt)).selection).toEqual(expected);
@@ -1241,6 +1257,7 @@ describe("verification receipt selection metadata", () => {
 			nativeTransport: false,
 			ordinaryHeavy: ["./packages/protocol", "...{./plugins/calendar}"],
 			reservedRequired: true,
+			gateTests: true,
 		});
 	});
 
@@ -1290,6 +1307,7 @@ describe("verification receipt selection metadata", () => {
 			nativeTransport: false,
 			ordinaryHeavy: ["./apps/hub", "...{./apps/android-host}", "./tools/ci-checks"],
 			reservedRequired: true,
+			gateTests: true,
 		});
 	});
 
@@ -1337,6 +1355,7 @@ describe("verification receipt selection metadata", () => {
 				nativeTransport: false,
 				ordinaryHeavy: heavy,
 				reservedRequired: true,
+				gateTests: true,
 			});
 			expect(receipt.selection?.areas).toContain("rust:apps/android-host/native");
 		} finally {
@@ -1560,6 +1579,7 @@ describe("verification receipt CLI", () => {
 				nativeTransport: false,
 				ordinaryHeavy: [],
 				reservedRequired: true,
+				gateTests: true,
 			});
 			expect(readFileSync(summary, "utf8")).toContain("CI verification: passed");
 
