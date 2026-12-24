@@ -11,6 +11,7 @@ import {
 	DesktopPlatformError,
 } from "../../src/desktop/desktop-platform.ts";
 import { createEventSession } from "../../src/platform/event-session.ts";
+import { instanceStateReader } from "../../src/platform/instance-state.ts";
 import {
 	auditEvent,
 	auditPage,
@@ -229,6 +230,20 @@ describe("the typed client over the desktop platform", () => {
 		await platform.close();
 	});
 
+	it("reads an AI instance's state by name and id", async () => {
+		const state = { dytest: "DYTEST state" };
+		const bridge = fakeBridge(() => reply(state));
+		const platform = createDesktopPlatform(bridge);
+		const read = instanceStateReader(platform, new URL(DESKTOP_API_ORIGIN));
+		await expect(read(id(11), signal())).resolves.toEqual(state);
+		expect(bridge.calls.map(({ call }) => call)).toEqual([
+			{ operation: "getAiInstanceState", id: id(11), body: null },
+		]);
+		bridge.answer = () => reply("x".repeat(4096));
+		expect(await failure(read(id(11), signal()))).toBe("INVALID_RESPONSE");
+		await platform.close();
+	});
+
 	it("passes the hub's refusals back to the client", async () => {
 		const bridge = fakeBridge(() => reply({ code: "FORBIDDEN" }, 403));
 		const platform = createDesktopPlatform(bridge);
@@ -247,6 +262,10 @@ describe("the typed client over the desktop platform", () => {
 		["a fragment", `${DESKTOP_API_ORIGIN}/api/v1/settings#dytest`, "GET"],
 		["another method", `${DESKTOP_API_ORIGIN}/api/v1/settings`, "DELETE"],
 		["a write to accounts", `${DESKTOP_API_ORIGIN}/api/v1/accounts`, "POST"],
+		["the state of no id", `${DESKTOP_API_ORIGIN}/api/v1/ai/instances/dytest/state`, "GET"],
+		["a query on a state", `${DESKTOP_API_ORIGIN}/api/v1/ai/instances/${id(1)}/state?a=1`, "GET"],
+		["an AI instance itself", `${DESKTOP_API_ORIGIN}/api/v1/ai/instances/${id(1)}`, "GET"],
+		["a write to a state", `${DESKTOP_API_ORIGIN}/api/v1/ai/instances/${id(1)}/state`, "PUT"],
 	])("refuses %s without a native call", async (_name, url, method) => {
 		const bridge = fakeBridge(() => reply(settings));
 		const platform = createDesktopPlatform(bridge);
@@ -279,8 +298,10 @@ describe("opening a review in the trusted window", () => {
 		const platform = createDesktopPlatform(bridge);
 		const confirm: DesktopReview = { kind: "pair-confirm", ids: [id(2)], preset: "desktop" };
 		await expect(platform.openReview(review, signal())).resolves.toBe("opened");
+		const connect: DesktopReview = { kind: "ai.credential-connect", ids: [id(11)] };
 		await expect(platform.openReview(confirm, signal())).resolves.toBe("opened");
-		expect(bridge.reviews).toEqual([review, confirm]);
+		await expect(platform.openReview(connect, signal())).resolves.toBe("opened");
+		expect(bridge.reviews).toEqual([review, confirm, connect]);
 		expect(bridge.calls).toEqual([]);
 		await platform.close();
 	});

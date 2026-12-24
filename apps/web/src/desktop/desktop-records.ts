@@ -289,4 +289,8 @@ export const DesktopReviewRequest: z.ZodType<DesktopReview> = z.discriminatedUni
 		kind: z.enum(["plugin.install", "plugin.upgrade"]),
 		ids: z.tuple([Ulid, Ulid]).refine(distinct),
 	}),
+	z.strictObject({
+		kind: z.enum(["ai.credential-connect", "ai.credential-disconnect"]),
+		ids: z.tuple([Ulid]),
+	}),
 ]);

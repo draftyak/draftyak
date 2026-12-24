@@ -115,6 +115,8 @@ describe("browser copies of the device API contracts", () => {
 			{ kind: "pair-confirm", ids: [id(2)], preset: "desktop" },
 			{ kind: "plugin.install", ids: [id(40), id(41)] },
 			{ kind: "plugin.upgrade", ids: [id(40), id(42)] },
+			{ kind: "ai.credential-connect", ids: [id(11)] },
+			{ kind: "ai.credential-disconnect", ids: [id(11)] },
 		];
 		for (const review of reviews) {
 			expect(DesktopReviewRequest.safeParse(review).data).toEqual(review);
@@ -128,6 +130,9 @@ describe("browser copies of the device API contracts", () => {
 			{ kind: "plugin.install", ids: [id(40), id(40)] },
 			{ kind: "plugin.upgrade", ids: [id(40), id(41)], statement: "DYTEST-statement" },
 			{ kind: "plugin.install", ids: ["https://dytest.example.invalid", id(41)] },
+			{ kind: "ai.credential-connect", ids: [id(11), id(12)] },
+			{ kind: "ai.credential-connect", ids: [id(11)], preset: "desktop" },
+			{ kind: "ai.credential-disconnect", ids: ["DYTEST-instance"] },
 			{ kind: "security.key-rotate", ids: [] },
 			{ kind: "approval.send.v1", ids: [id(2)] },
 		])

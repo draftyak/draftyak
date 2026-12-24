@@ -8,7 +8,8 @@ export type DesktopOperation =
 	| "getOwnerSettings"
 	| "putOwnerSettings"
 	| "pageAccounts"
-	| "getAccount";
+	| "getAccount"
+	| "getAiInstanceState";
 
 export interface DesktopCall {
 	readonly operation: DesktopOperation;
@@ -33,6 +34,10 @@ export type DesktopReview =
 	| {
 			readonly kind: "plugin.install" | "plugin.upgrade";
 			readonly ids: readonly [plugin: string, version: string];
+	  }
+	| {
+			readonly kind: "ai.credential-connect" | "ai.credential-disconnect";
+			readonly ids: readonly [instance: string];
 	  };
 
 /**

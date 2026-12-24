@@ -71,6 +71,7 @@ const REPLY_BYTES: Readonly<Record<DesktopOperation, number>> = Object.freeze({
 	putOwnerSettings: 4096,
 	pageAccounts: 1_048_576,
 	getAccount: 1_048_576,
+	getAiInstanceState: 4096,
 });
 const SETTINGS_BYTES = 4096;
 const FRAME_LENGTH = 65_536;
@@ -113,7 +114,7 @@ function ownReply(reply: DesktopReply, operation: DesktopOperation): OwnedReply 
 	return refuse("INVALID_RESPONSE");
 }
 
-/** The typed client's four requests by name. Any other method, origin, path or query is refused. */
+/** The app's own API requests by name. Any other method, origin, path or query is refused. */
 function targetOf(request: Request): Target {
 	const url = new URL(request.url);
 	const line = `${request.method} ${url.pathname}${url.search}${url.hash}`;
@@ -124,6 +125,9 @@ function targetOf(request: Request): Target {
 		const [, form, id] = /^GET \/api\/v1\/accounts([/]|[?]afterId=)(.+)$/.exec(line) ?? [];
 		if (id !== undefined && Ulid.safeParse(id).success)
 			return { operation: form === "/" ? "getAccount" : "pageAccounts", id };
+		const instance = /^GET \/api\/v1\/ai\/instances\/([^/]+)\/state$/.exec(line)?.[1];
+		if (Ulid.safeParse(instance).success)
+			return { operation: "getAiInstanceState", id: instance ?? null };
 	}
 	return refuse("INVALID_REQUEST");
 }
