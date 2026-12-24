@@ -34,6 +34,7 @@ import {
 	INVENTORY,
 	KIT_RUN,
 	main,
+	manifestProblems,
 	type ProofTier,
 	packageOf,
 	parseInventory,
@@ -41,6 +42,7 @@ import {
 	readReports,
 	reservedBiomeConfig,
 	reservedOwners,
+	spikeImports,
 	type TierRun,
 	TYPECHECK_MARKS,
 	tierArgs,
@@ -533,10 +535,13 @@ describe("check", () => {
 
 	it("words every problem without a file name unless --names asks", () => {
 		const files = [`${only}/test/a.test.ts`];
-		for (const kind of ["missing-row", "no-package"] as const) {
+		for (const kind of ["missing-row", "no-package", "spike-imports"] as const) {
 			expect(reservedWord.test(describeProblem({ kind, files }))).toBe(false);
 			expect(reservedWord.test(describeProblem({ kind, files }, true))).toBe(true);
 		}
+		const found = files.map((file) => ({ rule: "open", file }) as const);
+		expect(reservedWord.test(describeProblem({ kind: "manifests", found }))).toBe(false);
+		expect(reservedWord.test(describeProblem({ kind: "manifests", found }, true))).toBe(true);
 	});
 
 	it("words the typecheck, wiring and coverage problems as the contract pins them", () => {
@@ -548,6 +553,15 @@ describe("check", () => {
 				{ kind: "unchecked", tier: "unit", count: 5 },
 				{ kind: "incomplete", tier: "heavy", count: 6 },
 				{ kind: "none-selected", tier: "heavy" },
+				{ kind: "spike-imports", files: ["a.ts", "b.ts"] },
+				{
+					kind: "manifests",
+					found: ["unread", "open", "loose", "loose", "spike", "name"].map((rule) => ({
+						rule,
+						file: "a/package.json",
+					})),
+				},
+				{ kind: "manifests", found: [{ rule: "loose", file: "a/package.json" }] },
 			].map((problem) => describeProblem(problem as Parameters<typeof describeProblem>[0])),
 		).toEqual([
 			"unit: 1 reserved-only package(s) wrote no typecheck mark with exit 0",
@@ -556,6 +570,9 @@ describe("check", () => {
 			"unit: 5 inventory row(s) of the tier went unchecked in a run without --within or --filter",
 			"heavy: 6 inventory row(s) of the tier went unchecked in a --complete run",
 			"heavy: a --complete run selected no package holding reserved files",
+			"unit: 2 reserved file(s) of packages outside spikes/ import spike code or can't be read; only a package in spikes/ may import it, the kit's off.ts included (--names lists them)",
+			"unit: reserved packages' manifests: 1 manifest(s) can't be read, 1 manifest(s) aren't \"private\": true, 2 dependency spec(s) aren't exact, 1 dependency(ies) of packages outside spikes/ are on spike code, 1 package name(s) hold no reserved word or, in spikes/, aren't the folder's (--names lists them)",
+			"unit: reserved packages' manifests: 1 dependency spec(s) aren't exact (--names lists them)",
 		]);
 	});
 
@@ -764,6 +781,122 @@ describe("check", () => {
 		]) {
 			expect([load, configs(`${off}${load}\n`)]).toEqual([load, 1]);
 		}
+	});
+
+	it("checks the reserved modules of packages outside spikes/ for spike imports, the kit's off.ts included", () => {
+		const outside = `pkgs/${word}-only`;
+		const inside = `spikes/${word}-only`;
+		const files = [
+			`${outside}/vitest.config.ts`,
+			`${outside}/src/a.ts`,
+			`${outside}/src/b.mts`,
+			`${outside}/src/c.ts`,
+			`${outside}/src/gone.ts`,
+			`${outside}/src/data.json`,
+			`${outside}/dist/out.js`,
+			`${outside}/node_modules/x/index.js`,
+			`${inside}/vitest.config.ts`,
+			`pkgs/later-${word}/src/a.ts`,
+		];
+		const off = 'import { reservedSpikeOff } from "../kit/off.ts";\n';
+		const texts: Record<string, string> = {
+			[`${outside}/vitest.config.ts`]:
+				'import { reservedSpikeOff } from "../../spikes/kit/off.ts";\n',
+			[`${outside}/src/a.ts`]: 'export const a = (await import("@draftyak/spike-kit/vitest")).x;\n',
+			[`${outside}/src/b.mts`]: 'const b = require("../../../spikes/s01/src/b.ts");\n',
+			[`${outside}/src/c.ts`]:
+				'import { d } from "./d.ts";\nexport const c = await import("../../vitest.shared.ts");\n',
+			[`${outside}/src/data.json`]: '{ "x": "../../spikes/kit/off.ts" }\n',
+			[`${outside}/dist/out.js`]: off,
+			[`${outside}/node_modules/x/index.js`]: off,
+			[`${inside}/vitest.config.ts`]: off,
+			[`pkgs/later-${word}/src/a.ts`]: off,
+		};
+		const owners = reservedOwners(files, new Set([outside, inside, `pkgs/later-${word}`]));
+		const reads: string[] = [];
+		const found = spikeImports(owners, [outside, inside], (file) => {
+			reads.push(file);
+			return texts[file];
+		});
+		same(found, [
+			`${outside}/vitest.config.ts`,
+			`${outside}/src/a.ts`,
+			`${outside}/src/b.mts`,
+			`${outside}/src/gone.ts`,
+		]);
+		// Only module files of the packages given, outside spikes/, node_modules and dist, are read.
+		same(reads, [
+			`${outside}/vitest.config.ts`,
+			`${outside}/src/a.ts`,
+			`${outside}/src/b.mts`,
+			`${outside}/src/c.ts`,
+			`${outside}/src/gone.ts`,
+		]);
+	});
+
+	it("holds reserved packages' manifests to the rules default runs check without them", () => {
+		const outside = `pkgs/${word}-only`;
+		const inside = `spikes/${word}-only`;
+		const owners = (files: readonly string[]) =>
+			reservedOwners(files, new Set([outside, inside, "pkgs/mixed", `pkgs/later-${word}`]));
+		const own = (dir: string): string => `${dir}/package.json`;
+		const inert = { name: `@draftyak/${word}-only`, private: true };
+		// The rules one package's own manifest breaks, once per dependency.
+		const broken = (more: Record<string, unknown> | string, dir = outside): string[] => {
+			const name = dir === inside ? `@draftyak/spike-${word}-only` : inert.name;
+			const text = typeof more === "string" ? more : JSON.stringify({ ...inert, name, ...more });
+			return manifestProblems(owners([own(dir)]), [dir], () => text).map(({ rule }) => rule);
+		};
+		const exact = {
+			dependencies: { zod: "4.4.0", alias: "npm:@scope/x@1.2.3-rc.1" },
+			devDependencies: { "@draftyak/protocol": "workspace:*" },
+			optionalDependencies: { y: "1.0.0" },
+			peerDependencies: { react: ">=19" },
+		};
+		for (const dir of [outside, inside]) same([broken({}, dir), broken(exact, dir)], [[], []]);
+		for (const [more, rules] of [
+			["{", ["unread"]],
+			["[]", ["unread"]],
+			[{ dependencies: ["zod"] }, ["unread"]],
+			[{ private: undefined }, ["open"]],
+			[{ private: "true" }, ["open"]],
+			[{ dependencies: { a: "^1.0.0", b: "latest", c: "1.0.0" } }, ["loose", "loose"]],
+			[{ devDependencies: { a: "~1.0.0" }, optionalDependencies: { b: 1 } }, ["loose", "loose"]],
+			[{ dependencies: { "@draftyak/spike-kit": "workspace:*" } }, ["spike"]],
+			[{ devDependencies: { kit: "workspace:@draftyak/spike-kit@*" } }, ["spike"]],
+			[{ optionalDependencies: { kit: "file:../../spikes/kit" } }, ["loose", "spike"]],
+			[{ peerDependencies: { "@draftyak/spike-kit": "*" } }, ["spike"]],
+			[{ name: undefined }, ["name"]],
+			[{ name: "@draftyak/plain" }, ["name"]],
+			[{ name: [word] }, ["name"]],
+		] as const) {
+			same([more, broken(more)], [more, rules]);
+		}
+		// In spikes/, spike code is a package's own, and its name is its folder's.
+		same(broken({ dependencies: { "@draftyak/spike-kit": "workspace:*" } }, inside), []);
+		same(broken({ name: `@draftyak/${word}-only` }, inside), ["name"]);
+		// A nested manifest is held to the private flag alone, fixtures and templates aside; one of
+		// another package, and an ordinary one, isn't read.
+		const files = [
+			own(outside),
+			`${outside}/test/app/package.json`,
+			`${outside}/test/fixtures/app/package.json`,
+			`${outside}/templates/app/package.json`,
+			`pkgs/mixed/src/x-${word}/package.json`,
+			own("pkgs/mixed"),
+			own(`pkgs/later-${word}`),
+		];
+		const reads: string[] = [];
+		const found = manifestProblems(owners(files), [outside, "pkgs/mixed"], (file) => {
+			reads.push(file);
+			return file === own(outside) ? JSON.stringify(inert) : '{ "name": "x" }';
+		});
+		const open = [files[1], files[4]];
+		same(
+			found,
+			open.map((file) => ({ rule: "open", file })),
+		);
+		same(reads, [files[0], ...open]);
 	});
 
 	// The checkout root these rows give, as Biome reads it: / separators.
@@ -1000,8 +1133,10 @@ describe("the proof's main", () => {
 	const scratch = mkdtempSync(path.join(tmpdir(), "draftyak-proof-"));
 	afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 	const kit = `node ${path.posix.relative(only, KIT_RUN)}`;
+	const inert = { name: `@draftyak/${word}-only`, private: true };
 	const manifests: Readonly<Record<string, unknown>> = {
 		[only]: {
+			...inert,
 			scripts: { test: kit, "test:heavy": `${kit} --heavy`, typecheck: `${kit} --typecheck` },
 		},
 		"pkgs/mixed": { scripts: { test: "vitest run" } },
@@ -1020,6 +1155,7 @@ describe("the proof's main", () => {
 		write("pnpm-workspace.yaml", "packages:\n  - packages/*\n  - pkgs/*\n");
 		write("biome.json", JSON.stringify({ files: { includes: ["**", ...biomeNegations] } }));
 		write(INVENTORY, JSON.stringify(inventory));
+		for (const file of tracked.filter((name) => name.endsWith(".ts"))) write(file, "export {};\n");
 		for (const [dir, manifest] of Object.entries({ ...manifests, ...more })) {
 			if (manifest !== undefined) write(`${dir}/package.json`, JSON.stringify(manifest));
 		}
@@ -1156,6 +1292,58 @@ describe("the proof's main", () => {
 		expect(named(lines)).toBe(0);
 	});
 
+	it("fails on reserved modules outside spikes/ that import spike code, naming them only with --names", async () => {
+		const at = checkout();
+		const config = `${only}/vitest.config.ts`;
+		writeFileSync(
+			path.join(at, config),
+			'import { reservedSpikeOff } from "../../spikes/kit/off.ts";\n',
+		);
+		const files = [...tracked, config];
+		const problem = (lines: readonly string[]): string[] =>
+			lines.filter((line) => line.includes("of packages outside spikes/ import spike code"));
+		const plain = deps(on, { files, root: at });
+		expect(await main(["--tier", "unit"], plain.value)).toBe(1);
+		same(problem(plain.lines), [
+			"reserved proof: problem: unit: 1 reserved file(s) of packages outside spikes/ import spike code or can't be read; only a package in spikes/ may import it, the kit's off.ts included (--names lists them)",
+		]);
+		expect(named(plain.lines)).toBe(0);
+		const names = deps(on, { files, root: at });
+		expect(await main(["--tier", "unit", "--names"], names.value)).toBe(1);
+		expect(problem(names.lines).filter((line) => line.endsWith(`: ${config}`))).toHaveLength(1);
+		// A module the proof can't read counts too.
+		const gone = deps(on, { files: [...tracked, `${only}/src/gone.ts`] });
+		expect(await main(["--tier", "unit"], gone.value)).toBe(1);
+		expect(problem(gone.lines)).toHaveLength(1);
+		// The heavy tier alone leaves the check to the unit tier.
+		const heavy = deps(on, { files, root: at, write: heavyReports });
+		expect(await main(["--tier", "heavy"], heavy.value)).toBe(0);
+		expect(problem(heavy.lines)).toEqual([]);
+	});
+
+	it("fails on a reserved package's manifest that breaks a rule default runs check without it, naming it only with --names", async () => {
+		const scripts = { test: kit, typecheck: `${kit} --typecheck` };
+		const at = checkout(undefined, {
+			[only]: { private: true, scripts, dependencies: { zod: "^4.0.0" } },
+		});
+		const problem = (lines: readonly string[]): string[] =>
+			lines.filter((line) => line.includes("reserved packages' manifests"));
+		const plain = deps(on, { root: at });
+		expect(await main(["--tier", "unit"], plain.value)).toBe(1);
+		same(problem(plain.lines), [
+			"reserved proof: problem: unit: reserved packages' manifests: 1 dependency spec(s) aren't exact, 1 package name(s) hold no reserved word or, in spikes/, aren't the folder's (--names lists them)",
+		]);
+		expect(named(plain.lines)).toBe(0);
+		const names = deps(on, { root: at });
+		expect(await main(["--tier", "unit", "--names"], names.value)).toBe(1);
+		const listed = problem(names.lines).filter((line) => line.endsWith(`: ${only}/package.json`));
+		expect(listed).toHaveLength(1);
+		// The heavy tier alone leaves the check to the unit tier.
+		const heavy = deps(on, { root: at, write: heavyReports });
+		expect(await main(["--tier", "heavy"], heavy.value)).toBe(0);
+		expect(problem(heavy.lines)).toEqual([]);
+	});
+
 	it("gives the marks folder to the typecheck call alone, whatever the caller's env held", async () => {
 		const held = {
 			...on,
@@ -1213,7 +1401,7 @@ describe("the proof's main", () => {
 
 	it("fails a reserved-only package without a typecheck script", async () => {
 		const at = checkout(undefined, {
-			[only]: { scripts: { test: kit, "test:heavy": `${kit} --heavy` } },
+			[only]: { ...inert, scripts: { test: kit, "test:heavy": `${kit} --heavy` } },
 		});
 		const { value, lines } = deps(on, { root: at, marks: () => [] });
 		expect(await main(["--tier", "unit"], value)).toBe(1);
@@ -1678,12 +1866,13 @@ describe("the proof's main", () => {
 		}
 	});
 
-	// A test fixture's package.json inside a reserved-only package, listed and on disk.
+	// A test fixture's package.json and module inside a reserved-only package, listed and on disk.
 	const fixture = `${only}/test/fixtures/app`;
-	const nested = (): { files: string[]; root: string } => ({
-		files: [...tracked, `${fixture}/package.json`, `${fixture}/x.ts`],
-		root: checkout(undefined, { [fixture]: { scripts: { test: "x" } } }),
-	});
+	const nested = (): { files: string[]; root: string } => {
+		const at = checkout(undefined, { [fixture]: { scripts: { test: "x" } } });
+		writeFileSync(path.join(at, `${fixture}/x.ts`), "export {};\n");
+		return { files: [...tracked, `${fixture}/package.json`, `${fixture}/x.ts`], root: at };
+	};
 
 	it("takes package folders from the workspace file, so a package.json nested in a package is none of its own", async () => {
 		const { value, calls, runs } = deps(on, nested());
@@ -1758,7 +1947,7 @@ describe("the proof's main", () => {
 	});
 
 	it("checks reserved-only packages' wiring, and lints their files with the reserved negations dropped", async () => {
-		const at = checkout(undefined, { [only]: { scripts: { typecheck: "tsc -b" } } });
+		const at = checkout(undefined, { [only]: { ...inert, scripts: { typecheck: "tsc -b" } } });
 		writeFileSync(
 			path.join(at, "biome.json"),
 			JSON.stringify({ files: { includes: ["**", ...biomeNegations] } }),

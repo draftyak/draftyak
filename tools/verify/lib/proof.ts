@@ -19,6 +19,13 @@ import { hookKey } from "./hooks.ts";
 import { literals } from "./imports.ts";
 import { capture, run } from "./spawn.ts";
 import { resolveBiome, resolveTurbo, telemetryOff } from "./tools.ts";
+import {
+	exactSpec,
+	flagExempt,
+	importsSpikeCode,
+	onSpike,
+	spikeImportChecked,
+} from "./workspace-policy.ts";
 
 // The execution proof. With DRAFTYAK_RESERVED_TESTS=1 it runs the unit or heavy tier of every
 // workspace package holding a reserved file (git ls-files and the reserved words), opted in and
@@ -89,7 +96,10 @@ export interface TierRun {
 
 export type Problem =
 	| { readonly kind: "inventory"; readonly detail: string }
-	| { readonly kind: "missing-row" | "no-package"; readonly files: readonly string[] }
+	| {
+			readonly kind: "missing-row" | "no-package" | "spike-imports";
+			readonly files: readonly string[];
+	  }
 	| { readonly kind: "stale-row" | "tier-mismatch" | "bad-minimum"; readonly row: number }
 	| { readonly kind: "run-exit"; readonly tier: ProofTier; readonly code: number }
 	| { readonly kind: "run-outcome" | "not-opted-in" | "none-selected"; readonly tier: ProofTier }
@@ -102,6 +112,7 @@ export type Problem =
 	| { readonly kind: "lint-config" | "lint-unchecked" }
 	| { readonly kind: "no-typecheck-script" | "no-mark"; readonly count: number }
 	| { readonly kind: "wiring"; readonly scripts: number; readonly configs: number }
+	| { readonly kind: "manifests"; readonly found: readonly ManifestProblem[] }
 	| {
 			readonly kind: "not-run" | "empty" | "failed" | "duplicate" | "bad-counts";
 			readonly row: number;
@@ -119,6 +130,19 @@ export type Problem =
 			readonly max: number;
 	  };
 
+// The rules a reserved package's manifest is held to here, each with how its count reads.
+const MANIFEST_RULES = {
+	unread: "manifest(s) can't be read",
+	open: 'manifest(s) aren\'t "private": true',
+	loose: "dependency spec(s) aren't exact",
+	spike: "dependency(ies) of packages outside spikes/ are on spike code",
+	name: "package name(s) hold no reserved word or, in spikes/, aren't the folder's",
+} as const;
+export interface ManifestProblem {
+	readonly rule: keyof typeof MANIFEST_RULES;
+	readonly file: string;
+}
+
 const listed = (count: string, files: readonly string[], names: boolean): string =>
 	names ? `${count}: ${files.join(", ")}` : `${count} (--names lists them)`;
 
@@ -128,6 +152,10 @@ export function describeProblem(problem: Problem, names = false): string {
 			return `${INVENTORY}: ${problem.detail}`;
 		case "missing-row": {
 			const count = `${problem.files.length} tracked reserved test file(s) have no inventory row`;
+			return listed(count, problem.files, names);
+		}
+		case "spike-imports": {
+			const count = `unit: ${problem.files.length} reserved file(s) of packages outside spikes/ import spike code or can't be read; only a package in spikes/ may import it, the kit's off.ts included`;
 			return listed(count, problem.files, names);
 		}
 		case "no-package": {
@@ -168,6 +196,14 @@ export function describeProblem(problem: Problem, names = false): string {
 			return "unit: the lint and format check of the reserved files checked no file (--names prints its output)";
 		case "wiring":
 			return `unit: reserved-only packages: ${problem.scripts} script(s) aren't node <kit>/run.ts and plain arguments alone, or are install, prepare or pre/post scripts, ${problem.configs} Vitest config(s) import more than the kit's off.ts up front`;
+		case "manifests": {
+			const broken = Object.entries(MANIFEST_RULES)
+				.map(([rule, what]) => [problem.found.filter((one) => one.rule === rule).length, what])
+				.filter(([count]) => count !== 0)
+				.map((part) => part.join(" "));
+			const files = [...new Set(problem.found.map(({ file }) => file))];
+			return listed(`unit: reserved packages' manifests: ${broken.join(", ")}`, files, names);
+		}
 		case "not-run":
 			return `row ${problem.row}: never ran`;
 		case "empty":
@@ -272,9 +308,8 @@ export function reservedOwners(tracked: readonly string[], packages: ReadonlySet
 	return { owned, unowned };
 }
 
-// A manifest's scripts: null when it can't be read, isn't a JSON object, or holds scripts that
-// aren't one.
-function manifestScripts(text: string | undefined): Readonly<Record<string, unknown>> | null {
+// A manifest's text as a JSON object: null when it can't be read or isn't one.
+function manifestOf(text: string | undefined): Readonly<Record<string, unknown>> | null {
 	if (text === undefined) return null;
 	let manifest: unknown;
 	try {
@@ -282,7 +317,13 @@ function manifestScripts(text: string | undefined): Readonly<Record<string, unkn
 	} catch {
 		return null;
 	}
-	if (!isRecord(manifest)) return null;
+	return isRecord(manifest) ? manifest : null;
+}
+
+// A manifest's scripts: null when manifestOf gives none, or it holds scripts that aren't an object.
+function manifestScripts(text: string | undefined): Readonly<Record<string, unknown>> | null {
+	const manifest = manifestOf(text);
+	if (manifest === null) return null;
 	const scripts = manifest.scripts;
 	if (scripts === undefined) return {};
 	return isRecord(scripts) ? scripts : null;
@@ -332,6 +373,72 @@ export function wiring(
 		}
 	}
 	return { scripts, configs };
+}
+
+// The reserved module files of the given packages outside spikes/ that import spike code or can't
+// be read. Default runs leave reserved files out of the spike-import check
+// (workspace-policy.test.ts), so the proof applies it to them: only a package in spikes/ may import
+// spike code, the kit's off.ts included.
+export function spikeImports(
+	owners: Owners,
+	packages: readonly string[],
+	read: (file: string) => string | undefined,
+): string[] {
+	return [...owners.owned]
+		.filter(([, owner]) => packages.includes(owner) && !owner.startsWith("spikes/"))
+		.map(([file]) => file)
+		.filter((file) => {
+			if (!spikeImportChecked(file)) return false;
+			const text = read(file);
+			return text === undefined || importsSpikeCode(text);
+		});
+}
+
+// What the reserved manifests of the given packages break of the rules default runs check without
+// them (workspace-policy.test.ts), once per manifest or dependency: every reserved package.json but a
+// fixture or template is private, and a package's own has exact dependencies, none on spike code from
+// outside spikes/, and a name holding a reserved word, in spikes/ its folder's.
+export function manifestProblems(
+	owners: Owners,
+	packages: readonly string[],
+	read: (file: string) => string | undefined,
+): ManifestProblem[] {
+	const found: ManifestProblem[] = [];
+	for (const [file, owner] of owners.owned) {
+		if (path.posix.basename(file) !== "package.json" || !packages.includes(owner)) continue;
+		const own = file === `${owner}/package.json`;
+		if (!own && flagExempt(file)) continue;
+		const add = (rule: ManifestProblem["rule"]): void => {
+			found.push({ rule, file });
+		};
+		const manifest = manifestOf(read(file));
+		if (manifest === null) {
+			add("unread");
+			continue;
+		}
+		if (manifest.private !== true) add("open");
+		if (!own) continue;
+		const specs = (field: string): [string, string][] => {
+			const group = manifest[field] ?? {};
+			if (!isRecord(group)) add("unread");
+			return Object.entries(isRecord(group) ? group : {}).map(([name, spec]) => [
+				name,
+				String(spec),
+			]);
+		};
+		const installed = ["dependencies", "devDependencies", "optionalDependencies"].flatMap(specs);
+		for (const [, spec] of installed) if (!exactSpec(spec)) add("loose");
+		const spike = owner.startsWith("spikes/") ? owner.slice("spikes/".length) : null;
+		const every = [...installed, ...specs("peerDependencies")];
+		if (spike === null) for (const entry of every) if (onSpike(entry)) add("spike");
+		const { name } = manifest;
+		const fits =
+			typeof name === "string" &&
+			reservedWord.test(name) &&
+			(spike === null || name === `@draftyak/spike-${spike}`);
+		if (!fits) add("name");
+	}
+	return found;
 }
 
 export interface ProofInput {
@@ -833,7 +940,8 @@ export async function main(argv: readonly string[], deps: Deps): Promise<number>
 			return undefined;
 		}
 	};
-	// The filters' packages per tier task, when the caller gave turbo filters (CI's heavy step's).
+	// The filters' packages per tier task, when the caller gave turbo filters, as a gate profile's
+	// heavy step does.
 	const byFilter = new Map<ProofTier, Set<string>>();
 	for (const tier of tiers) {
 		if (options.filter.length === 0) continue;
@@ -877,6 +985,10 @@ export async function main(argv: readonly string[], deps: Deps): Promise<number>
 		if (tier === "unit") {
 			const wired = wiring(only, tracked, read);
 			if (wired.scripts + wired.configs > 0) problems.push({ kind: "wiring", ...wired });
+			const importing = spikeImports(owners, packages, read);
+			if (importing.length > 0) problems.push({ kind: "spike-imports", files: importing });
+			const broken = manifestProblems(owners, packages, read);
+			if (broken.length > 0) problems.push({ kind: "manifests", found: broken });
 			const scriptless = only.filter(
 				(dir) => typeof manifestScripts(read(`${dir}/package.json`))?.typecheck !== "string",
 			);
