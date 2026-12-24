@@ -5,7 +5,7 @@ import { HOST_FRAME_TAG, PLUGIN_BOOTSTRAP_MAX_BYTES } from "@draftyak/protocol/h
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { encodePluginBootstrap } from "@draftyak/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bootstrapFrame } from "../../../src/plugins/supervisor/configuration.ts";
+import { instanceSettings } from "../../../src/plugins/supervisor/configuration.ts";
 import {
 	createPluginSupervisor,
 	type InstanceOptions,
@@ -16,6 +16,7 @@ import {
 	type SupervisorEvent,
 } from "../../../src/plugins/supervisor/index.ts";
 import { Instance } from "../../../src/plugins/supervisor/instance.ts";
+import { launchArgv } from "../../../src/plugins/supervisor/launch.ts";
 import * as memory from "../../../src/plugins/supervisor/memory.ts";
 import { PluginProcess } from "../../../src/plugins/supervisor/process.ts";
 import { encodePluginBootstrapFrame } from "../../../src/plugins/supervisor/tagged-wire.ts";
@@ -76,7 +77,8 @@ function refusal(action: () => unknown): string | undefined {
 	}
 }
 
-const frameOf = (options: unknown): string | undefined => bootstrapFrame(ID, options);
+const frameOf = (options: unknown): string | undefined =>
+	instanceSettings(ID, "ai-provider", options).bootstrap;
 
 let hooks = 0;
 const hook = (): never => {
@@ -287,6 +289,7 @@ describe("a configured instance", () => {
 	async function setup(
 		line: LineOptions = {},
 		onEvent: (event: SupervisorEvent) => void = () => {},
+		kind: "channel" | "ai-provider" = "ai-provider",
 	): Promise<Setup> {
 		const events: SupervisorEvent[] = [];
 		const supervisor = await createPluginSupervisor({
@@ -301,9 +304,12 @@ describe("a configured instance", () => {
 		});
 		supervisors.push(supervisor);
 		const bundle = lineBundle(path.join(roots.bundles, ulid()), line);
-		const activation = await supervisor.activate(generation(bundle), { epoch: epoch() });
+		const activation = await supervisor.activate(generation(bundle, { kind }), {
+			epoch: epoch(),
+		});
 		return { supervisor, activation, events };
 	}
+	const channel = (): Promise<Setup> => setup({}, undefined, "channel");
 
 	/** What the plugin process read: its first line as it came, and how many frames were the hub's. */
 	async function seen(handle: SupervisedProcess): Promise<Seen> {
@@ -548,5 +554,92 @@ describe("a configured instance", () => {
 		const handle = activation.instance(ulid(), { config: { value: SECRET } });
 		expect(await code(handle.callTool("run", {}))).toBe("ACTIVATION_REVOKED");
 		expect(writes).not.toHaveBeenCalled();
+	});
+
+	it("tells a channel plugin its account mode, again after a crash and an idle stop", async () => {
+		const { activation, events } = await channel();
+		const facts = (handle: SupervisedProcess): Promise<unknown> =>
+			handle.callTool("run", { do: "facts" });
+		const id = ulid();
+		const full = activation.instance(ulid(), { accountMode: "full" });
+		const readOnly = activation.instance(id, { accountMode: "read_only", config: { a: 1 } });
+		const plain = await facts(activation.instance(ulid()));
+		expect(plain).toMatchObject({ args: [] });
+		const { execArgv, entry } = plain as { execArgv: string[]; entry: string };
+		const own = { execArgv, entry, args: ["--account-mode=read_only"] };
+		expect(await facts(full)).toMatchObject({ execArgv, entry, args: ["--account-mode=full"] });
+		expect(await facts(readOnly)).toMatchObject(own);
+		expect((await seen(readOnly)).first).toBe(line(id, { a: 1 }));
+		expect(await code(readOnly.callTool("run", { do: "exit", code: 1 }))).toBe("PLUGIN_EXITED");
+		expect(await facts(readOnly)).toMatchObject(own);
+		await tick(600_000);
+		await until(() => reasons(events, "stopped").length === 3);
+		expect(await facts(readOnly)).toMatchObject(own);
+	});
+
+	it("keeps its account mode while it lives", async () => {
+		const { activation } = await channel();
+		const [id, other] = [ulid(), ulid()];
+		const handle = activation.instance(id, { accountMode: "full" });
+		expect(activation.instance(id)).toBe(handle);
+		expect(activation.instance(id, { accountMode: "full" })).toBe(handle);
+		activation.instance(other);
+		const changed: [string, InstanceOptions][] = [
+			[id, { accountMode: "read_only" }],
+			[id, { accountMode: "full", config: {} }],
+			[other, { accountMode: "read_only" }],
+		];
+		for (const [instance, options] of changed)
+			expect(refusal(() => activation.instance(instance, options))).toBe("INSTANCE_CONFLICT");
+		await handle.retire();
+		expect(activation.instance(id, { accountMode: "read_only" })).not.toBe(handle);
+		expect(refusal(() => activation.instance(id, { accountMode: "full" }))).toBe(
+			"INSTANCE_CONFLICT",
+		);
+	});
+
+	it("takes no other account mode, and none for a provider", async () => {
+		const { activation, events } = await channel();
+		const provider = await setup();
+		hooks = 0;
+		const refused = ["", "FULL", "admin", "full --allow-net", "toString", 1, true, null, {}];
+		refused.push(["full"], Object("full"), hook as never);
+		for (const accountMode of refused)
+			expect(refusal(() => activation.instance(ulid(), { accountMode } as InstanceOptions))).toBe(
+				"CONFIG_INVALID",
+			);
+		const getter = Object.defineProperty({}, "accountMode", { enumerable: true, get: hook });
+		expect(refusal(() => activation.instance(ulid(), getter))).toBe("CONFIG_INVALID");
+		for (const accountMode of ["full", "read_only"] as const)
+			expect(refusal(() => provider.activation.instance(ulid(), { accountMode }))).toBe(
+				"CONFIG_INVALID",
+			);
+		expect(hooks).toBe(0);
+		expect([...events, ...provider.events]).toEqual([]);
+	});
+});
+
+describe("a plugin's launch arguments", () => {
+	const pluginDir = path.resolve("dytest-plugin");
+	const entry = path.join(pluginDir, "main.mjs");
+
+	it("end with the entry, or with one account mode after it", () => {
+		for (const dataDir of [undefined, path.resolve("dytest-data")]) {
+			const plain = launchArgv(pluginDir, entry, dataDir, "SPAWN_FAILED");
+			expect(plain).toHaveLength(dataDir === undefined ? 8 : 10);
+			expect(plain.at(-1)).toBe(entry);
+			for (const mode of ["full", "read_only"] as const)
+				expect(launchArgv(pluginDir, entry, dataDir, "SPAWN_FAILED", mode)).toEqual([
+					...plain,
+					`--account-mode=${mode}`,
+				]);
+		}
+	});
+
+	it("never carry a mode this launcher does not know", () => {
+		for (const mode of ["", "admin", "full --allow-net", "toString", "__proto__"])
+			expect(
+				refusal(() => launchArgv(pluginDir, entry, undefined, "SPAWN_FAILED", mode as never)),
+			).toBe("SPAWN_FAILED");
 	});
 });

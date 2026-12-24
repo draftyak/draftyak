@@ -1,8 +1,9 @@
+import { AccountMode } from "@draftyak/protocol/entities/common";
 import { PLUGIN_BOOTSTRAP_MAX_BYTES, PluginBootstrap } from "@draftyak/protocol/host-channel";
 import { denseArray, ownData } from "../../extensions/values.ts";
 import { refuse } from "./errors.ts";
 import { encodeFrame } from "./frames.ts";
-import { inertRecord } from "./generation.ts";
+import { inertRecord, type PluginKind } from "./generation.ts";
 
 export interface InstanceOptions {
 	/**
@@ -11,6 +12,18 @@ export interface InstanceOptions {
 	 * anything else, and only the plugin ever sees it. Without it, no such frame is written.
 	 */
 	readonly config?: Readonly<Record<string, unknown>>;
+	/**
+	 * The mode in the record of the account a channel instance serves; its plugin gets it as the
+	 * only argument after its entry. Without it, there is no argument.
+	 */
+	readonly accountMode?: AccountMode;
+}
+
+/** What every process of an instance starts from, checked and copied once. */
+export interface InstanceSettings {
+	/** The configuration as the first frame on stdin. */
+	readonly bootstrap: string | undefined;
+	readonly accountMode: AccountMode | undefined;
 }
 
 /** Levels below the instance itself; the SDK refuses a deeper one, but only once it has started. */
@@ -36,10 +49,25 @@ function plainCopy(raw: unknown): unknown {
 	return copy(raw, 1);
 }
 
-/** The first frame every process of the instance gets, or undefined without a configuration. */
-export function bootstrapFrame(instanceId: string, rawOptions: unknown): string | undefined {
-	if (rawOptions === undefined) return undefined;
-	const { config } = inertRecord(rawOptions, [], ["config"], "CONFIG_INVALID");
+export function instanceSettings(
+	instanceId: string,
+	kind: PluginKind,
+	rawOptions: unknown = {},
+): InstanceSettings {
+	const options = inertRecord(rawOptions, [], ["config", "accountMode"], "CONFIG_INVALID");
+	return Object.freeze({
+		bootstrap: bootstrapFrame(instanceId, options.config),
+		accountMode: modeOf(kind, options.accountMode),
+	});
+}
+
+function modeOf(kind: PluginKind, mode: unknown): AccountMode | undefined {
+	if (mode === undefined) return undefined;
+	const parsed = AccountMode.safeParse(mode);
+	return kind === "channel" && parsed.success ? parsed.data : refuse("CONFIG_INVALID");
+}
+
+function bootstrapFrame(instanceId: string, config: unknown): string | undefined {
 	if (config === undefined) return undefined;
 	try {
 		const message: PluginBootstrap = PluginBootstrap.parse({

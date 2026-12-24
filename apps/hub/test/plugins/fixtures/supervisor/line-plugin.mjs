@@ -137,6 +137,7 @@ export function start(options = {}) {
 				pid: process.pid,
 				execArgv: process.execArgv,
 				entry: process.argv[1],
+				args: process.argv.slice(2),
 				envNames: Object.keys(process.env).sort(),
 				env: { ...process.env },
 				channel: process.channel === undefined,
