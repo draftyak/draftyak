@@ -47,10 +47,14 @@ function replaceFolder(folder: string, next: string): void {
 		if (exists) fs.renameSync(previous, folder);
 		throw error;
 	}
-	fs.rmSync(previous, { recursive: true, force: true });
+	try {
+		fs.rmSync(previous, { recursive: true, force: true, maxRetries: 3 });
+	} catch (error) {
+		console.warn(`the earlier hub could not be deleted, please delete ${previous}:`, error);
+	}
 }
 
-/** Returns the new folder. After a failure the earlier one is still there, unchanged. */
+/** Returns the new folder. After a failure the earlier one is still in its place, unchanged. */
 export async function stageHub(options: StageOptions): Promise<string> {
 	const { folder, hub, version, platform, arch, source } = options;
 	const runtime = path.join(fs.realpathSync(folder), RUNTIME_FOLDER);

@@ -215,12 +215,18 @@ where
 {
     fn supervise(mut self) -> StopOutcome {
         loop {
+            let started = Instant::now();
             let (ready_for, code) = match self.run_once() {
                 RunEnd::Stop(outcome) => return self.stopped(outcome),
                 RunEnd::GiveUp(failure) => return self.failed(failure),
                 RunEnd::Failed { ready_for, code } => (ready_for, code),
             };
-            let Some(wait) = self.restarts.next(Instant::now(), ready_for) else {
+            let now = Instant::now();
+            // Asking the user for the keys or opening a large store can take longer than the window
+            // in which restarts count, so the time until the hub was ready stays out of it.
+            self.restarts
+                .leave_out((now - started).saturating_sub(ready_for));
+            let Some(wait) = self.restarts.next(now, ready_for) else {
                 return self.failed(HubFailure::TooManyRestarts { code });
             };
             (self.on_change)(HubStatus::Restarting { wait, code });
@@ -337,10 +343,9 @@ where
                 Some(Signal::Hub { event, .. }) => match (event, &phase) {
                     (HubEvent::Frame(HubFrame::KeepAwake(until)), _) => self.keep_awake(until),
                     (HubEvent::Frame(HubFrame::Opening), Phase::Starting) => {
-                        let within = self.policy.opens_within(self.launch.store_bytes());
-                        let by = Instant::now() + within;
-                        phase = Phase::Opening { by };
-                        next_check = by.min(Instant::now() + self.policy.health_every);
+                        let left = self.policy.opens_within(self.launch.store_bytes());
+                        phase = Phase::Opening { left };
+                        next_check = Instant::now() + left.min(self.policy.health_every);
                         (self.on_change)(HubStatus::Opening);
                     }
                     (HubEvent::Frame(HubFrame::Ready(endpoint)), Phase::Opening { .. }) => {
@@ -357,9 +362,15 @@ where
                     if !matches!(hub.poll_exit(), Ok(None)) {
                         return Watched::Failed;
                     }
+                    let mut wait = self.policy.health_every;
                     let goes_on = match &mut phase {
                         Phase::Starting => false,
-                        Phase::Opening { by } => Instant::now() < *by,
+                        // Not by the clock, which can go on while the computer sleeps.
+                        Phase::Opening { left } => {
+                            *left = left.saturating_sub(wait);
+                            wait = wait.min(*left);
+                            !left.is_zero()
+                        }
                         Phase::Ready { port, misses } => {
                             let answers = health::answers(*port, self.policy.health_timeout);
                             *misses = if answers { 0 } else { *misses + 1 };
@@ -369,10 +380,7 @@ where
                     if !goes_on {
                         return Watched::Failed;
                     }
-                    next_check = Instant::now() + self.policy.health_every;
-                    if let Phase::Opening { by } = phase {
-                        next_check = next_check.min(by);
-                    }
+                    next_check = Instant::now() + wait;
                 }
             }
         }
@@ -402,7 +410,7 @@ where
 
 enum Phase {
     Starting,
-    Opening { by: Instant },
+    Opening { left: Duration },
     Ready { port: u16, misses: u32 },
 }
 
@@ -410,3 +418,7 @@ enum Watched {
     Stop { by: Instant },
     Failed,
 }
+
+#[cfg(test)]
+#[path = "sidecar/tests.rs"]
+mod tests;

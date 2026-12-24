@@ -1,8 +1,13 @@
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type StageOptions, stageHub } from "../scripts/stage-hub.ts";
+
+vi.mock("node:fs", async (original) => {
+	const real = await original<typeof fs>();
+	return { ...real, rmSync: vi.fn(real.rmSync) };
+});
 
 const fixtures = path.resolve(import.meta.dirname, "../../../tools/fetch-node/test/fixtures");
 const ARCHIVES = { win32: "node-v0.0.0-win-x64.zip", linux: "node-v0.0.0-linux-x64.tar.gz" };
@@ -35,7 +40,10 @@ beforeEach(() => {
 		fs.copyFileSync(path.join(fixtures, "v0.0.0", name), path.join(release, name));
 	}
 });
-afterEach(() => fs.rmSync(path.dirname(folder), { recursive: true, force: true }));
+afterEach(() => {
+	vi.resetAllMocks();
+	fs.rmSync(path.dirname(folder), { recursive: true, force: true });
+});
 
 const stage = (platform: StageOptions["platform"] = "win32"): Promise<string> =>
 	stageHub({
@@ -87,6 +95,20 @@ describe("the hub beside the debug app", () => {
 		await stage();
 		expect(read("hub/hub.mjs")).toBe("a newer hub");
 		expect(files()).not.toContain("hub-runtime/hub/old.mjs");
+	});
+
+	it("is the new one even when the earlier one can't be deleted", async () => {
+		fs.mkdirSync(path.join(folder, "hub-runtime"));
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		vi.mocked(fs.rmSync).mockImplementationOnce(() => {
+			throw new Error("a file is in use");
+		});
+		expect(await stage()).toBe(path.join(folder, "hub-runtime"));
+		expect(read("hub/hub.mjs")).toBe("the hub");
+		expect(warn).toHaveBeenCalledExactlyOnceWith(
+			expect.stringMatching(/hub-runtime\..+\.tmp\.old/),
+			expect.objectContaining({ message: "a file is in use" }),
+		);
 	});
 
 	it.each<[string, RegExp, () => void]>([

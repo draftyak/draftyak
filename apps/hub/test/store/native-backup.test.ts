@@ -82,6 +82,8 @@ const listDir = (dir: string): string[] => readdirSync(dir).toSorted();
 const identity = (info: { dev: bigint; ino: bigint }): string => `${info.dev}:${info.ino}`;
 const snapshotName = (namespace: string, time: number): string =>
 	`pre-migration-${namespace}-${time}-${newId(time)}.db`;
+/** What a copy's name ends with until it is finished. */
+const PARTIAL = ".partial";
 const thrown = (action: () => unknown): unknown => {
 	try {
 		action();
@@ -425,14 +427,17 @@ describe("a snapshot failure stops migrate() before any migration SQL", () => {
 		onlySnapshot(f);
 	});
 
-	it("never replaces a file that takes the snapshot's name first", async () => {
+	it.each([
+		["while it is copied", (unfinished: string) => unfinished],
+		["at the end", (unfinished: string) => unfinished.slice(0, -PARTIAL.length)],
+	])("never replaces a file that takes the snapshot's name first: %s", async (_, named) => {
 		const f = await prepared();
 		const store = f.open(f.settings);
 		addPending(f);
 		const copy = fs.copyFileSync;
 		let target = "";
 		vi.spyOn(fs, "copyFileSync").mockImplementation((source, destination, mode) => {
-			target = String(destination);
+			target = named(String(destination));
 			writeFileSync(target, "other creator");
 			copy(source, destination, mode);
 		});
@@ -447,15 +452,28 @@ describe("a snapshot failure stops migrate() before any migration SQL", () => {
 		expect(applied(store)).toEqual(["0001_rows"]);
 	});
 
-	it("removes its copy when a flush or the comparison fails", async () => {
+	it("waits for a scanner that holds the new copy for a moment", {
+		tags: ["requires:windows"],
+	}, async () => {
 		const f = await prepared();
 		const store = f.open(f.settings);
 		addPending(f);
+		const renames = vi.spyOn(fs, "renameSync");
+		for (const code of ["EPERM", "EACCES", "EBUSY"])
+			renames.mockImplementationOnce(() => {
+				throw Object.assign(new Error("held"), { code });
+			});
+		expect(await store.migrate("fixture")).toEqual(["0002_more"]);
+		expect(renames).toHaveBeenCalledTimes(4);
+		onlySnapshot(f);
+	});
+
+	it("removes its copy when a flush, the comparison or the rename fails", async () => {
+		const f = await prepared();
+		const store = f.open(f.settings);
+		addPending(f);
+		const renames = vi.spyOn(fs, "renameSync");
 		vi.spyOn(fs, "fsyncSync").mockImplementationOnce(() => {
-			throw new Error("flush failed");
-		});
-		await refusedMigration(f, store, "flush");
-		vi.mocked(flushDirectory).mockImplementationOnce(() => {
 			throw new Error("flush failed");
 		});
 		await refusedMigration(f, store, "flush");
@@ -474,6 +492,16 @@ describe("a snapshot failure stops migrate() before any migration SQL", () => {
 		});
 		await refusedMigration(f, store, "verify");
 		corrupt.mockRestore();
+		expect(renames).not.toHaveBeenCalled();
+		renames.mockImplementationOnce(() => {
+			throw Object.assign(new Error("rename failed"), { code: "EIO" });
+		});
+		await refusedMigration(f, store, "copy");
+		vi.mocked(flushDirectory).mockImplementationOnce(() => {
+			throw new Error("flush failed");
+		});
+		await refusedMigration(f, store, "flush");
+		expect(renames).toHaveBeenCalledTimes(2);
 		expect(await store.migrate("fixture")).toEqual(["0002_more"]);
 		onlySnapshot(f);
 	});
@@ -879,12 +907,36 @@ describe("expireSnapshots and removeSnapshots", () => {
 		expect(SNAPSHOT_RETENTION_MS).toBe(7 * DAY);
 	});
 
+	it.each(["expireSnapshots", "removeSnapshots"] as const)(
+		"%s removes unfinished copies of any age",
+		async (method) => {
+			const f = await prepared();
+			const store = f.open(f.settings);
+			addPending(f);
+			await store.migrate("fixture");
+			const finished = path.basename(onlySnapshot(f));
+			for (const time of [T0 - 30 * DAY, T0, T0 + 30 * DAY])
+				writeFileSync(path.join(f.snapshots, `${snapshotName("audit", time)}${PARTIAL}`), "half");
+			f.clock.now = T0 + SNAPSHOT_RETENTION_MS;
+			const all = method === "removeSnapshots";
+			expect(store[method]()).toBe(all ? 4 : 3);
+			expect(listDir(f.snapshots)).toEqual(all ? [] : [finished]);
+		},
+	);
+
 	it("never touches other names, directories, links or files with a second name", async () => {
 		const f = await prepared();
 		const store = f.open(f.settings);
 		const old = T0 - 30 * DAY;
 		const id = newId(old);
 		const others = [
+			`pre-migration-fixture-${old}-${id}${PARTIAL}`,
+			`pre-migration-fixture-${old}-${id}.db${PARTIAL}${PARTIAL}`,
+			`pre-migration-fixture-${old}-${id}.db${PARTIAL}-wal`,
+			`pre-migration-fixture-${old}-${id}.db.PARTIAL`,
+			`pre-migration-fixture-${old}.db${PARTIAL}`,
+			`draftyak.db${PARTIAL}`,
+			PARTIAL,
 			`pre-migration-fixture-${old}-${id}.db-wal`,
 			`pre-migration-fixture-${old}-${id}.db.tmp`,
 			`pre-migration-fixture-${old}-${id}.DB`,
@@ -902,16 +954,18 @@ describe("expireSnapshots and removeSnapshots", () => {
 			"notes.txt",
 		];
 		for (const name of others) writeFileSync(path.join(f.snapshots, name), "kept");
-		const directory = snapshotName("fixture", old);
-		mkdirSync(path.join(f.snapshots, directory));
+		for (const end of ["", PARTIAL])
+			mkdirSync(path.join(f.snapshots, `${snapshotName("fixture", old)}${end}`));
 		const outside = path.join(f.dir, "outside");
 		mkdirSync(outside);
 		writeFileSync(path.join(outside, "kept.txt"), "kept");
 		const junction = snapshotName("fixture", old);
 		symlinkSync(outside, path.join(f.snapshots, junction), "junction");
-		const linked = snapshotName("fixture", old);
-		writeFileSync(path.join(f.snapshots, linked), "kept");
-		linkSync(path.join(f.snapshots, linked), path.join(f.dir, "second-name.db"));
+		const linked = [snapshotName("fixture", old), `${snapshotName("fixture", old)}${PARTIAL}`];
+		for (const [index, name] of linked.entries()) {
+			writeFileSync(path.join(f.snapshots, name), "kept");
+			linkSync(path.join(f.snapshots, name), path.join(f.dir, `second-name-${index}.db`));
+		}
 		const expired = snapshotName("audit", old);
 		writeFileSync(path.join(f.snapshots, expired), "expired");
 		const before = listDir(f.snapshots);
@@ -920,7 +974,7 @@ describe("expireSnapshots and removeSnapshots", () => {
 		expect(listDir(f.snapshots)).toEqual(kept);
 		expect(store.removeSnapshots()).toBe(0);
 		expect(listDir(f.snapshots)).toEqual(kept);
-		for (const name of [...others, linked])
+		for (const name of [...others, ...linked])
 			expect(readFileSync(path.join(f.snapshots, name), "utf8")).toBe("kept");
 		expect(listDir(path.join(f.snapshots, junction))).toEqual(["kept.txt"]);
 	});

@@ -7,7 +7,7 @@ pub struct Policy {
     /// How long a started hub may take until it opens its store.
     pub start_within: Duration,
     /// How long it may then take until it is ready, and how much longer for each MiB in its store:
-    /// it checks all of it, and copies it before an upgrade.
+    /// it checks all of it, and copies it before an upgrade. Time asleep doesn't count.
     pub open_within: Duration,
     pub open_per_mib: Duration,
     pub health_every: Duration,
@@ -58,7 +58,6 @@ pub(super) struct Restarts {
     policy: Policy,
     recent: VecDeque<Instant>,
     in_a_row: u32,
-    since_ready: usize,
 }
 
 impl Restarts {
@@ -67,26 +66,28 @@ impl Restarts {
             policy,
             recent: VecDeque::new(),
             in_a_row: 0,
-            since_ready: 0,
         }
     }
 
-    /// How long to wait before the next start, or `None` when the hub failed too often: in a short
-    /// time, or without getting ready in between, however long it tried.
+    /// Takes this time out of the window in which the restarts so far count.
+    pub(super) fn leave_out(&mut self, time: Duration) {
+        for restart in &mut self.recent {
+            *restart += time;
+        }
+    }
+
+    /// How long to wait before the next start, or `None` when the hub failed too often in a short
+    /// time.
     pub(super) fn next(&mut self, now: Instant, ready_for: Duration) -> Option<Duration> {
         if ready_for >= self.policy.stable_after {
             self.in_a_row = 0;
         }
-        if !ready_for.is_zero() {
-            self.since_ready = 0;
-        }
         self.recent
             .retain(|restart| now.duration_since(*restart) < self.policy.restart_window);
-        if self.recent.len().max(self.since_ready) >= self.policy.restarts {
+        if self.recent.len() >= self.policy.restarts {
             return None;
         }
         self.recent.push_back(now);
-        self.since_ready += 1;
         let doubled = self
             .policy
             .first_wait
@@ -171,9 +172,43 @@ mod tests {
         for _ in 0..policy.restarts {
             assert!(restarts.next(now, Duration::ZERO).is_some());
             now += policy.restart_window;
+            restarts.leave_out(policy.restart_window);
         }
         assert_eq!(restarts.next(now, Duration::ZERO), None);
-        assert!(restarts.next(now, SECOND).is_some(), "it was ready again");
+        // After it ran for the whole window it has all five again.
+        now += policy.restart_window;
+        for _ in 0..policy.restarts {
+            assert!(restarts.next(now, policy.restart_window).is_some());
+        }
+        assert_eq!(restarts.next(now, Duration::ZERO), None);
+    }
+
+    /// The restarts of a hub that opens its store for this long each time and is then ready for this
+    /// long, or `None` when it is never given up.
+    fn restarts_until_given_up(opening: Duration, ready_for: Duration) -> Option<usize> {
+        let mut restarts = Restarts::new(Policy::default());
+        let mut now = Instant::now();
+        (0..100).find(|_| {
+            now += opening + ready_for;
+            restarts.leave_out(opening);
+            let wait = restarts.next(now, ready_for);
+            now += wait.unwrap_or_default();
+            wait.is_none()
+        })
+    }
+
+    #[test]
+    fn a_hub_that_soon_fails_has_five_restarts_however_long_it_opens_its_store() {
+        // It never gets ready, or it fails at once, a second later or after three missed checks.
+        let soon = [Duration::ZERO, Duration::from_nanos(1), SECOND, 31 * SECOND];
+        let window = Policy::default().restart_window;
+        for opening in [0, 30, 54, 120, 600].map(|seconds| seconds * SECOND) {
+            for ready_for in soon {
+                let restarts = restarts_until_given_up(opening, ready_for);
+                assert_eq!(restarts, Some(5), "{opening:?}, ready for {ready_for:?}");
+            }
+            assert_eq!(restarts_until_given_up(opening, window), None);
+        }
     }
 
     #[test]

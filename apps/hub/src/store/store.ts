@@ -440,7 +440,7 @@ export class HubStore {
 		if (this.#snapshots !== undefined) throw new SnapshotError("options");
 		this.#snapshots = snapshotSettings(options);
 	}
-	/** Removes pre-migration snapshots older than the retention period; returns the count. */
+	/** Removes unfinished pre-migration snapshots and those past their retention; returns the count. */
 	expireSnapshots(): number {
 		return this.#snapshotFiles(expirePreMigrationSnapshots);
 	}
