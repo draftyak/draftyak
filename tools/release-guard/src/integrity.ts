@@ -113,7 +113,7 @@ export function resolveFile(root: string, file: string): string {
 	for (const [index, part] of parts.entries()) {
 		current = path.join(current, part);
 		const stat = lstatSync(current, { throwIfNoEntry: false });
-		if (!stat) throw new Error(`missing file: ${file}`);
+		if (!stat) throw Object.assign(new Error(`missing file: ${file}`), { code: "ENOENT" });
 		if (stat.isSymbolicLink()) throw new Error(`link refused: ${file}`);
 		if (index < parts.length - 1 && !stat.isDirectory()) {
 			throw new Error(`parent is not a directory: ${file}`);
