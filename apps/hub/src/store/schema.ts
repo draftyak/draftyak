@@ -75,6 +75,7 @@ const DELIVERED: ReadonlyMap<string, string> = new Map([
 		delivered("channels/gmail/connection/connection-migrations", "connection-migrations"),
 	],
 	["contacts", delivered("contacts/migrations", "contacts/migrations")],
+	["aiinstances", delivered("ai/instances/migrations", "ai/instances/migrations")],
 ]);
 
 /** A namespace a composed module may bring: well formed and none of the hub's own. */

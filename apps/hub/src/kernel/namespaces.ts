@@ -38,7 +38,8 @@ type HubNamespace =
 	| "gmailcredentials"
 	| "gmailpoll"
 	| "gmailconnections"
-	| "contacts";
+	| "contacts"
+	| "aiinstances";
 type ContentNamespace = "content" | "rawcontent" | "chatcontent";
 
 /** The hub's own state, which every backup holds; callers cannot substitute migration folders. */
@@ -81,6 +82,7 @@ export const HUB_NAMESPACES: Readonly<Record<HubNamespace, string>> = Object.fre
 			: "connection-migrations",
 	),
 	contacts: bundled("contacts/migrations"),
+	aiinstances: bundled("ai/instances/migrations"),
 });
 
 /** The namespaces added after the first release: only these may be missing from a backup. */
@@ -139,6 +141,7 @@ const HUB_SCHEMAS: SchemaFiles = Object.freeze([
 	["gmailpoll", "0001_poll_journal.sql"],
 	["gmailconnections", "0001_connections.sql"],
 	["contacts", "0001_known_contacts.sql"],
+	["aiinstances", "0001_ai_instances.sql"],
 ] as const);
 const CONTENT_SCHEMAS: SchemaFiles = Object.freeze([
 	["content", "0001_content.sql"],
