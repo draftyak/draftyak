@@ -102,9 +102,9 @@ also says what the review answers until then, and names the facts it may show.
   the review named and nothing else.
 - An operation ends when its statement is accepted, when it expires, and when
   the hub locks or restarts, the epoch changes or the device is revoked. The hub
-  then drops its copy in memory but keeps the operation's record, so a late call
-  is `STALE`, not `NOT_FOUND`. A device that the route is no longer open to gets
-  `FORBIDDEN` first.
+  then drops its copy in memory but keeps the operation's record for at least a
+  day, so a late call is `STALE`, not `NOT_FOUND`. A device that the route is no
+  longer open to gets `FORBIDDEN` first.
 - No answer, error, event, log line, review, digest or statement carries the
   secret, a part of it, its length or its hash. The one exception is a fact that
   a contract lets the review show, such as the host of a URL secret.

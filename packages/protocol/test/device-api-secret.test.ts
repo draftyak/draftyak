@@ -127,6 +127,7 @@ describe("operation-secret", () => {
 			{ [SECRET]: "x" },
 			{ secret: SECRET, [SECRET]: "x" },
 			{ secret: { [SECRET]: "x" } },
+			Object.create({ [SECRET]: "x" }, { secret: { value: "x", enumerable: true } }),
 			[SECRET],
 			SECRET,
 		]) {

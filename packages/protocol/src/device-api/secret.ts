@@ -14,10 +14,12 @@ const operationSecret = z.strictObject({
 	}),
 });
 export const OperationSecret: z.ZodType<OperationSecret> = z
-	// zod's own error names the unknown members, and a misplaced secret can be one of the names.
+	// zod's own error names the unknown members, inherited ones too, and a misplaced secret can be
+	// one of the names.
 	.preprocess((body, context) => {
-		const names = typeof body === "object" && body !== null ? Object.keys(body) : [];
-		const unknown = names.filter((name) => name !== "secret").length;
+		let unknown = 0;
+		if (typeof body === "object" && body !== null)
+			for (const name in body) if (name !== "secret") unknown++;
 		if (unknown > 0) context.addIssue(`${unknown} unknown member(s)`);
 		return body;
 	}, operationSecret)
