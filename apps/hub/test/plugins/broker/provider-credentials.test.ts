@@ -359,7 +359,17 @@ describe("a credential kind's refusal", () => {
 		[
 			"thrown while the request runs",
 			(f) => async (use, signal) => {
+				const running = deferred<void>();
+				peer.reply = () => running.resolve();
 				void use(f.bearer, f.context(signal));
+				await running.promise;
+				throw refusal();
+			},
+		],
+		[
+			"thrown after its token was turned down",
+			(f) => async (use, signal) => {
+				await use(f.bearer, { ...f.context(signal), generation: 2 }).catch(() => undefined);
 				throw refusal();
 			},
 		],
@@ -383,6 +393,44 @@ describe("a credential kind's refusal", () => {
 		const f = await fixture();
 		f.hand = hand(f);
 		await f.refuses();
+	});
+
+	it.each(entries.flatMap((entry) => [0, 1, 2, 3].map((microtasks) => ({ entry, microtasks }))))(
+		"answers $entry, and nothing begins, when the token follows it by $microtasks microtasks",
+		async ({ entry, microtasks }) => {
+			const f = await fixture(),
+				late = deferred<unknown>();
+			f.hand = (use, signal) => {
+				const refused = Promise.reject(refusal()),
+					context = f.context(signal);
+				void (async () => {
+					for (let passed = 0; passed < microtasks; passed++) await undefined;
+					await use(f.bearer, context);
+				})().then(late.resolve, late.resolve);
+				return refused;
+			};
+			const { answer } = await f.send(entry);
+			expect(answer.status).toBe(403);
+			expect(await late.promise).toBeInstanceOf(ProviderHttpError);
+			expect(peer.dials).toBe(0);
+		},
+	);
+
+	it("answers even when it climbs out of many calls after the token was handed over", async () => {
+		const f = await fixture(),
+			climb = async (calls: number): Promise<never> => {
+				if (calls === 0) throw refusal();
+				return await climb(calls - 1);
+			};
+		let handed: Promise<unknown> | undefined;
+		f.hand = (use, signal) => {
+			handed = use(f.bearer, f.context(signal));
+			return climb(20);
+		};
+		const { answer } = await f.send("execute");
+		expect(answer.status).toBe(403);
+		await expect(handed).rejects.toThrow(ProviderHttpError);
+		expect(peer.dials).toBe(0);
 	});
 
 	it.each(entries)("gives %s no answer once the request was given up", async (entry) => {
@@ -461,6 +509,22 @@ describe("a credential kind's token", () => {
 				}),
 		],
 		[
+			"its credential is replaced right after it was handed over",
+			(f) => (use, signal) => {
+				const sent = use(f.bearer, f.context(signal));
+				f.replace();
+				return sent;
+			},
+		],
+		[
+			"its credential is revoked right after it was handed over",
+			(f) => (use, signal) => {
+				const sent = use(f.bearer, f.context(signal));
+				f.revoke();
+				return sent;
+			},
+		],
+		[
 			"it is never handed over",
 			() => async () => ({ status: 200, headers: [], body: { base64: "" } }),
 		],
@@ -515,20 +579,34 @@ describe("a credential kind's token", () => {
 		expect(peer.requests).toHaveLength(1);
 	});
 
+	it("brings back the answer of its first use when a second one is refused", async () => {
+		const f = await fixture();
+		f.hand = (use, signal) =>
+			f.lease(async (bearer, context) => {
+				const answer = await use(bearer, context);
+				await expect(async () => use(bearer, context)).rejects.toThrow(ProviderHttpError);
+				return answer;
+			}, signal);
+		expect((await f.send("execute")).answer.status).toBe(200);
+		expect(peer.requests).toHaveLength(1);
+	});
+
 	it("is refused when it is handed over again while the broker reads the context", async () => {
 		const f = await fixture();
+		let again: Promise<unknown> | undefined;
 		f.hand = (use, signal) => {
 			const context = f.context(signal);
 			return use(f.bearer, {
 				...context,
 				get signal() {
-					void use(f.bearer, context).catch(() => undefined);
+					again = use(f.bearer, context);
 					return signal;
 				},
 			});
 		};
 		await expect(f.send("execute")).rejects.toThrow(ProviderHttpError);
-		expect(peer.requests).toEqual([]);
+		await expect(again).rejects.toThrow(ProviderHttpError);
+		expect(peer.dials).toBe(0);
 	});
 
 	it.each(entries)("brings back to %s an answer its kind can't edit", async (entry) => {
@@ -595,7 +673,9 @@ describe("a credential kind's token", () => {
 			if (cause === "deadline") expire();
 			expect(await pending).toBeInstanceOf(ProviderHttpError);
 			expect(f.asked[0]?.signal.aborted).toBe(true);
-			await expect(use(f.bearer, f.context(new AbortController().signal))).rejects.toThrow();
+			await expect(
+				peer.reach(() => use(f.bearer, f.context(new AbortController().signal))),
+			).rejects.toThrow();
 			expect(peer.dials).toBe(0);
 		},
 	);
