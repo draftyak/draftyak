@@ -237,6 +237,10 @@ function inspect(f: Fixture, store: Store) {
 		expect(ordinal("hub_meta")).toBeLessThan(ordinal("credentials"));
 		expect(ordinal("credentials")).toBeLessThan(ordinal("gmail_credentials"));
 		expect(ordinal("gmail_credentials")).toBeLessThan(ordinal("gmail_poll_journal"));
+		expect(
+			tables.map((row) => row.name).filter((name) => /^_migrations_[a-z0-9]+$/.test(name)),
+			"Every migrated namespace must be listed",
+		).toEqual(namespaces.map((namespace) => `_migrations_${namespace}`));
 		const migrations = namespaces.map((namespace) => {
 			const count = sql.get<{ n: number }>(
 				`SELECT count(*) AS n FROM main._migrations_${namespace}`,
