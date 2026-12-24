@@ -1,9 +1,10 @@
+import { runInNewContext } from "node:vm";
 import type { SendReview } from "@draftyak/protocol/device-api";
 import { OutboxItem } from "@draftyak/protocol/entities/outbox";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApprovalQueue } from "../../src/approvals/ApprovalQueue.tsx";
+import { ApprovalQueue, type MissingReview } from "../../src/approvals/ApprovalQueue.tsx";
 
 const ITEM = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const ACCOUNT = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
@@ -66,6 +67,28 @@ function review(): SendReview {
 	};
 }
 
+function scheduledReview(notBefore: number): SendReview {
+	const input = review();
+	return {
+		...input,
+		snapshot: {
+			...input.snapshot,
+			schedule: {
+				kind: "at",
+				notBefore,
+				zone: "UTC",
+				localWallTime: "2026-11-01T06:30+00:00",
+				latenessSec: 3600,
+				holdIfNewInbound: true,
+			},
+		},
+	};
+}
+
+const nativeTemporal: unknown =
+	Reflect.get(globalThis, "Temporal") ??
+	runInNewContext("typeof Temporal === 'undefined' ? undefined : Temporal");
+
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
@@ -85,7 +108,9 @@ describe("ApprovalQueue", () => {
 			createElement(ApprovalQueue, { items: [item()], reviews: [input] }),
 		);
 		expect(
-			screen.getByText("Approval is unavailable in this browser. Use the trusted approval window."),
+			screen.getByText(
+				"You approve a proposal in the trusted window of the desktop app. This page can't approve or send anything.",
+			),
 		).toBeDefined();
 		expect(screen.getByLabelText("Proposal body").textContent).toBe("Frozen proposal body");
 		expect(screen.getByLabelText("Proposal footer").textContent).toBe("Frozen footer");
@@ -161,6 +186,10 @@ describe("ApprovalQueue", () => {
 			{ attachments: [{ filename: "note.txt", contentType: "text/plain", size: -1 }] },
 		],
 		["null body", { body: null }],
+		["null schedule", { schedule: null }],
+		["unknown schedule", { schedule: { kind: "later" } }],
+		["schedule without a time", { schedule: { kind: "at", notBefore: "soon", latenessSec: 900 } }],
+		["schedule without a window", { schedule: { kind: "at", notBefore: 1, latenessSec: null } }],
 		["null email fields", { email: null }],
 		[
 			"null recipient list",
@@ -196,45 +225,104 @@ describe("ApprovalQueue", () => {
 		expect(screen.queryByText(OTHER)).toBeNull();
 	});
 
-	it("displays proposal times in UTC with machine-readable instants", () => {
+	it("takes the schedule from the frozen review and shows it in the owner's zone", () => {
+		vi.stubGlobal("Temporal", nativeTemporal);
+		const pending = { ...item(), notBefore: null, deliverBy: null };
 		render(
 			createElement(ApprovalQueue, {
-				items: [
-					{
-						...item(),
-						notBefore: Date.UTC(2026, 10, 1, 6, 30),
-						deliverBy: Date.UTC(2026, 10, 1, 7, 30),
-					},
-				],
+				items: [pending],
+				reviews: [scheduledReview(Date.UTC(2026, 10, 1, 6, 30))],
+				ownerZone: "America/Chicago",
 			}),
 		);
-		expect(
-			screen
-				.getByText("2026-11-01 06:30:00.000 UTC", { selector: "time" })
-				.getAttribute("datetime"),
-		).toBe("2026-11-01T06:30:00.000Z");
-		expect(
-			screen
-				.getByText("2026-11-01 07:30:00.000 UTC", { selector: "time" })
-				.getAttribute("datetime"),
-		).toBe("2026-11-01T07:30:00.000Z");
+		const times = screen.getAllByRole("time");
+		expect(times.map((time) => [time.textContent, time.getAttribute("datetime")])).toEqual([
+			["2026-11-01T01:30-05:00 (America/Chicago)", "2026-11-01T06:30:00.000Z"],
+			["2026-11-01T01:30-06:00 (America/Chicago)", "2026-11-01T07:30:00.000Z"],
+		]);
+		expect(screen.queryByText("Send time")).toBeNull();
 	});
 
-	it("preserves missing values and accepted times outside the calendar range", () => {
-		const { container, rerender } = render(
+	it("shows the frozen times in UTC where the browser can't convert them", () => {
+		vi.stubGlobal("Temporal", undefined);
+		render(
 			createElement(ApprovalQueue, {
-				items: [{ ...item(), notBefore: null, deliverBy: null }],
+				items: [item()],
+				reviews: [scheduledReview(Date.UTC(2026, 10, 1, 6, 30))],
+				ownerZone: "America/Chicago",
 			}),
 		);
-		expect(screen.getByText("Not scheduled")).toBeDefined();
-		expect(screen.getByText("Not supplied")).toBeDefined();
-		rerender(
-			createElement(ApprovalQueue, {
-				items: [{ ...item(), notBefore: Number.MAX_SAFE_INTEGER, deliverBy: null }],
-			}),
-		);
-		expect(screen.getByText(`${Number.MAX_SAFE_INTEGER} UTC milliseconds`)).toBeDefined();
+		expect(screen.getAllByRole("time").map((time) => time.textContent)).toEqual([
+			"2026-11-01T06:30:00.000Z (UTC)",
+			"2026-11-01T07:30:00.000Z (UTC)",
+		]);
+	});
+
+	it("says nothing about the schedule without a frozen review, whatever the proposal holds", () => {
+		const { container, rerender } = render(createElement(ApprovalQueue, { items: [item()] }));
+		for (const label of ["Not before", "Deliver by", "Send time"])
+			expect(screen.queryByText(label)).toBeNull();
+		expect(screen.queryByText(/Not scheduled/)).toBeNull();
 		expect(container.querySelector("time")).toBeNull();
+		rerender(createElement(ApprovalQueue, { items: [item()], reviews: [review()] }));
+		expect(screen.getByText("Send time").nextElementSibling?.textContent).toBe(
+			"As soon as you approve it",
+		);
+	});
+
+	it("doesn't invent a date for an accepted time outside the calendar", () => {
+		const { container } = render(
+			createElement(ApprovalQueue, {
+				items: [item()],
+				reviews: [scheduledReview(Number.MAX_SAFE_INTEGER)],
+			}),
+		);
+		expect(screen.getAllByText("Time unavailable")).toHaveLength(2);
+		expect(container.querySelector("time")).toBeNull();
+	});
+
+	it.each([
+		[0, "0 bytes"],
+		[1, "1 byte"],
+		[2, "2 bytes"],
+	])("counts %i in words", (size, words) => {
+		const input = review();
+		const attachments = input.snapshot.attachments.map((file) => ({ ...file, size }));
+		render(
+			createElement(ApprovalQueue, {
+				items: [item()],
+				reviews: [{ ...input, snapshot: { ...input.snapshot, attachments } }],
+			}),
+		);
+		expect(
+			within(screen.getByRole("list", { name: "Proposal attachments" })).getByRole("listitem")
+				.textContent,
+		).toBe(`note.txt, text/plain, ${words}`);
+	});
+
+	it("says why a proposal has no review and offers another try only after a failure", () => {
+		const retry = vi.fn();
+		const show = (missing: MissingReview | undefined) =>
+			createElement(ApprovalQueue, {
+				items: [item()],
+				...(missing === undefined ? {} : { missing: { [ITEM]: missing } }),
+				onRetryReview: retry,
+			});
+		const { rerender } = render(show("loading"));
+		expect(screen.getByText("Loading the details.")).toBeDefined();
+		expect(screen.queryByRole("button")).toBeNull();
+		rerender(show(undefined));
+		expect(screen.getByText("Proposal details unavailable")).toBeDefined();
+		expect(screen.queryByRole("button")).toBeNull();
+		rerender(show("failed"));
+		expect(screen.getByText("The details couldn't be loaded.")).toBeDefined();
+		screen.getByRole("button", { name: "Try again" }).click();
+		rerender(show("unchecked"));
+		expect(
+			screen.getByText("The hub's answer doesn't fit this proposal, so it can't be checked here."),
+		).toBeDefined();
+		screen.getByRole("button", { name: "Try again" }).click();
+		expect(retry.mock.calls).toEqual([[ITEM], [ITEM]]);
 	});
 
 	it("distinguishes an empty queue from invalid duplicate item DATA", () => {

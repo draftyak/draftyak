@@ -21,6 +21,11 @@ import {
 import { createDeviceRouteGate, type DeviceRouteGate } from "../../identity/device-routes/gate.ts";
 import type { DeviceGrant } from "../../identity/devices.ts";
 import { DevicePairingAuthority } from "../../identity/devices-pairing.ts";
+import { nativePairingSas } from "../../identity/pairing-windows.ts";
+import {
+	createPendingAdminService,
+	type PendingAdminService,
+} from "../../identity/pending-admin/service.ts";
 import { MasterKey } from "../../kernel/master-key.ts";
 import {
 	createNativeRuntimeState,
@@ -30,11 +35,13 @@ import {
 	assertHubSessionAdmission,
 	type HubSession,
 	type HubSessionOptions,
+	nativeDeviceAuthority,
 	nativePairingWindows,
 	openHubSession,
 } from "../../lifecycle/session.ts";
 import type { NativeHttpOperation, NativeHttpResponse } from "../native-http.ts";
 import { createNativeApiRouter, type NativeApiRouter } from "../router.ts";
+import { dispatchAdminDeviceRequest, isAdminDeviceRequest } from "./admin-routes.ts";
 import { createNativeEventWebSocket, type NativeEventWebSocket } from "./events-websocket.ts";
 import {
 	captureNativeOutboxFooterPolicy,
@@ -119,6 +126,7 @@ interface Owner {
 	endpoint?: NativeDeviceEndpoint;
 	sidecar?: DevicePairingAuthority;
 	outbox?: NativeOutboxReadContext;
+	admin?: PendingAdminService;
 	runtime?: NativeRuntimeState;
 	api?: NativeApiRouter;
 	events?: NativeEventWebSocket;
@@ -167,6 +175,8 @@ function closeOwner(owner: Owner): Promise<void> {
 	const run = async (): Promise<void> => {
 		owner.retention?.close();
 		owner.connections?.close();
+		// First: an approval that finishes while something else closes would be answered as failed.
+		await owner.admin?.close();
 		if (owner.events && !owner.eventsClosed) {
 			await owner.events.close();
 			owner.eventsClosed = true;
@@ -331,6 +341,11 @@ function dispatch(
 			admitted(owner);
 			return result;
 		}
+		if (isAdminDeviceRequest(request)) {
+			const result = await dispatchAdminDeviceRequest(owner.admin ?? unavailable(), peer, request);
+			admitted(owner);
+			return result;
+		}
 		if (request.route === "scheduling-outbox") {
 			const result = (owner.outbox ?? unavailable()).summary(peer);
 			admitted(owner);
@@ -463,8 +478,12 @@ async function openContext(
 				owner.retention = startEventRetention(session);
 				if (startup.config.runtimeMode !== undefined)
 					owner.runtime = createNativeRuntimeState(session, startup.config.runtimeMode);
+				nativeDeviceAuthority(session).recovery.resume();
 				owner.outbox = createNativeOutboxReadContext(session, startup.masterKey, owner.runtime);
 				owner.api = createNativeApiRouter(session);
+				owner.admin = createPendingAdminService(session, startup.masterKey, {
+					pairConfirmSas: nativePairingSas(session),
+				});
 				if (startup.secret && !session.devices.currentState().bootstrapDone) {
 					owner.sidecar = new DevicePairingAuthority(
 						session.devices,

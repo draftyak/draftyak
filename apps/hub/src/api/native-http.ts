@@ -1,5 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import { types } from "node:util";
+import { INBOX_RESPONSE_BYTES } from "@draftyak/protocol/inbox-api";
+import { isMailPath } from "./mail-paths.ts";
 import {
 	isBodylessSchedulingWrite,
 	SCHEDULED_PAGE_MAX_BYTES,
@@ -44,7 +46,8 @@ const copyBytes = Uint8Array.prototype.set;
 export function isNativeHttpPath(path: string | undefined): path is string {
 	return (
 		typeof path === "string" &&
-		(path === "/api/v1/accounts" ||
+		(isMailPath(path) ||
+			path === "/api/v1/accounts" ||
 			path.startsWith("/api/v1/accounts?") ||
 			path.startsWith("/api/v1/accounts/") ||
 			path === "/api/v1/settings" ||
@@ -152,7 +155,7 @@ export function nativeHttpResponseBytes(
 		types.isSharedArrayBuffer(buffer) ||
 		resizable?.call(buffer) === true ||
 		typeof size !== "number" ||
-		size > limit
+		size > (isMailPath(request.path) ? INBOX_RESPONSE_BYTES : limit)
 	)
 		throw new Error("UNAVAILABLE");
 	const captured = Buffer.alloc(size);

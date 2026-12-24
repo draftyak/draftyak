@@ -43,6 +43,11 @@ function validView(value: unknown): value is AppView {
 	return value === "inbox" || value === "review" || value === "settings";
 }
 
+/** The view that a page address names, if it names exactly one and nothing else. */
+export function addressedView({ location }: Pick<RouterHistory, "location">): AppView | undefined {
+	return (["inbox", "review", "settings"] as const).find((view) => paths[view] === location.href);
+}
+
 function UnavailableView(): ReactElement {
 	return <p role="alert">View unavailable.</p>;
 }
@@ -51,10 +56,14 @@ function PendingView(): ReactElement {
 	return <p role="status">Loading view</p>;
 }
 
-/** Local desktop view navigation; no URL supplies a client, scope or authority. */
+/**
+ * Local desktop view navigation; no URL supplies a client, scope or authority. The router owns the
+ * history it is given; without one the views stay in memory.
+ */
 export function createAppRouter(
 	controller: AppNavigationPort,
 	renderView: (view: AppView) => ReactElement,
+	history: RouterHistory = createMemoryHistory(),
 ): AppRouter {
 	type NavigationIntent = { readonly view: AppView; readonly readOnly?: boolean };
 	let closed = false;
@@ -69,11 +78,12 @@ export function createAppRouter(
 	let initialView: unknown;
 	try {
 		initialView = controller.getSnapshot().view;
+		if (!validView(initialView)) throw new AppNavigationError();
+		if (history.location.href !== paths[initialView]) history.replace(paths[initialView]);
 	} catch {
+		history.destroy();
 		throw new AppNavigationError();
 	}
-	if (!validView(initialView)) throw new AppNavigationError();
-	const history = createMemoryHistory({ initialEntries: [paths[initialView]] });
 	const root = createRootRoute({
 		component: Outlet,
 		errorComponent: UnavailableView,
@@ -253,10 +263,13 @@ export function createAppRouter(
 		if (closed) return;
 		closed = true;
 		intent = undefined;
-		try {
-			history.destroy();
-		} catch {
-			// Local history disposal never transfers ownership of the controller.
+		// An address that still waits to be written would fail after the disposal.
+		for (const end of [history.flush, history.destroy]) {
+			try {
+				end();
+			} catch {
+				// Local history disposal never transfers ownership of the controller.
+			}
 		}
 	}
 

@@ -26,7 +26,8 @@ const desktop: PeerFacts = {
 const pending: PeerFacts = { ...desktop, confirmedEpoch: null, capabilities: [] };
 const unknown: PeerFacts = { ...pending, known: false };
 const revoked: PeerFacts = { ...desktop, revoked: true };
-const at = (row: DeviceRouteRow): string => row.path.replace(/<id>|\{(?:account|outbox)Id\}/, ID);
+const at = (row: DeviceRouteRow): string =>
+	row.path.replace(/<id>|\{(?:account|conversation|message|outbox)Id\}/, ID);
 const ask = (peer: PeerFacts, row: DeviceRouteRow): string | undefined =>
 	decideDeviceRequest(peer, row.method, at(row));
 
@@ -40,15 +41,15 @@ it("lists every route of the device listener with its right, confirmation and st
 		"bootstrap POST /device/v1/bootstrap - sidecar-bootstrap served",
 		"pairing-window POST /device/v1/pairing/windows approve confirmed served",
 		"send-review GET /device/v1/outbox/<id>/snapshot approve confirmed served",
-		"new-operation POST /device/v1/operations requiredCapability confirmed reserved",
-		"operation-review GET /device/v1/operations/<id> requiredCapability confirmed reserved",
-		"challenge POST /device/v1/challenges requiredCapability confirmed reserved",
-		"send-approval POST /device/v1/approval/send approve confirmed reserved",
-		"pair-confirmation POST /device/v1/pair-confirmations approve confirmed reserved",
+		"new-operation POST /device/v1/operations requiredCapability confirmed served",
+		"operation-review GET /device/v1/operations/<id> requiredCapability confirmed served",
+		"challenge POST /device/v1/challenges requiredCapability confirmed served",
+		"send-approval POST /device/v1/approval/send approve confirmed served",
+		"pair-confirmation POST /device/v1/pair-confirmations approve confirmed served",
 		"login POST /device/v1/login approve confirmed postponed",
 		"consent POST /device/v1/consents approve confirmed postponed",
 		"agent-session POST /device/v1/agent-sessions approve confirmed postponed",
-		"admin POST /device/v1/admin admin confirmed reserved",
+		"admin POST /device/v1/admin admin confirmed served",
 		"sync-pause POST /device/v1/sync/pause organize confirmed served",
 		"events GET /device/v1/events read confirmed served",
 		"scheduling GET /device/v1/scheduling read confirmed served",
@@ -60,6 +61,9 @@ it("lists every route of the device listener with its right, confirmation and st
 		"reveal POST /pair/v1/reveal - unpaired served",
 		"getOwnerSettings GET /api/v1/settings read confirmed served",
 		"putOwnerSettings PUT /api/v1/settings admin confirmed served",
+		"pageConversations GET /api/v1/conversations read confirmed reserved",
+		"pageMessages GET /api/v1/conversations/{conversationId}/messages read confirmed reserved",
+		"getMessageBody GET /api/v1/messages/{messageId}/body read confirmed reserved",
 		"pageAccounts GET /api/v1/accounts read confirmed served",
 		"getAccount GET /api/v1/accounts/{accountId} read confirmed served",
 		"getSchedulingNotice GET /api/v1/scheduling/notice read confirmed reserved",
@@ -92,6 +96,9 @@ const NEEDS: Readonly<Record<string, readonly DeviceCapability[]>> = {
 	relay: ["admin"],
 	getOwnerSettings: ["read"],
 	putOwnerSettings: ["admin"],
+	pageConversations: ["read"],
+	pageMessages: ["read"],
+	getMessageBody: ["read"],
 	pageAccounts: ["read"],
 	getAccount: ["read"],
 	getSchedulingNotice: ["read"],
@@ -199,6 +206,9 @@ it("gives each confirmation preset exactly its own routes", () => {
 	const read = ["events", "scheduling", "scheduling-outbox", ...open];
 	const product = [
 		"getOwnerSettings",
+		"pageConversations",
+		"pageMessages",
+		"getMessageBody",
 		"pageAccounts",
 		"getAccount",
 		"getSchedulingNotice",

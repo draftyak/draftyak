@@ -57,6 +57,6 @@ export function displayTime(value: number | null): DisplayTime {
 	if (Number.isNaN(date.getTime()))
 		return Object.freeze({ text: "Time unavailable", dateTime: null });
 	const dateTime = date.toISOString();
-	const text = dateTime.replace("T", " ").replace(/(?:\.000)?Z$/u, " UTC");
+	const text = dateTime.replace("T", " ").replace(/\.\d{3}Z$/u, " UTC");
 	return Object.freeze({ text, dateTime });
 }

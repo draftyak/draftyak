@@ -11,11 +11,11 @@ const modes = ["healthy", "missing-asset", "invalid-sql", "refused-schema"];
 const migrations = {
 	audit: ["0001_chain"],
 	core: ["0001_identity", "0002_native_runtime_state"],
-	devices: ["0001_devices", "0002_device_listeners"],
+	devices: ["0001_devices", "0002_device_listeners", "0003_device_recovery"],
 	jobs: ["0001_jobs"],
 	events: ["0001_events"],
 	revisions: ["0001_native_revisions", "0002_immutable_revisions"],
-	credentials: ["0001_credentials", "0002_sealed_credentials"],
+	credentials: ["0001_credentials", "0002_sealed_credentials", "0003_open_credential_kinds"],
 	tickets: ["0001_send_attempts", "0002_gmail_receipts"],
 	accounts: ["0001_accounts"],
 	pluginregistry: ["0001_registry", "0002_candidates"],
@@ -24,15 +24,20 @@ const migrations = {
 	verifier: ["0001_approvals"],
 	admin: ["0001_operations"],
 	adminchallenges: ["0001_admin_challenges"],
+	pendingadmin: ["0001_pending_operations"],
 	backup: ["0001_backup_recovery"],
 	backupops: ["0001_backup_operations"],
 	backupchallenges: ["0001_backup_challenges"],
 	ownersettings: ["0001_owner_settings", "0002_scheduling_notice"],
+	replysources: ["0001_reply_source"],
 	gmailcredentials: ["0001_credentials"],
 	gmailpoll: ["0001_poll_journal"],
+	content: ["0001_content", "0002_parsed", "0003_sync", "0004_sync_anchors", "0005_parsed_search", "0006_metadata_receipt"],
+	rawcontent: ["0001_raw", "0002_account_purge"],
+	chatcontent: ["0001_chat"],
 };
 const namespaces = Object.keys(migrations);
-const business = "accounts,approval_challenges,approval_pins,approvals,audit_events,audit_meta,credentials,device_authority,device_listener_advertised,device_listener_binds,devices,event_meta,events,gmail_credentials,gmail_poll_journal,hub_meta,jobs,jobs_meta,native_admin_challenges,native_admin_operations,native_backup_challenges,native_backup_operations,native_backup_recovery,native_draft_locks,native_draft_revisions,native_drafts,native_gmail_send_receipts,native_runtime_settings,native_send_attempts,outbox,owner_settings,pair_confirm_operations,plugin_candidates,plugin_generations,plugin_registry_identities,plugin_versions,scheduling_notices,users".split(",");
+const business = "accounts,approval_challenges,approval_pins,approvals,audit_events,audit_meta,chatcontent_channels,chatcontent_checkpoints,chatcontent_messages,chatcontent_threads,content_checkpoints,content_conversations,content_messages,content_pages,content_parsed_fts,content_parsed_fts_config,content_parsed_fts_data,content_parsed_fts_docsize,content_parsed_fts_idx,content_parsed_messages,credentials,device_authority,device_listener_advertised,device_listener_binds,device_recovery,devices,event_meta,events,gmail_credentials,gmail_poll_journal,hub_meta,jobs,jobs_meta,native_admin_challenges,native_admin_operations,native_backup_challenges,native_backup_operations,native_backup_recovery,native_draft_locks,native_draft_revisions,native_drafts,native_gmail_send_receipts,native_reply_sources,native_runtime_settings,native_send_attempts,outbox,owner_settings,pair_confirm_operations,pending_admin_operations,plugin_candidates,plugin_generations,plugin_registry_identities,plugin_versions,rawcontent_chunks,rawcontent_objects,sync_page_observations,sync_scan_anchors,sync_scan_pages,sync_scans,scheduling_notices,users".split(",");
 const bookkeeping = namespaces.flatMap(name => [`_migrations_${name}`, `_migrations_${name}_lock`]);
 const expectedTables = [...business, ...bookkeeping].sort();
 const coreAsset = path.join(stage, "store/migrations/core/0002_native_runtime_state.sql");
@@ -183,7 +188,7 @@ try {
 	let opened = await native(filename);
 	assert.deepEqual(calls, namespaces);
 	const schemas = inspect(opened.store, 0);
-	assert.equal(schemas, 21);
+	assert.equal(schemas, 26);
 	checkpoint = 6;
 	const sameKey = newKey(); opened.store.assertMasterKey(sameKey); sameKey.destroy();
 	const differentSeed = Buffer.from(seed); differentSeed[0] ^= 1;

@@ -7,6 +7,7 @@ import "./conversation.css";
 export type ConversationMessages =
 	| { readonly status: "loading" }
 	| { readonly status: "error" }
+	| { readonly status: "missing" }
 	| { readonly status: "ready"; readonly items: readonly Message[] };
 
 export type MessageBodyPresentation =
@@ -25,6 +26,8 @@ export interface ConversationViewProps {
 	readonly selectedMessageId: Message["id"] | null;
 	/** Presentation from the owning body renderer, not a client response or authority. */
 	readonly bodyPresentation: MessageBodyPresentation | null;
+	/** Shown above the messages, for example to load older ones. */
+	readonly messagesHeader?: ReactNode;
 	readonly intents: ConversationViewIntents;
 }
 
@@ -238,6 +241,7 @@ export function ConversationView({
 	messages,
 	selectedMessageId,
 	bodyPresentation,
+	messagesHeader,
 	intents,
 }: ConversationViewProps): ReactElement {
 	const headingId = useId();
@@ -248,8 +252,7 @@ export function ConversationView({
 			? readMessages(messages.items, conversation)
 			: undefined;
 	const selected = rows?.find((message) => message.id === selectedMessageId);
-	const invalidStatus =
-		messages.status !== "ready" && messages.status !== "loading" && messages.status !== "error";
+	const invalidStatus = !["ready", "loading", "error", "missing"].includes(messages.status);
 	const mismatch =
 		conversation === undefined ||
 		invalidStatus ||
@@ -298,6 +301,8 @@ export function ConversationView({
 						Retry messages
 					</button>
 				</>
+			) : messages.status === "missing" ? (
+				<p role="alert">This conversation is no longer available.</p>
 			) : messages.status === "loading" ? (
 				<p role="status">Loading messages</p>
 			) : messages.status === "error" ? (
@@ -308,9 +313,13 @@ export function ConversationView({
 					</button>
 				</>
 			) : rows?.length === 0 ? (
-				<p>No messages</p>
+				<>
+					{messagesHeader}
+					<p>No messages</p>
+				</>
 			) : (
 				<>
+					{messagesHeader}
 					<ul className="conversation-view__messages" aria-label="Messages">
 						{rows?.map((message, index) => {
 							return (
