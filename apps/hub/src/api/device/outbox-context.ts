@@ -86,6 +86,14 @@ const item = NativeOutboxProposals.prototype.item;
 const destroyRevisions = NativeDraftRevisions.prototype.destroy;
 const accountGet = NativeAccounts.prototype.getInTransaction;
 
+/** Leaves out a retired account's sends: its row stays, with no name left to list them under. */
+export const ACCOUNT_KEPT =
+	"NOT EXISTS (SELECT 1 FROM main.accounts AS a WHERE a.id=o.account_id AND a.account_json IS NULL)";
+const PENDING = `FROM main.outbox AS o
+ WHERE o.user_id=? AND o.state='PENDING_APPROVAL' AND ${ACCOUNT_KEPT}`;
+const SCHEDULED = `FROM main.outbox AS o
+ WHERE o.user_id=? AND o.state='SCHEDULED' AND o.schedule_kind='at' AND ${ACCOUNT_KEPT}`;
+
 interface Operation {
 	revisions?: NativeDraftRevisions;
 	proposals?: NativeOutboxProposals;
@@ -291,14 +299,10 @@ export function createNativeOutboxReadContext(
 			if (runtime === undefined) throw new AuthzError("UNAVAILABLE");
 			// This consuming call verifies that runtime and transaction share the original store.
 			nativeRuntimeStatusInTransaction(runtime, tx);
-			const pending = tx.get<{ n: number }>(
-				"SELECT count(*) AS n FROM main.outbox WHERE user_id=? AND state='PENDING_APPROVAL'",
-				[grant.ownerUserId],
-			);
-			const scheduled = tx.get<{ n: number }>(
-				"SELECT count(*) AS n FROM main.outbox WHERE user_id=? AND state='SCHEDULED' AND schedule_kind='at'",
-				[grant.ownerUserId],
-			);
+			const pending = tx.get<{ n: number }>(`SELECT count(*) AS n ${PENDING}`, [grant.ownerUserId]);
+			const scheduled = tx.get<{ n: number }>(`SELECT count(*) AS n ${SCHEDULED}`, [
+				grant.ownerUserId,
+			]);
 			if (
 				pending === undefined ||
 				scheduled === undefined ||
@@ -316,14 +320,14 @@ export function createNativeOutboxReadContext(
 			}
 			// Selection returns ids only. The original domain reader authenticates every listed record.
 			const pendingApprovalIds = tx
-				.all<{ id: string }>(
-					"SELECT id FROM main.outbox WHERE user_id=? AND state='PENDING_APPROVAL' ORDER BY id LIMIT ?",
-					[grant.ownerUserId, MAX_PENDING_APPROVAL_IDS],
-				)
+				.all<{ id: string }>(`SELECT o.id AS id ${PENDING} ORDER BY o.id LIMIT ?`, [
+					grant.ownerUserId,
+					MAX_PENDING_APPROVAL_IDS,
+				])
 				.map(({ id }) => ownedRecord(id, "PENDING_APPROVAL").record.id);
 			const listed = tx
 				.all<{ id: string }>(
-					"SELECT id FROM main.outbox WHERE user_id=? AND state='SCHEDULED' AND schedule_kind='at' ORDER BY json_extract(payload,'$.snapshot.schedule.notBefore'),id LIMIT ?",
+					`SELECT o.id AS id ${SCHEDULED} ORDER BY json_extract(o.payload,'$.snapshot.schedule.notBefore'),o.id LIMIT ?`,
 					[grant.ownerUserId, MAX_SCHEDULED_ITEMS],
 				)
 				.map(({ id }) => ownedRecord(id, "SCHEDULED"));

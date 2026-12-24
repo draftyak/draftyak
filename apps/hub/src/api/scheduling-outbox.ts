@@ -14,6 +14,7 @@ import type { HubSession } from "../lifecycle/session.ts";
 import { NativeOutboxProposals, type NativeProposalRecord } from "../outbox/propose.ts";
 import type { HoldKind, HoldView } from "../outbox/scheduler-ports.ts";
 import {
+	ACCOUNT_KEPT,
 	type NativeOutboxReadContext,
 	operateNativeOutbox,
 	ownedOutboxReader,
@@ -67,7 +68,7 @@ const shownStates = new Set<OutboxState>([
 const holdable = new Set<OutboxState>(["SCHEDULED", "RETRY_WAIT"]);
 // A voided send stays listed until its draft is proposed again, sent or discarded.
 const PAGE = `SELECT o.id AS id FROM main.outbox AS o
- WHERE o.user_id=? AND o.schedule_kind='at' AND o.id>? AND (
+ WHERE o.user_id=? AND o.schedule_kind='at' AND o.id>? AND ${ACCOUNT_KEPT} AND (
   o.state IN ('SCHEDULED','SENDING','RETRY_WAIT','UNKNOWN') OR (o.state='NEEDS_REAPPROVAL'
    AND NOT EXISTS (SELECT 1 FROM main.outbox AS n WHERE n.draft_id=o.draft_id AND n.audit_seq>o.audit_seq)
    AND EXISTS (SELECT 1 FROM main.native_drafts AS d WHERE d.id=o.draft_id
