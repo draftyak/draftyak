@@ -75,10 +75,11 @@ export {
 export { AuthzError, type AuthzErrorCode, deviceApiError } from "./authz/errors.ts";
 export { type NativeDevicePeer, NativeDeviceTls } from "./authz/native-peer.ts";
 export { cliConfirmPinScope, pairConfirmPinScope, revokePinScope } from "./authz/scopes.ts";
-export type {
-	GmailBodyIndex,
-	GmailMailbox,
-	StoredGmailBody,
+export {
+	type GmailBodyIndex,
+	type GmailMailbox,
+	type StoredGmailBody,
+	storedGmailBodies,
 } from "./channels/gmail/body-index.ts";
 export {
 	GMAIL_CREDENTIAL_MIGRATIONS,

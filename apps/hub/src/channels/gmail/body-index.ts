@@ -25,6 +25,23 @@ export interface GmailBodyIndex {
 	): readonly StoredGmailBody[];
 }
 
+/** The bodies whose bytes are here complete. One that is still arriving or being dropped isn't. */
+export const storedGmailBodies: GmailBodyIndex = Object.freeze({
+	page: (
+		sql: SqlTransaction,
+		{ accountId, userId }: GmailMailbox,
+		afterId: string | null,
+		limit: number,
+	): readonly StoredGmailBody[] =>
+		sql.all<StoredGmailBody>(
+			`SELECT b.message_id AS messageId,b.raw_ref AS rawRef,b.accessed_at AS lastUsedAt
+ FROM main.gmail_bodies b JOIN main.rawcontent_objects r ON r.id=b.raw_ref
+ WHERE b.account_id=? AND b.message_id>? AND r.account_id=b.account_id AND r.user_id=?
+ AND r.generation=b.generation AND r.state='committed' ORDER BY b.message_id LIMIT ?`,
+			[accountId, afterId ?? "", userId, limit],
+		),
+});
+
 /** One checked page of the index. The position has to move on, or a caller would never end. */
 export function gmailBodyPage(
 	sql: SqlTransaction,

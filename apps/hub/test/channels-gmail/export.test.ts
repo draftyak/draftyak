@@ -147,12 +147,7 @@ const audited = (): string[] =>
 /** A message whose stored bytes are exactly these, whatever they are. */
 async function stored(account: EmailAccount, providerId: string, bytes: Buffer): Promise<string> {
 	const messageId = f.metadataOf(account, providerId);
-	f.stored.set(messageId, {
-		accountId: account.id,
-		messageId,
-		rawRef: await f.rawObject(account, bytes),
-		lastUsedAt: f.time.wall,
-	});
+	f.keep(account, messageId, await f.rawObject(account, bytes));
 	return messageId;
 }
 
@@ -622,11 +617,12 @@ it("refuses stored bytes that changed and another account's body", async () => {
 		other = f.mailbox({ alias: "dytest-other", address: "dytest-second@example.invalid" }),
 		mail = await f.mail(account, "one", canary()),
 		foreign = await f.mail(other, "two", canary());
-	const row = f.stored.get(mail.messageId);
-	if (!row) throw new Error("Fixture body is missing");
-	f.stored.set(mail.messageId, { ...row, rawRef: foreign.rawRef });
-	await expect(exporter(account).run(signal())).rejects.toThrow(refused(UNAVAILABLE));
-	f.stored.set(mail.messageId, row);
+	const wrong: GmailBodyIndex = {
+		page: (...args) => f.bodies.page(...args).map((body) => ({ ...body, rawRef: foreign.rawRef })),
+	};
+	await expect(exporter(account, { bodies: wrong }).run(signal())).rejects.toThrow(
+		refused(UNAVAILABLE),
+	);
 	f.store.write((sql) =>
 		sql.run("UPDATE main.rawcontent_chunks SET bytes=zeroblob(length(bytes)) WHERE object_id=?", [
 			mail.rawRef,

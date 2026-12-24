@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { parseMail } from "@draftyak/content";
 import type { Account } from "@draftyak/protocol/entities/account";
 import type { NativeAccounts as NativeAccountsType } from "../../src/accounts/records.ts";
-import type { GmailBodyIndex, StoredGmailBody } from "../../src/channels/gmail/body-index.ts";
+import type { GmailBodyIndex } from "../../src/channels/gmail/body-index.ts";
 import type { EventLog as EventLogType } from "../../src/events/log.ts";
 import type { DeviceRegistry as DeviceRegistryType } from "../../src/identity/devices.ts";
 import type { WorkDatabase as WorkDatabaseType } from "../../src/jobs/database.ts";
@@ -21,18 +21,20 @@ import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 requireLoopbackNetworkGuard();
 const [
 	{ NativeAccounts },
+	{ storedGmailBodies },
 	{ EventLog },
 	{ WorkDatabase },
 	{ JobQueue },
 	{ newId },
-	{ HUB_NAMESPACES },
+	{ CONTENT_NAMESPACES, HUB_NAMESPACES },
 	{ createJsonMemberDecoder, writeJsonMember },
-	{ CONTENT_MIGRATIONS, NativeMetadataStore },
+	{ NativeMetadataStore },
 	{ NativeParsedStore },
-	{ NativeRawStore, RAW_CONTENT_MIGRATIONS },
+	{ NativeRawStore },
 	{ bootstrap, closeFixture, fixture: nativeFixture, owner },
 ] = await Promise.all([
 	import("../../src/accounts/records.ts"),
+	import("../../src/channels/gmail/body-index.ts"),
 	import("../../src/events/log.ts"),
 	import("../../src/jobs/database.ts"),
 	import("../../src/jobs/queue.ts"),
@@ -44,11 +46,7 @@ const [
 	import("../../src/sync/raw-store.ts"),
 	import("../authz/native-fixture.ts"),
 ]);
-const LIFECYCLE_NAMESPACES = {
-	...HUB_NAMESPACES,
-	content: CONTENT_MIGRATIONS,
-	rawcontent: RAW_CONTENT_MIGRATIONS,
-};
+const LIFECYCLE_NAMESPACES = { ...HUB_NAMESPACES, ...CONTENT_NAMESPACES };
 const START = 1_800_000_000_000;
 const DAY = 86_400_000;
 export type EmailAccount = Extract<Account, { channel: "email" }>;
@@ -74,9 +72,8 @@ export interface StoredMail {
 export interface LifecycleFixture extends LifecycleServices {
 	readonly native: NativeFixture;
 	readonly time: { wall: number; monotonic: number };
-	/** The body reader's side of the interface: which raw object is which message's body. */
 	readonly bodies: GmailBodyIndex;
-	readonly stored: Map<string, StoredGmailBody & { accountId: string }>;
+	advance(ms: number): void;
 	mailbox(overrides?: Partial<EmailAccount>): EmailAccount;
 	/** Any account change starts a new generation. */
 	change(account: EmailAccount, overrides: Partial<EmailAccount>): EmailAccount;
@@ -86,7 +83,9 @@ export interface LifecycleFixture extends LifecycleServices {
 	lease(account: EmailAccount, refId?: string): JobLease;
 	metadataOf(account: EmailAccount, providerId: string): string;
 	/** Raw bytes only: a body that wasn't parsed yet, or a draft's attachment. */
-	rawObject(account: EmailAccount, bytes: Uint8Array): Promise<string>;
+	rawObject(account: EmailAccount, bytes: Uint8Array, lastPart?: Promise<void>): Promise<string>;
+	/** Makes a raw object the message's body, as fetching it would. */
+	keep(account: EmailAccount, messageId: string, rawRef: string): void;
 	/** A message with its metadata, raw bytes, parsed text and search rows, all from the real stores. */
 	mail(account: EmailAccount, providerId: string, text: string): Promise<StoredMail>;
 	count(table: string): number;
@@ -120,20 +119,15 @@ export async function lifecycleFixture(): Promise<LifecycleFixture> {
 	try {
 		await bootstrap(native);
 		const time = { wall: START, monotonic: 50_000 };
-		const stored = new Map<string, StoredGmailBody & { accountId: string }>();
 		const f: LifecycleFixture = {
 			...services(native, time),
 			native,
 			time,
-			bodies: {
-				page: (_sql, mailbox, afterId, limit) =>
-					[...stored.values()]
-						.filter((row) => row.accountId === mailbox.accountId && row.messageId > (afterId ?? ""))
-						.sort((a, b) => (a.messageId < b.messageId ? -1 : 1))
-						.slice(0, limit)
-						.map(({ accountId: _account, ...body }) => body),
+			bodies: storedGmailBodies,
+			advance(ms: number): void {
+				time.wall += ms;
+				time.monotonic += ms;
 			},
-			stored,
 			mailbox(overrides: Partial<EmailAccount> = {}): EmailAccount {
 				const account: EmailAccount = {
 					channel: "email",
@@ -226,7 +220,11 @@ export async function lifecycleFixture(): Promise<LifecycleFixture> {
 				if (!id) throw new Error("Fixture message is missing");
 				return id;
 			},
-			async rawObject(account: EmailAccount, bytes: Uint8Array): Promise<string> {
+			async rawObject(
+				account: EmailAccount,
+				bytes: Uint8Array,
+				lastPart?: Promise<void>,
+			): Promise<string> {
 				const ref = f.ref(account);
 				const writer = f.database.write((scope) => f.raw.begin(scope, ref));
 				const decoder = createJsonMemberDecoder("raw");
@@ -235,6 +233,7 @@ export async function lifecycleFixture(): Promise<LifecycleFixture> {
 				);
 				async function* entity(): AsyncGenerator<Uint8Array> {
 					for (let offset = 0; offset < document.length; offset += 65_536) {
+						if (offset + 65_536 >= document.length) await lastPart;
 						const part = document.subarray(offset, offset + 65_536);
 						decoder.countCompressed(part.length);
 						yield part;
@@ -261,13 +260,21 @@ export async function lifecycleFixture(): Promise<LifecycleFixture> {
 					ownerAddresses: [account.address],
 				});
 				f.database.write((scope) => f.parsed.commit(scope, source, mail));
-				stored.set(messageId, {
-					accountId: account.id,
-					messageId,
-					rawRef,
-					lastUsedAt: time.wall,
-				});
+				f.keep(account, messageId, rawRef);
 				return { messageId, rawRef, bytes };
+			},
+			keep(account: EmailAccount, messageId: string, rawRef: string): void {
+				const { generation } = f.ref(account);
+				f.store.write((sql) =>
+					sql.run("INSERT INTO main.gmail_bodies VALUES(?,?,?,?,?,?,NULL)", [
+						messageId,
+						account.id,
+						generation,
+						rawRef,
+						time.wall,
+						time.wall,
+					]),
+				);
 			},
 			count: (table) =>
 				f.store.read(
