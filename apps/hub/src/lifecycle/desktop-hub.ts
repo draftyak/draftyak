@@ -8,12 +8,14 @@ import {
 	openNativeDeviceApi,
 } from "../api/device/context.ts";
 import { systemClock, type TimerClock, withDeadline } from "../kernel/clock.ts";
+import type { HubComposition, HubCompositionLoader } from "../kernel/composition.ts";
 import {
 	receiveSidecarInput,
 	type SidecarInput,
 	SidecarInputError,
 } from "../kernel/sidecar-input.ts";
 import { openSidecarOutput, SidecarOutputError } from "../kernel/sidecar-output.ts";
+import { loadHubComposition } from "./composition-load.ts";
 import { checkLaunch, type LaunchInput, StartupRefusal } from "./preflight.ts";
 import { HubSessionError } from "./session.ts";
 import { bindSidecarShutdown } from "./sidecar-stop.ts";
@@ -46,6 +48,11 @@ export interface DesktopHubOptions extends LaunchInput {
 	readonly clock?: TimerClock;
 	readonly lifecycle?: HubLifecycle;
 	readonly open?: typeof openNativeDeviceApi;
+	/**
+	 * The optional module. It is loaded at every start, since a store that holds its tables opens only
+	 * with it and nothing tells before.
+	 */
+	readonly load?: HubCompositionLoader;
 }
 
 /** Only our own errors carry a fixed code; any other could hold a path or private text. */
@@ -150,12 +157,16 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 	void bindSidecarShutdown({ input, lifecycle, clock, exit: (code) => void exit(code) });
 
 	let refusal: unknown;
-	async function openDevices(folder: string, binding: string): Promise<NativeDeviceContext> {
+	async function openDevices(
+		folder: string,
+		binding: string,
+		composition: HubComposition | undefined,
+	): Promise<NativeDeviceContext> {
 		// Taken only here: until now the receiver held both, and it erases them at any stop.
 		const { masterKey, bootstrapSecret } = input.takeInitial();
 		try {
 			const opening = open(
-				{ folder, nativeBinding: binding, masterKey, clock },
+				{ folder, nativeBinding: binding, masterKey, clock, composition },
 				DEVICE_API,
 				bootstrapSecret,
 			);
@@ -179,7 +190,9 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 		await input.initialReady;
 		const folder = dataFolder(options.env.DRAFTYAK_DATA_DIR);
 		const binding = nativeBinding(options.entryFolder);
-		const context = await lifecycle.unlock(() => openDevices(folder, binding));
+		// The receiver still holds the key: any stop erases it at once and waits for no import.
+		const composition = options.load && (await loadHubComposition(options.load));
+		const context = await lifecycle.unlock(() => openDevices(folder, binding, composition));
 		await output.ready(context.endpoint);
 	} catch (error) {
 		// After a stop the start can't finish; a stop by a fault has already named its code.
