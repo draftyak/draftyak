@@ -11,7 +11,7 @@ use crate::tray::hub::{HUB_UNAVAILABLE, HubLink, HubState, NoHub};
 
 const WAIT: Duration = Duration::from_secs(10);
 
-struct Quiet;
+pub(crate) struct Quiet;
 
 impl PowerLayer for Quiet {
     fn hold(&mut self) -> Result<Box<dyn Send>, PowerFailure> {
@@ -79,7 +79,13 @@ fn slow() -> (Arc<Slow>, Receiver<Duration>, Finish) {
 fn every_way_out_at_once_stops_the_hub_once_and_then_ends_the_hold() {
     let (hub, starts, finish) = slow();
     let (power, reports) = power();
-    let ending = Arc::new(Ending::new(hub.clone(), power.clone()));
+    let (own, closed) = (hub.clone(), Arc::new(AtomicU32::new(0)));
+    let closing = closed.clone();
+    let ending = Ending::new(hub.clone(), power.clone()).first(Box::new(move || {
+        assert_eq!(own.stops.load(Ordering::SeqCst), 0);
+        closing.fetch_add(1, Ordering::SeqCst);
+    }));
+    let ending = Arc::new(ending);
     power.keep_awake(1, Some(u64::MAX));
     assert_eq!(reports.recv_timeout(WAIT), Ok(PowerReport::Held));
 
@@ -106,6 +112,7 @@ fn every_way_out_at_once_stops_the_hub_once_and_then_ends_the_hold() {
     );
     assert_eq!(ending.run(DRAIN), Err("HUB_KILLED"));
     assert_eq!(hub.stops.load(Ordering::SeqCst), 1);
+    assert_eq!(closed.load(Ordering::SeqCst), 1);
 }
 
 #[test]

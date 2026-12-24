@@ -80,6 +80,7 @@ fn resident(hub: Arc<FakeHub>, refuse: bool) -> Around {
         }),
         autostart: blocked(),
         log,
+        closing: Box::new(|| {}),
     };
     let around = Around {
         resident: Resident::start(hub, system).unwrap(),
@@ -169,6 +170,7 @@ fn an_app_without_a_tray_still_quits_and_holds() {
         }),
         autostart: blocked(),
         log: log().0,
+        closing: Box::new(|| {}),
     };
     let resident = Resident::start(Arc::new(NoHub), system).unwrap();
     assert!(!resident.has_tray && !resident.quit.guards());

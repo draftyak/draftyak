@@ -24,6 +24,8 @@ pub struct System {
     pub power: Box<dyn PowerLayer>,
     pub autostart: Autostart,
     pub log: Log,
+    /// Runs first when the app ends, whatever ends it.
+    pub closing: Box<dyn Fn() + Send + Sync>,
 }
 
 pub struct Resident {
@@ -51,6 +53,7 @@ impl Resident {
             power,
             autostart,
             log,
+            closing,
         } = system;
         let has_tray = menu.is_some();
         let menu = menu.unwrap_or_else(|| Box::new(NoTray));
@@ -71,7 +74,7 @@ impl Resident {
                 }
             })?)
         };
-        let ending = Arc::new(Ending::new(hub.clone(), power.clone()));
+        let ending = Arc::new(Ending::new(hub.clone(), power.clone()).first(closing));
         let quit = Quit::start(hub, ending.clone(), screen)?;
         Ok(Self {
             desk,
