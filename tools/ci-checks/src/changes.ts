@@ -30,6 +30,14 @@ const postponedImplementation = (file: string): boolean =>
 	!file.startsWith(`${postponedSpike}/evidence/`);
 const communityFiles = new Set(["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES"]);
 const toolchainFiles = new Set(["rust-toolchain.toml", "rust-toolchain"]);
+// These decide how the crates/ dependencies are checked, so a change to one has to run that check.
+const dependencyCheckFiles = new Set([
+	"tools/native-dependency-policy/src/finite-policy-ci.ts",
+	"tools/native-dependency-policy/src/mobile-http-policy.ts",
+	"tools/native-dependency-policy/src/native-audit-source.ts",
+	"tools/verify/steps/rust.ts",
+	"tools/ci-checks/src/changes.ts",
+]);
 // Every heavy suite depends on these; so does pnpm-lock.yaml when no package.json changed.
 const globalFiles = new Set([
 	".node-version",
@@ -675,6 +683,7 @@ export function classify(
 			alone.add(requiredTransportTests(root));
 			rust.add("crates");
 		}
+		if (dependencyCheckFiles.has(file)) addWorkspace("crates/Cargo.toml");
 		shared ||= sharedSpikeFile(file);
 		if (file.startsWith(".github/")) workflows = true;
 		else if (toolchainFiles.has(file)) {

@@ -504,4 +504,142 @@ describe("rust step", () => {
 		});
 		expect(missing.calls).toEqual([]);
 	});
+
+	describe("with the desktop app in the workspace", () => {
+		const manifest = "apps/app/src-tauri/Cargo.toml";
+		const app = `--manifest-path ${manifest} --locked --offline --no-default-features --features`;
+		const everywhere = [
+			"cargo fmt --all --check",
+			"node tools/native-dependency-policy/src/finite-policy-ci.ts",
+			"cargo clippy --workspace --all-targets --locked -- -D warnings",
+			"cargo test --workspace --locked",
+		];
+		const shell = [
+			"turbo run build --filter=@draftyak/web",
+			`cargo clippy ${app} desktop-tests --all-targets -- -D warnings`,
+			`cargo clippy ${app} desktop --all-targets -- -D warnings`,
+			`cargo test ${app} desktop-tests --lib --test shell_acl --test window_security`,
+			`cargo build ${app} desktop --bin draftyak-desktop`,
+		];
+		let fixtures = 0;
+		// Runs the step and lists its commands; the one named by `failing` exits with 9.
+		async function checked(
+			options: {
+				readonly profile?: string;
+				readonly env?: NodeJS.ProcessEnv;
+				readonly members?: readonly string[];
+				readonly failing?: string;
+			} = {},
+		) {
+			const root = fakeRoot({ ...workspace, [manifest]: "[package]\nname = 'draftyak-desktop'\n" });
+			const bin = fakeBin(`bin-app-${++fixtures}`, ["cargo", "cargo-deny"]);
+			const database = path.join(root, "advisories");
+			const env = {
+				PATH: bin,
+				DRAFTYAK_NATIVE_POLICY_DATABASE_ROOT: database,
+				...options.env,
+			};
+			const members = options.members ?? ["crates/draftyak-protocol", "apps/app/src-tauri"];
+			const { ctx } = context(root, env, answers(root, [...members]));
+			const commands: string[] = [];
+			const passed: NodeJS.ProcessEnv[] = [];
+			const record =
+				(tool: string) =>
+				async (args: readonly string[], given?: RunOptions): Promise<number> => {
+					const shown = [
+						tool,
+						...args.map((arg) =>
+							path.isAbsolute(arg) ? path.relative(root, arg).replaceAll("\\", "/") : arg,
+						),
+					].join(" ");
+					commands.push(shown);
+					if (tool === "node") passed.push({ ...env, ...given?.env });
+					expect(given?.cwd ?? root).toBe(
+						/ --workspace | --all --check$/.test(shown) ? path.join(root, "crates") : root,
+					);
+					return shown === options.failing ? 9 : 0;
+				};
+			const { result } = await quietly(() =>
+				rust.run({
+					...ctx,
+					profile: options.profile ?? "rust",
+					run: (command, args, given) => record(path.parse(command).name)(args, given),
+					node: record("node"),
+					turbo: record("turbo"),
+				}),
+			);
+			return { root, bin, database, result, commands, policy: passed[0] };
+		}
+
+		it("checks the approved dependencies, then the workspace, then the built page and the shell", async () => {
+			const { result, commands } = await checked();
+			expect(result).toEqual({ status: "passed" });
+			expect(commands).toEqual([...everywhere, ...shell]);
+		});
+
+		it.each(["default", "m1"])("leaves the shell to CI in the %s profile", async (profile) => {
+			const { result, commands } = await checked({ profile });
+			expect(result).toEqual({ status: "passed" });
+			expect(commands).toEqual(everywhere);
+		});
+
+		it.each([...everywhere, ...shell])("stops when %s fails", async (failing) => {
+			const { result, commands } = await checked({ failing });
+			expect(result).toEqual({
+				status: "failed",
+				reason: expect.stringMatching(/ failed in (?:crates|apps\/app|apps\/web) \(exit code 9\)$/),
+			});
+			expect(commands.at(-1)).toBe(failing);
+		});
+
+		it("gives the dependency check the selected tools and nothing else it inherited", async () => {
+			const home = path.join(tmp, "cargo-home");
+			const { bin, database, policy } = await checked({
+				env: {
+					CARGO_HOME: home,
+					HOME: tmp,
+					CARGO_NET_OFFLINE: "true",
+					CARGO: path.join(tmp, "another-cargo"),
+					NODE_OPTIONS: "--import=./unselected.mjs",
+					CARGO_REGISTRIES_CRATES_IO_INDEX: "https://registry.example.invalid",
+					UNSELECTED: "1",
+				},
+			});
+			const defined = Object.entries(policy ?? {}).filter(([, value]) => value !== undefined);
+			expect(Object.fromEntries(defined)).toEqual({
+				PATH: bin,
+				HOME: tmp,
+				CARGO: path.join(bin, `cargo${exe}`),
+				CARGO_HOME: home,
+				CARGO_NET_OFFLINE: "true",
+				CARGO_TERM_COLOR: "never",
+				NO_COLOR: "1",
+				DRAFTYAK_CARGO_DENY: path.join(bin, `cargo-deny${exe}`),
+				DRAFTYAK_NATIVE_POLICY_DATABASE_ROOT: database,
+			});
+		});
+
+		it.each([undefined, "", "advisories"])(
+			"fails before any command without the advisory database's full path: %j",
+			async (database) => {
+				const { result, commands } = await checked({
+					env: { DRAFTYAK_NATIVE_POLICY_DATABASE_ROOT: database },
+				});
+				expect(result).toEqual({
+					status: "failed",
+					reason: expect.stringContaining("needs DRAFTYAK_NATIVE_POLICY_DATABASE_ROOT"),
+				});
+				expect(commands).toEqual([]);
+			},
+		);
+
+		it("fails when the app isn't a member of the crates/ workspace", async () => {
+			const { result, commands } = await checked({ members: ["crates/draftyak-protocol"] });
+			expect(result).toEqual({
+				status: "failed",
+				reason: `not members of the crates/ workspace, so nothing builds or tests them: ${manifest}`,
+			});
+			expect(commands).toEqual([]);
+		});
+	});
 });

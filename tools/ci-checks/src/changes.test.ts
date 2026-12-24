@@ -1573,6 +1573,44 @@ describe("native-store wrapper routing", () => {
 	});
 });
 
+describe("files that decide the dependency check", () => {
+	const select = (file: string) => classify([file], m1Root, () => m1Manifests);
+
+	it.each([
+		"tools/native-dependency-policy/src/finite-policy-ci.ts",
+		"tools/native-dependency-policy/src/mobile-http-policy.ts",
+		"tools/native-dependency-policy/src/native-audit-source.ts",
+		"tools/verify/steps/rust.ts",
+		"tools/ci-checks/src/changes.ts",
+	])("run the crates/ checks for %s", (file) => {
+		const areas = select(file);
+		expect(areas.ts).toBe(true);
+		expect(areas.rust).toContain("crates");
+		expect(untestedRust(areas)).toEqual([]);
+		const bare = path.join(root, "no-crates");
+		mkdirSync(bare, { recursive: true });
+		expect(
+			classify(
+				[file],
+				bare,
+				() => [],
+				() => [],
+			).rust,
+		).toEqual([]);
+	});
+
+	it("leave their neighbours alone", () => {
+		for (const file of [
+			"tools/native-dependency-policy/src/finite-policy-ci-extra.ts",
+			"tools/native-dependency-policy/test/mobile-http-policy.test.ts",
+			"tools/verify/steps/build.ts",
+			"tools/ci-checks/src/lib.ts",
+		])
+			expect(select(file)).toMatchObject({ ts: true, rust: [] });
+		expect(select("tools/native-dependency-policy/README.md").docsOnly).toBe(true);
+	});
+});
+
 describe("heavy selection for full", () => {
 	const select = (files: string[]) => classify(files, m1Root, () => m1Manifests);
 
