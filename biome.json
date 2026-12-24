@@ -16,7 +16,10 @@
       "!spikes/*/vectors",
       "!**/*.lock.json",
       "!spec/**/*.schema.json",
-      "apps/hub/src/outbox/**"
+      "apps/hub/src/outbox/**",
+      "!!**/*siwc*",
+      "!!**/*dynamic-agent*",
+      "!!**/*dynamic_agent*"
     ]
   },
   "formatter": {
