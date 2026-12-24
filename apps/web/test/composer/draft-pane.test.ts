@@ -354,6 +354,7 @@ describe("saving from the pane", () => {
 		press("Save my text on top of revision 3");
 		expect(document.activeElement).toBe(field());
 		expect(news()).toBe("Saving your text.");
+		expect(within(notice()).queryByText(/revision 3/)).toBeNull();
 		expect(sent(h.waiting("save"))).toEqual({ expectedRev: 3, content: content("My text") });
 		await act(() => h.waiting("save").answer({ outcome: "saved", current: current(4, "My text") }));
 		expect(news()).toBe("Saved as revision 4 (Owner).");
@@ -369,7 +370,10 @@ describe("saving from the pane", () => {
 		expect(button("Save draft").disabled).toBe(false);
 		event(h);
 		await answered(h, { current: current(4, "Newest text", "agent") });
-		expect(problems()).toEqual(refused);
+		expect(problems()).toEqual([]);
+		expect(news()).toBe(
+			"Revision 4 (Agent) was saved while you were writing. Your text is kept here.",
+		);
 		expect(button("Save my text on top of revision 4")).toBeDefined();
 		expect(field().value).toBe("My text");
 	});
@@ -491,6 +495,22 @@ describe("events and history in the pane", () => {
 		await answered(h, { current: current(3) });
 		expect(problems()).toEqual([]);
 		expect(field().value).toBe("Saved text 3");
+	});
+
+	it("says once that refreshing fails, and keeps the focus on its button", async () => {
+		const h = await shown();
+		event(h);
+		await act(() => h.waiting("list").fail());
+		const alert = within(notice()).getByRole("alert");
+		const again = button("Refresh the draft again");
+		again.focus();
+		event(h);
+		expect(again.textContent).toBe("Refreshing the draft");
+		expect(again.getAttribute("aria-disabled")).toBe("true");
+		await act(() => h.waiting("list").fail());
+		expect(again.textContent).toBe("Refresh the draft again");
+		expect(within(notice()).getByRole("alert")).toBe(alert);
+		expect(document.activeElement).toBe(again);
 	});
 
 	it("loads older revisions on request and keeps the focus there", async () => {

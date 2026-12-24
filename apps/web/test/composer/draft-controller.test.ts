@@ -262,6 +262,14 @@ describe("saving", () => {
 		["another draft", { draftId: OTHER_DRAFT, expectedRev: 2, content: content("New text") }],
 		["an older revision", { draftId: DRAFT, expectedRev: 1, content: content("New text") }],
 		["text that isn't allowed", { draftId: DRAFT, expectedRev: 2, content: content("ok") }],
+		[
+			"text for another channel",
+			{
+				draftId: DRAFT,
+				expectedRev: 2,
+				content: { channel: "chat", threadTs: null, broadcast: false, body: "New text" },
+			},
+		],
 	] as const)("doesn't send %s", async (name, intent) => {
 		const h = await opened();
 		const invalid = name === "text that isn't allowed";
@@ -291,6 +299,46 @@ describe("saving", () => {
 			content: content("First and more"),
 		});
 	});
+
+	it("keeps a return to the old text during a save as a change of the saved revision", async () => {
+		const h = await opened();
+		ready(h).editor.type("My text");
+		void press(h);
+		ready(h).editor.type("Saved text 2");
+		void refetch(h);
+		await answerReading(h, { current: current(2) });
+		expect(ready(h)).toMatchObject({ save: "saving", changed: true, unsaved: true });
+		const leaving = h.controller.confirmLeave();
+		expect(ready(h).asking).toBe(true);
+		h.controller.stay();
+		await expect(leaving).resolves.toBe(false);
+		await h.waiting("save").answer({ outcome: "saved", current: current(3, "My text") });
+		expect(ready(h)).toMatchObject({ save: "saved", changed: true, superseded: false });
+		expect(ready(h).editor.getSnapshot()).toEqual({
+			body: "Saved text 2",
+			baseRev: 3,
+			saving: false,
+		});
+		void press(h);
+		expect(sent(h.waiting("save"))).toEqual({ expectedRev: 3, content: content("Saved text 2") });
+	});
+
+	it.each([
+		["is refused", "INVALID_REQUEST", { save: "idle", changed: false }],
+		["gets no answer", "UNAVAILABLE", { save: "checking", changed: true }],
+	] as const)(
+		"has nothing left to save after a return to the old text when the save %s",
+		async (_name, code, before) => {
+			const h = await opened();
+			ready(h).editor.type("My text");
+			void press(h);
+			ready(h).editor.type("Saved text 2");
+			await h.waiting("save").fail(new ApiClientError(code));
+			expect(ready(h)).toMatchObject(before);
+			await answerReading(h, { current: current(2) });
+			expect(ready(h)).toMatchObject({ save: "idle", changed: false, unsaved: false });
+		},
+	);
 
 	async function conflict(): Promise<Harness> {
 		const h = await opened();
@@ -492,6 +540,21 @@ describe("a save without an answer", () => {
 		});
 	});
 
+	it("keeps a return to the old text while nobody knows whether the save worked", async () => {
+		const h = await losing();
+		await h.waiting("list").fail();
+		ready(h).editor.type("Saved text 2");
+		expect(ready(h)).toMatchObject({ save: "unknown", changed: true, unsaved: true });
+		h.controller.retry();
+		await answerReading(h, { current: current(3, "My text") });
+		expect(ready(h)).toMatchObject({ save: "saved", changed: true, superseded: false });
+		expect(ready(h).editor.getSnapshot()).toEqual({
+			body: "Saved text 2",
+			baseRev: 3,
+			saving: false,
+		});
+	});
+
 	it("has nothing left to save when someone else wrote the very same text", async () => {
 		const h = await losing();
 		await answerReading(h, { current: current(3, "My text", "agent") });
@@ -623,6 +686,46 @@ describe("refreshing", () => {
 		},
 	);
 
+	const unsaved = [
+		["failed", (h: Harness) => h.waiting("save").fail()],
+		["refused", (h: Harness) => h.waiting("save").fail(new ApiClientError("INVALID_REQUEST"))],
+	] as const;
+
+	it.each(unsaved)(
+		"reports the text of a %s save as saved when it arrives after all",
+		async (save, end) => {
+			const h = await opened();
+			ready(h).editor.type("My text");
+			void press(h);
+			await end(h);
+			await answerReading(h, { current: current(2) });
+			expect(ready(h)).toMatchObject({ save, changed: true });
+			void refetch(h);
+			await answerReading(h, { current: current(3, "My text") });
+			expect(ready(h)).toMatchObject({ save: "saved", changed: false, unsaved: false });
+		},
+	);
+
+	it.each([
+		...unsaved,
+		[
+			"conflict",
+			(h: Harness) =>
+				h.waiting("save").answer({ outcome: "conflict", current: current(3, "Their text", "ai") }),
+		],
+	] as const)("forgets the outcome %s when another revision arrives", async (save, end) => {
+		const h = await opened();
+		ready(h).editor.type("My text");
+		void press(h);
+		await end(h);
+		if (save !== "conflict") await answerReading(h, { current: current(2) });
+		expect(ready(h).save).toBe(save);
+		void refetch(h);
+		await answerReading(h, { current: current(4, "Newest text", "agent") });
+		expect(ready(h)).toMatchObject({ save: "idle", changed: true, superseded: true });
+		expect(editorText(h)).toBe("My text");
+	});
+
 	it("keeps the last state after a failure, with a retry", async () => {
 		const h = await opened();
 		ready(h).editor.type("My text");
@@ -709,6 +812,15 @@ describe("refreshing", () => {
 		});
 		expect(ready(h)).toMatchObject({ otherDraft: false, draft: { id: OTHER_DRAFT } });
 		expect(editorText(h)).toBe("Newer draft");
+	});
+
+	it("keeps a draft with unsaved text that the list doesn't name any more", async () => {
+		const h = await opened();
+		ready(h).editor.type("My text");
+		void refetch(h);
+		await answerReading(h, { current: current(2), drafts: [] });
+		expect(ready(h)).toMatchObject({ draft: { id: DRAFT }, changed: true });
+		expect(editorText(h)).toBe("My text");
 	});
 
 	it("leaves an ended draft, but not while it holds unsaved text", async () => {

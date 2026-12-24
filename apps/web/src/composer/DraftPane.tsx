@@ -84,7 +84,8 @@ function DraftNotice({
 	const { draft, revision, locks, save, changed, superseded, refresh, otherDraft } = snapshot;
 	const message = textMessage(snapshot);
 	const undecided = superseded && draft.state === "open" && locks.length === 0;
-	const saving = save === "saving" || save === "checking" || save === "unknown";
+	const unsure = save === "checking" || save === "unknown";
+	const saving = save === "saving" || unsure;
 	const act = (action: () => void) => () => {
 		// The pressed button leaves the screen, so the cursor goes back to the text.
 		field.current?.focus();
@@ -114,11 +115,15 @@ function DraftNotice({
 					</button>
 				</>
 			)}
-			{refresh === "failed" && save !== "unknown" && (
+			{(refresh === "failed" || refresh === "retrying") && !unsure && (
 				<>
 					<p role="alert">The draft couldn't be refreshed. This is what was loaded last.</p>
-					<button type="button" onClick={act(controller.retry)}>
-						Refresh the draft again
+					<button
+						type="button"
+						aria-disabled={refresh === "retrying" || undefined}
+						onClick={act(controller.retry)}
+					>
+						{refresh === "retrying" ? "Refreshing the draft" : "Refresh the draft again"}
 					</button>
 				</>
 			)}

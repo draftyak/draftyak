@@ -68,7 +68,8 @@ export interface ReadyDraft {
 	readonly older: "none" | "available" | "loading" | "failed";
 	/** The live send proposals, which lock the draft. */
 	readonly locks: readonly OutboxItem[];
-	readonly refresh: "idle" | "pending" | "failed";
+	/** After a failure it stays failed or retrying until a reading succeeds. */
+	readonly refresh: "idle" | "pending" | "failed" | "retrying";
 	/** checking: no answer came and the draft is read back. unknown: that failed as well. */
 	readonly save: SaveOutcome | "saving" | "checking" | "unknown";
 	/** The editor holds text of the owner that isn't saved. */
@@ -103,7 +104,10 @@ export interface DraftController {
 	keepMine(): Promise<void>;
 	/** Drops the owner's text and shows the newer revision. */
 	takeNewer(): void;
-	/** False when the owner wants to stay with their unsaved text. Ask before every way out. */
+	/**
+	 * False when the owner wants to stay with their unsaved text. Ask before every way out.
+	 * Only a mounted pane can show the question, so without one it stays unanswered.
+	 */
 	confirmLeave(): Promise<boolean>;
 	stay(): void;
 	leave(): void;
@@ -241,7 +245,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 							? "failed"
 							: "available",
 			locks,
-			refresh: reading !== undefined ? "pending" : lastRead === "failed" ? "failed" : "idle",
+			refresh: refreshState(),
 			save:
 				attempt === undefined
 					? outcome
@@ -255,6 +259,11 @@ export function createDraftController(client: DraftsClient): DraftController {
 			otherDraft,
 			editor,
 		};
+	}
+
+	function refreshState(): ReadyDraft["refresh"] {
+		if (lastRead === "failed") return reading === undefined ? "failed" : "retrying";
+		return reading === undefined ? "idle" : "pending";
 	}
 
 	function publish(): void {
@@ -308,11 +317,17 @@ export function createDraftController(client: DraftsClient): DraftController {
 
 	function type(draftId: string, body: string): void {
 		if (closing !== undefined || shown?.current.draft.id !== draftId || !writable(shown)) return;
-		const { revision } = shown.current;
-		if (body === revision.content.body) texts.delete(draftId);
-		else texts.set(draftId, { body, baseRev: texts.get(draftId)?.baseRev ?? revision.rev });
+		const baseRev = texts.get(draftId)?.baseRev ?? shown.current.revision.rev;
+		texts.set(draftId, { body, baseRev });
+		dropSame(shown.current);
 		outcome = "idle";
 		publish();
+	}
+
+	/** The shown revision's own text needs no saving, unless an open save may replace that revision. */
+	function dropSame({ draft, revision }: CurrentDraft): void {
+		if (!attempts.has(draft.id) && texts.get(draft.id)?.body === revision.content.body)
+			texts.delete(draft.id);
 	}
 
 	function writable({ current, locks }: Shown): boolean {
@@ -331,17 +346,21 @@ export function createDraftController(client: DraftsClient): DraftController {
 		const { draft, revision } = found.current;
 		if (shown?.current.draft.id !== draft.id) hide();
 		const before = shown;
-		if (texts.get(draft.id)?.body === revision.content.body) texts.delete(draft.id);
 		let history: readonly DraftRevision[] = [];
 		if (before !== undefined) {
 			const { rev } = before.current.revision;
-			// What was saved is no longer what is shown.
-			if (revision.rev !== rev && outcome === "saved") outcome = "idle";
 			if (revision.rev === rev) history = before.history;
-			// Several new revisions at once would leave a gap, so older ones are asked for again.
-			else if (revision.rev === rev + 1) history = [before.current.revision, ...before.history];
+			else {
+				const typed = texts.get(draft.id);
+				const arrived = revision.author.kind === "owner" && typed?.body === revision.content.body;
+				// An outcome is only true for the revision it was about.
+				outcome = arrived ? "saved" : "idle";
+				// Several new revisions at once would leave a gap, so older ones are asked for again.
+				if (revision.rev === rev + 1) history = [before.current.revision, ...before.history];
+			}
 		}
 		Object.freeze(history);
+		dropSame(found.current);
 		// Each draft has an editor of its own, so a view that is about to go never shows another text.
 		const text = before?.text ?? { value: { body: "", baseRev: revision.rev, saving: false } };
 		const editor =
@@ -362,7 +381,8 @@ export function createDraftController(client: DraftsClient): DraftController {
 		else texts.set(draftId, { body: typed.body, baseRev: revision.rev });
 	}
 
-	function settle({ draft, revision }: CurrentDraft, locks: readonly OutboxItem[]): void {
+	function settle(current: CurrentDraft, locks: readonly OutboxItem[]): void {
+		const { draft, revision } = current;
 		const attempt = attempts.get(draft.id);
 		const unsaved = (): SaveOutcome => (texts.has(draft.id) ? "failed" : "idle");
 		if (attempt !== undefined && cameFrom(attempt.request, revision)) {
@@ -371,6 +391,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 			outcome = "saved";
 		} else if (attempt?.lost) {
 			attempts.delete(draft.id);
+			dropSame(current);
 			outcome = unsaved();
 		} else if (outcome === "locked" && locks.length === 0) outcome = unsaved();
 	}
@@ -557,9 +578,10 @@ export function createDraftController(client: DraftsClient): DraftController {
 
 	/** An answer can be late, and a reading may have shown a newer revision since. */
 	function take(current: CurrentDraft): boolean {
-		if (shown === undefined || current.revision.rev < shown.current.revision.rev) return false;
-		show({ ...shown, current });
-		return true;
+		if (shown === undefined) return false;
+		const newest = current.revision.rev >= shown.current.revision.rev;
+		show(newest ? { ...shown, current } : shown);
+		return newest;
 	}
 
 	async function submit(content: DraftContent): Promise<void> {
@@ -604,7 +626,10 @@ export function createDraftController(client: DraftsClient): DraftController {
 		if (result?.outcome === "saved") textSaved(draft.id, request, result.current.revision);
 		if (shown?.current.draft.id !== draft.id) return publish();
 		if (result !== undefined) outcome = take(result.current) ? result.outcome : "idle";
-		else if (refused) outcome = "refused";
+		else if (refused) {
+			dropSame(shown.current);
+			outcome = texts.has(draft.id) ? "refused" : "idle";
+		}
 		publish();
 		// Reading back is the only way to learn about a lost save, a lock or a refusal.
 		if (result === undefined || result.outcome === "locked") await refresh();
