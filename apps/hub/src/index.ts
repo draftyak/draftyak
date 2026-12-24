@@ -5,6 +5,17 @@ export {
 	NativeAccounts,
 } from "./accounts/records.ts";
 export {
+	type BeforeRemoveHandler,
+	createInstanceLifecycleRegistry,
+	type InstanceDestinationData,
+	type InstanceHostsProvider,
+	InstanceLifecycleError,
+	type InstanceLifecycleRegistrar,
+	type InstanceLifecycleRegistry,
+	type LifecycleFailure,
+} from "./ai/instances/lifecycle.ts";
+export type { InstanceLookup } from "./ai/instances/lookup.ts";
+export {
 	MAX_PROVIDER_STREAM_EVENTS,
 	openBoundedProviderStream,
 	type ProviderStreamArguments,
@@ -235,6 +246,22 @@ export {
 	timeoutSignal,
 	withDeadline,
 } from "./kernel/clock.ts";
+export type {
+	HubApprovalWindow,
+	HubCallHandle,
+	HubCallOperation,
+	HubComposed,
+	HubComposition,
+	HubCompositionAdapter,
+	HubCompositionContext,
+	HubCompositionEntry,
+	HubCompositionRuntime,
+	HubReviewPorts,
+	HubReviewSubject,
+	HubStateAsk,
+	HubStateCaller,
+} from "./kernel/composition.ts";
+export { HUB_COMPOSITION_RUNTIME } from "./kernel/composition-runtime.ts";
 export {
 	admitDataFolder,
 	type DataFolder,

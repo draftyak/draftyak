@@ -1,6 +1,11 @@
 import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3-multiple-ciphers";
-import { captureMigrationPlan, type MigrationPlan, migrationTables } from "./migrator.ts";
+import {
+	captureMigrationPlan,
+	type MigrationPlan,
+	migrationTables,
+	NAMESPACE,
+} from "./migrator.ts";
 import type { SqliteDatabase } from "./open.ts";
 
 /** Fixed and content-free: no SQL, path or row is carried. */
@@ -56,6 +61,10 @@ const DELIVERED: ReadonlyMap<string, string> = new Map([
 	],
 	["gmailpoll", delivered("channels/gmail/poll-journal-migrations", "poll-journal-migrations")],
 ]);
+
+/** A namespace a composed module may bring: well formed and none of the hub's own. */
+export const isModuleNamespace = (value: unknown): value is string =>
+	typeof value === "string" && NAMESPACE.test(value) && !DELIVERED.has(value);
 
 const CATALOG = "SELECT type, name, tbl_name, sql FROM main.sqlite_schema";
 const PRISTINE =
