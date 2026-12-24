@@ -10,6 +10,7 @@ import {
 	GmailHistoryError,
 	type HistoryOptions,
 	historyDecimal,
+	historyProviderId,
 	historyRecord,
 	invalidHistory,
 } from "./page.ts";
@@ -19,24 +20,33 @@ export interface HistoryReduction {
 	readonly historyId: string;
 	readonly nextPageToken: string | null;
 	readonly more: boolean;
+	/** The history ID of the page's last record, or null if it has none. */
+	readonly lastId: string | null;
 }
 
-/** Bounded provider DATA only; raw bodies, direction, account and source authority are absent. */
+/**
+ * Bounded provider DATA only; raw bodies, direction, account and source authority are absent.
+ * `missing` names the messages that the provider no longer had when their metadata was asked for.
+ */
 export function reduceHistoryPage(
 	wire: unknown,
 	metadata: unknown,
 	options: HistoryOptions,
+	missing: readonly string[] = [],
 ): HistoryReduction {
 	try {
-		// One shared cap covers all three caller inputs before any field is interpreted.
-		const input = historyRecord(copyHistoryData({ wire, metadata, options }));
+		// One shared cap covers all caller inputs before any field is interpreted.
+		const input = historyRecord(copyHistoryData({ wire, metadata, options, missing }));
 		const plan = decodeHistoryPage(input.wire, input.options as unknown as HistoryOptions);
 		if (!Array.isArray(input.metadata) || input.metadata.length > MAX_CHANGES) invalidHistory();
+		if (!Array.isArray(input.missing)) invalidHistory();
+		const gone = new Set(input.missing.map(historyProviderId));
 		const needed = new Map(
 			plan.entries
-				.filter((entry) => entry.kind !== "deleted")
+				.filter(({ kind, providerId }) => kind !== "deleted" && !gone.has(providerId))
 				.map((entry) => [entry.providerId, entry]),
 		);
+		if (needed.size + gone.size !== plan.metadataIds.length) invalidHistory();
 		const found = new Map<
 			string,
 			{ threadId: string; labels: readonly string[]; internalDate?: number; sizeBytes?: number }
@@ -67,7 +77,8 @@ export function reduceHistoryPage(
 		const changes: Change[] = [];
 		for (const entry of plan.entries) {
 			let value: unknown;
-			if (entry.kind === "deleted") value = { kind: "email.deleted", providerId: entry.providerId };
+			if (entry.kind === "deleted" || gone.has(entry.providerId))
+				value = { kind: "email.deleted", providerId: entry.providerId };
 			else {
 				const message = found.get(entry.providerId);
 				if (!message) invalidHistory();
@@ -99,6 +110,7 @@ export function reduceHistoryPage(
 			historyId: plan.historyId,
 			nextPageToken: plan.nextPageToken,
 			more: plan.more,
+			lastId: plan.lastId,
 		});
 	} catch {
 		throw new GmailHistoryError();

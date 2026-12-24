@@ -13,6 +13,7 @@ import { HostError, type HostResponse, type PluginContext, PluginError } from "@
 import {
 	GMAIL_API_BASE,
 	GMAIL_JSON_MAX_CHUNKS,
+	gmailDateSearch,
 	gmailMessageUrl,
 	gmailPathId,
 	gmailSentUrl,
@@ -538,14 +539,22 @@ export function fetchGmailMessagePageData(
 		readonly maxResults?: number;
 		readonly pageToken?: string;
 		readonly maxBytes?: number;
+		/** Limits by date, in epoch seconds. Whether Gmail includes a limit itself isn't documented. */
+		readonly after?: number;
+		readonly before?: number;
 	} = {},
 ): Promise<GmailMessagePageData> {
-	let maxResults: number, maximum: number, pageToken: string | undefined;
+	let maxResults: number,
+		maximum: number,
+		pageToken: string | undefined,
+		search: string | undefined;
 	try {
 		const settings = historyRecord(copyHistoryData(options), [
 			"maxResults",
 			"pageToken",
 			"maxBytes",
+			"after",
+			"before",
 		]);
 		const requested = Object.hasOwn(settings, "maxResults") ? settings.maxResults : 500;
 		const bytes = Object.hasOwn(settings, "maxBytes") ? settings.maxBytes : MAX_METADATA_BYTES;
@@ -566,12 +575,15 @@ export function fetchGmailMessagePageData(
 		maxResults = requested;
 		maximum = bytes;
 		if (Object.hasOwn(settings, "pageToken")) pageToken = messagePageToken(settings.pageToken);
+		if (Object.hasOwn(settings, "after") || Object.hasOwn(settings, "before"))
+			search = gmailDateSearch(settings.after as number, settings.before as number | undefined);
 	} catch {
 		return Promise.reject(new PluginError("INVALID_INPUT"));
 	}
 	if (maximum === 0) return Promise.reject(new PluginError("QUOTA_EXCEEDED"));
 	const url = new URL(`${GMAIL_API_BASE}/messages`);
 	url.searchParams.set("maxResults", String(maxResults));
+	if (search !== undefined) url.searchParams.set("q", search);
 	if (pageToken !== undefined) url.searchParams.set("pageToken", pageToken);
 	return messagePage(context, url, maxResults, maximum);
 }

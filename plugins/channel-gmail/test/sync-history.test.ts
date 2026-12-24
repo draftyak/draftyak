@@ -78,7 +78,6 @@ function fixture(
 	const start = backend.historyId;
 	settings.prepare?.(backend);
 	let count = 0;
-	const historyReplies: { historyId: unknown; nextPageToken: unknown }[] = [];
 	const upstream = createFake(
 		{
 			async fetch(request) {
@@ -88,12 +87,7 @@ function fixture(
 				// Synthetic fixture authentication only; the component receives no credential.
 				const headers = new Headers(request.headers);
 				headers.set("authorization", "Bearer synthetic-sync-history-fixture");
-				const response = await backend.fetch(new Request(request, { headers }));
-				if (new URL(request.url).pathname === HISTORY && response.status === 200) {
-					const data = (await response.clone().json()) as Record<string, unknown>;
-					historyReplies.push({ historyId: data.historyId, nextPageToken: data.nextPageToken });
-				}
-				return response;
+				return backend.fetch(new Request(request, { headers }));
 			},
 		},
 		{ host: GMAIL_HOST },
@@ -171,7 +165,6 @@ function fixture(
 		context,
 		start,
 		backend,
-		historyReplies,
 		sdk: (cursor: string) => hub.call("history_component", { mode: "delta", cursor }),
 		contextFor: (account: string) =>
 			createPluginContext({ plugin: PLUGIN, account }, hub.host, controller.signal),
@@ -239,7 +232,40 @@ describe("Gmail history SyncPage adapter", () => {
 			await f.close();
 		}
 	});
-	it("retains original start and provider tokens and resumes from the conservative watermark", async () => {
+	it("goes on after the last change it has read, without Gmail's page tokens", async () => {
+		const f = fixture({
+			reply(request) {
+				const start = Number(new URL(request.url).searchParams.get("startHistoryId"));
+				const last = start === 1002;
+				const message = { id: `m${start}`, threadId: `t${start}` };
+				return json({
+					// Mail that comes in between is part of the later answers.
+					historyId: String(start + 100),
+					history: [{ id: String(start + 1), messagesDeleted: [{ message }] }],
+					...(last ? {} : { nextPageToken: "DYTEST" }),
+				});
+			},
+		});
+		try {
+			const first = await f.call(gmailHistoryCursor(START));
+			const second = await f.call(first.cursor);
+			const third = await f.call(second.cursor);
+			expect([first, second, third].map(({ cursor, more }) => [cursor, more])).toEqual([
+				["gh1.n.1001", true],
+				["gh1.n.1002", true],
+				[gmailHistoryCursor("1102"), false],
+			]);
+			const params = f.requests().map((r) => new URLSearchParams(r.query));
+			expect(params.map((p) => [p.get("startHistoryId"), p.get("pageToken")])).toEqual([
+				["1000", null],
+				["1001", null],
+				["1002", null],
+			]);
+		} finally {
+			await f.close();
+		}
+	});
+	it("retains original start and provider tokens while the pages have no changes", async () => {
 		const f = fixture({
 			reply(request) {
 				const params = new URL(request.url).searchParams;
@@ -248,12 +274,6 @@ describe("Gmail history SyncPage adapter", () => {
 				const ordinal = token === null ? 1 : token === "p1" ? 2 : 3;
 				return json({
 					historyId: ordinal === 1 ? "1100" : ordinal === 2 ? "1200" : "1150",
-					history: [
-						{
-							id: String(1000 + ordinal),
-							messagesDeleted: [{ message: { id: `m${ordinal}`, threadId: `t${ordinal}` } }],
-						},
-					],
 					...(ordinal === 3 ? {} : { nextPageToken: `p${ordinal}` }),
 				});
 			},
@@ -263,7 +283,6 @@ describe("Gmail history SyncPage adapter", () => {
 			const second = await f.call(first.cursor);
 			const third = await f.call(second.cursor);
 			expect(first.more && second.more && !third.more).toBe(true);
-			expect([first, second, third].map((p) => p.changes.length)).toEqual([1, 1, 1]);
 			expect(third.cursor === gmailHistoryCursor("1100")).toBe(true);
 			const fourth = await f.call(third.cursor);
 			expect(fourth.cursor === third.cursor && fourth.changes.length === 0 && !fourth.more).toBe(
@@ -272,7 +291,7 @@ describe("Gmail history SyncPage adapter", () => {
 			const params = f.requests().map((r) => new URLSearchParams(r.query));
 			expect(params.map((p) => p.get("startHistoryId"))).toEqual([START, START, START, "1100"]);
 			expect(params.map((p) => p.get("pageToken"))).toEqual([null, "p1", "p2", null]);
-			expect(params.every((p) => p.get("maxResults") === "500")).toBe(true);
+			expect(params.every((p) => p.get("maxResults") === "50")).toBe(true);
 		} finally {
 			await f.close();
 		}
@@ -563,8 +582,7 @@ function scriptedStress() {
 		{ length: 256 },
 		(_, index) => `L${String(index).padStart(3, "0")}_${"x".repeat(251)}`,
 	);
-	const inputToken = "DYTEST_input_page_token",
-		successorToken = "DYTEST_successor_page_token";
+	const inputToken = "DYTEST_input_page_token";
 	const origin = `gh1.c.${START}.1016.${Buffer.from(inputToken).toString("base64url")}`;
 	const history = {
 		historyId: "1016",
@@ -572,7 +590,7 @@ function scriptedStress() {
 			const message = { id, threadId: `t${String(index).padStart(2, "0")}` };
 			return { id: String(1001 + index), messages: [message], messagesAdded: [{ message }] };
 		}),
-		nextPageToken: successorToken,
+		nextPageToken: "DYTEST_successor_page_token",
 	};
 	const rows = ids.map((id, index) => ({
 		id,
@@ -596,12 +614,12 @@ function scriptedStress() {
 			if (
 				url.pathname === HISTORY &&
 				url.searchParams.get("startHistoryId") === START &&
-				url.searchParams.get("maxResults") === "500"
+				url.searchParams.get("maxResults") === "50"
 			) {
 				if (url.searchParams.get("pageToken") === inputToken) return json(history);
-				if (url.searchParams.get("pageToken") === successorToken)
-					return json({ historyId: "1016" });
 			}
+			if (url.pathname === HISTORY && url.searchParams.get("startHistoryId") === "1016")
+				return json({ historyId: "1016" });
 			const row = rows.find(
 				(item) =>
 					url.pathname === MESSAGES + item.id && url.searchParams.get("format") === "metadata",
@@ -609,7 +627,7 @@ function scriptedStress() {
 			return row ? json(row) : new Response("{}", { status: 400 });
 		},
 	});
-	return { ...f, ids, labels, expected, origin, inputToken, successorToken, history, rows };
+	return { ...f, ids, labels, expected, origin, inputToken, history, rows };
 }
 
 describe("bounded retained Gmail history pages", () => {
@@ -661,16 +679,13 @@ describe("bounded retained Gmail history pages", () => {
 					first.cursor.startsWith("gh1.s.") &&
 					second.cursor.startsWith("gh1.s."),
 			).toBe(true);
-			expect(
-				third.cursor ===
-					`gh1.c.${START}.1016.${Buffer.from(f.successorToken).toString("base64url")}`,
-			).toBe(true);
+			expect(third.cursor).toBe("gh1.n.1016");
 			expect(f.count()).toBe(17);
 			const requests = f.requests();
 			expect(
 				requests.length === 17 &&
 					requests[0]?.target ===
-						`${HISTORY}?startHistoryId=${START}&maxResults=500&pageToken=${f.inputToken}`,
+						`${HISTORY}?startHistoryId=${START}&maxResults=50&pageToken=${f.inputToken}`,
 			).toBe(true);
 			expect(
 				requests
@@ -730,56 +745,55 @@ describe("bounded retained Gmail history pages", () => {
 					histories.every(
 						(row) =>
 							row.target ===
-							`${HISTORY}?startHistoryId=${START}&maxResults=500&pageToken=${f.inputToken}`,
+							`${HISTORY}?startHistoryId=${START}&maxResults=50&pageToken=${f.inputToken}`,
 					),
 			).toBe(true);
-			expect(
-				third.cursor ===
-					`gh1.c.${START}.1016.${Buffer.from(f.successorToken).toString("base64url")}`,
-			).toBe(true);
+			expect(third.cursor).toBe("gh1.n.1016");
 		} finally {
 			await f.close();
 		}
 	});
-	it("expires a genuine changed provider snapshot on cold replay without returning DATA", async () => {
+	it("gives a page out again from its start when it has changed before a cold replay", async () => {
 		const f = seeded();
 		try {
 			const first = await f.call(f.origin);
 			await evictWithTwoHosts();
 			f.backend.setLabels(f.ids[0] as string, ["INBOX", "UNREAD"]);
-			expect(await refused(() => f.call(first.cursor), "CURSOR_EXPIRED")).toBe(true);
+			const changes: SyncPage["changes"][number][] = [];
+			let page = await f.call(first.cursor);
+			for (; page.more; page = await f.call(page.cursor)) changes.push(...page.changes);
+			changes.push(...page.changes);
+			const [changed, ...others] = f.expected;
+			expect(sameChanges(changes, [...others, { ...changed, labelIds: ["INBOX", "UNREAD"] }])).toBe(
+				true,
+			);
+			expect(page.cursor).toBe(gmailHistoryCursor(f.backend.historyId));
 			expect(f.count()).toBe(34);
 		} finally {
 			await f.close();
 		}
 	});
-	it("retains the original genuine first-page successor when cold replay rotates its token", async () => {
+	it("retains the original genuine first-page successor on a cold replay", async () => {
 		const f = seeded(16, {}, 500);
-		const expected = [...f.expected.slice(4), ...f.expected.slice(0, 4)];
+		// The page has the 16 messages and the first 34 of the label changes.
+		const expected = [...f.expected.slice(2), ...f.expected.slice(0, 2)];
 		try {
-			const first = await f.call(f.origin),
-				original = f.historyReplies[0]?.nextPageToken;
+			const first = await f.call(f.origin);
 			await evictWithTwoHosts();
-			const second = await f.call(first.cursor),
-				replayed = f.historyReplies[1]?.nextPageToken;
+			const second = await f.call(first.cursor);
 			const third = await f.call(second.cursor);
-			expect(
-				typeof original === "string" && typeof replayed === "string" && original !== replayed,
-			).toBe(true);
 			expect(sameChanges([...first.changes, ...second.changes, ...third.changes], expected)).toBe(
 				true,
 			);
-			expect(
-				third.more &&
-					third.cursor ===
-						`gh1.c.${f.start}.1516.${Buffer.from(original as string).toString("base64url")}`,
-			).toBe(true);
+			const last = String(BigInt(f.start) + 50n);
+			expect(third.more && third.cursor === `gh1.n.${last}`).toBe(true);
 			await f.call(third.cursor);
 			const histories = f.requests().filter((r) => r.path === HISTORY);
-			expect(
-				histories.length === 3 &&
-					new URLSearchParams(histories[2]?.query).get("pageToken") === original,
-			).toBe(true);
+			expect(histories.map((r) => new URLSearchParams(r.query).get("startHistoryId"))).toEqual([
+				f.start,
+				f.start,
+				last,
+			]);
 		} finally {
 			await f.close();
 		}
@@ -913,15 +927,14 @@ describe("bounded retained Gmail history pages", () => {
 			await f.close();
 		}
 	});
-	it("represents both maximum opaque provider tokens in bounded metadata and a short cursor", async () => {
-		const input = '"\\'.repeat(1024),
-			successor = '\\"'.repeat(1024);
+	it("represents a maximum opaque provider token in bounded metadata and a short cursor", async () => {
+		const input = '"\\'.repeat(1024);
 		const origin = `gh1.c.${START}.1008.${Buffer.from(input).toString("base64url")}`;
 		const f = fixture({
 			reply(request) {
 				const url = new URL(request.url);
 				return url.pathname === HISTORY
-					? json({ ...added(8), nextPageToken: successor })
+					? json({ ...added(8), nextPageToken: "DYTEST" })
 					: json(metadata(url.pathname.slice(MESSAGES.length)));
 			},
 		});
@@ -931,11 +944,7 @@ describe("bounded retained Gmail history pages", () => {
 			expect(
 				first.changes.length === 7 && first.cursor.length < 128 && /^[!-~]+$/.test(first.cursor),
 			).toBe(true);
-			expect(
-				record.input === origin &&
-					record.successor ===
-						`gh1.c.${START}.1008.${Buffer.from(successor).toString("base64url")}`,
-			).toBe(true);
+			expect(record.input === origin && record.successor === "gh1.n.1008").toBe(true);
 			expect(Buffer.byteLength(JSON.stringify(record)) <= 8192).toBe(true);
 			const last = await f.call(first.cursor);
 			expect(last.changes.length === 1 && last.more && last.cursor === record.successor).toBe(true);

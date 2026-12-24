@@ -17,6 +17,8 @@ export interface HistoryPagePlan {
 	readonly historyId: string;
 	readonly nextPageToken: string | null;
 	readonly more: boolean;
+	/** The history ID of the page's last record, or null if it has none. */
+	readonly lastId: string | null;
 	readonly metadataIds: readonly string[];
 	readonly entries: readonly HistoryEntry[];
 }
@@ -35,6 +37,8 @@ const MAX_DEPTH = 16;
 const MAX_TOKENS = 128;
 const MAX_TOKEN_BYTES = 2_048;
 const MAX_UINT64 = 18_446_744_073_709_551_615n;
+/** No listing names mail with one of these, so mail that loses one may be new to its reader. */
+const UNLISTED: ReadonlySet<string> = new Set(["SPAM", "TRASH"]);
 const messageKeys = [
 	"id",
 	"threadId",
@@ -223,7 +227,13 @@ export function decodeHistoryPage(wire: unknown, options: HistoryOptions): Histo
 			previous = numeric;
 			const changes = new Map<
 				string,
-				{ threadId: string; message: boolean; labels: boolean; deleted: boolean }
+				{
+					threadId: string;
+					message: boolean;
+					returned: boolean;
+					labels: boolean;
+					deleted: boolean;
+				}
 			>();
 			for (const family of [
 				"messagesAdded",
@@ -238,10 +248,11 @@ export function decodeHistoryPage(wire: unknown, options: HistoryOptions): Histo
 						family.startsWith("labels") ? ["message", "labelIds"] : ["message"],
 					);
 					const ref = reference(item.message);
-					if (family.startsWith("labels")) historyLabels(item.labelIds);
+					const labels = family.startsWith("labels") ? historyLabels(item.labelIds) : [];
 					const change = changes.get(ref.providerId) ?? {
 						threadId: ref.threadId,
 						message: false,
+						returned: false,
 						labels: false,
 						deleted: false,
 					};
@@ -254,6 +265,8 @@ export function decodeHistoryPage(wire: unknown, options: HistoryOptions): Histo
 					if (family === "messagesAdded") change.message = true;
 					else if (family === "messagesDeleted") change.deleted = true;
 					else change.labels = true;
+					if (family === "labelsRemoved" && labels.some((label) => UNLISTED.has(label)))
+						change.returned = true;
 					changes.set(ref.providerId, change);
 				}
 			}
@@ -274,7 +287,7 @@ export function decodeHistoryPage(wire: unknown, options: HistoryOptions): Histo
 				if (old?.kind === "deleted" && !change.deleted && !change.message) invalidHistory();
 				const kind = change.deleted
 					? "deleted"
-					: change.message || old?.kind === "message"
+					: change.message || change.returned || old?.kind === "message"
 						? "message"
 						: "labels";
 				// Reinsert so output follows the last relevant record, then canonical id order.
@@ -290,6 +303,7 @@ export function decodeHistoryPage(wire: unknown, options: HistoryOptions): Histo
 			historyId,
 			nextPageToken,
 			more: nextPageToken !== null,
+			lastId: records.length === 0 ? null : String(previous),
 			metadataIds: Object.freeze(
 				entries.filter((entry) => entry.kind !== "deleted").map((entry) => entry.providerId),
 			),

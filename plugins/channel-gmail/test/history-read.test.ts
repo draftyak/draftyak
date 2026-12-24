@@ -260,7 +260,7 @@ describe("Gmail history transport", () => {
 			const requests = f.requests();
 			expect(requests.length).toBe(2);
 			expect(requests.every((request) => request.method === "GET")).toBe(true);
-			expect(new URLSearchParams(requests[0]?.query).get("maxResults")).toBe("500");
+			expect(new URLSearchParams(requests[0]?.query).get("maxResults")).toBe("50");
 			expect(requests[1]?.path).toBe(`${MESSAGES}m1`);
 			expect(new URLSearchParams(requests[1]?.query).get("format")).toBe("metadata");
 		} finally {
@@ -278,6 +278,76 @@ describe("Gmail history transport", () => {
 				{ kind: "email.labels", providerId: "m1", threadId: "t1", labelIds: ["STARRED"] },
 			]);
 			expect(f.count()).toBe(2);
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("reports a message as deleted that is gone while more changes follow", async () => {
+		const f = fixture({
+			prepare: (backend) => {
+				for (let at = 0; at < 60; at++) seeded(backend, `m${at}`);
+				backend.deleteMessage("m7");
+			},
+		});
+		try {
+			const first = await f.call();
+			expect(first.more).toBe(true);
+			expect(first.changes.length).toBe(50);
+			expect(first.changes[7]).toEqual({ kind: "email.deleted", providerId: "m7" });
+			expect(first.changes.filter(({ kind }) => kind === "email.deleted").length).toBe(1);
+			expect(f.count()).toBe(51);
+			const rest = await readHistoryPage(f.context, {
+				startHistoryId: f.start,
+				pageToken: String(first.nextPageToken),
+			});
+			expect(rest.more).toBe(false);
+			expect(rest.changes.length).toBe(11);
+			expect(rest.changes[10]).toEqual({ kind: "email.deleted", providerId: "m7" });
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("reads a full page of messages with very many headers", async () => {
+		const headers = Array.from({ length: 200 }, (_, at) => ({
+			name: `X-DYTEST-${at}`,
+			value: "a",
+		}));
+		const f = fixture({
+			options: { startHistoryId: "1000" },
+			reply: (request) => {
+				const { pathname } = new URL(request.url);
+				if (pathname === HISTORY) return json(addedPage(50));
+				return json({ ...metadata(pathname.slice(MESSAGES.length)), payload: { headers } });
+			},
+		});
+		try {
+			expect((await direct(f)).changes.length).toBe(50);
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("waits for the deletion of a message that is gone from the newest changes", async () => {
+		const f = fixture({
+			prepare: (backend) => {
+				seeded(backend, "m1");
+				seeded(backend, "m2");
+			},
+			reply: (request) => {
+				if (new URL(request.url).pathname === `${MESSAGES}m1` && f.backend.message("m1"))
+					f.backend.deleteMessage("m1");
+				return undefined;
+			},
+		});
+		try {
+			expect(await refused(() => direct(f), "TRANSIENT")).toBe(true);
+			const result = await direct(f);
+			expect(result.changes).toMatchObject([
+				{ kind: "email.message", providerId: "m2" },
+				{ kind: "email.deleted", providerId: "m1" },
+			]);
 		} finally {
 			await f.close();
 		}

@@ -33,6 +33,13 @@ export function gmailSentUrl(search: string): URL {
 	return url;
 }
 
+/** Mail by its date in epoch seconds: Gmail reads a calendar date as midnight Pacific time. */
+export function gmailDateSearch(after: number, before?: number): string {
+	for (const seconds of before === undefined ? [after] : [after, before])
+		if (!Number.isSafeInteger(seconds) || seconds < 0) throw new PluginError("INVALID_INPUT");
+	return `after:${after}${before === undefined ? "" : ` before:${before}`}`;
+}
+
 /** A thread's messages without their content. */
 export function gmailThreadUrl(value: unknown): URL {
 	const url = new URL(`${GMAIL_API_BASE}/threads/${encodeURIComponent(gmailPathId(value))}`);

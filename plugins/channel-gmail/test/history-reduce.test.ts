@@ -73,6 +73,7 @@ describe("Gmail history page DATA reduction", () => {
 			historyId: START,
 			nextPageToken: null,
 			more: false,
+			lastId: null,
 		});
 	});
 
@@ -87,6 +88,7 @@ describe("Gmail history page DATA reduction", () => {
 			historyId: "1007",
 			nextPageToken: "next-page",
 			more: true,
+			lastId: null,
 		});
 	});
 
@@ -96,6 +98,7 @@ describe("Gmail history page DATA reduction", () => {
 		expect(result.historyId).toBe("1001");
 		expect(result.nextPageToken).toBeNull();
 		expect(result.more).toBe(false);
+		expect(result.lastId).toBe("1001");
 		expect(
 			channelV1.tools.channel_sync.output.safeParse({
 				changes: result.changes,
@@ -271,6 +274,42 @@ describe("Gmail history page DATA reduction", () => {
 		expect(refused(() => reduce(page(), [message(), message()]))).toBe(true);
 		expect(refused(() => reduce(page(), [message(), message("other", "other-thread")]))).toBe(true);
 		expect(refused(() => reduce(page([deleted()]), [message()]))).toBe(true);
+	});
+
+	it.each(["SPAM", "TRASH"])("brings a message that leaves %s, as no listing named it", (label) => {
+		const left = (id: string, labelIds: string[], historyId: string) => ({
+			id: historyId,
+			labelsRemoved: [{ message: reference(id), labelIds }],
+		});
+		const wire = page([left("m1", [label], "1001"), left("m2", ["UNREAD"], "1002")], "1002");
+		expect(reduce(wire, [message("m1"), message("m2")]).changes).toEqual([
+			messageChange("m1"),
+			{ kind: "email.labels", providerId: "m2", threadId: "t1", labelIds: ["INBOX"] },
+		]);
+		const after = [deleted("m1"), left("m1", [label], "1002")];
+		expect(refused(() => reduce(page(after, "1002"), [message("m1")]))).toBe(true);
+	});
+
+	it("reports the messages that the provider no longer had as deleted", () => {
+		const wire = page([added("m1"), labels("m2", "1002", "t2"), added("m3", "1003", "t3")], "1003");
+		const options = { startHistoryId: START };
+		expect(reduceHistoryPage(wire, [message("m3", "t3")], options, ["m1", "m2"]).changes).toEqual([
+			{ kind: "email.deleted", providerId: "m1" },
+			{ kind: "email.deleted", providerId: "m2" },
+			messageChange("m3", "t3"),
+		]);
+	});
+
+	it.each([
+		["a message of another page", [message("m2")], ["m9"]],
+		["a deleted message", [message("m2")], ["m1", "m0"]],
+		["a message that has metadata too", [message("m1"), message("m2")], ["m1"]],
+		["an invalid id", [message("m2")], ["a b"]],
+	])("refuses %s among the missing", (_name, metadata, missing) => {
+		const wire = page([deleted("m0"), added("m1", "1002"), added("m2", "1003")], "1003");
+		expect(
+			refused(() => reduceHistoryPage(wire, metadata, { startHistoryId: START }, missing)),
+		).toBe(true);
 	});
 
 	it("refuses mismatched thread identity in metadata and later events", () => {

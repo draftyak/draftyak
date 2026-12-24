@@ -10,10 +10,13 @@ import { Base64Url } from "@draftyak/protocol/scalars";
 import { type PluginContext, PluginError } from "@draftyak/sdk";
 import { copyHistoryData, historyDecimal, historyRecord } from "./history/page.ts";
 import { readHistoryPage } from "./history/read.ts";
+import type { HistoryReduction } from "./history/reduce.ts";
 
 type DeltaRequest = Extract<SyncRequest, { mode: "delta" }>;
 interface Position {
 	readonly start: string;
+	/** Set when more changes follow the start. */
+	readonly onward?: true;
 	readonly watermark?: string;
 	readonly pageToken?: string;
 }
@@ -86,6 +89,10 @@ function providerToken(value: string): string {
 function position(historyId: string): string {
 	return `${PREFIX}.p.${historyDecimal(historyId)}`;
 }
+/** Goes on after a page's last record, without a page token that Gmail may forget. */
+function onward(historyId: string): string {
+	return `${PREFIX}.n.${historyDecimal(historyId)}`;
+}
 function continuation(start: string, watermark: string, token: string): string {
 	const encoded = Buffer.from(providerToken(token), "utf8").toString("base64url");
 	const cursor = `${PREFIX}.c.${historyDecimal(start)}.${historyDecimal(watermark)}.${encoded}`;
@@ -101,6 +108,11 @@ function plainCursor(value: string): Position {
 			const start = historyDecimal(parts[2]);
 			if (position(start) !== value) expired();
 			return Object.freeze({ start });
+		}
+		if (parts[1] === "n" && parts.length === 3) {
+			const start = historyDecimal(parts[2]);
+			if (onward(start) !== value) expired();
+			return Object.freeze({ start, onward: true });
 		}
 		if (parts[1] !== "c" || parts.length !== 5) expired();
 		const start = historyDecimal(parts[2]);
@@ -191,17 +203,13 @@ function parseRecord(
 			expired();
 		const input = plainCursor(data.input),
 			successor = plainCursor(data.successor);
+		const goesOn = successor.onward === true || successor.pageToken !== undefined;
+		if (data.more !== goesOn) expired();
+		if (successor.pageToken !== undefined && successor.start !== input.start) expired();
+		const reached = BigInt(successor.watermark ?? successor.start);
 		if (
-			data.more
-				? successor.pageToken === undefined || successor.start !== input.start
-				: successor.pageToken !== undefined
-		)
-			expired();
-		const finalWatermark = data.more ? successor.watermark : successor.start;
-		if (
-			finalWatermark === undefined ||
-			BigInt(finalWatermark) < BigInt(input.start) ||
-			(input.watermark !== undefined && BigInt(finalWatermark) > BigInt(input.watermark))
+			reached < BigInt(input.start) ||
+			(!successor.onward && input.watermark !== undefined && reached > BigInt(input.watermark))
 		)
 			expired();
 		const body: RecordBody = {
@@ -338,6 +346,59 @@ export function gmailHistoryCursor(historyId: string): string {
 	}
 }
 
+function read(context: PluginContext, { pageToken, start }: Position): Promise<HistoryReduction> {
+	return readHistoryPage(context, {
+		startHistoryId: start,
+		...(pageToken === undefined ? {} : { pageToken }),
+	});
+}
+
+/** The first part of a provider page. Many changes are retained and given out in slices. */
+async function begin(
+	context: PluginContext,
+	input: string,
+	state: Position,
+	result: HistoryReduction,
+): Promise<SyncPage> {
+	const historyId = historyDecimal(result.historyId);
+	const watermark =
+		state.watermark !== undefined && BigInt(state.watermark) < BigInt(historyId)
+			? state.watermark
+			: historyId;
+	if (result.more !== (result.nextPageToken !== null)) throw new PluginError("TRANSIENT");
+	let successor = position(watermark);
+	if (result.more)
+		successor =
+			result.lastId === null
+				? continuation(state.start, watermark, result.nextPageToken as string)
+				: onward(result.lastId);
+	if (result.changes.length <= PAGE_CHANGES)
+		return output(context, result.changes, successor, result.more);
+	const snapshot = captureChanges(result.changes),
+		cacheScope = scope(context);
+	const record = makeRecord({
+		v: 1,
+		scope: cacheScope,
+		nonce: randomBytes(32).toString("base64url"),
+		input,
+		successor,
+		more: result.more,
+		count: snapshot.count,
+		changesDigest: snapshot.digest,
+	});
+	live(context);
+	await context.kv.set(slot(), record);
+	live(context);
+	await currentRecord(context, cacheScope, {
+		nonce: record.nonce,
+		digest: record.digest,
+		offset: PAGE_CHANGES,
+	});
+	live(context);
+	remember(record, snapshot);
+	return slice(context, record, snapshot, 0);
+}
+
 /** Bounded ordered DATA pages; retained cursor and cache values carry no native apply authority. */
 export async function syncGmailHistory(
 	context: PluginContext,
@@ -347,66 +408,29 @@ export async function syncGmailHistory(
 		state = readCursor(encoded);
 	try {
 		live(context);
-		if ("offset" in state) {
-			const cacheScope = scope(context),
-				record = await currentRecord(context, cacheScope, state);
+		if (!("offset" in state)) {
+			const result = await read(context, state);
 			live(context);
-			let snapshot = remembered(record);
-			if (!snapshot) {
-				const original = plainCursor(record.input);
-				const replay = await readHistoryPage(context, {
-					startHistoryId: original.start,
-					...(original.pageToken === undefined ? {} : { pageToken: original.pageToken }),
-				});
-				live(context);
-				snapshot = captureChanges(replay.changes);
-				if (snapshot.count !== record.count || snapshot.digest !== record.changesDigest) expired();
-				// Re-read after awaited I/O. This observes overwrites, not a KV transaction/CAS.
-				await currentRecord(context, cacheScope, state);
-				live(context);
-				remember(record, snapshot);
-			}
-			return slice(context, record, snapshot, state.offset);
+			return await begin(context, encoded, state, result);
 		}
-		const result = await readHistoryPage(context, {
-			startHistoryId: state.start,
-			...(state.pageToken === undefined ? {} : { pageToken: state.pageToken }),
-		});
+		const cacheScope = scope(context),
+			record = await currentRecord(context, cacheScope, state);
 		live(context);
-		const historyId = historyDecimal(result.historyId);
-		const watermark =
-			state.watermark !== undefined && BigInt(state.watermark) < BigInt(historyId)
-				? state.watermark
-				: historyId;
-		if (result.more !== (result.nextPageToken !== null)) throw new PluginError("TRANSIENT");
-		const successor = result.more
-			? continuation(state.start, watermark, result.nextPageToken as string)
-			: position(watermark);
-		if (result.changes.length <= PAGE_CHANGES)
-			return output(context, result.changes, successor, result.more);
-		const snapshot = captureChanges(result.changes),
-			cacheScope = scope(context);
-		const record = makeRecord({
-			v: 1,
-			scope: cacheScope,
-			nonce: randomBytes(32).toString("base64url"),
-			input: encoded,
-			successor,
-			more: result.more,
-			count: snapshot.count,
-			changesDigest: snapshot.digest,
-		});
-		live(context);
-		await context.kv.set(slot(), record);
-		live(context);
-		await currentRecord(context, cacheScope, {
-			nonce: record.nonce,
-			digest: record.digest,
-			offset: PAGE_CHANGES,
-		});
-		live(context);
-		remember(record, snapshot);
-		return slice(context, record, snapshot, 0);
+		let snapshot = remembered(record);
+		if (!snapshot) {
+			const original = plainCursor(record.input);
+			const replay = await read(context, original);
+			live(context);
+			snapshot = captureChanges(replay.changes);
+			// Re-read after awaited I/O. This observes overwrites, not a KV transaction/CAS.
+			await currentRecord(context, cacheScope, state);
+			live(context);
+			// A page that has changed since is given out again from its start.
+			if (snapshot.count !== record.count || snapshot.digest !== record.changesDigest)
+				return await begin(context, record.input, original, replay);
+			remember(record, snapshot);
+		}
+		return slice(context, record, snapshot, state.offset);
 	} catch (error) {
 		if (context.signal.aborted) throw new PluginError("TRANSIENT");
 		if (error instanceof PluginError) throw error;

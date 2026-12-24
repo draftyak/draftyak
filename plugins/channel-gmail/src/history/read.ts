@@ -13,6 +13,8 @@ import { type HistoryReduction, reduceHistoryPage } from "./reduce.ts";
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const MAX_IDS = 500;
+/** A record names one message as a rule, so a page costs about a third of a minute's reads. */
+const PAGE_RECORDS = 50;
 
 function live(signal: AbortSignal): void {
 	if (signal.aborted) throw new PluginError("TRANSIENT");
@@ -96,7 +98,18 @@ async function jsonBody(
 	}
 }
 
-/** Read one provider history page and hydrate only its explicit non-deleted message IDs. */
+/** Nothing reads the headers, and those of a whole page can be more than the reducer takes. */
+function withoutPayload(message: unknown): unknown {
+	if (message === null || typeof message !== "object" || Array.isArray(message)) return message;
+	const { payload: _payload, ...rest } = message as Record<string, unknown>;
+	return rest;
+}
+
+/**
+ * Read one provider history page and hydrate only its explicit non-deleted message IDs. A message
+ * that is gone by now was deleted further on in the history. On the last page that may still be
+ * missing, so the page is refused there and read again later.
+ */
 export async function readHistoryPage(
 	context: PluginContext,
 	options: HistoryOptions,
@@ -143,6 +156,7 @@ export async function readHistoryPage(
 					limit.retryAfterMs === undefined ? {} : { retryAfterMs: limit.retryAfterMs },
 				);
 			if (status === 404 && history) throw new PluginError("CURSOR_EXPIRED");
+			if (status === 404) return undefined;
 			if (status === 401) throw new PluginError("AUTH_EXPIRED");
 			if (status === 403) throw new PluginError("PERMISSION_DENIED");
 			throw new PluginError("TRANSIENT");
@@ -152,24 +166,28 @@ export async function readHistoryPage(
 	try {
 		const url = new URL(`${GMAIL_API_BASE}/history`);
 		url.searchParams.set("startHistoryId", settings.startHistoryId);
-		url.searchParams.set("maxResults", String(MAX_IDS));
+		url.searchParams.set("maxResults", String(PAGE_RECORDS));
 		if (settings.pageToken !== undefined) url.searchParams.set("pageToken", settings.pageToken);
 		const wire = await get(url, true);
 		const plan = decodeHistoryPage(wire, settings);
 		if (plan.metadataIds.length > MAX_IDS) throw new PluginError("QUOTA_EXCEEDED");
-		let targets: URL[];
+		let targets: (readonly [id: string, url: URL])[];
 		try {
-			targets = plan.metadataIds.map((id) => gmailMessageUrl(id, "metadata"));
+			targets = plan.metadataIds.map((id) => [id, gmailMessageUrl(id, "metadata")]);
 		} catch {
 			throw new PluginError("TRANSIENT");
 		}
 		const metadata: unknown[] = [];
-		for (const message of targets) {
+		const gone: string[] = [];
+		for (const [id, target] of targets) {
 			live(signal);
-			metadata.push(await get(message, false));
+			const message = await get(target, false);
+			if (message !== undefined) metadata.push(withoutPayload(message));
+			else if (plan.more) gone.push(id);
+			else throw new PluginError("TRANSIENT");
 		}
 		live(signal);
-		return reduceHistoryPage(wire, metadata, settings);
+		return reduceHistoryPage(wire, metadata, settings, gone);
 	} catch (error) {
 		if (error instanceof PluginError) throw error;
 		throw new PluginError("TRANSIENT");

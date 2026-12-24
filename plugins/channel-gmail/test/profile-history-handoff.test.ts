@@ -51,42 +51,33 @@ async function withProvider<T>(
 }
 
 it("uses the exact terminal initial position when a new context reads the first delta", async () => {
-	const initial = await withProvider(
-		(url) => {
-			switch (url.pathname) {
-				case PROFILE:
+	const ids = Array.from({ length: 56 }, (_, n) => `m${String(n).padStart(2, "0")}`);
+	const listed = async (cursor?: string) =>
+		withProvider(
+			(url) => {
+				if (url.pathname === PROFILE)
 					return {
 						emailAddress: "synthetic@draftyak.example",
-						messagesTotal: 1,
-						threadsTotal: 1,
+						messagesTotal: 56,
+						threadsTotal: 56,
 						historyId: INITIAL_POSITION,
 					};
-				case MESSAGES:
-					switch (url.searchParams.get("pageToken")) {
-						case null:
-							return { messages: [], nextPageToken: "initial-page-two" };
-						case "initial-page-two":
-							return { messages: [message("initial")] };
-					}
-					return;
-				case `${MESSAGES}/initial`:
-					return metadata("initial");
-			}
-		},
-		async (context) => {
-			const first = await syncGmailInitial(context, { mode: "initial", since: SINCE });
-			expect(first.more).toBe(true);
-			return syncGmailInitial(context, { mode: "initial", since: SINCE, cursor: first.cursor });
-		},
-	);
-	expect(initial.calls.map((url) => url.pathname)).toEqual([
-		PROFILE,
-		MESSAGES,
-		MESSAGES,
-		`${MESSAGES}/initial`,
-	]);
+				if (url.pathname === MESSAGES) return { messages: ids.map(message) };
+				return metadata(url.pathname.slice(MESSAGES.length + 1));
+			},
+			(context) =>
+				syncGmailInitial(context, {
+					mode: "initial",
+					since: SINCE,
+					...(cursor === undefined ? {} : { cursor }),
+				}),
+		);
+	const first = await listed();
+	expect(first.result).toMatchObject({ more: true, changes: { length: 55 } });
+	const initial = await listed(first.result.cursor);
+	expect(initial.calls.map((url) => url.pathname)).toEqual([MESSAGES, `${MESSAGES}/m00`]);
 	expect(initial.result).toMatchObject({
-		changes: [{ kind: "email.message", providerId: "initial" }],
+		changes: [{ kind: "email.message", providerId: "m00" }],
 		cursor: `gh1.p.${INITIAL_POSITION}`,
 		more: false,
 	});

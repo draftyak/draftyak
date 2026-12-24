@@ -5,7 +5,7 @@ import { gmailHistoryCursor, syncGmailHistory } from "../src/sync-history.ts";
 const HISTORY = "/gmail/v1/users/me/history";
 const MESSAGES = "/gmail/v1/users/me/messages/";
 const START = "1000";
-const TOKEN = "synthetic-page-two";
+const NEXT = "1001";
 
 function added(id: string, historyId: string) {
 	return { id: historyId, messagesAdded: [{ message: { id, threadId: `thread-${id}` } }] };
@@ -24,11 +24,11 @@ it("retries the same continuation after a late hydration failure", async () => {
 		async fetch(input) {
 			const url = new URL(input instanceof Request ? input.url : input);
 			if (url.pathname === HISTORY) {
-				const token = url.searchParams.get("pageToken");
-				historyRequests.push([url.searchParams.get("startHistoryId"), token]);
+				const start = url.searchParams.get("startHistoryId");
+				historyRequests.push([start, url.searchParams.get("pageToken")]);
 				return Response.json(
-					token === null
-						? { historyId: "1005", nextPageToken: TOKEN, history: [added("m1", "1001")] }
+					start === START
+						? { historyId: "1005", nextPageToken: "DYTEST", history: [added("m1", NEXT)] }
 						: { historyId: "1020", history: [added("m2", "1004"), added("m3", "1005")] },
 				);
 			}
@@ -66,11 +66,11 @@ it("retries the same continuation after a late hydration failure", async () => {
 	const retried = await syncGmailHistory(context, continuation);
 	expect(historyRequests).toEqual([
 		[START, null],
-		[START, TOKEN],
-		[START, TOKEN],
+		[NEXT, null],
+		[NEXT, null],
 	]);
 	expect(hydrationRequests).toEqual(["m1", "m2", "m3", "m2", "m3"]);
-	expect(retried).toMatchObject({ more: false, cursor: gmailHistoryCursor("1005") });
+	expect(retried).toMatchObject({ more: false, cursor: gmailHistoryCursor("1020") });
 	expect(retried.changes).toMatchObject([
 		{ kind: "email.message", providerId: "m2" },
 		{ kind: "email.message", providerId: "m3" },
