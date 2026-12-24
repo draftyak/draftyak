@@ -5,7 +5,10 @@ import {
 } from "@draftyak/protocol/entities/draft";
 import { type Flag, Flags, flagSeverity } from "@draftyak/protocol/flags";
 import { describe, expect, it } from "vitest";
-import { classifyBodyLinkAndInvisibleFlags } from "../src/body-flags.ts";
+import {
+	classifyBodyLinkAndInvisibleFlags,
+	classifySubjectInvisibleFlags,
+} from "../src/body-flags.ts";
 
 type Body = Pick<DraftContent, "channel" | "body">;
 
@@ -439,5 +442,78 @@ describe("draft body acknowledgement flags", () => {
 		const invalid = Object.freeze(body("cafe\u0301"));
 		refused(invalid);
 		expect(invalid.body).toBe("cafe\u0301");
+	});
+});
+
+describe("invisible characters in an e-mail's subject", () => {
+	const subject = (text: string) => ({ channel: "email" as const, subject: text });
+
+	it.each([
+		["a zero width space", "\u200b"],
+		["a right-to-left override", "\u202e"],
+		["a first strong isolate", "\u2068"],
+		["a soft hyphen", "\u00ad"],
+		["a control character", "\u0007"],
+		["a tag letter", "\u{e0061}"],
+	])("warns once about %s, as in a body", (_name, character) => {
+		for (const text of [character, `Re: DYTEST${character} plan${character}`])
+			expect(classifySubjectInvisibleFlags(subject(text))).toEqual({
+				status: "classified",
+				flags: [invisible],
+			});
+	});
+
+	it.each([
+		"",
+		"Re: caf\u00e9 cafe\u0301 \u{1f642}",
+		"Tab\t and\u00a0spaces\u2028",
+		"https://example.invalid/path 123456",
+		"x".repeat(2000),
+	])("says nothing about ordinary text, links or numbers: %j", (text) => {
+		expect(classifySubjectInvisibleFlags(subject(text))).toEqual({
+			status: "classified",
+			flags: [],
+		});
+	});
+
+	it("reads nothing but the channel and the subject", () => {
+		const input = subject("\u200b");
+		for (const field of ["to", "cc", "bcc", "body", "attachments"])
+			Object.defineProperty(input, field, {
+				get() {
+					throw new Error("Only channel and subject belong to this classification");
+				},
+			});
+		expect(classifySubjectInvisibleFlags(input)).toEqual({
+			status: "classified",
+			flags: [invisible],
+		});
+	});
+
+	it.each([
+		null,
+		"subject",
+		[],
+		{},
+		{ channel: "email" },
+		{ channel: "chat", subject: "text" },
+		{ channel: "email", subject: 1 },
+		{ channel: "email", subject: Object("text") },
+		subject("two\nlines"),
+		subject("\ud800"),
+		subject("x".repeat(2001)),
+		Object.create(subject("text")),
+		new Proxy(subject("text"), {}),
+		{
+			channel: "email",
+			get subject() {
+				return "text";
+			},
+		},
+	])("refuses what isn't an e-mail's canonical subject", (input) => {
+		expect(classifySubjectInvisibleFlags(input as never)).toEqual({
+			status: "refused",
+			code: "INVALID_INPUT",
+		});
 	});
 });

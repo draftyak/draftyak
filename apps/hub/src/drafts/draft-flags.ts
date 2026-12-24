@@ -1,5 +1,8 @@
 import type { ParsedMail } from "@draftyak/content";
-import { classifyBodyLinkAndInvisibleFlags } from "@draftyak/content/body-flags";
+import {
+	classifyBodyLinkAndInvisibleFlags,
+	classifySubjectInvisibleFlags,
+} from "@draftyak/content/body-flags";
 import {
 	classifySuppliedCrossThreadEmailAndNumberFlags,
 	crossThreadTokens,
@@ -212,6 +215,9 @@ function classify(tx: SqlTransaction, revision: Classifiable): readonly Flag[] {
 		...crossThreadFlags(tx, revision),
 	];
 	if (content.channel === "email") {
+		// The body's warning covers the subject too: a flag without a detail can be there only once.
+		if (!flags.some(({ code }) => code === "INVISIBLE_CHARS"))
+			flags.push(...taken(classifySubjectInvisibleFlags(content), "CONTENT_REFUSED"));
 		// The hub stores no contacts yet, so it knows none and every recipient counts as new.
 		flags.push(
 			...taken(classifyEmailNewRecipientFlags(draft.accountId, content, []), "CONTENT_REFUSED"),
