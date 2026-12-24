@@ -489,6 +489,7 @@ function exercise(f: Fixture, generated: GeneratedCase): void {
 	}));
 	const proposals = new Map(seeded.proposals.map((row) => [row.id, { ...row }]));
 	const approvals = new Map<string, Approval>(seeded.approvals.map((row) => [row.id, { ...row }]));
+	const changed = new Set<string>();
 	const released = new Set<string>();
 	const initial = f.snapshot();
 
@@ -505,10 +506,10 @@ function exercise(f: Fixture, generated: GeneratedCase): void {
 			expect(observedProposalChanges).toBeGreaterThan(0);
 			const selected = seeded.proposals[0];
 			if (!selected) throw new Error("Generated selected proposal absent");
-			const changed = tx.get<{ payload: string }>("SELECT payload FROM main.outbox WHERE id=?", [
+			const reduced = tx.get<{ payload: string }>("SELECT payload FROM main.outbox WHERE id=?", [
 				selected.id,
 			]);
-			expect(JSON.parse(changed?.payload ?? "null").state).toBe("NEEDS_REAPPROVAL");
+			expect(JSON.parse(reduced?.payload ?? "null").state).toBe("NEEDS_REAPPROVAL");
 			expect(f.revisions.currentInTransaction(tx, selected.binding).lockId).toBeNull();
 			observedProposalWrite = true;
 			if (generated.fault === "corrupt") {
@@ -541,7 +542,7 @@ function exercise(f: Fixture, generated: GeneratedCase): void {
 		expect(saved.challenges).toEqual(initial.challenges);
 		for (const row of saved.outbox) {
 			expect(JSON.parse(String(row.payload))).toEqual(proposals.get(String(row.id)));
-			if (!released.has(String(row.id))) {
+			if (!changed.has(String(row.id))) {
 				expect(row).toEqual(initial.outbox.find((original) => original.id === row.id));
 			}
 		}
@@ -563,8 +564,20 @@ function exercise(f: Fixture, generated: GeneratedCase): void {
 	const command = (operation: "expire" | "restore", offset: number): void => {
 		f.wall = NOW + offset;
 		let proposalCount = 0;
+		let unknownCount = 0;
 		let approvalCount = 0;
 		for (const [id, row] of proposals) {
+			if (operation === "restore" && row.state === "SENDING") {
+				// The original hub may have sent it after the backup, so its draft stays locked.
+				proposals.set(id, {
+					...row,
+					state: "UNKNOWN",
+					updatedAt: Math.max(f.wall, row.updatedAt),
+				});
+				changed.add(id);
+				unknownCount++;
+				continue;
+			}
 			const selected =
 				operation === "restore"
 					? row.state === "APPROVED" || row.state === "SCHEDULED"
@@ -576,6 +589,7 @@ function exercise(f: Fixture, generated: GeneratedCase): void {
 					stateReason: operation === "restore" ? "restored" : null,
 					updatedAt: Math.max(f.wall, row.updatedAt),
 				});
+				changed.add(id);
 				released.add(id);
 				proposalCount++;
 			}
@@ -603,7 +617,7 @@ function exercise(f: Fixture, generated: GeneratedCase): void {
 					? resetNativeApprovalStorageForRestoreInTransaction(f.approvals, tx)
 					: 0,
 		}));
-		expect(counts).toEqual({ proposals: proposalCount, approvals: approvalCount });
+		expect(counts).toEqual({ proposals: proposalCount + unknownCount, approvals: approvalCount });
 		const after = f.snapshot();
 		expect(after.audit.slice(0, before.audit.length)).toEqual(before.audit);
 		expect(after.events.slice(0, before.events.length)).toEqual(before.events);
@@ -613,11 +627,12 @@ function exercise(f: Fixture, generated: GeneratedCase): void {
 				(row) => row.action === (operation === "restore" ? "outbox.restored" : "outbox.expired"),
 			),
 		).toHaveLength(proposalCount);
+		expect(newAudit.filter((row) => row.action === "outbox.unknown")).toHaveLength(unknownCount);
 		expect(newAudit.filter((row) => row.action === "approval.lapsed")).toHaveLength(approvalCount);
 		expect(
 			after.events.slice(before.events.length).filter((row) => row.kind === "outbox.changed"),
-		).toHaveLength(proposalCount + approvalCount);
-		if (proposalCount + approvalCount === 0) expect(after).toEqual(before);
+		).toHaveLength(proposalCount + unknownCount + approvalCount);
+		if (proposalCount + unknownCount + approvalCount === 0) expect(after).toEqual(before);
 		checkModel();
 		// Repeating this exact command cannot append a new event or audit receipt.
 		expect(

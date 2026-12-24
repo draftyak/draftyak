@@ -63,6 +63,8 @@ export interface Fixture {
 export interface ProposalFixtureOptions {
 	readonly settings?: NativeOutboxSettings;
 	readonly extraMigrations?: Readonly<Record<string, string>>;
+	/** The hub's key, for a test that opens the same hub in a second process. It is cleared. */
+	readonly seed?: Uint8Array;
 	/** Null composes the real production default: unavailable facts and flagger. */
 	readonly providers?: NativeProposalProviders | null;
 }
@@ -95,7 +97,7 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 	for (const [key, directory] of Object.entries(options.extraMigrations ?? {}))
 		if (Object.hasOwn(migrations, key) && migrations[key] !== directory)
 			throw new Error("DYTEST migration collision");
-	const f = await native.fixture({ ...migrations, ...options.extraMigrations });
+	const f = await native.fixture({ ...migrations, ...options.extraMigrations }, options.seed);
 	const time = { wall: Date.now(), mono: 0 };
 	const clock: TimerClock = {
 		wallMs: () => time.wall,

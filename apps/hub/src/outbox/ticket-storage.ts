@@ -100,6 +100,7 @@ const derive = MasterKey.prototype.derive;
 const restoreApply = Reflect.apply;
 const receiptFill = Uint8Array.prototype.fill;
 const restoreResets = new WeakMap<object, (tx: SqlTransaction) => number>();
+const opened = new WeakMap<HubStore, Set<SendTicketStorage>>();
 const states: readonly string[] = [
 	"ISSUED",
 	"REDEEMED",
@@ -259,6 +260,7 @@ export class SendTicketStorage {
 		this.#clock = clock;
 		this.#key = key;
 		restoreResets.set(this, (tx) => this.#resetForRestore(tx));
+		opened.set(store, (opened.get(store) ?? new Set()).add(this));
 	}
 	#restoreTransaction(tx: SqlTransaction): void {
 		if (this.#destroyed) throw unavailable();
@@ -753,13 +755,7 @@ export class SendTicketStorage {
 				throw unavailable();
 			this.assertCredential(tx, bound);
 			// Retaining the authenticated history prevents deleting a row from enabling a resend.
-			if (
-				tx.get(
-					"SELECT 1 FROM main.audit_events WHERE action LIKE 'send.%' AND json_extract(refs,'$.outbox')=? LIMIT 1",
-					[ticket.outboxId],
-				)
-			)
-				throw unavailable();
+			if (everIssued(tx, ticket.outboxId)) throw unavailable();
 			const payload = canonicalize({
 				...bound,
 				ticket,
@@ -787,6 +783,7 @@ export class SendTicketStorage {
 		}
 	}
 	destroy(): void {
+		opened.get(this.#store)?.delete(this);
 		this.#destroyed = true;
 		this.#key.fill(0);
 	}
@@ -795,7 +792,40 @@ export class SendTicketStorage {
 const restoreOriginal = Object.freeze({
 	payload: SendTicketStorage.prototype.payload,
 	now: SendTicketStorage.prototype.now,
+	find: SendTicketStorage.prototype.find,
 });
+
+function everIssued(tx: SqlReader, outboxId: string): boolean {
+	return (
+		tx.get(
+			"SELECT 1 FROM main.audit_events WHERE action LIKE 'send.%' AND json_extract(refs,'$.outbox')=? LIMIT 1",
+			[outboxId],
+		) !== undefined
+	);
+}
+
+/**
+ * The stored attempt of one outbox item, authenticated by the store's own open storage, so that a
+ * caller can name an item but never an outcome. Undefined means that no ticket was ever issued for
+ * it; an attempt whose row is gone refuses.
+ */
+export function readSendAttemptInTransaction(
+	store: HubStore,
+	tx: SqlTransaction,
+	outboxId: string,
+): SendAttempt | undefined {
+	try {
+		assertStoreTransaction(store, tx);
+		const [storage] = opened.get(store) ?? [];
+		if (!storage) throw unavailable();
+		const row = restoreApply(restoreOriginal.find, storage, [tx, "outbox_id", outboxId]);
+		if (row) return attemptView(row);
+		if (everIssued(tx, outboxId)) throw unavailable();
+		return undefined;
+	} catch {
+		throw unavailable();
+	}
+}
 
 /** Restrict existing persistence DATA in the caller's live write; errors must escape that write. */
 export function resetSendTicketStorageForRestore(storage: unknown, tx: SqlTransaction): number {
