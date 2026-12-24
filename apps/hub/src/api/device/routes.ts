@@ -25,11 +25,11 @@ import {
 	decodePairingPayload,
 	MAX_CLAIM_BYTES,
 	MAX_REVEAL_BYTES,
+	PairingClaim,
 	PairingRefusal,
 	type PairingRefusalCode,
 	PairingResult,
-	readPairingClaim,
-	readPairingReveal,
+	PairingReveal,
 } from "@draftyak/protocol/pairing";
 import { Ulid } from "@draftyak/protocol/scalars";
 import { ScheduledSummary } from "@draftyak/protocol/scheduled-summary";
@@ -43,6 +43,7 @@ export type NativeDeviceRequest =
 	| { readonly route: "bootstrap"; readonly body: BootstrapRequest }
 	| { readonly route: "sync-pause"; readonly body: SyncPause }
 	| { readonly route: "pairing-window"; readonly body: PairingWindowRequest }
+	// The listener owns these bytes and clears them once dispatch settles.
 	| { readonly route: "pairing-claim"; readonly body: Uint8Array }
 	| { readonly route: "pairing-reveal"; readonly body: Uint8Array };
 export type NativeDeviceRouteResult =
@@ -198,6 +199,13 @@ function contentLength(captured: ReadonlyMap<string, string>, limit: number, rou
 	return Number(text);
 }
 
+/** Clears a refused request's unread body, which Node still delivers. */
+function discard(request: IncomingMessage): void {
+	request.on("data", (chunk: unknown) => {
+		if (Buffer.isBuffer(chunk)) chunk.fill(0);
+	});
+}
+
 function receive(
 	request: IncomingMessage,
 	expected: number,
@@ -205,6 +213,7 @@ function receive(
 	tooLarge: RefusalCode,
 ): Promise<Uint8Array> {
 	return new Promise((resolve, reject) => {
+		const { socket } = request;
 		const chunks: Buffer[] = [];
 		let total = 0;
 		let settled = false;
@@ -214,6 +223,8 @@ function receive(
 			request.off("aborted", aborted);
 			request.off("error", error);
 			request.off("close", close);
+			socket.off("close", close);
+			for (const chunk of chunks) chunk.fill(0);
 		};
 		const fail = (reason: unknown): void => {
 			if (settled) return;
@@ -228,11 +239,8 @@ function receive(
 				return;
 			}
 			total += chunk.byteLength;
-			if (total > limit || total > expected) {
-				fail(new RouteRefusal(tooLarge));
-				return;
-			}
 			chunks.push(chunk);
+			if (total > limit || total > expected) fail(new RouteRefusal(tooLarge));
 		};
 		const end = (): void => {
 			if (settled) return;
@@ -241,8 +249,9 @@ function receive(
 				return;
 			}
 			settled = true;
+			const body = Buffer.concat(chunks, total);
 			cleanup();
-			resolve(Buffer.concat(chunks, total));
+			resolve(body);
 		};
 		const aborted = (): void => fail(new RouteRefusal("INVALID_REQUEST"));
 		const error = (): void => fail(new RouteRefusal("INVALID_REQUEST"));
@@ -252,7 +261,17 @@ function receive(
 		request.once("aborted", aborted);
 		request.once("error", error);
 		request.once("close", close);
+		// Once a response has finished, Node no longer tells its request that the socket closed.
+		socket.once("close", close);
 	});
+}
+
+/** Parses the bytes in place: checkRouteRequestBytes would leave a copy that nothing can clear. */
+function parseBody(route: Route, bytes: Uint8Array): unknown {
+	try {
+		if (checkRouteLength(route, "request", bytes.byteLength)) return parseStrict(bytes);
+	} catch {}
+	return refuse("INVALID_REQUEST");
 }
 
 function errorBody(code: string): { readonly status: number; readonly body: Buffer } {
@@ -432,6 +451,8 @@ export function attachNativeDeviceHttp(
 	socket.on("error", destroy);
 	server.on("error", destroy);
 	server.on("clientError", (error, stream) => {
+		// Node attaches the packet that failed to parse; it can hold the body before the error.
+		(error as { rawPacket?: Uint8Array }).rawPacket?.fill(0);
 		if (stream !== socket) return destroy();
 		failure(
 			(error as NodeJS.ErrnoException).code === "HPE_HEADER_OVERFLOW"
@@ -439,8 +460,12 @@ export function attachNativeDeviceHttp(
 				: "INVALID_REQUEST",
 		);
 	});
-	server.on("checkContinue", (_request, response) => failure("INVALID_REQUEST", response));
-	server.on("checkExpectation", (_request, response) => failure("INVALID_REQUEST", response));
+	const refuseExpectation = (request: IncomingMessage, response: ServerResponse): void => {
+		discard(request);
+		failure("INVALID_REQUEST", response);
+	};
+	server.on("checkContinue", refuseExpectation);
+	server.on("checkExpectation", refuseExpectation);
 	server.on("upgrade", (request, stream, head) => {
 		if (
 			stream !== socket ||
@@ -478,11 +503,14 @@ export function attachNativeDeviceHttp(
 	server.on("request", (request, response) => {
 		response.once("error", destroy);
 		request.once("error", destroy);
-		if (upgraded || inFlight || responding || ending || closed || phase === "opener")
+		if (upgraded || inFlight || responding || ending || closed || phase === "opener") {
+			discard(request);
 			return destroy();
+		}
 		inFlight = true;
 		current = response;
 		arm(Math.min(performance.now() + REQUEST_MS, retainedUntil ?? Infinity));
+		let held: Uint8Array | undefined;
 		const handle = async (): Promise<void> => {
 			const captured = headers(request, port);
 			const target = request.url;
@@ -520,25 +548,23 @@ export function attachNativeDeviceHttp(
 					limit,
 					bodyRefusal(route),
 				);
+				held = bytes;
 				if (route === "sync-pause") {
-					if (!checkRouteRequestBytes(route, bytes)) return refuse("INVALID_REQUEST");
-					const body = SyncPause.safeParse(parseStrict(bytes));
+					const body = SyncPause.safeParse(parseBody(route, bytes));
 					if (!body.success) return refuse("INVALID_REQUEST");
 					parsed = Object.freeze({ route, body: Object.freeze(body.data) });
 				} else if (route === "bootstrap") {
-					if (!checkRouteRequestBytes(route, bytes)) return refuse("INVALID_REQUEST");
-					const body = BootstrapRequest.safeParse(parseStrict(bytes));
+					const body = BootstrapRequest.safeParse(parseBody(route, bytes));
 					if (!body.success) return refuse("INVALID_REQUEST");
 					parsed = Object.freeze({ route, body: Object.freeze(body.data) });
 				} else if (route === "pairing-window") {
-					if (!checkRouteRequestBytes(route, bytes)) return refuse("INVALID_REQUEST");
-					const body = PairingWindowRequest.safeParse(parseStrict(bytes));
+					const body = PairingWindowRequest.safeParse(parseBody(route, bytes));
 					if (!body.success) return refuse("INVALID_REQUEST");
 					parsed = Object.freeze({ route, body: Object.freeze(body.data) });
 				} else {
 					try {
-						if (route === "pairing-claim") readPairingClaim(bytes);
-						else readPairingReveal(bytes);
+						if (route === "pairing-claim") PairingClaim.parse(parseStrict(bytes));
+						else PairingReveal.parse(parseStrict(bytes));
 					} catch {
 						return refuse(bodyRefusal(route));
 					}
@@ -610,7 +636,12 @@ export function attachNativeDeviceHttp(
 			}
 			send(response, 200, body);
 		};
-		void handle().catch((error: unknown) => failure(failureCode(error), response));
+		void handle()
+			.finally(() => held?.fill(0))
+			.catch((error: unknown) => {
+				discard(request);
+				failure(failureCode(error), response);
+			});
 	});
 	arm(born + REQUEST_MS);
 	// Only the original accepted TLS connection is composed; there is no listen or bind call.
