@@ -271,6 +271,12 @@ importers:
         specifier: 10.1.4
         version: 10.1.4
     devDependencies:
+      fast-check:
+        specifier: 4.10.2
+        version: 4.10.2
+      postal-mime:
+        specifier: 4.0.8
+        version: 4.0.8
       tsdown:
         specifier: 0.23.1
         version: 0.23.1(typescript@7.0.2)

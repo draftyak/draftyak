@@ -15,6 +15,15 @@ export interface ParsedPart {
 	readonly parts: readonly ParsedPart[];
 }
 
+export interface ParsedMailbox {
+	readonly name: string;
+	readonly address: string;
+}
+
+// A leading U+FEFF is part of the value, so no decoder may take it for a byte order mark.
+const decode = (charset: string, bytes: Buffer): string =>
+	new TextDecoder(charset, { ignoreBOM: true }).decode(bytes);
+
 export function getHeader(
 	part: { headers: readonly ParsedHeader[] },
 	name: string,
@@ -39,16 +48,23 @@ export function parseHeaders(head: string): ParsedHeader[] {
 		});
 }
 
-function rfc2231(value: string): string {
-	const match = /^([^']*)'[^']*'(.*)$/.exec(value);
-	if (match === null) return value;
-	const bytes = Buffer.from(
-		(match[2] ?? "").replace(/%([0-9a-f]{2})/gi, (_, hex: string) =>
-			String.fromCharCode(Number.parseInt(hex, 16)),
-		),
-		"latin1",
-	);
-	return new TextDecoder(match[1] || "utf-8").decode(bytes);
+interface Section {
+	readonly text: string;
+	readonly encoded: boolean;
+}
+
+// RFC 2231 4.1: only a section whose name ends in "*" is percent-encoded, the others are literal.
+function rfc2231(sections: readonly Section[]): string {
+	const first = sections[0]?.encoded ? /^([^']*)'[^']*'(.*)$/.exec(sections[0].text) : null;
+	const bytes = sections.map(({ text, encoded }, index) => {
+		const value = index === 0 && first ? (first[2] ?? "") : text;
+		return encoded
+			? value.replace(/%([0-9a-f]{2})/gi, (_, hex: string) =>
+					String.fromCharCode(Number.parseInt(hex, 16)),
+				)
+			: value;
+	});
+	return decode(first?.[1] || "utf-8", Buffer.from(bytes.join(""), "latin1"));
 }
 
 function splitParameters(value: string): string[] {
@@ -74,7 +90,7 @@ function splitParameters(value: string): string[] {
 export function parseParams(value: string): { type: string; params: Record<string, string> } {
 	const [type = "", ...rest] = splitParameters(value);
 	const params: Record<string, string> = {};
-	const continued: Record<string, string[]> = {};
+	const continued: Record<string, Section[]> = {};
 	for (const item of rest) {
 		const at = item.indexOf("=");
 		if (at === -1) continue;
@@ -85,14 +101,15 @@ export function parseParams(value: string): { type: string; params: Record<strin
 			.replace(/^"(.*)"$/s, "$1")
 			.replace(/\\(.)/g, "$1");
 		const section = /^(.+?)\*(\d+)\*?$/.exec(key);
+		const encoded = key.endsWith("*");
 		if (section) {
 			const sections = continued[section[1] ?? ""] ?? [];
-			sections[Number(section[2])] = text;
+			sections[Number(section[2])] = { text, encoded };
 			continued[section[1] ?? ""] = sections;
-		} else if (key.endsWith("*")) params[key.slice(0, -1)] = rfc2231(text);
+		} else if (encoded) params[key.slice(0, -1)] = rfc2231([{ text, encoded }]);
 		else params[key] = text;
 	}
-	for (const [key, sections] of Object.entries(continued)) params[key] = rfc2231(sections.join(""));
+	for (const [key, sections] of Object.entries(continued)) params[key] = rfc2231(sections);
 	return { type: type.trim().toLowerCase(), params };
 }
 
@@ -138,8 +155,7 @@ export function parseMessage(raw: Buffer): ParsedPart {
 
 // RFC 2047 encoded words, as Gmail shows header values (its own reading, not src/mime.ts's).
 export function decodeHeader(value: string): string {
-	const word = /=\?([^?]+)\?([bq])\?([^?]*)\?=/gi;
-	const joined = value.replace(/(\?=)\s+(?==\?)/g, "$1");
+	const word = /=\?([^?\s]+)\?([bq])\?([^?\s]*)\?=/gi;
 	const chunks: { charset: string; bytes: Buffer }[] = [];
 	let out = "";
 	let last = 0;
@@ -148,7 +164,7 @@ export function decodeHeader(value: string): string {
 		let charset = "";
 		for (const chunk of [...chunks, { charset: "", bytes: Buffer.alloc(0) }]) {
 			if (chunk.charset !== charset && group.length > 0) {
-				out += new TextDecoder(charset).decode(Buffer.concat(group));
+				out += decode(charset, Buffer.concat(group));
 				group = [];
 			}
 			charset = chunk.charset;
@@ -156,10 +172,12 @@ export function decodeHeader(value: string): string {
 		}
 		chunks.length = 0;
 	};
-	for (const match of joined.matchAll(word)) {
-		if (match.index > last) {
+	for (const match of value.matchAll(word)) {
+		const between = value.slice(last, match.index);
+		// White space between two encoded words only separates them.
+		if (between !== "" && (chunks.length === 0 || !/^[ \t]+$/.test(between))) {
 			flush();
-			out += joined.slice(last, match.index);
+			out += between;
 		}
 		const [, charset = "utf-8", kind = "q", text = ""] = match;
 		const bytes =
@@ -170,5 +188,22 @@ export function decodeHeader(value: string): string {
 		last = match.index + match[0].length;
 	}
 	flush();
-	return out + joined.slice(last);
+	return out + value.slice(last);
+}
+
+// An RFC 5322 mailbox-list. A quoted name is literal (RFC 2047 5), and whatever is neither a bare
+// address nor a name in front of one in angle brackets throws.
+export function parseMailboxes(value: string): ParsedMailbox[] {
+	const next =
+		/[ \t]*(?:(?:"((?:[^"\\]|\\.)*)"|([^"<>()[\]:;@\\,.]*))[ \t]*<([^<>\s]+)>|([^<>()[\]:;\\,"@\s]+@[^<>()[\]:;\\,"@\s]+))[ \t]*(,|$)/y;
+	const boxes: ParsedMailbox[] = [];
+	for (let separator: string | undefined = ","; separator === ","; ) {
+		const match = next.exec(value);
+		if (match === null) throw new Error("not a mailbox list");
+		const [, quoted, words = "", angle, bare = ""] = match;
+		const name = quoted?.replace(/\\(.)/g, "$1") ?? decodeHeader(words.trim());
+		boxes.push({ name, address: angle ?? bare });
+		separator = match[5];
+	}
+	return boxes;
 }
