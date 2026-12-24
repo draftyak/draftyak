@@ -145,6 +145,18 @@ describe("native account-fenced mail ingestion", () => {
 		expect(parser.calls).toBe(1);
 	});
 
+	it("marks a mail whose From names more than the one address that can be read", async () => {
+		const f = current();
+		const text = new TextDecoder().decode(mail());
+		const bytes = new TextEncoder().encode(
+			text.replace(/^From: /, 'From: "ceo office"@corp.invalid, '),
+		);
+		const record = await start(f, f.lease(f.message.id), await f.project(bytes));
+		expect(record.mail.from).toEqual([{ address: "dytest-owner@example.invalid" }]);
+		expect(record.mail.auth).toEqual({ dmarc: "none", reason: "ambiguous-from" });
+		expect(f.database.write((scope) => f.parsed.read(scope, f.ref, f.message.id))).toEqual(record);
+	});
+
 	it("assembles independent bounded slices without truncating the raw parse", async () => {
 		const f = current();
 		const bytes = mail("DYTEST ".repeat(12_000));
