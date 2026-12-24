@@ -7,7 +7,7 @@ import {
 } from "@draftyak/plugin-testkit";
 import { aiProviderContract } from "@draftyak/plugin-testkit/contracts/ai-provider";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-
+import { describeFirstFrame } from "../../../packages/sdk/test/entry-first-frame.ts";
 import { plugin, prepareProcessContractFiles } from "./fixtures/process-contract/bundle.ts";
 import { makeProcessContractFixtures } from "./fixtures/process-contract/fixture.ts";
 
@@ -15,6 +15,12 @@ const requestsTo = (upstreams: AiProviderFixtures["upstreams"]): string[] =>
 	upstreams.flatMap(({ recorder }) =>
 		recorder.takeRequests().map(({ method, target }) => `${method} ${target}`),
 	);
+
+const settings = { mode: "api-key", effort: "high" } as const;
+describeFirstFrame(new URL("../src/plugin.ts", import.meta.url), settings, (value) => ({
+	...settings,
+	[value]: true,
+}));
 
 const packed = await prepareProcessContractFiles();
 
@@ -40,7 +46,7 @@ try {
 		}
 		throw new Error("An unbound process plugin was accepted");
 	});
-	const bound = bindProcessPlugin(plugin, packed.source);
+	const bound = bindProcessPlugin(plugin, { ...packed.source, config: settings });
 	const { request } = await makeProcessContractFixtures();
 	const expectedRequests = new Map<string, readonly string[]>([
 		["checkAiProviderSurface", []],
@@ -59,9 +65,17 @@ try {
 		plugin: bound,
 		mode: "process",
 		async fixtures() {
-			const fixtures = await makeProcessContractFixtures();
+			const { responsesHttp, ...fixtures } = await makeProcessContractFixtures();
 			checked.push(fixtures);
-			return fixtures;
+			// The draft's request has to match its binding to the byte, the effort among it.
+			return {
+				...fixtures,
+				responsesHttp: responsesHttp?.map((binding) =>
+					binding.operation === "ai_draft_generate"
+						? { ...binding, effort: settings.effort }
+						: binding,
+				),
+			};
 		},
 	});
 	const origin = "https://api.openai.com" as const;
