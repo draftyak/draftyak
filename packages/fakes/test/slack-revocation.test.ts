@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { Server } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -157,6 +158,7 @@ describe("synthetic Slack fixture-local revocation", () => {
 			const user = companion();
 			const app = companion();
 			const other = companion();
+			user.sendHello = false;
 			if (loopback) await Promise.all([user.start(), app.start()]);
 			const userTicket = await ticket(user);
 			const native = vi
@@ -172,6 +174,18 @@ describe("synthetic Slack fixture-local revocation", () => {
 			const connection = opening(userTicket);
 			await connection.opened;
 			await until(() => user.live().length === 1);
+			const firstFrame = once(connection.socket, "message");
+			const payload = { type: "DYTEST-event" };
+			const envelope = user.deliver(payload);
+			expect(user.stats().pending).toBe(1);
+			const [frame] = await firstFrame;
+			expect(JSON.parse(String(frame))).toMatchObject({
+				envelope_id: envelope.envelopeId,
+				payload,
+			});
+			connection.socket.send(JSON.stringify({ envelope_id: envelope.envelopeId }));
+			await until(() => envelope.acknowledged);
+			expect(user.stats().pending).toBe(0);
 			app.revoke("app");
 			app.revoke("app");
 			expect(await api(app, "apps.connections.open", app.appToken, loopback)).toEqual({

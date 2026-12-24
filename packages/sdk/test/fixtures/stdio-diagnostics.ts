@@ -8,7 +8,7 @@ if (mode === "exit") {
 	process.stderr.write("waiting for startup\n");
 	process.stdin.resume();
 	markStdioFixtureReady();
-} else {
+} else if (mode === "wrong-id" || mode === "incomplete" || mode === "invalid") {
 	process.stdin.once("data", () => {
 		if (mode === "wrong-id") process.stdout.write('{"id":99,"result":{}}\n');
 		else if (mode === "incomplete") process.stdout.write('{"id":1,"result":{}}\n');
@@ -18,4 +18,7 @@ if (mode === "exit") {
 			});
 		}
 	});
+} else {
+	process.stderr.write("Unknown stdio diagnostic fixture mode\n");
+	process.exitCode = 2;
 }

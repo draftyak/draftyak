@@ -78,6 +78,7 @@ export function createHelloState(options: {
 	};
 
 	for (const { id, name, messages = [] } of options.seed) {
+		if (conversations.has(id)) throw new RangeError(`the seed repeats conversation ${id}`);
 		conversations.set(id, { name, messages: [] });
 		for (const message of messages) addMessage(id, message);
 	}

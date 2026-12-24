@@ -7,6 +7,10 @@ import { canonicalize, parseStrict } from "@draftyak/protocol/jcs";
 
 const artifact = new URL("../openapi.json", import.meta.url);
 const entities = new URL("../../../spec/schemas/entities-v1.schema.json", import.meta.url);
+const summaries = new URL(
+	"../../../spec/schemas/scheduled-summary-v1.schema.json",
+	import.meta.url,
+);
 const OWNER_SETTINGS = "draftyak.entities.OwnerSettings";
 const DEPENDENCIES = [
 	"draftyak.tool-v1.IanaZone",
@@ -78,6 +82,73 @@ function accountSchemas(): Readonly<Record<string, Readonly<Record<string, unkno
 	};
 }
 
+const SCHEDULED_ITEM = "draftyak.scheduled-summary.ScheduledItem";
+const SCHEDULING_STATUS = "draftyak.hub-runtime.SchedulingStatus";
+const ZONE = "draftyak.tool-v1.IanaZone";
+const OUTBOX_ITEM = "draftyak.entities.OutboxItem";
+const OUTBOX_STATE = "draftyak.entities.OutboxState";
+const STATE_REASON = "draftyak.entities.StateReason";
+const PROPOSED_BY = "draftyak.entities.ProposedBy";
+
+function schedulingSchemas(): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
+	const entity = object(object(parseStrict(readFileSync(entities))).$defs);
+	const summary = object(object(parseStrict(readFileSync(summaries))).$defs);
+	const id = object(object(object(entity["draftyak.entities.ChatAccount"]).properties).id);
+	const instant = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
+	const closed = (properties: Record<string, unknown>) => ({
+		type: "object",
+		properties,
+		required: Object.keys(properties),
+		additionalProperties: false,
+	});
+	const nullable = (schema: unknown) => ({ anyOf: [schema, { type: "null" }] });
+	const use = (name: string) => ({ $ref: `#/$defs/${name}` });
+	const definitions = (source: Record<string, unknown>, names: readonly string[]) =>
+		Object.fromEntries(names.map((name) => [name, object(source[name])]));
+	return {
+		"draftyak.native.SchedulingNotice": closed({ acknowledgedAt: nullable(instant) }),
+		"draftyak.native.OutboxCancelResult": {
+			...closed({
+				outboxId: id,
+				outcome: { type: "string", enum: ["cancelled", "unchanged"] },
+				state: use(OUTBOX_STATE),
+				stateReason: nullable(use(STATE_REASON)),
+			}),
+			$defs: definitions(entity, [OUTBOX_STATE, STATE_REASON]),
+		},
+		"draftyak.native.ScheduledSendPage": {
+			...closed({
+				scheduling: use(SCHEDULING_STATUS),
+				holdsKnown: { type: "boolean" },
+				sends: {
+					type: "array",
+					maxItems: 50,
+					items: closed({
+						item: use(OUTBOX_ITEM),
+						summary: use(SCHEDULED_ITEM),
+						inConversation: { type: "boolean" },
+						accountMode: { type: "string", enum: ["full", "read_only"] },
+						hold: nullable(
+							closed({
+								kind: {
+									type: "string",
+									enum: ["skew", "clock", "read", "account", "preflight", "data"],
+								},
+								since: instant,
+							}),
+						),
+					}),
+				},
+				nextId: nullable(id),
+			}),
+			$defs: {
+				...definitions(entity, [OUTBOX_ITEM, PROPOSED_BY, STATE_REASON]),
+				...definitions(summary, [SCHEDULING_STATUS, SCHEDULED_ITEM, ZONE]),
+			},
+		},
+	};
+}
+
 function formatDocument(document: unknown): Uint8Array {
 	const manifestFile = createRequire(import.meta.url).resolve("@biomejs/biome/package.json");
 	const manifest = object(JSON.parse(readFileSync(manifestFile, "utf8")));
@@ -121,11 +192,10 @@ export async function nativeApiOpenApiBytes(): Promise<Uint8Array> {
 		import("../src/api/openapi.ts"),
 		import("../src/api/router.ts"),
 	]);
-	const document = buildNativeApiOpenApi(
-		NATIVE_API_ROUTE_DESCRIPTORS,
-		ownerSettingsSchema(),
-		accountSchemas(),
-	);
+	const document = buildNativeApiOpenApi(NATIVE_API_ROUTE_DESCRIPTORS, ownerSettingsSchema(), {
+		...accountSchemas(),
+		...schedulingSchemas(),
+	});
 	const sorted = JSON.parse(canonicalize(document));
 	return formatDocument(sorted);
 }

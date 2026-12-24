@@ -78,11 +78,11 @@ export async function formatClientTypes(raw: string): Promise<string> {
 		if (
 			typeof raw !== "string" ||
 			raw.length > MAX_BYTES ||
-			Buffer.byteLength(raw, "utf8") > MAX_BYTES
+			Buffer.byteLength(raw, "utf8") > MAX_BYTES ||
+			!raw.isWellFormed()
 		)
 			fail();
 		const input = Buffer.from(raw, "utf8");
-		if (input.toString("utf8") !== raw) fail();
 		const bin = await biomeBin();
 		const output = Buffer.alloc(MAX_BYTES);
 		const child = spawn(bin, ["format", "--stdin-file-path", GENERATED, "--config-path", ROOT], {

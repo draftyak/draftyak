@@ -1,4 +1,5 @@
 .conversation-view {
+	container: conversation-view / inline-size;
 	min-inline-size: 0;
 	overflow-wrap: anywhere;
 }
@@ -45,4 +46,15 @@
 	min-inline-size: 0;
 	margin: 0;
 	white-space: pre-wrap;
+}
+
+@container conversation-view (max-width: 22rem) {
+	.conversation-view__metadata {
+		grid-template-columns: minmax(0, 1fr);
+		row-gap: 0.25rem;
+	}
+
+	.conversation-view__metadata > dd:not(:last-child) {
+		margin-block-end: 0.5rem;
+	}
 }

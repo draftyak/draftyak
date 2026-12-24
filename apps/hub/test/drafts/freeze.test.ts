@@ -369,12 +369,12 @@ describe("native frozen revision data proofs", () => {
 		f.services.push(revisions);
 		const first = f.store.write((tx) => f.freeze.proofInTransaction(tx, bound, snapshot.outbox)),
 			second = store.write((tx) => freeze.proofInTransaction(tx, bound, snapshot.outbox));
-		const results = await Promise.allSettled([
-			Promise.resolve().then(() => f.store.write((tx) => f.freeze.consumeInTransaction(tx, first))),
-			Promise.resolve().then(() => store.write((tx) => freeze.consumeInTransaction(tx, second))),
-		]);
-		expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
-		expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+		expect(f.store.write((tx) => f.freeze.consumeInTransaction(tx, first)).outboxId).toBe(
+			snapshot.outbox,
+		);
+		expect(() => store.write((tx) => freeze.consumeInTransaction(tx, second))).toThrow(
+			"Draft revision unavailable",
+		);
 		expect(
 			f.store.read((db) =>
 				db.all("SELECT 1 FROM audit_events WHERE action='draft.freeze_consumed'"),

@@ -10,6 +10,13 @@ const usage = [
 	"       pnpm adr --report    print the M0 gate's spike table (m0-gate.md §1)",
 ].join("\n");
 
+// Exit code 2, like a usage error: 1 means the ADRs were checked and have problems.
+function reportIoFailure(error: unknown, message: string): 2 {
+	if (!(error instanceof Error) || !("syscall" in error)) throw error;
+	console.error(`adr: ${message}: ${error.message}`);
+	return 2;
+}
+
 export function main(argv: readonly string[], root: string): number {
 	let options: { index?: boolean; report?: boolean; help?: boolean };
 	try {
@@ -34,7 +41,13 @@ export function main(argv: readonly string[], root: string): number {
 		console.error(`adr: --index and --report can't be combined\n${usage}`);
 		return 2;
 	}
-	const { adrs, problems } = check(root);
+	let result: ReturnType<typeof check>;
+	try {
+		result = check(root);
+	} catch (error) {
+		return reportIoFailure(error, "could not read docs/adr");
+	}
+	const { adrs, problems } = result;
 	const count = problems.length;
 	const summary = `${adrs.length} ADR${adrs.length === 1 ? "" : "s"}, ${count} problem${count === 1 ? "" : "s"}`;
 	if (count > 0) {
@@ -47,7 +60,12 @@ export function main(argv: readonly string[], root: string): number {
 		return 0;
 	}
 	if (options.index) {
-		writeFileSync(path.join(root, "docs", "adr", "README.md"), renderIndex(adrs));
+		const index = renderIndex(adrs);
+		try {
+			writeFileSync(path.join(root, "docs", "adr", "README.md"), index);
+		} catch (error) {
+			return reportIoFailure(error, "could not write docs/adr/README.md");
+		}
 		console.log("adr: wrote docs/adr/README.md");
 	}
 	console.log(summary);

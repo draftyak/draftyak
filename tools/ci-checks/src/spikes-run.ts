@@ -709,13 +709,21 @@ function readArtifact(dir: string, job: Entry, problems: string[]): Incoming[] {
 // Jobs that wrote different files under one name keep each as <name>.<runner>.json.
 export function resolveConflicts(incoming: readonly Incoming[]): Map<string, Buffer> {
 	const files = new Map<string, Buffer>();
+	const outputs = new Set<string>();
+	const add = (target: string, bytes: Buffer): void => {
+		if (outputs.has(target.toLowerCase())) {
+			throw new Error(`Evidence files share output path ${target}`);
+		}
+		outputs.add(target.toLowerCase());
+		files.set(target, bytes);
+	};
 	for (const [target, versions] of Map.groupBy(incoming, (file) => file.target)) {
 		const [first] = versions;
 		if (first && versions.every((version) => version.bytes.equals(first.bytes))) {
-			files.set(target, first.bytes);
+			add(target, first.bytes);
 		} else {
 			for (const version of versions) {
-				files.set(target.replace(/\.json$/, `.${version.os}.json`), version.bytes);
+				add(target.replace(/\.json$/, `.${version.os}.json`), version.bytes);
 			}
 		}
 	}
@@ -740,7 +748,7 @@ function applyEvidence(
 	const uncommitted = new Set(
 		ok(status, "git status")
 			.split("\0")
-			.map((line) => line.slice(3)),
+			.map((line) => line.slice(3).toLowerCase()),
 	);
 	const [before, after] = ["working-tree", `run-${runId}`];
 	const changed: string[] = [];
@@ -764,7 +772,7 @@ function applyEvidence(
 	const kept = path.join(".cache", "spikes-run", runId, "replaced");
 	for (const target of changed) {
 		const file = path.join(root, target);
-		if (uncommitted.has(target) && existsSync(file)) {
+		if (uncommitted.has(target.toLowerCase()) && existsSync(file)) {
 			put(path.join(root, kept, target), readFileSync(file));
 			log(`spikes-run: kept your uncommitted ${target} in ${kept.split(path.sep).join("/")}/`);
 		}

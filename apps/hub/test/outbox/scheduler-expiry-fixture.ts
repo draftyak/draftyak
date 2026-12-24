@@ -32,7 +32,7 @@ export interface ExpiryFixture {
 	readonly challenges: ChallengeService;
 	readonly target: NativeOutboxProposals;
 	readonly revisions: NativeDraftRevisions;
-	approve(kind?: "now" | "at"): Promise<ProposalCandidate>;
+	approve(kind?: "now" | "at", channel?: "email" | "chat"): Promise<ProposalCandidate>;
 	read(outboxId: string): NativeProposalRecord | undefined;
 	reopen(): Promise<void>;
 	close(): Promise<void>;
@@ -45,14 +45,18 @@ export async function expiryFixture(options: ProposalFixtureOptions = {}): Promi
 	for (const name of ["challenges", "verifier"])
 		if (Object.hasOwn(options.extraMigrations ?? {}, name))
 			throw new Error("Expiry fixture migration collision");
-	const base = await fixture({
-		...options,
-		extraMigrations: {
-			...options.extraMigrations,
-			challenges: CHALLENGE_MIGRATIONS,
-			verifier: APPROVAL_MIGRATIONS,
-		},
-	});
+	const base = await fixture(
+		options.host
+			? options
+			: {
+					...options,
+					extraMigrations: {
+						...options.extraMigrations,
+						challenges: CHALLENGE_MIGRATIONS,
+						verifier: APPROVAL_MIGRATIONS,
+					},
+				},
+	);
 	const f = base.native;
 	let verifier: SendApprovalVerifier | undefined;
 	let challenges: ChallengeService | undefined;
@@ -93,10 +97,11 @@ export async function expiryFixture(options: ProposalFixtureOptions = {}): Promi
 		get revisions() {
 			return revisions;
 		},
-		async approve(kind = "now") {
+		async approve(kind = "now", channel = "email") {
 			if (closed || retired || reopened) throw new Error("Expiry fixture cannot approve");
 			const notBefore = Math.ceil((base.time.wall + 120_000) / 60_000) * 60_000;
 			const proposal = base.proposal({
+				channel,
 				schedule:
 					kind === "now"
 						? { kind: "now" }
@@ -129,7 +134,8 @@ export async function expiryFixture(options: ProposalFixtureOptions = {}): Promi
 		},
 		read,
 		async reopen() {
-			if (closed || retired || reopened) throw new Error("Expiry fixture cannot reopen");
+			if (closed || retired || reopened || options.host)
+				throw new Error("Expiry fixture cannot reopen");
 			// Keep the original MasterKey alive; base.close is terminal and is not a reopen primitive.
 			try {
 				approvalChallenges.lock();

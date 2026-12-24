@@ -55,7 +55,7 @@ describe("synthetic child framing adapter", () => {
 				clearTimeout(timer);
 				reject(error);
 			});
-			child.once("exit", (code) => {
+			child.once("close", (code) => {
 				clearTimeout(timer);
 				resolve(code);
 			});

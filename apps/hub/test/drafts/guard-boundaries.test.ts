@@ -123,6 +123,32 @@ describe("independent native revision guard boundaries", () => {
 		},
 	);
 
+	it.each(["revision", "lock"] as const)(
+		"refuses a stale %s compare-and-swap when preparing a new lock",
+		async (field) => {
+			const f = await fixture();
+			const input = f.make();
+			const bound = f.bind(input);
+			const snapshot = f.snapshot(f.create(input));
+			if (field === "lock")
+				f.store.write((tx) => f.freeze.freezeInTransaction(tx, bound, 1, snapshot));
+			const original = f.revisions.current(bound);
+			const before = rows(f);
+			const prepare = (expectedRev: number) =>
+				f.store.write((tx) =>
+					f.revisions.prepareLockInTransaction(tx, bound, expectedRev, null, newId()),
+				);
+			expect(() => prepare(field === "revision" ? 2 : 1)).toThrow("Draft revision unavailable");
+			expect(rows(f)).toEqual(before);
+			expect(f.revisions.current(bound)).toEqual(original);
+			if (field === "revision") expect(prepare(1)).toBeDefined();
+			else
+				expect(
+					f.store.write((tx) => f.freeze.proofInTransaction(tx, bound, snapshot.outbox)),
+				).toBeDefined();
+		},
+	);
+
 	it("binds a changed schedule while holding every other snapshot byte fixed", async () => {
 		const f = await fixture();
 		const input = f.make();

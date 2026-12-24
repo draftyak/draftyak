@@ -22,10 +22,13 @@ export function snapshotArgv(raw: unknown): readonly string[] {
 		const member = Object.getOwnPropertyDescriptor(raw, String(index));
 		if (!member || !("value" in member) || typeof member.value !== "string") throw new CliRefusal();
 		const value: string = member.value;
-		if (!value.isWellFormed() || value.includes("\0")) throw new CliRefusal();
+		const remaining = Math.min(ARGV_LIMITS.argumentBytes, ARGV_LIMITS.totalBytes - total);
+		// UTF-8 encoding cannot use fewer bytes than the string's UTF-16 length.
+		if (value.length > remaining || !value.isWellFormed() || value.includes("\0"))
+			throw new CliRefusal();
 		const bytes = Buffer.byteLength(value, "utf8");
+		if (bytes > remaining) throw new CliRefusal();
 		total += bytes;
-		if (bytes > ARGV_LIMITS.argumentBytes || total > ARGV_LIMITS.totalBytes) throw new CliRefusal();
 		result.push(value);
 	}
 	return Object.freeze(result);

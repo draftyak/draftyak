@@ -85,14 +85,34 @@ async function connected(fake: SlackSocketFake) {
 	if (fake.sendHello) await until(() => value.frames.length > 0);
 	return value;
 }
-afterEach(async () => {
-	for (const client of clients.splice(0)) client.terminate();
-	await Promise.all(fakes.splice(0).map((fake) => fake.close()));
-	if (vi.isFakeTimers()) {
-		vi.clearAllTimers();
-		vi.useRealTimers();
+async function cleanUp() {
+	try {
+		for (const client of clients.splice(0)) client.terminate();
+		const closures = await Promise.allSettled(fakes.splice(0).map(async (fake) => fake.close()));
+		const failed = closures.find((result) => result.status === "rejected");
+		if (failed) throw failed.reason;
+	} finally {
+		if (vi.isFakeTimers()) {
+			vi.clearAllTimers();
+			vi.useRealTimers();
+		}
+		vi.restoreAllMocks();
 	}
-	vi.restoreAllMocks();
+}
+afterEach(cleanUp);
+
+it("closes every fixture before restoring clocks and reporting a failed close", async () => {
+	const failure = new Error("DYTEST close failed");
+	const fakedAtLastClose: boolean[] = [];
+	vi.spyOn(fixture(), "close").mockRejectedValue(failure);
+	vi.spyOn(fixture(), "close").mockImplementation(async () => {
+		await delay(5);
+		fakedAtLastClose.push(vi.isFakeTimers());
+	});
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	await expect(cleanUp()).rejects.toBe(failure);
+	expect(fakedAtLastClose).toEqual([true]);
+	expect(vi.isFakeTimers()).toBe(false);
 });
 
 describe("synthetic Slack auth and private Socket Mode companion", () => {

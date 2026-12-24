@@ -10,8 +10,17 @@ import type { HubMode } from "@draftyak/protocol/hub-runtime";
 import { Authorizer, type RouteGrant } from "../../authz/authorizer.ts";
 import { AuthzError } from "../../authz/errors.ts";
 import { type NativeDevicePeer, NativeDeviceTls } from "../../authz/native-peer.ts";
+import {
+	createDeviceConnections,
+	type DeviceConnections,
+} from "../../identity/device-events/connections.ts";
+import {
+	type EventRetention,
+	startEventRetention,
+} from "../../identity/device-events/retention.ts";
+import { createDeviceRouteGate, type DeviceRouteGate } from "../../identity/device-routes/gate.ts";
 import type { DeviceGrant } from "../../identity/devices.ts";
-import { DevicePairingAuthority, DevicePairingRefusal } from "../../identity/devices-pairing.ts";
+import { DevicePairingAuthority } from "../../identity/devices-pairing.ts";
 import { MasterKey } from "../../kernel/master-key.ts";
 import {
 	createNativeRuntimeState,
@@ -24,6 +33,8 @@ import {
 	nativePairingWindows,
 	openHubSession,
 } from "../../lifecycle/session.ts";
+import type { NativeHttpOperation, NativeHttpResponse } from "../native-http.ts";
+import { createNativeApiRouter, type NativeApiRouter } from "../router.ts";
 import { createNativeEventWebSocket, type NativeEventWebSocket } from "./events-websocket.ts";
 import {
 	captureNativeOutboxFooterPolicy,
@@ -31,10 +42,13 @@ import {
 	type NativeOutboxFooterPolicy,
 	type NativeOutboxReadContext,
 } from "./outbox-context.ts";
+import { namesDeviceListener } from "./pairing-gate.ts";
+import { openPairingListeners, type PairingListeners } from "./pairing-listeners.ts";
 import {
 	attachNativeDeviceHttp,
 	type NativeDeviceRequest,
 	type NativeDeviceRouteResult,
+	nativeDeviceStatusRoute,
 } from "./routes.ts";
 
 /** Captured native startup DATA; requests cannot select the upstream mode. */
@@ -65,6 +79,16 @@ export interface NativeDeviceContext {
 	close(): Promise<void>;
 }
 
+export interface NativeDeviceMountedRegistration {
+	readonly status: typeof nativeDeviceStatusRoute;
+	readonly eventsUpgrade: boolean;
+}
+
+export interface NativeDeviceApiContext extends NativeDeviceContext {
+	/** Reports the live listener's selected bindings. Peer access uses requirePeerRoute. */
+	mountedRegistration(): NativeDeviceMountedRegistration;
+}
+
 export type NativeDeviceContextErrorCode =
 	| "CONTEXT_OPTIONS"
 	| "CONTEXT_UNAVAILABLE"
@@ -86,11 +110,17 @@ interface Owner {
 	phase: "opening" | "open" | "closing" | "closed";
 	session?: HubSession;
 	authorizer?: Authorizer;
+	gate?: DeviceRouteGate;
+	/** After committing a revocation, call `recheck` to end that device's connections at once. */
+	connections?: DeviceConnections;
+	retention?: EventRetention;
 	listener?: NativeDeviceTls;
+	pairingListeners?: PairingListeners;
 	endpoint?: NativeDeviceEndpoint;
 	sidecar?: DevicePairingAuthority;
 	outbox?: NativeOutboxReadContext;
 	runtime?: NativeRuntimeState;
+	api?: NativeApiRouter;
 	events?: NativeEventWebSocket;
 	eventsClosed: boolean;
 	listenerClose?: Promise<void>;
@@ -103,7 +133,7 @@ interface Owner {
 interface NativeApiStartup {
 	readonly masterKey: MasterKey | undefined;
 	readonly secret: Uint8Array | undefined;
-	readonly runtimeMode: HubMode | undefined;
+	readonly config: NativeDeviceApiConfig;
 }
 
 const failedOpens = new WeakMap<object, Owner>();
@@ -135,6 +165,8 @@ function closeOwner(owner: Owner): Promise<void> {
 	const { promise, resolve, reject } = Promise.withResolvers<void>();
 	owner.closing = promise;
 	const run = async (): Promise<void> => {
+		owner.retention?.close();
+		owner.connections?.close();
 		if (owner.events && !owner.eventsClosed) {
 			await owner.events.close();
 			owner.eventsClosed = true;
@@ -142,6 +174,7 @@ function closeOwner(owner: Owner): Promise<void> {
 		if (owner.sidecar) closeSidecar.call(owner.sidecar);
 		owner.outbox?.close();
 		if (owner.runtime) await owner.runtime.close();
+		await owner.pairingListeners?.close();
 		if (owner.listener && !owner.listenerClosed) {
 			// The listener caches its first close. Its rejection cannot be retried as progress.
 			owner.listenerClose ??= closeListener.call(owner.listener);
@@ -293,6 +326,11 @@ function dispatch(
 	const pending = Promise.resolve().then(async () => {
 		const { session, authorizer } = admitted(owner);
 		if (request.route === "bootstrap") return bootstrap(owner, peer, config, request.body);
+		if (request.route === "scheduling") {
+			const result = (owner.runtime ?? unavailable()).status(peer);
+			admitted(owner);
+			return result;
+		}
 		if (request.route === "scheduling-outbox") {
 			const result = (owner.outbox ?? unavailable()).summary(peer);
 			admitted(owner);
@@ -322,10 +360,10 @@ function dispatch(
 		}
 		if (
 			(request.route === "pairing-claim" || request.route === "pairing-reveal") &&
+			owner.sidecar &&
 			!session.devices.currentState().bootstrapDone
 		) {
 			const authority = owner.sidecar;
-			if (!authority) throw new DevicePairingRefusal("PAIR_WINDOW_CLOSED");
 			const result = session.store.write((tx) => {
 				admitted(owner);
 				if (request.route === "pairing-claim") return authority.claim(tx, peer, request.body);
@@ -340,8 +378,11 @@ function dispatch(
 		const pairing = await nativePairingWindows(session);
 		admitted(owner);
 		let result: NativeDeviceRouteResult;
-		if (request.route === "pairing-window") result = await pairing.open(peer, request.body);
-		else if (request.route === "pairing-claim") result = pairing.claim(peer, request.body);
+		if (request.route === "pairing-window") {
+			await owner.pairingListeners?.settle();
+			admitted(owner);
+			result = await pairing.open(peer, request.body);
+		} else if (request.route === "pairing-claim") result = pairing.claim(peer, request.body);
 		else if (request.route === "pairing-reveal") {
 			pairing.reveal(peer, request.body);
 			result = undefined;
@@ -357,14 +398,47 @@ function dispatch(
 	return pending;
 }
 
+/** Answers a product route inside one admitted turn; nothing runs once its deadline has passed. */
+function dispatchApi(
+	owner: Owner,
+	peer: NativeDevicePeer,
+	request: NativeHttpOperation,
+	publish: (response: NativeHttpResponse) => void,
+	deadline: number,
+): Promise<void> {
+	admitted(owner);
+	const pending = Promise.resolve().then(() => {
+		admitted(owner);
+		if (performance.now() >= deadline) return unavailable();
+		const api = owner.api ?? unavailable();
+		publish(api.dispatch(peer, request.method, request.path, request.body));
+	});
+	owner.pending.add(pending);
+	void pending.then(
+		() => owner.pending.delete(pending),
+		() => owner.pending.delete(pending),
+	);
+	return pending;
+}
+
+type NativeDeviceOnPeer = (
+	peer: NativeDevicePeer,
+	socket: TLSSocket,
+	context: NativeDeviceContext,
+) => void;
+
+function openContext(
+	options: HubSessionOptions,
+	onPeer: NativeDeviceOnPeer,
+): Promise<NativeDeviceContext>;
+function openContext(
+	options: HubSessionOptions,
+	onPeer: undefined,
+	startup: NativeApiStartup,
+): Promise<NativeDeviceApiContext>;
 async function openContext(
 	options: HubSessionOptions,
-	onPeer: (
-		peer: NativeDevicePeer,
-		socket: TLSSocket,
-		context: NativeDeviceContext,
-		owner: Owner,
-	) => void,
+	onPeer: NativeDeviceOnPeer | undefined,
 	startup?: NativeApiStartup,
 ): Promise<NativeDeviceContext> {
 	const owner: Owner = {
@@ -382,10 +456,15 @@ async function openContext(
 		if (startup) {
 			try {
 				if (!startup.masterKey) throw new NativeDeviceContextError("CONTEXT_OPTIONS");
-				owner.events = createNativeEventWebSocket(session);
-				if (startup.runtimeMode !== undefined)
-					owner.runtime = createNativeRuntimeState(session, startup.runtimeMode);
+				owner.gate = createDeviceRouteGate(session);
+				const events = createNativeEventWebSocket(session);
+				owner.events = events;
+				owner.connections = createDeviceConnections(session, events.end);
+				owner.retention = startEventRetention(session);
+				if (startup.config.runtimeMode !== undefined)
+					owner.runtime = createNativeRuntimeState(session, startup.config.runtimeMode);
 				owner.outbox = createNativeOutboxReadContext(session, startup.masterKey, owner.runtime);
+				owner.api = createNativeApiRouter(session);
 				if (startup.secret && !session.devices.currentState().bootstrapDone) {
 					owner.sidecar = new DevicePairingAuthority(
 						session.devices,
@@ -398,7 +477,12 @@ async function openContext(
 				if (startup.secret) fillSecret.call(startup.secret, 0);
 			}
 		}
-		const context: NativeDeviceContext = Object.freeze({
+		const api = startup && {
+			config: startup.config,
+			events: owner.events ?? unavailable(),
+			registration: Object.freeze({ status: nativeDeviceStatusRoute, eventsUpgrade: true }),
+		};
+		const context = Object.freeze({
 			get endpoint(): NativeDeviceEndpoint {
 				admitted(owner);
 				return owner.endpoint ?? unavailable();
@@ -430,18 +514,47 @@ async function openContext(
 				return result;
 			},
 			close: () => closeOwner(owner),
+			...(api && {
+				mountedRegistration(): NativeDeviceMountedRegistration {
+					admitted(owner);
+					return api.registration;
+				},
+			}),
 		});
-		owner.listener = new NativeDeviceTls(session.devices, session.identity, (peer, socket) => {
+		const accept = (peer: NativeDevicePeer, socket: TLSSocket): void => {
 			try {
 				admitted(owner);
-				const returned = onPeer(peer, socket, context, owner);
+				if (api) {
+					(owner.connections ?? unavailable()).track(peer, socket);
+					attachNativeDeviceHttp(
+						socket,
+						(request) => dispatch(owner, peer, api.config, request),
+						(request, upgradeSocket, head) => {
+							admitted(owner);
+							if (upgradeSocket !== socket || request.socket !== socket) return unavailable();
+							api.events.upgrade(peer, request, upgradeSocket, head);
+						},
+						(method, target) => (owner.gate ?? unavailable())(peer, method, target),
+						(operation, publish, deadline) =>
+							dispatchApi(owner, peer, operation, publish, deadline),
+						(host) => namesDeviceListener(session, peer, host),
+					);
+					return;
+				}
+				const returned = onPeer?.(peer, socket, context);
 				void Promise.resolve(returned).catch(() => socket.destroy());
 			} catch {
 				socket.destroy();
 			}
-		});
+		};
+		owner.listener = new NativeDeviceTls(session.devices, session.identity, accept);
 		const port = await owner.listener.listen();
 		assertHubSessionAdmission(session);
+		if (startup) {
+			owner.pairingListeners = openPairingListeners(session, accept);
+			await owner.pairingListeners.settle();
+			assertHubSessionAdmission(session);
+		}
 		owner.endpoint = Object.freeze({ address: "127.0.0.1", port, hid: session.identity.hid });
 		owner.phase = "open";
 		return context;
@@ -461,11 +574,11 @@ async function openContext(
 /** Opens a new original session; no caller-provided session or listener is adopted. */
 export function openNativeDeviceContext(
 	options: HubSessionOptions,
-	onPeer: (peer: NativeDevicePeer, socket: TLSSocket, context: NativeDeviceContext) => void,
+	onPeer: NativeDeviceOnPeer,
 ): Promise<NativeDeviceContext> {
 	if (typeof onPeer !== "function" || types.isProxy(onPeer))
 		return Promise.reject(new NativeDeviceContextError("CONTEXT_OPTIONS"));
-	return openContext(options, (peer, socket, context) => onPeer(peer, socket, context));
+	return openContext(options, onPeer);
 }
 
 /** Mounts the bounded native HTTP routes on the original listener's real TLS connections. */
@@ -473,31 +586,16 @@ export async function openNativeDeviceApi(
 	options: HubSessionOptions,
 	config: NativeDeviceApiConfig,
 	bootstrapSecret?: Uint8Array,
-): Promise<NativeDeviceContext> {
+): Promise<NativeDeviceApiContext> {
 	const secret = takeBootstrapSecret(bootstrapSecret);
 	try {
 		const captured = startupConfig(config);
 		const startup = {
 			masterKey: startupMasterKey(options),
 			secret,
-			runtimeMode: captured.runtimeMode,
+			config: captured,
 		};
-		return await openContext(
-			options,
-			(peer, socket, _context, owner) => {
-				attachNativeDeviceHttp(
-					socket,
-					(request) => dispatch(owner, peer, captured, request),
-					(request, upgradeSocket, head) => {
-						admitted(owner);
-						if (upgradeSocket !== socket || request.socket !== socket) return unavailable();
-						const events = owner.events ?? unavailable();
-						events.upgrade(peer, request, upgradeSocket, head);
-					},
-				);
-			},
-			startup,
-		);
+		return await openContext(options, undefined, startup);
 	} finally {
 		if (secret) fillSecret.call(secret, 0);
 	}
