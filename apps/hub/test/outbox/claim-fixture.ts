@@ -203,11 +203,12 @@ export function manySends(
 	f: Fixture,
 	count: number,
 	options: Parameters<Propose>[1] = {},
-): { accountId: string; ids: string[] } {
+): { accountId: string; ids: string[]; providers: NativeProposalProviders } {
 	const { accountId, inputs, providers } = manyDrafts(f, count, options),
 		target = f.replaceTarget(providers);
 	return {
 		accountId,
+		providers,
 		ids: target.write((_tx, scope) =>
 			inputs.map((input) => target.proposeInTransaction(scope, f.device.peer, input).id),
 		),

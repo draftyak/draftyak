@@ -14,11 +14,13 @@ const OVERDUE = `state='PENDING_APPROVAL' AND CASE
 /**
  * Proposals that nobody approved in time by the caller's clock, page by page like the missed sends.
  * An id is only a hint: expireNativeOutboxPending checks its item again, by the target's own clock.
+ * The same pass can look for others that end now: `others` is fixed SQL of another module.
  */
 export function readPendingExpiryPage(
 	target: unknown,
 	now: number,
 	after: string | null = null,
+	others = "0",
 ): ExpiryCandidatePage {
 	let wall: number;
 	try {
@@ -26,5 +28,5 @@ export function readPendingExpiryPage(
 	} catch {
 		throw new SchedulerError("INVALID_INPUT");
 	}
-	return readOutboxCandidatePage(target, after, OVERDUE, [wall]);
+	return readOutboxCandidatePage(target, after, `((${OVERDUE}) OR (${others}))`, [wall]);
 }
