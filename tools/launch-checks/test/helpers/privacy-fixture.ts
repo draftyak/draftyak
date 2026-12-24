@@ -2,6 +2,7 @@ import {
 	createRecorder,
 	type Destination,
 	type ObserverDescriptor,
+	type RecorderResult,
 } from "@draftyak/egress-recorder";
 import { type PrivacyCapture, privacyFamilies, privacyTriggers } from "../../src/privacy.ts";
 
@@ -24,14 +25,10 @@ export const policy: string = [
 	"",
 ].join("\n");
 
-/** Each trigger with an address of its own per family, all of them called by the hub. */
-export const expected: readonly { readonly trigger: string; readonly destination: Destination }[] =
-	privacyFamilies.flatMap(({ triggers }, index) =>
-		triggers.map((trigger) => ({
-			trigger,
-			destination: { host: `${trigger}-${index}.example`, port: 443, transport: "tcp" },
-		})),
-	);
+/** The table's row of a trigger in one family: the hub calls the first address allowed there. */
+export function rowOf(trigger: string, index: number): string {
+	return `| ${trigger} | hub | ${privacyFamilies[index]?.addresses[0]} | ${familyName(index)} |`;
+}
 
 export const table: string = [
 	"# Destinations",
@@ -39,10 +36,7 @@ export const table: string = [
 	"| Trigger | Caller | Host | Port | Transport | PRIVACY family |",
 	"|---|---|---|---|---|---|",
 	...privacyFamilies.flatMap(({ triggers }, index) =>
-		triggers.map(
-			(trigger) =>
-				`| ${trigger} | hub | ${trigger}-${index}.example | 443 | tcp | ${familyName(index)} |`,
-		),
+		triggers.map((trigger) => rowOf(trigger, index)),
 	),
 	"",
 	"Text below the table.",
@@ -58,13 +52,16 @@ export function observerFor(caller: string): ObserverDescriptor {
 
 const canary = Buffer.from("fixture canary");
 
-/** Records the attempts with synthetic steps, one observer per caller, each with a clean canary. */
+/** Records the attempts with synthetic steps and watches every caller that the trigger needs. */
 export async function record(
 	trigger: string,
 	attempts: readonly Attempt[],
 	payload = "nothing planted",
 ): Promise<PrivacyCapture> {
-	const callers = [...new Set(["hub", ...attempts.map(({ caller }) => caller)])];
+	const plugins = privacyFamilies.flatMap((family) =>
+		family.triggers.includes(trigger) ? family.plugins : [],
+	);
+	const callers = [...new Set(["hub", ...plugins, ...attempts.map(({ caller }) => caller)])];
 	const observers = callers.map(observerFor);
 	const recorder = createRecorder({ profile: "test", observers });
 	for (const [index, caller] of callers.entries()) {
@@ -85,9 +82,27 @@ export async function record(
 
 /** What a perfect run of one trigger attempts. */
 export function attemptsOf(trigger: string): Attempt[] {
-	return expected
-		.filter((entry) => entry.trigger === trigger)
-		.map(({ destination }) => ({ caller: "hub", destination }));
+	return privacyFamilies
+		.filter(({ triggers }) => triggers.includes(trigger))
+		.map(({ addresses }) => {
+			const [host = "", port] = addresses[0]?.split(" | ") ?? [];
+			return { caller: "hub", destination: { host, port: Number(port), transport: "tcp" } };
+		});
+}
+
+/** The same run, if nobody had watched one of its callers. */
+export function without(capture: PrivacyCapture, caller: string): PrivacyCapture {
+	const { id } = observerFor(caller);
+	const { observers, attempts, ...rest }: RecorderResult = JSON.parse(capture.result);
+	return {
+		...capture,
+		observers: capture.observers.filter((entry) => entry.id !== id),
+		result: JSON.stringify({
+			...rest,
+			observers: observers.filter((entry) => entry.id !== id),
+			attempts: attempts.filter((entry) => entry.observerId !== id),
+		}),
+	};
 }
 
 export function completeCaptures(): Promise<PrivacyCapture[]> {
