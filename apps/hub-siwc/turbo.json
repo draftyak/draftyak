@@ -10,6 +10,8 @@
         "$TURBO_ROOT$/packages/fakes-siwc/src/**",
         "$TURBO_ROOT$/packages/protocol-siwc/spec/**",
         "$TURBO_ROOT$/packages/protocol-siwc/src/**",
+        "$TURBO_ROOT$/plugins/ai-responses-siwc/draftyak.plugin.json",
+        "$TURBO_ROOT$/plugins/ai-responses-siwc/package.json",
         "$TURBO_ROOT$/plugins/ai-responses-siwc/src/**",
         "$TURBO_ROOT$/plugins/ai-responses-siwc/test/siwc/helpers.ts"
       ]

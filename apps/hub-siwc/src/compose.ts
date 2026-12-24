@@ -9,6 +9,7 @@ import type {
 	HubComposition,
 	HubCompositionAdapter,
 	HubCompositionContext,
+	HubCompositionPlugin,
 	HubCompositionRuntime,
 	HubStateAsk,
 	HubStore,
@@ -399,12 +400,22 @@ function siwcPorts(list: HubCompositionRuntime, context: HubCompositionContext) 
 	return { ports, adminOps: given.adminOps, lifecycle: given.lifecycle };
 }
 
+/** The plan's plugin for the hub's installer, with the facts of its own manifest. */
+const PLUGINS: readonly HubCompositionPlugin[] = Object.freeze([
+	Object.freeze({
+		id: "ai-responses-siwc",
+		kind: "ai-provider",
+		profiles: Object.freeze(["responses-plan-v1"] as const),
+	}),
+]);
+
 const adapter: HubCompositionAdapter = Object.freeze(
 	(runtime: HubCompositionRuntime): HubComposition => {
 		const list = runtimeList(runtime);
 		const credentialKinds = holder(list);
 		return Object.freeze({
 			entry: siwcNamespace(),
+			plugins: PLUGINS,
 			credentialKinds,
 			async compose(context: HubCompositionContext): Promise<SiwcComposition> {
 				const { ports, adminOps, lifecycle } = siwcPorts(list, context);

@@ -4614,7 +4614,7 @@ describe("the composition", () => {
 			const IMPORTS: readonly string[] = [
 				"import type ../../../packages/protocol-siwc/src/siwc-state.ts {SiwcState>SiwcState:type}",
 				"import type ./auth-host.ts {SiwcAuthBase>SiwcAuthBase:type}",
-				"import type ../../hub/src/index.ts {AdminOpHandler>AdminOpHandler:type,AdminOpRegistry>AdminOpRegistry:type,AiProfileRegistry>AiProfileRegistry:type,AuditChain>AuditChain:type,CredentialVault>CredentialVault:type,HubComposition>HubComposition:type,HubCompositionAdapter>HubCompositionAdapter:type,HubCompositionContext>HubCompositionContext:type,HubCompositionRuntime>HubCompositionRuntime:type,HubStateAsk>HubStateAsk:type,HubStore>HubStore:type,InstanceLifecycleRegistrar>InstanceLifecycleRegistrar:type,ProviderHttpBroker>ProviderHttpBroker:type,TimerClock>TimerClock:type}",
+				"import type ../../hub/src/index.ts {AdminOpHandler>AdminOpHandler:type,AdminOpRegistry>AdminOpRegistry:type,AiProfileRegistry>AiProfileRegistry:type,AuditChain>AuditChain:type,CredentialVault>CredentialVault:type,HubComposition>HubComposition:type,HubCompositionAdapter>HubCompositionAdapter:type,HubCompositionContext>HubCompositionContext:type,HubCompositionPlugin>HubCompositionPlugin:type,HubCompositionRuntime>HubCompositionRuntime:type,HubStateAsk>HubStateAsk:type,HubStore>HubStore:type,InstanceLifecycleRegistrar>InstanceLifecycleRegistrar:type,ProviderHttpBroker>ProviderHttpBroker:type,TimerClock>TimerClock:type}",
 				"import value ./broker.ts {SIWC_OUTAGES>SIWC_OUTAGES:value,SiwcAudit>SiwcAudit:type,SiwcBroker>SiwcBroker:type,SiwcBrokerHub>SiwcBrokerHub:type,SiwcPlanBroker>SiwcPlanBroker:type,createSiwcBroker>createSiwcBroker:value}",
 				"import value ./credential.ts {SiwcCredentialDeps>SiwcCredentialDeps:type,SiwcCredentialHooks>SiwcCredentialHooks:type,SiwcCredentials>SiwcCredentials:type,SiwcKindRegistration>SiwcKindRegistration:type,SiwcVaultPort>SiwcVaultPort:type,composeSiwcCredentials>composeSiwcCredentials:value}",
 				"import value ./instance-gate.ts {SiwcInstanceInfo>SiwcInstanceInfo:type,SiwcInstances>SiwcInstances:type,createSiwcInstanceGate>createSiwcInstanceGate:value}",
@@ -7997,7 +7997,7 @@ describe("the composition", () => {
 			compose: typeof adapted.compose,
 		}).toEqual({
 			frozen: true,
-			keys: ["entry", "credentialKinds", "compose"],
+			keys: ["entry", "plugins", "credentialKinds", "compose"],
 			entry: true,
 			holder: true,
 			made: 1,
@@ -8016,7 +8016,11 @@ describe("the composition", () => {
 			keys:
 				typeof answered === "object" && answered !== null ? Reflect.ownKeys(answered) : answered,
 			made: bareKinds.made.length,
-		}).toEqual({ frozen: true, keys: ["entry", "credentialKinds", "compose"], made: 1 });
+		}).toEqual({
+			frozen: true,
+			keys: ["entry", "plugins", "credentialKinds", "compose"],
+			made: 1,
+		});
 		return (async () => {
 			const decoys: string[] = [];
 			const decoy = <T extends object>(name: string, real: T): T => {
