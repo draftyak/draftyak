@@ -70,6 +70,13 @@ const NEWEST_SQL = `SELECT max(m.internal_date) AS newest FROM main.content_chec
  CROSS JOIN main.content_conversations c ON c.account_id=g.account_id AND c.generation=g.generation
  CROSS JOIN main.content_messages m ON m.conversation_id=c.id AND m.direction='inbound'
  WHERE g.account_id=? AND c.provider_id=?`;
+// A mail gets no text any more once its last job failed for good, or once its account changed: then
+// it is stored again under a new id.
+const WAITING_SQL = `SELECT 1 FROM main.content_messages m
+ JOIN main.accounts a ON a.id=m.account_id AND a.generation=m.generation
+ WHERE m.id=? AND m.conversation_id=?
+ AND NOT EXISTS (SELECT 1 FROM main.content_parsed_messages p WHERE p.message_id=m.id)
+ AND (SELECT state FROM main.jobs WHERE kind='sync' AND ref_id=m.id ORDER BY seq DESC LIMIT 1) IS NOT 'FAILED'`;
 // The account's present generation has the thread, or all mail since before this one, but not the
 // mail: it was deleted at the provider, or moved, while the account was paused.
 const GONE_SQL = `SELECT 1 FROM main.content_messages old JOIN main.accounts a ON a.id=old.account_id
@@ -456,6 +463,17 @@ export class NativeReplySourceStore {
 	 */
 	mailInTransaction(tx: SqlTransaction, input: DraftBinding): ParsedMail | undefined {
 		return this.#answered(tx, input)?.mail;
+	}
+	/** Whether that mail is stored and still waits for its parser. Refused without an intact link. */
+	mailWaitsInTransaction(tx: SqlTransaction, input: DraftBinding): boolean {
+		try {
+			this.#live();
+			assertStoreTransaction(this.#store, tx);
+			const { messageId, conversationId } = this.#linked(tx, emailBinding(input)).stored.source;
+			return tx.get(WAITING_SQL, [messageId, conversationId]) !== undefined;
+		} catch {
+			throw new ReplySourceError();
+		}
 	}
 	/**
 	 * The same mail with what sending the reply needs of its thread. Refused without a mail, and once

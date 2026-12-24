@@ -511,7 +511,7 @@ describe("a refusal", () => {
 		DRAFT_LOCKED: /already has a send .* change the reply and save it\.$/,
 		FLAGS_CHANGED: /new warning .* Save the reply again, look at its warnings, then ask again\.$/,
 		MAIL_MISSING: /isn't stored at the hub, .* Copy your text into a reply to another message\.$/,
-		MAIL_PROCESSING: /still reading some of your mail, .* Ask again in a few minutes\.$/,
+		MAIL_PROCESSING: /still reading the message .* answers\. Ask again in a few minutes\.$/,
 		ACCOUNT_READ_ONLY: /^When you asked, .* only allowed to read\. You can ask again once/,
 		ACCOUNT_INACTIVE: /^When you asked, .* paused, .* or signed out\. You can ask again once/,
 		RECIPIENT_MISSING: /has no recipient\. It needs one before it can be sent/,
