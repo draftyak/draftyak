@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
 import { createRecorder, type Destination, observeLocalTcp } from "@draftyak/egress-recorder";
 import { expect, onTestFinished, test } from "vitest";
@@ -18,16 +19,23 @@ import {
 	observerFor,
 	policy,
 	record,
+	rowOf,
 	table,
+	without,
 } from "./helpers/privacy-fixture.ts";
 
 const complete = await completeCaptures();
 const file = "docs/launch/privacy-check.md";
-const send = "| gmail-send | hub | gmail-send-1.example | 443 | tcp |";
-const declared: Destination = { host: "gmail-send-1.example", port: 443, transport: "tcp" };
-const undeclared = (sequence: number, outcome = "succeeded") => ({
-	trigger: "gmail-send",
+const send = "| gmail-send | hub | gmail.googleapis.com | 443 | tcp |";
+const declared: Destination = { host: "gmail.googleapis.com", port: 443, transport: "tcp" };
+const elsewhere: Destination = { host: "elsewhere.example", port: 443, transport: "tcp" };
+const undeclared = (sequence: number, outcome = "succeeded", trigger = "gmail-send") => ({
+	trigger,
 	rule: `attempt with sequence ${sequence} (${outcome}) has an undeclared caller or destination`,
+});
+const unwatched = (caller: string, trigger = "gmail-send") => ({
+	trigger,
+	rule: `capture does not watch ${caller}`,
 });
 
 /** Changes one piece of a fixture. */
@@ -42,14 +50,11 @@ function line(source: string, text: string): number {
 
 /** The problems that remain when one trigger's capture is replaced and all others are perfect. */
 function reconcile(capture: PrivacyCapture | undefined, source = table) {
+	const trigger = capture?.trigger ?? "gmail-send";
 	const captures = complete.flatMap((entry) =>
-		entry.trigger === "gmail-send" ? (capture ?? []) : entry,
+		entry.trigger === trigger ? (capture ?? []) : entry,
 	);
 	return reconcilePrivacy(source, policy, captures).problems;
-}
-
-function sendTo(host: string): Promise<PrivacyCapture> {
-	return record("gmail-send", [{ caller: "hub", destination: { ...declared, host } }]);
 }
 
 function rules(source: string, policySource = policy): string[] {
@@ -77,17 +82,20 @@ test("an undeclared address is reached, recorded and refused", async () => {
 	});
 	await once(server, "listening");
 	const { port } = server.address() as AddressInfo;
-	const observers = [observerFor("hub")];
+	const observers = [observerFor("hub"), observerFor("channel-gmail")];
 	const recorder = createRecorder({ profile: "test", observers });
 	const observer = recorder.observer("hub-point");
+	const plugin = recorder.observer("channel-gmail-point");
 	await observer.observe(declared, {
 		policy: () => true,
 		resolve: () => undefined,
 		connect: () => undefined,
 	});
 	expect(await observeLocalTcp(observer, port)).toMatchObject({ outcome: "succeeded" });
-	await observer.scanCanary(Buffer.from("canary"), [Buffer.from("clean")]);
-	observer.complete();
+	for (const point of [observer, plugin]) {
+		await point.scanCanary(Buffer.from("canary"), [Buffer.from("clean")]);
+		point.complete();
+	}
 	const result = recorder.finish();
 	expect(connections).toBe(1);
 	expect(JSON.parse(result).attempts[1].destination).toMatchObject({ host: "127.0.0.1", port });
@@ -100,7 +108,6 @@ test("an undeclared address is reached, recorded and refused", async () => {
 test.each(["succeeded", "refused", "failed"] as const)(
 	"a %s attempt counts, declared or not",
 	async (outcome) => {
-		const elsewhere = { host: "elsewhere.example", port: 443, transport: "tcp" } as const;
 		const attempt = (destination: Destination): Attempt => ({
 			caller: "hub",
 			destination,
@@ -116,9 +123,9 @@ test.each(["succeeded", "refused", "failed"] as const)(
 test.each<Partial<Destination & { caller: string }>>([
 	{ caller: "channel-gmail" },
 	{ host: "other.example" },
-	{ host: "a.gmail-send-1.example" },
+	{ host: "a.gmail.googleapis.com" },
 	// Another trigger's address.
-	{ host: "gmail-claim-check-1.example" },
+	{ host: "slack.com" },
 	{ port: 8443 },
 	{ transport: "udp" },
 ])("refuses an attempt that differs from its row in %o", async ({ caller = "hub", ...change }) => {
@@ -137,39 +144,60 @@ test("a caller is its kind and its name", async () => {
 	const settled = changed(table, send, send.replace("hub", "channel-gmail"));
 	const right = await record("gmail-send", [{ caller: "channel-gmail", destination: declared }]);
 	expect(reconcile(right, settled)).toEqual([]);
-	for (const [source, capture, from, to] of [
-		[settled, right, "plugin", "hub"],
-		[table, complete.find(({ trigger }) => trigger === "gmail-send"), "hub", "plugin"],
+	for (const [source, capture, from, to, caller] of [
+		[settled, right, "plugin", "hub", "channel-gmail"],
+		[table, complete.find(({ trigger }) => trigger === "gmail-send"), "hub", "plugin", "hub"],
 	] as const) {
 		const posing = JSON.parse(
 			JSON.stringify(capture)
 				.replaceAll(`"kind":"${from}"`, `"kind":"${to}"`)
 				.replaceAll(`\\"kind\\":\\"${from}\\"`, `\\"kind\\":\\"${to}\\"`),
 		);
-		expect(reconcile(posing, source)[0]).toEqual(undeclared(0));
+		expect(reconcile(posing, source).slice(0, 2)).toEqual([unwatched(caller), undeclared(0)]);
+	}
+});
+
+test("a capture cannot leave out who contacted an undeclared address", async () => {
+	const attempts = [
+		...attemptsOf("gmail-send"),
+		{ caller: "channel-gmail", destination: elsewhere },
+	];
+	const capture = await record("gmail-send", attempts);
+	expect(reconcile(capture)).toEqual([undeclared(1)]);
+	expect(reconcile(without(capture, "channel-gmail"))).toEqual([unwatched("channel-gmail")]);
+});
+
+test("a capture has to watch the hub and the plugins of each PRIVACY.md row of its trigger", () => {
+	const plugins = [
+		["channel-gmail", "channel-slack"],
+		["channel-gmail"],
+		["channel-slack"],
+		["ai-messages-api", "ai-responses-api", "ai-chat-completions"],
+		["ai-chat-completions"],
+	];
+	expect(plugins).toHaveLength(privacyFamilies.length);
+	for (const capture of complete) {
+		const { trigger } = capture;
+		const needed = plugins.filter((_, index) => privacyFamilies[index]?.triggers.includes(trigger));
+		for (const caller of new Set(needed.flat()))
+			expect(reconcile(without(capture, caller))).toEqual([unwatched(caller, trigger)]);
+		expect(reconcile(without(capture, "hub"))).toEqual([
+			unwatched("hub", trigger),
+			{ trigger, rule: "capture holds no attempt" },
+		]);
 	}
 });
 
 test("Slack's socket row covers subdomains of slack.com only", async () => {
-	const socket = changed(table, send, "| gmail-send | hub | *.slack.com | 443 | tcp |");
+	const trigger = "slack-send";
+	const sendTo = (host: string) =>
+		record(trigger, [{ caller: "hub", destination: { ...declared, host } }]);
+	const row = "| slack-send | hub | slack.com | 443 | tcp |";
+	const socket = changed(table, row, row.replace("slack.com", "*.slack.com"));
 	for (const host of ["wss-primary.slack.com", "a.b.slack.com"])
 		expect(reconcile(await sendTo(host), socket)).toEqual([]);
 	for (const host of ["slack.com", "evilslack.com", "slack.com.example", "slack.example"])
-		expect(reconcile(await sendTo(host), socket)[0]).toEqual(undeclared(0));
-});
-
-test("an attempt counts for every row that covers its address", async () => {
-	const row = (host: string) => `| gmail-send | hub | ${host} | 443 | tcp | ${familyName(1)} |`;
-	const rows = `${row("*.slack.com")}\n${row("a.slack.com")}`;
-	const source = changed(table, row(declared.host), rows);
-	expect(reconcile(await sendTo("a.slack.com"), source)).toEqual([]);
-	expect(reconcile(await sendTo("b.slack.com"), source)).toEqual([
-		{
-			at: `${file}:${line(source, row("a.slack.com"))}`,
-			trigger: "gmail-send",
-			rule: "declared but never attempted",
-		},
-	]);
+		expect(reconcile(await sendTo(host), socket)[0]).toEqual(undeclared(0, "succeeded", trigger));
 });
 
 test("each trigger needs one capture, and a capture a known trigger", () => {
@@ -190,10 +218,10 @@ test("each trigger needs one capture, and a capture a known trigger", () => {
 });
 
 test("every declared address has to be attempted", async () => {
-	const second = "| gmail-send | hub | second.example | 443 | tcp |";
-	const row = `${send} ${familyName(1)} |`;
-	const source = changed(table, row, `${row}\n${row.replace(send, second)}`);
-	const trigger = "gmail-send";
+	const trigger = "slack-send";
+	const row = rowOf(trigger, 2);
+	const second = row.replace("slack.com", "*.slack.com");
+	const source = changed(table, row, `${row}\n${second}`);
 	const at = `${file}:${line(source, second)}`;
 	expect(reconcile(await record(trigger, attemptsOf(trigger)), source)).toEqual([
 		{ at, trigger, rule: "declared but never attempted" },
@@ -206,7 +234,7 @@ test("every declared address has to be attempted", async () => {
 test("refuses captures that the recorder's own reader refuses", async () => {
 	const trigger = "gmail-send";
 	const good = await record(trigger, attemptsOf(trigger));
-	const observers = good.observers;
+	const observers = [observerFor("hub")];
 	const lifecycle = (use: "start" | "fail" | "complete" | "nothing"): PrivacyCapture => {
 		const recorder = createRecorder({ profile: "test", observers });
 		const observer = use === "nothing" ? undefined : recorder.observer("hub-point");
@@ -271,25 +299,40 @@ test("a trigger needs a row under each family that discloses it", () => {
 	expect(rules(table.replaceAll("\n", "\r\n"), policy.replaceAll("\n", "\r\n"))).toEqual([]);
 	for (const [index, { triggers }] of privacyFamilies.entries())
 		for (const trigger of triggers) {
-			const row = `| ${trigger} | hub | ${trigger}-${index}.example | 443 | tcp | ${familyName(index)} |\n`;
-			expect(rules(changed(table, row, ""))).toEqual([
+			expect(rules(changed(table, `${rowOf(trigger, index)}\n`, ""))).toEqual([
 				`${file}: ${trigger}: no row for "${familyName(index)}"`,
 			]);
 		}
 });
 
 test.each([
-	{ cells: "canary | hub | a.example | 443 | tcp", rule: "unknown trigger" },
-	{ cells: "gmail-send | canary | a.example | 443 | tcp", rule: "gmail-send: unknown caller" },
+	{ cells: "canary | hub | gmail.googleapis.com | 443 | tcp", rule: "unknown trigger" },
+	{
+		cells: "gmail-send | canary | gmail.googleapis.com | 443 | tcp",
+		rule: "gmail-send: unknown caller",
+	},
 	{ cells: "gmail-send | hub | a.example | 443", rule: "gmail-send: row needs six cells" },
 	{
 		cells: "gmail-send | hub | a.example | 443 | tcp | x",
 		rule: "gmail-send: row needs six cells",
 	},
 	{
-		cells: "gmail-send | hub | gmail-send-1.example | 443 | tcp",
+		cells: "gmail-send | hub | gmail.googleapis.com | 443 | tcp",
 		rule: "gmail-send: repeated row",
 	},
+	...[
+		"elsewhere.example | 443 | tcp",
+		"www.googleapis.com | 443 | tcp",
+		// Fine under another family.
+		"slack.com | 443 | tcp",
+		"*.slack.com | 443 | tcp",
+		"127.0.0.1 | 11434 | tcp",
+		"gmail.googleapis.com | 8443 | tcp",
+		"gmail.googleapis.com | 443 | udp",
+	].map((address) => ({
+		cells: `gmail-send | hub | ${address}`,
+		rule: "gmail-send: address is not listed for this family",
+	})),
 	...[
 		"open | 443 | tcp",
 		"open | open | tcp",
@@ -330,10 +373,13 @@ test("reads every line up to the next blank one as a row, as the page shows it",
 });
 
 test("an address has one row per caller and trigger, and an open one a row per family", () => {
-	const account = "| gmail-preflight | hub | gmail-preflight-0.example | 443 | tcp |";
-	const gmail = "| gmail-preflight | hub | gmail-preflight-1.example | 443 | tcp |";
+	const account = "| gmail-preflight | hub | slack.com | 443 | tcp |";
+	const gmail = "| gmail-preflight | hub | gmail.googleapis.com | 443 | tcp |";
 	const at = `${file}:${line(table, gmail)}: gmail-preflight:`;
-	expect(rules(changed(table, gmail, account))).toEqual([`${at} repeated row`]);
+	expect(rules(changed(table, gmail, account))).toEqual([
+		`${at} address is not listed for this family`,
+		`${at} repeated row`,
+	]);
 	const open = "| gmail-preflight | hub | open | open | open |";
 	expect(rules(changed(changed(table, gmail, open), account, open))).toEqual([]);
 	const row = `${open} ${familyName(1)} |`;
@@ -393,6 +439,33 @@ test("a changed, removed, repeated or added row of PRIVACY.md fails", () => {
 	expect(rules(table, policy.replace("| Destination |", "| Address |"))).toEqual([
 		"PRIVACY.md: table of destinations is missing, repeated or malformed",
 	]);
+});
+
+test("PRIVACY.md may hold nothing that hides its rows from a reader", () => {
+	for (const [before, after] of [
+		["<!--", "-->"],
+		["```", "```"],
+		["~~~", "~~~"],
+		["<div hidden>", "</div>"],
+		["  <DETAILS>", "</DETAILS>"],
+		["Some text <details>", "Its end </details>"],
+	])
+		expect(rules(table, `${before}\n\n${policy}\n${after}\n`)).toEqual([
+			"PRIVACY.md: fences and HTML are refused",
+		]);
+	expect(rules(table, `${policy}\nTool results inherit \`tool.<kind>\`.\n`)).toEqual([]);
+});
+
+test("the committed table names the hub's own request when Slack is connected", async () => {
+	const committed = (name: string) =>
+		readFileSync(new URL(`../../../${name}`, import.meta.url), "utf8");
+	const trigger = "slack-connect";
+	const destination = { ...declared, host: "slack.com" };
+	const attempts = ["hub", "channel-slack"].map((caller) => ({ caller, destination }));
+	const captures = [await record(trigger, attempts)];
+	expect(reconcilePrivacy(committed(file), committed("PRIVACY.md"), captures)).toMatchObject({
+		reconciledTriggers: 1,
+	});
 });
 
 const commit = "0123456789abcdef0123456789abcdef01234567";

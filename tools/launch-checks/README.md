@@ -134,10 +134,12 @@ pnpm --filter @draftyak/launch-checks --fail-if-no-match run privacy -- --captur
 ```
 
 `--document-only` checks the table alone. Every trigger needs a row under each
-destination that discloses it, with a known caller and either one exact address
-or `open`. A new, changed or removed row in PRIVACY.md fails until the triggers
-in `src/privacy.ts` have been held against it again. A pass says nothing about
-traffic.
+destination that discloses it, with a known caller and either `open` or an
+address that `src/privacy.ts` lists for that destination, so a new address needs
+an edit there and in the table. A new, changed or removed row in PRIVACY.md fails
+until the triggers, plugins and addresses in `src/privacy.ts` have been held
+against it again. Fences and HTML in PRIVACY.md fail too, because they can hide a
+row. A pass says nothing about traffic.
 
 Without options, every trigger is listed as having no capture. `--captures` reads
 one capture per trigger:
@@ -149,7 +151,10 @@ one capture per trigger:
   "captures": [
     {
       "trigger": "gmail-send",
-      "observers": [{ "id": "outbox", "caller": { "kind": "hub", "instanceId": "hub" } }],
+      "observers": [
+        { "id": "outbox", "caller": { "kind": "hub", "instanceId": "hub" } },
+        { "id": "gmail", "caller": { "kind": "plugin", "instanceId": "channel-gmail" } }
+      ],
       "result": "what the recorder's finish() returned"
     }
   ]
@@ -158,15 +163,27 @@ one capture per trigger:
 
 - `commit` is the full ID of the checked-out commit, with no tracked file
   changed since.
-- `observers` lists everything that had to watch the run. An `instanceId` is a
-  caller from the table: `hub`, or a plugin's name with the kind `plugin`.
+- `observers` lists everything that watched the run. An `instanceId` is a caller
+  from the table: `hub`, or a plugin's name with the kind `plugin`. The file does
+  not decide who has to be there. `src/privacy.ts` does: the hub, and the plugins
+  that it names for the trigger's row of PRIVACY.md, also those that should contact
+  nothing. Where several observers watch one caller, list them all, because the
+  check cannot tell that one is missing.
 - `result` goes through the [egress recorder's](../egress-recorder/README.md) own
   reader, which has to find these observers complete, each with a clean canary
-  scan.
+  scan. A result holds no commit and no time, so the check cannot tell whether it
+  comes from this commit.
 
-A trigger passes when its capture holds at least one attempt, every attempt has a
-declared caller and address, and every declared address was attempted. Refused
-and failed attempts count like any other. An `open` row never passes.
+A trigger passes when its capture watches those callers and holds at least one
+attempt, every attempt has a declared caller and address, and every declared
+address was attempted. Refused and failed attempts count like any other. An
+`open` row never passes.
+
+A pass means that the recorded addresses are in the table. PRIVACY.md names
+groups of hosts, not single ones, so a person has to check each address in the
+table against its row there. The check compares nothing with the Security Center.
+No product code makes a capture yet: the recorder's hooks in the hub's plugin
+supervisor and broker (M2.16 and M2.17) are still missing.
 
 The file is strict UTF-8 JSON of at most 4 MiB in a regular file, with no link on
 the way to it. A relative path starts in the folder that you call pnpm from.
