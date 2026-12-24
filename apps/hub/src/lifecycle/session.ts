@@ -542,6 +542,10 @@ export function nativeMailServices(session: unknown): NativeMailServices {
 		throw new HubSessionError("SESSION_UNAVAILABLE");
 	}
 }
+/** Internal only: the held data folder, for the files that backup and recovery keep there. */
+export function nativeBackupFolder(session: unknown): string {
+	return sessionOwner(session, "open").config.folder;
+}
 /** Internal consuming seam only; not exported from the package root. */
 export function nativePluginSession(
 	session: unknown,

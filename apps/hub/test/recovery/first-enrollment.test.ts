@@ -1,13 +1,34 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import fs, { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NativeDeviceApiContext } from "../../src/api/device/context.ts";
+import type { SqlTransaction, HubStore as Store } from "../../src/store/store.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { SessionFixture } from "../lifecycle/session-helpers.ts";
 
 requireLoopbackNetworkGuard();
+// The hub's modules keep these two methods as they are when they load, so the hooks go in first.
+const setBytes = Uint8Array.prototype.set;
+const copies: { readonly bytes: Uint8Array; readonly held: Buffer }[] = [];
+Uint8Array.prototype.set = function (this: Uint8Array, source: ArrayLike<number>, at?: number) {
+	setBytes.call(this, source, at);
+	if (this.length === 20) copies.push({ bytes: this, held: Buffer.from(this) });
+};
+const { HubStore } = await import("../../src/store/store.ts");
+const write = HubStore.prototype.write;
+let diskFull = false;
+HubStore.prototype.write = function <T>(this: Store, work: (tx: SqlTransaction) => T): T {
+	return write.call(this, (tx) => {
+		const result = work(tx);
+		if (diskFull && tx.get("SELECT 1 FROM main.native_backup_recovery"))
+			throw new Error("DYTEST disk full");
+		return result;
+	}) as T;
+};
 const { openNativeDeviceApi } = await import("../../src/api/device/context.ts");
 const { NativeDeviceTls } = await import("../../src/authz/native-peer.ts");
+const { advanceEpochForRestore } = await import("../../src/identity/devices.ts");
 const { openNativeBackupRecovery } = await import("../../src/recovery/backup-recovery.ts");
 const { generateRecoveryCode, openRecoveryFile, RECOVERY_FILE } = await import(
 	"../../src/recovery/recovery-code.ts"
@@ -18,6 +39,9 @@ const { serviceFixture } = await import("../m4-pending-admin/service-fixture.ts"
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
 	vi.restoreAllMocks();
+	syncBuiltinESMExports();
+	copies.length = 0;
+	diskFull = false;
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 function setup(): SessionFixture {
@@ -40,6 +64,13 @@ const open = (
 	);
 async function start(files: SessionFixture, code?: Uint8Array): Promise<void> {
 	await (await open(files, code)).close();
+}
+/** A hub that has an owner and this recovery code, still open. */
+async function ownersHub(code: Buffer) {
+	const f = await serviceFixture();
+	cleanups.push(() => f.close());
+	await openNativeBackupRecovery(f.session).enroll(Buffer.from(code));
+	return f;
 }
 const refused = (work: Promise<unknown>, code = "RECOVERY_CODE_REFUSED") =>
 	expect(work).rejects.toMatchObject({ code });
@@ -108,9 +139,46 @@ describe("the recovery code of the first start", () => {
 	it("never replaces a longer file or one that isn't the hub's own", async () => {
 		const files = setup();
 		await start(files);
-		writeFileSync(capsule(files), Buffer.alloc(95), { mode: 0o600 });
+		const code = generateRecoveryCode();
+		for (const [left, reason] of [
+			[Buffer.alloc(95), "OPEN_REFUSED"],
+			[files.otherKey().wrapRecovery(code), "RECOVERY_CODE_REFUSED"],
+		] as const) {
+			writeFileSync(capsule(files), left, { mode: 0o600 });
+			await refused(open(files, Buffer.from(code)), reason);
+			expect(readFileSync(capsule(files))).toEqual(left);
+		}
+	});
+
+	it("isn't called wrong when the disk is full", async () => {
+		const files = setup();
+		await start(files);
+		const code = generateRecoveryCode();
+		diskFull = true;
+		// The second start finds the file that the first one left without its row.
+		for (const left of [false, true]) {
+			expect(existsSync(capsule(files))).toBe(left);
+			await refused(open(files, Buffer.from(code)), "OPEN_REFUSED");
+		}
 		await refused(open(files, generateRecoveryCode()));
-		expect(readFileSync(capsule(files))).toHaveLength(95);
+		diskFull = false;
+		await start(files, Buffer.from(code));
+		await expectEnrolled(files, code);
+	});
+
+	it("isn't called wrong while another program on Windows has its file open", {
+		tags: ["requires:windows"],
+	}, async () => {
+		const files = setup();
+		const code = generateRecoveryCode();
+		await start(files, Buffer.from(code));
+		const reader = fs.openSync(capsule(files), "r");
+		try {
+			await refused(open(files, Buffer.from(code)), "OPEN_REFUSED");
+		} finally {
+			fs.closeSync(reader);
+		}
+		await start(files, Buffer.from(code));
 	});
 
 	it("is kept by a start that fails later, for a reason of its own", async () => {
@@ -141,10 +209,8 @@ describe("the recovery code of the first start", () => {
 	});
 
 	it("doesn't keep a hub from its owner, whether it is the hub's own or not", async () => {
-		const f = await serviceFixture();
-		cleanups.push(() => f.close());
 		const code = generateRecoveryCode();
-		await openNativeBackupRecovery(f.session).enroll(Buffer.from(code));
+		const f = await ownersHub(code);
 		await f.retire();
 		const kept = readFileSync(capsule(f.files));
 		const starts = async (given: Buffer, ignored: boolean): Promise<void> => {
@@ -161,6 +227,75 @@ describe("the recovery code of the first start", () => {
 		writeFileSync(capsule(f.files), kept.subarray(1));
 		await starts(Buffer.from(code), true);
 		expect(readFileSync(capsule(f.files))).toEqual(kept.subarray(1));
+	});
+
+	it("is taken once another program on Windows has closed its file", {
+		tags: ["requires:windows"],
+	}, async () => {
+		const code = generateRecoveryCode();
+		const f = await ownersHub(code);
+		await f.retire();
+		const { closeSync, openSync } = fs;
+		const reader = openSync(capsule(f.files), "r");
+		let failures = 0;
+		vi.spyOn(fs, "openSync").mockImplementation((name, flags, mode) => {
+			try {
+				return openSync(name, flags, mode);
+			} catch (error) {
+				if (name === capsule(f.files) && ++failures === 2) closeSync(reader);
+				throw error;
+			}
+		});
+		syncBuiltinESMExports();
+		const hub = await open(f.files, Buffer.from(code));
+		expect([hub.recoveryCodeIgnored, failures]).toEqual([false, 2]);
+		await hub.close();
+	});
+
+	it("is the only one that a restored hub takes until its new setup is done", async () => {
+		const code = generateRecoveryCode();
+		const f = await ownersHub(code);
+		f.session.store.write((tx) => advanceEpochForRestore(f.session.devices, tx));
+		const { bootstrapDone, ownerUserId } = f.session.devices.currentState();
+		expect([bootstrapDone, ownerUserId === null]).toEqual([false, false]);
+		await f.retire();
+		for (const given of [Buffer.from(code), undefined]) {
+			const hub = await open(f.files, given);
+			expect(hub.recoveryCodeIgnored).toBe(false);
+			await hub.close();
+		}
+		await refused(open(f.files, generateRecoveryCode()));
+		await expectEnrolled(f.files, code);
+		// Without its file nobody can tell whether the code is the right one.
+		rmSync(capsule(f.files));
+		await refused(open(f.files, Buffer.from(code)), "OPEN_REFUSED");
+		await start(f.files);
+	});
+
+	it("is gone from the hub's own copies before it listens, and after a refusal", async () => {
+		const files = setup();
+		const code = generateRecoveryCode();
+		const erased: boolean[] = [];
+		const check = (given: Buffer): void => {
+			for (const { bytes, held } of copies.splice(0))
+				if (held.equals(given)) erased.push(bytes.every((byte) => byte === 0));
+		};
+		const { listen } = NativeDeviceTls.prototype;
+		vi.spyOn(NativeDeviceTls.prototype, "listen").mockImplementation(function (
+			this: InstanceType<typeof NativeDeviceTls>,
+		) {
+			check(code);
+			return listen.call(this);
+		});
+		// The first start binds it, the second one opens the file with it.
+		for (const _ of [1, 2]) {
+			await start(files, Buffer.from(code));
+			expect(new Set(erased.splice(0))).toEqual(new Set([true]));
+		}
+		const other = generateRecoveryCode();
+		await refused(open(files, Buffer.from(other)));
+		check(other);
+		expect(new Set(erased)).toEqual(new Set([true]));
 	});
 
 	it("is erased with the bootstrap secret, also when either is malformed", async () => {

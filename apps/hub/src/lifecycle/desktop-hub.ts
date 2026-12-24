@@ -101,7 +101,8 @@ function nativeBinding(entryFolder: string): string {
  * The hub as the desktop app runs it. The first frame on stdin unlocks it, or first makes it from a
  * backup file, and one ready frame on stdout announces it. A shutdown frame, a closed stdin, a signal
  * and every failure end it the same way: through its input and the one binding that stops the
- * lifecycle and exits. A failure leaves one fixed code on stderr. Settles once the exit was requested.
+ * lifecycle and exits. A failure leaves one fixed code on stderr, and so does a recovery code that an
+ * owner's hub went on without. Settles once the exit was requested.
  */
 export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 	const {
@@ -170,7 +171,7 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 	let refusal: unknown;
 	async function openDevices(folder: string, binding: string): Promise<NativeDeviceApiContext> {
 		// Taken only here: until now the receiver held them all, and it erases them at any stop.
-		const { masterKey, bootstrapSecret, restore } = input.takeInitial();
+		const { masterKey, bootstrapSecret, recoveryCode, restore } = input.takeInitial();
 		try {
 			if (restore) {
 				await restoreBackup({ folder, nativeBinding: binding, masterKey, restore, stopping });
@@ -181,6 +182,7 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 				{ folder, nativeBinding: binding, masterKey, clock, lifecycle },
 				DEVICE_API,
 				bootstrapSecret,
+				recoveryCode,
 			);
 			// An open that failed and couldn't close everything gets one more try.
 			lifecycle.addStopStep(() =>
@@ -191,10 +193,9 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 			return await opening;
 		} catch (error) {
 			refusal = error;
-			if (!incomplete(error)) {
-				masterKey.destroy();
-				bootstrapSecret.fill(0);
-			}
+			bootstrapSecret.fill(0);
+			recoveryCode?.fill(0);
+			if (!incomplete(error)) masterKey.destroy();
 			throw error;
 		}
 	}
@@ -248,6 +249,7 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 		const folder = dataFolder(options.env.DRAFTYAK_DATA_DIR);
 		const binding = nativeBinding(options.entryFolder);
 		const context = await lifecycle.unlock(() => openDevices(folder, binding));
+		if (context.recoveryCodeIgnored) say("RECOVERY_CODE_IGNORED");
 		await output.ready(context.endpoint);
 		void startWork(context).catch(ignore);
 	} catch (error) {
