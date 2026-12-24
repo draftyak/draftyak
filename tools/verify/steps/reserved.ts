@@ -11,7 +11,26 @@ export const step: Step = {
 	name: "reserved",
 	// Before a gate profile's heavy step (45): a heavy suite can leave files the proof's gate refuses.
 	order: 44.75,
-	profiles: ["reserved", "m0", "m1"],
+	profiles: [
+		"reserved",
+		"m0",
+		"m1",
+		"m1b",
+		"m2",
+		"m2c",
+		"m3",
+		"m4",
+		"m5",
+		"m6",
+		"m6b",
+		"m7",
+		"m7b",
+		"m8",
+		"m8b",
+		"m9",
+		"m10",
+		"m11",
+	],
 	async run(ctx) {
 		// The parent's opt-in: ctx.env never holds the flag. verify refuses a bad value before any step.
 		const on = ctx.reservedTests === true;
