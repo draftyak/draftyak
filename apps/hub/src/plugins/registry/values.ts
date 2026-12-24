@@ -14,7 +14,8 @@ import type { PackageLock } from "../../artifacts/index.ts";
 import { snapshotPackageLock } from "../../artifacts/pin.ts";
 import { fields, integer } from "../../jobs/values.ts";
 import {
-	BUNDLED_PLUGIN_IDS,
+	BUNDLED_PLUGINS,
+	type BundledPlugin,
 	type BundledPluginId,
 	type BundledPluginPin,
 	type InstalledPlugin,
@@ -41,9 +42,11 @@ export class PluginRegistryError extends Error {
 export function refuse(code: PluginRegistryErrorCode): never {
 	throw new PluginRegistryError(code);
 }
-export function pluginId(raw: unknown): BundledPluginId {
-	const found = BUNDLED_PLUGIN_IDS.find((id) => id === raw);
-	return found ?? refuse("input");
+export function pluginId(
+	raw: unknown,
+	plugins: readonly BundledPlugin[] = BUNDLED_PLUGINS,
+): BundledPluginId {
+	return plugins.find((plugin) => plugin.id === raw)?.id ?? refuse("input");
 }
 export function pinKey(id: string, version: string): string {
 	return `${id}\0${version}`;
@@ -60,11 +63,14 @@ function array(raw: unknown, maximum: number): readonly unknown[] {
 		}),
 	);
 }
-export function pins(raw: unknown): readonly BundledPluginPin[] {
+export function pins(
+	raw: unknown,
+	plugins: readonly BundledPlugin[] = BUNDLED_PLUGINS,
+): readonly BundledPluginPin[] {
 	const seen = new Set<string>();
 	const result = array(raw, 64).map((value) => {
 		const row = fields(value, ["id", "package"]);
-		const id = pluginId(row.id),
+		const id = pluginId(row.id, plugins),
 			lock = snapshotPackageLock(row.package);
 		const key = pinKey(id, lock.version);
 		if (lock.name !== `@draftyak/${id}` || seen.has(key)) return refuse("input");

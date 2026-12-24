@@ -6,6 +6,7 @@ import type {
 	HubComposition,
 	HubCompositionAdapter,
 	HubCompositionContext,
+	HubCompositionPlugin,
 } from "../../src/kernel/composition.ts";
 import { HUB_COMPOSITION_RUNTIME } from "../../src/kernel/composition-runtime.ts";
 import type { GuardedProviderBroker } from "../../src/plugins/broker/provider-production.ts";
@@ -15,6 +16,7 @@ import type { SessionFixture } from "./session-helpers.ts";
 const NOTES = "CREATE TABLE notes(id INTEGER PRIMARY KEY, body TEXT NOT NULL) STRICT;";
 
 export interface NoteHooks {
+	readonly plugins?: readonly HubCompositionPlugin[];
 	readonly credentialKinds?: CredentialKindRegistry;
 	/** Runs once the module's own schema is migrated. */
 	compose?(context: HubCompositionContext): unknown;
@@ -39,6 +41,7 @@ export function noteModule(f: SessionFixture, hooks: NoteHooks = {}): NoteModule
 	const adapter: HubCompositionAdapter = (runtime) =>
 		Object.freeze({
 			entry: { namespace: "notes", migrations },
+			...(hooks.plugins && { plugins: hooks.plugins }),
 			credentialKinds: hooks.credentialKinds ?? new runtime.CredentialKindRegistry(),
 			async compose(context: HubCompositionContext) {
 				contexts.push(context);

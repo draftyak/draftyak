@@ -5,7 +5,11 @@ import {
 	type NativeReleaseV2,
 	verifyNativeReleaseV2,
 } from "../../../src/plugins/installer/native-release-v2.ts";
-import { BUNDLED_PLUGIN_IDS } from "../../../src/plugins/installer/policy.ts";
+import {
+	BUNDLED_PLUGIN_IDS,
+	BUNDLED_PLUGINS,
+	type BundledPlugin,
+} from "../../../src/plugins/installer/policy.ts";
 
 interface FileInput {
 	path: string;
@@ -54,8 +58,8 @@ function at<T>(values: readonly T[], index: number): T {
 }
 
 /** Synthetic signed metadata only: no archive bytes, installed files or trusted native origin. */
-function release(candidateCount = 0): ReleaseInput {
-	const bundles = BUNDLED_PLUGIN_IDS.map(
+function release(candidateCount = 0, ids: readonly string[] = BUNDLED_PLUGIN_IDS): ReleaseInput {
+	const bundles = ids.map(
 		(id): BundleInput => ({
 			id,
 			package: {
@@ -114,9 +118,9 @@ function packet(data: unknown, domain = DOMAIN): { bytes: Buffer; signature: Buf
 	return signedBytes(Buffer.from(canonicalize(data)), domain);
 }
 
-function decode(data: unknown): NativeReleaseV2 {
+function decode(data: unknown, plugins?: readonly BundledPlugin[]): NativeReleaseV2 {
 	const { bytes, signature } = packet(data);
-	return verifyNativeReleaseV2(bytes, signature, publicKey);
+	return verifyNativeReleaseV2(bytes, signature, publicKey, plugins);
 }
 
 function refused(work: () => unknown): boolean {
@@ -205,6 +209,26 @@ describe("signed native release v2 DATA", { concurrent: false }, () => {
 		).toBe(true);
 		expect(result.files.every(Object.isFrozen)).toBe(true);
 		expect(Reflect.set(at(result.candidates, 0).package, "version", "9.0.0")).toBe(false);
+	});
+
+	it("selects each plugin of the list it is given exactly once, and any of them as a candidate", () => {
+		const plan: BundledPlugin = {
+			id: "ai-plan",
+			kind: "ai-provider",
+			profiles: ["responses-plan-v1"],
+		};
+		const plugins = [...BUNDLED_PLUGINS, plan];
+		const data = release(
+			6,
+			plugins.map(({ id }) => id),
+		);
+		expect(decode(data, plugins)).toEqual(data);
+		expect(refused(() => decode(data))).toBe(true);
+		expect(refused(() => decode(release(), plugins))).toBe(true);
+		const ownCandidate = release();
+		ownCandidate.candidates = data.candidates.slice(5);
+		ownCandidate.files.push(...data.files.slice(-1));
+		expect(refused(() => decode(ownCandidate))).toBe(true);
 	});
 
 	it("refuses a canonical release authenticated with a different public key", () => {

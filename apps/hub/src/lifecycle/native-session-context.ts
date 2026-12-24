@@ -5,7 +5,11 @@ import { closeNativeSlackConnectProbeForSession } from "../identity/native-slack
 import { closeNativeAppAdmission } from "../installer/native-app-admission.ts";
 import type { WorkDatabase } from "../jobs/database.ts";
 import type { Clock } from "../kernel/clock.ts";
-import { type BundledPluginPin, closeNativePluginInstaller } from "../plugins/installer/index.ts";
+import {
+	type BundledPlugin,
+	type BundledPluginPin,
+	closeNativePluginInstaller,
+} from "../plugins/installer/index.ts";
 import { closeNativePluginRegistry } from "../plugins/registry/index.ts";
 import type { HubStore } from "../store/store.ts";
 import { nativePluginSession } from "./session.ts";
@@ -19,6 +23,8 @@ export interface NativePluginSessionParts {
 	readonly events: EventLog;
 	readonly directory: string;
 	readonly nativeBinding: string;
+	/** Every plugin this session admits: the hub's own, then the ones that its module brings. */
+	readonly plugins: readonly BundledPlugin[];
 	readonly bundles: readonly BundledPluginPin[];
 	readonly clock: Clock;
 }

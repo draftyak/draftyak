@@ -255,6 +255,7 @@ export type {
 	HubCompositionAdapter,
 	HubCompositionContext,
 	HubCompositionEntry,
+	HubCompositionPlugin,
 	HubCompositionRuntime,
 	HubReviewPorts,
 	HubReviewSubject,
