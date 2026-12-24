@@ -12,6 +12,8 @@ import { AI_INSTANCE_OPERATIONS, AI_INSTANCE_SCHEMA_IDS } from "./ai-instance-op
 import { isAiInstancesPath } from "./ai-instance-paths.ts";
 import { DRAFT_API_ROUTES, DRAFT_API_SCHEMA_IDS } from "./draft-openapi.ts";
 import { isDraftApiPath } from "./draft-paths.ts";
+import { DRAFT_RUN_OPERATIONS, DRAFT_RUN_SCHEMA_IDS } from "./draft-run-openapi.ts";
+import { isDraftRunPath } from "./draft-run-paths.ts";
 import {
 	AI_INSTANCE_STATE_MAX_BYTES,
 	AI_INSTANCE_STATE_PATH,
@@ -152,6 +154,11 @@ const DESCRIBED: readonly DescribedGroup[] = Object.freeze([
 		]),
 		schemas: DRAFT_API_SCHEMA_IDS,
 		unions: true,
+	},
+	{
+		covers: isDraftRunPath,
+		operations: DRAFT_RUN_OPERATIONS,
+		schemas: DRAFT_RUN_SCHEMA_IDS,
 	},
 	{
 		covers: (path: string) => path.startsWith(SCHEDULING_BASE),

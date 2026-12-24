@@ -70,6 +70,11 @@ import type { NativeHttpOperation, NativeHttpResponse } from "../native-http.ts"
 import { createNativeApiRouter, type NativeApiRouter } from "../router.ts";
 import { dispatchAdminDeviceRequest, isAdminDeviceRequest } from "./admin-routes.ts";
 import { dispatchAuthorityDeviceRequest, isAuthorityDeviceRequest } from "./authority-routes.ts";
+import {
+	type NativeDraftingContext,
+	type OpenNativeDraftingSources,
+	openNativeDrafting,
+} from "./drafting-context.ts";
 import { createNativeEventWebSocket, type NativeEventWebSocket } from "./events-websocket.ts";
 import {
 	captureNativeOutboxFooterPolicy,
@@ -169,6 +174,7 @@ interface Owner {
 	outbox?: NativeOutboxReadContext;
 	admin?: PendingAdminService;
 	runtime?: NativeRuntimeState;
+	drafting?: NativeDraftingContext;
 	api?: NativeApiRouter;
 	events?: NativeEventWebSocket;
 	sending?: SendPath;
@@ -188,6 +194,7 @@ interface NativeApiStartup {
 	readonly secret: Uint8Array | undefined;
 	readonly recoveryCode: Uint8Array | undefined;
 	readonly config: NativeDeviceApiConfig;
+	readonly drafting: OpenNativeDraftingSources | undefined;
 }
 
 const NOT_STARTED: SchedulerStatus = Object.freeze({
@@ -231,6 +238,8 @@ function closeOwner(owner: Owner): Promise<void> {
 		owner.connections?.close();
 		// First: an approval that finishes while something else closes would be answered as failed.
 		await owner.admin?.close();
+		// Before the listener and the session: a request that waits for a provider ends with it.
+		await owner.drafting?.close();
 		if (owner.events && !owner.eventsClosed) {
 			await owner.events.close();
 			owner.eventsClosed = true;
@@ -549,8 +558,14 @@ function dispatchApi(
 	let later: Promise<NativeHttpResponse> | undefined;
 	const pending = track(
 		owner,
-		Promise.resolve().then(() => {
+		Promise.resolve().then(async () => {
 			const api = turn();
+			const run = api.draftRuns.dispatch(peer, method, path, body, turn);
+			if (run !== undefined) {
+				const answer = await run;
+				turn();
+				return publish(answer);
+			}
 			later = api.dispatchLater(peer, method, path, body);
 			if (later === undefined) publish(api.dispatch(peer, method, path, body));
 		}),
@@ -661,6 +676,8 @@ async function openContext(
 					mode,
 				});
 				const instances = nativeAiInstances(session);
+				if (startup.drafting)
+					owner.drafting = openNativeDrafting(session, startup.masterKey, startup.drafting);
 				owner.api = createNativeApiRouter(
 					session,
 					runtime && { outbox, runtime, holds: () => runtime.holds() },
@@ -670,6 +687,7 @@ async function openContext(
 					createAiInstanceAdmin(session, instances, (id) =>
 						approvals.get().providerKeys?.forget(id),
 					),
+					owner.drafting?.service,
 				);
 				owner.admin = createPendingAdminService(approvals);
 				if (startup.secret && !session.devices.currentState().bootstrapDone) {
@@ -824,12 +842,14 @@ export function openNativeDeviceContext(
  * Mounts the bounded native HTTP routes on the original listener's real TLS connections.
  * `recoveryCode` is the first start's code, taken and erased like the secret: the hub binds it
  * before it listens, or doesn't open. Once it has an owner it opens with any code and binds none.
+ * Without the sources of its providers the hub drafts nothing.
  */
 export async function openNativeDeviceApi(
 	options: HubSessionOptions,
 	config: NativeDeviceApiConfig,
 	bootstrapSecret?: Uint8Array,
 	recoveryCode?: Uint8Array,
+	drafting?: OpenNativeDraftingSources,
 ): Promise<NativeDeviceApiContext> {
 	let secret: Uint8Array | undefined;
 	let code: Uint8Array | undefined;
@@ -846,6 +866,7 @@ export async function openNativeDeviceApi(
 			secret,
 			recoveryCode: code,
 			config: captured,
+			drafting,
 		};
 		return await openContext(options, undefined, startup);
 	} finally {

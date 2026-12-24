@@ -185,7 +185,7 @@ it("has no draft or outbox route that approves, sends or cancels", () => {
 			);
 });
 
-it("publishes only the settings, device, plugin, audit, mail, account, sign-in, scheduling, policy, AI, draft, outbox and device rights routes, for devices, in its API description", () => {
+it("publishes only the settings, device, plugin, audit, mail, account, sign-in, scheduling, policy, AI, draft, draft run, outbox and device rights routes, for devices, in its API description", () => {
 	const document = JSON.parse(
 		readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
 	) as {
@@ -210,6 +210,7 @@ it("publishes only the settings, device, plugin, audit, mail, account, sign-in, 
 		"GET /api/v1/conversations read",
 		"GET /api/v1/conversations/{conversationId}/messages read",
 		"GET /api/v1/devices admin",
+		"GET /api/v1/draft-runs/{runId} read",
 		"GET /api/v1/drafts read",
 		"GET /api/v1/drafts/{draftId} read",
 		"GET /api/v1/drafts/{draftId}/revisions read",
@@ -224,6 +225,8 @@ it("publishes only the settings, device, plugin, audit, mail, account, sign-in, 
 		"POST /api/v1/accounts/gmail/flow/start admin",
 		"POST /api/v1/ai/instances admin",
 		"POST /api/v1/ai/instances/{instanceId}/remove admin",
+		"POST /api/v1/draft-runs draft",
+		"POST /api/v1/draft-runs/{runId}/stop draft",
 		"POST /api/v1/drafts/{draftId}/discard draft",
 		"POST /api/v1/drafts/{draftId}/revisions draft",
 		"POST /api/v1/drafts/{draftId}/send-requests draft",

@@ -28,7 +28,10 @@ const pending: PeerFacts = { ...desktop, confirmedEpoch: null, capabilities: [] 
 const unknown: PeerFacts = { ...pending, known: false };
 const revoked: PeerFacts = { ...desktop, revoked: true };
 const at = (row: DeviceRouteRow): string =>
-	row.path.replace(/<id>|\{(?:account|conversation|device|draft|instance|message|outbox)Id\}/g, ID);
+	row.path.replace(
+		/<id>|\{(?:account|conversation|device|draft|instance|message|outbox|run)Id\}/g,
+		ID,
+	);
 const ask = (peer: PeerFacts, row: DeviceRouteRow): string | undefined =>
 	decideDeviceRequest(peer, row.method, at(row));
 
@@ -106,6 +109,9 @@ it("lists every route of the device listener with its right, confirmation and st
 		"getOutboxItem GET /api/v1/outbox/{outboxId} read confirmed served",
 		"withdrawProvider POST /api/v1/policy/providers/{accountId}/{instanceId}/withdraw admin confirmed served",
 		"stopAutoDraft POST /api/v1/policy/auto-draft/{accountId}/stop admin confirmed served",
+		"askForDraft POST /api/v1/draft-runs draft confirmed served",
+		"getDraftRun GET /api/v1/draft-runs/{runId} read confirmed served",
+		"stopDraftRun POST /api/v1/draft-runs/{runId}/stop draft confirmed served",
 		"narrowDeviceCapabilities PUT /api/v1/devices/{deviceId}/capabilities admin confirmed served",
 		"operation-authorization GET /device/v1/ai/<id>/authorization admin confirmed served",
 	]);
@@ -178,6 +184,9 @@ const NEEDS: Readonly<Record<string, readonly DeviceCapability[]>> = {
 	getOutboxItem: ["read"],
 	withdrawProvider: ["admin"],
 	stopAutoDraft: ["admin"],
+	askForDraft: ["draft"],
+	getDraftRun: ["read"],
+	stopDraftRun: ["draft"],
 	narrowDeviceCapabilities: ["admin"],
 	"operation-authorization": ["admin"],
 };
@@ -301,6 +310,9 @@ it("gives each confirmation preset exactly its own routes", () => {
 		"requestDraftSend",
 		"pageOutboxItems",
 		"getOutboxItem",
+		"askForDraft",
+		"getDraftRun",
+		"stopDraftRun",
 	];
 	expect(reach({ ...desktop, capabilities: CONFIRMATION_PRESETS.cli })).toEqual([
 		"status",

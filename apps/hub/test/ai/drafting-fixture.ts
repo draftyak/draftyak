@@ -141,6 +141,7 @@ export interface DraftingFixture {
 	readonly prompts: NativeDraftPrompts;
 	readonly runs: NativeDraftRuns;
 	readonly replies: NativeReplySourceStore;
+	readonly routing: NativeProviderRouting;
 	readonly vault: CredentialVault;
 	readonly ownerId: string;
 	readonly conversationId: string;
@@ -335,6 +336,7 @@ export async function draftingFixture(): Promise<DraftingFixture> {
 			prompts,
 			runs,
 			replies: sources,
+			routing,
 			vault,
 			ownerId,
 			conversationId: first.conversationId,

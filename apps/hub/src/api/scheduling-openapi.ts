@@ -18,7 +18,7 @@ const notFound = { status: 404, code: "NOT_FOUND" };
 const unavailable = { status: 503, code: "UNAVAILABLE" };
 
 export interface DescribedParameter {
-	readonly name: "instanceId" | "afterId" | "beforeId" | DraftApiParameter["name"];
+	readonly name: "instanceId" | "runId" | "afterId" | "beforeId" | DraftApiParameter["name"];
 	readonly in: "path" | "query";
 	/** Without it only a parameter of the path is required. */
 	readonly required?: boolean;

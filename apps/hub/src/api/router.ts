@@ -1,5 +1,6 @@
 import type { HubMode } from "@draftyak/protocol/hub-runtime";
 import { canonicalize } from "@draftyak/protocol/jcs";
+import type { DraftingService } from "../ai/drafting-service.ts";
 import type { AiInstanceAdmin } from "../ai/instances/admin.ts";
 import type { AiInstanceReads } from "../ai/instances/store.ts";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
@@ -40,6 +41,12 @@ import {
 	type NativeDraftApiRouteDescriptor,
 } from "./draft-openapi.ts";
 import { createNativeDraftApiRoutes } from "./draft-routes.ts";
+import {
+	NATIVE_DRAFT_RUN_API_ROUTE_DESCRIPTORS,
+	type NativeDraftRunApiRouteDescriptor,
+} from "./draft-run-openapi.ts";
+import { isDraftRunPath } from "./draft-run-paths.ts";
+import { createNativeDraftRunApiRoutes, type NativeDraftRunApiRoutes } from "./draft-run-routes.ts";
 import {
 	createNativeInstanceStateApiRoute,
 	NATIVE_INSTANCE_STATE_API_ROUTE_DESCRIPTOR,
@@ -94,6 +101,8 @@ export interface NativeApiRouter {
 		path: string,
 		body: Uint8Array | undefined,
 	): Promise<NativeApiResponse> | undefined;
+	/** The routes whose answer can wait for a provider; `dispatch` refuses their paths. */
+	readonly draftRuns: NativeDraftRunApiRoutes;
 }
 
 const SETTINGS_SCHEMA = "draftyak.entities.OwnerSettings";
@@ -133,6 +142,7 @@ export type NativeApiRouteDescriptor =
 	| GmailFlowApiRouteDescriptor
 	| NativeDraftApiRouteDescriptor
 	| NativePolicyApiRouteDescriptor
+	| NativeDraftRunApiRouteDescriptor
 	| NativeDeviceCapabilitiesRouteDescriptor;
 
 const encoder = new TextEncoder();
@@ -220,6 +230,7 @@ export const NATIVE_API_ROUTE_DESCRIPTORS: readonly NativeApiRouteDescriptor[] =
 	...GMAIL_FLOW_API_ROUTE_DESCRIPTORS,
 	...NATIVE_DRAFT_API_ROUTE_DESCRIPTORS,
 	...NATIVE_POLICY_API_ROUTE_DESCRIPTORS,
+	...NATIVE_DRAFT_RUN_API_ROUTE_DESCRIPTORS,
 	NATIVE_DEVICE_CAPABILITIES_ROUTE_DESCRIPTOR,
 ]);
 
@@ -227,7 +238,8 @@ export const NATIVE_API_ROUTE_DESCRIPTORS: readonly NativeApiRouteDescriptor[] =
  * Peer identity comes from the native caller, separately from untrusted request data. Without its
  * scheduling sources the router refuses scheduled lists and cancellation as unavailable, without a
  * footer policy every request to send a draft, without the hub's mode what a module shows of an AI
- * instance, and without the instances their list and every change to them.
+ * instance, without the instances their list and every change to them, and without the drafting
+ * service every draft run.
  */
 export function createNativeApiRouter(
 	session: HubSession,
@@ -236,6 +248,7 @@ export function createNativeApiRouter(
 	mode?: HubMode,
 	instances?: Pick<AiInstanceReads, "list">,
 	admin?: AiInstanceAdmin,
+	drafting?: Pick<DraftingService, "ask" | "read" | "stop">,
 ): NativeApiRouter {
 	const settings = createOwnerSettings(session);
 	const lists = createNativeListApiRoutes(session);
@@ -250,6 +263,7 @@ export function createNativeApiRouter(
 	const outbox = createNativeOutboxApiRoutes(session);
 	const policy = createNativePolicyApiRoutes(session);
 	return Object.freeze({
+		draftRuns: createNativeDraftRunApiRoutes(drafting),
 		dispatch(
 			peer: NativeDevicePeer,
 			method: string,
@@ -258,6 +272,7 @@ export function createNativeApiRouter(
 		): NativeApiResponse {
 			if (typeof method !== "string" || typeof path !== "string")
 				return errorResponse("INVALID_REQUEST");
+			if (isDraftRunPath(path)) return errorResponse("UNAVAILABLE");
 			const listResponse = lists.dispatch(peer, method, path, body);
 			if (listResponse !== undefined) return listResponse;
 			const mailResponse = mail.dispatch(peer, method, path, body);

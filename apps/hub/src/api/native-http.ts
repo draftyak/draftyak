@@ -22,6 +22,12 @@ import {
 	deviceOfCapabilities,
 } from "./device-capabilities-paths.ts";
 import { draftRequestBytes, draftResponseBytes, isDraftApiPath } from "./draft-paths.ts";
+import {
+	DRAFT_RUN_MAX_BYTES,
+	draftRunRequestBytes,
+	isBodylessDraftRunWrite,
+	isDraftRunPath,
+} from "./draft-run-paths.ts";
 import { AI_INSTANCES_BASE } from "./instance-state-paths.ts";
 import { listMaxBytes } from "./list-paths.ts";
 import { isMailPath } from "./mail-paths.ts";
@@ -84,6 +90,7 @@ export function isNativeHttpPath(path: string | undefined): path is string {
 			path.startsWith(AI_INSTANCES_BASE) ||
 			path.startsWith(POLICY_BASE) ||
 			listMaxBytes(path) !== undefined ||
+			isDraftRunPath(path) ||
 			isDraftApiPath(path) ||
 			deviceOfCapabilities(path) !== undefined)
 	);
@@ -92,13 +99,15 @@ export function isNativeHttpPath(path: string | undefined): path is string {
 const isBodylessWrite = (method: string, path: string): boolean =>
 	isBodylessSchedulingWrite(method, path) ||
 	takenBack(method, path) !== undefined ||
-	removedInstanceId(method, path) !== undefined;
+	removedInstanceId(method, path) !== undefined ||
+	isBodylessDraftRunWrite(method, path);
 
 /** The most bytes a change may carry; zero for a request without a body. */
 function bodyLimit(method: string, path: string): number {
 	if (hasGmailFlowBody(method, path)) return GMAIL_FLOW_REQUEST_BYTES;
 	if (isAiInstanceWrite(method, path)) return AI_INSTANCE_MAX_BYTES;
-	if (method !== "PUT") return draftRequestBytes(method, path);
+	if (method !== "PUT")
+		return draftRequestBytes(method, path) || draftRunRequestBytes(method, path);
 	if (path === "/api/v1/settings" || accountProviderRequest(method, path) !== undefined)
 		return BODY_BYTES;
 	return deviceOfCapabilities(path) === undefined ? 0 : DEVICE_CAPABILITIES_REQUEST_BYTES;
@@ -203,9 +212,11 @@ export function nativeHttpResponseBytes(
 					? AI_INSTANCE_REMOVAL_MAX_BYTES
 					: isDraftApiPath(request.path)
 						? draftResponseBytes(request.path)
-						: request.path.startsWith(AI_ACCOUNTS_BASE)
-							? ACCOUNT_ROUTING_MAX_BYTES
-							: (listMaxBytes(request.path) ?? BODY_BYTES);
+						: isDraftRunPath(request.path)
+							? DRAFT_RUN_MAX_BYTES
+							: request.path.startsWith(AI_ACCOUNTS_BASE)
+								? ACCOUNT_ROUTING_MAX_BYTES
+								: (listMaxBytes(request.path) ?? BODY_BYTES);
 	if (
 		types.isSharedArrayBuffer(buffer) ||
 		resizable?.call(buffer) === true ||

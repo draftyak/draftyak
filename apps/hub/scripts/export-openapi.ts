@@ -444,6 +444,89 @@ function accountProviderSchemas(): Readonly<Record<string, Readonly<Record<strin
 	};
 }
 
+const RUN_FAILURES = [
+	"INVALID_OUTPUT",
+	"REFUSED",
+	"TRUNCATED",
+	"UNEXPECTED",
+	"KEY_REFUSED",
+	"RATE_LIMITED",
+	"QUOTA_EXCEEDED",
+	"TIMED_OUT",
+	"UNAVAILABLE",
+	"ROUTE_REFUSED",
+	"DRAFT_CHANGED",
+	"INTERRUPTED",
+	"CANCELLED",
+];
+const DRAFT_REFUSALS = [
+	"NOT_CHOSEN",
+	"NOT_ALLOWED",
+	"DISABLED",
+	"MODEL_MISSING",
+	"KEY_MISSING",
+	"PLUGIN_OFF",
+	"CONSENT_MISSING",
+	"ACCOUNT_INACTIVE",
+	"UNAVAILABLE",
+];
+function draftRunSchemas(): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
+	const entity = object(object(parseStrict(readFileSync(entities))).$defs);
+	const id = object(object(object(entity["draftyak.entities.ChatAccount"]).properties).id);
+	const whole = (minimum: number) => ({
+		type: "integer",
+		minimum,
+		maximum: Number.MAX_SAFE_INTEGER,
+	});
+	const oneOf = (values: readonly string[]) => ({ type: "string", enum: values });
+	const run = closed({
+		id,
+		draftId: id,
+		accountId: id,
+		instanceId: id,
+		state: oneOf(["RUNNING", "SUCCEEDED", "FAILED", "CANCELLED"]),
+		reason: nullable(oneOf(RUN_FAILURES)),
+		destination: nullable(
+			oneOf(["local", "local-network", "cloud-no-train", "cloud", "cloud-consumer-plan"]),
+		),
+		model: { type: "string", minLength: 1, maxLength: 256 },
+		tokens: nullable(closed({ input: nullable(whole(0)), output: whole(0) })),
+		draftRev: nullable(whole(1)),
+		ownerNotes: nullable({ type: "string", maxLength: 1000 }),
+		questions: { type: "array", maxItems: 5, items: { type: "string", maxLength: 300 } },
+		omittedMessages: nullable(whole(0)),
+		truncatedCharacters: nullable(whole(0)),
+		retryAt: nullable(whole(0)),
+		startedAt: whole(0),
+		finishedAt: nullable(whole(0)),
+	});
+	return {
+		"draftyak.native.DraftAsk": closed({
+			draftId: id,
+			expectedRev: whole(1),
+			instruction: {
+				description: "At most 8000 UTF-8 bytes; empty when the owner says nothing",
+				type: "string",
+				maxLength: 8000,
+			},
+		}),
+		"draftyak.native.DraftAskAnswer": closed({
+			outcome: oneOf([
+				"started",
+				"conflict",
+				"locked",
+				"busy",
+				"incomplete",
+				"unreadable",
+				"refused",
+			]),
+			refusal: nullable(oneOf(DRAFT_REFUSALS)),
+			run: nullable(run),
+		}),
+		"draftyak.native.DraftRun": run,
+	};
+}
+
 /** Names the hub's own plugins, network profiles and request classes. */
 async function pluginListSchema(): Promise<Readonly<Record<string, unknown>>> {
 	const [{ AI_HTTP_PROFILES }, { PROFILE_CLASSES }, { BUNDLED_PLUGIN_IDS }] = await Promise.all([
@@ -588,6 +671,7 @@ export async function nativeApiOpenApiBytes(): Promise<Uint8Array> {
 		...aiInstanceSchemas(),
 		"draftyak.native.PluginList": await pluginListSchema(),
 		...accountProviderSchemas(),
+		...draftRunSchemas(),
 	});
 	const sorted = JSON.parse(canonicalize(document));
 	return formatDocument(sorted);
