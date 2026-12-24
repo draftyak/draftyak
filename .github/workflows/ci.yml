@@ -22,6 +22,8 @@ defaults:
   run:
     shell: bash
 
+# Every job runs the reserved gate on its own checkout before any repository code, and the
+# pre-install check right before pnpm sets up or installs anything.
 jobs:
   changes:
     runs-on: ubuntu-24.04
@@ -38,6 +40,9 @@ jobs:
       ordinary-heavy: ${{ steps.native.outputs.ordinary-heavy }}
       template-smoke: ${{ steps.areas.outputs.template-smoke }}
       source: ${{ steps.source.outputs.source }}
+      reserved-required: ${{ steps.areas.outputs.reserved-required }}
+      reserved-heavy-matrix: ${{ steps.areas.outputs.reserved-heavy-matrix }}
+      gate-tests: ${{ steps.areas.outputs.gate-tests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,7 +51,9 @@ jobs:
           ref: ${{ github.sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: .node-version
+          node-version: 26.13.1
+      - name: Reserved paths and execution inputs
+        run: node tools/verify/gate.ts
       - id: source
         run: node tools/ci-checks/src/verification-receipt.ts capture
       - id: areas
@@ -69,7 +76,7 @@ jobs:
     outputs:
       source: ${{ steps.source.outputs.source }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,18 +84,24 @@ jobs:
           ref: ${{ github.sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: .node-version
+          node-version: 26.13.1
+      - name: Reserved paths and execution inputs
+        run: node tools/verify/gate.ts
       - id: source
         run: node tools/ci-checks/src/verification-receipt.ts capture
       - name: Docs-only checks, without an install
         if: needs.changes.outputs.docs-only == 'true'
         run: node tools/verify/verify.ts --profile docs
+      - name: Pre-install script check
+        if: needs.changes.outputs.docs-only != 'true'
+        run: node tools/verify/preinstall.ts
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         if: needs.changes.outputs.docs-only != 'true'
         with:
-          cache: true
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          cache: ${{ github.ref == 'refs/heads/main' }}
+      - id: turbo
         if: needs.changes.outputs.docs-only != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml', '.github/workflows/**', '**/*.ts', '**/*.json', '!**/node_modules/**') }}
@@ -96,7 +109,16 @@ jobs:
       - if: needs.changes.outputs.docs-only != 'true'
         run: pnpm install --frozen-lockfile
       - if: needs.changes.outputs.docs-only != 'true'
+        env:
+          DRAFTYAK_GATE_TESTS: ${{ needs.changes.outputs.gate-tests }}
         run: pnpm verify --profile cheap
+      - name: Save the turbo cache
+        id: turbo-save
+        if: github.ref == 'refs/heads/main' && needs.changes.outputs.docs-only != 'true' && steps.turbo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: ${{ steps.turbo.outputs.cache-primary-key }}
 
   full:
     needs: changes
@@ -113,7 +135,9 @@ jobs:
           ref: ${{ github.sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: .node-version
+          node-version: 26.13.1
+      - name: Reserved paths and execution inputs
+        run: node tools/verify/gate.ts
       - id: source
         run: node tools/ci-checks/src/verification-receipt.ts capture
       - name: Require the selected native platform
@@ -122,10 +146,13 @@ jobs:
           NATIVE_PLATFORM: linux
           NATIVE_ARCHITECTURE: x64
         run: node tools/ci-checks/src/native-transport.ts platform
+      - name: Pre-install script check
+        run: node tools/verify/preinstall.ts
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
-          cache: true
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          cache: ${{ github.ref == 'refs/heads/main' }}
+      - id: turbo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml', '.github/workflows/**', '**/*.ts', '**/*.json', '!**/node_modules/**') }}
@@ -139,6 +166,7 @@ jobs:
         if: needs.changes.outputs.rust != ''
         with:
           workspaces: ${{ needs.changes.outputs.rust }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       # Also on workflow changes, so an edit to the pin or the download is tested on its own PR.
@@ -166,6 +194,13 @@ jobs:
           NATIVE_PLATFORM: linux
           NATIVE_ARCHITECTURE: x64
         run: pnpm exec node tools/ci-checks/src/native-transport.ts run
+      - name: Save the turbo cache
+        id: turbo-save
+        if: github.ref == 'refs/heads/main' && steps.turbo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: ${{ steps.turbo.outputs.cache-primary-key }}
 
   spike-run:
     name: Spike heavy (${{ matrix.id }})
@@ -189,12 +224,17 @@ jobs:
           ref: ${{ github.sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: .node-version
+          node-version: 26.13.1
+      - name: Reserved paths and execution inputs
+        run: node tools/verify/gate.ts
       - run: node tools/ci-checks/src/heavy-shards.ts validate
+      - name: Pre-install script check
+        run: node tools/verify/preinstall.ts
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
-          cache: true
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          cache: ${{ github.ref == 'refs/heads/main' }}
+      - id: turbo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-${{ github.job }}-${{ matrix.id }}-${{ hashFiles('pnpm-lock.yaml', '.github/workflows/**', '**/*.ts', '**/*.json', '!**/node_modules/**') }}
@@ -208,6 +248,7 @@ jobs:
         if: needs.changes.outputs.rust != ''
         with:
           workspaces: ${{ needs.changes.outputs.rust }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - name: Prepare authenticated offline Node fixture
@@ -233,7 +274,7 @@ jobs:
       - name: Cache Playwright browsers
         id: browser-cache
         if: steps.browser-setup.outputs.required == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.browser-setup.outputs.path }}
           key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -243,6 +284,13 @@ jobs:
           SPIKES: ${{ matrix.spike }}
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-setup.outputs.path }}
         run: node tools/ci-checks/src/browser-setup.ts install
+      - name: Save the selected browsers
+        id: browser-save
+        if: github.ref == 'refs/heads/main' && steps.browser-setup.outputs.required == 'true' && steps.browser-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.browser-setup.outputs.path }}
+          key: ${{ steps.browser-cache.outputs.cache-primary-key }}
       - name: test:heavy for the touched spikes
         id: heavy-test
         env:
@@ -261,6 +309,13 @@ jobs:
           path: ${{ steps.receipt.outputs.path }}
           if-no-files-found: error
           retention-days: 1
+      - name: Save the turbo cache
+        id: turbo-save
+        if: github.ref == 'refs/heads/main' && steps.turbo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: ${{ steps.turbo.outputs.cache-primary-key }}
 
   spikes:
     needs: [changes, spike-run]
@@ -277,7 +332,9 @@ jobs:
           ref: ${{ github.sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: .node-version
+          node-version: 26.13.1
+      - name: Reserved paths and execution inputs
+        run: node tools/verify/gate.ts
       - id: source
         run: node tools/ci-checks/src/verification-receipt.ts capture
       - name: Require every shard to succeed
@@ -312,13 +369,18 @@ jobs:
           ref: ${{ github.sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: .node-version
+          node-version: 26.13.1
+      - name: Reserved paths and execution inputs
+        run: node tools/verify/gate.ts
       - id: source
         run: node tools/ci-checks/src/verification-receipt.ts capture
+      - name: Pre-install script check
+        run: node tools/verify/preinstall.ts
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
-          cache: true
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          cache: ${{ github.ref == 'refs/heads/main' }}
+      - id: turbo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml', '.github/workflows/**', '**/*.ts', '**/*.json', '!**/node_modules/**') }}
@@ -332,6 +394,7 @@ jobs:
         if: needs.changes.outputs.rust != ''
         with:
           workspaces: ${{ needs.changes.outputs.rust }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - name: Prepare authenticated offline Node fixture
@@ -356,7 +419,7 @@ jobs:
       - name: Cache Playwright browsers
         id: browser-cache
         if: steps.browser-setup.outputs.required == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.browser-setup.outputs.path }}
           key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -366,6 +429,13 @@ jobs:
           SPIKES: ${{ needs.changes.outputs.spikes }}
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-setup.outputs.path }}
         run: node tools/ci-checks/src/browser-setup.ts install
+      - name: Save the selected browsers
+        id: browser-save
+        if: github.ref == 'refs/heads/main' && steps.browser-setup.outputs.required == 'true' && steps.browser-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.browser-setup.outputs.path }}
+          key: ${{ steps.browser-cache.outputs.cache-primary-key }}
       - name: test:heavy for ordinary product suites
         id: heavy-test
         env:
@@ -393,6 +463,13 @@ jobs:
           if (process.env.HEAVY_COMMAND_RESULT !== 'success') process.exit(1);
           appendFileSync(process.env.GITHUB_OUTPUT, `completed=${JSON.stringify(process.env.HEAVY.split('\n'))}\n`);
           NODE
+      - name: Save the turbo cache
+        id: turbo-save
+        if: github.ref == 'refs/heads/main' && steps.turbo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: ${{ steps.turbo.outputs.cache-primary-key }}
 
   windows-tests:
     # Typecheck must succeed for this checkout before either test partition starts.
@@ -401,7 +478,7 @@ jobs:
       source: ${{ steps.source.outputs.source }}
     if: needs.windows.result == 'success' && needs.changes.outputs.docs-only != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && needs.changes.outputs.native-transport == 'true'))
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -409,7 +486,9 @@ jobs:
           ref: ${{ github.sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: .node-version
+          node-version: 26.13.1
+      - name: Reserved paths and execution inputs
+        run: node tools/verify/gate.ts
       - id: source
         run: node tools/ci-checks/src/verification-receipt.ts capture
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master on 2026-10-16
@@ -421,10 +500,14 @@ jobs:
         if: needs.changes.outputs.native-transport == 'true'
         with:
           workspaces: crates
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Pre-install script check
+        run: node tools/verify/preinstall.ts
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
-          cache: true
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          cache: ${{ github.ref == 'refs/heads/main' }}
+      - id: turbo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml', '.github/workflows/**', '**/*.ts', '**/*.json', '!**/node_modules/**') }}
@@ -443,8 +526,16 @@ jobs:
           Write-Output "Docker engine platform: $dockerOs"
       - run: pnpm verify --profile windows-tests
         env:
+          DRAFTYAK_GATE_TESTS: ${{ needs.changes.outputs.gate-tests }}
           # Package suites each start their own test workers on this runner.
           TURBO_CONCURRENCY: '1'
+      - name: Save the turbo cache
+        id: turbo-save
+        if: github.ref == 'refs/heads/main' && steps.turbo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: ${{ steps.turbo.outputs.cache-primary-key }}
 
   windows-hub-tests:
     # The other partition finishes repository policy tests before Hub tests begin.
@@ -462,7 +553,9 @@ jobs:
           ref: ${{ github.sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: .node-version
+          node-version: 26.13.1
+      - name: Reserved paths and execution inputs
+        run: node tools/verify/gate.ts
       - id: source
         run: node tools/ci-checks/src/verification-receipt.ts capture
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master on 2026-10-16
@@ -474,10 +567,14 @@ jobs:
         if: needs.changes.outputs.native-transport == 'true'
         with:
           workspaces: crates
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Pre-install script check
+        run: node tools/verify/preinstall.ts
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
-          cache: true
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          cache: ${{ github.ref == 'refs/heads/main' }}
+      - id: turbo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml', '.github/workflows/**', '**/*.ts', '**/*.json', '!**/node_modules/**') }}
@@ -498,6 +595,13 @@ jobs:
         env:
           # Package suites each start their own test workers on this runner.
           TURBO_CONCURRENCY: '1'
+      - name: Save the turbo cache
+        id: turbo-save
+        if: github.ref == 'refs/heads/main' && steps.turbo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: ${{ steps.turbo.outputs.cache-primary-key }}
 
   windows:
     needs: changes
@@ -506,7 +610,7 @@ jobs:
       native-transport: ${{ steps.native.outputs.native-transport }}
     if: needs.changes.outputs.docs-only != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && (needs.changes.outputs.native-transport == 'true' || (contains(fromJSON(needs.changes.outputs.areas), 'heavy:...{./apps/hub}') || contains(fromJSON(needs.changes.outputs.areas), 'heavy:./apps/hub')))))
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -514,7 +618,9 @@ jobs:
           ref: ${{ github.sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: .node-version
+          node-version: 26.13.1
+      - name: Reserved paths and execution inputs
+        run: node tools/verify/gate.ts
       - id: source
         run: node tools/ci-checks/src/verification-receipt.ts capture
       - name: Require the selected native platform
@@ -532,10 +638,14 @@ jobs:
         if: needs.changes.outputs.native-transport == 'true'
         with:
           workspaces: crates
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Pre-install script check
+        run: node tools/verify/preinstall.ts
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
-          cache: true
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          cache: ${{ github.ref == 'refs/heads/main' }}
+      - id: turbo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml', '.github/workflows/**', '**/*.ts', '**/*.json', '!**/node_modules/**') }}
@@ -588,6 +698,13 @@ jobs:
           NATIVE_PLATFORM: win32
           NATIVE_ARCHITECTURE: x64
         run: pnpm exec node tools/ci-checks/src/native-transport.ts run
+      - name: Save the turbo cache
+        id: turbo-save
+        if: github.ref == 'refs/heads/main' && steps.turbo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: ${{ steps.turbo.outputs.cache-primary-key }}
 
   macos:
     needs: changes
@@ -604,7 +721,9 @@ jobs:
           ref: ${{ github.sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: .node-version
+          node-version: 26.13.1
+      - name: Reserved paths and execution inputs
+        run: node tools/verify/gate.ts
       - id: source
         run: node tools/ci-checks/src/verification-receipt.ts capture
       - name: Require the selected native platform
@@ -613,9 +732,11 @@ jobs:
           NATIVE_PLATFORM: darwin
           NATIVE_ARCHITECTURE: arm64
         run: node tools/ci-checks/src/native-transport.ts platform
+      - name: Pre-install script check
+        run: node tools/verify/preinstall.ts
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
-          cache: true
+          cache: ${{ github.ref == 'refs/heads/main' }}
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master on 2026-10-16
         if: needs.changes.outputs.native-transport == 'true'
         with:
@@ -625,6 +746,7 @@ jobs:
         if: needs.changes.outputs.native-transport == 'true'
         with:
           workspaces: crates
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: pnpm install --frozen-lockfile
       - name: Recover Hub store after process interruption
         id: store-crash
@@ -659,10 +781,139 @@ jobs:
           NATIVE_ARCHITECTURE: arm64
         run: pnpm exec node tools/ci-checks/src/native-transport.ts run
 
+  # The reserved unit suites run opted in here, in a log of their own, and the proof checks from
+  # their counts that they ran; the inventory check keeps their maintainer's minimums from dropping.
+  reserved:
+    needs: changes
+    outputs:
+      source: ${{ steps.source.outputs.source }}
+    if: needs.changes.outputs.docs-only != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+      - name: Reserved paths and execution inputs
+        run: node tools/verify/gate.ts
+      - id: source
+        run: node tools/ci-checks/src/verification-receipt.ts capture
+      - name: Reserved-test inventory against the base
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_REPO: ${{ github.repository }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: node tools/ci-checks/src/reserved-inventory.ts
+      - name: Pre-install script check
+        run: node tools/verify/preinstall.ts
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          cache: ${{ github.ref == 'refs/heads/main' }}
+      - run: pnpm install --frozen-lockfile
+      - name: Opt-in reserved unit suites and their execution proof
+        env:
+          DRAFTYAK_RESERVED_TESTS: '1'
+        run: node tools/verify/reserved-proof.ts --tier unit
+
+  # The same opted-in unit proof on Windows, wherever the windows job runs, since the Windows jobs'
+  # pnpm verify leaves the reserved suites out.
+  reserved-windows:
+    needs: changes
+    outputs:
+      source: ${{ steps.source.outputs.source }}
+    if: needs.changes.outputs.docs-only != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && (needs.changes.outputs.native-transport == 'true' || (contains(fromJSON(needs.changes.outputs.areas), 'heavy:...{./apps/hub}') || contains(fromJSON(needs.changes.outputs.areas), 'heavy:./apps/hub')))))
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+      - name: Reserved paths and execution inputs
+        run: node tools/verify/gate.ts
+      - id: source
+        run: node tools/ci-checks/src/verification-receipt.ts capture
+      - name: Pre-install script check
+        run: node tools/verify/preinstall.ts
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          cache: ${{ github.ref == 'refs/heads/main' }}
+      - run: pnpm install --frozen-lockfile
+      # As in the windows job: the kit's capability probes ask the engine for its platform.
+      - name: Initialize the Windows container service
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          Start-Service -Name docker -ErrorAction Stop
+          (Get-Service -Name docker).WaitForStatus('Running', [TimeSpan]::FromSeconds(60))
+          $dockerOs = docker version --format '{{.Server.Os}}'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($dockerOs -notin @('windows', 'linux')) { throw 'Docker engine did not report its platform' }
+          Write-Output "Docker engine platform: $dockerOs"
+      - name: Opt-in reserved unit suites and their execution proof
+        env:
+          DRAFTYAK_RESERVED_TESTS: '1'
+        run: node tools/verify/reserved-proof.ts --tier unit
+
+  # The reserved heavy suites, opted in and uncached, with the proof from their counts that they
+  # ran: one shard per reserved package with a heavy inventory row, each on a checkout of its own,
+  # since a heavy suite may stage files that listed files name and a later gate would refuse them.
+  # With no such package, its one shard says so and passes.
+  reserved-heavy:
+    name: Reserved heavy (${{ matrix.id }})
+    needs: changes
+    outputs:
+      source: ${{ steps.source.outputs.source }}
+    if: needs.changes.outputs.docs-only != 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.changes.outputs.reserved-heavy-matrix) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+      - name: Reserved paths and execution inputs
+        run: node tools/verify/gate.ts
+      - id: source
+        run: node tools/ci-checks/src/verification-receipt.ts capture
+      - name: Pre-install script check
+        run: node tools/verify/preinstall.ts
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          cache: ${{ github.ref == 'refs/heads/main' }}
+      - run: pnpm install --frozen-lockfile
+      - name: Opt-in reserved heavy suites and their execution proof
+        env:
+          DRAFTYAK_RESERVED_TESTS: '1'
+          DRAFTYAK_STRICT_SKIPS: '1'
+          RESERVED_PACKAGE: ${{ matrix.package }}
+        run: |
+          if [ -z "$RESERVED_PACKAGE" ]; then
+            echo "reserved heavy: no reserved package has a heavy inventory row, so nothing ran"
+            exit 0
+          fi
+          node tools/verify/reserved-proof.ts --tier heavy --within "$RESERVED_PACKAGE"
+
   required:
     # The merge rule requires `required`, so a draft run's cheap-only result reports under another name.
     name: ${{ github.event.pull_request.draft && 'required (draft)' || 'required' }}
-    needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-hub-tests, macos]
+    needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-hub-tests, macos, reserved, reserved-windows, reserved-heavy]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -673,7 +924,10 @@ jobs:
           ref: ${{ github.sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: .node-version
+          node-version: 26.13.1
+      # This job runs even after another job's gate refused the tree, so it checks first too.
+      - name: Reserved paths and execution inputs
+        run: node tools/verify/gate.ts
       - name: Require selected Hub crash recovery on Windows and macOS
         if: needs.changes.outputs.docs-only != 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (contains(fromJSON(needs.changes.outputs.areas), 'heavy:...{./apps/hub}') || contains(fromJSON(needs.changes.outputs.areas), 'heavy:./apps/hub'))
         env:

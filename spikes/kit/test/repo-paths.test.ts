@@ -1,11 +1,11 @@
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vitest";
-import { execSync } from "../exec.ts";
 import { git, gitPaths, isLinkedWorktree } from "../repo.ts";
 
-vi.mock("../exec.ts", { spy: true });
+vi.mock("node:child_process", { spy: true });
 
 const pathCases = [
 	{ description: "an ordinary repository path", suffix: "" },
@@ -37,7 +37,8 @@ it.each(pathCases)("preserves $description", ({ suffix }) => {
 
 it("still sees a linked worktree when its name ends in a line break", () => {
 	const stdout = "/r/main/.git/worktrees/wt\n/r/main/.git\n/r/wt\n\n";
-	vi.mocked(execSync).mockReturnValueOnce({ code: 0, stdout, stderr: "", timedOut: false });
+	const listed = { pid: 0, output: [], status: 0, signal: null, stdout, stderr: "" };
+	vi.mocked(spawnSync).mockReturnValueOnce(listed);
 	const paths = gitPaths("/r/wt\n");
 	expect(paths && isLinkedWorktree(paths)).toBe(true);
 });
