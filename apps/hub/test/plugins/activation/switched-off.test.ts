@@ -119,6 +119,31 @@ describe("the services behind a plugin's accounts", { concurrent: false }, () =>
 		expect(world.active(gmail)?.generation).toBe(3);
 	});
 
+	it("haven't dealt with it yet when they return a promise", async () => {
+		const world = await open();
+		await world.switchOn(gmail);
+		const record = world.switchedOff;
+		let calls = 0;
+		const answers: readonly (() => unknown)[] = [
+			async () => {},
+			async () => failing(),
+			// biome-ignore lint/suspicious/noThenProperty: a promise of another kind counts as well.
+			() => ({ then: () => undefined }),
+		];
+		for (const answer of answers) {
+			world.switchedOff = () => {
+				calls++;
+				return answer() as undefined;
+			};
+			if (calls === 0) world.switchOff("disable", gmail, 1);
+			expect(await settled(world.review(gmail))).toEqual({ code: "unsettled" });
+		}
+		expect(calls).toBe(answers.length + 1);
+		world.switchedOff = record;
+		await world.switchOn(gmail);
+		expect(world.told).toEqual([off(gmail, "disabled")]);
+	});
+
 	it("hear of it again when the hub starts while the plugin is off", async () => {
 		const world = await open();
 		await world.switchOn(gmail);
