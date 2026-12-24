@@ -488,6 +488,41 @@ describe("opening a review from a row", () => {
 		expect(input.bridge.reviews).toHaveLength(1);
 	});
 
+	it("rereads what this device may do when the trusted side refuses a review", async () => {
+		const input = fixture();
+		input.answers.listPlugins = pluginList(upgrade);
+		input.bridge.review = () => "POLICY_DENIED";
+		const view = await shown(input, "plugins");
+		input.asked();
+		view.openReview(upgrade.id);
+		await vi.waitFor(() => expect(input.bridge.calls).toHaveLength(5));
+		expect(input.asked()).toEqual(["status", "status", "listPlugins"]);
+		expect((await until(input.controller, "ready")).review?.status).toBe("FORBIDDEN");
+	});
+
+	it("stops and joins a review that is still opening when it closes", async () => {
+		const input = fixture();
+		input.answers.pageDevices = devicePage([pending]);
+		const answered = Promise.withResolvers<string>();
+		let signal: AbortSignal | undefined;
+		input.bridge.review = (_review, active) => {
+			signal = active;
+			return answered.promise;
+		};
+		(await shown(input, "devices")).openReview(pending.id);
+		await vi.waitFor(() => expect(input.bridge.reviews).toHaveLength(1));
+		let joined = false;
+		const closing = input.controller.close().then(() => {
+			joined = true;
+		});
+		await flush();
+		expect(signal?.aborted).toBe(true);
+		expect(joined).toBe(false);
+		answered.resolve("opened");
+		await closing;
+		expect(input.controller.getSnapshot()).toMatchObject({ status: "closed", review: null });
+	});
+
 	it("reports a window that did not open", async () => {
 		const input = fixture();
 		input.answers.listPlugins = pluginList(upgrade);

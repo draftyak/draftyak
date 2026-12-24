@@ -614,6 +614,10 @@ describe("owner time zone", () => {
 		expect(document.activeElement).toBe(button("Save time zone"));
 		expect(savedZone()).toBe("Europe/Paris");
 		expect(sent(input)).toEqual([{ ...settings, zone: "Europe/Paris" }]);
+		input.answers.getOwnerSettings = { ...settings, zone: "Asia/Tokyo" };
+		await refresh(input);
+		expect(savedZone()).toBe("Asia/Tokyo");
+		expect(note()).toBe("Time zone saved.");
 	});
 
 	it("keeps an unsaved choice through a refresh until another zone was saved", async () => {
@@ -635,6 +639,7 @@ describe("owner time zone", () => {
 		button("Save time zone").focus();
 		fireEvent.click(button("Save time zone"));
 		expect((await screen.findByRole("alert")).textContent).toMatch(/did not confirm/);
+		expect(statusLine()).toBe("");
 		expect(screen.queryByRole("combobox")).toBeNull();
 		expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2 }));
 		fireEvent.click(button("Refresh"));
@@ -694,6 +699,19 @@ describe("owner time zone", () => {
 		fireEvent.click(button("Save time zone"));
 		await waitFor(() => expect(note()).toBe("Time zone saved."));
 		expect(sent(input)).toMatchObject([{ zone: "America/Chicago" }]);
+	});
+
+	it("never takes the zone it offers first for a saved one", async () => {
+		await openZone(({ answers }) => {
+			answers.getOwnerSettings = 404;
+			answers.putOwnerSettings = 503;
+		});
+		fireEvent.click(button("Save time zone"));
+		await screen.findByRole("alert");
+		fireEvent.click(button("Refresh"));
+		await waitFor(() => expect(note()).toBe("The time zone was not saved."));
+		expect(zone().value).toBe("UTC");
+		expect(region().textContent).toContain("No time zone is saved yet.");
 	});
 
 	it("offers the saved zone and UTC when the browser lists no zones", async () => {
