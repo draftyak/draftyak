@@ -5,7 +5,7 @@ import { gzipSync } from "node:zlib";
 import { afterAll, describe, expect, it } from "vitest";
 import { tar } from "../../fetch-node/test/archives.ts";
 import { guard } from "../src/guard.ts";
-import { inventory } from "../src/integrity.ts";
+import { inventory, resolveFile } from "../src/integrity.ts";
 
 const base = realpathSync.native(mkdtempSync(path.join(tmpdir(), "draftyak-release-json-")));
 afterAll(() => rmSync(base, { recursive: true, force: true }));
@@ -65,6 +65,16 @@ it("names a missing file without its local path", () => {
 	});
 	expect(JSON.stringify(findings)).not.toContain(path.basename(base));
 });
+
+it.each(["missing.json", "missing/results.json"])(
+	"reports %s as missing, not as refused",
+	(file) => {
+		const { stage } = fixture({ "bundle.json": "{}" });
+		expect(() => resolveFile(stage, file)).toThrow(
+			expect.objectContaining({ code: "ENOENT", message: `missing file: ${file}` }),
+		);
+	},
+);
 
 describe.each([
 	["malformed", malformed, "invalid JSON"],
