@@ -1,4 +1,5 @@
 import { addressesIn } from "@draftyak/content/addresses";
+import { visibleText } from "@draftyak/content/hygiene";
 import { normalizeAddress } from "@draftyak/content/mail-parser";
 import type { DraftAuthorKind, DraftContent } from "@draftyak/protocol/entities/draft";
 import type { Flag } from "@draftyak/protocol/flags";
@@ -18,12 +19,14 @@ const normalized = (address: string): string => normalizeAddress(address) ?? add
 
 /**
  * An address counts in both its forms: the plain one stays when only the punctuation around it
- * changes, and the whole one tells it from an address of the owner's that ends the same.
+ * changes, and the whole one tells it from an address of the owner's that ends the same. An
+ * invisible character hides no contact and makes no other one of it.
  */
 function contacts(body: string): string[] {
-	const phones = body.replace(DATE, "|").match(PHONE) ?? [];
+	const text = visibleText(body);
+	const phones = text.replace(DATE, "|").match(PHONE) ?? [];
 	return [
-		...addressesIn(body).flatMap(({ whole, plain }) => [
+		...addressesIn(text).flatMap(({ whole, plain }) => [
 			`whole ${normalized(whole)}`,
 			`plain ${normalized(plain)}`,
 		]),
