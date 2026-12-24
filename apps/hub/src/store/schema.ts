@@ -88,6 +88,12 @@ interface Observed {
 	readonly ledgers: ReadonlyMap<string, Ledger>;
 }
 
+/** The file holds a namespace that is neither delivered nor registered here. */
+export class UnknownNamespaceError extends Error {
+	constructor() {
+		super(SCHEMA_REFUSED);
+	}
+}
 function refuse(): never {
 	throw new Error(SCHEMA_REFUSED);
 }
@@ -222,7 +228,7 @@ export class StoreSchema {
 			const plans = new Map<string, MigrationPlan>();
 			for (const [namespace, { applied }] of observed.ledgers) {
 				const dir = registered.get(namespace) ?? DELIVERED.get(namespace);
-				if (dir === undefined) refuse();
+				if (dir === undefined) throw new UnknownNamespaceError();
 				if (applied.length > 0) plans.set(namespace, captureMigrationPlan(dir));
 			}
 			const schema = new StoreSchema(binding, registered, observed, plans);
@@ -230,8 +236,8 @@ export class StoreSchema {
 			const integrity = db.prepare("PRAGMA main.integrity_check(1)").pluck().all();
 			if (!same(integrity, ["ok"])) refuse();
 			return schema;
-		} catch {
-			throw new Error(SCHEMA_REFUSED);
+		} catch (error) {
+			throw error instanceof UnknownNamespaceError ? error : new Error(SCHEMA_REFUSED);
 		}
 	}
 

@@ -20,6 +20,7 @@ import { HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import { openNativeStorage } from "../../src/native-storage.ts";
 import { captureMigrationPlan, migrate } from "../../src/store/migrator.ts";
 import { openEncrypted, releaseFailedOpen, type SqliteDatabase } from "../../src/store/open.ts";
+import { UnknownNamespaceError } from "../../src/store/schema.ts";
 import { HubStore } from "../../src/store/store.ts";
 import {
 	configureModule,
@@ -358,7 +359,9 @@ describe("migration ledger", () => {
 		const app = folder("app", { "0001_items.sql": ITEMS, "0002_labels.sql": LABELS });
 		await created({ app });
 		unlinkSync(path.join(app, "0002_labels.sql"));
-		expect(() => open({ app })).toThrow(REFUSED);
+		const error = refusal(() => open({ app }));
+		expect(error.message).toBe(REFUSED);
+		expect(error).not.toBeInstanceOf(UnknownNamespaceError);
 	});
 
 	it("refuses a captured plan whose applied file now says something else", async () => {
@@ -384,7 +387,9 @@ describe("migration ledger", () => {
 		const app = folder("app", { "0001_items.sql": ITEMS });
 		const extra = folder("extra", files);
 		await created({ app, extra });
-		expect(() => open({ app })).toThrow(REFUSED);
+		const error = refusal(() => open({ app }));
+		expect(error).toBeInstanceOf(UnknownNamespaceError);
+		expect(String(error)).toBe(`Error: ${REFUSED}`);
 		expect(open({ app, extra }).read((db) => db.get("SELECT count(*) AS n FROM items"))).toEqual({
 			n: 0,
 		});

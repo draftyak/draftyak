@@ -1,5 +1,6 @@
 import { types } from "node:util";
 import { BUILTIN_CREDENTIAL_KINDS } from "../credentials/registry.ts";
+import { migrationTables } from "../store/migrator.ts";
 import type { SqliteDatabase } from "../store/open.ts";
 import type { SqlReader, SqlValue } from "../store/store.ts";
 
@@ -18,6 +19,7 @@ const table = (name: string, columns: string, key = "id"): Table => ({
 const challengeColumns =
 	"id,nonce,kind,target_id,device_id,user_id,data_class,epoch,target_version,statement,issued_at,expires_at,consumed_at,burned_at,signature";
 // Fixed current native schemas. Module KV, files and synced content are not part of this image.
+// A composed module's tables are, read from the definitions its own migrations gave them.
 export const TABLES: readonly Table[] = [
 	table("audit_meta", "singleton,audit_seq,audit_head,audit_tag", "singleton"),
 	table("audit_events", "seq,id,at,action,actor_kind,actor_id,refs,previous,mac", "seq"),
@@ -146,10 +148,10 @@ export const SYNCED_CONTENT: Inventory = {
 	),
 	limit: 128,
 };
-// One row more than both limits together: a catalog cut off here always exceeds one of them.
-const catalogSql = `SELECT type,name,tbl_name,sql FROM main.sqlite_schema ORDER BY type,name LIMIT ${HUB_STATE.limit + SYNCED_CONTENT.limit + 1}`;
-const invalidSequenceSql =
-	"SELECT 1 FROM main.sqlite_sequence GROUP BY name HAVING name IS NOT 'jobs' OR count(*) <> 1 LIMIT 1";
+/** The most schema objects accepted of a composed module, beside the hub's own. */
+const MODULE_LIMIT = 256;
+// One row more than the limits together: a catalog cut off here always exceeds one of them.
+const catalogSql = `SELECT type,name,tbl_name,sql FROM main.sqlite_schema ORDER BY type,name LIMIT ${HUB_STATE.limit + MODULE_LIMIT + SYNCED_CONTENT.limit + 1}`;
 interface SchemaObject {
 	readonly type: string;
 	readonly name: string;
@@ -167,24 +169,39 @@ function refuse(): never {
 	throw new BackupImageCopyError();
 }
 const quote = (name: string): string => `"${name}"`;
-function catalog(values: SchemaObject[], known: Inventory): SchemaObject[] {
-	if (values.length > known.limit) refuse();
+/** The objects of an inventory, and beside them only what a named module's migrations created. */
+function catalog(values: SchemaObject[], known: Inventory, module?: string): SchemaObject[] {
+	if (values.length > known.limit + (module === undefined ? 0 : MODULE_LIMIT)) refuse();
+	const ledger = module === undefined ? [] : Object.values(migrationTables(module));
 	const found = new Set<string>();
 	for (const value of values) {
-		if (!known.tables.has(value.tbl_name) || found.has(value.name)) refuse();
+		const native = known.tables.has(value.tbl_name);
+		const unknown =
+			module === undefined ||
+			(value.tbl_name.startsWith("_migrations_") && !ledger.includes(value.tbl_name));
+		if (found.has(value.name) || (!native && unknown)) refuse();
 		found.add(value.name);
 		if (value.type === "table") {
-			if (value.name !== value.tbl_name || !known.tables.has(value.name)) refuse();
+			if (value.name !== value.tbl_name) refuse();
 		} else if (value.type === "index") {
 			if (value.sql === null) {
 				if (!value.name.startsWith(`sqlite_autoindex_${value.tbl_name}_`)) refuse();
-			} else if (!known.indexes.has(value.name)) refuse();
-		} else if (value.type !== "trigger" || !known.triggers.has(value.name)) refuse();
+			} else if (native && !known.indexes.has(value.name)) refuse();
+		} else if (value.type !== "trigger" || (native && !known.triggers.has(value.name))) refuse();
 		if (value.sql !== null && (typeof value.sql !== "string" || value.sql.length > 32768)) refuse();
 	}
-	for (const name of [...known.tables, ...known.indexes, ...known.triggers])
+	for (const name of [...known.tables, ...known.indexes, ...known.triggers, ...ledger])
 		if (!found.has(name)) refuse();
 	return values;
+}
+/** A module's table by its definition in the image: each stored column, and the primary key. */
+function moduleTable(destination: SqliteDatabase, name: string): Table {
+	const columns = destination
+		.prepare("SELECT name,pk FROM pragma_table_xinfo(?) WHERE hidden=0 ORDER BY pk")
+		.all(name) as { name: string; pk: number }[];
+	const key = columns.filter(({ pk }) => pk > 0);
+	if (key.length === 0) refuse();
+	return { name, columns: columns.map((column) => column.name), key: key.map((part) => part.name) };
 }
 const catalogColumns: readonly (keyof SchemaObject)[] = ["type", "name", "tbl_name", "sql"];
 function sameCatalog(left: readonly SchemaObject[], right: readonly SchemaObject[]): boolean {
@@ -196,10 +213,16 @@ function sameCatalog(left: readonly SchemaObject[], right: readonly SchemaObject
 		})
 	);
 }
-function value(row: Record<string, unknown>, column: string, index: number): SqlValue {
+function value(
+	row: Record<string, unknown>,
+	column: string,
+	index: number,
+	native: boolean,
+): SqlValue {
 	const cell = row[column];
 	const kind = row[`__copy_type_${index}`];
 	if (kind === "null" && cell === null) return null;
+	if (kind === "real" && typeof cell === "number" && !native) return cell;
 	if (kind === "text" && typeof cell === "string") return cell;
 	if (kind === "integer" && typeof cell === "string" && /^-?(0|[1-9][0-9]*)$/.test(cell))
 		return BigInt(cell);
@@ -219,6 +242,7 @@ function copyTable(source: SqlReader, destination: SqliteDatabase, spec: Table):
 	const insert = destination.prepare(
 		`INSERT INTO ${quote(spec.name)}(${columns}) VALUES(${spec.columns.map(() => "?").join(",")})`,
 	);
+	const native = tableNames.has(spec.name);
 	const selected = spec.rows === undefined ? "" : ` AND ${spec.rows}`;
 	let after: SqlValue[] = [];
 	for (;;) {
@@ -232,9 +256,13 @@ function copyTable(source: SqlReader, destination: SqliteDatabase, spec: Table):
 		for (const row of rows) {
 			const cells: SqlValue[] = [];
 			try {
-				for (const [index, column] of spec.columns.entries()) cells.push(value(row, column, index));
+				for (const [index, column] of spec.columns.entries())
+					cells.push(value(row, column, index, native));
 				if (insert.run(...cells).changes !== 1) refuse();
-				after = spec.key.map((key) => cells[spec.columns.indexOf(key)] ?? refuse());
+				after = spec.key.map((key) => {
+					const cell = cells[spec.columns.indexOf(key)] ?? refuse();
+					return types.isUint8Array(cell) ? Buffer.from(cell) : cell;
+				});
 			} finally {
 				for (const cell of cells) if (types.isUint8Array(cell)) cell.fill(0);
 			}
@@ -245,16 +273,18 @@ function copyTable(source: SqlReader, destination: SqliteDatabase, spec: Table):
 /**
  * SQL DATA only. The native caller owns authorization, original Store transaction and image lifetime.
  * `template` holds the delivered hub state and `content` the delivered synced content. The source
- * must equal both together, and the image gets the first alone.
+ * must equal both together, and the image gets the first alone. The template holds the tables of a
+ * module only when the caller names its namespace.
  */
 export function copyBackupImageRows(
 	source: SqlReader,
 	destination: SqliteDatabase,
 	template: SqlReader,
 	content: SqlReader,
+	module?: string,
 ): void {
 	try {
-		const canonical = catalog(template.all<SchemaObject>(catalogSql), HUB_STATE);
+		const canonical = catalog(template.all<SchemaObject>(catalogSql), HUB_STATE, module);
 		const synced = catalog(content.all<SchemaObject>(catalogSql), SYNCED_CONTENT);
 		const state: SchemaObject[] = [];
 		const leftOut: SchemaObject[] = [];
@@ -262,7 +292,7 @@ export function copyBackupImageRows(
 		for (const object of source.all<SchemaObject>(catalogSql))
 			(SYNCED_CONTENT.tables.has(object.tbl_name) ? leftOut : state).push(object);
 		if (
-			!sameCatalog(canonical, catalog(state, HUB_STATE)) ||
+			!sameCatalog(canonical, catalog(state, HUB_STATE, module)) ||
 			!sameCatalog(synced, catalog(leftOut, SYNCED_CONTENT))
 		)
 			refuse();
@@ -282,21 +312,27 @@ export function copyBackupImageRows(
 						destination.exec(object.sql ?? refuse());
 				}
 				for (const spec of TABLES) copyTable(source, destination, spec);
-				// AUTOINCREMENT creates this internal table. Preserve a sequence above surviving job rows.
-				if (source.get(invalidSequenceSql)) refuse();
-				destination.prepare("DELETE FROM main.sqlite_sequence WHERE name='jobs'").run();
+				const added = canonical
+					.filter(({ type, name }) => type === "table" && !tableNames.has(name))
+					.map(({ name }) => name);
+				for (const name of added) copyTable(source, destination, moduleTable(destination, name));
+				// AUTOINCREMENT creates this internal table. Preserve a sequence above surviving rows.
+				const counted = ["jobs", ...added];
+				if (
+					source.get(
+						`SELECT 1 FROM main.sqlite_sequence GROUP BY name HAVING name IS NULL OR name NOT IN (${counted.map(() => "?").join(",")}) OR count(*) <> 1 LIMIT 1`,
+						counted,
+					)
+				)
+					refuse();
+				destination.prepare("DELETE FROM main.sqlite_sequence").run();
 				copyTable(source, destination, table("sqlite_sequence", "name,seq", "name"));
 				for (const object of canonical) {
 					if (object.type !== "table" && object.sql !== null) destination.exec(object.sql);
 				}
 				if (destination.prepare("SELECT 1 FROM pragma_foreign_key_check LIMIT 1").get()) refuse();
-				if (
-					!sameCatalog(
-						canonical,
-						catalog(destination.prepare(catalogSql).all() as SchemaObject[], HUB_STATE),
-					)
-				)
-					refuse();
+				const copied = destination.prepare(catalogSql).all() as SchemaObject[];
+				if (!sameCatalog(canonical, catalog(copied, HUB_STATE, module))) refuse();
 			})
 			.immediate();
 	} catch {

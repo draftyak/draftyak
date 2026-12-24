@@ -18,6 +18,11 @@ import { installPinForRestore, type PinInitialization, PinService } from "../ide
 import { WorkDatabase } from "../jobs/database.ts";
 import { fields } from "../jobs/values.ts";
 import { systemClock } from "../kernel/clock.ts";
+import {
+	captureCompositionEntry,
+	entryMigrations,
+	type HubCompositionEntry,
+} from "../kernel/composition.ts";
 import { admitDataFolder, type DataFolder } from "../kernel/data-directory.ts";
 import { MasterKey } from "../kernel/master-key.ts";
 import { HUB_NAMESPACES, migrateHubSchemas } from "../kernel/namespaces.ts";
@@ -33,6 +38,7 @@ import {
 import { resetSendTicketStorageForRestore, SendTicketStorage } from "../outbox/ticket-storage.ts";
 import { flushDirectory } from "../store/durable-file.ts";
 import { captureMigrationPlan, migrationTables } from "../store/migrator.ts";
+import { UnknownNamespaceError } from "../store/schema.ts";
 import { HubStore, type SqlReader, type SqlTransaction } from "../store/store.ts";
 import {
 	BACKUP_ARTIFACT_HEADER_SIZE,
@@ -56,6 +62,8 @@ export interface NativeBackupPreparationInput {
 	readonly recoveryCode: Uint8Array;
 	/** The fixed native launch configuration, never a connection or opener. */
 	readonly nativeBinding: string;
+	/** Needed when the backup holds a composed module's tables; composes nothing. */
+	readonly compositionEntry?: HubCompositionEntry;
 }
 
 declare const preparationBrand: unique symbol;
@@ -64,11 +72,20 @@ export interface NativeBackupPreparation {
 	readonly [preparationBrand]: true;
 }
 
+/** UNKNOWN_DATA: the backup holds data of a module or a later version that this hub doesn't have. */
+export type NativeBackupRestoreErrorCode =
+	| "BACKUP_RESTORE_UNAVAILABLE"
+	| "BACKUP_RESTORE_UNKNOWN_DATA";
 export class NativeBackupRestoreError extends Error {
 	override name = "NativeBackupRestoreError";
-	readonly code = "BACKUP_RESTORE_UNAVAILABLE";
-	constructor() {
-		super("Backup restore unavailable");
+	readonly code: NativeBackupRestoreErrorCode;
+	constructor(code: NativeBackupRestoreErrorCode = "BACKUP_RESTORE_UNAVAILABLE") {
+		super(
+			code === "BACKUP_RESTORE_UNKNOWN_DATA"
+				? "Backup holds data this hub does not know"
+				: "Backup restore unavailable",
+		);
+		this.code = code;
 	}
 }
 
@@ -105,6 +122,7 @@ interface CapturedPreparation {
 	readonly destination: string;
 	readonly code: Buffer;
 	readonly nativeBinding: string;
+	readonly entry: HubCompositionEntry | undefined;
 }
 interface OwnedFile {
 	readonly path: string;
@@ -190,7 +208,11 @@ function inputPath(value: unknown): string {
 function capturePreparation(raw: unknown): CapturedPreparation {
 	let code: Buffer | undefined;
 	try {
-		const value = fields(raw, ["artifactFile", "destination", "recoveryCode", "nativeBinding"]);
+		const value = fields(
+			raw,
+			["artifactFile", "destination", "recoveryCode", "nativeBinding"],
+			["compositionEntry"],
+		);
 		const offered = value.recoveryCode;
 		if (
 			types.isProxy(offered) ||
@@ -207,6 +229,10 @@ function capturePreparation(raw: unknown): CapturedPreparation {
 			destination: inputPath(value.destination),
 			code,
 			nativeBinding: inputPath(value.nativeBinding),
+			entry:
+				value.compositionEntry === undefined
+					? undefined
+					: captureCompositionEntry(value.compositionEntry),
 		};
 		if (path.extname(result.nativeBinding) !== ".node") refuse();
 		// Match native folder admission before the first destination filesystem lookup.
@@ -478,7 +504,11 @@ export function closeOwnedStore(owner: RestoreOwner): boolean {
 	}
 }
 /** Checks the image. True means that it comes from before an update that added migrations. */
-function validateStore(owner: RestoreOwner, header: BackupArtifactHeader): boolean {
+function validateStore(
+	owner: RestoreOwner,
+	header: BackupArtifactHeader,
+	entry: HubCompositionEntry | undefined,
+): boolean {
 	const store = owner.store;
 	const key = owner.key;
 	if (!store || !key || owner.storeUncertain) refuse();
@@ -516,6 +546,9 @@ function validateStore(owner: RestoreOwner, header: BackupArtifactHeader): boole
 					refuse();
 				if (applied.length < plan.length) older = true;
 			}
+			// The next session with the module brings its namespace up to date.
+			if (entry)
+				for (const name of Object.values(migrationTables(entry.namespace))) present.delete(name);
 			if (present.size !== 0) refuse();
 			verifyAudit.call(chain, db);
 			const recovery = db.get<{ binding: unknown }>(
@@ -1104,19 +1137,25 @@ async function prepareCaptured(input: CapturedPreparation): Promise<NativeBackup
 		const image = owner.image;
 		const key = owner.key;
 		if (!image || !key) refuse();
-		owner.store = new HubStore({
-			filename: image.path,
-			nativeBinding: input.nativeBinding,
-			masterKey: key,
-			migrations: HUB_NAMESPACES,
-		});
+		try {
+			owner.store = new HubStore({
+				filename: image.path,
+				nativeBinding: input.nativeBinding,
+				masterKey: key,
+				migrations: { ...HUB_NAMESPACES, ...entryMigrations(input.entry) },
+			});
+		} catch (error) {
+			// This refusal alone leaves the constructor only after its connection is proved closed.
+			if (error instanceof UnknownNamespaceError) owner.storeUncertain = false;
+			throw error;
+		}
 		owner.storeUncertain = false;
 		await assertImage(owner);
-		if (validateStore(owner, header)) {
+		if (validateStore(owner, header, input.entry)) {
 			// Update this private copy as a start of the hub would, and check all of it again.
 			// The backup file stays as it is.
 			await migrateHubSchemas(owner.store);
-			if (validateStore(owner, header)) refuse();
+			if (validateStore(owner, header, input.entry)) refuse();
 			checkpointStore.call(owner.store);
 			await assertImage(owner);
 			await imageHandle.sync();
@@ -1142,8 +1181,10 @@ async function prepareCaptured(input: CapturedPreparation): Promise<NativeBackup
 		});
 		retained = true;
 		return token;
-	} catch {
-		throw new NativeBackupRestoreError();
+	} catch (error) {
+		throw new NativeBackupRestoreError(
+			error instanceof UnknownNamespaceError ? "BACKUP_RESTORE_UNKNOWN_DATA" : undefined,
+		);
 	} finally {
 		encoded?.fill(0);
 		input.code.fill(0);

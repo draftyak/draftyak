@@ -431,6 +431,7 @@ export function nativeBackupImages(session: unknown): NativeBackupImages {
 		owner.parts.audit,
 		owner.config.folder,
 		owner.config.nativeBinding,
+		owner.config.composition?.entry,
 	);
 	const facade = owner.images.get();
 	assertNativeBackupImagesOwner(session, owner.images);
