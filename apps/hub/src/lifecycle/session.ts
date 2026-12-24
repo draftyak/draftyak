@@ -24,6 +24,11 @@ import {
 	startExtensions,
 } from "../extensions/registry.ts";
 import { dataMember, inertRecord, isPlainFunction } from "../extensions/values.ts";
+import {
+	createNativeDeviceAuthorityHandle,
+	type NativeDeviceAuthority,
+	type NativeDeviceAuthorityHandle,
+} from "../identity/device-confirmation/session-authority.ts";
 import { DeviceRegistry } from "../identity/devices.ts";
 import { HubIdentity } from "../identity/hub-key.ts";
 import {
@@ -35,6 +40,7 @@ import {
 	createNativePairingWindowsHandle,
 	type NativePairingWindows,
 	type NativePairingWindowsHandle,
+	nativePairingSas,
 } from "../identity/pairing-windows.ts";
 import { PinService } from "../identity/pin.ts";
 import { WorkDatabase } from "../jobs/database.ts";
@@ -197,6 +203,8 @@ interface NativeOwner {
 	pluginsPromise?: Promise<PluginRegistry>;
 	accountApprovals?: NativeAccountApprovalsHandle;
 	accountApprovalsClosed: boolean;
+	deviceAuthority?: NativeDeviceAuthorityHandle;
+	deviceAuthorityClosed: boolean;
 	draftReads?: NativeDraftReadContext;
 	draftReadFacade?: NativeDraftReads;
 	draftReadsClosed: boolean;
@@ -330,6 +338,28 @@ export async function nativePairingWindows(
 	} catch {
 		throw new HubSessionError("SESSION_UNAVAILABLE");
 	}
+}
+
+/** Deep consuming seam; decisions about devices stay outside the public Session shape. */
+export function nativeDeviceAuthority(session: unknown): NativeDeviceAuthority {
+	const owner = sessionOwner(session, "open");
+	owner.deviceAuthority ??= createNativeDeviceAuthorityHandle({
+		admitted: () => {
+			sessionOwner(session, "open");
+			return session as HubSession;
+		},
+		clock: owner.config.clock,
+		approvals: () => {
+			(session as HubSession).accountApprovals();
+			if (!owner.accountApprovals) throw new HubSessionError("SESSION_UNAVAILABLE");
+			return owner.accountApprovals;
+		},
+		codeOf: nativePairingSas(session as HubSession),
+	});
+	const facade = owner.deviceAuthority.get();
+	if (sessionOwner(session, "open") !== owner || owner.deviceAuthorityClosed)
+		throw new HubSessionError("SESSION_UNAVAILABLE");
+	return facade;
 }
 
 /** Private association proof only; the cache comparison precedes key or Store work. */
@@ -565,6 +595,7 @@ function session(
 		stopped: false,
 		drained: false,
 		accountApprovalsClosed: false,
+		deviceAuthorityClosed: false,
 		draftReadsClosed: false,
 		pairingWindowsClosed: false,
 		recoveryClosed: false,
@@ -590,6 +621,7 @@ function session(
 			}
 		}
 		const approvals = owner.accountApprovals;
+		const deviceAuthority = owner.deviceAuthority;
 		const drafts = owner.draftReads;
 		const recovery = owner.recovery;
 		const pairingWindows = owner.pairingWindows;
@@ -612,6 +644,13 @@ function session(
 		if (images && !owner.imagesClosed) {
 			try {
 				images.beginClose();
+			} catch {
+				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
+			}
+		}
+		if (deviceAuthority && !owner.deviceAuthorityClosed) {
+			try {
+				deviceAuthority.beginClose();
 			} catch {
 				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
 			}
@@ -664,6 +703,17 @@ function session(
 				draining.push(
 					approvals.close().then(() => {
 						owner.accountApprovalsClosed = true;
+					}),
+				);
+			} catch {
+				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
+			}
+		}
+		if (deviceAuthority && !owner.deviceAuthorityClosed) {
+			try {
+				draining.push(
+					deviceAuthority.close().then(() => {
+						owner.deviceAuthorityClosed = true;
 					}),
 				);
 			} catch {
@@ -793,6 +843,7 @@ function session(
 				result,
 				masterKey,
 				config.clock,
+				nativePairingSas(result),
 			);
 			const approvals = owner.accountApprovals.get();
 			sessionOwner(result, "open");
