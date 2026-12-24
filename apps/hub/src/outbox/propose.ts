@@ -1192,6 +1192,13 @@ export class NativeOutboxProposals {
 			refused("POLICY_DENIED");
 		return record;
 	}
+	/** Whether an item asks for at least the approvals that the hub's settings ask for today. */
+	#meetsRule(item: Pick<NativeProposalRecord, "requiredApprovals" | "requiredUsers">): boolean {
+		return (
+			item.requiredApprovals >= this.#settings.requiredApprovals &&
+			this.#settings.requiredUsers.every((user) => item.requiredUsers.includes(user))
+		);
+	}
 	/** Refuses unless every approval still counts today. Returns whether they are enough. */
 	#approved(
 		tx: SqlTransaction,
@@ -1351,8 +1358,10 @@ export class NativeOutboxProposals {
 			authorizer.assertCurrentGrant.call(this.#authorizer, tx, latestGrant);
 			if (
 				undo < this.#settings.undoWindowMs ||
-				integer(raw.requiredApprovals, 1, 16) < this.#settings.requiredApprovals ||
-				this.#settings.requiredUsers.some((user) => !requiredUsers.includes(user))
+				!this.#meetsRule({
+					requiredApprovals: integer(raw.requiredApprovals, 1, 16),
+					requiredUsers,
+				})
 			)
 				refused("POLICY_DENIED");
 			const expiresAt = Math.min(
@@ -1467,6 +1476,8 @@ export class NativeOutboxProposals {
 				item.state !== "PENDING_APPROVAL" ||
 				approval.approvedAt >= item.expiresAt ||
 				approval.approvedAt > at ||
+				// With an approval from before its last change, no claim could follow.
+				at < item.updatedAt ||
 				approval.hub !== this.#identity.hid ||
 				approval.epoch !== authority.epoch ||
 				item.snapshot.hub !== approval.hub ||
@@ -1542,7 +1553,7 @@ export class NativeOutboxProposals {
 						targetVersion: loaded.version,
 						approvalIds: stored.map(({ approvalId }) => approvalId),
 					},
-					updatedAt: Math.max(freshAt, item.updatedAt),
+					updatedAt: freshAt,
 				},
 				"outbox.approved",
 			);
@@ -1565,6 +1576,7 @@ export class NativeOutboxProposals {
 			)
 				refused();
 			this.#assertCurrentItem(tx, loaded);
+			if (!this.#meetsRule(item)) refused();
 			const at = this.#now();
 			if (at < notBefore || at > deliverBy) refused();
 			spendSealedApprovals(

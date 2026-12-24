@@ -57,7 +57,10 @@ export interface Fixture {
 	): AccountRecord;
 	candidate(input?: CandidateOptions): Candidate;
 	proposal(input?: CandidateOptions): ProposalCandidate;
-	replaceTarget(dataProviders?: NativeProposalProviders | null): NativeOutboxProposals;
+	replaceTarget(
+		dataProviders?: NativeProposalProviders | null,
+		settings?: NativeOutboxSettings,
+	): NativeOutboxProposals;
 	close(): Promise<void>;
 }
 export interface ProposalFixtureOptions {
@@ -147,7 +150,10 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 			options.providers === null
 				? undefined
 				: (options.providers ?? TEST_ONLY_NATIVE_PROPOSAL_PROVIDERS);
-		const makeTarget = (dataProviders: NativeProposalProviders | undefined) =>
+		const makeTarget = (
+			dataProviders: NativeProposalProviders | undefined,
+			settings: NativeOutboxSettings | undefined = options.settings,
+		) =>
 			new NativeOutboxProposals(
 				f.store,
 				f.audit,
@@ -157,7 +163,7 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 				f.authorizer,
 				f.identity,
 				clock,
-				options.settings,
+				settings,
 				dataProviders,
 			);
 		target = makeTarget(providers);
@@ -305,9 +311,12 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 				const p = candidate(input);
 				return { ...p, record: currentTarget.propose(device.peer, p.input) };
 			},
-			replaceTarget(dataProviders: NativeProposalProviders | null = null) {
+			replaceTarget(
+				dataProviders: NativeProposalProviders | null = null,
+				settings?: NativeOutboxSettings,
+			) {
 				currentTarget.destroy();
-				currentTarget = makeTarget(dataProviders ?? undefined);
+				currentTarget = makeTarget(dataProviders ?? undefined, settings);
 				return currentTarget;
 			},
 			async close() {

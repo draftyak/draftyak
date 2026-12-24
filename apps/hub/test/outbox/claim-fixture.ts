@@ -35,9 +35,10 @@ export interface ApprovedItem {
 export function restart(
 	f: Fixture,
 	providers: Fixture["providers"] = f.providers,
+	settings?: Parameters<Fixture["replaceTarget"]>[1],
 ): Pick<Fixture, "verifier" | "challenges"> {
 	const { store, audit, registry, authorizer, identity, pins, key } = f.native,
-		target = f.replaceTarget(providers ?? null),
+		target = f.replaceTarget(providers ?? null, settings),
 		verifier = new SendApprovalVerifier(store, audit, registry, authorizer, {
 			identity,
 			target,
