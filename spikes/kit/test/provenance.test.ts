@@ -6,6 +6,30 @@ import { expect, it, vi } from "vitest";
 import { evidenceStatusArgs, fingerprint, sourceState } from "../evidence.ts";
 import { gitEnv } from "../repo.ts";
 
+it("drops every variable that is local to the calling repository, in any key casing", () => {
+	expect(
+		gitEnv({
+			GIT_DIR: "caller",
+			Git_Work_Tree: "caller",
+			git_index_file: "caller",
+			GIT_COMMON_DIR: "caller",
+			GIT_OBJECT_DIRECTORY: "caller",
+			GIT_ALTERNATE_OBJECT_DIRECTORIES: "caller",
+			GIT_IMPLICIT_WORK_TREE: "caller",
+			GIT_PREFIX: "caller",
+			GIT_NAMESPACE: "caller",
+			GIT_CONFIG: "caller",
+			GIT_CONFIG_PARAMETERS: "caller",
+			GIT_CONFIG_COUNT: "caller",
+			GIT_GRAFT_FILE: "caller",
+			GIT_NO_REPLACE_OBJECTS: "caller",
+			GIT_REPLACE_REF_BASE: "caller",
+			GIT_SHALLOW_FILE: "caller",
+			PATH: "kept",
+		}),
+	).toEqual({ PATH: "kept" });
+});
+
 it("isolates explicit pathspec semantics from every inherited pathspec flag and key casing", () => {
 	expect(
 		gitEnv({

@@ -23,7 +23,13 @@ export function findDocker(env: NodeJS.ProcessEnv = process.env): string | null 
 	if (process.platform === "win32") dirs.push("C:/Program Files/Docker/Docker/resources/bin");
 	const found = dirs
 		.map((dir) => path.join(dir, file))
-		.find((candidate) => fs.existsSync(candidate));
+		.find((candidate) => {
+			try {
+				return fs.statSync(candidate).isFile();
+			} catch {
+				return false;
+			}
+		});
 	return found ?? null;
 }
 

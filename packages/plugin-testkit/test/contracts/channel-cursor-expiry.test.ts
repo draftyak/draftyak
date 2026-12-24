@@ -18,6 +18,7 @@ function expiryCase(
 ) {
 	const observed = {
 		cursors: [] as (string | null)[],
+		cursorsAfterExpiry: [] as string[],
 		providerReads: 0,
 		resync: 0,
 		expired: 0,
@@ -59,6 +60,8 @@ function expiryCase(
 									observed.expired++;
 								}
 								return response;
+							} else {
+								observed.cursorsAfterExpiry.push(cursor);
 							}
 						}
 						return upstream.fetch(request);
@@ -143,6 +146,17 @@ it("rejects a resync that loses provider changes after a later typed expiry", as
 		code: "CHANNEL_SYNC_RESYNC",
 	});
 	expect(sample.observed.cursors).toEqual([expect.any(String), "DYTEST-before-resync"]);
+	expect(sample.observed).toMatchObject({ resync: 1, expired: 1, closed: 1 });
+});
+
+it("fails a cursor-free resync that itself expires without restarting again", async () => {
+	const sample = expiryCase([expired], undefined, expired);
+	expect(await checkChannelSync(sample.options)).toEqual({
+		status: "fail",
+		code: "CHANNEL_RESULT",
+	});
+	expect(sample.observed.cursors).toEqual([expect.any(String)]);
+	expect(sample.observed.cursorsAfterExpiry).toEqual([]);
 	expect(sample.observed).toMatchObject({ resync: 1, expired: 1, closed: 1 });
 });
 
@@ -299,6 +313,7 @@ it.each([
 	});
 	expect(sample.observed).toEqual({
 		cursors: [],
+		cursorsAfterExpiry: [],
 		providerReads: 0,
 		resync: 0,
 		expired: 0,
