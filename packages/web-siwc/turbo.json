@@ -1,0 +1,20 @@
+{
+  "$schema": "../../node_modules/turbo/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/protocol-siwc/src/**",
+        "$TURBO_ROOT$/plugins/ai-responses-siwc/src/**"
+      ]
+    },
+    "typecheck": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/protocol-siwc/src/**",
+        "$TURBO_ROOT$/plugins/ai-responses-siwc/src/**"
+      ]
+    }
+  }
+}
