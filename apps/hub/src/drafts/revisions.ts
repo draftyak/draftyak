@@ -612,6 +612,7 @@ export class NativeDraftRevisions {
 		header: Header,
 		afterRev = 0,
 		limit = 0,
+		visit?: (revision: DraftRevision) => void,
 	): { latest: DraftRevision; authors: DraftAuthor[]; page: DraftRevision[] } {
 		const bound: DraftBinding = {
 			draftId: header.draft.id,
@@ -666,6 +667,7 @@ export class NativeDraftRevisions {
 				authors.set(canonicalize(revision.author), revision.author);
 				if (authors.size > 100) throw revisionUnavailable();
 				if (index > afterRev && page.length < limit) page.push(revision);
+				visit?.(immutableDraftData(revision));
 			}
 		}
 		if (!latest || index !== header.draft.rev || previous !== header.latestRevisionMac)
@@ -718,6 +720,20 @@ export class NativeDraftRevisions {
 		try {
 			const captured = captureHistoryBinding(bound, afterRev, limit);
 			return this.#view((db) => this.#historyPage(db, captured, afterRev, limit));
+		} catch {
+			throw revisionUnavailable();
+		}
+	}
+	/** Shows every revision in order, in one pass; they are authentic only once this returns. */
+	visitInTransaction(
+		tx: SqlTransaction,
+		bound: DraftBinding,
+		visit: (revision: DraftRevision) => void,
+	): void {
+		try {
+			this.#assertTransaction(tx);
+			const header = this.#header(tx, captureDraftBinding(bound));
+			this.#history(tx, header, 0, 0, visit);
 		} catch {
 			throw revisionUnavailable();
 		}

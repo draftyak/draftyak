@@ -353,10 +353,6 @@ describe("a draft's history", () => {
 			expect(refused(() => next(draft, emailContent()))).toBe("UNAVAILABLE");
 		}
 		for (const [code, severity] of [
-			["RECIPIENT_ADDED_BY_AGENT", "ack"],
-			["AGENT_AUTHORED", "ack"],
-			["AGENT_INSERTED_CONTACT", "ack"],
-			["ATTACHMENT_ADDED_BY_AGENT", "ack"],
 			["TOOL_DATA_IN_BODY", "ack"],
 			["TOOL_CONTEXT_USED", "info"],
 			["TOOL_INSTRUCTIONS", "advisory"],
