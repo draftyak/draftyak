@@ -21,6 +21,7 @@ import {
 import { createDeviceRouteGate, type DeviceRouteGate } from "../../identity/device-routes/gate.ts";
 import type { DeviceGrant } from "../../identity/devices.ts";
 import { DevicePairingAuthority } from "../../identity/devices-pairing.ts";
+import { nativePairingSas } from "../../identity/pairing-windows.ts";
 import {
 	createPendingAdminService,
 	type PendingAdminService,
@@ -174,13 +175,14 @@ function closeOwner(owner: Owner): Promise<void> {
 	const run = async (): Promise<void> => {
 		owner.retention?.close();
 		owner.connections?.close();
+		// First: an approval that finishes while something else closes would be answered as failed.
+		await owner.admin?.close();
 		if (owner.events && !owner.eventsClosed) {
 			await owner.events.close();
 			owner.eventsClosed = true;
 		}
 		if (owner.sidecar) closeSidecar.call(owner.sidecar);
 		owner.outbox?.close();
-		await owner.admin?.close();
 		if (owner.runtime) await owner.runtime.close();
 		await owner.pairingListeners?.close();
 		if (owner.listener && !owner.listenerClosed) {
@@ -479,7 +481,9 @@ async function openContext(
 				nativeDeviceAuthority(session).recovery.resume();
 				owner.outbox = createNativeOutboxReadContext(session, startup.masterKey, owner.runtime);
 				owner.api = createNativeApiRouter(session);
-				owner.admin = createPendingAdminService(session, startup.masterKey);
+				owner.admin = createPendingAdminService(session, startup.masterKey, {
+					pairConfirmSas: nativePairingSas(session),
+				});
 				if (startup.secret && !session.devices.currentState().bootstrapDone) {
 					owner.sidecar = new DevicePairingAuthority(
 						session.devices,

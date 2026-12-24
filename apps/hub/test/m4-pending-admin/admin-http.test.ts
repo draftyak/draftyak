@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import {
 	type Challenge,
@@ -5,22 +6,32 @@ import {
 	checkChallenge,
 	checkRouteResponseBytes,
 	DEVICE_API_ROUTES,
+	type DeviceStatus,
 	type OperationReview,
+	PairingWindow,
 	type SignedEnvelope,
 } from "@draftyak/protocol/device-api";
 import type { ConfirmationPreset } from "@draftyak/protocol/entities/device";
 import { canonicalize } from "@draftyak/protocol/jcs";
+import { pairingEkm, pairingSas } from "@draftyak/protocol/pairing";
 import { afterEach, expect, it } from "vitest";
 import type { NativeDeviceContext } from "../../src/api/device/context.ts";
 import type { TestDevice } from "../authz/native-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { SessionFixture } from "../lifecycle/session-helpers.ts";
-import type { FakeDevice } from "../support/fake-device/client.ts";
+import type { FakeDevice, FakeDeviceIdentity } from "../support/fake-device/client.ts";
 import type { ServiceFixture } from "./service-fixture.ts";
 
 requireLoopbackNetworkGuard();
 const { openNativeDeviceApi } = await import("../../src/api/device/context.ts");
-const { request } = await import("../api/device/route-helpers.ts");
+const {
+	candidateRequest,
+	exchange: converse,
+	pairingRequest,
+	PIN,
+	request,
+} = await import("../api/device/route-helpers.ts");
+const { pairingExchange } = await import("../identity/original-session-admin-fixture.ts");
 const { nativeBinding, sessionFixture } = await import("../lifecycle/session-helpers.ts");
 const { openFakeDevice } = await import("../support/fake-device/client.ts");
 const { envelope, misSigned, SAS } = await import("./fixture.ts");
@@ -57,7 +68,7 @@ const routeOf = (route: string) => {
 	return found;
 };
 const pathOf = (route: string): string => routeOf(route).path;
-const connect = ({ endpoint: { port, hid } }: NativeDeviceContext, device?: TestDevice) =>
+const connect = ({ endpoint: { port, hid } }: NativeDeviceContext, device?: FakeDeviceIdentity) =>
 	openFakeDevice({ port, hid }, device);
 
 interface HttpReply {
@@ -102,7 +113,7 @@ function send(
 /** One request on a TLS connection of its own, as the approval window's native side sends it. */
 async function ask(
 	hub: NativeDeviceContext,
-	device: TestDevice | undefined,
+	device: FakeDeviceIdentity | undefined,
 	...rest: Parameters<typeof send> extends [unknown, ...infer Rest] ? Rest : never
 ): Promise<HttpReply> {
 	const client = await connect(hub, device);
@@ -216,6 +227,50 @@ it("takes an account to full mode once, with every step on its own connection", 
 	expect(await stored(f, account, id)).toEqual({ mode: "full", spent: 1 });
 });
 
+it("confirms a device that paired through a window, by the digits both sides work out", async () => {
+	const f = await setup();
+	const hub = await serve(f);
+	const { port } = hub.endpoint;
+	// The window lasts as long as the connection that opened it.
+	const [opener, phone] = [await connect(hub, f.device), await connect(hub)];
+	try {
+		const asked = Buffer.from(canonicalize({ role: "device", pin: PIN }));
+		const opened = await converse(opener, pairingRequest(port, asked), true);
+		const { pairingCode } = PairingWindow.parse(JSON.parse(opened.body.toString()));
+		const { claim, reveal } = pairingExchange(phone, pairingCode);
+		const claimed = await converse(phone, candidateRequest(port, "claim", claim), true);
+		const { deviceId, nh } = JSON.parse(claimed.body.toString());
+		const { pid, nd } = JSON.parse(reveal.toString());
+		const digits = pairingSas(
+			pairingEkm(phone.socket, pid),
+			Buffer.from(nd, "base64url"),
+			Buffer.from(nh, "base64url"),
+		);
+		expect((await converse(phone, candidateRequest(port, "reveal", reveal))).status).toBe(204);
+
+		const ids = [deviceId];
+		const asks = { kind: "pair-confirm", ids, preset: "mobile" };
+		const { id } = await answer<{ id: string }>(
+			"new-operation",
+			post(hub, f.device, "new-operation", asks),
+		);
+		const shown = await answer<OperationReview>("operation-review", review(hub, f.device, id));
+		expect(shown.subject).toMatchObject({ candidate: deviceId, preset: "mobile", sas: digits });
+		const wanted = { kind: "pair-confirm.v1", id };
+		const issued = await answer<Challenge>("challenge", post(hub, f.device, "challenge", wanted));
+		const signed = envelope(issued, f.device);
+		const status = () => answer<DeviceStatus>("status", ask(hub, phone, "GET", pathOf("status")));
+		expect(await status()).toMatchObject({ deviceId, confirmed: false });
+		expect(
+			await answer("pair-confirmation", post(hub, f.device, "pair-confirmation", signed)),
+		).toEqual(wanted);
+		expect(await status()).toMatchObject({ deviceId, confirmed: true });
+	} finally {
+		await phone.close();
+		await opener.close();
+	}
+});
+
 it("serves an operation only to the desktop that opened it", async () => {
 	const f = await setup();
 	const account = f.createAccount();
@@ -317,6 +372,24 @@ it("keeps no pending operation or challenge across a restart", async () => {
 		await answer<Challenge>("challenge", post(before, f.device, "challenge", wanted)),
 		f.device,
 	);
+	// A client that never answers the close of its event stream makes the hub's own close take longer.
+	const silent = await connect(before, f.device);
+	const upgrade = [
+		"Upgrade: websocket",
+		"Sec-WebSocket-Version: 13",
+		`Sec-WebSocket-Key: ${Buffer.alloc(16, 1).toString("base64")}`,
+		"Sec-WebSocket-Protocol: draftyak.events.v1",
+	];
+	silent.socket.write(
+		Buffer.from(
+			request(before.endpoint.port, "GET", pathOf("events"), upgrade)
+				.toString("latin1")
+				.replace("Connection: close", "Connection: Upgrade"),
+			"latin1",
+		),
+	);
+	const [switched] = await once(silent.socket, "data");
+	expect(switched.toString("latin1")).toMatch(/^HTTP\/1\.1 101 /);
 	// The hub usually closes while it still checks the PIN of this approval.
 	const client = await connect(before, f.device);
 	const late = send(client, "POST", pathOf("admin"), signed).then(
@@ -327,6 +400,7 @@ it("keeps no pending operation or challenge across a restart", async () => {
 	await before.close();
 	const answered = await late;
 	await client.close();
+	await silent.close();
 	const after = await serve(f);
 	await refused(post(after, f.device, "admin", signed), 409, "CHALLENGE_INVALID");
 	await refused(review(after, f.device, id), 409, "STALE");

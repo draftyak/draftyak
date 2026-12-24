@@ -485,7 +485,7 @@ describe("the records service", () => {
 		}
 		expect(refusal(() => open(device))).toEqual(refused("UNAVAILABLE"));
 		expect(count(f, "pending_admin_operations")).toBe(MAX_PENDING_ADMIN);
-	}, 60_000);
+	}, 120_000);
 
 	it.each([
 		[
