@@ -49,8 +49,9 @@ const dependencyCheckFiles = new Set([
 ]);
 // The desktop app embeds pages from outside its crate: those in apps/app, and the one apps/web
 // builds for it. Its package.json and turbo.json decide whether that page is built and restored.
+// The app's tests start a hub that reads the app's frames with the real hub's own code.
 const appPages =
-	/^apps\/(?:app\/(?!src-tauri\/)|web\/(?:src\/)?desktop\/|web\/(?:package|turbo)\.json$|web\/vite\.desktop\.config\.ts$)/;
+	/^apps\/(?:app\/(?!src-tauri\/)|web\/(?:src\/)?desktop\/|web\/(?:package|turbo)\.json$|web\/vite\.desktop\.config\.ts$|hub\/(?:src\/(?:kernel\/(?:master-key|sidecar-frame|sidecar-input)|recovery\/backup-capsule)|test\/lifecycle\/fixtures\/desktop-hub-child)\.ts$)/;
 // Every heavy suite depends on these; so does pnpm-lock.yaml when no package.json changed.
 const globalFiles = new Set([
 	".node-version",

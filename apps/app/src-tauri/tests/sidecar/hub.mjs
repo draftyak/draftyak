@@ -119,7 +119,7 @@ const opening = '{"opening":true}';
 if (run !== "never-opens" && run !== "no-opening") await send(opening);
 if (run === "opening-twice") await send(opening);
 if (run === "refuse-key") await fail("DYTEST_KEY_REFUSED");
-if (run === "opens-slowly") block(plan.opensFor);
+if (run === "opens-slowly" || extras.includes("slow")) block(plan.opensFor);
 if (run === "opens-forever") block();
 if (run === "partial-frame") {
 	await send('{"ready":tr', 60);

@@ -55,9 +55,15 @@ struct SystemTray<R: Runtime>(AppHandle<R>);
 impl<R: Runtime> TrayMenu for SystemTray<R> {
     /// All in one task of the event loop, so an open menu never shows half of a change.
     fn show(&mut self, view: &View) {
-        let view = view.clone();
+        let (app, view) = (self.0.clone(), view.clone());
         let _ = self.0.run_on_main_thread(move || {
-            with(|tray| tray.show(&view));
+            // A busy shell can miss a new icon, and the tray package doesn't report that.
+            if with(|tray| tray.show(&view)) == Some(false)
+                && let Ok(again) = Tray::new(app.default_window_icon())
+            {
+                again.show(&view);
+                TRAY.set(Some(again));
+            }
         });
     }
 }
@@ -106,7 +112,8 @@ impl Tray {
         })
     }
 
-    fn show(&self, view: &View) {
+    /// Answers whether the shell has the icon.
+    fn show(&self, view: &View) -> bool {
         // A single `&` would mark the next letter as a shortcut.
         let plain = |text: &str| text.replace('&', "&&");
         self.status.set_text(view.status);
@@ -117,8 +124,7 @@ impl Tray {
         self.autostart.set_text(view.autostart.text);
         self.autostart.set_enabled(view.autostart.enabled);
         self.autostart.set_checked(view.autostart.on);
-        // It fails while the shell restarts, and the next change sets it again.
-        let _ = self.icon.set_tooltip(Some(&view.tooltip));
+        self.icon.set_tooltip(Some(&view.tooltip)).is_ok()
     }
 }
 

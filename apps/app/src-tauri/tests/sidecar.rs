@@ -22,6 +22,8 @@ const MASTER_KEY: [u8; 32] = [0x5a; 32];
 const PATIENCE: Duration = Duration::from_secs(60);
 /// How long `opens-slowly` is busy with its store.
 const OPENS_FOR: Duration = Duration::from_secs(8);
+/// Longer than the window of [`one_restart`].
+const LONG: Duration = Duration::from_secs(3);
 
 static SEQUENCE: AtomicU32 = AtomicU32::new(0);
 
@@ -44,15 +46,30 @@ fn quick() -> Policy {
     }
 }
 
+fn one_restart() -> Policy {
+    Policy {
+        restarts: 1,
+        restart_window: Duration::from_millis(2_500),
+        ..quick()
+    }
+}
+
 struct Scene {
     data: PathBuf,
     meeting: TcpListener,
+    /// How long the supervisor stands still when the hub starts to open its store.
+    sleep: Duration,
 }
 
 impl Scene {
     /// Each entry says what one run of the hub does. The last one repeats. `+child` makes the hub
-    /// start another process, and `+awake` makes it ask for a computer that stays awake.
+    /// start another process, `+slow` makes it open its store like `opens-slowly`, and `+awake`
+    /// makes it ask for a computer that stays awake.
     fn new(runs: &[&str]) -> Self {
+        Self::opening_for(OPENS_FOR, runs)
+    }
+
+    fn opening_for(opens_for: Duration, runs: &[&str]) -> Self {
         let data = env::temp_dir().join(format!(
             "DYTEST-sidecar-{}-{}",
             std::process::id(),
@@ -64,12 +81,16 @@ impl Scene {
         let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let plan = json!({
             "runs": runs,
-            "opensFor": OPENS_FOR.as_millis() as u64,
+            "opensFor": opens_for.as_millis() as u64,
             "reader": apps.join("hub/src/kernel/sidecar-input.ts"),
             "meeting": meeting.local_addr().expect("read the port").port(),
         });
         fs::write(data.join("plan.json"), plan.to_string()).expect("write the plan");
-        Self { data, meeting }
+        Self {
+            data,
+            meeting,
+            sleep: Duration::ZERO,
+        }
     }
 
     fn start(&self, policy: Policy) -> Running {
@@ -92,12 +113,17 @@ impl Scene {
             HubLaunch::new(&node(), &entry, &self.data, variables).expect("a usable launch");
         let (changed, statuses) = mpsc::channel();
         let (asked, keep_awake) = mpsc::channel();
+        let sleep = self.sleep;
         let supervisor = HubSupervisor::start(
             launch,
             material,
             policy,
             move |status| {
+                let opening = status == HubStatus::Opening;
                 let _ = changed.send(status);
+                if opening {
+                    std::thread::sleep(sleep);
+                }
             },
             move |until| {
                 let _ = asked.send(until);
@@ -386,6 +412,21 @@ fn a_hub_may_open_its_store_for_longer_than_it_may_take_to_start() {
 }
 
 #[test]
+fn a_computer_that_sleeps_leaves_the_hub_its_time_to_open_its_store() {
+    let mut scene = Scene::new(&["opens-slowly"]);
+    let open_within = Duration::from_secs(5);
+    // For the supervisor a sleep is a clock that jumps ahead.
+    scene.sleep = open_within + Duration::from_secs(1);
+    let running = scene.start(Policy {
+        open_within,
+        ..quick()
+    });
+    running.ready();
+    running.drained();
+    assert_eq!(scene.starts().len(), 1);
+}
+
+#[test]
 fn a_hub_that_never_finishes_opening_its_store_is_replaced_later_when_that_is_larger() {
     let scene = Scene::new(&["opens-forever+child"]);
     fs::write(scene.data.join("draftyak.db"), vec![0; 1024 * 1024 + 1]).expect("write a store");
@@ -448,6 +489,35 @@ fn a_hub_that_refuses_to_start_is_given_up_after_five_restarts() {
     );
     assert_eq!(running.supervisor.stop(PATIENCE), StopOutcome::NotRunning);
     assert_eq!(scene.events(), ["started"; 6]);
+}
+
+#[test]
+fn a_hub_that_fails_after_each_long_opening_is_given_up() {
+    let scene = Scene::opening_for(LONG, &["crash+slow"]);
+    let running = scene.start(one_restart());
+    running.ready();
+    running.restarting();
+    running.ready();
+    assert_eq!(
+        running.next(),
+        HubStatus::Failed(HubFailure::TooManyRestarts { code: None })
+    );
+}
+
+#[test]
+fn a_hub_that_fails_after_each_long_wait_for_its_keys_is_given_up() {
+    let scene = Scene::new(&["refuse-key"]);
+    let running = scene.start_with(one_restart(), || {
+        std::thread::sleep(LONG);
+        Ok::<_, StartMaterialUnavailable>(StartFrame::new(&MASTER_KEY, &[1; 16]))
+    });
+    running.opening();
+    let (_, code) = running.restarting();
+    running.opening();
+    assert_eq!(
+        running.next(),
+        HubStatus::Failed(HubFailure::TooManyRestarts { code })
+    );
 }
 
 #[test]

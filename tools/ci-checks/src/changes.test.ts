@@ -1668,6 +1668,11 @@ describe("pages the desktop app embeds", () => {
 	it.each([
 		"apps/app/package.json",
 		"apps/app/quit/index.html",
+		"apps/hub/src/kernel/master-key.ts",
+		"apps/hub/src/kernel/sidecar-frame.ts",
+		"apps/hub/src/kernel/sidecar-input.ts",
+		"apps/hub/src/recovery/backup-capsule.ts",
+		"apps/hub/test/lifecycle/fixtures/desktop-hub-child.ts",
 		"apps/web/desktop/index.html",
 		"apps/web/package.json",
 		"apps/web/src/desktop/main.tsx",
@@ -1682,6 +1687,7 @@ describe("pages the desktop app embeds", () => {
 	it("leave the browser's pages and the docs alone", () => {
 		for (const file of [
 			"apps/application/src/a.ts",
+			"apps/hub/src/kernel/sidecar-output.ts",
 			"apps/web/src/app/router.tsx",
 			"apps/web/src/desktop-scheduling/send-times.ts",
 			"apps/web/test/desktop/desktop-build.test.ts",

@@ -70,16 +70,14 @@ const LIST: &str = "document.querySelectorAll('tbody tr').length === 2 \
 /// Everything a user can do with the tray and the Quit window, up to the choice that ends the app.
 fn drive(app: &AppHandle<Wry>, hub: &FakeHub) {
     let main = until("the main window", || app.get_webview_window(MAIN_LABEL));
-    let (sender, holds) = mpsc::channel();
-    let look = move || {
-        let place = icon::with(|tray| tray.icon.rect());
-        let _ = sender.send(place.flatten().is_some());
-    };
-    app.run_on_main_thread(look).unwrap();
-    assert!(
-        holds.recv_timeout(WAIT).unwrap(),
-        "the shell holds the icon"
-    );
+    until("the icon in the shell", || {
+        let (sender, place) = mpsc::channel();
+        let look = move || {
+            let _ = sender.send(icon::with(|tray| tray.icon.rect()).flatten());
+        };
+        app.run_on_main_thread(look).unwrap();
+        place.recv_timeout(WAIT).unwrap()
+    });
     main.close().unwrap();
     gone(app, MAIN_LABEL);
     thread::sleep(Duration::from_millis(500));

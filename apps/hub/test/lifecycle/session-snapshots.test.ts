@@ -467,6 +467,25 @@ describe("expiry", () => {
 		expect(namespaces(copies())).toEqual(["challenges"]);
 	});
 
+	it("removes the copy that a killed hub left unfinished, and keeps the finished one", async () => {
+		await earlierHub();
+		const stopped = failingAt("challenges");
+		expect(await failedStart()).toEqual([FIRST]);
+		stopped.mockRestore();
+		const finished = copies();
+		// A killed hub has neither flushed its copy nor removed it.
+		vi.spyOn(fs, "fsyncSync").mockImplementation(diskFull);
+		vi.spyOn(fs, "unlinkSync").mockImplementation(diskFull);
+		await failedStart();
+		vi.restoreAllMocks();
+		const [unfinished, ...others] = copies().filter((name) => !finished.includes(name));
+		expect(unfinished).toMatch(/^pre-migration-challenges-[0-9]+-[0-9A-Z]{26}\.db\.partial$/);
+		expect(others).toEqual([]);
+		await openAndClose();
+		expect(copies()).toEqual(expect.arrayContaining(finished));
+		expect(namespaces(copies())).toEqual([FIRST, "challenges"].toSorted());
+	});
+
 	it("logs a failure without content and still upgrades and opens the hub", async () => {
 		const hubId = await earlierHub();
 		const stopped = failingAt("challenges");

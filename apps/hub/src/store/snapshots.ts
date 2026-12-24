@@ -56,8 +56,11 @@ export interface SnapshotSettings {
 
 const NAMESPACE = /^[a-z][a-z0-9]*$/;
 const NAME = /^pre-migration-[a-z][a-z0-9]*-(0|[1-9][0-9]{0,14})-[0-7][0-9A-HJKMNP-TV-Z]{25}\.db$/;
+// Ends the name of a copy until it is flushed and compared, which tells what a killed hub left.
+const UNFINISHED = ".partial";
 const MAX_TIME = 0xffffffffffff;
 const CHUNK = 1024 * 1024;
+const RENAME_RETRY_MS = [10, 20, 40, 80, 160, 320, 640, 1280];
 
 function privateDirectory(directory: string): Identity {
 	const info = fs.lstatSync(directory, { bigint: true });
@@ -189,6 +192,27 @@ function digest(filename: string, expected: Identity): { size: bigint; hash: str
 	}
 }
 
+// Never over another file. On Windows a scanner that reads the new copy can hold it for a moment.
+function rename(from: string, to: string): void {
+	for (let attempt = 0; ; attempt++) {
+		if (fs.lstatSync(to, { throwIfNoEntry: false })) throw new Error();
+		try {
+			fs.renameSync(from, to);
+			return;
+		} catch (error) {
+			const wait = RENAME_RETRY_MS[attempt];
+			const { code = "" } = error as NodeJS.ErrnoException;
+			if (
+				process.platform !== "win32" ||
+				wait === undefined ||
+				!["EPERM", "EACCES", "EBUSY"].includes(code)
+			)
+				throw error;
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
+		}
+	}
+}
+
 function removeCreated(filename: string, created: Identity): void {
 	try {
 		const info = fs.lstatSync(filename, { bigint: true });
@@ -201,8 +225,9 @@ function removeCreated(filename: string, created: Identity): void {
 
 /**
  * A byte copy of the store's file, with its key and salt, after a TRUNCATE checkpoint moved every
- * -wal frame into it. It is flushed and compared with the file before migrate() writes anything.
- * The returned function removes this copy again, if it is still the same file.
+ * -wal frame into it. It gets its name once it is flushed and compared with the file, before
+ * migrate() writes anything. The returned function removes this copy again, if it is still the same
+ * file.
  */
 export function takePreMigrationSnapshot(
 	db: SqliteDatabase,
@@ -224,6 +249,7 @@ export function takePreMigrationSnapshot(
 		settings.directory,
 		`pre-migration-${namespace}-${now}-${newId(now)}.db`,
 	);
+	const unfinished = `${target}${UNFINISHED}`;
 	let code: SnapshotErrorCode = "copy";
 	let created: FileState | undefined;
 	try {
@@ -234,16 +260,16 @@ export function takePreMigrationSnapshot(
 		// and nothing in this one opens the file a second time.
 		// COPYFILE_EXCL never replaces a file. On POSIX the copy takes over the source's mode, and a
 		// database put back from an archive can be 0644.
-		fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
-		created = regularFile(target);
-		if (process.platform !== "win32") fs.chmodSync(target, 0o600);
+		fs.copyFileSync(source, unfinished, fs.constants.COPYFILE_EXCL);
+		created = regularFile(unfinished);
+		if (process.platform !== "win32") fs.chmodSync(unfinished, 0o600);
 		code = "flush";
-		flushFile(target);
+		flushFile(unfinished);
 		code = "verify";
 		const after = regularFile(source);
-		const copy = regularFile(target);
+		const copy = regularFile(unfinished);
 		const original = digest(source, before);
-		const copied = digest(target, created);
+		const copied = digest(unfinished, created);
 		if (
 			after.dev !== before.dev ||
 			after.ino !== before.ino ||
@@ -258,12 +284,14 @@ export function takePreMigrationSnapshot(
 			(process.platform !== "win32" && (copy.mode & 0o777n) !== 0o600n)
 		)
 			throw new Error();
+		code = "copy";
+		rename(unfinished, target);
 		code = "flush";
 		flushDirectory(settings.directory);
 		const taken = created;
 		return () => removeCreated(target, taken);
 	} catch {
-		if (created) removeCreated(target, created);
+		if (created) for (const name of [unfinished, target]) removeCreated(name, created);
 		throw new SnapshotError(code);
 	}
 }
@@ -274,7 +302,8 @@ function snapshotTime(name: string): number | undefined {
 	return time <= MAX_TIME ? time : undefined;
 }
 
-// Only regular files with one link and an exact snapshot name; anything else stays.
+// Only regular files with one link and an exact snapshot name; anything else stays. This hub isn't
+// copying now and no other can, so every unfinished copy is one that nothing will finish.
 function removeSnapshotFiles(settings: SnapshotSettings, due: (time: number) => boolean): number {
 	if (!directoryExists(settings)) return 0;
 	let names: string[];
@@ -286,8 +315,9 @@ function removeSnapshotFiles(settings: SnapshotSettings, due: (time: number) => 
 	let removed = 0;
 	let failed = false;
 	for (const name of names) {
-		const time = snapshotTime(name);
-		if (time === undefined || !due(time)) continue;
+		const unfinished = name.endsWith(UNFINISHED);
+		const time = snapshotTime(unfinished ? name.slice(0, -UNFINISHED.length) : name);
+		if (time === undefined || !(unfinished || due(time))) continue;
 		try {
 			const filename = path.join(settings.directory, name);
 			const info = fs.lstatSync(filename, { bigint: true });
@@ -309,13 +339,16 @@ function removeSnapshotFiles(settings: SnapshotSettings, due: (time: number) => 
 	return removed;
 }
 
-/** Removes snapshots whose time plus SNAPSHOT_RETENTION_MS is earlier than the clock's time. */
+/**
+ * Removes unfinished copies, and snapshots whose time plus SNAPSHOT_RETENTION_MS is earlier than
+ * the clock's time.
+ */
 export function expirePreMigrationSnapshots(settings: SnapshotSettings): number {
 	const now = wallTime(settings);
 	return removeSnapshotFiles(settings, (time) => time + SNAPSHOT_RETENTION_MS < now);
 }
 
-/** Removes every snapshot, for the purge paths. */
+/** Removes every snapshot and unfinished copy, for the purge paths. */
 export function removePreMigrationSnapshots(settings: SnapshotSettings): number {
 	return removeSnapshotFiles(settings, () => true);
 }

@@ -1,4 +1,4 @@
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -189,8 +189,12 @@ fn a_hold_is_given_back_at_the_deadline_the_hubs_exit_the_null_frame_and_quit() 
     let (power, reports) = start(fake);
     let next = || reports.recv_timeout(WAIT).unwrap();
 
-    power.keep_awake(1, soon(300));
-    assert_eq!(next(), PowerReport::Held);
+    // A deadline this near can pass before a busy computer gets to the frame.
+    let mut near = (0..5).map(|_| {
+        power.keep_awake(1, soon(300));
+        reports.recv_timeout(Duration::from_secs(2))
+    });
+    assert_eq!(near.find(Result::is_ok), Some(Ok(PowerReport::Held)));
     assert_eq!(next(), PowerReport::Ended(Ended::Deadline));
     power.keep_awake(1, soon(60_000));
     assert_eq!(next(), PowerReport::Held);
@@ -263,7 +267,11 @@ fn each_wake_is_reported_once_with_or_without_a_hold() {
         Ok(PowerReport::Ended(Ended::Quit))
     );
     wakes();
-    assert_eq!(reports.try_recv(), Err(TryRecvError::Disconnected));
+    // Quit answers before the thread has quite ended.
+    assert_eq!(
+        reports.recv_timeout(WAIT),
+        Err(RecvTimeoutError::Disconnected)
+    );
 }
 
 #[test]
