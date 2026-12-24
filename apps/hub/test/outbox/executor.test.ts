@@ -140,16 +140,17 @@ describe("one send", () => {
 	it("claims the item, sends it once and ends the attempt together with the item", async () => {
 		const f = await fixture(),
 			due = f.item(f.email);
-		let inside: unknown;
+		let during: unknown, stored: unknown;
 		f.sender.act = async (send) => {
 			const end = send.start();
-			inside = [f.state(due), f.permits.open];
+			during = [f.state(due), f.permits.open];
 			end("SENT");
-			// The item has followed before the sender even answers.
-			expect(f.state(due)).toEqual(["SENT", "SENT"]);
+			stored = f.state(due);
 		};
 		const result = await f.send(due);
-		expect(inside).toEqual([["SENDING", "SENDING"], 1]);
+		expect(during).toEqual([["SENDING", "SENDING"], 1]);
+		// The item had followed before the sender even answered.
+		expect(stored).toEqual(["SENT", "SENT"]);
 		expect(result).toEqual(ended("SENT"));
 		if (result.kind !== "ended") throw new Error("DYTEST-result");
 		expect(Object.isFrozen(result)).toBe(true);
@@ -430,8 +431,11 @@ describe("claims", () => {
 		expect(told).toBe(true);
 	});
 
-	it("claims nothing, and keeps no permit, without a clock to limit the claim", async () => {
-		const f = await fixture(),
+	it.each([
+		["cannot limit the claim", false, "SEND_EXECUTOR_CLAIM", 1],
+		["cannot wait for the pace", true, "SEND_EXECUTOR_CLOCK", 0],
+	])("claims nothing, and keeps no permit, when the clock %s", async (_, fresh, code, given) => {
+		const f = await fixture({ fresh }),
 			executor = f.create({
 				clock: {
 					wallMs: () => f.clock.wallMs(),
@@ -441,11 +445,9 @@ describe("claims", () => {
 					},
 				},
 			});
-		await expect(executor.execute(f.item(f.email), f.signal)).rejects.toEqual(
-			refusal("SEND_EXECUTOR_CLAIM"),
-		);
+		await expect(executor.execute(f.item(f.email), f.signal)).rejects.toEqual(refusal(code));
 		expect(f.claims.requests).toEqual([]);
-		expect(f.permits).toEqual({ open: 0, given: 1 });
+		expect(f.permits).toEqual({ open: 0, given });
 	});
 
 	it("claims only with the hub's permit and holds it until the end is stored", async () => {
@@ -570,14 +572,17 @@ describe("pacing", () => {
 		await expect(f.send(ninth)).resolves.toEqual(ended("SENT"));
 	});
 
-	it("refuses while the clock cannot be read", async () => {
-		const f = await fixture(),
-			due = f.item(f.email);
-		f.clock.mono = Number.NaN;
-		await expect(f.send(due)).rejects.toEqual(refusal("SEND_EXECUTOR_CLOCK"));
-		expect(() => f.create()).toThrowError(refusal("SEND_EXECUTOR_CLOCK"));
-		expect(f.permits.given).toBe(0);
-	});
+	it.each([Number.NaN, Number.POSITIVE_INFINITY])(
+		"refuses while the clock reads %s",
+		async (now) => {
+			const f = await fixture(),
+				due = f.item(f.email);
+			f.clock.mono = now;
+			await expect(f.send(due)).rejects.toEqual(refusal("SEND_EXECUTOR_CLOCK"));
+			expect(() => f.create()).toThrowError(refusal("SEND_EXECUTOR_CLOCK"));
+			expect(f.permits.given).toBe(0);
+		},
+	);
 });
 
 describe("stop", () => {
@@ -701,19 +706,23 @@ describe("stop", () => {
 	it("lets a caller give up the wait and the claim, but never a request", async () => {
 		const f = await fixture(),
 			caller = new AbortController(),
-			gone = AbortSignal.abort(),
 			due = f.item(f.email),
 			next = f.item(f.email);
-		await expect(f.executor.execute(due, gone)).rejects.toEqual(refusal("SEND_EXECUTOR_STOPPED"));
+		let gone: unknown;
 		f.sender.act = async (send) => {
 			const end = send.start();
 			caller.abort();
-			await settle();
+			// A caller that is gone already does not wait for its turn.
+			gone = await Promise.race([
+				f.executor.execute(next, AbortSignal.abort()).catch((error: unknown) => error),
+				settle(),
+			]);
 			end(send.signal.aborted ? "UNKNOWN" : "SENT");
 		};
 		const sending = f.executor.execute(due, caller.signal),
-			waiting = f.executor.execute(next, caller.signal);
+			waiting = f.executor.execute(f.item(f.email), caller.signal);
 		await expect(sending).resolves.toEqual(ended("SENT"));
+		expect(gone).toEqual(refusal("SEND_EXECUTOR_STOPPED"));
 		await expect(waiting).rejects.toEqual(refusal("SEND_EXECUTOR_STOPPED"));
 		expect(f.claims.requests).toHaveLength(1);
 		expect(itemState(f.hub, next)).toBe("APPROVED");
@@ -926,7 +935,7 @@ describe("senders", () => {
 		};
 	}
 
-	it("lets the step join the write of the hub's own sender, which uses an attempt once", async () => {
+	it("joins the item to the write of the hub's own sender, which uses an attempt once", async () => {
 		const f = await fixture(),
 			{ native, transport } = nativeSender(f),
 			claimed = await f.claims.claim(f.item(f.email).claim, f.signal);

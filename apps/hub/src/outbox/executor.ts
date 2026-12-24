@@ -31,7 +31,10 @@ import {
 } from "./ticket-storage.ts";
 import type { SendTicketLedger } from "./tickets.ts";
 
-/** The transport uses up the ticket of any request over its limit, and one that ended still counts. */
+/**
+ * Half the transport's own limit: it uses up the ticket of a request beyond that, and counts a
+ * request until its cleanup has ended.
+ */
 const MAX_RUNNING = HOST_MAX_ACTIVE_REQUESTS / 2;
 /** How long a stop lets a request run on. The rest of HUB_DRAIN_MS is for storing how it ended. */
 const DRAIN_GRACE_MS = 8_000;
@@ -107,7 +110,10 @@ export interface SendExecutor {
 	execute(due: DueSend, signal: AbortSignal): Promise<SendExecution>;
 	/** When the next send with this pacing key may start, for the scheduler's plan. */
 	pacingReleaseMono(key: string): number;
-	/** Starts nothing any more and resolves once every running send has ended, within HUB_DRAIN_MS. */
+	/**
+	 * Starts nothing any more and resolves once every running send has ended. Rejects if one still
+	 * runs after HUB_DRAIN_MS; unless it ends by itself, the next start ends it.
+	 */
 	drain(): Promise<void>;
 }
 export interface SendExecutorOptions {
@@ -204,7 +210,7 @@ export function createSendExecutor(options: SendExecutorOptions): SendExecutor {
 	// The sends of an earlier run aren't known here, so the first one waits the longest pace.
 	const pacingReleaseMono = (key: string): number =>
 		shared.releases.get(key) ?? shared.since + PACING_MS.email;
-	function touch({ pacingKey, kind }: DueSend): void {
+	function rest({ pacingKey, kind }: DueSend): void {
 		const now = clock.monotonicMs();
 		for (const [key, at] of shared.releases) if (at <= now) shared.releases.delete(key);
 		shared.releases.set(pacingKey, now + PACING_MS[kind]);
@@ -316,7 +322,6 @@ export function createSendExecutor(options: SendExecutorOptions): SendExecutor {
 			}
 			if (result && !call.stop.signal.aborted && isClaimed(due.claim, result.attempt)) {
 				const attemptId = result.attempt.id;
-				touch(due);
 				try {
 					await sender.send(
 						attemptId,
@@ -326,7 +331,7 @@ export function createSendExecutor(options: SendExecutorOptions): SendExecutor {
 				} catch {
 					// The stored attempt says how far the request came.
 				}
-				touch(due);
+				rest(due);
 			}
 			const end = conclude(outboxId);
 			// Held until here, and for good if the end could not be stored.

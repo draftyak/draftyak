@@ -5,7 +5,7 @@ import path from "node:path";
 import { type HeaderList, headersSha256, sha256Hex } from "@draftyak/protocol/hash";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import type { SendTicket, TicketedRequest } from "@draftyak/protocol/send-ticket";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuditChain } from "../../src/audit/chain.ts";
 import { type CredentialBinding, CredentialVault } from "../../src/credentials/vault.ts";
 import { newId } from "../../src/kernel/ids.ts";
@@ -426,9 +426,7 @@ describe("native encrypted send-ticket transaction kernel", () => {
 	});
 	it("runs no step for a refused ticket", async () => {
 		const f = await fixture(),
-			step = () => {
-				throw new Error("DYTEST-step");
-			},
+			step = vi.fn(),
 			changed = f.make(),
 			rotated = f.make(),
 			changedTicket = f.insert(changed),
@@ -441,6 +439,7 @@ describe("native encrypted send-ticket transaction kernel", () => {
 		expect(() => f.ledger.beginDispatch(redemption)).toThrow("Send ticket unavailable");
 		for (const { outboxId } of [changed, rotated])
 			expect(f.ledger.getAttempt(outboxId)?.state).toBe("NEEDS_REAPPROVAL");
+		expect(step).not.toHaveBeenCalled();
 	});
 	it("enforces both the wall-clock window and monotonic ticket lifetime", async () => {
 		const f = await fixture(),
