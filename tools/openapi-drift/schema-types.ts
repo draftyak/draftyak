@@ -60,6 +60,7 @@ const SCHEMA_KEYS = new Set([
 	"properties",
 	"required",
 	"additionalProperties",
+	"propertyNames",
 	"items",
 	"anyOf",
 	"oneOf",
@@ -304,6 +305,12 @@ class Renderer {
 			)
 				fail("OPENAPI_UNSUPPORTED");
 		}
+		if (value.propertyNames !== undefined) {
+			// Types can't state a rule for keys, so only a refinement of plain strings is accepted.
+			const names = schema(value.propertyNames);
+			if (typeof names === "boolean" || names.type !== "string") fail("OPENAPI_UNSUPPORTED");
+			fields(names, ["type", "description", "pattern", "minLength", "maxLength", "not"]);
+		}
 		if (value.$ref !== undefined) this.references.add(this.reference(value.$ref));
 		for (const keyword of ["$defs", "properties"]) {
 			if (value[keyword] === undefined) continue;
@@ -311,7 +318,7 @@ class Renderer {
 			for (const name of keys(entries))
 				this.collect(schema(entries[name]), child(child(pointer, keyword), name));
 		}
-		for (const keyword of ["items", "additionalProperties", "not"]) {
+		for (const keyword of ["items", "additionalProperties", "propertyNames", "not"]) {
 			if (value[keyword] !== undefined)
 				this.collect(schema(value[keyword]), child(pointer, keyword));
 		}
