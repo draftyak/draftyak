@@ -1,6 +1,7 @@
 import { addAbortListener } from "node:events";
 import { type ClientRequest, request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
+import { setImmediate as yieldTurn } from "node:timers/promises";
 import {
 	HOST_MAX_ACTIVE_REQUESTS,
 	HOST_MAX_HEADER_BYTES,
@@ -468,7 +469,7 @@ function fetchPinned(
 
 /**
  * Sends one request with the token its credential's kind hands over, for that credential as the
- * vault holds it now. A refusal the kind throws before handing one over is returned instead.
+ * vault holds it now. A refusal the kind throws before the send begins is returned instead.
  */
 async function withKindToken(
 	kind: RegisteredCredentialKind,
@@ -480,12 +481,19 @@ async function withKindToken(
 ): Promise<HostFetchResult | CredentialRefusalFacts> {
 	let sent: Promise<HostFetchResult> | undefined;
 	let answer: HostFetchResult | undefined;
+	// Set when the send begins or the kind's call ends, so whichever comes first rules out the other.
+	let decided = false;
 	try {
 		const result = await kind.token(reference, binding, signal, (bearer, context) => {
 			// Read before the checks, so that no getter of the kind's runs between them and the send.
 			const { reference: named, generation, signal: lease } = context;
 			if (sent !== undefined) throw refused();
 			sent = (async () => {
+				// A refusal takes some microtasks to arrive, so a token can overtake it. Waiting one turn of
+				// the event loop lets it arrive first.
+				await yieldTurn();
+				if (decided) throw refused();
+				decided = true;
 				const current = describeCredential.call(vault, reference, binding);
 				if (typeof bearer !== "string" || named !== reference || generation !== current.generation)
 					throw refused();
@@ -501,7 +509,8 @@ async function withKindToken(
 		if (answer === undefined || result !== (await sent)) throw refused();
 		return answer;
 	} catch (error) {
-		const refusal = sent === undefined ? readCredentialRefusal(error) : undefined;
+		const refusal = decided ? undefined : readCredentialRefusal(error);
+		decided = true;
 		if (refusal === undefined) throw refused();
 		return refusal;
 	}
