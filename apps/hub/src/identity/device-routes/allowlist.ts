@@ -42,6 +42,8 @@ const OAUTH_RELAY_STATES: States = { client: "reserved", authorize: "reserved", 
 const PRODUCT_API_STATES: States = {
 	getOwnerSettings: "served",
 	putOwnerSettings: "served",
+	pageDevices: "served",
+	pageAudit: "served",
 	pageConversations: "served",
 	pageMessages: "served",
 	getMessageBody: "served",
@@ -119,6 +121,8 @@ export const DEVICE_ROUTE_ALLOWLIST: readonly DeviceRouteRow[] = Object.freeze(
 
 // The only routes that take a query string; their handlers parse it.
 const QUERY_ROUTES: ReadonlySet<string> = new Set([
+	"pageDevices",
+	"pageAudit",
 	"pageConversations",
 	"pageMessages",
 	"pageAccounts",

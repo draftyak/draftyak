@@ -31,6 +31,22 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/audit": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get: operations["pageAudit"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/conversations": {
 		parameters: {
 			query?: never;
@@ -55,6 +71,22 @@ export interface paths {
 			cookie?: never;
 		};
 		get: operations["pageMessages"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/devices": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get: operations["pageDevices"];
 		put?: never;
 		post?: never;
 		delete?: never;
@@ -646,11 +678,50 @@ export interface components {
 		__draftyak_defs_000041: string;
 		/** @description A provider's own id, opaque to the hub: visible ASCII, no spaces. */
 		__draftyak_defs_000042: string;
+		/** @description Who acted: a device, a loopback browser session, an agent (a grant or token) or a plugin instance, by id; the hub CLI (unsigned) and the hub itself have none. */
+		__draftyak_defs_000043:
+			| {
+					/** @description A ULID: 26 upper-case Crockford base32 characters. */
+					id: string;
+					/** @enum {string} */
+					kind: "device" | "browser" | "agent" | "plugin";
+			  }
+			| {
+					id: null;
+					/** @enum {string} */
+					kind: "cli" | "hub";
+			  };
+		/** @description An entry in the audit chain: what happened (a dotted action name), who did it, and the ids it concerns by kind, as outbox or device. Ids only, never content. */
+		__draftyak_defs_000044: {
+			action: string;
+			actor: components["schemas"]["__draftyak_defs_000043"];
+			/** @description An instant as UTC milliseconds since the epoch, a safe integer. */
+			at: number;
+			/** @description A ULID: 26 upper-case Crockford base32 characters. */
+			id: string;
+			refs: {
+				[key: string]: string;
+			};
+		};
+		/**
+		 * @description What a paired device may do.
+		 * @enum {string}
+		 */
+		__draftyak_defs_000045: "read" | "draft" | "organize" | "approve" | "admin";
+		/**
+		 * @description Where the device keeps its keys: keyring is the platform's credential store; dev is a test key that release builds refuse.
+		 * @enum {string}
+		 */
+		__draftyak_defs_000046: "keyring" | "dev";
+		/** @description A P-256 public key as canonical base64url of its 91-byte SPKI DER, uncompressed point. */
+		__draftyak_defs_000047: string;
+		/** @description A display name: 1 to 64 code points under the rules of spec/pairing-v1.md section 2: no hidden code point, no blank first or last, and at least one code point that is neither a blank nor a joiner. JSON Schema can't state the rules, only the length. */
+		__draftyak_defs_000048: string;
 		/**
 		 * @description An outbox item's state. APPROVED, SCHEDULED, SENDING, RETRY_WAIT and UNKNOWN are live: while a draft has a live item, it is locked.
 		 * @enum {string}
 		 */
-		__draftyak_defs_000043:
+		__draftyak_defs_000049:
 			| "PENDING_APPROVAL"
 			| "APPROVED"
 			| "SCHEDULED"
@@ -668,7 +739,7 @@ export interface components {
 		 * @description Why an item needs approval again; the UI labels it from this, as Missed.
 		 * @enum {string}
 		 */
-		__draftyak_defs_000044:
+		__draftyak_defs_000050:
 			| "missed"
 			| "new_reply"
 			| "channel_changed"
@@ -679,7 +750,7 @@ export interface components {
 			| "restored"
 			| "not_found";
 		/** @description A frozen send proposal of a draft revision. contentHash and flagsHash cover its snapshot and the flags the owner saw; notBefore and deliverBy bound when it may send, and requiredApprovals counts the approvals it needs. */
-		__draftyak_defs_000045:
+		__draftyak_defs_000051:
 			| {
 					/** @description A ULID: 26 upper-case Crockford base32 characters. */
 					accountId: string;
@@ -695,7 +766,7 @@ export interface components {
 					/** @description A ULID: 26 upper-case Crockford base32 characters. */
 					id: string;
 					notBefore: number | null;
-					proposedBy: components["schemas"]["__draftyak_defs_000046"];
+					proposedBy: components["schemas"]["__draftyak_defs_000052"];
 					requiredApprovals: number;
 					rev: number;
 					/** @enum {string} */
@@ -731,17 +802,17 @@ export interface components {
 					/** @description A ULID: 26 upper-case Crockford base32 characters. */
 					id: string;
 					notBefore: number | null;
-					proposedBy: components["schemas"]["__draftyak_defs_000046"];
+					proposedBy: components["schemas"]["__draftyak_defs_000052"];
 					requiredApprovals: number;
 					rev: number;
 					/** @constant */
 					state: "NEEDS_REAPPROVAL";
-					stateReason: components["schemas"]["__draftyak_defs_000047"];
+					stateReason: components["schemas"]["__draftyak_defs_000053"];
 					/** @description An instant as UTC milliseconds since the epoch, a safe integer. */
 					updatedAt: number;
 			  };
 		/** @description The owner (a user id) or an agent (a grant or agent token id); an agent can cancel only what it proposed. */
-		__draftyak_defs_000046: {
+		__draftyak_defs_000052: {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			id: string;
 			/** @enum {string} */
@@ -751,7 +822,7 @@ export interface components {
 		 * @description Why an item needs approval again; the UI labels it from this, as Missed.
 		 * @enum {string}
 		 */
-		__draftyak_defs_000047:
+		__draftyak_defs_000053:
 			| "missed"
 			| "new_reply"
 			| "channel_changed"
@@ -762,7 +833,7 @@ export interface components {
 			| "restored"
 			| "not_found";
 		/** @description The hub's mode, its scheduler state and its own Pause sync state, which the hub keeps across restarts. */
-		__draftyak_defs_000048: {
+		__draftyak_defs_000054: {
 			/** @enum {string} */
 			mode: "sidecar" | "service";
 			/** @enum {string} */
@@ -770,7 +841,7 @@ export interface components {
 			syncPaused: boolean;
 		};
 		/** @description A scheduled send as the tray and the Quit dialog show it: no body, subject, statement or credential. */
-		__draftyak_defs_000049: {
+		__draftyak_defs_000055: {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			accountId: string;
 			/** @description An owner-chosen account alias. */
@@ -802,12 +873,12 @@ export interface components {
 						localWallTime: string;
 						/** @description An instant as UTC milliseconds since the epoch, a safe integer. */
 						notBefore: number;
-						zone: components["schemas"]["__draftyak_defs_000050"];
+						zone: components["schemas"]["__draftyak_defs_000056"];
 				  }
 			);
 		};
 		/** @description An IANA time zone name, such as America/Chicago; Temporal checks that it exists. */
-		__draftyak_defs_000050: string;
+		__draftyak_defs_000056: string;
 		/** @description A connected account. alias is the owner's own name for it, never taken from provider data. */
 		"draftyak.entities.Account":
 			| components["schemas"]["__draftyak_defs_000003"]
@@ -883,18 +954,41 @@ export interface components {
 			account: components["schemas"]["__draftyak_defs_000036"];
 			generation: number;
 		};
+		"draftyak.native.AuditPage": {
+			events: components["schemas"]["__draftyak_defs_000044"][];
+			nextId: string | null;
+		};
+		"draftyak.native.DevicePage": {
+			devices: {
+				approvalKey: components["schemas"]["__draftyak_defs_000047"];
+				/** @description What the device may do now: nothing if it is unconfirmed, revoked or has a test key. */
+				capabilities: components["schemas"]["__draftyak_defs_000045"][];
+				confirmedEpoch: number | null;
+				/** @description A ULID: 26 upper-case Crockford base32 characters. */
+				id: string;
+				keyClass: components["schemas"]["__draftyak_defs_000046"] | null;
+				name: components["schemas"]["__draftyak_defs_000048"];
+				/** @description An instant as UTC milliseconds since the epoch, a safe integer. */
+				pairedAt: number;
+				revoked: boolean;
+				/** @description A SHA-256 digest as 64 lower-case hex characters. */
+				spkiSha256: string;
+			}[];
+			epoch: number;
+			nextId: string | null;
+		};
 		"draftyak.native.OutboxCancelResult": {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			outboxId: string;
 			/** @enum {string} */
 			outcome: "cancelled" | "unchanged";
-			state: components["schemas"]["__draftyak_defs_000043"];
-			stateReason: components["schemas"]["__draftyak_defs_000044"] | null;
+			state: components["schemas"]["__draftyak_defs_000049"];
+			stateReason: components["schemas"]["__draftyak_defs_000050"] | null;
 		};
 		"draftyak.native.ScheduledSendPage": {
 			holdsKnown: boolean;
 			nextId: string | null;
-			scheduling: components["schemas"]["__draftyak_defs_000048"];
+			scheduling: components["schemas"]["__draftyak_defs_000054"];
 			sends: {
 				/** @enum {string} */
 				accountMode: "full" | "read_only";
@@ -904,8 +998,8 @@ export interface components {
 					since: number;
 				} | null;
 				inConversation: boolean;
-				item: components["schemas"]["__draftyak_defs_000045"];
-				summary: components["schemas"]["__draftyak_defs_000049"];
+				item: components["schemas"]["__draftyak_defs_000051"];
+				summary: components["schemas"]["__draftyak_defs_000055"];
 			}[];
 		};
 		"draftyak.native.SchedulingNotice": {
@@ -1061,6 +1155,79 @@ export interface operations {
 					"application/json": {
 						/** @enum {string} */
 						code: "NOT_FOUND";
+					};
+				};
+			};
+			/** @description Unavailable */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "UNAVAILABLE"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "UNAVAILABLE";
+					};
+				};
+			};
+		};
+	};
+	pageAudit: {
+		parameters: {
+			query?: {
+				beforeId?: string;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Audit page, newest event first */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["draftyak.native.AuditPage"];
+				};
+			};
+			/** @description Invalid request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "INVALID_REQUEST"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "INVALID_REQUEST";
+					};
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "FORBIDDEN"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "FORBIDDEN";
 					};
 				};
 			};
@@ -1244,6 +1411,79 @@ export interface operations {
 					"application/json": {
 						/** @enum {string} */
 						code: "NOT_FOUND";
+					};
+				};
+			};
+			/** @description Unavailable */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "UNAVAILABLE"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "UNAVAILABLE";
+					};
+				};
+			};
+		};
+	};
+	pageDevices: {
+		parameters: {
+			query?: {
+				afterId?: string;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Device page */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["draftyak.native.DevicePage"];
+				};
+			};
+			/** @description Invalid request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "INVALID_REQUEST"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "INVALID_REQUEST";
+					};
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "FORBIDDEN"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "FORBIDDEN";
 					};
 				};
 			};

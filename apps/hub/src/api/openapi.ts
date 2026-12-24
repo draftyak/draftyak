@@ -1,4 +1,10 @@
-import { SCHEDULING_OPERATIONS, SCHEDULING_SCHEMA_IDS } from "./scheduling-openapi.ts";
+import { LIST_OPERATIONS, LIST_SCHEMA_IDS } from "./list-openapi.ts";
+import { listMaxBytes } from "./list-paths.ts";
+import {
+	type DescribedOperation,
+	SCHEDULING_OPERATIONS,
+	SCHEDULING_SCHEMA_IDS,
+} from "./scheduling-openapi.ts";
 import { SCHEDULING_BASE } from "./scheduling-paths.ts";
 
 export interface NativeApiOpenApiDescriptor {
@@ -30,7 +36,7 @@ export interface NativeApiOpenApiOperation {
 	"x-draftyak-native-only": true;
 	"x-draftyak-capability": "read" | "draft" | "admin";
 	parameters?: ReadonlyArray<{
-		name: "accountId" | "afterId" | "outboxId";
+		name: "accountId" | "afterId" | "beforeId" | "outboxId";
 		in: "path" | "query";
 		required: boolean;
 		schema: Record<string, unknown>;
@@ -62,6 +68,10 @@ const PAGE_PATH = "/api/v1/accounts";
 // Only this API's encoded JSON response is capped; the M1 Account contract is unchanged.
 const ACCOUNT_RESPONSE_BYTES = 1_048_576;
 const DIALECT = "https://json-schema.org/draft/2020-12/schema";
+const DESCRIBED_OPERATIONS: ReadonlyMap<string, DescribedOperation> = new Map([
+	...SCHEDULING_OPERATIONS,
+	...LIST_OPERATIONS,
+]);
 const ERRORS = {
 	INVALID_REQUEST: { status: 400, description: "Invalid request" },
 	FORBIDDEN: { status: 403, description: "Forbidden" },
@@ -129,16 +139,19 @@ function bound(value: unknown): void {
 function descriptor(
 	value: unknown,
 	accountsAvailable = false,
-	schedulingAvailable = false,
+	describedSchemas: Readonly<Record<string, unknown>> = {},
 ): NativeApiOpenApiDescriptor {
 	const route = record(value);
 	keys(route, ["operationId", "method", "path", "request", "response", "errors", "security"]);
-	if (typeof route.path === "string" && route.path.startsWith(SCHEDULING_BASE)) {
-		const known = SCHEDULING_OPERATIONS.get(String(route.operationId));
+	if (
+		typeof route.path === "string" &&
+		(route.path.startsWith(SCHEDULING_BASE) || listMaxBytes(route.path) !== undefined)
+	) {
+		const known = DESCRIBED_OPERATIONS.get(String(route.operationId));
 		if (
-			!schedulingAvailable ||
 			known === undefined ||
-			JSON.stringify(route) !== JSON.stringify(copyJson(known.route))
+			JSON.stringify(route) !== JSON.stringify(copyJson(known.route)) ||
+			!Object.hasOwn(describedSchemas, String(record(route.response).schemaRef))
 		)
 			return refuse();
 		return route as unknown as NativeApiOpenApiDescriptor;
@@ -331,13 +344,14 @@ function accountSchemas(input: Record<string, unknown>): {
 	};
 }
 
-/** Removes the scheduling schemas from the input: either every one of them or none. */
-function takeSchedulingSchemas(
+/** Removes a group of schemas from the input: either every one of them or none. */
+function takeSchemas(
 	input: Record<string, unknown>,
-): Record<string, Record<string, unknown>> | undefined {
-	if (!SCHEDULING_SCHEMA_IDS.some((id) => Object.hasOwn(input, id))) return undefined;
+	ids: readonly string[],
+): Record<string, Record<string, unknown>> {
+	if (!ids.some((id) => Object.hasOwn(input, id))) return {};
 	return Object.fromEntries(
-		SCHEDULING_SCHEMA_IDS.map((id) => {
+		ids.map((id) => {
 			const document = record(input[id]);
 			delete input[id];
 			if (document.type !== "object") return refuse();
@@ -394,11 +408,12 @@ export function buildNativeApiOpenApi(
 	const input = copyJson(actualDescriptors);
 	if (!Array.isArray(input) || input.length === 0) return refuse();
 	const additional = record(copyJson(additionalJsonSchemas));
-	const scheduling = takeSchedulingSchemas(additional);
+	const described = {
+		...takeSchemas(additional, SCHEDULING_SCHEMA_IDS),
+		...takeSchemas(additional, LIST_SCHEMA_IDS),
+	};
 	const accounts = Object.keys(additional).length === 0 ? undefined : accountSchemas(additional);
-	const routes = input.map((value) =>
-		descriptor(value, accounts !== undefined, scheduling !== undefined),
-	);
+	const routes = input.map((value) => descriptor(value, accounts !== undefined, described));
 	routes.sort((left, right) => {
 		const a = `${left.path}\0${left.method}\0${left.operationId}`;
 		const b = `${right.path}\0${right.method}\0${right.operationId}`;
@@ -416,11 +431,11 @@ export function buildNativeApiOpenApi(
 		const path: Record<string, NativeApiOpenApiOperation> = paths[route.path] ?? {};
 		if (Object.hasOwn(path, method) || operationIds.has(route.operationId)) return refuse();
 		operationIds.add(route.operationId);
-		const scheduled = SCHEDULING_OPERATIONS.get(route.operationId);
+		const known = DESCRIBED_OPERATIONS.get(route.operationId);
 		const responses: NativeApiOpenApiOperation["responses"] = {
 			"200": {
 				description:
-					scheduled?.description ??
+					known?.description ??
 					(route.response.schemaRef === RECORD_ID
 						? "Account snapshot"
 						: route.response.schemaRef === PAGE_ID
@@ -440,7 +455,7 @@ export function buildNativeApiOpenApi(
 			operation.requestBody = { required: true, content: media(route.request.maxBytes) };
 		}
 		const parameter =
-			scheduled?.parameter ??
+			known?.parameter ??
 			(route.response.schemaRef === RECORD_ID
 				? ({ name: "accountId", in: "path" } as const)
 				: route.response.schemaRef === PAGE_ID
@@ -466,7 +481,7 @@ export function buildNativeApiOpenApi(
 		paths,
 		components: {
 			schemas: Object.fromEntries(
-				Object.entries({ [SCHEMA_ID]: projected, ...accounts?.schemas, ...scheduling }).sort(
+				Object.entries({ [SCHEMA_ID]: projected, ...accounts?.schemas, ...described }).sort(
 					([a], [b]) => (a < b ? -1 : a > b ? 1 : 0),
 				),
 			),

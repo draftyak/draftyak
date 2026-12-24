@@ -192,7 +192,9 @@ it("serves all four metadata operations using the original Session and real TLS 
 		"getOwnerSettings",
 		"getSchedulingNotice",
 		"pageAccounts",
+		"pageAudit",
 		"pageConversations",
+		"pageDevices",
 		"pageMessages",
 		"pageScheduledSends",
 		"putOwnerSettings",
@@ -254,7 +256,7 @@ it("refuses another genuine Session peer and does not reveal foreign-store accou
 	const first = await fixture();
 	const second = await fixture();
 	const router = createNativeApiRouter(first.originalSession);
-	for (const path of ["/api/v1/accounts", "/api/v1/settings"]) {
+	for (const path of ["/api/v1/accounts", "/api/v1/audit", "/api/v1/devices", "/api/v1/settings"]) {
 		expect(body(router.dispatch(second.device.peer, "GET", path, undefined), 403)).toEqual({
 			code: "FORBIDDEN",
 		});
@@ -424,6 +426,8 @@ it("retires every metadata handle when its actual original Session closes", asyn
 	for (const response of [
 		router.dispatch(value.device.peer, "GET", path, undefined),
 		router.dispatch(value.device.peer, "GET", "/api/v1/accounts", undefined),
+		router.dispatch(value.device.peer, "GET", "/api/v1/audit", undefined),
+		router.dispatch(value.device.peer, "GET", "/api/v1/devices", undefined),
 		router.dispatch(value.device.peer, "GET", "/api/v1/settings", undefined),
 		router.dispatch(value.device.peer, "PUT", "/api/v1/settings", encode(SETTINGS)),
 	]) {

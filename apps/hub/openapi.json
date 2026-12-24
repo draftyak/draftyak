@@ -2026,6 +2026,254 @@
         "required": ["account", "generation"],
         "type": "object"
       },
+      "draftyak.native.AuditPage": {
+        "$defs": {
+          "draftyak.entities.AuditActor": {
+            "description": "Who acted: a device, a loopback browser session, an agent (a grant or token) or a plugin instance, by id; the hub CLI (unsigned) and the hub itself have none.",
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                    "maxLength": 26,
+                    "minLength": 26,
+                    "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": ["device", "browser", "agent", "plugin"],
+                    "type": "string"
+                  }
+                },
+                "required": ["kind", "id"],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "null"
+                  },
+                  "kind": {
+                    "enum": ["cli", "hub"],
+                    "type": "string"
+                  }
+                },
+                "required": ["kind", "id"],
+                "type": "object"
+              }
+            ]
+          },
+          "draftyak.entities.AuditEvent": {
+            "additionalProperties": false,
+            "description": "An entry in the audit chain: what happened (a dotted action name), who did it, and the ids it concerns by kind, as outbox or device. Ids only, never content.",
+            "properties": {
+              "action": {
+                "maxLength": 64,
+                "not": {
+                  "pattern": "\\n"
+                },
+                "pattern": "^[a-z][a-z0-9_]*(?:[.][a-z][a-z0-9_]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "actor": {
+                "$ref": "#/components/schemas/draftyak.native.AuditPage/$defs/draftyak.entities.AuditActor"
+              },
+              "at": {
+                "description": "An instant as UTC milliseconds since the epoch, a safe integer.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "id": {
+                "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                "maxLength": 26,
+                "minLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "type": "string"
+              },
+              "refs": {
+                "additionalProperties": {
+                  "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                  "maxLength": 26,
+                  "minLength": 26,
+                  "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                  "type": "string"
+                },
+                "propertyNames": {
+                  "maxLength": 32,
+                  "not": {
+                    "pattern": "\\n"
+                  },
+                  "pattern": "^[a-z][A-Za-z0-9]*$(?![\\s\\S])",
+                  "type": "string"
+                },
+                "type": "object"
+              }
+            },
+            "required": ["id", "at", "action", "actor", "refs"],
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/draftyak.native.AuditPage/$defs/draftyak.entities.AuditEvent"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "nextId": {
+            "anyOf": [
+              {
+                "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                "maxLength": 26,
+                "minLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["events", "nextId"],
+        "type": "object"
+      },
+      "draftyak.native.DevicePage": {
+        "$defs": {
+          "draftyak.entities.DeviceCapability": {
+            "description": "What a paired device may do.",
+            "enum": ["read", "draft", "organize", "approve", "admin"],
+            "type": "string"
+          },
+          "draftyak.entities.KeyClass": {
+            "description": "Where the device keeps its keys: keyring is the platform's credential store; dev is a test key that release builds refuse.",
+            "enum": ["keyring", "dev"],
+            "type": "string"
+          },
+          "draftyak.entities.PublicKeySpki": {
+            "description": "A P-256 public key as canonical base64url of its 91-byte SPKI DER, uncompressed point.",
+            "maxLength": 122,
+            "minLength": 122,
+            "pattern": "^MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE[A-Za-z0-9_-]{85}[AQgw]$(?![\\s\\S])",
+            "type": "string"
+          },
+          "draftyak.pairing.DisplayName": {
+            "description": "A display name: 1 to 64 code points under the rules of spec/pairing-v1.md section 2: no hidden code point, no blank first or last, and at least one code point that is neither a blank nor a joiner. JSON Schema can't state the rules, only the length.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "devices": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "approvalKey": {
+                  "$ref": "#/components/schemas/draftyak.native.DevicePage/$defs/draftyak.entities.PublicKeySpki"
+                },
+                "capabilities": {
+                  "description": "What the device may do now: nothing if it is unconfirmed, revoked or has a test key.",
+                  "items": {
+                    "$ref": "#/components/schemas/draftyak.native.DevicePage/$defs/draftyak.entities.DeviceCapability"
+                  },
+                  "type": "array",
+                  "uniqueItems": true
+                },
+                "confirmedEpoch": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "id": {
+                  "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                  "maxLength": 26,
+                  "minLength": 26,
+                  "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                  "type": "string"
+                },
+                "keyClass": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/draftyak.native.DevicePage/$defs/draftyak.entities.KeyClass"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "name": {
+                  "$ref": "#/components/schemas/draftyak.native.DevicePage/$defs/draftyak.pairing.DisplayName"
+                },
+                "pairedAt": {
+                  "description": "An instant as UTC milliseconds since the epoch, a safe integer.",
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "revoked": {
+                  "type": "boolean"
+                },
+                "spkiSha256": {
+                  "description": "A SHA-256 digest as 64 lower-case hex characters.",
+                  "maxLength": 64,
+                  "minLength": 64,
+                  "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "keyClass",
+                "capabilities",
+                "confirmedEpoch",
+                "revoked",
+                "pairedAt",
+                "spkiSha256",
+                "approvalKey"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "epoch": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "nextId": {
+            "anyOf": [
+              {
+                "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                "maxLength": 26,
+                "minLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["epoch", "devices", "nextId"],
+        "type": "object"
+      },
       "draftyak.native.OutboxCancelResult": {
         "$defs": {
           "draftyak.entities.OutboxState": {
@@ -2864,6 +3112,103 @@
         "x-draftyak-native-only": true
       }
     },
+    "/api/v1/audit": {
+      "get": {
+        "operationId": "pageAudit",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "beforeId",
+            "required": false,
+            "schema": {
+              "description": "A ULID: 26 upper-case Crockford base32 characters.",
+              "maxLength": 26,
+              "minLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/draftyak.native.AuditPage"
+                },
+                "x-draftyak-max-bytes": 262144
+              }
+            },
+            "description": "Audit page, newest event first"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "INVALID_REQUEST"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["INVALID_REQUEST"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["FORBIDDEN"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "UNAVAILABLE"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["UNAVAILABLE"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "x-draftyak-capability": "admin",
+        "x-draftyak-native-only": true
+      }
+    },
     "/api/v1/conversations": {
       "get": {
         "operationId": "pageConversations",
@@ -3117,6 +3462,103 @@
           }
         },
         "x-draftyak-capability": "read",
+        "x-draftyak-native-only": true
+      }
+    },
+    "/api/v1/devices": {
+      "get": {
+        "operationId": "pageDevices",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "afterId",
+            "required": false,
+            "schema": {
+              "description": "A ULID: 26 upper-case Crockford base32 characters.",
+              "maxLength": 26,
+              "minLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/draftyak.native.DevicePage"
+                },
+                "x-draftyak-max-bytes": 65536
+              }
+            },
+            "description": "Device page"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "INVALID_REQUEST"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["INVALID_REQUEST"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["FORBIDDEN"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "UNAVAILABLE"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["UNAVAILABLE"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "x-draftyak-capability": "admin",
         "x-draftyak-native-only": true
       }
     },

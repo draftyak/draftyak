@@ -7,6 +7,11 @@ import {
 	type NativeAccountApiRouteDescriptor,
 } from "./account-routes.ts";
 import {
+	createNativeListApiRoutes,
+	NATIVE_LIST_API_ROUTE_DESCRIPTORS,
+	type NativeListApiRouteDescriptor,
+} from "./list-routes.ts";
+import {
 	createNativeMailApiRoutes,
 	NATIVE_MAIL_API_ROUTE_DESCRIPTORS,
 	type NativeMailApiRouteDescriptor,
@@ -65,6 +70,7 @@ interface SettingsApiRouteDescriptor {
 }
 export type NativeApiRouteDescriptor =
 	| SettingsApiRouteDescriptor
+	| NativeListApiRouteDescriptor
 	| NativeMailApiRouteDescriptor
 	| NativeAccountApiRouteDescriptor
 	| NativeSchedulingApiRouteDescriptor;
@@ -143,6 +149,7 @@ export const NATIVE_API_ROUTE_DESCRIPTORS: readonly NativeApiRouteDescriptor[] =
 			security: route.security,
 		}),
 	),
+	...NATIVE_LIST_API_ROUTE_DESCRIPTORS,
 	...NATIVE_MAIL_API_ROUTE_DESCRIPTORS,
 	...NATIVE_ACCOUNT_API_ROUTE_DESCRIPTORS,
 	...NATIVE_SCHEDULING_API_ROUTE_DESCRIPTORS,
@@ -157,6 +164,7 @@ export function createNativeApiRouter(
 	scheduling?: NativeSchedulingSources,
 ): NativeApiRouter {
 	const settings = createOwnerSettings(session);
+	const lists = createNativeListApiRoutes(session);
 	const mail = createNativeMailApiRoutes(session);
 	const accounts = createNativeAccountApiRoutes(session);
 	const schedules = createNativeSchedulingApiRoutes(session, scheduling);
@@ -169,6 +177,8 @@ export function createNativeApiRouter(
 		): NativeApiResponse {
 			if (typeof method !== "string" || typeof path !== "string")
 				return errorResponse("INVALID_REQUEST");
+			const listResponse = lists.dispatch(peer, method, path, body);
+			if (listResponse !== undefined) return listResponse;
 			const mailResponse = mail.dispatch(peer, method, path, body);
 			if (mailResponse !== undefined) return mailResponse;
 			const accountResponse = accounts.dispatch(peer, method, path, body);
