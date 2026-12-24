@@ -325,18 +325,25 @@ test("preserves 1000 Unicode scalars and wraps an unbroken detail in a narrow vi
 	expect(layout.documentWidth).toBeLessThanOrEqual(layout.viewportWidth);
 });
 
-test("clears accepted details when rerendered with invalid data and then an empty list", async ({
+test("clears invalidated flag details without moving surrounding keyboard focus", async ({
 	page,
 }) => {
 	const previous = { code: "NEW_RECIPIENT", severity: "ack", detail: "DYTEST previous detail" };
 	const display = page.getByRole("region", { name: "Flag display", exact: true });
 	await setFlags(page, [previous]);
 	await expect(display.getByText(previous.detail, { exact: true })).toBeVisible();
+	const before = page.getByRole("textbox", { name: "Before flags", exact: true });
+	const after = page.getByRole("textbox", { name: "After flags", exact: true });
+	await before.click();
+	await page.keyboard.press("Tab");
+	await expect(after).toBeFocused();
+
 	await setFlags(page, [
 		previous,
 		{ code: "DMARC_FAIL", severity: "info", detail: "DYTEST invalid detail" },
 	]);
 	await expect(display.getByRole("alert")).toHaveText("Flags unavailable");
+	await expect(after).toBeFocused();
 	await expect(display.getByRole("list")).toHaveCount(0);
 	await expect(display.getByRole("listitem")).toHaveCount(0);
 	await expect(display.locator("bdi")).toHaveCount(0);
@@ -345,6 +352,7 @@ test("clears accepted details when rerendered with invalid data and then an empt
 	await expect(display.getByText("No flags", { exact: true })).toHaveCount(0);
 	await setFlags(page, []);
 	await expect(display.getByText("No flags", { exact: true })).toBeVisible();
+	await expect(after).toBeFocused();
 	await expect(display.getByRole("alert")).toHaveCount(0);
 	await expect(display.getByRole("list")).toHaveCount(0);
 	await expect(display.locator("bdi")).toHaveCount(0);

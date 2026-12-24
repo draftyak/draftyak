@@ -54,6 +54,7 @@ const publicModules = [
 	"hash",
 	"host-channel",
 	"hub-runtime",
+	"inbox-api",
 	"index",
 	"jcs",
 	"json-template",

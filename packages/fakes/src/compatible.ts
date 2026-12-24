@@ -159,10 +159,11 @@ export function createCompatibleDraftFake(options: CompatibleFakeOptions = {}): 
 
 function createCompatible(options: CompatibleFakeOptions, strict: boolean): CompatibleFake {
 	const model = modelId(options.model ?? COMPATIBLE_MODEL);
-	if (options.models !== undefined && options.listing !== undefined)
+	const { models, listing: scriptedListing } = options;
+	if (models !== undefined && scriptedListing !== undefined)
 		throw new TypeError("A compatible fake takes models or a scripted listing, not both");
-	const listing = listings(model, options.models);
-	const scripted = options.listing === undefined ? undefined : prepareStep(options.listing);
+	const listing = listings(model, models);
+	const scripted = scriptedListing === undefined ? undefined : prepareStep(scriptedListing);
 	const script = createScript();
 	script.enqueue(...(options.steps ?? []));
 	let refusals = 0;

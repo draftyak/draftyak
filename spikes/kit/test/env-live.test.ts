@@ -91,6 +91,13 @@ describe("env-live.ts", () => {
 		expect(() => deleteEnvLive(["DY_LIVE_ONE"], at)).toThrow("inside the worktree");
 	});
 
+	it("refuses a .env.live in a worktree whose path ends in a non-breaking space", () => {
+		const spaced = path.join(base, "wt\u00a0");
+		git(main, "worktree", "add", "-q", "--detach", spaced);
+		writeFileSync(path.join(spaced, ".env.live"), "DY_LIVE_ONE=x\n");
+		expect(() => envLivePath({ cwd: spaced, env: {} })).toThrow(`inside the worktree ${spaced}`);
+	});
+
 	it("takes an absolute DRAFTYAK_ENV_LIVE outside the worktrees", () => {
 		const outside = path.join(base, "elsewhere.env");
 		writeFileSync(outside, "DY_LIVE_ONE=elsewhere\n");

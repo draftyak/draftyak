@@ -10,7 +10,7 @@
     "typecheck": "tsc -b",
     "test": "vitest run",
     "test:heavy": "vitest run --mode heavy",
-    "build": "tsdown",
+    "build": "tsdown && tsdown --config tsdown.hub.config.ts",
     "openapi": "node scripts/export-openapi.ts",
     "openapi:check": "node scripts/export-openapi.ts --check"
   },

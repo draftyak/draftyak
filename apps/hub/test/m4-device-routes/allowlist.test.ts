@@ -1,0 +1,299 @@
+import { DEVICE_API_CAPABILITIES, routeAllows } from "@draftyak/protocol/device-api";
+import { CONFIRMATION_PRESETS, type DeviceCapability } from "@draftyak/protocol/entities/device";
+import { hubRuntimeRouteAllows } from "@draftyak/protocol/hub-runtime";
+import { oauthRelayRouteAllows } from "@draftyak/protocol/oauth-relay";
+import { expect, it } from "vitest";
+import { decideRoute, type PeerFacts } from "../../src/authz/decide.ts";
+import {
+	DEVICE_ROUTE_ALLOWLIST,
+	type DeviceRouteRow,
+	decideDeviceRequest,
+	deviceRouteRefusal,
+} from "../../src/identity/device-routes/allowlist.ts";
+
+const ID = "01JAZ3W3B6Q8M2V0G5T9K4X7RH";
+const CAPABILITIES = CONFIRMATION_PRESETS.desktop;
+const desktop: PeerFacts = {
+	role: "device",
+	known: true,
+	revoked: false,
+	epoch: 2,
+	confirmedEpoch: 2,
+	capabilities: CAPABILITIES,
+	sidecarClaim: false,
+	bootstrapDone: true,
+};
+const pending: PeerFacts = { ...desktop, confirmedEpoch: null, capabilities: [] };
+const unknown: PeerFacts = { ...pending, known: false };
+const revoked: PeerFacts = { ...desktop, revoked: true };
+const at = (row: DeviceRouteRow): string =>
+	row.path.replace(/<id>|\{(?:account|conversation|message|outbox)Id\}/, ID);
+const ask = (peer: PeerFacts, row: DeviceRouteRow): string | undefined =>
+	decideDeviceRequest(peer, row.method, at(row));
+
+it("lists every route of the device listener with its right, confirmation and state", () => {
+	expect(
+		DEVICE_ROUTE_ALLOWLIST.map((row) =>
+			[row.id, row.method, row.path, row.capability ?? "-", row.confirmation, row.state].join(" "),
+		),
+	).toEqual([
+		"status GET /device/v1/status - known served",
+		"bootstrap POST /device/v1/bootstrap - sidecar-bootstrap served",
+		"pairing-window POST /device/v1/pairing/windows approve confirmed served",
+		"send-review GET /device/v1/outbox/<id>/snapshot approve confirmed served",
+		"new-operation POST /device/v1/operations requiredCapability confirmed served",
+		"operation-review GET /device/v1/operations/<id> requiredCapability confirmed served",
+		"challenge POST /device/v1/challenges requiredCapability confirmed served",
+		"send-approval POST /device/v1/approval/send approve confirmed served",
+		"pair-confirmation POST /device/v1/pair-confirmations approve confirmed served",
+		"login POST /device/v1/login approve confirmed postponed",
+		"consent POST /device/v1/consents approve confirmed postponed",
+		"agent-session POST /device/v1/agent-sessions approve confirmed postponed",
+		"admin POST /device/v1/admin admin confirmed served",
+		"sync-pause POST /device/v1/sync/pause organize confirmed served",
+		"events GET /device/v1/events read confirmed served",
+		"scheduling GET /device/v1/scheduling read confirmed served",
+		"scheduling-outbox GET /device/v1/scheduling/outbox read confirmed served",
+		"client POST /device/v1/accounts/gmail/flow/client admin confirmed reserved",
+		"authorize POST /device/v1/accounts/gmail/flow/authorize admin confirmed reserved",
+		"relay POST /device/v1/accounts/gmail/flow/relay admin confirmed reserved",
+		"claim POST /pair/v1/claim - unpaired served",
+		"reveal POST /pair/v1/reveal - unpaired served",
+		"getOwnerSettings GET /api/v1/settings read confirmed served",
+		"putOwnerSettings PUT /api/v1/settings admin confirmed served",
+		"pageConversations GET /api/v1/conversations read confirmed reserved",
+		"pageMessages GET /api/v1/conversations/{conversationId}/messages read confirmed reserved",
+		"getMessageBody GET /api/v1/messages/{messageId}/body read confirmed reserved",
+		"pageAccounts GET /api/v1/accounts read confirmed served",
+		"getAccount GET /api/v1/accounts/{accountId} read confirmed served",
+		"getSchedulingNotice GET /api/v1/scheduling/notice read confirmed reserved",
+		"acknowledgeSchedulingNotice PUT /api/v1/scheduling/notice admin confirmed reserved",
+		"pageScheduledSends GET /api/v1/scheduling/outbox read confirmed reserved",
+		"cancelOutboxItem POST /api/v1/scheduling/outbox/{outboxId}/cancel draft confirmed reserved",
+	]);
+	expect([DEVICE_ROUTE_ALLOWLIST, ...DEVICE_ROUTE_ALLOWLIST].every(Object.isFrozen)).toBe(true);
+});
+
+// Any one of these capabilities opens the route to a device confirmed in the current epoch.
+const NEEDS: Readonly<Record<string, readonly DeviceCapability[]>> = {
+	"pairing-window": ["approve"],
+	"send-review": ["approve"],
+	"new-operation": ["approve", "admin"],
+	"operation-review": ["approve", "admin"],
+	challenge: ["approve", "admin"],
+	"send-approval": ["approve"],
+	"pair-confirmation": ["approve"],
+	login: ["approve"],
+	consent: ["approve"],
+	"agent-session": ["approve"],
+	admin: ["admin"],
+	"sync-pause": ["organize"],
+	events: ["read"],
+	scheduling: ["read"],
+	"scheduling-outbox": ["read"],
+	client: ["admin"],
+	authorize: ["admin"],
+	relay: ["admin"],
+	getOwnerSettings: ["read"],
+	putOwnerSettings: ["admin"],
+	pageConversations: ["read"],
+	pageMessages: ["read"],
+	getMessageBody: ["read"],
+	pageAccounts: ["read"],
+	getAccount: ["read"],
+	getSchedulingNotice: ["read"],
+	acknowledgeSchedulingNotice: ["admin"],
+	pageScheduledSends: ["read"],
+	cancelOutboxItem: ["draft"],
+};
+/** The rule in words, kept apart from the tables it checks. */
+function rule(row: DeviceRouteRow, peer: PeerFacts): "FORBIDDEN" | "STALE" | undefined {
+	if (row.path.startsWith("/pair/v1/")) return undefined;
+	if (peer.role !== "device" || !peer.known || peer.revoked) return "FORBIDDEN";
+	if (row.id === "status") return undefined;
+	const confirmed = peer.confirmedEpoch === peer.epoch;
+	if (row.id === "bootstrap") {
+		if (peer.bootstrapDone) return "STALE";
+		return peer.sidecarClaim && !confirmed ? undefined : "FORBIDDEN";
+	}
+	const needs = NEEDS[row.id] ?? expect.unreachable(`no rule for ${row.id}`);
+	return confirmed && needs.some((need) => peer.capabilities.includes(need))
+		? undefined
+		: "FORBIDDEN";
+}
+/** Every combination of standing, confirmation, capability set and bootstrap state in epoch 2. */
+function* peers(role: string): Generator<PeerFacts> {
+	for (const [known, isRevoked] of [
+		[true, false],
+		[true, true],
+		[false, false],
+	] as const)
+		for (const confirmedEpoch of [null, 1, 2, 3])
+			for (let mask = 0; mask < 32; mask++)
+				for (const bootstrap of [0, 1, 2, 3])
+					yield {
+						role,
+						known,
+						revoked: isRevoked,
+						epoch: 2,
+						confirmedEpoch,
+						capabilities: CAPABILITIES.filter((_, bit) => (mask & (1 << bit)) !== 0),
+						sidecarClaim: (bootstrap & 1) !== 0,
+						bootstrapDone: (bootstrap & 2) !== 0,
+					};
+}
+
+it("applies one rule for role, capability, confirmation and epoch to every route", () => {
+	const answers = new Map<string | undefined, number>();
+	const wrong: unknown[] = [];
+	for (const role of ["device", "browser"])
+		for (const peer of peers(role))
+			for (const row of DEVICE_ROUTE_ALLOWLIST) {
+				const required = rule(row, peer);
+				if ((deviceRouteRefusal(peer, row) === undefined) !== (required === undefined))
+					wrong.push([row.id, peer]);
+				const paired = peer.role === "device" && peer.known && !peer.revoked;
+				const expected = paired && row.state !== "served" ? "NOT_FOUND" : required;
+				const answer = ask(peer, row);
+				if (answer !== expected) wrong.push([row.id, answer, peer]);
+				answers.set(answer, (answers.get(answer) ?? 0) + 1);
+			}
+	expect(wrong.slice(0, 3)).toEqual([]);
+	for (const answer of [undefined, "FORBIDDEN", "NOT_FOUND", "STALE"])
+		expect(answers.get(answer), String(answer)).toBeGreaterThan(200);
+});
+
+it("is never wider than the route contracts and never blocks what they allow", () => {
+	const kinds = [undefined, ...Object.keys(DEVICE_API_CAPABILITIES)];
+	const wrong: unknown[] = [];
+	for (const peer of peers("device")) {
+		const confirmed = peer.known && !peer.revoked && peer.confirmedEpoch === peer.epoch;
+		for (const row of DEVICE_ROUTE_ALLOWLIST) {
+			const admitted = deviceRouteRefusal(peer, row) === undefined;
+			if (row.contract === "hub-runtime") {
+				if (admitted !== hubRuntimeRouteAllows(row.id, peer)) wrong.push([row.id, peer]);
+			} else if (row.contract === "oauth-relay") {
+				if (admitted !== oauthRelayRouteAllows(row.id, peer)) wrong.push([row.id, peer]);
+			} else if (row.contract === "device-api") {
+				if (row.capability !== "requiredCapability" && row.id !== "pair-confirmation") {
+					if (admitted !== routeAllows(row.id, peer)) wrong.push([row.id, peer]);
+				} else if (!admitted && confirmed && !peer.sidecarClaim && peer.bootstrapDone) {
+					// The kind and preset travel in the body, so refusing here must refuse them all.
+					for (const kind of kinds)
+						for (const preset of ["desktop", "mobile", "cli"])
+							if (routeAllows(row.id, peer, { ...(kind === undefined ? {} : { kind }), preset }))
+								wrong.push([row.id, kind, preset, peer]);
+				} else if (admitted && !confirmed) wrong.push([row.id, peer]);
+			}
+		}
+	}
+	expect(wrong.slice(0, 3)).toEqual([]);
+});
+
+it("gives each confirmation preset exactly its own routes", () => {
+	const reach = (peer: PeerFacts): string[] =>
+		DEVICE_ROUTE_ALLOWLIST.filter((row) => deviceRouteRefusal(peer, row) === undefined).map(
+			(row) => row.id,
+		);
+	const open = ["claim", "reveal"];
+	expect(reach(unknown)).toEqual(open);
+	expect(reach(pending)).toEqual(["status", ...open]);
+	expect(reach({ ...pending, sidecarClaim: true, bootstrapDone: false })).toEqual([
+		"status",
+		"bootstrap",
+		...open,
+	]);
+	const read = ["events", "scheduling", "scheduling-outbox", ...open];
+	const product = [
+		"getOwnerSettings",
+		"pageConversations",
+		"pageMessages",
+		"getMessageBody",
+		"pageAccounts",
+		"getAccount",
+		"getSchedulingNotice",
+		"pageScheduledSends",
+		"cancelOutboxItem",
+	];
+	expect(reach({ ...desktop, capabilities: CONFIRMATION_PRESETS.cli })).toEqual([
+		"status",
+		...read,
+		...product,
+	]);
+	expect(reach({ ...desktop, capabilities: CONFIRMATION_PRESETS.mobile })).toEqual([
+		"status",
+		"sync-pause",
+		...read,
+		...product,
+	]);
+	expect(reach(desktop)).toEqual(
+		DEVICE_ROUTE_ALLOWLIST.map((row) => row.id).filter((id) => id !== "bootstrap"),
+	);
+	// The same rights from an earlier epoch reach nothing beyond the device's own status.
+	expect(reach({ ...desktop, epoch: 3 })).toEqual(["status", ...open]);
+});
+
+it("refuses every other role on every route but the two pairing ones", () => {
+	for (const role of ["browser", "agent", "plugin", "host", "mobile", "cli", "sms", "Device", ""])
+		for (const row of DEVICE_ROUTE_ALLOWLIST) {
+			const peer = { ...desktop, role, bootstrapDone: row.id !== "bootstrap", sidecarClaim: true };
+			expect(ask(peer, row), `${role} ${row.id}`).toBe(
+				row.contract === "pairing" ? undefined : "FORBIDDEN",
+			);
+			if (row.contract !== "pairing" && row.id !== "bootstrap")
+				expect(deviceRouteRefusal(peer, row)).toBe("ROLE_REFUSED");
+		}
+});
+
+it("tells a certificate it doesn't hold nothing about which routes exist", () => {
+	for (const target of [
+		...DEVICE_ROUTE_ALLOWLIST.filter((row) => row.contract !== "pairing").map(at),
+		"/device/v1/missing",
+		"/pair/v1/missing",
+		"/",
+	])
+		for (const method of ["GET", "POST", "PUT", "DELETE"])
+			for (const peer of [unknown, revoked])
+				expect(decideDeviceRequest(peer, method, target), `${method} ${target}`).toBe("FORBIDDEN");
+});
+
+it("matches whole paths in origin form only", () => {
+	for (const target of [
+		"/device/v1/status/",
+		"/device/v1/status?",
+		"/device/v1/status?access_token=anything",
+		"/device/v1/status#",
+		"/device/v1/%73tatus",
+		"/device/v1/./status",
+		"/device/v1/../v1/status",
+		"/device//v1/status",
+		"/Device/v1/status",
+		"/device/v2/status",
+		"/device/v1",
+		"/device/v1/outbox//snapshot",
+		`/device/v1/outbox/${ID}`,
+		`/device/v1/outbox/${ID}/snapshot/`,
+		`/device/v1/outbox/${ID}/${ID}/snapshot`,
+		"/device/v1/outbox/<id>/snapshot/more",
+	])
+		expect(decideDeviceRequest(desktop, "GET", target), target).toBe("NOT_FOUND");
+	for (const target of ["//device/v1/status", "https://127.0.0.1/device/v1/status", "*", "", null])
+		expect(decideDeviceRequest(desktop, "GET", target), String(target)).toBe("FORBIDDEN");
+	for (const method of ["get", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE", "", undefined])
+		expect(decideDeviceRequest(desktop, method, "/device/v1/status"), String(method)).toBe(
+			"INVALID_REQUEST",
+		);
+});
+
+it("names the missing capability when a kind's own right is absent", () => {
+	const cli = { ...desktop, capabilities: CONFIRMATION_PRESETS.cli };
+	for (const kind of ["approval.send.v1", "pair-confirm.v1", "admin.v1"])
+		expect(decideRoute(cli, "challenge", { kind }), kind).toBe("CAPABILITY_MISSING");
+	for (const kind of ["pair-confirm", "plugin.install", "data.export"])
+		expect(decideRoute(cli, "new-operation", { kind }), kind).toBe("CAPABILITY_MISSING");
+	for (const [route, kind] of [
+		["challenge", "data.export"],
+		["new-operation", "admin.v1"],
+	] as const)
+		expect(decideRoute(desktop, route, { kind }), kind).toBe("KIND_UNKNOWN");
+});

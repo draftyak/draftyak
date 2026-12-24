@@ -1,6 +1,8 @@
 export type Completion = "chat" | "ollama";
 
-const JSON_MEDIA = /^\s*application\/json\s*(?:;\s*charset\s*=\s*(?:utf-8|"utf-8")\s*)?$/i;
+// HTTP optional whitespace is ASCII space or horizontal tab (RFC 9110 §5.6.3).
+const JSON_MEDIA =
+	/^[\t ]*application\/json[\t ]*(?:;[\t ]*charset[\t ]*=[\t ]*(?:utf-8|"utf-8")[\t ]*)?$/i;
 
 function object(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);

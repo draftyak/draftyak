@@ -22,7 +22,8 @@ export async function sync(args: SyncRequest, context: PluginContext): Promise<S
 	const { conversations } = await listConversations(context);
 	const conversation = conversations[state.index];
 	if (!conversation && state.index !== 0) throw new PluginError("CURSOR_EXPIRED");
-	const cursors = new Map(state.cursors);
+	const activeIds = new Set(conversations.map(({ id }) => id));
+	const cursors = new Map(state.cursors.filter(([id]) => activeIds.has(id)));
 	const changes: PluginChange[] = [];
 	let more = false;
 	if (conversation) {

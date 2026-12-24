@@ -332,7 +332,14 @@ function counter(value: unknown, minimum: number, maximum = 32, name = "counter"
 	expect(value, name).toBeLessThanOrEqual(maximum);
 }
 
-for (const fault of ["constructor", "inventory", "plan", "audit", "binding"] as const) {
+for (const fault of [
+	"constructor",
+	"inventory",
+	"namespace",
+	"plan",
+	"audit",
+	"binding",
+] as const) {
 	const title =
 		fault === "constructor"
 			? "isolates genuine native preparation refusal after authenticating a recomputed damaged image"
@@ -350,7 +357,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire, Module } from "node:module";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 const receiverUrl = ${JSON.stringify(receiverUrl)};
 const moduleUrl = (name) => new URL(name, new URL("../", receiverUrl));
 const load = (name) => import(moduleUrl(name).href);
@@ -483,15 +490,22 @@ async function run(input) {
 			writeFileSync(image, frame.subarray(codec.BACKUP_ARTIFACT_HEADER_SIZE), { flag: "wx", mode: 0o600 });
 			raw = openEncrypted({ filename: image, nativeBinding: input.nativeBinding }, fixtureKey, "db");
 			const ledger = migrationTables("events");
-			if (fault === "inventory" || fault === "plan") {
+			if (fault === "inventory") {
+				raw.exec('DROP TABLE main."' + ledger.lock + '"');
+			} else if (fault === "plan") {
 				raw.exec("DROP TABLE main.events; DROP TABLE main.event_meta");
-				if (fault === "plan") raw.exec('DELETE FROM main."' + ledger.table + '"');
-				else raw.exec('DROP TABLE main."' + ledger.table + '"; DROP TABLE main."' + ledger.lock + '"');
+				raw.exec('DELETE FROM main."' + ledger.table + '"');
 			} else if (fault === "audit") {
 				if (raw.prepare("DELETE FROM main.audit_meta WHERE singleton=1").run().changes !== 1) throw new Error("DYTEST actual audit head absent");
 			}
 			checkpoint(raw);
 			raw = undefined;
+			if (fault === "namespace") {
+				probe = new HubStore({ filename: image, nativeBinding: input.nativeBinding, masterKey: fixtureKey, migrations: { content: fileURLToPath(moduleUrl("sync/migrations")) } });
+				await probe.migrate("content");
+				probe.checkpoint();
+				probe.close();
+			}
 			probe = new HubStore({ filename: image, nativeBinding: input.nativeBinding, masterKey: fixtureKey, migrations: HUB_NAMESPACES });
 			probeAccepted = true;
 			probe.checkpoint();

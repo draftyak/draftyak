@@ -20,11 +20,14 @@ export const OUTPUT: Record<string, unknown> = {
 	suspectedInstructions: false,
 	contextRefs: ["c1"],
 };
-export function core(format: CompatibleFormat = "json_schema"): CompatibleCore {
+export function core(
+	format: CompatibleFormat = "json_schema",
+	model: string = MODEL,
+): CompatibleCore {
 	return createCompatibleCore(
 		{
 			endpoint: `http://127.0.0.1:11434/${format === "ollama" ? "api/chat" : "v1/chat/completions"}`,
-			model: MODEL,
+			model,
 			format,
 		},
 		{ hostname: "127.0.0.1", destination: "local" },
@@ -55,7 +58,7 @@ export function completion(
 		provider,
 		provider.config.format === "ollama"
 			? {
-					model: MODEL,
+					model: provider.config.model,
 					message,
 					done: true,
 					done_reason: reason,
@@ -63,7 +66,7 @@ export function completion(
 					eval_count: 3,
 				}
 			: {
-					model: MODEL,
+					model: provider.config.model,
 					choices: [{ index: 0, finish_reason: reason, message }],
 					usage: { prompt_tokens: 10, completion_tokens: 3 },
 				},

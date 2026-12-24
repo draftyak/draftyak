@@ -7,7 +7,7 @@ import { canonicalize } from "@draftyak/protocol/jcs";
 import { exportSpki } from "@draftyak/protocol/sign";
 import { type CurrentSendSnapshotV1, contentHash } from "@draftyak/protocol/snapshot";
 import fc from "fast-check";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { AuditChain } from "../../src/audit/chain.ts";
 import { Authorizer } from "../../src/authz/authorizer.ts";
 import { NativeDraftFreeze, NativeDraftRevisions } from "../../src/drafts/revisions.ts";
@@ -35,6 +35,10 @@ const USER = identifier(1);
 const ACCOUNT = identifier(2);
 const DEVICE = identifier(3);
 type State = NativeProposalRecord["state"];
+// Migrating takes longer than the rest of a case, so one migrated database serves the whole file.
+// Each case opens its own copy of those bytes, with the key they were encrypted under.
+const masterBytes = randomBytes(32);
+let migrated: Buffer;
 
 function bindingFromOwnInstall(): string {
 	const resolvePackage = createRequire(import.meta.url);
@@ -60,7 +64,7 @@ function bindingFromOwnInstall(): string {
 class Fixture {
 	root: string | undefined;
 	rootIdentity: fs.BigIntStats | undefined;
-	key: MasterKey | undefined;
+	key!: MasterKey;
 	outboxKey: Buffer | undefined;
 	store!: HubStore;
 	audit!: AuditChain;
@@ -84,28 +88,46 @@ class Fixture {
 		monotonicMs: (): number => 100,
 	};
 
-	async initialize(): Promise<void> {
-		this.root = fs.realpathSync.native(
-			fs.mkdtempSync(path.join(os.tmpdir(), "dy-restore-storage-model-")),
+	/** Opens a database in a new private folder: an empty one, or a copy of the given file. */
+	#open(copied?: Buffer): string {
+		// Resolve the parent first, so nothing can fail between creating the folder and owning it.
+		this.root = fs.mkdtempSync(
+			path.join(fs.realpathSync.native(os.tmpdir()), "dy-restore-storage-model-"),
 		);
 		this.rootIdentity = fs.lstatSync(this.root, { bigint: true });
-		const seed = randomBytes(32);
-		try {
-			this.key = new MasterKey(seed);
-		} finally {
-			seed.fill(0);
-		}
+		this.key = new MasterKey(masterBytes);
+		const filename = path.join(this.root, "proposals.db");
+		if (copied) fs.writeFileSync(filename, copied, { flag: "wx", mode: 0o600 });
 		const nativeBinding = bindingFromOwnInstall();
 		this.uncertain = true;
 		this.store = new HubStore({
-			filename: path.join(this.root, "proposals.db"),
+			filename,
 			masterKey: this.key,
 			nativeBinding,
-			create: true,
+			create: copied === undefined,
 			migrations: HUB_NAMESPACES,
 		});
 		this.uncertain = false;
+		return filename;
+	}
+
+	#closeStore(): void {
+		this.uncertain = true;
+		this.store.close();
+		this.uncertain = false;
+	}
+
+	/** Returns the one complete file of a newly migrated database. */
+	async migrate(): Promise<Buffer> {
+		const filename = this.#open();
 		await migrateHubSchemas(this.store);
+		this.store.checkpoint();
+		this.#closeStore();
+		return fs.readFileSync(filename);
+	}
+
+	async initialize(): Promise<void> {
+		this.#open(migrated);
 		const auditKey = this.key.derive("audit");
 		try {
 			this.audit = new AuditChain(auditKey);
@@ -230,6 +252,7 @@ class Fixture {
 			lockId: locked.lockId,
 			notBefore: pending ? null : state === "SCHEDULED" ? at : NOW,
 			deliverBy: pending ? null : (state === "SCHEDULED" ? at : NOW) + 900_000,
+			inboundWatermark: null,
 			createdAt: NOW,
 			updatedAt: NOW,
 		};
@@ -360,11 +383,7 @@ class Fixture {
 		this.registry?.lock();
 		this.pins?.lock();
 		this.identity?.lock();
-		if (this.store) {
-			this.uncertain = true;
-			this.store.close();
-			this.uncertain = false;
-		}
+		if (this.store) this.#closeStore();
 		this.uncertain = true;
 		this.audit?.destroy();
 		this.outboxKey?.fill(0);
@@ -390,13 +409,12 @@ class Fixture {
 const owners = new Set<Fixture>();
 const bodies = new Set<Promise<void>>();
 
-async function withFixture(body: (f: Fixture) => void): Promise<void> {
+async function withFixture(body: (f: Fixture) => Promise<void>): Promise<void> {
 	if (owners.size) throw new Error("Earlier native fixture is not retired");
 	const f = new Fixture();
 	owners.add(f);
 	try {
-		await f.initialize();
-		body(f);
+		await body(f);
 	} finally {
 		// A case cannot yield to the next generated acquisition until its original close returns.
 		f.close();
@@ -404,12 +422,23 @@ async function withFixture(body: (f: Fixture) => void): Promise<void> {
 	}
 }
 
-afterEach(async () => {
+async function joinBodies(): Promise<void> {
 	await Promise.allSettled([...bodies]);
 	bodies.clear();
 	// Failed cleanup is retained; it must not be retried or hidden by fast-check shrinking.
 	if (owners.size) throw new Error("Storage model fixture cleanup incomplete");
+}
+
+beforeAll(async () => {
+	const original = withFixture(async (f) => {
+		migrated = await f.migrate();
+	});
+	bodies.add(original);
+	await original;
+	bodies.delete(original);
 });
+afterEach(joinBodies);
+afterAll(() => joinBodies().finally(() => masterBytes.fill(0)));
 
 const proposalStates: State[] = [
 	"PENDING_APPROVAL",
@@ -460,6 +489,7 @@ function exercise(f: Fixture, generated: GeneratedCase): void {
 	}));
 	const proposals = new Map(seeded.proposals.map((row) => [row.id, { ...row }]));
 	const approvals = new Map<string, Approval>(seeded.approvals.map((row) => [row.id, { ...row }]));
+	const changed = new Set<string>();
 	const released = new Set<string>();
 	const initial = f.snapshot();
 
@@ -476,10 +506,10 @@ function exercise(f: Fixture, generated: GeneratedCase): void {
 			expect(observedProposalChanges).toBeGreaterThan(0);
 			const selected = seeded.proposals[0];
 			if (!selected) throw new Error("Generated selected proposal absent");
-			const changed = tx.get<{ payload: string }>("SELECT payload FROM main.outbox WHERE id=?", [
+			const reduced = tx.get<{ payload: string }>("SELECT payload FROM main.outbox WHERE id=?", [
 				selected.id,
 			]);
-			expect(JSON.parse(changed?.payload ?? "null").state).toBe("NEEDS_REAPPROVAL");
+			expect(JSON.parse(reduced?.payload ?? "null").state).toBe("NEEDS_REAPPROVAL");
 			expect(f.revisions.currentInTransaction(tx, selected.binding).lockId).toBeNull();
 			observedProposalWrite = true;
 			if (generated.fault === "corrupt") {
@@ -512,7 +542,7 @@ function exercise(f: Fixture, generated: GeneratedCase): void {
 		expect(saved.challenges).toEqual(initial.challenges);
 		for (const row of saved.outbox) {
 			expect(JSON.parse(String(row.payload))).toEqual(proposals.get(String(row.id)));
-			if (!released.has(String(row.id))) {
+			if (!changed.has(String(row.id))) {
 				expect(row).toEqual(initial.outbox.find((original) => original.id === row.id));
 			}
 		}
@@ -534,8 +564,20 @@ function exercise(f: Fixture, generated: GeneratedCase): void {
 	const command = (operation: "expire" | "restore", offset: number): void => {
 		f.wall = NOW + offset;
 		let proposalCount = 0;
+		let unknownCount = 0;
 		let approvalCount = 0;
 		for (const [id, row] of proposals) {
+			if (operation === "restore" && row.state === "SENDING") {
+				// The original hub may have sent it after the backup, so its draft stays locked.
+				proposals.set(id, {
+					...row,
+					state: "UNKNOWN",
+					updatedAt: Math.max(f.wall, row.updatedAt),
+				});
+				changed.add(id);
+				unknownCount++;
+				continue;
+			}
 			const selected =
 				operation === "restore"
 					? row.state === "APPROVED" || row.state === "SCHEDULED"
@@ -547,6 +589,7 @@ function exercise(f: Fixture, generated: GeneratedCase): void {
 					stateReason: operation === "restore" ? "restored" : null,
 					updatedAt: Math.max(f.wall, row.updatedAt),
 				});
+				changed.add(id);
 				released.add(id);
 				proposalCount++;
 			}
@@ -574,7 +617,7 @@ function exercise(f: Fixture, generated: GeneratedCase): void {
 					? resetNativeApprovalStorageForRestoreInTransaction(f.approvals, tx)
 					: 0,
 		}));
-		expect(counts).toEqual({ proposals: proposalCount, approvals: approvalCount });
+		expect(counts).toEqual({ proposals: proposalCount + unknownCount, approvals: approvalCount });
 		const after = f.snapshot();
 		expect(after.audit.slice(0, before.audit.length)).toEqual(before.audit);
 		expect(after.events.slice(0, before.events.length)).toEqual(before.events);
@@ -584,11 +627,12 @@ function exercise(f: Fixture, generated: GeneratedCase): void {
 				(row) => row.action === (operation === "restore" ? "outbox.restored" : "outbox.expired"),
 			),
 		).toHaveLength(proposalCount);
+		expect(newAudit.filter((row) => row.action === "outbox.unknown")).toHaveLength(unknownCount);
 		expect(newAudit.filter((row) => row.action === "approval.lapsed")).toHaveLength(approvalCount);
 		expect(
 			after.events.slice(before.events.length).filter((row) => row.kind === "outbox.changed"),
-		).toHaveLength(proposalCount + approvalCount);
-		if (proposalCount + approvalCount === 0) expect(after).toEqual(before);
+		).toHaveLength(proposalCount + unknownCount + approvalCount);
+		if (proposalCount + unknownCount + approvalCount === 0) expect(after).toEqual(before);
 		checkModel();
 		// Repeating this exact command cannot append a new event or audit receipt.
 		expect(
@@ -619,7 +663,10 @@ describe("composed stored restore reductions", () => {
 			const original = Promise.resolve().then(() =>
 				fc.assert(
 					fc.asyncProperty(caseArbitrary, (generated) =>
-						withFixture((f) => exercise(f, generated)),
+						withFixture(async (f) => {
+							await f.initialize();
+							exercise(f, generated);
+						}),
 					),
 					{ numRuns: 5 },
 				),

@@ -3,6 +3,13 @@ export {
 	type LiveUpdatesStatusProps,
 } from "./app/LiveUpdatesStatus.tsx";
 export {
+	AppNavigationError,
+	type AppNavigationPort,
+	type AppRouter,
+	type AppView,
+	createAppRouter,
+} from "./app/router.tsx";
+export {
 	createSettingsAppController,
 	type SettingsAppController,
 	type SettingsAppSnapshot,
@@ -30,6 +37,53 @@ export {
 	type MailAttachmentsProps,
 } from "./conversation/MailAttachments.tsx";
 export { MessageBody, type MessageBodyProps } from "./conversation/MessageBody.tsx";
+export { DesktopScreens, type DesktopScreensProps } from "./desktop/DesktopScreens.tsx";
+export type {
+	DesktopBridge,
+	DesktopCall,
+	DesktopOperation,
+	DesktopReply,
+	DesktopReview,
+} from "./desktop/desktop-bridge.ts";
+export {
+	createDesktopController,
+	type DesktopController,
+	type DesktopControllerOptions,
+} from "./desktop/desktop-controller.ts";
+export {
+	createDesktopPlatform,
+	DESKTOP_API_ORIGIN,
+	type DesktopHub,
+	type DesktopPlatform,
+	DesktopPlatformError,
+	type DesktopReviewResult,
+} from "./desktop/desktop-platform.ts";
+export {
+	DesktopScheduledView,
+	type DesktopScheduledViewProps,
+} from "./desktop-scheduling/DesktopScheduledView.tsx";
+export {
+	createSchedulingNoticeController,
+	type SchedulingNoticeController,
+	type SchedulingNoticePort,
+	type SchedulingNoticeSnapshot,
+} from "./desktop-scheduling/notice-controller.ts";
+export {
+	ScheduleSendForm,
+	type ScheduleSendFormProps,
+} from "./desktop-scheduling/ScheduleSendForm.tsx";
+export {
+	AvailabilityLine,
+	type AvailabilityLineProps,
+} from "./desktop-scheduling/SchedulingNotice.tsx";
+export {
+	createScheduledSendsController,
+	type ScheduledSendsController,
+	type ScheduledSendsPort,
+	type ScheduledSendsSnapshot,
+	type SendApprovalPort,
+	type SendApprovalRequest,
+} from "./desktop-scheduling/scheduled-sends-controller.ts";
 export {
 	ConversationList,
 	type ConversationListData,

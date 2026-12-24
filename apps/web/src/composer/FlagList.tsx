@@ -62,9 +62,17 @@ export function FlagList({ flags }: FlagListProps): ReactElement {
 	const accepted = readFlags(flags);
 	if (accepted === undefined) return <p role="alert">Flags unavailable</p>;
 	if (accepted.length === 0) return <p>No flags</p>;
+	const acknowledgementCount = accepted.filter((flag) => flag.severity === "ack").length;
 
 	return (
 		<div className="flag-list">
+			{accepted.length > 1 && acknowledgementCount > 0 && (
+				<p>
+					{acknowledgementCount === 1
+						? "1 flag requires acknowledgement."
+						: `${acknowledgementCount} flags require acknowledgement.`}
+				</p>
+			)}
 			<ul aria-label="Flags">
 				{accepted.map((flag) => (
 					<li

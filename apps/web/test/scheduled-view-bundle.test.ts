@@ -3,7 +3,7 @@ import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, mergeConfig, type Plugin } from "vite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import webConfig from "../vite.config.ts";
+import webConfig from "../vite.flags.config.ts";
 
 const ENTRY = fileURLToPath(new URL("../src/scheduling/ScheduledView.tsx", import.meta.url));
 

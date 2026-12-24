@@ -339,6 +339,7 @@ export async function closeOriginalSessionAdminFixtures(): Promise<void> {
 export function pairingExchange(
 	client: FakeDevice,
 	pairingCode: string,
+	name = "DYTEST non-approver",
 ): { claim: Buffer; reveal: Buffer } {
 	const payload = decodePairingPayload(pairingCode, Date.now());
 	const nd = randomBytes(16);
@@ -348,7 +349,7 @@ export function pairingExchange(
 		const claim = makePairingClaim(
 			payload,
 			{
-				name: "DYTEST non-approver",
+				name,
 				transportSpkiSha256: client.transportSpkiSha256,
 				signingKey: client.signingKey,
 			},

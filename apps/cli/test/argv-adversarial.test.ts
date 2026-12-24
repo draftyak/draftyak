@@ -115,6 +115,19 @@ describe("literal argument snapshots", () => {
 		refused([...input, "a"]);
 	});
 
+	it("rejects oversized arguments before string validation when their length already exceeds the byte budget", () => {
+		const argument = "a".repeat(ARGV_LIMITS.argumentBytes);
+		const scan = vi.spyOn(String.prototype, "isWellFormed");
+		try {
+			refused([`${argument}a`]);
+			expect(scan).not.toHaveBeenCalled();
+			refused([argument, argument, argument, argument, "a"]);
+			expect(scan).toHaveBeenCalledTimes(4);
+		} finally {
+			scan.mockRestore();
+		}
+	});
+
 	it("keeps the documented bounds immutable to an importing caller", () => {
 		expect(ARGV_LIMITS).toEqual({ count: 256, argumentBytes: 65_536, totalBytes: 262_144 });
 		expect(Reflect.set(ARGV_LIMITS, "count", 257)).toBe(false);

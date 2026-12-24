@@ -15,8 +15,10 @@ export const READ_2 = "01JAZ3W3B6Q8M2V0G5T9K4X7RG";
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
-/** A distinct well-formed ULID for each n below 32^6. */
+/** A distinct well-formed ULID for each nonnegative integer below 32^6. */
 export function ulidFor(n: number): string {
+	if (!Number.isInteger(n) || n < 0 || n >= 32 ** 6)
+		throw new RangeError("Scheduler fixture index must be a nonnegative integer below 32^6");
 	let tail = "";
 	for (let value = n, digit = 0; digit < 6; digit++, value = Math.floor(value / 32))
 		tail = CROCKFORD.charAt(value % 32) + tail;

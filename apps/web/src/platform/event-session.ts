@@ -133,11 +133,13 @@ export function createEventSession(options: EventSessionOptions): EventSession {
 
 	function retry(): void {
 		if (closed) return;
-		if (
-			currentAttempt !== undefined &&
-			isLive(currentAttempt) &&
-			connection.getState().status === "streaming"
-		) {
+		const { status } = connection.getState();
+		const attempt = currentAttempt;
+		const live = attempt !== undefined && isLive(attempt);
+		// Old refresh status can still expose Retry while a replacement connection opens.
+		if (status === "connecting" && (attempt === undefined || live)) {
+			connection.restartCount();
+		} else if (status === "streaming" && live) {
 			refresh.retry();
 		} else {
 			connection.retry();
