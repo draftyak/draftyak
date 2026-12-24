@@ -109,7 +109,7 @@ const relink = (rows: Row[], from: number): Row[] => {
 	return rows;
 };
 const segment = (from: number): void => f.store.read((db) => audit.verifySegment(db, from));
-const full = (): void => f.store.read((db) => audit.verify(db));
+const full = (): void => f.store.read((db) => audit.verifyWhole(db));
 
 describe("audit segment verification", () => {
 	it("authenticates rows from a start through the tagged head and refuses impossible starts", () => {
@@ -352,7 +352,7 @@ describe("audit scope verification", () => {
 			[newId(), "cd".repeat(32)],
 		);
 
-	it("reads each row once per live scope and every row again in the next scope", () => {
+	it("reads each row once per live scope and only the last one again in the next scope", () => {
 		const seeded = AUDIT_VERIFY_BATCH_SIZE * 2 + 10;
 		seed(seeded);
 		const reads = watchChainReads();
@@ -369,7 +369,7 @@ describe("audit scope verification", () => {
 			expect(reads).toEqual([]);
 		});
 		scope();
-		expect(reads).toEqual(rows(seeded + 2));
+		expect(reads).toEqual([seeded + 2]);
 	});
 	it("reads only the earlier rows after a narrower segment in the same scope", () => {
 		seed(10);
@@ -471,16 +471,20 @@ describe("audit scope verification", () => {
 				expect(() => tx.run(sql), sql).toThrow("Audit is append only");
 			for (const sql of ["DROP TRIGGER audit_no_update", "PRAGMA recursive_triggers=OFF"])
 				expect(() => tx.run(sql), sql).toThrow("reserved to the store");
-			audit.verify(tx);
+			audit.verifyWhole(tx);
 		});
 	});
-	it("catches in the next scope a row its own scope changed without the triggers", () => {
+	it("leaves a row its own scope changed without the triggers to the next full check", () => {
 		seed(10);
 		unlock();
 		f.store.write((tx) => {
 			audit.verifyScope(tx);
 			tx.run("UPDATE audit_events SET at=at+1 WHERE seq=6");
 		});
+		scope();
+		expect(() => f.store.read((db) => audit.verifyWhole(db))).toThrow(
+			"Audit chain verification failed",
+		);
 		expect(scope).toThrow("Audit chain verification failed");
 	});
 	it("reuses nothing after a failed full check in the same scope", () => {
@@ -489,7 +493,7 @@ describe("audit scope verification", () => {
 		f.store.write((tx) => {
 			audit.verifyScope(tx);
 			tx.run("UPDATE audit_events SET at=at+1 WHERE seq=6");
-			expect(() => audit.verify(tx)).toThrow("Audit chain verification failed");
+			expect(() => audit.verifyWhole(tx)).toThrow("Audit chain verification failed");
 			expect(() => audit.verifyScope(tx)).toThrow("Audit chain verification failed");
 		});
 	});

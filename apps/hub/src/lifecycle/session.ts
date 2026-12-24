@@ -1001,7 +1001,7 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		if (!established) store.enableSnapshots(snapshots);
 		const auditKey = deriveKey.call(masterKey, "audit");
 		try {
-			audit = new AuditChain(auditKey);
+			audit = new AuditChain(auditKey, clock);
 		} finally {
 			auditKey.fill(0);
 		}

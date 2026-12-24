@@ -68,7 +68,7 @@ const original = Object.freeze({
 	write: HubStore.prototype.write,
 	assertKey: HubStore.prototype.assertMasterKey,
 	derive: MasterKey.prototype.derive,
-	verify: AuditChain.prototype.verify,
+	verify: AuditChain.prototype.verifyWhole,
 	close: Database.prototype.close,
 });
 type ReferenceName = "template.db" | "content.db";

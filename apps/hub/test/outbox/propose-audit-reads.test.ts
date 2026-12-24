@@ -81,16 +81,17 @@ function shiftOldestRow(f: Fixture, by: 1 | -1): void {
 	}
 }
 
-it("reads the audit chain once to count twenty scheduled sends", async () => {
+it("reads only the newest audit rows to count twenty scheduled sends", async () => {
 	const f = await setup(),
 		account = scheduledSends(f, 20),
 		rows = auditRows(f),
 		reads = watchChainReads();
 	expect(f.target.write((tx) => f.target.scheduledCount(tx, account, newId(f.time.wall)))).toBe(20);
-	expect(reads).toEqual(rows);
+	// The last send's check ended at the row before the one that it appended.
+	expect(reads).toEqual(rows.slice(-2));
 });
 
-it("reads the audit chain once in each transaction, however often it reads the outbox", async () => {
+it("reads the last checked audit row once in each transaction, however often it reads the outbox", async () => {
 	const f = await setup(),
 		p = f.proposal(),
 		rows = auditRows(f),
@@ -102,14 +103,16 @@ it("reads the audit chain once in each transaction, however often it reads the o
 		draftLocked: (tx) => f.target.draftLocked(tx, p.binding.draftId),
 		scheduledCount: (tx) => f.target.scheduledCount(tx, p.binding.accountId, p.id),
 	};
+	f.target.write(() => undefined);
+	expect(reads.splice(0)).toEqual(rows.slice(-2));
 	for (const [name, call] of Object.entries(calls)) {
 		f.target.write(call);
-		expect(reads.splice(0), name).toEqual(rows);
+		expect(reads.splice(0), name).toEqual(rows.slice(-1));
 	}
 	f.target.write((tx) => {
 		for (const call of Object.values(calls)) call(tx);
 	});
-	expect(reads).toEqual(rows);
+	expect(reads).toEqual(rows.slice(-1));
 });
 
 it("reads each audit row that a re-proposal appends only once", async () => {
@@ -121,8 +124,8 @@ it("reads each audit row that a re-proposal appends only once", async () => {
 		...p.input,
 		snapshot: { ...p.input.snapshot, outbox: newId(f.time.wall) },
 	});
-	expect(reads.length).toBeGreaterThan(rows.length);
-	expect(reads).toEqual(auditRows(f).slice(0, reads.length));
+	expect(reads.length).toBeGreaterThan(2);
+	expect(reads).toEqual(auditRows(f).slice(rows.length - 2, rows.length - 2 + reads.length));
 });
 
 it("reads each audit row that the end of a proposal appends only once", async () => {
@@ -152,7 +155,7 @@ it("authenticates a row appended in the transaction before the next outbox read"
 		});
 		f.target.get(tx, p.id);
 	});
-	expect(reads).toEqual([...rows, appended]);
+	expect(reads).toEqual([...rows.slice(-2), appended]);
 	const key = f.native.key.derive("audit");
 	try {
 		expect(() =>

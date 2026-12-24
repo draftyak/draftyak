@@ -191,6 +191,8 @@ export class HubStore {
 			schemaVersion: this.#db.pragma("schema_version", { simple: true }) as number,
 		}));
 		this.#busy = true;
+		// A read sees only committed rows, however it ends.
+		let committed = !write;
 		if (write)
 			transactionOwners.set(handle, {
 				store: this,
@@ -203,15 +205,18 @@ export class HubStore {
 				if (isThenable(result)) throw new Error("Database callbacks must be synchronous");
 				return result;
 			};
-			return write ? this.#db.transaction(invoke).immediate() : invoke();
+			if (!write) return invoke();
+			const result = this.#db.transaction(invoke).immediate();
+			committed = true;
+			return result;
 		} finally {
 			try {
 				if (!write) this.#db.pragma("query_only = OFF");
 			} finally {
 				transactionOwners.delete(handle);
-				releaseReadStamp(handle);
 				active = false;
 				this.#busy = false;
+				releaseReadStamp(handle, committed);
 			}
 		}
 	}
