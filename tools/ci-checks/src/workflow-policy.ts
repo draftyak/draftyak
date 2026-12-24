@@ -98,6 +98,7 @@ const REVIEWED_STEP_ENV = new Set([
 	"PR_HEAD_REF",
 	"PR_TITLE",
 	"RATE",
+	"RESERVED_PACKAGE",
 	"RUNNER",
 	"RUN_NODE",
 	"RUN_OS",
@@ -211,13 +212,15 @@ const untrusted = /(?<![\w.-])(?:github(?!\s*\.\s*(?!(?:event|head_ref)\b)[a-z_]
 const evidence = /^!?spikes\/(?:\*|[a-z0-9][a-z0-9-]*)\/evidence(?:\/.*)?$/;
 const requiredName = `\${{ github.event.pull_request.draft && 'required (draft)' || 'required' }}`;
 const spikeJobName = `Spike heavy (\${{ matrix.id }})`;
+const reservedHeavyName = `Reserved heavy (\${{ matrix.id }})`;
 // A letter outside ASCII.
 const outsideAscii = /(?![A-Za-z])\p{L}/u;
-// These are the only reviewed computed names. The spike name always has a literal separator,
-// so even arbitrary matrix values cannot report exactly `required` or `pr-title`.
+// These are the only reviewed computed names. The spike and reserved heavy names always have a
+// literal separator, so even arbitrary matrix values cannot report exactly `required` or `pr-title`.
 const computedNames = [
 	[".github/workflows/ci.yml", "required", requiredName],
 	[".github/workflows/ci.yml", "spike-run", spikeJobName],
+	[".github/workflows/ci.yml", "reserved-heavy", reservedHeavyName],
 	[".github/workflows/spikes.yml", "run", `\${{ matrix.spike }} on \${{ matrix.os }}`],
 ] as const;
 // Each gated workflow's on, as parsed, held exactly as reviewed: a check that no longer runs on a pull
@@ -376,6 +379,17 @@ const ciControls: Readonly<Record<string, YamlMap>> = {
 	// reserved-windows wherever windows runs.
 	reserved: { needs: "changes", if: nonDocs, "runs-on": "ubuntu-24.04" },
 	"reserved-windows": { needs: "changes", if: windowsIf, "runs-on": "windows-2025" },
+	// The reserved heavy suites' opted-in proof, one shard per package holding a heavy inventory row,
+	// on ready runs.
+	"reserved-heavy": {
+		name: reservedHeavyName,
+		needs: "changes",
+		if: `${nonDocs} && ${readyRun}`,
+		strategy: {
+			"fail-fast": false,
+			matrix: `\${{ fromJSON(needs.changes.outputs.reserved-heavy-matrix) }}`,
+		},
+	},
 	// The merge rule requires `required`: a draft's run, which runs cheap's checks alone, reports under
 	// another name.
 	required: {
@@ -390,6 +404,7 @@ const ciControls: Readonly<Record<string, YamlMap>> = {
 			"macos",
 			"reserved",
 			"reserved-windows",
+			"reserved-heavy",
 		],
 		if: "always()",
 	},
@@ -406,6 +421,8 @@ const ciChangesOutputs: YamlMap = {
 	"ordinary-heavy": `\${{ steps.native.outputs.ordinary-heavy }}`,
 	"template-smoke": `\${{ steps.areas.outputs.template-smoke || 'false' }}`,
 	source: `\${{ steps.source.outputs.source }}`,
+	"reserved-required": `\${{ steps.areas.outputs.reserved-required }}`,
+	"reserved-heavy-matrix": `\${{ steps.areas.outputs.reserved-heavy-matrix }}`,
 };
 const browserRequired = "steps.browser-setup.outputs.required == 'true'";
 const browserPath = `\${{ steps.browser-setup.outputs.path }}`;
@@ -1936,20 +1953,15 @@ const bashDefaults = { run: { shell: "bash" } };
 // The one step of each reserved job that carries the flag, and nothing else in it.
 const flag = { DRAFTYAK_RESERVED_TESTS: "1" };
 const unitProof = { env: flag, run: "node tools/verify/reserved-proof.ts --tier unit" };
-// Each shard's proof of its spike's reserved heavy suites. The shard of a spike whose own folder is
-// reserved, the only one holding reserved packages, also checks every heavy inventory row.
+// The reserved heavy shard's proof of its package; a shard without one says so and passes.
 const heavyProof = {
-	env: flag,
+	env: { ...flag, DRAFTYAK_STRICT_SKIPS: "1", RESERVED_PACKAGE: `\${{ matrix.package }}` },
 	run: [
-		"complete=()",
-		"reserved=0",
-		'node reserved-tests.ts --reserved "$SPIKE" || reserved=$?',
-		'if [ "$reserved" = 0 ]; then',
-		"  complete=(--complete)",
-		'elif [ "$reserved" != 1 ]; then',
-		'  exit "$reserved"',
+		'if [ -z "$RESERVED_PACKAGE" ]; then',
+		'  echo "reserved heavy: no reserved package has a heavy inventory row, so nothing ran"',
+		"  exit 0",
 		"fi",
-		`node tools/verify/reserved-proof.ts --tier heavy "--filter=./$SPIKE" "\${complete[@]}"`,
+		'node tools/verify/reserved-proof.ts --tier heavy --within "$RESERVED_PACKAGE"',
 		"",
 	].join("\n"),
 };
@@ -2028,9 +2040,6 @@ const ciCommands: Record<string, readonly YamlMap[]> = {
 			run: "node tools/ci-checks/src/browser-setup.ts install",
 		},
 		browserSave,
-		// The opted-in heavy proof comes before the ordinary heavy suites: a heavy suite may stage
-		// files that listed files name, and the proof's gate would refuse them.
-		heavyProof,
 		{
 			id: "heavy-test",
 			env: {
@@ -2165,6 +2174,15 @@ const ciCommands: Record<string, readonly YamlMap[]> = {
 		unitProof,
 	],
 	"reserved-windows": [{ run: preinstall }, { run: install }, unitProof],
+	"reserved-heavy": [
+		ciCheckout,
+		ciNode,
+		{ run: gate },
+		sourceCapture,
+		{ run: preinstall },
+		{ run: install },
+		heavyProof,
+	],
 	required: [
 		hubCrashRequired,
 		{
@@ -2640,6 +2658,7 @@ const heldSteps = (
 				dockerWarmUp,
 				...listed("reserved-windows", 2),
 			],
+			"reserved-heavy": [...listed("reserved-heavy", 3, 5), ciPnpm, ...listed("reserved-heavy", 5)],
 			required: [...listed("required", 0), ...(afterFailure[file]?.required ?? [])],
 		};
 	}
@@ -3689,13 +3708,15 @@ export function checkWorkflow(file: string, source: string, rustToolchain: strin
 			}
 			// Every job starts with the gate, required too, since it runs after every other job even
 			// when another job's gate refused the tree; every other job then captures its source. The
-			// shard, collector and ordinary-heavy jobs list the gate after their checkout and setup-node.
+			// shard, collector, ordinary-heavy and reserved heavy jobs list the gate after their checkout
+			// and setup-node.
+			const ownStart = ["spike-run", "spikes", "heavy", "reserved-heavy"].includes(job);
 			checkCommands(job, definition, [
-				...(["spike-run", "spikes", "heavy"].includes(job) ? [] : [{ run: gate }]),
-				...(["required", "spike-run", "spikes", "heavy"].includes(job) ? [] : [sourceCapture]),
+				...(ownStart ? [] : [{ run: gate }]),
+				...(ownStart || job === "required" ? [] : [sourceCapture]),
 				...(ciCommands[job] ?? []),
 			]);
-			if (["spike-run", "spikes", "heavy"].includes(job)) {
+			if (ownStart) {
 				const budget = job === "spikes" ? 5 : 30;
 				if (definition["runs-on"] !== "ubuntu-24.04" || definition["timeout-minutes"] !== budget)
 					report(["jobs", job], "must preserve the standard shard runner and time budget");

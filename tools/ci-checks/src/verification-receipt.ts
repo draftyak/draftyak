@@ -6,8 +6,8 @@ import { planHeavyShards } from "./heavy-shards.ts";
 import { appendSummary, git, runCli, setOutputs, UsageError } from "./lib.ts";
 import { nativeTransportSelection } from "./native-transport.ts";
 
-// reserved and reserved-windows: the opted-in reserved suites and their execution proof, in logs
-// of their own, the second wherever windows runs.
+// reserved, reserved-windows and reserved-heavy: the opted-in reserved suites and their execution
+// proof, in logs of their own, the second wherever windows runs and the third on ready runs.
 export const jobNames = [
 	"changes",
 	"cheap",
@@ -18,8 +18,18 @@ export const jobNames = [
 	"macos",
 	"reserved",
 	"reserved-windows",
+	"reserved-heavy",
 ] as const;
 type JobName = (typeof jobNames)[number];
+const reservedJobs: ReadonlySet<string> = new Set([
+	"reserved",
+	"reserved-windows",
+	"reserved-heavy",
+]);
+// The one line a receipt records when a reserved job failed or was cancelled on a change that
+// reaches no reserved path or control.
+export const RESERVED_ADVISORY =
+	"reserved suites failed on a change outside reserved paths and controls; this doesn't block the PR; send the run id to the reserved files' maintainer";
 type JobResult = "success" | "failure" | "cancelled" | "skipped";
 type Event = "pull_request" | "push" | "workflow_dispatch";
 
@@ -54,6 +64,7 @@ export interface Selection {
 	readonly templateSmoke: boolean;
 	readonly nativeTransport: boolean;
 	readonly ordinaryHeavy: readonly string[];
+	readonly reservedRequired: boolean;
 }
 
 export interface Receipt {
@@ -85,6 +96,7 @@ export interface Receipt {
 	>;
 	readonly passed: boolean;
 	readonly problems: readonly string[];
+	readonly advisories: readonly string[];
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -211,6 +223,8 @@ function parseSelection(outputs: Record<string, unknown>): Selection {
 		nativeTransport,
 		templateSmoke:
 			text(outputs["template-smoke"], /^(true|false)$/, "template-smoke output") === "true",
+		reservedRequired:
+			text(outputs["reserved-required"], /^(true|false)$/, "reserved-required output") === "true",
 	};
 }
 
@@ -247,6 +261,9 @@ export function buildReceipt(input: ReceiptInput): Receipt {
 	const windows =
 		native ||
 		(!docsOnly && (input.ref === "refs/heads/main" || (event === "pull_request" && !input.draft)));
+	// The reserved jobs must pass outside pull requests, and for a pull request whose change reaches
+	// a reserved path or control or whose selection is unknown. Otherwise their failure is advisory.
+	const reservedRequired = event !== "pull_request" || (selection?.reservedRequired ?? true);
 	const required: Record<JobName, boolean> = {
 		changes: true,
 		cheap: true,
@@ -255,10 +272,12 @@ export function buildReceipt(input: ReceiptInput): Receipt {
 		heavy: full && (selection?.ordinaryHeavy.length ?? 0) > 0,
 		windows,
 		macos: native,
-		reserved: !docsOnly,
-		"reserved-windows": windows,
+		reserved: !docsOnly && reservedRequired,
+		"reserved-windows": windows && reservedRequired,
+		"reserved-heavy": full && reservedRequired,
 	};
 	const problems: string[] = [];
+	let advisory = false;
 	const entries = jobNames.map((name) => {
 		const job = object(needs[name]);
 		const result = text(
@@ -299,11 +318,9 @@ export function buildReceipt(input: ReceiptInput): Receipt {
 			problems.push(`${name}: missing native transport completion`);
 		if (!nativeRequired && nativeTransport !== null)
 			problems.push(`${name}: unexpected native transport completion`);
-		if (
-			(required[name] && result !== "success") ||
-			result === "failure" ||
-			result === "cancelled"
-		) {
+		const failed = result === "failure" || result === "cancelled";
+		if (failed && !reservedRequired && reservedJobs.has(name)) advisory = true;
+		else if ((required[name] && result !== "success") || failed) {
 			problems.push(`${name}: ${result}`);
 		}
 		if (result === "success" && source === null) problems.push(`${name}: missing source metadata`);
@@ -358,6 +375,7 @@ export function buildReceipt(input: ReceiptInput): Receipt {
 		jobResults,
 		passed: problems.length === 0,
 		problems,
+		advisories: advisory ? [RESERVED_ADVISORY] : [],
 	};
 }
 
@@ -404,6 +422,7 @@ export function renderSummary(receipt: Receipt): string {
 					`| Ordinary heavy filters | ${selected(selection.ordinaryHeavy)} |`,
 					`| Native transport selected | ${selection.nativeTransport ? "yes" : "no"} |`,
 					`| Template-smoke output | ${selection.templateSmoke ? "yes" : "no"} |`,
+					`| Reserved suites required | ${selection.reservedRequired ? "yes" : "no"} |`,
 				]),
 		"",
 		"Selection is classifier output, not proof of execution. Compare GitHub's job and step conclusions with the item's acceptance commands and run checks CI did not select.",
@@ -411,6 +430,7 @@ export function renderSummary(receipt: Receipt): string {
 		"",
 		"This receipt covers these CI jobs. A successful job does not establish that every test ran. Other workflows, live/device checks and owner acceptance remain separate.",
 		...receipt.problems.map((problem) => `- ${problem}`),
+		...receipt.advisories.flatMap((line) => ["", line]),
 	].join("\n");
 }
 
@@ -464,6 +484,7 @@ function main(argv: readonly string[]): number {
 	console.log(
 		`CI verification: ${receipt.passed ? "passed" : "failed"} (${receipt.coverage}); ${receipt.run.url}`,
 	);
+	for (const line of receipt.advisories) console.log(line);
 	return receipt.passed ? 0 : 1;
 }
 

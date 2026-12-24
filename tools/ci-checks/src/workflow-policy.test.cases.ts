@@ -164,9 +164,16 @@ const heldRows = (sourceOf: (file: string) => string): (readonly [string, string
 			"cheap",
 			"      - if: needs.changes.outputs.docs-only != 'true'\n        run: pnpm install --frozen-lockfile\n",
 		],
-		...["full", "spike-run", "heavy", "windows", "macos", "reserved", "reserved-windows"].map(
-			(id) => [ciFile, id, install] as const,
-		),
+		...[
+			"full",
+			"spike-run",
+			"heavy",
+			"windows",
+			"macos",
+			"reserved",
+			"reserved-windows",
+			"reserved-heavy",
+		].map((id) => [ciFile, id, install] as const),
 		[spikesFile, "run", install],
 		[securityFile, "approval-binding", install],
 	] as const;
@@ -315,6 +322,7 @@ const checkoutJobs: readonly (readonly [string, string])[] = [
 		"macos",
 		"reserved",
 		"reserved-windows",
+		"reserved-heavy",
 		"required",
 	].map((id) => [".github/workflows/ci.yml", id] as const),
 	[".github/workflows/spikes.yml", "plan"],
@@ -1677,6 +1685,8 @@ const classifierOutputs = [
 	["heavy", `\${{ steps.areas.outputs.heavy }}`],
 	["template-smoke", `\${{ steps.areas.outputs.template-smoke || 'false' }}`],
 	["source", `\${{ steps.source.outputs.source }}`],
+	["reserved-required", `\${{ steps.areas.outputs.reserved-required }}`],
+	["reserved-heavy-matrix", `\${{ steps.areas.outputs.reserved-heavy-matrix }}`],
 ] as const;
 
 describe("workflow policy", () => {
@@ -1805,6 +1815,7 @@ describe("workflow policy", () => {
 	it.each([
 		`\${{ github.event.pull_request.draft && 'required (draft)' || 'required' }}`,
 		`\${{ matrix.spike }} on \${{ matrix.os }}`,
+		`Reserved heavy (\${{ matrix.id }})`,
 	])("refuses a reviewed computed name on an unrelated job: %s", (name) => {
 		const source = workflow(pr).replace("  a:\n", `  a:\n    name: ${name}\n`);
 		expect(checkWorkflow("x.yml", source, toolchain).join("\n")).toContain(
@@ -2085,13 +2096,33 @@ describe("workflow policy", () => {
 		],
 		[
 			"heavy proof without the flag",
-			"        env:\n          DRAFTYAK_RESERVED_TESTS: '1'\n        run: |\n          complete=()\n",
-			"        run: |\n          complete=()\n",
+			"          DRAFTYAK_RESERVED_TESTS: '1'\n          DRAFTYAK_STRICT_SKIPS: '1'\n",
+			"          DRAFTYAK_STRICT_SKIPS: '1'\n",
 		],
 		[
-			"heavy proof never complete",
-			"            complete=(--complete)\n",
-			"            complete=()\n",
+			"heavy proof without strict skips",
+			"          DRAFTYAK_STRICT_SKIPS: '1'\n          RESERVED_PACKAGE:",
+			"          RESERVED_PACKAGE:",
+		],
+		[
+			"heavy proof of another package",
+			`RESERVED_PACKAGE: \${{ matrix.package }}`,
+			"RESERVED_PACKAGE: spikes/kit",
+		],
+		[
+			"heavy proof narrowed by a filter",
+			'--tier heavy --within "$RESERVED_PACKAGE"',
+			'--tier heavy "--filter=./$RESERVED_PACKAGE"',
+		],
+		[
+			"heavy proof replaced",
+			'node tools/verify/reserved-proof.ts --tier heavy --within "$RESERVED_PACKAGE"',
+			"echo reserved-proof-disabled",
+		],
+		[
+			"heavy proof skipped for a package",
+			'if [ -z "$RESERVED_PACKAGE" ]; then',
+			'if [ -n "$RESERVED_PACKAGE" ]; then',
 		],
 		[
 			"reserved job condition",
@@ -2110,8 +2141,13 @@ describe("workflow policy", () => {
 		],
 		[
 			"required without the reserved jobs",
-			"needs: [changes, cheap, full, spikes, heavy, windows, macos, reserved, reserved-windows]",
+			"needs: [changes, cheap, full, spikes, heavy, windows, macos, reserved, reserved-windows, reserved-heavy]",
 			"needs: [changes, cheap, full, spikes, heavy, windows, macos]",
+		],
+		[
+			"required without the reserved heavy job",
+			"needs: [changes, cheap, full, spikes, heavy, windows, macos, reserved, reserved-windows, reserved-heavy]",
+			"needs: [changes, cheap, full, spikes, heavy, windows, macos, reserved, reserved-windows]",
 		],
 		// The gate, the pre-install check and the commands they guard.
 		[
@@ -2222,6 +2258,7 @@ describe("workflow policy", () => {
 			"macos",
 			"reserved",
 			"reserved-windows",
+			"reserved-heavy",
 			"required",
 		]);
 		expect(ci.required).toMatchObject({
@@ -2237,6 +2274,7 @@ describe("workflow policy", () => {
 				"macos",
 				"reserved",
 				"reserved-windows",
+				"reserved-heavy",
 			],
 		});
 		const reportedJobs = files.flatMap((file) =>
@@ -2328,7 +2366,7 @@ describe("workflow policy", () => {
 		});
 	});
 
-	it("opts only the reserved job's proof and the heavy proof into the reserved suites", () => {
+	it("opts only the reserved jobs' proofs into the reserved suites", () => {
 		type Step = Record<string, unknown> & { env?: Record<string, unknown>; run?: string };
 		type Job = { env?: Record<string, unknown>; if?: string; steps: Step[] };
 		const parsed = (name: string) =>
@@ -2346,34 +2384,42 @@ describe("workflow policy", () => {
 			steps.filter((step) => step.env?.[flag] !== undefined).map((step) => ({ job, step })),
 		);
 		expect(flagged.map(({ job, step }) => [job, step.env?.[flag]])).toEqual([
-			["spike-run", "1"],
 			["reserved", "1"],
 			["reserved-windows", "1"],
+			["reserved-heavy", "1"],
 		]);
 		expect(ci.jobs.cheap?.steps.at(-2)).toEqual({
 			if: "needs.changes.outputs.docs-only != 'true'",
 			run: "pnpm verify --profile cheap",
 		});
-		// Each shard proves its own spike's reserved heavy suites, from the job's matrix entry, and the
-		// shard of a spike whose folder is reserved proves every heavy inventory row.
-		const heavyProof = flagged[0]?.step;
-		expect(heavyProof?.env).toEqual({ [flag]: "1" });
+		// Each reserved heavy shard proves one package's heavy suites, from the job's matrix entry,
+		// under strict skips; a shard without a package says so and passes. The spike shards opt
+		// nothing in.
+		const heavyProof = flagged.find(({ job }) => job === "reserved-heavy")?.step;
+		expect(heavyProof?.env).toEqual({
+			[flag]: "1",
+			DRAFTYAK_STRICT_SKIPS: "1",
+			RESERVED_PACKAGE: `\${{ matrix.package }}`,
+		});
 		expect(heavyProof?.if).toBeUndefined();
 		expect(heavyProof?.run).toBe(
 			[
-				"complete=()",
-				"reserved=0",
-				'node reserved-tests.ts --reserved "$SPIKE" || reserved=$?',
-				'if [ "$reserved" = 0 ]; then',
-				"  complete=(--complete)",
-				'elif [ "$reserved" != 1 ]; then',
-				'  exit "$reserved"',
+				'if [ -z "$RESERVED_PACKAGE" ]; then',
+				'  echo "reserved heavy: no reserved package has a heavy inventory row, so nothing ran"',
+				"  exit 0",
 				"fi",
-				`node tools/verify/reserved-proof.ts --tier heavy "--filter=./$SPIKE" "\${complete[@]}"`,
+				'node tools/verify/reserved-proof.ts --tier heavy --within "$RESERVED_PACKAGE"',
 				"",
 			].join("\n"),
 		);
-		expect(ci.jobs["spike-run"]?.env?.SPIKE).toBe(`\${{ matrix.spike }}`);
+		expect(ci.jobs["reserved-heavy"]?.steps.at(-1)).toBe(heavyProof);
+		expect((ci.jobs["reserved-heavy"] as { strategy?: unknown } | undefined)?.strategy).toEqual({
+			"fail-fast": false,
+			matrix: `\${{ fromJSON(needs.changes.outputs.reserved-heavy-matrix) }}`,
+		});
+		expect(ci.jobs["reserved-heavy"]?.if).toBe(
+			"needs.changes.outputs.docs-only != 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)",
+		);
 		// Its own job and log: after the gate, the inventory check, then the unit suites opted in with
 		// their proof.
 		const reserved = ci.jobs.reserved;
@@ -2469,6 +2515,7 @@ describe("workflow policy", () => {
 			"macos",
 			"reserved",
 			"reserved-windows",
+			"reserved-heavy",
 		]) {
 			const job = ci[name];
 			expect(job?.outputs?.source, name).toBe(`\${{ steps.source.outputs.source }}`);
@@ -3644,6 +3691,46 @@ describe("one-task CI heavy shards", () => {
 		expect(checkWorkflow(file, mutated, toolchain).join("\n")).toContain("must preserve");
 	});
 	it.each([
+		["changed reported name", `name: Reserved heavy (\${{ matrix.id }})`, "name: Reserved heavy"],
+		[
+			"path-valued reported name",
+			`name: Reserved heavy (\${{ matrix.id }})`,
+			`name: Reserved heavy (\${{ matrix.package }})`,
+		],
+		["missing changes dependency", "    needs: changes\n", "    needs: [changes, spike-run]\n"],
+		[
+			"draft runs",
+			" && (github.event_name != 'pull_request' || !github.event.pull_request.draft)",
+			"",
+		],
+		["fail-fast", "fail-fast: false", "fail-fast: true"],
+		[
+			"matrix source",
+			"fromJSON(needs.changes.outputs.reserved-heavy-matrix)",
+			"fromJSON(needs.changes.outputs.spike-matrix)",
+		],
+		[
+			"pre-install check removal",
+			"      - name: Pre-install script check\n        run: node tools/verify/preinstall.ts\n",
+			"",
+		],
+		["locked install", "pnpm install --frozen-lockfile", "pnpm install --no-frozen-lockfile"],
+		[
+			"source capture removal",
+			"run: node tools/ci-checks/src/verification-receipt.ts capture",
+			"run: echo source-disabled",
+		],
+		["self-hosted runner", "runs-on: ubuntu-24.04", "runs-on: self-hosted"],
+		["Windows runner", "runs-on: ubuntu-24.04", "runs-on: windows-2025"],
+		["shorter timeout", "timeout-minutes: 30", "timeout-minutes: 1"],
+		["head checkout", `ref: \${{ github.sha }}`, `ref: \${{ github.event.pull_request.head.sha }}`],
+		["Node version source", "node-version: 26.13.1", "node-version: latest"],
+		["Node version file", "node-version: 26.13.1", "node-version-file: .node-version"],
+	])("rejects reserved heavy %s", (_, before, after) => {
+		const mutated = ciJobChange(source(), "reserved-heavy", before, after);
+		expect(checkWorkflow(file, mutated, toolchain).join("\n")).toContain("must preserve");
+	});
+	it.each([
 		["missing shard dependency", "needs: [changes, spike-run]", "needs: changes"],
 		["collector result fence", "always() && needs.changes.result == 'success'", "always()"],
 		[
@@ -4047,6 +4134,7 @@ describe("the reserved gate and the pre-install check in workflows", () => {
 		"macos",
 		"reserved",
 		"reserved-windows",
+		"reserved-heavy",
 		"required",
 	];
 	// Every job of the real workflows that runs a command; zizmor.yml's job uses actions alone.
@@ -4068,6 +4156,7 @@ describe("the reserved gate and the pre-install check in workflows", () => {
 		[ciFile, "macos", installStep, preinstallStep],
 		[ciFile, "reserved", installStep, preinstallStep],
 		[ciFile, "reserved-windows", installStep, preinstallStep],
+		[ciFile, "reserved-heavy", installStep, preinstallStep],
 		[spikesFile, "run", installStep, preinstallStep],
 		[securityFile, "approval-binding", installStep, preinstallStep],
 	] as const;
@@ -4113,7 +4202,7 @@ describe("the reserved gate and the pre-install check in workflows", () => {
 
 	it("holds every gated job's steps after the gate to its reviewed list, whatever a step's words", () => {
 		const rows = heldRows(sourceOf);
-		expect(rows.length).toBe(10 * 5 + 11 + 16 * 2 + 2 + 1 + 3 + 2 + 2);
+		expect(rows.length).toBe(11 * 5 + 11 + 16 * 2 + 2 + 1 + 3 + 2 + 2);
 		for (const [file, source, id] of rows) {
 			expect(source).not.toBe(file === "x.yml" ? "" : sourceOf(file));
 			const found = problems(file, source).includes(heldLine(id));
@@ -4155,7 +4244,7 @@ describe("the reserved gate and the pre-install check in workflows", () => {
 
 	it("holds each gated job's checkout before the gate to its reviewed inputs", () => {
 		const rows = checkoutChanges(sourceOf);
-		expect(rows.length).toBe(16 * 5 - 4);
+		expect(rows.length).toBe(17 * 5 - 4);
 		for (const [file, id, source] of rows) {
 			expect(source).not.toBe(sourceOf(file));
 			const found = problems(file, source).includes(checkoutLine(id));
@@ -4215,7 +4304,6 @@ describe("the reserved gate and the pre-install check in workflows", () => {
 				"install",
 				"pnpm build",
 				...prepare,
-				"Opt-in heavy suites in the touched spikes",
 				"heavy-test",
 				"receipt",
 				"actions/upload-artifact",
@@ -4265,6 +4353,13 @@ describe("the reserved gate and the pre-install check in workflows", () => {
 				unitProof,
 			],
 			"reserved-windows": [...head, "source", ...pnpm, "install", warmUp, unitProof],
+			"reserved-heavy": [
+				...head,
+				"source",
+				...pnpm,
+				"install",
+				"Opt-in reserved heavy suites and their execution proof",
+			],
 			required: [
 				...head,
 				"Require selected Hub crash recovery on Windows and macOS",
@@ -4274,20 +4369,20 @@ describe("the reserved gate and the pre-install check in workflows", () => {
 		});
 	});
 
-	it("runs each shard's opted-in heavy proof before its ordinary heavy suites, and no gated entry after them in either heavy job, since a heavy suite may stage files that listed files name", () => {
+	it("runs no gated entry after the heavy suites, in a spike shard, the heavy job or a reserved heavy shard, since a heavy suite may stage files that listed files name", () => {
 		const { jobs } = parseYaml(ci).value as Steps;
 		const runs = (job: string): string[] =>
 			(jobs[job]?.steps ?? []).map((step) => String(step.run ?? ""));
 		const heavyAt = (job: string): number =>
 			runs(job).findIndex((run) => run.includes("tools/verify/turbo.ts run test:heavy"));
-		const proof = runs("spike-run").findIndex((run) =>
-			run.includes("tools/verify/reserved-proof.ts --tier heavy"),
-		);
+		const proofAt = (job: string): number =>
+			runs(job).findIndex((run) => run.includes("tools/verify/reserved-proof.ts --tier heavy"));
 		// The launchers, and the root scripts that start one.
 		const gated =
 			/tools\/verify\/(?:gate|preinstall|turbo|verify|reserved-proof|m0-prefetch)\.ts|spikes\/kit\/run\.ts|\bpnpm\s+(?:run\s+)?(?:lint|format|typecheck|test|build|verify(?::m0)?|m0:prefetch)\b/;
-		expect(proof).toBeGreaterThan(0);
-		expect(proof).toBeLessThan(heavyAt("spike-run"));
+		expect(proofAt("spike-run")).toBe(-1);
+		expect(proofAt("reserved-heavy")).toBe(runs("reserved-heavy").length - 1);
+		expect(heavyAt("reserved-heavy")).toBe(-1);
 		for (const job of ["spike-run", "heavy"]) {
 			expect(heavyAt(job), job).toBeGreaterThan(0);
 			expect(
@@ -8199,23 +8294,16 @@ describe("the reserved gate and the pre-install check in workflows", () => {
 		expect(problems(".github/workflows/other.yml", spikes)).toContain(firstOnly);
 	});
 
-	it("refuses the shard proof without --complete for the allowed root", () => {
-		const branch = [
-			"          complete=()",
-			"          reserved=0",
-			'          node reserved-tests.ts --reserved "$SPIKE" || reserved=$?',
-			'          if [ "$reserved" = 0 ]; then',
-			"            complete=(--complete)",
-			'          elif [ "$reserved" != 1 ]; then',
-			'            exit "$reserved"',
-			"          fi",
-			`          node tools/verify/reserved-proof.ts --tier heavy "--filter=./$SPIKE" "\${complete[@]}"`,
-			"",
-		].join("\n");
-		const partial =
-			'          node tools/verify/reserved-proof.ts --tier heavy "--filter=./$SPIKE"\n';
-		const refused = problems(ciFile, inJob(ci, "spike-run", branch, partial));
-		expect(refused).toContain("must preserve spike-run command and its execution controls");
+	it("refuses the reserved heavy proof without the one package it proves", () => {
+		const proof = "node tools/verify/reserved-proof.ts --tier heavy";
+		const whole = inJob(
+			ci,
+			"reserved-heavy",
+			`${proof} --within "$RESERVED_PACKAGE"\n`,
+			`${proof}\n`,
+		);
+		const refused = problems(ciFile, whole);
+		expect(refused).toContain("must preserve reserved-heavy command and its execution controls");
 		expect(refused).toContain(flagOnly);
 	});
 
@@ -9677,7 +9765,7 @@ describe("the reserved gate and the pre-install check in workflows", () => {
 
 	it("holds every setup-node step to the reviewed Node as a literal, and .node-version's committed text to it", () => {
 		const rows = nodeRows(read, files);
-		expect(rows.length).toBe(19 * 4);
+		expect(rows.length).toBe(20 * 4);
 		for (const [file, id, source] of rows) {
 			expect(source).not.toBe(read(file));
 			const found = checkWorkflow(file, source, toolchain).join("\n").includes(nodeLine(id));
@@ -10330,7 +10418,7 @@ describe("the workflow readers with one rule removed from a copy", () => {
 			"if (false) {",
 		]);
 		const rows = nodeRows(read, files);
-		expect(rows.length).toBe(19 * 4);
+		expect(rows.length).toBe(20 * 4);
 		for (const [file, id, source] of rows) {
 			const real = checkWorkflow(file, source, toolchain).join("\n").includes(nodeLine(id));
 			const cut = copy.checkWorkflow(file, source, toolchain).join("\n").includes(nodeLine(id));
@@ -12844,33 +12932,19 @@ describe("the workflow readers with one rule removed from a copy", () => {
 		);
 	});
 
-	it("the shard proof, pinned without --complete", async () => {
+	it("the reserved heavy proof, pinned without --within", async () => {
 		const file = ".github/workflows/ci.yml";
 		const ci = read(file).replaceAll("\r\n", "\n");
-		const step = (lines: readonly string[]): string =>
-			lines.map((line) => `          ${line}\n`).join("");
-		const proof = 'node tools/verify/reserved-proof.ts --tier heavy "--filter=./$SPIKE"';
-		const branch = [
-			"complete=()",
-			"reserved=0",
-			'node reserved-tests.ts --reserved "$SPIKE" || reserved=$?',
-			'if [ "$reserved" = 0 ]; then',
-			"  complete=(--complete)",
-			'elif [ "$reserved" != 1 ]; then',
-			'  exit "$reserved"',
-			"fi",
-		];
-		expect(ci.split(step([...branch, `${proof} "\${complete[@]}"`]))).toHaveLength(2);
-		const partial = ci.replace(step([...branch, `${proof} "\${complete[@]}"`]), step([proof]));
-		// The copy pins the proof as one line, with no --complete for any shard.
-		const onePin = [
-			"\t\theavyProof,\n",
-			`\t\t{ env: flag, run: ${JSON.stringify(`${proof}\n`)} },\n`,
-		] as const;
-		const line = "must preserve spike-run command and its execution controls";
+		const proof = "node tools/verify/reserved-proof.ts --tier heavy";
+		const within = `${proof} --within "$RESERVED_PACKAGE"`;
+		expect(ci.split(`${within}\n`)).toHaveLength(2);
+		const whole = ci.replace(`${within}\n`, `${proof}\n`);
+		// The copy pins the proof with no package.
+		const onePin = [`'${within}',\n`, `'${proof}',\n`] as const;
+		const line = "must preserve reserved-heavy command and its execution controls";
 		expect(await found(ci, undefined, file)).not.toContain(line);
-		expect(await found(partial, undefined, file)).toContain(line);
-		expect(await found(partial, onePin, file)).not.toContain(line);
+		expect(await found(whole, undefined, file)).toContain(line);
+		expect(await found(whole, onePin, file)).not.toContain(line);
 		expect(await found(ci, onePin, file)).toContain(line);
 	});
 

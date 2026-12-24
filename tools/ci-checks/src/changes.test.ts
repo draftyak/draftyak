@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { HELPERS } from "../../verify/lib/bootstrap.ts";
+import { step as reservedStep } from "../../verify/steps/reserved.ts";
 import { sourceCopies } from "../test/source-copies.ts";
 import {
 	areaNames,
@@ -11,6 +12,12 @@ import {
 	changedFiles,
 	classify,
 	consumingSpikes,
+	RESERVED_INVENTORY,
+	reservedControl,
+	reservedControls,
+	reservedDependencies,
+	reservedHeavyMatrix,
+	reservedRequired,
 	rustWorkspace,
 	type SelectionOrigin,
 	untestedRust,
@@ -33,6 +40,35 @@ for (const [file, content] of Object.entries(tree)) {
 	writeFileSync(path.join(root, file), content);
 }
 const manifests = Object.keys(tree).filter((file) => file.endsWith("Cargo.toml"));
+// What the command reads for the reserved suites: the workspace file and an inventory with no row.
+const reservedInputs: Readonly<Record<string, string>> = {
+	"pnpm-workspace.yaml": "packages:\n  - spikes/*\n",
+	[RESERVED_INVENTORY]: '{ "files": [] }\n',
+};
+const writeReservedInputs = (at: string): void => {
+	for (const [file, content] of Object.entries(reservedInputs)) {
+		mkdirSync(path.dirname(path.join(at, file)), { recursive: true });
+		writeFileSync(path.join(at, file), content);
+	}
+};
+// Each step output's value, without the random delimiter around a value of several lines.
+const outputValues = (text: string): Record<string, string> => {
+	const found: Record<string, string> = {};
+	const lines = text.split("\n");
+	for (let at = 0; at < lines.length; at++) {
+		const line = lines[at] ?? "";
+		const [, key = "", delimiter = ""] = /^([\w-]+)<<(EOF_[\w-]+)$/.exec(line) ?? [];
+		if (key !== "") {
+			const end = lines.indexOf(delimiter, at + 1);
+			found[key] = lines.slice(at + 1, end).join("\n");
+			at = end;
+		} else if (line !== "") {
+			const [name = "", ...value] = line.split("=");
+			found[name] = value.join("=");
+		}
+	}
+	return found;
+};
 const fixtureGraph: readonly WorkspacePackage[] = ["spikes/s01", "spikes/s05", "spikes/clock"].map(
 	(folder) => ({ folder, dependencies: [] }),
 );
@@ -173,6 +209,7 @@ describe("transitive consuming spikes", () => {
 		"tools/verify/lib/spawn.ts",
 		"tools/verify/lib/tools.ts",
 		"tools/verify/reserved-inventory.json",
+		"tools/verify/unreviewed-folders.json",
 		// The shard's plan, receipt and browser setup, and fetch-node's files.
 		...sharedSpikeSteps,
 	])("fans shared %s changes out to every spike", (file) => {
@@ -375,6 +412,7 @@ describe("pilot S12 heavy selection", () => {
 				path.join(cliRoot, "pnpm-lock.yaml"),
 				"lockfileVersion: '9.0'\nimporters:\n  .: {}\n  spikes/kit: {}\n  spikes/retained: {}\n  spikes/s12-sms: {}\n",
 			);
+			writeReservedInputs(cliRoot);
 			const tracked = [
 				"README.md",
 				"pnpm-lock.yaml",
@@ -605,34 +643,18 @@ console.log("absolute paths rejected without manifest probes");
 		expect(outputs("HEAD")).toMatch(/^areas=\[\]\ndocs-only=false\nts=false\n/);
 		const every = outputs("");
 		expect(every).toMatch(/^areas=\[.*"ts".*\]\ndocs-only=false\nts=true\n/);
-		// Each output's value, without the random delimiter around a value of several lines.
-		const values = (text: string): Record<string, string> => {
-			const found: Record<string, string> = {};
-			const lines = text.split("\n");
-			for (let at = 0; at < lines.length; at++) {
-				const line = lines[at] ?? "";
-				const [, key = "", delimiter = ""] = /^([\w-]+)<<(EOF_[\w-]+)$/.exec(line) ?? [];
-				if (key !== "") {
-					const end = lines.indexOf(delimiter, at + 1);
-					found[key] = lines.slice(at + 1, end).join("\n");
-					at = end;
-				} else if (line !== "") {
-					const [name = "", ...value] = line.split("=");
-					found[name] = value.join("=");
-				}
-			}
-			return found;
-		};
-		expect(Object.keys(values(every))).toEqual([
+		expect(Object.keys(outputValues(every))).toEqual([
 			"areas",
 			"docs-only",
 			"ts",
 			"workflows",
 			"rust",
 			"spikes",
+			"reserved-required",
+			"reserved-heavy-matrix",
 		]);
 		// A base git can't diff against selects every area too, as no base does.
-		expect(values(outputs("1".repeat(40)))).toEqual(values(every));
+		expect(outputValues(outputs("1".repeat(40)))).toEqual(outputValues(every));
 	});
 });
 
@@ -690,6 +712,7 @@ const repository = () => {
 	at(1);
 	git("init", "-q", "-b", "base");
 	const first = commit(1, {
+		...reservedInputs,
 		"pnpm-lock.yaml": "lockfileVersion: '9.0'\nimporters:\n  .: {}\n  spikes/s99: {}\n",
 		"spikes/s99/src/a.ts": "v0\n",
 		"spikes/s99/src/f.ts": "old\n",
@@ -744,6 +767,25 @@ const folded = (): History => {
 const unmerged = (): History => {
 	const { dir, commit, first } = repository();
 	return { dir, base: first, head: commit(2, { "docs/readme.md": "r1\n" }) };
+};
+// changes.ts's step outputs on a run of `event` in one of these repositories, as the runner starts it.
+const commandOutputs = ({ dir, base, head }: History, event: string): string => {
+	const output = path.join(dir, "..", `output-${event}`);
+	writeFileSync(output, "");
+	const result = spawnSync(process.execPath, [path.join(import.meta.dirname, "changes.ts")], {
+		cwd: dir,
+		encoding: "utf8",
+		env: {
+			...process.env,
+			BASE_SHA: base,
+			HEAD_SHA: head,
+			GITHUB_EVENT_NAME: event,
+			GITHUB_OUTPUT: output,
+			GITHUB_STEP_SUMMARY: "",
+		},
+	});
+	expect(result.status, result.stderr).toBe(0);
+	return readFileSync(output, "utf8");
 };
 const mergeRows = [
 	[
@@ -815,27 +857,9 @@ describe("the files a pull request's run classifies", () => {
 
 	// The command takes the run's event from GITHUB_EVENT_NAME, which the runner sets.
 	it("writes docs-only false for the merge that reverts a code fix on a pull request's run", () => {
-		const { dir, base, head } = crisscross(true, "old\n");
-		const outputs = (event: string): string => {
-			const output = path.join(dir, "..", `output-${event}`);
-			writeFileSync(output, "");
-			const result = spawnSync(process.execPath, [path.join(import.meta.dirname, "changes.ts")], {
-				cwd: dir,
-				encoding: "utf8",
-				env: {
-					...process.env,
-					BASE_SHA: base,
-					HEAD_SHA: head,
-					GITHUB_EVENT_NAME: event,
-					GITHUB_OUTPUT: output,
-					GITHUB_STEP_SUMMARY: "",
-				},
-			});
-			expect(result.status, result.stderr).toBe(0);
-			return readFileSync(output, "utf8");
-		};
-		expect(outputs("pull_request")).toContain("docs-only=false\n");
-		expect(outputs("push")).toContain("docs-only=true\n");
+		const history = crisscross(true, "old\n");
+		expect(commandOutputs(history, "pull_request")).toContain("docs-only=false\n");
+		expect(commandOutputs(history, "push")).toContain("docs-only=true\n");
 	});
 });
 
@@ -927,5 +951,404 @@ describe("the classifier with one rule removed from a copy", () => {
 				(flipped as readonly number[]).includes(row),
 			]);
 		}
+	});
+});
+
+// When the reserved suites must pass, and when their failures are only advisory. The reserved
+// words are built here.
+describe("reserved suites required", () => {
+	const word = ["si", "wc"].join("");
+	const manifest = (more: Record<string, unknown> = {}): string => {
+		const value = {
+			name: "@draftyak/workspace",
+			private: true,
+			packageManager: "pnpm@11.28.6",
+			engines: { node: ">=26.5.1" },
+			scripts: {
+				lint: "node tools/verify/gate.ts && biome ci .",
+				test: "node tools/verify/turbo.ts run test",
+				verify: "node tools/verify/verify.ts",
+				"verify:m0": "node tools/verify/verify.ts --profile m0",
+			},
+			devDependencies: {
+				"@biomejs/biome": "2.5.15",
+				"@types/node": "26.6.5",
+				turbo: "2.11.8",
+				typescript: "7.0.2",
+				vite: "8.3.4",
+				vitest: "5.0.5",
+			},
+			...more,
+		};
+		return `${JSON.stringify(value, null, 2)}\n`;
+	};
+	const base = JSON.parse(manifest()) as {
+		scripts: Record<string, string>;
+		devDependencies: Record<string, string>;
+	};
+	// The root package.json at the two commits the diff compared.
+	type Sides = readonly [string | undefined, string | undefined];
+	const pr = (
+		files: readonly string[] | null,
+		sides: Sides = [manifest(), manifest()],
+		packages: readonly WorkspacePackage[] = [],
+	) => {
+		let reads = 0;
+		const reason = reservedRequired({
+			event: "pull_request",
+			files,
+			manifest: () => {
+				reads++;
+				return sides;
+			},
+			packages: () => packages,
+		});
+		return { reason, reads };
+	};
+	// The test merge of `head` into `base`, checked out as GitHub's is for a pull request's run.
+	const merged = (
+		{ dir, git, at }: ReturnType<typeof repository>,
+		base: string,
+		head: string,
+	): History => {
+		git("checkout", "-q", "--detach", base);
+		at(9);
+		git("merge", "-q", "--no-ff", "-m", "test merge", head);
+		return { dir, base, head };
+	};
+	// The command's reserved outputs on a run of `event`.
+	const reservedOutputs = (history: History, event: string): Record<string, string> =>
+		Object.fromEntries(
+			Object.entries(outputValues(commandOutputs(history, event))).filter(([name]) =>
+				name.startsWith("reserved-"),
+			),
+		);
+
+	it("requires them outside pull requests, and for a pull request whose files no diff gave", () => {
+		for (const event of ["push", "workflow_dispatch", "schedule", ""]) {
+			const reason = reservedRequired({
+				event,
+				files: [],
+				manifest: () => [undefined, undefined],
+				packages: () => [],
+			});
+			expect([event, reason]).toEqual([event, "event"]);
+		}
+		expect(pr(null).reason).toBe("every file");
+	});
+
+	it("requires them for a reserved path, wherever it sits", () => {
+		for (const file of [
+			`apps/hub-${word}/src/a.ts`,
+			`packages/x/test/y-${word}.test.ts`,
+			`spikes/s70-${word}/package.json`,
+			`docs/roadmap/m7-${word}.md`,
+			`tools/x-${["dynamic", "agent"].join("_")}.ts`,
+		]) {
+			expect([file.replace(word, "<reserved>"), pr([file]).reason]).toEqual([
+				file.replace(word, "<reserved>"),
+				"reserved path",
+			]);
+		}
+	});
+
+	it("names exactly the controls: the shared files but three, the reserved step, profile, receipt and inventory check and its helper, the kit's turbo.json and biome.json", () => {
+		expect(reservedControls).toEqual([
+			".node-version",
+			"pnpm-workspace.yaml",
+			".npmrc",
+			"turbo.json",
+			"tsconfig.json",
+			"vitest.config.ts",
+			"vitest.shared.ts",
+			"tools/verify/turbo.ts",
+			"reserved-tests.ts",
+			"tools/verify/gate.ts",
+			"tools/verify/lib/gate.ts",
+			"tools/verify/lib/bootstrap.ts",
+			"tools/verify/lib/listing.ts",
+			"tools/verify/lib/references.ts",
+			"tools/verify/lib/discovery.ts",
+			"tools/verify/lib/safe-fs.ts",
+			"tools/verify/lib/rust-source.ts",
+			"tools/verify/lib/imports.ts",
+			"tools/verify/lib/allowed.ts",
+			"tools/verify/reserved-tripwire.ts",
+			"tools/verify/preinstall.ts",
+			"tools/verify/lib/hooks.ts",
+			"tools/verify/lib/workspace-policy.ts",
+			"tools/verify/reserved-proof.ts",
+			"tools/verify/lib/proof.ts",
+			"tools/verify/lib/spawn.ts",
+			"tools/verify/lib/tools.ts",
+			"tools/verify/reserved-inventory.json",
+			"tools/verify/unreviewed-folders.json",
+			"tools/ci-checks/src/changes.ts",
+			"tools/ci-checks/src/yaml.ts",
+			".github/workflows/ci.yml",
+			"tools/ci-checks/src/heavy-shards.ts",
+			"tools/ci-checks/src/browser-setup.ts",
+			"tools/ci-checks/src/lib.ts",
+			"tools/verify/steps/reserved.ts",
+			"tools/verify/profiles/reserved.ts",
+			"tools/ci-checks/src/verification-receipt.ts",
+			"tools/ci-checks/src/reserved-inventory.ts",
+			"tools/ci-checks/src/commit-identity.ts",
+			"spikes/kit/turbo.json",
+			"biome.json",
+		]);
+		expect(Object.isFrozen(reservedControls)).toBe(true);
+		// Every file the reserved jobs' launchers and the kit check before loading it is one.
+		const { gate, preinstall, proof, turbo, kitOff, kitGate, kitRun } = HELPERS;
+		const loaded = [gate, preinstall, proof, turbo, kitOff, kitGate, kitRun].flat();
+		expect(loaded.filter((file) => !reservedControl(file))).toEqual([]);
+	});
+
+	it.each([
+		...reservedControls,
+		"apps/vitest.config.ts",
+		"spikes/s01/vitest.config.ts",
+		"tools/ci-checks/vitest.config.ts",
+		"spikes/kit/run.ts",
+		"spikes/kit/test/run.test.ts",
+		"spikes/kit/package.json",
+	])("requires them for the control %s", (file) => {
+		expect(reservedControl(file)).toBe(true);
+		expect(pr([file, "README.md"])).toEqual({ reason: "control", reads: 0 });
+	});
+
+	it("requires them for a package that a reserved one uses, itself or through another, but not for its documents", () => {
+		const packages: readonly WorkspacePackage[] = [
+			{ folder: ".", dependencies: [] },
+			{ folder: `plugins/ai-${word}`, dependencies: ["packages/sdk"] },
+			{ folder: "packages/sdk", dependencies: ["packages/protocol"] },
+			{ folder: "packages/protocol", dependencies: ["packages/sdk"] },
+			{ folder: "packages/ui", dependencies: [] },
+			{ folder: "apps/web", dependencies: ["packages/protocol", "packages/ui"] },
+		];
+		expect(reservedDependencies(packages)).toEqual(["packages/protocol", "packages/sdk"]);
+		const reasonFor = (file: string) => pr([file], undefined, packages).reason;
+		for (const file of ["packages/sdk/src/a.ts", "packages/protocol/package.json"])
+			expect([file, reasonFor(file)]).toEqual([file, "dependency"]);
+		for (const file of [
+			"apps/web/src/a.ts",
+			"packages/ui/src/a.ts",
+			"packages/sdk-x/src/a.ts",
+			"packages/sdk/README.md",
+		])
+			expect([file, reasonFor(file)]).toEqual([file, null]);
+	});
+
+	it("keeps them advisory for the lockfile alone, tsconfig.base.json and every other file", () => {
+		expect(pr(["pnpm-lock.yaml"])).toEqual({ reason: null, reads: 0 });
+		for (const file of [
+			"tsconfig.base.json",
+			"apps/hub/src/server.ts",
+			"apps/hub/vitest.config.mts",
+			"packages/protocol/package.json",
+			"tools/verify/turbo.json",
+			"tools/ci-checks/turbo.json",
+			"spikes/s01/turbo.json",
+			"spikes/kitchen/run.ts",
+			"tools/verify/steps/test.ts",
+			"tools/ci-checks/src/native-transport.ts",
+			"tools/fetch-node/versions.json",
+			".github/workflows/spikes.yml",
+			"README.md",
+		]) {
+			expect([file, reservedControl(file), pr([file]).reason]).toEqual([file, false, null]);
+		}
+		expect(pr([]).reason).toBeNull();
+	});
+
+	it("reads the root package.json as JSON: its scripts but verify:m<N>, and its four tool pins", () => {
+		const changed = (more: Record<string, unknown>): string | null =>
+			pr(["package.json"], [manifest(), manifest(more)]).reason;
+		const scripts = (more: Record<string, string>, drop: readonly string[] = []) => ({
+			scripts: Object.fromEntries(
+				Object.entries({ ...base.scripts, ...more }).filter(([key]) => !drop.includes(key)),
+			),
+		});
+		const pins = (more: Record<string, string>) => ({
+			devDependencies: { ...base.devDependencies, ...more },
+		});
+		expect(pr(["package.json"])).toEqual({ reason: null, reads: 1 });
+		for (const more of [
+			scripts({ test: "node tools/verify/turbo.ts run test --summarize" }),
+			scripts({ build: "node tools/verify/turbo.ts run build" }),
+			scripts({}, ["lint"]),
+			scripts({ verify: "node tools/verify/verify.ts --profile cheap" }),
+			scripts({ "verify:reserved": "node tools/verify/verify.ts --profile reserved" }),
+			scripts({ "verify:cheap": "node tools/verify/verify.ts --profile cheap" }),
+			pins({ vitest: "5.0.6" }),
+			pins({ turbo: "2.11.9" }),
+			pins({ "@biomejs/biome": "2.5.16" }),
+			pins({ typescript: "7.0.3" }),
+			{ dependencies: { typescript: "7.0.2" } },
+			{ optionalDependencies: { turbo: "2.11.8" } },
+			{ peerDependencies: { vitest: "5.0.5" } },
+			{ scripts: "lint" },
+		]) {
+			expect([more, changed(more)]).toEqual([more, "root manifest"]);
+		}
+		for (const more of [
+			scripts({ "verify:m1": "node tools/verify/verify.ts --profile m1" }),
+			scripts({ "verify:m0": "node tools/verify/verify.ts --profile m0 --names" }),
+			scripts({ "verify:m1b": "node tools/verify/verify.ts --profile m1b" }),
+			scripts({}, ["verify:m0"]),
+			{ scripts: Object.fromEntries(Object.entries(base.scripts).toReversed()) },
+			pins({ vite: "8.3.5", "@types/node": "26.6.6" }),
+			{ engines: { node: ">=26.6.0" } },
+			{ packageManager: "pnpm@11.29.0" },
+			{ description: "x" },
+		]) {
+			expect([more, changed(more)]).toEqual([more, null]);
+		}
+		for (const sides of [
+			[manifest(), "{"],
+			[manifest(), "[]"],
+			[manifest(), undefined],
+			[undefined, manifest()],
+			[undefined, undefined],
+			["{", "{"],
+		] as const) {
+			expect(pr(["package.json"], sides).reason).toBe("root manifest");
+		}
+	});
+
+	it("leaves every gate profile's verify script out of the root scripts it reads", () => {
+		const gates = reservedStep.profiles.filter((name) => name !== "reserved");
+		expect(gates.length).toBeGreaterThan(10);
+		for (const name of gates) {
+			const head = manifest({
+				scripts: {
+					...base.scripts,
+					[`verify:${name}`]: `node tools/verify/verify.ts --profile ${name}`,
+				},
+			});
+			expect([name, pr(["package.json"], [manifest(), head]).reason]).toEqual([name, null]);
+		}
+	});
+
+	it("gives the reserved heavy job one shard per package holding a heavy inventory row", () => {
+		const inventory = (files: readonly unknown[]): string => JSON.stringify({ about: "x", files });
+		const packages = ["pkgs/a", "pkgs/b", "pkgs/b/inner", "pkgs/c", "spikes/d"];
+		const rows = [
+			{ file: "spikes/d/test/x.heavy.test.ts", tier: "heavy", minPassed: 1 },
+			{ file: "pkgs/a/test/one.heavy.test.ts", tier: "heavy", minPassed: 1 },
+			{ file: "pkgs/a/test/two.heavy.test.ts", tier: "heavy", minPassed: 2 },
+			{ file: "pkgs/b/inner/test/three.heavy.test.ts", tier: "heavy", minPassed: 1 },
+			{ file: "pkgs/c/test/unit.test.ts", tier: "unit", minPassed: 1 },
+			{ file: "pkgs/c/test/live.live.test.ts", tier: "live", minPassed: 1 },
+			{ file: "loose/test/four.heavy.test.ts", tier: "heavy", minPassed: 1 },
+			{ file: "/pkgs/c/test/five.heavy.test.ts", tier: "heavy", minPassed: 1 },
+			{ file: "pkgs/cc/test/six.heavy.test.ts", tier: "heavy", minPassed: 1 },
+			{ file: 7, tier: "heavy" },
+			"pkgs/c/test/seven.heavy.test.ts",
+		];
+		expect(reservedHeavyMatrix(inventory(rows), packages)).toEqual({
+			include: [
+				{ id: "package-001", package: "pkgs/a" },
+				{ id: "package-002", package: "pkgs/b/inner" },
+				{ id: "package-003", package: "spikes/d" },
+			],
+		});
+		expect(reservedHeavyMatrix(inventory(rows.slice(4)), packages)).toEqual({
+			include: [{ id: "none", package: "" }],
+		});
+		for (const [text, message] of [
+			[`{"files": [{"file": "x-${word}"`, "the reserved inventory isn't valid JSON"],
+			["[]", 'the reserved inventory has no "files" list'],
+			["null", 'the reserved inventory has no "files" list'],
+			['{"files": {}}', 'the reserved inventory has no "files" list'],
+		] as const) {
+			expect(() => reservedHeavyMatrix(text, packages)).toThrow(new Error(message));
+		}
+	});
+
+	it("writes both outputs from the event, the tested merge and the root package.json it changes", () => {
+		const repo = repository();
+		const seed = {
+			"package.json": manifest(),
+			"pkgs/a/package.json": "{}",
+			"pnpm-workspace.yaml": "packages:\n  - pkgs/*\n",
+			[RESERVED_INVENTORY]: JSON.stringify({
+				files: [{ file: "pkgs/a/test/x.heavy.test.ts", tier: "heavy", minPassed: 1 }],
+			}),
+		};
+		const first = repo.commit(2, seed);
+		const lockfile = repo.commit(3, {
+			"pnpm-lock.yaml": "lockfileVersion: '9.0'\nimporters:\n  .: {}\n  pkgs/a: {}\n",
+		});
+		const scripts = repo.commit(4, {
+			"package.json": manifest({ scripts: { ...base.scripts, test: "vitest run" } }),
+		});
+		repo.git("checkout", "-q", "-b", "side", first);
+		const gate = repo.commit(5, {
+			"package.json": manifest({ scripts: { ...base.scripts, "verify:m2": "x" } }),
+		});
+		const matrix = JSON.stringify({ include: [{ id: "package-001", package: "pkgs/a" }] });
+		const locked = merged(repo, first, lockfile);
+		expect(reservedOutputs(locked, "pull_request")).toEqual({
+			"reserved-required": "false",
+			"reserved-heavy-matrix": matrix,
+		});
+		expect(reservedOutputs(locked, "push")["reserved-required"]).toBe("true");
+		expect(reservedOutputs({ ...locked, base: "" }, "pull_request")["reserved-required"]).toBe(
+			"true",
+		);
+		const required = (from: string, to: string): string | undefined =>
+			reservedOutputs(merged(repo, from, to), "pull_request")["reserved-required"];
+		expect(required(lockfile, scripts)).toBe("true");
+		// Compared as the run tests it, not with the head's own tree: only the gate script changed.
+		expect(required(scripts, gate)).toBe("false");
+	});
+
+	it("requires them for a renamed, moved, deleted or mode-changed control and a reserved path moved out of its root", () => {
+		const repo = repository();
+		// With rename detection on, a diff would list only the new names.
+		repo.git("config", "diff.renames", "true");
+		const text = "export const value = 1;\nexport const other = 2;\n";
+		const seed = repo.commit(2, {
+			"package.json": manifest(),
+			"biome.json": '{ "formatter": { "indentStyle": "tab" } }\n',
+			"tools/verify/lib/proof.ts": text,
+			[`apps/hub-${word}/src/a.ts`]: text,
+			"apps/hub/src/b.ts": text,
+		});
+		const required = (
+			change: () => void,
+			files: Record<string, string> = {},
+		): string | undefined => {
+			repo.git("checkout", "-q", "--detach", seed);
+			change();
+			const head = repo.commit(3, files);
+			return reservedOutputs(merged(repo, seed, head), "pull_request")["reserved-required"];
+		};
+		const mv = (from: string, to: string) => (): void => {
+			repo.git("mv", from, to);
+		};
+		const moved = mv("tools/verify/lib/proof.ts", "tools/verify/lib/proof2.ts");
+		const executable = (): void => {
+			repo.git("config", "core.fileMode", "false");
+			repo.git("update-index", "--chmod=+x", "biome.json");
+		};
+		expect({
+			renamed: required(mv("biome.json", "config-biome.json")),
+			"moved and edited": required(moved, {
+				"tools/verify/lib/proof2.ts": `${text}export const more = 3;\n`,
+			}),
+			"reserved path moved out": required(mv(`apps/hub-${word}/src/a.ts`, "apps/hub/src/a.ts")),
+			deleted: required(() => repo.git("rm", "-q", "biome.json")),
+			"other file renamed": required(mv("apps/hub/src/b.ts", "apps/hub/src/c.ts")),
+			"mode changed": required(executable),
+		}).toEqual({
+			renamed: "true",
+			"moved and edited": "true",
+			"reserved path moved out": "true",
+			deleted: "true",
+			"other file renamed": "false",
+			"mode changed": "true",
+		});
 	});
 });
