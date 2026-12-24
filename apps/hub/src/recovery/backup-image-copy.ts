@@ -122,6 +122,13 @@ export const TABLES: readonly Table[] = [
 	table("_migrations_gmailconnections", "name,timestamp", "name"),
 	table("_migrations_gmailconnections_lock", "id,is_locked"),
 	table(
+		"gmail_disconnects",
+		"account_id,user_id,purge_id,reason,phase,revocation,job_id,requested_at,retry_at,completed_at,counts",
+		"account_id",
+	),
+	table("_migrations_gmailretention", "name,timestamp", "name"),
+	table("_migrations_gmailretention_lock", "id,is_locked"),
+	table(
 		"native_gmail_sends",
 		"attempt_id,outbox_id,account_id,claimed_at,named_id,ended,evidence,mac",
 		"attempt_id",

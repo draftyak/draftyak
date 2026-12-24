@@ -172,6 +172,7 @@ const folders = [
 	["channels/gmail/poll-journal-migrations", "poll-journal-migrations"],
 	["channels/gmail/connection/connection-migrations", "connection-migrations"],
 	["channels/gmail/sent-evidence-migrations", "sent-evidence-migrations"],
+	["channels/gmail/retention-migrations", "gmail-retention-migrations"],
 	["channels/gmail/sync-migrations", "gmail-sync-migrations"],
 ] as const;
 interface Owned {

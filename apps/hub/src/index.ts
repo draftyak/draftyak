@@ -99,6 +99,25 @@ export {
 	type GmailExportResult,
 	GmailMailboxExport,
 } from "./channels/gmail/export/index.ts";
+export {
+	GMAIL_REVOKE_RETRY_MS,
+	GmailAccountPurge,
+	type GmailAccountPurgeOptions,
+	type GmailAccountWork,
+	type GmailDisconnect,
+	type GmailDisconnectPreview,
+	GmailPurgeError,
+	type GmailPurgeErrorCode,
+	type GmailPurgePhase,
+	type GmailPurgeRevocation,
+} from "./channels/gmail/local-purge.ts";
+export {
+	type GmailAccountBackup,
+	type GmailAccountBackups,
+	type GmailAccountData,
+	type GmailPurgeCounts,
+	gmailAccountData,
+} from "./channels/gmail/local-purge-data.ts";
 export { NativeContacts, NativeContactsError } from "./contacts/service.ts";
 export * from "./content/ingest.ts";
 export {

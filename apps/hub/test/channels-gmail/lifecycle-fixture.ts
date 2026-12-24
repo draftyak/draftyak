@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import { parseMail } from "@draftyak/content";
 import type { Account } from "@draftyak/protocol/entities/account";
+import type { NormalizedChange } from "@draftyak/protocol/normalized-change";
 import type { NativeAccounts as NativeAccountsType } from "../../src/accounts/records.ts";
 import type { GmailBodyIndex } from "../../src/channels/gmail/body-index.ts";
 import type { EventLog as EventLogType } from "../../src/events/log.ts";
@@ -8,6 +10,7 @@ import type { DeviceRegistry as DeviceRegistryType } from "../../src/identity/de
 import type { WorkDatabase as WorkDatabaseType } from "../../src/jobs/database.ts";
 import type { JobLease, JobQueue as JobQueueType } from "../../src/jobs/queue.ts";
 import type { Clock } from "../../src/kernel/clock.ts";
+import type { SnapshotOptions } from "../../src/store/snapshots.ts";
 import type { HubStore as HubStoreType } from "../../src/store/store.ts";
 import type {
 	MetadataAccountRef,
@@ -21,34 +24,56 @@ import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 requireLoopbackNetworkGuard();
 const [
 	{ NativeAccounts },
+	{ Authorizer },
+	{ NativeDeviceTls },
 	{ storedGmailBodies },
 	{ EventLog },
+	{ DeviceRegistry },
+	{ HubIdentity },
+	{ PinService },
 	{ WorkDatabase },
 	{ JobQueue },
 	{ newId },
 	{ CONTENT_NAMESPACES, HUB_NAMESPACES },
 	{ createJsonMemberDecoder, writeJsonMember },
+	{ openEncrypted },
+	{ HubStore },
 	{ NativeMetadataStore },
 	{ NativeParsedStore },
 	{ NativeRawStore },
 	{ bootstrap, closeFixture, fixture: nativeFixture, owner },
+	{ nativeBinding },
+	{ PROVIDER_CONSENT_MIGRATIONS },
 ] = await Promise.all([
 	import("../../src/accounts/records.ts"),
+	import("../../src/authz/authorizer.ts"),
+	import("../../src/authz/native-peer.ts"),
 	import("../../src/channels/gmail/body-index.ts"),
 	import("../../src/events/log.ts"),
+	import("../../src/identity/devices.ts"),
+	import("../../src/identity/hub-key.ts"),
+	import("../../src/identity/pin.ts"),
 	import("../../src/jobs/database.ts"),
 	import("../../src/jobs/queue.ts"),
 	import("../../src/kernel/ids.ts"),
 	import("../../src/kernel/namespaces.ts"),
 	import("../../src/plugins/broker/blob/index.ts"),
+	import("../../src/store/open.ts"),
+	import("../../src/store/store.ts"),
 	import("../../src/sync/apply.ts"),
 	import("../../src/sync/parsed.ts"),
 	import("../../src/sync/raw-store.ts"),
 	import("../authz/native-fixture.ts"),
+	import("../store/helpers.ts"),
+	import("../../src/policy/consent.ts"),
 ]);
-const LIFECYCLE_NAMESPACES = { ...HUB_NAMESPACES, ...CONTENT_NAMESPACES };
-const START = 1_800_000_000_000;
-const DAY = 86_400_000;
+export const LIFECYCLE_NAMESPACES: Readonly<Record<string, string>> = {
+	...HUB_NAMESPACES,
+	...CONTENT_NAMESPACES,
+	providerconsents: PROVIDER_CONSENT_MIGRATIONS,
+};
+export const START = 1_800_000_000_000;
+export const DAY = 86_400_000;
 export type EmailAccount = Extract<Account, { channel: "email" }>;
 export const canary = (): string => `dytest${randomBytes(10).toString("hex")}`;
 
@@ -87,8 +112,23 @@ export interface LifecycleFixture extends LifecycleServices {
 	/** Makes a raw object the message's body, as fetching it would. */
 	keep(account: EmailAccount, messageId: string, rawRef: string): void;
 	/** A message with its metadata, raw bytes, parsed text and search rows, all from the real stores. */
-	mail(account: EmailAccount, providerId: string, text: string): Promise<StoredMail>;
-	count(table: string): number;
+	mail(
+		account: EmailAccount,
+		providerId: string,
+		text: string,
+		options?: { readonly from?: string; readonly rest?: string },
+	): Promise<StoredMail>;
+	/** What the hub does once Google reports that a message is gone. */
+	forget(account: EmailAccount, providerId: string): void;
+	count(table: string, where?: string, bindings?: readonly string[]): number;
+	found(term: string): number;
+	/** Which needles the key would reveal in a file: every decrypted page, free ones included. */
+	revealed(needles: readonly string[], filename?: string): string[];
+	/** What a crash leaves: the committed files, a new process and no in-memory lease. */
+	restart(options?: {
+		readonly snapshots?: SnapshotOptions;
+		readonly migrations?: Readonly<Record<string, string>>;
+	}): Promise<void>;
 	cleanup(): Promise<void>;
 }
 
@@ -106,6 +146,21 @@ function services(
 		raw = new NativeRawStore(database, accounts, registry, clock),
 		parsed = new NativeParsedStore(database, accounts, registry, jobs, metadata, raw);
 	return { store, registry, clock, database, events, accounts, jobs, metadata, raw, parsed };
+}
+
+function apply(f: LifecycleFixture, account: EmailAccount, change: NormalizedChange): void {
+	const ref = f.ref(account),
+		lease = f.lease(account);
+	f.database.write((scope) => {
+		const at = f.metadata.checkpoint(scope, ref);
+		f.metadata.applyPage(scope, lease, {
+			...ref,
+			expectedCursor: at.cursor,
+			expectedRevision: at.revision,
+			cursor: `DYTEST-cursor-${at.revision + 1}`,
+			changes: [change],
+		});
+	});
 }
 
 export async function lifecycleFixture(): Promise<LifecycleFixture> {
@@ -190,31 +245,19 @@ export async function lifecycleFixture(): Promise<LifecycleFixture> {
 				});
 			},
 			metadataOf(account: EmailAccount, providerId: string): string {
-				const ref = f.ref(account),
-					lease = f.lease(account);
-				f.database.write((scope) => {
-					const at = f.metadata.checkpoint(scope, ref);
-					f.metadata.applyPage(scope, lease, {
-						...ref,
-						expectedCursor: at.cursor,
-						expectedRevision: at.revision,
-						cursor: `DYTEST-cursor-${at.revision + 1}`,
-						changes: [
-							{
-								kind: "email.message",
-								providerId,
-								threadId: `DYTEST-thread-${providerId}`,
-								internalDate: time.wall - 1_000,
-								labelIds: ["INBOX"],
-								sizeBytes: 100,
-							},
-						],
-					});
+				const { generation } = f.ref(account);
+				apply(f, account, {
+					kind: "email.message",
+					providerId,
+					threadId: `DYTEST-thread-${providerId}`,
+					internalDate: time.wall - 1_000,
+					labelIds: ["INBOX"],
+					sizeBytes: 100,
 				});
 				const id = f.store.read((sql) =>
 					sql.get<{ id: string }>(
 						"SELECT id FROM main.content_messages WHERE account_id=? AND generation=? AND provider_id=?",
-						[account.id, ref.generation, providerId],
+						[account.id, generation, providerId],
 					),
 				)?.id;
 				if (!id) throw new Error("Fixture message is missing");
@@ -242,10 +285,15 @@ export async function lifecycleFixture(): Promise<LifecycleFixture> {
 				const blob = await writeJsonMember(decoder, entity(), writer, new AbortController().signal);
 				return blob.ref;
 			},
-			async mail(account: EmailAccount, providerId: string, text: string): Promise<StoredMail> {
+			async mail(
+				account: EmailAccount,
+				providerId: string,
+				text: string,
+				{ from = "sender@example.invalid", rest = "" } = {},
+			): Promise<StoredMail> {
 				const messageId = f.metadataOf(account, providerId);
 				const bytes = Buffer.from(
-					`From: Sender <sender@example.invalid>\r\nTo: ${account.address}\r\nSubject: ${text}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n${text}\r\n`,
+					`From: Sender <${from}>\r\nTo: ${account.address}\r\nSubject: ${text}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n${text}\r\n${rest}`,
 				);
 				const rawRef = await f.rawObject(account, bytes),
 					ref = f.ref(account),
@@ -254,7 +302,12 @@ export async function lifecycleFixture(): Promise<LifecycleFixture> {
 					f.parsed.capture(scope, lease, ref, messageId, { ref: rawRef }),
 				);
 				for (let pass = 0; pass < 2; pass++)
-					f.database.write((scope) => f.parsed.readSource(scope, source, 0));
+					for (let next: number | null = 0; next !== null; ) {
+						const offset: number = next;
+						next = f.database.write((scope) =>
+							f.parsed.readSource(scope, source, offset),
+						).nextOffset;
+					}
 				const mail = await parseMail(bytes, {
 					provider: "generic",
 					ownerAddresses: [account.address],
@@ -263,6 +316,7 @@ export async function lifecycleFixture(): Promise<LifecycleFixture> {
 				f.keep(account, messageId, rawRef);
 				return { messageId, rawRef, bytes };
 			},
+			forget: (account, providerId) => apply(f, account, { kind: "email.deleted", providerId }),
 			keep(account: EmailAccount, messageId: string, rawRef: string): void {
 				const { generation } = f.ref(account);
 				f.store.write((sql) =>
@@ -276,10 +330,66 @@ export async function lifecycleFixture(): Promise<LifecycleFixture> {
 					]),
 				);
 			},
-			count: (table) =>
-				f.store.read(
-					(sql) => sql.get<{ n: number }>(`SELECT count(*) AS n FROM main.${table}`)?.n ?? -1,
-				),
+			count(table: string, where = "1=1", bindings: readonly string[] = []): number {
+				return f.store.read(
+					(sql) =>
+						sql.get<{ n: number }>(`SELECT count(*) AS n FROM main.${table} WHERE ${where}`, [
+							...bindings,
+						])?.n ?? -1,
+				);
+			},
+			found(term: string): number {
+				return f.store.read(
+					(sql) =>
+						sql.get<{ n: number }>(
+							"SELECT count(*) AS n FROM main.content_parsed_fts WHERE content_parsed_fts MATCH ?",
+							[`"${term}"`],
+						)?.n ?? -1,
+				);
+			},
+			revealed(needles: readonly string[], filename = native.filename): string[] {
+				const db = openEncrypted({ filename, nativeBinding }, native.key);
+				try {
+					const image = db.serialize();
+					return needles.filter((needle) => image.includes(needle));
+				} finally {
+					db.close();
+				}
+			},
+			async restart({ snapshots, migrations = {} } = {}): Promise<void> {
+				for (const device of native.devices) device.socket.destroy();
+				await native.tls.close();
+				native.registry.lock();
+				native.pins.lock();
+				native.identity.lock();
+				// Closing would tidy up first, which a crash doesn't.
+				const files = [native.filename, `${native.filename}-wal`].map(
+					(file) => [file, readFileSync(file)] as const,
+				);
+				native.store.close();
+				for (const [file, bytes] of files) writeFileSync(file, bytes);
+				native.store = new HubStore({
+					filename: native.filename,
+					nativeBinding,
+					masterKey: native.key,
+					migrations: { ...LIFECYCLE_NAMESPACES, ...migrations },
+					...(snapshots && { snapshots }),
+				});
+				native.identity = await HubIdentity.loadOrCreate(native.store, native.key);
+				native.pins = new PinService(native.store, native.audit);
+				native.registry = new DeviceRegistry(native.store, native.audit, native.pins, {
+					identity: native.identity,
+				});
+				native.authorizer = new Authorizer(native.registry);
+				native.nextPeers.splice(0);
+				native.tls = new NativeDeviceTls(native.registry, native.identity, (peer) => {
+					const resolve = native.waiting.shift();
+					if (resolve) resolve(peer);
+					else native.nextPeers.push(peer);
+				});
+				native.port = await native.tls.listen();
+				Object.assign(f, services(native, time));
+			},
 			cleanup: () => closeFixture(native),
 		};
 		return f;

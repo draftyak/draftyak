@@ -39,6 +39,7 @@ type HubNamespace =
 	| "gmailcredentials"
 	| "gmailpoll"
 	| "gmailconnections"
+	| "gmailretention"
 	| "gmailsends"
 	| "contacts"
 	| "draftruns"
@@ -94,6 +95,11 @@ export const HUB_NAMESPACES: Readonly<Record<HubNamespace, string>> = Object.fre
 	draftruns: bundled("ai/run-migrations"),
 	providerconsents: PROVIDER_CONSENT_MIGRATIONS,
 	hubkeys: bundled("identity/hub-key-rotation/migrations"),
+	gmailretention: bundled(
+		import.meta.url.endsWith(".ts")
+			? "channels/gmail/retention-migrations"
+			: "gmail-retention-migrations",
+	),
 });
 
 /** The namespaces added after the first release: only these may be missing from a backup. */
@@ -161,6 +167,7 @@ const HUB_SCHEMAS: SchemaFiles = Object.freeze([
 	["providerconsents", "0001_native_provider_consents.sql"],
 	["providerconsents", "0002_policy_approvals.sql"],
 	["hubkeys", "0001_rotations.sql"],
+	["gmailretention", "0001_disconnect.sql"],
 ] as const);
 const CONTENT_SCHEMAS: SchemaFiles = Object.freeze([
 	["content", "0001_content.sql"],

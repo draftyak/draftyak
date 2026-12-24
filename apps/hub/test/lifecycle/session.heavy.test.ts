@@ -291,6 +291,10 @@ it.each(compiledSessionModes)(
 					"sent-evidence-migrations/0001_gmail_sends.sql",
 				],
 				[
+					"channels/gmail/retention-migrations/0001_disconnect.sql",
+					"gmail-retention-migrations/0001_disconnect.sql",
+				],
+				[
 					"channels/gmail/sync-migrations/0001_sync_state.sql",
 					"gmail-sync-migrations/0001_sync_state.sql",
 				],
@@ -339,8 +343,8 @@ it.each(compiledSessionModes)(
 				ok: true,
 				mode,
 				schemas: folders.size,
-				businessTables: 82,
-				bookkeepingTables: 6 * folders.size,
+				businessTables: 83,
+				bookkeepingTables: 8 * folders.size,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,
 				refused: mode === "positive" ? null : "STORE_UNAVAILABLE",

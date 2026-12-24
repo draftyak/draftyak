@@ -151,6 +151,10 @@ const assets = [
 		"sent-evidence-migrations/0001_gmail_sends.sql",
 	],
 	[
+		"channels/gmail/retention-migrations/0001_disconnect.sql",
+		"gmail-retention-migrations/0001_disconnect.sql",
+	],
+	[
 		"channels/gmail/sync-migrations/0001_sync_state.sql",
 		"gmail-sync-migrations/0001_sync_state.sql",
 	],

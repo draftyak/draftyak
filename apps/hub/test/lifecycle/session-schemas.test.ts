@@ -69,6 +69,7 @@ const EXPECTED = [
 	["draftruns", ["0001_native_draft_runs"]],
 	["providerconsents", ["0001_native_provider_consents", "0002_policy_approvals"]],
 	["hubkeys", ["0001_rotations"]],
+	["gmailretention", ["0001_disconnect"]],
 	[
 		"content",
 		[
@@ -129,6 +130,7 @@ const DOMAIN_TABLES = [
 	"gmail_bodies",
 	"gmail_connection_flows",
 	"gmail_credentials",
+	"gmail_disconnects",
 	"gmail_poll_journal",
 	"hub_identity_rotations",
 	"gmail_prefetch",

@@ -236,7 +236,7 @@ const WITHDRAW_BATCH = 32;
 const WITHDRAWABLE = `SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))=26 THEN id END AS id
  FROM main.outbox WHERE account_id=? AND id COLLATE BINARY>?
  AND state IN ('PENDING_APPROVAL','APPROVED','SCHEDULED','RETRY_WAIT')
- ORDER BY id COLLATE BINARY LIMIT ${WITHDRAW_BATCH}`;
+ ORDER BY id COLLATE BINARY LIMIT ?`;
 // With max(), SQLite takes the action from the row that has the highest seq.
 const LAST_ATTEMPTS = `SELECT json_extract(refs,'$.outbox') AS id,action,max(seq) AS seq
  FROM main.audit_events WHERE action LIKE 'send.%'
@@ -2086,6 +2086,7 @@ export class NativeOutboxProposals {
 		scope: WorkScope,
 		accountId: string,
 		afterId: string | null,
+		limit: number,
 	): NativeOutboxAccountWithdrawal {
 		return this.#mutate(scope, (actualTx) => {
 			if (actualTx !== tx) refused();
@@ -2101,6 +2102,7 @@ export class NativeOutboxProposals {
 					.all<{ id: string | null }>(WITHDRAWABLE, [
 						accountId,
 						afterId === null ? "" : id(afterId),
+						limit,
 					])
 					.map((row) => id(row.id)),
 				attempted = new Set(
@@ -2116,7 +2118,7 @@ export class NativeOutboxProposals {
 			}
 			return Object.freeze({
 				withdrawn: Object.freeze(withdrawn),
-				afterId: ids.length === WITHDRAW_BATCH ? (ids.at(-1) ?? null) : null,
+				afterId: ids.length === limit ? (ids.at(-1) ?? null) : null,
 			});
 		});
 	}
@@ -2354,17 +2356,20 @@ export function cancelNativeOutboxFromCli(
 }
 /**
  * Restriction only, in a write that another module of this store opened. The account's stored state
- * decides the outcome and whether it is allowed. A refusal undoes all of that write.
+ * decides the outcome and whether it is allowed. A refusal undoes all of that write. One damaged item
+ * refuses its whole page: then ask for a `single` item in each write, so that it can't protect others.
  */
 export function withdrawNativeOutboxAccountInTransaction(
 	target: unknown,
 	tx: SqlTransaction,
 	accountId: string,
 	afterId: string | null = null,
+	single = false,
 ): NativeOutboxAccountWithdrawal {
-	const receiver = actual(target);
+	const receiver = actual(target),
+		limit = single ? 1 : WITHDRAW_BATCH;
 	return original.join.call(receiver, tx, (joined: SqlTransaction, scope: WorkScope) =>
-		original.withdrawAccount.call(receiver, joined, scope, accountId, afterId),
+		original.withdrawAccount.call(receiver, joined, scope, accountId, afterId, limit),
 	) as NativeOutboxAccountWithdrawal;
 }
 /** Fixed restore reduction only; this entry creates no scope, transaction or approval authority. */

@@ -365,6 +365,25 @@ it("preserves what the hub knows about its Gmail sends in the copied image", () 
 			),
 		).toEqual(byId(sends));
 });
+it("preserves a mailbox's purge that is under way and a finished one in the copied image", () => {
+	source.write((sql) => {
+		const insert = (...rest: readonly (string | number | null)[]): void => {
+			sql.run("INSERT INTO gmail_disconnects VALUES(?,?,?,?,?,?,?,?,?,?,?)", [
+				newId(),
+				newId(),
+				newId(),
+				...rest,
+			]);
+		};
+		insert("owner", "credentials", "pending", newId(), 1000, 5000, null, '{"messages":3}');
+		insert("deadline", "done", "unconfirmed", null, 1000, null, 4000, '{"messages":0}');
+	});
+	const { restored } = roundTrip(source, template);
+	const copied = (store: HubStore) =>
+		store.read((sql) => sql.all("SELECT * FROM gmail_disconnects ORDER BY account_id"));
+	expect(copied(restored)).toHaveLength(2);
+	expect(copied(restored)).toEqual(copied(source));
+});
 it("pages literal rows and preserves BLOBs, full audit history and exact INT64 sequence state", async () => {
 	const bytes = randomBytes(1024),
 		userIds = Array.from({ length: 25 }, () => newId());

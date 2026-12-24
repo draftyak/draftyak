@@ -318,6 +318,7 @@ describe("first run", () => {
 				["draftruns"],
 				["providerconsents"],
 				["hubkeys"],
+				["gmailretention"],
 				["content"],
 				["rawcontent"],
 				["chatcontent"],

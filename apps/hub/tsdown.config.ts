@@ -64,6 +64,10 @@ const config: UserConfig = defineConfig({
 		},
 		{ from: "src/channels/gmail/sync-migrations/*.sql", to: "dist/gmail-sync-migrations" },
 		{
+			from: "src/channels/gmail/retention-migrations/*.sql",
+			to: "dist/gmail-retention-migrations",
+		},
+		{
 			from: "src/channels/gmail/sent-evidence-migrations/*.sql",
 			to: "dist/sent-evidence-migrations",
 		},

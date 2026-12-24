@@ -6,7 +6,7 @@ import path from "node:path";
 const namespaces = [
 	"audit", "core", "devices", "jobs", "events", "revisions", "credentials", "tickets",
 	"accounts", "pluginregistry", "pluginactivation", "outbox", "challenges", "verifier", "admin", "adminchallenges", "pendingadmin", "backup",
-	"backupops", "backupchallenges", "ownersettings", "replysources", "gmailcredentials", "gmailpoll", "gmailconnections", "gmailsends", "contacts", "draftruns",
+	"backupops", "backupchallenges", "ownersettings", "replysources", "gmailcredentials", "gmailpoll", "gmailconnections", "gmailsends", "contacts", "draftruns", "gmailretention",
 	"providerconsents", "hubkeys",
 	"content", "rawcontent", "chatcontent", "gmailsync",
 ].sort();

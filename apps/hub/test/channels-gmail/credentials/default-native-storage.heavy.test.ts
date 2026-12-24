@@ -80,6 +80,7 @@ const namespaces = [
 	"draftruns",
 	"providerconsents",
 	"hubkeys",
+	"gmailretention",
 	"content",
 	"rawcontent",
 	"chatcontent",
@@ -143,6 +144,7 @@ const sqlAssets = [
 	"consent-migrations/0001_native_provider_consents.sql",
 	"consent-migrations/0002_policy_approvals.sql",
 	"identity/hub-key-rotation/migrations/0001_rotations.sql",
+	"gmail-retention-migrations/0001_disconnect.sql",
 	"sync/migrations/0001_content.sql",
 	"sync/migrations/0002_parsed.sql",
 	"sync/migrations/0003_sync.sql",
@@ -312,8 +314,8 @@ function inspect(f: Fixture, store: Store) {
 			expect(count).toBe(schemaFiles[namespace] ?? 1);
 			return [namespace, count] as const;
 		});
-		expect(migrations).toHaveLength(34);
-		expect(migrations.reduce((sum, [, n]) => sum + (n ?? 0), 0)).toBe(60);
+		expect(migrations).toHaveLength(35);
+		expect(migrations.reduce((sum, [, n]) => sum + (n ?? 0), 0)).toBe(61);
 		expect(sql.get("SELECT count(*) AS n FROM gmail_credentials")).toEqual({ n: 0 });
 		expect(sql.get("SELECT count(*) AS n FROM gmail_poll_journal")).toEqual({ n: 0 });
 		expect(sql.get("SELECT count(*) AS n FROM credentials")).toEqual({ n: 0 });

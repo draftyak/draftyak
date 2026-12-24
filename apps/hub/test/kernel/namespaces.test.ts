@@ -71,6 +71,7 @@ const expectedFolders = [
 	["draftruns", "ai/run-migrations"],
 	["providerconsents", "policy/consent-migrations"],
 	["hubkeys", "identity/hub-key-rotation/migrations"],
+	["gmailretention", "channels/gmail/retention-migrations"],
 ] as const;
 const namespaces = expectedFolders.map(([namespace]) => namespace);
 const expectedContentFolders = [
@@ -124,6 +125,7 @@ const requiredAssets = [
 	"policy/consent-migrations/0001_native_provider_consents.sql",
 	"policy/consent-migrations/0002_policy_approvals.sql",
 	"identity/hub-key-rotation/migrations/0001_rotations.sql",
+	"channels/gmail/retention-migrations/0001_disconnect.sql",
 ].map((file) => path.join(source, file));
 const contentAssets = [
 	"sync/migrations/0001_content.sql",
