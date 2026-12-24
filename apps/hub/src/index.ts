@@ -297,6 +297,15 @@ export type {
 	SendApprovalPolicyResult,
 } from "./outbox/verifier-types.ts";
 export {
+	type ActivePluginInstance,
+	activePluginInstance,
+	PluginActivationError,
+	type PluginActivationErrorCode,
+	type PluginActivations,
+	type PluginApprovals,
+	type PluginReview,
+} from "./plugins/activation/index.ts";
+export {
 	type AiCandidateRequest,
 	type AiMetadataVerifierInput,
 	type AiProfileRegistration,
