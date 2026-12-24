@@ -1,5 +1,5 @@
 {
-  "id": "@draftyak/ai-responses-api",
+  "id": "ai-responses-api",
   "version": "0.0.0",
   "sdk": "1.0.0",
   "runtime": "node",

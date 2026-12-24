@@ -379,11 +379,7 @@ export async function nativeProviderFixture(options: {
 		};
 		host = sdk.memoryHost(handler);
 		destination = host;
-		const context = sdk.createPluginContext(
-			{ plugin: "@draftyak/ai-responses-api" },
-			host,
-			caller.signal,
-		);
+		const context = sdk.createPluginContext({ plugin: "ai-responses-api" }, host, caller.signal);
 		return {
 			caller,
 			handler,
