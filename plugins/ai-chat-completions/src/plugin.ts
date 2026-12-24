@@ -9,6 +9,7 @@ import {
 	PluginError,
 	type PluginInstance,
 } from "@draftyak/sdk";
+import manifestFile from "../draftyak.plugin.json" with { type: "json" };
 import { bytes, CompatibleError, data, keys, transportError } from "./boundary.ts";
 import { createCompatibleCore } from "./core.ts";
 import type { CompatiblePreset } from "./presets.ts";
@@ -19,21 +20,7 @@ export const COMPATIBLE_CALL_TIMEOUT_MS: number = 30_000;
 export const COMPATIBLE_PROGRESS_INTERVAL_MS: number = 5_000;
 export const COMPATIBLE_MAX_ACTIVE_CALLS: number = HOST_MAX_ACTIVE_REQUESTS;
 
-export const manifest: PluginManifestV1 = {
-	id: "ai-chat-completions",
-	version: "0.0.0",
-	sdk: "1.0.0",
-	runtime: "node",
-	kind: "ai-provider",
-	contract: { extension: "io.github.draftyak/ai-provider", version: 1 },
-	isolation: "standard",
-	auth: { kind: "none", scopes: [], requiredGrantedScopes: [] },
-	credentials: { mode: "brokered", urlSecrets: [] },
-	permissions: {},
-	dataClasses: ["gmail.metadata", "gmail.content", "slack.metadata", "slack.content"],
-	egress: { profile: "chat-completions-v1" },
-	license: "Apache-2.0",
-};
+export const manifest: PluginManifestV1 = manifestFile as PluginManifestV1;
 function freeze(value: unknown): void {
 	if (!value || typeof value !== "object") return;
 	for (const item of Object.values(value)) freeze(item);
