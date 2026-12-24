@@ -1225,7 +1225,7 @@ function moduleTarget(
 			if (target === OUTSIDE) candidates.refuse(manifest, "outside");
 			else if (target !== null && target !== rel) {
 				// A load of the folder runs its entry point as code.
-				if (loads !== null && unparsedFile(input, target, loads)) {
+				if (loads !== null && unparsedFile(candidates, target, loads)) {
 					candidates.refuse(manifest, "unsupported");
 				}
 				moduleTarget(input, candidates, target, depth + 1, loads);
@@ -1255,11 +1255,12 @@ function workspaceTarget(
 	candidates.folder(pkg.dir, ["package.json"]);
 	if (!pkg.exports) {
 		const rel = subpath === "" ? pkg.dir : join(pkg.dir, subpath);
-		if (file !== null && unparsedFile(input, rel, route)) candidates.refuse(file, "unsupported");
+		if (file !== null && unparsedFile(candidates, rel, route))
+			candidates.refuse(file, "unsupported");
 		moduleTarget(input, candidates, rel, 0, file === null ? null : route);
 	} else if (file !== null) {
 		const targets = exportTargets(input, pkg.dir, subpath);
-		if (targets.some((rel) => unparsedFile(input, rel, route))) {
+		if (targets.some((rel) => unparsedFile(candidates, rel, route))) {
 			candidates.refuse(file, "unsupported");
 		}
 	}
@@ -1624,7 +1625,7 @@ function configString(
 	if (rel === OUTSIDE) candidates.refuse(file, "outside");
 	else if (rel === null) return;
 	else if (relativeLiteral(value)) {
-		const runs = loads && unparsedFile(input, rel, "vite");
+		const runs = loads && unparsedFile(candidates, rel, "vite");
 		if (runs) candidates.refuse(file, "unsupported");
 		moduleTarget(input, candidates, rel, 0, loads ? "vite" : null);
 	} else if (candidates.kindOf(rel) !== "dir") candidates.file(rel);
@@ -2155,7 +2156,7 @@ function followSpecifier(
 	else if ("follow" in found) {
 		const loads = RUN_KINDS.get(kind) ?? loaded;
 		for (const rel of found.follow) {
-			if (loads !== null && unparsedFile(input, rel, loads)) {
+			if (loads !== null && unparsedFile(candidates, rel, loads)) {
 				candidates.refuse(file, "unsupported");
 			}
 			moduleTarget(input, candidates, rel, 0, loads);
@@ -2217,9 +2218,9 @@ const runsOn = (route: Route, name: string): boolean =>
 
 // Whether rel is a file no reader here reads as what loading it by `route` makes of it: Vite runs a
 // file of any other type, or of none, as JavaScript, and so does Node's require, which the module
-// reader never reads it as.
-function unparsedFile(input: ReferenceInput, rel: string, route: Route = "vite"): boolean {
-	return input.checkout.kindOf(rel) === "file" && !runsOn(route, baseOf(rel));
+// reader never reads it as. One in a package's build output counts as missing (Candidates.kindOf).
+function unparsedFile(candidates: Candidates, rel: string, route: Route = "vite"): boolean {
+	return candidates.kindOf(rel) === "file" && !runsOn(route, baseOf(rel));
 }
 
 // A page's inline script, read as a module in the page's folder; its refusals name the page.
@@ -7321,7 +7322,7 @@ function importsTarget(
 		}
 		if (rel !== null) {
 			// A require may load it, so it is read on Node's route.
-			if (unparsedFile(input, rel, "node")) candidates.refuse(file, "unsupported");
+			if (unparsedFile(candidates, rel, "node")) candidates.refuse(file, "unsupported");
 			moduleTarget(input, candidates, rel, 0, "node");
 			return;
 		}
