@@ -36,7 +36,7 @@ const DEVICE_API_STATES: States = {
 	admin: "served",
 	"sync-pause": "served",
 	events: "served",
-	"device-revocation": "reserved",
+	"device-revocation": "served",
 	"recovery-status": "reserved",
 	"recovery-cancel": "reserved",
 	"listener-status": "reserved",

@@ -30,19 +30,19 @@ export async function closeRunning(): Promise<void> {
 	for (const close of opened.splice(0).reverse()) await close();
 }
 
-/**
- * The product listener over a prepared folder, with the session it opened for itself. Without a
- * footer policy the hub refuses every request to send.
- */
-export async function runHub(
+export interface RunningHub {
+	readonly port: number;
+	readonly session: HubSession;
+}
+export interface RunningHubOptions extends Partial<HubSessionOptions> {
+	/** Without one the hub refuses every request to send. */
+	readonly footerPolicy?: NativeOutboxFooterPolicy;
+}
+/** The product listener over a prepared folder, with the session it opened for itself. */
+export async function openRunningHub(
 	fixture: Pick<SessionFixture, "folder" | "key">,
-	{
-		footerPolicy,
-		...parts
-	}: Pick<HubSessionOptions, "bundles" | "clock" | "log"> & {
-		readonly footerPolicy?: NativeOutboxFooterPolicy;
-	} = {},
-): Promise<{ readonly port: number; readonly session: HubSession }> {
+	{ footerPolicy, ...parts }: RunningHubOptions = {},
+): Promise<RunningHub & { close(): Promise<void> }> {
 	const actual = HubSessions.openHubSession;
 	let session: HubSession | undefined;
 	const opening = vi.spyOn(HubSessions, "openHubSession").mockImplementation(async (options) => {
@@ -58,12 +58,20 @@ export async function runHub(
 				...(footerPolicy && { footerPolicy }),
 			}),
 		);
-		opened.push(() => context.close());
 		if (!session) throw new Error("The context opened no session");
-		return { port: context.endpoint.port, session };
+		return { port: context.endpoint.port, session, close: () => context.close() };
 	} finally {
 		opening.mockRestore();
 	}
+}
+/** The same hub, closed by `closeRunning`. */
+export async function runHub(
+	fixture: Pick<SessionFixture, "folder" | "key">,
+	options?: RunningHubOptions,
+): Promise<RunningHub> {
+	const { close, ...hub } = await openRunningHub(fixture, options);
+	opened.push(close);
+	return hub;
 }
 
 /** One TLS connection that has not sent anything yet. */
