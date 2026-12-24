@@ -148,7 +148,7 @@ it.each(["cached", "closed-before-use"] as const)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 19,
+				schemas: 20,
 				cached: mode === "cached",
 				beforeBootstrap: true,
 				closedRefused: true,
