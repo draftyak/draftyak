@@ -19,7 +19,7 @@ const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.tri
 export function dcoProblems(commits: readonly Commit[]): string[] {
 	return commits.flatMap((commit) => {
 		const found = signOffs(commit.message);
-		const label = `${commit.sha.slice(0, 12)} ${commit.message.split("\n", 1)[0]}`;
+		const label = `${commit.sha.slice(0, 12)} ${commit.message.split(/\r?\n/, 1)[0]}`;
 		if (found.length === 0) return [`${label}: no Signed-off-by`];
 		if (found.some((s) => same(s.name, commit.name) && same(s.email, commit.email))) return [];
 		const listed = found.map((s) => `${s.name} <${s.email}>`).join(", ");

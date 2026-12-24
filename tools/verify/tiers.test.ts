@@ -30,6 +30,7 @@ const config = (mode: string) => vitestConfig({ command: "serve", mode });
 describe("test tiers", () => {
 	afterEach(() => {
 		vi.unstubAllEnvs();
+		vi.restoreAllMocks();
 	});
 
 	it("runs only unit tests by default and never loads .env files", () => {
@@ -47,6 +48,24 @@ describe("test tiers", () => {
 			expect.arrayContaining([tierFiles.heavy, tierFiles.live, tierFiles.device]),
 		);
 	});
+
+	it.each<[NodeJS.Platform, string, string, number, number]>([
+		["win32", "true", "test", 3, 90_000],
+		["win32", "true", "heavy", 2, 30_000],
+		["win32", "", "test", 2, 30_000],
+		["linux", "true", "test", 2, 30_000],
+	])(
+		"on %s with CI=%j, --mode %s uses %i workers and %i ms",
+		(platform, ci, mode, workers, timeout) => {
+			vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+			vi.stubEnv("CI", ci);
+			expect(config(mode).test).toMatchObject({
+				maxWorkers: workers,
+				testTimeout: timeout,
+				hookTimeout: timeout,
+			});
+		},
+	);
 
 	it("keeps Vitest's module cache inside the package, never at the workspace root", () => {
 		expect(config("test").test?.fsModuleCachePath).toBe(
@@ -230,7 +249,10 @@ function ownVitest(): { readonly cli: string; readonly entryUrl: string } {
 const discoveryModes = ["test", "heavy", "live", "device"] as const;
 
 describe("test worker capacity", () => {
-	it("executes every unit file using at most two worker slots", () => {
+	it.each([
+		["", 2],
+		["true", process.platform === "win32" ? 3 : 2],
+	])("with CI=%j, executes every unit file using at most %i worker slots", (ci, workers) => {
 		const project = realpathSync(mkdtempSync(path.join(os.tmpdir(), "draftyak-worker-capacity-")));
 		try {
 			const { cli, entryUrl } = ownVitest();
@@ -252,7 +274,7 @@ it('uses a bounded worker slot', async () => {
 	const slot = Number(process.env.VITEST_POOL_ID);
 	expect(Number.isInteger(slot)).toBe(true);
 	expect(slot).toBeGreaterThanOrEqual(1);
-	expect(slot).toBeLessThanOrEqual(2);
+	expect(slot).toBeLessThanOrEqual(${workers});
 	await setTimeout(25);
 	writeFileSync(${JSON.stringify(path.join(markers, name))}, 'DYTEST', { flag: 'wx' });
 });
@@ -278,7 +300,7 @@ it('uses a bounded worker slot', async () => {
 				],
 				{
 					cwd: project,
-					env: { ...process.env, VITEST_MAX_WORKERS: "" },
+					env: { ...process.env, CI: ci, VITEST_MAX_WORKERS: "" },
 					encoding: "utf8",
 					windowsHide: true,
 					timeout: 20_000,

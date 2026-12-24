@@ -191,6 +191,35 @@ describe("the month's runs, past the 1,000 a created filter returns", () => {
 		expect(asked).toBeGreaterThanOrEqual(20);
 		expect(asked).toBeLessThanOrEqual(20 + 7);
 	});
+
+	it("waits for all in-flight jobs calls before reporting the first failure", async () => {
+		const { gh } = fakeGh(runs);
+		const first = Promise.withResolvers<string>();
+		const remaining = Promise.withResolvers<string>();
+		const failure = new Error("HTTP 502");
+		let asked = 0;
+		const delayed: Gh = async (args) => {
+			if (!endpointOf(args).includes("/jobs?")) return gh(args);
+			asked += 1;
+			return asked === 1 ? first.promise : remaining.promise;
+		};
+		let rejected = false;
+		const joined = monthJobs("{owner}/{repo}", monthBounds("2026-10"), delayed).catch((reason) => {
+			rejected = true;
+			return reason;
+		});
+
+		await setImmediate();
+		expect(asked).toBe(8);
+		first.reject(failure);
+		await setImmediate();
+		const rejectedBeforeDrain = rejected;
+		remaining.resolve("");
+
+		await expect(joined).resolves.toBe(failure);
+		expect(rejectedBeforeDrain).toBe(false);
+		expect(asked).toBe(8);
+	});
 });
 
 describe("ciMinutes", () => {

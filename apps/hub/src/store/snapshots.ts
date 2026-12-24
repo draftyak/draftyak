@@ -12,6 +12,11 @@ export const SNAPSHOT_RETENTION_MS: number = 7 * 24 * 60 * 60_000;
 export interface SnapshotOptions {
 	/** An existing directory: absolute, canonical, not a link and, on POSIX, owner-only. */
 	readonly directory: string;
+	/**
+	 * Lets the directory be missing: the first snapshot makes it, owner-only, in its parent. One
+	 * that breaks the rules above is then refused by each use, not by the open.
+	 */
+	readonly create?: boolean;
 	readonly clock: Pick<Clock, "wallMs">;
 }
 
@@ -44,7 +49,8 @@ interface FileState extends Identity {
 }
 export interface SnapshotSettings {
 	readonly directory: string;
-	readonly identity: Identity;
+	/** Unset only with `create`, for a directory that is not made yet or can't be used. */
+	identity: Identity | undefined;
 	readonly wallMs: () => unknown;
 }
 
@@ -58,34 +64,76 @@ function privateDirectory(directory: string): Identity {
 	if (
 		!info.isDirectory() ||
 		fs.realpathSync.native(directory) !== directory ||
-		(process.platform !== "win32" && (info.mode & 0o077n) !== 0n)
+		(process.platform !== "win32" &&
+			(info.uid !== BigInt(process.geteuid?.() ?? -1) || (info.mode & 0o077n) !== 0n))
 	)
 		throw new Error();
 	return Object.freeze({ dev: info.dev, ino: info.ino });
 }
 
-/** Captures the options once; the directory must stay this one. */
+// True for a free name. Its parent must be an existing directory with a canonical path.
+function isMissing(directory: string): boolean {
+	const parent = path.dirname(directory);
+	if (
+		path.join(parent, path.basename(directory)) !== directory ||
+		!fs.lstatSync(parent).isDirectory() ||
+		fs.realpathSync.native(parent) !== parent
+	)
+		throw new Error();
+	return !fs.lstatSync(directory, { throwIfNoEntry: false });
+}
+
+// Without an identity, directoryExists() refuses whatever has the name.
+function usableDirectory(directory: string): Identity | undefined {
+	if (isMissing(directory)) return undefined;
+	try {
+		return privateDirectory(directory);
+	} catch {
+		return undefined;
+	}
+}
+
+/** Captures the options once; the directory must stay this one, or missing until a snapshot. */
 export function snapshotSettings(options: unknown): SnapshotSettings {
 	try {
 		if (options === null || typeof options !== "object" || types.isProxy(options))
 			throw new Error();
-		const { directory, clock } = options as { directory: unknown; clock: unknown };
+		const { directory, create, clock } = options as {
+			directory: unknown;
+			create: unknown;
+			clock: unknown;
+		};
 		if (typeof directory !== "string" || !path.isAbsolute(directory)) throw new Error();
 		if (clock === null || typeof clock !== "object" || types.isProxy(clock)) throw new Error();
 		const wallMs: unknown = (clock as { wallMs?: unknown }).wallMs;
 		if (typeof wallMs !== "function" || types.isProxy(wallMs)) throw new Error();
-		const identity = privateDirectory(directory);
-		return Object.freeze({ directory, identity, wallMs: () => Reflect.apply(wallMs, clock, []) });
+		const identity = create === true ? usableDirectory(directory) : privateDirectory(directory);
+		return Object.seal({ directory, identity, wallMs: () => Reflect.apply(wallMs, clock, []) });
 	} catch {
 		throw new SnapshotError("options");
 	}
 }
 
-function assertDirectory(settings: SnapshotSettings): void {
+/** False while the directory is still to be made; an unusable or later one is refused. */
+function directoryExists(settings: SnapshotSettings): boolean {
 	try {
-		const current = privateDirectory(settings.directory);
-		if (current.dev !== settings.identity.dev || current.ino !== settings.identity.ino)
+		const { directory, identity } = settings;
+		if (!identity && isMissing(directory)) return false;
+		const current = privateDirectory(directory);
+		if (!identity || current.dev !== identity.dev || current.ino !== identity.ino)
 			throw new Error();
+		return true;
+	} catch {
+		throw new SnapshotError("directory");
+	}
+}
+
+function makeDirectory(settings: SnapshotSettings): void {
+	try {
+		fs.mkdirSync(settings.directory, { mode: 0o700 });
+		const made = privateDirectory(settings.directory);
+		flushDirectory(path.dirname(settings.directory));
+		settings.identity = made;
 	} catch {
 		throw new SnapshotError("directory");
 	}
@@ -154,14 +202,15 @@ function removeCreated(filename: string, created: Identity): void {
 /**
  * A byte copy of the store's file, with its key and salt, after a TRUNCATE checkpoint moved every
  * -wal frame into it. It is flushed and compared with the file before migrate() writes anything.
+ * The returned function removes this copy again, if it is still the same file.
  */
 export function takePreMigrationSnapshot(
 	db: SqliteDatabase,
 	namespace: string,
 	settings: SnapshotSettings,
-): void {
+): () => void {
 	if (!NAMESPACE.test(namespace)) throw new SnapshotError("options");
-	assertDirectory(settings);
+	const exists = directoryExists(settings);
 	try {
 		const [result] = db.pragma("wal_checkpoint(TRUNCATE)") as { busy: number }[];
 		if (result?.busy !== 0) throw new Error();
@@ -169,6 +218,7 @@ export function takePreMigrationSnapshot(
 		throw new SnapshotError("busy");
 	}
 	const now = wallTime(settings);
+	if (!exists) makeDirectory(settings);
 	const source = db.name;
 	const target = path.join(
 		settings.directory,
@@ -179,9 +229,14 @@ export function takePreMigrationSnapshot(
 	try {
 		const before = regularFile(source);
 		if (walSize(source) !== 0n) throw new Error();
-		// COPYFILE_EXCL never replaces a file; on POSIX the copy keeps the source's 0600 mode.
+		// On POSIX, this copy and digest() each close a descriptor of the open database, which drops
+		// SQLite's own locks on it. That is safe only because `run/hub.lock` keeps every other hub out
+		// and nothing in this one opens the file a second time.
+		// COPYFILE_EXCL never replaces a file. On POSIX the copy takes over the source's mode, and a
+		// database put back from an archive can be 0644.
 		fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
 		created = regularFile(target);
+		if (process.platform !== "win32") fs.chmodSync(target, 0o600);
 		code = "flush";
 		flushFile(target);
 		code = "verify";
@@ -205,6 +260,8 @@ export function takePreMigrationSnapshot(
 			throw new Error();
 		code = "flush";
 		flushDirectory(settings.directory);
+		const taken = created;
+		return () => removeCreated(target, taken);
 	} catch {
 		if (created) removeCreated(target, created);
 		throw new SnapshotError(code);
@@ -219,7 +276,7 @@ function snapshotTime(name: string): number | undefined {
 
 // Only regular files with one link and an exact snapshot name; anything else stays.
 function removeSnapshotFiles(settings: SnapshotSettings, due: (time: number) => boolean): number {
-	assertDirectory(settings);
+	if (!directoryExists(settings)) return 0;
 	let names: string[];
 	try {
 		names = fs.readdirSync(settings.directory);

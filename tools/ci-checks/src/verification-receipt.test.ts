@@ -703,6 +703,26 @@ describe("selected three-platform native transport receipts", () => {
 			expect(receipt.problems).toContain(`${name}: missing native transport completion`);
 		}
 	});
+	it.each([
+		["success", "| windows | yes | not reported | not reported |"],
+		["failure", "| windows | yes | not reported | not reported |"],
+		["cancelled", "| windows | yes | not reported | not reported |"],
+		["skipped", "| windows | yes | not executed | not run |"],
+	] as const)("distinguishes absent native evidence when the job result is %s", (result, row) => {
+		const jobs = nativeNeeds();
+		jobs.windows = { result, outputs: {} };
+		const receipt = buildReceipt(input({}, jobs));
+
+		expect(receipt.passed).toBe(false);
+		expect(renderSummary(receipt)).toContain(row);
+	});
+	it("expects no native completion from a failed job that had none to run", () => {
+		const jobs = needs();
+		jobs.full = { result: "failure", outputs: {} };
+		expect(renderSummary(buildReceipt(input({}, jobs)))).toContain(
+			"| full | no | not executed | not reported |",
+		);
+	});
 	it.each(nativeNames)(
 		"does not count ordinary success as selected native %s completion",
 		(name) => {

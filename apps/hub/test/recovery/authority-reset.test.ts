@@ -32,6 +32,8 @@ import {
 	READ_ONLY_ACCOUNT,
 	requiredAuthorityResetBinding,
 	SCHEDULED_PROPOSAL,
+	SENT_GMAIL_OUTBOX,
+	SENT_GMAIL_RECEIPT,
 	VOIDED_STORED_APPROVAL,
 } from "./authority-reset-fixture.ts";
 
@@ -686,10 +688,23 @@ describe("prepared native backup authority reset", () => {
 			expect(state.pinDigest === before.pinDigest).toBe(false);
 			expect(state.identityDigest).toBe(before.identityDigest);
 			expect(state.devices).toEqual(before.devices);
+			expect(state.devices.map((row) => row.key_class)).toEqual(["dev", "dev"]);
 			expect(state.devices.every((row) => row.confirmed_epoch !== state.epoch)).toBe(true);
 			expect(state.auditSequence).toBeGreaterThan(before.auditSequence);
 			expect((await fixture.readCopy(OLD_PIN)).pinAccepted).toBe(false);
 			expect(await fs.readdir(fixture.destination)).toEqual(destinationNames);
+		}),
+	);
+
+	it(
+		"resets the backup of a hub that was never restored, at epoch 0",
+		retained(async () => {
+			const { fixture, token } = await prepared(false, false, false, { epoch: 0 });
+			expect(fixture.before!.epoch).toBe(0);
+			await fixture.track(api.resetNativeBackupAuthority(token, NEW_PIN));
+			const { state, pinAccepted } = await fixture.readCopy(NEW_PIN);
+			expect(pinAccepted).toBe(true);
+			expect(state).toMatchObject({ epoch: 1, bootstrap: 0, owner: OWNER });
 		}),
 	);
 
@@ -1401,6 +1416,58 @@ describe("prepared native backup authority reset", () => {
 	);
 
 	it(
+		"keeps an archived sent Gmail attempt with its receipt through the authority write",
+		retained(async () => {
+			const { fixture, token } = await prepared(true, true, true, { sentGmailReceipt: true });
+			const before = fixture.before!;
+			const sent = before.sendAttempts.find((row) => row.outbox_id === SENT_GMAIL_OUTBOX);
+			expect(sent?.state).toBe("SENT");
+			expect(before.gmailReceipts).toHaveLength(1);
+			expect(before.gmailReceipts[0]?.attempt_id).toBe(sent?.id);
+			await fixture.track(api.resetNativeBackupAuthority(token, NEW_PIN));
+			const { state, send } = await fixture.readCopy(undefined, SENT_GMAIL_OUTBOX);
+			expect(state.epoch).toBe(before.epoch + 1);
+			expect(state.sendAttempts.find((row) => row.outbox_id === SENT_GMAIL_OUTBOX)).toEqual(sent);
+			expect(state.gmailReceipts).toEqual(before.gmailReceipts);
+			expect(send).toMatchObject({
+				attempt: { id: sent?.id, outboxId: SENT_GMAIL_OUTBOX, state: "SENT" },
+				receipt: SENT_GMAIL_RECEIPT,
+			});
+		}),
+	);
+
+	it(
+		"revokes the archived credential in the same authority write as its tickets",
+		retained(async () => {
+			const { fixture, token } = await prepared(true, true, true);
+			const before = fixture.before!;
+			expect(before.credentials).toHaveLength(1);
+			expect(before.credentials[0]).toMatchObject({
+				owner_id: FULL_CHAT_ACCOUNT,
+				kind: "slack-token",
+				status: "active",
+				generation: 1,
+			});
+			await fixture.track(api.resetNativeBackupAuthority(token, NEW_PIN));
+			const { state } = await fixture.readCopy();
+			expect(state.epoch).toBe(before.epoch + 1);
+			expect(state.credentials).toEqual([
+				{ ...before.credentials[0], status: "revoked", generation: 2, value: null },
+			]);
+			expect(state.auditEvents.filter((row) => row.action === "credential.revoked")).toMatchObject([
+				{
+					actor_kind: "hub",
+					actor_id: null,
+					refs: JSON.stringify({
+						account: FULL_CHAT_ACCOUNT,
+						credential: before.credentials[0]?.id,
+					}),
+				},
+			]);
+		}),
+	);
+
+	it(
 		"rolls restored send-ticket changes back with the whole original authority write",
 		retained(async () => {
 			const { fixture, token } = await prepared(true, true, true);
@@ -1426,6 +1493,7 @@ describe("prepared native backup authority reset", () => {
 					tx.get<{ void_reason: string }>("SELECT void_reason FROM main.approvals WHERE id=?", [
 						LIVE_STORED_APPROVAL,
 					])?.void_reason === "restored" &&
+					tx.get<{ status: string }>("SELECT status FROM main.credentials")?.status === "revoked" &&
 					tx.get<{ epoch: number }>("SELECT epoch FROM main.device_authority WHERE singleton=1")
 						?.epoch ===
 						fixture.before!.epoch + 1;

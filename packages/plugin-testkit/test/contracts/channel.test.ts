@@ -281,6 +281,57 @@ it("requires reconciliation to find the message just sent", async () => {
 	});
 });
 
+it.each([
+	[false, true],
+	[true, false],
+	[undefined, false],
+	[null, false],
+] as const)(
+	"reports fixture reconciliation completeness when more is %s",
+	async (more, complete) => {
+		const attemptAt = 1_800_000_000_000;
+		const upstream = createFake(
+			{
+				fetch: () =>
+					Response.json({
+						messages: [
+							{ id: "msg_000001", author: "me", text: "DYTEST sent", createdAt: attemptAt },
+						],
+						cursor: "next",
+						more,
+					}),
+			},
+			{ host: "hello.draftyak.example" },
+		);
+		const hub = factory.createMockHub({
+			mode: "in-memory",
+			plugin: contractChannel(),
+			upstreams: [upstream],
+		});
+		try {
+			const result = await hub.call("channel_send_reconcile", {
+				attemptAt,
+				target: { kind: "chat", channelId: "conv-1" },
+			});
+			expect(result.structuredContent).toEqual({
+				candidates: [
+					{
+						kind: "chat.message",
+						channelId: "conv-1",
+						ts: "msg_000001",
+						sentAt: attemptAt,
+						author: { kind: "user", id: "me" },
+						text: "DYTEST sent",
+					},
+				],
+				complete,
+			});
+		} finally {
+			await hub.close();
+		}
+	},
+);
+
 it("refuses an undeclared mutation tool", async () => {
 	const plugin = contractChannel({ mutate: async () => ({}) });
 	expect(await checkChannelMutations(options(plugin))).toEqual({

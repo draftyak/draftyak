@@ -1,5 +1,5 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
-import { closeSync, lstatSync, openSync, readSync } from "node:fs";
+import { timingSafeEqual } from "node:crypto";
+import { closeSync, lstatSync, mkdtempSync, openSync, readSync, rmdirSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual, types } from "node:util";
 import Database from "better-sqlite3-multiple-ciphers";
@@ -172,19 +172,30 @@ export function vacuumSourceInto(
 	}
 }
 
-// The holder stays empty; its key and fresh salt pass to the VACUUM INTO output.
+// The holder stays empty; its key and fresh salt pass to the VACUUM INTO output. A name built on
+// the target's could exceed SQLite's path limit where the target's doesn't, so the holder gets a
+// short one in its own folder.
 function vacuumInto(rotation: Rotation, sourceKey: Buffer, targetKey: Buffer): void {
-	const holder = `${rotation.target}.${randomBytes(6).toString("hex")}.keyholder`;
-	reserveExclusiveFile(holder);
+	const { source, target } = rotation;
+	// The target's folder as spelled: path.join would resolve a `..` that follows a symlink.
+	const folder = target.slice(0, target.length - path.basename(target).length);
+	const scratch = mkdtempSync(`${folder}.r`);
+	const holder = `${scratch}${path.sep}d`;
 	let db: SqliteDatabase | undefined;
 	try {
+		reserveExclusiveFile(holder);
 		db = openCopyFile(rotation, holder, targetKey);
-		vacuumSourceInto(db, rotation.source, sourceKey, rotation.target);
+		vacuumSourceInto(db, source, sourceKey, target);
 	} finally {
 		try {
 			db?.close();
 		} finally {
 			removeDatabaseFiles(holder);
+			try {
+				rmdirSync(scratch);
+			} catch {
+				/* Best effort, as for the holder's files. */
+			}
 		}
 	}
 }

@@ -39,6 +39,8 @@ function open(change: (input: DesktopFixture) => void = () => {}): DesktopFixtur
 const button = (name: string): HTMLElement => screen.getByRole("button", { name });
 const disabled = (name: string): string | null => button(name).getAttribute("aria-disabled");
 const region = (): HTMLElement => screen.getByRole("region");
+const utc = (at: number): string =>
+	`${new Date(at).toISOString().slice(0, -1).replace("T", " ")} UTC`;
 const statusLine = (): string => region().querySelector('[role="status"]')?.textContent ?? "";
 async function go(label: string, said: RegExp): Promise<void> {
 	fireEvent.click(button(label));
@@ -275,7 +277,7 @@ describe("devices", () => {
 		expect(fact("Private keys", row(/desktop-2/))).toContain("Test keys");
 		expect(fact("Transport key SHA-256", row(/desktop-2/))).toBe(digest(2));
 		expect(fact("Approval key", row(/desktop-2/))).toBe(device(2).approvalKey);
-		expect(fact("Paired", row(/desktop-2/))).toBe(new Date(device(2).pairedAt).toISOString());
+		expect(fact("Paired", row(/desktop-2/))).toBe(utc(device(2).pairedAt));
 		expect(row("dytest-new-laptop").textContent).toContain("Not confirmed yet.");
 		expect(fact("May do now", row("dytest-new-laptop"))).toBe("Nothing");
 		expect(fact("Private keys", row("dytest-new-laptop"))).toBe("Not reported");
@@ -583,10 +585,10 @@ describe("audit log", () => {
 			.getAllByRole("cell")
 			.map((each) => each.textContent?.trim());
 		expect(cells).toEqual([
-			new Date(auditEvent(9).at).toISOString(),
+			utc(auditEvent(9).at),
 			`Automation ${id(7)}`,
 			`device ${id(2)}outbox ${id(3)}`,
-			new Date(auditEvent(8).at).toISOString(),
+			utc(auditEvent(8).at),
 			"Hub",
 			"",
 		]);

@@ -13,10 +13,12 @@ export {
 export {
 	closeFailedNativeDeviceContext,
 	type NativeDeviceApiConfig,
+	type NativeDeviceApiContext,
 	type NativeDeviceContext,
 	NativeDeviceContextError,
 	type NativeDeviceContextErrorCode,
 	type NativeDeviceEndpoint,
+	type NativeDeviceMountedRegistration,
 	openNativeDeviceApi,
 	openNativeDeviceContext,
 } from "./api/device/context.ts";
@@ -371,6 +373,7 @@ export {
 	providerConsentPinScope,
 	providerRouteNeedsConsent,
 } from "./policy/consent.ts";
+export { installNativeBackup } from "./recovery/backup-install.ts";
 export {
 	closeNativeBackupPreparation,
 	type NativeBackupPreparation,

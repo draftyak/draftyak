@@ -177,6 +177,33 @@ describe("settings AppController with the actual settings child", () => {
 		expect(input.puts).toHaveLength(1);
 	});
 
+	it("keeps identical observers independently subscribed across navigation and close", async () => {
+		const input = makeFixture();
+		const started = input.controller.start();
+		await checkpoint();
+		input.gets[0]?.result.resolve(value());
+		await started;
+
+		const observed: View[] = [];
+		const notify = () => {
+			observed.push(input.controller.getSnapshot().view);
+		};
+		const unsubscribeFirst = input.controller.subscribe(notify);
+		const unsubscribeSecond = input.controller.subscribe(notify);
+
+		input.controller.navigate("review");
+		expect(observed).toEqual(["review", "review"]);
+		unsubscribeFirst();
+		unsubscribeFirst();
+		input.controller.navigate("inbox");
+		expect(observed).toEqual(["review", "review", "inbox"]);
+
+		await input.controller.close();
+		input.controller.navigate("settings");
+		expect(observed).toEqual(["review", "review", "inbox"]);
+		unsubscribeSecond();
+	});
+
 	it("retry initializes once and only explicit selected-settings retry performs another GET", async () => {
 		const input = makeFixture();
 		input.controller.retry();

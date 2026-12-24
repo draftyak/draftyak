@@ -13,6 +13,14 @@ let f: Awaited<ReturnType<typeof fixture>>;
 let audit: AuditChain;
 let pins: PinService;
 let wall: number;
+let mono: number;
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+// Time that really passes moves both clocks; a changed computer clock moves only `wall`.
+const elapse = (ms: number) => {
+	wall += ms;
+	mono += ms;
+};
 const user = newId(1);
 const pinRow = () =>
 	f.store.read((db) =>
@@ -26,9 +34,44 @@ const auditActions = () =>
 		.jsonl.trim()
 		.split("\n")
 		.map((line) => JSON.parse(line).action);
+const lockOut = async (service: PinService = pins, target = user) => {
+	for (let count = 0; count < 4; count++)
+		await expect(service.verify(target, "999999", "approval:n1")).rejects.toThrow("PIN_INVALID");
+	await expect(service.verify(target, "999999", "approval:n1")).rejects.toThrow("PIN_LOCKED");
+};
+const expectHeldFor = async (ms: number) => {
+	await expect(pins.verify(user, "738294", "approval:n1")).rejects.toThrow("PIN_LOCKED");
+	elapse(ms - 1);
+	await expect(pins.verify(user, "738294", "approval:n1")).rejects.toThrow("PIN_LOCKED");
+	elapse(1);
+	pins.discard(await pins.verify(user, "738294", "approval:n1"));
+	expect(pinRow()).toEqual({ failures: 0, locked_until: 0 });
+};
+// A restart loses the service's memory and starts the monotonic clock again.
+const restart = () => {
+	pins.lock();
+	mono = 0;
+	pins = new PinService(f.store, audit, { wallMs: () => wall });
+};
+const withOtherConnection = async (run: (other: PinService) => Promise<void>) => {
+	const otherStore = new HubStore({ filename: f.filename, masterKey: f.key, nativeBinding });
+	const key = f.key.derive("audit");
+	const otherAudit = new AuditChain(key);
+	key.fill(0);
+	const otherPins = new PinService(otherStore, otherAudit, { wallMs: () => wall });
+	try {
+		await run(otherPins);
+	} finally {
+		otherPins.lock();
+		otherAudit.destroy();
+		otherStore.close();
+	}
+};
 beforeEach(async () => {
 	f = await fixture();
 	wall = 1_800_000_000_000;
+	mono = 1_000;
+	vi.spyOn(performance, "now").mockImplementation(() => mono);
 	const clock: PinWallClock = { wallMs: () => wall };
 	const subkey = f.key.derive("audit");
 	audit = new AuditChain(subkey);
@@ -113,7 +156,7 @@ it("counts concurrent failures without lost updates and locks for fifteen minute
 	).toBe(4);
 	await expect(pins.verify(user, "999999", "approval:n1")).rejects.toThrow("PIN_LOCKED");
 	await expect(pins.verify(user, "738294", "approval:n1")).rejects.toThrow("PIN_LOCKED");
-	wall += 900_001;
+	elapse(900_001);
 	const proof = await pins.verify(user, "738294", "approval:n1");
 	f.store.write((tx) => pins.consume(tx, proof, user, "approval:n1"));
 	expect(
@@ -478,9 +521,9 @@ it("accounts for concurrent failed PINs across two genuine encrypted connections
 			),
 		);
 		expect(row).toEqual({ failures: 5, locked_until: wall + 900_000 });
-		wall += 899_999;
+		elapse(899_999);
 		await expect(pins.verify(user, "738294", "approval:n1")).rejects.toThrow("PIN_LOCKED");
-		wall++;
+		elapse(1);
 		const proof = await otherPins.verify(user, "738294", "approval:n1");
 		otherStore.write((tx) => otherPins.consume(tx, proof, user, "approval:n1"));
 		expect(
@@ -696,7 +739,7 @@ it("replaces native failures with fixed PIN errors and rolls back unsuccessful a
 		await expect(pins.verify(user, "999999", "approval:n1")).rejects.toThrow("PIN_INVALID");
 	await expect(pins.verify(user, "999999", "approval:n1")).rejects.toThrow("PIN_LOCKED");
 	await expect(pins.verify(user, "738294", "approval:n1")).rejects.toThrow("PIN_LOCKED");
-	wall += 900_001;
+	elapse(900_001);
 	const pending = pins.verify(user, "738294", "approval:n1");
 	f.store.close();
 	await expect(pending).rejects.toMatchObject(refused);
@@ -721,7 +764,7 @@ it("counts a failure that could not be recorded once recording recovers", async 
 	f.store.write((tx) => tx.run("UPDATE main.audit_meta SET audit_tag=?", [head.audit_tag]));
 	await expect(pins.verify(user, "738294", "approval:n1")).rejects.toThrow("PIN_LOCKED");
 	expect(pinRow()).toEqual({ failures: 5, locked_until: wall + 900_000 });
-	wall += 900_001;
+	elapse(900_001);
 	const proof = await pins.verify(user, "738294", "approval:n1");
 	f.store.write((tx) => pins.consume(tx, proof, user, "approval:n1"));
 	expect(pinRow()).toEqual({ failures: 0, locked_until: 0 });
@@ -767,7 +810,7 @@ it("keeps a failure pending through a failed COMMIT until a committed write reco
 	commitFault(false);
 	await expect(pins.verify(user, "738294", "approval:n1")).rejects.toThrow("PIN_LOCKED");
 	expect(pinRow()).toEqual({ failures: 5, locked_until: wall + 900_000 });
-	wall += 900_001;
+	elapse(900_001);
 	const proof = await pins.verify(user, "738294", "approval:n1");
 	f.store.write((tx) => pins.consume(tx, proof, user, "approval:n1"));
 	expect(pinRow()).toEqual({ failures: 0, locked_until: 0 });
@@ -944,7 +987,7 @@ it("keeps a failure pending past a lock set through another connection, then rec
 		otherAudit.destroy();
 		otherStore.close();
 	}
-	wall += 900_001;
+	elapse(900_001);
 	pins.discard(await pins.verify(user, "738294", "approval:n1"));
 	pins.discard(await pins.verify(user, "738294", "approval:n1"));
 	expect(pinRow()).toEqual({ failures: 0, locked_until: 0 });
@@ -968,7 +1011,7 @@ it.each([900_000, 900_001])(
 			await expect(pins.verify(user, "999999", "approval:n1")).rejects.toThrow("PIN_INVALID");
 		await expect(pins.verify(user, "999999", "approval:n1")).rejects.toThrow("PIN_LOCKED");
 		expect(pinRow()).toEqual({ failures: 5, locked_until: wall + 900_000 });
-		wall += elapsedMs;
+		elapse(elapsedMs);
 		await expect(pins.verify(user, "999999", "approval:n1")).rejects.toThrow("PIN_INVALID");
 		expect(pinRow()).toEqual({ failures: 1, locked_until: 0 });
 		const proof = await pins.verify(user, "738294", "approval:n1");
@@ -986,6 +1029,151 @@ it.each([900_000, 900_001])(
 		]);
 	},
 );
+
+it.each([
+	["keeps time", 0],
+	["is set an hour forward", HOUR],
+	["is set an hour back", -HOUR],
+	["moves on a day while the computer sleeps and the monotonic clock stands still", DAY],
+])("locks for fifteen minutes of measured time when the wall clock %s", async (_, change) => {
+	await lockOut();
+	expect(pinRow()).toEqual({ failures: 5, locked_until: wall + 900_000 });
+	elapse(300_000);
+	wall += change;
+	await expectHeldFor(600_000);
+	expect(auditActions()).toEqual([
+		"pin.initialized",
+		"pin.failed",
+		"pin.failed",
+		"pin.failed",
+		"pin.failed",
+		"pin.locked",
+		"pin.verified",
+	]);
+});
+
+it.each([
+	["kept time", 0, 600_000],
+	["was fast by a year when the lock was set and is now right", -365 * DAY, 900_000],
+])(
+	"after a restart holds a lock for the time its deadline leaves, at most fifteen minutes, when the wall clock %s",
+	async (_, change, remaining) => {
+		await lockOut();
+		elapse(300_000);
+		wall += change;
+		restart();
+		// The time runs from the start of the service, not from the first PIN after it.
+		elapse(300_000);
+		await expectHeldFor(remaining - 300_000);
+	},
+);
+
+it("does not hold a lock whose deadline passed before a restart, whether the hub was closed or the wall clock was changed", async () => {
+	await lockOut();
+	wall += DAY;
+	restart();
+	pins.discard(await pins.verify(user, "738294", "approval:n1"));
+	expect(pinRow()).toEqual({ failures: 0, locked_until: 0 });
+});
+
+it("times each user's own lock from the restart, even if the wall clock changes before the first PIN", async () => {
+	const second = newId(2);
+	f.store.write((tx) => tx.run("INSERT INTO main.users VALUES(?,?)", [second, wall]));
+	await pins.initialize(second, "492738");
+	await lockOut();
+	elapse(300_000);
+	await lockOut(pins, second);
+	restart();
+	// Ten minutes are left on the first lock and fifteen on the second.
+	wall += DAY;
+	elapse(599_999);
+	await expect(pins.verify(user, "738294", "approval:n1")).rejects.toThrow("PIN_LOCKED");
+	await expect(pins.verify(second, "492738", "approval:n1")).rejects.toThrow("PIN_LOCKED");
+	elapse(1);
+	pins.discard(await pins.verify(user, "738294", "approval:n1"));
+	elapse(299_999);
+	await expect(pins.verify(second, "492738", "approval:n1")).rejects.toThrow("PIN_LOCKED");
+	elapse(1);
+	pins.discard(await pins.verify(second, "492738", "approval:n1"));
+});
+
+it("holds another connection's lock for the time its deadline leaves, whatever the wall clock shows later", async () => {
+	await withOtherConnection(async (other) => {
+		await lockOut(other);
+		elapse(300_000);
+		await expect(pins.verify(user, "738294", "approval:n1")).rejects.toThrow("PIN_LOCKED");
+		wall += DAY;
+		await expectHeldFor(600_000);
+	});
+});
+
+it("holds another connection's new lock after this service's own lock has ended", async () => {
+	await withOtherConnection(async (other) => {
+		await lockOut();
+		await expect(other.verify(user, "738294", "approval:n1")).rejects.toThrow("PIN_LOCKED");
+		elapse(900_000);
+		other.discard(await other.verify(user, "738294", "approval:n1"));
+		await lockOut(other);
+		await expectHeldFor(900_000);
+	});
+});
+
+it("holds another connection's new lock even if a changed clock gives it the ended lock's deadline", async () => {
+	const start = wall;
+	await lockOut();
+	elapse(900_000);
+	pins.discard(await pins.verify(user, "738294", "approval:n1"));
+	wall = start;
+	await withOtherConnection(async (other) => {
+		await lockOut(other);
+		await expectHeldFor(900_000);
+	});
+});
+
+it("remembers no lock from a write whose audit append failed", async () => {
+	const subkey = f.key.derive("audit");
+	const destroyed = new AuditChain(subkey);
+	subkey.fill(0);
+	destroyed.destroy();
+	const failing = new PinService(f.store, destroyed, { wallMs: () => wall });
+	try {
+		for (let count = 0; count < 4; count++)
+			await expect(pins.verify(user, "999999", "approval:n1")).rejects.toThrow("PIN_INVALID");
+		await expect(failing.verify(user, "999999", "approval:n1")).rejects.toThrow("PIN_REQUIRED");
+		expect(pinRow()).toEqual({ failures: 4, locked_until: 0 });
+		// Set back a minute in the meantime, the wall clock gives the real lock the same deadline.
+		mono += 60_000;
+		await expect(pins.verify(user, "999999", "approval:n1")).rejects.toThrow("PIN_LOCKED");
+		mono += 840_000;
+		await expect(failing.verify(user, "738294", "approval:n1")).rejects.toThrow("PIN_LOCKED");
+	} finally {
+		failing.lock();
+	}
+});
+
+it("refuses an outstanding proof once its PIN locks, even if the wall clock was slow at the lock", async () => {
+	const proof = await pins.verify(user, "738294", "approval:n1");
+	await withOtherConnection(async (other) => {
+		wall -= HOUR;
+		await lockOut(other);
+		wall += HOUR + 1_000;
+	});
+	expect(() => f.store.write((tx) => pins.consume(tx, proof, user, "approval:n1"))).toThrow(
+		"PIN_CHANGED",
+	);
+});
+
+it("refuses every PIN, and a new service over a stored lock, while the monotonic clock is unusable", async () => {
+	await lockOut();
+	const measured = mono;
+	for (const sample of [NaN, -1, Infinity]) {
+		mono = sample;
+		await expect(pins.verify(user, "738294", "approval:n1")).rejects.toThrow("PIN_REQUIRED");
+		expect(() => new PinService(f.store, audit, { wallMs: () => wall })).toThrow("PIN_REQUIRED");
+	}
+	mono = measured;
+	await expectHeldFor(900_000);
+});
 
 it("writes complete merged ID-only AuditEvent records for PIN state changes", async () => {
 	await expect(pins.verify(user, "999999", "approval:n1")).rejects.toThrow("PIN_INVALID");

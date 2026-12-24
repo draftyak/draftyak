@@ -83,6 +83,7 @@ export class EvidenceProvenance {
 			status = null;
 		}
 		if (unchanged.length !== this.outputs.size) return true;
+		if (unchanged.some(([file, stamp]) => outputStamp(file) !== stamp)) return true;
 		return status?.code === 0 ? status.stdout.trim() !== "" : null;
 	}
 

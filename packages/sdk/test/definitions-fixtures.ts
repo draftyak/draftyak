@@ -117,16 +117,15 @@ export async function served(
 		await ready.promise;
 		await check(async (method, params = {}) => {
 			const current = ++id;
+			const message = parseJSONRPCMessage({
+				jsonrpc: "2.0",
+				id: current,
+				method,
+				params: { ...params, _meta: { ...metadata, ...(params._meta as object) } },
+			});
 			const reply = Promise.withResolvers<Reply>();
 			pending.set(current, reply);
-			transport.onmessage?.(
-				parseJSONRPCMessage({
-					jsonrpc: "2.0",
-					id: current,
-					method,
-					params: { ...params, _meta: { ...metadata, ...(params._meta as object) } },
-				}),
-			);
+			transport.onmessage?.(message);
 			let timer: ReturnType<typeof setTimeout> | undefined;
 			try {
 				return await Promise.race([

@@ -5,6 +5,7 @@ const RESERVED = new Set([1455, 9229, 47613, 47614, 47615]);
 
 // Distinct OS-assigned ports, all held until every one is known, then released for the caller.
 export async function freePorts(count: number, host = "127.0.0.1"): Promise<number[]> {
+	if (!Number.isSafeInteger(count) || count < 0) throw new RangeError(`bad port count: ${count}`);
 	const servers: Server[] = [];
 	const ports: number[] = [];
 	try {

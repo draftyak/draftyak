@@ -73,7 +73,9 @@ export function modernRequest(
 		[CLIENT_INFO_META_KEY]: { name: "plugin-testkit", version: "0.0.0" },
 		...(params._meta as Record<string, unknown> | undefined),
 	};
-	const headers = Object.entries({
+	const overrides = Object.entries(options.headers ?? {});
+	const overridden = new Set(overrides.map(([name]) => name.toLowerCase()));
+	const defaults = Object.entries({
 		host: "127.0.0.1",
 		"content-type": "application/json",
 		accept: "application/json, text/event-stream",
@@ -82,8 +84,10 @@ export function modernRequest(
 		...(method === "tools/call" && typeof params.name === "string"
 			? { "mcp-name": headerValue(params.name) }
 			: {}),
-		...options.headers,
-	}).filter((entry): entry is [string, string] => entry[1] !== undefined);
+	}).filter(([name]) => !overridden.has(name));
+	const headers = [...defaults, ...overrides].filter(
+		(entry): entry is [string, string] => entry[1] !== undefined,
+	);
 	return new Request("http://127.0.0.1/mcp", {
 		method: "POST",
 		headers,

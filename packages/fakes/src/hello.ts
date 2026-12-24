@@ -45,8 +45,8 @@ export interface HelloFake extends Fake {
 /** A fake chat service: conversations, paged messages and an idempotent send. */
 export function createHelloFake(options: HelloFakeOptions = {}): HelloFake {
 	const { cursorTtlMs = 3_600_000 } = options;
-	if (!(cursorTtlMs >= 0)) {
-		throw new RangeError(`cursorTtlMs must be milliseconds from 0: ${cursorTtlMs}`);
+	if (typeof cursorTtlMs !== "number" || !(cursorTtlMs >= 0)) {
+		throw new RangeError(`cursorTtlMs must be a number of milliseconds from 0: ${cursorTtlMs}`);
 	}
 	const faults = createFaults({ clock: options.clock });
 	const state = createHelloState({

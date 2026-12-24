@@ -286,6 +286,24 @@ describe("scheduled sends snapshot", () => {
 		expect(inspect.mock.calls).toEqual([[{ outboxId: selected.id, draftId: selected.draftId }]]);
 	});
 
+	it("describes each inspect button with its own outbox ID", () => {
+		const entries = [item(1), item(2), item(3, { accountId: ACCOUNT_B })];
+		const inspect = vi.fn();
+		render(createElement(ScheduledView, props({ items: entries, onInspect: inspect })));
+
+		for (const entry of entries) {
+			const button = screen.getByRole("button", {
+				name: "Inspect scheduled send",
+				description: entry.id,
+			});
+			expect(rowFor(entry.id).contains(button)).toBe(true);
+			fireEvent.click(button);
+		}
+		expect(inspect.mock.calls).toEqual(
+			entries.map((entry) => [{ outboxId: entry.id, draftId: entry.draftId }]),
+		);
+	});
+
 	it("escapes hostile account aliases and does not render private snapshot hashes", () => {
 		const hostile = "DYTEST <img src=x onerror=alert(1)> <script>throw 1</script>";
 		const selected = item(1);

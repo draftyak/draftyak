@@ -12,7 +12,7 @@ export function planChanges(adr: Adr): string {
 	const end = lines.findIndex((line) => !line.code && line.text.startsWith("#"));
 	const items: string[] = [];
 	for (const { text } of end === -1 ? lines : lines.slice(0, end)) {
-		const item = /^\s*(?:[-*+]|\d+\.)\s+(.*)$/.exec(text);
+		const item = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/.exec(text);
 		if (item || items.length === 0) items.push((item?.[1] ?? text).trim());
 		else items.push(`${items.pop()} ${text.trim()}`);
 	}

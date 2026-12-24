@@ -62,6 +62,7 @@ export function loadBinding(nativeBinding: unknown): string {
 }
 
 // The lock file is empty and has one name: never a link, a folder or another file under a new name.
+// On POSIX the same user can swap it while the lock is taken; that user already owns the data.
 function lockFile(file: string): BigIntStats {
 	const stat = lstatSync(file, { bigint: true });
 	if (!stat.isFile() || stat.nlink !== 1n || stat.size !== 0n) throw new Error("Lock file refused");
