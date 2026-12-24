@@ -224,6 +224,7 @@ it.each(compiledSessionModes)(
 				["sync/migrations/0006_metadata_receipt.sql", "sync/migrations/0006_metadata_receipt.sql"],
 				["sync/migrations/0007_keep_parsed.sql", "sync/migrations/0007_keep_parsed.sql"],
 				["sync/migrations/0008_message_tokens.sql", "sync/migrations/0008_message_tokens.sql"],
+				["sync/migrations/0009_removed_texts.sql", "sync/migrations/0009_removed_texts.sql"],
 				["sync/raw-migrations/0001_raw.sql", "sync/raw-migrations/0001_raw.sql"],
 				[
 					"sync/raw-migrations/0002_account_purge.sql",
@@ -266,7 +267,7 @@ it.each(compiledSessionModes)(
 				ok: true,
 				mode,
 				schemas: 25,
-				businessTables: 59,
+				businessTables: 60,
 				bookkeepingTables: 50,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,

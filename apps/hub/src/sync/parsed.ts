@@ -19,6 +19,7 @@ import {
 	type RawContentSlice,
 } from "./raw-store.ts";
 import { messageMetadataDigest, readMetadataReceipt } from "./receipt.ts";
+import { clearRemovedTexts } from "./removed-texts.ts";
 
 export const MAX_PARSED_JSON_BYTES = 4_194_304;
 export const MAX_PARSED_ACCOUNT_BYTES = 67_108_864;
@@ -88,6 +89,9 @@ const original = Object.freeze({
 	complete: JobQueue.prototype.complete,
 	fail: JobQueue.prototype.fail,
 });
+/** Never one that a deleted text still has in the search index. */
+const NEXT_SEQ =
+	"coalesce((SELECT seq FROM main.content_parsed_texts ORDER BY seq DESC LIMIT 1),0)+1";
 const JOB_FIELDS = [
 	"id",
 	"accountId",
@@ -683,8 +687,8 @@ export class NativeParsedStore {
 				];
 				if (
 					sql.run(
-						`INSERT INTO main.content_parsed_messages(message_id,account_id,generation,user_id,plugin_instance_id,mode,provider_id,thread_id,account_digest,metadata_digest,source_cursor,source_revision,raw_ref,raw_sha256,raw_bytes,parsed_json,parsed_digest,scope_token,cleaned_body,association)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'unverified') ON CONFLICT(message_id) DO UPDATE SET provider_id=excluded.provider_id,thread_id=excluded.thread_id,account_digest=excluded.account_digest,metadata_digest=excluded.metadata_digest,source_cursor=excluded.source_cursor,source_revision=excluded.source_revision,raw_ref=excluded.raw_ref,raw_sha256=excluded.raw_sha256,raw_bytes=excluded.raw_bytes,parsed_json=excluded.parsed_json,parsed_digest=excluded.parsed_digest,scope_token=excluded.scope_token,cleaned_body=excluded.cleaned_body,association='unverified',digest_labels=NULL
+						`INSERT INTO main.content_parsed_messages(seq,message_id,account_id,generation,user_id,plugin_instance_id,mode,provider_id,thread_id,account_digest,metadata_digest,source_cursor,source_revision,raw_ref,raw_sha256,raw_bytes,parsed_json,parsed_digest,scope_token,cleaned_body,association)
+ VALUES(${NEXT_SEQ},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'unverified') ON CONFLICT(message_id) DO UPDATE SET provider_id=excluded.provider_id,thread_id=excluded.thread_id,account_digest=excluded.account_digest,metadata_digest=excluded.metadata_digest,source_cursor=excluded.source_cursor,source_revision=excluded.source_revision,raw_ref=excluded.raw_ref,raw_sha256=excluded.raw_sha256,raw_bytes=excluded.raw_bytes,parsed_json=excluded.parsed_json,parsed_digest=excluded.parsed_digest,scope_token=excluded.scope_token,cleaned_body=excluded.cleaned_body,association='unverified',digest_labels=NULL
  WHERE account_id=excluded.account_id AND generation=excluded.generation AND user_id=excluded.user_id AND plugin_instance_id=excluded.plugin_instance_id AND mode=excluded.mode`,
 						params,
 					).changes !== 1 ||
@@ -1031,6 +1035,7 @@ export class NativeParsedStore {
 						[row.messageId, account.accountId, account.generation, context.ownerId],
 					).changes;
 			}
+			clearRemovedTexts(sql);
 			return Object.freeze({
 				deleted,
 				nextId: page.length ? (page[page.length - 1]?.messageId ?? null) : null,
