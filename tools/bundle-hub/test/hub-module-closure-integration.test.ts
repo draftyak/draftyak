@@ -14,6 +14,7 @@ import { type BundleSpec, bundle, NATIVE_REQUIRED } from "../src/bundle.ts";
 import { HUB_MIGRATION_FILES } from "../src/hub-migrations.ts";
 import { HubModuleClosureError } from "../src/hub-module-closure.ts";
 import type { FileRecord } from "../src/inventory.ts";
+import { pilotPluginFixture } from "./helpers/pilot-plugins-fixture.ts";
 
 function unexpectedRefusal(failure: unknown): string | undefined {
 	if (failure instanceof HubModuleClosureError) return undefined;
@@ -58,7 +59,7 @@ it("refuses a missing relative Hub chunk before Node verification and removes pr
 		};
 		put("hub.mjs", 'import "./chunk.mjs";');
 		put("spa/index.html", "<!doctype html><title>DYTEST synthetic staging input</title>");
-		put("plugins/fixture.txt", "DYTEST synthetic plugin input\n");
+		for (const [file, text] of Object.entries(pilotPluginFixture())) put(file, text);
 		for (const file of HUB_MIGRATION_FILES) put(file, "-- DYTEST synthetic migration input\n");
 		writeFileSync(path.join(nodeRoot, "SHASUMS256.txt"), "DYTEST signature sentinel input\n");
 		writeFileSync(path.join(nodeRoot, "SHASUMS256.txt.sig"), "DYTEST synthetic signature\n");

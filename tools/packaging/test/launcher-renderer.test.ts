@@ -7,7 +7,7 @@ import { CLI_PAYLOAD } from "@draftyak/cli/payload-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as readers from "../../bundle-hub/src/inventory.ts";
 import { canonicalLauncher } from "../../bundle-hub/src/launcher.ts";
-import { removeFixture } from "./temp.ts";
+import { removeFixtures } from "./temp.ts";
 
 const policyFile = path.resolve(import.meta.dirname, "../../fetch-node/versions.json");
 const templateFile = path.resolve(import.meta.dirname, "../templates/draftyak.mjs");
@@ -22,7 +22,7 @@ const replaced = "DYTEST-renderer-execve";
 
 afterEach(() => {
 	vi.restoreAllMocks();
-	for (const dir of temporary.splice(0)) removeFixture(dir, parent, "draftyak-renderer-");
+	removeFixtures(temporary.splice(0), parent, "draftyak-renderer-");
 });
 
 function run(bytes: Buffer, version?: string, protectedAlready = true, platform = "win32") {

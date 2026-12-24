@@ -41,9 +41,11 @@ import {
 } from "../src/inventory.ts";
 import { canonicalLauncher } from "../src/launcher.ts";
 import { hubMigrationFixture } from "./helpers/hub-migrations-fixture.ts";
+import { pilotPluginFixture } from "./helpers/pilot-plugins-fixture.ts";
 
 const packageRoot = path.resolve(import.meta.dirname, "..");
 const repo = path.resolve(packageRoot, "../..");
+const bundledNodeVersion = canonicalLauncher().policy.bundled;
 const scratch = mkdtempSync(path.join(import.meta.dirname, ".tmp-bundle-"));
 afterAll(() => {
 	if (path.dirname(scratch) !== import.meta.dirname)
@@ -93,7 +95,7 @@ function fixture(target: BundleSpec["target"] = LINUX_TARGET): Fixture {
 	const root = mkdtempSync(path.join(scratch, "case-"));
 	const hub = payload(path.join(root, "hub-input"), {
 		"hub.mjs": "export const hub = 'fixture-only';\n",
-		"plugins/hello/plugin.mjs": "export default {};\n",
+		...pilotPluginFixture(),
 		...hubMigrationFixture(),
 		"spa/index.html": "<!doctype html><title>Fixture</title>\n",
 	});
@@ -120,7 +122,7 @@ function fixture(target: BundleSpec["target"] = LINUX_TARGET): Fixture {
 	const binary = windows ? "node.exe" : "bin/node";
 	const nodeRoot = path.join(root, "node-input");
 	mkdirSync(nodeRoot);
-	const folder = `node-v${canonicalLauncher().policy.bundled}-${platform}-${arch}`;
+	const folder = `node-v${bundledNodeVersion}-${platform}-${arch}`;
 	const nodeFiles = [
 		{ name: `${folder}/${binary}`, data: nodeFixtureBytes },
 		{ name: `${folder}/LICENSE`, data: "synthetic Node license" },
@@ -225,6 +227,7 @@ describe("bundle-hub candidate staging", () => {
 			expect(manifest.profile).toBe("desktop-snapshot");
 			expect(manifest.target).toEqual(target);
 			expect(manifest.node.binary).toBe(nodeFile);
+			expect(manifest.node.version).toBe(bundledNodeVersion);
 			expect(() => parseSpec({ ...f.spec, profile: undefined }, f.root)).toThrow(
 				"missing built product assets",
 			);
@@ -317,6 +320,7 @@ describe("bundle-hub candidate staging", () => {
 			].join("\n"),
 			"chunks/start.mjs": 'export const readMarker = () => import("./lazy/marker.mjs");\n',
 			"chunks/lazy/marker.mjs": 'export const marker = "staged Hub module loaded";\n',
+			...pilotPluginFixture(),
 			...hubMigrationFixture(),
 			"spa/index.html": "<!doctype html><title>Fixture</title>\n",
 		});
@@ -430,6 +434,25 @@ describe("bundle-hub candidate staging", () => {
 		await expect(bundle(f.spec, f.output, f.deps)).rejects.toThrow("native package sha512");
 		clean(f);
 	});
+	it("refuses same-size migration drift and allows staging after the reviewed bytes return", async () => {
+		const f = fixture();
+		const migration = "credentials/migrations/0002_sealed_credentials.sql";
+		const source = path.join(f.spec.hub.root, migration);
+		const reviewed = readFileSync(source);
+		const drifted = Buffer.from(reviewed);
+		drifted[drifted.length - 1] = 0x20;
+		expect(drifted).not.toEqual(reviewed);
+		writeFileSync(source, drifted);
+
+		await expect(bundle(f.spec, f.output, f.deps)).rejects.toThrow(
+			`inventory mismatch: ${migration}`,
+		);
+		clean(f);
+
+		writeFileSync(source, reviewed);
+		await bundle(f.spec, f.output, f.deps);
+		expect(readFileSync(path.join(f.output, "hub", migration))).toEqual(reviewed);
+	});
 	it.each(['{"type":"commonjs"}', '{"type":"module","imports":{"#outside":"outside"}}'])(
 		"refuses a caller-controlled CLI module boundary %s before publishing",
 		async (metadata) => {
@@ -495,20 +518,13 @@ describe("bundle-hub candidate staging", () => {
 		const linked = fixture();
 		const alias = path.join(linked.root, "linked-input");
 		symlinkSync(linked.spec.hub.root, alias, process.platform === "win32" ? "junction" : "dir");
-		await expect(
-			bundle(
-				{ ...linked.spec, hub: { ...linked.spec.hub, root: alias } },
-				linked.output,
-				linked.deps,
-			),
-		).rejects.toThrow("link");
-		await expect(
-			bundle(
-				{ ...linked.spec, hub: { ...linked.spec.hub, root: path.join(alias, "plugins") } },
-				linked.output,
-				linked.deps,
-			),
-		).rejects.toThrow("link");
+		for (const root of [alias, path.join(alias, "plugins")]) {
+			// Plugin metadata is read before the tree walk, so the reader refuses the link first.
+			await expect(
+				bundle({ ...linked.spec, hub: { ...linked.spec.hub, root } }, linked.output, linked.deps),
+			).rejects.toMatchObject({ name: "BoundedFileError", code: "path" });
+			expect(() => inventoryOf(root)).toThrow("input or output path contains a link");
+		}
 		clean(linked);
 	});
 	it("rejects in-tree payload directory links before traversing a valid target", async () => {
@@ -681,7 +697,7 @@ describe("bundle-hub candidate staging", () => {
 		);
 		expect(
 			JSON.parse(readFileSync(path.join(repo, "tools/fetch-node/versions.json"), "utf8")).bundled,
-		).toBe("26.13.1");
+		).toBe(bundledNodeVersion);
 	});
 
 	it("CLI help works and a missing product spec fails without creating output", () => {

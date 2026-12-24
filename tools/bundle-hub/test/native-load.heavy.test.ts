@@ -4,6 +4,7 @@ import path from "node:path";
 import { expect, it } from "vitest";
 import { NATIVE_INTEGRITY, TARGETS } from "../src/bundle.ts";
 import { digest, regularBytes } from "../src/inventory.ts";
+import { canonicalLauncher } from "../src/launcher.ts";
 import { selectedNativeTarget, stageNativePackage } from "../src/native-payload.ts";
 import { nativeHostInputs } from "./helpers/native-host-inputs.ts";
 
@@ -16,10 +17,12 @@ function cleanup(root: string): void {
 	rmSync(root, { recursive: true, force: true });
 }
 
-it("loads only the staged host prebuild and proves encrypted state on both authenticated Nodes", async () => {
+it("loads only the staged host prebuild and proves encrypted state on every pinned Node", async () => {
 	const inputs = await nativeHostInputs(
 		path.resolve(import.meta.dirname, "../.cache/native-host-inputs"),
 	);
+	const { minimum, bundled } = canonicalLauncher().policy;
+	expect(new Set(inputs.nodes.map((node) => node.version))).toEqual(new Set([minimum, bundled]));
 	const root = mkdtempSync(path.join(import.meta.dirname, ".tmp-native-load-"));
 	try {
 		const bindings = await stageNativePackage(inputs.native, inputs.target, root);

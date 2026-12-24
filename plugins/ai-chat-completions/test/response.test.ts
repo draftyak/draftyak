@@ -72,6 +72,18 @@ describe("bounded DraftOutcome parsing", () => {
 			});
 		},
 	);
+	it.each(["json_schema", "json_object", "ollama"] as const)(
+		"accepts a %s completion for a configured model other than the default",
+		(format) => {
+			const model = "synthetic-other-model:2";
+			const provider = core(format, model);
+			expect(provider.parse({ ...REQUEST, model }, completion(provider))).toMatchObject({
+				kind: "draft",
+				model,
+				fallback: false,
+			});
+		},
+	);
 	it.each(["json_schema", "json_object"] as const)(
 		"rejects two individually valid %s choices",
 		(format) => {

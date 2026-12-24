@@ -5,6 +5,7 @@ import {
 	existsSync,
 	lstatSync,
 	mkdtempSync,
+	readdirSync,
 	realpathSync,
 	rmdirSync,
 	rmSync,
@@ -22,7 +23,7 @@ const temporary = realpathSync.native(tmpdir());
 const prefix = "draftyak-manifest-entry-";
 const fixtures: { root: string; stat: BigIntStats; link: string | undefined }[] = [];
 
-function fixture(): { root: string; linkedEntry: string } {
+function fixture(linked = false): { root: string; entry: string } {
 	const root = realpathSync.native(mkdtempSync(path.join(temporary, prefix)));
 	const record = {
 		root,
@@ -30,11 +31,13 @@ function fixture(): { root: string; linkedEntry: string } {
 		link: undefined as string | undefined,
 	};
 	fixtures.push(record);
+	if (!linked) return { root, entry: source };
+
 	const link = path.join(root, "packaging");
 	symlinkSync(packageRoot, link, process.platform === "win32" ? "junction" : "dir");
 	record.link = link;
 	assert.equal(realpathSync.native(link), packageRoot);
-	return { root, linkedEntry: path.join(link, "src", "manifest.ts") };
+	return { root, entry: path.join(link, "src", "manifest.ts") };
 }
 
 afterEach(() => {
@@ -78,18 +81,24 @@ function run(cwd: string, args: readonly string[]) {
 	return result;
 }
 
+it("keeps the direct entry fixture free of links", () => {
+	const f = fixture();
+	expect(f.entry).toBe(source);
+	expect(readdirSync(f.root)).toEqual([]);
+});
+
 for (const linked of [false, true]) {
 	const name = linked ? "linked" : "direct";
 	it(`runs manifest --help from its ${name} entry`, () => {
-		const f = fixture();
-		const result = run(f.root, [linked ? f.linkedEntry : source, "--help"]);
+		const f = fixture(linked);
+		const result = run(f.root, [f.entry, "--help"]);
 		expect(result.status).toBe(0);
 		expect(result.stdout).toMatch(/^usage: node tools\/packaging\/src\/manifest\.ts /);
 		expect(result.stderr).toBe("");
 	});
 	it(`refuses missing manifest arguments from its ${name} entry`, () => {
-		const f = fixture();
-		const result = run(f.root, [linked ? f.linkedEntry : source]);
+		const f = fixture(linked);
+		const result = run(f.root, [f.entry]);
 		expect(result.status).toBe(2);
 		expect(result.stdout).toBe("");
 		expect(result.stderr).toMatch(/^usage: node tools\/packaging\/src\/manifest\.ts /);

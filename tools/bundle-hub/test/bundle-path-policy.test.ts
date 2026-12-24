@@ -7,6 +7,7 @@ import { type BundleSpec, bundle, NATIVE_REQUIRED, parseSpec } from "../src/bund
 import { main } from "../src/cli.ts";
 import * as inventoryModule from "../src/inventory.ts";
 import { hubMigrationFixture } from "./helpers/hub-migrations-fixture.ts";
+import { pilotPluginFixture } from "./helpers/pilot-plugins-fixture.ts";
 
 const base = path.resolve(import.meta.dirname, "../.cache/bundle-path-policy-input");
 const output = path.join(base, "new-output");
@@ -21,7 +22,7 @@ function spec(): BundleSpec {
 			files: [
 				"hub.mjs",
 				"spa/index.html",
-				"plugins/fixture.mjs",
+				...Object.keys(pilotPluginFixture()),
 				...Object.keys(hubMigrationFixture()),
 			]
 				.sort()

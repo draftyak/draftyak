@@ -9,6 +9,7 @@ export interface Feed {
 }
 
 export function makeFeed(text: string, now: number): Feed {
+	if (typeof text !== "string") throw new TypeError(`the feed must be text, not ${typeof text}`);
 	const body = new TextEncoder().encode(text);
 	const etag = `"${createHash("sha256").update(body).digest("hex").slice(0, 16)}"`;
 	return { body, etag, lastModified: Math.floor(now / 1000) * 1000 };
@@ -17,10 +18,10 @@ export function makeFeed(text: string, now: number): Feed {
 // RFC 9110 §13.1: If-None-Match compares weakly and wins; If-Modified-Since counts only without it.
 export function notModified(feed: Feed, ifNoneMatch?: string, ifModifiedSince?: string): boolean {
 	if (ifNoneMatch !== undefined) {
-		return ifNoneMatch
-			.split(",")
-			.map((tag) => tag.trim())
-			.some((tag) => tag === "*" || tag.replace(/^W\//, "") === feed.etag);
+		if (ifNoneMatch.trim() === "*") return true;
+		// Commas inside quotes belong to the tag: "a,*,b" is one tag.
+		const tags = ifNoneMatch.match(/(?:"[^"]*"|[^",])+/g) ?? [];
+		return tags.some((tag) => tag.trim().replace(/^W\//, "") === feed.etag);
 	}
 	return ifModifiedSince !== undefined && feed.lastModified <= Date.parse(ifModifiedSince);
 }

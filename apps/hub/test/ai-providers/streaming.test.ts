@@ -464,6 +464,35 @@ describe("bounded provider stream component", () => {
 		expect(f.cancel).toHaveBeenCalledTimes(1);
 	});
 
+	it("refuses a failed terminal progress callback and joins the original transport", async () => {
+		const f = transport(false),
+			sink = vi.fn<ProviderStreamSink>(async () => {}),
+			onProgress = vi.fn(async () => {
+				throw new Error("DYTEST private progress callback error");
+			});
+		const result = open(f, sink, { onProgress });
+		await ready(f, result);
+		let settled = false;
+		void result.completion.then(
+			() => {
+				settled = true;
+			},
+			() => {
+				settled = true;
+			},
+		);
+		const terminal = chunk(0, [1], true);
+		const refusal = { code: "PROVIDER_STREAM_REFUSED", message: "Provider stream unavailable" };
+		await expect(f.emit(terminal)).rejects.toMatchObject(refusal);
+		expect(sink.mock.calls.map(([notification]) => notification)).toEqual([terminal]);
+		expect(onProgress).toHaveBeenCalledExactlyOnceWith({ bytes: 1, events: 1 });
+		expect(f.cancel).toHaveBeenCalledTimes(1);
+		expect(settled).toBe(false);
+		f.finish();
+		await expect(result.completion).rejects.toMatchObject(refusal);
+		expect(settled).toBe(true);
+	});
+
 	it("delivers an empty denial terminal when only the separate transport signal is aborted", async () => {
 		const f = transport(),
 			sink = vi.fn<ProviderStreamSink>(async () => {}),

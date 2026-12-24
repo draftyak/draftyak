@@ -21,7 +21,7 @@ function fetchNode(args: string, env: NodeJS.ProcessEnv = process.env) {
 	return spawnSync(process.execPath, argv, { encoding: "utf8", env, timeout });
 }
 
-describe.each(Object.values(versions))("node v%s from nodejs.org", (version) => {
+describe.each([...new Set(Object.values(versions))])("node v%s from nodejs.org", (version) => {
 	it("verifies and runs this host's binary", { timeout }, () => {
 		const result = fetchNode(`--version ${version} --print-path`);
 		expect(result.status, result.stderr).toBe(0);

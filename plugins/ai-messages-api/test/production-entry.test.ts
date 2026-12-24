@@ -10,7 +10,7 @@ import { createPlugin } from "../src/main.ts";
 it("mounts the bundled Messages identity with brokered API-key credentials only", () => {
 	const checked = validateManifest(manifest);
 	expect(checked.ok).toBe(true);
-	expect(manifest.id).toBe("@draftyak/ai-messages-api");
+	expect(manifest.id).toBe("ai-messages-api");
 	expect(manifest.auth).toEqual({ kind: "api-key", scopes: [], requiredGrantedScopes: [] });
 	expect(manifest.credentials).toEqual({ mode: "brokered", urlSecrets: [] });
 	expect(manifest.egress).toEqual({ profile: "messages-api-v1" });
@@ -34,7 +34,7 @@ it("keeps importing the production entry inert with dynamic code and network per
 		"globalThis.fetch = async () => { throw new Error('Unexpected direct request'); };",
 		`const { createPlugin } = await import(${JSON.stringify(entry.href)});`,
 		"assert.equal(process.stdin.listenerCount('data'), 0);",
-		"assert.equal(createPlugin().plugin, '@draftyak/ai-messages-api');",
+		"assert.equal(createPlugin().plugin, 'ai-messages-api');",
 		"process.stdout.write('messages-entry-import-ok');",
 	].join("\n");
 	const child = spawnSync(

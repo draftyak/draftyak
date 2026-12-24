@@ -1,20 +1,24 @@
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { bundle, parseSpec } from "./bundle.ts";
-import { jsonValue, noDotComponents, regularBytes } from "./inventory.ts";
 
 export async function main(argv: readonly string[]): Promise<number> {
 	try {
 		const args = argv[0] === "--" ? argv.slice(1) : argv;
 		const { values } = parseArgs({
 			args: [...args],
-			options: { spec: { type: "string" }, out: { type: "string" }, help: { type: "boolean" } },
+			options: {
+				spec: { type: "string" },
+				out: { type: "string" },
+				help: { type: "boolean", short: "h" },
+			},
 		});
 		if (values.help) {
 			console.log("usage: bundle-hub --spec <reviewed-input.json> --out <new-directory>");
 			return 0;
 		}
 		if (!values.spec || !values.out) throw new Error("--spec and --out are required");
+		const { bundle, parseSpec } = await import("./bundle.ts");
+		const { jsonValue, noDotComponents, regularBytes } = await import("./inventory.ts");
 		noDotComponents(values.spec);
 		noDotComponents(values.out);
 		const specFile = path.resolve(values.spec);

@@ -31,7 +31,13 @@ export async function runDoctor(
 		const { main } = await import("./diagnostics.ts");
 		return await main(argv, writeReport);
 	} catch {
-		process.stderr.write("Doctor runtime policy or implementation is unavailable.\n");
+		try {
+			// A closed pipe reports its error later, as an event.
+			process.stderr.once("error", () => {});
+			process.stderr.write("Doctor runtime policy or implementation is unavailable.\n");
+		} catch {
+			// Keep the failure status even when the diagnostic cannot be written.
+		}
 		return 2;
 	}
 }

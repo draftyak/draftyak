@@ -1,7 +1,9 @@
-import { constants, createHash, X509Certificate } from "node:crypto";
+import { createHash, X509Certificate } from "node:crypto";
 import { createServer, type Server, TLSSocket } from "node:tls";
 import { types } from "node:util";
 import { exportSpki } from "@draftyak/protocol/sign";
+import { type DeviceBind, hostPort, isDeviceBind } from "../identity/device-pairing/addresses.ts";
+import { refuseSessionTickets } from "../identity/device-pairing/session-tickets.ts";
 import { DeviceRegistry, isDeviceRegistry } from "../identity/devices.ts";
 import { HubIdentity } from "../identity/hub-key.ts";
 import { AuthzError } from "./errors.ts";
@@ -10,19 +12,44 @@ import { AuthzError } from "./errors.ts";
 export interface NativeDevicePeer {
 	readonly __nativeDevicePeer: never;
 }
+/** The address one listener holds. */
+export interface NativeListenerAddress {
+	readonly address: string;
+	readonly port: number;
+}
 interface Connection {
 	readonly registry: DeviceRegistry;
 	readonly socket: TLSSocket;
 	readonly spki: string;
+	readonly listener: NativeListenerAddress;
 	active: boolean;
 }
 const peers = new WeakMap<NativeDevicePeer, Connection>();
+const listening = new WeakMap<DeviceRegistry, Set<string>>();
 const tlsKey = HubIdentity.prototype.tlsPrivateKey;
 const socketAddress = TLSSocket.prototype.address;
 const socketCertificate = TLSSocket.prototype.getCertificate;
+const REPLY_GRACE_MS = 1_000;
+const live = new WeakMap<DeviceRegistry, Set<Connection>>();
 const refused = (): never => {
 	throw new AuthzError("PEER_REFUSED");
 };
+
+export type NativeListenFailure = "denied" | "address-missing" | "in-use" | "failed";
+const LISTEN_FAILURES: Readonly<Record<string, NativeListenFailure>> = Object.freeze({
+	EACCES: "denied",
+	EPERM: "denied",
+	EADDRNOTAVAIL: "address-missing",
+	EADDRINUSE: "in-use",
+});
+/** Why the system refused a listener, without its own diagnostic. */
+export class NativeListenError extends AuthzError {
+	readonly failure: NativeListenFailure;
+	constructor(error: NodeJS.ErrnoException) {
+		super("UNAVAILABLE");
+		this.failure = LISTEN_FAILURES[error.code ?? ""] ?? "failed";
+	}
+}
 
 function connection(registry: DeviceRegistry, peer: NativeDevicePeer): Connection {
 	if (typeof peer !== "object" || peer === null || types.isProxy(peer)) return refused();
@@ -55,10 +82,32 @@ export function nativePeerEkm(
 	);
 }
 
+/** Every `host:port` where this registry's devices can connect right now. */
+export function nativeListenerEndpoints(registry: DeviceRegistry): readonly string[] {
+	return [...(listening.get(registry) ?? [])];
+}
+/** The listener this exact live connection arrived at, checked against its own socket. */
+export function nativePeerListener(
+	registry: DeviceRegistry,
+	peer: NativeDevicePeer,
+): NativeListenerAddress {
+	const { listener, socket } = connection(registry, peer);
+	const local = Reflect.apply(socketAddress, socket, []);
+	if (
+		local === null ||
+		typeof local !== "object" ||
+		types.isProxy(local) ||
+		!("address" in local) ||
+		local.address !== listener.address ||
+		!("port" in local) ||
+		local.port !== listener.port
+	)
+		return refused();
+	return listener;
+}
+
 /** Public endpoint DATA from this exact live server connection; no listener or peer is adopted. */
-export interface NativePeerEndpoint {
-	readonly address: "127.0.0.1";
-	readonly port: number;
+export interface NativePeerEndpoint extends NativeListenerAddress {
 	readonly hid: string;
 }
 export function nativePeerEndpoint(
@@ -67,22 +116,7 @@ export function nativePeerEndpoint(
 ): NativePeerEndpoint {
 	try {
 		const bound = connection(registry, peer);
-		const address = Reflect.apply(socketAddress, bound.socket, []);
-		if (
-			address === null ||
-			typeof address !== "object" ||
-			types.isProxy(address) ||
-			!("address" in address) ||
-			address.address !== "127.0.0.1" ||
-			!("family" in address) ||
-			address.family !== "IPv4" ||
-			!("port" in address) ||
-			typeof address.port !== "number" ||
-			!Number.isSafeInteger(address.port) ||
-			address.port < 1 ||
-			address.port > 65535
-		)
-			return refused();
+		const { address, port } = nativePeerListener(registry, peer);
 		const certificate = Reflect.apply(socketCertificate, bound.socket, []);
 		const raw = Object.getOwnPropertyDescriptor(certificate, "raw")?.value;
 		if (!types.isUint8Array(raw) || raw.byteLength < 1 || raw.byteLength > 16384) return refused();
@@ -91,16 +125,18 @@ export function nativePeerEndpoint(
 			.update(Buffer.from(exportSpki(publicKey), "base64url"))
 			.digest("hex");
 		if (connection(registry, peer) !== bound) return refused();
-		return Object.freeze({ address: "127.0.0.1", port: address.port, hid });
+		return Object.freeze({ address, port, hid });
 	} catch {
 		return refused();
 	}
 }
 
-/** The retained local sidecar transport. LAN listeners require their separate bind policy. */
+/** One device listener: the hub's own loopback one, or one at a bind an admin recorded. */
 export class NativeDeviceTls {
 	readonly #server!: Server;
+	readonly #registry: DeviceRegistry;
 	readonly #connections = new Set<Connection>();
+	#listener: NativeListenerAddress | undefined;
 	#closed = false;
 	#started: Promise<void> | undefined;
 	#closing: Promise<void> | undefined;
@@ -116,6 +152,7 @@ export class NativeDeviceTls {
 			types.isProxy(onPeer)
 		)
 			refused();
+		this.#registry = registry;
 		let key: Buffer | undefined;
 		try {
 			DeviceRegistry.prototype.assertIdentity.call(registry, identity);
@@ -128,7 +165,6 @@ export class NativeDeviceTls {
 					maxVersion: "TLSv1.3",
 					requestCert: true,
 					rejectUnauthorized: false,
-					secureOptions: constants.SSL_OP_NO_TICKET,
 					handshakeTimeout: 5_000,
 				},
 				(socket) => {
@@ -136,8 +172,10 @@ export class NativeDeviceTls {
 						// Devices use self-signed certificates; possession is authenticated by the native
 						// handshake, then the registry pin and pairing exporter decide authority.
 						const certificate = socket.getPeerX509Certificate();
+						const listener = this.#listener;
 						if (
 							this.#closed ||
+							!listener ||
 							socket.getProtocol() !== "TLSv1.3" ||
 							socket.isSessionReused() ||
 							!certificate ||
@@ -149,12 +187,15 @@ export class NativeDeviceTls {
 							.update(Buffer.from(exportSpki(certificate.publicKey), "base64url"))
 							.digest("hex");
 						const peer = Object.freeze(Object.create(null)) as NativeDevicePeer;
-						const bound: Connection = { registry, socket, spki, active: true };
+						const bound: Connection = { registry, socket, spki, listener, active: true };
 						peers.set(peer, bound);
 						this.#connections.add(bound);
+						const open = live.get(registry) ?? new Set<Connection>();
+						live.set(registry, open.add(bound));
 						socket.once("close", () => {
 							bound.active = false;
 							this.#connections.delete(bound);
+							open.delete(bound);
 						});
 						socket.on("error", () => {
 							bound.active = false;
@@ -166,6 +207,7 @@ export class NativeDeviceTls {
 					}
 				},
 			);
+			refuseSessionTickets(this.#server);
 			this.#server.maxConnections = 128;
 			this.#server.on("tlsClientError", (_error, socket) => socket.destroy());
 			this.#server.on("error", () => {});
@@ -175,22 +217,30 @@ export class NativeDeviceTls {
 			key?.fill(0);
 		}
 	}
-	async listen(): Promise<number> {
-		if (this.#closed || this.#started) return refused();
+	/** Listens on a free loopback port, or at exactly this recorded bind; never anywhere else. */
+	async listen(bind?: DeviceBind): Promise<number> {
+		if (this.#closed || this.#started || (bind !== undefined && !isDeviceBind(bind)))
+			return refused();
+		const { address, port } = bind ?? { address: "127.0.0.1", port: 0 };
 		this.#started = new Promise<void>((resolve, reject) => {
-			const failed = (): void => {
-				reject(new AuthzError("UNAVAILABLE"));
-			};
+			const failed = (error: NodeJS.ErrnoException): void => reject(new NativeListenError(error));
 			this.#server.once("error", failed);
-			this.#server.listen(0, "127.0.0.1", () => {
+			this.#server.listen(port, address, () => {
 				this.#server.off("error", failed);
+				this.#hold(address);
 				resolve();
 			});
 		});
 		await this.#started;
-		const address = this.#server.address();
-		if (this.#closed || !address || typeof address === "string") return refused();
-		return address.port;
+		if (this.#closed || !this.#listener) return refused();
+		return this.#listener.port;
+	}
+	#hold(address: string): void {
+		const local = this.#server.address();
+		if (this.#closed || !local || typeof local === "string" || local.address !== address) return;
+		this.#listener = Object.freeze({ address, port: local.port });
+		const held = listening.get(this.#registry) ?? new Set<string>();
+		listening.set(this.#registry, held.add(hostPort(address, local.port)));
 	}
 	/** All calls share one shutdown: it awaits a pending listen, then the listener's close. */
 	close(): Promise<void> {
@@ -199,6 +249,8 @@ export class NativeDeviceTls {
 	}
 	async #shutdown(): Promise<void> {
 		this.#closed = true;
+		if (this.#listener)
+			listening.get(this.#registry)?.delete(hostPort(this.#listener.address, this.#listener.port));
 		for (const bound of this.#connections) {
 			bound.active = false;
 			bound.socket.destroy();
@@ -207,4 +259,25 @@ export class NativeDeviceTls {
 		if (this.#server.listening)
 			await new Promise<void>((resolve) => this.#server.close(() => resolve()));
 	}
+}
+
+/**
+ * Ends every live connection of one transport key; their peers refuse from this call on. The
+ * connection that asked for it may still flush its answer before its socket is destroyed.
+ */
+export function closeNativeDeviceConnections(
+	registry: DeviceRegistry,
+	spkiSha256: string,
+	answering?: NativeDevicePeer,
+): number {
+	const kept = answering === undefined ? undefined : peers.get(answering);
+	let ended = 0;
+	for (const bound of [...(live.get(registry) ?? [])]) {
+		if (bound.spki !== spkiSha256) continue;
+		bound.active = false;
+		ended++;
+		if (bound === kept) setTimeout(() => bound.socket.destroy(), REPLY_GRACE_MS).unref();
+		else bound.socket.destroy();
+	}
+	return ended;
 }

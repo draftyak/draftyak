@@ -29,9 +29,11 @@ const COMPONENT_SCHEMAS = [
 	["verifier", "0001_approvals", ["approvals"]],
 	["admin", "0001_operations", ["native_admin_operations"]],
 	["adminchallenges", "0001_admin_challenges", ["native_admin_challenges"]],
+	["pendingadmin", "0001_pending_operations", ["pending_admin_operations"]],
 	["backup", "0001_backup_recovery", ["native_backup_recovery"]],
 	["backupops", "0001_backup_operations", ["native_backup_operations"]],
 	["backupchallenges", "0001_backup_challenges", ["native_backup_challenges"]],
+	["replysources", "0001_reply_source", ["native_reply_sources"]],
 ] as const;
 const require = createRequire(import.meta.url);
 const addon = require(nativeBinding) as { Database: { prototype: { close(): unknown } } };
@@ -104,6 +106,11 @@ function expectComponentSchemas(store: HubStore): void {
 			for (const table of tables)
 				expect(db.get(`SELECT count(*) AS n FROM main.${table}`)).toEqual({ n: 0 });
 		}
+		expect(db.all("SELECT name FROM main._migrations_tickets ORDER BY name")).toEqual([
+			{ name: "0001_send_attempts" },
+			{ name: "0002_gmail_receipts" },
+		]);
+		expect(db.get("SELECT count(*) AS n FROM main.native_gmail_send_receipts")).toEqual({ n: 0 });
 	});
 }
 /** Another holder of the database key, working on the closed file directly. */

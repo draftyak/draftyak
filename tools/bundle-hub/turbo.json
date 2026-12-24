@@ -1,6 +1,10 @@
 {
   "extends": ["//"],
   "tasks": {
+    "build": {
+      "dependsOn": ["^build", "typecheck"],
+      "outputs": []
+    },
     "typecheck": {
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -20,6 +24,7 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/tools/release-guard/src/integrity.ts",
         "$TURBO_ROOT$/tools/release-guard/src/file-records.ts",
+        "$TURBO_ROOT$/tools/release-guard/src/trusted-node.ts",
         "$TURBO_ROOT$/pnpm-lock.yaml",
         "$TURBO_ROOT$/tools/packaging/templates/draftyak.mjs",
         "$TURBO_ROOT$/tools/fetch-node/fetch-node.mjs",

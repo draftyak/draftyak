@@ -38,6 +38,17 @@ describe("hello fake", () => {
 		expect(outbound).not.toHaveBeenCalled();
 	});
 
+	it("refuses a seed that repeats a conversation id", () => {
+		const conversations = [
+			{ id: "room-1", name: "DYTEST first", messages: [{ author: "user-1", text: "DYTEST hi" }] },
+			{ id: "room-2", name: "DYTEST other" },
+			{ id: "room-1", name: "DYTEST again" },
+		];
+		expect(() => createHelloFake({ conversations })).toThrow(
+			new RangeError("the seed repeats conversation room-1"),
+		);
+	});
+
 	it("pages with cursors, and a held cursor later returns only what arrived since", async () => {
 		const hello = createHelloFake();
 		const first = await json<HelloPage>(hello.fetch(`${MESSAGES}?limit=2`));
@@ -86,8 +97,29 @@ describe("hello fake", () => {
 			expect((await hello.fetch(`${MESSAGES}?limit=${limit}`)).status, limit).toBe(400);
 		}
 		expect((await hello.fetch("/v1/conversations/conv-9/messages")).status).toBe(404);
-		for (const cursorTtlMs of [-1, Number.NaN]) {
-			expect(() => createHelloFake({ cursorTtlMs }), String(cursorTtlMs)).toThrow(RangeError);
+	});
+
+	it("refuses a limit or a cursor given twice", async () => {
+		const hello = createHelloFake();
+		const { cursor } = await json<HelloPage>(hello.fetch(`${MESSAGES}?limit=1`));
+		for (const [query, error] of [
+			["limit=1&limit=2", "invalid_limit"],
+			["limit=1&l%69mit=1", "invalid_limit"],
+			[`cursor=&cursor=${cursor}`, "invalid_cursor"],
+			[`cursor=${cursor}&cursor=${cursor}`, "invalid_cursor"],
+		]) {
+			const refused = await hello.fetch(`${MESSAGES}?${query}`);
+			expect([refused.status, await refused.json()], query).toEqual([400, { error }]);
+		}
+	});
+
+	it("takes only a number of milliseconds from 0, or Infinity, as its cursor lifetime", () => {
+		for (const cursorTtlMs of [-1, Number.NaN, "1000", null, true]) {
+			const create = () => createHelloFake({ cursorTtlMs: cursorTtlMs as number });
+			expect(create, String(cursorTtlMs)).toThrow(RangeError);
+		}
+		for (const cursorTtlMs of [0, 0.5, Infinity]) {
+			expect(() => createHelloFake({ cursorTtlMs }), String(cursorTtlMs)).not.toThrow();
 		}
 	});
 

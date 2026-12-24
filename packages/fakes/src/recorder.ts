@@ -66,11 +66,12 @@ export function createRecorder(options: RecorderOptions = {}): StreamingRecorder
 	const begin = (request: Request): Recording => {
 		const slot: { entry?: RecordedRequest } = {};
 		const target = rawTarget(request);
-		const headers: Record<string, string> = {};
+		const headerEntries: [string, string][] = [];
 		for (const name of selected) {
 			const value = request.headers.get(name);
-			if (value !== null) headers[name] = value;
+			if (value !== null) headerEntries.push([name, value]);
 		}
+		const headers = Object.fromEntries(headerEntries);
 		const headerNames = [...request.headers.keys()];
 		const hash = createHash("sha256");
 		slots.push(slot);

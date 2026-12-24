@@ -10,7 +10,7 @@ export class PluginError extends Error {
 	) {
 		super(code);
 		this.name = "PluginError";
-		this.result = PluginErrorResult.parse({ code, ...options });
+		this.result = PluginErrorResult.parse({ ...options, code });
 	}
 }
 export function pluginErrorResult(

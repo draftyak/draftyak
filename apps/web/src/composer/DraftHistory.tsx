@@ -37,6 +37,11 @@ export function DraftHistory({
 			`revision ${revision.rev}`.includes(query) ||
 			AUTHORS[revision.author.kind].toLowerCase().includes(query),
 	);
+	const revisionLabel = ordered.length === 1 ? "revision" : "revisions";
+	const resultStatus =
+		visible.length === 0
+			? "No matching revisions"
+			: `${visible.length} of ${ordered.length} ${revisionLabel} shown`;
 	return (
 		<section className="draft-history" aria-labelledby={heading}>
 			<h3 id={heading}>Revision history</h3>
@@ -63,9 +68,8 @@ export function DraftHistory({
 							Clear filter
 						</button>
 					)}
-					{visible.length === 0 ? (
-						<p role="status">No matching revisions</p>
-					) : (
+					{query !== "" && <p role="status">{resultStatus}</p>}
+					{visible.length > 0 && (
 						<ol>
 							{visible.map((revision) => (
 								<li key={revision.rev}>

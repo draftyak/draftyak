@@ -1,4 +1,4 @@
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { type BigIntStats, constants } from "node:fs";
 import fs, { type FileHandle } from "node:fs/promises";
 import path from "node:path";
@@ -9,7 +9,7 @@ import {
 } from "../accounts/records.ts";
 import { AuditChain } from "../audit/chain.ts";
 import { Authorizer } from "../authz/authorizer.ts";
-import { CredentialVault } from "../credentials/vault.ts";
+import { CredentialVault, revokeCredentialsForRestoreInTransaction } from "../credentials/vault.ts";
 import { NativeDraftRevisions } from "../drafts/revisions.ts";
 import { EventLog } from "../events/log.ts";
 import { advanceEpochForRestore, DeviceRegistry } from "../identity/devices.ts";
@@ -20,7 +20,7 @@ import { fields } from "../jobs/values.ts";
 import { systemClock } from "../kernel/clock.ts";
 import { admitDataFolder, type DataFolder } from "../kernel/data-directory.ts";
 import { MasterKey } from "../kernel/master-key.ts";
-import { HUB_NAMESPACES } from "../kernel/namespaces.ts";
+import { HUB_NAMESPACES, migrateHubSchemas } from "../kernel/namespaces.ts";
 import {
 	expireNativeOutboxPendingForRestoreInTransaction,
 	NativeOutboxProposals,
@@ -41,6 +41,13 @@ import {
 } from "./backup-artifact.ts";
 import { captureRecoveryBinding, verifyRecoveryBinding } from "./backup-bindings.ts";
 import { RECOVERY_CAPSULE_V1 } from "./backup-capsule.ts";
+import { RecoveryCapsuleFileWrite } from "./backup-file.ts";
+import {
+	clearRestoreLeftover,
+	inspectRestoreDestination,
+	newRestoreStageName,
+	STAGED_IMAGE,
+} from "./backup-leftover.ts";
 import { openRecoveryBytes } from "./recovery-code.ts";
 
 export interface NativeBackupPreparationInput {
@@ -90,6 +97,8 @@ const destroyRevisions = NativeDraftRevisions.prototype.destroy;
 const destroyApprovalStorage = NativeApprovalRestore.prototype.destroy;
 const destroyTicketStorage = SendTicketStorage.prototype.destroy;
 const drainCredentialVault = CredentialVault.prototype.drain;
+const preserveCapsule = RecoveryCapsuleFileWrite.prototype.preserve;
+const closeCapsule = RecoveryCapsuleFileWrite.prototype.close;
 const invokeOriginal = Reflect.apply;
 interface CapturedPreparation {
 	readonly artifactFile: string;
@@ -106,7 +115,7 @@ interface OwnedFile {
 	closeAttempt: Promise<boolean> | undefined;
 	retryDescriptor: number | undefined;
 }
-interface RestoreOwner {
+export interface RestoreOwner {
 	readonly destination: string;
 	root: BigIntStats | undefined;
 	active: boolean;
@@ -125,6 +134,10 @@ interface RestoreOwner {
 	store: HubStore | undefined;
 	storeUncertain: boolean;
 	rootDirectoryDirty?: boolean;
+	/** The recovery file written beside the staged image. */
+	capsule: RecoveryCapsuleFileWrite | undefined;
+	/** The image has its final name: cleanup then keeps it and the recovery file. */
+	installed: boolean;
 }
 
 // A failed cleanup retains its original handles and destination fence. It never authorizes
@@ -137,11 +150,11 @@ interface PreparedImage {
 	readonly mtimeNs: bigint;
 	readonly ctimeNs: bigint;
 }
-interface PreparedRestore {
+export interface PreparedRestore {
 	readonly owner: RestoreOwner;
 	readonly header: BackupArtifactHeader;
 	image: PreparedImage;
-	state: "READY" | "RESETTING" | "AUTHORITY_RESET" | "FAILED" | "CLOSING" | "CLOSED";
+	state: "READY" | "RESETTING" | "AUTHORITY_RESET" | "INSTALLING" | "FAILED" | "CLOSING" | "CLOSED";
 	operation: Promise<void> | undefined;
 	closing: Promise<void> | undefined;
 	readonly services: {
@@ -154,12 +167,13 @@ interface PreparedRestore {
 	};
 }
 const preparations = new WeakMap<NativeBackupPreparation, PreparedRestore>();
-function preparation(raw: unknown): PreparedRestore {
+/** Internal native composition only: the package root exports neither this nor its result. */
+export function preparation(raw: unknown): PreparedRestore {
 	if (raw === null || typeof raw !== "object" || types.isProxy(raw)) refuse();
 	return preparations.get(raw as NativeBackupPreparation) ?? refuse();
 }
 
-function refuse(): never {
+export function refuse(): never {
 	throw new NativeBackupRestoreError();
 }
 function inputPath(value: unknown): string {
@@ -207,7 +221,7 @@ function capturePreparation(raw: unknown): CapturedPreparation {
 		return refuse();
 	}
 }
-function same(left: BigIntStats, right: BigIntStats): boolean {
+export function same(left: BigIntStats, right: BigIntStats): boolean {
 	return left.dev === right.dev && left.ino === right.ino && left.ino > 0n;
 }
 function regular(value: BigIntStats): boolean {
@@ -262,7 +276,7 @@ async function assertImage(owner: RestoreOwner): Promise<void> {
 		refuse();
 	await assertStage(owner);
 }
-function matchesPreparedImage(expected: PreparedImage, current: BigIntStats): boolean {
+export function matchesPreparedImage(expected: PreparedImage, current: BigIntStats): boolean {
 	return (
 		privateImage(current) &&
 		expected.dev === current.dev &&
@@ -450,7 +464,7 @@ async function removeFile(file: OwnedFile): Promise<void> {
 	if (!privateImage(current) || !same(current, file.identity)) refuse();
 	await fs.unlink(file.path);
 }
-function closeOwnedStore(owner: RestoreOwner): boolean {
+export function closeOwnedStore(owner: RestoreOwner): boolean {
 	if (owner.storeUncertain) return false;
 	const store = owner.store;
 	if (!store) return true;
@@ -463,45 +477,46 @@ function closeOwnedStore(owner: RestoreOwner): boolean {
 		return false;
 	}
 }
-function validateStore(owner: RestoreOwner, header: BackupArtifactHeader): void {
+/** Checks the image. True means that it comes from before an update that added migrations. */
+function validateStore(owner: RestoreOwner, header: BackupArtifactHeader): boolean {
 	const store = owner.store;
 	const key = owner.key;
 	if (!store || !key || owner.storeUncertain) refuse();
 	let auditKey: Buffer | undefined;
 	let audit: AuditChain | undefined;
 	let enrolled: Buffer | undefined;
+	let older = false;
 	try {
 		auditKey = deriveMasterKey.call(key, "audit");
 		audit = new AuditChain(auditKey);
 		auditKey.fill(0);
 		const chain = audit;
 		readStore.call(store, (db: SqlReader) => {
-			// StoreSchema has already checked canonical SQL and index/table integrity. Require
-			// every current native migration, rather than accepting an older recognized prefix.
-			const tables = Object.keys(HUB_NAMESPACES)
-				.flatMap((namespace) => {
-					const names = migrationTables(namespace);
-					return [names.table, names.lock];
-				})
-				.toSorted();
-			const present = db.all<{ name: string }>(
-				"SELECT name FROM main.sqlite_schema WHERE type='table' AND name GLOB '_migrations_*' ORDER BY name",
+			// StoreSchema has already checked canonical SQL and index/table integrity. A hub that
+			// makes backups has run all migrations of its version, so a namespace is either missing
+			// or holds an exact beginning of today's list with at least one file.
+			const present = new Set(
+				db
+					.all<{ name: string }>(
+						"SELECT name FROM main.sqlite_schema WHERE type='table' AND name GLOB '_migrations_*'",
+					)
+					.map((row) => row.name),
 			);
-			if (
-				present.length !== tables.length ||
-				present.some((row, index) => row.name !== tables[index])
-			)
-				refuse();
 			for (const [namespace, directory] of Object.entries(HUB_NAMESPACES)) {
 				const plan = captureMigrationPlan(directory);
-				const table = migrationTables(namespace).table;
+				const { table, lock } = migrationTables(namespace);
+				const recorded = present.delete(table);
+				if (present.delete(lock) !== recorded) refuse();
+				if (!recorded) {
+					older = true;
+					continue;
+				}
 				const applied = db.all<{ name: string }>(`SELECT name FROM main."${table}" ORDER BY name`);
-				if (
-					applied.length !== plan.length ||
-					applied.some((row, index) => row.name !== plan[index]?.name)
-				)
+				if (applied.length === 0 || applied.some((row, index) => row.name !== plan[index]?.name))
 					refuse();
+				if (applied.length < plan.length) older = true;
 			}
+			if (present.size !== 0) refuse();
 			verifyAudit.call(chain, db);
 			const recovery = db.get<{ binding: unknown }>(
 				"SELECT binding FROM main.native_backup_recovery WHERE singleton=1",
@@ -513,6 +528,7 @@ function validateStore(owner: RestoreOwner, header: BackupArtifactHeader): void 
 			)
 				refuse();
 		});
+		return older;
 	} finally {
 		enrolled?.fill(0);
 		auditKey?.fill(0);
@@ -522,6 +538,8 @@ function validateStore(owner: RestoreOwner, header: BackupArtifactHeader): void 
 async function cleanupOwned(owner: RestoreOwner): Promise<void> {
 	const storeClosed = closeOwnedStore(owner);
 	const sourceClosed = await closeFile(owner.source);
+	// Windows can't flush a folder, so the installed name becomes durable through its open file.
+	if (owner.installed && owner.image && !owner.image.closed) await owner.image.handle.sync();
 	const imageClosed = await closeFile(owner.image);
 	if (
 		!storeClosed ||
@@ -543,12 +561,20 @@ async function cleanupOwned(owner: RestoreOwner): Promise<void> {
 	if (owner.stagePath) await assertStage(owner);
 	if (owner.stagePath) {
 		const names = await fs.readdir(owner.stagePath);
+		const staged = owner.image !== undefined && !owner.installed;
 		// Never adopt or remove a sidecar merely because its name appeared during native open.
-		if (names.length !== (owner.image ? 1 : 0) || (owner.image && names[0] !== "image.db"))
-			refuse();
+		if (names.length !== (staged ? 1 : 0) || (staged && names[0] !== STAGED_IMAGE)) refuse();
+	}
+	if (owner.capsule) {
+		// Until the install commits, the recovery file goes first, while the image is still staged.
+		if (owner.installed) preserveCapsule.call(owner.capsule);
+		await closeCapsule.call(owner.capsule);
+		owner.capsule = undefined;
 	}
 	if (owner.image) {
-		await removeFile(owner.image);
+		// The database's new name becomes durable before the folder it left goes.
+		if (owner.installed) flushDirectory(owner.destination);
+		else await removeFile(owner.image);
 		owner.image = undefined;
 	}
 	if (owner.stagePath) {
@@ -646,7 +672,10 @@ function closePrepared(item: PreparedRestore): Promise<void> {
 	return closing;
 }
 
-/** Retires the preparation before erasure. A rejected close permits resource cleanup only. */
+/**
+ * Retires the preparation before erasure, keeping only what installNativeBackup() put into place.
+ * A rejected close permits resource cleanup only.
+ */
 export async function closeNativeBackupPreparation(raw: unknown): Promise<void> {
 	try {
 		const item = preparation(raw);
@@ -669,7 +698,7 @@ function authoritySnapshot(db: SqlReader, devices: DeviceRegistry): AuthorityRes
 	if (
 		typeof state.ownerUserId !== "string" ||
 		!Number.isSafeInteger(state.epoch) ||
-		state.epoch < 1
+		state.epoch < 0
 	)
 		refuse();
 	const row = db.get<{ version: unknown }>(
@@ -693,14 +722,19 @@ function assertResetting(item: PreparedRestore): void {
 		refuse();
 }
 
-async function assertPreparedImage(item: PreparedRestore): Promise<void> {
-	assertResetting(item);
+/** The staged image is still the file, size and times that its last completed step recorded. */
+export async function assertUnchangedImage(item: PreparedRestore): Promise<void> {
 	await assertImage(item.owner);
 	const image = item.owner.image ?? refuse();
 	const current = await image.handle.stat({ bigint: true });
 	const named = await fs.lstat(image.path, { bigint: true });
 	if (!matchesPreparedImage(item.image, current) || !matchesPreparedImage(item.image, named))
 		refuse();
+}
+
+async function assertPreparedImage(item: PreparedRestore): Promise<void> {
+	assertResetting(item);
+	await assertUnchangedImage(item);
 	assertResetting(item);
 }
 
@@ -839,7 +873,7 @@ async function resetPreparedAuthority(item: PreparedRestore, pin: string): Promi
 			identity,
 		);
 		item.services.proposals = proposals;
-		// No credential callback is started: this facade only binds stored ticket DATA.
+		// No credential callback is started: this facade binds stored ticket DATA and revokes.
 		const vault = new CredentialVault(store, chain, key);
 		item.services.vault = vault;
 		const tickets = new SendTicketStorage(store, chain, vault, key, systemClock);
@@ -899,6 +933,8 @@ async function resetPreparedAuthority(item: PreparedRestore, pin: string): Promi
 					refuse();
 				const restricted = restrictNativeAccountsForRestoreInTransaction(accounts, tx);
 				if (!Number.isSafeInteger(restricted) || restricted < 0) refuse();
+				const revoked = revokeCredentialsForRestoreInTransaction(vault, tx);
+				if (!Number.isSafeInteger(revoked) || revoked < 0) refuse();
 				const expired = expireNativeOutboxPendingForRestoreInTransaction(proposals, tx);
 				if (!Number.isSafeInteger(expired) || expired < 0) refuse();
 				const reapproved = resetNativeOutboxProposalsForRestoreInTransaction(proposals, tx);
@@ -925,12 +961,14 @@ async function resetPreparedAuthority(item: PreparedRestore, pin: string): Promi
 	}
 	assertResetting(item);
 	item.image = updated ?? refuse();
-	// Other restore reductions, installation and native key delivery are still required.
-	// This private phase never denotes an installable or send-authorized image.
+	// Sends that were in flight still need reconciling, so this phase authorizes no send.
 	item.state = "AUTHORITY_RESET";
 }
 
-/** Reduces authority, accounts, proposals, tickets and approvals; never publishes a restored hub. */
+/**
+ * Reduces authority, accounts, credentials, proposals, tickets and approvals. The result stays
+ * staged until installNativeBackup() puts it into place.
+ */
 export async function resetNativeBackupAuthority(raw: unknown, pin: unknown): Promise<void> {
 	let item: PreparedRestore | undefined;
 	let operation: Promise<void> | undefined;
@@ -980,10 +1018,12 @@ async function prepareCaptured(input: CapturedPreparation): Promise<NativeBackup
 			key: undefined,
 			store: undefined,
 			storeUncertain: false,
+			capsule: undefined,
+			installed: false,
 		};
 		owners.set(owner.destination, owner);
 		owner.root = await directoryIdentity(input.destination);
-		if ((await fs.readdir(input.destination)).length !== 0) refuse();
+		await inspectRestoreDestination(input.destination);
 		if ((await fs.realpath(input.artifactFile)) !== input.artifactFile) refuse();
 		const before = await fs.lstat(input.artifactFile, { bigint: true });
 		if (
@@ -1015,22 +1055,27 @@ async function prepareCaptured(input: CapturedPreparation): Promise<NativeBackup
 		// Fully validate ciphertext framing/digest before destination admission writes run/lock.
 		await body(owner.source, header);
 		await assertRoot(owner);
-		if ((await fs.readdir(owner.destination)).length !== 0) refuse();
-		owner.admissionUncertain = true;
+		await inspectRestoreDestination(owner.destination);
+		// A refused admission leaves nothing here to release, so it can't block a later restore.
 		owner.folder = admitDataFolder(owner.destination, { nativeBinding: input.nativeBinding });
+		owner.admissionUncertain = true;
 		owner.run = await directoryIdentity(owner.folder.runPath);
 		owner.lock = await fs.lstat(path.join(owner.folder.runPath, "hub.lock"), { bigint: true });
 		if (!regular(owner.lock) || owner.lock.size !== 0n) refuse();
 		owner.admissionUncertain = false;
 		await assertRoot(owner);
+		// Only under the lock can no running restore still own these files.
+		const leftover = await inspectRestoreDestination(owner.destination);
+		await clearRestoreLeftover(owner.destination, leftover);
+		await assertRoot(owner);
 		const names = await fs.readdir(owner.destination);
 		if (names.length !== 1 || names[0] !== "run") refuse();
-		owner.stagePath = path.join(owner.destination, `.backup-image-restore-${randomUUID()}`);
+		owner.stagePath = path.join(owner.destination, newRestoreStageName());
 		owner.stageUncertain = true;
 		await fs.mkdir(owner.stagePath, { mode: 0o700 });
 		owner.stage = await directoryIdentity(owner.stagePath);
 		await assertStage(owner);
-		const imagePath = path.join(owner.stagePath, "image.db");
+		const imagePath = path.join(owner.stagePath, STAGED_IMAGE);
 		const imageHandle = await fs.open(imagePath, "wx+", 0o600);
 		owner.image = {
 			path: imagePath,
@@ -1051,7 +1096,7 @@ async function prepareCaptured(input: CapturedPreparation): Promise<NativeBackup
 		await assertImage(owner);
 		if ((await imageHandle.stat({ bigint: true })).size !== BigInt(header.byteLength)) refuse();
 		const staged = await fs.readdir(owner.stagePath);
-		if (staged.length !== 1 || staged[0] !== "image.db") refuse();
+		if (staged.length !== 1 || staged[0] !== STAGED_IMAGE) refuse();
 		await assertImage(owner);
 		// A rejecting constructor may retain original native initialization internally. Reserve
 		// that uncertainty before it starts; no rejected promise/error proves physical closure.
@@ -1067,7 +1112,15 @@ async function prepareCaptured(input: CapturedPreparation): Promise<NativeBackup
 		});
 		owner.storeUncertain = false;
 		await assertImage(owner);
-		validateStore(owner, header);
+		if (validateStore(owner, header)) {
+			// Update this private copy as a start of the hub would, and check all of it again.
+			// The backup file stays as it is.
+			await migrateHubSchemas(owner.store);
+			if (validateStore(owner, header)) refuse();
+			checkpointStore.call(owner.store);
+			await assertImage(owner);
+			await imageHandle.sync();
+		}
 		await assertImage(owner);
 		const readyImage = await capturePreparedImage(owner);
 		const token = Object.freeze({}) as NativeBackupPreparation;
@@ -1102,7 +1155,10 @@ async function prepareCaptured(input: CapturedPreparation): Promise<NativeBackup
 	}
 }
 
-/** Validates and holds one private encrypted image without resetting or publishing it. */
+/**
+ * Validates and holds one private encrypted image without resetting or publishing it. The
+ * destination is empty or holds only an interrupted restore, which this clears.
+ */
 export async function prepareNativeBackup(raw: unknown): Promise<NativeBackupPreparation> {
 	return prepareCaptured(capturePreparation(raw));
 }

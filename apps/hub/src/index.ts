@@ -21,10 +21,12 @@ export {
 export {
 	closeFailedNativeDeviceContext,
 	type NativeDeviceApiConfig,
+	type NativeDeviceApiContext,
 	type NativeDeviceContext,
 	NativeDeviceContextError,
 	type NativeDeviceContextErrorCode,
 	type NativeDeviceEndpoint,
+	type NativeDeviceMountedRegistration,
 	openNativeDeviceApi,
 	openNativeDeviceContext,
 } from "./api/device/context.ts";
@@ -60,6 +62,19 @@ export {
 	type AuditInput,
 } from "./audit/chain.ts";
 export {
+	type AdminOp,
+	type AdminOpHandler,
+	type AdminOpRegistry,
+	type AdminOpResult,
+	type AdminOpRun,
+	type AdminOpRunOptions,
+	type AdminOps,
+	type AdminOpsOptions,
+	type CliAdminOpRequest,
+	createAdminOps,
+	runCliAdminOp,
+} from "./authz/admin-ops.ts";
+export {
 	Authorizer,
 	assertAuthorizerStore,
 	type ConfirmationTarget,
@@ -79,6 +94,12 @@ export {
 export * from "./channels/slack/index.ts";
 export * from "./content/ingest.ts";
 export {
+	type CredentialKindRegistration,
+	CredentialKindRegistry,
+	type CredentialRecovery,
+	CredentialRefusal,
+} from "./credentials/registry.ts";
+export {
 	type CredentialBinding,
 	type CredentialDescriptor,
 	CredentialError,
@@ -89,6 +110,7 @@ export {
 	type CredentialUse,
 	type CredentialValue,
 	CredentialVault,
+	type RegisteredCredentialBinding,
 } from "./credentials/vault.ts";
 export {
 	type FrozenRevisionFacts,
@@ -168,6 +190,8 @@ export {
 } from "./identity/pin.ts";
 export { WorkDatabase, type WorkScope } from "./jobs/database.ts";
 export {
+	type DueJobs,
+	JOB_KINDS,
 	JOB_LEASE_MS,
 	JOB_MAX_ATTEMPTS,
 	JOB_MAX_HANDLES,
@@ -180,8 +204,23 @@ export {
 	type JobKind,
 	type JobLease,
 	JobQueue,
+	type JobSkip,
 	type JobState,
 } from "./jobs/queue.ts";
+export {
+	JOB_RECOVERY_MS,
+	JOB_RENEW_MS,
+	JOB_RUNNER_ACCOUNTS,
+	type JobAnswer,
+	type JobHandlers,
+	type JobReference,
+	JobRunner,
+	type JobRunnerError,
+	type JobRunnerOptions,
+	type JobRunnerStatus,
+	type LeasedJobHandler,
+	type SelfClaimingJobHandler,
+} from "./jobs/runner.ts";
 export { WorkError } from "./jobs/values.ts";
 export {
 	type Clock,
@@ -217,6 +256,10 @@ export {
 	type SidecarStop,
 	type SidecarStopReason,
 } from "./kernel/sidecar-input.ts";
+export {
+	createLifecycleJobRunner,
+	type LifecycleJobRunnerOptions,
+} from "./lifecycle/job-runner.ts";
 export {
 	checkLaunch,
 	type LaunchCheck,
@@ -312,14 +355,19 @@ export type {
 } from "./outbox/verifier-types.ts";
 export {
 	type AiCandidateRequest,
+	type AiMetadataVerifierInput,
+	type AiProfileRegistration,
 	type AiProfileRegistry,
 	type AiRequestBinding,
 	type AiRequestBindingWithoutNetwork,
+	type AiVerifierInput,
 	aiRequestEndpoint,
 	beginMessagesMetadataCall,
+	builtinRegistrations,
 	captureAiRequestInputs,
 	captureResponsesMetadataInputs,
 	closeMessagesMetadataCall,
+	createAiProfileRegistry,
 	createBuiltinAiProfileRegistry,
 	type MessagesMetadataBindingWithoutNetwork,
 	type MessagesMetadataCall,
@@ -355,8 +403,14 @@ export {
 	type ProviderHttpBroker,
 	ProviderHttpError,
 	type ProviderHttpStream,
+	type ProviderNativeCurrentnessFence,
 	type ProviderStreamSink,
 } from "./plugins/broker/provider-http.ts";
+export {
+	createProductionProviderBroker,
+	type GuardedProviderBroker,
+	type ProductionProviderBrokerOptions,
+} from "./plugins/broker/provider-production.ts";
 export {
 	BUNDLED_PLUGIN_IDS,
 	type BundledPluginId,
@@ -388,6 +442,7 @@ export {
 	providerConsentPinScope,
 	providerRouteNeedsConsent,
 } from "./policy/consent.ts";
+export { installNativeBackup } from "./recovery/backup-install.ts";
 export {
 	closeNativeBackupPreparation,
 	type NativeBackupPreparation,
