@@ -74,6 +74,7 @@ export {
 } from "./audit/chain.ts";
 export {
 	type AdminOp,
+	type AdminOpApproval,
 	type AdminOpHandler,
 	type AdminOpRegistry,
 	type AdminOpResult,
