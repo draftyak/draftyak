@@ -3,10 +3,10 @@ import { writeNativeOutboxTarget } from "./propose.ts";
 import { SchedulerError } from "./scheduler-ports.ts";
 
 const PAGE_SIZE = 100;
-const CANDIDATES = `SELECT
+const candidates = (condition: string): string => `SELECT
  CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))=26 THEN id END AS id
  FROM main.outbox
- WHERE state IN ('APPROVED','SCHEDULED') AND (? IS NULL OR id COLLATE BINARY>?)
+ WHERE ${condition} AND (? IS NULL OR id COLLATE BINARY>?)
  ORDER BY id COLLATE BINARY LIMIT 100`;
 
 export interface ExpiryCandidatePage {
@@ -24,6 +24,15 @@ export function readExpiryCandidatePage(
 	target: unknown,
 	after: string | null = null,
 ): ExpiryCandidatePage {
+	return readOutboxCandidatePage(target, after, "state IN ('APPROVED','SCHEDULED')");
+}
+/** The same page for another sweep. The condition is fixed SQL of that module, never input. */
+export function readOutboxCandidatePage(
+	target: unknown,
+	after: string | null,
+	condition: string,
+	values: readonly number[] = [],
+): ExpiryCandidatePage {
 	let cursor: string | null;
 	try {
 		cursor = after === null ? null : id(after);
@@ -32,7 +41,7 @@ export function readExpiryCandidatePage(
 	}
 	try {
 		return writeNativeOutboxTarget(target, (tx) => {
-			const rows = tx.all<{ id: unknown }>(CANDIDATES, [cursor, cursor]);
+			const rows = tx.all<{ id: unknown }>(candidates(condition), [...values, cursor, cursor]);
 			if (rows.length > PAGE_SIZE) throw new SchedulerError("SCHEDULER_DATA");
 			const ids: string[] = [];
 			let previous = cursor;

@@ -616,7 +616,8 @@ export class NativeOutboxProposals {
 		this.#active();
 		apply(workAssertTransaction, this.#database, [tx]);
 		if (readStamp(tx)?.owner !== this.#owner) refused();
-		apply(auditVerify, this.#audit, [tx]);
+		// Only an expiry on a running hub has a scope here, and that write has read the log already.
+		apply(this.#scopes.has(tx) ? auditVerifyScope : auditVerify, this.#audit, [tx]);
 	}
 	#restoreOne(tx: SqlTransaction, loaded: Loaded, expiredAt?: number): void {
 		this.#restoreReader(tx);
@@ -1601,20 +1602,41 @@ export class NativeOutboxProposals {
 	}
 	/** Restriction only: the original receiver supplies clock, authentication and transaction. */
 	expireMissed(outboxId: string): boolean {
+		return this.#sweep(outboxId, (tx, scope, loaded) => {
+			const item = loaded.record;
+			if (item.state !== "APPROVED" && item.state !== "SCHEDULED") return false;
+			if (item.notBefore === null || item.deliverBy === null) refused();
+			const at = this.#now();
+			this.#reader(tx);
+			if (at <= item.deliverBy) return false;
+			this.#end(scope, loaded, "outbox.missed", "missed", at);
+			return true;
+		});
+	}
+	/** The same for a proposal that didn't get its approvals in time, on the path of a restore. */
+	expirePending(outboxId: string): boolean {
+		return this.#sweep(outboxId, (tx, _scope, loaded) => {
+			const item = loaded.record;
+			if (item.state !== "PENDING_APPROVAL") return false;
+			const at = this.#now();
+			this.#reader(tx);
+			if (at < item.expiresAt) return false;
+			this.#endApprovals(tx, item.id, at, "missed");
+			this.#restoreOne(tx, loaded, at);
+			return true;
+		});
+	}
+	#sweep(
+		outboxId: string,
+		work: (tx: SqlTransaction, scope: WorkScope, loaded: Loaded) => boolean,
+	): boolean {
 		try {
 			this.#active();
 			return original.write.call(this, (tx: SqlTransaction, scope: WorkScope) =>
 				this.#mutate(scope, (actualTx) => {
 					if (actualTx !== tx) refused();
 					const loaded = this.#load(tx, id(outboxId));
-					if (!loaded || !["APPROVED", "SCHEDULED"].includes(loaded.record.state)) return false;
-					const item = loaded.record;
-					if (item.notBefore === null || item.deliverBy === null) refused();
-					const at = this.#now();
-					this.#reader(tx);
-					if (at <= item.deliverBy) return false;
-					this.#end(scope, loaded, "outbox.missed", "missed", at);
-					return true;
+					return loaded !== undefined && work(tx, scope, loaded);
 				}),
 			) as boolean;
 		} catch (error) {
@@ -1645,6 +1667,7 @@ const original = Object.freeze({
 	assertClaimed: NativeOutboxProposals.prototype.assertClaimed,
 	voidItem: NativeOutboxProposals.prototype.voidItem,
 	expireMissed: NativeOutboxProposals.prototype.expireMissed,
+	expirePending: NativeOutboxProposals.prototype.expirePending,
 	resetForRestoreInTransaction: NativeOutboxProposals.prototype.resetForRestoreInTransaction,
 	expirePendingForRestoreInTransaction:
 		NativeOutboxProposals.prototype.expirePendingForRestoreInTransaction,
@@ -1738,6 +1761,10 @@ export function voidNativeOutboxTarget(
 /** Tightens one native target; the identifier conveys no approval or clock authority. */
 export function expireNativeOutboxMissed(target: unknown, outboxId: string): boolean {
 	return original.expireMissed.call(actual(target), outboxId);
+}
+/** The same for a proposal that is still waiting when its time to be approved ends. */
+export function expireNativeOutboxPending(target: unknown, outboxId: string): boolean {
+	return original.expirePending.call(actual(target), outboxId);
 }
 /** Fixed restore reduction only; this entry creates no scope, transaction or approval authority. */
 export function resetNativeOutboxProposalsForRestoreInTransaction(

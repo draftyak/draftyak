@@ -11,9 +11,13 @@ const { closeFixture, envelope, fixture, issue, native, proposal } = await impor
 const {
 	approvalRows,
 	approve,
+	approveOnce,
 	claim,
 	everything,
+	heads,
 	itemRow,
+	look,
+	manySends,
 	refusal,
 	resignItem,
 	setWall,
@@ -53,11 +57,6 @@ afterEach(async () => {
 
 const later = (f: Fixture): void => setWall(f, f.time.wall + 1_000);
 const stored = (f: Fixture, id: string) => f.target.write((tx) => f.target.get(tx, id));
-/** Gives one approval with the device's PIN. */
-async function approveOnce(f: Fixture, id: string): Promise<void> {
-	const challenge = issue(f, id);
-	await f.challenges.accept(f.device.peer, challenge.kind, envelope(f, challenge));
-}
 /** One item in this state. A pending one has the first of the two approvals that it needs. */
 async function open(
 	f: Fixture,
@@ -105,38 +104,6 @@ function refused(f: Fixture, work: Work<unknown>): unknown {
 	).toThrow();
 	expect(everything(f)).toEqual(before);
 	return (failure as { code?: unknown } | undefined)?.code;
-}
-const heads = (f: Fixture) =>
-	f.native.store.read((db) => ({
-		audit: db.get<{ n: number }>("SELECT audit_seq AS n FROM main.audit_meta")?.n ?? 0,
-		events: db.get<{ n: number }>("SELECT last_seq AS n FROM main.event_meta")?.n ?? 0,
-	}));
-/** One item with everything that belongs to it, and what the log and the events gained. */
-function look(
-	f: Fixture,
-	tx: SqlTransaction,
-	item: Pick<Proposal, "id" | "binding">,
-	from: ReturnType<typeof heads>,
-) {
-	const { draft, lockId } = f.revisions.currentInTransaction(tx, item.binding);
-	return {
-		item: f.target.get(tx, item.id),
-		draft: { state: draft.state, lockId },
-		lock: tx.get<{ status: string }>(
-			"SELECT json_extract(payload,'$.status') AS status FROM main.native_draft_locks WHERE outbox_id=?",
-			[item.id],
-		)?.status,
-		approvals: tx.all(
-			"SELECT consumed_at,voided_at,void_reason FROM main.approvals WHERE outbox_id=? ORDER BY id",
-			[item.id],
-		),
-		audit: tx.all("SELECT action,at,actor_kind FROM main.audit_events WHERE seq>? ORDER BY seq", [
-			from.audit,
-		]),
-		events: tx.all("SELECT account_id,kind,ids FROM main.events WHERE seq>? ORDER BY seq", [
-			from.events,
-		]),
-	};
 }
 const states = (f: Fixture, ids: readonly string[]) => ids.map((id) => itemRow(f, id).state);
 
@@ -525,48 +492,6 @@ describe("an item that ends in another way", () => {
 		]);
 	});
 });
-
-/** Proposes many sends of one account in one write. They differ only in their draft. */
-function manySends(f: Fixture, count: number): { accountId: string; ids: string[] } {
-	const { providers } = f,
-		first = f.candidate();
-	if (!providers) throw new Error("DYTEST providers missing");
-	const target = f.replaceTarget({
-			facts: (tx, _binding, current) => providers.facts(tx, first.binding, current),
-			flags: providers.flags,
-		}),
-		drafts = f.native.store.write((tx) =>
-			Array.from({ length: count }, () => {
-				const binding = { ...first.binding, draftId: newId(f.time.wall) };
-				return {
-					binding,
-					draft: f.revisions.createInTransaction(tx, {
-						...binding,
-						content: first.current.revision.content,
-						flags: [],
-						author: { kind: "owner", id: native.owner(f.native) },
-					}),
-				};
-			}),
-		);
-	return {
-		accountId: first.binding.accountId,
-		ids: target.write((_tx, scope) =>
-			drafts.map(
-				({ binding, draft }) =>
-					target.proposeInTransaction(scope, f.device.peer, {
-						...first.input,
-						binding,
-						snapshot: {
-							...first.input.snapshot,
-							outbox: newId(f.time.wall),
-							source: { draft: binding.draftId, rev: draft.revision.rev, authors: draft.authors },
-						},
-					}).id,
-			),
-		),
-	};
-}
 
 /** A second device of the owner, copied from the first one with keys of its own. */
 function secondDevice(f: Fixture): string {
