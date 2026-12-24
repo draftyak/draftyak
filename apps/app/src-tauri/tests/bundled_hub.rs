@@ -75,7 +75,7 @@ impl Profile {
         let mut secret = 0u8;
         let material = move || {
             secret += 1;
-            Ok::<_, StartMaterialUnavailable>(StartFrame::new(&[key; 32], &[secret; 16]))
+            Ok::<_, StartMaterialUnavailable>(StartFrame::new(&[key; 32], &[secret; 16], None))
         };
         let (changed, statuses) = mpsc::channel();
         let supervisor = HubSupervisor::start(

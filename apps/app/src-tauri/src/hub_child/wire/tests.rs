@@ -33,7 +33,7 @@ fn the_start_frame_is_the_exact_object_the_hub_reads() {
     secret[0] = 0x09;
     secret[1] = 0xa0;
     let mut written = Vec::new();
-    StartFrame::new(&master_key, &secret)
+    StartFrame::new(&master_key, &secret, None)
         .write_to(&mut written)
         .expect("write to memory");
     let expected = concat!(
@@ -47,9 +47,35 @@ fn the_start_frame_is_the_exact_object_the_hub_reads() {
     assert_eq!(written, framed(expected.as_bytes()));
 }
 
+// The hub's own test reads exactly this text.
+#[test]
+fn the_recovery_code_is_a_third_member() {
+    let code: [u8; 20] = std::array::from_fn(|index| (index as u8) * 13);
+    let mut written = Vec::new();
+    StartFrame::new(&[0xab; 32], &[0xcd; 16], Some(&code))
+        .write_to(&mut written)
+        .expect("write to memory");
+    let expected = format!(
+        r#"{{"masterKey":"{}","bootstrapSecret":"{}","recoveryCode":"{}"}}"#,
+        "ab".repeat(32),
+        "cd".repeat(16),
+        "000d1a2734414e5b6875828f9ca9b6c3d0ddeaf7",
+    );
+    assert_eq!(expected.len(), 191);
+    assert_eq!(written, framed(expected.as_bytes()));
+}
+
+#[test]
+fn the_start_frame_never_grows_while_it_is_written() {
+    for code in [None, Some(&[7; 20])] {
+        let frame = StartFrame::new(&[1; 32], &[2; 16], code);
+        assert_eq!(frame.0.capacity(), frame.0.len());
+    }
+}
+
 #[test]
 fn the_start_frame_never_shows_its_contents() {
-    let frame = StartFrame::new(&[0xab; 32], &[0xcd; 16]);
+    let frame = StartFrame::new(&[0xab; 32], &[0xcd; 16], Some(&[0xef; 20]));
     assert_eq!(format!("{frame:?}"), "StartFrame(..)");
 }
 
