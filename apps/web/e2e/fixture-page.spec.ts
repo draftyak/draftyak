@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { activeElements, fixtureTest } from "./fixture-page.ts";
+import { activeElements, fixtureTest, problemsForGuardTests } from "./fixture-page.ts";
 
 const test = fixtureTest("/index.html");
 
@@ -17,7 +17,12 @@ const FORBIDDEN: readonly [name: string, problem: string, act: () => void][] = [
 	[
 		"styles an element inline",
 		"console policy violation style-src-attr",
-		() => document.querySelector("h1")?.setAttribute("style", "color: red"),
+		() => {
+			const heading = document.querySelector("h1");
+			heading?.setAttribute("style", "color: red");
+			// Otherwise the page also fails for the attribute itself.
+			heading?.removeAttribute("style");
+		},
 	],
 	[
 		"loads a picture",
@@ -74,7 +79,8 @@ const FORBIDDEN: readonly [name: string, problem: string, act: () => void][] = [
 ];
 
 for (const [name, problem, act] of FORBIDDEN)
-	test.fail(`a page that ${name} fails its test`, async ({ page, problems }) => {
+	test.fail(`a page that ${name} fails its test`, async ({ page }) => {
+		const problems = problemsForGuardTests.get(page) ?? [];
 		await page.evaluate(act).catch(() => {});
 		await expect
 			.poll(() => problems.some((one) => one.startsWith(problem)))
@@ -84,6 +90,16 @@ for (const [name, problem, act] of FORBIDDEN)
 				problems.length = 0;
 			});
 	});
+
+test.fail("a page that fails after the last step of a test still fails it", async ({ page }) => {
+	await page.evaluate(() => {
+		requestAnimationFrame(() =>
+			requestAnimationFrame(() => {
+				throw new Error("DYTEST late");
+			}),
+		);
+	});
+});
 
 test("active elements are found wherever the screens put them", async ({ page }) => {
 	await page.evaluate(() => {
