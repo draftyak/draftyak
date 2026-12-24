@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -8,12 +8,12 @@ import path from "node:path";
 const migrations = [
 	["audit", ["0001_chain"]],
 	["core", ["0001_identity", "0002_native_runtime_state"]],
-	["devices", ["0001_devices"]],
+	["devices", ["0001_devices", "0002_device_listeners", "0003_device_recovery"]],
 	["jobs", ["0001_jobs"]],
 	["events", ["0001_events"]],
 	["revisions", ["0001_native_revisions", "0002_immutable_revisions"]],
-	["credentials", ["0001_credentials", "0002_sealed_credentials"]],
-	["tickets", ["0001_send_attempts"]],
+	["credentials", ["0001_credentials", "0002_sealed_credentials", "0003_open_credential_kinds"]],
+	["tickets", ["0001_send_attempts", "0002_gmail_receipts"]],
 	["accounts", ["0001_accounts"]],
 	["pluginregistry", ["0001_registry", "0002_candidates"]],
 	["outbox", ["0001_proposals"]],
@@ -21,22 +21,33 @@ const migrations = [
 	["verifier", ["0001_approvals"]],
 	["admin", ["0001_operations"]],
 	["adminchallenges", ["0001_admin_challenges"]],
+	["pendingadmin", ["0001_pending_operations"]],
 	["backup", ["0001_backup_recovery"]],
 	["backupops", ["0001_backup_operations"]],
 	["backupchallenges", ["0001_backup_challenges"]],
-	["ownersettings", ["0001_owner_settings"]],
+	["ownersettings", ["0001_owner_settings", "0002_scheduling_notice"]],
+	["replysources", ["0001_reply_source"]],
 	["gmailcredentials", ["0001_credentials"]],
+	["gmailpoll", ["0001_poll_journal"]],
+	["content", ["0001_content", "0002_parsed", "0003_sync", "0004_sync_anchors", "0005_parsed_search", "0006_metadata_receipt"]],
+	["rawcontent", ["0001_raw", "0002_account_purge"]],
+	["chatcontent", ["0001_chat"]],
 ];
 const businessTables = [
 	"audit_meta", "audit_events", "hub_meta", "users", "approval_pins", "jobs", "jobs_meta",
 	"events", "event_meta", "native_drafts", "native_draft_revisions", "native_draft_locks",
-	"credentials", "native_send_attempts", "device_authority", "devices", "accounts",
+	"credentials", "native_send_attempts", "native_gmail_send_receipts", "device_authority", "device_recovery", "devices", "accounts",
 	"plugin_generations", "plugin_versions", "plugin_registry_identities", "plugin_candidates",
 	"outbox", "approval_challenges", "pair_confirm_operations", "approvals",
-	"native_admin_operations", "native_admin_challenges", "native_backup_recovery",
+	"native_admin_operations", "native_admin_challenges", "pending_admin_operations", "native_backup_recovery",
 	"native_backup_operations", "native_backup_challenges",
-	"native_runtime_settings", "owner_settings",
-	"gmail_credentials",
+	"native_runtime_settings", "owner_settings", "native_reply_sources", "scheduling_notices", "device_listener_binds", "device_listener_advertised",
+	"content_checkpoints", "content_conversations", "content_messages", "content_pages", "content_parsed_messages",
+	"content_parsed_fts", "content_parsed_fts_config", "content_parsed_fts_data", "content_parsed_fts_docsize",
+	"content_parsed_fts_idx", "sync_scans", "sync_scan_pages", "sync_page_observations", "sync_scan_anchors",
+	"rawcontent_objects", "rawcontent_chunks",
+	"chatcontent_checkpoints", "chatcontent_channels", "chatcontent_threads", "chatcontent_messages",
+	"gmail_credentials", "gmail_poll_journal",
 ].sort();
 let phase = "admission";
 
@@ -44,7 +55,7 @@ async function main() {
 	assert.equal(process.permission?.has("net"), false);
 	const [nativeBinding, mode, hub] = process.argv.slice(2);
 	assert.equal(typeof nativeBinding, "string");
-	assert.ok(["positive", "missing-credentials", "missing-sealed-credentials", "invalid-credentials", "missing-revision-immutability", "missing-devices", "invalid-devices", "missing-accounts", "missing-pluginregistry", "missing-outbox", "missing-challenges", "missing-verifier", "missing-admin", "missing-adminchallenges", "missing-backup", "missing-backupops", "missing-backupchallenges"].includes(mode));
+	assert.ok(["positive", "missing-audit", "missing-credentials", "missing-sealed-credentials", "invalid-credentials", "missing-revision-immutability", "missing-devices", "invalid-devices", "missing-gmail-receipts", "missing-accounts", "missing-pluginregistry", "missing-outbox", "missing-challenges", "missing-verifier", "missing-admin", "missing-adminchallenges", "missing-pendingadmin", "missing-backup", "missing-backupops", "missing-backupchallenges", "missing-ownersettings", "missing-replysources", "missing-content", "invalid-content", "missing-rawcontent", "missing-chatcontent"].includes(mode));
 	assert.equal(typeof hub, "string");
 	for (const denied of ["src/store/migrations/audit/0001_chain.sql", "dist/index.mjs"]) {
 		assert.throws(() => readFileSync(path.join(hub, denied)), { code: "ERR_ACCESS_DENIED" });
@@ -72,6 +83,8 @@ async function main() {
 	const requiredAsset = path.join(import.meta.dirname, mode === "missing-revision-immutability"
 		? "drafts/migrations/0002_immutable_revisions.sql"
 		: mode === "missing-sealed-credentials" ? "credentials/migrations/0002_sealed_credentials.sql"
+			: mode === "missing-gmail-receipts" ? "outbox/migrations/0002_gmail_receipts.sql"
+			: mode === "missing-audit" ? "store/migrations/audit/0001_chain.sql"
 			: mode === "missing-accounts" ? "accounts/migrations/0001_accounts.sql"
 				: mode === "missing-pluginregistry" ? "plugins/registry/migrations/0001_registry.sql"
 				: mode === "missing-outbox" ? "outbox/propose-migrations/0001_proposals.sql"
@@ -79,9 +92,16 @@ async function main() {
 				: mode === "missing-verifier" ? "outbox/verifier-migrations/0001_approvals.sql"
 				: mode === "missing-admin" ? "identity/admin-migrations/0001_operations.sql"
 				: mode === "missing-adminchallenges" ? "identity/admin-challenge-migrations/0001_admin_challenges.sql"
+				: mode === "missing-pendingadmin" ? "identity/pending-admin/migrations/0001_pending_operations.sql"
 				: mode === "missing-backup" ? "recovery/backup-migrations/0001_backup_recovery.sql"
 				: mode === "missing-backupops" ? "identity/backup-migrations/0001_backup_operations.sql"
 				: mode === "missing-backupchallenges" ? "identity/backup-challenge-migrations/0001_backup_challenges.sql"
+				: mode === "missing-ownersettings" ? "api/migrations/0001_owner_settings.sql"
+				: mode === "missing-replysources" ? "drafts/reply-source-migrations/0001_reply_source.sql"
+				: mode === "missing-content" ? "sync/migrations/0005_parsed_search.sql"
+				: mode === "invalid-content" ? "sync/migrations/0006_metadata_receipt.sql"
+				: mode === "missing-rawcontent" ? "sync/raw-migrations/0002_account_purge.sql"
+				: mode === "missing-chatcontent" ? "chat-migrations/0001_chat.sql"
 				: mode.endsWith("devices") ? "devices-migrations/0001_devices.sql"
 					: "credentials/migrations/0001_credentials.sql");
 	const heldAsset = path.join(import.meta.dirname, "held-schema.sql");
@@ -96,10 +116,12 @@ async function main() {
 		const { MasterKey, HubSessionError, openHubSession } = api;
 		const order = [];
 		let identities = 0;
+		let bookkeepingTables = 0;
 		const inspectSchemas = (store) => store.read((db) => {
 			const actual = db.all("SELECT name FROM main.sqlite_schema WHERE type='table'")
 				.map((row) => row.name);
 			assert.deepEqual(actual.filter((name) => !name.startsWith("_migrations_") && !name.startsWith("sqlite_")).sort(), businessTables);
+			bookkeepingTables = actual.filter((name) => name.startsWith("_migrations_")).length;
 			for (const [namespace, names] of migrations) {
 				assert.ok(actual.includes(`_migrations_${namespace}`));
 				assert.ok(actual.includes(`_migrations_${namespace}_lock`));
@@ -204,52 +226,32 @@ async function main() {
 				return true;
 			});
 			refused = "STORE_UNAVAILABLE";
-			assert.equal(closed, beforeClose + 1);
 			assert.equal(identities, 0);
-			if (mode === "missing-sealed-credentials") {
-				assert.equal(order.filter((namespace) => namespace === "credentials").length, 1);
-				assert.equal(order.includes("tickets"), false);
-			}
-			if (mode === "missing-accounts") {
-				assert.equal(order.filter((namespace) => namespace === "tickets").length, 1);
-				assert.equal(order.includes("accounts"), false);
-			}
-			if (mode === "missing-pluginregistry") {
-				assert.equal(order.filter((namespace) => namespace === "accounts").length, 1);
-				assert.equal(order.includes("pluginregistry"), false);
-			}
-			const missingGroup = {
-				"missing-outbox": "outbox",
-				"missing-challenges": "challenges",
-				"missing-verifier": "verifier",
-				"missing-admin": "admin",
-				"missing-adminchallenges": "adminchallenges",
-				"missing-backup": "backup",
-				"missing-backupops": "backupops",
-				"missing-backupchallenges": "backupchallenges",
-			}[mode];
-			if (missingGroup !== undefined) {
-				const index = migrations.findIndex(([namespace]) => namespace === missingGroup);
-				assert.ok(index >= 0);
-				assert.deepEqual(order, migrations.slice(0, index).map(([namespace]) => namespace));
-				assert.equal(order.includes(missingGroup), false);
-			}
 			erased(failedKey);
-			// Inspect the encrypted file after the failed session closed its actual connection.
-			const probeKey = key();
-			const probe = new HubStore({ filename, nativeBinding, masterKey: probeKey, create: false });
-			stores.add(probe);
-			try {
-				probe.read((db) => {
-					assert.equal(db.get("SELECT 1 FROM main.sqlite_schema WHERE name='compiled_rollback_marker'"), undefined);
-					if (db.get("SELECT 1 FROM main.sqlite_schema WHERE name='hub_meta'")) {
+			if (assetMissing) {
+				// Every asset is checked first, so no database is created, opened or migrated.
+				assert.equal(closed, beforeClose);
+				assert.deepEqual(order, []);
+				assert.deepEqual(readdirSync(folder), ["run"]);
+			} else {
+				assert.equal(closed, beforeClose + 1);
+				const failed = migrations.findIndex(([namespace]) => mode === `invalid-${namespace}`);
+				assert.ok(failed >= 0);
+				assert.deepEqual(order, migrations.slice(0, failed + 1).map(([namespace]) => namespace));
+				// Inspect the encrypted file after the failed session closed its actual connection.
+				const probeKey = key();
+				const probe = new HubStore({ filename, nativeBinding, masterKey: probeKey, create: false });
+				stores.add(probe);
+				try {
+					probe.read((db) => {
+						assert.equal(db.get("SELECT 1 FROM main.sqlite_schema WHERE name='compiled_rollback_marker'"), undefined);
 						assert.deepEqual(db.get("SELECT identity_wrapped,statement_wrapped,identity_cert FROM main.hub_meta WHERE singleton=1"),
 							{ identity_wrapped: null, statement_wrapped: null, identity_cert: null });
-					}
-				});
-			} finally {
-				probe.close();
-				probeKey.destroy();
+					});
+				} finally {
+					probe.close();
+					probeKey.destroy();
+				}
 			}
 			restoreAsset();
 		}
@@ -302,7 +304,7 @@ async function main() {
 		assert.deepEqual(order.slice(beforeHealthy), [...migrations, ...migrations].map(([namespace]) => namespace));
 		assert.equal(modules, 0);
 		process.stdout.write(`${JSON.stringify({
-			ok: true, mode, schemas: 20, businessTables: businessTables.length, bookkeepingTables: 40, recoveryCapsule,
+			ok: true, mode, schemas: migrations.length, businessTables: businessTables.length, bookkeepingTables, recoveryCapsule,
 			beforeIdentity: true, refused, failedOpenClosed: mode !== "positive",
 			failedKeyErased: mode !== "positive", reopened: true, auditVerified: true, accountsRoundTrip: true, modules,
 		})}\n`);

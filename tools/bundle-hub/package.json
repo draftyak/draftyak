@@ -4,8 +4,10 @@
   "type": "module",
   "scripts": {
     "bundle-hub": "node src/cli.ts",
+    "build": "tsc -b",
     "typecheck": "tsc -b",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:heavy": "vitest run --mode heavy --maxWorkers=1"
   },
   "dependencies": {
     "@babel/parser": "7.29.13",

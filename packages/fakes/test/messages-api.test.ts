@@ -13,6 +13,17 @@ import { createRecorder } from "../src/recorder.ts";
 
 const START = Date.UTC(2026, 9, 19, 8);
 
+async function releaseChunkReader(
+	abort: AbortController,
+	reader: ReadableStreamDefaultReader<Uint8Array> | undefined,
+): Promise<void> {
+	abort.abort();
+	if (reader === undefined) return;
+	// Cancellation may reject with a request abort that the test already observed.
+	await reader.cancel().catch(() => {});
+	reader.releaseLock();
+}
+
 describe.each([
 	["generic", createMessagesApiFake],
 	["draft", createMessagesApiDraftFake],
@@ -869,12 +880,16 @@ describe("Messages API wire fake", () => {
 		const abort = new AbortController();
 		const response = await fake.fetch("/v1/messages", post({ signal: abort.signal }));
 		const reader = response.body?.getReader();
-		expect(await reader?.read()).toEqual({ done: false, value: new TextEncoder().encode("a") });
-		const reason = new Error("Synthetic stream stopped");
-		const refused = expect(reader?.read()).rejects.toBe(reason);
-		abort.abort(reason);
-		await refused;
-		await expect(reader?.read()).rejects.toBe(reason);
+		try {
+			expect(await reader?.read()).toEqual({ done: false, value: new TextEncoder().encode("a") });
+			const reason = new Error("Synthetic stream stopped");
+			const refused = expect(reader?.read()).rejects.toBe(reason);
+			abort.abort(reason);
+			await refused;
+			await expect(reader?.read()).rejects.toBe(reason);
+		} finally {
+			await releaseChunkReader(abort, reader);
+		}
 		expect(fake.pending()).toBe(0);
 	});
 
@@ -885,13 +900,20 @@ describe("Messages API wire fake", () => {
 				{ kind: "json", body: message() },
 			],
 		});
-		const response = await fake.fetch("/v1/messages", post());
+		const abort = new AbortController();
+		const response = await fake.fetch("/v1/messages", post({ signal: abort.signal }));
 		const reader = response.body?.getReader();
-		expect((await reader?.read())?.value).toEqual(new TextEncoder().encode("a"));
-		const pending = reader?.read();
-		await reader?.cancel("Synthetic reader cancelled");
-		expect(await pending).toEqual({ done: true, value: undefined });
-		expect(await reader?.read()).toEqual({ done: true, value: undefined });
+		try {
+			expect((await reader?.read())?.value).toEqual(new TextEncoder().encode("a"));
+			const pending = reader?.read();
+			await Promise.all([
+				reader?.cancel("Synthetic reader cancelled"),
+				expect(pending).resolves.toEqual({ done: true, value: undefined }),
+			]);
+			expect(await reader?.read()).toEqual({ done: true, value: undefined });
+		} finally {
+			await releaseChunkReader(abort, reader);
+		}
 		expect(await (await fake.fetch("/v1/messages", post())).json()).toEqual(message());
 	});
 

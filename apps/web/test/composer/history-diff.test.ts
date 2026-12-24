@@ -57,6 +57,7 @@ describe("DraftHistory", () => {
 			createElement(DraftHistory, { draftId: DRAFT, revisions, selectedRev: 18, onSelectRevision }),
 		);
 		const filter = screen.getByRole("searchbox", { name: "Filter revisions" });
+		expect(screen.queryByRole("status")).toBeNull();
 		const visibleRevisions = () =>
 			within(screen.getByRole("list"))
 				.getAllByRole("button")
@@ -64,6 +65,7 @@ describe("DraftHistory", () => {
 
 		fireEvent.change(filter, { target: { value: "  rEvIsIoN 1  " } });
 		expect(visibleRevisions()).toEqual(["Revision 18", "Revision 10"]);
+		expect(screen.getByRole("status").textContent).toBe("2 of 3 revisions shown");
 		expect(screen.getByRole("button", { name: "Revision 18" }).getAttribute("aria-pressed")).toBe(
 			"true",
 		);
@@ -83,6 +85,7 @@ describe("DraftHistory", () => {
 		fireEvent.click(clear);
 		expect(document.activeElement).toBe(filter);
 		expect(visibleRevisions()).toEqual(["Revision 18", "Revision 10", "Revision 2"]);
+		expect(screen.queryByRole("status")).toBeNull();
 		expect(screen.getByRole("button", { name: "Revision 18" }).getAttribute("aria-pressed")).toBe(
 			"true",
 		);

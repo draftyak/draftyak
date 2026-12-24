@@ -292,7 +292,7 @@ describe("selected-native npm integrity", () => {
 			},
 			{
 				name: "package/native/prebuilds/linux-x64.node",
-				body: "structural fixture; never executed",
+				body: change === "empty prebuild" ? "" : "structural fixture; never executed",
 			},
 		];
 		if (change === "extra prebuild")
@@ -335,18 +335,28 @@ describe("selected-native npm integrity", () => {
 		expect(inspected().findings).toEqual([]);
 	});
 	it.each([
-		"extra map",
-		"extra prebuild",
-		"extra directory",
-		"integrity",
-		"identity",
-		"lifecycle",
-		"NAPI",
-	])("refuses %s despite refreshed archive file hashes", (change) => {
-		expect(inspected(change).findings).toContainEqual({
-			check: "npm:cli.tgz",
-			reason: expect.any(String),
-		});
+		["extra map", "native binding is not the selected target's: package/bundle.json"],
+		[
+			"extra prebuild",
+			"native build other than the selected one: package/native/prebuilds/win32-x64.node",
+		],
+		[
+			"empty prebuild",
+			"the target's native build is missing or empty: package/native/prebuilds/linux-x64.node",
+		],
+		[
+			"extra directory",
+			"native build folder holds an empty folder: package/native/prebuilds/extra",
+		],
+		["integrity", "native package is not the reviewed one: package/bundle.json"],
+		[
+			"identity",
+			"native package metadata is unreadable or names another package: package/native/package.json",
+		],
+		["lifecycle", "native package runs an install script: package/native/package.json"],
+		["NAPI", "native package is not built for N-API 10: package/native/binding.gyp"],
+	])("refuses %s despite refreshed archive file hashes", (change, reason) => {
+		expect(inspected(change).findings).toEqual([{ check: "npm:cli.tgz", reason }]);
 	});
 });
 
@@ -547,7 +557,7 @@ describe("runtime and evidence", () => {
 		]);
 		expect(inspect(stage, repo, release).findings).toContainEqual({
 			check: "npm:cli.tgz",
-			reason: "Python runtime inputs require an available reviewed runtime producer",
+			reason: `Python runtime inputs require an available reviewed runtime producer: ${file}`,
 		});
 	});
 	it("refuses an empty Python runtime directory inside an allowed npm archive", () => {
@@ -557,7 +567,8 @@ describe("runtime and evidence", () => {
 		]);
 		expect(inspect(stage, repo, release).findings).toContainEqual({
 			check: "npm:cli.tgz",
-			reason: "Python runtime inputs require an available reviewed runtime producer",
+			reason:
+				"Python runtime inputs require an available reviewed runtime producer: package/runtime-python",
 		});
 	});
 	it.each([
@@ -576,7 +587,8 @@ describe("runtime and evidence", () => {
 		});
 		expect(inspect(stage, repo, release).findings).toContainEqual({
 			check: "npm:cli.tgz",
-			reason: "Python runtime inputs require an available reviewed runtime producer",
+			reason:
+				"Python runtime inputs require an available reviewed runtime producer: package/package.json",
 		});
 	});
 	it.each([
@@ -584,12 +596,13 @@ describe("runtime and evidence", () => {
 		{ name: "alias", dependencies: { runtime: "npm:@draftyak/runtime-python@0.1.0" } },
 	])("refuses renamed bundled Python runtime metadata: %j", (dependency) => {
 		const { stage, repo } = fixture();
+		const file = "package/node_modules/alias/package.json";
 		const release = addPackage(stage, repo, { name: "draftyak", version: "0.1.0" }, [
-			{ name: "package/node_modules/alias/package.json", body: JSON.stringify(dependency) },
+			{ name: file, body: JSON.stringify(dependency) },
 		]);
 		expect(inspect(stage, repo, release).findings).toContainEqual({
 			check: "npm:cli.tgz",
-			reason: "Python runtime inputs require an available reviewed runtime producer",
+			reason: `Python runtime inputs require an available reviewed runtime producer: ${file}`,
 		});
 	});
 	it.each([null, { canonical: "runtime.inventory.json", copies: ["runtime"] }])(
@@ -631,7 +644,7 @@ describe("runtime and evidence", () => {
 		expect(report.findings).toEqual([
 			{
 				check: "manifest",
-				reason: "Python runtime inputs require an available reviewed runtime producer",
+				reason: `Python runtime inputs require an available reviewed runtime producer: ${file}`,
 			},
 		]);
 		expect(report.checks).toEqual(["local-input-paths"]);

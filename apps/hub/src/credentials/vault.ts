@@ -13,15 +13,31 @@ import {
 	type SqlReader,
 	type SqlTransaction,
 } from "../store/store.ts";
+import {
+	type CredentialKindRegistry,
+	findCredentialKind,
+	isBuiltinCredentialKind,
+	isCredentialKindRegistry,
+	isRegistrableCredentialKind,
+	type RegisteredCredentialKind,
+} from "./registry.ts";
 
 export type CredentialKind = "gmail-oauth" | "slack-token" | "slack-app-token" | "provider-key";
+export { BUILTIN_CREDENTIAL_KINDS } from "./registry.ts";
+/** A kind a CredentialKindRegistry holds; such a kind is always owned by a provider. */
+export interface RegisteredCredentialBinding {
+	readonly ownerKind: "provider";
+	readonly ownerId: string;
+	readonly kind: string;
+}
 export type CredentialBinding =
 	| {
 			readonly ownerKind: "account";
 			readonly ownerId: string;
 			readonly kind: "gmail-oauth" | "slack-token" | "slack-app-token";
 	  }
-	| { readonly ownerKind: "provider"; readonly ownerId: string; readonly kind: "provider-key" };
+	| { readonly ownerKind: "provider"; readonly ownerId: string; readonly kind: "provider-key" }
+	| RegisteredCredentialBinding;
 export interface CredentialOwner {
 	readonly ownerKind: "account" | "provider";
 	readonly ownerId: string;
@@ -104,6 +120,7 @@ const assertStoreKey = HubStore.prototype.assertMasterKey;
 const deriveKey = MasterKey.prototype.derive;
 const appendAudit = AuditChain.prototype.append;
 const verifyAudit = AuditChain.prototype.verify;
+const promiseThen = Promise.prototype.then;
 const MAX_VALUE_BYTES = 24576;
 // Sealed values: version 1, a 12-byte nonce, a 16-byte tag, then the AES-256-GCM ciphertext.
 const SEALED_VERSION = 1;
@@ -114,18 +131,20 @@ interface SavedCredential {
 	valid: number;
 	owner_kind: string;
 	owner_id: string;
-	kind: CredentialKind;
+	kind: string;
 	generation: number;
 	status: string;
 	value: Uint8Array | null;
 }
-const KINDS = "'gmail-oauth','slack-token','slack-app-token','provider-key'";
+// The kind grammar of isRegistrableCredentialKind, which the built-in kinds also match.
+const KIND =
+	"typeof(kind)='text' AND length(CAST(kind AS BLOB)) BETWEEN 1 AND 32 AND length(kind)=length(CAST(kind AS BLOB)) AND kind GLOB '[a-z]*' AND kind NOT GLOB '*[^a-z0-9-]*'";
 const STATUSES = "'active','refreshing','revoked','disconnected','deleted'";
 const SEALED = `typeof(value)='blob' AND length(value) BETWEEN ${SEALED_HEADER_BYTES + 1} AND ${MAX_SEALED_BYTES}`;
 const SELECT = `SELECT
 	CASE WHEN typeof(owner_kind)='text' AND owner_kind IN ('account','provider') AND
 		typeof(owner_id)='text' AND length(CAST(owner_id AS BLOB))=26 AND
-		typeof(kind)='text' AND kind IN (${KINDS}) AND
+		${KIND} AND
 		data_class IS (CASE WHEN kind IN ('slack-token','slack-app-token') THEN 'slack.metadata' ELSE 'credentials' END) AND
 		typeof(generation)='integer' AND generation BETWEEN 1 AND 9007199254740991 AND
 		((status='active' AND ${SEALED}) OR
@@ -134,7 +153,7 @@ const SELECT = `SELECT
 	THEN 1 ELSE 0 END AS valid,
 	CASE WHEN owner_kind IN ('account','provider') THEN owner_kind ELSE NULL END AS owner_kind,
 	CASE WHEN length(CAST(owner_id AS BLOB))=26 THEN owner_id ELSE NULL END AS owner_id,
-	CASE WHEN kind IN (${KINDS}) THEN kind ELSE NULL END AS kind,
+	CASE WHEN ${KIND} THEN kind ELSE NULL END AS kind,
 	CASE WHEN typeof(generation)='integer' THEN generation ELSE NULL END AS generation,
 	CASE WHEN status IN (${STATUSES}) THEN status ELSE NULL END AS status,
 	CASE WHEN ${SEALED} THEN value ELSE NULL END AS value
@@ -217,16 +236,17 @@ function record(input: unknown, keys: readonly string[]): Record<string, unknown
 	}
 	return result;
 }
-function binding(input: CredentialBinding): CredentialBinding {
+// A built-in kind keeps its owner kind; any other kind needs a provider owner and `accepts`.
+function checkedBinding(
+	input: CredentialBinding,
+	accepts: (kind: unknown) => boolean,
+): CredentialBinding {
 	const value = record(input, ["ownerKind", "ownerId", "kind"]);
 	if (
 		!Ulid.safeParse(value.ownerId).success ||
-		!(value.kind === "provider-key"
-			? value.ownerKind === "provider"
-			: (value.kind === "gmail-oauth" ||
-					value.kind === "slack-token" ||
-					value.kind === "slack-app-token") &&
-				value.ownerKind === "account")
+		!(isBuiltinCredentialKind(value.kind)
+			? value.ownerKind === (value.kind === "provider-key" ? "provider" : "account")
+			: value.ownerKind === "provider" && accepts(value.kind))
 	)
 		throw unavailable();
 	return Object.freeze({
@@ -235,6 +255,9 @@ function binding(input: CredentialBinding): CredentialBinding {
 		kind: value.kind,
 	}) as CredentialBinding;
 }
+/** Any kind of the registry grammar, registered or not, for work that reads no value. */
+const openBinding = (input: CredentialBinding): CredentialBinding =>
+	checkedBinding(input, isRegistrableCredentialKind);
 function credentialOwner(input: CredentialOwner): CredentialOwner {
 	const value = record(input, ["ownerKind", "ownerId"]);
 	if (
@@ -263,7 +286,8 @@ function secret(input: unknown): string {
 		throw unavailable();
 	return input;
 }
-function credential(input: CredentialValue, expected: CredentialKind): CredentialValue {
+function credential(input: CredentialValue, expected: string): CredentialValue {
+	if (!isBuiltinCredentialKind(expected)) throw unavailable();
 	const keys =
 		expected === "provider-key"
 			? ["kind", "key"]
@@ -329,6 +353,35 @@ const expiresWithin = (value: CredentialValue, now: number, ms: number): boolean
 	(value.kind === "gmail-oauth" || value.kind === "slack-token") &&
 	value.expiresAt !== null &&
 	value.expiresAt <= now + ms;
+// A registration answers synchronously. A promise answer is refused once its rejection is observed,
+// so that rejection never goes unhandled.
+function answered<T>(answer: T): T {
+	if (types.isPromise(answer)) {
+		promiseThen.call(
+			answer,
+			() => undefined,
+			() => undefined,
+		);
+		throw unavailable();
+	}
+	return answer;
+}
+// Whether JSON gives a value back whole. Own keys are compared, so a member that JSON drops counts,
+// be it undefined, hidden or symbol-keyed. Only -0 may come back changed: 0 is the same number.
+function keptByJson(value: unknown, read: unknown): boolean {
+	if (typeof value !== "object" || typeof read !== "object" || !value || !read)
+		return value === read;
+	const keys = Reflect.ownKeys(value),
+		prototype = Object.getPrototypeOf(value);
+	return (
+		(prototype === null || prototype === Object.getPrototypeOf(read)) &&
+		keys.length === Reflect.ownKeys(read).length &&
+		keys.every(
+			(key) =>
+				Object.hasOwn(read, key) && keptByJson(Reflect.get(value, key), Reflect.get(read, key)),
+		)
+	);
+}
 // A fixed label and the canonical binding keep these tags apart from other uses of the subkey.
 const sealingContext = (reference: string, owner: CredentialBinding, generation: number): Buffer =>
 	Buffer.from(
@@ -369,17 +422,23 @@ export class CredentialVault {
 	readonly #controllers = new Set<AbortController>();
 	readonly #watchers = new Set<AbortController>();
 	readonly #jobs = new Set<Promise<void>>();
+	readonly #kinds: CredentialKindRegistry | undefined;
 	#masterKey: MasterKey | undefined;
 	#draining: Promise<void> | undefined;
+	/** Without credentialKinds, only the built-in kinds are accepted. */
 	constructor(
 		store: HubStore,
 		audit: AuditChain,
 		masterKey: MasterKey,
 		clock: TimerClock = systemClock,
+		credentialKinds?: CredentialKindRegistry,
 	) {
 		let captured: VaultClock;
 		try {
-			if ([store, audit, masterKey, clock].some((item) => types.isProxy(item))) throw unavailable();
+			if ([store, audit, masterKey, clock, credentialKinds].some((item) => types.isProxy(item)))
+				throw unavailable();
+			if (credentialKinds !== undefined && !isCredentialKindRegistry(credentialKinds))
+				throw unavailable();
 			assertStoreKey.call(store, masterKey);
 			captured = captureClock(clock);
 			readStore.call(store, (db: SqlReader) => {
@@ -394,6 +453,7 @@ export class CredentialVault {
 		this.#audit = audit;
 		this.#masterKey = masterKey;
 		this.#clock = captured;
+		this.#kinds = credentialKinds;
 		const shared = coordinators.get(store);
 		this.#coordination = shared ?? { locks: new Map(), pending: new Map(), using: new WeakSet() };
 		if (!shared) coordinators.set(store, this.#coordination);
@@ -416,6 +476,34 @@ export class CredentialVault {
 		if (!UtcMs.safeParse(at).success || at > 0xffffffffffff) throw unavailable();
 		return at;
 	}
+	// Looked up on each use, so a kind registered after construction is accepted from then on.
+	#registered(kind: unknown): RegisteredCredentialKind | undefined {
+		return this.#kinds === undefined || typeof kind !== "string"
+			? undefined
+			: findCredentialKind(this.#kinds, kind);
+	}
+	#bind(input: CredentialBinding): CredentialBinding {
+		return checkedBinding(input, (kind) => this.#registered(kind) !== undefined);
+	}
+	#entry(bound: CredentialBinding): RegisteredCredentialKind {
+		const entry = this.#registered(bound.kind);
+		if (!entry) throw unavailable();
+		return entry;
+	}
+	// A registered kind's value is opaque here: its registration's parse checks it on write and read.
+	#value(input: unknown, bound: CredentialBinding): CredentialValue {
+		if (isBuiltinCredentialKind(bound.kind))
+			return credential(input as CredentialValue, bound.kind);
+		return answered(this.#entry(bound).parse(input)) as CredentialValue;
+	}
+	// A registered value's refresh time plays the part of a built-in value's expiresAt.
+	#dueWithin(value: CredentialValue, bound: CredentialBinding, now: number, ms: number): boolean {
+		if (isBuiltinCredentialKind(bound.kind)) return expiresWithin(value, now, ms);
+		const due = answered(this.#entry(bound).refreshDueAt(value));
+		if (due === null) return false;
+		if (!UtcMs.safeParse(due).success) throw unavailable();
+		return due <= now + ms;
+	}
 	#seal(
 		reference: string,
 		owner: CredentialBinding,
@@ -425,8 +513,13 @@ export class CredentialVault {
 		const key = this.#subkey();
 		let plain: Buffer | undefined;
 		try {
-			plain = Buffer.from(JSON.stringify(value), "utf8");
+			const text = JSON.stringify(value);
+			plain = Buffer.from(text, "utf8");
 			if (plain.length > MAX_VALUE_BYTES) throw unavailable();
+			// A read opens this text, not the value, so refuse now what a read would lose or refuse.
+			const read: unknown = JSON.parse(text);
+			if (!keptByJson(value, read)) throw unavailable();
+			this.#value(read, owner);
 			const nonce = randomBytes(12);
 			const cipher = createCipheriv("aes-256-gcm", key, nonce, { authTagLength: 16 });
 			cipher.setAAD(sealingContext(reference, owner, generation));
@@ -467,7 +560,7 @@ export class CredentialVault {
 			first = decipher.update(sealed.subarray(SEALED_HEADER_BYTES));
 			last = decipher.final();
 			plain = Buffer.concat([first, last]);
-			return credential(JSON.parse(plain.toString("utf8")), owner.kind);
+			return this.#value(JSON.parse(plain.toString("utf8")), owner);
 		} finally {
 			key.fill(0);
 			first?.fill(0);
@@ -610,8 +703,8 @@ export class CredentialVault {
 		try {
 			this.#unlocked();
 			assertStoreTransaction(this.#store, tx);
-			const bound = binding(owner),
-				checked = credential(value, bound.kind),
+			const bound = this.#bind(owner),
+				checked = this.#value(value, bound),
 				by = auditActor(actor),
 				reference = newId();
 			tx.run(
@@ -640,8 +733,8 @@ export class CredentialVault {
 		try {
 			this.#unlocked();
 			assertStoreTransaction(this.#store, tx);
-			const bound = binding(owner),
-				checked = credential(value, bound.kind),
+			const bound = this.#bind(owner),
+				checked = this.#value(value, bound),
 				by = auditActor(actor),
 				row = saved(tx, reference, bound);
 			if (row.status === "deleted") throw unavailable();
@@ -660,6 +753,7 @@ export class CredentialVault {
 			throw unavailable();
 		}
 	}
+	/** Ends every use of the credential and drops its value; its kind needs no registration. */
 	invalidateInTransaction(
 		tx: SqlTransaction,
 		reference: string,
@@ -679,25 +773,56 @@ export class CredentialVault {
 							? "deleted"
 							: undefined;
 			if (!status) throw unavailable();
-			const bound = binding(owner),
-				by = auditActor(actor),
-				row = saved(tx, reference, bound);
-			if (row.status === "deleted") throw unavailable();
-			const generation = nextGeneration(row.generation);
-			this.#abort(reference);
-			if (
-				tx.run(
-					"UPDATE main.credentials SET generation=?,status=?,value=NULL WHERE id=? AND generation=?",
-					[generation, status, reference, row.generation],
-				).changes !== 1
-			)
-				throw unavailable();
-			this.#auditChange(tx, reference, bound, `credential.${status}`, by);
+			this.#invalidate(tx, reference, openBinding(owner), status, auditActor(actor));
 		} catch {
 			throw unavailable();
 		}
 	}
-	/** Removes the row in any state; pending uses and refreshes of it fail. */
+	#invalidate(
+		tx: SqlTransaction,
+		reference: string,
+		bound: CredentialBinding,
+		status: "revoked" | "disconnected" | "deleted",
+		by: CredentialActor,
+	): void {
+		const row = saved(tx, reference, bound);
+		if (row.status === "deleted") throw unavailable();
+		const generation = nextGeneration(row.generation);
+		this.#abort(reference);
+		if (
+			tx.run(
+				"UPDATE main.credentials SET generation=?,status=?,value=NULL WHERE id=? AND generation=?",
+				[generation, status, reference, row.generation],
+			).changes !== 1
+		)
+			throw unavailable();
+		this.#auditChange(tx, reference, bound, `credential.${status}`, by);
+	}
+	/**
+	 * Offline restore only: revokes every credential still in use and returns how many. A kind needs no
+	 * registration, since no value is read.
+	 */
+	revokeForRestoreInTransaction(tx: SqlTransaction): number {
+		try {
+			this.#unlocked();
+			assertStoreTransaction(this.#store, tx);
+			const rows = tx.all<{ id: string } & CredentialBinding>(
+				"SELECT id,owner_kind AS ownerKind,owner_id AS ownerId,kind FROM main.credentials WHERE status IN ('active','refreshing') ORDER BY id",
+			);
+			for (const { id, ownerKind, ownerId, kind } of rows)
+				this.#invalidate(
+					tx,
+					id,
+					openBinding({ ownerKind, ownerId, kind } as CredentialBinding),
+					"revoked",
+					HUB_ACTOR,
+				);
+			return rows.length;
+		} catch {
+			throw unavailable();
+		}
+	}
+	/** Removes the row in any state, registered or not; pending uses and refreshes of it fail. */
 	purgeInTransaction(
 		tx: SqlTransaction,
 		reference: string,
@@ -707,7 +832,7 @@ export class CredentialVault {
 		try {
 			this.#unlocked();
 			assertStoreTransaction(this.#store, tx);
-			const bound = binding(owner),
+			const bound = openBinding(owner),
 				by = auditActor(actor),
 				row = saved(tx, reference, bound);
 			this.#abort(reference);
@@ -753,7 +878,7 @@ export class CredentialVault {
 	describe(reference: string, owner: CredentialBinding): CredentialDescriptor {
 		try {
 			this.#unlocked();
-			const bound = binding(owner);
+			const bound = this.#bind(owner);
 			const row = readStore.call(this.#store, (db: SqlReader) =>
 				saved(db, reference, bound),
 			) as SavedCredential;
@@ -772,7 +897,7 @@ export class CredentialVault {
 		try {
 			this.#unlocked();
 			assertStoreTransaction(this.#store, tx);
-			const bound = binding(owner),
+			const bound = this.#bind(owner),
 				row = saved(tx, reference, bound);
 			if (row.status !== "active") throw unavailable();
 			return Object.freeze({ reference, generation: row.generation, binding: bound });
@@ -785,7 +910,7 @@ export class CredentialVault {
 		try {
 			this.#unlocked();
 			assertStoreTransaction(this.#store, tx);
-			const bound = binding(owner);
+			const bound = this.#bind(owner);
 			const rows = tx.all<{ id: unknown }>(
 				"SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))=26 THEN id ELSE NULL END AS id FROM main.credentials WHERE owner_kind=? AND owner_id=? AND kind=? AND status='active' ORDER BY id LIMIT 2",
 				[bound.ownerKind, bound.ownerId, bound.kind],
@@ -796,6 +921,81 @@ export class CredentialVault {
 			const row = saved(tx, reference, bound);
 			if (row.status !== "active") throw unavailable();
 			return Object.freeze({ reference, generation: row.generation, binding: bound });
+		} catch {
+			throw unavailable();
+		}
+	}
+	/**
+	 * Whether a row with exactly this reference and binding exists, in any status. Its kind needs no
+	 * registration; no value is read and nothing is written.
+	 */
+	hasCredentialInTransaction(
+		tx: SqlTransaction,
+		reference: string,
+		owner: CredentialBinding,
+	): boolean {
+		try {
+			this.#unlocked();
+			assertStoreTransaction(this.#store, tx);
+			const bound = openBinding(owner);
+			if (!Ulid.safeParse(reference).success) throw unavailable();
+			return (
+				tx.get<{ found: unknown }>(
+					"SELECT 1 AS found FROM main.credentials WHERE id=? AND owner_kind=? AND owner_id=? AND kind=?",
+					[reference, bound.ownerKind, bound.ownerId, bound.kind],
+				)?.found === 1
+			);
+		} catch {
+			throw unavailable();
+		}
+	}
+	/** Throws unless the row is still refreshing at the context's generation and its signal is live. */
+	assertRefreshCurrentInTransaction(tx: SqlTransaction, context: CredentialUse): void {
+		try {
+			this.#unlocked();
+			assertStoreTransaction(this.#store, tx);
+			const value = record(context, ["reference", "generation", "binding", "signal"]),
+				bound = this.#bind(value.binding as CredentialBinding),
+				signal = captureSignal(value.signal);
+			if (!Number.isSafeInteger(value.generation)) throw unavailable();
+			const row = saved(tx, value.reference as string, bound);
+			if (
+				row.status !== "refreshing" ||
+				row.generation !== value.generation ||
+				signalAborted?.call(signal) !== false
+			)
+				throw unavailable();
+		} catch {
+			throw unavailable();
+		}
+	}
+	/**
+	 * Whether a send has to wait for this credential, as a send never refreshes one: "running" during a
+	 * refresh, "due" if the value ends within `aheadMs`. A refresh that was cut off is "none", because
+	 * waiting doesn't end it.
+	 */
+	refreshStateInTransaction(
+		tx: SqlTransaction,
+		owner: CredentialBinding,
+		aheadMs: number,
+	): "none" | "due" | "running" {
+		try {
+			this.#unlocked();
+			assertStoreTransaction(this.#store, tx);
+			const bound = this.#bind(owner),
+				rows = tx.all<{ id: string }>(
+					"SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))=26 THEN id ELSE NULL END AS id FROM main.credentials WHERE owner_kind=? AND owner_id=? AND kind=? AND status IN ('active','refreshing') ORDER BY id",
+					[bound.ownerKind, bound.ownerId, bound.kind],
+				);
+			let due = false;
+			for (const { id } of rows) {
+				const row = saved(tx, id, bound);
+				if (row.status === "active")
+					due ||= this.#dueWithin(this.#open(row, id, bound), bound, this.#now(), aheadMs);
+				// The exchange holds this lock until it is over.
+				else if (this.#coordination.locks.has(id)) return "running";
+			}
+			return due ? "due" : "none";
 		} catch {
 			throw unavailable();
 		}
@@ -886,12 +1086,15 @@ export class CredentialVault {
 		const value = this.#open(row, reference, bound);
 		const refresh = request.requestClass === "read" ? request.refresh : undefined;
 		const now = this.#now();
-		if (!expiresWithin(value, now, refresh ? request.refreshAheadMs : 0))
+		if (!this.#dueWithin(value, bound, now, refresh ? request.refreshAheadMs : 0))
 			return { value, generation: row.generation };
 		if (typeof refresh !== "function" || controller.signal.aborted) throw unavailable();
 		const generation = nextGeneration(row.generation),
 			kept = this.#seal(reference, bound, generation, value),
-			expired = expiresWithin(value, now, 0);
+			expired = this.#dueWithin(value, bound, now, 0);
+		// Registered code can run in the seal and the due check above, and abort the caller's signal.
+		// Such a caller must not end other uses in the write below.
+		if (controller.signal.aborted) throw unavailable();
 		// The stale value moves to the next generation and stays sealed but unusable while the
 		// exchange runs. Only a committed adapter-classified temporary failure restores it.
 		// An interrupted or unknown result requires authorized replacement, even after reopening.
@@ -908,10 +1111,13 @@ export class CredentialVault {
 			)
 				throw unavailable();
 			if (expired) this.#abortUses(reference);
+			// Their abort listeners can abort the caller's signal too; the throw rolls the start back.
+			if (controller.signal.aborted) throw unavailable();
 			this.#auditChange(tx, reference, bound, "credential.refresh_started", HUB_ACTOR);
 		});
 		// The exchange has its own signal: a caller that stops waiting leaves the adapter to answer or
 		// classify its failure, while the time limit, a revoke, a replacement or a purge ends it.
+		// Nothing is awaited between the caller's last signal check above and the refresh call.
 		const exchange = this.#track(reference);
 		try {
 			let returned: CredentialValue;
@@ -930,8 +1136,9 @@ export class CredentialVault {
 					this.#refreshFailed(reference, bound, generation, failure);
 				throw unavailable();
 			}
-			const rotated = credential(returned, bound.kind);
-			if (exchange.signal.aborted || expiresWithin(rotated, this.#now(), 0)) throw unavailable();
+			const rotated = this.#value(returned, bound);
+			if (exchange.signal.aborted || this.#dueWithin(rotated, bound, this.#now(), 0))
+				throw unavailable();
 			const sealed = this.#seal(reference, bound, generation, rotated);
 			const assertRefreshing = (tx: SqlTransaction): void => {
 				const current = saved(tx, reference, bound);
@@ -968,6 +1175,8 @@ export class CredentialVault {
 			return { value: rotated, generation };
 		} finally {
 			this.#untrack(reference, exchange);
+			// A failed refresh can leave its row refreshing, so its signal is what says that it ended.
+			exchange.abort();
 		}
 	}
 	/** Trusted hub callback only; propagate its signal to network I/O and return brokered results. */
@@ -994,7 +1203,7 @@ export class CredentialVault {
 		let external: Disposable | undefined;
 		try {
 			this.#unlocked();
-			const bound = binding(owner);
+			const bound = this.#bind(owner);
 			const options = requestOptions(request);
 			if (!Ulid.safeParse(reference).success || typeof use !== "function") throw unavailable();
 			controller = this.#track(reference);
@@ -1040,8 +1249,83 @@ export class CredentialVault {
 		}
 	}
 	/**
-	 * Drops this facade's master key and aborts its own uses and refresh exchanges. Kept values stay
-	 * sealed and unavailable until authorized replacement; every later call refuses.
+	 * Reads what is stored, under the credential's lock and without refreshing: the current value
+	 * ("active"), the value an unfinished refresh kept ("kept"), or null ("none"). The signal in the
+	 * options ends only the wait for the lock; the lock is held until the callback settles. The
+	 * callback's own signal aborts when this vault is destroyed or drained. The vault sets the
+	 * callback no time limit, so it must limit its network calls itself.
+	 */
+	withRevocableCredential<T>(
+		reference: string,
+		owner: CredentialBinding,
+		options: { readonly signal: AbortSignal },
+		use: (
+			value: unknown | null,
+			state: "active" | "kept" | "none",
+			signal: AbortSignal,
+		) => Promise<T>,
+	): Promise<T> {
+		try {
+			if (!this.#masterKey) throw unavailable();
+			return this.#own(() => this.#withRevocableCredential(reference, owner, options, use));
+		} catch {
+			return Promise.reject(unavailable());
+		}
+	}
+	async #withRevocableCredential<T>(
+		reference: string,
+		owner: CredentialBinding,
+		options: { readonly signal: AbortSignal },
+		use: (
+			value: unknown | null,
+			state: "active" | "kept" | "none",
+			signal: AbortSignal,
+		) => Promise<T>,
+	): Promise<T> {
+		// Never a pending use: a revoke, replacement, purge or restore leaves this read alone, while
+		// destroy and drain end its wait and abort its callback's signal.
+		const controller = new AbortController();
+		let link: Disposable | undefined;
+		try {
+			this.#unlocked();
+			const bound = this.#bind(owner),
+				signal = captureSignal(record(options, ["signal"]).signal);
+			if (
+				!Ulid.safeParse(reference).success ||
+				typeof use !== "function" ||
+				signalAborted?.call(signal) !== false
+			)
+				throw unavailable();
+			this.#controllers.add(controller);
+			link = addAbortListener(signal, () => controller.abort());
+			return await this.#serialized(reference, controller.signal, async () => {
+				link?.[Symbol.dispose]();
+				link = undefined;
+				this.#unlocked();
+				const row = readStore.call(this.#store, (db: SqlReader) =>
+					saved(db, reference, bound),
+				) as SavedCredential;
+				let value: unknown = null,
+					state: "active" | "kept" | "none" = "none";
+				if (row.status === "active") {
+					value = this.#open(row, reference, bound);
+					state = "active";
+				} else if (row.status === "refreshing" && types.isUint8Array(row.value)) {
+					value = this.#unseal(row.value, reference, bound, row.generation);
+					state = "kept";
+				}
+				return await this.#own(() => use(value, state, controller.signal));
+			});
+		} catch {
+			throw unavailable();
+		} finally {
+			link?.[Symbol.dispose]();
+			this.#controllers.delete(controller);
+		}
+	}
+	/**
+	 * Drops this facade's master key and aborts its own uses, refresh exchanges and revocable reads.
+	 * Kept values stay sealed and unavailable until authorized replacement; every later call refuses.
 	 */
 	destroy(): void {
 		this.#masterKey = undefined;
@@ -1072,5 +1356,20 @@ export class CredentialVault {
 	}
 	toJSON(): string {
 		return "[REDACTED]";
+	}
+}
+
+const originalRestoreRevocation = CredentialVault.prototype.revokeForRestoreInTransaction;
+
+/** Offline restore reduction only; it issues no credential, scope or transaction. */
+export function revokeCredentialsForRestoreInTransaction(
+	vault: unknown,
+	tx: SqlTransaction,
+): number {
+	try {
+		if (typeof vault !== "object" || vault === null || types.isProxy(vault)) throw unavailable();
+		return originalRestoreRevocation.call(vault as CredentialVault, tx);
+	} catch {
+		throw unavailable();
 	}
 }

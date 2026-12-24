@@ -21,6 +21,8 @@ export interface EventReconnectScheduler {
 	getState(): EventReconnectState;
 	start(): void;
 	retry(): void;
+	/** Counts attempts from the opening connection on and leaves that connection alone. */
+	restartCount(): void;
 	close(): Promise<void>;
 }
 
@@ -200,6 +202,12 @@ export function createEventReconnectScheduler(
 		}
 	}
 
+	function restartCount(): void {
+		if (closed || state.status !== "connecting") return;
+		attempts = 1;
+		publish("connecting");
+	}
+
 	function close(): Promise<void> {
 		if (closing !== undefined) return closing;
 		closed = true;
@@ -214,5 +222,5 @@ export function createEventReconnectScheduler(
 		return closing;
 	}
 
-	return Object.freeze({ getState: () => state, start, retry, close });
+	return Object.freeze({ getState: () => state, start, retry, restartCount, close });
 }

@@ -34,6 +34,7 @@ describe("pinned SDK compatibility in isolated synthetic processes", () => {
 			],
 			{
 				encoding: "utf8",
+				timeout: 20_000,
 				// Only technical settings and synthetic provider values enter the child.
 				env: {
 					SystemRoot: process.env.SystemRoot ?? process.env.SYSTEMROOT,

@@ -35,3 +35,4 @@ export {
 	type ResponsesMetadataBindingWithoutNetwork,
 	type VerifiedAiRequest,
 } from "./types.ts";
+export { builtinRegistrations } from "./verifiers.ts";

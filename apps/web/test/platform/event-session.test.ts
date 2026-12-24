@@ -107,6 +107,45 @@ describe("event session", () => {
 		expect(at(streams, 1).request).toEqual({ after: "DYTEST-committed" });
 	});
 
+	it("ignores callbacks from a retired stream after its replacement becomes current", async () => {
+		const { session, streams, refreshes, notifications } = fixture();
+		session.start();
+		const retired = at(streams, 0);
+		retired.receive(ready("DYTEST-retired"));
+		at(refreshes, 0).resolve();
+		await flush();
+		retired.resolve();
+		await flush();
+
+		await vi.advanceTimersByTimeAsync(250);
+		const current = at(streams, 1);
+		expect(current.request).toEqual({ after: "DYTEST-retired" });
+		current.receive(ready("DYTEST-current"));
+		at(refreshes, 1).resolve();
+		await flush();
+		const settled = session.getState();
+		const notices = notifications.length;
+		expect(settled.refresh).toEqual({ status: "current", cursor: "DYTEST-current" });
+
+		retired.receive(ready("DYTEST-late-ready"));
+		retired.receive(event("DYTEST-late-event"));
+		retired.receive(EventFrame.parse({ type: "reset", reason: "resync_required" }));
+		await flush();
+		expect(session.getState()).toBe(settled);
+		expect(notifications).toHaveLength(notices);
+		expect(streams).toHaveLength(2);
+		expect(refreshes).toHaveLength(2);
+		expect(current.signal.aborted).toBe(false);
+
+		current.receive(event("DYTEST-next-current"));
+		at(refreshes, 2).resolve();
+		await flush();
+		expect(session.getState().refresh).toEqual({
+			status: "current",
+			cursor: "DYTEST-next-current",
+		});
+	});
+
 	it("retries failed data refresh without replacing a healthy event stream", async () => {
 		const { session, streams, refreshes, events } = fixture();
 		session.start();
@@ -125,6 +164,104 @@ describe("event session", () => {
 		at(refreshes, 2).resolve();
 		await flush();
 		expect(session.getState().refresh).toEqual({ status: "current", cursor: "DYTEST-tail" });
+	});
+
+	it("leaves an opening replacement stream in place when retry is pressed again", async () => {
+		const { session, streams, refreshes } = fixture();
+		session.start();
+		const first = at(streams, 0);
+		first.receive(ready("DYTEST-first"));
+		at(refreshes, 0).resolve();
+		await flush();
+		first.resolve();
+		await flush();
+		expect(session.getState().connection.status).toBe("waiting");
+
+		session.retry();
+		const replacement = at(streams, 1);
+		expect(session.getState().connection.status).toBe("connecting");
+		expect(session.getState().refresh.status).toBe("unavailable");
+		session.retry();
+		expect(replacement.signal.aborted).toBe(false);
+		expect(streams).toHaveLength(2);
+
+		replacement.receive(ready("DYTEST-replacement"));
+		at(refreshes, 1).resolve();
+		await flush();
+		expect(streams).toHaveLength(2);
+		expect(session.getState().refresh).toEqual({ status: "current", cursor: "DYTEST-replacement" });
+	});
+
+	it("starts the count of attempts again when retry is pressed during the last automatic one", async () => {
+		const { session, streams } = fixture();
+		session.start();
+		for (const delay of [250, 500, 1000, 2000, 4000, 8000, 8000]) {
+			at(streams, streams.length - 1).resolve();
+			await flush();
+			await vi.advanceTimersByTimeAsync(delay);
+		}
+		expect(session.getState().connection).toEqual({
+			status: "connecting",
+			attempt: 8,
+			delayMs: null,
+		});
+		const opening = at(streams, 7);
+		session.retry();
+		expect(session.getState().connection.attempt).toBe(1);
+		expect(opening.signal.aborted).toBe(false);
+		expect(streams).toHaveLength(8);
+
+		opening.resolve();
+		await flush();
+		expect(session.getState().connection).toEqual({
+			status: "waiting",
+			attempt: 1,
+			delayMs: 250,
+		});
+		await vi.advanceTimersByTimeAsync(250);
+		expect(streams).toHaveLength(9);
+	});
+
+	it("replaces a stream that was reset before it was ready as soon as retry is pressed", async () => {
+		const { session, streams, refreshes } = fixture();
+		session.start();
+		const old = at(streams, 0);
+		old.receive(EventFrame.parse({ type: "reset", reason: "resync_required" }));
+		expect(old.signal.aborted).toBe(true);
+		expect(session.getState().connection.status).toBe("connecting");
+
+		session.retry();
+		expect(session.getState().connection).toEqual({ status: "waiting", attempt: 0, delayMs: null });
+		expect(streams).toHaveLength(1);
+		old.resolve();
+		await flush();
+		expect(streams).toHaveLength(2);
+		expect(at(streams, 1).request).toEqual({ after: null });
+		expect(session.getState().connection).toEqual({
+			status: "connecting",
+			attempt: 1,
+			delayMs: null,
+		});
+		at(streams, 1).receive(ready("DYTEST-after-reset"));
+		at(refreshes, 0).resolve();
+		await flush();
+		expect(session.getState().refresh).toEqual({ status: "current", cursor: "DYTEST-after-reset" });
+	});
+
+	it("opens the reserved stream when its connecting observer asks for a retry", () => {
+		let retried = false;
+		let current!: ReturnType<typeof fixture>;
+		current = fixture((state) => {
+			if (!retried && state.connection.status === "connecting") {
+				retried = true;
+				current.session.retry();
+			}
+		});
+		current.session.start();
+		expect(retried).toBe(true);
+		expect(current.streams).toHaveLength(1);
+		expect(at(current.streams, 0).signal.aborted).toBe(false);
+		expect(current.session.getState().connection.status).toBe("connecting");
 	});
 
 	it("never resumes past an event whose data refresh did not finish", async () => {

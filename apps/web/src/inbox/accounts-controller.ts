@@ -69,7 +69,7 @@ export function createAccountsController(
 	client: Pick<ApiClient, "pageAccounts">,
 ): AccountsController {
 	const pageAccounts = client.pageAccounts;
-	const listeners = new Set<() => void>();
+	const subscriptions = new Set<{ readonly listener: () => void }>();
 	let closed = false;
 	let closing: Promise<void> | undefined;
 	let active: OwnedRequest | undefined;
@@ -83,9 +83,11 @@ export function createAccountsController(
 
 	function publish(next: AccountsSnapshot): void {
 		snapshot = next;
-		for (const listener of [...listeners]) {
+		for (const subscription of [...subscriptions]) {
 			if (snapshot !== next) break;
+			if (!subscriptions.has(subscription)) continue;
 			try {
+				const { listener } = subscription;
 				void Promise.resolve(listener()).catch(() => {});
 			} catch {
 				// A subscriber cannot prevent request settlement or disposal.
@@ -367,7 +369,7 @@ export function createAccountsController(
 			finishRefresh(queued, false);
 		}
 		publish(makeSnapshot({ status: "closed", afterId: snapshot.afterId }));
-		listeners.clear();
+		subscriptions.clear();
 		try {
 			owned?.abort.abort();
 		} catch {
@@ -381,9 +383,10 @@ export function createAccountsController(
 		getSnapshot: (): AccountsSnapshot => snapshot,
 		subscribe(listener: () => void): () => void {
 			if (closed) return () => {};
-			listeners.add(listener);
+			const subscription = { listener };
+			subscriptions.add(subscription);
 			return () => {
-				listeners.delete(listener);
+				subscriptions.delete(subscription);
 			};
 		},
 		refetch,

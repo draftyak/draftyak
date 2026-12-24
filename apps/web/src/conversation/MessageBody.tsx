@@ -52,7 +52,9 @@ export function MessageBody({ content }: MessageBodyProps): ReactElement {
 			)}
 			{removals.length > 0 && (
 				<details>
-					<summary>Removed content</summary>
+					<summary>
+						Removed content ({removals.length} {removals.length === 1 ? "category" : "categories"})
+					</summary>
 					<dl>
 						{removals.map((kind) => (
 							<div key={kind}>
@@ -72,7 +74,7 @@ export function MessageBody({ content }: MessageBodyProps): ReactElement {
 			)}
 			{body.links.length > 0 && (
 				<details>
-					<summary>Link annotations</summary>
+					<summary>Link annotations ({body.links.length})</summary>
 					<ul>
 						{body.links.map((link) => (
 							<li key={link.index}>

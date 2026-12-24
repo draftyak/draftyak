@@ -79,7 +79,7 @@ export function rewrite(
 		replace = new Map<string, string>();
 	if (changes.date !== undefined) replace.set("date", changes.date);
 	if (changes.messageId !== undefined) replace.set("message-id", changes.messageId);
-	const bytes = Buffer.from(raw),
+	const bytes = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength),
 		head = bytes.subarray(0, bytes.indexOf("\r\n\r\n")).toString("latin1");
 	const groups = head.split(/\r\n(?=[^ \t])/),
 		seen = new Set<string>();

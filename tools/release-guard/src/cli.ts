@@ -1,14 +1,22 @@
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { guardRelease } from "./guard.ts";
+import { guardRelease, type Scope } from "./guard.ts";
 import { localPath, read } from "./integrity.ts";
 
 const defaultRepo = path.resolve(import.meta.dirname, "../../..");
-const usage = `usage: pnpm --filter @draftyak/release-guard guard:release --manifest <release.json> --root <staged-directory> [--repo <repository>] [--scope full|artifacts] [--json]
+const usage = `usage: pnpm --filter @draftyak/release-guard guard:release --manifest <release.json> --root <staged-directory> [--repo <repository>] [--scope full|desktop|artifacts] [--json]
   Read-only inspection. The manifest must live outside the staged directory.
   Default scope full fails until every release gate has a real product inspector.
+  Scope desktop judges one target's installer and staged bundle; a pass is not approval to publish.
   Scope artifacts validates supplied artifacts only; success is not release approval.
   No arguments: usage and exit 2. --help: exit 0. Findings: exit 1. Input errors: exit 2.`;
+
+const limits: Readonly<Record<Scope, string>> = {
+	full: "",
+	desktop: " (a pass is not approval to publish)",
+	artifacts: " (not release readiness)",
+};
+const isScope = (value: string): value is Scope => Object.hasOwn(limits, value);
 
 export async function main(argv: readonly string[]): Promise<number> {
 	try {
@@ -27,32 +35,28 @@ export async function main(argv: readonly string[]): Promise<number> {
 			console.log(usage);
 			return 0;
 		}
-		if (
-			!values.manifest ||
-			!values.root ||
-			(values.scope !== "full" && values.scope !== "artifacts")
-		) {
+		if (!values.manifest || !values.root || !isScope(values.scope)) {
 			console.error(usage);
 			return 2;
 		}
 		const input = localPath(values.manifest);
 		const root = localPath(values.root);
 		const repo = localPath(values.repo ?? defaultRepo);
-		const report = await guardRelease(
-			JSON.parse(read(path.dirname(input), path.basename(input)).toString("utf8")),
-			{
-				root,
-				repo,
-				scope: values.scope,
-			},
-		);
+		const manifestText = read(path.dirname(input), path.basename(input)).toString("utf8");
+		let manifest: unknown;
+		try {
+			manifest = JSON.parse(manifestText);
+		} catch {
+			throw new Error("invalid release manifest JSON");
+		}
+		const report = await guardRelease(manifest, { root, repo, scope: values.scope });
 		if (values.json) console.log(JSON.stringify(report, null, 2));
 		else {
 			for (const warning of report.warnings ?? [])
 				console.log(`warning: ${warning.check}: ${warning.reason}`);
 			for (const finding of report.findings) console.log(`${finding.check}: ${finding.reason}`);
 			console.log(
-				`release-guard: ${report.findings.length} findings; ${report.checks.length} checks passed; scope ${report.scope}${report.scope === "artifacts" ? " (not release readiness)" : ""}`,
+				`release-guard: ${report.findings.length} findings; ${report.checks.length} checks passed; scope ${report.scope}${limits[report.scope]}`,
 			);
 		}
 		return report.findings.length ? 1 : 0;

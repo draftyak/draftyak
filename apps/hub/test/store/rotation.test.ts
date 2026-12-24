@@ -10,6 +10,7 @@ import fs, {
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
+	realpathSync,
 	rmSync,
 	statSync,
 	symlinkSync,
@@ -74,6 +75,9 @@ function tempDir(): string {
 	return dir;
 }
 const listDir = (dir: string): string[] => readdirSync(dir).toSorted();
+// VACUUM INTO's key holder is the only database in a folder of its own beside the target.
+const isHolder = (db: SqliteDatabase, dir: string): boolean =>
+	path.dirname(path.dirname(db.name)) === dir;
 const sha256 = (file: string): string =>
 	createHash("sha256").update(readFileSync(file)).digest("hex");
 const salt = (file: string): Buffer => readFileSync(file).subarray(0, 16);
@@ -286,6 +290,30 @@ describe("rotateDatabaseFile", () => {
 			});
 		},
 	);
+
+	it.for(METHODS)("%s rotates to the longest target path SQLite accepts", async (method) => {
+		await withSource(({ dir, file, from, to, writer }) => {
+			// SQLite keeps room for "-journal" within 1040 bytes on Windows and 512 elsewhere. The
+			// long-path form lifts Windows' own 260-character limit.
+			const limit = process.platform === "win32" ? 1040 : 512;
+			const name = "rotated.db";
+			const root = path.toNamespacedPath(realpathSync.native(dir));
+			const length = limit - Buffer.byteLength(`${root}${path.sep}${name}-journal`);
+			const folders = `${path.sep}${"d".repeat(200)}`.repeat(6).slice(0, length - 1);
+			const deep = `${root}${folders}d`;
+			mkdirSync(deep, { recursive: true });
+			const target = path.join(deep, name);
+			expect(Buffer.byteLength(`${target}-journal`)).toBe(limit);
+			rotateDatabaseFile({ source: file, target, nativeBinding, from, to, method });
+			expect(listDir(deep)).toEqual([name]);
+			const rotated = openEncrypted({ filename: target, nativeBinding }, to);
+			try {
+				expect(snapshot(rotated)).toEqual(snapshot(writer));
+			} finally {
+				rotated.close();
+			}
+		});
+	});
 
 	it.for(METHODS)("%s fails closed and leaves the directory unchanged", async (method) => {
 		await withSource(({ dir, file, target, from, to, fromBytes }) => {
@@ -731,14 +759,14 @@ describe("rotateDatabaseFile", () => {
 	});
 
 	it("runs VACUUM INTO from a keyed full-sync holder that keeps temporary data in memory", async () => {
-		await withSource(({ file, target, from, to }) => {
+		await withSource(({ dir, file, target, from, to }) => {
 			const states: unknown[] = [];
 			const prepare = Database.prototype.prepare;
 			vi.spyOn(Database.prototype, "prepare").mockImplementation(function (
 				this: SqliteDatabase,
 				sql: string,
 			) {
-				if (sql === "ATTACH ? AS source KEY ?" && this.name.endsWith(".keyholder"))
+				if (sql === "ATTACH ? AS source KEY ?" && isHolder(this, dir))
 					states.push({
 						tempStore: this.pragma("temp_store", { simple: true }),
 						fullfsync: this.pragma("fullfsync", { simple: true }),
@@ -772,7 +800,7 @@ describe("rotateDatabaseFile", () => {
 						sql: string,
 						options?: Database.PragmaOptions,
 					) {
-						const copy = this.name === target || this.name.endsWith(".keyholder");
+						const copy = this.name === target || isHolder(this, dir);
 						if (copy && sql === disabled && options?.simple) return 0;
 						if (copy && sql === "journal_mode = WAL") writes.push(sql);
 						return pragma.call(this, sql, options);
@@ -811,7 +839,7 @@ describe("rotateDatabaseFile", () => {
 					sql: string,
 					options?: Database.PragmaOptions,
 				) {
-					const copy = this.name === target || this.name.endsWith(".keyholder");
+					const copy = this.name === target || isHolder(this, dir);
 					if (copy && sql === unconfirmed[0] && options?.simple) return unconfirmed[1];
 					return pragma.call(this, sql, options);
 				});

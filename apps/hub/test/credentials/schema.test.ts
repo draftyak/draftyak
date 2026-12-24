@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
 	type CredentialBinding,
 	CredentialError,
+	type CredentialValue,
 	CredentialVault,
 } from "../../src/credentials/vault.ts";
 import { newId } from "../../src/kernel/ids.ts";
@@ -16,6 +17,7 @@ import {
 	holdsAny,
 	keyValue,
 	provider,
+	sealWith,
 	slack,
 	slackApp,
 	slackValue,
@@ -32,6 +34,7 @@ describe("credential schema", () => {
 		expect(readdirSync(credentialMigrations).toSorted()).toEqual([
 			"0001_credentials.sql",
 			"0002_sealed_credentials.sql",
+			"0003_open_credential_kinds.sql",
 		]);
 		const f = await vaultFixture({ legacy: true });
 		expect(() => new CredentialVault(f.store, f.audit, f.key)).toThrow(CredentialError);
@@ -169,5 +172,94 @@ describe("credential schema", () => {
 		expect(insert("refreshing", null)).not.toThrow();
 		for (const value of [Buffer.alloc(29, 1), Buffer.alloc(24_606, 1), "DYTEST".repeat(8)])
 			expect(insert("refreshing", value)).toThrow();
+	});
+	it("opens the kind column to registered names and keeps every built-in row and owner rule", async () => {
+		const f = await vaultFixture({ legacy: true });
+		copyFileSync(
+			path.join(credentialMigrations, "0002_sealed_credentials.sql"),
+			path.join(f.legacy, "0002_sealed_credentials.sql"),
+		);
+		await expect(f.store.migrate("credentials")).resolves.toEqual(["0002_sealed_credentials"]);
+		const kinds: [CredentialBinding, () => CredentialValue][] = [
+			[gmail(), () => token(later())],
+			[slack(), () => slackValue(later())],
+			[slackApp(), appValue],
+			[provider(), keyValue],
+		];
+		const states = [
+			[1, "active", true],
+			[2, "refreshing", true],
+			[3, "refreshing", false],
+			[4, "revoked", false],
+			[5, "disconnected", false],
+			[6, "deleted", false],
+		] as const;
+		const active: [string, CredentialBinding, CredentialValue][] = [];
+		f.raw((tx) => {
+			for (const [owner, next] of kinds)
+				for (const [generation, status, sealed] of states) {
+					const id = newId(),
+						value = next();
+					if (status === "active") active.push([id, owner, value]);
+					tx.run(
+						"INSERT INTO main.credentials(id,owner_kind,owner_id,kind,generation,status,value) VALUES(?,?,?,?,?,?,?)",
+						[
+							id,
+							owner.ownerKind,
+							owner.ownerId,
+							owner.kind,
+							generation,
+							status,
+							sealed ? sealWith(f.key, id, owner, generation, value) : null,
+						],
+					);
+				}
+		});
+		const rows = () =>
+			f.store.read((db) =>
+				db.all<Record<string, unknown>>(
+					"SELECT id,owner_kind,owner_id,kind,data_class,generation,status,value FROM main.credentials ORDER BY id",
+				),
+			);
+		const before = rows();
+		expect(before).toHaveLength(24);
+		copyFileSync(
+			path.join(credentialMigrations, "0003_open_credential_kinds.sql"),
+			path.join(f.legacy, "0003_open_credential_kinds.sql"),
+		);
+		await expect(f.store.migrate("credentials")).resolves.toEqual(["0003_open_credential_kinds"]);
+		expect(rows()).toEqual(before);
+		const vault = f.open();
+		for (const [reference, owner, value] of active)
+			await expect(
+				vault.withCredential(reference, owner, { requestClass: "read" }, (opened) => opened),
+			).resolves.toEqual(value);
+		const insert = (ownerKind: string, kind: string, id = newId()) =>
+			f.raw((tx) => {
+				tx.run(
+					"INSERT INTO main.credentials(id,owner_kind,owner_id,kind,generation,status,value) VALUES(?,?,?,?,1,'revoked',NULL)",
+					[id, ownerKind, newId(), kind],
+				);
+			});
+		const refused = [
+			["account", "provider-key"],
+			["provider", "gmail-oauth"],
+			["provider", "slack-token"],
+			["provider", "slack-app-token"],
+			["account", "example-kind"],
+			...["Example", "1kind", "kind_x", "k".repeat(33), "kínd", `ab${String.fromCharCode(0)}c`].map(
+				(kind) => ["provider", kind] as const,
+			),
+		] as const;
+		for (const [ownerKind, kind] of refused)
+			expect(() => insert(ownerKind, kind), kind).toThrow(/CHECK constraint failed/);
+		const reference = newId();
+		insert("provider", "example-kind", reference);
+		expect(f.row(reference)).toMatchObject({
+			owner_kind: "provider",
+			kind: "example-kind",
+			data_class: "credentials",
+		});
+		expect(rows()).toHaveLength(25);
 	});
 });

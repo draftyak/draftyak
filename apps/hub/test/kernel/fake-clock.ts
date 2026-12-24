@@ -28,7 +28,10 @@ export class FakeClock implements TimerClock {
 	}
 
 	after(ms: number, signal?: AbortSignal): Promise<void> {
-		const wait: FakeWait = { ms: checkWait(ms), signal, dueMono: this.mono + ms, state: "pending" };
+		const duration = checkWait(ms);
+		// Match the native clock: a caller's other listeners cannot suppress cancellation.
+		const source = signal === undefined ? undefined : AbortSignal.any([signal]);
+		const wait: FakeWait = { ms: duration, signal, dueMono: this.mono + ms, state: "pending" };
 		this.waits.push(wait);
 		return new Promise<void>((resolve, reject) => {
 			const abort = (): void => {
@@ -37,15 +40,15 @@ export class FakeClock implements TimerClock {
 				this.#release.delete(wait);
 				reject(new DOMException("The operation was aborted", "AbortError"));
 			};
-			if (signal?.aborted) {
+			if (source?.aborted) {
 				abort();
 				return;
 			}
-			signal?.addEventListener("abort", abort, { once: true });
+			source?.addEventListener("abort", abort, { once: true });
 			this.#release.set(wait, () => {
 				wait.state = "elapsed";
 				this.#release.delete(wait);
-				signal?.removeEventListener("abort", abort);
+				source?.removeEventListener("abort", abort);
 				resolve();
 			});
 		});

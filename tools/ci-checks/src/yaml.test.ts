@@ -22,6 +22,25 @@ jobs:
 `;
 
 describe("parseYaml", () => {
+	it.each([
+		["no content", "run: |+\n", ""],
+		["unterminated content", "run: |+\n  echo ok", "echo ok"],
+		["one LF", "run: |+\n  echo ok\n", "echo ok\n"],
+		["a trailing blank line", "run: |+\n  echo ok\n\n", "echo ok\n\n"],
+		["CRLF line breaks", "run: |+\r\n  echo ok\r\n\r\n", "echo ok\n\n"],
+		["only a blank line", "run: |+\n\n", "\n"],
+	])("preserves literal keep content with %s", (_, document, expected) => {
+		expect(parseYaml(document).value).toEqual({ run: expected });
+	});
+
+	it.each([
+		["no content", "run: |+\nname: next", ""],
+		["only a blank line", "run: |+\n\nname: next", "\n"],
+		["a trailing blank line", "run: |+\n  echo ok\n\nname: next", "echo ok\n\n"],
+	])("preserves literal keep content with %s before the next field", (_, document, expected) => {
+		expect(parseYaml(document).value).toEqual({ run: expected, name: "next" });
+	});
+
 	const flowPrefixes = [
 		["anchor", "&node"],
 		["alias", "*node"],

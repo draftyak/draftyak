@@ -1,0 +1,189 @@
+import { realpathSync, statSync } from "node:fs";
+import path from "node:path";
+import type { Readable, Writable } from "node:stream";
+import {
+	closeFailedNativeDeviceContext,
+	type NativeDeviceContext,
+	NativeDeviceContextError,
+	openNativeDeviceApi,
+} from "../api/device/context.ts";
+import { systemClock, type TimerClock, withDeadline } from "../kernel/clock.ts";
+import {
+	receiveSidecarInput,
+	type SidecarInput,
+	SidecarInputError,
+} from "../kernel/sidecar-input.ts";
+import { openSidecarOutput, SidecarOutputError } from "../kernel/sidecar-output.ts";
+import { checkLaunch, type LaunchInput, StartupRefusal } from "./preflight.ts";
+import { HubSessionError } from "./session.ts";
+import { bindSidecarShutdown } from "./sidecar-stop.ts";
+import { createHubLifecycle, type HubLifecycle, HubLifecycleError } from "./state.ts";
+
+/** How long an exit waits for the last line on stderr, which a pipe may take a moment to accept. */
+const STDERR_FLUSH_MS = 500;
+
+const DEVICE_API = Object.freeze({ testUpstreams: false, runtimeMode: "sidecar" } as const);
+const CODED_ERRORS = [
+	StartupRefusal,
+	SidecarInputError,
+	SidecarOutputError,
+	HubLifecycleError,
+	HubSessionError,
+	NativeDeviceContextError,
+] as const;
+const ignore = (): void => {};
+
+export interface DesktopHubOptions extends LaunchInput {
+	readonly stdin: Readable;
+	readonly stdout: Writable;
+	readonly stderr: Writable;
+	readonly env: Readonly<Record<string, string | undefined>>;
+	/** The entry's own folder: the only place the native binding is looked up from. */
+	readonly entryFolder: string;
+	/** Where signals and uncaught errors arrive: the process. */
+	readonly events: Pick<NodeJS.EventEmitter, "on">;
+	readonly exit: (code: 0 | 1) => void;
+	readonly clock?: TimerClock;
+	readonly lifecycle?: HubLifecycle;
+	readonly open?: typeof openNativeDeviceApi;
+}
+
+/** Only our own errors carry a fixed code; any other could hold a path or private text. */
+function codeOf(error: unknown): string {
+	for (const known of CODED_ERRORS) if (error instanceof known) return error.code;
+	return "START_FAILED";
+}
+
+const incomplete = (error: unknown): boolean =>
+	error instanceof NativeDeviceContextError && error.code === "OPEN_INCOMPLETE";
+
+/**
+ * The app names and creates the folder; the session then admits and locks it. A name that is its
+ * own real path is also set, absolute and existing.
+ */
+function dataFolder(folder = ""): string {
+	try {
+		if (realpathSync.native(folder) === folder) return folder;
+	} catch {
+		// Refused below, without the path.
+	}
+	throw new StartupRefusal("DATA_DIR_INVALID");
+}
+
+/** Beside the entry in a build, or in the native package that a release bundle ships next to it. */
+function nativeBinding(entryFolder: string): string {
+	const name = `${process.platform}-${process.arch}.node`;
+	for (const folder of ["native", "../native/prebuilds"]) {
+		const file = path.join(entryFolder, folder, name);
+		if (statSync(file, { throwIfNoEntry: false })?.isFile()) return file;
+	}
+	throw new StartupRefusal("NATIVE_BINDING_MISSING");
+}
+
+/**
+ * The hub as the desktop app runs it. The first frame on stdin unlocks it and one ready frame on
+ * stdout announces it. A shutdown frame, a closed stdin, a signal and every failure end it the same
+ * way: through its input and the one binding that stops the lifecycle and exits. A failure leaves
+ * one fixed code on stderr. Settles once the exit was requested.
+ */
+export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
+	const {
+		stdin,
+		stdout,
+		stderr,
+		events,
+		clock = systemClock,
+		open = openNativeDeviceApi,
+	} = options;
+	const exited = Promise.withResolvers<void>();
+	const cancel = new AbortController();
+	let said = Promise.resolve();
+	let failed = false;
+	let input: SidecarInput;
+
+	function say(code: string): void {
+		said = new Promise((resolve) => {
+			stderr.write(`hub: ${code}\n`, () => resolve());
+		});
+	}
+	async function exit(code: 0 | 1): Promise<void> {
+		try {
+			await withDeadline(clock, STDERR_FLUSH_MS, () => said);
+		} finally {
+			options.exit(failed ? 1 : code);
+			exited.resolve();
+		}
+	}
+	/** The first failure is the reason; the ones that follow from it stay silent. */
+	function fail(code: string): void {
+		if (!failed) say(code);
+		failed = true;
+		void input.dispose();
+	}
+	const stopping = (): boolean => input.state === "closing" || input.state === "closed";
+
+	stderr.on("error", ignore);
+	const output = openSidecarOutput(stdout);
+	// Only frames reach stdout from here on: a console.log, a dependency's too, goes to stderr.
+	stdout.write = stderr.write.bind(stderr) as typeof stdout.write;
+	try {
+		const launch = checkLaunch(options);
+		if (!launch.temporal) say(launch.warning);
+		input = receiveSidecarInput(stdin, { signal: cancel.signal });
+	} catch (error) {
+		say(codeOf(error));
+		return exit(1);
+	}
+
+	const lifecycle = options.lifecycle ?? createHubLifecycle({ clock });
+	void input.terminal.then(({ code }) => {
+		if (code !== undefined) fail(code);
+	});
+	void output.lost.then(() => {
+		if (!stopping()) fail("SIDECAR_OUTPUT_LOST");
+	});
+	for (const signal of ["SIGINT", "SIGTERM"]) events.on(signal, () => cancel.abort());
+	for (const event of ["uncaughtException", "unhandledRejection"])
+		events.on(event, () => fail("UNEXPECTED_ERROR"));
+	// The send scheduler isn't part of this process yet, so nothing reads a resumed frame and
+	// nothing asks the app to stay awake.
+	void bindSidecarShutdown({ input, lifecycle, clock, exit: (code) => void exit(code) });
+
+	let refusal: unknown;
+	async function openDevices(folder: string, binding: string): Promise<NativeDeviceContext> {
+		// Taken only here: until now the receiver held both, and it erases them at any stop.
+		const { masterKey, bootstrapSecret } = input.takeInitial();
+		try {
+			const opening = open(
+				{ folder, nativeBinding: binding, masterKey, clock },
+				DEVICE_API,
+				bootstrapSecret,
+			);
+			// An open that failed and couldn't close everything gets one more try.
+			lifecycle.addStopStep(() =>
+				opening.then(ignore, (error) =>
+					incomplete(error) ? closeFailedNativeDeviceContext(error) : undefined,
+				),
+			);
+			return await opening;
+		} catch (error) {
+			refusal = error;
+			if (!incomplete(error)) {
+				masterKey.destroy();
+				bootstrapSecret.fill(0);
+			}
+			throw error;
+		}
+	}
+	try {
+		await input.initialReady;
+		const folder = dataFolder(options.env.DRAFTYAK_DATA_DIR);
+		const binding = nativeBinding(options.entryFolder);
+		const context = await lifecycle.unlock(() => openDevices(folder, binding));
+		await output.ready(context.endpoint);
+	} catch (error) {
+		// After a stop the start can't finish; a stop by a fault has already named its code.
+		if (!stopping()) fail(codeOf(refusal ?? error));
+	}
+	return exited.promise;
+}

@@ -13,7 +13,7 @@ const [
 	{ WorkDatabase },
 	{ newId },
 	{ originalSessionAdminFixture, closeOriginalSessionAdminFixtures, pairingExchange },
-	{ nativePairingWindows },
+	{ nativePairingWindows, nativePluginRuntimeLifetime },
 	{ connectFakeDevice },
 	nativeFixture,
 	{ CONFIRMATION_PRESETS },
@@ -185,9 +185,16 @@ it("serves all four metadata operations using the original Session and real TLS 
 	const peer = value.device.peer;
 	expect(value.device.socket.getProtocol()).toBe("TLSv1.3");
 	expect(NATIVE_API_ROUTE_DESCRIPTORS.map((route) => route.operationId).sort()).toEqual([
+		"acknowledgeSchedulingNotice",
+		"cancelOutboxItem",
 		"getAccount",
+		"getMessageBody",
 		"getOwnerSettings",
+		"getSchedulingNotice",
 		"pageAccounts",
+		"pageConversations",
+		"pageMessages",
+		"pageScheduledSends",
 		"putOwnerSettings",
 	]);
 	expect(body(router.dispatch(peer, "GET", "/api/v1/settings", undefined), 404)).toEqual({
@@ -423,4 +430,31 @@ it("retires every metadata handle when its actual original Session closes", asyn
 		expect(body(response, 503)).toEqual({ code: "UNAVAILABLE" });
 	}
 	expect(() => createNativeApiRouter(value.originalSession)).toThrow();
+});
+
+it("refuses every mail read from the moment its Session starts to close", async () => {
+	const value = await fixture();
+	const session = value.originalSession;
+	const router = createNativeApiRouter(session);
+	const read = (): NativeApiResponse[] =>
+		[
+			`/api/v1/conversations?accountId=${value.account.account.id}`,
+			`/api/v1/conversations/${newId()}/messages`,
+			`/api/v1/messages/${newId()}/body`,
+		].map((path) => router.dispatch(value.device.peer, "GET", path, undefined));
+	const answers: NativeApiResponse[] = [];
+	nativePluginRuntimeLifetime(session).retainProcess({
+		async retire() {
+			// The first step of closing: the store and the device registry still answer here.
+			answers.push(...read());
+			return { cleanupFailures: 0 };
+		},
+	});
+	expect(read().map(({ status }) => status)).toEqual([200, 404, 404]);
+	const closing = session.close();
+	answers.push(...read());
+	await closing;
+	answers.push(...read());
+	expect(answers).toHaveLength(9);
+	for (const answer of answers) expect(body(answer, 503)).toEqual({ code: "UNAVAILABLE" });
 });
