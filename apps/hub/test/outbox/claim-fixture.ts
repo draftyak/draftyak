@@ -1,5 +1,11 @@
 import { createHmac } from "node:crypto";
 import { canonicalize } from "@draftyak/protocol/jcs";
+import type { SendSnapshotV1 } from "@draftyak/protocol/snapshot";
+import type {
+	NativeProposalInput,
+	NativeProposalProviders,
+	NativeProposalRecord,
+} from "../../src/outbox/propose.ts";
 import type { SendClaim, SendClaimFacts, SendClaimInput } from "../../src/outbox/verifier-types.ts";
 import type { SqlReader, SqlTransaction } from "../../src/store/store.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
@@ -15,6 +21,7 @@ const { newId } = await import("../../src/kernel/ids.ts");
 const { openEncrypted } = await import("../../src/store/open.ts");
 const { nativeBinding } = await import("../store/helpers.ts");
 const { renderLocalWallTime } = await import("@draftyak/protocol/schedule");
+const { contentHash } = await import("@draftyak/protocol/snapshot");
 
 export type Kind = "now" | "at";
 type Propose = typeof import("../identity/challenges-fixture.ts")["proposal"];
@@ -152,48 +159,57 @@ export async function approveOnce(f: Fixture, id: string): Promise<void> {
 	const challenge = issue(f, id);
 	await f.challenges.accept(f.device.peer, challenge.kind, envelope(f, challenge));
 }
+/** Drafts of one account that differ only in their id, and providers that know the facts of all. */
+export function manyDrafts(
+	f: Fixture,
+	count: number,
+	options: Parameters<Propose>[1] = {},
+): { accountId: string; inputs: NativeProposalInput[]; providers: NativeProposalProviders } {
+	const { providers } = f,
+		first = f.candidate(options),
+		{ accountId } = first.binding;
+	if (!providers) throw new Error("DYTEST providers missing");
+	return {
+		accountId,
+		inputs: f.native.store.write((tx) =>
+			Array.from({ length: count }, () => {
+				const binding = { ...first.binding, draftId: newId(f.time.wall) },
+					draft = f.revisions.createInTransaction(tx, {
+						...binding,
+						content: first.current.revision.content,
+						flags: [],
+						author: { kind: "owner", id: native.owner(f.native) },
+					});
+				return {
+					...first.input,
+					binding,
+					snapshot: {
+						...first.input.snapshot,
+						outbox: newId(f.time.wall),
+						source: { draft: binding.draftId, rev: draft.revision.rev, authors: draft.authors },
+					},
+				};
+			}),
+		),
+		providers: {
+			facts: (tx, binding, current) =>
+				providers.facts(tx, binding.accountId === accountId ? first.binding : binding, current),
+			flags: providers.flags,
+		},
+	};
+}
 /** Proposes many sends of one account in one write. They differ only in their draft. */
 export function manySends(
 	f: Fixture,
 	count: number,
 	options: Parameters<Propose>[1] = {},
 ): { accountId: string; ids: string[] } {
-	const { providers } = f,
-		first = f.candidate(options);
-	if (!providers) throw new Error("DYTEST providers missing");
-	const target = f.replaceTarget({
-			facts: (tx, _binding, current) => providers.facts(tx, first.binding, current),
-			flags: providers.flags,
-		}),
-		drafts = f.native.store.write((tx) =>
-			Array.from({ length: count }, () => {
-				const binding = { ...first.binding, draftId: newId(f.time.wall) };
-				return {
-					binding,
-					draft: f.revisions.createInTransaction(tx, {
-						...binding,
-						content: first.current.revision.content,
-						flags: [],
-						author: { kind: "owner", id: native.owner(f.native) },
-					}),
-				};
-			}),
-		);
+	const { accountId, inputs, providers } = manyDrafts(f, count, options),
+		target = f.replaceTarget(providers);
 	return {
-		accountId: first.binding.accountId,
+		accountId,
 		ids: target.write((_tx, scope) =>
-			drafts.map(
-				({ binding, draft }) =>
-					target.proposeInTransaction(scope, f.device.peer, {
-						...first.input,
-						binding,
-						snapshot: {
-							...first.input.snapshot,
-							outbox: newId(f.time.wall),
-							source: { draft: binding.draftId, rev: draft.revision.rev, authors: draft.authors },
-						},
-					}).id,
-			),
+			inputs.map((input) => target.proposeInTransaction(scope, f.device.peer, input).id),
 		),
 	};
 }
@@ -374,4 +390,65 @@ export function resignLock(
 			id,
 		]);
 	});
+}
+/** Changes a stored item's record and signs it again, with the hash of the changed snapshot. */
+export function rewrite(
+	f: Fixture,
+	id: string,
+	change: (stored: NativeProposalRecord) => void,
+	within?: SqlTransaction,
+): void {
+	resignItem(
+		f,
+		id,
+		(payload) => {
+			change(payload as unknown as NativeProposalRecord);
+			payload.contentHash = contentHash(payload.snapshot as SendSnapshotV1);
+		},
+		within,
+	);
+}
+/** Signed copies of an item with their own ids, drafts and log entries, in any account. */
+export function copies(
+	f: Fixture,
+	source: Pick<ApprovedItem, "id" | "binding">,
+	accountId: string,
+	count: number,
+	change: (index: number) => object = () => ({}),
+	within?: SqlTransaction,
+): string[] {
+	const write = (tx: SqlTransaction) =>
+		Array.from({ length: count }, (_, index) => {
+			const id = newId(f.time.wall),
+				draftId = newId(f.time.wall);
+			f.native.audit.append(tx, {
+				id: newId(f.time.wall),
+				at: f.time.wall,
+				action: "outbox.approved",
+				actor: { kind: "hub", id: null },
+				refs: { outbox: id },
+			});
+			tx.run(
+				"INSERT INTO main.native_drafts SELECT ?,payload,audit_seq,mac FROM main.native_drafts WHERE id=?",
+				[draftId, source.binding.draftId],
+			);
+			tx.run(
+				`INSERT INTO main.outbox SELECT ?,user_id,?,?,state,schedule_kind,payload,
+				 (SELECT audit_seq FROM main.audit_meta),mac FROM main.outbox WHERE id=?`,
+				[id, accountId, draftId, source.id],
+			);
+			rewrite(
+				f,
+				id,
+				(stored) => {
+					Object.assign(stored, { id, accountId, draftId, ...change(index) });
+					Object.assign(stored.binding, { accountId, draftId });
+					Object.assign(stored.snapshot, { outbox: id, account: accountId });
+					Object.assign(stored.snapshot.source, { draft: draftId });
+				},
+				tx,
+			);
+			return id;
+		});
+	return within ? write(within) : f.native.store.write(write);
 }

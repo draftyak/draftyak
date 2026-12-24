@@ -1,4 +1,3 @@
-import type { SendSnapshotV1 } from "@draftyak/protocol/snapshot";
 import { afterEach, describe, expect, it } from "vitest";
 import type {
 	NativeOutboxDueCursor,
@@ -12,11 +11,10 @@ requireLoopbackNetworkGuard();
 const { fixture, closeFixture, native, proposal } = await import(
 	"../identity/challenges-fixture.ts"
 );
-const { approve, claim, everything, itemRow, refusal, resignItem, restart, setWall, tamper } =
+const { approve, claim, copies, everything, itemRow, refusal, restart, rewrite, setWall, tamper } =
 	await import("./claim-fixture.ts");
 const { ChatChannelType } = await import("@draftyak/protocol/entities/common");
 const { canonicalize } = await import("@draftyak/protocol/jcs");
-const { contentHash } = await import("@draftyak/protocol/snapshot");
 const { newId } = await import("../../src/kernel/ids.ts");
 const { advanceEpochForRestore } = await import("../../src/identity/devices.ts");
 const {
@@ -68,52 +66,6 @@ function putRow(f: Fixture, id: string, row: Row): void {
 			id,
 		),
 	).toBe(1);
-}
-/** Changes a stored item and signs it again, which only code with the hub's key can do. */
-function rewrite(f: Fixture, id: string, change: (stored: NativeProposalRecord) => void): void {
-	resignItem(f, id, (payload) => {
-		change(payload as unknown as NativeProposalRecord);
-		payload.contentHash = contentHash(payload.snapshot as SendSnapshotV1);
-	});
-}
-/** Signed copies of an item with their own ids, drafts and log entries, in any account. */
-function copies(
-	f: Fixture,
-	source: Item,
-	accountId: string,
-	count: number,
-	change: (index: number) => object = () => ({}),
-): string[] {
-	const { draftId: original } = source.binding;
-	return Array.from({ length: count }, (_, index) => {
-		const id = newId(f.time.wall),
-			draftId = newId(f.time.wall);
-		f.native.store.write((tx) => {
-			f.native.audit.append(tx, {
-				id: newId(f.time.wall),
-				at: f.time.wall,
-				action: "outbox.approved",
-				actor: { kind: "hub", id: null },
-				refs: { outbox: id },
-			});
-			tx.run(
-				"INSERT INTO main.native_drafts SELECT ?,payload,audit_seq,mac FROM main.native_drafts WHERE id=?",
-				[draftId, original],
-			);
-			tx.run(
-				`INSERT INTO main.outbox SELECT ?,user_id,?,?,state,schedule_kind,payload,
-				 (SELECT audit_seq FROM main.audit_meta),mac FROM main.outbox WHERE id=?`,
-				[id, accountId, draftId, source.id],
-			);
-		});
-		rewrite(f, id, (stored) => {
-			Object.assign(stored, { id, accountId, draftId, ...change(index) });
-			Object.assign(stored.binding, { accountId, draftId });
-			Object.assign(stored.snapshot, { outbox: id, account: accountId });
-			Object.assign(stored.snapshot.source, { draft: draftId });
-		});
-		return id;
-	});
 }
 function refuses(work: () => unknown, code: string, name?: string): void {
 	let failure: unknown;
