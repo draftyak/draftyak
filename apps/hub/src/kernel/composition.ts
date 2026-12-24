@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
 import path from "node:path";
 import type { HubMode } from "@draftyak/protocol/hub-runtime";
+import { AI_HTTP_PROFILES, type AiProfile } from "@draftyak/protocol/manifest/ai-http";
 import type { Ulid } from "@draftyak/protocol/scalars";
 import type { InstanceLifecycleRegistrar } from "../ai/instances/lifecycle.ts";
 import type { InstanceLookup } from "../ai/instances/lookup.ts";
@@ -12,7 +13,7 @@ import {
 	isCredentialKindRegistry,
 } from "../credentials/registry.ts";
 import type { CredentialRefreshError, CredentialVault } from "../credentials/vault.ts";
-import { inertRecord, isPlainFunction } from "../extensions/values.ts";
+import { denseArray, inertRecord, isIdentifier, isPlainFunction } from "../extensions/values.ts";
 import type { DeviceFacts } from "../identity/devices.ts";
 import type {
 	AiProfileRegistration,
@@ -29,6 +30,7 @@ import type {
 } from "../plugins/broker/network/index.ts";
 import type { ProviderHttpBroker, ProviderHttpError } from "../plugins/broker/provider-http.ts";
 import type { GuardedProviderBroker } from "../plugins/broker/provider-production.ts";
+import { BUNDLED_PLUGINS } from "../plugins/installer/policy.ts";
 import { isModuleNamespace } from "../store/schema.ts";
 import type { HubStore } from "../store/store.ts";
 import type { TimerClock } from "./clock.ts";
@@ -112,9 +114,22 @@ export interface HubComposed {
 	close(): Promise<void>;
 }
 
+/**
+ * A plugin that ships with the module, in the package `@draftyak/<id>`. Its pin, archive and
+ * manifest pass every check that the hub's own bundled plugins pass.
+ */
+export interface HubCompositionPlugin {
+	readonly id: string;
+	readonly kind: "ai-provider";
+	/** The only network profiles its manifest may name; no other bundled plugin has one of them. */
+	readonly profiles: readonly AiProfile[];
+}
+
 /** One optional module for one session; a second session needs a second composition. */
 export interface HubComposition {
 	readonly entry: HubCompositionEntry;
+	/** Admitted beside the hub's own bundled plugins, in this session only. */
+	readonly plugins?: readonly HubCompositionPlugin[];
 	/** Takes the module's kinds until compose ends; those it holds then keep answering. */
 	readonly credentialKinds: CredentialKindRegistry;
 	/**
@@ -170,13 +185,34 @@ export const entryMigrations = (
 	entry: HubCompositionEntry | undefined,
 ): Readonly<Record<string, string>> => (entry ? { [entry.namespace]: entry.migrations } : {});
 
-/** Accepts only a frozen composition with exactly its three members, before any store opens. */
+/** Copies the module's plugins once; an id or a profile that is already taken refuses. */
+function captureCompositionPlugins(value: unknown): readonly HubCompositionPlugin[] {
+	const ids = new Set(BUNDLED_PLUGINS.map((plugin) => plugin.id));
+	const taken = new Set(BUNDLED_PLUGINS.flatMap((plugin) => plugin.profiles));
+	// Each plugin needs a profile of its own, so there are never more plugins than profiles.
+	const plugins = denseArray(value, AI_HTTP_PROFILES.length, "config").map((item) => {
+		const { id, kind, profiles } = inertRecord(item, ["id", "kind", "profiles"], [], "config");
+		const own = denseArray(profiles, AI_HTTP_PROFILES.length, "config").map((name) => {
+			const profile = AI_HTTP_PROFILES.find((known) => known === name);
+			if (profile === undefined || taken.has(profile)) throw refused();
+			taken.add(profile);
+			return profile;
+		});
+		if (!isIdentifier(id) || ids.has(id) || kind !== "ai-provider" || own.length === 0)
+			throw refused();
+		ids.add(id);
+		return Object.freeze({ id, kind, profiles: Object.freeze(own) });
+	});
+	return Object.freeze(plugins);
+}
+
+/** Accepts only a frozen composition with its own members and no other, before any store opens. */
 export function captureHubComposition(value: unknown): HubComposition {
 	try {
-		const { entry, credentialKinds, compose } = inertRecord(
+		const { entry, plugins, credentialKinds, compose } = inertRecord(
 			value,
 			["entry", "credentialKinds", "compose"],
-			[],
+			["plugins"],
 			"config",
 		);
 		if (
@@ -186,6 +222,7 @@ export function captureHubComposition(value: unknown): HubComposition {
 		)
 			return Object.freeze({
 				entry: captureCompositionEntry(entry),
+				...(plugins === undefined ? {} : { plugins: captureCompositionPlugins(plugins) }),
 				credentialKinds,
 				compose: (context: HubCompositionContext) =>
 					Reflect.apply(compose, value, [context]) as Promise<HubComposed>,

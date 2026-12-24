@@ -18,6 +18,7 @@ import { AiVerificationError, refuse } from "../../src/plugins/broker/ai/types.t
 import { builtinRegistrations } from "../../src/plugins/broker/ai/verifiers.ts";
 import * as network from "../../src/plugins/broker/network/index.ts";
 import { ProviderHttpError } from "../../src/plugins/broker/provider-http.ts";
+import { BUNDLED_PLUGINS } from "../../src/plugins/installer/policy.ts";
 
 let folder: string;
 beforeAll(() => {
@@ -94,6 +95,53 @@ describe("a composition", () => {
 		(namespace) =>
 			refused(Object.freeze({ ...composition(), entry: { namespace, migrations: folder } })),
 	);
+});
+
+describe("the plugins of a composition", () => {
+	const plan = Object.freeze({
+		id: "ai-plan",
+		kind: "ai-provider",
+		profiles: Object.freeze(["responses-plan-v1"]),
+	});
+	const bringing = (plugins: unknown): unknown => Object.freeze({ ...composition(), plugins });
+
+	it("are copied once, frozen, and taken again from the copy", () => {
+		const profiles = ["responses-plan-v1"];
+		const given = { id: "ai-plan", kind: "ai-provider", profiles };
+		const captured = captureHubComposition(bringing([given]));
+		given.id = "ai-messages-api";
+		profiles[0] = "messages-api-v1";
+		const { plugins = [] } = captured;
+		expect(plugins).toEqual([plan]);
+		const parts = [plugins, ...plugins, ...plugins.map((plugin) => plugin.profiles)];
+		expect(parts.every(Object.isFrozen)).toBe(true);
+		expect(captureHubComposition(captured).plugins).toEqual([plan]);
+	});
+
+	it("may be none", () => {
+		expect(captureHubComposition(bringing([])).plugins).toEqual([]);
+		expect(captureHubComposition(Object.freeze(composition()))).not.toHaveProperty("plugins");
+	});
+
+	it.each<[string, unknown]>([
+		["something that is not a list", { 0: plan, length: 1 }],
+		["a proxy", new Proxy([plan], {})],
+		["a list with a gap", new Array(1)],
+		["a plugin without a kind", [{ id: "ai-plan", profiles: plan.profiles }]],
+		["a plugin with another member", [{ ...plan, entry: "index.mjs" }]],
+		["a channel", [{ ...plan, kind: "channel" }]],
+		["a malformed id", [{ ...plan, id: "../ai-plan" }]],
+		["no profile", [{ ...plan, profiles: [] }]],
+		["a profile that no manifest knows", [{ ...plan, profiles: ["responses-plan-v2"] }]],
+		["a profile twice", [{ ...plan, profiles: [...plan.profiles, ...plan.profiles] }]],
+		["a plugin twice", [plan, plan]],
+		["a profile in two plugins", [plan, { ...plan, id: "ai-plan-too" }]],
+	])("refuse %s", (_name, plugins) => refused(bringing(plugins)));
+
+	it.each(BUNDLED_PLUGINS)("can't take the id or a profile of the hub's own $id", (own) => {
+		refused(bringing([{ ...plan, id: own.id }]));
+		for (const profile of own.profiles) refused(bringing([{ ...plan, profiles: [profile] }]));
+	});
 });
 
 it("hands a module exactly these hub functions", () => {

@@ -8,7 +8,12 @@ import {
 import { canonicalize, parseStrict } from "@draftyak/protocol/jcs";
 import type { PackageLock } from "../artifacts/index.ts";
 import { snapshotPackageLock } from "../artifacts/pin.ts";
-import { BUNDLED_PLUGIN_IDS, type BundledPluginId, record } from "../plugins/installer/policy.ts";
+import {
+	BUNDLED_PLUGINS,
+	type BundledPlugin,
+	type BundledPluginId,
+	record,
+} from "../plugins/installer/policy.ts";
 
 export interface NativeAppReleaseFile {
 	readonly path: string;
@@ -97,7 +102,7 @@ function version(raw: unknown): string {
 	return raw;
 }
 
-function content(raw: unknown): NativeAppRelease {
+function content(raw: unknown, plugins: readonly BundledPlugin[]): NativeAppRelease {
 	const data = record(raw, [
 		"v",
 		"application",
@@ -117,7 +122,7 @@ function content(raw: unknown): NativeAppRelease {
 		!Array.isArray(data.files) ||
 		data.files.length > 4096 ||
 		!Array.isArray(data.bundles) ||
-		data.bundles.length !== BUNDLED_PLUGIN_IDS.length
+		data.bundles.length !== plugins.length
 	)
 		refuse();
 	const appVersion = version(data.version);
@@ -142,18 +147,16 @@ function content(raw: unknown): NativeAppRelease {
 	const archives = new Set<string>();
 	const bundles = data.bundles.map((rawBundle): NativeAppReleaseBundle => {
 		const bundle = record(rawBundle, ["id", "package", "archive"]);
-		const id = bundle.id;
-		if (!BUNDLED_PLUGIN_IDS.some((candidate) => candidate === id)) refuse();
-		const fixedId = id as BundledPluginId;
-		if (ids.has(fixedId)) refuse();
-		ids.add(fixedId);
+		const id = plugins.find((plugin) => plugin.id === bundle.id)?.id;
+		if (id === undefined || ids.has(id)) refuse();
+		ids.add(id);
 		const pin = snapshotPackageLock(bundle.package);
-		if (pin.name !== `@draftyak/${fixedId}`) refuse();
+		if (pin.name !== `@draftyak/${id}`) refuse();
 		const archive = releasePath(bundle.archive);
 		if (!names.has(archive) || archives.has(archive) || archive === executable || archive === entry)
 			refuse();
 		archives.add(archive);
-		return Object.freeze({ id: fixedId, package: pin, archive });
+		return Object.freeze({ id, package: pin, archive });
 	});
 	return Object.freeze({
 		v: 1,
@@ -168,11 +171,15 @@ function content(raw: unknown): NativeAppRelease {
 	});
 }
 
-/** Verify exact canonical release bytes against a supplied public key, returning data only. */
+/**
+ * Verify exact canonical release bytes against a supplied public key, returning data only. The
+ * release holds one bundle for each of `plugins`, which are the hub's own unless handed in.
+ */
 export function verifyNativeAppRelease(
 	manifestBytes: Uint8Array,
 	signature: Uint8Array,
 	trustedPublicKey: KeyObject,
+	plugins: readonly BundledPlugin[] = BUNDLED_PLUGINS,
 ): NativeAppRelease {
 	try {
 		const manifest = snapshot(manifestBytes, 1, MANIFEST_LIMIT);
@@ -189,7 +196,7 @@ export function verifyNativeAppRelease(
 		);
 		const parsed = parseStrict(manifest);
 		if (!Buffer.from(canonicalize(parsed)).equals(manifest)) refuse();
-		const release = content(parsed);
+		const release = content(parsed, plugins);
 		if (!verify(null, Buffer.concat([DOMAIN, manifest]), verificationKey, signed)) refuse();
 		return release;
 	} catch {

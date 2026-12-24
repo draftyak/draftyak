@@ -28,7 +28,8 @@ import {
 } from "../../lifecycle/native-session-context.ts";
 import { createInstallerMutex } from "./mutex.ts";
 import {
-	BUNDLED_PLUGIN_IDS,
+	BUNDLED_PLUGINS,
+	type BundledPlugin,
 	type BundledPluginId,
 	declaration,
 	PluginInstallError,
@@ -47,7 +48,13 @@ import {
 	type Tree,
 } from "./tree.ts";
 
-export { BUNDLED_PLUGIN_IDS, type BundledPluginId, PluginInstallError } from "./policy.ts";
+export {
+	BUNDLED_PLUGIN_IDS,
+	BUNDLED_PLUGINS,
+	type BundledPlugin,
+	type BundledPluginId,
+	PluginInstallError,
+} from "./policy.ts";
 
 export interface BundledPluginPin {
 	readonly id: BundledPluginId;
@@ -214,7 +221,8 @@ export function openNativePluginInstaller(session: unknown): Promise<PluginInsta
 						assertNativePluginOwner(session, parts);
 						const selected = Object.freeze(facts.bundles.map(copyReleaseFacts));
 						const candidates = Object.freeze(facts.candidates.map(copyReleaseFacts));
-						if (selected.length !== 5 || candidates.length > 5) refuse();
+						const expected = parts.plugins.length;
+						if (selected.length !== expected || candidates.length > expected) refuse();
 						release = Object.freeze({ admission, selected, candidates });
 						owner.release = release;
 						bundles = Object.freeze(
@@ -226,7 +234,7 @@ export function openNativePluginInstaller(session: unknown): Promise<PluginInsta
 				}
 				owner.mode = format === undefined ? "legacy-inert" : format === 1 ? "v1-inert" : "v2-data";
 				if (owner.closing) refuse();
-				const captured = catalog(bundles);
+				const captured = catalog(bundles, parts.plugins);
 				const value = await createPluginInstaller(
 					{
 						directory: parts.directory,
@@ -374,7 +382,10 @@ function installedFacts(
 	});
 }
 
-function catalog(raw: unknown): ReadonlyMap<string, BundledPluginPin> {
+function catalog(
+	raw: unknown,
+	plugins: readonly BundledPlugin[] = BUNDLED_PLUGINS,
+): ReadonlyMap<string, BundledPluginPin> {
 	if (
 		isProxy(raw) ||
 		!Array.isArray(raw) ||
@@ -389,7 +400,7 @@ function catalog(raw: unknown): ReadonlyMap<string, BundledPluginPin> {
 		const field = Object.getOwnPropertyDescriptor(raw, String(index));
 		if (!field?.enumerable || !("value" in field)) refuse();
 		const item = record(field.value, ["id", "package"]);
-		const id = BUNDLED_PLUGIN_IDS.find((id) => id === item.id);
+		const id = plugins.find((plugin) => plugin.id === item.id)?.id;
 		if (!id) refuse();
 		const lock = snapshotPackageLock(item.package);
 		if (lock.name !== `@draftyak/${id}` || !/\.(?:mjs|js)$/.test(lock.entry)) refuse();
@@ -471,7 +482,7 @@ async function createPluginInstaller(
 				const source = native ? await originalArchive(pin, archive) : archive;
 				active();
 				const prepared = preparePinnedPackage(source, pin.package);
-				const manifest = declaration(prepared, pin.id);
+				const manifest = declaration(prepared, pin.id, native?.parts.plugins);
 				const digest = Buffer.from(pin.package.integrity.slice(7), "base64").toString("hex");
 				const destination = path.join(root, `${pin.id}-${digest}`);
 				mutex.acquire();
@@ -508,7 +519,7 @@ async function createPluginInstaller(
 				const source = native ? await originalArchive(pin, archive) : archive;
 				active();
 				const prepared = preparePinnedPackage(source, pin.package);
-				const manifest = declaration(prepared, pin.id);
+				const manifest = declaration(prepared, pin.id, native?.parts.plugins);
 				const digest = Buffer.from(pin.package.integrity.slice(7), "base64").toString("hex");
 				const destination = path.join(root, `${pin.id}-${digest}`);
 				const tree = existingTree(

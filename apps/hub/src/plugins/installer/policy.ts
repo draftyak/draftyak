@@ -10,20 +10,30 @@ export const BUNDLED_PLUGIN_IDS = [
 	"ai-chat-completions",
 ] as const;
 Object.freeze(BUNDLED_PLUGIN_IDS);
-export type BundledPluginId = (typeof BUNDLED_PLUGIN_IDS)[number];
+/** One of the hub's own ids, or one that the session's module brings; checked wherever it arrives. */
+export type BundledPluginId = string;
 
-interface Binding {
+/** What a session admits of one bundled plugin, whose package is always `@draftyak/<id>`. */
+export interface BundledPlugin {
+	readonly id: BundledPluginId;
 	readonly kind: "channel" | "ai-provider";
+	/** The only network profiles that its manifest may name. */
 	readonly profiles: readonly string[];
 }
 
-const BINDINGS: Readonly<Record<BundledPluginId, Binding>> = Object.freeze({
-	"channel-gmail": { kind: "channel", profiles: ["gmail-v1", "gmail-readonly-v1"] },
-	"channel-slack": { kind: "channel", profiles: ["slack-v1"] },
-	"ai-messages-api": { kind: "ai-provider", profiles: ["messages-api-v1"] },
-	"ai-responses-api": { kind: "ai-provider", profiles: ["responses-api-v1"] },
-	"ai-chat-completions": { kind: "ai-provider", profiles: ["chat-completions-v1"] },
-});
+const BINDINGS: Readonly<Record<(typeof BUNDLED_PLUGIN_IDS)[number], Omit<BundledPlugin, "id">>> =
+	Object.freeze({
+		"channel-gmail": { kind: "channel", profiles: ["gmail-v1", "gmail-readonly-v1"] },
+		"channel-slack": { kind: "channel", profiles: ["slack-v1"] },
+		"ai-messages-api": { kind: "ai-provider", profiles: ["messages-api-v1"] },
+		"ai-responses-api": { kind: "ai-provider", profiles: ["responses-api-v1"] },
+		"ai-chat-completions": { kind: "ai-provider", profiles: ["chat-completions-v1"] },
+	});
+
+/** The hub's own plugins. A session with a module admits these and the ones that its module brings. */
+export const BUNDLED_PLUGINS: readonly BundledPlugin[] = frozen(
+	BUNDLED_PLUGIN_IDS.map((id) => ({ id, ...BINDINGS[id] })),
+);
 
 // Addons and shared libraries, including versioned shared objects such as addon.so.1.
 const NATIVE_MEMBER = /\.(?:node|dll|so|dylib)(?:\.[0-9]+)*$/i;
@@ -88,9 +98,14 @@ function admitPackage(prepared: PreparedPackage): void {
 }
 
 /** Pilot policy over a schema-checked manifest; it refuses on its own whatever the schema admits. */
-export function admitManifest(manifest: PluginManifestV1, id: BundledPluginId): void {
-	const binding = BINDINGS[id];
+export function admitManifest(
+	manifest: PluginManifestV1,
+	id: BundledPluginId,
+	plugins: readonly BundledPlugin[] = BUNDLED_PLUGINS,
+): void {
+	const binding = plugins.find((plugin) => plugin.id === id);
 	if (
+		!binding ||
 		manifest.id !== id ||
 		manifest.kind !== binding.kind ||
 		(manifest.runtime !== undefined && manifest.runtime !== "node") ||
@@ -105,12 +120,16 @@ export function admitManifest(manifest: PluginManifestV1, id: BundledPluginId): 
 }
 
 /** The package's admitted manifest, deep-frozen; it grants no activation or launch authority. */
-export function declaration(prepared: PreparedPackage, id: BundledPluginId): PluginManifestV1 {
+export function declaration(
+	prepared: PreparedPackage,
+	id: BundledPluginId,
+	plugins: readonly BundledPlugin[] = BUNDLED_PLUGINS,
+): PluginManifestV1 {
 	admitPackage(prepared);
 	const bytes = prepared.files.get("draftyak.plugin.json");
 	if (!bytes) refuse();
 	const checked = validateManifest(bytes);
 	if (!checked.ok || checked.manifest.version !== prepared.inventory.version) refuse();
-	admitManifest(checked.manifest, id);
+	admitManifest(checked.manifest, id, plugins);
 	return frozen(checked.manifest);
 }

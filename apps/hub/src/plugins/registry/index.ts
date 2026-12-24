@@ -308,6 +308,9 @@ class Records {
 		if (!current.bootstrapDone || current.ownerUserId === null) refuse("unavailable");
 		return { id: ulid(current.ownerUserId), epoch: integer(current.epoch) };
 	}
+	#id(raw: unknown): BundledPluginId {
+		return pluginId(raw, this.#native?.parts.plugins);
+	}
 	#record(sql: SqlReader, id: BundledPluginId, owner: Owner): PluginRecord | undefined {
 		const row = sql.get<Row>(`${ROW} WHERE g.plugin_id=?`, [id]);
 		if (!row) return undefined;
@@ -391,7 +394,7 @@ class Records {
 		if (registryId === versionId) refuse("input");
 		const identity = sql.get<IdentityRow>(`${IDENTITY_ROW} WHERE id=?`, [registryId]);
 		if (!identity) return undefined;
-		const id = pluginId(identity.plugin_id);
+		const id = this.#id(identity.plugin_id);
 		if (identity.owner_user_id !== owner.id || identity.epoch !== owner.epoch) refuse("data");
 		const selected = this.#record(sql, id, owner);
 		if (selected && selected.id !== registryId) refuse("data");
@@ -450,7 +453,7 @@ class Records {
 	}
 	get(raw: BundledPluginId): PluginRecord | undefined {
 		try {
-			const id = pluginId(raw);
+			const id = this.#id(raw);
 			return storeRead.call(this.#options.store, (sql: SqlReader) =>
 				this.#record(sql, id, this.#owner(sql)),
 			) as PluginRecord | undefined;
@@ -459,7 +462,7 @@ class Records {
 		}
 	}
 	getInTransaction(scope: WorkScope, raw: BundledPluginId): PluginRecord | undefined {
-		return this.#scope(scope, (sql, owner) => this.#record(sql, pluginId(raw), owner));
+		return this.#scope(scope, (sql, owner) => this.#record(sql, this.#id(raw), owner));
 	}
 	getCandidate(registryId: string, versionId: string): PluginCandidateRecord | undefined {
 		try {
@@ -541,7 +544,7 @@ class Records {
 		let reserved = false;
 		try {
 			if (this.#closed) refuse("unavailable");
-			id = pluginId(rawId);
+			id = this.#id(rawId);
 			const selectedId = id;
 			const expected = integer(rawExpected, 0, Number.MAX_SAFE_INTEGER - 1);
 			if (typeof version !== "string") refuse("input");
@@ -642,7 +645,7 @@ class Records {
 		let reserved = false;
 		try {
 			if (this.#closed) refuse("unavailable");
-			id = pluginId(rawId);
+			id = this.#id(rawId);
 			const expected = integer(rawExpected, 0, Number.MAX_SAFE_INTEGER - 1);
 			if (typeof version !== "string") refuse("input");
 			const key = pinKey(id, version),
@@ -721,7 +724,7 @@ class Records {
 		state: "disabled" | "quarantined",
 	): PluginRecord {
 		return this.#scope(scope, (sql, owner) => {
-			const id = pluginId(raw),
+			const id = this.#id(raw),
 				previous = this.#record(sql, id, owner);
 			if (!previous || previous.generation !== integer(expected, 1, Number.MAX_SAFE_INTEGER - 1))
 				refuse("conflict");
@@ -794,7 +797,7 @@ async function createPluginRegistry(
 			if (!state.bootstrapDone || state.ownerUserId === null) refuse("unavailable");
 		});
 		const config = fields(input.installer, ["directory", "bundles", "nativeBinding"]),
-			catalog = pins(config.bundles);
+			catalog = pins(config.bundles, native?.parts.plugins);
 		const root = await canonicalDirectory(config.directory);
 		if (native) assertNativePluginOwner(native.session, native.parts);
 		installer = native

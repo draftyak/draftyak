@@ -56,6 +56,7 @@ import { MasterKey } from "../kernel/master-key.ts";
 import { migrateHubStore, openHubStore } from "../kernel/namespaces.ts";
 import { PluginActivationLifetime } from "../kernel/plugin-runtime-lifetime.ts";
 import type { BundledPluginPin } from "../plugins/installer/index.ts";
+import { BUNDLED_PLUGINS, type BundledPlugin } from "../plugins/installer/policy.ts";
 import { rootDirectory } from "../plugins/installer/tree.ts";
 import { openNativePluginRegistry, type PluginRegistry } from "../plugins/registry/index.ts";
 import { pins as snapshotPins } from "../plugins/registry/values.ts";
@@ -163,6 +164,7 @@ interface Settings {
 	readonly masterKey: MasterKey;
 	readonly clock: TimerClock;
 	readonly log: HubSessionOptions["log"];
+	readonly plugins: readonly BundledPlugin[];
 	readonly bundles: readonly BundledPluginPin[] | undefined;
 	readonly composition: HubComposition | undefined;
 	readonly instanceLookup: InstanceLookup;
@@ -463,6 +465,7 @@ export function nativePluginSession(
 				events: new EventLog(database, () => owner.config.clock.wallMs()),
 				directory,
 				nativeBinding: owner.config.nativeBinding,
+				plugins: owner.config.plugins,
 				bundles: owner.config.bundles,
 				clock: owner.config.clock,
 			});
@@ -551,14 +554,17 @@ function settings(options: unknown): Settings {
 		!isPlainFunction(instanceLookup)
 	)
 		throw new HubSessionError("SESSION_OPTIONS");
+	const captured = composition === undefined ? undefined : captureHubComposition(composition);
+	const plugins = Object.freeze([...BUNDLED_PLUGINS, ...(captured?.plugins ?? [])]);
 	return {
 		folder,
 		nativeBinding,
 		masterKey,
 		clock: clock as TimerClock,
 		log: log as Settings["log"],
-		bundles: bundles === undefined ? undefined : snapshotPins(bundles),
-		composition: composition === undefined ? undefined : captureHubComposition(composition),
+		plugins,
+		bundles: bundles === undefined ? undefined : snapshotPins(bundles, plugins),
+		composition: captured,
 		instanceLookup: instanceLookup as InstanceLookup,
 	};
 }
