@@ -1376,6 +1376,27 @@ describe("reusable Gmail fake", () => {
 		expect(scheduled.messages.map((message) => message.id)).toEqual(["scheduled"]);
 	});
 
+	it("finds mail between two times in epoch seconds", async () => {
+		const at = [999_999, 1_000_000, 1_000_001, 1_999_999, 2_000_000];
+		const fake = create({
+			messages: at.map((internalDate) => ({ id: `m${internalDate}`, raw: raw(), internalDate })),
+		});
+		const found = async (search: string): Promise<string[]> => {
+			const query = new URLSearchParams({ q: search });
+			const { messages = [] } = await json<{ messages?: { id: string }[] }>(
+				call(fake, `/messages?${query}`),
+			);
+			return messages.map(({ id }) => id).toSorted();
+		};
+		expect(await found("after:1000 before:2000")).toEqual(["m1000001", "m1999999"]);
+		expect(await found("before:1000")).toEqual(["m999999"]);
+		expect(await found("after:2000")).toEqual([]);
+		for (const search of ["before:2023/11/14", "before:-1", "before:"])
+			expect((await call(fake, `/messages?${new URLSearchParams({ q: search })}`)).status).toBe(
+				400,
+			);
+	});
+
 	it("supports readonly refusal and approved label mutations with discovery-valid results", async () => {
 		const fake = create({ messages: [{ id: "m1", raw: raw(), labelIds: ["INBOX", "UNREAD"] }] });
 		const change = post({ addLabelIds: ["STARRED"], removeLabelIds: ["UNREAD"] });
