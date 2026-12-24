@@ -539,6 +539,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "draftyak-desktop"
+version = "0.0.0"
+dependencies = [
+ "draftyak-protocol",
+ "draftyak-transport",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rcgen",
+ "rustls",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
 name = "draftyak-desktop-pairing"
 version = "0.0.0"
 
