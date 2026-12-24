@@ -69,6 +69,7 @@ export interface CliAdminOpRequest {
 	readonly pin?: string;
 }
 export interface AdminOpRunOptions {
+	readonly signal?: AbortSignal;
 	readonly onNotice?: (line: string) => void;
 }
 
@@ -92,6 +93,7 @@ interface Input {
 	readonly scope: string;
 	readonly action: string;
 	readonly pin: string | undefined;
+	readonly signal: AbortSignal | undefined;
 	readonly onNotice: ((line: string) => void) | undefined;
 }
 type Notify = ((line: string) => void) | undefined;
@@ -115,7 +117,12 @@ const PIN_CODES: ReadonlySet<string> = new Set([
 	"PIN_BUSY",
 ]);
 // Every code that means no handler ran.
-const REFUSALS: ReadonlySet<string> = new Set([...AUTHZ_CODES, ...PIN_CODES, "INVALID_REQUEST"]);
+const REFUSALS: ReadonlySet<string> = new Set([
+	...AUTHZ_CODES,
+	...PIN_CODES,
+	"INVALID_REQUEST",
+	"CANCELLED",
+]);
 
 const storeRead = HubStore.prototype.read,
 	storeWrite = HubStore.prototype.write;
@@ -128,6 +135,9 @@ const registryState = DeviceRegistry.prototype.state,
 	registryStore = DeviceRegistry.prototype.assertStore;
 const requirePrincipal = Authorizer.prototype.requirePrincipal;
 const promiseThen = Promise.prototype.then;
+const listen = EventTarget.prototype.addEventListener,
+	unlisten = EventTarget.prototype.removeEventListener;
+const signalAborted = Object.getOwnPropertyDescriptor(AbortSignal.prototype, "aborted")?.get;
 const services = new WeakMap<object, Service>();
 
 function refuse(code: AuthzErrorCode): never {
@@ -140,6 +150,19 @@ const refusal = (code: string): AdminOpResult =>
 	Object.freeze({ ok: false, code, notices: NO_NOTICES });
 const list = (value: unknown, max: number): unknown[] | undefined =>
 	types.isProxy(value) ? undefined : plainArray(value, max);
+
+// The platform getter checks only the signal's internal brand, which a plain object holding a
+// signal's internal fields also passes; passing it doesn't mean the object takes a listener.
+function signalState(value: unknown): boolean | undefined {
+	if (value === null || typeof value !== "object" || types.isProxy(value) || !signalAborted)
+		return undefined;
+	try {
+		const state: unknown = Reflect.apply(signalAborted, value, []);
+		return typeof state === "boolean" ? state : undefined;
+	} catch {
+		return undefined;
+	}
+}
 
 function codeOf(error: unknown): string {
 	if (error === null || typeof error !== "object" || types.isProxy(error)) return "UNAVAILABLE";
@@ -158,16 +181,21 @@ function readInput(request: unknown, options: unknown): Input | string {
 	if (!ids || !OperationRequest.safeParse({ kind, ids }).success) return "INVALID_REQUEST";
 	if (pin !== undefined && typeof pin !== "string") return "INVALID_REQUEST";
 	const settings: Record<string, unknown> | undefined =
-		options === undefined ? {} : plainRecord(options, [], ["onNotice"]);
+		options === undefined ? {} : plainRecord(options, [], ["signal", "onNotice"]);
 	if (!settings) return "INVALID_REQUEST";
-	const { onNotice } = settings;
-	if (onNotice !== undefined && !isPlainFunction(onNotice)) return "INVALID_REQUEST";
+	const { signal, onNotice } = settings;
+	if (
+		(signal !== undefined && signalState(signal) === undefined) ||
+		(onNotice !== undefined && !isPlainFunction(onNotice))
+	)
+		return "INVALID_REQUEST";
 	return {
 		kind,
 		ids: Object.freeze(ids as string[]),
 		scope: [kind, ...ids.slice(0, 1)].join(":").toLowerCase(),
 		action: `admin.${kind.replaceAll("-", "_")}`,
 		pin,
+		signal: signal as AbortSignal | undefined,
 		onNotice: onNotice as Notify,
 	};
 }
@@ -282,7 +310,7 @@ function relay(onNotice: Notify, lines: readonly string[]): void {
 			const answer: unknown = Reflect.apply(onNotice, undefined, [line]);
 			if (isNativePromise(answer)) Reflect.apply(promiseThen, answer, [undefined, ignore]);
 		} catch {
-			// A listener's failure never changes the op.
+			// A listener's failure never changes the op; the caller's signal is its way out.
 		}
 	}
 }
@@ -356,6 +384,7 @@ async function perform(
 	let id: string;
 	try {
 		if (service.closed) return refusal("UNAVAILABLE");
+		if (controller.signal.aborted) return refusal("CANCELLED");
 		id = storeWrite.call(service.store, (tx: SqlTransaction) =>
 			approve(service, tx, input, owner, proof),
 		) as string;
@@ -381,21 +410,43 @@ async function execute(
 	options: unknown,
 ): Promise<AdminOpResult> {
 	const controller = new AbortController();
+	const stop = (): void => controller.abort();
+	let caller: AbortSignal | undefined;
 	service.controllers.add(controller);
 	try {
 		const input = readInput(request, options);
 		if (typeof input === "string") return refusal(input);
+		if (input.signal) {
+			if (signalState(input.signal)) return refusal("CANCELLED");
+			try {
+				Reflect.apply(listen, input.signal, ["abort", stop, { once: true }]);
+			} catch {
+				// An object can pass the platform's brand check and still refuse a listener.
+				return refusal("INVALID_REQUEST");
+			}
+			caller = input.signal;
+			// Adding the listener can run the caller's code, which may abort the signal first.
+			if (signalState(caller)) return refusal("CANCELLED");
+		}
 		return await perform(service, input, controller);
 	} catch {
 		return refusal("UNAVAILABLE");
 	} finally {
 		service.controllers.delete(controller);
+		if (caller) {
+			try {
+				Reflect.apply(unlisten, caller, ["abort", stop]);
+			} catch {
+				// A signal changed during the op may refuse the removal; the op's answer stands.
+			}
+		}
 	}
 }
 
 function enter(service: unknown, request: unknown, options: unknown): Promise<AdminOpResult> {
 	const state = service !== null && typeof service === "object" ? services.get(service) : undefined;
 	if (!state || state.closed) return Promise.resolve(refusal("UNAVAILABLE"));
+	// Tracked before anything is read: reading a caller's signal can run its code, close() included.
 	const entry = Promise.withResolvers<AdminOpResult>();
 	const untrack = (): void => {
 		state.running.delete(entry.promise);
