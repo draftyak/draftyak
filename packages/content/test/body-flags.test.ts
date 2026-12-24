@@ -170,6 +170,8 @@ describe("draft body acknowledgement flags", () => {
 		"mailto:owner@example.invalid",
 		"//example.invalid/path",
 		"File: notes data: see appendix javascript: notes",
+		"file_name.txt, backup_www.tar.gz, 10:30_11:45",
+		"WinHTTP:5.1, nohttp:yes, is_https:true",
 	])("does not invent a link flag for non-HTTP or empty token %s", (text) => {
 		expectFlags(body(text), []);
 	});
@@ -203,7 +205,11 @@ describe("draft body acknowledgement flags", () => {
 		["(WWW.Example.invalid/path).", ["www.example.invalid"]],
 		["www.b\u00fccher.invalid", ["www.xn--bcher-kva.invalid"]],
 		["|www.example.invalid|www.other.invalid|", ["www.example.invalid", "www.other.invalid"]],
-	] as const)("takes an address that starts with www. for a link: %s", (text, hosts) => {
+		["_www.example.invalid_", ["www.example.invalid"]],
+		["__www.example.invalid__", ["www.example.invalid"]],
+		["_https://example.invalid_", ["example.invalid"]],
+		["Seehttps://example.invalid|http://other.invalid", ["example.invalid", "other.invalid"]],
+	] as const)("finds an address without a scheme or a gap before it: %s", (text, hosts) => {
 		expectFlags(body(text), hosts.map(link));
 	});
 

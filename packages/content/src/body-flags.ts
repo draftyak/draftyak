@@ -14,9 +14,12 @@ export type BodyLinkAndInvisibleFlags =
 const INVISIBLE =
 	// biome-ignore lint/suspicious/noControlCharactersInRegex: Detect the controls that require a warning.
 	/[\p{Default_Ignorable_Code_Point}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu;
+// After a letter or a digit, only a scheme with a slash starts an address: names hold the rest.
 // Consume outer dangerous URI tokens too, so their nested HTTP text is not a separate link.
 const URI =
-	/\b(?:https?:(?=[^\s<>"'])|(?<![@./-])www\.(?=[\w\u0080-\uffff])|(?:javascript|vbscript):(?=[^\s<>"'])|file:(?=\/)|data:(?=(?:[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+|,)))[^\s<>"']*/gi;
+	/(?:https?:(?=[/\\])|(?<![a-z0-9]|[a-z0-9]_)(?:https?:(?=[^\s<>"'])|(?<![@./-])www\.(?=[\w\u0080-\uffff]))|\b(?:javascript|vbscript):(?=[^\s<>"'])|\bfile:(?=\/)|\bdata:(?=(?:[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+|,)))[^\s<>"']*/gi;
+// One address of such a run, which starts by the same rule. A bar or a caret ends it.
+const PART = /(?:https?:(?=[/\\])|(?<![a-z0-9]|[a-z0-9]_)(?:https?:|www\.))[^|^]+/gi;
 
 // Punctuation and markup after an address, which its host never ends with.
 const TAIL = "),.;!?]}*_~`\u2026\u2019\u201d\u00bb\u203a";
@@ -81,7 +84,7 @@ export function classifyBodyLinkAndInvisibleFlags(
 		for (const [run] of scan.matchAll(URI)) {
 			if (!/^(?:https?:|www\.)/i.test(run)) continue;
 			// A bar ends the address of a labelled chat link and of a table cell.
-			const parts = run.match(/\b(?:https?:|www\.)[^|^]+/gi) ?? [run];
+			const parts = run.match(PART) ?? [run];
 			for (const part of parts) if (!read(part)) unreadable = true;
 			// A path or a user name can hold a bar too, so the whole run counts as well.
 			if (parts[0] !== run) read(run);

@@ -165,7 +165,8 @@ const DELIMITERS = [
 	["strikethrough", "~~", "~~"],
 	["backticks", "`", "`"],
 	["braces", "{", "}"],
-	["ellipsis", "", "\u2026"],
+	["ellipsis", "\u2026", "\u2026and more"],
+	["dashes", "or\u2013", "\u2014or"],
 	["possessive", "", "'s"],
 	["curly possessive in bold at a sentence's end", "**", "**\u2019s."],
 	["chat's address link", "<mailto:owner@example.invalid|", ">"],
@@ -182,6 +183,8 @@ const EMAILS = [
 	["longer local part", "xowner@example.invalid", "owner@example.invalid", false],
 	["longer domain", "owner@example.invalid.evil", "owner@example.invalid", false],
 	["extra at sign", "x@owner@example.invalid", "owner@example.invalid", false],
+	["a mark as the local part", "_@example.invalid", "_@example.invalid", true],
+	["other marks as the local part", "_@example.invalid", "*@example.invalid", false],
 	["local slash prefix", "prefix/owner@example.invalid", "owner@example.invalid", false],
 	["path suffix", "owner@example.invalid/path", "owner@example.invalid", false],
 	[

@@ -542,7 +542,7 @@ describe("a mailbox that changes under a draft", () => {
 		expect(saved(unchanged(() => api.save(draft.id, 2, content)))).toEqual(now);
 		expect((await api.approve(api.propose(now).id)).state).toBe("APPROVED");
 	});
-	it("keeps a warning through an edit after the other message was only read", async () => {
+	it("keeps a warning through an edit while the other message waits to be parsed again", async () => {
 		const other = await api.box.receive({ body: "Your order 6600331313" });
 		const { draft } = api.box.create(emailContent());
 		const chat = api.box.create(chatContent(), {
@@ -551,7 +551,7 @@ describe("a mailbox that changes under a draft", () => {
 		}).draft;
 		saved(api.save(draft.id, 1, mail("DYTEST order 6600331313")));
 		saved(api.save(chat.id, 1, chatContent("DYTEST order 6600331313")));
-		api.box.relabel(other);
+		api.box.unparse(other);
 		const now = saved(api.save(draft.id, 2, mail("DYTEST about 6600331313")));
 		expect(codes(now.revision.flags)).toEqual(["CROSS_THREAD_DATA", "NEW_RECIPIENT"]);
 		const { id } = api.propose(now);

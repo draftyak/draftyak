@@ -121,9 +121,9 @@ const hasTable = (tx: SqlTransaction, name: string): boolean =>
 	tx.get("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name=?", [name]) !== undefined;
 
 /**
- * A mail that changed, even if it was only marked as read, can't be searched until it is parsed
- * again. While any mail waits for that, the saved warning stays as long as the text holds one of the
- * saved addresses or numbers.
+ * A mail that moved or got another date can't be searched until it is parsed again. While any mail
+ * waits for that, the saved warning stays as long as the text holds one of the saved addresses or
+ * numbers.
  */
 function keepsCrossThreadFlag(
 	tx: SqlTransaction,

@@ -418,14 +418,16 @@ describe("a send check", () => {
 			chatContent("Ticket 1732050807"),
 			box.create(chatContent(), { conversationId: newId(), accountId: newId() }),
 		);
+		const plain = save(emailContent({ body: "Ticket 2236067977" }));
 		const edited = (body: string) => [
 			next(mail, emailContent({ body })),
 			next(chat, chatContent(body)),
 		];
 		expect(edited("Is it 1732050807?")).toEqual([[CROSS, NEW], [CROSS]]);
-		box.relabel(other);
+		box.unparse(other);
 		expect(edited("Is it 1732050807?")).toEqual([[CROSS, NEW], [CROSS]]);
 		expect(edited("Is it 2236067977?")).toEqual([[NEW], []]);
+		expect(next(plain, emailContent({ body: "Is it 2236067977?" }))).toEqual([NEW]);
 		box.remove(other);
 		expect(edited("Is it 1732050807?")).toEqual([[NEW], []]);
 	});
