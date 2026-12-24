@@ -95,11 +95,15 @@ function expectCurrentObligations(result: ReturnType<typeof checkThreatLedger>):
 	expect(result.unresolved.every((entry) => entry.rule === "evidence-unbound")).toBe(true);
 }
 
-test("the actual merged ledger has valid structure and retains every unresolved obligation", () => {
-	const result = checkThreatLedger(actual);
+test.each([
+	["the actual merged ledger", () => actual],
+	["a ledger with a bound row", () => bind({ T33: "Bound: E01" }, {})],
+])("%s has valid structure and retains every unresolved obligation", (_, source) => {
+	const result = checkThreatLedger(source());
 	expect(result.structure).toEqual([]);
 	expect(result.unresolved).toHaveLength(25);
-	expect(result.unresolved.every((problem) => problem.rule === "evidence-unbound")).toBe(true);
+	const open = ["evidence-unbound", "evidence-unverified"];
+	expect(result.unresolved.filter(({ rule }) => !open.includes(rule))).toEqual([]);
 	expect(result.unresolved.map((problem) => problem.id)).toEqual([
 		"T01",
 		"T02",
@@ -1029,22 +1033,24 @@ test("separate tests may cover the three targets", () => {
 	]);
 });
 
-test("a cargo command must ask for an ignored test", () => {
+test("a cargo command counts only for the tests that it does not leave out", () => {
 	const missing = ["evidence-refused T33", "evidence-test-missing E01"];
-	for (const [command, expected] of [
-		["cargo test -p store", missing],
-		["cargo test -p store ignored", missing],
-		["cargo test -p store -- --ignored", []],
-		["cargo test -p store -- --include-ignored refuses", []],
-		["pnpm --filter @draftyak/transport-tests run test", []],
+	for (const [command, ignored, plain] of [
+		["cargo test -p store", missing, []],
+		["cargo test -p store ignored", missing, []],
+		["cargo test -p store -- --ignored", [], missing],
+		["cargo test -p store -- refuses --test-threads=1 --ignored", [], missing],
+		["cargo test -p store -- --include-ignored refuses", [], []],
+		["cargo test -p store -- --include-ignored --ignored", missing, missing],
+		["pnpm --filter @draftyak/transport-tests run test", [], []],
 	] as const) {
 		const source = bind(
 			{ T33: "Bound: E01" },
 			{ file: "`crates/store/tests/store.rs`", title: "`refuses`", command: `\`${command}\`` },
 		);
 		for (const attributes of ["#[ignore]\n#[test]", '#[tokio::test]\n#[ignore = "real store"]'])
-			expect(open(source, repository(`${attributes}\nfn refuses() {}`)), command).toEqual(expected);
-		expect(open(source, repository("#[test]\nfn refuses() {}")), command).toEqual([]);
+			expect(open(source, repository(`${attributes}\nfn refuses() {}`)), command).toEqual(ignored);
+		expect(open(source, repository("#[test]\nfn refuses() {}")), command).toEqual(plain);
 	}
 });
 
@@ -1059,6 +1065,12 @@ const scripts = {
 		`\tit.each([\n\t\t["(", 1],\n\n\t\t["b", 2],\n\t])("${title}", () => {});`,
 		`test.runIf(process.platform === "win32")(\n\t"${title}",\n\t() => {},\n);`,
 		`const files = "**/*.ts";\ntest("${title}", () => {});\nconst more = "**/*.ts";`,
+		`it("${title}", { timeout: 2 * 60_000, tags: ["requires:cargo"] }, () => {});`,
+		`it("${title}", {\n\ttags: ["requires:cargo", 'slow'],\n\tretry: 2,\n\ttimeout,\n}, () => {});`,
+		`it.each(cases)(\n\t"${title}",\n\t{ tags: "requires:cargo" },\n\tasync (name) => {},\n);`,
+		`it("${title}", withHub(async (hub) => {}));`,
+		`it("${title}", checkBody, 20_000);`,
+		`it.each(cases)("${title}", checkBody);`,
 	],
 	refused: [
 		`it("${title} after a restart", () => {});`,
@@ -1072,8 +1084,30 @@ const scripts = {
 		`it.skip.each(cases)("${title}", () => {});`,
 		`const title = "${title}";`,
 		`it("runs", () => {\n\texpect(rule()).toBe("${title}");\n});`,
-		`it.each(cases)("runs", () => {\n\tbuild()("${title}", 1);\n});`,
-		`describe("suite", () => {\n\tit.each(cases)("runs", () => {});\n\tbuild([\n\t\t1,\n\t])("${title}", 1);\n});`,
+		`it.each(cases)("runs", () => {\n\tbuild()("${title}", () => {});\n});`,
+		`describe("suite", () => {\n\tit.each(cases)("runs", () => {});\n\tbuild([\n\t\t1,\n\t])("${title}", () => {});\n});`,
+		`it.runIf(ready).skip.each(cases)("${title}", () => {});`,
+		`it.skipIf(\n\tbusy,\n).todo.each(cases)("${title}", () => {});`,
+		...[
+			"skip: true",
+			"todo: true",
+			"fails: true",
+			"only: true",
+			"timeout: 1, skip: busy",
+			"skip",
+			'"skip": true',
+			'["skip"]: true',
+			"...options",
+			"tags",
+			'tags: ["requires:" + system]',
+		].flatMap((options) => [
+			`it("${title}", { ${options} }, () => {});`,
+			`it.each(cases)(\n\t"${title}",\n\t{\n\t\t${options},\n\t},\n\t() => {},\n);`,
+		]),
+		`it("${title}", options, () => {});`,
+		...["", ",", ", undefined", ", 1_000", ", {}", ", { timeout: 1_000 }"].map(
+			(rest) => `it("${title}"${rest});`,
+		),
 	],
 };
 const rust = {
@@ -1091,6 +1125,30 @@ const rust = {
 		"/*\n#[test]\nfn refuses() {}\n*/",
 	],
 };
+
+test.each([
+	["windows", ["win32-x64"]],
+	["linux", ["linux-x64"]],
+	["ext4", ["linux-x64"]],
+	["temp-file-scan", ["win32-x64", "linux-x64"]],
+	["macos", ["darwin-arm64"]],
+	["posix", ["darwin-arm64", "linux-x64"]],
+])("a test tagged requires:%s counts only for the systems that run it", (tag, ranOn) => {
+	const skipped = ["evidence-refused T33", "evidence-target-skipped E01"];
+	const texts = [
+		`it("${title}", { tags: ["requires:${tag}"] }, () => {});`,
+		`it("${title}", { tags: "requires:${tag}" }, () => {});`,
+		`it.each(cases)("${title}", {\n\ttimeout: 1_000,\n\ttags: ["slow", "requires:${tag}"],\n}, () => {});`,
+	];
+	for (const text of texts) {
+		for (const target of targets)
+			expect(open(bind({ T33: "Bound: E01" }, { targets: target }), repository(text))).toEqual(
+				ranOn.includes(target) ? [] : skipped,
+			);
+		const everywhere = bind({ T33: "Bound: E01" }, { targets: targets.join(", ") });
+		expect(open(everywhere, repository(text))).toEqual(skipped);
+	}
+});
 
 test("a title counts only as the full name of one test that runs", () => {
 	const script = bind({ T33: "Bound: E01" }, {});
