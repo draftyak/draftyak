@@ -13,6 +13,7 @@ import {
 	mergeBusy,
 	parseToolFrame,
 	TOOL_EXTENSION_ID,
+	TOOL_PROBE_TIMEOUT_MS,
 	type ToolEntry,
 	ToolKind,
 	toolKindsV1,
@@ -76,6 +77,11 @@ describe("toolKindsV1", () => {
 			["contact.notes", 4096, 5000],
 			["kb.lookup", 4096, 5000],
 		]);
+	});
+
+	it("gives tool_probe 15 s, which its canonical entry doesn't say", () => {
+		expect(TOOL_PROBE_TIMEOUT_MS).toBe(15_000);
+		expect(canonicalToolsV1.tool_probe).not.toHaveProperty("timeoutMs");
 	});
 
 	it("can't be changed by an importer", () => {
