@@ -25,7 +25,7 @@ const [
 	{ newId },
 	{ createJsonMemberDecoder, writeJsonMember },
 	{ NativeMetadataStore },
-	{ storeMessageTokens },
+	{ storeMessageTokens, tokenRows },
 	{ NativeParsedStore },
 	{ NativeRawStore },
 ] = await Promise.all([
@@ -348,7 +348,7 @@ export function storeChatMessage(store: HubStore, userId: string, text: string):
 			"INSERT INTO main.chatcontent_messages(id,account_id,generation,user_id,channel_id,ts,thread_ts,conversation_id,sent_at,deleted,payload_json,payload_sha256) VALUES(?,?,1,?,'C1','1.1','1.1',?,1,0,?,?)",
 			[id, accountId, userId, thread, payload, "0".repeat(64)],
 		);
-		storeMessageTokens(tx, "chat", id, body.text);
+		storeMessageTokens(tx, "chat", id, tokenRows(body.text));
 	});
 	return thread;
 }

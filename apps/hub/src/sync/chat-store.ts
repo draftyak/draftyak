@@ -19,7 +19,7 @@ import type { Clock } from "../kernel/clock.ts";
 import { newId } from "../kernel/ids.ts";
 import type { SqlTransaction } from "../store/store.ts";
 import type { MetadataAccountRef } from "./account-ref.ts";
-import { storeMessageTokens } from "./message-tokens.ts";
+import { storeMessageTokens, type TokenRow, tokenRows } from "./message-tokens.ts";
 
 export const CHAT_CONTENT_MIGRATIONS: string = fileURLToPath(
 	new URL("./chat-migrations/", import.meta.url),
@@ -126,6 +126,7 @@ type Change =
 	| {
 			readonly kind: "chat.message";
 			readonly value: MessageData;
+			readonly tokens: readonly TokenRow[];
 			readonly json: string;
 			readonly digest: string;
 	  }
@@ -292,7 +293,8 @@ export function prepareChatPage(input: ChatPageInput): PreparedChatPage {
 			});
 			const json = JSON.stringify(value);
 			if (Buffer.byteLength(json) > MESSAGE_BYTES) refuse();
-			return Object.freeze({ kind: change.kind, value, json, digest: digest(json) });
+			const tokens = tokenRows(value.body.text);
+			return Object.freeze({ kind: change.kind, value, tokens, json, digest: digest(json) });
 		});
 		const page: Page = Object.freeze({
 			account,
@@ -525,7 +527,7 @@ export class NativeChatStore {
  VALUES(?,?,?,?,?,?,NULL,NULL,NULL,NULL,1,NULL,NULL) ON CONFLICT(account_id,generation,channel_id,ts) DO UPDATE SET deleted=1,payload_json=NULL,payload_sha256=NULL`,
 						[messageId, ref.accountId, ref.generation, ownerId, channelId, ts],
 					);
-					storeMessageTokens(sql, "chat", messageId, "");
+					storeMessageTokens(sql, "chat", messageId, []);
 					messages.add(messageId);
 					if (old?.conversationId) threads.add(old.conversationId);
 					continue;
@@ -543,7 +545,7 @@ export class NativeChatStore {
 					if ((old.editedAt ?? undefined) === change.value.editedAt) {
 						// Conflicting content with no newer observed edit is unordered.
 						if (old.digest !== change.digest) refuse();
-						storeMessageTokens(sql, "chat", old.id, change.value.body.text);
+						storeMessageTokens(sql, "chat", old.id, change.tokens);
 						continue;
 					}
 				}
@@ -579,7 +581,7 @@ export class NativeChatStore {
 						change.digest,
 					],
 				);
-				storeMessageTokens(sql, "chat", messageId, change.value.body.text);
+				storeMessageTokens(sql, "chat", messageId, change.tokens);
 				messages.add(messageId);
 				threads.add(conversationId);
 				if (old?.conversationId) threads.add(old.conversationId);

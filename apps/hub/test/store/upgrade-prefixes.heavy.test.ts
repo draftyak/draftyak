@@ -80,7 +80,7 @@ function open(
 // later file documents. A table that is new and not named here must be empty.
 function upgraded(old: Rows): Rows {
 	const rows = (table: string): readonly Row[] => old[table] ?? [];
-	const unknown = ({ id }: Row): Row => ({ message_id: id as string, token: "?" });
+	const unknown = ({ id }: Row): Row => ({ message_id: id as string, token: "?", held: null });
 	return {
 		...old,
 		// core 0002: syncing starts unpaused.
