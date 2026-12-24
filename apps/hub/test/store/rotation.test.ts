@@ -295,12 +295,14 @@ describe("rotateDatabaseFile", () => {
 		},
 	);
 
-	it.for(METHODS)("%s rotates to the longest target path SQLite accepts", async (method) => {
+	// The shortest database name the hub makes is the second one.
+	it.for(
+		METHODS.flatMap((method) => ["rotated.db", "ext-a.db"].map((name) => [method, name] as const)),
+	)("%s rotates to the longest target path SQLite accepts, to %s", async ([method, name]) => {
 		await withSource(({ dir, file, from, to, writer }) => {
 			// SQLite keeps room for "-journal" within 1040 bytes on Windows and 512 elsewhere. The
 			// long-path form lifts Windows' own 260-character limit.
 			const limit = process.platform === "win32" ? 1040 : 512;
-			const name = "rotated.db";
 			const root = path.toNamespacedPath(realpathSync.native(dir));
 			const length = limit - Buffer.byteLength(`${root}${path.sep}${name}-journal`);
 			const folders = `${path.sep}${"d".repeat(200)}`.repeat(6).slice(0, length - 1);
@@ -316,6 +318,20 @@ describe("rotateDatabaseFile", () => {
 			} finally {
 				rotated.close();
 			}
+		});
+	});
+
+	it("refuses a name shorter than VACUUM INTO's key holder has, before it writes", async () => {
+		await withSource(({ dir, file, from, to }) => {
+			const target = path.join(dir, "ext.db");
+			const options = { source: file, target, nativeBinding, from, to };
+			const changed = (): bigint => statSync(dir, { bigint: true }).mtimeNs;
+			const before = changed();
+			refused(() => rotateDatabaseFile(options), "path");
+			expect(changed()).toBe(before);
+			rotateDatabaseFile({ ...options, method: "attach-copy" });
+			expect(() => verifyRotatedFile({ ...options, purpose: "db" })).not.toThrow();
+			expect(changed()).not.toBe(before);
 		});
 	});
 
@@ -1259,7 +1275,7 @@ describe("verifyRotatedFile", () => {
 					db.close();
 				}
 			};
-			expect(() => verifyRotatedFile(files(rotated("same.db")))).not.toThrow();
+			expect(() => verifyRotatedFile(files(rotated("unchanged.db")))).not.toThrow();
 			for (const target of [
 				rotated("corrupt.db", (file) => swapIndexes(file, to)),
 				rotated("fewer.db", edit("DELETE FROM notes WHERE id = 1")),
@@ -1367,7 +1383,7 @@ describe("verifyRotatedFile", () => {
 			const files = { source: file, nativeBinding, from, to, purpose: "db" } as const;
 			refused(() => verifyRotatedFile({ ...files, target: rekeyed }), "verify");
 
-			const [forth, back] = [path.join(dir, "forth.db"), path.join(dir, "back.db")];
+			const [forth, back] = [path.join(dir, "forth.db"), path.join(dir, "and-back.db")];
 			rotateDatabaseFile({ ...files, target: forth });
 			const returned = { ...files, source: forth, target: back, from: to, to: from };
 			rotateDatabaseFile(returned);
