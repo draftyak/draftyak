@@ -226,6 +226,33 @@ function listSchemas(): Readonly<Record<string, Readonly<Record<string, unknown>
 	};
 }
 
+function deviceCapabilitiesSchemas() {
+	const entity = object(object(parseStrict(readFileSync(entities))).$defs);
+	const capabilities = {
+		type: "array",
+		minItems: 1,
+		uniqueItems: true,
+		items: { $ref: `#/$defs/${DEVICE_CAPABILITY}` },
+	};
+	const body = (properties: Record<string, unknown>) => ({
+		type: "object",
+		properties,
+		required: Object.keys(properties),
+		additionalProperties: false,
+		$defs: { [DEVICE_CAPABILITY]: object(entity[DEVICE_CAPABILITY]) },
+	});
+	return {
+		deviceId: object(object(object(entity["draftyak.entities.Device"]).properties).id),
+		bodies: {
+			"draftyak.native.KeptCapabilities": body({ capabilities }),
+			"draftyak.native.NarrowedDevice": body({
+				capabilities,
+				reapproval: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+			}),
+		},
+	};
+}
+
 /** Each schema with every definition that it refers to, however deep. */
 function draftSchemas(
 	ids: readonly string[],
@@ -293,11 +320,18 @@ function formatDocument(document: unknown): Uint8Array {
 }
 
 async function documentBuilder() {
-	const [{ buildNativeApiOpenApi }, { withMailOperations }] = await Promise.all([
-		import("../src/api/openapi.ts"),
-		import("../src/api/mail-openapi.ts"),
-	]);
-	return { buildNativeApiOpenApi: withMailOperations(buildNativeApiOpenApi, mailSchemas()) };
+	const [{ buildNativeApiOpenApi }, { withMailOperations }, { withDeviceCapabilities }] =
+		await Promise.all([
+			import("../src/api/openapi.ts"),
+			import("../src/api/mail-openapi.ts"),
+			import("../src/api/device-capabilities-openapi.ts"),
+		]);
+	return {
+		buildNativeApiOpenApi: withDeviceCapabilities(
+			withMailOperations(buildNativeApiOpenApi, mailSchemas()),
+			deviceCapabilitiesSchemas(),
+		),
+	};
 }
 
 export async function nativeApiOpenApiBytes(): Promise<Uint8Array> {

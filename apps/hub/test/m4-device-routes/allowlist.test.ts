@@ -28,7 +28,7 @@ const pending: PeerFacts = { ...desktop, confirmedEpoch: null, capabilities: [] 
 const unknown: PeerFacts = { ...pending, known: false };
 const revoked: PeerFacts = { ...desktop, revoked: true };
 const at = (row: DeviceRouteRow): string =>
-	row.path.replace(/<id>|\{(?:account|conversation|draft|instance|message|outbox)Id\}/g, ID);
+	row.path.replace(/<id>|\{(?:account|conversation|device|draft|instance|message|outbox)Id\}/g, ID);
 const ask = (peer: PeerFacts, row: DeviceRouteRow): string | undefined =>
 	decideDeviceRequest(peer, row.method, at(row));
 
@@ -95,6 +95,7 @@ it("lists every route of the device listener with its right, confirmation and st
 		"getOutboxItem GET /api/v1/outbox/{outboxId} read confirmed served",
 		"withdrawProvider POST /api/v1/policy/providers/{accountId}/{instanceId}/withdraw admin confirmed served",
 		"stopAutoDraft POST /api/v1/policy/auto-draft/{accountId}/stop admin confirmed served",
+		"narrowDeviceCapabilities PUT /api/v1/devices/{deviceId}/capabilities admin confirmed served",
 	]);
 	expect([DEVICE_ROUTE_ALLOWLIST, ...DEVICE_ROUTE_ALLOWLIST].every(Object.isFrozen)).toBe(true);
 });
@@ -154,6 +155,7 @@ const NEEDS: Readonly<Record<string, readonly DeviceCapability[]>> = {
 	getOutboxItem: ["read"],
 	withdrawProvider: ["admin"],
 	stopAutoDraft: ["admin"],
+	narrowDeviceCapabilities: ["admin"],
 };
 /** The rule in words, kept apart from the tables it checks. */
 function rule(row: DeviceRouteRow, peer: PeerFacts): "FORBIDDEN" | "STALE" | undefined {

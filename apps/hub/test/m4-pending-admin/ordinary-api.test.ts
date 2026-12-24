@@ -13,6 +13,8 @@ const { createNativeApiRouter, NATIVE_API_ROUTE_DESCRIPTORS } = await import(
 const { count, envelope, row } = await import("./fixture.ts");
 const { serviceFixture } = await import("./service-fixture.ts");
 
+const ID = "01HZZZZZZZZZZZZZZZZZZZZZZZ";
+
 let f: ServiceFixture | undefined;
 afterEach(async () => {
 	await f?.close();
@@ -67,7 +69,7 @@ it("describes no operation, statement or approval to the clients generated from 
 	expect(Object.keys(document.paths).sort()).toEqual([...new Set(paths)].sort());
 	const device = new Set(DEVICE_API_ROUTES.map(({ path }) => path.replace("/device/v1", "")));
 	for (const path of paths) {
-		expect(isNativeHttpPath(path), path).toBe(true);
+		expect(isNativeHttpPath(path.replace(/\{\w+\}/, ID)), path).toBe(true);
 		expect(device.has(path.replace("/api/v1", "")), path).toBe(false);
 	}
 	for (const { path } of DEVICE_API_ROUTES) expect(isNativeHttpPath(path), path).toBe(false);

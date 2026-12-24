@@ -2,6 +2,10 @@ import { AuthzError } from "../../authz/errors.ts";
 import type { TimerClock } from "../../kernel/clock.ts";
 import type { MasterKey } from "../../kernel/master-key.ts";
 import type { HubSession } from "../../lifecycle/session.ts";
+import {
+	createDeviceCapabilities,
+	type NativeDeviceCapabilities,
+} from "../device-capabilities/index.ts";
 import { createDeviceRecovery, type NativeDeviceRecovery } from "../device-recovery/index.ts";
 import { RecoveryRows } from "../device-recovery/rows.ts";
 import { createDeviceRevocation, type NativeDeviceRevocation } from "../device-revocation/index.ts";
@@ -17,6 +21,7 @@ import {
 export interface NativeDeviceAuthority {
 	readonly confirmation: NativeDeviceConfirmation;
 	readonly revocation: NativeDeviceRevocation;
+	readonly capabilities: NativeDeviceCapabilities;
 	readonly recovery: NativeDeviceRecovery;
 }
 
@@ -89,6 +94,7 @@ export function createNativeDeviceAuthorityHandle(
 		facade = Object.freeze({
 			confirmation: createDeviceConfirmation(lifetime, { store, clock, codeOf }),
 			revocation: revocation.facade,
+			capabilities: createDeviceCapabilities(lifetime, { store, masterKey, clock }),
 			recovery: recovery.facade,
 		});
 		return facade;

@@ -195,6 +195,7 @@ it("serves all four metadata operations using the original Session and real TLS 
 		"getOwnerSettings",
 		"getSchedulingNotice",
 		"listConversationDrafts",
+		"narrowDeviceCapabilities",
 		"pageAccounts",
 		"pageAudit",
 		"pageConversations",

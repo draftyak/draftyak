@@ -76,7 +76,7 @@ afterEach(async () => {
 });
 
 describe("native HTTP operation DATA", () => {
-	it("captures only the accounts/settings namespace and preserves exact method and target bytes", async () => {
+	it("captures only the product namespace and preserves exact method and target bytes", async () => {
 		for (const path of [
 			undefined,
 			"/device/v1/events",
@@ -89,6 +89,9 @@ describe("native HTTP operation DATA", () => {
 			"/api/v1/conversations/01ARZ3NDEKTSV4RRFFQ69G5FAV/drafts",
 			"/api/v1/message",
 			"/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			"/api/v1/devices/01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			"/api/v1/devices/01ARZ3NDEKTSV4RRFFQ69G5FAV/capabilities/read",
+			"/api/v1/devices/01ARZ3NDEKTSV4RRFFQ69G5FAV/capabilities?role=device",
 		]) {
 			expect(isNativeHttpPath(path)).toBe(false);
 		}
@@ -97,6 +100,7 @@ describe("native HTTP operation DATA", () => {
 			["get", "/api/v1/accounts/%2f?afterId=%2F"],
 			["GET", "/api/v1/conversations?accountId=01ARZ3NDEKTSV4RRFFQ69G5FAV"],
 			["GET", "/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV/body"],
+			["GET", "/api/v1/devices/01ARZ3NDEKTSV4RRFFQ69G5FAV/capabilities"],
 			["PATCH", "/api/v1/settings?zone=UTC"],
 			["GET", "/api/v1/devices?afterId=%2F"],
 			["POST", "/api/v1/audit"],
@@ -173,6 +177,26 @@ describe("native HTTP operation DATA", () => {
 			});
 			expectReadRetired(fixture);
 		}
+	});
+
+	it("limits the rights of a device to 1024 bytes", async () => {
+		const path = "/api/v1/devices/01ARZ3NDEKTSV4RRFFQ69G5FAV/capabilities";
+		const sent = (method: string, size: number) => {
+			const fixture = incoming(method, path, {
+				"content-length": String(size),
+				"content-type": "application/json",
+			});
+			const pending = readNativeHttpOperation(fixture.request);
+			finish(fixture.request, [Buffer.alloc(size, 0x30)]);
+			return pending;
+		};
+		expect(await sent("PUT", 1024)).toEqual({
+			method: "PUT",
+			path,
+			body: Buffer.alloc(1024, 0x30),
+		});
+		for (const refused of [sent("PUT", 1025), sent("POST", 1), sent("PATCH", 1)])
+			await expect(refused).rejects.toBeInstanceOf(NativeHttpRequestError);
 	});
 
 	it("rejects a streaming overflow without waiting for EOF or copying an aggregate body", async () => {

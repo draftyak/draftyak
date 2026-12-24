@@ -6236,6 +6236,55 @@
         "required": ["epoch", "devices", "nextId"],
         "type": "object"
       },
+      "draftyak.native.KeptCapabilities": {
+        "$defs": {
+          "draftyak.entities.DeviceCapability": {
+            "description": "What a paired device may do.",
+            "enum": ["read", "draft", "organize", "approve", "admin"],
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/draftyak.native.KeptCapabilities/$defs/draftyak.entities.DeviceCapability"
+            },
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": ["capabilities"],
+        "type": "object"
+      },
+      "draftyak.native.NarrowedDevice": {
+        "$defs": {
+          "draftyak.entities.DeviceCapability": {
+            "description": "What a paired device may do.",
+            "enum": ["read", "draft", "organize", "approve", "admin"],
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/draftyak.native.NarrowedDevice/$defs/draftyak.entities.DeviceCapability"
+            },
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "reapproval": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["capabilities", "reapproval"],
+        "type": "object"
+      },
       "draftyak.native.OutboxCancelResult": {
         "$defs": {
           "draftyak.entities.OutboxState": {
@@ -7510,6 +7559,135 @@
               }
             },
             "description": "Forbidden"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "UNAVAILABLE"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["UNAVAILABLE"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "x-draftyak-capability": "admin",
+        "x-draftyak-native-only": true
+      }
+    },
+    "/api/v1/devices/{deviceId}/capabilities": {
+      "put": {
+        "operationId": "narrowDeviceCapabilities",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deviceId",
+            "required": true,
+            "schema": {
+              "description": "A ULID: 26 upper-case Crockford base32 characters.",
+              "maxLength": 26,
+              "minLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/draftyak.native.KeptCapabilities"
+              },
+              "x-draftyak-max-bytes": 1024
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/draftyak.native.NarrowedDevice"
+                },
+                "x-draftyak-max-bytes": 1024
+              }
+            },
+            "description": "What the device may still do"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "INVALID_REQUEST"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["INVALID_REQUEST"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["FORBIDDEN"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["NOT_FOUND"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Not found"
           },
           "503": {
             "content": {

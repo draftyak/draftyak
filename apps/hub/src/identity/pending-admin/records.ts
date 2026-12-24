@@ -137,7 +137,7 @@ export function assertPendingAdminRecords(value: unknown, store: HubStore): void
 		refuse("UNAVAILABLE");
 }
 
-/** A revoked device's operations can never be approved, so they go with the secrets they hold. */
+/** Ends what a device asked for before it lost a right, with the secrets it holds. Nothing revives. */
 export function forgetDeviceOperations(store: HubStore, device: string): void {
 	for (const forget of forgetters.get(store) ?? []) forget(device);
 }

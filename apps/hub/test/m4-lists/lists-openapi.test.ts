@@ -14,6 +14,7 @@ type Route = Record<string, unknown>;
 const SETTINGS = "draftyak.entities.OwnerSettings";
 const DEVICES = "draftyak.native.DevicePage";
 const AUDIT = "draftyak.native.AuditPage";
+const RIGHTS = /^draftyak\.native\.(?:KeptCapabilities|NarrowedDevice)$/;
 const INVALID = /^Invalid native API description$/;
 const document = JSON.parse(
 	readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
@@ -24,8 +25,8 @@ const mailSchemas = new Set<string>(
 );
 const lists = () => structuredClone(NATIVE_LIST_API_ROUTE_DESCRIPTORS) as unknown[];
 /**
- * Describes routes with the published schemas in the form the export passes in. The mail reads
- * have a builder and schemas of their own.
+ * Describes routes with the published schemas in the form the export passes in. Mail reads and
+ * device rights have builders and schemas of their own.
  */
 function build(
 	routes: readonly unknown[],
@@ -34,7 +35,7 @@ function build(
 ) {
 	const { [SETTINGS]: settings = {}, ...schemas } = Object.fromEntries(
 		Object.entries(document.components.schemas)
-			.filter(([id]) => !without.includes(id) && !mailSchemas.has(id))
+			.filter(([id]) => !without.includes(id) && !mailSchemas.has(id) && !RIGHTS.test(id))
 			.map(([id, schema]): [string, Schema] => [
 				id,
 				JSON.parse(JSON.stringify(schema).replaceAll(`"#/components/schemas/${id}/`, '"#/')),

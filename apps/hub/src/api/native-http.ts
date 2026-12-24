@@ -1,6 +1,10 @@
 import type { IncomingMessage } from "node:http";
 import { types } from "node:util";
 import { INBOX_RESPONSE_BYTES } from "@draftyak/protocol/inbox-api";
+import {
+	DEVICE_CAPABILITIES_REQUEST_BYTES,
+	deviceOfCapabilities,
+} from "./device-capabilities-paths.ts";
 import { draftRequestBytes, draftResponseBytes, isDraftApiPath } from "./draft-paths.ts";
 import { listMaxBytes } from "./list-paths.ts";
 import { isMailPath } from "./mail-paths.ts";
@@ -59,12 +63,20 @@ export function isNativeHttpPath(path: string | undefined): path is string {
 			path.startsWith(SCHEDULING_BASE) ||
 			path.startsWith(POLICY_BASE) ||
 			listMaxBytes(path) !== undefined ||
-			isDraftApiPath(path))
+			isDraftApiPath(path) ||
+			deviceOfCapabilities(path) !== undefined)
 	);
 }
 /** Changes without a body; HTTP clients announce an empty one on every POST and PUT. */
 const isBodylessWrite = (method: string, path: string): boolean =>
 	isBodylessSchedulingWrite(method, path) || takenBack(method, path) !== undefined;
+
+/** The most bytes a change may carry; zero for a request without a body. */
+function bodyLimit(method: string, path: string): number {
+	if (method !== "PUT") return draftRequestBytes(method, path);
+	if (path === "/api/v1/settings") return SETTINGS_BYTES;
+	return deviceOfCapabilities(path) === undefined ? 0 : DEVICE_CAPABILITIES_REQUEST_BYTES;
+}
 
 /** Called only after the existing attachment validates the original HTTP headers. */
 export async function readNativeHttpOperation(
@@ -74,10 +86,7 @@ export async function readNativeHttpOperation(
 	const path = request.url;
 	if (typeof method !== "string" || !isNativeHttpPath(path) || request.aborted || request.destroyed)
 		throw new NativeHttpRequestError();
-	const maxBytes =
-		method === "PUT" && path === "/api/v1/settings"
-			? SETTINGS_BYTES
-			: draftRequestBytes(method, path);
+	const maxBytes = bodyLimit(method, path);
 	const length = request.headers["content-length"];
 	let expected = 0;
 	if (maxBytes > 0) {
