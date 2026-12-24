@@ -892,6 +892,7 @@ export class NativeOutboxProposals {
 				current,
 				item.snapshot,
 				item.dataClass,
+				true,
 			);
 		freeze.proofInTransaction.call(this.#freeze, tx, item.binding, item.id);
 		const after = this.#load(tx, item.id),
@@ -1346,6 +1347,7 @@ export class NativeOutboxProposals {
 		current: NativeRevision,
 		snapshot: CurrentSendSnapshotV1,
 		dataClass: string,
+		proposed: boolean,
 	): number | null {
 		this.#account(tx, ownerUserId, bound, snapshot);
 		const rawFacts = this.#providers.facts(tx, bound, current);
@@ -1355,6 +1357,11 @@ export class NativeOutboxProposals {
 			["accountId", "conversationId", "dataClass", "footer", "inboundWatermark", "kind"],
 			["email", "chat"],
 		);
+		// Since the proposal, people may have left the channel, but nobody may have joined it.
+		const members = (count: number): number =>
+			proposed
+				? Math.min(count, integer((facts.chat as NativeProposalFacts["chat"])?.memberCount))
+				: count;
 		const expected =
 			snapshot.kind === "email"
 				? {
@@ -1380,7 +1387,7 @@ export class NativeOutboxProposals {
 						dataClass,
 						footer: snapshot.body.footer,
 						kind: "chat",
-						chat: snapshot.chat,
+						chat: { ...snapshot.chat, memberCount: members(snapshot.chat.memberCount) },
 					};
 		if (canonicalize(facts) !== canonicalize(expected)) refused("POLICY_DENIED");
 		this.#account(tx, ownerUserId, bound, snapshot);
@@ -1446,6 +1453,7 @@ export class NativeOutboxProposals {
 				current,
 				snapshot,
 				dataClass,
+				false,
 			);
 			const latestGrant = authorizer.requirePeerDevice.call(this.#authorizer, tx, peer, "draft");
 			if (
@@ -1605,7 +1613,7 @@ export class NativeOutboxProposals {
 				current.revision.contentSha256 !== item.revisionContentHash
 			)
 				refused();
-			this.#nativeData(tx, item.userId, item.binding, current, item.snapshot, item.dataClass);
+			this.#nativeData(tx, item.userId, item.binding, current, item.snapshot, item.dataClass, true);
 			const freshAt = this.#now(),
 				after = this.#load(tx, item.id),
 				authorityAfter = registry.state.call(this.#registry, tx),

@@ -2,9 +2,11 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { DraftContent } from "@draftyak/protocol/entities/draft";
 import type { FlagCode } from "@draftyak/protocol/flags";
+import type { ChatConversationChange } from "@draftyak/protocol/normalized-change";
 import { fromBase64Url } from "@draftyak/protocol/scalars";
+import { renderLocalWallTime } from "@draftyak/protocol/schedule";
 import { signStatement } from "@draftyak/protocol/sign";
-import { CurrentSendSnapshotV1 } from "@draftyak/protocol/snapshot";
+import { CurrentSendSnapshotV1, type Schedule } from "@draftyak/protocol/snapshot";
 import { parseStatement } from "@draftyak/protocol/statements";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { CredentialBinding, CredentialValue } from "../../src/credentials/vault.ts";
@@ -167,7 +169,11 @@ function save(current: NativeRevision, content: DraftContent): NativeRevision {
 	return box.append(current, content, { flags });
 }
 /** Proposes a draft with exactly what the providers know about it. */
-function propose({ set }: Sending, current: NativeRevision): string {
+function propose(
+	{ set }: Sending,
+	current: NativeRevision,
+	schedule: Schedule = { kind: "now" },
+): string {
 	f.time.wall = Date.now();
 	const { store, identity, registry } = f.native;
 	const binding = bindingOf(current);
@@ -184,7 +190,7 @@ function propose({ set }: Sending, current: NativeRevision): string {
 		conversation: facts.conversationId,
 		body: { text: content.body, footer: facts.footer },
 		attachments: [],
-		schedule: { kind: "now" as const },
+		schedule,
 		source: { draft: binding.draftId, rev: current.revision.rev, authors: current.authors },
 	};
 	const place = (): object => {
@@ -406,19 +412,44 @@ describe("a proposal", () => {
 	});
 });
 
-describe("a chat reply", () => {
+describe("a chat message", () => {
+	const CHANNEL = "D0DYTEST01";
 	const ts = "1700000000.000100";
-	it("is reviewed with the channel's facts and approved, until the channel changes", async () => {
-		const hub = start();
+	/** A connected account's channel with one message in it. */
+	function room(overrides: Partial<ChatConversationChange> = {}) {
 		const chat = chatRoom(parts());
-		chat.apply(channelChange(), messageChange(ts));
-		const content = (body: string) =>
-			({ channel: "chat", threadTs: ts, broadcast: false, body }) as const;
-		const [first, second] = ["<!here> one", "Two"].map((body) => {
+		keepCredential(
+			{ ownerKind: "account", ownerId: chat.account.id, kind: "slack-token" },
+			{ kind: "slack-token", accessToken: "DYTEST-token", expiresAt: null },
+		);
+		const describe = (changes: Partial<ChatConversationChange> = {}) =>
+			chat.apply(channelChange({ channelId: CHANNEL, ...overrides, ...changes }));
+		const say = (at: string, changes = {}) =>
+			chat.apply(messageChange(at, { channelId: CHANNEL, ...changes }));
+		describe();
+		say(ts);
+		const send = (hub: Sending, body: string, threadTs: string | null, schedule?: Schedule) => {
 			const options = { accountId: chat.account.id, conversationId: chat.conversation(ts) };
-			return propose(hub, save(box.create(content(""), options), content(body)));
-		});
-		if (!first || !second) throw new Error("DYTEST proposals missing");
+			const content = (text: string) =>
+				({ channel: "chat", threadTs, broadcast: false, body: text }) as const;
+			return propose(hub, save(box.create(content(""), options), content(body)), schedule);
+		};
+		return { describe, say, send };
+	}
+	const soon = (): Schedule => {
+		const notBefore = Math.ceil((Date.now() + 120_000) / 60_000) * 60_000;
+		const localWallTime = renderLocalWallTime(notBefore, "UTC");
+		const zone = "UTC";
+		return { kind: "at", notBefore, zone, localWallTime, latenessSec: 900, holdIfNewInbound: true };
+	};
+
+	it("is reviewed with the channel's facts and approved, until somebody joins the channel", async () => {
+		const hub = start();
+		const chat = room();
+		const [first, second, third] = ["<!here> one", "Two", "Three"].map((body) =>
+			chat.send(hub, body, ts),
+		);
+		if (!first || !second || !third) throw new Error("DYTEST proposals missing");
 		const shown = review(hub, first);
 		expect(shown.flags).toEqual([{ code: "MASS_MENTION", severity: "ack", detail: "@here" }]);
 		expect(shown.snapshot).toMatchObject({
@@ -427,10 +458,43 @@ describe("a chat reply", () => {
 			chat: { channelName: "dytest-room", external: true, memberCount: 4, threadTs: ts },
 		});
 		await approve(hub, first, ["MASS_MENTION"]);
-		expect(stored(first).state).toBe("APPROVED");
 		expect(review(hub, second).flags).toEqual([]);
-		chat.apply(channelChange({ memberCount: 90 }));
-		await expect(approve(hub, second, [])).rejects.toMatchObject({ code: "STALE" });
-		expect(stored(second).state).toBe("PENDING_APPROVAL");
+
+		chat.describe({ memberCount: 3 });
+		await approve(hub, second, []);
+		chat.describe({ memberCount: 2 });
+		expect(await claim(hub, first)).toMatchObject({ kind: "claimed" });
+
+		chat.describe({ memberCount: 5 });
+		await expect(approve(hub, third, [])).rejects.toMatchObject({ code: "STALE" });
+		expect(await claim(hub, second)).toEqual({ kind: "refused", reason: "state" });
+		expect([first, second, third].map((id) => stored(id).state)).toEqual([
+			"SENDING",
+			"APPROVED",
+			"PENDING_APPROVAL",
+		]);
+	});
+	it("outside a thread waits for its time, unless somebody writes there meanwhile", async () => {
+		const hub = start();
+		const chat = room({ type: "dm", name: "dytest-person", memberCount: 2 });
+		chat.say("1700000001.000100");
+		const [first, second] = ["One", "Two"].map((body) => chat.send(hub, body, null, soon()));
+		if (!first || !second) throw new Error("DYTEST proposals missing");
+		for (const id of [first, second]) await approve(hub, id, []);
+		expect(stored(first)).toMatchObject({
+			state: "SCHEDULED",
+			inboundWatermark: 1_700_000_001_000_100,
+		});
+		chat.say("1700000002.000100", { threadTs: ts });
+		expect(await claim(hub, first)).toMatchObject({ kind: "claimed" });
+
+		chat.say("1700000003.000100");
+		expect(await claim(hub, second)).toEqual({ kind: "refused", reason: "voided" });
+		expect(stored(second).state).toBe("SCHEDULED");
+	});
+	it("to a person whose name the hub doesn't know is no proposal", () => {
+		const hub = start();
+		const chat = room({ type: "dm", name: undefined });
+		expect(() => chat.send(hub, "One", null)).toThrow("DYTEST facts unknown");
 	});
 });
