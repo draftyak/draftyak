@@ -42,7 +42,7 @@ import {
 } from "../../authz/native-fixture.ts";
 import { FakeClock } from "../../kernel/fake-clock.ts";
 import { type Bundle, bundle, fixture as installerFixture } from "../installer-fixtures.ts";
-import { fixture, removeFixtures } from "../registry/helpers.ts";
+import { fixture, removeFixtures, restore } from "../registry/helpers.ts";
 import { type HostCall, LINE_PLUGIN, recordingHost, ulid } from "../supervisor-helpers.ts";
 
 export type Outcome = { readonly code: string } | { readonly done: unknown };
@@ -141,7 +141,7 @@ export type DevicePreset = "desktop" | "mobile" | "none";
 export class World {
 	readonly current: RegistryFixture;
 	readonly clock: FakeClock = new FakeClock(Date.now());
-	readonly plugins: readonly TestPlugin[];
+	plugins: readonly TestPlugin[];
 	readonly calls: HostCall[];
 	readonly approvals: Approvals = new Approvals();
 	/** What the app release says a version answers with, when it isn't what the plugin says. */
@@ -159,7 +159,7 @@ export class World {
 	#hold: { readonly entered: () => void; readonly wait: Promise<void> } | undefined;
 	readonly #folder: string;
 	readonly #host: PluginHostHandler;
-	readonly #files: Awaited<ReturnType<RegistryFixture["files"]["open"]>>;
+	#files: Awaited<ReturnType<RegistryFixture["files"]["open"]>>;
 
 	private constructor(
 		current: RegistryFixture,
@@ -231,10 +231,16 @@ export class World {
 			clock: this.clock,
 		});
 	}
-	/** The hub stops and starts again on the same data, and the owner's device reconnects. */
-	async restart(): Promise<void> {
+	/**
+	 * The hub stops and starts again on the same data, perhaps from another app release, and the
+	 * owner's device reconnects.
+	 */
+	async restart(release: readonly TestPlugin[] = this.plugins): Promise<void> {
 		await this.lifetime.close();
-		this.registry = await this.current.reopen();
+		const bundles = release.map((item) => item.bundle);
+		this.registry = await this.current.reopen(bundles);
+		this.#files = await this.current.files.open(bundles);
+		this.plugins = release;
 		const { native } = this;
 		native.authorizer = new Authorizer(native.registry);
 		native.tls = new NativeDeviceTls(native.registry, native.identity, (peer) => {
@@ -245,6 +251,11 @@ export class World {
 		native.port = await native.tls.listen();
 		this.owner = await device(native, this.owner);
 		await this.start();
+	}
+	/** The hub's data comes back from a backup, and the owner pairs a device again. */
+	async restore(): Promise<void> {
+		restore(this.native);
+		this.owner = await this.addDevice("desktop");
 	}
 	async close(): Promise<void> {
 		await this.lifetime.close();

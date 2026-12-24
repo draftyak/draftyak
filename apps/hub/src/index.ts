@@ -382,6 +382,7 @@ export {
 	PluginRegistryError,
 	type PluginRegistryErrorCode,
 	type PluginRegistryOptions,
+	type PluginSelection,
 } from "./plugins/registry/index.ts";
 export { installNativeBackup } from "./recovery/backup-install.ts";
 export {

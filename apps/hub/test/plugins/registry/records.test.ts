@@ -604,7 +604,7 @@ it("keeps oversized or invalid persisted descriptors behind native read bounds",
 	}
 });
 
-it.each(["native pin", "declared digest"] as const)(
+it.each(["native pin", "declared digest", "folder"] as const)(
 	"refuses a persisted %s mismatch",
 	async (mode) => {
 		const f = await setup(),
@@ -614,11 +614,12 @@ it.each(["native pin", "declared digest"] as const)(
 		const installed = (await registry.stageBundled(item.id, item.lock.version, item.archive, 0))
 			.installed;
 		const edited = JSON.parse(canonicalize(installed)) as {
-			bundle: { inventory: { integrity: string } };
+			bundle: { directory: string; inventory: { integrity: string } };
 			digests: { egress: string };
 		};
 		if (mode === "native pin")
 			edited.bundle.inventory.integrity = `sha512-${Buffer.alloc(64, 3).toString("base64")}`;
+		else if (mode === "folder") edited.bundle.directory += "-other";
 		else edited.digests.egress = Buffer.alloc(32, 3).toString("hex");
 		const raw = openEncrypted({ filename: f.native.filename, nativeBinding }, f.native.key);
 		try {

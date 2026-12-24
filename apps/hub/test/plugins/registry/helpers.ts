@@ -1,7 +1,11 @@
 import path from "node:path";
 import { AuditChain } from "../../../src/audit/chain.ts";
 import { EVENT_MIGRATIONS, EventLog } from "../../../src/events/log.ts";
-import { DEVICE_MIGRATIONS, DeviceRegistry } from "../../../src/identity/devices.ts";
+import {
+	advanceEpochForRestore,
+	DEVICE_MIGRATIONS,
+	DeviceRegistry,
+} from "../../../src/identity/devices.ts";
 import { HubIdentity } from "../../../src/identity/hub-key.ts";
 import { PinService } from "../../../src/identity/pin.ts";
 import { WorkDatabase } from "../../../src/jobs/database.ts";
@@ -22,11 +26,19 @@ import { nativeBinding } from "../../store/helpers.ts";
 import {
 	type Bundle,
 	bundle,
+	type Fixture as InstallerFixture,
 	fixture as installerFixture,
 	removeFixtures,
 } from "../installer-fixtures.ts";
 
-export { bundle, removeFixtures };
+export { bundle, installerFixture, removeFixtures };
+/** What a restore leaves: the same rows in a new epoch, for an owner who has paired a device again. */
+export function restore({ registry, store }: NativeFixture): void {
+	store.write((sql) => {
+		advanceEpochForRestore(registry, sql);
+		sql.run("UPDATE main.device_authority SET bootstrap_done=1 WHERE singleton=1");
+	});
+}
 export async function fixture(
 	bootstrapped = true,
 	bundles: readonly Bundle[] = [bundle()],
@@ -43,7 +55,8 @@ export async function fixture(
 	database: WorkDatabase;
 	events: EventLog;
 	open(): Promise<PluginRegistry>;
-	reopen(): Promise<PluginRegistry>;
+	/** The hub stops and starts again, perhaps from another app release or with its folder elsewhere. */
+	reopen(release?: readonly Bundle[], place?: InstallerFixture): Promise<PluginRegistry>;
 	close(): Promise<void>;
 }> {
 	const migrations = {
@@ -62,14 +75,14 @@ export async function fixture(
 		if (clock.failed) throw new Error("DYTEST event clock unavailable");
 		return 1_800_000_000_000;
 	});
-	const open = async (): Promise<PluginRegistry> => {
+	const open = async (release = bundles, place = files): Promise<PluginRegistry> => {
 		const registry = await openPluginRegistry({
 			store: native.store,
 			database,
 			devices: native.registry,
 			audit: native.audit,
 			events,
-			installer: files.options(bundles),
+			installer: place.options(release),
 		});
 		opened.push(registry);
 		return registry;
@@ -85,8 +98,8 @@ export async function fixture(
 		get events() {
 			return events;
 		},
-		open,
-		async reopen() {
+		open: () => open(),
+		async reopen(release, place) {
 			for (const registry of opened.splice(0)) await registry.close();
 			await native.tls.close();
 			native.registry.lock();
@@ -115,7 +128,7 @@ export async function fixture(
 			});
 			database = new WorkDatabase(native.store);
 			events = new EventLog(database, () => 1_800_000_000_000);
-			return open();
+			return open(release, place);
 		},
 		async close() {
 			for (const registry of opened.splice(0)) await registry.close();
