@@ -3,8 +3,12 @@ import { createApiClient } from "@draftyak/client";
 import { createHashHistory } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import type { DesktopHub } from "../desktop/desktop-platform.ts";
+import { type AiModuleHost, type AiModuleLoader, startAiModule } from "../features/ai-module.ts";
+import { openAddProvider } from "../features/ai-routing/add-provider.ts";
 import { createEventSession } from "../platform/event-session.ts";
 import { createHubConnection } from "../platform/hub-connection.ts";
+import { instanceStateReader } from "../platform/instance-state.ts";
 import type { SpaPlatform } from "../platform/spa-platform.ts";
 import { Application, ApplicationView } from "./Application.tsx";
 import { createApplicationController } from "./application-controller.ts";
@@ -14,6 +18,13 @@ export interface MountApplicationOptions {
 	/** The application owns its platform from here on and closes it. */
 	readonly platform: SpaPlatform;
 	readonly baseUrl: URL;
+	/** Imports the optional module. The application neither waits for it nor needs it. */
+	readonly load?: AiModuleLoader;
+	/** What only the desktop app can do. Without it nothing can be approved from this page. */
+	readonly desktop?: Pick<DesktopHub, "openReview"> & {
+		/** Opens a page in the system browser by its id in the app. */
+		openLink(id: string): Promise<void>;
+	};
 }
 
 export interface MountedApplication {
@@ -23,10 +34,21 @@ export interface MountedApplication {
 
 type Refetch = (signal: AbortSignal) => Promise<void>;
 
+function desktopParts(
+	desktop: MountApplicationOptions["desktop"],
+	signal: AbortSignal,
+): Pick<AiModuleHost, "approvals" | "openLink"> {
+	if (desktop === undefined) return { approvals: null, openLink: null };
+	return {
+		approvals: { adminOpen: (kind, ids) => desktop.openReview({ kind, ids }, signal) },
+		openLink: (id) => desktop.openLink(id),
+	};
+}
+
 /** Joins the client, the controllers, the live updates and the views of one page. */
 export function mountApplication(
 	element: HTMLElement,
-	{ platform, baseUrl }: MountApplicationOptions,
+	{ platform, baseUrl, load, desktop }: MountApplicationOptions,
 ): MountedApplication {
 	const hub = createHubConnection(platform);
 	const client = createApiClient({ transport: hub.platform, baseUrl });
@@ -44,6 +66,14 @@ export function mountApplication(
 	const router = createAppRouter(controller, (view) => <ApplicationView view={view} />, history);
 	const stopFollowing = controller.subscribe(() => router.sync(controller.getSnapshot().view));
 	const root = createRoot(element);
+	const ended = new AbortController();
+	const stopModule =
+		load &&
+		startAiModule(load, {
+			readState: instanceStateReader(hub.platform, baseUrl),
+			openAddProvider,
+			...desktopParts(desktop, ended.signal),
+		});
 	let closing: Promise<void> | undefined;
 
 	async function refetch(signal: AbortSignal): Promise<void> {
@@ -88,9 +118,11 @@ export function mountApplication(
 		stopFollowing();
 		router.close();
 		root.unmount();
+		stopModule?.();
+		ended.abort();
 		// The first two abort their work at once, so the platform still sees every abort.
-		void Promise.allSettled([session.close(), controller.close(), hub.close()]).then((ended) => {
-			if (ended.every(({ status }) => status === "fulfilled")) closed.resolve();
+		void Promise.allSettled([session.close(), controller.close(), hub.close()]).then((outcomes) => {
+			if (outcomes.every(({ status }) => status === "fulfilled")) closed.resolve();
 			else closed.reject(new Error("Application cleanup failed"));
 		});
 		return closing;
