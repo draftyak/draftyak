@@ -1,7 +1,8 @@
-import { type ReactElement, useMemo, useState, useSyncExternalStore } from "react";
+import { type ReactElement, useMemo, useSyncExternalStore } from "react";
 import { DraftPane } from "../composer/DraftPane.tsx";
+import type { ReadyAccountsSnapshot } from "../inbox/AccountDirectoryPane.tsx";
 import type { AccountsRecord, AccountsSnapshot } from "../inbox/accounts-controller.ts";
-import { InboxView } from "../inbox/InboxView.tsx";
+import { InboxView, type KnownAccounts } from "../inbox/InboxView.tsx";
 import type { InboxWorkspaceAccounts } from "../inbox/InboxWorkspace.tsx";
 import type { ApplicationViewProps } from "./Application.tsx";
 
@@ -9,20 +10,28 @@ import type { ApplicationViewProps } from "./Application.tsx";
 const SOURCE_BODY = <p>The messages are in the open conversation.</p>;
 
 /** One page of the directory, and the chosen account also when it is on another page. */
-function inboxAccounts(
-	directory: AccountsSnapshot,
+function knownAccounts(
+	{ accounts }: ReadyAccountsSnapshot,
 	chosen: AccountsRecord | null,
-): InboxWorkspaceAccounts {
-	if (directory.status === "error") return { status: "error", retry: directory.retry };
-	if (directory.status !== "ready") return { status: "loading" };
-	const items = directory.accounts.map(({ account }) => account);
+): KnownAccounts {
+	const items = accounts.map(({ account }) => account);
 	if (chosen !== null && !items.some(({ id }) => id === chosen.account.id))
 		items.unshift(chosen.account);
 	return { status: "ready", items };
 }
 
+function inboxAccounts(
+	directory: AccountsSnapshot,
+	chosen: AccountsRecord | null,
+): InboxWorkspaceAccounts {
+	if (directory.status === "error") return { status: "error", retry: directory.retry };
+	return directory.status === "ready" ? knownAccounts(directory, chosen) : { status: "loading" };
+}
+
 /** The inbox with its own choice of account, and the reply draft of the open conversation. */
 export function ApplicationInbox({
+	lastPage,
+	listPlace,
 	controller,
 	account,
 	chooseAccount,
@@ -32,11 +41,11 @@ export function ApplicationInbox({
 	const directory = useSyncExternalStore(accountDirectory.subscribe, accountDirectory.getSnapshot);
 	const open = useSyncExternalStore(conversation.subscribe, conversation.getSnapshot).conversation;
 	const accounts = useMemo(() => inboxAccounts(directory, account), [directory, account]);
-	const page = directory.status === "ready" ? directory : undefined;
-	const [lastPage, setLastPage] = useState(page);
-	// Every event reads the directory again, and this line shouldn't blink then.
-	if (page !== undefined && page !== lastPage) setLastPage(page);
-	const paged = lastPage !== undefined && (lastPage.afterId !== null || lastPage.nextId !== null);
+	const lastAccounts = useMemo(
+		() => (lastPage === null ? undefined : knownAccounts(lastPage, account)),
+		[lastPage, account],
+	);
+	const paged = lastPage !== null && (lastPage.afterId !== null || lastPage.nextId !== null);
 	return (
 		<>
 			{paged && <p>Not all accounts are listed here. The settings have the other pages.</p>}
@@ -48,6 +57,8 @@ export function ApplicationInbox({
 				renderInbox={(composer) => (
 					<InboxView
 						accounts={accounts}
+						lastAccounts={lastAccounts}
+						listPlace={listPlace}
 						selectedAccountId={account?.account.id ?? null}
 						onSelectAccount={chooseAccount}
 						conversations={conversations}

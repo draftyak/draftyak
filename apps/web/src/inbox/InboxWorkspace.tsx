@@ -246,6 +246,7 @@ export function InboxWorkspace({
 								key={selectedAccountId}
 								data={conversationList.data}
 								selectedConversationId={conversationList.selectedConversationId}
+								place={conversationList.place}
 								intents={{
 									selectConversation: (id) => {
 										if (current()) conversationList.intents.selectConversation(id);

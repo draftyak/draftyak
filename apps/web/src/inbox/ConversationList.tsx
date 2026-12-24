@@ -9,6 +9,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import type { ListPlace } from "./list-place.ts";
 import { conversationTitle, displayTime, readConversations } from "./presentation.ts";
 import "./conversations.css";
 
@@ -26,9 +27,12 @@ export interface ConversationListProps {
 	readonly data: ConversationListData;
 	readonly selectedConversationId: Conversation["id"] | null;
 	readonly intents: ConversationListIntents;
+	/** With this the list comes back where it was left. */
+	readonly place?: ListPlace | undefined;
 }
 
 const ROW_HEIGHT = 320;
+/** The stylesheet never makes the list higher than this. */
 const INITIAL_HEIGHT = 640;
 
 function readRows(data: ConversationListData): readonly Conversation[] | undefined {
@@ -46,7 +50,7 @@ function shiftOnScreen(
 	rows: readonly Conversation[],
 	scrollTop: number,
 	height: number,
-): number {
+): number | undefined {
 	const last = Math.floor((scrollTop + height - 1) / ROW_HEIGHT);
 	for (let index = Math.floor(scrollTop / ROW_HEIGHT); index <= last; index++) {
 		const row = before[index];
@@ -55,7 +59,15 @@ function shiftOnScreen(
 		);
 		if (next >= 0) return next - index;
 	}
-	return 0;
+	return undefined;
+}
+
+/** The same rows as before, if one of them is still there. At the very top new mail comes into view. */
+function startOffset(place: ListPlace | undefined, rows: readonly Conversation[] = []): number {
+	const last = place?.read();
+	if (last === undefined || last.scrollTop === 0) return 0;
+	const shift = shiftOnScreen(last.rows, rows, last.scrollTop, INITIAL_HEIGHT);
+	return shift === undefined ? 0 : last.scrollTop + shift * ROW_HEIGHT;
 }
 
 function Spacer({ rows }: { readonly rows: number }): ReactElement {
@@ -70,6 +82,7 @@ export function ConversationList({
 	data,
 	selectedConversationId,
 	intents,
+	place,
 }: ConversationListProps): ReactElement {
 	const headingId = useId();
 	const filterId = useId();
@@ -98,12 +111,14 @@ export function ConversationList({
 				return title?.text.toLowerCase().includes(normalizedQuery) ?? false;
 			})
 		: loadedRows;
+	const [initialOffset] = useState(() => startOffset(place, rows));
 	const virtualizer = useVirtualizer<HTMLDivElement, HTMLLIElement>({
 		count: rows?.length ?? 0,
 		getScrollElement: () => viewport.current,
 		estimateSize: () => ROW_HEIGHT,
 		getItemKey: (index) => rows?.[index]?.id ?? index,
 		initialRect: { width: 0, height: INITIAL_HEIGHT },
+		initialOffset,
 		overscan: 2,
 		directDomUpdates: false,
 		rangeExtractor(range) {
@@ -118,7 +133,7 @@ export function ConversationList({
 	const virtualItems = virtualizer.getVirtualItems();
 	const lastRows = useRef(rows);
 	/** Kept from before an update, because a shorter list limits scrollTop before any effect runs. */
-	const lastScrollTop = useRef(0);
+	const lastScrollTop = useRef(initialOffset);
 
 	// The rows on screen stay where they are when others come, move or go above them.
 	useLayoutEffect(() => {
@@ -127,11 +142,18 @@ export function ConversationList({
 		const element = viewport.current;
 		if (element !== null && scrollTop > 0 && before !== undefined && rows !== undefined) {
 			const shift = shiftOnScreen(before, rows, scrollTop, element.clientHeight);
-			if (shift !== 0) element.scrollTop = scrollTop + shift * ROW_HEIGHT;
+			if (shift) element.scrollTop = scrollTop + shift * ROW_HEIGHT;
 		}
 		lastRows.current = rows;
 		lastScrollTop.current = element?.scrollTop ?? 0;
 	}, [rows]);
+
+	useLayoutEffect(() => {
+		return () => {
+			if (lastRows.current !== undefined)
+				place?.keep({ rows: lastRows.current, scrollTop: lastScrollTop.current });
+		};
+	}, [place]);
 
 	useLayoutEffect(() => {
 		if (focusTarget !== null) {

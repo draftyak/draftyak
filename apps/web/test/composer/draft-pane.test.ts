@@ -629,28 +629,4 @@ describe("leaving unsaved text", () => {
 		await expect(leaving).resolves.toBe(false);
 		expect(h.controller.getSnapshot().unsaved).toBe(true);
 	});
-
-	it("holds the window only while there is unsaved text", async () => {
-		const closing = (): boolean => {
-			const attempt = new Event("beforeunload", { cancelable: true });
-			window.dispatchEvent(attempt);
-			return attempt.defaultPrevented;
-		};
-		const h = harness();
-		const { unmount } = render(createElement(Inbox, { controller: h.controller }));
-		await answered(h, { current: current(2) });
-		expect(closing()).toBe(false);
-		write("My text");
-		expect(closing()).toBe(true);
-		write("Saved text 2");
-		expect(closing()).toBe(false);
-		write("My text");
-		press("Save draft");
-		expect(closing()).toBe(true);
-		await act(() => h.waiting("save").answer({ outcome: "saved", current: current(3, "My text") }));
-		expect(closing()).toBe(false);
-		write("More text");
-		unmount();
-		expect(closing()).toBe(false);
-	});
 });

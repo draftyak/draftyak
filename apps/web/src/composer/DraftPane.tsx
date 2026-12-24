@@ -324,7 +324,6 @@ export function DraftPane({
 	);
 	const field = useRef<HTMLTextAreaElement>(null);
 	const left = useRef<string | null>(null);
-	const { unsaved } = snapshot;
 	const draftId = snapshot.status === "ready" ? snapshot.draft.id : null;
 	useLayoutEffect(() => {
 		if (draftId === null || left.current === null || draftId === left.current) return;
@@ -337,12 +336,6 @@ export function DraftPane({
 		controller.open(accountId, conversationId);
 	}, [controller, accountId, conversationId]);
 	useEffect(() => () => controller.stay(), [controller]);
-	useEffect(() => {
-		if (!unsaved) return;
-		const ask = (event: BeforeUnloadEvent): void => event.preventDefault();
-		window.addEventListener("beforeunload", ask);
-		return () => window.removeEventListener("beforeunload", ask);
-	}, [unsaved]);
 	const composer = useMemo(() => {
 		const openOther = (): void => {
 			left.current = snapshot.status === "ready" ? snapshot.draft.id : null;

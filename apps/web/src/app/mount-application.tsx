@@ -85,24 +85,28 @@ export function mountApplication(
 		if (review.getSnapshot().accountId !== accountId) review.select(null);
 	}
 
-	/** Only the inbox can hold text that isn't saved, and it shows the question itself. */
-	function askForAddress(): Promise<boolean> | undefined {
-		if (addressedView(window.location.hash.slice(1)) === "inbox") {
-			drafts.stay();
-			return undefined;
-		}
+	/** Undefined when nothing is in the way. Only the inbox can show the question about a text. */
+	function askToLeave(): Promise<boolean> | undefined {
 		const draft = drafts.getSnapshot();
-		return draft.status === "ready" && draft.changed ? drafts.confirmLeave() : undefined;
+		const asks =
+			controller.getSnapshot().view === "inbox" && draft.status === "ready" && draft.changed;
+		return asks ? drafts.confirmLeave() : undefined;
+	}
+
+	function askForAddress(): Promise<boolean> | undefined {
+		if (addressedView(window.location.hash.slice(1)) !== "inbox") return askToLeave();
+		drafts.stay();
+		return undefined;
 	}
 
 	async function navigate(view: AppView): Promise<void> {
 		const { view: shown } = controller.getSnapshot();
-		if (view === shown || (await drafts.confirmLeave())) await router.navigate(view);
+		if (view === shown || ((await askToLeave()) ?? true)) await router.navigate(view);
 	}
 
 	async function chooseAccount(accountId: string): Promise<void> {
 		const shown = chosen.getSnapshot()?.account.id;
-		if (accountId !== shown && (await drafts.confirmLeave())) chosen.choose(accountId);
+		if (accountId !== shown && ((await askToLeave()) ?? true)) chosen.choose(accountId);
 	}
 
 	async function refetch(signal: AbortSignal): Promise<void> {

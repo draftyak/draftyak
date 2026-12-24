@@ -25,11 +25,18 @@ import {
 	type InboxWorkspaceComposer,
 	type InboxWorkspaceProps,
 } from "./InboxWorkspace.tsx";
+import type { ListPlace } from "./list-place.ts";
 import { displayTime } from "./presentation.ts";
 import "./inbox-view.css";
 
+export type KnownAccounts = Extract<InboxWorkspaceAccounts, { readonly status: "ready" }>;
+
 export interface InboxViewProps {
 	readonly accounts: InboxWorkspaceAccounts;
+	/** What was known before, for a view that opens while the accounts are read or can't be. */
+	readonly lastAccounts?: KnownAccounts | undefined;
+	/** With this the list of conversations comes back where it was left. */
+	readonly listPlace?: ListPlace | undefined;
 	readonly selectedAccountId: Account["id"] | null;
 	readonly onSelectAccount: (id: Account["id"]) => void;
 	/** Both controllers belong to the caller, who also closes them. */
@@ -184,6 +191,8 @@ function bodyPresentation(
 /** The inbox of one account, fed by its two controllers. Everything from the hub stays text. */
 export function InboxView({
 	accounts,
+	lastAccounts,
+	listPlace,
 	selectedAccountId,
 	onSelectAccount,
 	conversations,
@@ -202,7 +211,7 @@ export function InboxView({
 		conversation.getSnapshot,
 	);
 	const ready = accounts.status === "ready" ? accounts : undefined;
-	const [lastReady, setLastReady] = useState(ready);
+	const [lastReady, setLastReady] = useState(ready ?? lastAccounts);
 	if (ready !== undefined && ready !== lastReady) setLastReady(ready);
 	// The accounts are read again after every event. Meanwhile the last known ones stay.
 	const known = ready ?? lastReady;
@@ -267,6 +276,7 @@ export function InboxView({
 				? { status: "ready", items: rows.conversations }
 				: { status: unavailable ? "error" : "loading" },
 		selectedConversationId: conversationId,
+		place: listPlace,
 		intents: { selectConversation, retry: conversations.retry },
 		footer: rows !== undefined && (
 			<PageControls
