@@ -260,12 +260,14 @@ export class NativeSyncPages {
 			? Object.freeze({ messageId: id(row.messageId), threadId: providerId(row.threadId) })
 			: undefined;
 	}
+	/** The next page gets as many attempts as this one, unless the caller names another number. */
 	record(
 		scope: WorkScope,
 		lease: JobLease,
 		input: SyncScanRef,
 		expectedVersion: number,
 		untrustedPage: unknown,
+		nextAttempts?: number,
 	): RecordedSyncPage {
 		return this.#work(scope, (sql) => {
 			const page = checkedSyncPage(untrustedPage);
@@ -371,7 +373,7 @@ export class NativeSyncPages {
 					ownerId: scan.ownerId,
 					kind: "sync",
 					refId: scan.scanId,
-					maxAttempts: completed.maxAttempts,
+					maxAttempts: nextAttempts ?? completed.maxAttempts,
 				});
 			}
 			const next = advanceScan.call(this.#cursors, scope, ref, {
