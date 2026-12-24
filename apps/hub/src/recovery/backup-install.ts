@@ -13,6 +13,7 @@ import {
 	NativeBackupRestoreError,
 	type PreparedRestore,
 	preparation,
+	refusalOf,
 	refuse,
 	same,
 } from "./backup-restore.ts";
@@ -127,10 +128,10 @@ export async function installNativeBackup(raw: unknown): Promise<void> {
 		operation = Promise.resolve().then(() => install(current));
 		item.operation = operation;
 		await operation;
-	} catch {
+	} catch (error) {
 		if (item?.state === "INSTALLING" && operation && item.operation === operation)
 			item.state = "FAILED";
-		throw new NativeBackupRestoreError();
+		throw new NativeBackupRestoreError(refusalOf(error, "other"));
 	}
 	try {
 		await closeNativeBackupPreparation(raw);

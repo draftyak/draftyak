@@ -6,6 +6,7 @@ import {
 	BackupArtifactError,
 	decodeBackupArtifactHeader,
 	encodeBackupArtifactHeader,
+	isLaterBackupArtifact,
 } from "../../src/recovery/backup-artifact.ts";
 import {
 	createRecoveryBinding,
@@ -238,6 +239,24 @@ it("refuses altered outer, capsule and binding magic or version bytes", () => {
 		}
 	}
 	expect(header.equals(wire(value))).toBe(true);
+});
+
+it("tells a later outer version from every other header", () => {
+	const header = wire(data());
+	const changed = (...changes: (readonly [at: number, byte: number])[]) => {
+		const copy = keep(Buffer.from(header));
+		for (const [at, byte] of changes) copy[at] = byte;
+		return copy;
+	};
+	for (const version of [2, 3, 255]) {
+		expect(isLaterBackupArtifact(changed([4, version]))).toBe(true);
+		refused(() => decode(changed([4, version])));
+	}
+	expect(isLaterBackupArtifact(header)).toBe(false);
+	expect(isLaterBackupArtifact(changed([4, 0]))).toBe(false);
+	for (const at of [0, 1, 2, 3])
+		expect(isLaterBackupArtifact(changed([at, 0xff], [4, 2])), String(at)).toBe(false);
+	expect(isLaterBackupArtifact(header.subarray(0, 4))).toBe(false);
 });
 
 it("does not treat framing or checksums as cryptographic image or capsule authority", () => {

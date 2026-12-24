@@ -12,6 +12,7 @@ import { HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import { openNativeStorage } from "../../src/native-storage.ts";
 import { captureMigrationPlan, migrate } from "../../src/store/migrator.ts";
 import { openEncrypted, releaseFailedOpen, type SqliteDatabase } from "../../src/store/open.ts";
+import { LaterSchemaError } from "../../src/store/schema.ts";
 import { HubStore } from "../../src/store/store.ts";
 import {
 	configureModule,
@@ -343,14 +344,24 @@ describe("migration ledger", () => {
 		writeFileSync(path.join(app, "0002_labels.sql"), LABELS);
 		writeFileSync(path.join(app, "0003_later.sql"), "CREATE TABLE later(x);");
 		edit(sql);
-		expect(() => open({ app })).toThrow(REFUSED);
+		const error = refusal(() => open({ app }));
+		expect(error.message).toBe(REFUSED);
+		expect(error).not.toBeInstanceOf(LaterSchemaError);
 	});
 
-	it("refuses applied files the trusted folder no longer holds", async () => {
+	it("refuses applied files the trusted folder no longer holds as a later version's", async () => {
 		const app = folder("app", { "0001_items.sql": ITEMS, "0002_labels.sql": LABELS });
 		await created({ app });
 		unlinkSync(path.join(app, "0002_labels.sql"));
-		expect(() => open({ app })).toThrow(REFUSED);
+		const error = refusal(() => open({ app }));
+		expect(String(error)).toBe(`Error: ${REFUSED}`);
+		expect(error).toBeInstanceOf(LaterSchemaError);
+		expect(error).not.toHaveProperty("cause");
+		edit("UPDATE _migrations_app SET name = '0001_foreign' WHERE name = '0001_items';");
+		expect(refusal(() => open({ app }))).not.toBeInstanceOf(LaterSchemaError);
+		// A folder without any file is a broken installation, not an earlier version.
+		unlinkSync(path.join(app, "0001_items.sql"));
+		expect(refusal(() => open({ app }))).not.toBeInstanceOf(LaterSchemaError);
 	});
 
 	it("refuses a captured plan whose applied file now says something else", async () => {
@@ -387,7 +398,9 @@ describe("migration ledger", () => {
 		async (namespace) => {
 			const extra = folder(namespace, { "0001_extra.sql": "CREATE TABLE extra(x);" });
 			await created({ [namespace]: extra });
-			expect(() => open()).toThrow(REFUSED);
+			const error = refusal(() => open());
+			expect(String(error)).toBe(`Error: ${REFUSED}`);
+			expect(error).toBeInstanceOf(LaterSchemaError);
 			expect(
 				open({ [namespace]: extra }).read((db) => db.get("SELECT count(*) AS n FROM extra")),
 			).toEqual({

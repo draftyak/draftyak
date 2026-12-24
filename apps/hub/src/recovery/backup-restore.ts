@@ -33,19 +33,22 @@ import {
 import { resetSendTicketStorageForRestore, SendTicketStorage } from "../outbox/ticket-storage.ts";
 import { flushDirectory } from "../store/durable-file.ts";
 import { captureMigrationPlan, migrationTables } from "../store/migrator.ts";
+import { LaterSchemaError } from "../store/schema.ts";
 import { HubStore, type SqlReader, type SqlTransaction } from "../store/store.ts";
 import {
 	BACKUP_ARTIFACT_HEADER_SIZE,
 	type BackupArtifactHeader,
 	decodeBackupArtifactHeader,
+	isLaterBackupArtifact,
 } from "./backup-artifact.ts";
 import { captureRecoveryBinding, verifyRecoveryBinding } from "./backup-bindings.ts";
 import { RECOVERY_CAPSULE_V1 } from "./backup-capsule.ts";
-import { RecoveryCapsuleFileWrite } from "./backup-file.ts";
+import { isNoSpace, RecoveryCapsuleFileWrite } from "./backup-file.ts";
 import {
 	clearRestoreLeftover,
 	inspectRestoreDestination,
 	newRestoreStageName,
+	type RestoreLeftover,
 	STAGED_IMAGE,
 } from "./backup-leftover.ts";
 import { openRecoveryBytes } from "./recovery-code.ts";
@@ -64,11 +67,20 @@ export interface NativeBackupPreparation {
 	readonly [preparationBrand]: true;
 }
 
+/**
+ * Why a restore refused. `backup` is a wrong recovery code or a file that isn't a whole backup, and
+ * never says which; `later` is a backup from a later version; `destination` is a folder that holds
+ * more than an interrupted restore; `space` is a full disk. `other` includes any failed system call.
+ */
+export type NativeBackupRefusal = "backup" | "later" | "destination" | "space" | "other";
+
 export class NativeBackupRestoreError extends Error {
 	override name = "NativeBackupRestoreError";
 	readonly code = "BACKUP_RESTORE_UNAVAILABLE";
-	constructor() {
+	readonly refusal: NativeBackupRefusal;
+	constructor(refusal: NativeBackupRefusal = "other") {
 		super("Backup restore unavailable");
+		this.refusal = refusal;
 	}
 }
 
@@ -175,6 +187,12 @@ export function preparation(raw: unknown): PreparedRestore {
 
 export function refuse(): never {
 	throw new NativeBackupRestoreError();
+}
+/** What the refusing step stands for, unless the error itself names another reason. */
+export function refusalOf(error: unknown, step: NativeBackupRefusal): NativeBackupRefusal {
+	if (error instanceof LaterSchemaError) return "later";
+	if (isNoSpace(error)) return "space";
+	return (error as NodeJS.ErrnoException | undefined)?.syscall === undefined ? step : "other";
 }
 function inputPath(value: unknown): string {
 	if (
@@ -979,10 +997,10 @@ export async function resetNativeBackupAuthority(raw: unknown, pin: unknown): Pr
 		operation = Promise.resolve().then(() => resetPreparedAuthority(current, pin));
 		item.operation = operation;
 		await operation;
-	} catch {
+	} catch (error) {
 		if (item?.state === "RESETTING" && operation && item.operation === operation)
 			item.state = "FAILED";
-		throw new NativeBackupRestoreError();
+		throw new NativeBackupRestoreError(refusalOf(error, "other"));
 	}
 }
 
@@ -991,6 +1009,13 @@ async function prepareCaptured(input: CapturedPreparation): Promise<NativeBackup
 	let header: BackupArtifactHeader | undefined;
 	let encoded: Buffer | undefined;
 	let retained = false;
+	let step: NativeBackupRefusal = "other";
+	const inspect = async (): Promise<RestoreLeftover> => {
+		step = "destination";
+		const leftover = await inspectRestoreDestination(input.destination);
+		step = "other";
+		return leftover;
+	};
 	try {
 		const previous = owners.get(input.destination);
 		if (previous) {
@@ -1021,7 +1046,8 @@ async function prepareCaptured(input: CapturedPreparation): Promise<NativeBackup
 		};
 		owners.set(owner.destination, owner);
 		owner.root = await directoryIdentity(input.destination);
-		await inspectRestoreDestination(input.destination);
+		await inspect();
+		step = "backup";
 		if ((await fs.realpath(input.artifactFile)) !== input.artifactFile) refuse();
 		const before = await fs.lstat(input.artifactFile, { bigint: true });
 		if (
@@ -1046,14 +1072,19 @@ async function prepareCaptured(input: CapturedPreparation): Promise<NativeBackup
 		await assertSource(owner.source);
 		encoded = Buffer.alloc(BACKUP_ARTIFACT_HEADER_SIZE);
 		await readExactly(sourceHandle, encoded, 0);
+		if (isLaterBackupArtifact(encoded)) {
+			step = "later";
+			refuse();
+		}
 		header = decodeBackupArtifactHeader(encoded);
 		if (BigInt(header.byteLength) + BigInt(BACKUP_ARTIFACT_HEADER_SIZE) !== before.size) refuse();
 		owner.key = openRecoveryBytes(header.capsule, input.code);
 		if (!verifyRecoveryBinding(owner.key, header.capsule, header.binding)) refuse();
 		// Fully validate ciphertext framing/digest before destination admission writes run/lock.
 		await body(owner.source, header);
+		step = "other";
 		await assertRoot(owner);
-		await inspectRestoreDestination(owner.destination);
+		await inspect();
 		// A refused admission leaves nothing here to release, so it can't block a later restore.
 		owner.folder = admitDataFolder(owner.destination, { nativeBinding: input.nativeBinding });
 		owner.admissionUncertain = true;
@@ -1063,8 +1094,7 @@ async function prepareCaptured(input: CapturedPreparation): Promise<NativeBackup
 		owner.admissionUncertain = false;
 		await assertRoot(owner);
 		// Only under the lock can no running restore still own these files.
-		const leftover = await inspectRestoreDestination(owner.destination);
-		await clearRestoreLeftover(owner.destination, leftover);
+		await clearRestoreLeftover(owner.destination, await inspect());
 		await assertRoot(owner);
 		const names = await fs.readdir(owner.destination);
 		if (names.length !== 1 || names[0] !== "run") refuse();
@@ -1132,15 +1162,18 @@ async function prepareCaptured(input: CapturedPreparation): Promise<NativeBackup
 		});
 		retained = true;
 		return token;
-	} catch {
-		throw new NativeBackupRestoreError();
+	} catch (error) {
+		// The store throws this one only after it closed its connection.
+		if (owner && error instanceof LaterSchemaError) owner.storeUncertain = false;
+		throw new NativeBackupRestoreError(refusalOf(error, step));
 	} finally {
 		encoded?.fill(0);
 		input.code.fill(0);
 		if (!retained) {
 			header?.capsule.fill(0);
 			header?.binding.fill(0);
-			if (owner) await retireOwner(owner);
+			// An incomplete cleanup keeps its owner, and the refusal keeps its reason.
+			if (owner) await retireOwner(owner).catch(() => undefined);
 		}
 	}
 }
