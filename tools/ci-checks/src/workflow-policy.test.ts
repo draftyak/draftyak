@@ -2167,7 +2167,7 @@ describe("Windows verification workload partition", () => {
 		]);
 		for (const [name, profile, budget] of [
 			["windows-tests", "windows-tests", 30],
-			["windows-hub-tests", "windows-hub-tests", 31],
+			["windows-hub-tests", "windows-hub-tests", 45],
 			["windows", "windows-core", 30],
 		] as const) {
 			const selected = ci[name];
@@ -2245,8 +2245,8 @@ describe("Windows verification workload partition", () => {
 	it.each([
 		["windows", 30, 31],
 		["windows-tests", 30, 31],
-		["windows-hub-tests", 31, 30],
-		["windows-hub-tests", 31, 32],
+		["windows-hub-tests", 45, 30],
+		["windows-hub-tests", 45, 46],
 	] as const)("refuses %s time budget drift from %i to %i", (name, before, after) => {
 		const current = source();
 		expect(checkWorkflow(file, current, toolchain)).toEqual([]);
