@@ -45,6 +45,8 @@ export class RotationError extends Error {
 
 const derive = MasterKey.prototype.derive;
 const MODULE_PURPOSE = /^ext\/[a-z][a-z0-9-]{0,63}$/;
+/** VACUUM INTO's key holder beside the target: six random characters, a separator and one more. */
+const HOLDER_LENGTH = 8;
 const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
 
 function assertPaths(source: string, target: string): void {
@@ -172,14 +174,14 @@ export function vacuumSourceInto(
 	}
 }
 
-// The holder stays empty; its key and fresh salt pass to the VACUUM INTO output. A name built on
-// the target's could exceed SQLite's path limit where the target's doesn't, so the holder gets a
-// short one in its own folder.
+// The holder stays empty; its key and fresh salt pass to the VACUUM INTO output. Its name, in a
+// folder of its own, is never longer than the target's, so it fits SQLite's path limit wherever the
+// target does.
 function vacuumInto(rotation: Rotation, sourceKey: Buffer, targetKey: Buffer): void {
 	const { source, target } = rotation;
 	// The target's folder as spelled: path.join would resolve a `..` that follows a symlink.
 	const folder = target.slice(0, target.length - path.basename(target).length);
-	const scratch = mkdtempSync(`${folder}.r`);
+	const scratch = mkdtempSync(folder);
 	const holder = `${scratch}${path.sep}d`;
 	let db: SqliteDatabase | undefined;
 	try {
@@ -383,10 +385,13 @@ export function verifyRotatedFile(files: RotationFiles): void {
  * (ADR 0002 options b and c). Closing the final source connection may checkpoint a crash-left
  * WAL under the full-sync opening policy; the source is never replaced or re-keyed.
  * On failure, only this call's reserved target, holder and sidecars are removed.
+ * VACUUM INTO needs a target name of eight characters or more, as long as its key holder's.
  */
 export function rotateDatabaseFile(options: RotationOptions): void {
 	const rotation = capture(options);
 	const { source, target, from, to, purpose, method } = rotation;
+	if (method === "vacuum-into" && path.basename(target).length < HOLDER_LENGTH)
+		throw new RotationError("path");
 	const keys: Buffer[] = [];
 	let code: RotationErrorCode = "key";
 	let owned: ReturnType<typeof reserveExclusiveFile> | undefined;
