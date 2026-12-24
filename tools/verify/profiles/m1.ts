@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { withoutReservedTests } from "../../../reserved-tests.ts";
 import type { LockHolder } from "../../../spikes/kit/lock.ts";
 import {
 	fromExitCode,
@@ -175,15 +176,23 @@ export function benchLockWait(options: BenchWait = {}): Step {
 	};
 }
 
+// The heavy tier's turbo filters (without --filter=) for the folders that exist: turbo refuses a path
+// filter whose folder doesn't exist. verify hands them to every step as ctx.heavyFilters, so the
+// reserved step proves the reserved suites of the same selection.
+export function heavyFilters(root: string): string[] {
+	return ["packages/*", "plugins/*", "tools/verify"]
+		.filter((glob) => existsSync(path.join(root, glob.replace(/\/\*$/, ""))))
+		.map((glob) => `./${glob}`);
+}
+
 export const heavy: Step = {
 	name: "test:heavy",
 	order: 45,
 	profiles: [],
 	async run(ctx) {
-		// turbo refuses a path filter whose folder doesn't exist.
-		const filters = ["packages/*", "plugins/*", "tools/verify"]
-			.filter((glob) => existsSync(path.join(ctx.root, glob.replace(/\/\*$/, ""))))
-			.map((glob) => `--filter=./${glob}`);
+		const filters = (ctx.heavyFilters ?? heavyFilters(ctx.root)).map(
+			(filter) => `--filter=${filter}`,
+		);
 		const args = [
 			"run",
 			"test:heavy",
@@ -192,15 +201,18 @@ export const heavy: Step = {
 			"--concurrency=1",
 			"--continue=dependencies-successful",
 		];
-		return fromExitCode(await ctx.turbo(args, { env: { DRAFTYAK_STRICT_SKIPS: "1" } }));
+		// Without DRAFTYAK_RESERVED_TESTS: the reserved step runs those suites on its own.
+		const env = { DRAFTYAK_STRICT_SKIPS: "1", ...withoutReservedTests(ctx.env) };
+		return fromExitCode(await ctx.turbo(args, { env }));
 	},
 };
 
 export interface Gate {
 	readonly name: string;
 	readonly description: string;
-	// The step that runs the milestone's heavy suites.
+	// The step that runs the milestone's heavy suites, and their turbo filters.
 	readonly suites: Step;
+	readonly heavyFilters: NonNullable<Profile["heavyFilters"]>;
 	// What they need besides the tools checkPrerequisites looks for.
 	readonly prerequisite?: (ctx: StepContext) => Promise<Check>;
 }
@@ -251,13 +263,14 @@ export function gateProfile(gate: Gate, wait: BenchWait = {}): Profile {
 			const check = prerequisites(label, gate.prerequisite);
 			return [blocking(check, "prerequisites missing"), lockWait(1), ...ordered];
 		},
+		heavyFilters: gate.heavyFilters,
 	};
 }
 
 export function m1Profile(wait: BenchWait = {}): Profile {
 	const description =
 		"pnpm verify:m1: prerequisites, the default steps, heavy tests with strict skips, pnpm adr; it waits for the bench lock first and before the rust step and the heavy tests";
-	return gateProfile({ name: "m1", description, suites: heavy }, wait);
+	return gateProfile({ name: "m1", description, suites: heavy, heavyFilters }, wait);
 }
 
 export const profile: Profile = m1Profile();
