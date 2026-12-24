@@ -4303,7 +4303,7 @@ describe("the composition", () => {
 				"import type ../../hub/src/ai/instances/lifecycle.ts {InstanceLifecycleRegistry>InstanceLifecycleRegistry:type}",
 				"import type ../../hub/src/credentials/registry.ts {CredentialKindRegistry>CredentialKindRegistry:type,CredentialRefusal>CredentialRefusal:type}",
 				"import type ./auth-host.ts {SiwcAuthBase>SiwcAuthBase:type,SiwcNetwork>SiwcNetwork:type}",
-				"import type @draftyak/hub {AdminOpHandler>AdminOpHandler:type,AdminOpRegistry>AdminOpRegistry:type,AiProfileRegistration>AiProfileRegistration:type,AiProfileRegistry>AiProfileRegistry:type,AuditChain>AuditChain:type,CredentialRefreshError>CredentialRefreshError:type,CredentialVault>CredentialVault:type,EgressPolicy>EgressPolicy:type,HubStore>HubStore:type,ProviderHttpBroker>ProviderHttpBroker:type,TimerClock>TimerClock:type}",
+				"import type @draftyak/hub {AdminOpHandler>AdminOpHandler:type,AdminOpRegistry>AdminOpRegistry:type,AiProfileRegistry>AiProfileRegistry:type,AuditChain>AuditChain:type,CredentialRefreshError>CredentialRefreshError:type,CredentialVault>CredentialVault:type,EgressPolicy>EgressPolicy:type,HubStore>HubStore:type,ProviderHttpBroker>ProviderHttpBroker:type,TimerClock>TimerClock:type}",
 				"import value ./broker.ts {SiwcAudit>SiwcAudit:type,SiwcBroker>SiwcBroker:type,SiwcBrokerHub>SiwcBrokerHub:type,SiwcPlanBroker>SiwcPlanBroker:type,createSiwcBroker>createSiwcBroker:value}",
 				"import value ./credential.ts {SiwcCredentialDeps>SiwcCredentialDeps:type,SiwcCredentialHooks>SiwcCredentialHooks:type,SiwcCredentials>SiwcCredentials:type,SiwcKindRegistration>SiwcKindRegistration:type,SiwcVaultPort>SiwcVaultPort:type,composeSiwcCredentials>composeSiwcCredentials:value}",
 				"import value ./instance-gate.ts {SiwcInstanceInfo>SiwcInstanceInfo:type,SiwcInstances>SiwcInstances:type,createSiwcInstanceGate>createSiwcInstanceGate:value}",
@@ -5736,6 +5736,7 @@ describe("the composition", () => {
 				proxies: [],
 				names: Object.fromEntries(named),
 				prototypes: {
+					approvalWindow: "Function.prototype",
 					beginCall: "Function.prototype",
 					close: "Function.prototype",
 					closeCall: "Function.prototype",
