@@ -77,6 +77,8 @@ export interface CandidateOptions {
 	readonly undoWindowMs?: number;
 	readonly expiresAt?: number;
 	readonly dataClass?: string;
+	/** By default a chat has an inbound message, and a mail starts its conversation. */
+	readonly inboundWatermark?: number | null;
 }
 
 /** Real native authority/storage; the explicitly labelled providers below supply synthetic DATA only. */
@@ -238,6 +240,7 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 					dataClass,
 					footer: base.body.footer,
 					email: { from: email.from, references: [] },
+					inboundWatermark: input.inboundWatermark ?? null,
 				});
 			} else {
 				const chat = {
@@ -257,6 +260,10 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 					dataClass,
 					footer: base.body.footer,
 					chat,
+					inboundWatermark:
+						input.inboundWatermark === undefined
+							? (time.wall - 60_000) * 1_000
+							: input.inboundWatermark,
 				});
 			}
 			return {

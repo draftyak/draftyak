@@ -4,7 +4,7 @@ import type { SqlTransaction } from "../../src/store/store.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 
 requireLoopbackNetworkGuard();
-const { fixture, closeFixture, issue, native, proposal } = await import(
+const { envelope, fixture, closeFixture, issue, native, proposal } = await import(
 	"../identity/challenges-fixture.ts"
 );
 const {
@@ -233,6 +233,50 @@ describe.each(["now", "at"] as const)("claiming an approved send (%s)", (kind) =
 		expect(everything(f)).toEqual(before);
 		setWall(f, item.deliverBy);
 		expect(claim(f, item.input).claimedAt).toBe(item.deliverBy);
+	});
+
+	it("keeps the watermark of the proposal through the approval and the claim", async () => {
+		const f = await setup(),
+			inboundWatermark = f.time.wall * 1_000 - 1,
+			item = await approve(f, kind, { channel: "chat", inboundWatermark }),
+			read = () => f.target.write((tx) => f.target.get(tx, item.id));
+		expect(read()).toMatchObject({ inboundWatermark, sealedApprovals: {} });
+		expect(claim(f, item.input).item).not.toHaveProperty("inboundWatermark");
+		expect(read()).toMatchObject({ state: "SENDING", inboundWatermark });
+	});
+
+	it("reads an item from before the watermark as null and still moves it on", async () => {
+		const f = await setup(),
+			forget = (id: string) =>
+				resignItem(f, id, (payload) => {
+					delete payload.inboundWatermark;
+				}),
+			read = (id: string) => f.target.write((tx) => f.target.get(tx, id)),
+			claimed = await approve(f, kind, { channel: "chat" }),
+			missed = await approve(f, kind, { channel: "chat" }),
+			restored = await approve(f, kind, { channel: "chat" }),
+			pending = proposal(f, { channel: "chat" });
+		for (const { id } of [claimed, missed, restored, pending]) {
+			const before = read(id);
+			expect(before?.inboundWatermark).toEqual(expect.any(Number));
+			forget(id);
+			expect(read(id)).toEqual({ ...before, inboundWatermark: null });
+			expect(itemRow(f, id).payload).not.toContain("inboundWatermark");
+		}
+		expect(claim(f, claimed.input).item.state).toBe("SENDING");
+		const challenge = issue(f, pending.id);
+		await f.challenges.accept(f.device.peer, challenge.kind, envelope(f, challenge));
+		setWall(f, missed.deliverBy + 1);
+		expect(expireNativeOutboxMissed(f.target, missed.id)).toBe(true);
+		expect(
+			f.native.store.write((tx) => resetNativeOutboxProposalsForRestoreInTransaction(f.target, tx)),
+		).toBe(2);
+		expect([claimed, missed, restored, pending].map(({ id }) => read(id))).toMatchObject([
+			{ state: "SENDING", inboundWatermark: null },
+			{ stateReason: "missed", inboundWatermark: null },
+			{ stateReason: "restored", inboundWatermark: null },
+			{ stateReason: "restored", inboundWatermark: null },
+		]);
 	});
 
 	it("rolls back the spent approvals when the last change fails", async () => {

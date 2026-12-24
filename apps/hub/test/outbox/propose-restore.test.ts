@@ -226,6 +226,7 @@ class Fixture {
 			lockId: locked.lockId,
 			notBefore: pending ? null : state === "SCHEDULED" ? at : NOW,
 			deliverBy: pending ? null : (state === "SCHEDULED" ? at : NOW) + 900_000,
+			inboundWatermark: null,
 			createdAt: NOW,
 			updatedAt: NOW,
 		};

@@ -90,6 +90,8 @@ export interface NativeProposalFacts {
 		readonly references: readonly string[];
 	};
 	readonly chat?: Extract<CurrentSendSnapshotV1, { kind: "chat" }>["chat"];
+	/** The newest inbound message of the conversation, in whole microseconds, or null without one. */
+	readonly inboundWatermark: number | null;
 }
 /** Native composition supplies data, never rights or a substitute target/approval proof. */
 export interface NativeProposalProviders {
@@ -112,6 +114,8 @@ export interface NativeProposalRecord extends Omit<SendTargetRecord, "targetVers
 	readonly lockId: string;
 	readonly notBefore: number | null;
 	readonly deliverBy: number | null;
+	/** The newest inbound message when the item was proposed. With null, every inbound one is new. */
+	readonly inboundWatermark: number | null;
 	/** What the item was approved with. The claim spends these approvals and no others. */
 	readonly sealedApprovals?: {
 		readonly targetVersion: number;
@@ -134,6 +138,8 @@ interface Row {
 interface Loaded {
 	readonly record: NativeProposalRecord;
 	readonly version: number;
+	/** The text as it is stored, which an older record can't be written back to. */
+	readonly payload: string;
 }
 /** What the scheduler can read. Nothing here writes, and none of it outlives the read. */
 export interface NativeOutboxView {
@@ -267,7 +273,11 @@ function distinctIds(raw: unknown, empty = false): readonly string[] {
 	return Object.freeze(result);
 }
 function record(raw: unknown): NativeProposalRecord {
-	const { sealedApprovals, ...v } = fields(raw, recordKeys, ["sealedApprovals"]),
+	const {
+			sealedApprovals,
+			inboundWatermark = null,
+			...v
+		} = fields(raw, recordKeys, ["sealedApprovals", "inboundWatermark"]),
 		snapshot = CurrentSendSnapshotV1.parse(v.snapshot),
 		bound = captureDraftBinding(v.binding as DraftBinding),
 		state = OutboxState.parse(v.state),
@@ -303,7 +313,8 @@ function record(raw: unknown): NativeProposalRecord {
 		(state === "NEEDS_REAPPROVAL") !== (stateReason !== null) ||
 		(live.has(state) && (deliverBy === null || notBefore === null)) ||
 		(state === "PENDING_APPROVAL" && (deliverBy !== null || notBefore !== null)) ||
-		(state === "PENDING_APPROVAL" && sealed !== undefined)
+		(state === "PENDING_APPROVAL" && sealed !== undefined) ||
+		(bound.conversationId === null && inboundWatermark !== null)
 	)
 		refused();
 	return immutableDraftData({
@@ -335,6 +346,7 @@ function record(raw: unknown): NativeProposalRecord {
 		lockId,
 		notBefore,
 		deliverBy,
+		inboundWatermark: inboundWatermark === null ? null : integer(inboundWatermark),
 		createdAt,
 		updatedAt,
 	}) as NativeProposalRecord;
@@ -578,9 +590,12 @@ export class NativeOutboxProposals {
 			!timingSafeEqual(Buffer.from(mac, "hex"), Buffer.from(this.#mac(signed), "hex"))
 		)
 			refused();
-		const value = record(JSON.parse(row.payload));
+		const raw = JSON.parse(row.payload),
+			value = record(raw),
+			// Items from before the watermark was stored have no such field. They read as null.
+			{ inboundWatermark: _, ...older } = value;
 		if (
-			canonicalize(value) !== row.payload ||
+			canonicalize(Object.hasOwn(raw, "inboundWatermark") ? value : older) !== row.payload ||
 			value.id !== row.id ||
 			value.userId !== row.user_id ||
 			value.accountId !== row.account_id ||
@@ -595,7 +610,7 @@ export class NativeOutboxProposals {
 			[canonicalize({ outbox: value.id })],
 		);
 		if (latest?.seq !== row.audit_seq) refused();
-		return { record: value, version: integer(row.audit_seq, 1) };
+		return { record: value, version: integer(row.audit_seq, 1), payload: row.payload };
 	}
 	#restoreReader(tx: SqlTransaction): void {
 		this.#active();
@@ -664,7 +679,7 @@ export class NativeOutboxProposals {
 			draft_id: before.draftId,
 			state: before.state,
 			schedule_kind: before.snapshot.schedule.kind,
-			payload: canonicalize(before),
+			payload: loaded.payload,
 			audit_seq: loaded.version,
 		};
 		this.#restoreReader(tx);
@@ -963,7 +978,7 @@ export class NativeOutboxProposals {
 				draft_id: before.draftId,
 				state: before.state,
 				schedule_kind: before.snapshot.schedule.kind,
-				payload: canonicalize(before),
+				payload: expected.payload,
 				audit_seq: expected.version,
 			};
 			if (
@@ -987,7 +1002,7 @@ export class NativeOutboxProposals {
 			kind: "outbox.changed",
 			ids: [value.id],
 		});
-		return { record: value, version: audit_seq };
+		return { record: value, version: audit_seq, payload };
 	}
 	draftLocked(db: SqlReader, draftId: string): boolean {
 		return this.#reading(db, () => {
@@ -1190,6 +1205,7 @@ export class NativeOutboxProposals {
 			[...voters],
 		);
 	}
+	/** Refuses unless the native facts still say what the snapshot says. Returns today's watermark. */
 	#nativeData(
 		tx: SqlTransaction,
 		ownerUserId: string,
@@ -1197,13 +1213,13 @@ export class NativeOutboxProposals {
 		current: NativeRevision,
 		snapshot: CurrentSendSnapshotV1,
 		dataClass: string,
-	): void {
+	): number | null {
 		this.#account(tx, ownerUserId, bound, snapshot);
 		const rawFacts = this.#providers.facts(tx, bound, current);
 		if (rawFacts === undefined) refused("NATIVE_FACTS_UNAVAILABLE");
-		const facts = fields(
+		const { inboundWatermark, ...facts } = fields(
 			captureDraftData(rawFacts),
-			["accountId", "conversationId", "dataClass", "footer", "kind"],
+			["accountId", "conversationId", "dataClass", "footer", "inboundWatermark", "kind"],
 			["email", "chat"],
 		);
 		const expected =
@@ -1240,6 +1256,7 @@ export class NativeOutboxProposals {
 		if (flagsHash(Flags.parse(captureDraftData(recomputed))) !== current.flagsHash)
 			refused("PROPOSAL_STALE");
 		this.#account(tx, ownerUserId, bound, snapshot);
+		return inboundWatermark === null ? null : integer(inboundWatermark);
 	}
 	propose(peer: NativeDevicePeer, input: NativeProposalInput): SendTargetRecord {
 		return this.write((_tx, scope) => this.proposeInTransaction(scope, peer, input));
@@ -1289,7 +1306,14 @@ export class NativeOutboxProposals {
 			)
 				refused();
 			if (this.draftLocked(tx, bound.draftId)) refused("DRAFT_LOCKED");
-			this.#nativeData(tx, grant.ownerUserId, bound, current, snapshot, dataClass);
+			const inboundWatermark = this.#nativeData(
+				tx,
+				grant.ownerUserId,
+				bound,
+				current,
+				snapshot,
+				dataClass,
+			);
 			const latestGrant = authorizer.requirePeerDevice.call(this.#authorizer, tx, peer, "draft");
 			if (
 				latestGrant.userId !== grant.userId ||
@@ -1363,6 +1387,7 @@ export class NativeOutboxProposals {
 					lockId: locked.lockId,
 					notBefore: null,
 					deliverBy: null,
+					inboundWatermark,
 					createdAt: at,
 					updatedAt: at,
 				},
