@@ -58,7 +58,8 @@ const approvals: PluginApprovals = {
 };
 const host = recordingHost() as unknown as PluginHostHandler;
 const switchedOff = (): void => {};
-const options: NativePluginActivationsOptions = { host, approvals, switchedOff };
+const surfaceReplaced = (): void => {};
+const options: NativePluginActivationsOptions = { host, approvals, switchedOff, surfaceReplaced };
 
 async function signed(session: unknown): Promise<PluginRelease> {
 	const installer = await openNativePluginInstaller(session);
@@ -140,10 +141,12 @@ describe("a session's plugin activations", { concurrent: false }, () => {
 		expect(one === two).toBe(true);
 		expect(Object.isFrozen(one)).toBe(true);
 		for (const other of [
-			{ host, switchedOff },
+			{ host, switchedOff, surfaceReplaced },
+			{ host, approvals, switchedOff },
 			{ ...options, host: { ...host } },
 			{ ...options, approvals: { ...approvals } },
 			{ ...options, switchedOff: () => {} },
+			{ ...options, surfaceReplaced: () => {} },
 			undefined,
 		])
 			expect(

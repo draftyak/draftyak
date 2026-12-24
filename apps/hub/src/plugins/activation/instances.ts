@@ -88,6 +88,15 @@ export function isPluginInstanceOn(sql: SqlReader, pluginInstanceId: string): bo
 	return sql.get(`SELECT 1 ${SWITCHED_ON} WHERE i.id=?`, [ulid(pluginInstanceId)]) !== undefined;
 }
 
+/** The surface that the owner approved last, whether or not the plugin is on now. */
+export function reviewedSurface(sql: SqlReader, plugin: BundledPluginId): string | undefined {
+	const row = sql.get<{ surfaceDigest: unknown }>(
+		"SELECT surface_digest AS surfaceDigest FROM main.plugin_instances WHERE plugin_id=?",
+		[plugin],
+	);
+	return row && digest(row.surfaceDigest);
+}
+
 /** None for a plugin that is on, and none for one that the owner has never approved. */
 export function switchedOffInstance(
 	sql: SqlReader,

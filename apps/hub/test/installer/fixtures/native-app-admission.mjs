@@ -234,7 +234,7 @@ async function pluginActivation(session, peer) {
 	const active = () => session.store.read((sql) => activePluginInstance(sql, id));
 	step = 1;
 	const off = [];
-	const plugins = await openNativePluginActivations(session, { host, approvals, switchedOff: (told) => off.push(told) });
+	const plugins = await openNativePluginActivations(session, { host, approvals, switchedOff: (told) => off.push(told), surfaceReplaced: () => {} });
 	const approve = async (version, kind) => {
 		const candidate = await plugins.stage(id, version);
 		const review = await plugins.open(peer, { kind, ids: [candidate.registryId, candidate.versionId] });

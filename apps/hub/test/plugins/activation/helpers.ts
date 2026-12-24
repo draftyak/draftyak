@@ -23,6 +23,7 @@ import {
 	openPluginActivations,
 	PluginActivationError,
 	type PluginActivations,
+	type PluginActivationsOptions,
 	type PluginApprovals,
 	type PluginReview,
 	type SwitchedOffInstance,
@@ -152,6 +153,11 @@ export class World {
 	switchedOff: (instance: SwitchedOffInstance) => void = (instance) => {
 		this.told.push(instance);
 	};
+	/** The instances whose surface an approval has changed, in the approval's own write. */
+	readonly changed: string[] = [];
+	surfaceReplaced: PluginActivationsOptions["surfaceReplaced"] = (_sql, instance) => {
+		this.changed.push(instance);
+	};
 	owner!: TestDevice;
 	registry!: PluginRegistry;
 	service!: PluginActivations;
@@ -228,6 +234,7 @@ export class World {
 			host: this.#host,
 			...(approvals ? { approvals } : {}),
 			switchedOff: (instance) => this.switchedOff(instance),
+			surfaceReplaced: (sql, instance) => this.surfaceReplaced(sql, instance),
 			clock: this.clock,
 		});
 	}
