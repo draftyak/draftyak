@@ -1,0 +1,239 @@
+use std::fs;
+
+use serde_json::json;
+
+use super::{RecoveryKeeper, RecoveryPanel, question, unconfirmed};
+use crate::{
+    approval::panel::Panel,
+    onboarding::fixture::{CODES, Scene, again, closed, followed, press, shown, vector_code},
+};
+
+async fn panel(scene: &Scene) -> RecoveryPanel {
+    let panel = unconfirmed(&scene.keeper(), vec!["A note."]).await;
+    panel.expect("a code waits for its owner")
+}
+/// The groups that the form asks for, counted from zero.
+fn asked(panel: &RecoveryPanel) -> [usize; 2] {
+    let form = shown(panel);
+    [1, 2].map(|at| {
+        let label = form["blocks"][at]["label"].as_str().unwrap();
+        label
+            .strip_prefix("Group ")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+            - 1
+    })
+}
+
+#[test]
+fn every_start_before_the_owner_carries_the_same_code_and_none_does_afterwards() {
+    let scene = Scene::new();
+    scene.codes.remove_record(CODES).unwrap();
+    let keeper = scene.keeper();
+    let first = keeper.code_for_start(false).unwrap().unwrap();
+    for hub_there in [false, true, true] {
+        let code = scene.keeper().code_for_start(hub_there).unwrap();
+        assert_eq!(code.unwrap(), first);
+    }
+    keeper.settle().unwrap();
+    assert!(keeper.code_for_start(true).unwrap().is_none());
+    // The folder was emptied, so the next hub starts without an owner.
+    assert_eq!(keeper.code_for_start(false).unwrap().unwrap(), first);
+    assert!(keeper.code_for_start(true).unwrap().is_some());
+
+    keeper.forget().unwrap();
+    assert!(keeper.code_for_start(true).unwrap().is_none());
+    assert_eq!(scene.kept(), None);
+}
+
+#[test]
+fn a_store_that_fails_stops_a_first_start_and_damage_stops_no_later_one() {
+    let scene = Scene::new();
+    let refused = |hub_there| scene.keeper().code_for_start(hub_there).map(|_| ());
+    scene.codes.fail_reads(true).unwrap();
+    assert_eq!(refused(false), Err("STORE_UNAVAILABLE"));
+    assert_eq!(refused(true), Err("STORE_UNAVAILABLE"));
+    assert_eq!(scene.keeper().reachable(), Err("STORE_UNAVAILABLE"));
+    scene.codes.fail_reads(false).unwrap();
+    assert_eq!(scene.keeper().reachable(), Ok(()));
+    scene.keep(9, &[1; 20]);
+    assert_eq!(refused(false), Err("STORE_CORRUPT"));
+    assert!(scene.keeper().code_for_start(true).unwrap().is_none());
+    assert_eq!(scene.keeper().reachable(), Ok(()));
+}
+
+#[test]
+fn a_hub_is_ready_for_an_owner_only_with_its_own_recovery_file() {
+    let scene = Scene::new();
+    let file = scene.folder.join("mk.recovery");
+    assert_eq!(scene.keeper().ready_for_owner(), Ok(true));
+    // A hub from a backup has its file, and its code isn't kept here.
+    scene.codes.remove_record(CODES).unwrap();
+    assert_eq!(scene.keeper().ready_for_owner(), Ok(true));
+    assert_eq!(scene.kept(), None);
+    for length in [0, 93, 95] {
+        scene.hub_file(length);
+        assert_eq!(scene.keeper().ready_for_owner(), Ok(false));
+    }
+    fs::remove_file(&file).unwrap();
+    assert_eq!(scene.keeper().ready_for_owner(), Ok(false));
+    let kept = scene.kept().expect("a code waits for the next start");
+    assert_eq!((kept[0], kept.len()), (1, 21));
+    fs::create_dir(&file).unwrap();
+    assert_eq!(scene.keeper().ready_for_owner(), Ok(false));
+    assert_eq!(scene.kept(), Some(kept));
+
+    let codes = scene.codes.clone();
+    let lost = RecoveryKeeper::new(move || codes.open_recovery_code(CODES), || None);
+    assert_eq!(lost.ready_for_owner(), Err("DESKTOP_PROFILE_UNAVAILABLE"));
+}
+
+#[tokio::test]
+async fn the_code_is_shown_until_two_groups_come_back_and_never_again() {
+    let scene = Scene::new();
+    let (_, groups) = vector_code();
+    let mut panel = panel(&scene).await;
+    let form = shown(&panel);
+    assert_eq!(form["title"], "Your recovery code");
+    assert_eq!(form["blocks"][0]["text"], "A note.");
+    assert_eq!(form["blocks"][2]["kind"], "code");
+    assert_eq!(form["blocks"][2]["groups"], json!(groups));
+
+    again(panel.press(press("ask", &[], &[])).await);
+    let [first, second] = asked(&panel);
+    assert!(first < second);
+    let form = shown(&panel).to_string();
+    assert!(groups.iter().all(|group| !form.contains(group.as_str())));
+
+    let right = [
+        ("first", groups[first].as_str()),
+        ("second", groups[second].as_str()),
+    ];
+    for wrong in [
+        vec![],
+        vec![right[0]],
+        vec![("first", ""), ("second", "")],
+        vec![right[0], ("second", "AAAA")],
+        vec![("first", right[1].1), ("second", right[0].1)],
+    ] {
+        again(panel.press(press("check", &wrong, &[])).await);
+        let problem = shown(&panel)["problem"].as_str().unwrap().to_owned();
+        assert!(problem.contains("isn't what the code says"));
+        assert!(scene.kept().is_some());
+    }
+
+    let lower = groups[first].to_ascii_lowercase();
+    let padded = format!(" {} ", groups[second]);
+    let typed = [("first", lower.as_str()), ("second", padded.as_str())];
+    let end = followed(panel.press(press("check", &typed, &[])).await);
+    assert_eq!(shown(&*end)["title"], "DraftYak is ready");
+    assert!(shown(&*end).to_string().contains("A note."));
+    assert_eq!(scene.kept(), None);
+    assert!(unconfirmed(&scene.keeper(), Vec::new()).await.is_none());
+}
+
+#[tokio::test]
+async fn a_panel_closed_early_comes_back_with_the_same_code() {
+    let scene = Scene::new();
+    let mut first = panel(&scene).await;
+    closed(first.press(press("later", &[], &[])).await);
+    first.closed();
+    drop(first);
+    let mut second = panel(&scene).await;
+    assert_eq!(
+        shown(&second)["blocks"][2]["groups"],
+        json!(vector_code().1)
+    );
+
+    let mut last = [0, 0];
+    for _ in 0..4 {
+        again(second.press(press("ask", &[], &[])).await);
+        let next = asked(&second);
+        assert_ne!(next, last);
+        last = next;
+        again(second.press(press("show", &[], &[])).await);
+        assert_eq!(shown(&second)["title"], "Your recovery code");
+    }
+}
+
+#[tokio::test]
+async fn a_code_that_the_hub_never_took_is_not_shown() {
+    let scene = Scene::new();
+    fs::remove_file(scene.folder.join("mk.recovery")).unwrap();
+    assert!(unconfirmed(&scene.keeper(), Vec::new()).await.is_none());
+    assert!(scene.kept().is_some());
+    scene.hub_file(94);
+    panel(&scene).await;
+}
+
+#[tokio::test]
+async fn a_press_that_the_form_does_not_offer_does_nothing() {
+    let scene = Scene::new();
+    let (_, groups) = vector_code();
+    let mut panel = panel(&scene).await;
+    let all: Vec<_> = ["first", "second"]
+        .map(|name| (name, groups[0].as_str()))
+        .into();
+    for action in ["check", "show", "read", "set", ""] {
+        again(panel.press(press(action, &all, &[])).await);
+        assert_eq!(shown(&panel)["title"], "Your recovery code");
+    }
+    assert!(scene.kept().is_some());
+}
+
+#[tokio::test]
+async fn a_store_that_keeps_its_copy_is_told_and_tried_again() {
+    let scene = Scene::new();
+    let (_, groups) = vector_code();
+    let mut panel = panel(&scene).await;
+    again(panel.press(press("ask", &[], &[])).await);
+    let [first, second] = asked(&panel);
+    let typed = [
+        ("first", groups[first].as_str()),
+        ("second", groups[second].as_str()),
+    ];
+    scene.codes.ignore_removes(true).unwrap();
+    again(panel.press(press("check", &typed, &[])).await);
+    let problem = shown(&panel)["problem"].as_str().unwrap().to_owned();
+    assert!(problem.contains("STORE_WRITE_FAILED"));
+    scene.codes.ignore_removes(false).unwrap();
+    followed(panel.press(press("check", &typed, &[])).await);
+    assert_eq!(scene.kept(), None);
+}
+
+#[tokio::test]
+async fn a_locked_store_is_told_and_the_code_comes_once_it_opens() {
+    let scene = Scene::new();
+    scene.codes.fail_reads(true).unwrap();
+    let mut panel = panel(&scene).await;
+    for _ in 0..2 {
+        assert!(shown(&panel).to_string().contains("STORE_UNAVAILABLE"));
+        again(panel.press(press("ask", &[], &[])).await);
+        again(panel.press(press("read", &[], &[])).await);
+    }
+    scene.codes.fail_reads(false).unwrap();
+    again(panel.press(press("read", &[], &[])).await);
+    assert_eq!(shown(&panel)["blocks"][2]["kind"], "code");
+}
+
+#[tokio::test]
+async fn no_debug_output_holds_a_group_of_the_code() {
+    let scene = Scene::new();
+    let form = format!("{:?}", panel(&scene).await.form());
+    let (_, groups) = vector_code();
+    assert!(form.contains("Your recovery code"));
+    assert!(groups.iter().all(|group| !form.contains(group.as_str())));
+}
+
+#[test]
+fn the_question_is_always_about_two_different_groups() {
+    let mut seen = [false; 8];
+    for _ in 0..2000 {
+        let [first, second] = question();
+        assert!(first < second);
+        seen[first] = true;
+        seen[second] = true;
+    }
+    assert_eq!(seen, [true; 8]);
+}

@@ -4,6 +4,8 @@
 	const refuse = () => {
 		throw new Error("SHELL_IPC_FORBIDDEN");
 	};
+	const CHANNEL = /^__CHANNEL__:\d{1,10}$/;
+	const ID = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
 	const NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 	const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 	const has = (body, ...names) => {
@@ -25,14 +27,13 @@
 	// What each document may ask of the app. Native code checks the window and all of it again.
 	const MAIN = {
 		review_open: (body) =>
-			has(body, "id", "kind") &&
-			body.kind === "send" &&
-			matches(body.id, /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/),
+			has(body, "id", "kind") && body.kind === "send" && matches(body.id, ID),
+		shell_open_setup: (body) => has(body),
 		shell_retry: (body) => has(body),
 		shell_select_mode: (body) =>
 			has(body, "mode") && (body.mode === "hub" || body.mode === "connect"),
 		shell_state: (body) => has(body),
-		shell_watch: (body) => has(body, "channel") && matches(body.channel, /^__CHANNEL__:\d{1,10}$/),
+		shell_watch: (body) => has(body, "channel") && matches(body.channel, CHANNEL),
 	};
 	const APPROVAL = {
 		panel_close: (body) => has(body, "serial") && isSerial(body.serial),

@@ -14,12 +14,13 @@ use draftyak_desktop::{
         send::hub::{Answer, Changes, Failure, Parties, SendHub, SendSource, Signed},
     },
     device_store::DeviceStore,
-    hub_host::{HubHost, Parts, Preparation},
+    hub_host::{HUB_ALREADY_STARTED, HubHost, Parts, Preparation},
+    onboarding::{self, FirstRun},
     quit::{
         flow::Page,
         site::{LABEL, SCHEME, Site},
     },
-    shell,
+    shell::{self, Mode},
     sidecar::{Policy, StartMaterialUnavailable},
     window_security,
 };
@@ -51,14 +52,61 @@ fn host() -> Arc<HubHost> {
     Arc::new(HubHost::new(parts, Box::new(material), on_ready).unwrap())
 }
 
-fn app() -> App<MockRuntime> {
+/// Counts what the page's commands reach and starts the host, unless it has a refusal to give.
+struct Steps {
+    host: Arc<HubHost>,
+    calls: Mutex<Vec<&'static str>>,
+    refusal: Mutex<Option<&'static str>>,
+}
+impl Steps {
+    fn take(&self, call: &'static str) -> Result<(), &'static str> {
+        self.calls.lock().unwrap().push(call);
+        self.refusal.lock().unwrap().map_or(Ok(()), Err)
+    }
+}
+impl FirstRun for Steps {
+    fn select(self: Arc<Self>, mode: Mode) -> onboarding::Work {
+        let taken = self.take(match mode {
+            Mode::Hub => "hub",
+            Mode::Connect => "connect",
+        });
+        Box::pin(async move {
+            taken?;
+            match self.host.start(mode) {
+                Err(HUB_ALREADY_STARTED) => Ok(()),
+                started => started,
+            }
+        })
+    }
+    fn open_setup(self: Arc<Self>) -> onboarding::Work {
+        let taken = self.take("setup");
+        Box::pin(async move { taken })
+    }
+}
+
+fn bare_app() -> App<MockRuntime> {
     let mut context: Context<MockRuntime> = tauri::generate_context!(test = true);
     context.config_mut().identifier = "com.draftyak.tests.shell".into();
     let isolation = window_security::prepare_context(&mut context).unwrap();
     shell::configure(mock_builder(), isolation)
-        .manage(host())
         .build(context)
         .unwrap()
+}
+
+fn app_with_steps() -> (App<MockRuntime>, Arc<Steps>) {
+    let (app, host) = (bare_app(), host());
+    let steps = Arc::new(Steps {
+        host: host.clone(),
+        calls: Mutex::default(),
+        refusal: Mutex::default(),
+    });
+    app.manage(host);
+    app.manage(steps.clone() as Arc<dyn FirstRun>);
+    (app, steps)
+}
+
+fn app() -> App<MockRuntime> {
+    app_with_steps().0
 }
 
 fn invoke(
@@ -85,6 +133,7 @@ fn invoke(
 /// Everything the main window's page may ask.
 const COMMANDS: &[&str] = &[
     "review_open",
+    "shell_open_setup",
     "shell_retry",
     "shell_select_mode",
     "shell_state",
@@ -195,16 +244,12 @@ fn the_main_window_chooses_a_mode_and_sees_what_comes_of_it() {
 
 #[test]
 fn a_shell_without_a_host_answers_nothing() {
-    let mut context: Context<MockRuntime> = tauri::generate_context!();
-    context.config_mut().identifier = "com.draftyak.tests.shell".into();
-    let isolation = window_security::prepare_context(&mut context).unwrap();
-    let app = shell::configure(mock_builder(), isolation)
-        .build(context)
-        .unwrap();
+    let app = bare_app();
     let main = shell::open_main(app.handle()).unwrap();
     for &command in COMMANDS {
         assert!(ask(&main, command, arguments()).is_err(), "{command}");
     }
+    assert_eq!(app.webview_windows().len(), 1);
 }
 
 #[test]
@@ -706,7 +751,7 @@ fn quit_window_has_no_commands_on_its_own_pages() {
 
 #[test]
 fn main_label_does_not_authorize_a_different_local_document() {
-    let app = app();
+    let (app, steps) = app_with_steps();
     let url: Url = format!("{}/index.html", window_security::trusted_origin())
         .parse()
         .unwrap();
@@ -719,6 +764,25 @@ fn main_label_does_not_authorize_a_different_local_document() {
         let refused = invoke(&main, &origin, command, arguments());
         assert_eq!(refused, Err(json!("SHELL_FORBIDDEN")), "{command}");
     }
+    assert_eq!(steps.calls.lock().unwrap().len(), 0);
+}
+
+#[test]
+fn the_page_can_only_ask_for_the_setup_and_learns_the_state_or_a_fixed_code() {
+    let (app, steps) = app_with_steps();
+    let main = shell::open_main(app.handle()).unwrap();
+    let setup = || ask(&main, "shell_open_setup", json!({}));
+    let select = |mode: &str| ask(&main, "shell_select_mode", json!({"mode": mode}));
+    assert_eq!(setup(), Ok(untouched()));
+    select("hub").unwrap();
+    assert_eq!(setup().unwrap()["mode"], "hub");
+    assert_eq!(*steps.calls.lock().unwrap(), ["setup", "hub", "setup"]);
+
+    *steps.refusal.lock().unwrap() = Some("DYTEST_REFUSED");
+    let refused = Err(json!("DYTEST_REFUSED"));
+    assert_eq!(setup(), refused);
+    assert_eq!(select("connect"), refused);
+    assert_eq!(state(&main)["mode"], "hub");
 }
 
 #[test]

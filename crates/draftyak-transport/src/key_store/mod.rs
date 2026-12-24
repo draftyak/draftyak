@@ -27,6 +27,7 @@ mod paired;
 #[cfg(feature = "native-store")]
 mod platform;
 mod profile_scope;
+mod recovery_code;
 #[cfg(any(test, feature = "mock-store"))]
 pub mod testing;
 
@@ -34,6 +35,7 @@ pub use hub_rotation::{HubKeyRotation, RotationError};
 pub use master_key::{NativeHubMasterKey, NativeHubMasterKeyStore};
 pub use paired::{HubPairing, HubRecord, PairedHub, SigningError};
 pub use profile_scope::NativeProfileScope;
+pub use recovery_code::{KeptRecoveryCode, NativeRecoveryCodeStore, RecoveryCode, RecoveryStage};
 
 const SERVICE: &str = "com.draftyak.transport.device.v1";
 const MAX_RECORD_BYTES: usize = 2048;

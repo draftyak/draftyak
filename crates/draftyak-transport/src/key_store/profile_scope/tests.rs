@@ -409,3 +409,45 @@ fn hub_master_key_names_preserve_the_32nd_byte_and_reconstruct_stably() {
         first.backend_master_key_record_name()
     );
 }
+
+#[test]
+fn recovery_code_names_are_the_profiles_own_and_no_other_records() {
+    let default = NativeProfileScope::default_profile();
+    let named = NativeProfileScope::named_profile("default").expect("valid profile data");
+    assert_eq!(
+        [
+            default.backend_recovery_code_service_name(),
+            default.backend_recovery_code_record_name(),
+            named.backend_recovery_code_service_name(),
+            named.backend_recovery_code_record_name(),
+        ],
+        [
+            "com.draftyak.transport.recovery-code.v1.desktop-profile.default",
+            "desktop-profile-recovery-code-namespace-v1--default",
+            "com.draftyak.transport.recovery-code.v1.desktop-profile.named.default",
+            "desktop-profile-recovery-code-namespace-v1--named-default",
+        ]
+    );
+    let longest = "0123456789abcdefghijklmnopqrstuv";
+    let mut names = std::collections::HashSet::new();
+    for scope in [
+        default,
+        named,
+        NativeProfileScope::named_profile("a").expect("valid profile data"),
+        NativeProfileScope::named_profile(longest).expect("valid profile data"),
+        NativeProfileScope::named_profile(&longest[..31]).expect("valid profile data"),
+    ] {
+        for name in [
+            scope.backend_service_name(),
+            scope.backend_record_name(),
+            scope.backend_master_key_service_name(),
+            scope.backend_master_key_record_name(),
+            scope.backend_recovery_code_service_name(),
+            scope.backend_recovery_code_record_name(),
+        ] {
+            assert!(name.is_ascii() && name.len() <= 128);
+            assert!(names.insert(name.to_owned()));
+            assert!(!format!("{scope:?}").contains(name));
+        }
+    }
+}

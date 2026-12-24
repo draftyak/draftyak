@@ -1,7 +1,11 @@
 {
   "identifier": "main",
-  "description": "The bundled main document may read the shell's state, take the first choice of its mode, retry and ask native code to open what the owner answers in the approval window.",
+  "description": "The bundled main document may ask for what these permissions name. It decides nothing that needs the owner's PIN.",
   "local": true,
   "windows": ["main"],
-  "permissions": ["review", "shell-mode"]
+  "permissions": [
+    "review",
+    "setup",
+    "shell-mode"
+  ]
 }

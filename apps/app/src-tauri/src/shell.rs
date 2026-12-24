@@ -18,6 +18,7 @@ use crate::{
 
 mod panels;
 mod review;
+mod setup;
 
 pub use panels::{open_panel, open_trusted};
 
@@ -104,17 +105,15 @@ fn shell_retry<R: Runtime>(
     snapshot(window.app_handle())
 }
 
-/// Takes the first choice. The same one again changes nothing.
+/// Saves the first choice of where the hub is and starts it. The same one again changes nothing, and
+/// the other one needs the hub forgotten first.
 #[tauri::command]
-fn shell_select_mode<R: Runtime>(
+async fn shell_select_mode<R: Runtime>(
     window: WebviewWindow<R>,
-    host: State<'_, Arc<HubHost>>,
     mode: Mode,
 ) -> Result<ShellSnapshot, &'static str> {
     require_main(&window)?;
-    if host.state().mode != Some(mode) {
-        host.start(mode)?;
-    }
+    setup::first_run(&window)?.select(mode).await?;
     snapshot(window.app_handle())
 }
 
@@ -140,7 +139,8 @@ fn shell_watch<R: Runtime>(
     snapshot(window.app_handle())
 }
 
-/// Registers the main window's commands. They answer once the app manages its [`HubHost`].
+/// Registers the main window's commands. They answer once the app manages its [`HubHost`], and those
+/// of the first run once it manages its [`crate::onboarding::FirstRun`].
 pub fn configure<R: Runtime>(builder: Builder<R>, isolation: IsolationOrigin) -> Builder<R> {
     builder
         .manage(OpeningMain::default())
@@ -151,6 +151,7 @@ pub fn configure<R: Runtime>(builder: Builder<R>, isolation: IsolationOrigin) ->
             panels::panel_close,
             panels::panel_press,
             review::review_open,
+            setup::shell_open_setup,
             shell_retry,
             shell_select_mode,
             shell_state,

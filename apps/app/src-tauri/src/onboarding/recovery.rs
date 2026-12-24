@@ -1,0 +1,330 @@
+//! The recovery code. It is drawn before the hub's first start and goes along with every start
+//! until the hub can have an owner. The approval window shows it once the PIN is set, and it is
+//! deleted here as soon as its owner has typed two of its groups back.
+
+use std::{
+    fs,
+    hash::{BuildHasher, RandomState},
+    io,
+    path::PathBuf,
+    sync::Arc,
+};
+
+use draftyak_transport::key_store::{
+    NativeRecoveryCodeStore, RecoveryCode, RecoveryStage, StoreError,
+};
+use zeroize::Zeroizing;
+
+use super::{blocking, done::Done};
+use crate::approval::panel::{Block, Button, Form, Next, Panel, Press, Style, Tone, Work};
+
+/// What the hub makes from the code, as `mk.recovery` in the profile's folder.
+const HUB_FILE: &str = "mk.recovery";
+const HUB_FILE_BYTES: u64 = 94;
+const PROFILE_LOST: &str = "DESKTOP_PROFILE_UNAVAILABLE";
+const FOLDER_UNREADABLE: &str = "HUB_FOLDER_UNREADABLE";
+const GONE: &str = "This computer no longer holds the recovery code of your hub, so it can't show it. Without that code, nobody can open a backup of this hub.";
+
+/// Keeps the code in the profile's credential store. Every call can wait for the system.
+pub struct RecoveryKeeper {
+    store: Box<dyn Fn() -> Result<NativeRecoveryCodeStore, StoreError> + Send + Sync>,
+    folder: Box<dyn Fn() -> Option<PathBuf> + Send + Sync>,
+}
+
+impl RecoveryKeeper {
+    /// `folder` gives the profile's data folder for as long as this app holds it.
+    pub fn new(
+        store: impl Fn() -> Result<NativeRecoveryCodeStore, StoreError> + Send + Sync + 'static,
+        folder: impl Fn() -> Option<PathBuf> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            store: Box::new(store),
+            folder: Box::new(folder),
+        }
+    }
+
+    /// The code for the frame of one hub start. `hub_there` says whether the data folder holds a hub
+    /// already. After an error the hub must not start, because it takes a code only while it has no
+    /// owner.
+    pub fn code_for_start(
+        &self,
+        hub_there: bool,
+    ) -> Result<Option<Zeroizing<[u8; 20]>>, &'static str> {
+        let store = self.store()?;
+        let code = if hub_there {
+            match store.load() {
+                Ok(kept) if kept.stage == RecoveryStage::Offered => Some(kept.code),
+                // A damaged copy must not keep a hub from starting that took its code long ago. The
+                // setup still refuses an owner for a hub without one.
+                Ok(_) | Err(StoreError::Missing | StoreError::Corrupt) => None,
+                Err(error) => return Err(error.code()),
+            }
+        } else {
+            Some(store.offer().map_err(StoreError::code)?)
+        };
+        Ok(code.map(|code| Zeroizing::new(*code.bytes())))
+    }
+
+    /// Whether the credential store answers at all.
+    pub(super) fn reachable(&self) -> Result<(), &'static str> {
+        match self.store()?.load() {
+            Err(StoreError::Unavailable) => Err(StoreError::Unavailable.code()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether the hub holds a recovery code, without which it must not get an owner. If it holds
+    /// none, a code waits for its next start.
+    pub(super) fn ready_for_owner(&self) -> Result<bool, &'static str> {
+        if self.hub_has_code()? {
+            return Ok(true);
+        }
+        self.store()?.offer().map_err(StoreError::code)?;
+        Ok(false)
+    }
+
+    /// From here on the hub may have an owner, so no later start carries the code.
+    pub(super) fn settle(&self) -> Result<(), &'static str> {
+        self.store()?.settle().map_err(StoreError::code)
+    }
+
+    /// The code that the hub took and its owner hasn't confirmed yet, if there is one.
+    pub(super) fn waiting(&self) -> Result<Option<RecoveryCode>, &'static str> {
+        match self.store()?.load() {
+            Ok(kept) => Ok(self.hub_has_code()?.then_some(kept.code)),
+            Err(StoreError::Missing) => Ok(None),
+            Err(error) => Err(error.code()),
+        }
+    }
+
+    fn forget(&self) -> Result<(), &'static str> {
+        self.store()?.forget().map_err(StoreError::code)
+    }
+
+    fn store(&self) -> Result<NativeRecoveryCodeStore, &'static str> {
+        (self.store)().map_err(StoreError::code)
+    }
+
+    fn hub_has_code(&self) -> Result<bool, &'static str> {
+        let folder = (self.folder)().ok_or(PROFILE_LOST)?;
+        match fs::symlink_metadata(folder.join(HUB_FILE)) {
+            Ok(found) => Ok(found.file_type().is_file() && found.len() == HUB_FILE_BYTES),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(_) => Err(FOLDER_UNREADABLE),
+        }
+    }
+}
+
+const ASK: &str = "ask";
+const SHOW: &str = "show";
+const CHECK: &str = "check";
+const READ: &str = "read";
+const LATER: &str = "later";
+const TYPED: [&str; 2] = ["first", "second"];
+const GROUPS: [&str; 8] = [
+    "Group 1", "Group 2", "Group 3", "Group 4", "Group 5", "Group 6", "Group 7", "Group 8",
+];
+
+/// Shows the code and asks two groups back before it counts as written down. Closed early, it comes
+/// back with the same code.
+pub struct RecoveryPanel {
+    keeper: Arc<RecoveryKeeper>,
+    /// Or why it couldn't be read.
+    code: Result<RecoveryCode, &'static str>,
+    asking: bool,
+    /// The groups to type back.
+    question: [usize; 2],
+    notes: Vec<&'static str>,
+    problem: Option<String>,
+}
+
+/// What follows the PIN: the code, or the end with a word about why there is none to show.
+pub(super) async fn after_pin(
+    keeper: &Arc<RecoveryKeeper>,
+    mut notes: Vec<&'static str>,
+) -> Box<dyn Panel> {
+    match unconfirmed(keeper, notes.clone()).await {
+        Some(panel) => Box::new(panel),
+        None => {
+            notes.push(GONE);
+            Box::new(Done::new(notes))
+        }
+    }
+}
+
+pub(super) async fn unconfirmed(
+    keeper: &Arc<RecoveryKeeper>,
+    notes: Vec<&'static str>,
+) -> Option<RecoveryPanel> {
+    let code = read(keeper).await.transpose()?;
+    Some(RecoveryPanel {
+        keeper: keeper.clone(),
+        code,
+        asking: false,
+        question: question(),
+        notes,
+        problem: None,
+    })
+}
+
+async fn read(keeper: &Arc<RecoveryKeeper>) -> Result<Option<RecoveryCode>, &'static str> {
+    let keeper = keeper.clone();
+    blocking(move || keeper.waiting()).await
+}
+
+/// Two different groups, in the order they are read. They must say nothing about the code, so the
+/// hasher's own random keys pick them.
+fn question() -> [usize; 2] {
+    let random = RandomState::new().hash_one(());
+    let first = random % 8;
+    let second = (first + 1 + random / 8 % 7) % 8;
+    [first.min(second) as usize, first.max(second) as usize]
+}
+
+impl RecoveryPanel {
+    async fn confirm(&mut self, press: &Press) -> Next {
+        let Ok(code) = &self.code else {
+            return Next::Again;
+        };
+        let groups = code.groups();
+        let right = self.question.into_iter().zip(TYPED).all(|(group, name)| {
+            let typed = press.typed.get(name);
+            typed.is_some_and(|typed| typed.trim().eq_ignore_ascii_case(&groups[group]))
+        });
+        if !right {
+            self.problem = Some(
+                "That isn't what the code says. Look at your note, or show the code again.".into(),
+            );
+            return Next::Again;
+        }
+        let keeper = self.keeper.clone();
+        match blocking(move || keeper.forget()).await {
+            Ok(()) => self.end(),
+            Err(code) => {
+                self.problem = Some(format!(
+                    "Both groups are right, but this computer's password store didn't let go of its copy ({code}). Check that it is unlocked, then try again."
+                ));
+                Next::Again
+            }
+        }
+    }
+
+    async fn read_again(&mut self) -> Next {
+        match read(&self.keeper).await.transpose() {
+            Some(code) => {
+                self.code = code;
+                Next::Again
+            }
+            None => self.end(),
+        }
+    }
+
+    fn end(&mut self) -> Next {
+        Next::Open(Box::new(Done::new(std::mem::take(&mut self.notes))))
+    }
+}
+
+fn button(action: &'static str, label: &'static str, style: Style) -> Button {
+    Button {
+        action,
+        label,
+        style,
+        enabled: true,
+    }
+}
+
+fn text(text: impl Into<String>) -> Block {
+    Block::Text { text: text.into() }
+}
+
+impl Panel for RecoveryPanel {
+    fn form(&self) -> Form {
+        let notes = self.notes.iter().map(|note| Block::Notice {
+            tone: Tone::Info,
+            text: (*note).into(),
+        });
+        let later = button(LATER, "Later", Style::Plain);
+        let (title, blocks, buttons) = match &self.code {
+            Err(code) => (
+                "Your recovery code",
+                notes
+                    .chain([text(format!(
+                        "Your PIN is set. Your recovery code still waits for you, but this computer's password store didn't give it out ({code}). Check that the store is unlocked, then try again."
+                    ))])
+                    .collect(),
+                vec![button(READ, "Try again", Style::Main), later],
+            ),
+            Ok(code) if !self.asking => (
+                "Your recovery code",
+                notes
+                    .chain([
+                        text(
+                            "Write this code on paper and keep it in a safe place away from this computer. If this computer is lost or breaks, a backup of your hub opens only with this code.",
+                        ),
+                        Block::Code {
+                            label: "Recovery code",
+                            groups: code.groups().iter().map(|group| group.to_string()).collect(),
+                        },
+                        Block::Notice {
+                            tone: Tone::Warning,
+                            text: "Anyone who has this code and one of your backups can read your mail. Once you have confirmed it, DraftYak can't show it again.".into(),
+                        },
+                    ])
+                    .collect(),
+                vec![button(ASK, "I wrote it down", Style::Main), later],
+            ),
+            Ok(_) => {
+                let mut blocks = vec![text(
+                    "Type these two groups from your note, so that you know it is right.",
+                )];
+                let asked = self.question.into_iter().zip(TYPED);
+                blocks.extend(asked.map(|(group, name)| Block::Entry {
+                    name,
+                    label: GROUPS[group],
+                    hint: None,
+                    max: 4,
+                }));
+                (
+                    "Check your note",
+                    blocks,
+                    vec![
+                        button(CHECK, "Confirm", Style::Main),
+                        button(SHOW, "Show the code again", Style::Plain),
+                        later,
+                    ],
+                )
+            }
+        };
+        Form {
+            title,
+            blocks,
+            problem: self.problem.clone(),
+            buttons,
+            waiting: false,
+        }
+    }
+
+    fn press(&mut self, press: Press) -> Work<'_> {
+        Box::pin(async move {
+            self.problem = None;
+            match (press.action.as_str(), self.code.is_ok(), self.asking) {
+                (LATER, ..) => return Next::Close,
+                (READ, false, _) => return self.read_again().await,
+                (ASK, true, false) => {
+                    let last = self.question;
+                    while self.question == last {
+                        self.question = question();
+                    }
+                    self.asking = true;
+                }
+                (SHOW, true, true) => self.asking = false,
+                (CHECK, true, true) => return self.confirm(&press).await,
+                _ => {}
+            }
+            Next::Again
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

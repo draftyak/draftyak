@@ -7,6 +7,8 @@ use super::{SERVICE, StoreError};
 const RECORD_PREFIX: &str = "desktop-profile-identity-namespace-v1--";
 const HUB_MASTER_KEY_SERVICE: &str = "com.draftyak.transport.hub-master-key.v1";
 const HUB_MASTER_KEY_RECORD_PREFIX: &str = "desktop-profile-hub-master-key-namespace-v1--";
+const RECOVERY_CODE_SERVICE: &str = "com.draftyak.transport.recovery-code.v1";
+const RECOVERY_CODE_RECORD_PREFIX: &str = "desktop-profile-recovery-code-namespace-v1--";
 
 /// A canonical desktop profile selection in a namespace separate from legacy records.
 #[derive(Clone, Eq, PartialEq)]
@@ -15,6 +17,8 @@ pub struct NativeProfileScope {
     service_name: String,
     master_key_record_name: String,
     master_key_service_name: String,
+    recovery_code_record_name: String,
+    recovery_code_service_name: String,
 }
 
 impl NativeProfileScope {
@@ -24,6 +28,8 @@ impl NativeProfileScope {
             service_name: format!("{SERVICE}.desktop-profile.default"),
             master_key_record_name: format!("{HUB_MASTER_KEY_RECORD_PREFIX}default"),
             master_key_service_name: format!("{HUB_MASTER_KEY_SERVICE}.desktop-profile.default"),
+            recovery_code_record_name: format!("{RECOVERY_CODE_RECORD_PREFIX}default"),
+            recovery_code_service_name: format!("{RECOVERY_CODE_SERVICE}.desktop-profile.default"),
         }
     }
 
@@ -45,6 +51,10 @@ impl NativeProfileScope {
             master_key_service_name: format!(
                 "{HUB_MASTER_KEY_SERVICE}.desktop-profile.named.{name}"
             ),
+            recovery_code_record_name: format!("{RECOVERY_CODE_RECORD_PREFIX}named-{name}"),
+            recovery_code_service_name: format!(
+                "{RECOVERY_CODE_SERVICE}.desktop-profile.named.{name}"
+            ),
         })
     }
 
@@ -62,6 +72,14 @@ impl NativeProfileScope {
 
     pub(super) fn backend_master_key_service_name(&self) -> &str {
         &self.master_key_service_name
+    }
+
+    pub(super) fn backend_recovery_code_record_name(&self) -> &str {
+        &self.recovery_code_record_name
+    }
+
+    pub(super) fn backend_recovery_code_service_name(&self) -> &str {
+        &self.recovery_code_service_name
     }
 }
 
