@@ -380,7 +380,7 @@ describe("a proposal", () => {
 		const hub = start();
 		const unflagged = box.create(emailContent());
 		expect(() => propose(hub, unflagged)).toThrow(
-			expect.objectContaining({ code: "PROPOSAL_STALE" }),
+			expect.objectContaining({ code: "NATIVE_FLAGS_CHANGED" }),
 		);
 		const plugin = { kind: "plugin", id: newId() } as const;
 		expect(() => propose(hub, box.create(emailContent(), { author: plugin }))).toThrow(

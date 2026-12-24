@@ -9,7 +9,7 @@ import { renderLocalWallTime } from "@draftyak/protocol/schedule";
 import { signStatement } from "@draftyak/protocol/sign";
 import type { Schedule, ScheduleAt } from "@draftyak/protocol/snapshot";
 import { parseStatement } from "@draftyak/protocol/statements";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NativeRevision } from "../../src/drafts/revisions.ts";
 import type { NativeProposalProviderSet } from "../../src/outbox/proposal-providers.ts";
 import type { NativeProposalFacts, NativeProposalRecord } from "../../src/outbox/propose.ts";
@@ -425,6 +425,20 @@ describe("the same request again", () => {
 		const [first, second] = [ask(draft, schedule), ask(draft, schedule)];
 		expect(second).toEqual(first);
 		expect(unchanged(() => ask(draft, { ...schedule }))).toEqual(first);
+		expect(items(draft)).toHaveLength(1);
+	});
+	it("computes the flags once each time, and notices when they changed", async () => {
+		const draft = mail({ body: "DYTEST number 1414213562" });
+		const { facts, flags } = set.providers;
+		const counted = { facts, flags: vi.fn(flags) };
+		set = { ...set, providers: counted };
+		f.replaceTarget(counted);
+		const first = ask(draft);
+		expect(counted.flags).toHaveBeenCalledTimes(1);
+		expect(ask(draft)).toEqual(first);
+		expect(counted.flags).toHaveBeenCalledTimes(2);
+		await box.receive({ body: "Someone else's number is 1414213562" });
+		refusedAs(draft, "FLAGS_CHANGED");
 		expect(items(draft)).toHaveLength(1);
 	});
 	it("still gives it when a new request would come too late for the time", () => {
