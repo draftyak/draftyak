@@ -12,7 +12,12 @@ import {
 	type PluginRegistry,
 } from "../../../src/plugins/registry/index.ts";
 import { HubStore } from "../../../src/store/store.ts";
-import { bootstrap, closeFixture, fixture as nativeFixture } from "../../authz/native-fixture.ts";
+import {
+	bootstrap,
+	closeFixture,
+	type NativeFixture,
+	fixture as nativeFixture,
+} from "../../authz/native-fixture.ts";
 import { nativeBinding } from "../../store/helpers.ts";
 import {
 	type Bundle,
@@ -26,8 +31,12 @@ export async function fixture(
 	bootstrapped = true,
 	bundles: readonly Bundle[] = [bundle()],
 	extraMigrations: Readonly<Record<string, string>> = {},
+	/** Opens the hub with these and its own namespaces; one that has a device is bootstrapped. */
+	openNative: (
+		migrations: Readonly<Record<string, string>>,
+	) => Promise<NativeFixture> = nativeFixture,
 ): Promise<{
-	native: Awaited<ReturnType<typeof nativeFixture>>;
+	native: NativeFixture;
 	files: ReturnType<typeof installerFixture>;
 	bundles: readonly Bundle[];
 	clock: { failed: boolean };
@@ -43,10 +52,10 @@ export async function fixture(
 		pluginregistry: PLUGIN_REGISTRY_MIGRATIONS,
 		...extraMigrations,
 	};
-	const native = await nativeFixture(migrations),
+	const native = await openNative(migrations),
 		files = installerFixture(),
 		opened: PluginRegistry[] = [];
-	if (bootstrapped) await bootstrap(native);
+	if (bootstrapped && native.devices.length === 0) await bootstrap(native);
 	const clock = { failed: false };
 	let database = new WorkDatabase(native.store);
 	let events = new EventLog(database, () => {
