@@ -215,7 +215,8 @@ export function createNativeProposalProviders(
 			};
 		}
 		if (conversationId === null) return undefined;
-		const conversation = original.conversation.call(chats, tx, from.ref, conversationId);
+		const inThread = content.threadTs !== null;
+		const conversation = original.conversation.call(chats, tx, from.ref, conversationId, inThread);
 		if (conversation === undefined) return undefined;
 		const { newestInboundTs } = conversation;
 		const chat = chatFacts(conversation, content);
