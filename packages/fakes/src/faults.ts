@@ -110,8 +110,8 @@ function retryAfterValue(retryAfter: number | { readonly at: number }): string {
 // Throws a RangeError for a fault that couldn't run as scripted.
 function checkFault(fault: Fault): void {
 	const times = fault.times ?? 1;
-	if (!(times > 0 && (Number.isInteger(times) || times === Infinity))) {
-		throw new RangeError(`fault times must be a positive integer or Infinity: ${times}`);
+	if (!(times > 0 && (Number.isSafeInteger(times) || times === Infinity))) {
+		throw new RangeError(`fault times must be a positive safe integer or Infinity: ${times}`);
 	}
 	if (fault.kind === "rate-limit") retryAfterValue(fault.retryAfter);
 	if (fault.kind === "latency") checkDelay("latency ms", fault.ms);
