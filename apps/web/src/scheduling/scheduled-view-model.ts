@@ -76,7 +76,7 @@ export interface RenderedTime {
 	readonly invalid: boolean;
 }
 
-/** One instant in the owner's zone, or in UTC where the browser can't convert it. */
+/** One instant in the owner's zone, or in UTC in a browser without the time API. */
 export function displayTime(instant: number | null, ownerZone: string): RenderedTime {
 	if (instant === null) {
 		return {

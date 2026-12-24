@@ -82,6 +82,7 @@ function validScheduled(scheduled: ReviewWorkspaceProps["scheduled"], accountId:
 				scheduled.status === "loading" ||
 				scheduled.status === "unavailable") &&
 			(scheduled.stale === undefined || typeof scheduled.stale === "boolean") &&
+			(scheduled.newestOnly === undefined || typeof scheduled.newestOnly === "boolean") &&
 			(scheduled.onInspect === undefined || typeof scheduled.onInspect === "function") &&
 			validItems(scheduled.items, accountId)
 		);

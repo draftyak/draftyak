@@ -347,6 +347,21 @@ describe("a refused read", () => {
 		expect(await late).toBe("CLIENT_ABORTED");
 	});
 
+	it("ends when it is cancelled, even if the body stalls and ignores that", async () => {
+		const cancel = vi.fn(() => new Promise<void>(() => {}));
+		const stalled = (): Response =>
+			new Response(new ReadableStream({ cancel }), {
+				headers: { "content-type": "application/json" },
+			});
+		const abort = new AbortController();
+		const read = outcome(readers(stalled).readReview(id(1), abort.signal));
+		await settle();
+		expect(cancel).not.toHaveBeenCalled();
+		abort.abort();
+		expect(await read).toBe("CLIENT_ABORTED");
+		expect(cancel).toHaveBeenCalledTimes(1);
+	});
+
 	it("shows no review that the browser can't check", async () => {
 		vi.stubGlobal("crypto", {});
 		const h = readers(() => Response.json(email()));

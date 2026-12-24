@@ -1,14 +1,17 @@
 import type { SendReview } from "@draftyak/protocol/device-api";
 import type { OutboxItem, OutboxState } from "@draftyak/protocol/entities/outbox";
 
-/** waiting needs the owner, underWay was approved and can still go out, ended is over. */
-export type ProposalGroup = "waiting" | "underWay" | "ended";
+/**
+ * waiting needs the owner, scheduled goes out at a chosen time, underWay goes out now, ended is
+ * over. Only the state tells them apart: the hub gives every approved send its times.
+ */
+export type ProposalGroup = "waiting" | "scheduled" | "underWay" | "ended";
 
 const GROUPS: Readonly<Record<OutboxState, ProposalGroup>> = Object.freeze({
 	PENDING_APPROVAL: "waiting",
 	NEEDS_REAPPROVAL: "waiting",
 	APPROVED: "underWay",
-	SCHEDULED: "underWay",
+	SCHEDULED: "scheduled",
 	SENDING: "underWay",
 	RETRY_WAIT: "underWay",
 	UNKNOWN: "underWay",

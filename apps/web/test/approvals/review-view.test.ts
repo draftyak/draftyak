@@ -85,6 +85,24 @@ const region = (name: string): HTMLElement => screen.getByRole("region", { name 
 const button = (name: string): HTMLElement => screen.getByRole("button", { name });
 const alerts = (): (string | null)[] =>
 	screen.queryAllByRole("alert").map((alert) => alert.textContent);
+/** The alerts that are new on the page, which is what a screen reader announces. */
+function announcements(): () => (string | null)[] {
+	const heard: (string | null)[] = [];
+	const take = (records: readonly MutationRecord[]): void => {
+		for (const node of records.flatMap(({ addedNodes }) => [...addedNodes])) {
+			if (!(node instanceof Element)) continue;
+			const inside = [...node.querySelectorAll('[role="alert"]')];
+			for (const alert of node.matches('[role="alert"]') ? [node, ...inside] : inside)
+				heard.push(alert.textContent);
+		}
+	};
+	const observer = new MutationObserver(take);
+	observer.observe(document.body, { childList: true, subtree: true });
+	return () => {
+		take(observer.takeRecords());
+		return heard;
+	};
+}
 /** What the keyboard does to a focused native button. */
 function press(name: string): HTMLElement {
 	const target = button(name);
@@ -114,13 +132,7 @@ describe("ReviewView groups", () => {
 				.map((item) => item.state)
 				.sort();
 		expect(states("Pending approval queue")).toEqual(["NEEDS_REAPPROVAL", "PENDING_APPROVAL"]);
-		expect(states("On their way")).toEqual([
-			"APPROVED",
-			"RETRY_WAIT",
-			"SCHEDULED",
-			"SENDING",
-			"UNKNOWN",
-		]);
+		expect(states("On their way")).toEqual(["APPROVED", "RETRY_WAIT", "SENDING", "UNKNOWN"]);
 		expect(states("Ended proposals")).toEqual([
 			"CANCELLED",
 			"EXPIRED",
@@ -129,14 +141,13 @@ describe("ReviewView groups", () => {
 			"SENT",
 			"SUPERSEDED",
 		]);
-		expect(states("Scheduled sends")).toEqual([]);
+		expect(states("Scheduled sends")).toEqual(["SCHEDULED"]);
 		const labels = (name: string) =>
 			within(region(name))
 				.getAllByRole("listitem")
 				.map((entry) => entry.querySelector("strong")?.textContent);
 		expect(labels("On their way")).toEqual([
 			"Approved",
-			"Scheduled",
 			"Sending",
 			"Waiting to retry",
 			"Not known yet whether it was sent",
@@ -151,17 +162,14 @@ describe("ReviewView groups", () => {
 		]);
 	});
 
-	it("keeps a proposal with a time in the schedule until it has ended", async () => {
-		const time = { notBefore: NOT_BEFORE, deliverBy: NOT_BEFORE + 900_000 };
-		await shown([
-			proposal(3, { state: "SCHEDULED", ...time }),
-			proposal(2, { state: "SENT", ...time }),
-		]);
-		const schedule = within(region("Scheduled sends"));
-		expect(schedule.getByRole("rowheader", { name: id(3) })).toBeTruthy();
-		expect(schedule.queryByText(id(2))).toBeNull();
-		expect(within(region("Ended proposals")).getByText(id(2))).toBeTruthy();
-		expect(screen.queryByRole("region", { name: "On their way" })).toBeNull();
+	it("shows every approved send when the caller replaces the scheduled part", async () => {
+		const states = ["APPROVED", "SENDING", "RETRY_WAIT", "UNKNOWN"] as const;
+		const items = states.map((state, index) => proposal(9 - index, { state }));
+		for (const item of items) expect(item.notBefore).not.toBeNull();
+		await shown(items, { renderScheduled: () => createElement("p", null, "Own schedule") });
+		expect(screen.getByText("Own schedule")).toBeTruthy();
+		for (const item of items)
+			expect(within(region("On their way")).getByText(item.id)).toBeTruthy();
 	});
 
 	it("says that nothing waits and nothing ended", async () => {
@@ -270,6 +278,65 @@ describe("ReviewView loading, refreshing and failing", () => {
 		);
 	});
 
+	it("announces a failure once, however many events follow", async () => {
+		const heard = announcements();
+		const h = harness();
+		render(view(h));
+		await step();
+		const items = [proposal(1)];
+		await step(() => {
+			h.pages.next().resolve(page(items));
+			h.statuses.next().reject(new ApiClientError("NOT_FOUND"));
+		});
+		await answerReviews(h, items);
+		const failure = "The scheduling status couldn't be loaded.";
+		const alert = screen.getByRole("alert");
+		for (let event = 0; event < 3; event += 1) {
+			await refresh(h);
+			expect(screen.getByRole("alert")).toBe(alert);
+			await step(() => {
+				h.pages.next().resolve(page(items));
+				h.statuses.next().reject(new ApiClientError("NOT_FOUND"));
+			});
+			expect(screen.getByRole("alert")).toBe(alert);
+		}
+		expect(heard()).toEqual([failure]);
+		// The owner's own try is news again when it fails.
+		press("Try again");
+		await step();
+		await step(() => h.statuses.next().reject());
+		expect(heard()).toEqual([failure, failure]);
+	});
+
+	it("announces a failed first load once and stays with it until the owner tries again", async () => {
+		const heard = announcements();
+		const h = harness();
+		render(view(h));
+		await step();
+		await step(() => {
+			h.pages.next().reject();
+			h.statuses.next().resolve(RUNNING);
+		});
+		const failure = "Approval queue could not be loaded.";
+		for (let event = 0; event < 2; event += 1) {
+			await refresh(h);
+			expect(alerts()).toEqual([failure]);
+			expect(screen.getByText("Scheduled sends are unavailable.")).toBeTruthy();
+			await step(() => {
+				h.pages.next().reject();
+				h.statuses.next().resolve(RUNNING);
+			});
+		}
+		expect(heard()).toEqual([failure]);
+		// The owner's try joins the read that is already running.
+		await refresh(h);
+		press("Retry approval queue");
+		expect(screen.getByText("Loading approval queue.")).toBeTruthy();
+		expect(h.pages.open).toHaveLength(1);
+		await step(() => h.pages.next().reject());
+		expect(heard()).toEqual([failure, failure]);
+	});
+
 	it("shows the proposals without a scheduling status, says so and tries again", async () => {
 		const h = harness();
 		render(view(h));
@@ -304,6 +371,8 @@ describe("ReviewView loading, refreshing and failing", () => {
 		const unread =
 			"Only the newest proposals are loaded. Older ones can still be waiting or scheduled.";
 		expect(screen.getByText(unread)).toBeTruthy();
+		expect(screen.getByText("None of the newest proposals awaits approval")).toBeTruthy();
+		expect(screen.getByText("None of the newest proposals is scheduled.")).toBeTruthy();
 		const more = press("Show older proposals");
 		await step();
 		expect(button("Loading older proposals")).toBe(more);
@@ -317,6 +386,8 @@ describe("ReviewView loading, refreshing and failing", () => {
 		expect(alerts()).toEqual([]);
 		expect(within(region("Ended proposals")).getAllByRole("listitem")).toHaveLength(2);
 		expect(screen.queryByText(unread)).toBeNull();
+		expect(screen.getByText("No proposals awaiting approval")).toBeTruthy();
+		expect(screen.getByText("No scheduled sends for this account.")).toBeTruthy();
 		expect(screen.queryByRole("button")).toBeNull();
 		expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
 		expect(h.pages.keys).toEqual([
@@ -363,6 +434,53 @@ describe("ReviewView loading, refreshing and failing", () => {
 		expect(within(failed).getByLabelText("Proposal body").textContent).toBe("Body 1");
 		expect(document.activeElement).toBe(within(failed).getByRole("heading", { level: 3 }));
 		expect(h.reviews.keys).toEqual([id(2), id(1), id(1)]);
+	});
+
+	it("keeps a failed proposal and its button while an event reads it again", async () => {
+		const items = [proposal(1)];
+		const h = harness();
+		render(view(h));
+		await step();
+		await step(() => {
+			h.pages.next().resolve(page(items));
+			h.statuses.next().resolve(RUNNING);
+		});
+		await step(() => h.reviews.next().reject());
+		const retry = button("Try again");
+		retry.focus();
+		for (const answer of ["reject", "resolve"] as const) {
+			await refresh(h);
+			await step(() => {
+				h.pages.next().resolve(page(items));
+				h.statuses.next().resolve(RUNNING);
+			});
+			expect(h.reviews.open).toHaveLength(1);
+			expect(screen.getByText("The details couldn't be loaded.")).toBeTruthy();
+			expect(document.activeElement).toBe(retry);
+			await step(() => h.reviews.next()[answer](reviewOf(proposal(1))));
+		}
+		expect(screen.getByLabelText("Proposal body").textContent).toBe("Body 1");
+		expect(document.activeElement).toBe(
+			screen.getByRole("heading", { level: 3, name: "Draft revision 2" }),
+		);
+	});
+
+	it("keeps the focus while the owner is in another window", async () => {
+		const h = harness();
+		render(view(h));
+		await step();
+		await step(() => h.pages.next().resolve(page([proposal(1)])));
+		await step(() => h.reviews.next().reject());
+		const retry = button("Try again");
+		retry.focus();
+		// A window that goes to the background tells its focused element, which stays the active one.
+		fireEvent.focusOut(retry);
+		expect(document.activeElement).toBe(retry);
+		await step(() => h.controller.retryReview(id(1)));
+		expect(retry.isConnected).toBe(false);
+		expect(document.activeElement).toBe(
+			screen.getByRole("heading", { level: 3, name: "Draft revision 2" }),
+		);
 	});
 
 	it("leaves the focus where the owner moved it", async () => {

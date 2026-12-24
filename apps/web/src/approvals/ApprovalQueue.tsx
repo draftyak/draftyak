@@ -16,6 +16,8 @@ export interface ApprovalQueueProps {
 	readonly missing?: Readonly<Record<string, MissingReview>>;
 	readonly onRetryReview?: (outboxId: string) => void;
 	readonly ownerZone?: string;
+	/** Older proposals aren't loaded, so an empty queue isn't known to be empty. */
+	readonly newestOnly?: boolean;
 	/** Follows a proposal's element while it is on the page, and returns how to stop. */
 	readonly watch?: (outboxId: string, element: Element) => () => void;
 }
@@ -348,6 +350,7 @@ export function ApprovalQueue({
 	missing = {},
 	onRetryReview,
 	ownerZone = "UTC",
+	newestOnly = false,
 	watch,
 }: ApprovalQueueProps): ReactElement {
 	const heading = useId();
@@ -358,7 +361,11 @@ export function ApprovalQueue({
 		<section className="approval-queue" aria-labelledby={heading}>
 			<h2 id={heading}>Pending approval queue</h2>
 			{pending.length === 0 ? (
-				<p>No proposals awaiting approval</p>
+				<p>
+					{newestOnly
+						? "None of the newest proposals awaits approval"
+						: "No proposals awaiting approval"}
+				</p>
 			) : (
 				<>
 					<p>

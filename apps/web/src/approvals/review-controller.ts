@@ -77,6 +77,8 @@ interface Scope {
 	readonly abort: AbortController;
 	readonly details: Map<string, ReviewDetails>;
 	readonly reading: Set<string>;
+	/** Reviews that couldn't be shown and are due for a new read. The failure stays until it ends. */
+	readonly again: Set<string>;
 	readonly proposals: Progress;
 	readonly status: Progress;
 	items: readonly OutboxItem[] | null;
@@ -199,10 +201,9 @@ export function createReviewController({
 	function update(scope: Scope): void {
 		if (!isLive(scope)) return;
 		const { accountId, items, details, older, scheduling, proposals, status } = scope;
-		const loading = proposals.pending > 0 || !proposals.failed;
 		publish(
 			Object.freeze({
-				status: items !== null ? "ready" : loading ? "loading" : "error",
+				status: items !== null ? "ready" : proposals.failed ? "error" : "loading",
 				accountId,
 				items: items ?? NOTHING.items,
 				details: Object.freeze(Object.fromEntries(details)),
@@ -287,14 +288,20 @@ export function createReviewController({
 	}
 
 	function takeRows(scope: Scope, rows: Rows): void {
+		const former = new Map(scope.items?.map((item) => [item.id, item]));
 		scope.items = joinRows(scope.items, rows.items);
 		scope.nextBefore = rows.nextBefore;
 		if (scope.older !== "loading") scope.older = olderThan(rows);
 		const items = new Map(scope.items.map((item) => [item.id, item]));
 		for (const [id, details] of scope.details) {
 			const item = items.get(id);
-			if (details.status !== "ready" || item === undefined || !reviewMatches(item, details.review))
-				scope.details.delete(id);
+			const fits =
+				item !== undefined &&
+				(details.status === "ready"
+					? reviewMatches(item, details.review)
+					: item === former.get(id));
+			if (!fits) scope.details.delete(id);
+			else if (details.status !== "ready") scope.again.add(id);
 		}
 	}
 
@@ -375,7 +382,7 @@ export function createReviewController({
 			if (
 				proposalGroup(item) === "waiting" &&
 				onScreen.has(item.id) &&
-				!scope.details.has(item.id) &&
+				(!scope.details.has(item.id) || scope.again.has(item.id)) &&
 				!scope.reading.has(item.id)
 			)
 				void readDetails(scope, item);
@@ -385,6 +392,7 @@ export function createReviewController({
 	async function readDetails(scope: Scope, item: OutboxItem): Promise<void> {
 		openReviews += 1;
 		scope.reading.add(item.id);
+		scope.again.delete(item.id);
 		const outcome = await attempt(scope, undefined, async (signal) =>
 			freezeData(await readReview(item.id, signal)),
 		);
@@ -430,6 +438,7 @@ export function createReviewController({
 						abort: new AbortController(),
 						details: new Map(),
 						reading: new Set(),
+						again: new Set(),
 						proposals: { pending: 0, failed: false },
 						status: { pending: 0, failed: false },
 						items: null,
@@ -463,7 +472,12 @@ export function createReviewController({
 	function retry(): void {
 		const scope = current;
 		if (scope === null) return;
-		if (scope.proposals.failed && scope.proposals.pending === 0) void syncProposals(scope);
+		if (scope.proposals.failed) {
+			// Without any rows, the owner's new try is a first load again.
+			if (scope.items === null) scope.proposals.failed = false;
+			if (scope.proposals.pending === 0) void syncProposals(scope);
+			else update(scope);
+		}
 		if (scope.status.failed && scope.status.pending === 0 && isLive(scope))
 			void syncScheduling(scope);
 	}
