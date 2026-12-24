@@ -33,6 +33,8 @@ const secretOwner = (accountId: string): CredentialBinding => ({
 	kind: "provider-key",
 });
 const unavailable = (): CredentialError => new CredentialError();
+/** Google's client IDs start with the number of their Cloud project and a dash. */
+const projectNumber = (clientId = ""): string | undefined => /^([1-9][0-9]*)-/.exec(clientId)?.[1];
 
 export type GmailAccountClientOptions = Omit<GmailCredentialOptions, "clientFor">;
 
@@ -86,9 +88,18 @@ export class GmailAccountClients {
 		);
 	}
 
-	/** Whether the mailbox signed in with this client. */
-	uses(sql: SqlReader, accountId: string, clientId: string): boolean {
-		return sql.get<ClientRow>(SELECT, [id(accountId)])?.clientId === clientId;
+	/**
+	 * Whether a permission given to this client may be the one the mailbox's connection uses: `kept`
+	 * for its own client, undefined for a client of another Cloud project, and `unconfirmed` for
+	 * everything else. Google's permissions cover a whole project, and revoking one ends them all.
+	 */
+	sharing(sql: SqlReader, accountId: string, clientId: string): "kept" | "unconfirmed" | undefined {
+		const own = sql.get<ClientRow>(SELECT, [id(accountId)])?.clientId;
+		if (own === clientId) return "kept";
+		const [project, other] = [projectNumber(own), projectNumber(clientId)];
+		return project !== undefined && other !== undefined && project !== other
+			? undefined
+			: "unconfirmed";
 	}
 
 	/** Binds the mailbox to the client it just signed in with, in place of an earlier one. */
