@@ -111,12 +111,22 @@ async function install(item: PreparedRestore): Promise<void> {
 	refuse();
 }
 
+/** A restore whose database is in place. */
+export interface NativeBackupInstallation {
+	/**
+	 * False when a later step failed: making the database's new name durable, removing the stage or
+	 * giving the folder back. The folder can then still be locked; closeNativeBackupPreparation()
+	 * repeats what is left.
+	 */
+	readonly released: boolean;
+}
+
 /**
  * Makes the reset image its folder's hub database, with the backup's own recovery file beside it.
  * No key is returned: the recovery code opens that file. Resolves exactly when the database is in
- * place; closeNativeBackupPreparation() retries a release of the folder that failed after that.
+ * place, whatever fails after that.
  */
-export async function installNativeBackup(raw: unknown): Promise<void> {
+export async function installNativeBackup(raw: unknown): Promise<NativeBackupInstallation> {
 	let item: PreparedRestore | undefined;
 	let operation: Promise<void> | undefined;
 	try {
@@ -135,7 +145,8 @@ export async function installNativeBackup(raw: unknown): Promise<void> {
 	}
 	try {
 		await closeNativeBackupPreparation(raw);
+		return { released: true };
 	} catch {
-		// The hub is installed all the same.
+		return { released: false };
 	}
 }
