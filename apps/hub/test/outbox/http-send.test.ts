@@ -1319,7 +1319,7 @@ describe("native Slack send completion", () => {
 		],
 		[
 			"HTTP 429 with a wait",
-			json(refusal("other"), 429, { "retry-after": "30" }),
+			json(refusal("other"), 429, { "Retry-After": "30" }),
 			"FAILED",
 			rateLimited(30),
 		],
