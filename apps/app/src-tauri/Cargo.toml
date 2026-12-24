@@ -50,11 +50,15 @@ desktop-tests = ["dep:tauri", "dep:tauri-build", "tauri/test"]
 
 [dependencies]
 draftyak-native-profile-resource = { path = "../../../crates/draftyak-native-profile-resource" }
+draftyak-protocol = { path = "../../../crates/draftyak-protocol" }
 draftyak-transport = { path = "../../../crates/draftyak-transport", optional = true, default-features = false }
+idna = "=1.1.0"
+jiff = { version = "=0.2.38", default-features = false, features = ["std", "tzdb-bundle-always", "tz-system"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 tauri = { version = "=2.12.4", optional = true, default-features = false, features = ["isolation"] }
 tokio = { version = "=1.53.3", optional = true, default-features = false, features = ["rt", "sync", "time"] }
+url = "=2.5.9"
 zeroize = { version = "=1.9.1", default-features = false, features = ["alloc"] }
 
 [build-dependencies]

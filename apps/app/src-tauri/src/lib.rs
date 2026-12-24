@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod approval;
 #[cfg(any(feature = "desktop", test))]
 pub mod device_store;
 #[cfg(any(feature = "desktop", test))]

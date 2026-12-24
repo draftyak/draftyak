@@ -972,13 +972,17 @@ name = "draftyak-desktop"
 version = "0.0.0"
 dependencies = [
  "draftyak-native-profile-resource",
+ "draftyak-protocol",
  "draftyak-transport",
+ "idna",
+ "jiff",
  "rcgen",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tokio",
+ "url",
  "zeroize",
 ]
 
