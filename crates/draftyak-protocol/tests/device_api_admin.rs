@@ -722,6 +722,41 @@ fn device_subjects_widen_strictly_without_approve_and_grants_stay_within_the_sig
 }
 
 #[test]
+fn device_capability_requests_carry_the_wanted_set_in_canonical_order() {
+    let request = |capabilities: Value| json!({"kind":"security.device-capabilities","ids":[OTHER_ID],"capabilities":capabilities});
+    for mask in 0..32 {
+        assert_eq!(
+            api::check_schema("OperationRequest", &request(json!(set(mask)))),
+            mask != 0,
+            "{mask:05b}"
+        );
+    }
+    for refused in [
+        json!(["draft", "read"]),
+        json!(["read", "read"]),
+        json!(["read", "host:sms"]),
+        json!("read"),
+        Value::Null,
+    ] {
+        assert!(!api::check_schema("OperationRequest", &request(refused)));
+    }
+    let full = request(json!(["read", "draft"]));
+    for (field, value) in [
+        ("ids", json!([])),
+        ("current", json!(["read"])),
+        ("kind", json!("account.disconnect")),
+        ("kind", json!("tool.enable")),
+    ] {
+        let mut changed = full.clone();
+        changed[field] = value;
+        assert!(!api::check_schema("OperationRequest", &changed), "{field}");
+    }
+    let mut missing = full;
+    missing.as_object_mut().unwrap().remove("capabilities");
+    assert!(!api::check_schema("OperationRequest", &missing));
+}
+
+#[test]
 fn admin_statement_binds_op_kind_digest_and_identity_for_every_reviewable_kind() {
     let vectors = vectors();
     for kind in admin::ADMIN_REVIEW_KINDS {

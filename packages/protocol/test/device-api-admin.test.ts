@@ -279,6 +279,49 @@ describe("admin subjects", () => {
 	});
 });
 
+describe("the security.device-capabilities request", () => {
+	const request = { kind: "security.device-capabilities", ids: [SNAPSHOT_IDS.candidate] };
+	it("carries every set in canonical order, unchanged", () => {
+		for (const capabilities of sets) {
+			const parsed = api.OperationRequest.safeParse({ ...request, capabilities });
+			expect(parsed.success, `${capabilities}`).toBe(capabilities.length > 0);
+			if (parsed.success) expect(parsed.data).toEqual({ ...request, capabilities });
+		}
+		const reversed = [...capabilityOrder].reverse();
+		expect(api.OperationRequest.safeParse({ ...request, capabilities: reversed }).success).toBe(
+			false,
+		);
+	});
+	it("asks for the set that the review then shows", () => {
+		const subject = adminSubject("device");
+		const asked = api.OperationRequest.parse({
+			kind: request.kind,
+			ids: [subject.device],
+			capabilities: subject.capabilities,
+		});
+		const shown = api.OperationReview.parse(fixture(request.kind, subject).review);
+		if (asked.kind !== "security.device-capabilities" || shown.kind !== asked.kind)
+			throw Error("another kind");
+		expect(shown.subject).toMatchObject({
+			device: asked.ids[0],
+			capabilities: asked.capabilities,
+		});
+	});
+	it("needs the set, and no other kind takes one", () => {
+		expect(api.OperationRequest.safeParse(request).success).toBe(false);
+		const capabilities = ["read", "draft"];
+		for (const change of [{ current: ["read"] }, { ids: [] }, { capabilities: undefined }])
+			expect(
+				api.OperationRequest.safeParse({ ...request, capabilities, ...change }).success,
+				JSON.stringify(change),
+			).toBe(false);
+		for (const kind of ["account.disconnect", "tool.enable", "pair-confirm"])
+			expect(api.OperationRequest.safeParse({ ...request, kind, capabilities }).success, kind).toBe(
+				false,
+			);
+	});
+});
+
 describe("canGrant", () => {
 	it("matches every shared grant case", () => {
 		for (const grant of vectors.grants)

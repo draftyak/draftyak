@@ -171,6 +171,30 @@ export const AdminDeviceCapabilitiesSubject: z.ZodType<AdminDeviceCapabilitiesSu
 			"can't state these rules.",
 	});
 
+// The request carries the whole wanted set, which the hub can't know; the hub adds the held one
+// from its own record.
+export interface AdminDeviceCapabilitiesRequest {
+	readonly kind: "security.device-capabilities";
+	readonly ids: readonly [string];
+	readonly capabilities: readonly DeviceCapability[];
+}
+export const AdminDeviceCapabilitiesRequest: z.ZodObject<
+	{
+		kind: z.ZodLiteral<"security.device-capabilities">;
+		ids: z.ZodTuple<[typeof Ulid], null>;
+		capabilities: typeof DeviceCapabilities;
+	},
+	z.core.$strict
+> = z
+	.strictObject({
+		kind: z.literal("security.device-capabilities"),
+		ids: z.tuple([Ulid]),
+		capabilities: DeviceCapabilities,
+	})
+	.refine(({ capabilities }) => canonical(capabilities), {
+		message: "the wanted set in canonical order",
+	});
+
 // The signer holds admin and every capability the target will hold, so no grant exceeds it.
 export function canGrant(
 	held: readonly DeviceCapability[],

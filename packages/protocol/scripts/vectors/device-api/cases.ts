@@ -309,6 +309,10 @@ const requestIds: Readonly<Record<string, number>> = {
 	"ai.credential-connect": 1,
 	"ai.credential-disconnect": 1,
 };
+// The wanted value that a request carries beside its IDs, where the hub can't know it.
+const wantedValues: Readonly<Record<string, ObjectValue>> = {
+	"security.device-capabilities": { capabilities: ["read", "draft", "organize"] },
+};
 export function apiCases(): ApiCase[] {
 	const cases: ApiCase[] = [];
 	const add = (name: string, action: string, fields: ObjectValue, valid = false): void => {
@@ -484,10 +488,34 @@ export function apiCases(): ApiCase[] {
 		for (const length of [0, 1, 2])
 			schema(
 				"OperationRequest",
-				{ kind, ids: ids.slice(0, length) },
+				{ kind, ids: ids.slice(0, length), ...wantedValues[kind] },
 				length === count,
 				`${kind}-count-${length}`,
 			);
+	for (const [kind, value] of Object.entries(wantedValues)) {
+		const named = { kind, ids: ids.slice(0, requestIds[kind]) };
+		schema("OperationRequest", named, false, `${kind}-no-wanted-value`);
+		for (const [other, count] of Object.entries(requestIds))
+			if (other !== kind)
+				schema(
+					"OperationRequest",
+					{ kind: other, ids: ids.slice(0, count), ...wantedValues[other], ...value },
+					false,
+					`${other}-with-${Object.keys(value).join("-")}`,
+				);
+		schema(
+			"OperationRequest",
+			{ kind: "tool.enable", ids: [], ...value },
+			false,
+			`tool.enable-with-${Object.keys(value).join("-")}`,
+		);
+		add(
+			`new-operation-${kind}`,
+			"request",
+			{ route: "new-operation", value: { ...named, ...value } },
+			true,
+		);
+	}
 	schema("OperationRequest", { kind: "tool.enable", ids: [] }, true, "empty-admin-ids");
 	for (const kind of ["login", "consent", "agent-session", "unknown"])
 		schema("OperationRequest", { kind, ids: [id.op] }, false, `kind-${kind}`);

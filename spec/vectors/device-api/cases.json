@@ -4468,7 +4468,12 @@
       "schema": "OperationRequest",
       "value": {
         "kind": "security.device-capabilities",
-        "ids": []
+        "ids": [],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
       },
       "valid": false
     },
@@ -4480,6 +4485,11 @@
         "kind": "security.device-capabilities",
         "ids": [
           "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
         ]
       },
       "valid": true
@@ -4493,6 +4503,11 @@
         "ids": [
           "01JAZ3W3B6Q8M2V0G5T9K00000",
           "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
         ]
       },
       "valid": false
@@ -4636,6 +4651,203 @@
         ]
       },
       "valid": false
+    },
+    {
+      "id": "OperationRequest-security.device-capabilities-no-wanted-value",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-plugin.install-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "plugin.install",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-plugin.upgrade-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "plugin.upgrade",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.connect-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.connect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.disconnect-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.disconnect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.mode-full-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.mode-full",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-data.export-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-data.backup-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.backup",
+        "ids": [],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-ai.credential-connect-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "ai.credential-connect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-ai.credential-disconnect-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "ai.credential-disconnect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-tool.enable-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "tool.enable",
+        "ids": [],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "new-operation-security.device-capabilities",
+      "action": "request",
+      "route": "new-operation",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": true
     },
     {
       "id": "OperationRequest-empty-admin-ids",

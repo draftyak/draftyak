@@ -802,6 +802,36 @@ export function adminCases(): ApiCase[] {
 	] as const)
 		refuse(`account-${label}`, "email", subject);
 
+	// The wanted set in its request: every set in canonical order, and nothing the hub reads itself.
+	const wanted = {
+		kind: "security.device-capabilities",
+		ids: [id.candidate],
+		capabilities: ["read", "draft", "organize"],
+	};
+	for (const [label, change, valid] of [
+		["one", { capabilities: ["read"] }, true],
+		["every", { capabilities: capabilityOrder }, true],
+		["admin-only", { capabilities: ["admin"] }, true],
+		["empty", { capabilities: [] }, false],
+		["null", { capabilities: null }, false],
+		["string", { capabilities: "read" }, false],
+		["unordered", { capabilities: ["draft", "read"] }, false],
+		["duplicate", { capabilities: ["read", "read"] }, false],
+		["unknown", { capabilities: ["read", "owner"] }, false],
+		["host", { capabilities: ["host:sms"] }, false],
+		["upper-case", { capabilities: ["READ"] }, false],
+		["map-element", { capabilities: [{ read: null }, "draft"] }, false],
+		["bad-id", { ids: [id.candidate.toLowerCase()] }, false],
+		["current", { current: ["read"] }, false],
+		["name", { name: "Work laptop" }, false],
+	] as const)
+		schema(
+			`request-security.device-capabilities-${label}`,
+			"OperationRequest",
+			{ ...wanted, ...change },
+			valid,
+		);
+
 	// Device subjects: the grant rules, then each member.
 	for (const grant of grantSets) {
 		const subject = { ...device, current: grant.current, capabilities: grant.capabilities };

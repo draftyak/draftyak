@@ -64,9 +64,10 @@ scheduling summaries, code relay and hub-key delivery retain their own contracts
   and bootstrap-secret derivation are reused, not defined again here.
 - OperationRequest is `{kind,ids}` for a registered admin kind, or
   `{kind:'pair-confirm',ids:[candidate],preset}`. A kind in `ADMIN_REVIEW_KINDS`
-  names exactly the IDs its admin record needs (below); every other admin kind
-  takes at most 100 distinct ULIDs. The hub creates login, consent and session
-  records itself; devices cannot create those kinds.
+  names exactly the IDs its admin record needs, and beside them a wanted value
+  that the hub can't know (below); every other admin kind takes at most 100
+  distinct ULIDs. The hub creates login, consent and session records itself;
+  devices cannot create those kinds.
 - OperationCreated is `{id}`. SyncPause is `{paused:boolean}`. Accepted is
   `{kind,id}`, with the signed route's statement type and accepted record id.
 - Every PIN body holds 6–64 ASCII digits, with no final CR, LF or Unicode line
@@ -161,8 +162,11 @@ Its subject is the immutable pending record that `admin.v1` binds through
 request's IDs are `[registryId,to.versionId]` for both plugin kinds,
 `[account]` for the account kinds and `data.export`, `[device]` for
 `security.device-capabilities`, `[instance]` for the AI kinds and `[]` for
-`data.backup`. OperationRequest refuses any other count for these kinds, so the
-hub answers `INVALID_REQUEST`.
+`data.backup`. A `security.device-capabilities` request also carries
+`capabilities`, the whole set the device should hold, nonempty, unique and in
+read/draft/organize/approve/admin order; the hub reads the held set from its own
+record. OperationRequest refuses any other count, a missing wanted value and
+every other member for these kinds, so the hub answers `INVALID_REQUEST`.
 
 - Plugin kinds have the closed subject
   `{v:1,intent,registryId,pluginId,ownerUserId,epoch,from,to}`.

@@ -32851,6 +32851,245 @@
       "valid": false
     },
     {
+      "id": "admin-request-security.device-capabilities-one",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        ],
+        "capabilities": [
+          "read"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "admin-request-security.device-capabilities-every",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "admin-request-security.device-capabilities-admin-only",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        ],
+        "capabilities": [
+          "admin"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "admin-request-security.device-capabilities-empty",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        ],
+        "capabilities": []
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-security.device-capabilities-null",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        ],
+        "capabilities": null
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-security.device-capabilities-string",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        ],
+        "capabilities": "read"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-security.device-capabilities-unordered",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        ],
+        "capabilities": [
+          "draft",
+          "read"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-security.device-capabilities-duplicate",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        ],
+        "capabilities": [
+          "read",
+          "read"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-security.device-capabilities-unknown",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        ],
+        "capabilities": [
+          "read",
+          "owner"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-security.device-capabilities-host",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        ],
+        "capabilities": [
+          "host:sms"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-security.device-capabilities-upper-case",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        ],
+        "capabilities": [
+          "READ"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-security.device-capabilities-map-element",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        ],
+        "capabilities": [
+          {
+            "read": null
+          },
+          "draft"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-security.device-capabilities-bad-id",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01jaz3w3b6q8m2v0g5t9k4x7rm"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-security.device-capabilities-current",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ],
+        "current": [
+          "read"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-security.device-capabilities-name",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ],
+        "name": "Work laptop"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-subject-grant-cli-adds-organize",
       "action": "schema",
       "schema": "AdminDeviceCapabilitiesSubject",
