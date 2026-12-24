@@ -19,5 +19,5 @@ it("runs a synchronous child with a live signal", () => {
 	const { signal } = new AbortController();
 	const result = execSync(process.execPath, ["-e", 'process.stdout.write("fixture")'], { signal });
 	expect(result).toEqual({ code: 0, stdout: "fixture", stderr: "", timedOut: false });
-	expect(spawnSync).toHaveBeenCalledOnce();
+	expect(spawnSync).toHaveBeenCalledTimes(1);
 });
