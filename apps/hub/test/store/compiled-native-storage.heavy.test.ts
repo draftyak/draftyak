@@ -39,6 +39,10 @@ const assets = [
 		"store/migrations/core/0002_native_runtime_state.sql",
 	],
 	["identity/devices-migrations/0001_devices.sql", "devices-migrations/0001_devices.sql"],
+	[
+		"identity/devices-migrations/0002_device_listeners.sql",
+		"devices-migrations/0002_device_listeners.sql",
+	],
 	["jobs/jobs-migrations/0001_jobs.sql", "jobs-migrations/0001_jobs.sql"],
 	["events/events-migrations/0001_events.sql", "events-migrations/0001_events.sql"],
 	["drafts/migrations/0001_native_revisions.sql", "drafts/migrations/0001_native_revisions.sql"],
@@ -52,6 +56,7 @@ const assets = [
 		"credentials/migrations/0002_sealed_credentials.sql",
 	],
 	["outbox/migrations/0001_send_attempts.sql", "outbox/migrations/0001_send_attempts.sql"],
+	["outbox/migrations/0002_gmail_receipts.sql", "outbox/migrations/0002_gmail_receipts.sql"],
 	["accounts/migrations/0001_accounts.sql", "accounts/migrations/0001_accounts.sql"],
 	[
 		"plugins/registry/migrations/0001_registry.sql",
@@ -91,6 +96,7 @@ const assets = [
 		"identity/backup-challenge-migrations/0001_backup_challenges.sql",
 	],
 	["api/migrations/0001_owner_settings.sql", "api/migrations/0001_owner_settings.sql"],
+	["api/migrations/0002_scheduling_notice.sql", "api/migrations/0002_scheduling_notice.sql"],
 	[
 		"channels/gmail/connection/credential-migrations/0001_credentials.sql",
 		"credential-migrations/0001_credentials.sql",
@@ -281,7 +287,7 @@ function compiled(mode: "healthy" | "missing-asset" | "invalid-sql" | "refused-s
 			path.join(import.meta.dirname, "fixtures/compiled-native-storage-core2.mjs"),
 			path.join(stage, "fixture.mjs"),
 		);
-		expect(assets).toHaveLength(25);
+		expect(assets).toHaveLength(28);
 		for (const [source, built] of assets) {
 			const file = path.join(hub, "dist", built);
 			const original = path.join(hub, "src", source);
@@ -374,7 +380,7 @@ it("opens the built native storage export with delivered SQL, audit first and ba
 	compiled("healthy");
 });
 
-it("closes genuine compiled native storage when a delivered migration asset is missing", () => {
+it("creates no compiled native storage while a delivered migration asset is missing", () => {
 	compiled("missing-asset");
 });
 

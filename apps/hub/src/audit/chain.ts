@@ -269,22 +269,22 @@ export class AuditChain {
 		this.#count(db, head);
 		return head;
 	}
-	verify(db: SqlReader): void {
+	/** The error a failed check reports. Its scope then reuses nothing it read before. */
+	#refusal(db: SqlReader, error: unknown): Error {
+		this.#segments.delete(db);
+		if (this.#destroyed) return new Error("Audit is locked");
+		return error instanceof AuditVerificationError ? error : chainFailure();
+	}
+	#whole(db: SqlReader): void {
 		try {
 			const stamp = readStamp(db);
 			this.#verifyPages(db);
 			if (stamp && !sameReadStamp(stamp, readStamp(db))) throw chainFailure();
 		} catch (error) {
-			if (this.#destroyed) throw new Error("Audit is locked");
-			throw error instanceof AuditVerificationError ? error : chainFailure();
+			throw this.#refusal(db, error);
 		}
 	}
-	/**
-	 * Authenticates every row from fromSeq through the tag-checked head and the total count; rows
-	 * before fromSeq are left to verify. Calls on one live store reader reuse the rows it has
-	 * already authenticated in that scope, never another reader's or a scope after a commit.
-	 */
-	verifySegment(db: SqlReader, fromSeq: number): void {
+	#segment(db: SqlReader, fromSeq: number): void {
 		try {
 			const stamp = readStamp(db),
 				head = this.#head(db);
@@ -325,9 +325,31 @@ export class AuditChain {
 				});
 			}
 		} catch (error) {
-			this.#segments.delete(db);
-			if (this.#destroyed) throw new Error("Audit is locked");
-			throw error instanceof AuditVerificationError ? error : chainFailure();
+			throw this.#refusal(db, error);
+		}
+	}
+	verify(db: SqlReader): void {
+		this.#whole(db);
+	}
+	/**
+	 * Authenticates every row from fromSeq through the tag-checked head and the total count; rows
+	 * before fromSeq are left to verify. Calls on one live store reader reuse the rows it has
+	 * already authenticated in that scope, never another reader's or a scope after a commit.
+	 */
+	verifySegment(db: SqlReader, fromSeq: number): void {
+		this.#segment(db, fromSeq);
+	}
+	/**
+	 * Authenticates the whole chain, reading each row once per live store scope: later calls there
+	 * read only appended rows. The append-only triggers keep a scope from changing a row it has
+	 * read; another connection's commit, a schema change or a failed check ends the reuse.
+	 */
+	verifyScope(db: SqlReader): void {
+		try {
+			if (this.#head(db).audit_seq === 0) this.#whole(db);
+			else this.#segment(db, 1);
+		} catch (error) {
+			throw this.#refusal(db, error);
 		}
 	}
 	/** A page is released only after its pinned chain and final authenticated head verify. */

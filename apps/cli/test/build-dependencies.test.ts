@@ -34,7 +34,7 @@ const workspaceRoot = path.resolve(packageRoot, "../..");
 const temporary = realpathSync.native(os.tmpdir());
 const roots = new Map<string, { readonly dev: number; readonly ino: number }>();
 
-// Child builds (60 s) and runs (30 s) can outlast Vitest's 30 s default case timeout under load.
+// Child builds (60 s) and runs (30 s) can outlast the shared 30 s case timeout under load.
 vi.setConfig({ testTimeout: 180_000 });
 
 afterEach(() => {
@@ -273,7 +273,8 @@ function assertClosedImports(f: Fixture, staged: string): void {
 
 function expectRefused(f: Fixture): void {
 	const result = build(f);
-	expect(result.status).not.toBe(0);
+	expect(result.error).toBeUndefined();
+	expect(result.status, result.stderr).toBe(1);
 	expect(result.stderr).toContain("CLI build refused.");
 	expect(result.stdout + result.stderr).not.toMatch(/error TS\d+:/);
 	expect(existsSync(path.join(f.cli, "dist/main.mjs"))).toBe(false);
@@ -662,15 +663,12 @@ process.exitCode = exit;
 			windowsHide: true,
 		},
 	);
-	expect({
-		status: result.status,
-		stderr: result.stderr,
-		report: JSON.parse(result.stdout),
-	}).toEqual({
+	expect(result.error).toBeUndefined();
+	expect({ status: result.status, stderr: result.stderr }).toEqual({
 		status: 1,
 		stderr: "Command refused.\n",
-		report: { exit: 1, dependencyEvaluated: false },
 	});
+	expect(JSON.parse(result.stdout)).toEqual({ exit: 1, dependencyEvaluated: false });
 });
 
 it("bundles an explicit workspace JSON export without a runtime source or package lookup", () => {

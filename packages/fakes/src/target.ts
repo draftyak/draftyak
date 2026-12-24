@@ -1,7 +1,8 @@
 const targets = new WeakMap<Request, string>();
 
-// A scheme, the slashes after it and an authority, where WHATWG URL parsing finds them.
-const ORIGIN = /^[a-z][a-z\d+.-]*:[/\\]*[^/\\?#]*/i;
+// A scheme, the slashes after it and an authority, where WHATWG URL parsing finds them: it skips
+// control characters and spaces in front.
+const ORIGIN = /^[\0- ]*[a-z][a-z\d+.-]*:[/\\]*[^/\\?#]*/i;
 
 /**
  * What a URL string asks for, untouched: everything after its authority, fragment included, with

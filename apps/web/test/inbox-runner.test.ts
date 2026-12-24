@@ -19,7 +19,7 @@ class Child extends EventEmitter {
 	}
 }
 let child: Child | undefined;
-let finishServer: (() => void) | undefined;
+let finishServer: ((error?: Error) => void) | undefined;
 let running: Promise<unknown> | undefined;
 let originalArgv: string[];
 let originalExitCode: typeof process.exitCode;
@@ -128,6 +128,17 @@ it("reports cancellation during the final server cleanup", async () => {
 	finishServer?.();
 	await run;
 	expect(process.exitCode).toBe(1);
+});
+
+it("reports a preview close failure after the inbox child closes", async () => {
+	const closeError = new Error("DYTEST preview close failed");
+	const run = start();
+	await vi.waitFor(() => expect(child).toBeDefined());
+	expect(closeServer).not.toHaveBeenCalled();
+	child?.close(0);
+	await vi.waitFor(() => expect(closeServer).toHaveBeenCalledTimes(1));
+	finishServer?.(closeError);
+	await expect(run).rejects.toBe(closeError);
 });
 
 it("retains an async spawn error until close before closing the fixture server", async () => {

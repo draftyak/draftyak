@@ -55,6 +55,17 @@ describe("MailAttachments", () => {
 		expect(buttons()[0]?.disabled).toBe(true);
 	});
 
+	it("uses the singular size label only for a one-byte attachment", () => {
+		render(
+			createElement(MailAttachments, {
+				attachments: [attachment({ size: 0 }), attachment({ size: 1 }), attachment({ size: 7 })],
+			}),
+		);
+		expect(screen.getByText("text/plain · 0 bytes")).toBeTruthy();
+		expect(screen.getByText("text/plain · 1 byte")).toBeTruthy();
+		expect(screen.getByText("text/plain · 7 bytes")).toBeTruthy();
+	});
+
 	it("passes only the zero-based attachment index after an explicit user action", async () => {
 		const request = vi.fn<(index: number) => void>();
 		render(
@@ -126,6 +137,53 @@ describe("MailAttachments", () => {
 		chooseSort("original");
 		expect(labels()).toEqual(originalLabels);
 		expect(request.mock.calls).toEqual([[2], [3]]);
+	});
+
+	it("labels blank filenames and sorts them with unnamed attachments", async () => {
+		const request = vi.fn<(index: number) => void>();
+		const visibleFilename = " DYTEST-album.txt ";
+		const { container } = render(
+			createElement(MailAttachments, {
+				attachments: [
+					attachment({ filename: " \t\u00a0 " }),
+					attachment({ filename: visibleFilename }),
+					attachment({ filename: "" }),
+				],
+				requestDownload: request,
+			}),
+		);
+		const names = () => Array.from(container.querySelectorAll("bdi"), (name) => name.textContent);
+		expect(names()).toEqual(["Attachment 1", visibleFilename, "Attachment 3"]);
+
+		chooseSort("name");
+		expect(names()).toEqual([visibleFilename, "Attachment 1", "Attachment 3"]);
+		fireEvent.click(button(1));
+		await act(async () => {});
+		expect(request.mock.calls).toEqual([[0]]);
+	});
+
+	it("sorts numbered filenames naturally and keeps source order for equivalent numbers", async () => {
+		const request = vi.fn<(index: number) => void>();
+		render(
+			createElement(MailAttachments, {
+				attachments: [
+					attachment({ filename: "DYTEST-file10.txt" }),
+					attachment({ filename: "DYTEST-file2.txt" }),
+					attachment({ filename: "DYTEST-file02.txt" }),
+				],
+				requestDownload: request,
+			}),
+		);
+
+		chooseSort("name");
+		expect(buttons().map((element) => element.textContent)).toEqual([
+			"Download attachment 2",
+			"Download attachment 3",
+			"Download attachment 1",
+		]);
+		fireEvent.click(button(0));
+		await act(async () => {});
+		expect(request).toHaveBeenCalledExactlyOnceWith(1);
 	});
 
 	it("keeps downloads unavailable when the host supplies no download intent", () => {

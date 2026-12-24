@@ -9,6 +9,7 @@ import { AuditChain } from "../../src/audit/chain.ts";
 import { type CredentialBinding, CredentialVault } from "../../src/credentials/vault.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
+import type { NativeGmailSendReceiptData } from "../../src/outbox/gmail-receipt.ts";
 import {
 	resetSendTicketStorageForRestore,
 	type SendAttemptState,
@@ -255,6 +256,52 @@ function seed(f: Fixture, state: SendAttemptState): void {
 		for (const next of paths[state]) row = original.transition.call(f.storage, tx, row, next);
 	});
 }
+const gmailReceipt: NativeGmailSendReceiptData = {
+	message: {
+		kind: "email.message",
+		providerId: "DYTEST-restored-message",
+		threadId: "DYTEST-restored-thread",
+		internalDate: 1_800_000_000_000,
+		labelIds: ["SENT"],
+	},
+	messageIdHeader: "<restored@example.invalid>",
+	bytesRead: 512,
+};
+function seedGmail(f: Fixture, sent: boolean): StoredAttempt {
+	return f.store.write((tx) => {
+		const accountId = newId(f.time.wall),
+			reference = f.vault.createInTransaction(
+				tx,
+				{ ownerKind: "account", ownerId: accountId, kind: "gmail-oauth" },
+				{
+					kind: "gmail-oauth",
+					accessToken: `DYTEST-${randomBytes(20).toString("hex")}`,
+					refreshToken: `DYTEST-${randomBytes(20).toString("hex")}`,
+					expiresAt: f.time.wall + 3_600_000,
+				},
+			),
+			ticket = original.insert.call(f.storage, tx, {
+				...f.make(),
+				accountId,
+				credentialReference: reference,
+				credentialKind: "gmail-oauth",
+				url: "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart",
+			});
+		let row = original.find.call(f.storage, tx, "ticket_id", ticket.id);
+		if (!row) throw new Error("Missing Gmail storage DATA record");
+		for (const next of paths.SENDING) row = original.transition.call(f.storage, tx, row, next);
+		return sent
+			? f.storage.completeGmailSendInTransaction(tx, row, gmailReceipt)
+			: original.transition.call(f.storage, tx, row, "UNKNOWN");
+	});
+}
+function receipts(db: SqlReader) {
+	return db
+		.all<{ attempt_id: string; receipt: Uint8Array }>(
+			"SELECT attempt_id,receipt FROM main.native_gmail_send_receipts ORDER BY attempt_id",
+		)
+		.map((row) => ({ ...row, receipt: Buffer.from(row.receipt).toString("utf8") }));
+}
 function rows(db: SqlReader): StoredAttempt[] {
 	return db.all<StoredAttempt>("SELECT * FROM main.native_send_attempts ORDER BY id");
 }
@@ -372,6 +419,53 @@ describe("restored send-ticket storage DATA restriction", () => {
 			expect(f.store.write((tx) => resetSendTicketStorageForRestore(f.storage, tx))).toBe(0);
 			expect(f.store.read(fingerprint)).toBe(once);
 		}));
+
+	it("keeps a sent Gmail attempt and its receipt while reducing a live attempt", () =>
+		owned(async () => {
+			const f = await fixture();
+			seed(f, "ISSUED");
+			const sent = seedGmail(f, true),
+				saved = f.store.read(receipts);
+			expect(saved).toEqual([{ attempt_id: sent.id, receipt: canonicalize(gmailReceipt) }]);
+			expect(f.store.write((tx) => resetSendTicketStorageForRestore(f.storage, tx))).toBe(1);
+			expect(f.store.read((db) => original.find.call(f.storage, db, "id", sent.id))).toEqual(sent);
+			expect(f.store.read(receipts)).toEqual(saved);
+			expect(f.store.read((db) => f.storage.gmailReceipt(db, sent))).toEqual(gmailReceipt);
+			verify(f);
+		}));
+
+	for (const [damage, sent, stored] of [
+		["changed", true, { ...gmailReceipt, messageIdHeader: "<changed@example.invalid>" }],
+		["missing", true, undefined],
+		["forged", false, gmailReceipt],
+	] as const) {
+		it(`refuses a ${damage} Gmail receipt and rolls back earlier reductions`, () =>
+			owned(async () => {
+				const f = await fixture();
+				seed(f, "ISSUED");
+				f.time.wall += 1;
+				const gmail = seedGmail(f, sent),
+					damaged = stored ? [{ attempt_id: gmail.id, receipt: canonicalize(stored) }] : [];
+				f.store.write((tx) => {
+					tx.run("DELETE FROM main.native_gmail_send_receipts WHERE attempt_id=?", [gmail.id]);
+					for (const row of damaged)
+						tx.run("INSERT INTO main.native_gmail_send_receipts(attempt_id,receipt) VALUES(?,?)", [
+							row.attempt_id,
+							Buffer.from(row.receipt),
+						]);
+				});
+				expect(f.store.read(receipts)).toEqual(damaged);
+				const before = f.store.read(fingerprint);
+				f.time.reads = 0;
+				expect(() =>
+					f.store.write((tx) => resetSendTicketStorageForRestore(f.storage, tx)),
+				).toThrowError("Send ticket unavailable");
+				expect(f.time.reads).toBe(1);
+				expect(f.store.read(fingerprint)).toBe(before);
+				expect(f.store.read(receipts)).toEqual(damaged);
+				f.store.read((db) => f.audit.verify(db));
+			}));
+	}
 
 	it("refuses an empty corrupt ID before reducing later valid rows", () =>
 		owned(async () => {

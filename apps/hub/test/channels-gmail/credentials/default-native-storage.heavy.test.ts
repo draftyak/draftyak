@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
+	existsSync,
 	lstatSync,
 	mkdirSync,
 	mkdtempSync,
@@ -76,6 +77,7 @@ const sqlAssets = [
 	"store/migrations/core/0001_identity.sql",
 	"store/migrations/core/0002_native_runtime_state.sql",
 	"devices-migrations/0001_devices.sql",
+	"devices-migrations/0002_device_listeners.sql",
 	"jobs-migrations/0001_jobs.sql",
 	"events-migrations/0001_events.sql",
 	"drafts/migrations/0001_native_revisions.sql",
@@ -83,6 +85,7 @@ const sqlAssets = [
 	"credentials/migrations/0001_credentials.sql",
 	"credentials/migrations/0002_sealed_credentials.sql",
 	"outbox/migrations/0001_send_attempts.sql",
+	"outbox/migrations/0002_gmail_receipts.sql",
 	"accounts/migrations/0001_accounts.sql",
 	"plugins/registry/migrations/0001_registry.sql",
 	"plugins/registry/migrations/0002_candidates.sql",
@@ -95,6 +98,7 @@ const sqlAssets = [
 	"identity/backup-migrations/0001_backup_operations.sql",
 	"identity/backup-challenge-migrations/0001_backup_challenges.sql",
 	"api/migrations/0001_owner_settings.sql",
+	"api/migrations/0002_scheduling_notice.sql",
 	"credential-migrations/0001_credentials.sql",
 	"poll-journal-migrations/0001_poll_journal.sql",
 ] as const;
@@ -247,16 +251,19 @@ function inspect(f: Fixture, store: Store) {
 			)?.n;
 			expect(count).toBe(
 				namespace === "core" ||
+					namespace === "devices" ||
 					namespace === "credentials" ||
 					namespace === "revisions" ||
-					namespace === "pluginregistry"
+					namespace === "tickets" ||
+					namespace === "pluginregistry" ||
+					namespace === "ownersettings"
 					? 2
 					: 1,
 			);
 			return [namespace, count] as const;
 		});
 		expect(migrations).toHaveLength(21);
-		expect(migrations.reduce((sum, [, n]) => sum + (n ?? 0), 0)).toBe(25);
+		expect(migrations.reduce((sum, [, n]) => sum + (n ?? 0), 0)).toBe(28);
 		expect(sql.get("SELECT count(*) AS n FROM gmail_credentials")).toEqual({ n: 0 });
 		expect(sql.get("SELECT count(*) AS n FROM gmail_poll_journal")).toEqual({ n: 0 });
 		expect(sql.get("SELECT count(*) AS n FROM credentials")).toEqual({ n: 0 });
@@ -388,22 +395,18 @@ describe("Gmail schema through the built default native storage factory", {
 		});
 	});
 
-	it("refuses a missing owned built Gmail SQL asset and genuinely closes the failed factory store", async () => {
+	it("refuses a missing owned built Gmail SQL asset before any store opens", async () => {
 		await fixture(async (f) => {
 			const { gmailAsset, gmailBytes, gmailMode } = f.built;
 			const originalClose = f.root.HubStore.prototype.close;
-			const failed: Store[] = [];
-			let returned: Store | undefined,
-				failure: unknown,
-				originalCloseReturned = 0;
+			const closed: Store[] = [];
+			let returned: Store | undefined, failure: unknown;
 			let removed = false;
 			try {
 				f.root.HubStore.prototype.close = function (this: Store) {
 					f.stores.add(this);
-					failed.push(this);
-					const result = Reflect.apply(originalClose, this, []);
-					originalCloseReturned++;
-					return result;
+					closed.push(this);
+					return Reflect.apply(originalClose, this, []);
 				};
 				unlinkSync(gmailAsset);
 				removed = true;
@@ -428,14 +431,12 @@ describe("Gmail schema through the built default native storage factory", {
 			// All observations/assertions happen after exact asset and prototype restoration.
 			expect(readFileSync(gmailAsset)).toEqual(gmailBytes);
 			expect(f.root.HubStore.prototype.close).toBe(originalClose);
-			expect(
-				failure,
-				"Default factory must refuse its missing delivered Gmail migration",
-			).toMatchObject({ code: "ENOENT", path: gmailAsset });
-			expect(failed).toHaveLength(1);
-			expect(originalCloseReturned).toBe(1);
-			expect(() => failed[0]?.read(() => undefined)).toThrow(/Database is unavailable/);
-			const repaired = await f.root.openNativeStorage(f.options);
+			expect(failure, "Default factory must refuse its missing delivered Gmail migration").toEqual(
+				new Error("Hub schema files are missing or unreadable"),
+			);
+			expect(closed).toEqual([]);
+			expect(existsSync(f.filename)).toBe(false);
+			const repaired = await f.root.openNativeStorage({ ...f.options, create: true });
 			f.stores.add(repaired);
 			const snapshot = inspect(f, repaired);
 			expect({ seq: snapshot.genesis?.audit_seq, head: snapshot.genesis?.audit_head }).toEqual({

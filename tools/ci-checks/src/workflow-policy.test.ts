@@ -37,6 +37,92 @@ const workflow = (on: string[], steps = checkout, permissions = ["contents: read
 const pr = ["pull_request:"];
 const run = (expression: string): string[] => ["- run: |", `    echo "\${{ ${expression} }}"`];
 
+const cratesSelected = "contains(fromJSON(needs.changes.outputs.areas), 'rust:crates')";
+
+describe.each([
+	["as they are", ""],
+	[
+		"with another step between them",
+		`      - name: Fetch the locked crates\n        if: ${cratesSelected}\n        run: cargo fetch --locked --manifest-path crates/Cargo.toml\n`,
+	],
+])("the Rust steps of the full job %s", (_, between) => {
+	const file = ".github/workflows/ci.yml";
+	const source = (): string =>
+		read(file)
+			.replaceAll("\r\n", "\n")
+			.replace("      - name: Rust checks ", (name) => between + name);
+	const refusal = "must preserve full command and its execution controls: ";
+	const downloadRefused = `${refusal}name="cargo-deny-`;
+	const checksRefused = `${refusal}DRAFTYAK_CARGO_DENY=`;
+	const orWorkflows = " || contains(fromJSON(needs.changes.outputs.areas), 'workflows')";
+	const downloadIf = `        if: ${cratesSelected}${orWorkflows}\n`;
+	const checksIf = `        if: ${cratesSelected}\n`;
+	const step = (name: string): string => {
+		const job = ciJobSource(source(), "full");
+		const start = job.indexOf(`      - name: ${name}`);
+		const end = job.indexOf("\n      - ", start);
+		if (start < 0 || end < 0) throw new Error(`missing full step: ${name}`);
+		return job.slice(start, end + 1);
+	};
+	// Other steps may stand between the two, so each edit stays inside its own step.
+	const stepChange = (name: string, edit: (text: string) => string): string => {
+		const before = step(name);
+		return ciJobChange(source(), "full", before, edit(before));
+	};
+
+	it("accepts the cargo-deny download and the checks", () => {
+		expect(checkWorkflow(file, source(), toolchain)).toEqual([]);
+	});
+
+	it.each([
+		["another version", "DENY_VERSION: ", "DENY_VERSION: 1"],
+		["another checksum", "DENY_SHA256: ", "DENY_SHA256: 0"],
+		["an unchecked checksum", " --check --strict", ""],
+		["an ignored mismatch", "--check --strict", "--check --strict || true"],
+		["an http address", 'url="https:', 'url="http:'],
+		["http allowed", "--proto '=https'", "--proto '=http,https'"],
+		["no condition", downloadIf, ""],
+		["no run on workflow changes", orWorkflows, ""],
+		["an ignored failure", downloadIf, `${downloadIf}        continue-on-error: true\n`],
+	])("refuses a cargo-deny download with %s", (_, before, after) => {
+		const changed = stepChange("cargo-deny ", (text) => text.replace(before, after));
+		expect(checkWorkflow(file, changed, toolchain).join("\n")).toContain(downloadRefused);
+	});
+
+	it.each([
+		["another profile", "--profile rust", "--profile docs"],
+		[
+			"whatever cargo-deny is on PATH",
+			'DRAFTYAK_CARGO_DENY="$RUNNER_TEMP/cargo-deny/cargo-deny" ',
+			"",
+		],
+		["no condition", checksIf, ""],
+		["a condition that never holds", checksIf, "        if: false\n"],
+		["an ignored failure", checksIf, `${checksIf}        continue-on-error: true\n`],
+	])("refuses Rust checks with %s", (_, before, after) => {
+		const changed = stepChange("Rust checks ", (text) => text.replace(before, after));
+		expect(checkWorkflow(file, changed, toolchain).join("\n")).toContain(checksRefused);
+	});
+
+	it.each([
+		["a missing download", "cargo-deny ", 0, downloadRefused],
+		["a second download", "cargo-deny ", 2, downloadRefused],
+		["missing checks", "Rust checks ", 0, checksRefused],
+		["the checks twice", "Rust checks ", 2, checksRefused],
+	])("refuses %s", (_, name, copies, problem) => {
+		const changed = stepChange(name, (text) => text.repeat(copies));
+		expect(checkWorkflow(file, changed, toolchain).join("\n")).toContain(problem);
+	});
+
+	it("refuses the checks before the download", () => {
+		const download = step("cargo-deny ");
+		const checks = step("Rust checks ");
+		const without = ciJobChange(source(), "full", download, "");
+		const changed = ciJobChange(without, "full", checks, checks + download);
+		expect(checkWorkflow(file, changed, toolchain).join("\n")).toContain(checksRefused);
+	});
+});
+
 describe("the native receipt execution contract", () => {
 	const file = ".github/workflows/native-store.yml";
 	const source = (): string => read(file).replaceAll("\r\n", "\n");
@@ -170,7 +256,7 @@ jobs:
       - name: Validate metadata
         run: pnpm --filter @draftyak/launch-checks --fail-if-no-match metadata
       - name: Validate issue drafts and labels
-        run: pnpm --filter @draftyak/launch-checks --fail-if-no-match issues
+        run: pnpm --filter @draftyak/launch-checks --fail-if-no-match run issues
       - name: Synchronize approved labels
         id: sync-approved-labels
         env:
@@ -1305,9 +1391,10 @@ describe("workflow policy", () => {
 			],
 			[
 				"issues omitted",
-				"run: pnpm --filter @draftyak/launch-checks --fail-if-no-match issues",
+				"run: pnpm --filter @draftyak/launch-checks --fail-if-no-match run issues",
 				"run: echo validated",
 			],
+			["issues without run", "--fail-if-no-match run issues", "--fail-if-no-match issues"],
 			["metadata masked", "--fail-if-no-match metadata", "--fail-if-no-match metadata || true"],
 			[
 				"wrong CLI",

@@ -5,6 +5,7 @@ import { canonicalize } from "@draftyak/protocol/jcs";
 import {
 	encodePairingPayload,
 	type PairingClaim,
+	type PairingPayload,
 	type PairingRefusalCode,
 	type PairingResult,
 	pairingSas,
@@ -19,6 +20,7 @@ import { AuthzError } from "../authz/errors.ts";
 import {
 	type NativeDevicePeer,
 	type NativePeerEndpoint,
+	nativeListenerEndpoints,
 	nativePeerEkm,
 	nativePeerEndpoint,
 	nativePeerSpki,
@@ -32,9 +34,15 @@ import {
 	type SqlReader,
 	type SqlTransaction,
 } from "../store/store.ts";
+import { hostPort, listenersFor } from "./device-pairing/addresses.ts";
+import { deviceListeners } from "./device-pairing/listener-record.ts";
 import type { CandidateEvidence, CandidateRecord, DeviceGrant, DeviceRegistry } from "./devices.ts";
-import { DevicePairingRefusal, type VerifiedCandidate } from "./devices-pairing.ts";
-import type { PinProof, PinService } from "./pin.ts";
+import {
+	claimNamesWindow,
+	DevicePairingRefusal,
+	type VerifiedCandidate,
+} from "./devices-pairing.ts";
+import { PinError, type PinProof, type PinService } from "./pin.ts";
 
 /** Existing wire DATA only; the retained owner never returns a candidate proof or SAS. */
 export interface NativePairingWindows {
@@ -51,6 +59,9 @@ export interface NativePairingWindowsHandle {
 }
 
 const WINDOW_MS = 300_000;
+const MAX_FAILED_CLAIMS = 3;
+// How long the owner can compare a recorded device's code before it needs a new pairing.
+const RECEIPT_MS = 300_000;
 const MAX_RECEIPTS = 256;
 const wall = Date.now;
 const mono = performance.now.bind(performance);
@@ -67,6 +78,17 @@ const pairRefused = (code: PairingRefusalCode): never => {
 	throw error;
 };
 
+const isRefusal = (error: unknown): boolean =>
+	typeof error === "object" && error !== null && !types.isProxy(error) && refusals.has(error);
+/** An opener learns its own PIN or authority refusal, rebuilt without its origin. */
+function openRefusal(error: unknown): AuthzError | PinError {
+	if (!types.isProxy(error)) {
+		if (error instanceof PinError) return new PinError(error.code);
+		if (error instanceof AuthzError) return new AuthzError(error.code);
+	}
+	return new AuthzError("UNAVAILABLE");
+}
+
 interface Runtime {
 	assertAdmission: typeof import("../lifecycle/session.ts").assertHubSessionAdmission;
 	assertKey: HubStore["assertMasterKey"];
@@ -78,6 +100,7 @@ interface Runtime {
 	assertGrant: Authorizer["assertCurrentGrant"];
 	state: DeviceRegistry["state"];
 	facts: DeviceRegistry["facts"];
+	waiting: DeviceRegistry["waiting"];
 	assertStore: DeviceRegistry["assertStore"];
 	assertIdentity: DeviceRegistry["assertIdentity"];
 	record: DeviceRegistry["recordCandidate"];
@@ -87,6 +110,7 @@ interface Runtime {
 	spki: typeof import("../authz/native-peer.ts").nativePeerSpki;
 	ekm: typeof import("../authz/native-peer.ts").nativePeerEkm;
 	endpoint: typeof import("../authz/native-peer.ts").nativePeerEndpoint;
+	listening: typeof import("../authz/native-peer.ts").nativeListenerEndpoints;
 	newId: typeof import("../kernel/ids.ts").newId;
 }
 
@@ -105,6 +129,7 @@ async function loadRuntime(): Promise<Runtime> {
 		assertGrant: hub.Authorizer.prototype.assertCurrentGrant,
 		state: hub.DeviceRegistry.prototype.state,
 		facts: hub.DeviceRegistry.prototype.facts,
+		waiting: hub.DeviceRegistry.prototype.waiting,
 		assertStore: hub.DeviceRegistry.prototype.assertStore,
 		assertIdentity: hub.DeviceRegistry.prototype.assertIdentity,
 		record: hub.DeviceRegistry.prototype.recordCandidate,
@@ -114,6 +139,7 @@ async function loadRuntime(): Promise<Runtime> {
 		spki: nativePeerSpki,
 		ekm: nativePeerEkm,
 		endpoint: nativePeerEndpoint,
+		listening: nativeListenerEndpoints,
 		newId,
 	};
 }
@@ -147,6 +173,8 @@ interface WindowFrame {
 	readonly opener: NativeDevicePeer;
 	readonly principal: PrincipalSnapshot;
 	readonly endpoint: NativePeerEndpoint;
+	/** The listeners that this window's code leads a device to. */
+	readonly listeners: ReadonlySet<string>;
 	readonly started: number;
 	readonly created: number;
 	readonly expires: number;
@@ -154,6 +182,7 @@ interface WindowFrame {
 	secret?: Buffer;
 	id?: string;
 	pending?: Pending;
+	expiry?: ReturnType<typeof setTimeout>;
 	claimed: boolean;
 	closed: boolean;
 	attempts: number;
@@ -163,7 +192,7 @@ interface Receipt {
 	readonly epoch: number;
 	readonly owner: string;
 	readonly sas: string;
-	readonly expires: number;
+	readonly at: { readonly wall: number; readonly mono: number };
 }
 interface CandidateProof {
 	readonly owner: PairingWindows;
@@ -216,6 +245,13 @@ function samePrincipal(a: PrincipalSnapshot, b: DeviceGrant): boolean {
 }
 function sameEndpoint(a: NativePeerEndpoint, b: NativePeerEndpoint): boolean {
 	return a.address === b.address && a.port === b.port && a.hid === b.hid;
+}
+function pairingCodeOf(payload: PairingPayload): string {
+	try {
+		return encodePairingPayload(payload);
+	} catch {
+		throw new AuthzError("WINDOW_UNAVAILABLE");
+	}
 }
 function time(): { wall: number; mono: number } {
 	const current = { wall: wall(), mono: mono() };
@@ -372,6 +408,21 @@ class PairingWindows {
 		b.runtime.assertGrant.call(b.authorizer, db, grant);
 		return grant;
 	}
+	/** Where a code can lead: the advertised addresses, or the opener's own until an admin sets them. */
+	#reachable(
+		db: SqlReader,
+		b: Bindings,
+		opener: NativePeerEndpoint,
+	): { readonly addr: string[]; readonly listeners: ReadonlySet<string> } {
+		const { binds, advertised } = deviceListeners(db, b.runtime.state.call(b.devices, db)),
+			own = hostPort(opener.address, opener.port),
+			live = b.runtime.listening(b.devices),
+			chosen = advertised ? binds.map((bind) => hostPort(bind.address, bind.port)) : [own],
+			open = chosen.filter((listener) => live.includes(listener)),
+			addr = (advertised ?? [own]).filter((address) => listenersFor(address, open).length > 0);
+		if (addr.length === 0) throw new AuthzError("WINDOW_UNAVAILABLE");
+		return { addr, listeners: new Set(addr.flatMap((address) => listenersFor(address, open))) };
+	}
 	#discardPin(proof: PinProof): void {
 		const b = this.#bindings ?? unavailable();
 		b.runtime.discardPin.call(b.pins, proof);
@@ -383,6 +434,7 @@ class PairingWindows {
 	}
 	#eraseFrame(frame: WindowFrame): void {
 		frame.closed = true;
+		clearTimeout(frame.expiry);
 		wipe(frame.secret);
 		wipe(frame.pid);
 		wipe(frame.pending?.nh);
@@ -401,7 +453,7 @@ class PairingWindows {
 			frame: WindowFrame | undefined,
 			published = false;
 		let result: PairingWindow | undefined,
-			failed = false,
+			refusal: AuthzError | PinError | undefined,
 			cleanupFailed = false;
 		try {
 			const before = this.#read((db) => principal(this.#approve(db, peer)));
@@ -429,11 +481,13 @@ class PairingWindows {
 				const current = this.#approve(tx, peer, before);
 				const endpoint = b.runtime.endpoint(b.devices, peer);
 				if (endpoint.hid !== b.identity.hid) return unavailable();
+				const { addr, listeners } = this.#reachable(tx, b, endpoint);
 				const at = time();
 				frame = {
 					opener: peer,
 					principal: principal(current),
 					endpoint,
+					listeners,
 					started: at.mono,
 					created: at.wall,
 					expires: at.wall + WINDOW_MS,
@@ -445,9 +499,9 @@ class PairingWindows {
 				frame.pid = randomBytes(16);
 				frame.secret = randomBytes(16);
 				frame.id = frame.pid.toString("base64url");
-				const pairingCode = encodePairingPayload({
+				const pairingCode = pairingCodeOf({
 					hid: endpoint.hid,
-					addr: [endpoint.address + ":" + endpoint.port],
+					addr,
 					pid: frame.id,
 					sec: frame.secret.toString("base64url"),
 					exp: frame.expires,
@@ -461,16 +515,17 @@ class PairingWindows {
 			this.#live();
 			const ready = frame ?? unavailable();
 			this.#read((db) => this.#approve(db, peer, ready.principal));
+			for (const id of this.#receipts.keys()) this.#receipt(id);
+			if (this.#receipts.size >= MAX_RECEIPTS) return unavailable();
 			if (this.#window) this.#eraseFrame(this.#window);
 			this.#window = ready;
-			const at = time();
-			for (const [id, receipt] of this.#receipts)
-				if (receipt.expires <= at.wall) this.#receipts.delete(id);
-			if (this.#receipts.size >= MAX_RECEIPTS) return unavailable();
+			// The clocks decide when a window closes; this only drops its secrets once it has.
+			ready.expiry = setTimeout(() => this.#eraseFrame(ready), WINDOW_MS);
+			ready.expiry.unref();
 			published = true;
 			result = opened;
-		} catch {
-			failed = true;
+		} catch (error) {
+			refusal = openRefusal(error);
 		} finally {
 			this.#openingWindow = false;
 			if (!published && frame)
@@ -499,7 +554,8 @@ class PairingWindows {
 					}
 			}
 		}
-		if (failed || cleanupFailed) return unavailable();
+		if (cleanupFailed) return unavailable();
+		if (refusal) throw refusal;
 		return result ?? unavailable();
 	}
 	#current(db: SqlReader, frame: WindowFrame, candidatePeer?: NativeDevicePeer): Bindings {
@@ -520,27 +576,47 @@ class PairingWindows {
 		this.#approve(db, frame.opener, frame.principal);
 		if (!sameEndpoint(frame.endpoint, b.runtime.endpoint(b.devices, frame.opener)))
 			return unavailable();
-		if (
-			candidatePeer &&
-			!sameEndpoint(frame.endpoint, b.runtime.endpoint(b.devices, candidatePeer))
-		)
-			return unavailable();
+		if (candidatePeer) this.#sameListener(b, frame, candidatePeer);
 		return b;
+	}
+	#sameListener(b: Bindings, frame: WindowFrame, peer: NativeDevicePeer): void {
+		const { address, port, hid } = b.runtime.endpoint(b.devices, peer);
+		if (hid !== frame.endpoint.hid || !frame.listeners.has(hostPort(address, port))) unavailable();
+	}
+	#failedClaim(frame: WindowFrame): void {
+		frame.attempts++;
+		if (frame.attempts >= MAX_FAILED_CLAIMS) this.#eraseFrame(frame);
+	}
+	#chargeInvalidClaim(body: unknown): void {
+		const frame = this.#window;
+		if (!frame?.id || frame.claimed || !claimNamesWindow(body, frame.id)) return;
+		try {
+			this.#read((db) => this.#current(db, frame));
+		} catch {
+			this.#eraseFrame(frame);
+			return;
+		}
+		this.#failedClaim(frame);
 	}
 	#claim(peer: NativeDevicePeer, body: Uint8Array): PairingResult {
 		let claim: PairingClaim;
 		try {
 			claim = readPairingClaim(body);
 		} catch {
+			this.#chargeInvalidClaim(body);
 			return pairRefused("PAIR_CLAIM_INVALID");
 		}
 		const frame = this.#window;
 		if (!frame || frame.claimed || frame.pending || claim.pid !== frame.id)
 			return pairRefused("PAIR_WINDOW_CLOSED");
+		// A failure of the claimant or its connection counts once; one of the window ends it.
+		let claimant = false;
 		try {
 			return this.#write((tx) => {
-				const b = this.#current(tx, frame, peer);
-				if (!frame.secret || frame.attempts >= 3) return pairRefused("PAIR_WINDOW_CLOSED");
+				const b = this.#current(tx, frame);
+				if (!frame.secret) return pairRefused("PAIR_WINDOW_CLOSED");
+				claimant = true;
+				this.#sameListener(b, frame, peer);
 				const spki = b.runtime.spki(b.devices, peer),
 					ekm = b.runtime.ekm(b.devices, peer, frame.pid as Buffer);
 				try {
@@ -549,17 +625,15 @@ class PairingWindows {
 						{ pid: frame.id as string, role: "device", sec: frame.secret.toString("base64url") },
 						{ ekm, clientSpkiSha256: spki },
 					);
-					if (code) {
-						frame.attempts++;
-						if (frame.attempts >= 3) this.#eraseFrame(frame);
-						return pairRefused(code);
-					}
+					if (code) return pairRefused(code);
 				} finally {
 					wipe(ekm);
 				}
+				claimant = false;
 				const nh = randomBytes(16),
 					answer = Object.freeze({
-						deviceId: b.runtime.newId(),
+						deviceId:
+							b.runtime.waiting.call(b.devices, tx, spki, claim.signingKey) ?? b.runtime.newId(),
 						epoch: frame.principal.epoch,
 						nh: nh.toString("base64url"),
 					});
@@ -570,14 +644,9 @@ class PairingWindows {
 				return answer;
 			});
 		} catch (error) {
-			if (
-				typeof error === "object" &&
-				error !== null &&
-				!types.isProxy(error) &&
-				refusals.has(error)
-			)
-				throw error;
-			this.#eraseFrame(frame);
+			if (claimant) this.#failedClaim(frame);
+			if (isRefusal(error)) throw error;
+			if (!claimant) this.#eraseFrame(frame);
 			return pairRefused("PAIR_WINDOW_CLOSED");
 		}
 	}
@@ -637,10 +706,12 @@ class PairingWindows {
 					epoch: recorded.epoch,
 					owner: frame.principal.owner,
 					sas,
-					expires: frame.expires,
+					at: Object.freeze(time()),
 				});
 				return recorded;
 			});
+			// A device that paired again has a new code; its earlier one no longer counts.
+			this.#receipts.delete(candidate.deviceId);
 			this.#read((db) => {
 				const b = this.#current(db, frame, peer),
 					stored = b.runtime.facts.call(b.devices, db, candidate.deviceId);
@@ -659,18 +730,29 @@ class PairingWindows {
 			this.#receipts.set(receipt.candidate, receipt);
 			return candidate;
 		} catch (error) {
-			if (
-				typeof error === "object" &&
-				error !== null &&
-				!types.isProxy(error) &&
-				refusals.has(error)
-			)
-				throw error;
+			if (isRefusal(error)) throw error;
 			return pairRefused("PAIR_WINDOW_CLOSED");
 		} finally {
 			wipe(pending.nh);
 			this.#eraseFrame(frame);
 		}
+	}
+	#receipt(candidate: string): Receipt | undefined {
+		const receipt = this.#receipts.get(candidate),
+			now = time();
+		if (
+			receipt &&
+			now.wall >= receipt.at.wall &&
+			now.wall - receipt.at.wall < RECEIPT_MS &&
+			now.mono - receipt.at.mono < RECEIPT_MS
+		)
+			return receipt;
+		this.#receipts.delete(candidate);
+		return undefined;
+	}
+	sas(candidate: string): string | undefined {
+		this.#live();
+		return this.#receipt(candidate)?.sas;
 	}
 	consume(registry: DeviceRegistry, tx: SqlTransaction, record: CandidateProof): CandidateEvidence {
 		const b = this.#live();
@@ -761,6 +843,14 @@ export function takePostBootstrapPairingCandidate(
 	if (!record) return undefined;
 	proofs.delete(proof);
 	return record.owner.consume(registry, tx, record);
+}
+
+/**
+ * The comparison code of a device recorded through a window, for the approver's review and nothing
+ * else. It reads memory only, so a review can ask for it inside a transaction.
+ */
+export function nativePairingSas(session: HubSession): (candidateId: string) => string | undefined {
+	return (candidateId) => owners.get(session)?.sas(candidateId);
 }
 
 /** Internal original-Session construction only; no service parts, endpoint or verifier option. */
