@@ -146,6 +146,26 @@ describe("what another conversation holds", () => {
 		for (const other of [`x${address}`, `${address}.org`, address.replace("doe", "roe")])
 			expect(held(`Ask ${other}`), other).toBe(false);
 	});
+	it("includes a card or account number, however its groups of four are written", () => {
+		say("Card 4000 0012 3456 7899, account DE89 3704 0044 0532 0130 00");
+		for (const mine of [
+			"4000001234567899",
+			"4000-0012-3456-7899",
+			"Pay 4000 0012 3456 7899 today",
+			"DE89370400440532013000",
+			"DE89 3704 0044 0532 0130 00",
+		])
+			expect(held(mine), mine).toBe(true);
+		say("Card 5000001234567899");
+		expect(held("5000 0012 3456 7899")).toBe(true);
+		for (const other of ["4000 0012 3456 7898", "4000 0012", "0012 3456 7899 0000", "DE89 3704"])
+			expect(held(other), other).toBe(false);
+	});
+	it("doesn't take a phone number, years or a table's short numbers for one long number", () => {
+		const text = "Call +1 555 123 4567 or 1800 1234 5678. 2021 2022 2023 2024 2025, 10 200 3000";
+		say(text);
+		expect(held(text)).toBe(false);
+	});
 	it("is found through the index alone", () => {
 		const empty = new Database(":memory:");
 		try {

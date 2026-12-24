@@ -43,11 +43,31 @@ const listed = (tokens: readonly string[]): string => `\n${tokens.join("\n")}\n`
 const listOf = (token: string): string =>
 	`#${Number.parseInt(digest(token).slice(0, 8), 16) % MAX_ROWS}`;
 
-/** Each address, without its case and the punctuation around it, and each number of 6 or more digits. */
+// Card and account numbers are often written in groups of four digits.
+const GROUPED =
+	/(?<!\p{Nd})(?:\p{Nd}{1,3}[\p{Zs}-])?\p{Nd}{4}(?:[\p{Zs}-]\p{Nd}{4}){2,}(?:[\p{Zs}-]\p{Nd}{1,3})?(?!\p{Nd})/gu;
+const YEARS = /^(?:(?:19|20)\d\d)+$/;
+/** What such a row says as one number, and what each four groups in it say. */
+function groupedNumbers(text: string): readonly string[] {
+	return (text.match(GROUPED) ?? [])
+		.flatMap((row) => {
+			const groups = row.split(/\P{Nd}/u);
+			const fours = groups.filter((group) => [...group].length === 4);
+			const cards = fours.slice(3).map((_, index) => fours.slice(index, index + 4).join(""));
+			return [groups.join(""), ...cards];
+		})
+		.filter((digits) => [...digits].length >= 13 && !YEARS.test(digits));
+}
+
+/**
+ * Each address, without its case and the punctuation around it, each number of 6 or more digits,
+ * and each longer one that is written in groups of four.
+ */
 function tokensOf(text: string): readonly string[] {
 	const visible = visibleText(text);
 	const found = [
 		...[...crossThreadTokens(visible)].filter((token) => !token.includes("@")),
+		...groupedNumbers(visible),
 		...addressesIn(visible).map(({ plain }) => (normalizeAddress(plain) ?? plain).toLowerCase()),
 	];
 	return [
