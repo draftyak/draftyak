@@ -51,9 +51,17 @@ export interface NativePairingWindows {
 	reveal(peer: NativeDevicePeer, body: Uint8Array): CandidateRecord;
 }
 
+/**
+ * Runs in the transaction that opens a recovery's window: uses up that one window or refuses, and
+ * returns whether the recovery may still have it.
+ */
+export type RecoveryWindowGrant = (tx: SqlTransaction) => (db: SqlReader) => boolean;
+
 /** Internal original-Session lifetime seam; not a package-root construction API. */
 export interface NativePairingWindowsHandle {
 	get(): Promise<NativePairingWindows>;
+	/** For the hub's recovery only; the windows that devices reach have no such call. */
+	openForRecovery(grant: RecoveryWindowGrant): Promise<PairingWindow>;
 	beginClose(): void;
 	close(): Promise<void>;
 }
@@ -169,10 +177,15 @@ interface Pending {
 	readonly answer: PairingResult;
 	readonly nh: Buffer;
 }
+interface WindowHolder {
+	readonly owner: string;
+	readonly epoch: number;
+	readonly hid: string;
+	/** Refuses once the approver, or the recovery, may no longer have its window. */
+	assertHolds(db: SqlReader): void;
+}
 interface WindowFrame {
-	readonly opener: NativeDevicePeer;
-	readonly principal: PrincipalSnapshot;
-	readonly endpoint: NativePeerEndpoint;
+	readonly holder: WindowHolder;
 	/** The listeners that this window's code leads a device to. */
 	readonly listeners: ReadonlySet<string>;
 	readonly started: number;
@@ -287,6 +300,10 @@ class PairingWindows {
 		this.#key = key;
 		this.handle = Object.freeze({
 			get: () => this.get(),
+			openForRecovery: async (grant: RecoveryWindowGrant) => {
+				await this.get();
+				return this.#track(async () => this.#openForRecovery(grant));
+			},
 			beginClose: () => this.beginClose(),
 			close: () => this.close(),
 		});
@@ -408,18 +425,24 @@ class PairingWindows {
 		b.runtime.assertGrant.call(b.authorizer, db, grant);
 		return grant;
 	}
-	/** Where a code can lead: the advertised addresses, or the opener's own until an admin sets them. */
+	/**
+	 * Where a code can lead: the advertised addresses, or the opener's own until an admin sets them.
+	 * A recovery has no opener; its own address is the hub's loopback one, which no admin added.
+	 */
 	#reachable(
 		db: SqlReader,
 		b: Bindings,
-		opener: NativePeerEndpoint,
+		opener?: NativePeerEndpoint,
 	): { readonly addr: string[]; readonly listeners: ReadonlySet<string> } {
 		const { binds, advertised } = deviceListeners(db, b.runtime.state.call(b.devices, db)),
-			own = hostPort(opener.address, opener.port),
+			added = binds.map((bind) => hostPort(bind.address, bind.port)),
 			live = b.runtime.listening(b.devices),
-			chosen = advertised ? binds.map((bind) => hostPort(bind.address, bind.port)) : [own],
+			own = opener
+				? [hostPort(opener.address, opener.port)]
+				: live.filter((listener) => !added.includes(listener)),
+			chosen = advertised ? added : own,
 			open = chosen.filter((listener) => live.includes(listener)),
-			addr = (advertised ?? [own]).filter((address) => listenersFor(address, open).length > 0);
+			addr = (advertised ?? own).filter((address) => listenersFor(address, open).length > 0);
 		if (addr.length === 0) throw new AuthzError("WINDOW_UNAVAILABLE");
 		return { addr, listeners: new Set(addr.flatMap((address) => listenersFor(address, open))) };
 	}
@@ -441,6 +464,79 @@ class PairingWindows {
 		frame.pending = undefined;
 		if (this.#window === frame) this.#window = undefined;
 		this.#frames.delete(frame);
+	}
+	#frame(holder: WindowHolder, listeners: ReadonlySet<string>): WindowFrame {
+		const at = time();
+		const frame: WindowFrame = {
+			holder,
+			listeners,
+			started: at.mono,
+			created: at.wall,
+			expires: at.wall + WINDOW_MS,
+			claimed: false,
+			closed: false,
+			attempts: 0,
+		};
+		this.#frames.add(frame);
+		frame.pid = randomBytes(16);
+		frame.secret = randomBytes(16);
+		frame.id = frame.pid.toString("base64url");
+		return frame;
+	}
+	#code({ holder, id, secret, expires }: WindowFrame, addr: string[], name: string): string {
+		if (!id || !secret) return unavailable();
+		return pairingCodeOf({
+			hid: holder.hid,
+			addr,
+			pid: id,
+			sec: secret.toString("base64url"),
+			exp: expires,
+			name,
+			role: "device",
+		});
+	}
+	#assertReceiptRoom(): void {
+		for (const id of this.#receipts.keys()) this.#receipt(id);
+		if (this.#receipts.size >= MAX_RECEIPTS) unavailable();
+	}
+	#publish(frame: WindowFrame): void {
+		if (this.#window) this.#eraseFrame(this.#window);
+		this.#window = frame;
+		// The clocks decide when a window closes; this only drops its secrets once it has.
+		frame.expiry = setTimeout(() => this.#eraseFrame(frame), WINDOW_MS);
+		frame.expiry.unref();
+	}
+	/** No approver is left to open this window or to hold it, so the recovery does both. */
+	#openForRecovery(grant: RecoveryWindowGrant): PairingWindow {
+		const b = this.#live();
+		this.#assertReceiptRoom();
+		let frame: WindowFrame | undefined;
+		try {
+			const opened = this.#write((tx) => {
+				const stands = grant(tx);
+				const { epoch, ownerUserId } = b.runtime.state.call(b.devices, tx);
+				if (ownerUserId === null) return unavailable();
+				const { addr, listeners } = this.#reachable(tx, b);
+				frame = this.#frame(
+					{
+						owner: ownerUserId,
+						epoch,
+						hid: b.identity.hid,
+						assertHolds: (db) => {
+							if (!stands(db)) unavailable();
+						},
+					},
+					listeners,
+				);
+				return Object.freeze({ pairingCode: this.#code(frame, addr, b.identity.hubId) });
+			});
+			this.#live();
+			this.#publish(frame ?? unavailable());
+			return opened;
+		} catch (error) {
+			if (frame) this.#eraseFrame(frame);
+			throw error;
+		}
 	}
 	async #open(peer: NativeDevicePeer, raw: unknown): Promise<PairingWindow> {
 		const request = snapshotRequest(raw),
@@ -478,50 +574,31 @@ class PairingWindows {
 				b.runtime.assertTransaction(b.store, tx);
 				this.#approve(tx, peer, before);
 				b.runtime.consumePin.call(b.pins, tx, pin as PinProof, before.user, scope);
-				const current = this.#approve(tx, peer, before);
+				const current = principal(this.#approve(tx, peer, before));
 				const endpoint = b.runtime.endpoint(b.devices, peer);
 				if (endpoint.hid !== b.identity.hid) return unavailable();
 				const { addr, listeners } = this.#reachable(tx, b, endpoint);
-				const at = time();
-				frame = {
-					opener: peer,
-					principal: principal(current),
-					endpoint,
+				frame = this.#frame(
+					{
+						owner: current.owner,
+						epoch: current.epoch,
+						hid: endpoint.hid,
+						assertHolds: (db) => {
+							this.#approve(db, peer, current);
+							if (!sameEndpoint(endpoint, b.runtime.endpoint(b.devices, peer))) unavailable();
+						},
+					},
 					listeners,
-					started: at.mono,
-					created: at.wall,
-					expires: at.wall + WINDOW_MS,
-					claimed: false,
-					closed: false,
-					attempts: 0,
-				};
-				this.#frames.add(frame);
-				frame.pid = randomBytes(16);
-				frame.secret = randomBytes(16);
-				frame.id = frame.pid.toString("base64url");
-				const pairingCode = pairingCodeOf({
-					hid: endpoint.hid,
-					addr,
-					pid: frame.id,
-					sec: frame.secret.toString("base64url"),
-					exp: frame.expires,
-					name: b.identity.hubId,
-					role: request.role,
-				});
-				this.#approve(tx, peer, before);
-				if (!sameEndpoint(endpoint, b.runtime.endpoint(b.devices, peer))) return unavailable();
+				);
+				const pairingCode = this.#code(frame, addr, b.identity.hubId);
+				frame.holder.assertHolds(tx);
 				return Object.freeze({ pairingCode });
 			});
 			this.#live();
 			const ready = frame ?? unavailable();
-			this.#read((db) => this.#approve(db, peer, ready.principal));
-			for (const id of this.#receipts.keys()) this.#receipt(id);
-			if (this.#receipts.size >= MAX_RECEIPTS) return unavailable();
-			if (this.#window) this.#eraseFrame(this.#window);
-			this.#window = ready;
-			// The clocks decide when a window closes; this only drops its secrets once it has.
-			ready.expiry = setTimeout(() => this.#eraseFrame(ready), WINDOW_MS);
-			ready.expiry.unref();
+			this.#read((db) => ready.holder.assertHolds(db));
+			this.#assertReceiptRoom();
+			this.#publish(ready);
 			published = true;
 			result = opened;
 		} catch (error) {
@@ -570,18 +647,16 @@ class PairingWindows {
 			at.wall >= frame.expires ||
 			at.mono < frame.started ||
 			at.mono - frame.started >= WINDOW_MS ||
-			b.identity.hid !== frame.endpoint.hid
+			b.identity.hid !== frame.holder.hid
 		)
 			return unavailable();
-		this.#approve(db, frame.opener, frame.principal);
-		if (!sameEndpoint(frame.endpoint, b.runtime.endpoint(b.devices, frame.opener)))
-			return unavailable();
+		frame.holder.assertHolds(db);
 		if (candidatePeer) this.#sameListener(b, frame, candidatePeer);
 		return b;
 	}
 	#sameListener(b: Bindings, frame: WindowFrame, peer: NativeDevicePeer): void {
 		const { address, port, hid } = b.runtime.endpoint(b.devices, peer);
-		if (hid !== frame.endpoint.hid || !frame.listeners.has(hostPort(address, port))) unavailable();
+		if (hid !== frame.holder.hid || !frame.listeners.has(hostPort(address, port))) unavailable();
 	}
 	#failedClaim(frame: WindowFrame): void {
 		frame.attempts++;
@@ -634,7 +709,7 @@ class PairingWindows {
 					answer = Object.freeze({
 						deviceId:
 							b.runtime.waiting.call(b.devices, tx, spki, claim.signingKey) ?? b.runtime.newId(),
-						epoch: frame.principal.epoch,
+						epoch: frame.holder.epoch,
 						nh: nh.toString("base64url"),
 					});
 				frame.pending = { peer, claim: Object.freeze(claim), answer, nh };
@@ -694,7 +769,7 @@ class PairingWindows {
 				let recorded: CandidateRecord;
 				try {
 					recorded = b.runtime.record.call(b.devices, tx, proof);
-					if (recorded.deviceId !== evidence.deviceId || recorded.epoch !== frame.principal.epoch)
+					if (recorded.deviceId !== evidence.deviceId || recorded.epoch !== frame.holder.epoch)
 						return unavailable();
 				} finally {
 					proofs.delete(proof);
@@ -704,7 +779,7 @@ class PairingWindows {
 				receipt = Object.freeze({
 					candidate: recorded.deviceId,
 					epoch: recorded.epoch,
-					owner: frame.principal.owner,
+					owner: frame.holder.owner,
 					sas,
 					at: Object.freeze(time()),
 				});

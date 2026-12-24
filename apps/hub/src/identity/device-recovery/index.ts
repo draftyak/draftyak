@@ -1,3 +1,4 @@
+import type { PairingWindow } from "@draftyak/protocol/device-api";
 import { AuditChain } from "../../audit/chain.ts";
 import { Authorizer } from "../../authz/authorizer.ts";
 import { plainRecord } from "../../authz/decide.ts";
@@ -21,6 +22,8 @@ import {
 	refuseUnlessNamed,
 } from "../device-confirmation/index.ts";
 import { confirmForRecovery, DeviceRegistry } from "../devices.ts";
+import { currentApprovers } from "../devices-rows.ts";
+import type { NativePairingWindowsHandle, RecoveryWindowGrant } from "../pairing-windows.ts";
 import {
 	lapsed,
 	RECOVERY_DELAY_MS,
@@ -33,7 +36,8 @@ export type DeviceRecoveryErrorCode =
 	| "RECOVERY_UNAVAILABLE"
 	| "RECOVERY_CODE_INVALID"
 	| "RECOVERY_NOT_STARTED"
-	| "RECOVERY_WAITING";
+	| "RECOVERY_WAITING"
+	| "RECOVERY_WINDOW_USED";
 
 export class DeviceRecoveryError extends Error {
 	override name = "DeviceRecoveryError";
@@ -64,6 +68,11 @@ export interface NativeDeviceRecovery {
 	cancelFromCli(): boolean;
 	/** Trusted hub surface. Only after this can a lost last approver be revoked there. */
 	start(code: unknown): Promise<DeviceRecoveryStatus>;
+	/**
+	 * Trusted hub surface, once the wait is over and no approver is left to open a window: the one
+	 * window in which the new device can pair. A missed one takes a new recovery.
+	 */
+	openWindow(): Promise<PairingWindow>;
 	/** Trusted hub surface: the code again, and a pending device whose digits were compared. */
 	complete(input: unknown): Promise<ConfirmedDevice>;
 	/** Continues the wait after a restart. */
@@ -100,6 +109,7 @@ export function createDeviceRecovery(
 		/** The authenticated recovery file; refuses when none is enrolled. */
 		readonly capsule: () => Promise<Buffer>;
 		readonly codeOf: PairingCodeSource;
+		readonly windows: () => Pick<NativePairingWindowsHandle, "openForRecovery">;
 	},
 ): {
 	readonly facade: NativeDeviceRecovery;
@@ -107,7 +117,7 @@ export function createDeviceRecovery(
 	readonly settle: () => void;
 	readonly inProgress: (db: SqlReader) => boolean;
 } {
-	const { store, clock, rows, capsule, codeOf } = parts;
+	const { store, clock, rows, capsule, codeOf, windows } = parts;
 	const database = new WorkDatabase(store);
 	const events = new EventLog(database, () => clock.wallMs());
 	let counting: { readonly id: string; readonly stop: AbortController } | undefined;
@@ -265,6 +275,24 @@ export function createDeviceRecovery(
 		if (cancelled) halt();
 		return cancelled;
 	};
+	const grantWindow: RecoveryWindowGrant = (tx) => {
+		verifyAudit.call(lifetime.active().audit, tx);
+		const row = current(tx);
+		if (!row) throw new DeviceRecoveryError("RECOVERY_NOT_STARTED");
+		if (row.waited_ms < RECOVERY_DELAY_MS) throw new DeviceRecoveryError("RECOVERY_WAITING");
+		if (currentApprovers(tx, row.epoch) !== 0) throw new AuthzError("APPROVER_EXISTS");
+		if (!rows.openWindow(tx, row, clock.wallMs()))
+			throw new DeviceRecoveryError("RECOVERY_WINDOW_USED");
+		return (db) => current(db)?.id === row.id && currentApprovers(db, row.epoch) === 0;
+	};
+	const openWindow = async (): Promise<PairingWindow> => {
+		try {
+			settle();
+			return await windows().openForRecovery(grantWindow);
+		} catch (error) {
+			throw named(error);
+		}
+	};
 	const complete = async (raw: unknown): Promise<ConfirmedDevice> => {
 		const input = plainRecord(raw, ["code", "device", "sas"]);
 		if (!input) throw new AuthzError("CANDIDATE_INVALID");
@@ -301,6 +329,7 @@ export function createDeviceRecovery(
 		statusFromCli: (): DeviceRecoveryStatus | undefined => show(),
 		cancelFromCli: (): boolean => cancel(() => undefined),
 		start: (code: unknown): Promise<DeviceRecoveryStatus> => lifetime.track(() => start(code)),
+		openWindow: (): Promise<PairingWindow> => lifetime.track(openWindow),
 		complete: (input: unknown): Promise<ConfirmedDevice> => lifetime.track(() => complete(input)),
 		resume(): void {
 			const row = settle();
