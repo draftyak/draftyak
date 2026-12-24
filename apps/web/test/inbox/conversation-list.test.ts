@@ -61,6 +61,8 @@ const scrollHeightDescriptor = Object.getOwnPropertyDescriptor(
 	"scrollHeight",
 );
 const scrollDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollTo");
+const scrollTopDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollTop");
+const scrollTops = new WeakMap<HTMLElement, number>();
 beforeAll(() => {
 	vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
 		this: HTMLElement,
@@ -84,6 +86,18 @@ beforeAll(() => {
 				: 0;
 		},
 	});
+	// Like a browser, a list that gets shorter limits how far it is scrolled.
+	Object.defineProperty(HTMLElement.prototype, "scrollTop", {
+		configurable: true,
+		get(this: HTMLElement) {
+			this.scrollTop = scrollTops.get(this) ?? 0;
+			return scrollTops.get(this);
+		},
+		set(this: HTMLElement, value: number) {
+			const end = this.scrollHeight - this.clientHeight;
+			scrollTops.set(this, Math.max(0, Math.min(value, end)));
+		},
+	});
 	Object.defineProperty(HTMLElement.prototype, "scrollTo", {
 		configurable: true,
 		value(this: HTMLElement, options: ScrollToOptions | number, top?: number) {
@@ -96,6 +110,7 @@ afterAll(() => {
 	for (const [name, descriptor] of [
 		["clientHeight", heightDescriptor],
 		["scrollHeight", scrollHeightDescriptor],
+		["scrollTop", scrollTopDescriptor],
 		["scrollTo", scrollDescriptor],
 	] as const) {
 		if (descriptor === undefined) Reflect.deleteProperty(HTMLElement.prototype, name);
@@ -624,6 +639,19 @@ describe("loaded conversation filtering", () => {
 		expect(selectConversation).not.toHaveBeenCalled();
 	});
 
+	it("starts a filtered list at its top, whatever was on screen before", () => {
+		const items = Array.from({ length: 10 }, (_, index) =>
+			email({ id: id(10 - index), subject: text(index < 6 ? "New subject" : "Old subject") }),
+		);
+		const { container } = render(view({ data: { status: "ready", items } }));
+		const viewport = container.querySelector<HTMLDivElement>(".inbox-panel__viewport");
+		if (viewport === null) throw new Error("Expected the virtual conversation viewport");
+		fireEvent.scroll(viewport, { target: { scrollTop: 8 * 320 } });
+		filterBy("old");
+		expect(rows()).toHaveLength(4);
+		expect(viewport.scrollTop).toBe(0);
+	});
+
 	it("reapplies the current filter to refreshed loaded data and distinguishes a genuinely empty inbox", () => {
 		const selectConversation = vi.fn();
 		const retry = vi.fn();
@@ -861,14 +889,20 @@ describe("virtual conversation presentation", () => {
 		expect(document.activeElement).toBe(screen.getByRole("region", { name: "Inbox" }));
 	});
 
-	it("leaves the rows on screen in place when others come, move or go above them", () => {
-		const row = (value: number, lastMessageAt = value) =>
-			email({ id: id(value), subject: text(`Conversation ${value}`), lastMessageAt });
-		const list = (...items: ReturnType<typeof row>[]) =>
-			view({ data: { status: "ready", items }, selectedConversationId: null });
-		const { container, rerender } = render(list(row(5), row(4), row(3), row(2), row(1)));
+	const row = (value: number, lastMessageAt = value) =>
+		email({ id: id(value), subject: text(`Conversation ${value}`), lastMessageAt });
+	const list = (...items: ReturnType<typeof row>[]) =>
+		view({ data: { status: "ready", items }, selectedConversationId: null });
+	const tenRows = () => Array.from({ length: 10 }, (_, index) => row(10 - index));
+	function scrollable(items: ReturnType<typeof row>[]) {
+		const { container, rerender } = render(list(...items));
 		const viewport = container.querySelector<HTMLDivElement>(".inbox-panel__viewport");
 		if (viewport === null) throw new Error("DYTEST missing scroll viewport");
+		return { viewport, rerender };
+	}
+
+	it("leaves the rows on screen in place when others come, move or go above them", () => {
+		const { viewport, rerender } = scrollable([row(5), row(4), row(3), row(2), row(1)]);
 
 		// At the top new mail comes into view.
 		rerender(list(row(6), row(5), row(4), row(3), row(2), row(1)));
@@ -886,9 +920,33 @@ describe("virtual conversation presentation", () => {
 		expect(viewport.scrollTop).toBe(5 * 320 + 100);
 		rerender(list(row(8), row(5), row(3), row(2)));
 		expect(viewport.scrollTop).toBe(320 + 100);
-		// Nothing on screen is known anymore.
+		// Nothing on screen is known anymore, so only the end of the list limits the position.
 		rerender(list(row(20), row(19), row(18)));
-		expect(viewport.scrollTop).toBe(320 + 100);
+		expect(viewport.scrollTop).toBe(320);
+	});
+
+	it.each([
+		["the end", 8 * 320, [9], 7 * 320],
+		["the end", 8 * 320, [10, 9, 8], 5 * 320],
+		["just before the end", 7 * 320 + 160, [9], 6 * 320 + 160],
+		["the end", 8 * 320, [1], 7 * 320],
+	])("moves nothing on screen at %s (%d) when rows %j go away", (_name, from, gone, to) => {
+		const { viewport, rerender } = scrollable(tenRows());
+		fireEvent.scroll(viewport, { target: { scrollTop: from } });
+		expect(viewport.scrollTop).toBe(from);
+		rerender(list(...tenRows().filter(({ id: rowId }) => !gone.includes(Number(rowId)))));
+		expect(viewport.scrollTop).toBe(to);
+	});
+
+	it("counts from where the keyboard has scrolled, before any scroll event", () => {
+		const { viewport, rerender } = scrollable(tenRows());
+		const first = screen.getByText("Conversation 10", { exact: true }).closest("button");
+		if (first === null) throw new Error("DYTEST missing first row control");
+		first.focus();
+		fireEvent.keyDown(first, { key: "End" });
+		expect(viewport.scrollTop).toBe(8 * 320);
+		rerender(list(row(11), ...tenRows()));
+		expect(viewport.scrollTop).toBe(9 * 320);
 	});
 
 	it("keeps a larger canonical collection available without truncation or an invented row cap", async () => {

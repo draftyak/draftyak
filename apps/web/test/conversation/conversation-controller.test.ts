@@ -215,6 +215,10 @@ describe("messages of the open conversation", () => {
 		["another conversation", () => page([message(1, { conversationId: OTHER })])],
 		["another account", () => page([message(1, { accountId: id(901) })])],
 		["the wrong order", () => page([message(1), message(2)])],
+		[
+			"a page that lists one twice",
+			() => page([message(2), message(1), message(2, { sentAt: 5 })]),
+		],
 	])("refuses messages of %s and reads them again on retry", async (_name, wrong) => {
 		const h = harness();
 		h.controller.open(conversation());

@@ -145,6 +145,20 @@ describe("conversations of the selected account", () => {
 		expect(ready(h).older).toBe("none");
 	});
 
+	it("lets the id decide between rows of the same instant", async () => {
+		const h = harness();
+		h.controller.selectAccount(FIRST);
+		await h.answer(page([row(5), row(4, 40)], cursor(row(4, 40))));
+		h.controller.loadOlder();
+		await h.answer(page([row(3, 40), row(2)], cursor(row(2))));
+		expect(ready(h).older).toBe("idle");
+		expect(shown(h)).toEqual([5, 4, 3, 2]);
+		const result = refetch(h);
+		await h.answer(page([row(5), row(4, 40)], cursor(row(4, 40))));
+		expect(await result).toBe("current");
+		expect(shown(h)).toEqual([5, 4, 3, 2]);
+	});
+
 	it("keeps the rows when an older page fails and asks for the same page again", async () => {
 		const h = harness();
 		h.controller.selectAccount(FIRST);
@@ -193,6 +207,7 @@ describe("conversations of the selected account", () => {
 		["a page of another account", (): unknown => ({ ...page([]), accountId: SECOND })],
 		["rows of another account", (): unknown => page([row(2), row(1, 1, { accountId: SECOND })])],
 		["a wrong order", (): unknown => page([row(1), row(2)])],
+		["a row that is listed twice", (): unknown => page([row(2), row(1), row(2, 5)])],
 		["an answer that isn't a page", (): unknown => ({ conversations: [] })],
 	])("shows an error after %s and starts over on retry", async (_name, outcome) => {
 		const h = harness();
@@ -242,6 +257,24 @@ describe("another account", () => {
 		await h.answer(page([row(7, 70, { accountId: SECOND })]));
 		expect(ready(h).accountId).toBe(SECOND);
 		expect(shown(h)).toEqual([7]);
+	});
+
+	it("takes nothing over from the former account, whenever the choice changes", async () => {
+		for (const older of [false, true]) {
+			for (let steps = 0; steps <= 20; steps++) {
+				const h = harness();
+				h.controller.selectAccount(FIRST);
+				if (older) {
+					await h.answer(page([row(5)], cursor(row(5))));
+					h.controller.loadOlder();
+				}
+				h.requests.at(-1)?.resolve(page([row(4)]));
+				for (let step = 0; step < steps; step++) await Promise.resolve();
+				h.controller.selectAccount(SECOND);
+				await yieldEventLoop();
+				expect(h.controller.getSnapshot()).toEqual({ status: "loading", accountId: SECOND });
+			}
+		}
 	});
 
 	it("reads an account afresh when it comes back before its first answer", async () => {
@@ -319,6 +352,7 @@ describe("refresh after an event", () => {
 		["only new rows", () => [row(9), row(8)]],
 		["a known row that moved, but no row at its old place", () => [row(2, 95), row(9), row(8)]],
 		["an unknown row at its end", () => [row(5), row(8, 45)]],
+		["a known row that moved to its end", () => [row(9), row(2, 85)]],
 	])("starts again from a first page with %s", async (_name, rows) => {
 		const h = await twoPages();
 		const fresh = rows();

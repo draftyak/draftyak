@@ -117,6 +117,8 @@ export function createNewestPages<Row extends { readonly id: string }>(
 		for (let empty = 0; empty < MAX_EMPTY_PAGES; empty++) {
 			const page = await read(from, cursor, signal);
 			signal.throwIfAborted();
+			if (new Set(page.rows.map((row) => row.id)).size !== page.rows.length)
+				throw new Error("Pages unavailable");
 			if (page.rows.length > 0 || page.nextBefore === null) return page;
 			cursor = page.nextBefore;
 		}
@@ -125,6 +127,8 @@ export function createNewestPages<Row extends { readonly id: string }>(
 
 	async function readFirst(from: string, signal: AbortSignal): Promise<void> {
 		const page = await readPage(from, null, signal);
+		// Another account can be chosen between the last check and this line.
+		signal.throwIfAborted();
 		const last = page.rows.at(-1);
 		// The page ends on a row that hasn't moved, so the known rows below it still follow. If it
 		// doesn't, rows may be missing in between, and the list starts again with this page.
@@ -137,6 +141,7 @@ export function createNewestPages<Row extends { readonly id: string }>(
 		while (held !== undefined && held.nextBefore !== null) {
 			const { current, earlier, nextBefore } = held;
 			const page = await readPage(from, nextBefore, signal);
+			signal.throwIfAborted();
 			const [newest] = page.rows;
 			const last = current.at(-1);
 			if (newest !== undefined && last !== undefined && !isOlder(newest, last))
