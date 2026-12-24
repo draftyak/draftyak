@@ -798,6 +798,18 @@ export class NativeMetadataStore {
 					[ref.accountId, CONTENT_PURGE_BATCH],
 				).changes;
 			}
+			// A reply draft's link to its message names the account only in its payload.
+			deleted += sql.run(
+				`DELETE FROM main.native_reply_sources WHERE draft_id IN
+ (SELECT draft_id FROM main.native_reply_sources
+  WHERE json_extract(payload,'$.binding.accountId')=? ORDER BY draft_id LIMIT ?)`,
+				[ref.accountId, CONTENT_PURGE_BATCH],
+			).changes;
+			const linksMore =
+				sql.get(
+					"SELECT 1 FROM main.native_reply_sources WHERE json_extract(payload,'$.binding.accountId')=? LIMIT 1",
+					[ref.accountId],
+				) !== undefined;
 			const metadataMore = [
 				"sync_page_observations",
 				"sync_scan_pages",
@@ -811,7 +823,7 @@ export class NativeMetadataStore {
 					sql.get(`SELECT 1 FROM main.${table} WHERE account_id=? LIMIT 1`, [ref.accountId]) !==
 					undefined,
 			);
-			const more = raw.more || contacts.more || metadataMore;
+			const more = raw.more || contacts.more || metadataMore || linksMore;
 			let next: JobLease | null = null;
 			if (more) next = renewJob.call(this.#jobs, scope, lease);
 			else completeJob.call(this.#jobs, scope, lease);
