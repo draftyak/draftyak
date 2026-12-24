@@ -194,7 +194,13 @@ function LeaveQuestion({
 		const element = dialog.current;
 		if (element === null) return;
 		if (asking && !element.open) element.showModal();
-		else if (!asking && element.open) element.close();
+		else if (!asking && element.open) {
+			element.close();
+			// The button that led here can be gone already. The focus must not stay in a closed dialog.
+			const { activeElement } = element.ownerDocument;
+			if (activeElement instanceof HTMLElement && element.contains(activeElement))
+				activeElement.blur();
+		}
 	}, [asking]);
 	const save = snapshot.status === "ready" ? snapshot.save : undefined;
 	return (
@@ -283,16 +289,17 @@ export function DraftPane({
 		controller.getSnapshot,
 	);
 	const field = useRef<HTMLTextAreaElement>(null);
-	const switched = useRef<string | null>(null);
-	const { status, unsaved } = snapshot;
+	const left = useRef<string | null>(null);
+	const { unsaved } = snapshot;
+	const draftId = snapshot.status === "ready" ? snapshot.draft.id : null;
 	useLayoutEffect(() => {
-		if (status !== "ready") return;
-		const here = switched.current === conversationId;
-		switched.current = null;
+		if (draftId === null || left.current === null || draftId === left.current) return;
+		left.current = null;
 		// The button that asked for the other draft is gone, so the cursor goes to the new text.
-		if (here && document.activeElement === document.body) field.current?.focus();
-	}, [status, conversationId]);
+		if (document.activeElement === document.body) field.current?.focus();
+	}, [draftId]);
 	useEffect(() => {
+		left.current = null;
 		controller.open(accountId, conversationId);
 	}, [controller, accountId, conversationId]);
 	useEffect(() => () => controller.stay(), [controller]);
@@ -304,7 +311,7 @@ export function DraftPane({
 	}, [unsaved]);
 	const composer = useMemo(() => {
 		const openOther = (): void => {
-			switched.current = conversationId;
+			left.current = snapshot.status === "ready" ? snapshot.draft.id : null;
 			void controller.openOtherDraft();
 		};
 		return composerSlot(

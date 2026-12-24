@@ -335,6 +335,8 @@ export function createDraftController(client: DraftsClient): DraftController {
 		let history: readonly DraftRevision[] = [];
 		if (before !== undefined) {
 			const { rev } = before.current.revision;
+			// What was saved is no longer what is shown.
+			if (revision.rev !== rev && outcome === "saved") outcome = "idle";
 			if (revision.rev === rev) history = before.history;
 			// Several new revisions at once would leave a gap, so older ones are asked for again.
 			else if (revision.rev === rev + 1) history = [before.current.revision, ...before.history];
@@ -553,6 +555,13 @@ export function createDraftController(client: DraftsClient): DraftController {
 		publish();
 	}
 
+	/** An answer can be late, and a reading may have shown a newer revision since. */
+	function take(current: CurrentDraft): boolean {
+		if (shown === undefined || current.revision.rev < shown.current.revision.rev) return false;
+		show({ ...shown, current });
+		return true;
+	}
+
 	async function submit(content: DraftContent): Promise<void> {
 		if (closing !== undefined || shown === undefined || !writable(shown)) return;
 		const { draft, revision } = shown.current;
@@ -594,10 +603,8 @@ export function createDraftController(client: DraftsClient): DraftController {
 		else attempts.delete(draft.id);
 		if (result?.outcome === "saved") textSaved(draft.id, request, result.current.revision);
 		if (shown?.current.draft.id !== draft.id) return publish();
-		if (result !== undefined) {
-			outcome = result.outcome;
-			show({ current: result.current, locks: shown.locks, otherDraft: shown.otherDraft });
-		} else if (refused) outcome = "refused";
+		if (result !== undefined) outcome = take(result.current) ? result.outcome : "idle";
+		else if (refused) outcome = "refused";
 		publish();
 		// Reading back is the only way to learn about a lost save, a lock or a refusal.
 		if (result === undefined || result.outcome === "locked") await refresh();
