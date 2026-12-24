@@ -41,7 +41,7 @@ const NEWEST = "~";
 const encoder = new TextEncoder();
 const isId = (value: string | undefined): value is string => Ulid.safeParse(value).success;
 
-function itemOf(record: NativeProposalRecord): OutboxItem {
+export function itemOf(record: NativeProposalRecord): OutboxItem {
 	return OutboxItem.parse({
 		id: record.id,
 		accountId: record.accountId,

@@ -31,8 +31,13 @@ import {
 } from "../../lifecycle/native-runtime-state.ts";
 import { assertHubSessionAdmission, type HubSession } from "../../lifecycle/session.ts";
 import {
+	createNativeProposalProviders,
+	type NativeProposalProviderSet,
+} from "../../outbox/proposal-providers.ts";
+import {
 	destroyNativeOutboxProposals,
 	NativeOutboxProposals,
+	type NativeProposalProviders,
 	type NativeProposalRecord,
 } from "../../outbox/propose.ts";
 import type { SendTargetRecord } from "../../outbox/verifier-types.ts";
@@ -93,9 +98,13 @@ const writeDrafts = WorkDatabase.prototype.write;
 const draftsSql = WorkDatabase.prototype.sql;
 
 /** What drafts are read, checked, flagged and started with. The stores end with their operation. */
-export type OutboxDraftStores = DraftServiceStores;
+export interface OutboxDraftStores extends DraftServiceStores {
+	/** What the operation's proposals compare a send with; only with a footer policy. */
+	readonly providers: NativeProposalProviders | undefined;
+}
 interface Operation {
 	revisions?: NativeDraftRevisions;
+	facts?: NativeProposalProviderSet;
 	drafts?: OutboxDraftStores;
 	proposals?: NativeOutboxProposals;
 }
@@ -113,20 +122,25 @@ type Operate = <T>(
 	peer: NativeDevicePeer,
 	capability: "approve" | "read" | "draft",
 	work: OutboxWork<T>,
+	footerPolicy?: NativeOutboxFooterPolicy,
 	writer?: Writer,
 ) => T;
 const operators = new WeakMap<object, Operate>();
 
-/** One admitted operation on a context's own session, for the hub's draft and outbox routes. */
+/**
+ * One admitted operation on a context's own session, for the hub's draft and outbox routes. It can
+ * propose a send only with a footer policy, because no fact about a send is known without one.
+ */
 export function operateNativeOutbox<T>(
 	context: NativeOutboxReadContext,
 	peer: NativeDevicePeer,
 	capability: "read" | "draft",
 	work: OutboxWork<T>,
+	footerPolicy?: NativeOutboxFooterPolicy,
 ): T {
 	const operate = operators.get(context);
 	if (operate === undefined) throw new AuthzError("UNAVAILABLE");
-	return operate(peer, capability, work);
+	return operate(peer, capability, work, footerPolicy);
 }
 
 /** As operateNativeOutbox, for a change that the draft stores make in their own scope. */
@@ -141,6 +155,7 @@ export function operateNativeDrafts<T>(
 		peer,
 		"draft",
 		(_proposals, _tx, grant, scope, drafts) => work(scope, grant, drafts),
+		undefined,
 		"drafts",
 	);
 }
@@ -210,6 +225,7 @@ function draftStores(
 	{ store, audit, devices }: HubSession,
 	masterKey: MasterKey,
 	revisions: NativeDraftRevisions,
+	providers: NativeProposalProviders | undefined,
 ): OutboxDraftStores {
 	const database = new WorkDatabase(store);
 	const events = new EventLog(database, systemClock.wallMs);
@@ -219,7 +235,16 @@ function draftStores(
 	const raw = new NativeRawStore(database, accounts, devices, systemClock);
 	const parsed = new NativeParsedStore(database, accounts, devices, jobs, metadata, raw);
 	const replies = new NativeReplySourceStore(database, store, revisions, parsed, masterKey);
-	return Object.freeze({ database, devices, accounts, events, parsed, revisions, replies });
+	return Object.freeze({
+		database,
+		devices,
+		accounts,
+		events,
+		parsed,
+		revisions,
+		replies,
+		providers,
+	});
 }
 
 /** Same-session native composition. No SQL scope, device grant or derived key is exported. */
@@ -257,6 +282,14 @@ export function createNativeOutboxReadContext(
 			destroyReplies.call(operation.drafts.replies);
 			operation.drafts = undefined;
 		}
+		if (operation.facts !== undefined) {
+			try {
+				operation.facts.close();
+				operation.facts = undefined;
+			} catch {
+				failed = true;
+			}
+		}
 		if (operation.revisions !== undefined) {
 			try {
 				destroyRevisions.call(operation.revisions);
@@ -273,6 +306,7 @@ export function createNativeOutboxReadContext(
 		peer: NativeDevicePeer,
 		capability: "approve" | "read" | "draft",
 		work: OutboxWork<T>,
+		footerPolicy?: NativeOutboxFooterPolicy,
 		writer: Writer = "proposals",
 	): T {
 		admitted();
@@ -282,7 +316,10 @@ export function createNativeOutboxReadContext(
 		retained.add(operation);
 		try {
 			operation.revisions = new NativeDraftRevisions(session.store, session.audit, masterKey);
-			operation.drafts = draftStores(session, masterKey, operation.revisions);
+			if (footerPolicy !== undefined)
+				operation.facts = createNativeProposalProviders(session, masterKey, footerPolicy);
+			const providers = operation.facts?.providers;
+			operation.drafts = draftStores(session, masterKey, operation.revisions, providers);
 			const drafts = operation.drafts;
 			operation.proposals = new NativeOutboxProposals(
 				session.store,
@@ -292,6 +329,9 @@ export function createNativeOutboxReadContext(
 				session.devices,
 				authorizer,
 				session.identity,
+				systemClock,
+				{},
+				providers,
 			);
 			const proposals = operation.proposals;
 			const inWrite = (run: (tx: SqlTransaction, scope: WorkScope) => T): T =>

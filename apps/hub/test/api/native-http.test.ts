@@ -254,6 +254,7 @@ describe("draft and outbox operations", () => {
 	const save = `${draft}/revisions`;
 	const discard = `${draft}/discard`;
 	const reply = `/api/v1/messages/${"0".repeat(26)}/drafts`;
+	const send = `${draft}/send-requests`;
 	const json = (length: number, type = "application/json") => ({
 		"content-length": String(length),
 		"content-type": type,
@@ -291,6 +292,8 @@ describe("draft and outbox operations", () => {
 		[1_048_576, save],
 		[4096, reply],
 		[4096, discard],
+		[1, send],
+		[1024, send],
 	])("reads the %i bytes of a request to %s", async (size, path) => {
 		const { request } = incoming("POST", path, json(size));
 		const pending = readNativeHttpOperation(request);
@@ -305,6 +308,10 @@ describe("draft and outbox operations", () => {
 			["POST", save, json(1, "text/plain")],
 			["POST", save, {}],
 			["POST", `${save}?afterRev=1`, body],
+			["POST", send, json(1025)],
+			["POST", send, json(1, "text/plain")],
+			["POST", `${send}?x=1`, body],
+			["PUT", send, body],
 			["POST", draft, body],
 			["PUT", save, body],
 			["POST", reply, json(4097)],
