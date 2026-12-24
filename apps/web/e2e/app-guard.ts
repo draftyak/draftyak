@@ -17,7 +17,7 @@ declare global {
 // WebKit styles the inside of every <select> itself and reports that against the page's policy, for
 // a bare element too. Chromium runs the same tests and reports only what the application does.
 const WEBKIT_SELECT = {
-	violation: "style-src-attr",
+	violation: "style-src-attr on a select",
 	console:
 		"Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline' does not appear in the style-src directive of the Content Security Policy.",
 };
@@ -68,8 +68,9 @@ export const test: TestType<
 				Object.defineProperty(window, "policyViolationsForTest", {
 					get: () => [...violations],
 				});
-				document.addEventListener("securitypolicyviolation", (event) => {
-					violations.push(event.effectiveDirective);
+				document.addEventListener("securitypolicyviolation", ({ effectiveDirective, target }) => {
+					const place = target instanceof HTMLSelectElement ? " on a select" : "";
+					violations.push(effectiveDirective + place);
 				});
 			});
 			await use(undefined);
