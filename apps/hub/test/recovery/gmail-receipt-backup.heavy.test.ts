@@ -5,7 +5,7 @@ import path from "node:path";
 import { type HeaderList, headersSha256, sha256Hex } from "@draftyak/protocol/hash";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { AuditChain } from "../../src/audit/chain.ts";
-import { CredentialVault } from "../../src/credentials/vault.ts";
+import { type CredentialValue, CredentialVault } from "../../src/credentials/vault.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
 import { HUB_NAMESPACES, migrateHubSchemas } from "../../src/kernel/namespaces.ts";
@@ -133,29 +133,26 @@ function blob(current: HubStore, attemptId: string): Buffer {
 	});
 }
 
-function completedGmail(current: HubStore) {
+type Wire = Pick<SendTicketInsert, "url" | "contentType" | "body">;
+type AccountCredential = Extract<CredentialValue, { kind: SendTicketInsert["credentialKind"] }>;
+function dispatched(current: HubStore, credential: AccountCredential, wire: Wire) {
 	const active = session(current);
 	const accountId = newId(now);
+	const { kind } = credential;
 	const reference = current.write((sql) =>
 		active.vault.createInTransaction(
 			sql,
-			{ ownerKind: "account", ownerId: accountId, kind: "gmail-oauth" },
-			{
-				kind: "gmail-oauth",
-				accessToken: `DYTEST-${randomBytes(24).toString("hex")}`,
-				refreshToken: `DYTEST-${randomBytes(24).toString("hex")}`,
-				expiresAt: now + 3_600_000,
-			},
+			{ ownerKind: "account", ownerId: accountId, kind },
+			credential,
 		),
 	);
-	const contentType = `multipart/related; boundary="DYTEST-${randomBytes(12).toString("hex")}"`;
-	const headers: HeaderList = [["content-type", contentType]];
-	const body = Buffer.from(`DYTEST-${randomBytes(24).toString("hex")}`);
+	const headers: HeaderList = [["content-type", wire.contentType]];
 	const input: SendTicketInsert = {
+		...wire,
 		accountId,
 		credentialReference: reference,
 		credentialGeneration: 1,
-		credentialKind: "gmail-oauth",
+		credentialKind: kind,
 		epoch: 4,
 		contentHash: sha256Hex("DYTEST approved content"),
 		flagsHash: sha256Hex("DYTEST approved flags"),
@@ -164,26 +161,39 @@ function completedGmail(current: HubStore) {
 		outboxId: newId(now),
 		instanceId: newId(now),
 		method: "POST",
-		url: "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart",
-		contentType,
 		headers,
-		body,
 		approvedHeadersSha256: headersSha256(headers),
-		approvedBodySha256: sha256Hex(body),
+		approvedBodySha256: sha256Hex(wire.body),
 	};
 	// SQL DATA setup exercises persistence, without approval or native IO authority.
 	const ticket = current.write((sql) => active.storage.insertInTransaction(sql, input));
-	const redemption = active.ledger.redeem({
-		ticket,
-		instanceId: input.instanceId,
-		method: input.method,
-		url: input.url,
-		contentType,
-		headers,
-		body,
-	});
-	const dispatched = active.ledger.beginDispatch(redemption);
-	active.ledger.prepareDispatchWrite(dispatched.dispatch);
+	const { instanceId, method } = input;
+	const { dispatch } = active.ledger.beginDispatch(
+		active.ledger.redeem({ ...wire, ticket, instanceId, method, headers }),
+	);
+	active.ledger.prepareDispatchWrite(dispatch);
+	const read = () =>
+		active.storage.read((sql) =>
+			active.storage.find(sql, "outbox_id", input.outboxId),
+		) as StoredAttempt;
+	return { ...active, input, dispatch, read };
+}
+
+function completedGmail(current: HubStore) {
+	const { dispatch, read, ...active } = dispatched(
+		current,
+		{
+			kind: "gmail-oauth",
+			accessToken: `DYTEST-${randomBytes(24).toString("hex")}`,
+			refreshToken: `DYTEST-${randomBytes(24).toString("hex")}`,
+			expiresAt: now + 3_600_000,
+		},
+		{
+			url: "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart",
+			contentType: `multipart/related; boundary="DYTEST-${randomBytes(12).toString("hex")}"`,
+			body: Buffer.from(`DYTEST-${randomBytes(24).toString("hex")}`),
+		},
+	);
 	const literal = "literal different\r\n folded Message-ID value ".repeat(1500);
 	const receipt: NativeGmailSendReceiptData = {
 		message: {
@@ -197,15 +207,13 @@ function completedGmail(current: HubStore) {
 		messageIdHeader: literal,
 		bytesRead: Buffer.byteLength(literal) + 512,
 	};
-	const completed = active.ledger.completeGmailSend(dispatched.dispatch, receipt);
-	const row = active.storage.read((sql) =>
-		active.storage.find(sql, "outbox_id", input.outboxId),
-	) as StoredAttempt;
+	const completed = active.ledger.completeGmailSend(dispatch, receipt);
+	const row = read();
 	expect(completed.attempt.state).toBe("SENT");
 	expect(completed.receipt).toEqual(receipt);
-	expect(active.ledger.getAttempt(input.outboxId)).toEqual(completed.attempt);
+	expect(active.ledger.getAttempt(active.input.outboxId)).toEqual(completed.attempt);
 	expect(Buffer.byteLength(row.payload)).toBeLessThanOrEqual(32768);
-	return { ...active, input, receipt, row, attempt: completed.attempt };
+	return { ...active, receipt, row, attempt: completed.attempt };
 }
 
 it("copies an authenticated nonempty Gmail receipt and matching attempt through encrypted reopen", () => {
@@ -290,6 +298,47 @@ it("copies an authenticated nonempty Gmail receipt and matching attempt through 
 		completed.input.body.fill(0);
 		completed.row.body.fill(0);
 	}
+});
+
+it("copies an authenticated Slack receipt and its attempt through encrypted reopen", () => {
+	const receipt = { channelId: "C0BACKUP1", ts: "1760000001.000100" };
+	const sent = dispatched(
+		source,
+		{
+			kind: "slack-token",
+			accessToken: `DYTEST-${randomBytes(24).toString("hex")}`,
+			expiresAt: null,
+		},
+		{
+			url: "https://slack.com/api/chat.postMessage",
+			contentType: "application/json",
+			body: Buffer.from(JSON.stringify({ channel: receipt.channelId, text: "DYTEST approved" })),
+		},
+	);
+	const { attempt } = sent.ledger.completeSlackSend(sent.dispatch, {
+		status: 200,
+		headers: [],
+		body: Buffer.from(JSON.stringify({ ok: true, channel: receipt.channelId, ts: receipt.ts })),
+	});
+	expect(attempt.state).toBe("SENT");
+	const row = sent.read();
+	const destination = image("image.db");
+	copy(destination);
+	destination.pragma("wal_checkpoint(TRUNCATE)");
+	destination.close();
+	const restored = new HubStore({
+		filename: path.join(root, "image.db"),
+		nativeBinding,
+		masterKey: key,
+	});
+	stores.push(restored);
+	const { ledger, storage } = session(restored);
+	expect(storage.read((sql) => storage.find(sql, "outbox_id", sent.input.outboxId))).toEqual(row);
+	expect(ledger.getSlackSend(sent.input.outboxId)).toEqual({ attempt, receipt });
+	expect(() =>
+		restored.write((sql) => sql.run("UPDATE native_slack_send_receipts SET receipt=X'7b7d'")),
+	).toThrow("Slack send receipts are immutable");
+	restored.read((sql) => audit.verify(sql));
 });
 
 it.each(["source", "template"] as const)(
