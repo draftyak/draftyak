@@ -201,8 +201,9 @@ const isSending = (db: SqlReader, outboxId: string): boolean =>
  * the only evidence of what was claimed and how it ended: an attempt that may have reached the
  * provider ends UNKNOWN and one that did not is closed, so neither is ever sent again. A claim
  * keeps its permit until that is stored. Storing it is tried again before the next claim, every
- * 15 seconds and during a stop. Creating the executor first ends the items that an earlier run
- * left in SENDING, and refuses if one can't end.
+ * 15 seconds and during a stop. Creating the executor first ends what an earlier run left in
+ * SENDING, and refuses if the end of an attempt can't be stored. An item that can't follow its
+ * attempt yet doesn't hold up the others.
  */
 export function createSendExecutor(options: SendExecutorOptions): SendExecutor {
 	const { store, lifecycle, attempts, claims, settlement } = options,
@@ -348,8 +349,7 @@ export function createSendExecutor(options: SendExecutorOptions): SendExecutor {
 				db.all<{ id: unknown }>(LEFT_SENDING, [after]).map((row) => id(row.id)),
 			);
 			for (const outboxId of left) {
-				if (!shared.items.has(outboxId) && !conclude(outboxId)?.settled)
-					throw new SendExecutorError("SEND_EXECUTOR_STORE");
+				if (!shared.items.has(outboxId)) finish(outboxId, shared.late.get(outboxId));
 				after = outboxId;
 			}
 			if (left.length < PAGE_SIZE) return;
@@ -435,7 +435,7 @@ export function createSendExecutor(options: SendExecutorOptions): SendExecutor {
 		if (closing.signal.aborted || signal.aborted)
 			throw new SendExecutorError("SEND_EXECUTOR_STOPPED");
 		if (!sender) throw new SendExecutorError("SEND_EXECUTOR_CHANNEL");
-		if (shared.items.has(outboxId) || shared.late.has(outboxId)) return BUSY;
+		if (shared.items.has(outboxId) || shared.late.get(outboxId)) return BUSY;
 		const call: Call = { outboxId, stop: new AbortController(), cut: new AbortController() },
 			caller = addAbortListener(signal, () => call.stop.abort()),
 			before = shared.accounts.get(accountId),

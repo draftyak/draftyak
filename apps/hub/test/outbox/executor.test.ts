@@ -1193,25 +1193,57 @@ describe("start", () => {
 		);
 	});
 
-	it("refuses to start while an item cannot end", async () => {
+	it("does not hold up the others for an item that cannot follow yet", async () => {
 		const f = await fixture(),
-			settling = f.item(f.chat);
-		await f.claims.claim(settling.claim, f.signal);
-		const next = await f.restart();
-		next.settlement.last = () => {
-			throw new Error("DYTEST-settle");
+			[stuck, other] = [f.item(f.chat), f.item(f.chat)],
+			orphan = newId();
+		for (const due of [stuck, other]) await f.claims.claim(due.claim, f.signal);
+		f.hub.store.write((tx) => tx.run("INSERT INTO outbox(id,state) VALUES(?,'SENDING')", [orphan]));
+		const next = await f.restart(),
+			state = (due: DueSend) => [attemptState(next.hub, due), itemState(next.hub, due)];
+		next.settlement.last = (tx) => {
+			if (!tx.get("SELECT 1 FROM outbox WHERE id=? AND state='SENDING'", [stuck.claim.outboxId]))
+				throw new Error("DYTEST-settle");
 		};
-		expect(() => next.create()).toThrowError(refusal("SEND_EXECUTOR_STORE"));
+		const executor = next.create({
+				senders: { chat: new TestSender(next.hub, next.hub.openLedger()) },
+			}),
+			send = (due: DueSend) => executor.execute(due, f.signal);
+		expect([stuck, other].map(state)).toEqual([
+			["NEEDS_REAPPROVAL", "SENDING"],
+			["NEEDS_REAPPROVAL", "NEEDS_REAPPROVAL"],
+		]);
+		f.clock.advance(PACING_MS.email);
+		await expect(send(addItem(next.hub, f.chat))).resolves.toEqual(ended("SENT"));
+		// It was tried again, and nothing can send it in the meantime.
+		expect(state(stuck)).toEqual(["NEEDS_REAPPROVAL", "SENDING"]);
+		f.clock.advance(PACING_MS.chat);
 		next.settlement.last = () => undefined;
+		await expect(send(stuck)).resolves.toEqual({ kind: "refused", reason: "fenced" });
+		expect(state(stuck)).toEqual(["NEEDS_REAPPROVAL", "NEEDS_REAPPROVAL"]);
+		// Without an attempt there is nothing to follow, and nothing to send.
+		expect(
+			next.hub.store.read((db) => db.get("SELECT state FROM outbox WHERE id=?", [orphan])),
+		).toEqual({ state: "SENDING" });
+	});
+
+	it("refuses to start while the end of an attempt can't be stored", async () => {
+		const f = await fixture(),
+			due = f.item(f.chat);
+		await f.claims.claim(due.claim, f.signal);
+		const next = await f.restart();
+		f.clock.wall -= 1_000;
+		expect(() => next.create()).toThrowError(refusal("SEND_EXECUTOR_STORE"));
+		f.clock.wall += 1_000;
 		next.create();
-		for (const orphan of [newId(), "DYTEST-not-an-id"]) {
-			next.hub.store.write((tx) =>
-				tx.run("INSERT INTO outbox(id,state) VALUES(?,'SENDING')", [orphan]),
-			);
-			expect(() => next.create()).toThrowError(refusal("SEND_EXECUTOR_STORE"));
-			next.hub.store.write((tx) => tx.run("DELETE FROM outbox WHERE id=?", [orphan]));
-		}
-		expect(() => next.create()).not.toThrow();
+		expect([attemptState(next.hub, due), itemState(next.hub, due)]).toEqual([
+			"NEEDS_REAPPROVAL",
+			"NEEDS_REAPPROVAL",
+		]);
+		next.hub.store.write((tx) =>
+			tx.run("INSERT INTO outbox(id,state) VALUES('DYTEST-not-an-id','SENDING')"),
+		);
+		expect(() => next.create()).toThrowError(refusal("SEND_EXECUTOR_STORE"));
 	});
 
 	it("refuses the attempts of another store", async () => {
