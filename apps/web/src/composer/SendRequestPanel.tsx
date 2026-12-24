@@ -40,10 +40,11 @@ const REFUSALS: Readonly<Record<SendRefusal, string>> = {
 		"There's a new warning about this reply that you haven't seen. Save the reply again, look at its warnings, then ask again.",
 	MAIL_MISSING:
 		"The message that this reply answers isn't stored at the hub, so the reply can't be sent. Copy your text into a reply to another message.",
+	// What isn't about the reply itself can change without the page, so it's told as past.
 	ACCOUNT_READ_ONLY:
-		"This account may only read, so nothing can be sent from it. Allow sending for the account first, then ask again.",
+		"When you asked, this account was only allowed to read. You can ask again once sending is allowed for it.",
 	ACCOUNT_INACTIVE:
-		"This account is paused, disconnected or signed out. Connect it again, then ask again.",
+		"When you asked, this account was paused, disconnected or signed out. You can ask again once it runs.",
 	RECIPIENT_MISSING:
 		"This reply has no recipient. It needs one before it can be sent, and this page can't add one yet.",
 	BCC_UNSUPPORTED:
@@ -57,10 +58,10 @@ const REFUSALS: Readonly<Record<SendRefusal, string>> = {
 	LOCAL_TIME_MISMATCH:
 		"That local time doesn't exist or doesn't fit your time zone. Choose the time again.",
 	SCHEDULE_LIMIT:
-		"This account already has 100 scheduled sends and can't have more. Ask to send now, or ask again when one of them is done.",
+		"When you asked, this account had 100 scheduled sends and couldn't have more. Ask to send now, or ask again when one of them is done.",
 	SCHEDULING_UNAVAILABLE:
-		"The hub can't work out times in your time zone. You can still ask to send now.",
-	UNAVAILABLE: "The hub can't prepare this send at the moment. Try again later.",
+		"When you asked, the hub couldn't work out times in your time zone. You can still ask to send now.",
+	UNAVAILABLE: "The hub couldn't prepare this send. Try again later.",
 };
 const REFUSED = "The hub refused this request, so nothing was asked. Try again later.";
 const LOST =
@@ -85,7 +86,7 @@ const NOT_SENT: Readonly<Partial<Record<OutboxState, string>>> = {
 	SUPERSEDED: "the reply was changed later",
 	EXPIRED: "it wasn't approved in time",
 };
-const APPROVAL_LOST: Readonly<Record<StateReason, string>> = {
+const APPROVAL_LOST: Readonly<Record<Exclude<StateReason, "restored" | "not_found">, string>> = {
 	missed: "its time passed before the hub could send it",
 	new_reply: "a new message arrived first",
 	channel_changed: "the conversation changed",
@@ -93,15 +94,20 @@ const APPROVAL_LOST: Readonly<Record<StateReason, string>> = {
 	credential_lost: "the account is signed out",
 	plugin_quarantined: "the account's plugin was stopped",
 	policy: "the rules for sending changed",
-	restored: "the hub was restored from a backup",
-	not_found: "the hub can't find it any more",
 };
+const LOOK_FIRST =
+	"Look among your sent messages before you ask again, so that it doesn't go out twice.";
 
 /** How a send ended that waited, was approved, or came from a request without an answer. */
 function overText({ rev, state, stateReason }: OutboxItem): string {
 	if (state === "SENT") return `Revision ${rev} was sent.`;
-	if (state === "NEEDS_REAPPROVAL")
+	if (state === "NEEDS_REAPPROVAL") {
+		if (stateReason === "not_found")
+			return `The hub couldn't confirm whether revision ${rev} was sent, so it may have gone out. ${LOOK_FIRST}`;
+		if (stateReason === "restored")
+			return `The hub was restored from a backup, so revision ${rev} needs a new approval. The hub that you used before may have sent it or may still send it. ${LOOK_FIRST}`;
 		return `Revision ${rev} wasn't sent, because ${APPROVAL_LOST[stateReason]}. To send it, ask again and approve it again.`;
+	}
 	return `Revision ${rev} wasn't sent, because ${NOT_SENT[state] ?? "its send ended"}.`;
 }
 
