@@ -11,6 +11,7 @@ import {
 	createNativeSender,
 	createSendExecutor,
 	type DueSend,
+	type SendCredentialPort,
 	type SendExecution,
 	type SendExecutorOptions,
 } from "../../src/outbox/executor.ts";
@@ -48,6 +49,14 @@ afterEach(() => {
 function build(hub: TestHub, clock: FakeClock, accounts: readonly TestAccount[]) {
 	const claims = new TestClaims(hub, accounts),
 		settlement = new TestSettlement(hub),
+		refreshes: Parameters<SendCredentialPort["refresh"]>[0][] = [],
+		credentials = {
+			answer: async (_signal: AbortSignal): Promise<unknown> => undefined,
+			refresh(...[account, signal]: Parameters<SendCredentialPort["refresh"]>) {
+				refreshes.push(account);
+				return credentials.answer(signal) as ReturnType<SendCredentialPort["refresh"]>;
+			},
+		},
 		permits = { open: 0, given: 0 },
 		lifecycle = {
 			beginClaim: () => {
@@ -61,13 +70,14 @@ function build(hub: TestHub, clock: FakeClock, accounts: readonly TestAccount[])
 			store: hub.store,
 			lifecycle,
 			attempts: hub.attempts,
+			credentials,
 			claims,
 			settlement,
 			senders: {},
 			clock,
 			...options,
 		});
-	return { hub, claims, settlement, permits, create };
+	return { hub, claims, credentials, refreshes, settlement, permits, create };
 }
 async function fixture(options: { fresh?: boolean } = {}) {
 	const folder = mkdtempSync(path.join(os.tmpdir(), "draftyak-executor-")),
@@ -334,6 +344,94 @@ describe("one send", () => {
 		await expect(executor.execute(due, f.signal)).rejects.toEqual(refusal("SEND_EXECUTOR_CHANNEL"));
 		expect(f.permits.given).toBe(0);
 		expect(itemState(f.hub, due)).toBe("APPROVED");
+	});
+});
+
+describe("credentials", () => {
+	it("are refreshed with the claim's permit, right before the claim", async () => {
+		const f = await fixture(),
+			due = f.item(f.email),
+			steps: unknown[] = [];
+		f.credentials.answer = async () => {
+			steps.push(["refresh", f.permits.open, itemState(f.hub, due)]);
+		};
+		f.claims.before = async () => {
+			steps.push(["claim", f.permits.open]);
+		};
+		await expect(f.send(due)).resolves.toEqual(ended("SENT"));
+		expect(f.refreshes).toEqual([{ accountId: f.email.id, kind: "email" }]);
+		expect(steps).toEqual([
+			["refresh", 1, "APPROVED"],
+			["claim", 1],
+		]);
+		expect(f.permits).toEqual({ open: 0, given: 1 });
+	});
+
+	it.each<[string, () => Promise<unknown>, unknown]>([
+		[
+			"makes it wait",
+			async () => ({ kind: "busy", retryInMs: 1_000 }),
+			{ kind: "busy", retryInMs: 1_000 },
+		],
+		[
+			"refuses",
+			async () => ({ kind: "refused", reason: "state" }),
+			{ kind: "refused", reason: "state" },
+		],
+		[
+			"fails",
+			() => Promise.reject(new Error("DYTEST-exchange")),
+			{ kind: "busy", retryInMs: 15_000 },
+		],
+		[
+			"answers something unknown",
+			async () => ({ kind: "claimed" }),
+			{ kind: "busy", retryInMs: 15_000 },
+		],
+		["answers null", async () => null, { kind: "busy", retryInMs: 15_000 }],
+	])("claims and sends nothing when the refresh %s", async (_, answer, result) => {
+		const f = await fixture(),
+			due = f.item(f.email);
+		f.credentials.answer = answer;
+		await expect(f.send(due)).resolves.toEqual(result);
+		expect(f.claims.requests).toEqual([]);
+		expect(f.sender.sends).toEqual([]);
+		expect(f.state(due)).toEqual([undefined, "APPROVED"]);
+		expect(f.permits).toEqual({ open: 0, given: 1 });
+		// The account doesn't pause for it, and the next try starts over.
+		f.credentials.answer = async () => undefined;
+		await expect(f.send(due)).resolves.toEqual(ended("SENT"));
+	});
+
+	it.each<[string, (f: Fixture, caller: AbortController) => Promise<void>]>([
+		["the hub stops", (f) => f.executor.drain()],
+		["the caller gives up", async (_, caller) => caller.abort()],
+	])("runs a refresh to its end when %s, but claims nothing then", async (_, stop) => {
+		const f = await fixture(),
+			due = f.item(f.email),
+			caller = new AbortController(),
+			answer = Promise.withResolvers<void>();
+		let told: AbortSignal | undefined;
+		f.credentials.answer = (signal) => {
+			told = signal;
+			return answer.promise;
+		};
+		const sending = f.executor.execute(due, caller.signal),
+			events: string[] = [];
+		await settle();
+		const stopped = stop(f, caller).then(() => events.push("stopped")),
+			ends = sending.then(() => events.push("ended"));
+		f.clock.advance(7_900);
+		await settle();
+		expect(told?.aborted).toBe(true);
+		expect(events).not.toContain("ended");
+		expect(f.permits.open).toBe(1);
+		answer.resolve();
+		await Promise.all([stopped, ends]);
+		await expect(sending).resolves.toEqual({ kind: "busy", retryInMs: 1_000 });
+		expect(f.claims.requests).toEqual([]);
+		expect(itemState(f.hub, due)).toBe("APPROVED");
+		expect(f.permits.open).toBe(0);
 	});
 });
 

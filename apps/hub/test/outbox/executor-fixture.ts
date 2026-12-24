@@ -16,6 +16,7 @@ import {
 	type SendOrder,
 	type SendSettlementPort,
 } from "../../src/outbox/executor.ts";
+import { createNativeCredentialRefresh } from "../../src/outbox/executor-credentials.ts";
 import {
 	createNativeHttpSendTransport,
 	type NativeHttpSendTransport,
@@ -267,6 +268,11 @@ export function startNative(
 			store: hub.store,
 			lifecycle: { beginClaim: () => ({ release: () => undefined }) },
 			attempts: hub.attempts,
+			credentials: createNativeCredentialRefresh({
+				store: hub.store,
+				vault: hub.vault,
+				exchanges: {},
+			}),
 			claims,
 			settlement,
 			senders: { email: native, chat: native },

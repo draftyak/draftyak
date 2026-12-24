@@ -52,6 +52,7 @@ const {
 	credentialOf,
 	portFixture,
 	refused,
+	renewToken,
 	requestFor,
 } = await import("./claim-port-fixture.ts");
 const { ACCOUNT_B, observe, OUTBOX_1, READ_1 } = await import("./scheduler-fixture.ts");
@@ -701,24 +702,9 @@ describe("the request that a claim builds", () => {
 });
 
 describe("a credential that a send can't use yet", () => {
-	/** Stores a new token for the item's account, which ends this long from now. */
-	function renew({ f, options: { vault } }: Port, item: Item, lifetimeMs: number): string {
-		const owner = credentialOf(item),
-			value: CredentialValue = {
-				kind: "gmail-oauth",
-				accessToken: "DYTEST-token",
-				refreshToken: "DYTEST-refresh",
-				expiresAt: Date.now() + lifetimeMs,
-			};
-		return f.native.store.write((tx) => {
-			const { reference } = vault.describeBindingInTransaction(tx, owner);
-			vault.replaceInTransaction(tx, reference, owner, value);
-			return reference;
-		});
-	}
 	/** Starts a refresh that waits until the test ends it. */
 	async function refresh(p: Port, item: Item) {
-		const reference = renew(p, item, 120_000),
+		const reference = renewToken(p, item, 120_000),
 			started = Promise.withResolvers<void>(),
 			answer = Promise.withResolvers<CredentialValue>(),
 			request = {
@@ -760,14 +746,14 @@ describe("a credential that a send can't use yet", () => {
 		const p = await shared(),
 			item = await approved(p, "now", "email");
 		for (const lifetimeMs of [-1_000, 30_000]) {
-			renew(p, item, lifetimeMs);
+			renewToken(p, item, lifetimeMs);
 			expect(await refused(p, () => claimItem(p, item))).toEqual({
 				kind: "busy",
 				retryInMs: 15_000,
 			});
 		}
 		expectUntouched(p, item);
-		renew(p, item, 3_600_000);
+		renewToken(p, item, 3_600_000);
 		expectClaimed(p, item, await claimItem(p, item));
 	});
 });
