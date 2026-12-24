@@ -95,17 +95,21 @@ function copied(): string[] {
 		image.close();
 	}
 }
-/** The copy refuses while these databases hold the change, and works again without it. */
-function expectRefusedWith(change: string, sides: readonly Side[]): void {
+/** Runs the check while these databases hold the change; afterwards the copy works without it. */
+function withChange(change: string, sides: readonly Side[], check: () => void): void {
 	for (const side of sides) databases[side].exec("BEGIN");
 	try {
 		for (const side of sides) databases[side].exec(change);
-		expect(copied).toThrow(BackupImageCopyError);
+		check();
 	} finally {
 		for (const side of sides) databases[side].exec("ROLLBACK");
 	}
 	expect(copied()).toHaveLength(HUB_STATE.tables.size);
 }
+const expectRefusedWith = (change: string, sides: readonly Side[]): void =>
+	withChange(change, sides, () => {
+		expect(copied).toThrow(BackupImageCopyError);
+	});
 
 describe("the fixed lists of the backup copy", () => {
 	it.each([
@@ -271,4 +275,22 @@ describe("the backup copy", () => {
 			side,
 		]);
 	});
+
+	it.each([
+		["template", "owner_settings", "user_id TEXT PRIMARY KEY,settings_json TEXT"],
+		["content", "content_pages", "id TEXT PRIMARY KEY"],
+	] as const)(
+		"accepts a definition of 32,768 characters in the %s and no longer one",
+		(side, name, columns) => {
+			const definition = (length: number): string => {
+				const [start, end] = [`CREATE TABLE ${name}(${columns}/*`, "*/) STRICT"];
+				return start + "x".repeat(length - start.length - end.length) + end;
+			};
+			const sides = ["source", side] as const;
+			withChange(`DROP TABLE ${name}; ${definition(32768)}`, sides, () => {
+				expect(copied()).toHaveLength(HUB_STATE.tables.size);
+			});
+			expectRefusedWith(`DROP TABLE ${name}; ${definition(32769)}`, sides);
+		},
+	);
 });
