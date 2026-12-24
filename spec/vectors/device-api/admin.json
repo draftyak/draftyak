@@ -12454,7 +12454,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "plugin.install",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -12462,7 +12462,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -12476,12 +12476,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicGx1Z2luLmluc3RhbGwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicGx1Z2luLmluc3RhbGwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "plugin.install",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -12489,7 +12489,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -13464,7 +13464,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "plugin.upgrade",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -13472,7 +13472,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -13486,12 +13486,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicGx1Z2luLnVwZ3JhZGUiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicGx1Z2luLnVwZ3JhZGUiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "plugin.upgrade",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -13499,7 +13499,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -14474,7 +14474,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "account.connect",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -14482,7 +14482,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -14496,12 +14496,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjb3VudC5jb25uZWN0Iiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjb3VudC5jb25uZWN0Iiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "account.connect",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -14509,7 +14509,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -15484,7 +15484,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "account.disconnect",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -15492,7 +15492,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -15506,12 +15506,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjb3VudC5kaXNjb25uZWN0Iiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjb3VudC5kaXNjb25uZWN0Iiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "account.disconnect",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -15519,7 +15519,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -16494,7 +16494,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "account.mode-full",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -16502,7 +16502,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -16516,12 +16516,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjb3VudC5tb2RlLWZ1bGwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjb3VudC5tb2RlLWZ1bGwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "account.mode-full",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -16529,7 +16529,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -17504,7 +17504,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "policy.routing-loosen",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -17512,7 +17512,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -17526,12 +17526,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "policy.routing-loosen",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -17539,7 +17539,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -18514,7 +18514,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "policy.auto-draft-enable",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -18522,7 +18522,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -18536,12 +18536,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LmF1dG8tZHJhZnQtZW5hYmxlIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LmF1dG8tZHJhZnQtZW5hYmxlIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "policy.auto-draft-enable",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -18549,7 +18549,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -19524,7 +19524,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "tool.secret-set",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -19532,7 +19532,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -19546,12 +19546,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoidG9vbC5zZWNyZXQtc2V0Iiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoidG9vbC5zZWNyZXQtc2V0Iiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "tool.secret-set",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -19559,7 +19559,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -20534,7 +20534,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "access.bind-address-add",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -20542,7 +20542,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -20556,12 +20556,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLmJpbmQtYWRkcmVzcy1hZGQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLmJpbmQtYWRkcmVzcy1hZGQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "access.bind-address-add",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -20569,7 +20569,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -21544,7 +21544,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "access.advertised-addresses-set",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -21552,7 +21552,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -21566,12 +21566,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLmFkdmVydGlzZWQtYWRkcmVzc2VzLXNldCIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLmFkdmVydGlzZWQtYWRkcmVzc2VzLXNldCIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "access.advertised-addresses-set",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -21579,7 +21579,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -22554,7 +22554,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "security.device-capabilities",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -22562,7 +22562,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -22576,12 +22576,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkuZGV2aWNlLWNhcGFiaWxpdGllcyIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkuZGV2aWNlLWNhcGFiaWxpdGllcyIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "security.device-capabilities",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -22589,7 +22589,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -23564,7 +23564,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "security.pin-change",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -23572,7 +23572,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -23586,12 +23586,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkucGluLWNoYW5nZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkucGluLWNoYW5nZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "security.pin-change",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -23599,7 +23599,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -24574,7 +24574,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "data.export",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -24582,7 +24582,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -24596,12 +24596,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "data.export",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -24609,7 +24609,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -25584,7 +25584,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "data.backup",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -25592,7 +25592,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -25606,12 +25606,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5iYWNrdXAiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5iYWNrdXAiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "data.backup",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -25619,7 +25619,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -26594,7 +26594,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "ai.credential-connect",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -26602,7 +26602,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -26616,12 +26616,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWkuY3JlZGVudGlhbC1jb25uZWN0Iiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWkuY3JlZGVudGlhbC1jb25uZWN0Iiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "ai.credential-connect",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -26629,7 +26629,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -27604,7 +27604,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "ai.credential-disconnect",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -27612,7 +27612,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -27626,12 +27626,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWkuY3JlZGVudGlhbC1kaXNjb25uZWN0Iiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWkuY3JlZGVudGlhbC1kaXNjb25uZWN0Iiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "ai.credential-disconnect",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -27639,7 +27639,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -28712,7 +28712,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "tool.instance-create",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -28720,7 +28720,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -28734,12 +28734,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoidG9vbC5pbnN0YW5jZS1jcmVhdGUiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoidG9vbC5pbnN0YW5jZS1jcmVhdGUiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "tool.instance-create",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -28747,7 +28747,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -29722,7 +29722,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "tool.enable",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -29730,7 +29730,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -29744,12 +29744,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoidG9vbC5lbmFibGUiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoidG9vbC5lbmFibGUiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "tool.enable",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -29757,7 +29757,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -30732,7 +30732,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "tool.posture-no-train",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -30740,7 +30740,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -30754,12 +30754,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoidG9vbC5wb3N0dXJlLW5vLXRyYWluIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoidG9vbC5wb3N0dXJlLW5vLXRyYWluIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "tool.posture-no-train",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -30767,7 +30767,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -31742,7 +31742,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "access.token-mint",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -31750,7 +31750,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -31764,12 +31764,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLnRva2VuLW1pbnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLnRva2VuLW1pbnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "access.token-mint",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -31777,7 +31777,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -32752,7 +32752,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "access.grant-widen",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -32760,7 +32760,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -32774,12 +32774,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLmdyYW50LXdpZGVuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLmdyYW50LXdpZGVuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "access.grant-widen",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -32787,7 +32787,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -33762,7 +33762,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "access.cimd-host-add",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -33770,7 +33770,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -33784,12 +33784,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLmNpbWQtaG9zdC1hZGQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLmNpbWQtaG9zdC1hZGQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "access.cimd-host-add",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -33797,7 +33797,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -34772,7 +34772,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "access.exposure-enable",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -34780,7 +34780,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -34794,12 +34794,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLmV4cG9zdXJlLWVuYWJsZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLmV4cG9zdXJlLWVuYWJsZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "access.exposure-enable",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -34807,7 +34807,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -35782,7 +35782,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "security.key-rotate",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -35790,7 +35790,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -35804,12 +35804,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "security.key-rotate",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -35817,7 +35817,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -36792,7 +36792,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "plugin.enable",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -36800,7 +36800,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -36814,12 +36814,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicGx1Z2luLmVuYWJsZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicGx1Z2luLmVuYWJsZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "plugin.enable",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -36827,7 +36827,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -37802,7 +37802,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "unknown.kind",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -37810,7 +37810,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -37824,12 +37824,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZiZWYxZTRlNDIxMWM2N2Q4YWVmNzExYmViNjFiZjJiYmJhZTVhMzNkNjI3YmE4NDgxYTQzMDQwODBhNTI1ZjMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoidW5rbm93bi5raW5kIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoidW5rbm93bi5raW5kIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "unknown.kind",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -37837,7 +37837,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,
@@ -38920,7 +38920,7 @@
         "configurationRevision": 1,
         "pluginId": "ai-chat-completions",
         "providerName": "DYTEST provider",
-        "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+        "endpoint": "https://api.example.test/v1/chat/completions",
         "profile": "chat-completions-v1"
       },
       "valid": true
@@ -38936,7 +38936,7 @@
         "configurationRevision": 1,
         "pluginId": "ai-chat-completions",
         "providerName": "DYTEST provider",
-        "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+        "endpoint": "https://api.example.test/v1/chat/completions",
         "profile": "chat-completions-v1",
         "extra": true
       },
@@ -38953,7 +38953,7 @@
         1,
         "ai-chat-completions",
         "DYTEST provider",
-        "http://127.0.0.1:11434/v1/chat/completions",
+        "https://api.example.test/v1/chat/completions",
         "chat-completions-v1"
       ],
       "valid": false
@@ -38964,12 +38964,12 @@
       "challenge": {
         "kind": "admin.v1",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImIzNDc3OTk0YjhmODc5MDI0MjM1NDFkNTBhZWYwY2UyMDkwZDQyZjE2NDhhYWE5NmU0MmI5OTQ4NTgyMWNhYzEiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoidG9vbC5zZWNyZXQtc2V0Iiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImYxYTE1YWViNzhjOGQ4MjZiMTExYTczZTVmN2NjNDI3ZDMwMDI4NDhlMTc5ZmI0MWFlOTllMmI2NjQ3YzgyNzgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoidG9vbC5zZWNyZXQtc2V0Iiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
       },
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "tool.secret-set",
-        "digest": "b3477994b8f87902423541d50aef0ce2090d42f1648aaa96e42b99485821cac1",
+        "digest": "f1a15aeb78c8d826b111a73e5f7cc427d3002848e179fb41ae99e2b6647c8278",
         "subject": [
           1,
           "set",
@@ -38977,7 +38977,7 @@
           1,
           "ai-chat-completions",
           "DYTEST provider",
-          "http://127.0.0.1:11434/v1/chat/completions",
+          "https://api.example.test/v1/chat/completions",
           "chat-completions-v1"
         ],
         "expiresAt": 1792342920000,
@@ -53784,7 +53784,7 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "tool.secret-set",
-        "digest": "fbef1e4e4211c67d8aef711beb61bf2bbbae5a33d627ba8481a4304080a525f3",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
         "subject": {
           "v": 1,
           "intent": "set",
@@ -53792,7 +53792,7 @@
           "configurationRevision": 1,
           "pluginId": "ai-chat-completions",
           "providerName": "DYTEST provider",
-          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "endpoint": "https://api.example.test/v1/chat/completions",
           "profile": "chat-completions-v1"
         },
         "expiresAt": 1792342920000,

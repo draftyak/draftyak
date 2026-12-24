@@ -98,6 +98,10 @@ review answers until then, and names the facts it may show.
   takes no secret is `NOT_FOUND`. One that has ended is `STALE`, and so is one
   that already holds its secret: the first secret stays.
 - Until an operation that takes a secret holds it, its challenge is `STALE`.
+- A device asks for that challenge only after its own call was answered with
+  OperationSecretHeld. If no answer arrives, it can't know which secret the hub
+  holds, if any, so it doesn't guess: it lets the operation expire and creates a
+  new one.
 - Until the signed statement is accepted, the hub holds the secret in memory
   only. The transaction that accepts it stores the secret encrypted, or of a new
   PIN only its Argon2 hash, for what the review named and nothing else.
@@ -214,8 +218,8 @@ member for these kinds, so the hub answers `INVALID_REQUEST`.
 An ID that the hub has no record of is `NOT_FOUND`. A well-formed request can
 still make no valid subject from the hub's current records: an address that was
 added before or would be the ninth, an unchanged list, a set the device can't be
-widened to, or an export of a chat account. The hub then creates nothing and
-answers `STALE`.
+widened to, a key for an instance whose endpoint isn't `https`, or an export of a
+chat account. The hub then creates nothing and answers `STALE`.
 
 - Plugin kinds have the closed subject
   `{v:1,intent,registryId,pluginId,ownerUserId,epoch,from,to}`.
@@ -267,14 +271,15 @@ answers `STALE`.
   [display name](pairing-v1.md#2-the-payload). `profile` is `messages-api-v1`,
   `responses-api-v1` or `chat-completions-v1`. `endpoint` is the full address,
   not the provider's base address, that the profile's draft requests go to with
-  the key. It has at most 2,048 characters in one form: `http` or `https`, a host
-  as the address kinds below write it, a port only if it isn't the scheme's own,
-  and a path of ASCII letters, digits and ``-._~!$&'()*+,;=:@/`` with no `.` or
-  `..` segment. User information, an escape, a query and a fragment are refused.
-  The form can't tell a key in the path from a path, and the review shows the
-  path as it is, so the settings screen warns against putting a key there. At the
-  challenge and at acceptance every member must still match the instance, or the
-  hub answers `STALE`.
+  the key. It has at most 2,048 characters in one form: `https`, a host as the
+  address kinds below write it, a port only if it isn't 443, and a path of ASCII
+  letters, digits and ``-._~!$&'()*+,;=:@/`` with no `.` or `..` segment. User
+  information, an escape, a query and a fragment are refused, and so is `http`,
+  on the owner's own machine and network too, because anyone on the way could
+  read the key. The form can't tell a key in the path from a path, and the review
+  shows the path as it is, so the settings screen warns against putting a key
+  there. At the challenge and at acceptance every member must still match the
+  instance, or the hub answers `STALE`.
 
   The hub sends the stored key only to `endpoint` and, for the profile's other
   calls such as a model list, to the same scheme, host and port. When the
@@ -318,7 +323,8 @@ answers `STALE`.
   [display name](pairing-v1.md#2-the-payload), `profile` is a profile of the
   manifest's `ai-http` providers and `disclosureVersion`, from 1, is the version
   of the disclosure text that the trusted window shows. `endpoint` is where the
-  content will go, in the one form `tool.secret-set` has above, and a cloud
+  content will go, in the one form `tool.secret-set` has above. For `local` and
+  `local-network` it may also start with `http`, whose own port is 80; a cloud
   destination needs `https`. Turning automatic drafts off, or taking a routing
   consent back, is a tightening and never an admin operation.
 - `access.bind-address-add`: `{current,address}`: one more address where devices
@@ -335,8 +341,15 @@ answers `STALE`.
   IPv6 only in RFC 5952's form and, except for `::1`, never from the reserved
   `::/8`, which holds `::`, the IPv4-mapped and IPv4-compatible addresses and
   NAT64's well-known prefix. So an address has one spelling, and no list repeats
-  one. The hub's own rules for its addresses and ports still apply, and neither
-  record lets a device in without pairing.
+  one. Neither record lets a device in without pairing.
+- Before it creates either operation, and so before anyone types a PIN, the hub
+  checks the wanted addresses against its own rules and answers `INVALID_REQUEST`
+  when one in the form above breaks them. It never listens at a link-local address
+  or at one set aside for a special use, such as documentation or a cloud's
+  metadata service. It advertises an IP address only if an admin added it with
+  that port, and a name only if an added address has its port, so never port 443,
+  because the added ones start at 1,024. All advertised addresses together must
+  fit into one pairing code of at most 1,000 characters.
 - `security.device-capabilities`: `{device,name,transportSpkiSha256,signingKey,
   pairedAt,current,capabilities}`: the target's ULID, name, transport pin,
   approval key and pairing time, the set it holds and the set it will hold. Both
@@ -472,17 +485,18 @@ firewall that drops connections leaves no other trace. ListenerRemovalRequest is
 `{id}`, and ListenerRemoved `{id}` repeats it. An id that isn't in the status is
 `NOT_FOUND`. Removal takes no PIN, because it only takes access away. It closes
 the connections made there, so a device that used that address can lose the
-answer; it reads the status over another one. Adding an address remains a signed
-`admin.v1` operation.
+answer; it reads the status over another one. A removal sends no event: a client
+reads the status when it opens the screen that shows the addresses, and again
+after its own change. Adding an address remains a signed `admin.v1` operation.
 
 **Backup delivery.** An accepted `data.backup` operation makes one encrypted
 file, for the device that signed it and no other. The `<id>` and every `id` here
 is that operation's. BackupFile is `{state:'preparing',id,device}` while the hub
 makes the file, then `{state:'ready',id,device,byteLength,sha256,remainingMs}`:
-the size and SHA-256 of the whole file, and how long the hub still keeps it, 1 to
-3,600,000 ms. `device` is the device that signed. Before it asks for a part, a
-device requires `checkBackupFile(file,{operation,device})`: the operation it
-signed and its own id.
+the size and SHA-256 of the whole file, and how long the hub still keeps it if no
+other part is fetched. `device` is the device that signed. Before it asks for a
+part, a device requires `checkBackupFile(file,{operation,device})`: the operation
+it signed and its own id.
 
 BackupPartRequest is `{id,offset}` and BackupPart `{id,offset,data}`, with the
 file's bytes from that offset in unpadded canonical base64url. The parts go in
@@ -490,6 +504,12 @@ order from offset 0. Each holds exactly 524,288 bytes, the last one the rest. Th
 hub answers the next part, or the one before again, however often its answer is
 lost; any other offset, or a file still in preparation, is `STALE`.
 `checkBackupPart(part,request,file)` holds only for exactly the part asked.
+
+The hub keeps a ready file for an hour, and each part that it answers starts the
+hour again, so that a large backup also arrives over a slow line. At the latest
+24 hours after the operation was accepted the file is gone. It can wait that long
+because it is encrypted. `remainingMs`, 1 to 3,600,000, always tells the time to
+the nearer of these two ends.
 
 After the last part the device compares the SHA-256 of all parts with `sha256`. It
 deletes what it saved when a check fails or the download stops before that. Once

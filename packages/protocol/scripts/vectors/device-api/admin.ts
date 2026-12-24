@@ -156,7 +156,7 @@ export function adminSubject(name: SubjectName): ObjectValue {
 				configurationRevision: 1,
 				pluginId: "ai-chat-completions",
 				providerName: "DYTEST provider",
-				endpoint: "http://127.0.0.1:11434/v1/chat/completions",
+				endpoint: "https://api.example.test/v1/chat/completions",
 				profile: "chat-completions-v1",
 			};
 		case "routing-loosen":

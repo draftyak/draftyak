@@ -4301,11 +4301,18 @@
         "endpoint": {
           "type": "string",
           "maxLength": 2048,
-          "pattern": "^(https?):\\/\\/([a-z0-9.-]+|\\[[0-9a-f:]+\\])(?::([0-9]+))?(\\/[A-Za-z0-9._~!$&'()*+,;=:@/-]*)$(?![\\s\\S])",
+          "allOf": [
+            {
+              "pattern": "^(https?):\\/\\/([a-z0-9.-]+|\\[[0-9a-f:]+\\])(?::([0-9]+))?(\\/[A-Za-z0-9._~!$&'()*+,;=:@/-]*)$(?![\\s\\S])"
+            },
+            {
+              "pattern": "^https:"
+            }
+          ],
           "not": {
             "pattern": "\\n"
           },
-          "description": "Where the profile's draft requests go with the key: http or https, a host as pairing codes write it, IPv6 as RFC 5952 has it, a port unless it is the scheme's own, and a path without a dot segment. JSON Schema can't state every rule."
+          "description": "Where the profile's draft requests go with the key: always https, a host as pairing codes write it, IPv6 as RFC 5952 has it, a port unless it is 443, and a path without a dot segment. JSON Schema can't state every rule."
         },
         "profile": {
           "type": "string",
@@ -5280,7 +5287,7 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 3600000,
-              "description": "How long the hub still keeps the file."
+              "description": "How long the hub still keeps the file if no other part is fetched."
             }
           },
           "required": [

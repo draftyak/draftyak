@@ -61,12 +61,14 @@ export const AdminSecretSetSubject: z.ZodType<AdminSecretSetSubject> = z
 		pluginId: patterned(/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/, 64),
 		providerName: DisplayName,
 		endpoint: patterned(ENDPOINT, 2048)
+			// Without TLS anyone on the way could read the key, on the owner's own network too.
+			.regex(/^https:/, { message: "https for a key" })
 			.refine(isEndpoint, { message: "not an endpoint in its one form" })
 			.meta({
 				description:
-					"Where the profile's draft requests go with the key: http or https, a host as pairing " +
-					"codes write it, IPv6 as RFC 5952 has it, a port unless it is the scheme's own, and a " +
-					"path without a dot segment. JSON Schema can't state every rule.",
+					"Where the profile's draft requests go with the key: always https, a host as pairing " +
+					"codes write it, IPv6 as RFC 5952 has it, a port unless it is 443, and a path without " +
+					"a dot segment. JSON Schema can't state every rule.",
 			}),
 		profile: z.enum(keyProfiles),
 	})

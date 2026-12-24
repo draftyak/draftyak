@@ -177,13 +177,16 @@ export function secretCases(): ApiCase[] {
 		["profile-map", { profile: { "messages-api-v1": null } }],
 		["endpoint-null", { endpoint: null }],
 		["endpoint-array", { endpoint: [base.endpoint] }],
+		// Only the scheme is wrong: the same endpoint with https passes.
+		["endpoint-without-tls", { endpoint: "http://api.example.test/v1/chat/completions" }],
+		["endpoint-loopback-without-tls", { endpoint: "http://127.0.0.1:11434/v1/messages" }],
 	] as const)
 		subject(label, { ...base, ...change }, false);
 	subject("positional", Object.values(base), false);
 	subject("bare", SECRET, false);
 
-	// Where the key will be sent, in one form without user information, an escape, a query or a
-	// fragment. A key in the path can't be told from a path.
+	// Where the key will be sent, in one form with https and without user information, an escape, a
+	// query or a fragment. A key in the path can't be told from a path.
 	const endpoint = (label: string, value: string, valid: boolean): void =>
 		schema(`endpoint-${label}`, "AdminSecretSetSubject", { ...base, endpoint: value }, valid);
 	const https = "https://api.example.test";
@@ -192,21 +195,6 @@ export function secretCases(): ApiCase[] {
 		["port", `${https}:8443/v1`],
 		["port-65535", `${https}:65535/v1`],
 		["https-port-80", `${https}:80/v1`],
-		["http-port-443", "http://api.example.test:443/v1"],
-		["loopback", "http://127.0.0.1:1234/v1/chat/completions"],
-		["localhost", "http://localhost:8080/api/chat"],
-		["lan", "http://192.168.1.20:8000/v1/chat/completions"],
-		["ipv4-lowest", "http://1.0.0.0/v1"],
-		["ipv4-highest", "http://223.255.255.255/v1"],
-		["ipv6-loopback", "http://[::1]:11434/api/chat"],
-		["ipv6-in-full", "http://[2001:2:3:4:5:6:7:8]/v1"],
-		["ipv6-single-zero-group", "http://[2001:0:3:4:5:6:7:8]/v1"],
-		["ipv6-shortened", "http://[fd7a:115c:a1e0::1]:8080/v1"],
-		["ipv6-first-run-shortened", "http://[2001::4:5:0:0:8]/v1"],
-		["ipv6-lowest", "http://[100::]/v1"],
-		["ipv6-highest", "http://[feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff]/v1"],
-		["label-starts-with-0x", "http://x0.0xg:8080/v1"],
-		["label-starts-with-digit", "http://3090box:11434/v1"],
 		["label-63", `https://${"a".repeat(63)}.example/v1`],
 		["name-253", `https://${"a.".repeat(125)}abc/v1`],
 		["punycode", "https://xn--bcher-kva.example/v1"],
@@ -217,6 +205,30 @@ export function secretCases(): ApiCase[] {
 		["2048", `${https}/`.padEnd(2048, "a")],
 	] as const)
 		endpoint(label, value, true);
+	// Without TLS anyone on the way could read the key, so the same address is refused with http,
+	// on the owner's own machine and network too.
+	for (const [label, address] of [
+		["public", "api.example.test/v1"],
+		["loopback", "127.0.0.1:1234/v1/chat/completions"],
+		["localhost", "localhost:8080/api/chat"],
+		["lan", "192.168.1.20:8000/v1/chat/completions"],
+		["private-10", "10.0.0.5:8000/v1"],
+		["private-172", "172.16.0.5:8000/v1"],
+		["ipv4-lowest", "1.0.0.0/v1"],
+		["ipv4-highest", "223.255.255.255/v1"],
+		["ipv6-loopback", "[::1]:11434/api/chat"],
+		["ipv6-in-full", "[2001:2:3:4:5:6:7:8]/v1"],
+		["ipv6-single-zero-group", "[2001:0:3:4:5:6:7:8]/v1"],
+		["ipv6-shortened", "[fd7a:115c:a1e0::1]:8080/v1"],
+		["ipv6-first-run-shortened", "[2001::4:5:0:0:8]/v1"],
+		["ipv6-lowest", "[100::]/v1"],
+		["ipv6-highest", "[feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff]/v1"],
+		["label-starts-with-0x", "x0.0xg:8080/v1"],
+		["label-starts-with-digit", "3090box:11434/v1"],
+	] as const) {
+		endpoint(label, `https://${address}`, true);
+		endpoint(`${label}-without-tls`, `http://${address}`, false);
+	}
 	for (const [label, value] of [
 		["empty", ""],
 		["2049", `${https}/`.padEnd(2049, "a")],
@@ -238,6 +250,7 @@ export function secretCases(): ApiCase[] {
 		["query-without-path", `${https}?key=${SECRET}`],
 		["fragment", `${https}/v1#${SECRET}`],
 		["fragment-empty", `${https}/v1#`],
+		["http-port-443", "http://api.example.test:443/v1"],
 		["port-standard-https", `${https}:443/v1`],
 		["port-standard-http", "http://api.example.test:80/v1"],
 		["port-empty", `${https}:/v1`],
@@ -247,25 +260,25 @@ export function secretCases(): ApiCase[] {
 		["port-leading-zero", `${https}:08443/v1`],
 		["port-sign", `${https}:+8443/v1`],
 		["two-ports", `${https}:80:443/v1`],
-		["ipv6-leading-zero-port", "http://[::1]:080/v1"],
-		["ipv6-text-after-bracket", "http://[::1]x/v1"],
-		["ipv6-not-shortened", "http://[0:0:0:0:0:0:0:1]:11434/api/chat"],
-		["ipv6-partly-shortened", "http://[0::1]:11434/api/chat"],
-		["ipv6-leading-zeros", "http://[::0001]:11434/api/chat"],
-		["ipv6-leading-zero", "http://[2001:0db8::1]/v1"],
-		["ipv6-shortened-single-group", "http://[2001::3:4:5:6:7:8]/v1"],
-		["ipv6-second-run-shortened", "http://[2001:0:0:4:5::8]/v1"],
-		["ipv6-shorter-run-shortened", "http://[2001:0:0:0:5::8]/v1"],
-		["ipv6-mapped-groups", "http://[::ffff:7f00:1]:11434/api/chat"],
-		["ipv6-nat64", "http://[64:ff9b::7f00:1]:11434/api/chat"],
-		["ipv6-reserved", "http://[1:2:3:4:5:6:7:8]/v1"],
-		["ipv6-next-to-loopback", "http://[::2]/v1"],
-		["ipv6-reserved-highest", "http://[ff:ffff:ffff:ffff:ffff:ffff:ffff:ffff]/v1"],
-		["ipv6-multicast-lowest", "http://[ff00::]/v1"],
-		["ipv4-shorthand", "http://127.1/v1"],
-		["ipv4-as-number", "http://2130706433/v1"],
-		["ipv4-octal", "http://0177.0.0.1/v1"],
-		["host-underscore", "http://my_host/v1"],
+		["ipv6-leading-zero-port", "https://[::1]:0443/v1"],
+		["ipv6-text-after-bracket", "https://[::1]x/v1"],
+		["ipv6-not-shortened", "https://[0:0:0:0:0:0:0:1]:11434/api/chat"],
+		["ipv6-partly-shortened", "https://[0::1]:11434/api/chat"],
+		["ipv6-leading-zeros", "https://[::0001]:11434/api/chat"],
+		["ipv6-leading-zero", "https://[2001:0db8::1]/v1"],
+		["ipv6-shortened-single-group", "https://[2001::3:4:5:6:7:8]/v1"],
+		["ipv6-second-run-shortened", "https://[2001:0:0:4:5::8]/v1"],
+		["ipv6-shorter-run-shortened", "https://[2001:0:0:0:5::8]/v1"],
+		["ipv6-mapped-groups", "https://[::ffff:7f00:1]:11434/api/chat"],
+		["ipv6-nat64", "https://[64:ff9b::7f00:1]:11434/api/chat"],
+		["ipv6-reserved", "https://[1:2:3:4:5:6:7:8]/v1"],
+		["ipv6-next-to-loopback", "https://[::2]/v1"],
+		["ipv6-reserved-highest", "https://[ff:ffff:ffff:ffff:ffff:ffff:ffff:ffff]/v1"],
+		["ipv6-multicast-lowest", "https://[ff00::]/v1"],
+		["ipv4-shorthand", "https://127.1/v1"],
+		["ipv4-as-number", "https://2130706433/v1"],
+		["ipv4-octal", "https://0177.0.0.1/v1"],
+		["host-underscore", "https://my_host/v1"],
 		["host-escape", "https://api%2eexample.test/v1"],
 		["host-accented", "https://b\u00fccher.example/v1"],
 		["host-fullwidth-dot", "https://api\uff0eexample.test/v1"],
@@ -292,7 +305,7 @@ export function secretCases(): ApiCase[] {
 	// what an endpoint may have: no port, and a path.
 	for (const [label, address] of badAddresses)
 		if (label !== "no-port" && label !== "path")
-			endpoint(`address-${label}`, `http://${address}/v1`, false);
+			endpoint(`address-${label}`, `https://${address}/v1`, false);
 
 	// The review shows another record, with its own digest, than the one the statement signs.
 	const original = adminFixture(kind);
@@ -302,7 +315,7 @@ export function secretCases(): ApiCase[] {
 		["configurationRevision", 2],
 		["pluginId", "ai-messages-api"],
 		["providerName", "DYTEST other"],
-		["endpoint", "http://127.0.0.1:11435/v1/chat/completions"],
+		["endpoint", "https://api.example.test/v2/chat/completions"],
 		["profile", "messages-api-v1"],
 	] as const) {
 		const { review } = adminFixture(kind, { ...base, [member]: value });

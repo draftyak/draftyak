@@ -51,6 +51,8 @@ pub(super) fn secret_set_subject(value: &Value) -> bool {
         && is_text(value, "pluginId", plugin_id)
         && is_text(value, "providerName", display_name)
         && is_text(value, "endpoint", endpoint)
+        // Without TLS anyone on the way could read the key, on the owner's own network too.
+        && text(value, "endpoint").starts_with("https:")
         && ["messages-api-v1", "responses-api-v1", "chat-completions-v1"]
             .contains(&text(value, "profile"))
 }

@@ -28,7 +28,7 @@ export const BackupFile: z.ZodType<BackupFile> = z
 			byteLength: z.int().min(1),
 			sha256: Sha256Hex,
 			remainingMs: z.int().min(1).max(3_600_000).meta({
-				description: "How long the hub still keeps the file.",
+				description: "How long the hub still keeps the file if no other part is fetched.",
 			}),
 		}),
 	])
