@@ -40,6 +40,8 @@ const REFUSALS: Readonly<Record<SendRefusal, string>> = {
 		"There's a new warning about this reply that you haven't seen. Save the reply again, look at its warnings, then ask again.",
 	MAIL_MISSING:
 		"The message that this reply answers isn't stored at the hub, so the reply can't be sent. Copy your text into a reply to another message.",
+	MAIL_PROCESSING:
+		"The hub is still reading some of your mail, so a warning about this reply could be missing. Ask again in a few minutes.",
 	// What isn't about the reply itself can change without the page, so it's told as past.
 	ACCOUNT_READ_ONLY:
 		"When you asked, this account was only allowed to read. You can ask again once sending is allowed for it.",

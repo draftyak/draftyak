@@ -161,6 +161,13 @@ describe("asking for a send", () => {
 		expect((await api.approve(id)).state).toBe("APPROVED");
 		expect(refused(unchanged(() => ask(saved)))).toBe("DRAFT_LOCKED");
 	});
+	it("is refused while the hub still reads stored mail", async () => {
+		const [saved, other] = [mail(), await api.box.receive()];
+		api.box.unparse(other);
+		expect(refused(unchanged(() => ask(saved)))).toBe("MAIL_PROCESSING");
+		await api.box.reparse(other);
+		expect(answered(ask(saved)).kind).toBe("waiting");
+	});
 	it("refuses every request without a footer policy, and a policy that isn't one", () => {
 		const { session } = api.f;
 		const saved = mail();

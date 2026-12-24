@@ -21,8 +21,10 @@ import type { Fixture } from "./propose-fixture.ts";
 requireLoopbackNetworkGuard();
 const [
 	{ REPLY_SOURCE_MIGRATIONS, REPLY_SOURCE_NAMESPACE },
+	{ EventLog },
 	{ CHALLENGE_MIGRATIONS, ChallengeService },
 	{ advanceEpochForRestore },
+	{ JobQueue },
 	{ newId },
 	{ createNativeProposalProviders },
 	{ answerSendRequest, requestSendInTransaction },
@@ -36,8 +38,10 @@ const [
 	{ fixture, native },
 ] = await Promise.all([
 	import("../../src/drafts/reply-source.ts"),
+	import("../../src/events/log.ts"),
 	import("../../src/identity/challenges.ts"),
 	import("../../src/identity/devices.ts"),
+	import("../../src/jobs/queue.ts"),
 	import("../../src/kernel/ids.ts"),
 	import("../../src/outbox/proposal-providers.ts"),
 	import("../../src/outbox/send-request.ts"),
@@ -580,10 +584,10 @@ describe("a request that can't be sent", () => {
 		if (!first || !second || !third) throw new Error("DYTEST drafts missing");
 		box.unparse(read);
 		box.remove(gone);
-		refusedAs(first, "MAIL_MISSING");
-		refusedAs(second, "MAIL_MISSING");
+		refusedAs(first, "MAIL_PROCESSING");
 		await box.reparse(read, { headers });
 		waiting(ask(first));
+		refusedAs(second, "MAIL_MISSING");
 		// It is stored, but nothing can answer a mail without an id of its own.
 		refusedAs(third, "UNAVAILABLE");
 	});
@@ -611,6 +615,119 @@ describe("a request that can't be sent", () => {
 			expect.objectContaining({ code: "PROPOSAL_STALE", message: "Native outbox unavailable" }),
 		);
 		expect(items(draft)).toEqual([]);
+	});
+});
+
+describe("a request while mail waits for its parser", () => {
+	const NUMBER = "Someone else's number is 1618033988";
+	const jobs = () =>
+		new JobQueue(box.database, new EventLog(box.database, f.clock.wallMs), f.clock);
+	/** One attempt of a job to parse the mail, which fails. A new job has two of them. */
+	function failParsing(refId: string, jobId = newId()): string {
+		const queue = jobs();
+		const { id: accountId } = box.account;
+		box.database.write((scope) => {
+			if (queue.get(scope, jobId) === undefined)
+				queue.enqueue(scope, {
+					id: jobId,
+					accountId,
+					ownerId: owner(),
+					kind: "sync",
+					refId,
+					maxAttempts: 2,
+				});
+			const lease = queue.claim(scope, accountId, jobId);
+			if (!lease) throw new Error("DYTEST job not claimed");
+			queue.fail(scope, lease, 0);
+		});
+		return jobId;
+	}
+
+	it("is refused until the mail is parsed, and then for the warning that it brings", async () => {
+		const draft = mail({ body: "DYTEST number 1618033988" });
+		const chat = room().reply("DYTEST");
+		const other = await box.receive();
+		box.unparse(other);
+		refusedAs(draft, "MAIL_PROCESSING");
+		refusedAs(draft, "MAIL_PROCESSING", SOON);
+		refusedAs(chat, "MAIL_PROCESSING");
+		await box.reparse(other, { body: NUMBER });
+		refusedAs(draft, "FLAGS_CHANGED");
+		waiting(ask(save(draft), SOON));
+		waiting(ask(chat));
+	});
+	it("goes on when parsing ended without a text", async () => {
+		const drafts = [mail(), mail()] as const;
+		const [refused, failed] = [await box.receive(), await box.receive()];
+		for (const record of [refused, failed]) box.unparse(record);
+		// The parser refuses HTML that is nested this deep, and stores the mail without its text.
+		const deep = ["Content-Type: text/html; charset=UTF-8", "", "<div>".repeat(200)];
+		const { mail: empty } = await box.reparse(refused, { headers: deep });
+		expect(empty).toMatchObject({ bodyRefusal: "STRUCTURE_LIMIT", body: { text: "" } });
+		const job = failParsing(failed.messageId);
+		refusedAs(drafts[0], "MAIL_PROCESSING");
+		failParsing(failed.messageId, job);
+		waiting(ask(drafts[0]));
+		// A new job can still bring the text.
+		failParsing(failed.messageId);
+		refusedAs(drafts[1], "MAIL_PROCESSING");
+		box.remove(failed);
+		waiting(ask(drafts[1]));
+	});
+	it("doesn't wait for another owner's mail", () => {
+		const account = {
+			...box.account,
+			id: newId(),
+			userId: newId(),
+			pluginInstanceId: newId(),
+		};
+		box.database.write((scope) => box.accounts.create(scope, account));
+		const [conversation, message] = [newId(), newId()];
+		const store = (userId: string): void =>
+			f.native.store.write((tx) => {
+				tx.run(
+					"INSERT INTO main.content_conversations(id,user_id,account_id,generation,provider_id) VALUES(?,?,?,1,'DYTEST') ON CONFLICT(id) DO UPDATE SET user_id=excluded.user_id",
+					[conversation, userId, account.id],
+				);
+				tx.run(
+					"INSERT INTO main.content_messages(id,user_id,account_id,generation,provider_id,conversation_id,internal_date,label_json) VALUES(?,?,?,1,'DYTEST',?,1000,'[]') ON CONFLICT(id) DO UPDATE SET user_id=excluded.user_id",
+					[message, userId, account.id, conversation],
+				);
+			});
+		const [first, second] = [mail(), mail()];
+		store(account.userId);
+		waiting(ask(first));
+		store(owner());
+		refusedAs(second, "MAIL_PROCESSING");
+		store(account.userId);
+		waiting(ask(second));
+	});
+	it("doesn't wait for mail from before its account changed, which is stored again", async () => {
+		const other = openMailbox();
+		const draft = mail();
+		other.unparse(await other.receive());
+		refusedAs(draft, "MAIL_PROCESSING");
+		change({ status: "paused" }, other);
+		waiting(ask(draft));
+	});
+	it("doesn't wait for a newer mail of the draft's own conversation", async () => {
+		const threadId = "DYTEST-own";
+		const answered = await box.receive({ threadId, headers: ["Message-ID: <a@example.org>"] });
+		const newer = await box.receive({ threadId });
+		const [reply, other] = [save(box.answer(answered)), mail()];
+		box.unparse(newer);
+		waiting(ask(reply));
+		refusedAs(other, "MAIL_PROCESSING");
+		await box.reparse(newer);
+		waiting(ask(other));
+	});
+	it("still gives the item that waits already", async () => {
+		const [draft, other] = [mail(), await box.receive()];
+		const first = ask(draft, SOON);
+		waiting(first);
+		box.unparse(other);
+		expect(unchanged(() => ask(draft, SOON))).toEqual(first);
+		await box.reparse(other);
 	});
 });
 
