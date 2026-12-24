@@ -1013,7 +1013,10 @@ describe("stop", () => {
 		};
 		const sending = f.send(due);
 		await settle();
-		await expect(f.drive(f.executor.drain())).rejects.toEqual(refusal("SEND_EXECUTOR_BUSY"));
+		const drained = f.executor.drain();
+		// A busy hub notices the first limit late, but doesn't stop later for it.
+		f.clock.advance(9_000);
+		await expect(f.drive(drained)).rejects.toEqual(refusal("SEND_EXECUTOR_BUSY"));
 		expect(f.clock.mono - from).toBe(10_000);
 		expect(f.permits.open).toBe(1);
 		answer.resolve();
