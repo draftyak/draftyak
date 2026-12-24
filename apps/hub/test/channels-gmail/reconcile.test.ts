@@ -210,6 +210,33 @@ describe("mail that proves nothing", () => {
 		await provesNothing(attemptId);
 	});
 
+	it("includes an older copy in the thread that the search lists anyway", async () => {
+		f.fake.addMessage({
+			id: "question",
+			threadId: "talk",
+			raw: raw({ messageId: "<question@mail.example>" }),
+			internalDate: f.time.wall - 60 * minute,
+		});
+		f.fake.addMessage({
+			id: "copy",
+			threadId: "talk",
+			raw: raw(),
+			labelIds: ["SENT"],
+			internalDate: f.time.wall - 3 * minute,
+		});
+		const { attemptId } = await f.uncertain({
+			threadId: "talk",
+			inReplyTo: "<question@mail.example>",
+			references: ["<question@mail.example>"],
+		});
+		f.intercept = (request, response) => {
+			if (!request.path.includes("/messages?")) return false;
+			response.end('{"messages":[{"id":"copy","threadId":"talk"}]}');
+			return true;
+		};
+		await provesNothing(attemptId);
+	});
+
 	it("includes two equal copies", async () => {
 		const { attemptId } = await f.uncertain();
 		for (const id of ["one", "two"])
