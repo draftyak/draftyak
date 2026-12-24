@@ -543,31 +543,38 @@ describe("host/fetch for channel plugins", () => {
 		await expect.poll(next.ask).toMatchObject({ status: 200 });
 	});
 
-	it("records only so many denials of an instance in a minute and reports a flood once", async () => {
+	it("records an instance's first denials, then one an hour, and reports a flood once", async () => {
 		let now = 5_000;
 		const f = await fixture("slack-v1", { clock: { ...systemClock, monotonicMs: () => now } });
 		const { instanceId, instances } = f;
-		const scheduled = { method: "POST", url: `${SLACK}/chat.scheduleMessage` } as const;
-		const deny = async (times: number, caller = instanceId) => {
+		const deny = async (times: number, method: string, caller = instanceId) => {
 			for (let asked = 0; asked < times; asked++)
-				expect(await f.run(scheduled, undefined, caller)).toBe("DENIED");
+				expect(await f.run({ method: "POST", url: `${SLACK}/${method}` }, undefined, caller)).toBe(
+					"DENIED",
+				);
 		};
 		const recorded = () =>
 			f.denials().map(([action, actor]) => [action.split(".").at(-1), instances.indexOf(actor)]);
-		const own = Array.from({ length: 20 }, () => ["slack_scheduling", 0]);
-		const minute = [...own, ["more_unrecorded", 0]];
-		await deny(100);
-		expect(f.misuse).toEqual([]);
-		await deny(900);
+		const first = [
+			...Array.from({ length: 20 }, () => ["slack_scheduling", 0]),
+			["more_unrecorded", 0],
+		];
+		await deny(100, "chat.scheduleMessage");
+		expect([recorded(), f.misuse]).toEqual([first, []]);
+		await deny(100, "chat.scheduleMessage");
+		first.push(["more_than_100", 0]);
+		expect([recorded(), f.misuse]).toEqual([first, [instanceId]]);
+		await deny(1, "chat.scheduleMessage", instances[1]);
+		await deny(2, "auth.revoke");
+		now += HOUR;
+		await deny(2, "chat.scheduleMessage");
+		expect(recorded()).toEqual([
+			...first,
+			["slack_scheduling", 1],
+			["hub_only", 0],
+			["more_unrecorded", 0],
+		]);
 		expect(f.misuse).toEqual([instanceId]);
-		await deny(1, instances[1]);
-		now += 59_999;
-		await deny(1);
-		expect(recorded()).toEqual([...minute, ["slack_scheduling", 1]]);
-		now += 1;
-		await deny(101);
-		expect(recorded()).toEqual([...minute, ["slack_scheduling", 1], ...minute]);
-		expect(f.misuse).toEqual([instanceId, instanceId]);
 	});
 
 	it("reads one send body at a time, and only while its request lasts", async () => {
