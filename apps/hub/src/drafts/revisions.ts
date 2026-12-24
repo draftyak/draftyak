@@ -443,6 +443,7 @@ export class NativeDraftRevisions {
 			| "outbox.not_found"
 			| "outbox.voided",
 		outboxId: string,
+		by: "hub" | "cli" = "hub",
 	): DraftAuditReceipt {
 		if (
 			![
@@ -459,16 +460,19 @@ export class NativeDraftRevisions {
 				"outbox.not_found",
 				"outbox.voided",
 			].includes(action) ||
-			!Ulid.safeParse(outboxId).success
+			!Ulid.safeParse(outboxId).success ||
+			// The hub's own computer can only withdraw a send.
+			(by !== "hub" && (by !== "cli" || action !== "outbox.cancelled"))
 		)
 			throw revisionUnavailable();
-		return this.#auditInTransaction(tx, action, { outbox: outboxId });
+		return this.#auditInTransaction(tx, action, { outbox: outboxId }, undefined, by);
 	}
 	#auditInTransaction(
 		tx: SqlTransaction,
 		action: string,
 		refs: Record<string, string>,
 		observedAt?: number,
+		by: "hub" | "cli" = "hub",
 	): DraftAuditReceipt {
 		this.#assertTransaction(tx);
 		const at = observedAt ?? this.#now(tx);
@@ -479,7 +483,7 @@ export class NativeDraftRevisions {
 				id: newId(at),
 				at,
 				action,
-				actor: { kind: "hub", id: null },
+				actor: { kind: by, id: null },
 				refs,
 			},
 		]);
