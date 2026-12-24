@@ -2,7 +2,7 @@ import { AUDIT_STEPS_EVERY_MS, type AuditChain } from "../audit/chain.ts";
 import type { ExtensionLogEntry } from "../extensions/registry.ts";
 import { nextTick, type TimerClock } from "../kernel/clock.ts";
 import { SchedulerLoop } from "../outbox/scheduler-loop.ts";
-import type { HubStore, SqlTransaction } from "../store/store.ts";
+import type { HubStore } from "../store/store.ts";
 import type { HubLifecycle } from "./state.ts";
 
 export interface MaintenanceOptions {
@@ -45,12 +45,9 @@ const CHALLENGES = [
 	expired("native_backup_challenges"),
 	expired("pair_confirm_operations"),
 ];
-const finished = (kept = ""): string =>
-	`DELETE FROM main.jobs WHERE id IN(SELECT id FROM main.jobs WHERE state IN('SUCCEEDED','FAILED','CANCELLED') AND max(created_at,next_at)<?${kept} LIMIT ?)`;
-const SCANS = "SELECT 1 AS found FROM main.sqlite_schema WHERE type='table' AND name='sync_scans'";
-// A scan reads the job it names, however old. The table exists once mail is synced.
-const jobs = (tx: SqlTransaction): string[] => [
-	finished(tx.get(SCANS) ? " AND id NOT IN(SELECT job_id FROM main.sync_scans)" : ""),
+// A scan reads the job it names, however old.
+const JOBS = [
+	"DELETE FROM main.jobs WHERE id IN(SELECT id FROM main.jobs WHERE state IN('SUCCEEDED','FAILED','CANCELLED') AND max(created_at,next_at)<? AND id NOT IN(SELECT job_id FROM main.sync_scans) LIMIT ?)",
 ];
 
 /**
@@ -65,9 +62,9 @@ export function startMaintenance({
 	audit,
 	log,
 }: MaintenanceOptions): SchedulerLoop {
-	const clear = (before: number, statements: (tx: SqlTransaction) => readonly string[]): Step =>
+	const clear = (before: number, statements: readonly string[]): Step =>
 		store.write((tx) => {
-			const removed = statements(tx).map((sql) => tx.run(sql, [before, MAINTENANCE_ROWS]).changes);
+			const removed = statements.map((sql) => tx.run(sql, [before, MAINTENANCE_ROWS]).changes);
 			return {
 				count: removed.reduce((sum, rows) => sum + rows, 0),
 				more: removed.includes(MAINTENANCE_ROWS),
@@ -80,8 +77,8 @@ export function startMaintenance({
 			return { count: rows, more };
 		}),
 		task("snapshots", () => ({ count: store.expireSnapshots(), more: false })),
-		task("challenges", (wall) => clear(wall - DAY_MS, () => CHALLENGES)),
-		task("jobs", (wall) => clear(wall - JOB_KEPT_MS, jobs)),
+		task("challenges", (wall) => clear(wall - DAY_MS, CHALLENGES)),
+		task("jobs", (wall) => clear(wall - JOB_KEPT_MS, JOBS)),
 		task("space", () => {
 			const count = store.releaseFreePages(MAINTENANCE_PAGES);
 			return { count, more: count === MAINTENANCE_PAGES };

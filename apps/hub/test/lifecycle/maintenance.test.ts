@@ -149,11 +149,10 @@ describe("daily maintenance of an unlocked hub", () => {
 	it("removes finished jobs after a week, but none that a scan names", async () => {
 		const old = { created_at: clock.wall - 9 * DAY, next_at: clock.wall - 8 * DAY },
 			kept = outside((db) => {
-				db.exec("CREATE TABLE sync_scans(job_id TEXT NOT NULL) STRICT");
 				for (const state of ["SUCCEEDED", "FAILED", "CANCELLED"])
 					add(db, "jobs", { ...old, state });
 				const scanned = add(db, "jobs", { ...old, state: "SUCCEEDED" });
-				db.prepare("INSERT INTO sync_scans VALUES(?)").run(scanned);
+				add(db, "sync_scans", { job_id: scanned });
 				return [
 					scanned,
 					add(db, "jobs", { ...old, state: "SUCCEEDED", next_at: clock.wall - 6 * DAY }),
