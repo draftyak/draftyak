@@ -23,13 +23,16 @@ const {
 } = await import("./claim-fixture.ts");
 const { renderLocalWallTime } = await import("@draftyak/protocol/schedule");
 const { newId } = await import("../../src/kernel/ids.ts");
-const { expireNativeOutboxMissed } = await import("../../src/outbox/propose.ts");
+const { expireNativeOutboxMissed, expireNativeOutboxPending } = await import(
+	"../../src/outbox/propose.ts"
+);
 const { voidNativeOutboxItem } = await import("../../src/outbox/void.ts");
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 type Challenge = ReturnType<typeof issue>;
 type Settings = Parameters<typeof fixture>[1];
 const MINUTE = 60_000,
+	HOUR = 3_600_000,
 	DAY = 86_400_000;
 const fixtures: Fixture[] = [];
 async function setup(settings?: Settings): Promise<Fixture> {
@@ -86,6 +89,17 @@ function refused(f: Fixture, work: () => unknown): unknown {
 	}
 	expect(everything(f)).toEqual(before);
 	return codeOf(failure);
+}
+/** The code of an approval that is refused without a look at its PIN, which changes nothing. */
+async function refusedAtOnce(
+	f: Fixture,
+	challenge: Challenge,
+	changes?: Record<string, unknown>,
+): Promise<unknown> {
+	const before = everything(f),
+		code = await accept(f, challenge, changes).then(() => undefined, codeOf);
+	expect(everything(f)).toEqual(before);
+	return code;
 }
 /** The same after the right PIN. Only the spent challenge and two lines in the log may be left. */
 async function refusedPin(f: Fixture, challenge: Challenge): Promise<unknown> {
@@ -341,13 +355,10 @@ describe("the time of a scheduled send", () => {
 			{ notBefore: notBefore + 1 },
 			{ deliverBy: deliverBy - 1 },
 			{ deliverBy: deliverBy + 1 },
-		]) {
-			const before = everything(f);
-			await expect(accept(f, challenge, change), JSON.stringify(change)).rejects.toMatchObject({
-				code: "CHALLENGE_INVALID",
-			});
-			expect(everything(f)).toEqual(before);
-		}
+		])
+			expect(await refusedAtOnce(f, challenge, change), JSON.stringify(change)).toBe(
+				"CHALLENGE_INVALID",
+			);
 		await accept(f, challenge);
 		expect(stored(f, id)).toMatchObject({ state: "SCHEDULED", notBefore, deliverBy });
 		const input = { outboxId: id, version: version(f, id), accountGeneration: 1 };
@@ -454,5 +465,86 @@ describe("a hub without Temporal", () => {
 		vi.unstubAllGlobals();
 		await approveOnce(f, waiting);
 		expect(states(f, waiting)).toEqual(["SCHEDULED"]);
+	});
+});
+
+describe("a clock that is set between the proposal and the approval", () => {
+	it("lets nobody approve before the proposal or over thirty days ahead after a step back", async () => {
+		const f = await setup(),
+			far = minuteIn(f, 31 * DAY),
+			proposedAt = far - 30 * DAY,
+			notBefore = proposedAt + 5 * MINUTE;
+		f.time.wall = proposedAt;
+		const near = proposal(f, { schedule: at(notBefore) }).id,
+			month = proposal(f, { schedule: at(far) }).id,
+			challenge = issue(f, near);
+		for (const back of [MINUTE, DAY]) {
+			f.time.wall = proposedAt - back;
+			expect(
+				refused(f, () => issue(f, month)),
+				String(back),
+			).toBe("STALE");
+			expect(await refusedAtOnce(f, challenge), String(back)).toBe("CHALLENGE_INVALID");
+		}
+		expect(await refusedPin(f, issue(f, near))).toBe("STALE");
+		// With the right time again nothing is lost, and the window is the one that was proposed.
+		f.time.wall = proposedAt;
+		expect(issue(f, month).statement).toBeTypeOf("string");
+		await approveOnce(f, near);
+		expect(stored(f, near)).toMatchObject({
+			state: "SCHEDULED",
+			notBefore,
+			deliverBy: notBefore + 900_000,
+		});
+	});
+
+	it("moves no window and gives no send more time after a step forward", async () => {
+		const f = await setup(),
+			start = minuteIn(f, 0),
+			times = { soon: start + 2 * MINUTE, today: start + 5 * HOUR, later: start + 2 * DAY },
+			window = (notBefore: number) => ({
+				state: "SCHEDULED",
+				notBefore,
+				deliverBy: notBefore + 900_000,
+			});
+		f.time.wall = start;
+		const soon = proposal(f, { schedule: at(times.soon) }).id,
+			today = proposal(f, { schedule: at(times.today) }).id,
+			later = proposal(f, { schedule: at(times.later) }).id,
+			challenge = issue(f, soon);
+		f.time.wall = times.soon - 10_000;
+		expect(await refusedPin(f, challenge)).toBe("STALE");
+		f.time.wall = start + 4 * HOUR;
+		expect(refused(f, () => issue(f, soon))).toBe("STALE");
+		await approveOnce(f, today);
+		expect(stored(f, today)).toMatchObject(window(times.today));
+		// A proposal ends after a day, even if its time is still ahead.
+		f.time.wall = start + DAY;
+		expect(refused(f, () => issue(f, later))).toBe("STALE");
+		expect(expireNativeOutboxPending(f.target, soon)).toBe(true);
+		// What the wrong time has ended does not come back with the right one.
+		f.time.wall = start;
+		expect(refused(f, () => issue(f, soon))).toBe("STALE");
+		await approveOnce(f, later);
+		expect(stored(f, later)).toMatchObject(window(times.later));
+		expect(states(f, soon, today)).toEqual(["EXPIRED", "SCHEDULED"]);
+	});
+
+	it("frees none of the hundred places, whichever way it is set", async () => {
+		const { f, notBefore, drafts, add } = await crowd(99),
+			[mine, other] = drafts,
+			overdue = propose(f, mine).id,
+			{ wall } = f.time;
+		f.time.wall = notBefore + DAY;
+		const expiresAt = notBefore + 2 * DAY,
+			next = { ...again(f, other, at(expiresAt)), expiresAt };
+		// All hundred are overdue, but only what has ended gives its place away.
+		expect(refused(f, () => propose(f, next))).toBe("SCHEDULE_LIMIT");
+		expect(expireNativeOutboxPending(f.target, overdue)).toBe(true);
+		const { id } = propose(f, next);
+		f.time.wall = wall - DAY;
+		expect(issue(f, id).statement).toBeTypeOf("string");
+		add(1);
+		expect(refused(f, () => issue(f, id))).toBe("SCHEDULE_LIMIT");
 	});
 });
