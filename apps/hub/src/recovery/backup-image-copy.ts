@@ -2,17 +2,20 @@ import { types } from "node:util";
 import type { SqliteDatabase } from "../store/open.ts";
 import type { SqlReader, SqlValue } from "../store/store.ts";
 
-const table = (name: string, columns: string, key = "id") =>
-	({
-		name,
-		columns: columns.split(",") as readonly string[],
-		key: key.split(",") as readonly string[],
-	}) as const;
-type Table = ReturnType<typeof table>;
+interface Table {
+	readonly name: string;
+	readonly columns: readonly string[];
+	readonly key: readonly string[];
+}
+const table = (name: string, columns: string, key = "id"): Table => ({
+	name,
+	columns: columns.split(","),
+	key: key.split(","),
+});
 const challengeColumns =
 	"id,nonce,kind,target_id,device_id,user_id,data_class,epoch,target_version,statement,issued_at,expires_at,consumed_at,burned_at,signature";
-// Fixed current native schemas. Module KV, files and optional namespaces are not part of this image.
-const tables: readonly Table[] = [
+// Fixed current native schemas. Module KV, files and synced content are not part of this image.
+export const TABLES: readonly Table[] = [
 	table("audit_meta", "singleton,audit_seq,audit_head,audit_tag", "singleton"),
 	table("audit_events", "seq,id,at,action,actor_kind,actor_id,refs,previous,mac", "seq"),
 	table("hub_meta", "singleton,identity_wrapped,statement_wrapped,identity_cert", "singleton"),
@@ -91,9 +94,31 @@ const indexes = nameSet(
 const triggers = nameSet(
 	"native_draft_revisions_no_update,native_draft_revisions_no_replace,native_gmail_send_receipts_no_update,native_gmail_send_receipts_no_replace,native_admin_challenges_fixed,native_admin_challenges_final,native_backup_challenges_fixed,native_backup_challenges_final,approval_challenges_fixed,approval_challenges_final,pair_confirm_operations_fixed,pair_confirm_operations_final,device_authority_no_delete,device_authority_forward,devices_no_delete,devices_fixed_identity,devices_final_revocation,devices_forward,devices_preset_fixed,approvals_fixed,approvals_final,plugin_versions_no_update,plugin_versions_no_delete,plugin_registry_identities_no_update,plugin_registry_identities_no_delete,plugin_candidates_no_update,plugin_candidates_no_delete,audit_no_update,audit_no_delete,native_reply_sources_no_update,native_reply_sources_no_replace",
 );
-const tableNames = new Set([...tables.map((value) => value.name), "sqlite_sequence"]);
-const catalogSql =
-	"SELECT type,name,tbl_name,sql FROM main.sqlite_schema ORDER BY type,name LIMIT 257";
+const tableNames = new Set([...TABLES.map((value) => value.name), "sqlite_sequence"]);
+interface Inventory {
+	readonly tables: ReadonlySet<string>;
+	readonly indexes: ReadonlySet<string>;
+	readonly triggers: ReadonlySet<string>;
+	/** The most schema objects accepted, automatic indexes included. */
+	readonly limit: number;
+}
+/** What an image holds. */
+export const HUB_STATE: Inventory = { tables: tableNames, indexes, triggers, limit: 256 };
+/** What the source must hold as well, but an image never does: a restored hub fetches it again. */
+export const SYNCED_CONTENT: Inventory = {
+	tables: nameSet(
+		"content_checkpoints,content_conversations,content_messages,content_pages,content_parsed_messages,content_parsed_fts,content_parsed_fts_config,content_parsed_fts_data,content_parsed_fts_docsize,content_parsed_fts_idx,sync_scans,sync_scan_pages,sync_page_observations,sync_scan_anchors,_migrations_content,_migrations_content_lock,rawcontent_objects,rawcontent_chunks,_migrations_rawcontent,_migrations_rawcontent_lock,chatcontent_checkpoints,chatcontent_channels,chatcontent_threads,chatcontent_messages,_migrations_chatcontent,_migrations_chatcontent_lock",
+	),
+	indexes: nameSet(
+		"content_checkpoints_owner,content_conversations_owner,content_messages_owner,content_messages_conversation,content_messages_page,content_parsed_owner,content_parsed_page,content_parsed_thread,content_parsed_search_page,sync_scans_active,sync_scans_owner,sync_scan_continuations,sync_scan_pages_account,sync_page_observations_account,rawcontent_staging,rawcontent_expiry,rawcontent_account_purge,chatcontent_checkpoints_owner,chatcontent_channels_owner,chatcontent_threads_owner,chatcontent_messages_owner,chatcontent_messages_thread",
+	),
+	triggers: nameSet(
+		"content_messages_ingress_immutable,content_parsed_invalidate_update,content_parsed_fts_ai,content_parsed_fts_ad,content_parsed_fts_au,content_parsed_body_bi,content_parsed_body_bu",
+	),
+	limit: 128,
+};
+// One row more than both limits together: a catalog cut off here always exceeds one of them.
+const catalogSql = `SELECT type,name,tbl_name,sql FROM main.sqlite_schema ORDER BY type,name LIMIT ${HUB_STATE.limit + SYNCED_CONTENT.limit + 1}`;
 const invalidSequenceSql =
 	"SELECT 1 FROM main.sqlite_sequence GROUP BY name HAVING name IS NOT 'jobs' OR count(*) <> 1 LIMIT 1";
 interface SchemaObject {
@@ -113,22 +138,23 @@ function refuse(): never {
 	throw new BackupImageCopyError();
 }
 const quote = (name: string): string => `"${name}"`;
-function catalog(values: SchemaObject[]): SchemaObject[] {
-	if (values.length > 256) refuse();
+function catalog(values: SchemaObject[], known: Inventory): SchemaObject[] {
+	if (values.length > known.limit) refuse();
 	const found = new Set<string>();
 	for (const value of values) {
-		if (!tableNames.has(value.tbl_name) || found.has(value.name)) refuse();
+		if (!known.tables.has(value.tbl_name) || found.has(value.name)) refuse();
 		found.add(value.name);
 		if (value.type === "table") {
-			if (value.name !== value.tbl_name || !tableNames.has(value.name)) refuse();
+			if (value.name !== value.tbl_name || !known.tables.has(value.name)) refuse();
 		} else if (value.type === "index") {
 			if (value.sql === null) {
 				if (!value.name.startsWith(`sqlite_autoindex_${value.tbl_name}_`)) refuse();
-			} else if (!indexes.has(value.name)) refuse();
-		} else if (value.type !== "trigger" || !triggers.has(value.name)) refuse();
+			} else if (!known.indexes.has(value.name)) refuse();
+		} else if (value.type !== "trigger" || !known.triggers.has(value.name)) refuse();
 		if (value.sql !== null && (typeof value.sql !== "string" || value.sql.length > 32768)) refuse();
 	}
-	for (const name of [...tableNames, ...indexes, ...triggers]) if (!found.has(name)) refuse();
+	for (const name of [...known.tables, ...known.indexes, ...known.triggers])
+		if (!found.has(name)) refuse();
 	return values;
 }
 const catalogColumns: readonly (keyof SchemaObject)[] = ["type", "name", "tbl_name", "sql"];
@@ -186,15 +212,30 @@ function copyTable(source: SqlReader, destination: SqliteDatabase, spec: Table):
 		if (rows.length < 8) return;
 	}
 }
-/** SQL DATA only. The native caller owns authorization, original Store transaction and image lifetime. */
+/**
+ * SQL DATA only. The native caller owns authorization, original Store transaction and image lifetime.
+ * `template` holds the delivered hub state and `content` the delivered synced content. The source
+ * must equal both together, and the image gets the first alone.
+ */
 export function copyBackupImageRows(
 	source: SqlReader,
 	destination: SqliteDatabase,
 	template: SqlReader,
+	content: SqlReader,
 ): void {
 	try {
-		const canonical = catalog(template.all<SchemaObject>(catalogSql));
-		if (!sameCatalog(canonical, catalog(source.all<SchemaObject>(catalogSql)))) refuse();
+		const canonical = catalog(template.all<SchemaObject>(catalogSql), HUB_STATE);
+		const synced = catalog(content.all<SchemaObject>(catalogSql), SYNCED_CONTENT);
+		const state: SchemaObject[] = [];
+		const leftOut: SchemaObject[] = [];
+		// Sorted by table: an index or trigger on a hub table can't pass as synced content.
+		for (const object of source.all<SchemaObject>(catalogSql))
+			(SYNCED_CONTENT.tables.has(object.tbl_name) ? leftOut : state).push(object);
+		if (
+			!sameCatalog(canonical, catalog(state, HUB_STATE)) ||
+			!sameCatalog(synced, catalog(leftOut, SYNCED_CONTENT))
+		)
+			refuse();
 		if (
 			!destination.open ||
 			destination.inTransaction ||
@@ -210,7 +251,7 @@ export function copyBackupImageRows(
 					if (object.type === "table" && object.name !== "sqlite_sequence")
 						destination.exec(object.sql ?? refuse());
 				}
-				for (const spec of tables) copyTable(source, destination, spec);
+				for (const spec of TABLES) copyTable(source, destination, spec);
 				// AUTOINCREMENT creates this internal table. Preserve a sequence above surviving job rows.
 				if (source.get(invalidSequenceSql)) refuse();
 				destination.prepare("DELETE FROM main.sqlite_sequence WHERE name='jobs'").run();
@@ -220,7 +261,10 @@ export function copyBackupImageRows(
 				}
 				if (destination.prepare("SELECT 1 FROM pragma_foreign_key_check LIMIT 1").get()) refuse();
 				if (
-					!sameCatalog(canonical, catalog(destination.prepare(catalogSql).all() as SchemaObject[]))
+					!sameCatalog(
+						canonical,
+						catalog(destination.prepare(catalogSql).all() as SchemaObject[], HUB_STATE),
+					)
 				)
 					refuse();
 			})
