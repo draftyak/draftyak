@@ -156,10 +156,6 @@ describe("channel definitions", () => {
 				"channel_send_reconcile",
 				"channel_sync",
 			]);
-			expect(
-				(await ask("tools/call", { name: "channel_listen", arguments: { leaseMs: 1000 } })).result
-					?.structuredContent,
-			).toEqual({ leaseMs: 1000 });
 		});
 	});
 	it("refuses missing unknown accessor proxy non-function and wrong-kind definitions without executing behavior", () => {

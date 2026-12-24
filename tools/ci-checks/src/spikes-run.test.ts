@@ -11,7 +11,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { RESERVED_TESTS, reservedTestsOn, reservedWord } from "../../../reserved-tests.ts";
+import { sourceCopies } from "../test/source-copies.ts";
 import type { Visibility } from "./ci-minutes.ts";
 import {
 	artifactName,
@@ -234,6 +236,17 @@ describe("planRun", () => {
 			"need an ubuntu runner",
 		],
 		["a shell in apt", ci({ "ubuntu-24.04": { timeout: 5, apt: ["x;id"] } }), 'apt: "x;id"'],
+		// spikes.yml's Linux packages step hands these names to apt-get install as its arguments.
+		[
+			"an option in apt",
+			ci({ "ubuntu-24.04": { timeout: 5, apt: ["-oDPkg::Pre-Invoke::=id"] } }),
+			'apt: "-oDPkg::Pre-Invoke::=id"',
+		],
+		[
+			"a package file in apt",
+			ci({ "ubuntu-24.04": { timeout: 5, apt: ["./x.deb"] } }),
+			'apt: "./x.deb"',
+		],
 		[
 			"an Android licence route, which the owner settled as sdkmanager",
 			ci({ "ubuntu-24.04": { timeout: 5, android: { route: "preinstalled", packages: ["x"] } } }),
@@ -281,6 +294,120 @@ describe("planRun", () => {
 		expect(describePlan(plan({ spikes: ["s10"], os: ["ubuntu-24.04"], node: "both" }))[1]).toBe(
 			"  s10-mobile on ubuntu-24.04: up to 45 min x 1; JDK 21; Android SDK via sdkmanager (platforms;android-37 build-tools;37.0.0); Rust 1.95.0 + aarch64-linux-android",
 		);
+	});
+});
+
+// A spike whose folder is reserved, named without spelling the word here, beside the others.
+const reservedSpike = `s70-${["si", "wc"].join("")}`;
+const withReserved = {
+	...spikes,
+	[`spikes/${reservedSpike}/package.json`]: heavy,
+	[`spikes/${reservedSpike}/ci.json`]: ci({ "ubuntu-24.04": { timeout: 5 } }),
+};
+// A tree of `files` that records every file read from it.
+const reading = (files: Readonly<Record<string, string | undefined>>) => {
+	const read: string[] = [];
+	const tree = memoryTree(files);
+	const recorded: Tree = {
+		files: tree.files,
+		read: (file) => {
+			read.push(file);
+			return tree.read(file);
+		},
+	};
+	return { read, tree: recorded, own: () => read.filter((file) => file.includes(reservedSpike)) };
+};
+const runRequest = { os: ["ubuntu-24.04"], node: "both" };
+const onlyOptedIn = `spikes: a reserved spike runs here only with ${RESERVED_TESTS}=1`;
+const noS70 =
+	"spikes: no spike matches s70 (spikes/ has kit, s01-sqlite3mc, s03-mcp-sdk, s03b-bridge-elicitation, s05-desktop, s10-mobile, sched-clock)";
+
+describe("planRun and a spike whose folder is reserved", () => {
+	const refused = (id: string): readonly string[] => {
+		const { tree, own } = reading(withReserved);
+		try {
+			planRun({ ...runRequest, spikes: [id] }, tree, {});
+		} catch (error) {
+			if (!(error instanceof PlanError)) throw error;
+			expect(own()).toEqual([]);
+			return error.problems;
+		}
+		throw new Error("accepted");
+	};
+
+	it("matches no reserved spike in an ordinary run, named by its folder, and reads none of its files", () => {
+		expect(refused(reservedSpike)).toEqual([onlyOptedIn]);
+	});
+
+	it("matches no reserved spike in an ordinary run, named by an id only it matches, and lists none", () => {
+		const problems = refused("s70");
+		expect(problems).toEqual([noS70]);
+		expect(problems.join("\n")).not.toMatch(reservedWord);
+	});
+
+	it("matches it with the opt-in flag", () => {
+		const { tree, own } = reading(withReserved);
+		const found = planRun({ ...runRequest, spikes: ["s70"] }, tree, { [RESERVED_TESTS]: "1" });
+		expect(found.spikes).toEqual([reservedSpike]);
+		expect(own()).toContain(`spikes/${reservedSpike}/ci.json`);
+	});
+
+	it.each([
+		["dispatched", { RUN_SPIKES: reservedSpike, RUN_OS: "ubuntu-24.04", RUN_NODE: "both" }, {}],
+		[
+			"listed in spikes/run.json",
+			{},
+			{ "spikes/run.json": JSON.stringify({ ...runRequest, spikes: [reservedSpike] }) },
+		],
+	])("refuses a reserved spike %s, without reading its files", (how, inputs, run) => {
+		const { tree, own } = reading({ ...withReserved, ...run });
+		const event = how === "dispatched" ? "workflow_dispatch" : "push";
+		const lines: string[] = [];
+		const env = { GITHUB_EVENT_NAME: event, ...inputs };
+		expect(planStep(tree, env, (line) => lines.push(line))).toBe(1);
+		expect(lines).toEqual([`spikes-run: ${onlyOptedIn}`]);
+		expect(own()).toEqual([]);
+	});
+});
+
+// The filter removed from a copy: an ordinary run then reads the reserved spike's ci.json.
+describe("planRun with the reserved filter removed from a copy", () => {
+	const copies = sourceCopies([
+		"tools/ci-checks/src/spikes-run.ts",
+		"tools/ci-checks/src/ci-minutes.ts",
+		"tools/ci-checks/src/lib.ts",
+		"reserved-tests.ts",
+	]);
+	afterAll(() => copies.remove());
+
+	it("reads a reserved spike's ci.json in an ordinary run once no name is hidden", async () => {
+		const unfiltered = ["reservedWord.test(name) && !reservedTestsOn(env)", "false"] as const;
+		// The copy as it is refuses each request with its own line; cut, it plans the reserved spike.
+		const refusals: Readonly<Record<string, readonly string[]>> = {
+			[reservedSpike]: [onlyOptedIn],
+			s70: [noS70],
+		};
+		for (const [change, reads] of [
+			[undefined, false],
+			[unfiltered, true],
+		] as const) {
+			const copy = await copies.load<typeof import("./spikes-run.ts")>(change);
+			for (const id of [reservedSpike, "s70"]) {
+				const { tree, own } = reading(withReserved);
+				let outcome: readonly string[];
+				try {
+					outcome = copy.planRun({ ...runRequest, spikes: [id] }, tree, {}).spikes;
+				} catch (error) {
+					if (!(error instanceof copy.PlanError)) throw error;
+					outcome = error.problems;
+				}
+				expect([id, outcome, own().includes(`spikes/${reservedSpike}/ci.json`)]).toEqual([
+					id,
+					reads ? [reservedSpike] : refusals[id],
+					reads,
+				]);
+			}
+		}
 	});
 });
 
@@ -508,7 +635,26 @@ describe("the committed ci.json files", () => {
 				? readFileSync(path.join(repoRoot, file), "utf8")
 				: undefined,
 	};
-	const withCi = listed.flatMap((file) => /^spikes\/([^/]+)\/ci\.json$/.exec(file)?.[1] ?? []);
+	// A reserved spike's ci.json joins these cases only with DRAFTYAK_RESERVED_TESTS=1, so a
+	// default run neither reads it nor prints its name.
+	const committedCi = (files: readonly string[]): string[] =>
+		files
+			.flatMap((file) => /^spikes\/([^/]+)\/ci\.json$/.exec(file)?.[1] ?? [])
+			.filter((spike) => reservedTestsOn(process.env) || !reservedWord.test(spike));
+	const withCi = committedCi(listed);
+
+	it("leaves a reserved spike's ci.json out unless the flag is on", () => {
+		const reserved = `s70-${["si", "wc"].join("")}`;
+		const files = ["spikes/s01/ci.json", `spikes/${reserved}/ci.json`, "spikes/s02/README.md"];
+		try {
+			vi.stubEnv(RESERVED_TESTS, undefined);
+			expect(committedCi(files)).toEqual(["s01"]);
+			vi.stubEnv(RESERVED_TESTS, "1");
+			expect(committedCi(files).length).toBe(2);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
 
 	it.each(withCi)("spikes/%s/ci.json plans on each runner it lists", (spike) => {
 		const { os } = JSON.parse(tree.read(`spikes/${spike}/ci.json`) ?? "{}");

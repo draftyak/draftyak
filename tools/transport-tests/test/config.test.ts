@@ -2,6 +2,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConfigEnv } from "vitest/config";
 import type { Reporter, VitestPluginContext } from "vitest/node";
+import { PLUGIN_MISSING } from "../../../vitest.shared.ts";
 import type { Admission } from "../src/admission.ts";
 import { admitNative } from "../src/admission.ts";
 import { selectStore } from "../src/capabilities.ts";
@@ -62,7 +63,9 @@ describe("native-store heavy configuration admission", () => {
 				throw Error("unexpected case selection");
 			},
 		);
-		expect(config.test?.include).toEqual(["**/*.test.{ts,tsx}"]);
+		// The unit tier's glob arrives at run time through draftyak:reserved-tests.
+		expect(config.test?.include).toEqual([PLUGIN_MISSING]);
+		expect(config.plugins).toMatchObject([{ name: "draftyak:reserved-tests" }]);
 	});
 	it("fails admission before configuring filtered or empty heavy results", async () => {
 		const names = vi.fn(() => ["required native result"]);

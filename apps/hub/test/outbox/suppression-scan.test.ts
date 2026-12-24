@@ -78,7 +78,10 @@ test("scans actual production outbox, including its explicit empty installation 
 test("root lint runs the scan, which passes the actual outbox and fails a copy with a planted token", () => {
 	const manifest = JSON.parse(fs.readFileSync(path.join(repositoryRoot, "package.json"), "utf8"));
 	// biome ci stays last: pnpm appends extra arguments, Biome's flags, to the script's end.
-	assert.equal(manifest.scripts.lint, `node apps/hub/${runner} && biome ci .`);
+	assert.equal(
+		manifest.scripts.lint,
+		`node tools/verify/gate.ts && node apps/hub/${runner} && biome ci .`,
+	);
 	const parent = fs.realpathSync.native(path.join(hubRoot, "src"));
 	const { files } = assertOutboxSuppressions(path.join(parent, "outbox"));
 	const actual = runScan(hubRoot);

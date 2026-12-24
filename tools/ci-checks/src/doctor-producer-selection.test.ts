@@ -1,8 +1,8 @@
-import { spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { capture } from "../../verify/lib/spawn.ts";
 import { resolveTurbo } from "../../verify/lib/tools.ts";
 import { classify } from "./changes.ts";
 
@@ -53,7 +53,9 @@ function removeQueryDirectory(
 	expect(lstatSync(directory, { throwIfNoEntry: false })).toBeUndefined();
 }
 
-function dryHeavyTasks(filters: readonly string[]): readonly Record<string, unknown>[] {
+async function dryHeavyTasks(
+	filters: readonly string[],
+): Promise<readonly Record<string, unknown>[]> {
 	const workspace = metadata(path.join(repository, "package.json"));
 	const fromRoot = createRequire(path.join(repository, "package.json"));
 	const turbo = metadata(fromRoot.resolve("turbo/package.json"));
@@ -109,30 +111,24 @@ function dryHeavyTasks(filters: readonly string[]): readonly Record<string, unkn
 		for (const key of ["SystemRoot", "WINDIR"] as const) {
 			if (process.env[key] !== undefined) env[key] = process.env[key];
 		}
-		// Query the real task graph through its normal launcher; no task is executed.
-		const result = spawnSync(
-			process.execPath,
-			[
-				path.join(repository, "tools/verify/turbo.ts"),
-				"run",
-				"test:heavy",
-				"--dry=json",
-				"--cache-dir",
-				locations.cache,
-				...filters.map((filter) => `--filter=${filter}`),
-			],
+		// Query the real task graph from the installed Turbo, as tools/verify/turbo.ts passes on
+		// neither option; no task is executed.
+		const result = await capture(
 			{
-				cwd: repository,
-				env,
-				encoding: "utf8",
-				maxBuffer: 4 * 1024 * 1024,
-				windowsHide: true,
-				shell: false,
+				command: process.execPath,
+				args: [
+					"node_modules/turbo/bin/turbo",
+					"run",
+					"test:heavy",
+					"--dry=json",
+					"--cache-dir",
+					locations.cache,
+					...filters.map((filter) => `--filter=${filter}`),
+				],
 			},
+			{ cwd: repository, env },
 		);
-		if (result.error || result.signal !== null || result.status !== 0) {
-			throw new Error("Real Turbo task query failed");
-		}
+		if (result.code !== 0) throw new Error("Real Turbo task query failed");
 		let report: Record<string, unknown>;
 		try {
 			report = record(JSON.parse(result.stdout));
@@ -158,7 +154,7 @@ describe("Doctor compiled-consumer producer selection", () => {
 	it.each([
 		["Doctor source", "tools/doctor/diagnostics.ts"],
 		["CLI build producer", "apps/cli/scripts/build.ts"],
-	] as const)("retains real Doctor and CLI heavy tasks for a %s change", (_name, changed) => {
+	] as const)("retains real Doctor and CLI heavy tasks for a %s change", async (_name, changed) => {
 		const selected = classify([changed], repository);
 		expect(selected.docsOnly).toBe(false);
 		expect(selected.heavy.length).toBeGreaterThan(0);
@@ -166,7 +162,7 @@ describe("Doctor compiled-consumer producer selection", () => {
 			["@draftyak/doctor", heavyScript("tools/doctor", "@draftyak/doctor")],
 			["@draftyak/cli", heavyScript("apps/cli", "@draftyak/cli")],
 		] as const;
-		const tasks = dryHeavyTasks(selected.heavy);
+		const tasks = await dryHeavyTasks(selected.heavy);
 		for (const [name, command] of expected) {
 			const matches = tasks.filter((task) => task.taskId === `${name}#test:heavy`);
 			if (matches.length !== 1) throw new Error(`Expected one ${name} heavy task`);

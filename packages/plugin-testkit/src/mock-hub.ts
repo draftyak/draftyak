@@ -9,6 +9,7 @@ import {
 import type { PluginInstance } from "@draftyak/sdk";
 import { createMockHost } from "./host.ts";
 import { createInMemory } from "./in-memory.ts";
+import type { PrepareArguments } from "./listeners.ts";
 import { copyMockSocketUpstreams } from "./mock-socket-upstream.ts";
 import { createProcess } from "./process.ts";
 import {
@@ -146,10 +147,12 @@ export function createMockHub(options: MockHubOptions): MockHub {
 	const memory = (() => {
 		try {
 			if (mode === "process") {
-				const driver = createProcess(options.plugin, bridge.host, {
-					plugin: manifest.id,
-					instance: instance.id,
-				});
+				const driver = createProcess(
+					options.plugin,
+					bridge.host,
+					{ plugin: manifest.id, instance: instance.id },
+					bridge.endListeners,
+				);
 				processHandle = Object.freeze({
 					endInput: () => driver.endInput(),
 					whenClosed: driver.whenClosed,
@@ -209,7 +212,11 @@ export function createMockHub(options: MockHubOptions): MockHub {
 									...params,
 									_meta: { ...params._meta, [LOOKUP_PERMIT_META_KEY]: permit },
 								};
-					const result = await memory.request("tools/call", admitted, requestSignal, callOptions);
+					const send = (prepare?: PrepareArguments): Promise<Record<string, unknown>> =>
+						memory.request("tools/call", admitted, requestSignal, callOptions, prepare);
+					const result = await (manifest.kind === "channel" && name === "channel_listen"
+						? bridge.listen(send)
+						: send());
 					if (manifest.kind === "tool") {
 						const outcome = checkToolResult(
 							name as CanonicalToolName,

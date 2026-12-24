@@ -25,4 +25,8 @@ async function main(argv: readonly string[]): Promise<number> {
 	}
 }
 
+if (typeof import.meta.main !== "boolean") {
+	console.error("nothing ran: this Node can't say if it started this file (see .node-version)");
+	process.exit(1);
+}
 if (import.meta.main) process.exitCode = await main(process.argv.slice(2));
