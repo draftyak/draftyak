@@ -584,6 +584,52 @@ describe("compatible provider SDK tools", () => {
 		}
 	});
 
+	it.each([
+		{ status: 200, outcome: { kind: "draft", output: OUTPUT }, final: [[1, 1]] },
+		{ status: 401, outcome: { result: { code: "AUTH_REVOKED" } }, final: [] },
+	])(
+		"repeats progress within 10 s while pending and completes it only on success (HTTP $status)",
+		async ({ status, outcome, final }) => {
+			vi.useFakeTimers({
+				toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
+			});
+			const started = deferred<void>();
+			const pending = deferred<Response>();
+			const progress = vi.fn(async (_value: number, _total?: number) => {});
+			const h = mounted("json_schema", async () => {
+				started.resolve();
+				return pending.promise;
+			});
+			const observed = h
+				.invoke("ai_draft_generate", REQUEST, { progress })
+				.catch((error: unknown) => error);
+			try {
+				await started.promise;
+				// ai-provider v1 requires progress at least every 10 s, whatever interval is configured.
+				for (const elapsed of [10_000, 20_000]) {
+					const reported = progress.mock.calls.length;
+					await vi.advanceTimersByTimeAsync(10_000);
+					expect(progress.mock.calls.length, `${elapsed} ms`).toBeGreaterThan(reported);
+				}
+				const waiting = progress.mock.calls.length;
+				expect(progress.mock.calls.every(([value]) => value === 0)).toBe(true);
+				pending.resolve(reply(envelope("json_schema"), status));
+				expect(await observed).toMatchObject(outcome);
+				expect(progress.mock.calls.slice(waiting)).toEqual(final);
+				await vi.advanceTimersByTimeAsync(10_000);
+				expect(progress.mock.calls.slice(waiting)).toEqual(final);
+				expect(vi.getTimerCount()).toBe(0);
+				expect(h.calls).toHaveLength(1);
+			} finally {
+				h.controller.abort();
+				pending.resolve(reply({}));
+				await observed;
+				h.close();
+				vi.useRealTimers();
+			}
+		},
+	);
+
 	it("aborts pending work when heartbeat progress fails and cancels the late response", async () => {
 		vi.useFakeTimers({
 			toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
