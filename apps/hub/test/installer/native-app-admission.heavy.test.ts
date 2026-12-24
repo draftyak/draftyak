@@ -171,6 +171,7 @@ const folders = [
 	["channels/gmail/connection/credential-migrations", "credential-migrations"],
 	["channels/gmail/poll-journal-migrations", "poll-journal-migrations"],
 	["channels/gmail/connection/connection-migrations", "connection-migrations"],
+	["channels/gmail/sent-evidence-migrations", "sent-evidence-migrations"],
 ] as const;
 interface Owned {
 	readonly root: string;

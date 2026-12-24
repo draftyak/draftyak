@@ -1338,6 +1338,29 @@ describe("reusable Gmail fake", () => {
 		expect(result.messages).toHaveLength(1);
 	});
 
+	it("finds mail between two times, without those very seconds", async () => {
+		const fake = create({
+			messages: [-1_000, 0, 1_000].map((offset) => ({
+				id: `m${offset}`,
+				raw: raw(`m${offset}`),
+				labelIds: ["SENT"],
+				internalDate: START + offset,
+			})),
+		});
+		const at = START / 1_000;
+		for (const [q, expected] of [
+			[`after:${at}`, ["m1000"]],
+			[`before:${at}`, ["m-1000"]],
+			[`in:sent after:${at - 1} before:${at + 1}`, ["m0"]],
+		] as const) {
+			const found = await json<{ messages: { id: string }[] }>(
+				call(fake, `/messages?q=${encodeURIComponent(q)}`),
+			);
+			expect(found.messages.map(({ id }) => id)).toEqual(expected);
+		}
+		expect((await call(fake, "/messages?q=before%3Atoday")).status).toBe(400);
+	});
+
 	it("exposes Gmail-UI scheduled mail without counting it as sent", async () => {
 		const fake = create({
 			messages: [

@@ -144,6 +144,10 @@ const assets = [
 		"channels/gmail/connection/connection-migrations/0001_connections.sql",
 		"connection-migrations/0001_connections.sql",
 	],
+	[
+		"channels/gmail/sent-evidence-migrations/0001_gmail_sends.sql",
+		"sent-evidence-migrations/0001_gmail_sends.sql",
+	],
 ] as const;
 
 it.each(["cached", "closed-before-use"] as const)(

@@ -59,6 +59,10 @@ export async function portFixture(
 			credentials: path.resolve(import.meta.dirname, "../../src/credentials/migrations"),
 			tickets: path.resolve(import.meta.dirname, "../../src/outbox/migrations"),
 			rawcontent: RAW_CONTENT_MIGRATIONS,
+			gmailsends: path.resolve(
+				import.meta.dirname,
+				"../../src/channels/gmail/sent-evidence-migrations",
+			),
 		},
 		f = await fixture(undefined, undefined, { extraMigrations }),
 		{ store, audit, key, registry } = f.native,
@@ -160,9 +164,10 @@ export async function approved(
 			return { ...candidate, record: f.target.propose(f.device.peer, input) };
 		},
 	);
-	p.f.native.store.write((tx) =>
-		p.options.vault.createInTransaction(tx, credentialOf(item), credential(channel)),
-	);
+	if (options.accountId === undefined)
+		p.f.native.store.write((tx) =>
+			p.options.vault.createInTransaction(tx, credentialOf(item), credential(channel)),
+		);
 	setWall(p.f, item.notBefore);
 	return item;
 }

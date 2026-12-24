@@ -55,6 +55,10 @@ function providerId(value: unknown): string {
 	return value;
 }
 
+/** Mail that Gmail itself sent. A draft or a message scheduled in Gmail is not sent yet. */
+export const isGmailSentMail = (labelIds: readonly string[]): boolean =>
+	labelIds.includes("SENT") && !labelIds.includes("DRAFT") && !labelIds.includes("SCHEDULED");
+
 /** A response candidate is DATA and does not establish a send outcome. */
 export function decodeGmailSendCandidate(status: number, body: Uint8Array): string | undefined {
 	if (!Number.isInteger(status) || status < 200 || status > 299) return undefined;

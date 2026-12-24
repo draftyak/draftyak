@@ -62,6 +62,10 @@ const config: UserConfig = defineConfig({
 			from: "src/channels/gmail/connection/connection-migrations/*.sql",
 			to: "dist/connection-migrations",
 		},
+		{
+			from: "src/channels/gmail/sent-evidence-migrations/*.sql",
+			to: "dist/sent-evidence-migrations",
+		},
 	],
 });
 export default config;

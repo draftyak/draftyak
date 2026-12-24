@@ -313,6 +313,7 @@ describe("first run", () => {
 				["gmailcredentials"],
 				["gmailpoll"],
 				["gmailconnections"],
+				["gmailsends"],
 				["contacts"],
 				["draftruns"],
 				["providerconsents"],

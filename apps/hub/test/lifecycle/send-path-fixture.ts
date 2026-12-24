@@ -18,7 +18,7 @@ import type { SendTicketStorage } from "../../src/outbox/ticket-storage.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { Fixture } from "../identity/challenges-fixture.ts";
 import type { ApprovedItem, Kind } from "../outbox/claim-fixture.ts";
-import type { Channel, PortFixture } from "../outbox/claim-port-fixture.ts";
+import type { ApprovalOptions, Channel, PortFixture } from "../outbox/claim-port-fixture.ts";
 import type { FakeClock as ManualClock } from "../outbox/scheduler-fixture.ts";
 import type { ApprovedPlugins } from "../plugins/activation/approved-plugins.ts";
 
@@ -152,7 +152,7 @@ export class SendHub {
 	readonly plugins: ApprovedPlugins;
 	/** What the policy extension of the hub answers. */
 	policy: () => unknown = () => ({ kind: "require", approvals: 1, roles: [] });
-	readonly #port: PortFixture;
+	readonly port: PortFixture;
 	readonly #reopened: (() => void)[] = [];
 
 	private constructor(port: PortFixture, plugins: ApprovedPlugins) {
@@ -176,7 +176,7 @@ export class SendHub {
 		this.f = f;
 		this.clock = clock;
 		this.plugins = plugins;
-		this.#port = port;
+		this.port = port;
 	}
 	static async open(): Promise<SendHub> {
 		const port = await portFixture(PLUGIN_NAMESPACES),
@@ -186,14 +186,24 @@ export class SendHub {
 	/** An approved message of a connected account of its own, before it is due. */
 	async approve(
 		kind: Kind,
-		{ laterMs = 0, channel = "chat" }: { readonly laterMs?: number; channel?: Channel } = {},
+		{
+			laterMs = 0,
+			channel = "chat",
+			prepare = ({ input }) => input,
+			...options
+		}: Omit<ApprovalOptions, "account"> & {
+			readonly laterMs?: number;
+			readonly channel?: Channel;
+		} = {},
 	): Promise<ApprovedItem> {
 		const { wall, mono } = this.clock,
 			pluginInstanceId = await this.plugins.switchOn(channel),
-			item = await approved(this.#port, kind, channel, {
+			item = await approved(this.port, kind, channel, {
+				...options,
 				account: (account) => ({ ...account, pluginInstanceId }),
-				prepare: ({ input }) => {
-					const { schedule } = input.snapshot;
+				prepare: async (candidate) => {
+					const input = await prepare(candidate),
+						{ schedule } = input.snapshot;
 					if (schedule.kind === "at") {
 						const notBefore = schedule.notBefore + laterMs;
 						Object.assign(schedule, {
@@ -213,18 +223,18 @@ export class SendHub {
 		const { id, binding } = this.f.proposal({ channel: "chat", expiresAt }),
 			owner = { ownerKind: "account", ownerId: binding.accountId, kind: "slack-token" } as const;
 		this.f.native.store.write((tx) =>
-			this.#port.options.vault.createInTransaction(tx, owner, credential("chat")),
+			this.port.options.vault.createInTransaction(tx, owner, credential("chat")),
 		);
 		return { id };
 	}
 	/** Claims the item when it is due and leaves its attempt at this step, as a crash would. */
 	async leave(item: ApprovedItem, step: "ISSUED" | "REDEEMED" | "SENDING"): Promise<void> {
 		const { native, clock } = this.f,
-			{ vault, attempts } = this.#port.options,
+			{ vault, attempts } = this.port.options,
 			ledger = new SendTicketLedger(native.store, native.audit, vault, native.key, clock);
 		this.clock.advance(item.notBefore - this.clock.wall);
-		const claimed = await claimItem(this.#port, item),
-			id = attemptOf(this.#port, item.id)?.id;
+		const claimed = await claimItem(this.port, item),
+			id = attemptOf(this.port, item.id)?.id;
 		if (claimed.kind !== "claimed" || !id) throw new Error("DYTEST claim refused");
 		if (step === "ISSUED") return;
 		const redeemed = ledger.redeem(ticketed(attempts, id));
@@ -331,6 +341,6 @@ export class SendHub {
 	async close(): Promise<void> {
 		for (const end of this.#reopened.splice(0)) end();
 		await this.plugins.close();
-		await this.#port.close();
+		await this.port.close();
 	}
 }

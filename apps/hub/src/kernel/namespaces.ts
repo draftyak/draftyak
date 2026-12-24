@@ -39,6 +39,7 @@ type HubNamespace =
 	| "gmailcredentials"
 	| "gmailpoll"
 	| "gmailconnections"
+	| "gmailsends"
 	| "contacts"
 	| "draftruns"
 	| "providerconsents"
@@ -83,6 +84,11 @@ export const HUB_NAMESPACES: Readonly<Record<HubNamespace, string>> = Object.fre
 		import.meta.url.endsWith(".ts")
 			? "channels/gmail/connection/connection-migrations"
 			: "connection-migrations",
+	),
+	gmailsends: bundled(
+		import.meta.url.endsWith(".ts")
+			? "channels/gmail/sent-evidence-migrations"
+			: "sent-evidence-migrations",
 	),
 	contacts: bundled("contacts/migrations"),
 	draftruns: bundled("ai/run-migrations"),
@@ -146,6 +152,7 @@ const HUB_SCHEMAS: SchemaFiles = Object.freeze([
 	["gmailcredentials", "0001_credentials.sql"],
 	["gmailpoll", "0001_poll_journal.sql"],
 	["gmailconnections", "0001_connections.sql"],
+	["gmailsends", "0001_gmail_sends.sql"],
 	["contacts", "0001_known_contacts.sql"],
 	["draftruns", "0001_native_draft_runs.sql"],
 	["providerconsents", "0001_native_provider_consents.sql"],

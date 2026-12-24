@@ -73,6 +73,8 @@ export interface SendChannelParts {
 	/** Shared by all channels; the send path drains it before it closes them. */
 	readonly transport: NativeHttpSendTransport;
 	readonly networkPolicy: EgressPolicy;
+	/** Whether the hub is ready. What a channel does by itself waits while it isn't. */
+	readonly gate: SchedulerGate;
 	readonly clock: TimerClock;
 }
 export interface SendChannel {
@@ -245,6 +247,9 @@ export function createSendPath(options: SendPathOptions): SendPath {
 				createNativeHttpSendTransport({ ledger, vault, networkPolicy: NO_EXTRA_LIMITS, clock }),
 				(part) => part.close(),
 			),
+			gate: SchedulerGate = {
+				state: () => (lifecycle.state === "ready" ? "running" : "paused"),
+			},
 			parts: SendChannelParts = Object.freeze({
 				store,
 				audit,
@@ -257,6 +262,7 @@ export function createSendPath(options: SendPathOptions): SendPath {
 				attempts,
 				transport,
 				networkPolicy: NO_EXTRA_LIMITS,
+				gate,
 				clock,
 			}),
 			senders: Partial<Record<PlanRow["kind"], ChannelSender>> = {},
@@ -322,9 +328,6 @@ export function createSendPath(options: SendPathOptions): SendPath {
 					}
 				},
 				pacingReleaseMono: (key) => executor.pacingReleaseMono(key),
-			},
-			gate: SchedulerGate = {
-				state: () => (lifecycle.state === "ready" ? "running" : "paused"),
 			},
 			body = createOutboxTick({
 				clock,

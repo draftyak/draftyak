@@ -289,9 +289,10 @@ export function matches(message: GmailMessage, params: URLSearchParams): boolean
 		} else if (name === "is") {
 			check(value === "unread");
 			if (!message.labelIds.includes("UNREAD")) return false;
-		} else if (name === "after") {
+		} else if (name === "after" || name === "before") {
 			check(/^[0-9]{1,12}$/.test(value));
-			if (message.internalDate <= Number(value) * 1000) return false;
+			const at = Number(value) * 1000;
+			if (name === "after" ? message.internalDate <= at : message.internalDate >= at) return false;
 		} else if (name === "rfc822msgid") {
 			const actual = headers(message.raw).entries.find(
 				(h) => h.name.toLowerCase() === "message-id",
@@ -310,7 +311,7 @@ export function validateSearch(params: URLSearchParams): void {
 		check(
 			(name === "in" && ["sent", "inbox", "scheduled"].includes(value)) ||
 				(name === "is" && value === "unread") ||
-				(name === "after" && /^[0-9]{1,12}$/.test(value)) ||
+				((name === "after" || name === "before") && /^[0-9]{1,12}$/.test(value)) ||
 				(name === "rfc822msgid" && /^[^\s<>]+@[^\s<>]+$/.test(value.replace(/^<|>$/g, ""))),
 		);
 	}

@@ -82,6 +82,8 @@ export interface ProposalFixtureOptions {
 export interface CandidateOptions {
 	/** A real account seed transform; null leaves this candidate's account absent. */
 	readonly account?: ((value: Account) => Account) | null;
+	/** The account of an earlier candidate, instead of a new one. */
+	readonly accountId?: string;
 	readonly flags?: readonly Flag[];
 	readonly channel?: "email" | "chat";
 	readonly recipients?: { readonly to?: string[]; readonly cc?: string[]; readonly bcc?: string[] };
@@ -93,6 +95,18 @@ export interface CandidateOptions {
 	readonly dataClass?: string;
 	/** By default a chat has an inbound message, and a mail starts its conversation. */
 	readonly inboundWatermark?: number | null;
+	/** What a mail says instead of the usual, and the mail that it answers. */
+	readonly mail?: {
+		readonly to?: readonly string[];
+		readonly cc?: readonly string[];
+		readonly subject?: string;
+		readonly body?: string;
+		readonly thread?: {
+			readonly threadId: string;
+			readonly inReplyTo: string;
+			readonly references: readonly string[];
+		};
+	};
 }
 
 /** Real native authority/storage; the explicitly labelled providers below supply synthetic DATA only. */
@@ -185,12 +199,13 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 			closed = false;
 		const candidate = (input: CandidateOptions = {}): Candidate => {
 			const channel = input.channel ?? "email",
-				accountId = newId(time.wall),
+				earlier = input.accountId && readAccount(input.accountId)?.account,
+				accountId = input.accountId ?? newId(time.wall),
 				dataClass = input.dataClass ?? (channel === "email" ? "gmail.content" : "slack.content"),
 				binding: DraftBinding = {
 					draftId: newId(time.wall),
 					accountId,
-					conversationId: channel === "email" ? null : newId(time.wall),
+					conversationId: channel === "email" && !input.mail?.thread ? null : newId(time.wall),
 					channel,
 				};
 			const common = {
@@ -209,18 +224,18 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 				channel === "email"
 					? { ...common, channel, address: "dytest-owner@example.invalid" }
 					: { ...common, channel, teamId: "DYTEST-team", selfUserId: "DYTEST-owner" };
-			const account = input.account?.(defaultAccount) ?? defaultAccount;
-			if (input.account !== null) seedAccount(account);
+			const account = earlier || (input.account?.(defaultAccount) ?? defaultAccount);
+			if (!earlier && input.account !== null) seedAccount(account);
 			const content: DraftContent =
 				channel === "email"
 					? {
 							channel,
-							to: ["dytest-recipient@example.invalid"],
-							cc: [],
+							to: [...(input.mail?.to ?? ["dytest-recipient@example.invalid"])],
+							cc: [...(input.mail?.cc ?? [])],
 							bcc: [],
 							...input.recipients,
-							subject: "DYTEST subject",
-							body: "DYTEST draft body",
+							subject: input.mail?.subject ?? "DYTEST subject",
+							body: input.mail?.body ?? "DYTEST draft body",
 							attachments: [],
 						}
 					: { channel, body: "DYTEST draft body", threadTs: null, broadcast: false };
@@ -247,14 +262,19 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 				};
 			let snapshot: CurrentSendSnapshotV1;
 			if (content.channel === "email") {
-				const email = {
-					from: "dytest-owner@example.invalid",
-					to: content.to,
-					cc: content.cc,
-					bcc: content.bcc,
-					subject: content.subject,
-					references: [],
-				};
+				const { threadId, inReplyTo, references = [] } = input.mail?.thread ?? {},
+					facts = {
+						from: "dytest-owner@example.invalid",
+						...(threadId && inReplyTo && { threadId, inReplyTo }),
+						references: [...references],
+					},
+					email = {
+						...facts,
+						to: content.to,
+						cc: content.cc,
+						bcc: content.bcc,
+						subject: content.subject,
+					};
 				snapshot = { ...base, kind: "email", email };
 				TEST_ONLY_NATIVE_FACTS.set(binding.draftId, {
 					kind: "email",
@@ -262,7 +282,7 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 					conversationId: binding.conversationId,
 					dataClass,
 					footer: base.body.footer,
-					email: { from: email.from, references: [] },
+					email: facts,
 					inboundWatermark: input.inboundWatermark ?? null,
 				});
 			} else {

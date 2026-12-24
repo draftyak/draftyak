@@ -335,6 +335,36 @@ it("preserves a mailbox's Google client and an ended sign-in in the copied image
 	expect(copied(restored)).toEqual(copied(source));
 	expect(copied(restored).map((rows) => rows.length)).toEqual([1, 1]);
 });
+it("preserves what the hub knows about its Gmail sends in the copied image", () => {
+	const sends = [null, "sent_1"].map((named) => ({
+		attempt_id: newId(),
+		outbox_id: newId(),
+		account_id: newId(),
+		claimed_at: 1_800_000_000_000,
+		named_id: named,
+		ended: named && "proven",
+		evidence: '{"messageId":"DYTEST"}',
+		mac: "a".repeat(64),
+	}));
+	source.write((sql) => {
+		for (const send of sends) {
+			sql.run(
+				"INSERT INTO native_send_attempts(id,outbox_id,ticket_id,payload,body,state,updated_at,audit_seq,mac) VALUES(?,?,?,'{}',X'00','UNKNOWN',1000,1,?)",
+				[send.attempt_id, send.outbox_id, newId(), send.mac],
+			);
+			sql.run("INSERT INTO native_gmail_sends VALUES(?,?,?,?,?,?,?,?)", Object.values(send));
+		}
+	});
+	const { restored } = roundTrip(source, template);
+	const byId = <T extends { attempt_id: string }>(rows: readonly T[]) =>
+		rows.toSorted((a, b) => (a.attempt_id < b.attempt_id ? -1 : 1));
+	for (const store of [source, restored])
+		expect(
+			byId(
+				store.read((sql) => sql.all<(typeof sends)[number]>("SELECT * FROM native_gmail_sends")),
+			),
+		).toEqual(byId(sends));
+});
 it("pages literal rows and preserves BLOBs, full audit history and exact INT64 sequence state", async () => {
 	const bytes = randomBytes(1024),
 		userIds = Array.from({ length: 25 }, () => newId());

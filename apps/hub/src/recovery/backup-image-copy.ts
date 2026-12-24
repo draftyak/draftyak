@@ -122,6 +122,13 @@ export const TABLES: readonly Table[] = [
 	table("_migrations_gmailconnections", "name,timestamp", "name"),
 	table("_migrations_gmailconnections_lock", "id,is_locked"),
 	table(
+		"native_gmail_sends",
+		"attempt_id,outbox_id,account_id,claimed_at,named_id,ended,evidence,mac",
+		"attempt_id",
+	),
+	table("_migrations_gmailsends", "name,timestamp", "name"),
+	table("_migrations_gmailsends_lock", "id,is_locked"),
+	table(
 		"known_contacts",
 		"account_id,address_norm,first_kind,first_ref,first_at,last_kind,last_ref,last_at",
 		"account_id,address_norm",
@@ -144,7 +151,7 @@ export const TABLES: readonly Table[] = [
 ];
 const nameSet = (names: string): ReadonlySet<string> => new Set(names.split(","));
 const indexes = nameSet(
-	"accounts_owner,accounts_plugin,events_user_seq,events_at_seq,native_admin_challenges_open,native_admin_operations_owner,pending_admin_operations_expiry,pending_admin_challenges_target,native_backup_challenges_open,native_backup_operations_owner,approval_challenges_open,jobs_one_running_account,jobs_pending,jobs_expiring,outbox_one_live_draft,outbox_draft,outbox_scheduled,approvals_one_live_user,approvals_live_item,draft_runs_one_running,draft_runs_account",
+	"accounts_owner,accounts_plugin,events_user_seq,events_at_seq,native_admin_challenges_open,native_admin_operations_owner,pending_admin_operations_expiry,pending_admin_challenges_target,native_backup_challenges_open,native_backup_operations_owner,approval_challenges_open,jobs_one_running_account,jobs_pending,jobs_expiring,outbox_one_live_draft,outbox_draft,outbox_scheduled,approvals_one_live_user,approvals_live_item,gmail_sends_by_time,gmail_sends_by_name,draft_runs_one_running,draft_runs_account",
 );
 const triggers = nameSet(
 	"native_draft_revisions_no_update,native_draft_revisions_no_replace,native_gmail_send_receipts_no_update,native_gmail_send_receipts_no_replace,native_slack_send_receipts_no_update,native_slack_send_receipts_no_replace,native_admin_challenges_fixed,native_admin_challenges_final,pending_admin_operations_fixed,pending_admin_operations_final,pending_admin_challenges_fixed,pending_admin_challenges_final,native_backup_challenges_fixed,native_backup_challenges_final,approval_challenges_fixed,approval_challenges_final,pair_confirm_operations_fixed,pair_confirm_operations_final,device_authority_no_delete,device_authority_forward,devices_no_delete,devices_fixed_identity,devices_final_revocation,devices_forward,devices_preset_fixed,approvals_fixed,approvals_final,plugin_versions_no_update,plugin_versions_no_delete,plugin_registry_identities_no_update,plugin_registry_identities_no_delete,plugin_candidates_no_update,plugin_candidates_no_delete,plugin_instances_forward,audit_no_update,audit_no_delete,native_reply_sources_no_update,native_reply_sources_no_replace,hub_identity_rotations_no_update,hub_identity_rotations_no_delete,hub_identity_rotations_successor",
