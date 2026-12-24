@@ -118,7 +118,7 @@ export interface GmailFixture extends GmailServices {
 	/** Ends every service and opens the same database again, as a new start of the hub does. */
 	restart(): Promise<void>;
 	online<T>(work: () => Promise<T>): Promise<T>;
-	addAccount(): { accountId: string; reference: string; token: string };
+	addAccount(accountId?: string): { accountId: string; reference: string; token: string };
 	snapshot(change?: SnapshotChange): CurrentSendSnapshotV1;
 	issue(
 		change?: SnapshotChange,
@@ -143,6 +143,11 @@ export interface SnapshotChange {
 }
 
 const source = path.resolve(import.meta.dirname, "../../src");
+export const GMAIL_SEND_NAMESPACES: Readonly<Record<string, string>> = {
+	credentials: path.join(source, "credentials/migrations"),
+	tickets: path.join(source, "outbox/migrations"),
+	gmailsends: GMAIL_SEND_MIGRATIONS,
+};
 
 /** Real storage, tickets, TLS and network path; only Gmail itself is the synthetic fake. */
 export async function gmailFixture(
@@ -150,35 +155,35 @@ export async function gmailFixture(
 		readonly refresh?: CredentialRefresh;
 		readonly expiresInMs?: number;
 		readonly gmail?: Partial<GmailOptions>;
+		/** A store whose owner keeps and closes it; it needs GMAIL_SEND_NAMESPACES. */
+		readonly base?: {
+			readonly store: HubStore;
+			readonly audit: AuditChain;
+			readonly key: MasterKey;
+		};
 	} = {},
 ): Promise<GmailFixture> {
 	requireLoopbackNetworkGuard().assertActive();
 	const tls = await createTlsFixture(["gmail.googleapis.com"]),
 		dir = mkdtempSync(path.join(os.tmpdir(), "draftyak-gmail-send-")),
-		key = new MasterKey(randomBytes(32)),
+		key = options.base?.key ?? new MasterKey(randomBytes(32)),
 		auditKey = key.derive("audit"),
-		audit = new AuditChain(auditKey);
+		audit = options.base?.audit ?? new AuditChain(auditKey);
 	auditKey.fill(0);
 	const storeOptions = {
 		filename: path.join(dir, "hub.db"),
 		nativeBinding,
 		masterKey: key,
-		migrations: {
-			audit: path.join(migrations, "audit"),
-			credentials: path.join(source, "credentials/migrations"),
-			tickets: path.join(source, "outbox/migrations"),
-			gmailsends: GMAIL_SEND_MIGRATIONS,
-		},
+		migrations: { audit: path.join(migrations, "audit"), ...GMAIL_SEND_NAMESPACES },
 	};
-	const created = new HubStore({ ...storeOptions, create: true });
-	for (const namespace of ["audit", "credentials", "tickets", "gmailsends"])
-		await created.migrate(namespace);
+	const created = options.base?.store ?? new HubStore({ ...storeOptions, create: true });
+	if (!options.base)
+		for (const namespace of Object.keys(storeOptions.migrations)) await created.migrate(namespace);
 	const time = new ManualTime(),
 		tokens = new Set<string>(),
 		modes = new Map<string, "full" | "read_only">();
-	const addAccount = () => {
-		const accountId = newId(),
-			token = `DYTEST-${randomBytes(24).toString("hex")}`,
+	const addAccount = (accountId = newId()) => {
+		const token = `DYTEST-${randomBytes(24).toString("hex")}`,
 			reference = fixture.store.write((tx) =>
 				fixture.vault.createInTransaction(
 					tx,
@@ -289,7 +294,7 @@ export async function gmailFixture(
 		sends.destroy();
 		storage.destroy();
 		ledger.destroy();
-		store.close();
+		if (!options.base) store.close();
 	};
 	const snapshot = (change: SnapshotChange = {}): CurrentSendSnapshotV1 => ({
 		v: 1,
@@ -390,8 +395,10 @@ export async function gmailFixture(
 			await stop();
 			server.closeAllConnections();
 			await new Promise<void>((resolve) => server.close(() => resolve()));
-			audit.destroy();
-			key.destroy();
+			if (!options.base) {
+				audit.destroy();
+				key.destroy();
+			}
 			tls.key.fill(0);
 			rmSync(dir, { recursive: true, force: true });
 			requireLoopbackNetworkGuard().assertActive();
