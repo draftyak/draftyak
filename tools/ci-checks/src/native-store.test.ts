@@ -932,6 +932,8 @@ it("keeps the real manual workflow disjoint, source-bound and within the generic
 		`\${{ github.event_name == 'workflow_dispatch' && github.repository == 'draftyak/draftyak' && github.actor == 'nicksavov' && github.triggering_actor == 'nicksavov' && github.ref == 'refs/heads/m0' }}`,
 	);
 	const steps = job?.steps ?? [];
+	const gate = steps.findIndex((step) => step.run === "node tools/verify/gate.ts");
+	const trusted = steps.findIndex((step) => step.run === "node tools/verify/preinstall.ts");
 	const admission = steps.findIndex(
 		(step) => step.run === "node tools/ci-checks/src/native-store.ts admit",
 	);
@@ -942,7 +944,8 @@ it("keeps the real manual workflow disjoint, source-bound and within the generic
 		(step) => step.run === "node tools/ci-checks/src/native-store.ts verify-source",
 	);
 	const install = steps.findIndex((step) => step.run === "pnpm install --frozen-lockfile");
-	expect(admission).toBeGreaterThan(0);
+	expect(gate).toBeGreaterThan(0);
+	expect([trusted, admission]).toEqual([gate + 1, gate + 2]);
 	expect(checkout).toBeGreaterThan(admission);
 	expect(verification).toBeGreaterThan(checkout);
 	expect(install).toBeGreaterThan(verification);

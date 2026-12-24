@@ -77,6 +77,9 @@ describe("selected Hub store process-crash coverage", () => {
 			"windows-hub-tests",
 			"windows",
 			"macos",
+			"reserved",
+			"reserved-windows",
+			"reserved-heavy",
 			"required",
 		]);
 		expect(definition("required").needs).toEqual([
@@ -89,6 +92,9 @@ describe("selected Hub store process-crash coverage", () => {
 			"windows-tests",
 			"windows-hub-tests",
 			"macos",
+			"reserved",
+			"reserved-windows",
+			"reserved-heavy",
 		]);
 		expect(definition("required").if).toBe("always()");
 		expect(definition("windows")["runs-on"]).toBe("windows-2025");
@@ -100,6 +106,7 @@ describe("selected Hub store process-crash coverage", () => {
 			`${nonDocs} && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && (${native} || ${hub})))`,
 		);
 		expect(definition("macos").if).toBe(`${nonDocs} && ${ready} && (${native} || ${hub})`);
+		expect(definition("reserved-windows").if).toBe(definition("windows").if);
 	});
 
 	it.each([

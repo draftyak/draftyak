@@ -11,6 +11,7 @@ import {
 	AdminPluginInstallSubject,
 	AdminPluginUpgradeSubject,
 } from "./admin.ts";
+import { AdminAiConnectSubject, AdminAiDisconnectSubject } from "./ai-credential.ts";
 import { copyByteView } from "./bytes.ts";
 import { Challenge, ChallengeRequest } from "./challenge.ts";
 import {
@@ -317,6 +318,8 @@ export const DEVICE_API_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.fr
 	AdminDataBackupSubject,
 	AdminPluginInstallSubject,
 	AdminPluginUpgradeSubject,
+	AdminAiConnectSubject,
+	AdminAiDisconnectSubject,
 	ChallengeRequest,
 	Challenge,
 	SignedEnvelope,
