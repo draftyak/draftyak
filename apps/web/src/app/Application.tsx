@@ -139,33 +139,35 @@ export function Application({
 
 	return (
 		<AppFrame activeView={snapshot.view} onNavigate={router.navigate}>
-			{unreachable ? (
-				<HubUnavailable retry={retry} />
-			) : (
-				<div className="application" ref={content} tabIndex={-1}>
-					<LiveUpdatesStatus state={updatesState} retry={updates.retry} />
-					<div className="application__accounts">
-						<AccountDirectoryPane
-							controller={controller.accountDirectory}
-							onSelectAccount={(record) => setChosen(record)}
-						/>
-						<p role="status">
-							{account === null ? (
-								"No account chosen."
-							) : (
-								<>
-									Chosen account: <bdi>{account.account.alias}</bdi>
-								</>
-							)}
-						</p>
-					</div>
-					<div className="application__view">
-						<ViewProps value={viewProps}>
-							<RouterProvider router={router.router} />
-						</ViewProps>
-					</div>
+			{unreachable && <HubUnavailable retry={retry} />}
+			<div className="application" ref={content} tabIndex={-1} hidden={unreachable}>
+				{!unreachable && (
+					<>
+						<LiveUpdatesStatus state={updatesState} retry={updates.retry} />
+						<div className="application__accounts">
+							<AccountDirectoryPane
+								controller={controller.accountDirectory}
+								onSelectAccount={(record) => setChosen(record)}
+							/>
+							<p role="status">
+								{account === null ? (
+									"No account chosen."
+								) : (
+									<>
+										Chosen account: <bdi>{account.account.alias}</bdi>
+									</>
+								)}
+							</p>
+						</div>
+					</>
+				)}
+				<div className="application__view">
+					{/* Without a mounted router the address and the marked view would part. */}
+					<ViewProps value={unreachable ? null : viewProps}>
+						<RouterProvider router={router.router} />
+					</ViewProps>
 				</div>
-			)}
+			</div>
 		</AppFrame>
 	);
 }

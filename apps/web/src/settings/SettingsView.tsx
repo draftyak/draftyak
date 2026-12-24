@@ -1,4 +1,4 @@
-import { type ReactElement, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { type ReactElement, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ApplicationController } from "../app/application-controller.ts";
 import { OwnerSettingsField } from "./OwnerSettingsField.tsx";
 import type { OwnerSettingsState } from "./settings-state.ts";
@@ -9,15 +9,13 @@ export interface SettingsViewProps {
 	readonly controller: Pick<ApplicationController, "getSnapshot" | "subscribe" | "retry">;
 }
 
-function progress(settings: EditableSettings): string {
+function progress(settings: EditableSettings, seenSave: number | undefined): string {
 	if (settings.submission === "pending") return "Saving settings.";
 	if (settings.refresh?.status === "pending") return "Checking the saved settings.";
-	if (settings.status === "setup") {
-		return settings.recoveredAttempt
-			? "Your last settings weren't saved. Check them and use them again."
-			: "No settings are saved yet. Check these and use them.";
-	}
-	return settings.submissionVersion ? "Settings saved." : "";
+	if (settings.status === "setup" ? settings.recoveredAttempt : settings.unsaved)
+		return "Your last settings weren't saved. Check them and use them again.";
+	if (settings.status === "setup") return "No settings are saved yet. Check these and use them.";
+	return settings.saved && settings.submissionVersion !== seenSave ? "Settings saved." : "";
 }
 
 function RetryButton({
@@ -35,20 +33,41 @@ function RetryButton({
 	);
 }
 
-function Unavailable({ retry }: { readonly retry: () => void | Promise<void> }): ReactElement {
+function Unavailable({
+	unconfirmed = false,
+	retry,
+}: {
+	readonly unconfirmed?: boolean;
+	readonly retry: () => void | Promise<void>;
+}): ReactElement {
 	return (
 		<>
-			<p role="alert">Settings unavailable</p>
-			<RetryButton retry={retry}>Retry settings</RetryButton>
+			<p role="alert">
+				{unconfirmed
+					? "Your settings may not have been saved. What you typed is kept."
+					: "Settings unavailable"}
+			</p>
+			<RetryButton retry={retry}>
+				{unconfirmed ? "Check the saved settings" : "Retry settings"}
+			</RetryButton>
 		</>
 	);
 }
 
-function Editor({ settings }: { readonly settings: EditableSettings }): ReactElement {
+function Editor({
+	settings,
+	seenSave,
+	onTyping,
+}: {
+	readonly settings: EditableSettings;
+	readonly seenSave: number | undefined;
+	readonly onTyping: () => void;
+}): ReactElement {
 	const status = useRef<HTMLParagraphElement>(null);
 	const editor = useRef<HTMLDivElement>(null);
 	const interrupted = useRef<HTMLElement | null>(null);
-	const { disabled } = settings.editor;
+	const { value, disabled } = settings.editor;
+	const unsaved = settings.status === "ready" ? settings.unsaved : undefined;
 	useLayoutEffect(() => {
 		const { activeElement } = document;
 		if (!disabled) {
@@ -65,7 +84,7 @@ function Editor({ settings }: { readonly settings: EditableSettings }): ReactEle
 	return (
 		<>
 			<p ref={status} role="status" tabIndex={-1}>
-				{progress(settings)}
+				{progress(settings, seenSave)}
 			</p>
 			{settings.refresh?.status === "failed" && (
 				<>
@@ -73,8 +92,12 @@ function Editor({ settings }: { readonly settings: EditableSettings }): ReactEle
 					<RetryButton retry={settings.refresh.retry}>Check again</RetryButton>
 				</>
 			)}
-			<div ref={editor}>
-				<OwnerSettingsField key={settings.submissionVersion} {...settings.editor} />
+			<div ref={editor} onChange={onTyping}>
+				<OwnerSettingsField
+					key={settings.submissionVersion}
+					{...settings.editor}
+					value={unsaved ?? value}
+				/>
 			</div>
 		</>
 	);
@@ -85,13 +108,20 @@ export function SettingsView({ controller }: SettingsViewProps): ReactElement | 
 	const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
 	const heading = useRef<HTMLHeadingElement>(null);
 	const focused = useRef(false);
+	const settings = snapshot.status === "ready" ? snapshot.settings : undefined;
+	const save =
+		settings?.status === "ready" || settings?.status === "setup"
+			? settings.submissionVersion
+			: undefined;
+	// A save is news once: not after more typing, and not after coming back to this view.
+	const [seenSave, setSeenSave] = useState(save);
+	if (seenSave === undefined && save !== undefined) setSeenSave(save);
 	useLayoutEffect(() => {
 		// The next state can remove the button or field that had the keyboard focus.
 		if (focused.current && document.activeElement === document.body) heading.current?.focus();
 	});
 	// The controller leaves a view just before the router does.
 	if (snapshot.status === "closed" || snapshot.view !== "settings") return null;
-	const settings = snapshot.status === "ready" ? snapshot.settings : undefined;
 	return (
 		<section
 			aria-label="Settings"
@@ -110,9 +140,9 @@ export function SettingsView({ controller }: SettingsViewProps): ReactElement | 
 			) : settings === undefined || settings.status === "loading" ? (
 				<p role="status">Loading settings</p>
 			) : settings.status === "error" ? (
-				<Unavailable retry={settings.retry} />
+				<Unavailable unconfirmed={settings.unconfirmed} retry={settings.retry} />
 			) : (
-				<Editor settings={settings} />
+				<Editor settings={settings} seenSave={seenSave} onTyping={() => setSeenSave(save)} />
 			)}
 		</section>
 	);

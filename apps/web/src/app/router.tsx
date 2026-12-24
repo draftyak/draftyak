@@ -263,10 +263,13 @@ export function createAppRouter(
 		if (closed) return;
 		closed = true;
 		intent = undefined;
-		try {
-			history.destroy();
-		} catch {
-			// Local history disposal never transfers ownership of the controller.
+		// An address that still waits to be written would fail after the disposal.
+		for (const end of [history.flush, history.destroy]) {
+			try {
+				end();
+			} catch {
+				// Local history disposal never transfers ownership of the controller.
+			}
 		}
 	}
 
