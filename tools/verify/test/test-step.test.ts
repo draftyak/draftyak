@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { StepContext } from "../lib/registry.ts";
+import { GIT_REPO_VARS } from "../lib/bootstrap.ts";
+import { context as stepContext } from "../lib/context.ts";
+import type { Profile, StepContext } from "../lib/registry.ts";
+import type { Captured, Invocation, RunOptions } from "../lib/spawn.ts";
 import { step } from "../steps/test.ts";
+import { step as vendorGuard } from "../steps/vendor-guard.ts";
 
 const selections = [
 	["run", "test", "--filter=@draftyak/verify"],
@@ -136,4 +140,31 @@ describe("isolated verification unit-test step", () => {
 			expect(calls).toEqual(selections);
 		},
 	);
+});
+
+// vendor-guard's git, through the step context: git acts on the repository, index or tree that a
+// caller's GIT_DIR and the like name, which a git hook exports.
+describe("vendor-guard's git", () => {
+	it("runs vendor-guard's git with no repository variable of the caller", async () => {
+		const gits: NodeJS.ProcessEnv[] = [];
+		const take = async (invocation: Invocation, options?: RunOptions): Promise<Captured> => {
+			if (invocation.command === "git") gits.push(options?.env ?? {});
+			// On an item branch whose base exists, so both git children run.
+			return { code: 0, stdout: "m0-01-probe\n", stderr: "" };
+		};
+		const parent = {
+			...process.env,
+			GIT_DIR: "/elsewhere/.git",
+			GIT_WORK_TREE: "/elsewhere",
+			GIT_INDEX_FILE: "/elsewhere/index",
+		};
+		const probe: Profile = { name: "probe", description: "", select: () => [] };
+		const ctx = stepContext(probe, async () => 0, parent, undefined, take);
+		expect(await vendorGuard.run(ctx)).toEqual({ status: "passed" });
+		const named = gits.map((env) =>
+			Object.keys(env).filter((name) => GIT_REPO_VARS.includes(name.toUpperCase())),
+		);
+		expect(named).toEqual([[], []]);
+		expect(gits.map((env) => env.GIT_OPTIONAL_LOCKS)).toEqual(["0", "0"]);
+	});
 });
