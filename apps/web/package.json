@@ -16,7 +16,7 @@
     "typecheck": "tsc -b",
     "test": "vitest run",
     "test:e2e": "node e2e/run.ts",
-    "test:e2e:inbox": "node e2e/run-inbox.ts",
+    "test:e2e:inbox": "node e2e/run.ts inbox",
     "build": "vite build",
     "build:flags": "vite build --config vite.flags.config.ts"
   },

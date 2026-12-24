@@ -3,14 +3,6 @@ import { createRoot } from "react-dom/client";
 import * as z from "zod";
 import "./fixture.css";
 
-let violations = 0;
-Object.defineProperty(window, "virtualListCspCountForTest", { get: () => violations });
-Object.defineProperty(window, "virtualListUnsafeExecutedForTest", {
-	get: () => Reflect.get(window, "DYTEST_virtual_unsafe") === true,
-});
-document.addEventListener("securitypolicyviolation", () => {
-	violations++;
-});
 z.config({ jitless: true });
 const [{ Conversation }, { ConversationList }] = await Promise.all([
 	import("@draftyak/protocol/entities/conversation"),
@@ -27,8 +19,6 @@ declare global {
 	interface Window {
 		setVirtualListModeForTest?: (mode: Mode) => void;
 		virtualListStatsForTest?: () => Stats;
-		readonly virtualListCspCountForTest: number;
-		readonly virtualListUnsafeExecutedForTest: boolean;
 	}
 }
 const id = (value: number): string => String(value).padStart(26, "0");

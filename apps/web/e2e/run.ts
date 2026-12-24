@@ -1,44 +1,29 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { build, preview } from "vite";
+import { type Suite, suites } from "./suites.ts";
 
 const packageRoot = fileURLToPath(new URL("../", import.meta.url));
-const projectArgs = process.argv.slice(2);
-if (projectArgs[0] === "--") projectArgs.shift();
+const args = process.argv.slice(2);
+// pnpm passes its separator on, after the name when the script already gives one.
+const separator = args.indexOf("--");
+if (separator !== -1) args.splice(separator, 1);
+const projectArgs = args.filter((value) => value.startsWith("-"));
 if (
 	new Set(projectArgs).size !== projectArgs.length ||
 	projectArgs.some((value) => value !== "--project=chromium" && value !== "--project=webkit")
 ) {
 	throw new Error("Browser tests accept only explicit chromium/webkit project selections");
 }
-
-interface Fixture {
-	readonly vite: string;
-	readonly playwright: string;
-	readonly entry: "/index.html" | "/virtual-list.html";
+const names = args.filter((value) => !value.startsWith("-"));
+const selected = names.length === 0 ? suites : suites.filter(({ name }) => name === names[0]);
+if (names.length > 1 || selected.length === 0) {
+	throw new Error(
+		`Browser tests accept one suite name: ${suites.map(({ name }) => name).join(", ")}`,
+	);
 }
 
-const fixtures: readonly Fixture[] = [
-	{ vite: "../vite.e2e.config.ts", playwright: "./playwright.config.ts", entry: "/index.html" },
-	{
-		vite: "../vite.virtual-list-e2e.config.ts",
-		playwright: "./virtual-list.playwright.config.ts",
-		entry: "/virtual-list.html",
-	},
-	{
-		vite: "../vite.app-e2e.config.ts",
-		playwright: "./app.playwright.config.ts",
-		entry: "/index.html",
-	},
-	// The page that ships, exactly as the build writes it.
-	{
-		vite: "../vite.config.ts",
-		playwright: "./shipped-app.playwright.config.ts",
-		entry: "/index.html",
-	},
-];
-
-function emittedPaths(result: unknown, entry: Fixture["entry"]): readonly string[] {
+function emittedPaths(result: unknown, entry: Suite["entry"]): readonly string[] {
 	const paths = new Set<string>(entry === "/index.html" ? ["/"] : []);
 	for (const bundle of Array.isArray(result) ? result : [result]) {
 		if (bundle === null || typeof bundle !== "object" || !Array.isArray(bundle.output)) {
@@ -70,7 +55,7 @@ const stop = () => {
 process.once("SIGINT", stop);
 process.once("SIGTERM", stop);
 
-async function runFixture(fixture: Fixture): Promise<number> {
+async function runFixture(fixture: Suite): Promise<number> {
 	const configFile = fileURLToPath(new URL(fixture.vite, import.meta.url));
 	const allowedPaths = emittedPaths(await build({ configFile }), fixture.entry);
 	if (interrupted) return 1;
@@ -129,7 +114,7 @@ async function runFixture(fixture: Fixture): Promise<number> {
 }
 
 try {
-	for (const fixture of fixtures) {
+	for (const fixture of selected) {
 		if (interrupted) {
 			process.exitCode = 1;
 			break;

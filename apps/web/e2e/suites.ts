@@ -1,0 +1,43 @@
+export interface Suite {
+	/** Selects the suite on the command line. */
+	readonly name: string;
+	/** Builds and serves the page. Both configs are relative to this folder. */
+	readonly vite: string;
+	readonly playwright: string;
+	readonly entry: `/${string}.html`;
+}
+
+/** Every browser suite, in the order it runs. */
+export const suites: readonly Suite[] = [
+	{
+		name: "flags",
+		vite: "../vite.e2e.config.ts",
+		playwright: "./playwright.config.ts",
+		entry: "/index.html",
+	},
+	{
+		name: "virtual-list",
+		vite: "../vite.virtual-list-e2e.config.ts",
+		playwright: "./virtual-list.playwright.config.ts",
+		entry: "/virtual-list.html",
+	},
+	{
+		name: "inbox",
+		vite: "../vite.inbox-workspace-e2e.config.ts",
+		playwright: "./inbox-workspace.playwright.config.ts",
+		entry: "/inbox-workspace.html",
+	},
+	{
+		name: "app",
+		vite: "../vite.app-e2e.config.ts",
+		playwright: "./app.playwright.config.ts",
+		entry: "/index.html",
+	},
+	// The page that ships, exactly as the build writes it.
+	{
+		name: "shipped-app",
+		vite: "../vite.config.ts",
+		playwright: "./shipped-app.playwright.config.ts",
+		entry: "/index.html",
+	},
+];
