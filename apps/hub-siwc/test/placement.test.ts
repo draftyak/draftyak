@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 // Reserved code sits only in the reserved-only roots, which no general package depends on; outside
-// them only the two documents may carry a reserved name.
+// them only these documents may carry a reserved name.
 const ROOTS: readonly string[] = [
 	"apps/hub-siwc/",
 	"packages/fakes-siwc/",
@@ -15,6 +15,7 @@ const ROOTS: readonly string[] = [
 const DOCUMENTS: readonly string[] = [
 	"docs/roadmap/m7-siwc.md",
 	"docs/adr/0009-s07-siwc-sign-in-with-chatgpt.md",
+	"docs/runbooks/m7-siwc.md",
 ];
 const RESERVED = /siwc|dynamic[-_]agent/i;
 const DEPENDENCY_FIELDS = [
