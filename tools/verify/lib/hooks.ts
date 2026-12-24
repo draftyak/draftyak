@@ -69,7 +69,8 @@ export type InstallRule =
 	| "no-pnpm-field"
 	| "bin-names"
 	| "ordinary-hooks"
-	| "allowed-root-scripts";
+	| "allowed-root-scripts"
+	| "allowed-root-names";
 
 // Every rule, in the order their lines print.
 export const INSTALL_RULES: readonly InstallRule[] = Object.freeze([
@@ -88,6 +89,7 @@ export const INSTALL_RULES: readonly InstallRule[] = Object.freeze([
 	"bin-names",
 	"ordinary-hooks",
 	"allowed-root-scripts",
+	"allowed-root-names",
 ]);
 
 export interface InstallDeps {
@@ -118,6 +120,8 @@ export interface InstallDeps {
 	// tool's name, null for a name spelled otherwise, which no spec passes, undefined for any other
 	// dependency.
 	readonly toolPin: (name: string) => string | null | undefined;
+	// Whether a name holds a reserved word (reserved-tests.ts's reservedWord).
+	readonly reservedName: (name: string) => boolean;
 }
 
 const SAY = "pre-install check:";
@@ -157,6 +161,8 @@ const COUNTED: Readonly<Record<InstallRule, (count: number, files: number) => st
 	"ordinary-hooks": (count, files) => `${count} install hook script(s) in ${files} manifest(s)`,
 	"allowed-root-scripts": (count, files) =>
 		`${count} script name(s) in ${files} allowed root manifest(s) are install hooks, missing from its contract or not on it`,
+	"allowed-root-names": (count) =>
+		`${count} allowed root manifest(s) don't name their package with a reserved word, so an ordinary one could depend on it by a plain name`,
 };
 
 // The rule that counts what each of lib/listing.ts's PACKAGE_INPUTS checks refuses.
@@ -221,8 +227,11 @@ interface Manifest {
 	readonly pnpm: boolean;
 	// An ordinary manifest's name, when it is a string; null for the allowed root's.
 	readonly name: string | null;
+	// Whether the allowed root's name is a string holding a reserved word; false for an ordinary one.
+	readonly reservedName: boolean;
 	// An ordinary manifest's bins (binsOf); none for the allowed root's, which only openAllowedManifest
-	// reads, for its script names: its name is never read, so no lockfile link can reach it.
+	// reads, for its script names and that one answer about its name: the name itself isn't kept, so no
+	// lockfile link can reach it.
 	readonly bins: Bins | null;
 	// An ordinary manifest's dependencies and their specs (specsOf); none for the allowed root's.
 	readonly specs: readonly (readonly [string, unknown])[] | null;
@@ -321,6 +330,7 @@ function readManifest(
 	checkout: Checkout,
 	rel: string,
 	repeated: (text: string) => boolean,
+	reserved: (name: string) => boolean,
 ): Manifest | null {
 	let via: Manifest["via"] = "ordinary";
 	let text = checkout.readText(rel);
@@ -346,6 +356,7 @@ function readManifest(
 		scripts: Object.keys(scripts),
 		pnpm: Object.hasOwn(value, "pnpm"),
 		name,
+		reservedName: via === "allowed" && typeof value.name === "string" && reserved(value.name),
 		bins,
 		specs,
 	};
@@ -361,7 +372,7 @@ interface Found {
 // them), binding.gyp, the manifests' script names and bins and the root lockfile. Names and kinds
 // come from the Checkout; only listed regular files are read, and the allowed root's manifest only
 // through openAllowedManifest. Lines are counts only; names adds paths and ordinary hook and bin
-// names, never the allowed root's script names.
+// names, never the allowed root's script names or its package's name.
 export function checkInstallInputs(
 	input: {
 		readonly checkout: Checkout;
@@ -424,7 +435,9 @@ export function checkInstallInputs(
 	const manifests = folders.map((dir) => at(dir, MANIFEST));
 	const names = new Map<string, string | null>();
 	for (const [index, rel] of manifests.entries()) {
-		const manifest = plain(rel) ? readManifest(checkout, rel, deps.repeatedKey) : null;
+		const manifest = plain(rel)
+			? readManifest(checkout, rel, deps.repeatedKey, deps.reservedName)
+			: null;
 		names.set(rel, manifest?.name ?? null);
 		if (manifest === null) {
 			add("manifests", rel);
@@ -439,6 +452,7 @@ export function checkInstallInputs(
 				[...held].filter((key) => hookKey(key) || !contract.has(key)).length +
 				[...contract].filter((key) => !held.has(key)).length;
 			if (differ > 0) add("allowed-root-scripts", rel, differ);
+			if (!manifest.reservedName) add("allowed-root-names", rel);
 			continue;
 		}
 		if (manifest.pnpm) add("no-pnpm-field", rel);

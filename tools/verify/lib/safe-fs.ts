@@ -203,8 +203,9 @@ export class Checkout {
 		return this.#read(segments);
 	}
 
-	// The one read inside an allowed root: that root's own package.json, so its script names can be
-	// checked. Any other path is "unreadable" without a call.
+	// The one read inside an allowed root: that root's own package.json, so its script names, and that
+	// its package's name holds a reserved word, can be checked. Any other path is "unreadable" without a
+	// call.
 	openAllowedManifest(rel: string): string | "unreadable" {
 		const segments = segmentsOf(rel);
 		if (segments === null || !this.#usable) return "unreadable";

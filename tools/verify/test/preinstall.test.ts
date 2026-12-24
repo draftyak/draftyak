@@ -39,6 +39,9 @@ const CONTRACT = { test: "x", typecheck: "x", "test:heavy": "x", "test:live": "x
 
 const manifest = (scripts: Record<string, string>, more: Record<string, unknown> = {}): string =>
 	`${JSON.stringify({ private: true, ...more, scripts }, null, 2)}\n`;
+// Its manifest with these scripts, its package named with a reserved word, as the check asks.
+const heldManifest = (scripts: Record<string, string>): string =>
+	manifest(scripts, { name: `@x/held-${word()}` });
 // The root manifest's pnpm pin, as the repository's own root manifest has it.
 const PINNED = { packageManager: ownPackageManager };
 
@@ -46,7 +49,7 @@ const BASE: Readonly<Record<string, string>> = {
 	"package.json": manifest({ build: "x", test: "x", preview: "x" }, PINNED),
 	"pnpm-workspace.yaml": WORKSPACE,
 	"spikes/alpha/package.json": manifest({ test: "x", typecheck: "x", postcss: "x" }),
-	[HELD_MANIFEST]: manifest(CONTRACT),
+	[HELD_MANIFEST]: heldManifest(CONTRACT),
 	"tools/beta/package.json": manifest({ prettier: "x" }),
 };
 
@@ -120,6 +123,8 @@ const hooks = (count: number, files: number): string =>
 	`pre-install check: ${count} install hook script(s) in ${files} manifest(s)`;
 const allowed = (count: number): string =>
 	`pre-install check: ${count} script name(s) in 1 allowed root manifest(s) are install hooks, missing from its contract or not on it`;
+const UNNAMED =
+	"pre-install check: 1 allowed root manifest(s) don't name their package with a reserved word, so an ordinary one could depend on it by a plain name";
 const MANIFESTS =
 	"pre-install check: 1 manifest(s) or package folder(s) aren't listed regular files whose script names can be read";
 const npmrc = (count: number): string =>
@@ -159,24 +164,26 @@ describe("the pre-install check", () => {
 		],
 		[
 			"a postinstall in the allowed root's manifest",
-			{ files: { [HELD_MANIFEST]: manifest({ ...CONTRACT, postinstall: "x" }) } },
+			{ files: { [HELD_MANIFEST]: heldManifest({ ...CONTRACT, postinstall: "x" }) } },
 			allowed(1),
 		],
 		[
 			"an unknown script name in the allowed root's manifest",
-			{ files: { [HELD_MANIFEST]: manifest({ ...CONTRACT, lint: "x" }) } },
+			{ files: { [HELD_MANIFEST]: heldManifest({ ...CONTRACT, lint: "x" }) } },
 			allowed(1),
 		],
 		[
 			"a script name the allowed root's manifest lacks",
-			{ files: { [HELD_MANIFEST]: manifest({ test: "x", typecheck: "x", "test:heavy": "x" }) } },
+			{
+				files: { [HELD_MANIFEST]: heldManifest({ test: "x", typecheck: "x", "test:heavy": "x" }) },
+			},
 			allowed(1),
 		],
 		[
 			"a same-count rename in the allowed root's manifest",
 			{
 				files: {
-					[HELD_MANIFEST]: manifest({
+					[HELD_MANIFEST]: heldManifest({
 						test: "x",
 						typecheck: "x",
 						"test:heavy": "x",
@@ -185,6 +192,16 @@ describe("the pre-install check", () => {
 				},
 			},
 			allowed(2),
+		],
+		[
+			"an allowed root's package without a name",
+			{ files: { [HELD_MANIFEST]: manifest(CONTRACT) } },
+			UNNAMED,
+		],
+		[
+			"an allowed root's package under a plain name",
+			{ files: { [HELD_MANIFEST]: manifest(CONTRACT, { name: "@draftyak/hub-extra" }) } },
+			UNNAMED,
 		],
 		[
 			"a pnpm key in the root manifest",
@@ -265,7 +282,7 @@ describe("the pre-install check", () => {
 			files: {
 				"package.json": manifest({ test: "x", prepare: "x" }, { ...PINNED, pnpm: {} }),
 				"spikes/alpha/package.json": manifest({ postinstall: "x" }),
-				[HELD_MANIFEST]: manifest({ test: "x", "held-only": "x", preinstall: "x" }),
+				[HELD_MANIFEST]: heldManifest({ test: "x", "held-only": "x", preinstall: "x" }),
 				".npmrc": "x\n",
 				"spikes/alpha/binding.gyp": "{}\n",
 			},
