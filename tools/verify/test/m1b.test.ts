@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
+import { RESERVED_TESTS } from "../../../reserved-tests.ts";
 import {
 	loadProfiles,
 	loadSteps,
@@ -21,7 +22,7 @@ import {
 } from "../lib/registry.ts";
 import type { RunOptions } from "../lib/spawn.ts";
 import { profile as defaultProfile } from "../profiles/default.ts";
-import { m1bProfile } from "../profiles/m1b.ts";
+import { heavyFilters, m1bProfile } from "../profiles/m1b.ts";
 
 // The lock implementation has its own tests; this profile suite starts no real lock or tool.
 vi.mock("../profiles/m1.ts", async (importOriginal) => {
@@ -96,8 +97,18 @@ interface Call {
 	readonly env: NodeJS.ProcessEnv;
 	readonly cwd?: string;
 }
-type Phase = "deny" | "fmt" | "clippy" | "transport-test" | "heavy" | "transport-heavy" | "probe";
+type Phase =
+	| "deny"
+	| "fmt"
+	| "clippy"
+	| "transport-test"
+	| "proof"
+	| "heavy"
+	| "transport-heavy"
+	| "probe";
+const proof = "tools/verify/reserved-proof.ts";
 function phase(call: Call): Phase {
+	if (call.kind === "node" && call.args[0] === proof) return "proof";
 	if (call.kind === "turbo" && call.args.includes("test:heavy"))
 		return call.args.includes("--filter=./tools/transport-tests") ? "transport-heavy" : "heavy";
 	if (path.parse(call.command).name === "cargo-deny") return "deny";
@@ -112,6 +123,7 @@ function context(
 	input: ReturnType<typeof fixture>,
 	failed?: Phase,
 	rejected?: Phase,
+	given: Pick<StepContext, "heavyFilters" | "reservedTests"> = {},
 ): { ctx: StepContext; calls: Call[] } {
 	const calls: Call[] = [];
 	const record = (
@@ -132,6 +144,7 @@ function context(
 		return phase(call) === failed ? 19 : 0;
 	};
 	const ctx: StepContext = {
+		...given,
 		root: input.root,
 		env: input.env,
 		profile: "m1b",
@@ -150,13 +163,13 @@ function context(
 }
 
 const actualSteps = await loadSteps(path.join(here, "steps"));
-const defaultNames = defaultProfile.select(actualSteps).map((step) => step.name);
+const gateNames = [...defaultProfile.select(actualSteps).map((step) => step.name), "reserved"];
 interface ObservedDefault {
 	readonly name: string;
 	readonly profile: string;
 	readonly strict: string | undefined;
 }
-function steps(options: { skipped?: string; probe?: boolean } = {}): {
+function steps(options: { skipped?: string; probe?: boolean; real?: string } = {}): {
 	all: Step[];
 	observed: ObservedDefault[];
 } {
@@ -166,6 +179,7 @@ function steps(options: { skipped?: string; probe?: boolean } = {}): {
 		all: actualSteps.map((original) => ({
 			...original,
 			async run(ctx): Promise<StepOutcome> {
+				if (original.name === options.real) return original.run(ctx);
 				observed.push({
 					name: original.name,
 					profile: ctx.profile,
@@ -214,7 +228,7 @@ describe("verify:m1b", () => {
 		const { ctx, calls } = context(fixture());
 		const outcomes = await runAll(m1bProfile().select(selected.all), ctx);
 		expect(passed(outcomes)).toBe(true);
-		expect(selected.observed.map(({ name }) => name).toSorted()).toEqual(defaultNames.toSorted());
+		expect(selected.observed.map(({ name }) => name).toSorted()).toEqual(gateNames.toSorted());
 		expect(selected.observed.find(({ name }) => name === "rust")?.profile).toBe("rust");
 		const wrapper = calls.filter((call) => phase(call) === "transport-heavy");
 		expect(wrapper).toHaveLength(1);
@@ -251,6 +265,80 @@ describe("verify:m1b", () => {
 		).toBe(6);
 		expect(input.env.DRAFTYAK_STRICT_SKIPS).toBe("0");
 		expect(process.env.DRAFTYAK_STRICT_SKIPS).toBe(prior);
+	});
+
+	it("runs the reserved step before both heavy phases, whose filters it gets", async () => {
+		const profile = m1bProfile();
+		const plan = profile.select(steps().all);
+		const names = plan.map(({ name }) => name);
+		expect(names.slice(names.indexOf("transport"))).toEqual([
+			"transport",
+			"m1b-bench-reserved",
+			"reserved",
+			"m1b-bench-heavy",
+			"test:heavy",
+			"m1b-bench-transport-heavy",
+			"transport-heavy",
+			"m1b-completion",
+		]);
+		const { ctx, calls } = context(fixture());
+		expect(passed(await runAll(plan, ctx))).toBe(true);
+		const filters = calls
+			.filter((call) => ["heavy", "transport-heavy"].includes(phase(call)))
+			.flatMap(({ args }) => args.filter((argument) => argument.startsWith("--filter=")));
+		expect(profile.heavyFilters?.(ctx.root).map((filter) => `--filter=${filter}`)).toEqual(filters);
+	});
+
+	it("is incomplete without the reserved files' maintainer's run, and runs every other phase", async () => {
+		const given = { heavyFilters: heavyFilters(), reservedTests: false };
+		const { ctx, calls } = context(fixture(), undefined, undefined, given);
+		const outcomes = await runAll(m1bProfile().select(steps({ real: "reserved" }).all), ctx);
+		expect(outcomes.filter(({ outcome }) => outcome.status !== "passed")).toEqual([
+			{
+				name: "reserved",
+				outcome: {
+					status: "incomplete",
+					reason: `the gate needs the reserved files' maintainer's run with ${RESERVED_TESTS}=1`,
+				},
+			},
+			{
+				name: "m1b-completion",
+				outcome: { status: "incomplete", reason: "the reserved step is incomplete" },
+			},
+		]);
+		expect(calls.map(phase).filter((name) => name.includes("heavy"))).toEqual([
+			"heavy",
+			"transport-heavy",
+		]);
+	});
+
+	it("proves the reserved suites with strict skips under the opt-in, which no heavy phase gets", async () => {
+		const input = fixture();
+		input.env[RESERVED_TESTS] = "1";
+		const given = { heavyFilters: heavyFilters(), reservedTests: true };
+		const { ctx, calls } = context(input, undefined, undefined, given);
+		const plan = m1bProfile().select(steps({ real: "reserved" }).all);
+		expect(passed(await runAll(plan, ctx))).toBe(true);
+		const opted = (name: Phase) =>
+			calls
+				.filter((call) => phase(call) === name)
+				.map(({ args, env }) => [args, env[RESERVED_TESTS], env.DRAFTYAK_STRICT_SKIPS]);
+		const filters = heavyFilters().flatMap((filter) => ["--filter", filter]);
+		expect(opted("proof")).toEqual([
+			[[proof, "--tier", "unit"], "1", "1"],
+			[[proof, "--tier", "heavy", ...filters, "--complete"], "1", "1"],
+		]);
+		for (const name of ["heavy", "transport-heavy"] as const)
+			expect(opted(name)).toEqual([[expect.any(Array), undefined, "1"]]);
+	});
+
+	it("fails and runs no heavy phase when the reserved proof fails", async () => {
+		const given = { heavyFilters: heavyFilters(), reservedTests: true };
+		const { ctx, calls } = context(fixture(), "proof", undefined, given);
+		const outcomes = await runAll(m1bProfile().select(steps({ real: "reserved" }).all), ctx);
+		const last = outcomes.slice(outcomes.findIndex(({ name }) => name === "reserved"));
+		expect(last.map(({ outcome }) => outcome.status)).toEqual(last.map(() => "failed"));
+		expect(calls.map(phase).filter((name) => name.includes("heavy"))).toEqual([]);
 	});
 
 	it.each(["cargo", "deny"] as const)("fails before commands when %s is missing", async (tool) => {
@@ -325,20 +413,22 @@ describe("verify:m1b", () => {
 		expect(outcomes.some(({ outcome }) => outcome.status === "failed")).toBe(true);
 	});
 
-	it.each(["missing", "duplicate"] as const)(
-		"refuses a %s required default selection",
-		async (mode) => {
-			const all = steps().all;
-			const required = all.find((step) => step.name === "test");
-			if (!required) throw new Error("Required default test step is absent");
-			const input =
-				mode === "missing" ? all.filter((step) => step !== required) : [...all, { ...required }];
-			const { ctx, calls } = context(fixture());
-			const outcomes = await runAll(m1bProfile().select(input), ctx);
-			expect(outcomes[0]?.outcome.status).toBe("failed");
-			expect(calls).toHaveLength(0);
-		},
-	);
+	it.each([
+		["missing", "test"],
+		["duplicate", "test"],
+		["missing", "reserved"],
+		["duplicate", "reserved"],
+	] as const)("refuses a %s required selection of %s", async (mode, name) => {
+		const all = steps().all;
+		const required = all.find((step) => step.name === name);
+		if (!required) throw new Error(`Required ${name} step is absent`);
+		const input =
+			mode === "missing" ? all.filter((step) => step !== required) : [...all, { ...required }];
+		const { ctx, calls } = context(fixture());
+		const outcomes = await runAll(m1bProfile().select(input), ctx);
+		expect(outcomes[0]?.outcome.status).toBe("failed");
+		expect(calls).toHaveLength(0);
+	});
 
 	it("does not reuse a prior completed selection to excuse a fresh missing-wrapper run", async () => {
 		const profile = m1bProfile();
