@@ -400,7 +400,8 @@ export class NativeDraftRevisions {
 			| "outbox.superseded"
 			| "outbox.approved"
 			| "outbox.missed"
-			| "outbox.claimed",
+			| "outbox.claimed"
+			| "outbox.voided",
 		outboxId: string,
 	): DraftAuditReceipt {
 		if (
@@ -410,6 +411,7 @@ export class NativeDraftRevisions {
 				"outbox.approved",
 				"outbox.missed",
 				"outbox.claimed",
+				"outbox.voided",
 			].includes(action) ||
 			!Ulid.safeParse(outboxId).success
 		)

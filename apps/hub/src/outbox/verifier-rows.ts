@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import type { StateReason } from "@draftyak/protocol/entities/outbox";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { Sha256Hex, Ulid } from "@draftyak/protocol/scalars";
 import { AuditChain } from "../audit/chain.ts";
@@ -76,7 +77,7 @@ const projection = [
 	),
 ].join(",");
 const derive = MasterKey.prototype.derive,
-	verify = AuditChain.prototype.verify,
+	verifyScope = AuditChain.prototype.verifyScope,
 	append = AuditChain.prototype.append;
 const sameMac = (left: string, right: string): boolean =>
 	Sha256Hex.safeParse(left).success &&
@@ -181,7 +182,7 @@ export class ApprovalRows {
 	}
 	#live(db: SqlReader, outbox: string): Row[] {
 		assertStoreTransaction(this.store, db as SqlTransaction);
-		verify.call(this.audit, db);
+		verifyScope.call(this.audit, db);
 		const rows = db.all<Row>(
 			`SELECT ${projection} FROM main.approvals WHERE outbox_id=? AND consumed_at IS NULL AND voided_at IS NULL ORDER BY accepted_at,id LIMIT 65`,
 			[outbox],
@@ -190,25 +191,38 @@ export class ApprovalRows {
 		for (const row of rows) this.#check(db, row);
 		return rows;
 	}
+	#void(
+		tx: SqlTransaction,
+		{ mac, ...old }: Row,
+		at: number,
+		reason: StateReason,
+		device: string | null,
+	): void {
+		const facts = {
+			...old,
+			voided_at: at,
+			void_reason: reason,
+			...this.#audit(tx, at, "approval.lapsed", device, old.id, old.outbox_id),
+		};
+		if (
+			tx.run(
+				"UPDATE main.approvals SET voided_at=?,void_reason=?,audit_seq=?,audit_mac=?,mac=? WHERE id=? AND mac=? AND consumed_at IS NULL AND voided_at IS NULL",
+				[at, reason, facts.audit_seq, facts.audit_mac, this.#mac(facts), old.id, mac],
+			).changes !== 1
+		)
+			refuse("STALE");
+	}
 	lapse(tx: SqlTransaction, outbox: string, at: number, undo: number, actor: string): void {
 		assertStoreTransaction(this.store, tx);
 		for (const old of this.#live(tx, outbox))
-			if (old.not_before === null && old.deliver_by < at + undo) {
-				const { mac: _, ...oldFacts } = old;
-				const facts = {
-					...oldFacts,
-					voided_at: at,
-					void_reason: "missed",
-					...this.#audit(tx, at, "approval.lapsed", actor, old.id, outbox),
-				};
-				if (
-					tx.run(
-						"UPDATE main.approvals SET voided_at=?,void_reason='missed',audit_seq=?,audit_mac=?,mac=? WHERE id=? AND consumed_at IS NULL AND voided_at IS NULL",
-						[at, facts.audit_seq, facts.audit_mac, this.#mac(facts), old.id],
-					).changes !== 1
-				)
-					refuse("STALE");
-			}
+			if (old.not_before === null && old.deliver_by < at + undo)
+				this.#void(tx, old, at, "missed", actor);
+	}
+	/** Ends every approval of an item that is still unused. None of them can count again. */
+	end(tx: SqlTransaction, outbox: string, at: number, reason: StateReason): void {
+		assertStoreTransaction(this.store, tx);
+		for (const old of this.#live(tx, outbox))
+			this.#void(tx, old, Math.max(at, old.accepted_at), reason, null);
 	}
 	insert(
 		tx: SqlTransaction,
