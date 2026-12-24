@@ -7,6 +7,7 @@ import {
 	OperationRequest,
 	type OperationReview,
 } from "@draftyak/protocol/device-api";
+import type { HubMode } from "@draftyak/protocol/hub-runtime";
 import { Ulid } from "@draftyak/protocol/scalars";
 import { Authorizer } from "../../authz/authorizer.ts";
 import type { NativeDevicePeer } from "../../authz/native-peer.ts";
@@ -36,6 +37,7 @@ import {
 } from "../challenges.ts";
 import { dataCopy, failure, guard, refuse } from "../challenges-support.ts";
 import { createPendingAdminRecords } from "./records.ts";
+import { createRegisteredAdminOperations, type ModuleAnswer } from "./registered.ts";
 
 /** Facts other hub services own. An operation that needs an absent one refuses. */
 export interface PendingAdminPorts {
@@ -43,6 +45,8 @@ export interface PendingAdminPorts {
 	readonly pairConfirmSas?: (candidateId: string) => string | undefined;
 	/** Current native facts and flags for a saved draft. */
 	readonly proposals?: NativeProposalProviders;
+	/** How this hub runs. A composed module's operations need it. */
+	readonly mode?: HubMode;
 }
 export type PendingAdminStatement = "approval.send.v1" | "pair-confirm.v1" | "admin.v1";
 
@@ -56,6 +60,8 @@ export interface PendingAdminService {
 		statement: PendingAdminStatement,
 		envelope: unknown,
 	): Promise<Accepted>;
+	/** What a composed module answers this device about operation `id`, which the device approved. */
+	authorization(peer: NativeDevicePeer, id: string): ModuleAnswer;
 	/** Refuses new work at once, then waits for approvals already being checked. */
 	close(): Promise<void>;
 }
@@ -147,16 +153,24 @@ export function createPendingAdminService(
 		releases.push(() => lockNativeAdminOperations(accountMode));
 		const records = createPendingAdminRecords({ store, masterKey, authorizer, clock });
 		releases.push(() => records.lock());
+		const registered = createRegisteredAdminOperations({
+			session,
+			authorizer,
+			clock,
+			mode: ports.mode,
+		});
+		releases.push(() => registered.lock());
 		const challenges = new ChallengeService(store, audit, pins, devices, authorizer, {
 			identity,
 			clock,
 			send,
 			admin: accountMode,
+			registered,
 			pending: records,
 			...(ports.pairConfirmSas === undefined ? {} : { pairConfirmSas: ports.pairConfirmSas }),
 		});
 		releases.push(() => lockNativeChallenges(challenges));
-		// Every other kind lacks a merged subject or an executor, and refuses with one fixed code.
+		// A composed module may bring more kinds. Any other one refuses with one fixed code.
 		const executors: ReadonlyMap<string, Executor> = new Map<string, Executor>([
 			[
 				"account.mode-full",
@@ -176,7 +190,7 @@ export function createPendingAdminService(
 				},
 			],
 		]);
-		return { store, authorizer, records, challenges, executors };
+		return { store, authorizer, records, registered, challenges, executors };
 	};
 	let parts: ReturnType<typeof compose>;
 	try {
@@ -185,8 +199,14 @@ export function createPendingAdminService(
 		release();
 		throw failure(error);
 	}
-	const { store, authorizer, records, challenges, executors } = parts;
-	const executor = (kind: string): Executor => executors.get(kind) ?? refuse("KIND_UNAVAILABLE");
+	const { store, authorizer, records, registered, challenges, executors } = parts;
+	const composed: Executor = {
+		statement: "admin.v1",
+		open: (peer, request) => registered.open(peer, request),
+		review: (peer, id) => registered.review(peer, id),
+	};
+	const executor = (kind: string): Executor =>
+		executors.get(kind) ?? (registered.serves(kind) ? composed : refuse("KIND_UNAVAILABLE"));
 	const entry = <T>(work: () => T): T =>
 		guard(() => {
 			active();
@@ -270,6 +290,11 @@ export function createPendingAdminService(
 			} finally {
 				accepting.delete(work);
 			}
+		},
+		authorization(peer: NativeDevicePeer, id: string): ModuleAnswer {
+			return entry(() =>
+				Ulid.safeParse(id).success ? registered.authorization(peer, id) : refuse("INVALID_REQUEST"),
+			);
 		},
 		close,
 	});

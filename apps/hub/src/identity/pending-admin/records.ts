@@ -109,6 +109,11 @@ export function assertPendingAdminRecords(value: unknown, store: HubStore): void
 		refuse("UNAVAILABLE");
 }
 
+const names = (value: unknown, id: string): boolean =>
+	value !== null && typeof value === "object"
+		? Object.values(value).some((member) => names(member, id))
+		: value === id;
+
 /** Whether the reviewed subject is the very target the request named. */
 function describes(review: OperationReview, request: OperationRequest): boolean {
 	if (review.kind === "pair-confirm")
@@ -117,11 +122,10 @@ function describes(review: OperationReview, request: OperationRequest): boolean 
 			review.subject.candidate === request.ids[0] &&
 			review.subject.preset === request.preset
 		);
-	return (
-		review.kind === "account.mode-full" &&
-		request.kind === review.kind &&
-		review.subject.account === request.ids[0]
-	);
+	if (request.kind !== review.kind) return false;
+	if (review.kind === "account.mode-full") return review.subject.account === request.ids[0];
+	// A registered kind's subject names every id that was asked for.
+	return request.ids.every((id) => names(review.subject, id));
 }
 
 function requested(row: Row): OperationRequest {
