@@ -10,6 +10,7 @@ import {
 	type RpcOutcome,
 	type SupervisedRun,
 } from "./channel.ts";
+import type { InstanceSettings } from "./configuration.ts";
 import { pluginEnvironment } from "./environment.ts";
 import { PluginSupervisorError, type SupervisorErrorCode } from "./errors.ts";
 import { deepFreeze, type GenerationSnapshot, inertRecord, type PluginKind } from "./generation.ts";
@@ -210,8 +211,8 @@ export class Instance {
 	readonly id: string;
 	readonly core: ActivationCore;
 	readonly handle: SupervisedProcess;
-	/** The encoded configuration, if any. Private, so that no view of the instance shows it. */
-	readonly #bootstrap: string | undefined;
+	/** Holds the configuration. Private, so that no view of the instance shows it. */
+	readonly #settings: InstanceSettings | undefined;
 	readonly #lifetime = new AbortController();
 	readonly #queue: CallEntry[] = [];
 	readonly #leases = new Set<LeaseState>();
@@ -233,10 +234,10 @@ export class Instance {
 	#shutdownStats = { processes: 0, cleanupFailures: 0 };
 	#failed = false;
 
-	constructor(core: ActivationCore, id: string, bootstrap?: string) {
+	constructor(core: ActivationCore, id: string, settings?: InstanceSettings) {
 		this.core = core;
 		this.id = id;
-		this.#bootstrap = bootstrap;
+		this.#settings = settings;
 		this.handle = new SupervisedProcess(MINT, this);
 	}
 
@@ -256,9 +257,12 @@ export class Instance {
 		return this.core.context.clock;
 	}
 
-	/** True unless the caller asks for a configuration other than the one its processes get. */
-	matches(bootstrap: string | undefined): boolean {
-		return bootstrap === undefined || bootstrap === this.#bootstrap;
+	/** True unless the caller asks for a configuration or mode other than its processes get. */
+	matches({ bootstrap, accountMode }: InstanceSettings): boolean {
+		return (
+			(bootstrap === undefined || bootstrap === this.#settings?.bootstrap) &&
+			(accountMode === undefined || accountMode === this.#settings?.accountMode)
+		);
 	}
 
 	#refusalNow(): SupervisorErrorCode | undefined {
@@ -527,6 +531,7 @@ export class Instance {
 					entry,
 					snapshot.dataGrant ? dataDir : undefined,
 					"SPAWN_FAILED",
+					this.#settings?.accountMode,
 				),
 				cwd: snapshot.bundle.directory,
 				env: pluginEnvironment({
@@ -598,7 +603,8 @@ export class Instance {
 		}
 		// The first bytes this process ever gets. One that never takes them meets the start limit, and
 		// its end settles the write.
-		if (this.#bootstrap !== undefined) process.tryWrite(this.#bootstrap)?.catch(() => {});
+		const bootstrap = this.#settings?.bootstrap;
+		if (bootstrap !== undefined) process.tryWrite(bootstrap)?.catch(() => {});
 		const startup = schedule(this.#clock, STARTUP_MS, this.#runSignal(), () => {
 			if (this.#run === run && !this.#ready) process.kill("start-timeout");
 		});

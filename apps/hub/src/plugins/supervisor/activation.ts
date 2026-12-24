@@ -1,5 +1,5 @@
 import { Ulid } from "@draftyak/protocol/scalars";
-import { bootstrapFrame, type InstanceOptions } from "./configuration.ts";
+import { type InstanceOptions, instanceSettings } from "./configuration.ts";
 import { PluginSupervisorError, type SupervisorErrorCode } from "./errors.ts";
 import type { EpochSnapshot, GenerationSnapshot, PluginKind } from "./generation.ts";
 import {
@@ -34,8 +34,8 @@ export interface PluginActivation {
 	readonly revoked: boolean;
 	/**
 	 * The same handle per id while it is live; no process starts until the first call. A live
-	 * instance keeps the configuration it was made with: asking with another one is refused, as a
-	 * changed configuration belongs to a new epoch.
+	 * instance keeps the configuration and account mode it was made with: asking with another one is
+	 * refused, as a change of either belongs to a new epoch.
 	 */
 	instance(instanceId: string, options?: InstanceOptions): SupervisedProcess;
 	/**
@@ -116,14 +116,14 @@ export class Activation implements ActivationCore {
 		if (refusal !== undefined) throw new PluginSupervisorError(refusal);
 		if (typeof instanceId !== "string" || !Ulid.safeParse(instanceId).success)
 			throw new PluginSupervisorError("INSTANCE_INVALID");
-		const bootstrap = bootstrapFrame(instanceId, options);
+		const settings = instanceSettings(instanceId, this.snapshot.kind, options);
 		const existing = this.#instances.get(instanceId);
 		if (existing !== undefined) {
 			if (existing.retiring) throw new PluginSupervisorError("INSTANCE_RETIRED");
-			if (!existing.matches(bootstrap)) throw new PluginSupervisorError("INSTANCE_CONFLICT");
+			if (!existing.matches(settings)) throw new PluginSupervisorError("INSTANCE_CONFLICT");
 			return existing.handle;
 		}
-		const created = new Instance(this, instanceId, bootstrap);
+		const created = new Instance(this, instanceId, settings);
 		this.#instances.set(instanceId, created);
 		this.#host.minted(created.handle, this, created);
 		return created.handle;
