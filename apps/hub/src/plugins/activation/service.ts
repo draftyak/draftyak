@@ -46,6 +46,7 @@ import {
 	approvedInstance,
 	bundledPlugin,
 	recordInstance,
+	reviewedSurface,
 	type SwitchedOffInstance,
 	switchedOffInstance,
 } from "./instances.ts";
@@ -92,6 +93,12 @@ export interface PluginActivationsOptions {
 	 * counts as a failure too.
 	 */
 	readonly switchedOff: (instance: SwitchedOffInstance) => void;
+	/**
+	 * The same for a version that answers with another surface than the one approved before it. It
+	 * runs in the write that switches the version on, because nothing says afterwards that something
+	 * is left to stop. If it throws, the approval isn't spent and the last version stays on.
+	 */
+	readonly surfaceReplaced: (sql: SqlTransaction, pluginInstanceId: string) => void;
 	readonly clock?: TimerClock;
 }
 export interface PluginActivations {
@@ -322,7 +329,7 @@ class Activations implements PluginActivations {
 
 	apply(scope: WorkScope, context: AdminAcceptContext): void {
 		this.#change(scope, (sql, changes) => {
-			const { registry, release, audit, hub } = this.#options;
+			const { registry, release, audit, hub, surfaceReplaced } = this.#options;
 			const facts = this.#spend(scope, sql, context);
 			const { statement, deviceId, owner: userId, epoch, approvalKey } = facts;
 			const operation = this.#operation(statement.op) ?? refuseActivation("stale");
@@ -342,6 +349,7 @@ class Activations implements PluginActivations {
 			if (checkedMono === undefined || this.#clock.monotonicMs() - checkedMono > CHECK_TTL_MS)
 				refuseActivation("files");
 			release.assertCurrent();
+			const surface = reviewedSurface(sql, candidate.pluginId);
 			const selected = registry.selectCandidate(scope, candidate);
 			const at = this.#clock.wallMs();
 			const instance = recordInstance(sql, {
@@ -368,6 +376,7 @@ class Activations implements PluginActivations {
 					operation: operation.id,
 				},
 			});
+			if (surface !== undefined && surface !== to.surfaceDigest) surfaceReplaced(sql, instance);
 			// The last word before the commit: the approving device's rights, and the time.
 			if (
 				!sameDevice(device, this.#admit(sql, facts.peer, asked.kind)) ||

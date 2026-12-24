@@ -19,7 +19,7 @@ import {
 
 export type NativePluginActivationsOptions = Pick<
 	PluginActivationsOptions,
-	"host" | "approvals" | "switchedOff"
+	"host" | "approvals" | "switchedOff" | "surfaceReplaced"
 >;
 
 interface Opened extends NativePluginActivationsOptions {
@@ -31,7 +31,7 @@ async function open(
 	session: unknown,
 	parts: NativePluginSessionParts,
 	lifetime: PluginActivationLifetime,
-	{ host, approvals, switchedOff }: NativePluginActivationsOptions,
+	{ host, approvals, switchedOff, surfaceReplaced }: NativePluginActivationsOptions,
 ): Promise<PluginActivations> {
 	const registry = await openNativePluginRegistry(session);
 	const release = await openNativePluginRelease(session);
@@ -57,6 +57,7 @@ async function open(
 		host,
 		approvals,
 		switchedOff,
+		surfaceReplaced,
 		clock: parts.clock,
 	});
 }
@@ -69,25 +70,28 @@ export function openNativePluginActivations(
 	try {
 		const parts = nativePluginInputs(session);
 		const lifetime = nativePluginRuntimeLifetime(session);
-		const { host, approvals, switchedOff } = options;
+		const { host, approvals, switchedOff, surfaceReplaced } = options;
 		const key = session as object;
 		const previous = opened.get(key);
 		if (previous) {
 			if (
 				previous.host !== host ||
 				previous.approvals !== approvals ||
-				previous.switchedOff !== switchedOff
+				previous.switchedOff !== switchedOff ||
+				previous.surfaceReplaced !== surfaceReplaced
 			)
 				refuseActivation();
 			return previous.opening;
 		}
 		const opening = lifetime
-			.track(() => open(session, parts, lifetime, { host, approvals, switchedOff }))
+			.track(() =>
+				open(session, parts, lifetime, { host, approvals, switchedOff, surfaceReplaced }),
+			)
 			.catch(() => {
 				opened.delete(key);
 				return refuseActivation();
 			});
-		opened.set(key, { host, approvals, switchedOff, opening });
+		opened.set(key, { host, approvals, switchedOff, surfaceReplaced, opening });
 		return opening;
 	} catch {
 		return Promise.reject(new PluginActivationError());
