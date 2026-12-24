@@ -9,7 +9,7 @@ import * as z from "zod";
 import "./fixture.css";
 
 export interface ShownReview {
-	readonly screen: "composer" | "workspace";
+	readonly screen: "composer" | "reply" | "workspace";
 	/** One line that replaces every free text of the draft and of the proposals. */
 	readonly text?: string;
 	/** An approved send holds the draft. */
@@ -18,7 +18,9 @@ export interface ShownReview {
 }
 export interface ReviewFixture {
 	show(review: ShownReview): void;
-	/** What the page asked its owner for. */
+	/** Somebody begins a newer reply to the open conversation, and the page hears of it. */
+	beginReply(): void;
+	/** What the page asked for. */
 	readonly asked: readonly string[];
 }
 declare global {
@@ -34,12 +36,14 @@ const [
 	{ OutboxItem },
 	{ ReviewWorkspace },
 	{ DraftComposer },
+	{ asked, beginReply, ReplyScreen },
 ] = await Promise.all([
 	import("@draftyak/protocol/entities/account"),
 	import("@draftyak/protocol/entities/draft"),
 	import("@draftyak/protocol/entities/outbox"),
 	import("../src/approvals/ReviewWorkspace.tsx"),
 	import("../src/composer/DraftComposer.tsx"),
+	import("./reply-screen.tsx"),
 	// The composer takes its word breaks and its focus ring from the inbox around it.
 	import("../src/inbox/inbox-workspace.css"),
 ]);
@@ -49,8 +53,6 @@ const ACCOUNT = id(20);
 const DRAFT = id(40);
 const OWNER = id(90);
 const NOT_BEFORE = Date.UTC(2030, 0, 15, 17, 45);
-
-const asked: string[] = [];
 
 const files = (text: string) =>
 	[`${text.slice(0, 200)} one`, "two.txt"].map((filename, at) => ({
@@ -257,7 +259,9 @@ function Page(review: ShownReview): ReactElement {
 	return (
 		<>
 			<h1>DYTEST review</h1>
-			{review.screen === "composer" ? <Composer {...review} /> : <Workspace {...review} />}
+			{review.screen === "composer" && <Composer {...review} />}
+			{review.screen === "reply" && <ReplyScreen />}
+			{review.screen === "workspace" && <Workspace {...review} />}
 		</>
 	);
 }
@@ -267,6 +271,7 @@ if (element === null) throw new Error("DYTEST missing fixture root");
 const root = createRoot(element);
 const fixture: ReviewFixture = {
 	show: (review) => flushSync(() => root.render(<Page {...review} />)),
+	beginReply,
 	asked,
 };
 Object.defineProperty(window, "review", { value: fixture });

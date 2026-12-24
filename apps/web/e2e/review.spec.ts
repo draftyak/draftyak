@@ -21,6 +21,7 @@ const show = (page: Page, review: ShownReview) =>
 const asked = (page: Page) => page.evaluate(() => [...window.review.asked]);
 const draftBody = (page: Page) => page.getByRole("textbox", { name: "Draft body" });
 const requestEdit = (page: Page) => page.locator("form").getByRole("button");
+const otherReply = (page: Page) => page.getByRole("button", { name: "Open the other draft" });
 const revision = (page: Page, rev: number) =>
 	page.getByRole("button", { name: `Revision ${rev}`, exact: true });
 
@@ -28,9 +29,79 @@ const revision = (page: Page, rev: number) =>
 async function expectNoApproval(page: Page): Promise<void> {
 	await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible();
 	for (const role of ["button", "link", "checkbox", "switch", "menuitem", "tab"] as const)
-		await expect(page.getByRole(role, { name: /approv|\bpin\b|^send/i })).toHaveCount(0);
+		await expect(page.getByRole(role, { name: /approv|\bpin\b|^send\b/i })).toHaveCount(0);
 	await expect(page.locator("[type=password],[inputmode=numeric]")).toHaveCount(0);
 }
+
+/** Opens the conversation and its reply by keyboard. */
+async function openReply(page: Page): Promise<void> {
+	await show(page, { screen: "reply" });
+	await tabTo(page, page.getByRole("button", { name: /^DYTEST question Email/ }));
+	await page.keyboard.press("Enter");
+	await expect(draftBody(page)).toHaveValue("DYTEST older reply");
+}
+
+/** The newer reply is on screen, and what is typed next goes into it. */
+async function expectNewerReply(page: Page): Promise<void> {
+	await expect(draftBody(page)).toHaveValue("DYTEST newer reply");
+	await expect(draftBody(page)).toBeFocused();
+	await expect(draftBody(page)).toBeInViewport();
+	await page.keyboard.press("ControlOrMeta+A");
+	await page.keyboard.type("Mine now.");
+	await expect(draftBody(page)).toHaveValue("Mine now.");
+}
+
+test("another reply opens by keyboard, with the cursor in its text", async ({ page }) => {
+	await openReply(page);
+	await expect(otherReply(page)).toHaveCount(0);
+	await page.evaluate(() => window.review.beginReply());
+	await tabTo(page, otherReply(page));
+	await page.keyboard.press("Enter");
+	await expect(otherReply(page)).toHaveCount(0);
+	await expectNewerReply(page);
+});
+
+test("a reply with unsaved text is left only after a question", async ({ page }) => {
+	await openReply(page);
+	await tabTo(page, draftBody(page));
+	await page.keyboard.type("Mine. ");
+	await page.evaluate(() => window.review.beginReply());
+	await expect(otherReply(page)).toBeVisible();
+	await expect(draftBody(page)).toBeFocused();
+
+	const question = page.getByRole("dialog");
+	const [stay, leave] = [/^stay/i, /^leave/i].map((name) => question.getByRole("button", { name }));
+	if (stay === undefined || leave === undefined) throw new Error("DYTEST missing choice");
+	for (const answer of ["Enter", "Escape"]) {
+		await tabTo(page, otherReply(page));
+		await page.keyboard.press("Enter");
+		await expect(stay).toBeFocused();
+		await page.keyboard.press(answer);
+		await expect(question).toHaveCount(0);
+		await expect(otherReply(page)).toBeFocused();
+		await expect(draftBody(page)).toHaveValue(/Mine\. /);
+	}
+	await page.keyboard.press("Enter");
+	await tabTo(page, leave);
+	await page.keyboard.press("Enter");
+	await expect(question).toHaveCount(0);
+	await expectNewerReply(page);
+});
+
+test("a send is asked for once, and still nothing on the page approves it", async ({ page }) => {
+	await openReply(page);
+	const ask = page.getByRole("button", { name: "Ask to send now" });
+	await tabTo(page, ask);
+	await page.keyboard.press("Enter");
+	await page.keyboard.press("Enter");
+	await expect(page.getByRole("status").filter({ hasText: "Revision 1 waits" })).toBeVisible();
+	await expect(ask).toBeFocused();
+	await page.keyboard.press("Enter");
+	await expectNoApproval(page);
+	expect((await asked(page)).map((request) => JSON.parse(request))).toEqual([
+		{ draftId: String(40).padStart(26, "0"), expectedRev: 1, schedule: { kind: "now" } },
+	]);
+});
 
 test("an older revision opens by keyboard with its text, its flags and what changed", async ({
 	page,
@@ -157,6 +228,24 @@ test("hostile proposal text stays text", async ({ page }) => {
 	await expect(proposals.nth(1)).toContainText(`${HOSTILE} channel`);
 	expect(await activeElements(page)).toEqual([]);
 	await expectNoApproval(page);
+});
+
+test("the reply fits a narrow and a wide window and has no WCAG A or AA violations", async ({
+	page,
+}) => {
+	await openReply(page);
+	await page.evaluate(() => window.review.beginReply());
+	await expect(otherReply(page)).toBeVisible();
+	await page.getByText("Choose a time").press("Enter");
+	for (const width of [320, 1280]) {
+		await page.setViewportSize({ width, height: 900 });
+		expect(await fitsWindow(page), `${width} pixels`).toBe(true);
+	}
+	await expectAccessible(page);
+	await draftBody(page).fill("Mine.");
+	await otherReply(page).press("Enter");
+	await expect(page.getByRole("dialog")).toBeVisible();
+	await expectAccessible(page);
 });
 
 test("a queue that didn't load says so and is loaded again by keyboard", async ({ page }) => {
