@@ -202,7 +202,6 @@ describe("reviewed static email CSS", () => {
 		"display:none;display:block",
 		"font-size:0;font-size:14px",
 		"font:0/0 a;font:14px serif",
-		"font-size:0;font:calc(14px * progress(5, 0, 10)) serif",
 		"color:white;color:black",
 	])("keeps a valid visible overriding declaration in %s", (style) => {
 		expect(cleanHtml(`<span style='${style}'>Visible</span>`).text).toBe("Visible");
@@ -217,7 +216,6 @@ describe("reviewed static email CSS", () => {
 		"line-height:0;font:oblique 90grad 14px serif",
 		"line-height:0;font:oblique .25turn 14px serif",
 		"line-height:0;font:oblique calc(91deg) 14px serif",
-		"line-height:0;font:calc(14px * sibling-index()) serif",
 		"line-height:0;font:clamp(14px, 2vw, 20px)/1.5 serif",
 		"line-height:0;font:calc(1em + 2px) serif",
 		"line-height:0;font:90%/1.4 serif",
@@ -251,7 +249,6 @@ describe("reviewed static email CSS", () => {
 		"calc(14px + anchor(top)) serif",
 		"calc(14px + anchor-size(width)) serif",
 		"14px/calc(1px + calc-size(auto, size)) serif",
-		"calc(random(element-shared, 14px, 15px)) serif",
 		"14px generic(kai)",
 		"14px revert-rule",
 	])("retains a zero line height that browsers keep over font:%s", expectZeroLineHeight);
@@ -269,7 +266,6 @@ describe("reviewed static email CSS", () => {
 		"attr(data-x px, 0px) serif",
 		"calc(1rem - 16px) serif",
 		"calc(1em - 16px) serif",
-		"calc(14px * (sibling-index() - 1)) serif",
 		"0.01px serif",
 		"1% serif",
 		"1e39px serif",
@@ -277,14 +273,22 @@ describe("reviewed static email CSS", () => {
 		"var(--font);--font:0 a initial",
 		"14px serif;font:env(x, 0px) serif",
 		"14px serif;font:0 a initial",
-		"14px serif;font-size:if(else: 0px)",
-		"14px serif;font-size:var(--size);--size:random(0px, 0px)",
 	])("retains a zero line height under the uncertain size of font:%s", expectZeroLineHeight);
 	it.each([
-		"14px/calc(1 * progress(1, 0, 2)) serif",
-		"var(--font);--font:14px/calc(1 * progress(1, 0, 2)) serif",
-		"14px serif;font:--size() serif",
-	])("retains a zero line height under an unevaluated function in font:%s", expectZeroLineHeight);
+		"font-size:0;font:calc(14px * progress(5, 0, 10)) serif",
+		"line-height:0;font:calc(14px * sibling-index()) serif",
+		"line-height:0;font:calc(14px * (sibling-index() - 1)) serif",
+		"line-height:0;font:calc(random(element-shared, 14px, 15px)) serif",
+		"line-height:0;font:14px/calc(1 * progress(1, 0, 2)) serif",
+		"line-height:0;font:var(--font);--font:14px/calc(1 * progress(1, 0, 2)) serif",
+		"line-height:0;font:14px serif;font-size:if(else: 0px)",
+		"line-height:0;font:14px serif;font-size:var(--size);--size:random(0px, 0px)",
+		"line-height:0;font:14px serif;font:--size() serif",
+	])("refuses the unevaluated function in %s", (style) => {
+		expect(() => cleanHtml(`<span style='${style}'>Sample</span>Visible`)).toThrowError(
+			expect.objectContaining({ code: "STRUCTURE_LIMIT" }),
+		);
+	});
 	it.each([
 		["14px serif", "SampleVisible", 0],
 		["1em serif", "Visible", 6],
@@ -612,7 +616,8 @@ describe("text-node colors and separate media branches", () => {
 		"width:1px - 1px",
 		"width:calc(1px-1px)",
 		"width:calc(1px) - (1px)",
-		`--large:${"x".repeat(5_000)};font-size:var(--large)`,
+		`--large:${"x".repeat(4_000)};font-size:var(--large)`,
+		`--large:${"x".repeat(5_000)};--size:14px;font-size:var(--size)`,
 		"color:rgb(255x,255x,255x)",
 		"color:rgba(255,255,255,2px)",
 		"color:rgb(255,255 255)",

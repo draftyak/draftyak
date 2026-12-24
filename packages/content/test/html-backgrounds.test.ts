@@ -134,6 +134,9 @@ describe("background layers", () => {
 		"background-size:120% calc(50% + 50%);background-repeat:no-repeat",
 		"-webkit-background-size:100% 100%;background-repeat:no-repeat",
 		"background-size:100% 100%,1px 1px;background-repeat:no-repeat",
+		"background-position:0 0;background-repeat:no-repeat",
+		"background-position:right 100%;background-repeat:no-repeat",
+		"background-position:0 60px",
 		"background-clip:border-box",
 		"background-clip:content-box",
 	])("lets a gradient with %s cover the box", (css) => {
@@ -164,6 +167,46 @@ describe("background layers", () => {
 			expectText(`color:#333;background:linear-gradient(#333,#333);${clip},border-box`, true);
 		}
 	});
+	it("takes the clip from the second box and paints none in the border alone", () => {
+		expectText("color:#fff;background:#333 border-box padding-box", true);
+		expectText("color:#333;background:#333 border-box padding-box", false);
+		expectText("color:#fff;background:#333 border-box text", false);
+		expectText("color:#333;background:#333 border-box text", true);
+		expectText("color:#fff;background:#333;background-clip:border-area", false);
+		expectText("color:#333;background:#fff;background-clip:border-area", true);
+	});
+	it("chooses a shorthand's colours by the scheme", () => {
+		const shorthand = "background:light-dark(#fff,#333) none";
+		const image = "background:light-dark(linear-gradient(#fff,#fff),linear-gradient(#333,#333))";
+		for (const css of [shorthand, image]) {
+			expectText(`color-scheme:dark;color:#333;${css}`, false);
+			expectText(`color-scheme:dark;color:#fff;${css}`, true);
+			expectText(`color-scheme:light;color:#fff;${css}`, false);
+			expectText(`color-scheme:light;color:#333;${css}`, true);
+		}
+	});
+	it("returns to the page's scheme", () => {
+		const page = (scheme: string, colors: string): string =>
+			cleanHtml(
+				`<meta name=color-scheme content=dark><div style="color-scheme:light"><p style="color-scheme:${scheme};background:#fff;color:light-dark(${colors})">Sample</p></div>`,
+			).text;
+		for (const scheme of ["normal", "initial"]) {
+			expect(page(scheme, "#333,#fff")).toBe("");
+			expect(page(scheme, "#fff,#333")).toBe("Sample");
+		}
+	});
+	it("reads any number of colours that lie far apart", () => {
+		const shades = Array.from({ length: 14 }, (_, index) => `rgb(0 0 0/${index * 5}%)`).join();
+		const glows = Array.from(
+			{ length: 7 },
+			(_, index) => `radial-gradient(rgb(${index * 30} 120 255/${index + 1}5%),transparent)`,
+		).join();
+		const overlay = `linear-gradient(${shades}),linear-gradient(#2b5876,#4e4376,#7b4397,#dc2430,#f7b733)`;
+		for (const background of [overlay, `${glows},#10131a`]) {
+			expectText(`color:#fff;background:${background}`, true);
+			expect(nested(`background:${background}`, "color:#fff;background:#fff")).toBe("");
+		}
+	});
 	it("needs the text to match both sides of a gradient that covers a part", () => {
 		const part = "linear-gradient(#fff,#fff) 0 0/50% 100% no-repeat";
 		expectText(`color:#fff;background:${part} #333`, true);
@@ -173,6 +216,17 @@ describe("background layers", () => {
 		expectText(`color:#fff;background:${part},url(a)`, true);
 		for (const size of ["100% 5px", "100% 11%", "5px 100%"])
 			expectText(`color:#333;background:${part.replace("50% 100%", size)} #333`, true);
+		// A length moves the image away from an edge.
+		for (const position of ["0 60px", "-60px", "right 60px top", "calc(10px + 50%)"]) {
+			const moved = `linear-gradient(#fff,#fff) no-repeat ${position}`;
+			expectText(`color:#fff;background:${moved} #333`, true);
+			expectText(`color:#333;background:${moved} #333`, true);
+			expectText(`color:#fff;background:${moved} #fcfcfc`, false);
+		}
+		expectText(
+			"color:#fff;background:linear-gradient(#fff,#fff) no-repeat #333;background-position:0 60px",
+			true,
+		);
 		// Copies with even spaces between them leave next to none.
 		expectText("color:#333;background:linear-gradient(#fff,#fff) space 0 0/1px 100% #333", true);
 	});
@@ -190,6 +244,38 @@ describe("background layers", () => {
 		for (const color of ["#fff", "#000", "#888"])
 			expectText(`color:${color};background:${value}`, true);
 		expect(nested(`background:${value}`, "color:#fff;background:#fff")).toBe("");
+	});
+	it("keeps the background of an inline box beside the blocks inside it", () => {
+		const within = (outer: string, tag: string, css: string, box = "div"): string =>
+			cleanHtml(
+				`<${tag} style="${outer}"><${box} style="${css}">Sample</${box}></${tag}>`,
+			).text.trim();
+		for (const dark of ["background:#333", "background-image:linear-gradient(#333,#333)"])
+			for (const tag of ["span", "mark", "font", "a"]) {
+				expect(within(dark, tag, "color:#fff")).toBe("");
+				expect(within(dark, tag, "color:#333")).toBe("Sample");
+				expect(within(dark, tag, "color:#fff", "b")).toBe("Sample");
+				expect(within(dark, tag, "color:#333", "b")).toBe("");
+				for (const display of ["block", "inline-block", "table"]) {
+					expect(within(`${dark};display:${display}`, tag, "color:#fff")).toBe("Sample");
+					expect(within(`${dark};display:${display}`, tag, "color:#333")).toBe("");
+				}
+				expect(within(dark, tag, "color:#fff;display:block", "b")).toBe("");
+				expect(within(dark, tag, "color:#fff;display:inline", "div")).toBe("Sample");
+				expect(within(dark, tag, "color:#fff;display:inline-block", "div")).toBe("Sample");
+			}
+		expect(nested("background:#333;display:inline", "color:#fff")).toBe("");
+		expect(nested("background:#333;display:contents", "color:#fff")).toBe("");
+		// Text beside the block lies on the inline box.
+		expect(
+			cleanHtml("<span style='background:#333;color:#fff'>One<div>Two</div></span>").text.trim(),
+		).toBe("One");
+		// The block takes what lies beneath the inline box.
+		expect(
+			cleanHtml(
+				"<div style='background:#333'><i style='background:#fff'><p style='color:#fff'>Sample</p></i></div>",
+			).text,
+		).toBe("Sample");
 	});
 	it("reads an image that one engine alone takes both ways", () => {
 		const faded = "cross-fade(url(a),url(b),50%)";
@@ -252,7 +338,10 @@ describe("background layers", () => {
 				(_, index) => `linear-gradient(rgb(0 0 ${index}/.${index + 1}) 0 0) 0 0/50% 50% no-repeat`,
 			).join();
 		expectText(`background:${layers(5)}`, true);
-		expect(() => cleanHtml(`<p style='background:${layers(8)}'>Sample`)).toThrowError(
+		const shades = (color: (index: number) => string): string =>
+			`linear-gradient(${Array.from({ length: 9 }, (_, index) => color(index)).join()})`;
+		const alike = `${shades((index) => `rgb(${2 * index} 0 0/50%)`)},${shades((index) => `rgb(0 ${2 * index} 0)`)}`;
+		expect(() => cleanHtml(`<p style='background:${alike}'>Sample`)).toThrowError(
 			expect.objectContaining({ code: "STRUCTURE_LIMIT" }),
 		);
 	});

@@ -37,6 +37,7 @@ import {
 	readColor,
 	remembered,
 	rewritten,
+	stripped,
 	systemColor,
 	type Triple,
 } from "./css-color.ts";
@@ -62,15 +63,26 @@ const BLOCKS = new Set(
 		" ",
 	),
 );
+const BLOCK_LEVEL = new Set([
+	...BLOCKS,
+	..."html body caption center details dialog dir form hgroup legend listing menu plaintext search summary tfoot xmp".split(
+		" ",
+	),
+]);
+// How an element's own box takes part: an atomic one is inline outside and a
+// block inside, and display:contents leaves none.
+type Box = "block" | "inline" | "atomic" | "none";
 const PROPERTIES = new Set(
-	"display visibility content-visibility opacity font font-size width height max-width max-height line-height mso-hide color color-scheme background background-color background-image background-size background-repeat background-clip -webkit-background-size -webkit-background-clip -webkit-text-fill-color transform clip clip-path left right top bottom text-indent".split(
+	"display visibility content-visibility opacity font font-size width height max-width max-height line-height mso-hide color color-scheme background background-color background-image background-size background-repeat background-position background-clip -webkit-background-size -webkit-background-clip -webkit-text-fill-color transform clip clip-path left right top bottom text-indent".split(
 		" ",
 	),
 );
 // The longhands of a background that decide what lies behind the text, and the
 // aliases that both engines give two of them.
 const BACKGROUND =
-	"background-color background-image background-size background-repeat background-clip".split(" ");
+	"background-color background-image background-size background-repeat background-position background-clip".split(
+		" ",
+	);
 const ALIASES = new Map([
 	["-webkit-background-size", "background-size"],
 	["-webkit-background-clip", "background-clip"],
@@ -98,7 +110,10 @@ type Colors = {
 	// The computed color, and the fill that replaces it in the text.
 	current: Color;
 	fill: { value: string; dark: boolean } | undefined;
+	// What lies behind the text, and behind the blocks inside. An inline box
+	// paints its background beside such blocks, not behind them.
 	backdrop: Backdrop;
+	around: Backdrop;
 	// The share of each pixel that the groups around the text keep, and the shade
 	// that they add to it, where the pixels behind them are known.
 	share: number;
@@ -119,8 +134,11 @@ type Answers = ReadonlyMap<string, boolean>;
 type Scope = {
 	attributes: Readonly<Record<string, string>>;
 	root: boolean;
+	block: boolean;
 	// Whether the page itself asks for a dark color scheme.
 	darkPage: boolean;
+	// The longhands of a background shorthand, split once for each body.
+	split: (background: string) => ReadonlyMap<string, string>;
 	ask: (question: string) => boolean;
 	// The attributes whose value or fallback is being resolved, and those whose
 	// value turned out to need itself.
@@ -296,12 +314,19 @@ function boundedDom(input: string): {
 	return { root, elements, inertTextUnits };
 }
 
+// The text without comments and strings. A quote that nothing closes opens no
+// string, and every later one of its kind is an escape.
+function structure(source: string): string {
+	return source.replace(
+		/\/\*[\s\S]*?(?:\*\/|$)|(["'])(?:\\[\s\S]|(?!\1)[^\\])*(\1|\\?$)/g,
+		(text: string, quote?: string, end?: string) =>
+			quote && end !== quote ? structure(text.slice(1).replaceAll(`\\${quote}`, " ")) : "",
+	);
+}
+
 function cssAst(source: string, context: "stylesheet" | "declarationList"): CssNode | undefined {
 	// Bound nesting before invoking a parser whose grammar includes recursive structures.
-	const structural = source.replace(
-		/\/\*[\s\S]*?(?:\*\/|$)|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'/g,
-		"",
-	);
+	const structural = structure(source);
 	let depth = 0;
 	for (const char of structural) {
 		if ("{([".includes(char) && ++depth > 32) throw new ContentError("STRUCTURE_LIMIT");
@@ -333,7 +358,9 @@ const CLOSERS = new Map([
 ]);
 
 function escapedEnd(text: string): boolean {
-	return (text.match(/\\*$/)?.[0].length ?? 0) % 2 === 1;
+	let end = text.length;
+	while (text[end - 1] === "\\") end--;
+	return (text.length - end) % 2 === 1;
 }
 
 // A value cut off by the end of a style attribute or element keeps its open
@@ -434,6 +461,13 @@ function decodedToken(type: number, raw: string): string {
 	return same && decoded !== raw ? `${decoded}/**/` : raw;
 }
 
+// Nothing here reads the words of a string or an address, only whether there
+// are any, so a picture embedded in a style costs no more than a linked one.
+function shortened(type: number, raw: string): string {
+	if (type === tokenTypes.String) return raw.length > 2 ? '"x"' : raw;
+	return stripped(raw.slice(raw.indexOf("(") + 1, -1)) ? "url(x)" : "url()";
+}
+
 function lexicalValue(value: string): string {
 	const parts: { type: number; text: string }[] = [];
 	tokenize(value, (type, start, end) => {
@@ -450,7 +484,9 @@ function lexicalValue(value: string): string {
 								type === tokenTypes.Dimension ||
 								type === tokenTypes.Hash
 							? decodedToken(type, raw)
-							: raw,
+							: type === tokenTypes.String || type === tokenTypes.Url
+								? shortened(type, raw)
+								: raw,
 		});
 	});
 	// A declared value excludes leading and trailing whitespace, and comments
@@ -472,7 +508,7 @@ const comparisonValue = remembered((value) => {
 	tokenize(value, (type, start, end) => {
 		output += type === tokenTypes.Comment ? " " : value.slice(start, end);
 	});
-	return output.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "");
+	return stripped(output);
 });
 
 // The pinned grammar drops IE hacks such as \9 from keywords. An identifier that
@@ -529,11 +565,44 @@ function grammarSyntax(property: string, value: string): Syntax {
 	}
 }
 
+// Functions that the engines take in place of any value or of a number and that
+// this model does not evaluate. One engine alone takes some of them.
+const ANY_VALUE = /^(?:--.*|if|inherit|random-item|ident)$/s;
+const ANY_NUMBER = /^(?:random|progress|sibling-index|sibling-count|calc-mix)$/;
+const ONE_ENGINE = /^(?:inherit|random-item|ident|calc-mix)$/;
+
+function unmodelled(property: string, value: string): string[] {
+	if (!lexer.getProperty(property)) return [];
+	return valueTokens(value)
+		.map((token) => functionName(token) ?? "")
+		.filter(
+			(name) =>
+				ANY_NUMBER.test(name) ||
+				// The font rules read inherit() both ways.
+				(ANY_VALUE.test(name) && !(name === "inherit" && FONT_PROPERTY.test(property))),
+		);
+}
+
 // How the engines take a value without references.
 const syntaxOf = (property: string, value: string): Syntax => knownSyntax(`${property}:${value}`);
 const knownSyntax = remembered((declaration): Syntax => {
 	const [property = ""] = declaration.split(":", 1);
-	return grammarSyntax(property, declaration.slice(property.length + 1));
+	const value = declaration.slice(property.length + 1);
+	const functions = unmodelled(property, value);
+	if (!functions.length) return grammarSyntax(property, value);
+	const kept = functions.some((name) => ONE_ENGINE.test(name)) ? "disputed" : "valid";
+	if (functions.some((name) => ANY_VALUE.test(name)))
+		return wellFormed(value) && !braced(value) ? kept : "dropped";
+	return ["1", "1px", "1%", "1deg"].some((sample) => {
+		const sampled = rewritten(value, ({ type, name, parts }) => {
+			if (type !== tokenTypes.Function || !ANY_NUMBER.test(name)) return undefined;
+			if (name.startsWith("sibling-")) return parts.length ? undefined : "1";
+			return name === "progress" ? "1" : sample;
+		});
+		return grammarSyntax(property, sampled) !== "dropped";
+	})
+		? kept
+		: "dropped";
 });
 
 function declarations(
@@ -551,12 +620,12 @@ function declarations(
 		if (FONT_PROPERTY.test(property)) unfollowed++;
 		if (!PROPERTIES.has(property) && !property.startsWith("--")) continue;
 		const raw = rawValues.get(node.value);
-		// The pinned parser has no attr() types and leaves a value with one raw. Both
+		// The pinned parser leaves a value with a typed attr() or an if() raw. Both
 		// engines drop a value that holds a block in braces.
 		if (
 			node.value.type === "Raw" &&
 			!property.startsWith("--") &&
-			!(raw !== undefined && deferred(raw) && !braced(raw))
+			(raw === undefined || !(deferred(raw) || unmodelled(property, raw).length) || braced(raw))
 		)
 			continue;
 		// Only !important is a flag; the pinned parser also takes any other
@@ -1025,7 +1094,7 @@ function styles(
 // https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-a-legacy-colour-value
 function legacyColor(value: string): string | undefined {
 	if (!value) return undefined;
-	let input = value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "");
+	let input = stripped(value);
 	const keyword = asciiLower(input);
 	if (keyword === "transparent") return undefined;
 	const digits = NAMED.get(keyword);
@@ -1513,6 +1582,7 @@ function substituted(
 	output += value.slice(cursor);
 	if (!bounded) return output;
 	if (output.length > 4_096) return null;
+	spend(output.length);
 	boundedNesting(output, spend);
 	return output;
 }
@@ -1534,6 +1604,7 @@ function computedVariables(
 	}
 	if (!groups.size) return parent;
 	const active: string[] = [];
+	let tooLong = false;
 	function compute(name: string): VariableValue {
 		spend(1);
 		if (own.has(name)) return own.get(name);
@@ -1545,7 +1616,7 @@ function computedVariables(
 			return undefined;
 		}
 		if (active.length >= 8) {
-			own.set(name, null);
+			tooLong = true;
 			return null;
 		}
 		active.push(name);
@@ -1565,6 +1636,12 @@ function computedVariables(
 			},
 			spend,
 		);
+		// A chain that is too long from an earlier property may be short from this one.
+		if (tooLong && result === null && active.length > 1 && !own.has(name)) {
+			active.pop();
+			return null;
+		}
+		tooLong = false;
 		if (!own.has(name)) {
 			const keyword = defaulting(typeof result === "string" ? result : undefined);
 			own.set(
@@ -1588,18 +1665,24 @@ const CHECKED =
 	/^(?:color|color-scheme|-webkit-text-fill-color|transform|(?:-webkit-)?background.*)$/;
 
 // A declaration's value after substitution, in lower case, or undefined where it
-// is invalid then and the property computes as unset.
+// is invalid then and the property computes as unset. A value that is beyond the
+// model and may apply refuses the body.
 function resolved(
 	{ property, value }: Declaration,
 	source: Source,
 	spend: (count: number) => void,
 ): string | undefined {
 	const result = substituted(value, source, spend);
-	if (typeof result !== "string") return undefined;
+	if (result === null) throw new ContentError("STRUCTURE_LIMIT");
+	if (result === undefined) return undefined;
 	const text = asciiLower(result);
-	if (!deferred(value) || !CHECKED.test(property)) return text;
-	const syntax = syntaxOf(property, text);
-	return syntax === "valid" || (syntax === "disputed" && source.ask("engine")) ? text : undefined;
+	const unread = unmodelled(property, text).length > 0;
+	const checked = CHECKED.test(property);
+	const late = deferred(value) && (checked || unread);
+	const syntax = late ? syntaxOf(property, text) : "valid";
+	const kept = syntax === "valid" || (syntax === "disputed" && source.ask("engine"));
+	if (kept && unread) throw new ContentError("STRUCTURE_LIMIT");
+	return kept || !checked ? text : undefined;
 }
 
 const MATH_FUNCTIONS = new Set(
@@ -1691,9 +1774,7 @@ const CONSTANTS = new Map([
 ]);
 // Functions a calculation may contain that this model does not evaluate.
 const OPAQUE_FUNCTIONS = new Set(
-	"var env attr if inherit progress media-progress container-progress random anchor anchor-size calc-size".split(
-		" ",
-	),
+	"var env attr inherit media-progress container-progress anchor anchor-size calc-size".split(" "),
 );
 const ARITY = new Map<string, readonly [number, number]>([
 	["min", [1, Infinity]],
@@ -1969,10 +2050,6 @@ function calculation(
 		const name = functionName(tokens[at]);
 		if (end === undefined || name === undefined) return undefined;
 		if (name === "calc" || name === "-webkit-calc") return sum(at + 1, end);
-		if (name === "sibling-index" || name === "sibling-count") {
-			const [from, to] = trim(at + 1, end);
-			return from === to ? { kind: "call", name, items: [], strategy: "" } : undefined;
-		}
 		if (OPAQUE_FUNCTIONS.has(name)) {
 			opaque = true;
 			return OPAQUE;
@@ -2024,9 +2101,6 @@ function solve(node: Calc, context: Context): Solved | undefined {
 			term: { number, unit },
 		};
 	}
-	// Each is a positive integer.
-	if (node.name === "sibling-index" || node.name === "sibling-count")
-		return { type: NUMBER_TYPE, amount: between(1, Infinity), term: undefined };
 	const solved: (Solved | undefined)[] = [];
 	for (const item of node.items) {
 		const result = item && solve(item, context);
@@ -2183,12 +2257,7 @@ const DROPPED_FUNCTIONS = new Set(
 // The properties that can set the font size or the line height.
 const FONT_PROPERTY = /^(?:all|font(?:-size)?|line-height)$/;
 // The functions this model evaluates in a font value.
-const FONT_FUNCTIONS = new Set([
-	...MATH_FUNCTIONS,
-	...SUBSTITUTIONS,
-	"sibling-index",
-	"sibling-count",
-]);
+const FONT_FUNCTIONS = new Set([...MATH_FUNCTIONS, ...SUBSTITUTIONS]);
 
 // Whether this model evaluates every function in a font value and the value rolls
 // back no layer or rule. Browsers and the model can differ on what that restores.
@@ -2380,7 +2449,7 @@ function isDark(scheme: string): boolean {
 function pageColors(dark: boolean): Colors {
 	const current = systemColor("canvastext", dark) ?? BLACK;
 	const backdrop = [dark ? "canvas" : "#ffffff"];
-	return { dark, current, fill: undefined, backdrop, share: 1, shade: [0, 0, 0] };
+	return { dark, current, fill: undefined, backdrop, around: backdrop, share: 1, shade: [0, 0, 0] };
 }
 
 // The colours around the element's text, and its own values of the properties
@@ -2388,23 +2457,28 @@ function pageColors(dark: boolean): Colors {
 function colorsOf(
 	chosen: ReadonlyMap<string, Winner>,
 	inherited: Appearance,
-	{ root, darkPage }: Scope,
-	boxed: boolean,
+	{ root, darkPage, split }: Scope,
+	box: Box,
 	painted: boolean,
 	spend: (count: number) => void,
 ): Pick<Appearance, "colors" | "own"> {
+	let { dark, current, fill, backdrop, around, share, shade } = inherited.colors;
+	const beside = box === "block" && backdrop !== around;
+	if (beside) backdrop = around;
 	if (![...COLORS].some((key) => chosen.has(key)))
-		return { colors: inherited.colors, own: NOTHING };
+		return {
+			colors: beside ? { ...inherited.colors, backdrop } : inherited.colors,
+			own: NOTHING,
+		};
 	// An invalid substitution leaves an inherited property as "inherit" does.
 	const given = (key: string): string | undefined => {
 		const text = chosen.get(key)?.text;
 		return /^(?:inherit|unset)$/.test(defaulting(text) ?? "") ? undefined : text;
 	};
-	let { dark, current, fill, backdrop, share, shade } = inherited.colors;
 	const scheme = given("color-scheme");
 	if (scheme !== undefined) {
 		dark = /^(?:initial|normal)$/.test(comparisonValue(scheme)) ? darkPage : isDark(scheme);
-		if (root) ({ current, backdrop } = pageColors(dark));
+		if (root) ({ current, backdrop, around } = pageColors(dark));
 	}
 	const color = given("color");
 	if (color !== undefined)
@@ -2417,20 +2491,26 @@ function colorsOf(
 	const scope: BackgroundScope = { ...colorScope(current, dark), reach, spend };
 	const own = new Map<string, string>();
 	let shorthand: ReadonlyMap<string, string> | undefined;
+	let text: string | undefined;
+	let keyword: string | undefined;
 	for (const key of ["opacity", ...BACKGROUND]) {
 		const winner = chosen.get(key);
 		let value = winner?.text;
-		const keyword = defaulting(value);
-		if (keyword) value = keyword === "inherit" ? inherited.own.get(key) : undefined;
-		else if (value !== undefined && winner?.property === "background") {
-			shorthand ??= longhands(inPixels(value, scope));
+		// A shorthand gives all its longhands one text.
+		if (value !== text) keyword = defaulting(value);
+		text = value;
+		if (keyword) {
+			value = keyword === "inherit" ? inherited.own.get(key) : undefined;
+			spend(value?.length ?? 0);
+		} else if (value !== undefined && winner?.property === "background") {
+			shorthand ??= split(inPixels(value, scope));
 			value = shorthand.get(key);
 		} else if (value !== undefined && COLORED.test(key)) value = inPixels(value, scope);
 		if (value !== undefined) own.set(key, value);
 	}
 	// An opacity that this model cannot bound counts as 1, and NaN as zero.
 	const opacity = measure(own.get("opacity") ?? "1", FRACTION)?.amount.hi ?? 1;
-	if (boxed && !(opacity >= 1)) {
+	if (box !== "none" && !(opacity >= 1)) {
 		const kept = Math.max(0, opacity || 0);
 		const under = backdrop?.length === 1 ? componentsOf(backdrop[0]) : undefined;
 		const add = (index: 0 | 1 | 2): number =>
@@ -2438,8 +2518,9 @@ function colorsOf(
 		shade = shade && under && [add(0), add(1), add(2)];
 		share *= kept;
 	}
-	if (boxed && painted) backdrop = backdropOver(backdrop, own, scope);
-	return { colors: { dark, current, fill, backdrop, share, shade }, own };
+	if (box !== "none" && painted) backdrop = backdropOver(backdrop, own, scope);
+	if (box === "block" || box === "atomic") around = backdrop;
+	return { colors: { dark, current, fill, backdrop, around, share, shade }, own };
 }
 
 function appearance(
@@ -2500,14 +2581,19 @@ function appearance(
 		(registered && font && deferred(font.value))
 	)
 		fontLeast = 0;
-	let boxed = true;
+	let box: Box = scope.block ? "block" : "inline";
 	for (const [key, { property, text: raw }] of chosen) {
 		// A shorthand's own line height is not evidence that the text is hidden.
 		if (raw === undefined || COLORS.has(key) || (key === "font" && property === "font")) continue;
 		// A shorthand replaces a longhand only where the size is certainly at least 1px.
 		if (key === "line-height" && fontLeast >= 1) continue;
 		const value = comparisonValue(raw);
-		if (property === "display" && value === "contents") boxed = false;
+		if (property === "display") {
+			if (value === "contents") box = "none";
+			else if (/^(?:inline(?: flow)?|ruby|initial|unset)$/.test(value)) box = "inline";
+			else if (value.startsWith("inline")) box = "atomic";
+			else if (!/^(?:inherit|revert)/.test(value)) box = "block";
+		}
 		const offset = /^(left|right|top|bottom|text-indent)$/.test(property)
 			? measure(raw, OFFSET)?.term
 			: undefined;
@@ -2526,7 +2612,7 @@ function appearance(
 		)
 			hidden = true;
 	}
-	const { colors, own } = colorsOf(chosen, inherited, scope, boxed, !visibilityHidden, spend);
+	const { colors, own } = colorsOf(chosen, inherited, scope, box, !visibilityHidden, spend);
 	return {
 		hidden: hidden || colors.share <= FAINT,
 		visibilityHidden,
@@ -2556,6 +2642,12 @@ export function cleanHtml(input: string, options: HygieneOptions = {}): HygieneR
 	function spend(amount: number): void {
 		renderWork += amount;
 		if (renderWork > MAX_RENDER_WORK) throw new ContentError("STRUCTURE_LIMIT");
+	}
+	const splits = new Map<string, ReadonlyMap<string, string>>();
+	function split(background: string): ReadonlyMap<string, string> {
+		const known = splits.get(background) ?? longhands(background, spend);
+		splits.set(background, known);
+		return known;
 	}
 	// Each scenario includes the base and enclosing conditions, never unrelated
 	// conditional blocks. Repeated blocks with the same condition share one branch.
@@ -2657,7 +2749,9 @@ export function cleanHtml(input: string, options: HygieneOptions = {}): HygieneR
 						{
 							attributes,
 							root: name === "html",
+							block: BLOCK_LEVEL.has(name),
 							darkPage,
+							split,
 							ask,
 							active: [],
 							falling: [],

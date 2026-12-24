@@ -46,15 +46,33 @@ export function asciiLower(value: string): string {
 	return value.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 }
 
-// Keeps the results for short texts, since a mail repeats the same few styles.
+// Leaves out CSS white space at both ends in linear time, which a pattern that
+// ends in a repeat does not.
+export function stripped(value: string): string {
+	const blank = (index: number): boolean => "\t\n\f\r ".includes(value[index] ?? "x");
+	let start = 0;
+	let end = value.length;
+	while (blank(start)) start++;
+	while (end > start && blank(end - 1)) end--;
+	return value.slice(start, end);
+}
+
+// Keeps the results for up to 131,072 characters of text, since a mail repeats
+// the same few styles.
 export function remembered<Result>(compute: (text: string) => Result): (text: string) => Result {
 	const results = new Map<string, Result>();
+	let kept = 0;
 	return (text) => {
 		const known = results.get(text);
 		if (known !== undefined) return known;
 		const result = compute(text);
-		if (results.size >= 512) results.clear();
-		if (text.length <= 256) results.set(text, result);
+		if (text.length > 8_192) return result;
+		kept += text.length + 64;
+		if (kept > 131_072) {
+			results.clear();
+			kept = text.length + 64;
+		}
+		results.set(text, result);
 		return result;
 	};
 }
@@ -731,6 +749,15 @@ export function colorText({ paint, alpha }: Color): string {
 export function componentsOf(pixel: string | undefined): Triple | undefined {
 	const paint = pixel?.startsWith("#") ? hexColor(pixel.slice(1)).paint : undefined;
 	return typeof paint === "string" ? undefined : paint;
+}
+
+// Whether two pixels differ so much that no opaque text comes near both.
+export function apart(...pair: [string, string]): boolean {
+	const [one, other] = pair.map((pixel) => {
+		const paint = componentsOf(pixel);
+		return paint && LAB.fromSrgb(paint);
+	});
+	return one !== undefined && other !== undefined && colorDifference(one, other) > 12;
 }
 
 function blended(under: Triple, { paint, alpha }: Color): Triple {
