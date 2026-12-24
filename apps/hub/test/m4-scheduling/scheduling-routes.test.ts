@@ -392,7 +392,7 @@ describe("a cancellation request", () => {
 		const phone = await f.pairPhone();
 		const unknown = await native.device(f.expiry.base.native);
 		const before = stored(f.expiry);
-		expect(call(phone.peer, "POST", cancelPath(item.id))).toEqual(refusal(503, "UNAVAILABLE"));
+		expect(call(phone.peer, "POST", cancelPath(item.id))).toEqual(refusal(403, "FORBIDDEN"));
 		expect(call(unknown.peer, "POST", cancelPath(item.id))).toEqual(refusal(403, "FORBIDDEN"));
 		expect(call(desktop(), "POST", cancelPath(newId(Date.now())))).toEqual(
 			refusal(404, "NOT_FOUND"),
