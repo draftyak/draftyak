@@ -1,0 +1,383 @@
+import type { Ulid } from "@draftyak/protocol/scalars";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	createInstanceLifecycleRegistry,
+	type InstanceLifecycleRegistry,
+} from "../../src/ai/instances/lifecycle.ts";
+import type { NewAiInstance } from "../../src/ai/instances/store.ts";
+import {
+	openPluginDraftProvider,
+	type PluginDraftProvider,
+	type PluginDraftProviderOptions,
+} from "../../src/ai/providers/plugin-draft.ts";
+import {
+	type AiProviderPool,
+	type AiProviderPoolOptions,
+	openAiProviderPool,
+} from "../../src/ai/providers/pool.ts";
+import { WorkDatabase } from "../../src/jobs/database.ts";
+import { newId } from "../../src/kernel/ids.ts";
+import { PluginActivationError } from "../../src/kernel/plugin-runtime-errors.ts";
+import type { PluginActivation, SupervisedProcess } from "../../src/plugins/supervisor/index.ts";
+import { deferred, keyValue, provider as providerOf } from "../credentials/helpers.ts";
+import {
+	COMPOSED,
+	composedProfiles,
+	configuration,
+	hosted,
+	type InstancesFixture,
+	instancesFixture,
+	local,
+	RESPONSES,
+} from "./instances-fixture.ts";
+
+vi.mock("../../src/ai/providers/plugin-draft.ts", () => ({ openPluginDraftProvider: vi.fn() }));
+
+/** A provider that is as open as the test says and closes when the test lets it. */
+interface Scripted extends PluginDraftProvider {
+	readonly options: PluginDraftProviderOptions;
+	readonly close: ReturnType<typeof vi.fn<PluginDraftProvider["close"]>>;
+	over: boolean;
+	held: Promise<void> | undefined;
+}
+let opened: Scripted[];
+beforeEach(() => {
+	opened = [];
+	vi.mocked(openPluginDraftProvider).mockImplementation((options) => {
+		const { instanceId } = options.target;
+		const scripted: Scripted = {
+			options,
+			target: options.target,
+			model: options.model,
+			process: { instanceId } as SupervisedProcess,
+			over: false,
+			held: undefined,
+			generate: vi.fn(),
+			probe: vi.fn(),
+			listModels: vi.fn(),
+			revalidate: vi.fn(),
+			close: vi.fn(async () => {
+				scripted.over = true;
+				await scripted.held;
+			}),
+		};
+		opened.push(scripted);
+		return scripted;
+	});
+});
+
+const EMAIL = newId();
+const CHAT = newId();
+const channels = new Map([
+	[EMAIL, "email"],
+	[CHAT, "chat"],
+]);
+const cleanups: (() => unknown)[] = [];
+afterEach(async () => {
+	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+	vi.clearAllMocks();
+});
+
+interface Scene {
+	readonly f: InstancesFixture;
+	readonly pool: AiProviderPool;
+	readonly owner: string;
+	readonly start: ReturnType<typeof vi.fn<(id: string) => Promise<PluginActivation>>>;
+	readonly lifecycle: InstanceLifecycleRegistry<Ulid>;
+	readonly allowed: { consent: boolean };
+	/** An instance with a key, ready to draft. */
+	instance(input?: NewAiInstance): string;
+	key(id: string): string;
+}
+async function scene(changes: Partial<AiProviderPoolOptions> = {}): Promise<Scene> {
+	const f = await instancesFixture({ profiles: composedProfiles(COMPOSED) });
+	cleanups.push(() => f.close());
+	const owner = f.user();
+	const allowed = { consent: true };
+	const start = vi.fn(
+		async (pluginId: string) => ({ pluginId, generation: "3" }) as PluginActivation,
+	);
+	const lifecycle = createInstanceLifecycleRegistry<Ulid>();
+	const pool = openAiProviderPool({
+		database: new WorkDatabase(f.store),
+		owner: () => owner,
+		accounts: {
+			getInTransaction: (_sql, user, id) =>
+				user === owner && channels.has(id)
+					? ({ account: { status: "active", channel: channels.get(id) }, generation: 1 } as never)
+					: undefined,
+		},
+		instances: f.instances,
+		lifecycle,
+		consent: { stands: () => allowed.consent },
+		plugins: async () => ({
+			registry: { get: () => ({ generation: 3, installed: { manifest: {} } }) as never },
+			activations: { start },
+		}),
+		vault: f.vault,
+		networkPolicy: { deniedAddresses: [], deniedPorts: [] },
+		...changes,
+	});
+	cleanups.push(() => pool.close());
+	const key = (id: string): string =>
+		f.store.write((tx) => f.vault.createInTransaction(tx, providerOf(id), keyValue()));
+	return {
+		f,
+		pool,
+		owner,
+		start,
+		lifecycle,
+		allowed,
+		key,
+		instance(input = hosted({ model: "claude-opus-5-5" })) {
+			const id = f.create(owner, input);
+			key(id);
+			return id;
+		},
+	};
+}
+const code = (work: Promise<unknown>): Promise<unknown> =>
+	work.then(
+		() => "none",
+		(error: { code?: unknown }) => error.code,
+	);
+
+describe("the provider pool", () => {
+	it("opens one provider for an account and an instance, with the instance's own values", async () => {
+		const { pool, instance, start } = await scene();
+		const id = instance();
+		const [first, again] = await Promise.all([pool.provider(EMAIL, id), pool.provider(EMAIL, id)]);
+		expect(again).toBe(first);
+		expect(await pool.provider(CHAT, id)).not.toBe(first);
+		expect(opened).toHaveLength(2);
+		expect(start).toHaveBeenCalledWith("ai-messages-api");
+		expect(opened[0]?.options).toMatchObject({
+			target: { accountId: EMAIL, instanceId: id, profileId: "messages-api-v1", provider: "gmail" },
+			model: "claude-opus-5-5",
+			settings: { kind: "messages", effort: "low", maxTokens: 16_000, fallback: true },
+			credential: { kind: "provider-key" },
+		});
+		expect(opened[1]?.options.target).toMatchObject({ accountId: CHAT, provider: "slack" });
+		expect(pool.processFor({ instanceId: id })).toBe(opened[0]?.process);
+	});
+
+	it("opens a new one after its user closed the last one", async () => {
+		const { pool, instance } = await scene();
+		const id = instance();
+		const first = await pool.provider(EMAIL, id);
+		await first.close();
+		expect(pool.processFor({ instanceId: id })).toBeUndefined();
+		expect(await pool.provider(EMAIL, id)).not.toBe(first);
+	});
+
+	it("closes every provider of an instance before one with a new configuration or key opens", async () => {
+		const { f, pool, owner, instance, key } = await scene();
+		const id = instance();
+		await pool.provider(EMAIL, id);
+		await pool.provider(CHAT, id);
+		const [email, chat] = opened as [Scripted, Scripted];
+		const { database, assertCurrent } = email.options;
+		const current = () => database.write((scope) => assertCurrent?.(scope));
+		expect(current).not.toThrow();
+		f.store.write((tx) =>
+			f.instances.configure(
+				tx,
+				owner,
+				id,
+				1,
+				configuration(hosted({ model: "claude-opus-5-5", settings: { effort: "high" } })),
+			),
+		);
+		expect(current).toThrow();
+		const { promise, resolve } = deferred<void>();
+		chat.held = promise;
+		const next = pool.provider(EMAIL, id);
+		await vi.waitFor(() => expect(chat.close).toHaveBeenCalledOnce());
+		expect(email.close).toHaveBeenCalledOnce();
+		expect(opened).toHaveLength(2);
+		resolve();
+		await next;
+		expect(opened[2]?.options.settings).toMatchObject({ effort: "high" });
+
+		f.store.write((tx) =>
+			f.vault.purgeOwnerInTransaction(tx, { ownerKind: "provider", ownerId: id }),
+		);
+		key(id);
+		await pool.provider(EMAIL, id);
+		expect(opened[2]?.close).toHaveBeenCalledOnce();
+		expect(opened).toHaveLength(4);
+	});
+
+	it("holds a removal back until the instance's last call has ended", async () => {
+		const { pool, instance, lifecycle } = await scene();
+		const id = instance();
+		await pool.provider(EMAIL, id);
+		const { promise, resolve } = deferred<void>();
+		(opened[0] as Scripted).held = promise;
+		let removed = false;
+		const removal = lifecycle.beforeRemove(id as Ulid).then(() => {
+			removed = true;
+		});
+		await vi.waitFor(() => expect(opened[0]?.close).toHaveBeenCalledOnce());
+		expect(removed).toBe(false);
+		resolve();
+		await removal;
+		expect(pool.processFor({ instanceId: id })).toBeUndefined();
+	});
+
+	it("ends one account's provider with its consent, and all of a plugin that is switched off", async () => {
+		const { pool, instance, allowed } = await scene();
+		const id = instance();
+		await pool.provider(EMAIL, id);
+		await pool.provider(CHAT, id);
+		await pool.withdrawn(EMAIL, id);
+		expect(opened.map(({ close }) => close.mock.calls.length)).toEqual([1, 0]);
+		allowed.consent = false;
+		expect(await code(pool.provider(EMAIL, id))).toBe("AI_PROVIDER_CONSENT_MISSING");
+		allowed.consent = true;
+		pool.switchedOff({ pluginId: "ai-responses-api" });
+		pool.switchedOff({ pluginId: "ai-messages-api" });
+		await pool.provider(CHAT, id);
+		expect(opened.map(({ close }) => close.mock.calls.length)).toEqual([1, 1, 0]);
+	});
+
+	it("refuses with a fixed code and never takes another instance", async () => {
+		const { f, pool, owner, instance, start } = await scene();
+		const id = instance();
+		const refusals = async (wanted: string, account = EMAIL): Promise<unknown> =>
+			code(pool.provider(account, wanted));
+		expect(await refusals(newId())).toBe("AI_INSTANCE_NOT_FOUND");
+		expect(await refusals(f.create(f.user(), hosted({ model: "claude-opus-5-5" })))).toBe(
+			"AI_INSTANCE_NOT_FOUND",
+		);
+		expect(await refusals(f.create(owner, hosted()))).toBe("AI_INSTANCE_MODEL_MISSING");
+		expect(await refusals(f.create(owner, hosted({ model: "claude-opus-5-5" })))).toBe(
+			"AI_INSTANCE_CREDENTIAL_MISSING",
+		);
+		expect(await refusals(id, newId())).toBe("AI_PROVIDER_ACCOUNT_REFUSED");
+		expect(await refusals(f.create(owner, local()))).toBe("AI_PROVIDER_UNSUPPORTED");
+		start.mockRejectedValueOnce(new PluginActivationError("inactive"));
+		expect(await refusals(id)).toBe("AI_PROVIDER_PLUGIN_OFF");
+		start.mockRejectedValueOnce(new Error("DYTEST detail"));
+		expect(await refusals(id)).toBe("AI_PROVIDER_UNAVAILABLE");
+		for (const state of ["disabled", "removing"] as const) {
+			f.store.write((tx) => f.instances.setState(tx, owner, id, state));
+			expect(await refusals(id)).toBe("AI_INSTANCE_DISABLED");
+		}
+		expect(opened).toHaveLength(0);
+	});
+
+	it("opens nothing with settings that the instance's plugin can't take", async () => {
+		const { pool, instance } = await scene();
+		const messages = (settings: NewAiInstance["settings"], model = "claude-opus-5-5") =>
+			hosted({ model, settings });
+		const responses = (settings: NewAiInstance["settings"]) =>
+			hosted({
+				pluginId: "ai-responses-api",
+				profile: "responses-api-v1",
+				endpoint: RESPONSES,
+				model: "dytest-model",
+				settings,
+			});
+		for (const wrong of [
+			messages({ effort: "minimal" }),
+			messages({ maxTokens: 16_001 }),
+			messages({ maxTokens: "16000" }),
+			messages({ temperature: 1 }),
+			messages({ stream: true }),
+			messages({}, "dytest-model"),
+			responses({ effort: "DYTEST" }),
+			responses({ maxTokens: 16_000 }),
+		])
+			expect(await code(pool.provider(EMAIL, instance(wrong)))).toBe("AI_INSTANCE_INVALID");
+		expect(opened).toHaveLength(0);
+		await pool.provider(EMAIL, instance(messages({})));
+		await pool.provider(EMAIL, instance(responses({})));
+		await pool.provider(EMAIL, instance(responses({ effort: "minimal" })));
+		expect(opened.map(({ options }) => ({ ...options.settings }))).toEqual([
+			{ kind: "messages", effort: "medium", maxTokens: 16_000, stream: "omit", fallback: true },
+			{ kind: "responses" },
+			{ kind: "responses", effort: "minimal" },
+		]);
+	});
+
+	it("opens nothing when the instance or its plugin changed while the plugin started", async () => {
+		const { f, pool, owner, instance, start } = await scene();
+		const id = instance();
+		const during = (change: () => unknown, generation = "3") =>
+			start.mockImplementationOnce(async (pluginId) => {
+				change();
+				return { pluginId, generation } as PluginActivation;
+			});
+		during(() => {}, "4");
+		expect(await code(pool.provider(EMAIL, id))).toBe("AI_PROVIDER_UNAVAILABLE");
+		const next = configuration(hosted({ model: "claude-opus-5-5", settings: { effort: "high" } }));
+		during(() => f.store.write((tx) => f.instances.configure(tx, owner, id, 1, next)));
+		expect(await code(pool.provider(EMAIL, id))).toBe("AI_INSTANCE_STALE");
+		during(() => f.store.write((tx) => f.instances.setState(tx, owner, id, "disabled")));
+		expect(await code(pool.provider(EMAIL, id))).toBe("AI_INSTANCE_DISABLED");
+		expect(opened).toHaveLength(0);
+	});
+
+	it("opens nothing before the hub has an owner", async () => {
+		const { pool, instance, start } = await scene({ owner: () => null });
+		expect(await code(pool.provider(EMAIL, instance()))).toBe("AI_PROVIDER_UNAVAILABLE");
+		expect(start).not.toHaveBeenCalled();
+	});
+
+	it("ends all providers when it closes, and opens none after that", async () => {
+		const { pool, instance } = await scene();
+		const id = instance();
+		await pool.provider(EMAIL, id);
+		(opened[0] as Scripted).close.mockRejectedValueOnce(new Error("DYTEST still running"));
+		await expect(pool.close()).rejects.toMatchObject({ code: "AI_PROVIDER_UNAVAILABLE" });
+		await pool.close();
+		expect(opened[0]?.close).toHaveBeenCalledTimes(2);
+		expect(await code(pool.provider(EMAIL, id))).toBe("AI_PROVIDER_UNAVAILABLE");
+	});
+
+	it("announces a call of a profile that a module added, and only of that", async () => {
+		const call = {};
+		const composed = {
+			registry: composedProfiles(COMPOSED),
+			wrap: vi.fn(() => ({
+				execute: vi.fn(async (..._request: unknown[]) => ({ status: 200, headers: [] })),
+				stream: vi.fn(),
+			})),
+			beginCall: vi.fn(() => call),
+			closeCall: vi.fn(),
+		};
+		const { pool, instance } = await scene({ composed: composed as never });
+		const own = instance();
+		const added = instance({
+			...hosted({ model: "dytest-model", settings: {} }),
+			profile: "responses-plan-v1",
+			endpoint: COMPOSED,
+		});
+		await pool.provider(EMAIL, own);
+		await pool.provider(EMAIL, added);
+		expect(opened[0]?.options.openCall).toBeUndefined();
+		const { signal } = new AbortController();
+		const open = opened[1]?.options.openCall?.("ai_probe", signal);
+		expect(composed.beginCall).toHaveBeenCalledExactlyOnceWith({
+			instance: added,
+			operation: "ai_probe",
+			signal,
+		});
+		const guarded = composed.wrap.mock.results[0]?.value;
+		await open?.broker.execute("responses-plan-v1", 1, 2, undefined, undefined, signal);
+		expect(guarded.execute.mock.calls[0]?.[0]).toBe(call);
+		await opened[1]?.options.broker.execute(
+			"responses-plan-v1",
+			1,
+			2,
+			undefined,
+			undefined,
+			signal,
+		);
+		expect(guarded.execute.mock.calls[1]?.[0]).toBeUndefined();
+		expect(composed.closeCall).not.toHaveBeenCalled();
+		open?.close();
+		expect(composed.closeCall).toHaveBeenCalledExactlyOnceWith(call);
+	});
+});
