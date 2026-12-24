@@ -6,6 +6,7 @@ import {
 	NATIVE_ACCOUNT_API_ROUTE_DESCRIPTORS,
 	type NativeAccountApiRouteDescriptor,
 } from "./account-routes.ts";
+import type { NativeOutboxFooterPolicy } from "./device/outbox-context.ts";
 import {
 	NATIVE_DRAFT_API_ROUTE_DESCRIPTORS,
 	type NativeDraftApiRouteDescriptor,
@@ -148,12 +149,18 @@ export const NATIVE_API_ROUTE_DESCRIPTORS: readonly NativeApiRouteDescriptor[] =
 	...NATIVE_DRAFT_API_ROUTE_DESCRIPTORS,
 ]);
 
-/** Peer identity comes from the native caller, separately from untrusted request data. */
-export function createNativeApiRouter(session: HubSession): NativeApiRouter {
+/**
+ * Peer identity comes from the native caller, separately from untrusted request data. Without a
+ * footer policy the router refuses every request to send a draft.
+ */
+export function createNativeApiRouter(
+	session: HubSession,
+	footerPolicy?: NativeOutboxFooterPolicy,
+): NativeApiRouter {
 	const settings = createOwnerSettings(session);
 	const mail = createNativeMailApiRoutes(session);
 	const accounts = createNativeAccountApiRoutes(session);
-	const drafts = createNativeDraftApiRoutes(session);
+	const drafts = createNativeDraftApiRoutes(session, footerPolicy);
 	const outbox = createNativeOutboxApiRoutes(session);
 	return Object.freeze({
 		dispatch(

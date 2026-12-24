@@ -5,6 +5,7 @@ import {
 	DRAFT_RESPONSE_BYTES,
 	DraftDiscardRequest,
 	type DraftSaveRequest,
+	DraftSendRequest,
 	ReplyDraftRequest,
 } from "@draftyak/protocol/inbox-api";
 import { canonicalize, parseStrict } from "@draftyak/protocol/jcs";
@@ -14,10 +15,12 @@ import type { NativeDevicePeer } from "../authz/native-peer.ts";
 import { normalizeDraftContent } from "../drafts/normalize.ts";
 import { draftRecord } from "../drafts/revisions.ts";
 import type { HubSession } from "../lifecycle/session.ts";
-import { DRAFTS_PATH, isReplyDraftPath } from "./draft-paths.ts";
+import type { NativeOutboxFooterPolicy } from "./device/outbox-context.ts";
+import { DRAFTS_PATH, isReplyDraftPath, SEND_REQUEST_BYTES } from "./draft-paths.ts";
 import { createNativeDrafts } from "./drafts.ts";
 import { outboxErrorResponse as errorResponse } from "./outbox-policy.ts";
 import type { NativeApiResponse } from "./router.ts";
+import { createNativeSendRequests } from "./send-requests.ts";
 import { captureRequestBytes } from "./settings.ts";
 
 export interface NativeDraftApiRoutes {
@@ -30,7 +33,7 @@ export interface NativeDraftApiRoutes {
 }
 
 const TARGET =
-	/^(?:\?conversationId=([^&]{26})|\/([^/?]{26})(?:(\/revisions)(?:\?afterRev=(0|[1-9][0-9]{0,14}))?|(\/discard))?)$/;
+	/^(?:\?conversationId=([^&]{26})|\/([^/?]{26})(?:(\/revisions)(?:\?afterRev=(0|[1-9][0-9]{0,14}))?|(\/discard)|(\/send-requests))?)$/;
 const REPLY = /^\/api\/v1\/messages\/([^/?]{26})\/drafts$/;
 const encoder = new TextEncoder();
 const isId = (value: string | undefined): value is string => Ulid.safeParse(value).success;
@@ -67,10 +70,11 @@ function command<T>(
 	schema: { parse(value: unknown): T },
 	body: unknown,
 	run: (request: T) => object | undefined,
+	maxBytes: number = DRAFT_COMMAND_BYTES,
 ): NativeApiResponse {
 	let request: T;
 	try {
-		request = schema.parse(parseStrict(captureRequestBytes(body, DRAFT_COMMAND_BYTES)));
+		request = schema.parse(parseStrict(captureRequestBytes(body, maxBytes)));
 	} catch {
 		return errorResponse("INVALID_REQUEST");
 	}
@@ -78,8 +82,12 @@ function command<T>(
 }
 
 /** The owner's drafts, on the caller's own session. No route here can approve or send. */
-export function createNativeDraftApiRoutes(session: HubSession): NativeDraftApiRoutes {
+export function createNativeDraftApiRoutes(
+	session: HubSession,
+	footerPolicy?: NativeOutboxFooterPolicy,
+): NativeDraftApiRoutes {
 	const drafts = createNativeDrafts(session);
+	const sends = createNativeSendRequests(session, footerPolicy);
 	function reply(
 		peer: NativeDevicePeer,
 		method: string,
@@ -97,10 +105,19 @@ export function createNativeDraftApiRoutes(session: HubSession): NativeDraftApiR
 		target: string,
 		body: Uint8Array | undefined,
 	): NativeApiResponse {
-		const [, conversationId, draftId, revisions, afterRev, discard] = TARGET.exec(target) ?? [];
+		const [, conversationId, draftId, revisions, afterRev, discard, sending] =
+			TARGET.exec(target) ?? [];
 		if (method === "POST" && isId(draftId) && discard !== undefined)
 			return command(DraftDiscardRequest, body, (request) =>
 				drafts.discard(peer, draftId, request),
+			);
+		// Only the revision number and the time: the hub knows everything else about the send.
+		if (method === "POST" && isId(draftId) && sending !== undefined)
+			return command(
+				DraftSendRequest,
+				body,
+				(request) => sends.request(peer, draftId, request),
+				SEND_REQUEST_BYTES,
 			);
 		if (method === "POST" && isId(draftId) && revisions !== undefined && afterRev === undefined) {
 			const request = saveRequest(body);
@@ -108,7 +125,7 @@ export function createNativeDraftApiRoutes(session: HubSession): NativeDraftApiR
 				? errorResponse("INVALID_REQUEST")
 				: response(drafts.save(peer, draftId, request));
 		}
-		if (method !== "GET" || body !== undefined || discard !== undefined)
+		if (method !== "GET" || body !== undefined || discard !== undefined || sending !== undefined)
 			return errorResponse("INVALID_REQUEST");
 		if (isId(conversationId)) return response(drafts.list(peer, conversationId));
 		if (!isId(draftId)) return errorResponse("INVALID_REQUEST");
