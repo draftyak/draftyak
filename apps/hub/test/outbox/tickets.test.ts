@@ -180,9 +180,9 @@ describe("native encrypted send-ticket transaction kernel", () => {
 			generation: 1,
 			binding: f.owner,
 		});
-		expect(f.ledger.recordOutcome(dispatched.dispatch, "SENT").state).toBe("SENT");
+		expect(f.ledger.recordOutcome(dispatched.dispatch, "FAILED").state).toBe("FAILED");
 		const next = f.reopen();
-		expect(next.ledger.getAttempt(input.outboxId)?.state).toBe("SENT");
+		expect(next.ledger.getAttempt(input.outboxId)?.state).toBe("FAILED");
 		next.storage.destroy();
 		next.ledger.destroy();
 	});
@@ -341,11 +341,13 @@ describe("native encrypted send-ticket transaction kernel", () => {
 		const dispatch = other.beginDispatch(winner.value);
 		expect(() => f.ledger.beginDispatch(winner.value)).toThrow("Send ticket unavailable");
 		expect(() => f.ledger.beginDispatch({} as SendRedemption)).toThrow("Send ticket unavailable");
-		expect(() => f.ledger.recordOutcome({} as SendDispatch, "SENT")).toThrow(
+		expect(() => f.ledger.recordOutcome({} as SendDispatch, "FAILED")).toThrow(
 			"Send ticket unavailable",
 		);
 		expect(f.ledger.recordOutcome(dispatch.dispatch, "UNKNOWN").state).toBe("UNKNOWN");
-		expect(() => other.recordOutcome(dispatch.dispatch, "SENT")).toThrow("Send ticket unavailable");
+		expect(() => other.recordOutcome(dispatch.dispatch, "FAILED")).toThrow(
+			"Send ticket unavailable",
+		);
 		other.destroy();
 	});
 	it("refuses opaque handles from another encrypted store", async () => {
@@ -356,10 +358,10 @@ describe("native encrypted send-ticket transaction kernel", () => {
 			redemption = f.ledger.redeem(f.request(ticket, input));
 		expect(() => other.ledger.beginDispatch(redemption)).toThrow("Send ticket unavailable");
 		const dispatch = f.ledger.beginDispatch(redemption);
-		expect(() => other.ledger.recordOutcome(dispatch.dispatch, "SENT")).toThrow(
+		expect(() => other.ledger.recordOutcome(dispatch.dispatch, "FAILED")).toThrow(
 			"Send ticket unavailable",
 		);
-		expect(f.ledger.recordOutcome(dispatch.dispatch, "SENT").state).toBe("SENT");
+		expect(f.ledger.recordOutcome(dispatch.dispatch, "FAILED").state).toBe("FAILED");
 	});
 	it.each(["before-redemption", "before-dispatch"])(
 		"fails closed on actual credential rotation %s",
@@ -422,7 +424,7 @@ describe("native encrypted send-ticket transaction kernel", () => {
 			f.store.read((db) => db.all("SELECT action FROM audit_events WHERE action='send.unknown'")),
 		).toHaveLength(1);
 		f.store.read((db) => f.audit.verify(db));
-		expect(() => f.ledger.recordOutcome(dispatch, "SENT")).toThrow("Send ticket unavailable");
+		expect(() => f.ledger.recordOutcome(dispatch, "FAILED")).toThrow("Send ticket unavailable");
 	});
 	it("runs no step for a refused ticket", async () => {
 		const f = await fixture(),
@@ -640,7 +642,7 @@ describe("native encrypted send-ticket transaction kernel", () => {
 		f.store.write((tx) => f.vault.invalidateInTransaction(tx, f.reference, f.owner, "revoke"));
 		f.time.wall += 120_001;
 		f.time.mono += 120_001;
-		expect(f.ledger.recordOutcome(dispatch.dispatch, "SENT").state).toBe("SENT");
+		expect(f.ledger.recordOutcome(dispatch.dispatch, "FAILED").state).toBe("FAILED");
 		expect(() => f.insert(input)).toThrow("Send ticket unavailable");
 	});
 	it("does not expose a dispatch when audit persistence is unavailable", async () => {
@@ -710,7 +712,7 @@ describe("native encrypted send-ticket transaction kernel", () => {
 		f.time.wall += 60_001;
 		f.time.mono += 60_001;
 		// This is ledger persistence only; the HTTP path requires genuine native classification.
-		expect(f.ledger.recordOutcome(dispatch.dispatch, "SENT").state).toBe("SENT");
+		expect(f.ledger.recordOutcome(dispatch.dispatch, "FAILED").state).toBe("FAILED");
 		expect(() => f.ledger.prepareDispatchWrite(dispatch.dispatch)).toThrow(
 			"Send ticket unavailable",
 		);

@@ -13,7 +13,7 @@ const migrations = [
 	["events", ["0001_events"]],
 	["revisions", ["0001_native_revisions", "0002_immutable_revisions"]],
 	["credentials", ["0001_credentials", "0002_sealed_credentials", "0003_open_credential_kinds"]],
-	["tickets", ["0001_send_attempts", "0002_gmail_receipts"]],
+	["tickets", ["0001_send_attempts", "0002_gmail_receipts", "0003_slack_receipts"]],
 	["accounts", ["0001_accounts"]],
 	["pluginregistry", ["0001_registry", "0002_candidates"]],
 	["pluginactivation", ["0001_instances"]],
@@ -29,7 +29,7 @@ const migrations = [
 const businessTables = [
 	"audit_meta", "audit_events", "hub_meta", "users", "approval_pins", "jobs", "jobs_meta",
 	"events", "event_meta", "native_drafts", "native_draft_revisions", "native_draft_locks",
-	"credentials", "native_send_attempts", "native_gmail_send_receipts", "device_authority", "devices", "accounts",
+	"credentials", "native_send_attempts", "native_gmail_send_receipts", "native_slack_send_receipts", "device_authority", "devices", "accounts",
 	"plugin_generations", "plugin_versions", "plugin_registry_identities", "plugin_candidates", "plugin_instances",
 	"outbox", "approval_challenges", "pair_confirm_operations", "approvals",
 	"native_admin_operations", "native_admin_challenges", "native_backup_recovery",
@@ -41,7 +41,7 @@ async function main() {
 	assert.equal(process.permission?.has("net"), false);
 	const [nativeBinding, mode, hub] = process.argv.slice(2);
 	assert.equal(typeof nativeBinding, "string");
-	assert.ok(["positive", "missing-audit", "missing-credentials", "missing-sealed-credentials", "invalid-credentials", "missing-revision-immutability", "missing-devices", "invalid-devices", "missing-gmail-receipts", "missing-accounts", "missing-pluginregistry", "missing-pluginactivation", "missing-outbox", "missing-challenges", "missing-verifier", "missing-admin", "missing-adminchallenges", "missing-backup", "missing-backupops", "missing-backupchallenges"].includes(mode));
+	assert.ok(["positive", "missing-audit", "missing-credentials", "missing-sealed-credentials", "invalid-credentials", "missing-revision-immutability", "missing-devices", "invalid-devices", "missing-gmail-receipts", "missing-slack-receipts", "missing-accounts", "missing-pluginregistry", "missing-pluginactivation", "missing-outbox", "missing-challenges", "missing-verifier", "missing-admin", "missing-adminchallenges", "missing-backup", "missing-backupops", "missing-backupchallenges"].includes(mode));
 	assert.equal(typeof hub, "string");
 	for (const denied of ["src/store/migrations/audit/0001_chain.sql", "dist/index.mjs"]) {
 		assert.throws(() => readFileSync(path.join(hub, denied)), { code: "ERR_ACCESS_DENIED" });
@@ -70,6 +70,7 @@ async function main() {
 		? "drafts/migrations/0002_immutable_revisions.sql"
 		: mode === "missing-sealed-credentials" ? "credentials/migrations/0002_sealed_credentials.sql"
 			: mode === "missing-gmail-receipts" ? "outbox/migrations/0002_gmail_receipts.sql"
+			: mode === "missing-slack-receipts" ? "outbox/migrations/0003_slack_receipts.sql"
 			: mode === "missing-audit" ? "store/migrations/audit/0001_chain.sql"
 			: mode === "missing-accounts" ? "accounts/migrations/0001_accounts.sql"
 				: mode === "missing-pluginregistry" ? "plugins/registry/migrations/0001_registry.sql"

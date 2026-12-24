@@ -65,6 +65,8 @@ export interface ChildInput extends HubInput {
 	readonly credentialReference: string;
 }
 
+/** Where every request goes. Slack's answer has to name it again. */
+export const SLACK_CHANNEL = "C0DYTEST01";
 /** The ticket for a claimed item, with a body that stands for the rendered message. */
 export function ticketFor(
 	{ item, notBefore, deliverBy }: SendClaimFacts,
@@ -72,7 +74,7 @@ export function ticketFor(
 	credentialKind: SendTicketInsert["credentialKind"],
 ): SendTicketInsert {
 	const headers = [["content-type", "application/json"]] as const,
-		body = Buffer.from(JSON.stringify({ text: "DYTEST rendered body" }));
+		body = Buffer.from(JSON.stringify({ channel: SLACK_CHANNEL, text: "DYTEST rendered body" }));
 	return {
 		accountId: item.accountId,
 		credentialReference,
