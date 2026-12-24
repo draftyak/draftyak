@@ -81,6 +81,7 @@ const original = Object.freeze({
 	account: NativeAccounts.prototype.get,
 	devices: DeviceRegistry.prototype.state,
 	checkpoint: NativeMetadataStore.prototype.checkpoint,
+	announce: NativeMetadataStore.prototype.announce,
 	raw: NativeRawStore.prototype.read,
 	renew: JobQueue.prototype.renew,
 	complete: JobQueue.prototype.complete,
@@ -642,9 +643,9 @@ export class NativeParsedStore {
 					refuse();
 				const json = JSON.stringify(mail);
 				if (Buffer.byteLength(json) > MAX_PARSED_JSON_BYTES) refuse();
-				const old = sql.get<{ bytes: number }>(
-					"SELECT length(CAST(parsed_json AS BLOB)) AS bytes FROM main.content_parsed_messages WHERE message_id=?",
-					[state.message.messageId],
+				const old = sql.get<{ bytes: number; same: number }>(
+					"SELECT length(CAST(parsed_json AS BLOB)) AS bytes,parsed_json=? AS same FROM main.content_parsed_messages WHERE message_id=?",
+					[json, state.message.messageId],
 				);
 				const total = sql.get<{ count: number; bytes: number | null }>(
 					"SELECT count(*) AS count,sum(length(CAST(parsed_json AS BLOB))) AS bytes FROM main.content_parsed_messages WHERE account_id=? AND generation=?",
@@ -693,6 +694,14 @@ export class NativeParsedStore {
 				)
 					refuse();
 				state.active = false;
+				if (old?.same !== 1)
+					original.announce.call(
+						this.#metadata,
+						scope,
+						state.ref,
+						state.message.messageId,
+						state.message.conversationId,
+					);
 				state.finished = true;
 				return freeze({
 					messageId: state.message.messageId,
