@@ -34,8 +34,11 @@ required-features = ["desktop-tests"]
 default = []
 native-engine-tests = ["desktop"]
 desktop = [
+  "dep:draftyak-transport",
+  "draftyak-transport/native-store",
   "dep:tauri",
   "dep:tauri-build",
+  "dep:tokio",
   "tauri/wry",
   "tauri/compression",
   "tauri/custom-protocol",
@@ -47,10 +50,17 @@ desktop-tests = ["dep:tauri", "dep:tauri-build", "tauri/test"]
 
 [dependencies]
 draftyak-native-profile-resource = { path = "../../../crates/draftyak-native-profile-resource" }
+draftyak-transport = { path = "../../../crates/draftyak-transport", optional = true, default-features = false }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 tauri = { version = "=2.12.4", optional = true, default-features = false, features = ["isolation"] }
+tokio = { version = "=1.53.3", optional = true, default-features = false, features = ["rt", "sync", "time"] }
 zeroize = { version = "=1.9.1", default-features = false, features = ["alloc"] }
 
 [build-dependencies]
 tauri-build = { version = "=2.7.3", optional = true, features = ["isolation"] }
+
+[dev-dependencies]
+draftyak-transport = { path = "../../../crates/draftyak-transport", default-features = false, features = ["mock-store"] }
+rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "ring", "pem"] }
+tokio = { version = "=1.53.3", default-features = false, features = ["macros", "rt", "sync", "time"] }

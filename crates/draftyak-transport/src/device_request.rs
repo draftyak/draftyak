@@ -195,7 +195,7 @@ impl DeviceRequest {
         let mut body = Bytes::new();
         if let Some(bytes) = &self.body {
             request = request.header("content-type", "application/json");
-            body = Bytes::copy_from_slice(bytes);
+            body = Bytes::from_owner(bytes.clone());
         }
         let request = request
             .body(Full::new(body))

@@ -34,6 +34,7 @@ const COMMON_NAMES = [
 	"platform_read_failures_never_create_or_replace_identity",
 	"platform_write_failures_stop_before_readback",
 	"platform_failure_diagnostics_do_not_format_backend_errors",
+	"healthy native paired hub roundtrip",
 	"healthy native store roundtrip",
 ] as const;
 
@@ -278,7 +279,7 @@ export function createLinuxSuite(context: NativeContext): NativeSuite {
 					const result = await container(
 						[step.command.executable, ...step.command.args],
 						"none",
-						index === steps.length - 1 ? "healthy" : undefined,
+						step.command.args.includes("--ignored") ? "healthy" : undefined,
 					);
 					if (step.expectedTest !== undefined) requireOneTest(result, step.expectedTest);
 				}),

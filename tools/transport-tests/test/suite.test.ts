@@ -37,11 +37,15 @@ describe("fixed native-store acceptance commands", () => {
 			windows ? "C:\\node.exe" : "/node",
 			platform,
 		);
-		const last = steps.at(-1);
-		expect(last?.expectedTest).toBe("native_store_roundtrip");
-		expect(last?.command.env.DRAFTYAK_NATIVE_STORE_TEST).toBe(store);
-		expect(last?.command.args).toContain("--exact");
-		expect(last?.command.args).toContain("--ignored");
+		const ignored = steps.filter((step) => step.command.args.includes("--ignored"));
+		expect(ignored.map((step) => step.expectedTest)).toEqual([
+			"native_paired_hub_roundtrip",
+			"native_store_roundtrip",
+		]);
+		for (const step of ignored) {
+			expect(step.command.env.DRAFTYAK_NATIVE_STORE_TEST).toBe(store);
+			expect(step.command.args).toContain("--exact");
+		}
 		expect(
 			steps.every(
 				(step) => step.command.args.includes("--locked") && step.command.args.includes("--offline"),
