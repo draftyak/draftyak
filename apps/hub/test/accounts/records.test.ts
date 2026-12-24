@@ -353,6 +353,58 @@ describe("native encrypted account records and lifecycle notifications", () => {
 			expect(opened.accounts.page(scope, owner).accounts).toEqual([]);
 		});
 	});
+	it("has an account's unsent messages ended in the write that takes its right to send", () => {
+		const ended: unknown[] = [];
+		let fails = false;
+		const accounts = new NativeAccounts(
+			f.database,
+			f.events,
+			f.audit,
+			() => 2000,
+			(sql, id) => {
+				if (fails) throw new Error("DYTEST not ended");
+				// Whoever ends them already sees the change.
+				ended.push([id, sql.get("SELECT generation FROM main.accounts WHERE id=?", [id])]);
+			},
+		);
+		const change = (id: string, changes: Partial<EmailAccount>) =>
+			f.database.write((scope) => {
+				const now = accounts.get(scope, owner, id);
+				if (!now) throw new Error("DYTEST account missing");
+				accounts.replace(scope, { ...now.account, ...changes } as Account, now.generation);
+			});
+		const retire = (id: string, generation: number) =>
+			f.database.write((scope) => accounts.retire(scope, owner, id, generation));
+		for (const taken of [
+			{ mode: "read_only" },
+			{ status: "credential_lost", deletionDeadline: 3000 },
+			{ status: "disconnecting" },
+		] as const) {
+			const value = email();
+			f.database.write((scope) => accounts.create(scope, value));
+			change(value.id, { status: "paused" });
+			change(value.id, { status: "active", alias: "dytest-renamed" });
+			expect(ended.splice(0)).toEqual([]);
+			const before = f.count();
+			fails = true;
+			expect(() => change(value.id, taken)).toThrow(AccountError);
+			expect(f.count()).toEqual(before);
+			fails = false;
+			change(value.id, taken);
+			expect(ended.splice(0)).toEqual([[value.id, { generation: 4 }]]);
+			if (value.status !== "active" || !("status" in taken) || taken.status !== "disconnecting")
+				continue;
+			fails = true;
+			expect(() => retire(value.id, 4)).toThrow(AccountError);
+			fails = false;
+			retire(value.id, 4);
+			expect(ended.splice(0)).toEqual([[value.id, { generation: 5 }]]);
+		}
+		for (const port of [null, {}, new Proxy(() => {}, {})])
+			expect(
+				() => new NativeAccounts(f.database, f.events, f.audit, () => 2000, port as never),
+			).toThrow(AccountError);
+	});
 	it("fails closed on corrupt JSON, identity disagreement and generation exhaustion", () => {
 		const value = email();
 		f.database.write((scope) => f.accounts.create(scope, value));
