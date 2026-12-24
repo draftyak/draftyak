@@ -11,7 +11,7 @@ import { DEVICE_MIGRATIONS, DeviceRegistry } from "../../src/identity/devices.ts
 import { HubIdentity } from "../../src/identity/hub-key.ts";
 import { PinService } from "../../src/identity/pin.ts";
 import { JOB_MIGRATIONS } from "../../src/jobs/queue.ts";
-import { systemClock } from "../../src/kernel/clock.ts";
+import { systemClock, type TimerClock } from "../../src/kernel/clock.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
 import {
@@ -57,8 +57,8 @@ export interface HubInput {
 	readonly filename: string;
 	readonly seed: Uint8Array;
 	readonly wall: number;
-	/** What the test's provider says about the item's conversation. */
-	readonly facts: NativeProposalFacts;
+	/** What the test's provider says about the conversation, one for each account. */
+	readonly facts: NativeProposalFacts | readonly NativeProposalFacts[];
 }
 export interface ChildInput extends HubInput {
 	readonly stage: (typeof STAGES)[number];
@@ -101,6 +101,10 @@ export function ticketFor(
 }
 
 export interface OpenHub {
+	readonly store: HubStore;
+	readonly audit: AuditChain;
+	readonly registry: DeviceRegistry;
+	readonly vault: CredentialVault;
 	readonly target: NativeOutboxProposals;
 	readonly verifier: SendApprovalVerifier;
 	readonly revisions: NativeDraftRevisions;
@@ -111,7 +115,10 @@ export interface OpenHub {
 	close(): void;
 }
 /** Starts a hub over an existing file: the ledger ends what it finds under way, then the items follow. */
-export async function openHub({ filename, seed, wall, facts }: HubInput): Promise<OpenHub> {
+export async function openHub(
+	{ filename, seed, wall, facts }: HubInput,
+	clock: TimerClock = { ...systemClock, wallMs: () => wall },
+): Promise<OpenHub> {
 	const key = new MasterKey(seed),
 		auditKey = key.derive("audit"),
 		audit = new AuditChain(auditKey);
@@ -122,7 +129,6 @@ export async function openHub({ filename, seed, wall, facts }: HubInput): Promis
 			masterKey: key,
 			migrations: hubMigrations,
 		}),
-		clock = { ...systemClock, wallMs: () => wall },
 		identity = await HubIdentity.loadOrCreate(store, key),
 		pins = new PinService(store, audit),
 		registry = new DeviceRegistry(store, audit, pins, { identity }),
@@ -138,7 +144,11 @@ export async function openHub({ filename, seed, wall, facts }: HubInput): Promis
 			identity,
 			clock,
 			{},
-			{ facts: () => facts, flags: (_tx, _binding, current) => current.revision.flags },
+			{
+				facts: (_tx, { accountId }) =>
+					[facts].flat().find((known) => known.accountId === accountId),
+				flags: (_tx, _binding, current) => current.revision.flags,
+			},
 		),
 		verifier = new SendApprovalVerifier(store, audit, registry, authorizer, {
 			identity,
@@ -150,6 +160,10 @@ export async function openHub({ filename, seed, wall, facts }: HubInput): Promis
 		ledger = new SendTicketLedger(store, audit, vault, key, clock),
 		storage = new SendTicketStorage(store, audit, vault, key, clock);
 	return {
+		store,
+		audit,
+		registry,
+		vault,
 		target,
 		verifier,
 		revisions,
