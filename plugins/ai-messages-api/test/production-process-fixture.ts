@@ -4,19 +4,28 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { createMessagesApiDraftFake } from "@draftyak/fakes/messages-api";
 import { HOST_FRAME_TAG, HostFetchParams, HostMessage } from "@draftyak/protocol/host-channel";
+import { encodePluginBootstrap } from "@draftyak/sdk/stdio";
 import { expect } from "vitest";
 import {
 	observeStdioFixture,
 	STDIO_FIXTURE_STARTUP_MS,
 	stdioFixtureRequestDeadline,
 } from "../../../packages/sdk/test/stdio-readiness.ts";
-import { DEFAULT_MODEL } from "../src/request.ts";
+import { DEFAULT_MODEL, MAX_TOKENS } from "../src/request.ts";
 import { canary, draft, input, message } from "./helpers.ts";
 
 export async function assertProductionProcess(
 	mode: "main" | "configured" | "built",
 ): Promise<void> {
-	const configuredModel = mode === "configured" ? "claude-configured-model" : DEFAULT_MODEL;
+	const config =
+		mode === "configured"
+			? { model: "claude-configured-model", effort: "high", maxTokens: 2_048 }
+			: {};
+	const {
+		model: configuredModel = DEFAULT_MODEL,
+		effort = "medium",
+		maxTokens = MAX_TOKENS,
+	} = config;
 	const row = {
 		id: configuredModel,
 		type: "model",
@@ -51,14 +60,7 @@ export async function assertProductionProcess(
 			`--allow-fs-read=${root}`,
 			"--disallow-code-generation-from-strings",
 			fileURLToPath(
-				new URL(
-					mode === "built"
-						? "../dist/main.mjs"
-						: mode === "main"
-							? "../src/main.ts"
-							: "./fixtures/production-start.ts",
-					import.meta.url,
-				),
+				new URL(mode === "built" ? "../dist/main.mjs" : "../src/main.ts", import.meta.url),
 			),
 		],
 		{
@@ -76,6 +78,7 @@ export async function assertProductionProcess(
 		},
 	);
 	const fixture = observeStdioFixture(child);
+	child.stdin.write(encodePluginBootstrap({ id: "synthetic-messages-instance", config }));
 	const lines = createInterface({ input: child.stdout });
 	const output = lines[Symbol.asyncIterator]();
 	const requests: HostFetchParams[] = [];
@@ -160,9 +163,10 @@ export async function assertProductionProcess(
 		expect(new URL(requests[1]?.url ?? "").pathname).toBe(`/v1/models/${configuredModel}`);
 		const posted = requests[2]?.body;
 		if (!posted || !("base64" in posted)) throw new Error("Missing inline synthetic request body");
-		expect(
-			JSON.parse(Buffer.from(posted.base64, "base64url").toString()).output_config.effort,
-		).toBe(mode === "configured" ? "high" : "medium");
+		expect(JSON.parse(Buffer.from(posted.base64, "base64url").toString())).toMatchObject({
+			max_tokens: maxTokens,
+			output_config: { effort },
+		});
 		for (const request of requests) {
 			const headers = new Headers(
 				request.headers.map(([name, value]): [string, string] => [name, value]),

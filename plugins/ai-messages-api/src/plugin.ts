@@ -7,7 +7,7 @@ import { PluginError } from "@draftyak/sdk/errors";
 import { HostError } from "@draftyak/sdk/host";
 import { z } from "zod";
 import { createClient, draftCall } from "./client.ts";
-import { DEFAULT_EFFORT, DEFAULT_MODEL, EFFORTS, MAX_TOKENS } from "./request.ts";
+import { DEFAULT_EFFORT, DEFAULT_MODEL, EFFORTS, MAX_TOKENS, type Settings } from "./request.ts";
 import { readDraft } from "./response.ts";
 import { isModel, isRecord, MessagesError, snapshotRequestData } from "./shared.ts";
 
@@ -16,14 +16,11 @@ const settingsSchema = z.strictObject({
 	effort: z.enum(EFFORTS).default(DEFAULT_EFFORT),
 	maxTokens: z.int().min(1).max(MAX_TOKENS).default(MAX_TOKENS),
 });
-type InstanceSettings = z.output<typeof settingsSchema>;
 
-function settings(context: PluginContext): InstanceSettings {
+/** The settings of an instance, completed with the defaults. */
+export function readSettings(config: unknown): Required<Settings> {
 	try {
-		const parsed = settingsSchema.safeParse(
-			snapshotRequestData(context.instance === undefined ? {} : context.instance.config),
-			{ jitless: true },
-		);
+		const parsed = settingsSchema.safeParse(snapshotRequestData(config), { jitless: true });
 		if (parsed.success) return parsed.data;
 	} catch {
 		// Configuration failures never include owner-entered values.
@@ -82,12 +79,12 @@ function failure(error: unknown): PluginError {
 
 async function call<T>(
 	context: PluginContext,
-	operation: (client: Anthropic, config: InstanceSettings) => Promise<T>,
+	operation: (client: Anthropic, config: Required<Settings>) => Promise<T>,
 ): Promise<T> {
 	let brokerFailure: unknown;
 	try {
 		context.signal.throwIfAborted();
-		const config = settings(context);
+		const config = readSettings(context.instance === undefined ? {} : context.instance.config);
 		const client = createClient(
 			async (input, init) => {
 				try {
