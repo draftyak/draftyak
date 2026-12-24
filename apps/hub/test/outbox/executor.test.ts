@@ -3,7 +3,7 @@ import { getEventListeners } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { newId } from "../../src/kernel/ids.ts";
 import { createHubLifecycle } from "../../src/lifecycle/state.ts";
 import {
@@ -241,6 +241,17 @@ describe("one send", () => {
 		expect(f.permits.open).toBe(0);
 	});
 
+	it("ends an item whose ticket expired before its request", async () => {
+		const f = await fixture(),
+			due = f.item(f.email);
+		f.sender.act = async (send) => {
+			f.clock.advance(180_000);
+			send.start()("SENT");
+		};
+		await expect(f.send(due)).resolves.toEqual(ended("EXPIRED"));
+		expect(f.state(due)).toEqual(["EXPIRED", "EXPIRED"]);
+	});
+
 	it("captures the item before it waits", async () => {
 		const f = await fixture(),
 			due = structuredClone(f.item(f.email)) as { claim: Record<string, unknown> } & DueSend,
@@ -254,9 +265,9 @@ describe("one send", () => {
 	it("refuses a malformed item without reading its getters or claiming anything", async () => {
 		const f = await fixture(),
 			due = f.item(f.email),
-			getter = () => {
+			getter = vi.fn(() => {
 				throw new Error("DYTEST-getter");
-			};
+			});
 		for (const bad of [
 			undefined,
 			{ ...due, kind: "sms" },
@@ -271,6 +282,7 @@ describe("one send", () => {
 			Object.defineProperty({ ...due }, "claim", { get: getter, enumerable: true }),
 		])
 			await expect(f.send(bad as DueSend)).rejects.toEqual(refusal("SEND_EXECUTOR_INPUT"));
+		expect(getter).not.toHaveBeenCalled();
 		expect(f.permits.given).toBe(0);
 	});
 
