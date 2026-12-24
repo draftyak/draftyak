@@ -29,6 +29,7 @@ const migrations = [
 	["replysources", ["0001_reply_source"]],
 	["gmailcredentials", ["0001_credentials"]],
 	["gmailpoll", ["0001_poll_journal"]],
+	["gmailconnections", ["0001_connections"]],
 	["content", ["0001_content", "0002_parsed", "0003_sync", "0004_sync_anchors", "0005_parsed_search", "0006_metadata_receipt"]],
 	["rawcontent", ["0001_raw", "0002_account_purge"]],
 	["chatcontent", ["0001_chat"]],
@@ -47,7 +48,7 @@ const businessTables = [
 	"content_parsed_fts_idx", "sync_scans", "sync_scan_pages", "sync_page_observations", "sync_scan_anchors",
 	"rawcontent_objects", "rawcontent_chunks",
 	"chatcontent_checkpoints", "chatcontent_channels", "chatcontent_threads", "chatcontent_messages",
-	"gmail_credentials", "gmail_poll_journal",
+	"gmail_credentials", "gmail_poll_journal", "gmail_connection_flows", "gmail_account_clients",
 ].sort();
 let phase = "admission";
 

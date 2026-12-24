@@ -290,6 +290,31 @@ it("preserves every Gmail polling journal row in the copied image", () => {
 			store.read((sql) => sql.all("SELECT * FROM gmail_poll_journal ORDER BY revision")),
 		).toEqual(rows);
 });
+it("preserves a mailbox's Google client and an ended sign-in in the copied image", () => {
+	const [account, credential, flow, user, device] = [newId(), newId(), newId(), newId(), newId()];
+	source.write((sql) => {
+		sql.run(
+			"INSERT INTO credentials(id,owner_kind,owner_id,kind,generation,status) VALUES(?,'provider',?,'provider-key',1,'revoked')",
+			[credential, account],
+		);
+		sql.run(
+			"INSERT INTO gmail_account_clients(account_id,client_id,secret_ref) VALUES(?,'DYTEST-client',?)",
+			[account, credential],
+		);
+		sql.run(
+			"INSERT INTO gmail_connection_flows VALUES(?,7,NULL,?,?,?,1,'gmail-1','full',90,2,'failed','denied','kept',1000,2000)",
+			[flow, user, device, account],
+		);
+	});
+	const { restored } = roundTrip(source, template);
+	const copied = (store: HubStore) =>
+		store.read((sql) => [
+			sql.all("SELECT * FROM gmail_account_clients"),
+			sql.all("SELECT * FROM gmail_connection_flows"),
+		]);
+	expect(copied(restored)).toEqual(copied(source));
+	expect(copied(restored).map((rows) => rows.length)).toEqual([1, 1]);
+});
 it("pages literal rows and preserves BLOBs, full audit history and exact INT64 sequence state", async () => {
 	const bytes = randomBytes(1024),
 		userIds = Array.from({ length: 25 }, () => newId());

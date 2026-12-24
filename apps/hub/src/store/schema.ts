@@ -55,6 +55,10 @@ const DELIVERED: ReadonlyMap<string, string> = new Map([
 		delivered("channels/gmail/connection/credential-migrations", "credential-migrations"),
 	],
 	["gmailpoll", delivered("channels/gmail/poll-journal-migrations", "poll-journal-migrations")],
+	[
+		"gmailconnections",
+		delivered("channels/gmail/connection/connection-migrations", "connection-migrations"),
+	],
 ]);
 
 const CATALOG = "SELECT type, name, tbl_name, sql FROM main.sqlite_schema";

@@ -35,7 +35,8 @@ type HubNamespace =
 	| "ownersettings"
 	| "replysources"
 	| "gmailcredentials"
-	| "gmailpoll";
+	| "gmailpoll"
+	| "gmailconnections";
 type ContentNamespace = "content" | "rawcontent" | "chatcontent";
 
 /** The hub's own state, which every backup holds; callers cannot substitute migration folders. */
@@ -70,6 +71,11 @@ export const HUB_NAMESPACES: Readonly<Record<HubNamespace, string>> = Object.fre
 		import.meta.url.endsWith(".ts")
 			? "channels/gmail/poll-journal-migrations"
 			: "poll-journal-migrations",
+	),
+	gmailconnections: bundled(
+		import.meta.url.endsWith(".ts")
+			? "channels/gmail/connection/connection-migrations"
+			: "connection-migrations",
 	),
 });
 
@@ -122,6 +128,7 @@ const HUB_SCHEMAS: SchemaFiles = Object.freeze([
 	["replysources", "0001_reply_source.sql"],
 	["gmailcredentials", "0001_credentials.sql"],
 	["gmailpoll", "0001_poll_journal.sql"],
+	["gmailconnections", "0001_connections.sql"],
 ] as const);
 const CONTENT_SCHEMAS: SchemaFiles = Object.freeze([
 	["content", "0001_content.sql"],

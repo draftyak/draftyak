@@ -308,6 +308,7 @@ describe("first run", () => {
 				["replysources"],
 				["gmailcredentials"],
 				["gmailpoll"],
+				["gmailconnections"],
 				["content"],
 				["rawcontent"],
 				["chatcontent"],

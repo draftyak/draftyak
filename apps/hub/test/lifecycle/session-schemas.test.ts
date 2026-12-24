@@ -62,6 +62,7 @@ const EXPECTED = [
 	["replysources", ["0001_reply_source"]],
 	["gmailcredentials", ["0001_credentials"]],
 	["gmailpoll", ["0001_poll_journal"]],
+	["gmailconnections", ["0001_connections"]],
 	[
 		"content",
 		[
@@ -106,6 +107,8 @@ const DOMAIN_TABLES = [
 	"devices",
 	"event_meta",
 	"events",
+	"gmail_account_clients",
+	"gmail_connection_flows",
 	"gmail_credentials",
 	"gmail_poll_journal",
 	"hub_meta",

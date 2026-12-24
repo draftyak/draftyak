@@ -6,7 +6,7 @@ import path from "node:path";
 const namespaces = [
 	"audit", "core", "devices", "jobs", "events", "revisions", "credentials", "tickets",
 	"accounts", "pluginregistry", "outbox", "challenges", "verifier", "admin", "adminchallenges", "pendingadmin", "backup",
-	"backupops", "backupchallenges", "ownersettings", "replysources", "gmailcredentials", "gmailpoll",
+	"backupops", "backupchallenges", "ownersettings", "replysources", "gmailcredentials", "gmailpoll", "gmailconnections",
 	"content", "rawcontent", "chatcontent",
 ].sort();
 const approvalTables = [
