@@ -24,6 +24,8 @@ const MOUNTED = [
 	"send-approval",
 	"pair-confirmation",
 	"admin",
+	"backup-file",
+	"backup-part",
 ];
 const bytes = (value: unknown): Buffer => Buffer.from(canonicalize(value));
 const subject = {
@@ -87,6 +89,21 @@ describe("the operation routes", () => {
 			expect(read(rest), rest).toBeUndefined();
 	});
 
+	it("take the id of a backup from between its fixed path segments, and no body", () => {
+		const route = (rest: string) => matchAdminDeviceRoute(`/device/v1/operations/${rest}`);
+		const read = (rest: string, body: Uint8Array = Buffer.alloc(0)) =>
+			readAdminDeviceRequest("backup-file", `/device/v1/operations/${rest}`, body);
+		expect(route(`${ID}/backup`)).toBe("backup-file");
+		expect(read(`${ID}/backup`)).toEqual({ route: "backup-file", id: ID });
+		expect(read(`${ID}/backup`, Buffer.from("{}"))).toBeUndefined();
+		for (const rest of ["/backup", "backup", `${ID}//backup`, `${ID}/x/backup`, `${ID}0/backup`])
+			expect(read(rest), rest).toBeUndefined();
+		for (const rest of [`${ID}/backup/`, `${ID}/backup?x=1`, `${ID}/Backup`]) {
+			expect(route(rest), rest).toBeUndefined();
+			expect(readAdminDeviceRequest("operation-review", rest, Buffer.alloc(0))).toBeUndefined();
+		}
+	});
+
 	it("read a body only as its own contract", () => {
 		const operation = { kind: "account.mode-full", ids: [ID] };
 		expect(readAdminDeviceRequest("new-operation", "", bytes(operation))).toEqual({
@@ -107,6 +124,10 @@ describe("the operation routes", () => {
 			["challenge", bytes({ kind: "admin.v1", id: ID, digest: "0".repeat(64) })],
 			["challenge", bytes({ kind: "login.v1", id: ID })],
 			["admin", bytes(operation)],
+			["backup-part", bytes({ id: ID })],
+			["backup-part", bytes({ id: ID, offset: -1 })],
+			["backup-part", bytes({ id: ID, offset: 0, path: "DYTEST" })],
+			["backup-part", Buffer.concat([bytes({ id: ID, offset: 0 }), Buffer.alloc(1024, 0x20)])],
 		] as const)
 			expect(readAdminDeviceRequest(route, "", body), `${route} ${body}`).toBeUndefined();
 	});
@@ -146,6 +167,21 @@ describe("the operation routes", () => {
 		};
 		expect(encodeAdminDeviceResult(asked, challenge)).toEqual(bytes(challenge));
 		expect(encodeAdminDeviceResult(asked, { ...challenge, id: OTHER })).toBeUndefined();
+
+		const file = { state: "preparing", id: ID, device: OTHER };
+		const state: AdminDeviceRequest = { route: "backup-file", id: ID };
+		expect(encodeAdminDeviceResult(state, file)).toEqual(bytes(file));
+		for (const wrong of [{ ...file, id: OTHER }, { ...file, state: "failed" }, review])
+			expect(encodeAdminDeviceResult(state, wrong)).toBeUndefined();
+		const part = { id: ID, offset: 524_288, data: "AAAA" };
+		const next: AdminDeviceRequest = { route: "backup-part", body: { id: ID, offset: 524_288 } };
+		expect(encodeAdminDeviceResult(next, part)).toEqual(bytes(part));
+		for (const wrong of [
+			{ ...part, id: OTHER },
+			{ ...part, offset: 0 },
+			{ ...part, name: "x" },
+		])
+			expect(encodeAdminDeviceResult(next, wrong)).toBeUndefined();
 		expect(
 			encodeAdminDeviceResult(
 				{ route: "challenge", body: { kind: "pair-confirm.v1", id: ID } },
