@@ -956,8 +956,6 @@ describe("the classifier with one rule removed from a copy", () => {
 	});
 });
 
-// When the reserved suites must pass, and when their failures are only advisory. The reserved
-// words are built here.
 describe("the gate's slow tests", () => {
 	const product = [
 		"apps/hub/src/a.ts",
@@ -1015,6 +1013,8 @@ describe("the gate's slow tests", () => {
 	});
 });
 
+// When the reserved suites must pass, and when their failures are only advisory. The reserved
+// words are built here.
 describe("reserved suites required", () => {
 	const word = ["si", "wc"].join("");
 	const manifest = (more: Record<string, unknown> = {}): string => {

@@ -181,6 +181,25 @@ describe("the gate's slow tests", () => {
 			expect(lines).toHaveLength(count);
 		}
 	});
+
+	it("are chosen in the gate's own run alone, so no other package's cache key holds the variable", async () => {
+		const log = console.log;
+		onTestFinished(() => {
+			console.log = log;
+		});
+		console.log = () => {};
+		for (const value of ["true", "false"]) {
+			const { context, calls, environments } = fakeContext(async () => 0);
+			context.env.DRAFTYAK_GATE_TESTS = value;
+			context.env.DRAFTYAK_STRICT_SKIPS = "1";
+			expect(await step.run(context)).toEqual({ status: "passed" });
+			expect(calls).toEqual(selections);
+			// Each turbo run's own env over the step's, as lib/context.ts gives them.
+			const given = environments.map((env) => ({ ...context.env, ...env }));
+			expect(given.map((env) => env.DRAFTYAK_GATE_TESTS)).toEqual([value, undefined]);
+			expect(given.map((env) => env.DRAFTYAK_STRICT_SKIPS)).toEqual(["1", "1"]);
+		}
+	});
 });
 
 // vendor-guard's git, through the step context: git acts on the repository, index or tree that a
