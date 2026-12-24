@@ -2306,34 +2306,26 @@ describe("verify's reserved step and profile", () => {
 		}
 	});
 
-	it("proves the unit tier, and under a gate profile the heavy tier of its heavy step's own filters", async () => {
+	it("proves the unit tier, and under any gate profile the whole heavy tier, whatever its own filters select", async () => {
 		const on = { [RESERVED_TESTS]: "1" };
 		const proof = "tools/verify/reserved-proof.ts";
 		// verify strips the flag from its children, so each proof call sets it again.
 		const unit = { kind: "node", args: [proof, "--tier", "unit"], env: on };
-		const heavy = (...filters: string[]) => ({
+		const heavy = {
 			kind: "node",
-			args: [
-				proof,
-				"--tier",
-				"heavy",
-				...filters.flatMap((filter) => ["--filter", filter]),
-				"--complete",
-			],
+			args: [proof, "--tier", "heavy", "--complete"],
 			env: { ...on, DRAFTYAK_STRICT_SKIPS: "1" },
-		});
+		};
 		const calls = async (filters?: readonly string[]) => {
 			const { ctx, calls } = context(on, filters);
 			expect(await reservedStep.run(ctx)).toEqual({ status: "passed" });
 			return calls;
 		};
 		expect(await calls()).toEqual([unit]);
-		expect(await calls(["./spikes/*", "./tools/*"])).toEqual([
-			unit,
-			heavy("./spikes/*", "./tools/*"),
-		]);
-		// A gate profile whose folders don't exist yet has no heavy suites to prove.
-		expect(await calls([])).toEqual([unit]);
+		expect(await calls(["./spikes/*", "./tools/*"])).toEqual([unit, heavy]);
+		// A later milestone's own folders may hold no reserved file, or not exist yet.
+		expect(await calls(["./packages/*"])).toEqual([unit, heavy]);
+		expect(await calls([])).toEqual([unit, heavy]);
 	});
 
 	it("fails when either proof fails", async () => {
