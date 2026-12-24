@@ -40,17 +40,19 @@ export function fromExitCode(code: number): StepOutcome {
 	return code === 0 ? { status: "passed" } : { status: "failed", reason: `exit code ${code}` };
 }
 
+// Ties go by name, compared by code unit: localeCompare would depend on the host's locale.
+export const byOrder = (a: Step, b: Step): number =>
+	a.order - b.order || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+
 export function stepsFor(profile: string, steps: readonly Step[]): readonly Step[] {
-	return steps
-		.filter((step) => step.profiles.includes(profile))
-		.toSorted((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+	return steps.filter((step) => step.profiles.includes(profile)).toSorted(byOrder);
 }
 
 function isStep(value: unknown): value is Step {
 	const step = value as Partial<Step> | undefined;
 	return (
 		typeof step?.name === "string" &&
-		typeof step.order === "number" &&
+		Number.isFinite(step.order) &&
 		Array.isArray(step.profiles) &&
 		typeof step.run === "function"
 	);

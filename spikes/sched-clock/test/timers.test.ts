@@ -34,17 +34,19 @@ describe("Node timers past 2^31-1 ms", () => {
 	for (const [name, arm] of Object.entries(delays)) {
 		it(`${name}(2**31) fires almost at once, with a TimeoutOverflowWarning`, async () => {
 			const warnings = overflowWarnings();
+			const fallback = new AbortController();
 			try {
 				const started = performance.now();
 				const fired = await Promise.race([
 					arm(2 ** 31).then(() => true),
-					sleep(5_000).then(() => false),
+					sleep(5_000, undefined, { signal: fallback.signal }).then(() => false),
 				]);
 				expect(fired).toBe(true);
 				expect(performance.now() - started).toBeLessThan(1_000);
 				await sleep(10);
 				expect(warnings.count()).toBeGreaterThanOrEqual(1);
 			} finally {
+				fallback.abort();
 				warnings.stop();
 			}
 		});
