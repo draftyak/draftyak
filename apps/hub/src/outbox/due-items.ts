@@ -56,9 +56,9 @@ function input<T>(read: () => T): T {
 		throw new SchedulerError("INVALID_INPUT");
 	}
 }
-function view<T>(target: unknown, work: (view: NativeOutboxView) => T): T {
+function view<T>(target: unknown, work: (view: NativeOutboxView) => T, checkLog = true): T {
 	try {
-		return viewNativeOutboxTarget(target, work);
+		return viewNativeOutboxTarget(target, work, checkLog);
 	} catch (error) {
 		throw new SchedulerError(
 			error instanceof ProposalError && error.code === "SCHEDULE_LIMIT"
@@ -189,19 +189,26 @@ export function readNativeOutboxDueItem(
  * The first moment after `after` at which an item needs the scheduler: its window begins, or it is
  * over and the item is missed. Null when there is none. Pass 0 to see whether anything is due, and
  * the `until` of the pages just read to hear of everything that begins after them.
+ *
+ * It runs on every tick and only says when to look, so it leaves the check of the log to the reads
+ * above. That check takes longer the longer an item waits.
  */
 export function readNativeOutboxNextDue(target: unknown, after: number): number | null {
 	const since = input(() => integer(after));
-	return view(target, (view) => {
-		let next: number | null = null;
-		for (const row of view.db.all<{ id: unknown }>(WAITING_ACCOUNTS_SQL)) {
-			const account = view.account(id(row.id));
-			if (!account) continue;
-			for (const { window } of waiting(view, account)) {
-				const moment = [window.notBefore, window.deliverBy + 1].find((at) => at > since);
-				if (moment !== undefined && (next === null || moment < next)) next = moment;
+	return view(
+		target,
+		(view) => {
+			let next: number | null = null;
+			for (const row of view.db.all<{ id: unknown }>(WAITING_ACCOUNTS_SQL)) {
+				const account = view.account(id(row.id));
+				if (!account) continue;
+				for (const { window } of waiting(view, account)) {
+					const moment = [window.notBefore, window.deliverBy + 1].find((at) => at > since);
+					if (moment !== undefined && (next === null || moment < next)) next = moment;
+				}
 			}
-		}
-		return next;
-	});
+			return next;
+		},
+		false,
+	);
 }

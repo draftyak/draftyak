@@ -494,16 +494,15 @@ describe("a damaged item", () => {
 			reads = [
 				() => page(f, item.binding.accountId, item.notBefore),
 				() => readNativeOutboxDueItem(f.target, item.id),
-				() => next(f),
 			];
 		claim(f, item.input);
 		putRow(f, item.id, approved);
-		for (const read of reads) refuses(read, "SCHEDULER_STORE");
+		for (const read of [...reads, () => next(f)]) refuses(read, "SCHEDULER_STORE");
 		alterAudit(f, "SET refs='{}' WHERE action='outbox.claimed'");
 		for (const read of reads) refuses(read, "SCHEDULER_STORE");
 		const refs = canonicalize({ outbox: item.id });
 		alterAudit(f, `SET refs='${refs}' WHERE action='outbox.claimed'`);
-		for (const read of reads) refuses(read, "SCHEDULER_STORE");
+		for (const read of [...reads, () => next(f)]) refuses(read, "SCHEDULER_STORE");
 	});
 
 	it("is looked for in the log from the oldest item on, and by the claim in all of it", async () => {
@@ -513,13 +512,14 @@ describe("a damaged item", () => {
 			start = (item: Item) => page(f, item.binding.accountId, item.notBefore).items.length;
 		alterAudit(f, "SET at=at+1 WHERE seq=1");
 		expect([start(first), start(second)]).toEqual([1, 1]);
-		expect(next(f)).toBe(Math.min(first.notBefore, second.notBefore));
 		expect(() => claim(f, second.input)).toThrow();
 		alterAudit(f, "SET at=at-1 WHERE seq=1");
 		alterAudit(f, `SET at=at+1 WHERE seq=${first.input.version}`);
 		expect(start(second)).toBe(1);
 		refuses(() => start(first), "SCHEDULER_STORE");
-		refuses(() => next(f), "SCHEDULER_STORE");
+		refuses(() => readNativeOutboxDueItem(f.target, first.id), "SCHEDULER_STORE");
+		// The next due moment only says when to look. Whoever looks is refused, as above.
+		expect(next(f)).toBe(first.notBefore);
 		alterAudit(f, `SET at=at-1 WHERE seq=${first.input.version}`);
 		claim(f, second.input);
 		expect(start(first)).toBe(1);
@@ -601,11 +601,17 @@ describe("the reads", () => {
 		readNativeOutboxDueItem(f.target, item.id);
 		next(f);
 		refuses(() => page(f, "", 0), "INVALID_INPUT");
-		viewNativeOutboxTarget(f.target, ({ db }) => {
-			expect(Object.keys(db)).toEqual(["get", "all"]);
-			for (const read of [db.get, db.all])
-				expect(() => read("UPDATE main.outbox SET state='SENT' RETURNING id")).toThrow();
-		});
+		const reader = viewNativeOutboxTarget(
+			f.target,
+			({ db }) => {
+				expect(Object.keys(db)).toEqual(["get", "all"]);
+				for (const read of [db.get, db.all])
+					expect(() => read("UPDATE main.outbox SET state='SENT' RETURNING id")).toThrow();
+				return db;
+			},
+			true,
+		);
+		expect(() => reader.get("SELECT 1")).toThrow();
 		expect(state()).toEqual(before);
 	});
 });
