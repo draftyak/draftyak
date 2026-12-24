@@ -168,8 +168,10 @@ It lists:
 Each component has its exact version, a package URL, its license, a link to its source and the license texts of its installed copy. The run fails unless:
 
 - the declared license is on the list in `src/sbom/licenses.ts`, which holds licenses that only ask for their text to be included;
-- a text at the component's root is that license. Key phrases decide this, so a shortened or changed text can pass;
-- none of its texts, copied code's included, has a phrase of a license that asks for more: a GNU General Public License, the Mozilla, Eclipse or Academic Free License, the CDDL, the Commons Clause, the BSD advertising clause or "shall be used for Good, not Evil". A text of another license is printed, but not named.
+- a file at the component's root whose name begins with `LICENSE`, `LICENCE`, `UNLICENSE` or `COPYING` is that license. A notice or third-party file doesn't count, because it may quote someone else's. Key phrases decide this, so a shortened or changed text can pass;
+- none of its texts, copied code's included, has a phrase of a license that asks for more: a GNU public license, the Mozilla, Eclipse or Academic Free License, the CDDL, the Commons Clause, the BSD advertising clause or "shall be used for Good, not Evil". A text of another license is printed, but not named.
+
+Its texts are the files with a word such as "license", "notice", "copying", "third party" or "GPL" in their name, for example `index.js.LICENSE.txt`, and the files in a folder called `licenses`. Source and data files are left out, so a license that only a README, a source header or a JSON file names isn't seen.
 
 `src/sbom/overrides.json` holds the reviewed exceptions. Each names one exact version, which it accepts with all its texts, and the SHA-256 of a reviewed text with LF line endings. A new Node version always needs one, because Node's license file names the GPL for build scripts of ICU. A text that the package doesn't ship is kept in `src/sbom/vendor/`. Take it from the exact upstream version and say where in `reason`. The list of licenses is no approval to use a dependency: for crates, `crates/deny.toml` still decides that.
 
