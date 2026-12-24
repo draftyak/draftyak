@@ -7,6 +7,9 @@ import { createHubLifecycle, type HubLifecycle } from "../../../src/lifecycle/st
 const hub = createHubLifecycle({ clock: systemClock });
 const lifecycle: HubLifecycle = {
 	...hub,
+	get state() {
+		return hub.state;
+	},
 	async unlock(open) {
 		const session = await hub.unlock(open);
 		hub.beginClaim();

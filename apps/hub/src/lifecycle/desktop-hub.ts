@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import {
 	closeFailedNativeDeviceContext,
-	type NativeDeviceContext,
+	type NativeDeviceApiContext,
 	NativeDeviceContextError,
 	openNativeDeviceApi,
 } from "../api/device/context.ts";
@@ -14,9 +14,12 @@ import {
 	SidecarInputError,
 } from "../kernel/sidecar-input.ts";
 import { openSidecarOutput, SidecarOutputError } from "../kernel/sidecar-output.ts";
+import { HOLD_RETRY_MS } from "../outbox/scheduler-rules.ts";
 import { checkLaunch, type LaunchInput, StartupRefusal } from "./preflight.ts";
 import { RestoreStartError, restoreFromBackup } from "./restore-start.ts";
+import { type SendPath, SendPathError } from "./send-path.ts";
 import { HubSessionError } from "./session.ts";
+import { bindSidecarResumes } from "./sidecar-resume.ts";
 import { bindSidecarShutdown } from "./sidecar-stop.ts";
 import { createHubLifecycle, type HubLifecycle, HubLifecycleError } from "./state.ts";
 
@@ -32,6 +35,7 @@ const CODED_ERRORS = [
 	HubSessionError,
 	NativeDeviceContextError,
 	RestoreStartError,
+	SendPathError,
 ] as const;
 const ignore = (): void => {};
 
@@ -141,7 +145,9 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 	}
 
 	const lifecycle = options.lifecycle ?? createHubLifecycle({ clock });
+	const ended = new AbortController();
 	void input.terminal.then(({ code }) => {
+		ended.abort();
 		if (code !== undefined) fail(code);
 	});
 	void output.lost.then(() => {
@@ -150,12 +156,10 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 	for (const signal of ["SIGINT", "SIGTERM"]) events.on(signal, () => cancel.abort());
 	for (const event of ["uncaughtException", "unhandledRejection"])
 		events.on(event, () => fail("UNEXPECTED_ERROR"));
-	// The send scheduler isn't part of this process yet, so nothing reads a resumed frame and
-	// nothing asks the app to stay awake.
 	void bindSidecarShutdown({ input, lifecycle, clock, exit: (code) => void exit(code) });
 
 	let refusal: unknown;
-	async function openDevices(folder: string, binding: string): Promise<NativeDeviceContext> {
+	async function openDevices(folder: string, binding: string): Promise<NativeDeviceApiContext> {
 		// Taken only here: until now the receiver held them all, and it erases them at any stop.
 		const { masterKey, bootstrapSecret, restore } = input.takeInitial();
 		try {
@@ -185,12 +189,41 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 			throw error;
 		}
 	}
+	/**
+	 * Without it the hub still shows, drafts and approves; only the sends wait. So it is tried until
+	 * it works: a new hub has no owner yet, and a clock that was set back has to catch up first.
+	 */
+	async function startSending(context: NativeDeviceApiContext): Promise<void> {
+		const { keepAwake } = output;
+		let told = false;
+		let sending: SendPath | undefined;
+		while (!sending) {
+			try {
+				// Nothing is written while a backup or another maintenance runs.
+				if (lifecycle.state === "ready")
+					sending = context.startSending({ lifecycle, clock, keepAwake, onError: say });
+			} catch (error) {
+				if (stopping()) return;
+				const code = codeOf(error);
+				if (!told && code !== "SEND_PATH_NO_OWNER") {
+					say(code);
+					told = true;
+				}
+			}
+			if (!sending) await clock.after(HOLD_RETRY_MS, ended.signal);
+		}
+		void bindSidecarResumes(input, sending.scheduler).catch(ignore);
+		// The shutdown has closed the gate by now. This ends the requests that would outlast it.
+		void input.terminal.then(() => sending.drain());
+	}
 	try {
 		await input.initialReady;
 		const folder = dataFolder(options.env.DRAFTYAK_DATA_DIR);
 		const binding = nativeBinding(options.entryFolder);
 		const context = await lifecycle.unlock(() => openDevices(folder, binding));
 		await output.ready(context.endpoint);
+		// It ends without sending once the hub stops, or when its clock can't wait.
+		void startSending(context).catch(ignore);
 	} catch (error) {
 		// After a stop the start can't finish; a stop by a fault has already named its code.
 		if (!stopping()) fail(codeOf(refusal ?? error));
