@@ -10,6 +10,7 @@ import type {
 } from "../../src/identity/pending-admin/accounts.ts";
 import type { PendingAdminService } from "../../src/identity/pending-admin/service.ts";
 import type { WorkScope } from "../../src/jobs/database.ts";
+import type { TimerClock } from "../../src/kernel/clock.ts";
 import type { HubSession } from "../../src/lifecycle/session.ts";
 import type { SqlTransaction } from "../../src/store/store.ts";
 import type { TestDevice } from "../authz/native-fixture.ts";
@@ -31,6 +32,7 @@ const { consumeAccountApproval } = await import("../../src/identity/pending-admi
 const { MAX_DEVICE_PENDING_ADMIN } = await import("../../src/identity/pending-admin/records.ts");
 const { createPendingAdminService } = await import("../../src/identity/pending-admin/service.ts");
 const { WorkDatabase } = await import("../../src/jobs/database.ts");
+const { checkWait } = await import("../../src/kernel/clock.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
 const { NativeOutboxProposals, returnRevokedNativeOutboxInTransaction } = await import(
 	"../../src/outbox/propose.ts"
@@ -293,10 +295,15 @@ describe("connecting an account", () => {
 		expectNotConnected(f, id);
 	});
 
-	it.each(["address", "mode", "id"] as const)(
+	it.each(["address", "mode", "id", "status"] as const)(
 		"refuses when the channel saves another %s than the owner saw",
 		async (field) => {
-			const other = { address: OTHER, mode: "full" as const, id: newId() };
+			const other = {
+				address: OTHER,
+				mode: "full" as const,
+				id: newId(),
+				status: "disconnecting" as const,
+			};
 			const { f, id, accept } = await signedIn(({ account, save, database }) => ({
 				complete(scope, context) {
 					const { deviceId } = consumeAccountApproval(context, database.sql(scope), scope);
@@ -549,18 +556,52 @@ describe("disconnecting an account", () => {
 		expect(purge.steps).toEqual([`run ${accountId}`]);
 	});
 
-	it("goes on with purges that were cut short when the hub starts again, one at a time", async () => {
+	it("tries a deletion again after ever longer pauses, and records once that it failed", async () => {
+		const f = await setup();
+		const { disconnect } = channel(f);
+		const pauses: number[] = [];
+		let pause = 0;
+		const clock: TimerClock = {
+			...f.clock,
+			async after(ms) {
+				pause += checkWait(ms);
+			},
+		};
+		const run: AccountDisconnectPort["run"] = async (accountId, signal) => {
+			pauses.push(pause / 1_000);
+			pause = 0;
+			if (pauses.length < 12) throw new ChannelError("GMAIL_PURGE_FAILED");
+			await disconnect.run(accountId, signal);
+		};
+		const service = createPendingAdminService(
+			createNativeApprovalsHandle(f.session, f.key, clock, {
+				disconnect: () => ({ ...disconnect, run }),
+			}),
+		);
+		const accountId = f.createAccount();
+		await approval(f, service, disconnecting(accountId)).accept();
+		const open = () => refusal(() => service.open(f.device.peer, disconnecting(accountId)));
+		await expect.poll(open).toEqual(NOT_FOUND);
+		await service.close();
+		expect(pauses).toEqual([0, 15, 30, 60, 120, 240, 480, 960, 1920, 3600, 3600, 3600]);
+		expect(f.auditLog().split("account.purge_failed")).toHaveLength(2);
+	});
+
+	it("deletes each account by itself, and goes on when the hub starts again", async () => {
 		const f = await setup();
 		const { disconnect, purge } = channel(f);
-		purge.hold.gone = new Promise(() => {});
 		const service = f.create({ disconnect: () => disconnect });
-		const ids = [f.createAccount(), f.createAccount()].sort();
-		const [first] = ids;
-		for (const id of ids) await approval(f, service, disconnecting(id)).accept();
+		const [first, second] = [f.createAccount(), f.createAccount()];
+		const never = new Promise(() => {});
+		purge.hold.gone = never;
+		await approval(f, service, disconnecting(first)).accept();
 		await expect.poll(() => purge.steps).toEqual([`run ${first}`, `gone ${first}`]);
+		purge.hold.run = never;
+		await approval(f, service, disconnecting(second)).accept();
+		await expect.poll(() => purge.steps.slice(2)).toEqual([`run ${second}`]);
 		await service.close();
-		// The first account's record is gone, the second one's purge never had its turn.
-		expect(purge.steps).toEqual([`run ${first}`, `gone ${first}`, `stopped ${first}`]);
+		// The first account's own record is gone by now, the second one's isn't.
+		expect(purge.steps.slice(3).sort()).toEqual([`stopped ${first}`, `stopped ${second}`].sort());
 		await f.retire();
 
 		const key = f.files.key();
@@ -576,8 +617,9 @@ describe("disconnecting an account", () => {
 			createNativeApprovalsHandle(session, key, f.clock, ports),
 		);
 		await expect
-			.poll(() => again.purge.steps)
-			.toEqual(ids.flatMap((id) => [`run ${id}`, `gone ${id}`]));
+			.poll(() => [...again.purge.steps].sort())
+			.toEqual([first, second].flatMap((id) => [`run ${id}`, `gone ${id}`]).sort());
+		// Also in the pause before the first one is tried again.
 		await restarted.close();
 	});
 });
