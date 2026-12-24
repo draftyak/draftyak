@@ -15,6 +15,19 @@ export {
 	type AuditInput,
 } from "./audit/chain.ts";
 export {
+	type AdminOp,
+	type AdminOpHandler,
+	type AdminOpRegistry,
+	type AdminOpResult,
+	type AdminOpRun,
+	type AdminOpRunOptions,
+	type AdminOps,
+	type AdminOpsOptions,
+	type CliAdminOpRequest,
+	createAdminOps,
+	runCliAdminOp,
+} from "./authz/admin-ops.ts";
+export {
 	Authorizer,
 	assertAuthorizerStore,
 	type ConfirmationTarget,
