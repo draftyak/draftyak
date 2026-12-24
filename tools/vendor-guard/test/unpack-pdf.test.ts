@@ -8,15 +8,19 @@ import {
 	ascii85,
 	asciiHex,
 	drawn,
+	gzipOver,
 	noise,
 	pdf,
 	pdfPage,
 	pngRows,
 	reportlab,
 	tar,
+	tarEntry,
+	textPdf,
 	tiffRows,
 	zip,
 	zlibStored,
+	zstdOver,
 } from "./archives.ts";
 import { removeTemp, sample, tempDir, write } from "./helpers.ts";
 
@@ -279,6 +283,23 @@ describe("PDF streams", () => {
 		expect(read(pdfPage("/Filter /FlateDecode", packed, { header: "" }), "scan.bin")).toEqual(
 			inStream,
 		);
+	});
+
+	it("are found in an archive, if it is named a PDF, or a binary file that doesn't start as one", () => {
+		const page = textPdf(MARK);
+		const close = Buffer.alloc(1024);
+		const late = Buffer.concat([Buffer.alloc(512), tarEntry("a.txt", page), close]);
+		const cases: [string, Buffer][] = [
+			["a tar", tar([{ name: "a.txt", data: page }])],
+			["a tar after a zero block", late],
+			["a zip", zip([{ name: "a.txt", data: page, method: 0 }])],
+			["a gzip stream", gzipOver(Buffer.concat([Buffer.alloc(12), Buffer.from(page)]))],
+			["a zstd stream", zstdOver(Buffer.concat([Buffer.alloc(8), Buffer.from(page)]))],
+		];
+		for (const [name, bytes] of cases) expect(read(bytes), name).toEqual(inStream);
+		expect(read(gzipSync(page, { level: 0 }), "scan.bin")).toEqual({ found: [] });
+		const binary = Buffer.concat([late.subarray(0, -1024), tarEntry("b.bin", noise(64)), close]);
+		expect(read(binary, "scan.bin")).toEqual(inStream);
 	});
 
 	it("are read without their checksum, but fail cut off", () => {
