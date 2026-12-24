@@ -34,7 +34,9 @@ The test supplies trusted local inputs: a validated manifest, the SDK definition
 fake upstreams, account mode, instance id and URL secrets. `entry.account` must
 match the explicitly supplied account. Omitted account mode cannot organize.
 `instance` accepts a ULID string or `{id, config?: {}}`; nonempty configuration is
-refused until SDK configuration bootstrap is integrated. Metadata cannot supply
+refused until SDK configuration bootstrap is integrated. A process plugin bound
+with `config` gets those settings in its first frame, as the hub hands them to an
+instance; one bound without it gets no such frame. Metadata cannot supply
 account or instance authority. The reserved lookup metadata key is replaced by
 the trusted in-memory issuer, rather than accepted from caller metadata. The
 manifest and account mode are detached

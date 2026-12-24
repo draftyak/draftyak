@@ -4,7 +4,9 @@ import { existsSync, lstatSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough, Writable } from "node:stream";
+import { HOST_FRAME_TAG } from "@draftyak/protocol/host-channel";
 import * as pluginStdio from "@draftyak/protocol/plugin-stdio";
+import { encodePluginBootstrap } from "@draftyak/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bindProcessPlugin, createProcess } from "../src/process.ts";
 import type { MockHost } from "../src/types.ts";
@@ -47,7 +49,7 @@ afterEach(() => {
 });
 
 /** A controlled child lifecycle tests the real driver; no OS child is spawned here. */
-async function fixture(outcome: TerminationOutcome) {
+async function fixture(outcome: TerminationOutcome, config?: Readonly<Record<string, unknown>>) {
 	const source = realpathSync(mkdtempSync(path.join(temporary, "draftyak-lifecycle-proof-")));
 	owned.add(source);
 	writeFileSync(path.join(source, "entry.mjs"), "export {};\n", { flag: "wx" });
@@ -71,9 +73,12 @@ async function fixture(outcome: TerminationOutcome) {
 		return child as unknown as childProcess.ChildProcess;
 	});
 	const sent = Promise.withResolvers<void>();
+	const written: string[] = [];
 	const input = new Writable({
-		write(_chunk, _encoding, callback) {
-			sent.resolve();
+		write(chunk: Buffer, _encoding, callback) {
+			const line = chunk.toString("utf8");
+			written.push(line);
+			if (!line.startsWith(HOST_FRAME_TAG)) sent.resolve();
 			callback();
 		},
 	});
@@ -119,6 +124,7 @@ async function fixture(outcome: TerminationOutcome) {
 		directory: source,
 		entry: "entry.mjs",
 		files: ["entry.mjs"],
+		...(config === undefined ? {} : { config }),
 	});
 	const adapter = createProcess(plugin, host, { plugin: "lifecycle-fixture", instance: "one" });
 	// The actual MCP client has installed its lifecycle handlers and sent initialization.
@@ -127,8 +133,27 @@ async function fixture(outcome: TerminationOutcome) {
 	expect(childProcess.spawn).toHaveBeenCalledTimes(1);
 	expect(attached).toHaveBeenCalledWith(child);
 	expect(existsSync(stage)).toBe(true);
-	return { adapter, child, stage, request, destroyIo, destroyStdio, unsubscribe, ioExit };
+	return { adapter, child, stage, request, destroyIo, destroyStdio, unsubscribe, ioExit, written };
 }
+
+it.each([
+	{ config: undefined, frames: [] },
+	{ config: {}, frames: [encodePluginBootstrap({ id: "one", config: {} })] },
+	{
+		config: { effort: "high" },
+		frames: [encodePluginBootstrap({ id: "one", config: { effort: "high" } })],
+	},
+])("hands the process the settings $config before anything else", async ({ config, frames }) => {
+	const state = await fixture("false", config);
+	expect(state.written).toEqual([...frames, expect.stringMatching(/^\{.*"method":/)]);
+	const closing = state.adapter.close();
+	state.child.exitCode = 0;
+	state.child.emit("exit", 0, null);
+	state.ioExit.resolve({ code: 0, signal: null });
+	state.child.emit("close", 0, null);
+	await closing;
+	await state.request;
+});
 
 describe.each(["false", "throw", "error"] as const)("unconfirmed %s termination", (outcome) => {
 	it("retains the child and stage until the unchanged deadline, then refuses cleanup", async () => {
