@@ -1,7 +1,8 @@
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
+import { canonicalize } from "@draftyak/protocol/jcs";
 import {
 	bundle,
 	NATIVE_NAME,
@@ -9,13 +10,13 @@ import {
 	NATIVE_VERSION,
 } from "../../../bundle-hub/src/bundle.ts";
 import { HUB_MIGRATION_FILES } from "../../../bundle-hub/src/hub-migrations.ts";
+import { inventoryOf } from "../../../bundle-hub/src/inventory.ts";
 import { canonicalLauncher } from "../../../bundle-hub/src/launcher.ts";
 import { tar, zip } from "../../../fetch-node/test/archives.ts";
 import {
 	finalizeNativeAppReleaseFromBundle,
 	NativeAppReleaseBuilder,
-	nativeAppReleaseBytes,
-	parseNativeAppRelease,
+	type NativeAppReleaseManifest,
 } from "../../../native-app-release/src/index.ts";
 import { type FileRecord, hash } from "../../src/integrity.ts";
 import type { NodeSource } from "../../src/trusted-node.ts";
@@ -23,6 +24,9 @@ import type { NodeSource } from "../../src/trusted-node.ts";
 export const version = "0.1.0";
 export const nodeVersion: string = canonicalLauncher().policy.bundled;
 export const releaseManifest = "release.manifest.json";
+export const releaseSignature = "release.signature";
+export const stageInventory = "inventory.json";
+export const noticeFiles = ["THIRD_PARTY_NOTICES", "bom.cdx.json"] as const;
 
 export interface DesktopTarget extends Pick<NodeSource, "platform" | "arch"> {
 	readonly installer: string;
@@ -74,10 +78,10 @@ const sha512 = (bytes: Uint8Array): string =>
 /** One plugin packed as the hub installs it, with its unscoped id. Undefined leaves a file out. */
 export function pluginArchive(
 	id: PluginId,
-	changes: Readonly<Record<string, string | undefined>> = {},
+	changes: Readonly<Record<string, string | Buffer | undefined>> = {},
 ): Buffer {
 	const manifest = { ...pluginManifest(id), id };
-	const files: Record<string, string | undefined> = {
+	const files: Record<string, string | Buffer | undefined> = {
 		"package.json": JSON.stringify({ name: `@draftyak/${id}`, version: "0.0.0", type: "module" }),
 		"draftyak.plugin.json": JSON.stringify(manifest),
 		"dist/index.mjs": "export {};\n",
@@ -85,8 +89,9 @@ export function pluginArchive(
 	};
 	return gzipSync(
 		tar(
+			// The archive writer copies bytes as well as text.
 			Object.entries(files).flatMap(([name, data]) =>
-				data === undefined ? [] : [{ name: `package/${name}`, data }],
+				data === undefined ? [] : [{ name: `package/${name}`, data: data as string }],
 			),
 		),
 	);
@@ -128,6 +133,8 @@ async function signStage(stage: string): Promise<void> {
 			},
 		};
 	});
+	rmSync(path.join(stage, stageInventory));
+	put(stage, stageInventory, JSON.stringify(inventoryOf(stage)));
 	const builder = new NativeAppReleaseBuilder(stage);
 	try {
 		await finalizeNativeAppReleaseFromBundle(
@@ -141,22 +148,48 @@ async function signStage(stage: string): Promise<void> {
 	}
 }
 
-/** The release manifest for a changed tree. Its signature is stale, which the guard cannot see. */
-export function signedAgain(open: (file: string) => Buffer | undefined): Uint8Array {
-	const release = parseNativeAppRelease(open(releaseManifest) ?? Buffer.alloc(0));
-	return nativeAppReleaseBytes({
-		...release,
-		bundles: release.bundles.map((bundle) => {
-			const bytes = open(bundle.archive);
-			return bytes
-				? { ...bundle, package: { ...bundle.package, integrity: sha512(bytes) } }
-				: bundle;
-		}),
-		files: release.files.flatMap(({ path: file }) => {
-			const bytes = open(file);
-			return bytes ? [{ path: file, sha256: hash(bytes), bytes: bytes.length }] : [];
-		}),
+export const signedData = (files: ReadonlyMap<string, Buffer>): NativeAppReleaseManifest =>
+	JSON.parse(String(files.get(releaseManifest)));
+
+const recordsOf = (files: ReadonlyMap<string, Buffer>, left: readonly string[]): FileRecord[] =>
+	[...files]
+		.filter(([file]) => !left.includes(file))
+		.map(([file, bytes]) => ({ path: file, sha256: hash(bytes), bytes: bytes.length }))
+		.sort((a, b) => (a.path < b.path ? -1 : 1));
+
+interface Signing {
+	/** Changes to the release manifest itself. */
+	readonly change?: object;
+	/** What lies beside the signed tree: the installers, the notices and their SBOM. */
+	readonly beside?: readonly string[];
+	/** False keeps the inventory.json that a case brings. */
+	readonly describe?: boolean;
+}
+
+/**
+ * Describe and sign a changed tree again in the order of a release: inventory.json, then the
+ * release manifest. The signature stays the old one, which the guard cannot see.
+ */
+export function signAgain(
+	files: Map<string, Buffer>,
+	{
+		change = {},
+		beside = [...noticeFiles, ...desktopTargets.map(({ installer }) => installer)],
+		describe = true,
+	}: Signing = {},
+): void {
+	const unsigned = [...beside, releaseManifest, releaseSignature];
+	if (describe) {
+		const rows = recordsOf(files, [...unsigned, stageInventory]);
+		files.set(stageInventory, Buffer.from(JSON.stringify({ schemaVersion: 1, files: rows })));
+	}
+	const release = { ...signedData(files), ...change };
+	const bundles = release.bundles.map((bundle) => {
+		const bytes = files.get(bundle.archive);
+		return bytes ? { ...bundle, package: { ...bundle.package, integrity: sha512(bytes) } } : bundle;
 	});
+	const signed = { ...release, bundles, files: recordsOf(files, unsigned) };
+	files.set(releaseManifest, Buffer.from(canonicalize(signed)));
 }
 
 export interface DesktopStage {
@@ -234,10 +267,11 @@ export async function buildDesktopStage(
 	);
 	await signStage(stage);
 	put(stage, target.installer, "synthetic installer, never executed");
-	put(stage, "THIRD_PARTY_NOTICES", "Component: pkg:generic/example@1.0.0\nMIT\n");
+	const [notices, sbom] = noticeFiles;
+	put(stage, notices, "Component: pkg:generic/example@1.0.0\nMIT\n");
 	put(
 		stage,
-		"bom.cdx.json",
+		sbom,
 		JSON.stringify({
 			bomFormat: "CycloneDX",
 			specVersion: "1.6",

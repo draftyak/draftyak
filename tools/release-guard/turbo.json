@@ -14,7 +14,11 @@
         "$TURBO_ROOT$/tools/vendor-guard/rules/secrets.ts",
         "$TURBO_ROOT$/tools/fetch-node/fetch-node.mjs",
         "$TURBO_ROOT$/tools/fetch-node/test/archives.ts",
-        "$TURBO_ROOT$/apps/cli/src/payload-contract.ts"
+        "$TURBO_ROOT$/apps/cli/src/payload-contract.ts",
+        "$TURBO_ROOT$/apps/hub/src/artifacts/**",
+        "$TURBO_ROOT$/apps/hub/src/installer/native-app-release.ts",
+        "$TURBO_ROOT$/apps/hub/src/kernel/integrity.ts",
+        "$TURBO_ROOT$/apps/hub/src/plugins/installer/**"
       ]
     },
     "test": {

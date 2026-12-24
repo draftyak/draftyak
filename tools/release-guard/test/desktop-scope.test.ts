@@ -1,12 +1,4 @@
-import {
-	cpSync,
-	existsSync,
-	mkdirSync,
-	mkdtempSync,
-	realpathSync,
-	renameSync,
-	rmSync,
-} from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
@@ -23,10 +15,12 @@ import {
 	type DesktopTarget,
 	desktopTargets,
 	nodeVersion,
+	noticeFiles,
 	pluginIds,
 	put,
 	releaseManifest,
-	signedAgain,
+	signAgain,
+	stageInventory,
 	version,
 } from "./helpers/desktop-stage.ts";
 
@@ -91,7 +85,7 @@ function input(f: Fixture) {
 				source: f.source,
 			},
 		],
-		notices: { path: "THIRD_PARTY_NOTICES", sbom: "bom.cdx.json" },
+		notices: { path: noticeFiles[0], sbom: noticeFiles[1] },
 	};
 }
 
@@ -105,12 +99,12 @@ const inspect = (
 const added = (report: release.Result) =>
 	report.findings.filter(({ check }) => !["bundled-node-runtime", ...unfinished].includes(check));
 
-/** Sign a changed stage again, so that a case breaks only its own rule. */
-function resign({ stage }: Fixture): void {
-	const signed = signedAgain((file) =>
-		existsSync(path.join(stage, file)) ? read(stage, file) : undefined,
-	);
-	put(stage, releaseManifest, signed);
+/** Describe and sign a changed stage again, so that a case breaks only its own rule. */
+function resign({ stage }: Fixture, signing?: Parameters<typeof signAgain>[1]): void {
+	const files = new Map(inventory(stage).map(({ path: file }) => [file, read(stage, file)]));
+	signAgain(files, signing);
+	for (const file of [stageInventory, releaseManifest])
+		put(stage, file, files.get(file) ?? Buffer.alloc(0));
 }
 
 function rewrite(f: Fixture, change: (bundle: Record<string, unknown>) => void): void {
@@ -148,9 +142,10 @@ describe("desktop scope", () => {
 		const metadata = JSON.stringify({ name: "@draftyak/sdk", version });
 		put(f.repo, "packages/sdk/package.json", metadata);
 		put(f.stage, "sdk.tgz", gzipSync(tar([{ name: "package/package.json", data: metadata }])));
+		resign(f);
 		const refused = {
 			check: "pilot-surfaces:archives",
-			reason: "only the five signed plugin archives are staged: sdk.tgz",
+			reason: "only the signed plugin archives are staged: sdk.tgz",
 		};
 		expect(added(inspect(f))).toEqual([refused]);
 		const listed = inspect(f, {
@@ -208,7 +203,7 @@ describe("desktop scope", () => {
 		for (const name of [f.target.installer, "cli"])
 			rmSync(path.join(f.stage, name), { recursive: true });
 		put(f.stage, file, content);
-		resign(f);
+		resign(f, { beside: [file, ...noticeFiles] });
 		expect(added(inspect(f))).toEqual([
 			{ check: "installer", reason: `empty or staged file is not an installer: ${file}` },
 		]);
@@ -234,6 +229,7 @@ describe("desktop scope", () => {
 	it("refuses a second Node record, because one manifest covers one target", () => {
 		const f = fixture(linux);
 		put(f.stage, "other/node", read(f.stage, f.node));
+		resign(f);
 		const value = input(f);
 		const nodes = [...value.nodes, ...value.nodes.map((node) => ({ ...node, path: "other/node" }))];
 		expect(added(inspect(f, { ...value, nodes }))).toEqual([
@@ -246,9 +242,9 @@ describe("desktop scope", () => {
 	});
 
 	it.each([
-		["another pilot target", { platform: "linux" }],
-		["a target the pilot does not ship", { arch: "arm64" }],
-	])("refuses a Node record for %s", (_name, change) => {
+		["another pilot target", { platform: "linux" }, "platform"],
+		["a target the pilot does not ship", { arch: "arm64" }, "arch"],
+	])("refuses a Node record for %s", (_name, change, field) => {
 		const f = fixture();
 		const value = input(f);
 		const nodes = value.nodes.map((node) => ({ ...node, source: { ...node.source, ...change } }));
@@ -258,6 +254,36 @@ describe("desktop scope", () => {
 				reason: `installer does not match one supported Node target: ${windows.installer}`,
 			},
 			{ check: "staged-bundle", reason: "staged bundle target differs from the Node record" },
+			{
+				check: "pilot-surfaces:release",
+				reason: `signed ${field} differs from the judged release: ${releaseManifest}`,
+			},
+		]);
+	});
+
+	it.each([
+		["version", { version: "0.2.0" }],
+		["platform", { platform: "darwin" }],
+		["arch", { arch: "arm64" }],
+	])("compares the signed %s with the release it judges", (field, change) => {
+		const f = fixture();
+		resign(f, { change });
+		expect(added(inspect(f))).toEqual([
+			{
+				check: "pilot-surfaces:release",
+				reason: `signed ${field} differs from the judged release: ${releaseManifest}`,
+			},
+		]);
+	});
+
+	it("refuses a staged file that the signed release does not list", () => {
+		const f = fixture();
+		put(f.stage, "hub/extra.mjs", "export {};\n");
+		expect(added(inspect(f))).toEqual([
+			{
+				check: "pilot-surfaces:release",
+				reason: "file is not in the signed release: hub/extra.mjs",
+			},
 		]);
 	});
 
@@ -265,6 +291,10 @@ describe("desktop scope", () => {
 		const f = fixture();
 		const { notices: _notices, ...value } = input(f);
 		expect(added(inspect(f, value))).toEqual([
+			...noticeFiles.map((file) => ({
+				check: "pilot-surfaces:release",
+				reason: `file is not in the signed release: ${file}`,
+			})),
 			{ check: "notices", reason: "required release input missing: notices" },
 		]);
 	});
@@ -296,6 +326,7 @@ describe("desktop scope", () => {
 		});
 		expect(added(inspect(moved)).map(({ check }) => check)).toEqual([
 			"staged-bundle",
+			"pilot-surfaces:native",
 			"pilot-surfaces:native",
 			"pilot-surfaces:native",
 		]);
@@ -348,6 +379,7 @@ describe("desktop scope", () => {
 	it("reports a postponed surface instead of crediting the check", () => {
 		const f = fixture();
 		put(f.stage, "hub/plugins/channel-hello/index.mjs", "export {};\n");
+		resign(f);
 		const report = inspect(f);
 		expect(report.checks).not.toContain("pilot-surfaces");
 		expect(added(report)).toEqual([

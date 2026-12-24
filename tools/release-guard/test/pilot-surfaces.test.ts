@@ -1,25 +1,27 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { canonicalize } from "@draftyak/protocol/jcs";
 import { validateManifest } from "@draftyak/protocol/manifest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-	type NativeAppReleasePackage,
-	nativeAppReleaseBytes,
-	parseNativeAppRelease,
-} from "../../native-app-release/src/index.ts";
-import { pilotPlugins, pilotSurfaces } from "../src/checks/pilot-surfaces.ts";
+import { pilotPlugins, pilotSurfaces, registryMigrations } from "../src/checks/pilot-surfaces.ts";
 import type { Finding } from "../src/guard.ts";
 import { hash, inventory, read } from "../src/integrity.ts";
 import {
 	buildDesktopStage,
 	type DesktopTarget,
 	desktopTargets,
+	noticeFiles,
 	pluginArchive,
 	pluginIds,
 	pluginManifest,
 	releaseManifest,
-	signedAgain,
+	releaseSignature,
+	signAgain,
+	signedData,
+	stageInventory,
+	version,
 } from "./helpers/desktop-stage.ts";
 
 const base = realpathSync.native(mkdtempSync(path.join(tmpdir(), "draftyak-pilot-surfaces-")));
@@ -34,15 +36,11 @@ beforeAll(async () => {
 });
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
-/**
- * Inspect one accepted tree after replacing files, or deleting those set to undefined. The tree
- * is signed again unless the case brings its own release manifest, so it breaks only its own rule.
- */
-function inspect(
-	changes: Readonly<Record<string, unknown>> = {},
+/** An accepted tree after replacing files, or deleting those set to undefined. */
+function changedTree(
+	changes: Readonly<Record<string, unknown>>,
 	target: DesktopTarget = desktopTargets[0],
-	unreadable = "",
-): Finding[] {
+): Map<string, Buffer> {
 	const files = new Map(trees.get(target));
 	for (const [file, content] of Object.entries(changes)) {
 		if (content === undefined) files.delete(file);
@@ -50,8 +48,15 @@ function inspect(
 		else
 			files.set(file, Buffer.from(typeof content === "string" ? content : JSON.stringify(content)));
 	}
-	if (!Object.hasOwn(changes, releaseManifest))
-		files.set(releaseManifest, Buffer.from(signedAgain((file) => files.get(file))));
+	return files;
+}
+
+function judge(
+	files: ReadonlyMap<string, Buffer>,
+	target: DesktopTarget = desktopTargets[0],
+	unreadable = "",
+): Finding[] {
+	const { platform, arch, installer } = target;
 	return pilotSurfaces(
 		[...files].map(([file, bytes]) => ({ path: file, sha256: hash(bytes), bytes: bytes.length })),
 		(file) => {
@@ -59,7 +64,27 @@ function inspect(
 			if (!bytes || file === unreadable) throw new Error(`cannot open C:/private/${file}`);
 			return bytes;
 		},
+		{
+			version,
+			node: { path: platform === "win" ? "node.exe" : "node", source: { platform, arch } },
+			installers: [installer],
+			notices: noticeFiles,
+		},
 	);
+}
+
+/**
+ * Judge a changed tree. It is described and signed again unless the case brings its own release
+ * manifest, so it breaks only its own rule.
+ */
+function inspect(
+	changes: Readonly<Record<string, unknown>> = {},
+	target?: DesktopTarget,
+	unreadable?: string,
+): Finding[] {
+	const files = changedTree(changes, target);
+	if (!Object.hasOwn(changes, releaseManifest)) signAgain(files);
+	return judge(files, target, unreadable);
 }
 
 const refusal = (surface: string, file: string, reason = ""): Finding[] => [
@@ -92,22 +117,15 @@ describe("accepted desktop stages", () => {
 	});
 
 	it.each(["bundles", "hub/plugins"])("accepts the signed archives under %s", (folder) => {
-		const release = parseNativeAppRelease(signedManifest());
-		const moved = (file: string) => file.replace(/^plugins\//, `${folder}/`);
-		const changes: Record<string, unknown> = {
-			[releaseManifest]: nativeAppReleaseBytes({
-				...release,
-				bundles: release.bundles.map((bundle) => ({ ...bundle, archive: moved(bundle.archive) })),
-				files: release.files
-					.map((file) => ({ ...file, path: moved(file.path) }))
-					.sort((a, b) => (a.path < b.path ? -1 : 1)),
-			}),
-		};
-		for (const { archive } of release.bundles) {
-			changes[archive] = undefined;
-			changes[moved(archive)] = trees.get(windows)?.get(archive);
-		}
-		expect(inspect(changes)).toEqual([]);
+		const files = changedTree({});
+		const bundles = signedData(files).bundles.map((bundle) => {
+			const archive = bundle.archive.replace(/^plugins\//, `${folder}/`);
+			files.set(archive, files.get(bundle.archive) ?? Buffer.alloc(0));
+			files.delete(bundle.archive);
+			return { ...bundle, archive };
+		});
+		signAgain(files, { change: { bundles } });
+		expect(judge(files)).toEqual([]);
 	});
 
 	it("keeps ordinary files whose names only resemble a postponed surface", () => {
@@ -175,6 +193,10 @@ describe("postponed files", () => {
 		["updater", "draftyak.AppImage.tar.gz"],
 		["updater", "draftyak.nsis.zip"],
 		["updater", "draftyak.msi.zip"],
+		["native", "hub/lib/helper.dll"],
+		["native", "hub/lib/HELPER.DYLIB"],
+		["native", "hub/lib/helper.so"],
+		["native", "hub/lib/helper.so.1.2"],
 	])("refuses %s in %s", (surface, file) => {
 		const findings = inspect({ [file]: "inert" });
 		expect(findings).toEqual(refusal(surface, file));
@@ -205,15 +227,41 @@ describe("postponed files", () => {
 		"hub/assets.rar",
 	])("refuses the archive %s", (file) => {
 		expect(inspect({ [file]: "inert" })).toEqual(
-			refusal("archives", file, "only the five signed plugin archives are staged"),
+			refusal("archives", file, "only the signed plugin archives are staged"),
 		);
 	});
 
 	it.each([
 		["python", "dist/example.py", "inert", "Python runtimes, wheels and bytecode are postponed"],
 		["ical", "node_modules/renamed/package.json", '{"name":"ical.js"}', "ical.js is postponed"],
-		["archives", "dist/nested.tgz", "inert", "only the five signed plugin archives are staged"],
+		["archives", "dist/nested.tgz", "inert", "only the signed plugin archives are staged"],
 		["native", "dist/addon.node", "inert", "native build other than the selected one"],
+		["native", "dist/addon.node", "MZ", "native build other than the selected one"],
+		["native", "dist/addon.node.1", "inert", "native build other than the selected one"],
+		["native", "dist/helper.dll", "MZ", "shared libraries are not released"],
+		["native", "dist/helper.dylib", "inert", "shared libraries are not released"],
+		["native", "dist/helper.so", "inert", "shared libraries are not released"],
+		["native", "dist/helper.so.1", "inert", "shared libraries are not released"],
+		["programs", "setup.exe", "inert", "a plugin archive holds no programs"],
+		["programs", "node.exe", "inert", "a plugin archive holds no programs"],
+		["programs", "bin/node", "inert", "a plugin archive holds no programs"],
+		["programs", "bin/draftyak-node-linux", "inert", "a plugin archive holds no programs"],
+		["programs", "DraftYak.DMG", "inert", "a plugin archive holds no programs"],
+		["programs", "draftyak.deb", "inert", "a plugin archive holds no programs"],
+		["programs", "dist/windows", "MZ and more", "a plugin archive holds no programs"],
+		["programs", "dist/linux", "\x7fELF and more", "a plugin archive holds no programs"],
+		[
+			"programs",
+			"dist/macos",
+			Buffer.from("cffaedfe0c000001", "hex"),
+			"a plugin archive holds no programs",
+		],
+		[
+			"programs",
+			"dist/universal",
+			Buffer.from("cafebabe00000002", "hex"),
+			"a plugin archive holds no programs",
+		],
 		[
 			"plugins",
 			"nested/draftyak.plugin.json",
@@ -230,23 +278,174 @@ describe("postponed files", () => {
 
 describe("signed release", () => {
 	/** The release manifest with a changed pin for the Gmail archive. */
-	const pinned = (change: Partial<NativeAppReleasePackage>): Uint8Array => {
-		const release = parseNativeAppRelease(signedManifest());
-		return nativeAppReleaseBytes({
-			...release,
-			bundles: release.bundles.map((bundle) =>
-				bundle.id === "channel-gmail"
-					? { ...bundle, package: { ...bundle.package, ...change } }
-					: bundle,
-			),
-		});
+	const pinned = (change: Readonly<Record<string, string>>): Buffer => {
+		const release = signedData(changedTree({}));
+		const bundles = release.bundles.map((bundle) =>
+			bundle.id === "channel-gmail"
+				? { ...bundle, package: { ...bundle.package, ...change } }
+				: bundle,
+		);
+		return Buffer.from(canonicalize({ ...release, bundles }));
 	};
+
+	it.each([
+		["version", { version: "0.1.1" }],
+		["platform", { platform: "linux" }],
+		["arch", { arch: "arm64" }],
+		["executable", { executable: "draftyak.mjs" }],
+	])("refuses a release signed for another %s", (field, change) => {
+		const files = changedTree({});
+		signAgain(files, { change });
+		expect(judge(files)).toEqual(
+			refusal("release", releaseManifest, `signed ${field} differs from the judged release`),
+		);
+	});
+
+	it.each([
+		"README.txt",
+		"hub/extra.mjs",
+		"native/lib/extra.js",
+		"other/THIRD_PARTY_NOTICES",
+		`other/${desktopTargets[0].installer}`,
+		"release.signature.bak",
+	])("refuses the staged file %s that the release does not list", (file) => {
+		expect(inspect({ [file]: "inert", [releaseManifest]: signedManifest() })).toEqual(
+			refusal("release", file, "file is not in the signed release"),
+		);
+	});
+
+	it("needs an inventory that the release lists", () => {
+		const files = changedTree({});
+		signAgain(files, { beside: [windows.installer, ...noticeFiles, stageInventory] });
+		expect(judge(files)).toEqual(
+			refusal("release", stageInventory, "file is not in the signed release"),
+		);
+	});
+
+	it("refuses a release that lists its own installer", () => {
+		const files = changedTree({});
+		signAgain(files, { beside: noticeFiles });
+		expect(judge(files)).toEqual(
+			refusal("release", windows.installer, "the signed release lists its own installer"),
+		);
+	});
+
+	it("lets the release list the notices, because an installer may carry them", () => {
+		const files = changedTree({});
+		signAgain(files, { beside: [windows.installer] });
+		expect(judge(files)).toEqual([]);
+	});
+
+	describe("inventory", () => {
+		type Row = { path: string; sha256: string; bytes: number };
+		/** Judge a tree whose inventory the case writes, signed as it is. */
+		const described = (content: string | undefined): Finding[] => {
+			const files = changedTree({ [stageInventory]: content });
+			signAgain(files, { describe: false });
+			return judge(files);
+		};
+		const rows = (): Row[] =>
+			JSON.parse(String(trees.get(windows)?.get(stageInventory))).files as Row[];
+		const inventoryOf = (files: readonly Row[]) => JSON.stringify({ schemaVersion: 1, files });
+
+		it.each([
+			["missing", () => undefined],
+			["broken", () => "{"],
+			["of another format", () => JSON.stringify({ schemaVersion: 2, files: rows() })],
+			[
+				"with empty folders, which no installer carries",
+				() => JSON.stringify({ schemaVersion: 1, files: rows(), emptyDirectories: ["hub/empty"] }),
+			],
+			["with a repeated name", () => inventoryOf(rows()).replace("{", '{"schemaVersion":1,')],
+			["with unsorted rows", () => inventoryOf(rows().reverse())],
+		])("refuses an inventory %s", (_name, content) => {
+			expect(described(content())).toEqual(
+				refusal("release", stageInventory, "inventory is missing or unreadable"),
+			);
+		});
+
+		it.each([
+			["leaves out", (files: Row[]) => files.filter((row) => row.path !== "hub/hub.mjs")],
+			[
+				"has an old digest for",
+				(files: Row[]) =>
+					files.map((row) =>
+						row.path === "hub/hub.mjs" ? { ...row, sha256: hash(Buffer.alloc(0)) } : row,
+					),
+			],
+			[
+				"has an old size for",
+				(files: Row[]) =>
+					files.map((row) => (row.path === "hub/hub.mjs" ? { ...row, bytes: 1 } : row)),
+			],
+		])("refuses an inventory that %s a signed file", (_name, change) => {
+			expect(described(inventoryOf(change(rows())))).toEqual(
+				refusal("release", "hub/hub.mjs", "inventory does not describe the signed file"),
+			);
+		});
+
+		it("refuses an inventory that describes a file the release leaves out", () => {
+			const added = { path: releaseManifest, sha256: hash(Buffer.alloc(0)), bytes: 0 };
+			const files = [...rows(), added].sort((a, b) => (a.path < b.path ? -1 : 1));
+			expect(described(inventoryOf(files))).toEqual(
+				refusal("release", releaseManifest, "inventory describes an unsigned file"),
+			);
+		});
+	});
+
+	describe("with candidates", () => {
+		/** Sign the tree in the hub's second format, with a newer Gmail archive as a candidate. */
+		const second = (candidate: Buffer, packageVersion = "0.0.1"): Finding[] => {
+			const archive = "candidates/channel-gmail.tgz";
+			const files = changedTree({ [archive]: candidate });
+			const expectedSurfaceDigest = "0".repeat(64);
+			const { bundles } = signedData(files);
+			const change = {
+				v: 2,
+				bundles: bundles.map((bundle) => ({ ...bundle, expectedSurfaceDigest })),
+				candidates: bundles.slice(0, 1).map((bundle) => ({
+					...bundle,
+					archive,
+					expectedSurfaceDigest,
+					package: {
+						...bundle.package,
+						version: packageVersion,
+						integrity: `sha512-${createHash("sha512").update(candidate).digest("base64")}`,
+					},
+				})),
+			};
+			signAgain(files, { change });
+			return judge(files);
+		};
+		const newer = (changes: Readonly<Record<string, string>> = {}): Buffer =>
+			pluginArchive("channel-gmail", {
+				"package.json": JSON.stringify({ name: "@draftyak/channel-gmail", version: "0.0.1" }),
+				"draftyak.plugin.json": JSON.stringify({ ...manifest, version: "0.0.1" }),
+				...changes,
+			});
+
+		it("accepts a candidate that meets the same rules", () => {
+			expect(second(newer())).toEqual([]);
+		});
+
+		it("judges the files packed in a candidate", () => {
+			expect(second(newer({ "setup.exe": "inert" }))).toEqual(
+				refusal("programs", "candidates/channel-gmail.tgz/package/setup.exe"),
+			);
+		});
+
+		it("refuses a candidate with the version already selected", () => {
+			expect(second(pluginArchive("channel-gmail"), "0.0.0")).toContainEqual(
+				refusal("release", releaseManifest, "release manifest is missing or unreadable")[0],
+			);
+		});
+	});
 
 	it.each([
 		["a changed archive", gmailArchive, pluginArchive("channel-gmail", { "README.md": "new" })],
 		["a missing archive", gmailArchive, undefined],
 		["a changed hub", "hub/hub.mjs", "export default 1;\n"],
-		["a missing library", "native/lib/index.js", undefined],
+		["a missing library", "native/lib/util.js", undefined],
 	])("refuses %s", (_name, file, content) => {
 		expect(inspect({ [file]: content, [releaseManifest]: signedManifest() })).toEqual(
 			refusal("release", file, "file is missing or differs from the signed release"),
@@ -263,11 +462,7 @@ describe("signed release", () => {
 			...[...pluginIds]
 				.sort()
 				.flatMap((id) =>
-					refusal(
-						"archives",
-						`plugins/${id}.tgz`,
-						"only the five signed plugin archives are staged",
-					),
+					refusal("archives", `plugins/${id}.tgz`, "only the signed plugin archives are staged"),
 				),
 		]);
 	});
@@ -276,8 +471,8 @@ describe("signed release", () => {
 		["missing", undefined],
 		["short", Buffer.alloc(63)],
 	])("requires a signature: %s", (_name, content) => {
-		expect(inspect({ "release.signature": content })).toEqual(
-			refusal("release", "release.signature", "release signature is missing or not 64 bytes"),
+		expect(inspect({ [releaseSignature]: content })).toEqual(
+			refusal("release", releaseSignature, "release signature is missing or not 64 bytes"),
 		);
 	});
 
@@ -341,13 +536,18 @@ describe("bundled plugins", () => {
 		).toEqual(refusal("plugins", `${folder}/draftyak.plugin.json`, "bundled plugin is missing"));
 	});
 
+	it("knows the hub's own registry migrations", () => {
+		const folder = "plugins/registry/migrations";
+		const files = readdirSync(path.resolve(import.meta.dirname, "../../../apps/hub/src", folder));
+		expect(files.sort().map((file) => `hub/${folder}/${file}`)).toEqual(registryMigrations);
+	});
+
 	it.each([
 		["hub/plugins/channel-hello/draftyak.plugin.json", "hub/plugins/channel-hello"],
 		["hub/plugins/tool-hello/dist/index.mjs", "hub/plugins/tool-hello"],
 		["hub/plugins/constructor/index.mjs", "hub/plugins/constructor"],
-		["hub/plugins/Channel-Gmail/index.mjs", "hub/plugins/Channel-Gmail"],
-		["hub/Plugins/channel-gmail/index.mjs", "hub/Plugins/channel-gmail"],
 		["hub/plugins/registry/index.mjs", "hub/plugins/registry"],
+		["hub/plugins/registry/migrations/9999_added.sql", "hub/plugins/registry"],
 		["hub/plugins/index.mjs", "hub/plugins/index.mjs"],
 	])("refuses %s beside the five", (file, reported) => {
 		expect(inspect({ [file]: "inert" })).toEqual(
@@ -355,11 +555,34 @@ describe("bundled plugins", () => {
 		);
 	});
 
+	// No signed release can list two paths that differ only in case.
+	it.each([
+		[
+			"hub/plugins/Channel-Gmail/index.mjs",
+			"hub/plugins/Channel-Gmail",
+			"only the five bundled plugins are staged",
+		],
+		[
+			"hub/Plugins/channel-gmail/index.mjs",
+			"hub/Plugins/channel-gmail",
+			"only the five bundled plugins are staged",
+		],
+		[
+			"hub/plugins/channel-gmail/DraftYak.Plugin.json",
+			"hub/plugins/channel-gmail/DraftYak.Plugin.json",
+			"plugin metadata belongs to no bundled plugin",
+		],
+	])("refuses %s, which differs from a bundled plugin only in case", (file, reported, reason) => {
+		expect(inspect({ [file]: "inert", [releaseManifest]: signedManifest() })).toEqual([
+			...refusal("release", file, "file is not in the signed release"),
+			...refusal("plugins", reported, reason),
+		]);
+	});
+
 	it.each([
 		"draftyak.plugin.json",
 		"cli/draftyak.plugin.json",
 		"hub/plugins/channel-gmail/nested/draftyak.plugin.json",
-		"hub/plugins/channel-gmail/DraftYak.Plugin.json",
 		"hub/plugins/channel-gmail/draftyak.plugin.yaml",
 	])("refuses plugin metadata at %s", (file) => {
 		expect(inspect({ [file]: pluginManifest("channel-gmail") })).toEqual(
@@ -542,7 +765,66 @@ describe.each([
 });
 
 describe("native builds", () => {
+	const native = {
+		name: "better-sqlite3-multiple-ciphers",
+		version: "13.0.3",
+		main: "lib/index.js",
+	};
+	const selected = "native/prebuilds/win32-x64.node";
+	const missing = "the target's native build is missing or empty";
+	const entry = "native entry file is missing or empty";
+	const metadata = "native package metadata is unreadable or names another package";
+	const recipe = "native package is not built for N-API 10";
+
 	it.each([
+		["an empty native build", selected, "", missing],
+		["an empty native entry", "native/lib/index.js", "", entry],
+		["no native entry", "native/lib/index.js", undefined, entry],
+		["no native package.json", "native/package.json", undefined, metadata],
+		["another native package", "native/package.json", { ...native, name: "other" }, metadata],
+		["another native version", "native/package.json", { ...native, version: "13.0.2" }, metadata],
+		["another native entry", "native/package.json", { ...native, main: "index.js" }, metadata],
+		[
+			"an install script",
+			"native/package.json",
+			{ ...native, scripts: { install: "node-gyp rebuild" } },
+			"native package runs an install script",
+		],
+		["another N-API version", "native/binding.gyp", "NAPI_VERSION=9", recipe],
+		["no build recipe", "native/binding.gyp", undefined, recipe],
+	])("refuses %s in the staged tree", (_name, file, content, reason) => {
+		expect(inspect({ [file]: content })).toEqual(refusal("native", file, reason));
+	});
+
+	it.each([
+		["no native package", () => undefined, 2],
+		["another native package", (row: object) => ({ ...row, version: "13.0.2" }), 1],
+		["another integrity", (row: object) => ({ ...row, integrity: "sha512-short" }), 1],
+		["an unknown field", (row: object) => ({ ...row, added: true }), 1],
+	])("refuses a bundle.json that declares %s", (_name, change, count) => {
+		const bundle = JSON.parse(String(trees.get(windows)?.get("bundle.json")));
+		const findings = inspect({ "bundle.json": { ...bundle, native: change(bundle.native) } });
+		expect(findings).toHaveLength(count);
+		expect(findings[0]).toEqual(
+			refusal("native", "bundle.json", "native package is not the reviewed one")[0],
+		);
+	});
+
+	it.each([
+		["no build", {}],
+		["another target", { "linux-x64": "native/prebuilds/linux-x64.node" }],
+		["another file", { "win32-x64": "native/prebuilds/linux-x64.node" }],
+		["a second build", { "win32-x64": selected, "linux-x64": "native/prebuilds/linux-x64.node" }],
+	])("refuses a bundle.json that binds %s", (_name, bindings) => {
+		const bundle = JSON.parse(String(trees.get(windows)?.get("bundle.json")));
+		const native = { ...bundle.native, bindings };
+		expect(inspect({ "bundle.json": { ...bundle, native } })).toEqual(
+			refusal("native", "bundle.json", "native binding is not the selected target's"),
+		);
+	});
+
+	it.each([
+		"native/prebuilds/README.md",
 		"native/prebuilds/linux-x64.node",
 		"native/prebuilds/win32-arm64.node",
 		"hub/native/win32-x64.node",
@@ -557,9 +839,7 @@ describe("native builds", () => {
 	it.each(desktopTargets)("requires the $platform-$arch build itself", (target) => {
 		const platform = target.platform === "win" ? "win32" : target.platform;
 		const file = `native/prebuilds/${platform}-${target.arch}.node`;
-		expect(inspect({ [file]: undefined }, target)).toEqual(
-			refusal("native", file, "the target's native build is missing"),
-		);
+		expect(inspect({ [file]: undefined }, target)).toEqual(refusal("native", file, missing));
 	});
 
 	it.each([
