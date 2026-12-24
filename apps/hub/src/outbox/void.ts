@@ -4,9 +4,11 @@ import type { SqlTransaction } from "../store/store.ts";
 import {
 	abortNativeOutboxScope,
 	assertNativeOutboxScope,
+	isNativeOutboxItemDamaged,
 	NATIVE_OUTBOX_VOID_REASONS,
 	type NativeOutboxVoidReason,
 	voidNativeOutboxTarget,
+	writeNativeOutboxTarget,
 } from "./propose.ts";
 import { ProposalError, refuseProposal as refused } from "./propose-errors.ts";
 import {
@@ -24,6 +26,11 @@ export interface OutboxVoidPage {
 	readonly voided: number;
 	/** More open items are left: call again, in the same write or in another one. */
 	readonly more: boolean;
+}
+export interface OutboxStop {
+	readonly voided: number;
+	/** Open items that stay as they are, because their own data is damaged. Nothing can send them. */
+	readonly damaged: number;
 }
 
 // These columns only find candidates. The target authenticates each item before it changes one.
@@ -84,7 +91,7 @@ export function voidNativeOutboxItem(
 /**
  * Stops the open items that the selector finds, at most one page of them in each call. One damaged
  * item refuses its whole page: then stop the ids of readNativeOutboxOpenPage one by one, each in its
- * own write, so that it can't protect the others.
+ * own write, so that it can't protect the others. stopNativeOutboxItems does all of that.
  */
 export function voidNativeOutboxItems(
 	target: unknown,
@@ -115,5 +122,52 @@ export function readNativeOutboxOpenPage(
 		return readOutboxCandidatePage(target, after, condition, [value]);
 	} catch {
 		throw new ProposalError();
+	}
+}
+/**
+ * Stops every open item that the selector finds, page by page in writes of its own, and one by one
+ * once a page was refused. A damaged item can't protect the others and is only counted. Any other
+ * refusal is thrown on, with what was stopped before it; the next call goes on from there.
+ */
+export function stopNativeOutboxItems(
+	target: unknown,
+	selector: OutboxVoidSelector,
+	reason: NativeOutboxVoidReason,
+): OutboxStop {
+	let voided = 0,
+		damaged = 0;
+	try {
+		for (let more = true; more; ) {
+			const page = writeNativeOutboxTarget(target, (tx, scope) =>
+				voidNativeOutboxItems(target, tx, scope, selector, reason),
+			);
+			voided += page.voided;
+			more = page.more;
+		}
+		return Object.freeze({ voided, damaged });
+	} catch {
+		// Each item that is still open now says for itself what is wrong.
+	}
+	for (let after: string | null = null; ; ) {
+		const { ids, nextCursor } = readNativeOutboxOpenPage(target, selector, after);
+		for (const outboxId of ids)
+			try {
+				if (
+					writeNativeOutboxTarget(target, (tx, scope) =>
+						voidNativeOutboxItem(target, tx, scope, outboxId, reason),
+					)
+				)
+					voided++;
+			} catch (error) {
+				if (
+					!writeNativeOutboxTarget(target, (tx, scope) =>
+						isNativeOutboxItemDamaged(target, tx, scope, outboxId),
+					)
+				)
+					throw error;
+				damaged++;
+			}
+		if (nextCursor === null) return Object.freeze({ voided, damaged });
+		after = nextCursor;
 	}
 }

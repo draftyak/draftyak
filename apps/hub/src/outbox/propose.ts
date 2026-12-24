@@ -241,6 +241,7 @@ const workSql = WorkDatabase.prototype.sql;
 const workAbort = WorkDatabase.prototype.abort;
 const appendEvent = EventLog.prototype.append;
 const endApprovals = ApprovalRows.prototype.end;
+const assertApprovalsIntact = ApprovalRows.prototype.assertIntact;
 const ROW = `SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))=26 THEN id ELSE NULL END AS id,
  CASE WHEN typeof(user_id)='text' AND length(CAST(user_id AS BLOB))=26 THEN user_id ELSE NULL END AS user_id,
  CASE WHEN typeof(account_id)='text' AND length(CAST(account_id AS BLOB))=26 THEN account_id ELSE NULL END AS account_id,
@@ -479,13 +480,14 @@ export class NativeOutboxProposals {
 	readonly #database: WorkDatabase;
 	readonly #events: EventLog;
 	readonly #accounts: NativeAccounts;
-	/** All that the target can do to approvals: end them. It never reads, adds or spends one here. */
+	/** All that the target can do to approvals: end them. It never adds, spends or hands one out. */
 	readonly #endApprovals: (
 		tx: SqlTransaction,
 		outboxId: string,
 		at: number,
 		reason: StateReason,
 	) => void;
+	readonly #assertApprovalsIntact: (tx: SqlTransaction, outboxId: string) => void;
 	readonly #owner: object;
 	readonly #settings: Required<NativeOutboxSettings>;
 	readonly #providers: NativeProposalProviders;
@@ -579,6 +581,7 @@ export class NativeOutboxProposals {
 		this.#accounts = new NativeAccounts(this.#database, this.#events, audit, () => this.#now());
 		const approvals = new ApprovalRows(store, audit, masterKey);
 		this.#endApprovals = (...ending) => endApprovals.apply(approvals, ending);
+		this.#assertApprovalsIntact = (...item) => assertApprovalsIntact.apply(approvals, item);
 		owners.set(this, store);
 	}
 	assertActive(): void {
@@ -1169,6 +1172,31 @@ export class NativeOutboxProposals {
 			if (!open.includes(loaded.record.state)) return false;
 			this.#end(scope, loaded, "outbox.voided", reason, this.#now());
 			return true;
+		});
+	}
+	/**
+	 * Whether the item's own row, unused approvals or draft are damaged. Nothing can stop such an item
+	 * then, but nothing can send it either: a claim and an approval check the same data.
+	 */
+	isDamaged(tx: SqlTransaction, scope: WorkScope, outboxId: string): boolean {
+		return this.#mutate(scope, (actualTx) => {
+			if (actualTx !== tx) refused();
+			const known = id(outboxId);
+			try {
+				const { record: item } = this.#authenticatedLoad(tx, known) ?? refused();
+				this.#assertApprovalsIntact(tx, item.id);
+				// The claim has used up the lock of a waiting retry.
+				if (item.state !== "RETRY_WAIT")
+					freeze.proofInTransaction.call(this.#freeze, tx, item.binding, item.id);
+				else if (
+					revision.currentInTransaction.call(this.#revisions, tx, item.binding).lockId !==
+					item.lockId
+				)
+					refused();
+				return false;
+			} catch {
+				return true;
+			}
 		});
 	}
 	#supersede(scope: WorkScope, draftId: string): void {
@@ -1776,6 +1804,7 @@ const original = Object.freeze({
 	claim: NativeOutboxProposals.prototype.claim,
 	assertClaimed: NativeOutboxProposals.prototype.assertClaimed,
 	voidItem: NativeOutboxProposals.prototype.voidItem,
+	isDamaged: NativeOutboxProposals.prototype.isDamaged,
 	settle: NativeOutboxProposals.prototype.settle,
 	expireMissed: NativeOutboxProposals.prototype.expireMissed,
 	expirePending: NativeOutboxProposals.prototype.expirePending,
@@ -1876,6 +1905,15 @@ export function voidNativeOutboxTarget(
 	reason: StateReason,
 ): boolean {
 	return original.voidItem.call(actual(target), tx, scope, outboxId, reason);
+}
+/** Tells an item that can't be stopped because of its own damaged data from a hub that can't write. */
+export function isNativeOutboxItemDamaged(
+	target: unknown,
+	tx: SqlTransaction,
+	scope: WorkScope,
+	outboxId: string,
+): boolean {
+	return original.isDamaged.call(actual(target), tx, scope, outboxId);
 }
 /** The identifier conveys no outcome: the target reads the attempt itself. */
 export function settleNativeOutboxTarget(
