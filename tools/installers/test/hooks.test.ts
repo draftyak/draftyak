@@ -1,7 +1,19 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import {
+	closeSync,
+	constants,
+	existsSync,
+	lstatSync,
+	mkdtempSync,
+	openSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+} from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { RESOURCE_FOLDER } from "../src/overlay.ts";
 import { hostTarget } from "../src/targets.ts";
@@ -101,11 +113,14 @@ describe("the Windows installer hook", () => {
 	it("finds an earlier install in the registry when the chosen folder has none", () => {
 		expectInOrder(macro("DRAFTYAK_FIND_INSTALLED"), [
 			'ReadRegStr $R2 SHCTX "$' + '{MANUPRODUCTKEY}" ""\n',
-			'ReadRegStr $R3 SHCTX "$' + '{UNINSTKEY}" "MainBinaryName"\n',
-			'{If} $R2 == ""',
-			'{OrIf} $R3 == ""',
+			'{If} $R2 == ""\n',
 			"StrCpy $R2 $INSTDIR\n",
+			// The folder counts even when the program's name is not there.
+			"{EndIf}\n",
+			'ReadRegStr $R3 SHCTX "$' + '{UNINSTKEY}" "MainBinaryName"\n',
+			'{If} $R3 == ""\n',
 			'StrCpy $R3 "$' + '{MAINBINARYNAME}.exe"\n',
+			"{EndIf}\n",
 			'StrCpy $R3 "$R2\\$R3"\n',
 			'StrCpy $R0 "$INSTDIR\\$' + '{MAINBINARYNAME}.exe"\n',
 			"{IfNot} $" + '{FileExists} "$R0"',
@@ -169,13 +184,47 @@ describe("the Windows installer hook", () => {
 	it("keeps the earlier install for that check, and an uninstall looks at its own files only", () => {
 		const [, after] = macro("NSIS_HOOK_PREINSTALL").split('StrCpy $R3 "$R2\\$R3"\n');
 		expect(after).toContain("--shutdown-hub");
-		expect(after).not.toMatch(/(?:StrCpy|ReadRegStr) \$R[23]\b|\.R[23]\b/);
+		expect(after?.match(/(?:StrCpy|ReadRegStr) \$R[234]\b.*|\.R[234]\b/g)).toEqual([
+			'StrCpy $R4 "$' + '{DRAFTYAK_HUB_LOCK}"',
+		]);
 		expectInOrder(macro("NSIS_HOOK_PREUNINSTALL"), [
 			'StrCpy $R0 "$INSTDIR\\$' + '{MAINBINARYNAME}.exe"\n',
 			"StrCpy $R2 $INSTDIR\n",
 			"StrCpy $R3 $R0\n",
+			'StrCpy $R4 ""\n',
 			"--shutdown-hub",
 		]);
+	});
+
+	it("finds a hub from any other folder by the file that it keeps open with the data", async () => {
+		const file = /^!define DRAFTYAK_HUB_LOCK "\$\{DRAFTYAK_DATA\}\\(.+)"$/m.exec(code)?.[1] ?? "";
+		const hub = path.resolve(templates, "../../../apps/hub");
+		const { admitDataFolder } = await import(
+			pathToFileURL(path.join(hub, "src/kernel/data-directory.ts")).href
+		);
+		const sqlite = createRequire(path.join(hub, "package.json")).resolve(
+			"better-sqlite3-multiple-ciphers/package.json",
+		);
+		const nativeBinding = path.join(
+			path.dirname(sqlite),
+			`prebuilds/${process.platform}-${process.arch}.node`,
+		);
+		const data = realpathSync.native(mkdtempSync(path.join(tmpdir(), "draftyak-hooks-")));
+		const running = admitDataFolder(data, { nativeBinding });
+		try {
+			const lock = path.join(data, ...file.split("\\"));
+			expect(lstatSync(lock).isFile()).toBe(true);
+			if (process.platform === "win32") {
+				// libuv's UV_FS_O_EXLOCK: like NSIS, it shares the file with no other writer.
+				const open = () => closeSync(openSync(lock, constants.O_RDWR | 0x10000000));
+				expect(open).toThrow("EBUSY");
+				running.release();
+				expect(open).not.toThrow();
+			}
+		} finally {
+			running.release();
+			rmSync(data, { recursive: true, force: true });
+		}
 	});
 
 	it("gives up while something is in use here or in the earlier install, and says what", () => {
@@ -206,6 +255,9 @@ describe("the Windows installer hook", () => {
 			`!insertmacro DRAFTYAK_IN_USE "$INSTDIR${node}"\n`,
 			"{If} $0 == 0\n",
 			`!insertmacro DRAFTYAK_IN_USE "$R2${node}"\n`,
+			"{If} $0 == 0\n",
+			`StrCpy $3 "Another copy of ${name} is still running and uses the data in `,
+			'!insertmacro DRAFTYAK_IN_USE "$R4"\n',
 			"{If} $0 == 0\n",
 			`StrCpy $3 "Another program uses $INSTDIR\\${RESOURCE_FOLDER} or a file in it. `,
 			reopened,
