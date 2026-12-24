@@ -7,13 +7,18 @@ export type DesktopOperation =
 	| "pageAudit"
 	| "getOwnerSettings"
 	| "putOwnerSettings"
+	| "pageConversations"
+	| "pageMessages"
+	| "getMessageBody"
 	| "pageAccounts"
 	| "getAccount";
 
 export interface DesktopCall {
 	readonly operation: DesktopOperation;
-	/** The record to read, or the last id of the page before; null when there is neither. */
+	/** The record to read or to list from, or the last id of the page before; null without one. */
 	readonly id: string | null;
+	/** Where an older page of mail starts, as the hub named it; null for every other call. */
+	readonly before: string | null;
 	/** Owner settings as the typed client serialized them; null for every read. */
 	readonly body: Uint8Array | null;
 }
