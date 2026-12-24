@@ -38,7 +38,7 @@ let store, vault;
 try {
 	store = new HubStore({ ...options, create: true });
 	assert.deepEqual(await store.migrate("audit"), ["0001_chain"]);
-	assert.deepEqual(await store.migrate("credentials"), ["0001_credentials", "0002_sealed_credentials"]);
+	assert.deepEqual(await store.migrate("credentials"), ["0001_credentials", "0002_sealed_credentials", "0003_open_credential_kinds"]);
 	vault = new CredentialVault(store, audit, key);
 	const reference = store.write(tx => vault.createInTransaction(tx, account, expired, { kind: "cli", id: null }));
 	const providerRef = store.write(tx => vault.createInTransaction(tx, provider, providerKey));

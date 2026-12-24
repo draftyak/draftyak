@@ -1,5 +1,6 @@
 import { lstatSync, mkdirSync, realpathSync } from "node:fs";
 import path from "node:path";
+import type { AccountMode } from "@draftyak/protocol/entities/common";
 import {
 	buildPluginArgv,
 	checkPluginArgv,
@@ -101,19 +102,29 @@ export function ensureDataDir(
 	return instance;
 }
 
+/** Spelled out here, so that no caller's text ever reaches a command line. */
+const MODE_ARGUMENT: Readonly<Record<AccountMode, string>> = Object.freeze({
+	full: "--account-mode=full",
+	read_only: "--account-mode=read_only",
+});
+
 /**
  * The production argv: exactly the shared builder's output, rechecked against the same trusted
  * configuration and the allowlist. The only filesystem grants are the plugin root and, when the
- * manifest declares it, the instance's data directory.
+ * manifest declares it, the instance's data directory. Only an account mode ever follows the entry.
  */
 export function launchArgv(
 	pluginDir: string,
 	entry: string,
 	dataDir: string | undefined,
 	code: SupervisorErrorCode,
+	accountMode?: AccountMode,
 ): readonly string[] {
+	const entryArgs = accountMode === undefined ? [] : [MODE_ARGUMENT[accountMode]];
 	const spec: PluginArgvSpec =
-		dataDir === undefined ? { pluginDir, entry } : { pluginDir, dataDir, entry };
+		dataDir === undefined
+			? { pluginDir, entry, entryArgs }
+			: { pluginDir, dataDir, entry, entryArgs };
 	let argv: string[];
 	try {
 		argv = buildPluginArgv(spec);
@@ -121,8 +132,8 @@ export function launchArgv(
 		return refuse(code);
 	}
 	if (checkPluginArgv(argv, spec).length !== 0 || argv[0] !== "--permission") return refuse(code);
-	if (argv.at(-1) !== entry) return refuse(code);
-	const flags = argv.slice(0, -1);
+	const flags = argv.slice(0, argv.length - entryArgs.length - 1);
+	if (argv[flags.length] !== entry) return refuse(code);
 	if (flags.length !== (dataDir === undefined ? 7 : 9)) return refuse(code);
 	for (const flag of flags) {
 		const name = flag.split("=", 1)[0] as string;

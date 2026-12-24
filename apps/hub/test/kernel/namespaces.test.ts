@@ -75,6 +75,7 @@ const requiredAssets = [
 	"drafts/migrations/0002_immutable_revisions.sql",
 	"credentials/migrations/0001_credentials.sql",
 	"credentials/migrations/0002_sealed_credentials.sql",
+	"credentials/migrations/0003_open_credential_kinds.sql",
 	"outbox/migrations/0001_send_attempts.sql",
 	"outbox/migrations/0002_gmail_receipts.sql",
 	"accounts/migrations/0001_accounts.sql",
@@ -133,7 +134,7 @@ function recorder(): { store: HubStore; calls: string[] } {
 	return { store, calls };
 }
 
-it("checks all twenty-five required assets and migrates all twenty namespaces exactly once", async () => {
+it("checks all twenty-six required assets and migrates all twenty namespaces exactly once", async () => {
 	const { store, calls } = recorder();
 	await migrateHubSchemas(store);
 	expect(Object.keys(HUB_NAMESPACES)).toEqual(namespaces);
@@ -197,7 +198,7 @@ it("migrates synced content after all of the hub's own schemas, each namespace o
 	await migrateHubStore(store);
 	expect(calls).toEqual([...namespaces, ...contentNamespaces]);
 	expect(access.mock.calls).toEqual(allAssets.map((file) => [file, constants.R_OK]));
-	expect(allAssets).toHaveLength(34);
+	expect(allAssets).toHaveLength(35);
 });
 
 it("requires every schema file in the delivered folders", () => {
@@ -280,6 +281,43 @@ it("migrates each namespace right after the last check of its required assets", 
 		checks.flatMap((event, index) =>
 			checks.lastIndexOf(event) === index ? [event, `migrate ${event.slice(6)}`] : [event],
 		),
+	);
+});
+
+it("refuses a missing middle asset before any version of its namespace migrates", async () => {
+	const events: string[] = [];
+	const missing = Object.assign(new Error("Required middle asset missing"), { code: "ENOENT" });
+	let absent: unknown;
+	access.mockImplementation((filename) => {
+		events.push(`check ${path.dirname(path.resolve(String(filename)))}`);
+		if (filename === absent) throw missing;
+	});
+	const store = {
+		async migrate(namespace: string): Promise<string[]> {
+			events.push(
+				`migrate ${path.resolve(HUB_NAMESPACES[namespace as keyof typeof HUB_NAMESPACES])}`,
+			);
+			return [];
+		},
+	} as unknown as HubStore;
+	await migrateHubSchemas(store);
+	// Judged from the observed checks alone: a folder's asset checked between its first and last.
+	const checks = events.filter((event) => event.startsWith("check "));
+	const middle = checks.findIndex(
+		(event, index) => checks.indexOf(event) < index && index < checks.lastIndexOf(event),
+	);
+	const folder = checks[middle]?.slice(6);
+	expect(folder).toBeDefined();
+	absent = access.mock.calls[middle]?.[0];
+	events.length = 0;
+	await expect(migrateHubSchemas(store)).rejects.toBe(missing);
+	expect(events).not.toContain(`migrate ${folder}`);
+	expect(events).toEqual(
+		checks
+			.slice(0, middle + 1)
+			.flatMap((event, index) =>
+				checks.lastIndexOf(event) === index ? [event, `migrate ${event.slice(6)}`] : [event],
+			),
 	);
 });
 

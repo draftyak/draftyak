@@ -1829,6 +1829,7 @@ async function prepareSavedHttpReview(fixture: SessionFixture) {
 			conversationId: null,
 			dataClass: "gmail.content",
 			footer,
+			inboundWatermark: null,
 			email: { from: account.address, references: [] },
 		});
 		const input: SavedReviewInput = {
