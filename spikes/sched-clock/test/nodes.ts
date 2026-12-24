@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
+import { finished } from "node:stream/promises";
 import {
 	type Fingerprint,
 	fingerprint,
@@ -38,8 +39,8 @@ export function recording(env: NodeJS.ProcessEnv = process.env): boolean {
 	return value === "1" || (value === "" && !!env.CI);
 }
 
-// Runs a program without a shell, `input` on its stdin; rejects unless it exits 0.
-export function run(
+// Runs a program without a shell and returns stdout once both the input and the child succeed.
+export async function run(
 	command: string,
 	args: readonly string[],
 	options: {
@@ -48,28 +49,34 @@ export function run(
 		readonly env?: NodeJS.ProcessEnv;
 	} = {},
 ): Promise<string> {
-	return new Promise((resolve, reject) => {
-		const child = spawn(command, args, {
-			cwd: options.cwd ?? spikeDir,
-			env: options.env,
-			timeout: 600_000,
-			windowsHide: true,
-		});
-		let stdout = "";
-		let stderr = "";
-		child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-			stdout += chunk;
-		});
-		child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-			stderr += chunk;
-		});
+	const child = spawn(command, args, {
+		cwd: options.cwd ?? spikeDir,
+		env: options.env,
+		timeout: 600_000,
+		windowsHide: true,
+	});
+	let stdout = "";
+	let stderr = "";
+	child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+		stdout += chunk;
+	});
+	child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+		stderr += chunk;
+	});
+	const completion = new Promise<string>((resolve, reject) => {
 		child.once("error", reject).once("close", (code) => {
 			const tail = stderr.trim().split(/\r?\n/).slice(-20).join("\n");
 			if (code === 0) resolve(stdout);
 			else reject(new Error(`${path.basename(command)} ${args.join(" ")} exited ${code}\n${tail}`));
 		});
-		child.stdin.end(options.input ?? "");
 	});
+	const input = finished(child.stdin);
+	child.stdin.end(options.input ?? "");
+	const [exited, written] = await Promise.allSettled([completion, input]);
+	// Preserve the child's diagnostic when an early exit also broke its input pipe.
+	if (exited.status === "rejected") throw exited.reason;
+	if (written.status === "rejected") throw written.reason;
+	return exited.value;
 }
 
 // test/temporal-probe.ts on a verified official Node binary (fetch-node, through the kit).

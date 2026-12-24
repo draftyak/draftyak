@@ -129,6 +129,7 @@ function Editor({
 	readonly sourceBodyDisclosure: ReactNode;
 }): ReactElement {
 	const bodyId = useId();
+	const bodyErrorId = `${bodyId}-error`;
 	const headingId = useId();
 	const sourceHeading = useId();
 	const [state, setState] = useState<BufferState>(() => buffer(view.current));
@@ -251,6 +252,8 @@ function Editor({
 				<label htmlFor={bodyId}>Draft body</label>
 				<textarea
 					id={bodyId}
+					aria-invalid={!parsed.success || undefined}
+					aria-describedby={parsed.success ? undefined : bodyErrorId}
 					value={state.body}
 					readOnly={!editable}
 					onChange={(event) => {
@@ -259,7 +262,7 @@ function Editor({
 					}}
 				/>
 				{!parsed.success && (
-					<p role="alert">
+					<p id={bodyErrorId} role="alert">
 						Body must use NFC text and LF line endings and fit this channel's limit.
 					</p>
 				)}

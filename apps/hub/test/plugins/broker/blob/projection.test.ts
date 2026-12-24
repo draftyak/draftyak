@@ -4,9 +4,11 @@ import { setImmediate as tick } from "node:timers/promises";
 import {
 	HOST_JSON_MEMBER_MAX_ENTITY_BYTES,
 	HOST_JSON_MEMBER_MAX_ERROR_BYTES,
+	type HostFetchParams,
+	HostHeaders,
 } from "@draftyak/protocol/host-channel";
 import type { BlobRef } from "@draftyak/protocol/normalized-change";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { newId } from "../../../../src/kernel/ids.ts";
 import {
 	admitJsonMemberFetch,
@@ -139,6 +141,46 @@ const DECODED_GET = {
 	headers: [],
 	saveAs: { kind: "base64url-json-member", member: "data" },
 };
+/** Valid params with every field in use; the permit is present but undefined. */
+const FILLED = {
+	...DECODED_GET,
+	headers: [["accept", "application/json"]],
+	body: { base64: "Zg" },
+	sendTicket: { id: "DYTEST" },
+	stream: false,
+	lookupPermit: undefined,
+} satisfies Record<keyof HostFetchParams, unknown>;
+/** Every part of FILLED that the schema reads: all but the opaque ticket. */
+const SCHEMA_PARTS = [
+	"method",
+	"url",
+	"headers",
+	"headers.0",
+	"headers.0.1",
+	"body",
+	"body.base64",
+	"saveAs",
+	"saveAs.kind",
+	"saveAs.member",
+	"stream",
+	"lookupPermit",
+];
+
+/** A copy of FILLED whose property at `part` is redefined from the value it had. */
+function redefine(part: string, define: (value: unknown) => PropertyDescriptor): unknown {
+	const params: Record<string, unknown> = structuredClone(FILLED);
+	const names = part.split(".");
+	const last = names.pop() ?? "";
+	let holder = params;
+	for (const name of names) holder = holder[name] as Record<string, unknown>;
+	Object.defineProperty(holder, last, { enumerable: true, ...define(holder[last]) });
+	return params;
+}
+
+/** A proxy for `value` that calls `ran` on every operation: each looks its trap up first. */
+function observed(value: unknown, ran: () => void): object {
+	return new Proxy(Object(value) as object, new Proxy({}, { get: () => ran() }));
+}
 
 describe("admitting a decoded-member fetch", () => {
 	it.each(vectors.requests)("$id: admits only a valid decoded-member GET", ({ params, valid }) => {
@@ -212,6 +254,175 @@ describe("admitting a decoded-member fetch", () => {
 			expect(refusal(() => admitJsonMemberFetch(request as JsonMemberRequest))?.code).toBe(
 				"REQUEST_INVALID",
 			);
+	});
+
+	it.each([...SCHEMA_PARTS, "sendTicket"])(
+		"refuses a getter at params.%s without running it",
+		(part) => {
+			let reads = 0;
+			const answering = redefine(part, (value) => ({
+				get: () => {
+					reads++;
+					return value;
+				},
+			}));
+			const throwing = redefine(part, () => ({
+				get: () => {
+					reads++;
+					throw new Error("DYTEST getter");
+				},
+			}));
+			expect(admitJsonMemberFetch(channelRead(FILLED))).toBe("data");
+			for (const params of [answering, throwing])
+				expect(refusal(() => admitJsonMemberFetch(channelRead(params)))).toMatchObject({
+					code: "REQUEST_INVALID",
+					hostError: "BAD_REQUEST",
+				});
+			expect(reads).toBe(0);
+		},
+	);
+
+	it.each(SCHEMA_PARTS)("refuses a proxy at params.%s without running its traps", (part) => {
+		let traps = 0;
+		const params = redefine(part, (value) => ({ value: observed(value, () => void traps++) }));
+		expect(refusal(() => admitJsonMemberFetch(channelRead(params)))?.code).toBe("REQUEST_INVALID");
+		expect(traps).toBe(0);
+	});
+
+	it("refuses params that are a proxy, and a revoked proxy inside them", () => {
+		let traps = 0;
+		const params = observed(FILLED, () => void traps++);
+		const revoked = Proxy.revocable({}, {});
+		revoked.revoke();
+		for (const candidate of [params, revoked.proxy, { ...DECODED_GET, headers: revoked.proxy }])
+			expect(refusal(() => admitJsonMemberFetch(channelRead(candidate)))?.code).toBe(
+				"REQUEST_INVALID",
+			);
+		expect(traps).toBe(0);
+	});
+
+	it("refuses a function without reading it", () => {
+		let reads = 0;
+		const count = (): void => void reads++;
+		const measured = Object.defineProperty(() => {}, "length", { get: count });
+		for (const url of [observed(() => {}, count), measured])
+			expect(refusal(() => admitJsonMemberFetch(channelRead({ ...DECODED_GET, url })))?.code).toBe(
+				"REQUEST_INVALID",
+			);
+		expect(reads).toBe(0);
+	});
+
+	it("refuses a function that carries the fields of a valid object", () => {
+		const carrying = (fields: object): object => {
+			const bare: object = () => {};
+			// Its own `length` and `name` are hidden fields, which another rule would refuse.
+			for (const name of Object.getOwnPropertyNames(bare)) Reflect.deleteProperty(bare, name);
+			return Object.assign(Object.setPrototypeOf(bare, null) as object, fields);
+		};
+		for (const params of [
+			carrying(DECODED_GET),
+			{ ...DECODED_GET, saveAs: carrying(DECODED_GET.saveAs) },
+			{ ...DECODED_GET, body: carrying(FILLED.body) },
+		])
+			expect(refusal(() => admitJsonMemberFetch(channelRead(params)))?.code).toBe(
+				"REQUEST_INVALID",
+			);
+	});
+
+	it("refuses an inherited, hidden or symbol-keyed field instead of leaving it out", () => {
+		const { url, ...noUrl } = DECODED_GET;
+		const { kind, member } = DECODED_GET.saveAs;
+		const inheriting = (fields: object, own: object): object =>
+			Object.assign(Object.create(fields) as object, own);
+		const hiding = (own: object, name: string, value: unknown): object =>
+			Object.defineProperty({ ...own }, name, { value, enumerable: false });
+		const marked = { [Symbol("extra")]: 1 };
+		for (const params of [
+			inheriting({ url }, noUrl),
+			inheriting({ stream: true }, DECODED_GET),
+			inheriting({ lookupPermit: Buffer.alloc(32, 7).toString("base64url") }, DECODED_GET),
+			hiding(noUrl, "url", url),
+			hiding(DECODED_GET, "stream", true),
+			hiding(DECODED_GET, "extra", 1),
+			{ ...DECODED_GET, ...marked },
+			{ ...DECODED_GET, saveAs: inheriting({ member }, { kind }) },
+			{ ...DECODED_GET, saveAs: hiding({ kind }, "member", member) },
+			{ ...DECODED_GET, saveAs: { kind, member, ...marked } },
+			{ ...DECODED_GET, headers: Object.setPrototypeOf([], null) },
+			{ ...DECODED_GET, headers: Object.assign([], { extra: 1 }) },
+			{ ...DECODED_GET, headers: Object.assign([], marked) },
+			{ ...DECODED_GET, headers: new Array(1) },
+		])
+			expect(refusal(() => admitJsonMemberFetch(channelRead(params)))?.code).toBe(
+				"REQUEST_INVALID",
+			);
+	});
+
+	it("refuses an own field named __proto__ instead of inheriting from it", () => {
+		const { saveAs, ...rest } = DECODED_GET;
+		const params: unknown = JSON.parse(
+			`{"__proto__":${JSON.stringify({ saveAs })},${JSON.stringify(rest).slice(1)}`,
+		);
+		expect(refusal(() => admitJsonMemberFetch(channelRead(params)))?.code).toBe("REQUEST_INVALID");
+	});
+
+	it("refuses a value on which the schema itself throws", () => {
+		for (const url of [
+			// Its length check compares this length with a number.
+			JSON.parse('{"length":{"toString":1}}') as unknown,
+			// Its message names a rejected object by its constructor, and a symbol has no such text.
+			{ constructor: { name: Symbol("DYTEST") } },
+		])
+			expect(refusal(() => admitJsonMemberFetch(channelRead({ ...DECODED_GET, url })))?.code).toBe(
+				"REQUEST_INVALID",
+			);
+	});
+
+	it("refuses params that contain themselves", () => {
+		const params: Record<string, unknown> = { ...DECODED_GET };
+		params.body = params;
+		const headers: unknown[] = [];
+		headers.push(headers);
+		for (const candidate of [params, { ...DECODED_GET, headers }])
+			expect(refusal(() => admitJsonMemberFetch(channelRead(candidate)))?.code).toBe(
+				"REQUEST_INVALID",
+			);
+	});
+
+	it.each<[string, unknown, number]>([
+		["a ninth field", Object.fromEntries(Array.from("abcdefghi", (name) => [name, 1])), 0],
+		["a 65th list item", Array.from({ length: 65 }, () => 1), 0],
+		["a fourth level", { a: { b: { c: { d: 1 } } } }, 3],
+	])("stops the copy at %s", (_limit, params, copied) => {
+		const descriptors = vi.spyOn(Object, "getOwnPropertyDescriptor");
+		let refused: JsonMemberRefusal | undefined;
+		let reads: number;
+		try {
+			refused = refusal(() => admitJsonMemberFetch(channelRead(params)));
+			reads = descriptors.mock.calls.length;
+		} finally {
+			descriptors.mockRestore();
+		}
+		expect(refused?.code).toBe("REQUEST_INVALID");
+		// The first read is of the request's own `params`.
+		expect(reads).toBe(1 + copied);
+	});
+
+	it("admits frozen or prototype-free params and as many headers as the contract allows", () => {
+		const headers = Array.from({ length: 64 }, (_, index) => [`x-dytest-${index}`, "value"]);
+		const params = Object.freeze({ ...DECODED_GET, headers });
+		for (const plain of [params, Object.assign(Object.create(null), params)])
+			expect(admitJsonMemberFetch(channelRead(plain))).toBe("data");
+		headers.push(["x-dytest-64", "value"]);
+		expect(HostHeaders.safeParse(headers).success).toBe(false);
+		expect(refusal(() => admitJsonMemberFetch(channelRead(params)))?.code).toBe("REQUEST_INVALID");
+	});
+
+	it("passes an opaque send ticket on unopened", () => {
+		let traps = 0;
+		const ticket = { id: "DYTEST", nested: [[[[observed({}, () => void traps++)]]]] };
+		expect(admitJsonMemberFetch(channelRead({ ...DECODED_GET, sendTicket: ticket }))).toBe("data");
+		expect(traps).toBe(0);
 	});
 });
 

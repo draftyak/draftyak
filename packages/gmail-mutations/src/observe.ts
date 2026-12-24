@@ -79,8 +79,9 @@ export function observeGmailMutation(
 			const body = parsed as Record<string, unknown>;
 			const id = gmailId(body.id),
 				threadId = gmailId(body.threadId);
-			// The merged normalized email contract admits up to 256 observed labels.
-			const labels = array(body.labelIds, 256, gmailId);
+			// The merged normalized email contract admits up to 256 observed labels. Google leaves out an
+			// empty list, as for a read message that was just archived.
+			const labels = array(body.labelIds === undefined ? [] : body.labelIds, 256, gmailId);
 			unique(labels);
 			if (id !== request.providerId) return refuse();
 			if (

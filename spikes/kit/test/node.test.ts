@@ -55,4 +55,21 @@ describe("node.ts", () => {
 		await expect(nodeBinary(current, host, { root: tmpdir() })).rejects.toThrow("fetch-node, M0.5");
 		expect(nodeVersions(root)).toEqual({ minimum: "26.5.1", bundled: "26.12.0" });
 	});
+
+	it("rejects non-string version pins before matching their formats", () => {
+		const invalidRoot = path.join(root, "invalid-versions");
+		const invalidTool = path.join(invalidRoot, "tools", "fetch-node");
+		mkdirSync(invalidTool, { recursive: true });
+		const valid = { minimum: "26.5.1", bundled: "26.12.0" };
+		for (const pins of [
+			{ ...valid, minimum: [valid.minimum] },
+			{ ...valid, bundled: [valid.bundled] },
+			{ ...valid, bundled: 26 },
+			{ minimum: valid.minimum },
+			null,
+		]) {
+			writeFileSync(path.join(invalidTool, "versions.json"), JSON.stringify(pins));
+			expect(() => nodeVersions(invalidRoot)).toThrow("bad versions");
+		}
+	});
 });

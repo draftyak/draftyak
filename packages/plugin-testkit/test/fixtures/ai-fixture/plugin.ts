@@ -47,7 +47,7 @@ export const outcome: Extract<DraftOutcome, { kind: "draft" }> = {
 
 export function aiFixture(overrides: Partial<Omit<AiProviderPluginDefinition, "manifest">> = {}): MockPlugin {
 	return {
-		manifest,
+		manifest: structuredClone(manifest),
 		entry: defineAiProviderPlugin({
 			manifest,
 			describe: () => ({ name: "Scripted provider", structuredOutput: "validated" }),

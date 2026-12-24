@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { cacheDir } from "../../../spikes/kit/repo.ts";
-import { fromExitCode, type Profile, type Step, stepsFor } from "../lib/registry.ts";
+import { byOrder, fromExitCode, type Profile, type Step, stepsFor } from "../lib/registry.ts";
 import {
 	dockerState,
 	type Exec,
@@ -225,7 +225,7 @@ export const profile: Profile = {
 		"pnpm verify:m0: prerequisites and estimate, the default steps, heavy tests with strict skips, pnpm adr",
 	select(steps) {
 		const chosen = [...new Set([...stepsFor("default", steps), ...stepsFor("m0", steps), heavy])];
-		const ordered = chosen.toSorted((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+		const ordered = chosen.toSorted(byOrder);
 		return [prerequisites, ...ordered.map(gated)];
 	},
 };

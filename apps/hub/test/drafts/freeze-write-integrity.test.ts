@@ -3,6 +3,7 @@ import { canonicalize } from "@draftyak/protocol/jcs";
 import { contentHash } from "@draftyak/protocol/snapshot";
 import { afterEach, describe, expect, it } from "vitest";
 import type { FrozenRevisionProof } from "../../src/drafts/freeze.ts";
+import type { PreparedDraftLock } from "../../src/drafts/revisions.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { openEncrypted } from "../../src/store/open.ts";
 import type { SqlTransaction } from "../../src/store/store.ts";
@@ -143,6 +144,103 @@ function assertMarkedRefusal(attempt: {
 
 function verified(f: RevisionFixture) {
 	f.store.read((db) => f.audit.verify(db));
+}
+
+const headerActions = {
+	append: "draft.appended",
+	lock: "draft.locked",
+	clear: "draft.unlocked",
+} as const;
+
+/** One header update of the given kind, ready to run on a fresh draft. */
+function headerUpdate(f: RevisionFixture, kind: keyof typeof headerActions) {
+	const input = f.make();
+	const binding = f.bind(input);
+	const snapshot = f.snapshot(f.create(input));
+	if (kind === "clear")
+		f.store.write((tx) => f.freeze.freezeInTransaction(tx, binding, 1, snapshot));
+	const run = (tx: SqlTransaction) => {
+		if (kind === "append") f.revisions.appendInTransaction(tx, { ...input, expectedRev: 1 });
+		else if (kind === "lock") f.freeze.freezeInTransaction(tx, binding, 1, snapshot);
+		else f.freeze.releaseInTransaction(tx, binding, snapshot.outbox);
+		return f.revisions.currentInTransaction(tx, binding);
+	};
+	const updated = {
+		draft: { rev: kind === "append" ? 2 : 1, state: "open" },
+		lockId: kind === "lock" ? expect.any(String) : null,
+	};
+	return { binding, snapshot, run, updated };
+}
+
+/** Lands one change inside the operation's transaction, from its first due clock read. */
+function interruptedAttempt<T>(
+	f: RevisionFixture,
+	due: (tx: SqlTransaction) => boolean,
+	land: (tx: SqlTransaction) => void,
+	operation: (tx: SqlTransaction) => T,
+) {
+	const ordinaryClock = f.clock.wallMs;
+	return markedAttempt(f, (tx) => {
+		f.clock.wallMs = () => {
+			if (due(tx)) {
+				f.clock.wallMs = ordinaryClock;
+				land(tx);
+				tx.run("INSERT INTO revision_parent(id) VALUES(?)", [TRIGGER_MARKER]);
+			}
+			return ordinaryClock();
+		};
+		try {
+			return operation(tx);
+		} finally {
+			f.clock.wallMs = ordinaryClock;
+		}
+	});
+}
+
+/** Puts back the header, its revision and its audit event as soon as the header is written. */
+function installUndo(f: RevisionFixture, draftId: string): () => void {
+	const raw = openEncrypted({ filename: f.filename, nativeBinding }, f.key);
+	const fence = raw
+		.prepare("SELECT sql FROM main.sqlite_schema WHERE type='trigger' AND name='audit_no_delete'")
+		.get() as { sql: string } | undefined;
+	try {
+		if (!fence) throw new Error("DYTEST original audit fence required");
+		raw.exec(`DROP TRIGGER audit_no_delete;
+			CREATE TABLE dytest_head AS SELECT audit_seq,audit_head,audit_tag FROM audit_meta;
+			CREATE TRIGGER dytest_keep_head BEFORE UPDATE ON audit_meta
+			WHEN NEW.audit_seq>OLD.audit_seq
+			BEGIN
+			UPDATE dytest_head
+			SET audit_seq=OLD.audit_seq,audit_head=OLD.audit_head,audit_tag=OLD.audit_tag;
+			END;`);
+	} finally {
+		raw.close();
+	}
+	// Triggers recurse here, so only the forward update may match.
+	const remove = installTrigger(
+		f,
+		`AFTER UPDATE ON native_drafts
+		WHEN NEW.id=${literal(draftId)} AND NEW.audit_seq>OLD.audit_seq
+		BEGIN
+		INSERT INTO revision_parent(id) VALUES(${TRIGGER_MARKER});
+		UPDATE native_drafts SET payload=OLD.payload,audit_seq=OLD.audit_seq,mac=OLD.mac
+		WHERE id=OLD.id;
+		DELETE FROM native_draft_revisions
+		WHERE draft_id=OLD.id AND rev>json_extract(OLD.payload,'$.draft.rev');
+		DELETE FROM audit_events WHERE seq=NEW.audit_seq;
+		UPDATE audit_meta SET (audit_seq,audit_head,audit_tag)=
+		(SELECT audit_seq,audit_head,audit_tag FROM dytest_head);
+		END`,
+	);
+	return () => {
+		remove();
+		const connection = openEncrypted({ filename: f.filename, nativeBinding }, f.key);
+		try {
+			connection.exec(`DROP TRIGGER dytest_keep_head; DROP TABLE dytest_head; ${fence.sql};`);
+		} finally {
+			connection.close();
+		}
+	};
 }
 
 describe("authenticated freeze writes", () => {
@@ -524,6 +622,133 @@ describe("authenticated freeze writes", () => {
 		verified(f);
 	});
 });
+
+describe("draft header compare-and-swap", () => {
+	const kinds = ["append", "lock", "clear"] as const;
+
+	for (const change of ["frozen", "sent"] as const)
+		it.each(kinds)(
+			`refuses a draft %s when the draft is ${change} during one of its clock reads`,
+			async (kind) => {
+				const f = await fixture();
+				const { binding, snapshot, run, updated } = headerUpdate(f, kind);
+				const other = { ...snapshot, outbox: newId() };
+				const before = stored(f);
+				let earlier: PreparedDraftLock | undefined;
+				const attempt = interruptedAttempt(
+					f,
+					// Once a lock row is written, the next clock read belongs to the header update.
+					(tx) =>
+						kind === "append" ||
+						lockStatus(tx, snapshot.outbox) === (kind === "lock" ? "active" : "released"),
+					(tx) => {
+						if (earlier) f.revisions.setPreparedLockInTransaction(tx, earlier);
+						const proof = f.freeze.freezeInTransaction(tx, binding, 1, other);
+						if (change === "frozen") return;
+						f.freeze.consumeInTransaction(tx, proof);
+						f.revisions.settleConsumedInTransaction(tx, {
+							...binding,
+							expectedRev: 1,
+							lockId: f.revisions.currentInTransaction(tx, binding).lockId as string,
+							outboxId: other.outbox,
+							outcome: "sent",
+						});
+					},
+					(tx) => {
+						if (kind === "clear")
+							earlier = f.revisions.prepareLockInTransaction(
+								tx,
+								binding,
+								1,
+								f.revisions.currentInTransaction(tx, binding).lockId,
+								null,
+							);
+						return run(tx);
+					},
+				);
+				assertMarkedRefusal(attempt);
+				expect(stored(f)).toEqual(before);
+				verified(f);
+				expect(f.store.write(run)).toMatchObject(updated);
+				verified(f);
+			},
+		);
+
+	it("refuses a draft lock when the draft is frozen and released after the lock is prepared", async () => {
+		const f = await fixture();
+		const { binding, snapshot, run, updated } = headerUpdate(f, "lock");
+		const other = { ...snapshot, outbox: newId() };
+		const before = stored(f);
+		let reads = 0;
+		const attempt = interruptedAttempt(
+			f,
+			// The third clock read dates the lock row: the lock is prepared, its row not yet stored.
+			(tx) => ++reads === 3 && lockStatus(tx, snapshot.outbox) === undefined,
+			(tx) => {
+				f.freeze.freezeInTransaction(tx, binding, 1, other);
+				f.freeze.releaseInTransaction(tx, binding, other.outbox);
+			},
+			run,
+		);
+		assertMarkedRefusal(attempt);
+		expect(stored(f)).toEqual(before);
+		verified(f);
+		expect(f.store.write(run)).toMatchObject(updated);
+		verified(f);
+	});
+
+	it.each(kinds)("does not repair a header changed while a draft %s is audited", async (kind) => {
+		const f = await fixture();
+		const { binding, run, updated } = headerUpdate(f, kind);
+		const before = stored(f);
+		for (const change of [
+			"payload=payload||' '",
+			"audit_seq=audit_seq+100",
+			"mac=printf('%064d',0)",
+		]) {
+			const remove = installTrigger(
+				f,
+				`AFTER INSERT ON audit_events
+				WHEN NEW.action=${literal(headerActions[kind])}
+				AND json_extract(NEW.refs,'$.draft')=${literal(binding.draftId)}
+				BEGIN
+				INSERT INTO revision_parent(id) VALUES(${TRIGGER_MARKER});
+				UPDATE native_drafts SET ${change} WHERE id=${literal(binding.draftId)};
+				END`,
+			);
+			try {
+				assertMarkedRefusal(markedAttempt(f, run));
+				expect(stored(f)).toEqual(before);
+				verified(f);
+			} finally {
+				remove();
+			}
+		}
+		expect(f.store.write(run)).toMatchObject(updated);
+		verified(f);
+	});
+
+	it.each(kinds)("refuses a draft %s whose completed writes are put back", async (kind) => {
+		const f = await fixture();
+		const { binding, run, updated } = headerUpdate(f, kind);
+		const before = stored(f);
+		const restore = installUndo(f, binding.draftId);
+		try {
+			assertMarkedRefusal(markedAttempt(f, run));
+			expect(stored(f)).toEqual(before);
+			verified(f);
+		} finally {
+			restore();
+		}
+		expect(f.store.write(run)).toMatchObject(updated);
+		verified(f);
+	});
+});
+
+function lockStatus(tx: SqlTransaction, outbox: string): string | undefined {
+	const row = tx.get<LockRow>("SELECT * FROM native_draft_locks WHERE outbox_id=?", [outbox]);
+	return row && statusFromRow(row);
+}
 
 function statusFromRow(row: LockRow): string {
 	return (JSON.parse(row.payload) as { status: string }).status;

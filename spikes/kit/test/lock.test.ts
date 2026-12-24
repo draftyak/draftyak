@@ -1,10 +1,10 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import fs, { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import {
 	acquireBenchLock,
 	BENCH_WAIT_MS,
@@ -20,6 +20,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const lock = path.join(dir, "bench.lock");
 const holding: ChildProcess[] = [];
 afterEach(async () => {
+	vi.restoreAllMocks();
 	for (const child of holding
 		.splice(0)
 		.filter((each) => each.exitCode === null && !each.signalCode)) {
@@ -88,6 +89,18 @@ describe("bench lock", () => {
 		held.release();
 		held.release();
 		(await acquireBenchLock(quiet)).release();
+	});
+
+	it("unlocks even if removing owner metadata fails", async () => {
+		const own = { ...quiet, path: path.join(dir, "release-failure.lock"), timeoutMs: 500 };
+		const held = await acquireBenchLock(own);
+		const failure = new Error("synthetic owner metadata cleanup failure");
+		vi.spyOn(fs, "rmSync").mockImplementationOnce(() => {
+			throw failure;
+		});
+		expect(() => held.release()).toThrow(failure);
+		(await acquireBenchLock(own)).release();
+		expect(fs.existsSync(`${own.path}.owner`)).toBe(false);
 	});
 
 	it("lives in %LOCALAPPDATA%/draftyak-dev on Windows; one budget fits the heavy tier", () => {

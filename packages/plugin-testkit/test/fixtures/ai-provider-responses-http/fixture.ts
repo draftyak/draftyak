@@ -27,12 +27,13 @@ export function createResponsesContractFixture(
 				{
 					async fetch(input) {
 						calls.push({ method: input.method, url: input.url, body: await input.text() });
-						const url = new URL(input.url);
-						if (url.pathname === "/v1/models")
+						const { pathname } = new URL(input.url);
+						if (input.method === "GET" && pathname === "/v1/models")
 							return Response.json({ models: [{ id: request.model }] });
-						if (url.pathname === `/v1/models/${request.model}`)
+						if (input.method === "GET" && pathname === `/v1/models/${request.model}`)
 							return Response.json({ status: "ok" });
-						if (url.pathname === "/v1/responses") return Response.json(outcome);
+						if (input.method === "POST" && pathname === "/v1/responses")
+							return Response.json(outcome);
 						return new Response(null, { status: 404 });
 					},
 				},

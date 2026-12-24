@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { DraftOutcome } from "@draftyak/protocol/ai-provider-v1";
 import { headersSha256 } from "@draftyak/protocol/hash";
 import { HOST_MAX_ACTIVE_REQUESTS, HOST_REQUEST_TIMEOUT_MS } from "@draftyak/protocol/host-channel";
+import { validateManifest } from "@draftyak/protocol/manifest";
 import {
 	createPluginContext,
 	HostError,
@@ -13,12 +14,14 @@ import {
 	type PluginRequestContext,
 } from "@draftyak/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import manifestFile from "../draftyak.plugin.json" with { type: "json" };
 import { type CompatibleFormat, MAX_RESPONSE_BYTES } from "../src/index.ts";
 import {
 	COMPATIBLE_CALL_TIMEOUT_MS,
 	COMPATIBLE_MAX_ACTIVE_CALLS,
 	COMPATIBLE_PROGRESS_INTERVAL_MS,
 	createPlugin,
+	manifest,
 } from "../src/plugin.ts";
 import { core, MODEL, OUTPUT, REQUEST } from "./helpers.ts";
 
@@ -105,10 +108,26 @@ function mounted(format: CompatibleFormat = "json_schema", transport?: HostFetch
 }
 
 describe("compatible provider SDK tools", () => {
+	it("declares Gmail and Slack metadata and content in both manifest copies", () => {
+		expect(validateManifest(manifestFile).ok).toBe(true);
+		expect(manifestFile.id).toBe("@draftyak/ai-chat-completions");
+		expect(manifestFile.auth).toEqual({ kind: "none", scopes: [], requiredGrantedScopes: [] });
+		expect(manifestFile.credentials).toEqual({ mode: "brokered", urlSecrets: [] });
+		expect(manifestFile.egress).toEqual({ profile: "chat-completions-v1" });
+		expect(manifestFile.permissions).toEqual({});
+		expect([...manifestFile.dataClasses].sort()).toEqual([
+			"gmail.content",
+			"gmail.metadata",
+			"slack.content",
+			"slack.metadata",
+		]);
+		expect(manifest).toEqual(manifestFile);
+	});
+
 	it("mounts exactly the provider contract and describes without network activity", async () => {
 		const h = mounted();
 		try {
-			expect(h.plugin.plugin).toBe("@draftyak/ai-chat-completions");
+			expect(h.plugin.plugin).toBe("ai-chat-completions");
 			expect(h.plugin.tools.map(({ name }) => name).sort()).toEqual([
 				"ai_describe",
 				"ai_draft_generate",
@@ -564,6 +583,52 @@ describe("compatible provider SDK tools", () => {
 			}
 		}
 	});
+
+	it.each([
+		{ status: 200, outcome: { kind: "draft", output: OUTPUT }, final: [[1, 1]] },
+		{ status: 401, outcome: { result: { code: "AUTH_REVOKED" } }, final: [] },
+	])(
+		"repeats progress within 10 s while pending and completes it only on success (HTTP $status)",
+		async ({ status, outcome, final }) => {
+			vi.useFakeTimers({
+				toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
+			});
+			const started = deferred<void>();
+			const pending = deferred<Response>();
+			const progress = vi.fn(async (_value: number, _total?: number) => {});
+			const h = mounted("json_schema", async () => {
+				started.resolve();
+				return pending.promise;
+			});
+			const observed = h
+				.invoke("ai_draft_generate", REQUEST, { progress })
+				.catch((error: unknown) => error);
+			try {
+				await started.promise;
+				// ai-provider v1 requires progress at least every 10 s, whatever interval is configured.
+				for (const elapsed of [10_000, 20_000]) {
+					const reported = progress.mock.calls.length;
+					await vi.advanceTimersByTimeAsync(10_000);
+					expect(progress.mock.calls.length, `${elapsed} ms`).toBeGreaterThan(reported);
+				}
+				const waiting = progress.mock.calls.length;
+				expect(progress.mock.calls.every(([value]) => value === 0)).toBe(true);
+				pending.resolve(reply(envelope("json_schema"), status));
+				expect(await observed).toMatchObject(outcome);
+				expect(progress.mock.calls.slice(waiting)).toEqual(final);
+				await vi.advanceTimersByTimeAsync(10_000);
+				expect(progress.mock.calls.slice(waiting)).toEqual(final);
+				expect(vi.getTimerCount()).toBe(0);
+				expect(h.calls).toHaveLength(1);
+			} finally {
+				h.controller.abort();
+				pending.resolve(reply({}));
+				await observed;
+				h.close();
+				vi.useRealTimers();
+			}
+		},
+	);
 
 	it("aborts pending work when heartbeat progress fails and cancels the late response", async () => {
 		vi.useFakeTimers({

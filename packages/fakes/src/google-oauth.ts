@@ -168,10 +168,11 @@ function answer(body: unknown, status = 200): Response {
 export function createGoogleOAuthFake(options: GoogleOAuthOptions = {}): GoogleOAuthFake {
 	const codeTtlMs = positive(options.codeTtlMs ?? 600_000, "codeTtlMs");
 	const accessTtlSeconds = positive(options.accessTtlSeconds ?? 3_600, "accessTtlSeconds");
+	const configuredRefreshTtlSeconds = options.refreshTtlSeconds;
 	const refreshTtlSeconds =
-		options.refreshTtlSeconds === undefined
+		configuredRefreshTtlSeconds === undefined
 			? undefined
-			: positive(options.refreshTtlSeconds, "refreshTtlSeconds");
+			: positive(configuredRefreshTtlSeconds, "refreshTtlSeconds");
 	const rotate = options.rotateRefreshTokens ?? true;
 	if (typeof rotate !== "boolean") throw new TypeError("Google OAuth fake rotation is invalid");
 	const clients = new Map<string, GoogleOAuthClient>();

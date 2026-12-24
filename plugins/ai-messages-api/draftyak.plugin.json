@@ -1,5 +1,5 @@
 {
-  "id": "@draftyak/ai-messages-api",
+  "id": "ai-messages-api",
   "version": "0.0.0",
   "sdk": "1.0.0",
   "runtime": "node",

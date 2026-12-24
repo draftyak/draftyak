@@ -30,6 +30,58 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
+it.each(["stdout", "stderr"] as const)("reports a %s read error during startup", async (pipe) => {
+	const { events, fixture } = probe();
+	const ready = expect(fixture.ready()).rejects.toThrow(
+		/startup closed;.*childError=synthetic read failure/,
+	);
+	events[pipe].emit("error", new Error("synthetic read failure"));
+	await ready;
+});
+
+it.each(["stdout", "stderr"] as const)(
+	"reports a %s read error during a response",
+	async (pipe) => {
+		const { events, fixture } = probe();
+		events.stderr.write(`${STDIO_FIXTURE_READY}\n`);
+		await fixture.ready();
+
+		const pending = fixture.nextLine({ next: () => new Promise(() => {}) }, "tools/list", 1);
+		const failure = expect(pending).rejects.toThrow(
+			/child error;.*childError=synthetic read failure/,
+		);
+		events[pipe].emit("error", new Error("synthetic read failure"));
+		await failure;
+	},
+);
+
+it.each(["stdout", "stderr"] as const)(
+	"rejects startup when %s emits a message-less error",
+	async (pipe) => {
+		const { events, fixture } = probe();
+		const ready = expect(fixture.ready()).rejects.toThrow(/startup closed;.*childError=/);
+		events[pipe].emit("error", new Error());
+		events.stderr.write(`${STDIO_FIXTURE_READY}\n`);
+		await ready;
+	},
+);
+
+it.each(["stdout", "stderr"] as const)(
+	"rejects pending response when %s emits a message-less error",
+	async (pipe) => {
+		const { events, fixture } = probe();
+		events.stderr.write(`${STDIO_FIXTURE_READY}\n`);
+		await fixture.ready();
+		const pending = fixture.nextLine(
+			{ next: async () => ({ done: false as const, value: "late" }) },
+			"tools/list",
+			1,
+		);
+		events[pipe].emit("error", new Error());
+		await expect(pending).rejects.toThrow(/child error;.*childError=/);
+	},
+);
+
 it("separates a delayed fixture bootstrap from the unchanged three-second response deadline", async () => {
 	fakeClock();
 	const { events, fixture } = probe();

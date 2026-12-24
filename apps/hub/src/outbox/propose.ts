@@ -38,6 +38,7 @@ import {
 	type SqlReader,
 	type SqlTransaction,
 } from "../store/store.ts";
+import { requireNativeOutboxCancelPermission } from "./cancel-permission.ts";
 import { ProposalError, refuseProposal as refused } from "./propose-errors.ts";
 import { consumeVerifiedSendApproval } from "./verifier.ts";
 import type {
@@ -111,6 +112,11 @@ export interface NativeProposalRecord extends Omit<SendTargetRecord, "targetVers
 	readonly createdAt: number;
 	readonly updatedAt: number;
 }
+/** An item that can no longer be cancelled comes back as it stands. */
+export interface NativeOutboxCancellation {
+	readonly cancelled: boolean;
+	readonly record: NativeProposalRecord;
+}
 interface Row {
 	id: string;
 	user_id: string;
@@ -127,6 +133,8 @@ interface Loaded {
 	readonly version: number;
 }
 const live = new Set<OutboxState>(["APPROVED", "SCHEDULED", "SENDING", "RETRY_WAIT", "UNKNOWN"]);
+const missable = new Set<OutboxState>(["APPROVED", "SCHEDULED"]);
+const cancellable = new Set<OutboxState>(["PENDING_APPROVAL", "APPROVED", "SCHEDULED"]);
 const terminal = new Set<OutboxState>([
 	"SENT",
 	"FAILED",
@@ -164,6 +172,7 @@ const registry = Object.freeze({
 	state: DeviceRegistry.prototype.state,
 });
 const auditVerify = AuditChain.prototype.verify;
+const auditVerifyScope = AuditChain.prototype.verifyScope;
 const auditAppend = AuditChain.prototype.append;
 const workAssertTransaction = WorkDatabase.prototype.assertTransaction;
 const workWrite = WorkDatabase.prototype.write;
@@ -462,7 +471,7 @@ export class NativeOutboxProposals {
 		const scope = this.#scopes.get(db as SqlTransaction);
 		if (!scope || scope !== this.#currentScope || this.#failedScopes.has(scope)) refused();
 		if (readStamp(db)?.owner !== this.#owner) refused();
-		auditVerify.call(this.#audit, db);
+		auditVerifyScope.call(this.#audit, db);
 		return db as SqlTransaction;
 	}
 	#mac(value: unknown): string {
@@ -497,7 +506,7 @@ export class NativeOutboxProposals {
 		)
 			refused();
 		const latest = tx.get<{ seq: number }>(
-			"SELECT seq FROM main.audit_events WHERE refs=? AND action IN ('outbox.proposed','outbox.superseded','outbox.approved','outbox.missed','outbox.restored','outbox.expired') ORDER BY seq DESC LIMIT 1",
+			"SELECT seq FROM main.audit_events WHERE refs=? AND action IN ('outbox.proposed','outbox.superseded','outbox.approved','outbox.missed','outbox.restored','outbox.expired','outbox.cancelled') ORDER BY seq DESC LIMIT 1",
 			[canonicalize({ outbox: value.id })],
 		);
 		if (latest?.seq !== row.audit_seq) refused();
@@ -786,20 +795,26 @@ export class NativeOutboxProposals {
 	#save(
 		scope: WorkScope,
 		raw: NativeProposalRecord,
-		action: "outbox.proposed" | "outbox.superseded" | "outbox.approved" | "outbox.missed",
+		action:
+			| "outbox.proposed"
+			| "outbox.superseded"
+			| "outbox.approved"
+			| "outbox.missed"
+			| "outbox.cancelled",
 		insert = false,
 		expected?: Loaded,
 	): Loaded {
 		const tx = workSql.call(this.#database, scope),
 			value = record(raw),
 			payload = canonicalize(value);
-		if (action === "outbox.missed") {
+		if (action === "outbox.missed" || action === "outbox.cancelled") {
+			const missed = action === "outbox.missed";
 			if (
 				insert ||
 				!expected ||
-				!["APPROVED", "SCHEDULED"].includes(expected.record.state) ||
-				value.state !== "NEEDS_REAPPROVAL" ||
-				value.stateReason !== "missed" ||
+				!(missed ? missable : cancellable).has(expected.record.state) ||
+				value.state !== (missed ? "NEEDS_REAPPROVAL" : "CANCELLED") ||
+				value.stateReason !== (missed ? "missed" : null) ||
 				value.updatedAt < expected.record.updatedAt ||
 				canonicalize({
 					...value,
@@ -851,8 +866,7 @@ export class NativeOutboxProposals {
 				"INSERT INTO main.outbox(id,user_id,account_id,draft_id,state,schedule_kind,payload,audit_seq,mac) VALUES(?,?,?,?,?,?,?,?,?)",
 				Object.values({ ...signed, mac }),
 			);
-		else if (action === "outbox.missed") {
-			if (!expected) refused();
+		else if (expected !== undefined) {
 			const before = expected.record;
 			const prior = {
 				id: before.id,
@@ -1290,6 +1304,42 @@ export class NativeOutboxProposals {
 			);
 			this.#account(tx, item.userId, item.binding, item.snapshot);
 			return item.snapshot.schedule.kind === "at" ? "scheduled" : "approved";
+		});
+	}
+	cancel(peer: NativeDevicePeer, outboxId: string): NativeOutboxCancellation | undefined {
+		return this.write((_tx, scope) => this.cancelInTransaction(scope, peer, outboxId));
+	}
+	/**
+	 * A desktop or CLI device withdraws its owner's send. The draft's active lock decides between
+	 * this and a claim: only one of them can end it, and the other one changes nothing.
+	 */
+	cancelInTransaction(
+		scope: WorkScope,
+		peer: NativeDevicePeer,
+		outboxId: string,
+	): NativeOutboxCancellation | undefined {
+		return this.#mutate(scope, (tx) => {
+			const at = this.#now(),
+				grant = requireNativeOutboxCancelPermission(
+					this.#store,
+					this.#registry,
+					this.#authorizer,
+					this.#reader(tx),
+					peer,
+				),
+				loaded = this.#load(tx, id(outboxId));
+			if (!loaded || loaded.record.userId !== grant.ownerUserId) return undefined;
+			const item = loaded.record;
+			if (!cancellable.has(item.state)) return Object.freeze({ cancelled: false, record: item });
+			freeze.releaseInTransaction.call(this.#freeze, tx, item.binding, item.id);
+			const saved = this.#save(
+				scope,
+				{ ...item, state: "CANCELLED", updatedAt: Math.max(at, item.updatedAt) },
+				"outbox.cancelled",
+				false,
+				loaded,
+			);
+			return Object.freeze({ cancelled: true, record: saved.record });
 		});
 	}
 	/** Restriction only: the original receiver supplies clock, authentication and transaction. */

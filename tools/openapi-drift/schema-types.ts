@@ -158,10 +158,9 @@ function capture(input: unknown): Json {
 	let nodes = 0;
 	let bytes = 0;
 	const ancestors = new Set<object>();
-	const encoder = new TextEncoder();
 	function count(text: string): void {
 		if (text.length > INPUT_BYTES) fail("OPENAPI_LIMIT");
-		bytes += encoder.encode(text).byteLength;
+		bytes += Buffer.byteLength(text, "utf8");
 		if (bytes > INPUT_BYTES) fail("OPENAPI_LIMIT");
 	}
 	function visit(value: unknown, depth: number): Json {
@@ -823,9 +822,8 @@ class Renderer {
 		}
 		lines.push("}", "");
 		let length = 0;
-		const encoder = new TextEncoder();
 		for (const line of lines) {
-			length += encoder.encode(line).byteLength + 1;
+			length += Buffer.byteLength(line, "utf8") + 1;
 			if (length > OUTPUT_BYTES) fail("OPENAPI_LIMIT");
 		}
 		return lines.join("\n");
@@ -1016,7 +1014,7 @@ async function printDocument(bytes: Buffer): Promise<string> {
 		throw new OpenApiTypesError("OPENAPI_INVALID");
 	}
 	if (typeof output !== "string" || !output.isWellFormed() || output.length === 0) fail();
-	if (new TextEncoder().encode(output).byteLength > OUTPUT_BYTES) fail("OPENAPI_LIMIT");
+	if (Buffer.byteLength(output, "utf8") > OUTPUT_BYTES) fail("OPENAPI_LIMIT");
 	return output;
 }
 

@@ -1,0 +1,26 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build", "typecheck"],
+      "outputs": []
+    },
+    "typecheck": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tools/bundle-hub/src/**",
+        "$TURBO_ROOT$/tools/release-guard/src/**",
+        "$TURBO_ROOT$/tools/fetch-node/fetch-node.mjs",
+        "$TURBO_ROOT$/tools/fetch-node/test/archives.ts",
+        "$TURBO_ROOT$/tools/vendor-guard/src/rules.ts",
+        "$TURBO_ROOT$/tools/vendor-guard/rules/secrets.ts",
+        "$TURBO_ROOT$/tools/verify/lib/spawn.ts",
+        "$TURBO_ROOT$/apps/cli/src/payload-contract.ts",
+        "$TURBO_ROOT$/packages/bounded-files/src/**"
+      ]
+    },
+    "test": {
+      "cache": false
+    }
+  }
+}

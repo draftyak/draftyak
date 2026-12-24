@@ -88,6 +88,31 @@ function lateResponse(value: unknown) {
 }
 
 describe("settings application with the actual metadata client and Query owner", () => {
+	it("rejects late refreshes and sends no requests after closing before the first load", async () => {
+		const requests: Request[] = [];
+		const application = createSettingsApplication(
+			actualClient({
+				fetch(request) {
+					requests.push(request);
+					return Promise.resolve(json(settings("UTC")));
+				},
+			}),
+		);
+		cleanup.push(() => application.close());
+		const initial = application.getSnapshot();
+		const closing = application.close();
+
+		await application.load();
+		await expect(application.refetch(new AbortController().signal)).rejects.toBeInstanceOf(
+			SettingsRefetchError,
+		);
+		await closing;
+
+		expect(application.close()).toBe(closing);
+		expect(application.getSnapshot()).toBe(initial);
+		expect(requests).toHaveLength(0);
+	});
+
 	it("keeps absence as setup until one explicit save receives canonical server settings", async () => {
 		const calls: Request[] = [];
 		const submitted = Promise.withResolvers<string>();

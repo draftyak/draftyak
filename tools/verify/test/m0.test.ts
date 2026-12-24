@@ -309,6 +309,13 @@ describe("m0:prefetch", () => {
 		expect(output).toContain(`present: ${present}`);
 	});
 
+	it.each(["-h", "--help"])("prints only its usage for %s", async (flag) => {
+		const args = [path.join(here, "prefetch.ts"), flag];
+		const { code, stdout } = await capture({ command: process.execPath, args });
+		expect(code).toBe(0);
+		expect(stdout).toMatch(/^usage: pnpm m0:prefetch \[-h \| --help\] .*\n$/);
+	});
+
 	it("refuses an unknown argument on stderr", async () => {
 		const args = [path.join(here, "prefetch.ts"), "--", "--bogus"];
 		const { code, stderr } = await capture({ command: process.execPath, args });

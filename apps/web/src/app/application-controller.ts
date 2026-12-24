@@ -214,9 +214,10 @@ export function createApplicationController(
 		getSnapshot: (): ApplicationSnapshot => snapshot,
 		subscribe(notify: () => void): () => void {
 			if (closed || typeof notify !== "function") return () => {};
-			subscriptions.add(notify);
+			const subscription = () => notify();
+			subscriptions.add(subscription);
 			return () => {
-				subscriptions.delete(notify);
+				subscriptions.delete(subscription);
 			};
 		},
 		start,

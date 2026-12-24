@@ -100,6 +100,21 @@ describe("stdio fixture failure diagnosis", () => {
 			expect(details(failure).elapsedMs).toBeGreaterThanOrEqual(0);
 		});
 	});
+	it.each([
+		{ name: "a missing", args: [] },
+		{ name: "an unknown", args: ["mistyped"] },
+	])("reports $name fixture mode instead of an invalid frame", async ({ args }) => {
+		const peer = stdioFixture(fixture, { args, clock: untimed });
+		await watched(peer, async () => {
+			const failure = await rejected(peer.ask("server/discover"));
+			expect(details(failure)).toMatchObject({
+				reason: "eof",
+				exit: { code: 2, signal: null },
+				stderr: "Unknown stdio diagnostic fixture mode\n",
+				stdout: { bytes: 0, lastFrame: null },
+			});
+		});
+	});
 	it("reports a mismatched response with request identity and the actual last frame", async () => {
 		const peer = stdioFixture(fixture, { args: ["wrong-id"], clock: untimed });
 		await watched(peer, async () => {
@@ -133,6 +148,27 @@ describe("stdio fixture failure diagnosis", () => {
 				id: 1,
 				stdout: { lastFrame: '{"id":1,"result":{}}' },
 			});
+		});
+	});
+	it("tracks no request it cannot serialize and sends the next one", async () => {
+		const deadlines: number[] = [];
+		const peer = stdioFixture(fixture, {
+			args: ["wrong-id"],
+			clock: {
+				...untimed,
+				schedule(_callback, delay) {
+					deadlines.push(delay);
+					return () => {};
+				},
+			},
+		});
+		await watched(peer, async () => {
+			const circular: Record<string, unknown> = {};
+			circular.self = circular;
+			expect(() => peer.ask("tools/list", circular)).toThrow(TypeError);
+			expect(deadlines).toEqual([]);
+			const failure = await rejected(peer.ask("tools/list"));
+			expect(details(failure)).toMatchObject({ reason: "correlation", id: 2 });
 		});
 	});
 	it("closes the fixture and names the request when an untimed request never completes", async () => {

@@ -18,8 +18,10 @@ import { guard } from "../../release-guard/src/guard.ts";
 import { unpackTree } from "../../release-guard/src/tar.ts";
 import { bundle, parseSpec } from "../src/bundle.ts";
 import { digest, exactTree, inventoryOf } from "../src/inventory.ts";
+import { canonicalLauncher } from "../src/launcher.ts";
 import { hubMigrationFixture } from "./helpers/hub-migrations-fixture.ts";
 import { nativeHostInputs } from "./helpers/native-host-inputs.ts";
+import { pilotPluginFixture } from "./helpers/pilot-plugins-fixture.ts";
 
 const repo = path.resolve(import.meta.dirname, "../../..");
 
@@ -83,7 +85,7 @@ it("preserves the real built CLI catalogue and launches the protected staged ent
 		for (const [file, content] of Object.entries({
 			"hub.mjs": "export {};\n",
 			"spa/index.html": "<!doctype html>\n",
-			"plugins/fixture.mjs": "export {};\n",
+			...pilotPluginFixture(),
 			...hubMigrationFixture(),
 		})) {
 			mkdirSync(path.dirname(path.join(hub, file)), { recursive: true });
@@ -91,7 +93,8 @@ it("preserves the real built CLI catalogue and launches the protected staged ent
 		}
 		const cacheRoot = path.resolve(import.meta.dirname, "../.cache/native-host-inputs");
 		const inputs = await nativeHostInputs(cacheRoot);
-		const bundled = inputs.nodes.at(-1);
+		const { policy } = canonicalLauncher();
+		const bundled = inputs.nodes.find((node) => node.version === policy.bundled);
 		if (!bundled) throw new Error("canonical bundled Node input is missing");
 		const fetched = await fetchNode(
 			{ version: bundled.version, ...inputs.target },
