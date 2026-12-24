@@ -58,6 +58,8 @@ export interface ReceivedMail {
 	readonly headers?: readonly string[];
 	readonly body?: string;
 	readonly threadId?: string;
+	/** An earlier message's, to receive that message once more. */
+	readonly providerId?: string;
 }
 export type EmailContent = Extract<DraftContent, { channel: "email" }>;
 
@@ -99,6 +101,8 @@ export interface Mailbox {
 	/** Drops the message's parsed row, as another date does, until it is parsed again. */
 	unparse(record: NativeParsedRecord): void;
 	reparse(record: NativeParsedRecord, mail?: ReceivedMail): Promise<NativeParsedRecord>;
+	/** As the owner's change of the mode does it: every message has to be received again after it. */
+	changeMode(mode: Account["mode"]): void;
 	/** The provider reports the message as deleted. */
 	remove(record: NativeParsedRecord): void;
 	/** A reply to a received message, linked to it by the hub's own store. */
@@ -142,7 +146,7 @@ export function mailbox(
 		address,
 	};
 	database.write((scope) => accounts.create(scope, account));
-	const ref: MetadataAccountRef = Object.freeze({
+	let ref: MetadataAccountRef = Object.freeze({
 		accountId: account.id,
 		generation: 1,
 		pluginInstanceId: account.pluginInstanceId,
@@ -212,12 +216,13 @@ export function mailbox(
 		sizeBytes: 123,
 	});
 	const receive = async (mail: ReceivedMail = {}): Promise<NativeParsedRecord> => {
-		const providerId = `DYTEST-${newId()}`;
+		const providerId = mail.providerId ?? `DYTEST-${newId()}`;
 		apply([change(providerId, mail.threadId ?? `DYTEST-thread-${newId()}`, ["INBOX", "UNREAD"])]);
 		const row = store.read((sql) =>
-			sql.get<{ id: string }>("SELECT id FROM main.content_messages WHERE provider_id=?", [
-				providerId,
-			]),
+			sql.get<{ id: string }>(
+				"SELECT id FROM main.content_messages WHERE account_id=? AND generation=? AND provider_id=?",
+				[account.id, ref.generation, providerId],
+			),
 		);
 		if (!row) throw new Error("DYTEST mailbox message missing");
 		return parse(row.id, mailBytes(mail));
@@ -256,6 +261,12 @@ export function mailbox(
 			);
 		},
 		reparse: (record, mail = {}) => parse(record.messageId, mailBytes(mail)),
+		changeMode(next): void {
+			const { generation } = database.write((scope) =>
+				accounts.replace(scope, { ...account, mode: next }, ref.generation),
+			);
+			ref = Object.freeze({ ...ref, generation, mode: next });
+		},
 		remove(record): void {
 			apply([{ kind: "email.deleted", providerId: record.providerId }]);
 		},

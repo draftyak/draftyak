@@ -150,6 +150,59 @@ describe("starting a reply", () => {
 		expect(reply(answer, "existing")).toEqual(long);
 		expect(Buffer.byteLength(answer.text)).toBeLessThanOrEqual(DRAFT_RESPONSE_BYTES);
 	});
+	it("follows the mode until somebody writes in the reply", async () => {
+		const { messageId, conversationId } = await api.box.receive({
+			to: "dytest-owner@example.invalid, other@example.invalid",
+		});
+		const first = reply(start(messageId));
+		const { draft, revision } = reply(start(messageId, "reply-all"));
+		const to = ["sender@example.invalid", "other@example.invalid"];
+		expect(revision.content).toMatchObject({ to, body: "" });
+		expect(listed(conversationId)).toHaveLength(2);
+		expect(listed(conversationId)).toEqual(
+			expect.arrayContaining([
+				[first.draft.id, "discarded"],
+				[draft.id, "open"],
+			]),
+		);
+		const written = saved(api.save(draft.id, 1, { ...revision.content, body: "DYTEST answer" }));
+		expect(
+			reply(
+				unchanged(() => start(messageId)),
+				"existing",
+			),
+		).toEqual(written);
+	});
+	it("gives the owner's text back, to go on writing, after another mode of the mailbox", async () => {
+		const own = await open();
+		const mail = await own.box.receive();
+		const { draft, revision } = reply(start(mail.messageId, "reply", own));
+		const content = { ...revision.content, body: "DYTEST long answer" };
+		const written = saved(own.save(draft.id, 1, content));
+		own.box.changeMode("read_only");
+		expect(unchanged(() => start(mail.messageId, "reply", own), own)).toMatchObject(NOT_FOUND);
+		const { messageId } = await own.box.receive({ providerId: mail.providerId });
+		expect(messageId).not.toBe(mail.messageId);
+		const again = unchanged(() => start(messageId, "reply", own), own);
+		expect(reply(again, "existing")).toEqual(written);
+		const longer = { ...content, body: "DYTEST longer answer" };
+		expect(saved(own.save(draft.id, 2, longer)).revision.content).toEqual(longer);
+	});
+	it("still saves a reply when its message was stored again with another content", async () => {
+		const mail = await api.box.receive();
+		const { draft, revision } = reply(start(mail.messageId));
+		const content = { ...revision.content, body: "DYTEST answer" };
+		const written = saved(api.save(draft.id, 1, content));
+		await api.box.reparse(mail, { body: "DYTEST something else" });
+		expect(
+			reply(
+				unchanged(() => start(mail.messageId)),
+				"existing",
+			),
+		).toEqual(written);
+		const longer = { ...content, body: "DYTEST longer answer" };
+		expect(saved(api.save(draft.id, 2, longer)).revision.content).toEqual(longer);
+	});
 	it("says why a message has nobody to answer", async () => {
 		const { messageId } = await api.box.receive({ from: "dytest-owner@example.invalid" });
 		expect(unchanged(() => start(messageId))).toMatchObject({

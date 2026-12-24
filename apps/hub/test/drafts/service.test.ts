@@ -97,6 +97,7 @@ afterAll(async () => {
 });
 
 type Mode = "reply" | "reply-all";
+const MODES: readonly Mode[] = ["reply", "reply-all"];
 const start = (
 	{ messageId }: Pick<NativeParsedRecord, "messageId">,
 	mode: Mode = "reply",
@@ -165,6 +166,44 @@ const spelled = (n: number): string => {
 	return OWN.replace(/[a-z](?=.*@)/g, (letter) =>
 		(n >> bit++) & 1 ? letter.toUpperCase() : letter,
 	);
+};
+const existing = ({ draft, revision }: NativeRevision): ReplyDraftResult => ({
+	outcome: "existing",
+	current: { draft, revision },
+});
+interface Renewal {
+	readonly of: Mailbox;
+	readonly mail: NativeParsedRecord;
+	/** The same message, as the hub has it afterwards. */
+	again(): Promise<NativeParsedRecord>;
+}
+const renewals: Readonly<Record<string, () => Promise<Renewal>>> = {
+	"the message moved to another conversation": async () => {
+		const mail = await box.receive();
+		const again = async (): Promise<NativeParsedRecord> => {
+			box.relabel(mail, ["INBOX"], `DYTEST-thread-${newId()}`);
+			const now = await box.reparse(mail);
+			expect(now.conversationId).not.toBe(mail.conversationId);
+			return now;
+		};
+		return { of: box, mail, again };
+	},
+	"its mailbox got full access": async () => {
+		const of = connect(`dytest-${newId()}@example.invalid`, "read_only");
+		const mail = await of.receive();
+		const again = async (): Promise<NativeParsedRecord> => {
+			of.changeMode("full");
+			const now = await of.receive({ providerId: mail.providerId, threadId: mail.threadId });
+			expect(now.messageId).not.toBe(mail.messageId);
+			expect(now.conversationId).not.toBe(mail.conversationId);
+			return now;
+		};
+		return { of, mail, again };
+	},
+	"the message was stored again with another content": async () => {
+		const mail = await box.receive();
+		return { of: box, mail, again: () => box.reparse(mail, { body: "DYTEST something else" }) };
+	},
 };
 const flag = (code: string, detail?: string): unknown => ({
 	code,
@@ -379,24 +418,111 @@ describe("starting a reply", () => {
 		expect(start(received, mode)).toEqual({ outcome: "refused", reason });
 		expect(stored()).toEqual(before);
 	});
-	it("gives the same draft for the same request, for the other mode and after an edit", async () => {
+	it("gives the same draft for the same request, and for every request once it was edited", async () => {
 		const mail = await box.receive({ to: `${OWN}, other@example.invalid` });
 		const current = started(mail);
 		const before = stored();
 		expect(start(mail)).toEqual({ outcome: "existing", current });
+		expect(stored()).toEqual(before);
+		let edited = saved(current);
+		for (const body of ["DYTEST edited", ""]) {
+			edited = box.append(edited, emailContent({ body }));
+			for (const mode of MODES) expect(start(mail, mode)).toEqual(existing(edited));
+		}
+	});
+	it("keeps a reply that was created with a text or an attachment", async () => {
+		const attachment = {
+			blobId: newId(),
+			filename: "DYTEST-plan.txt",
+			contentType: "text/plain",
+			size: 12,
+			sha256: "ab".repeat(32),
+		};
+		for (const content of [{ body: "DYTEST prepared" }, { body: "", attachments: [attachment] }]) {
+			const mail = await box.receive();
+			const current = box.answer(mail, emailContent(content));
+			expect(start(mail)).toEqual(existing(current));
+		}
+	});
+	it("replaces a reply that nobody wrote in, when the other mode has other recipients", async () => {
+		const mail = await box.receive({ to: `${OWN}, other@example.invalid` });
+		const first = started(mail);
+		const { result: all, audit, events } = added(() => started(mail, "reply-all"));
+		expect(all.revision.content).toMatchObject({
+			to: ["sender@example.invalid", "other@example.invalid"],
+			body: "",
+		});
+		expect(saved(first)).toMatchObject({
+			draft: { state: "discarded" },
+			revision: first.revision,
+		});
+		const ids = [first.draft.id, all.draft.id];
+		expect(audit).toEqual(
+			["draft.discarded", "draft.created"].map((action, index) => ({
+				action,
+				refs: JSON.stringify({ draft: ids[index] }),
+			})),
+		);
+		expect(events).toMatchObject(
+			ids.map((id) => ({ kind: "drafts.changed", ids: JSON.stringify([id]) })),
+		);
+		expect(start(mail, "reply-all")).toEqual({ outcome: "existing", current: all });
+		expect(started(mail).revision.content).toEqual(first.revision.content);
+	});
+	it("keeps the first reply when the one that replaces it can't be saved", async () => {
+		const mail = await box.receive({ to: `${OWN}, other@example.invalid` });
+		const current = started(mail);
+		altered.dropsFlag = true;
+		unavailable(() => start(mail, "reply-all"));
+		altered.dropsFlag = false;
+		expect(start(mail)).toEqual({ outcome: "existing", current });
+	});
+	it("doesn't answer with an empty reply to others when the mode has nobody to answer", async () => {
+		const mail = await box.receive({
+			to: `${OWN}, other@example.invalid`,
+			headers: [`Reply-To: ${OWN}`],
+		});
+		const current = started(mail, "reply-all");
+		const before = stored();
+		expect(start(mail)).toEqual({ outcome: "refused", reason: "NO_RECIPIENTS" });
 		expect(start(mail, "reply-all")).toEqual({ outcome: "existing", current });
 		expect(stored()).toEqual(before);
-		const edited = box.append(saved(current), emailContent({ body: "DYTEST edited" }));
-		expect(start(mail)).toMatchObject({
-			outcome: "existing",
-			current: { draft: { id: current.draft.id, rev: 2 }, revision: edited.revision },
-		});
 	});
 	it("finds the open reply while the message waits to be parsed again", async () => {
 		const mail = await box.receive();
 		const current = started(mail);
-		alter("DELETE FROM main.content_parsed_messages WHERE message_id=?", [mail.messageId]);
+		box.unparse(mail);
 		expect(start(mail)).toEqual({ outcome: "existing", current });
+		box.relabel(mail, ["INBOX"], `DYTEST-thread-${newId()}`);
+		expect(start(mail)).toEqual({ outcome: "existing", current });
+	});
+	it.each(Object.entries(renewals))(
+		"gives the owner's text back after %s",
+		async (_name, renew) => {
+			const { of, mail, again } = await renew();
+			const by = service(of);
+			const first = started(mail, "reply", by, of);
+			const edited = of.append(saved(first), emailContent({ body: "DYTEST long answer" }));
+			const now = await again();
+			for (const mode of MODES) expect(start(now, mode, by, of)).toEqual(existing(edited));
+			// The owner can go on writing in it.
+			const content = emailContent({ body: "DYTEST longer answer" });
+			const flags = native.store.write((tx) =>
+				computeDraftFlags(tx, of.replies, edited, { content }),
+			);
+			expect(flags).toEqual(first.revision.flags);
+		},
+	);
+	it.each(Object.entries(renewals))("replaces an empty reply after %s", async (_name, renew) => {
+		const { of, mail, again } = await renew();
+		const by = service(of);
+		const first = started(mail, "reply", by, of);
+		const now = await again();
+		const second = started(now, "reply", by, of);
+		expect(second.draft.conversationId).toBe(now.conversationId);
+		expect(second.revision.content).toEqual(first.revision.content);
+		expect(saved(first).draft.state).toBe("discarded");
+		expect(start(now, "reply", by, of)).toEqual({ outcome: "existing", current: second });
 	});
 	it("gives two requests at the same time one draft", async () => {
 		const mail = await box.receive();
@@ -408,12 +534,16 @@ describe("starting a reply", () => {
 		expect(first?.outcome).toBe("created");
 		expect(second).toEqual({ ...first, outcome: "existing" });
 	});
-	it("gives every message of a conversation its own reply", async () => {
+	it("gives every message its own reply, also one with the same id in another mailbox", async () => {
 		const threadId = `DYTEST-thread-${newId()}`;
 		const [one, two] = [await box.receive({ threadId }), await box.receive({ threadId })];
 		expect(two.conversationId).toBe(one.conversationId);
 		const [first, second] = [started(one), started(two)];
 		expect(second.draft.id).not.toBe(first.draft.id);
+		const other = connect("dytest-twin@example.invalid");
+		const twin = await other.receive({ providerId: one.providerId });
+		const { accountId } = started(twin, "reply", service(other), other).draft;
+		expect(accountId).toBe(other.account.id);
 		expect(start(one)).toEqual({ outcome: "existing", current: first });
 	});
 	it("prefers the newest of several open replies", async () => {
@@ -653,6 +783,14 @@ describe("discarding a draft", () => {
 			current: { draft, revision },
 		});
 		expect(discard(draft.id, 1)?.outcome).toBe("conflict");
+		expect(stored()).toEqual(before);
+	});
+	it("keeps an empty reply that a send holds, whatever mode is asked for", async () => {
+		const mail = await box.receive({ to: `${OWN}, other@example.invalid` });
+		const current = saved(started(mail));
+		held(current, "PENDING_APPROVAL");
+		const before = stored();
+		for (const mode of MODES) expect(start(mail, mode)).toEqual(existing(saved(current)));
 		expect(stored()).toEqual(before);
 	});
 	it("doesn't discard a sent draft, but takes a returned one", async () => {

@@ -9,6 +9,7 @@ import type {
 	ReplyDraftRequest,
 	ReplyDraftResult,
 } from "@draftyak/protocol/inbox-api";
+import { canonicalize } from "@draftyak/protocol/jcs";
 import { NativeAccounts } from "../accounts/records.ts";
 import { EventLog } from "../events/log.ts";
 import { DeviceRegistry } from "../identity/devices.ts";
@@ -19,7 +20,8 @@ import type { SqlTransaction } from "../store/store.ts";
 import type { MetadataAccountRef } from "../sync/apply.ts";
 import { NativeParsedStore } from "../sync/parsed.ts";
 import { computeDraftFlags, computeReplyFlags } from "./draft-flags.ts";
-import { type AnsweredMessage, NativeReplySourceStore } from "./reply-source.ts";
+import { normalizeDraftContent } from "./normalize.ts";
+import { NativeReplySourceStore } from "./reply-source.ts";
 import {
 	captureDraftBinding,
 	type DraftBinding,
@@ -56,7 +58,9 @@ interface Owner {
 	readonly epoch: number;
 }
 interface Received {
-	readonly message: AnsweredMessage;
+	readonly messageId: string;
+	readonly providerId: string;
+	readonly conversationId: string;
 	readonly account: MetadataAccountRef;
 	readonly ownAddress: string;
 }
@@ -78,9 +82,10 @@ const original = Object.freeze({
 	discard: NativeDraftRevisions.prototype.discardInTransaction,
 	createReply: NativeReplySourceStore.prototype.create,
 	openReply: NativeReplySourceStore.prototype.openReplyInTransaction,
+	answeredMail: NativeReplySourceStore.prototype.mailInTransaction,
 });
-const MESSAGE = `SELECT account_id AS accountId,generation,conversation_id AS conversationId
- FROM main.content_messages WHERE id=? AND user_id=?`;
+const MESSAGE = `SELECT account_id AS accountId,generation,provider_id AS providerId,
+ conversation_id AS conversationId FROM main.content_messages WHERE id=? AND user_id=?`;
 // Ids and a channel to look for; the draft that they lead to is then authenticated.
 const DRAFT = `SELECT json_extract(payload,'$.draft.accountId') AS accountId,
  json_extract(payload,'$.draft.conversationId') AS conversationId,
@@ -94,6 +99,19 @@ function refuse(): never {
 }
 const shown = ({ draft, revision }: NativeRevision): CurrentDraft =>
 	Object.freeze({ draft, revision });
+const bindingOf = ({ draft, channel }: NativeRevision): DraftBinding => ({
+	draftId: draft.id,
+	accountId: draft.accountId,
+	conversationId: draft.conversationId,
+	channel,
+});
+/** Nobody has written in it and no send holds it, so nothing is lost with it. */
+const untouched = ({ draft, revision: { content }, lockId }: NativeRevision): boolean =>
+	draft.rev === 1 &&
+	lockId === null &&
+	content.channel === "email" &&
+	content.body === "" &&
+	content.attachments.length === 0;
 
 /** The received subject on one line, as the mail will carry it, with a single "Re: " in front. */
 function replySubject(received: string): string {
@@ -150,19 +168,23 @@ export class NativeDraftService {
 	}
 	/** Undefined for a message that isn't in one of the owner's mailboxes as they are now. */
 	#received(tx: SqlTransaction, owner: Owner, messageId: string): Received | undefined {
-		const row = tx.get<{ accountId: string; generation: number; conversationId: string }>(MESSAGE, [
-			messageId,
-			owner.userId,
-		]);
+		const row = tx.get<{
+			accountId: string;
+			generation: number;
+			providerId: string;
+			conversationId: string;
+		}>(MESSAGE, [messageId, owner.userId]);
 		if (row === undefined) return undefined;
-		const { accountId, generation, conversationId } = row;
+		const { accountId, generation, providerId, conversationId } = row;
 		const record = original.account.call(this.#stores.accounts, tx, owner.userId, accountId);
 		if (record === undefined || record.generation !== generation) return undefined;
 		const { account } = record;
 		if (account.channel !== "email") refuse();
 		const { pluginInstanceId, mode, address } = account;
 		return {
-			message: { accountId, conversationId, messageId },
+			messageId,
+			providerId,
+			conversationId,
 			account: { accountId, generation, pluginInstanceId, ownerEpoch: owner.epoch, mode },
 			ownAddress: address,
 		};
@@ -176,15 +198,28 @@ export class NativeDraftService {
 			ids: [draftId],
 		});
 	}
+	#discard(
+		scope: WorkScope,
+		tx: SqlTransaction,
+		owner: Owner,
+		bound: DraftBinding,
+		expectedRev: number,
+	): NativeRevision {
+		const { revisions } = this.#stores;
+		const discarded = original.discard.call(revisions, tx, { ...bound, expectedRev });
+		this.#changed(scope, owner, bound);
+		return discarded;
+	}
 	#create(
 		scope: WorkScope,
 		tx: SqlTransaction,
 		owner: Owner,
-		{ account, message: { accountId, conversationId, messageId } }: Received,
+		{ account, conversationId, messageId }: Received,
 		mail: ParsedMail,
 		content: EmailContent,
 	): NativeRevision {
 		const { revisions, replies } = this.#stores;
+		const { accountId } = account;
 		const at = original.now.call(revisions, tx);
 		const bound = { draftId: newId(at), accountId, conversationId, channel: "email" } as const;
 		const draft = Draft.parse({
@@ -214,9 +249,23 @@ export class NativeDraftService {
 		this.#changed(scope, owner, bound);
 		return created;
 	}
+	/** Whether a new reply with this content would be the same as this open one. */
+	#fits(
+		tx: SqlTransaction,
+		open: NativeRevision,
+		conversationId: string,
+		content: EmailContent,
+	): boolean {
+		return (
+			open.draft.conversationId === conversationId &&
+			original.answeredMail.call(this.#stores.replies, tx, bindingOf(open)) !== undefined &&
+			canonicalize(open.revision.content) === canonicalize(normalizeDraftContent(content))
+		);
+	}
 	/**
 	 * Undefined for an unknown message, whatever the reason that the hub doesn't have it. An open
-	 * reply to the same message is returned as it is, also when the other mode was asked for.
+	 * reply to the same message is returned as it is, whatever mode was asked for. Only one that
+	 * nobody has written in is discarded for a new one, when it doesn't fit the request.
 	 */
 	startReply(scope: WorkScope, input: ReplyStart): ReplyDraftResult | undefined {
 		return this.#work(scope, (tx, owner) => {
@@ -224,15 +273,21 @@ export class NativeDraftService {
 			if (mode !== "reply" && mode !== "reply-all") refuse();
 			const found = this.#received(tx, owner, id(raw));
 			if (found === undefined) return undefined;
-			const { message, account, ownAddress } = found;
+			const { messageId, providerId, conversationId, account, ownAddress } = found;
 			const { replies, parsed } = this.#stores;
-			const open = original.openReply.call(replies, tx, message);
-			if (open !== undefined) return { outcome: "existing", current: shown(open) };
-			const mail = original.readParsed.call(parsed, scope, account, message.messageId)?.mail;
-			if (mail === undefined) return undefined;
+			const { accountId } = account;
+			const open = original.openReply.call(replies, tx, { accountId, providerId });
+			const existing = open && ({ outcome: "existing", current: shown(open) } as const);
+			if (open !== undefined && !untouched(open)) return existing;
+			const mail = original.readParsed.call(parsed, scope, account, messageId)?.mail;
+			if (mail === undefined) return existing;
 			const chosen = selectEmailReplyTargets(mail, mode, ownAddresses(mail, ownAddress));
 			if (chosen.status === "refused") return { outcome: "refused", reason: chosen.code };
 			const content = replyContent(mail.subject, chosen);
+			if (open !== undefined) {
+				if (this.#fits(tx, open, conversationId, content)) return existing;
+				this.#discard(scope, tx, owner, bindingOf(open), open.draft.rev);
+			}
 			const created = this.#create(scope, tx, owner, found, mail, content);
 			return { outcome: "created", current: shown(created) };
 		});
@@ -270,11 +325,7 @@ export class NativeDraftService {
 					current: shown(current),
 				};
 			}
-			const discarded = original.discard.call(this.#stores.revisions, tx, {
-				...bound,
-				expectedRev,
-			});
-			this.#changed(scope, owner, bound);
+			const discarded = this.#discard(scope, tx, owner, bound, expectedRev);
 			return { outcome: "discarded", current: shown(discarded) };
 		});
 	}
