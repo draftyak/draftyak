@@ -866,6 +866,8 @@ fn export_reviews_name_one_mailbox_and_only_an_age_public_key() {
             "OperationReview",
             &review("data.export", &changed)
         ));
+        let asked = json!({"kind":"data.export","ids":[subject["account"]],"recipient":refused});
+        assert!(!api::check_schema("OperationRequest", &asked), "{refused}");
     }
     for kind in ["data.backup", "account.disconnect", "account.connect"] {
         assert!(!api::check_schema(
@@ -873,6 +875,33 @@ fn export_reviews_name_one_mailbox_and_only_an_age_public_key() {
             &review(kind, &subject)
         ));
     }
+}
+
+#[test]
+fn export_requests_name_one_account_and_the_key_that_the_review_shows() {
+    let subject = case(&vectors(), "admin-subject-export")["value"].clone();
+    let request =
+        json!({"kind":"data.export","ids":[subject["account"]],"recipient":subject["recipient"]});
+    assert!(api::check_schema("OperationRequest", &request));
+    for (field, value) in [
+        ("ids", json!([])),
+        ("ids", json!([subject["account"], OTHER_ID])),
+        ("ids", json!([OTHER_ID, OTHER_ID])),
+        ("address", subject["address"].clone()),
+        ("path", json!("mail-export")),
+        ("kind", json!("account.disconnect")),
+        ("kind", json!("tool.enable")),
+    ] {
+        let mut changed = request.clone();
+        changed[field] = value;
+        assert!(
+            !api::check_schema("OperationRequest", &changed),
+            "{changed}"
+        );
+    }
+    let mut missing = request;
+    missing.as_object_mut().unwrap().remove("recipient");
+    assert!(!api::check_schema("OperationRequest", &missing));
 }
 
 #[test]

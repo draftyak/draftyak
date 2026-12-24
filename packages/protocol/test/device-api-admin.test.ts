@@ -5,13 +5,12 @@ import { describe, expect, it } from "vitest";
 import {
 	adminFixture,
 	adminSubject,
-	ageRecipient,
 	capabilityOrder,
 	refusedKinds,
 	type SubjectName,
 } from "../scripts/vectors/device-api/admin.ts";
 import { aiSubjectNames } from "../scripts/vectors/device-api/ai-credential.ts";
-import { encoded } from "../scripts/vectors/device-api/cases.ts";
+import { ageRecipient, encoded } from "../scripts/vectors/device-api/cases.ts";
 import { SNAPSHOT_IDS } from "../scripts/vectors/snapshot.ts";
 import * as api from "../src/device-api.ts";
 import type { DeviceCapability } from "../src/entities/device.ts";
@@ -134,8 +133,9 @@ describe("admin review kinds", () => {
 		expect(check(signed(backup, { kind: "data.export" }))).toBe(false);
 		expect(check(signed(exported, { kind: "data.backup" }))).toBe(false);
 	});
-	it("review an export only with an age public key to encrypt to", () => {
+	it("ask for and review an export only with an age public key to encrypt to", () => {
 		const subject = adminSubject("export");
+		const request = { kind: "data.export", ids: [subject.account] };
 		const secret = `${["AGE", "SECRET", "KEY", "1"].join("-")}${"Q".repeat(58)}`;
 		for (const recipient of [
 			undefined,
@@ -156,22 +156,33 @@ describe("admin review kinds", () => {
 				api.AdminDataExportSubject.safeParse({ ...subject, recipient }).success,
 				`${recipient}`,
 			).toBe(false);
+			expect(
+				api.OperationRequest.safeParse({ ...request, recipient }).success,
+				`${recipient}`,
+			).toBe(false);
 			expect(api.OperationReview.safeParse(f.review).success).toBe(false);
 			expect(check(f)).toBe(false);
 		}
 	});
-	it("ask for an export with its account alone", () => {
-		const ids = [SNAPSHOT_IDS.account];
-		expect(api.OperationRequest.safeParse({ kind: "data.export", ids }).success).toBe(true);
+	it("ask for an export with the account and the key that the review then shows", () => {
+		const subject = adminSubject("export");
+		const request = { kind: "data.export", ids: [subject.account], recipient: ageRecipient };
+		const asked = api.OperationRequest.parse(request);
+		expect(asked).toEqual(request);
+		const shown = api.OperationReview.parse(fixture("data.export", subject).review);
+		if (asked.kind !== "data.export" || shown.kind !== asked.kind) throw Error("another kind");
+		expect(shown.subject).toMatchObject({ account: asked.ids[0], recipient: asked.recipient });
 		for (const change of [
 			{ ids: [] },
-			{ ids: [...ids, SNAPSHOT_IDS.op] },
-			{ ids: [...ids, ...ids] },
-			{ recipient: ageRecipient },
+			{ ids: [subject.account, SNAPSHOT_IDS.op] },
+			{ ids: [subject.account, subject.account] },
+			{ address: subject.address },
 			{ path: "mail-export" },
+			{ kind: "account.disconnect" },
+			{ kind: "tool.enable" },
 		])
 			expect(
-				api.OperationRequest.safeParse({ kind: "data.export", ids, ...change }).success,
+				api.OperationRequest.safeParse({ ...request, ...change }).success,
 				JSON.stringify(change),
 			).toBe(false);
 	});

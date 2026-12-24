@@ -24,6 +24,7 @@ import {
 	AdminAccountConnectSubject,
 	AdminAccountSubject,
 	AdminDataBackupSubject,
+	AdminDataExportRequest,
 	AdminDataExportSubject,
 	AdminDeviceCapabilitiesRequest,
 	AdminDeviceCapabilitiesSubject,
@@ -38,7 +39,8 @@ import { presetFitsRole } from "./common.ts";
 type WantedRequest =
 	| AdminBindAddressRequest
 	| AdminAdvertisedAddressesRequest
-	| AdminDeviceCapabilitiesRequest;
+	| AdminDeviceCapabilitiesRequest
+	| AdminDataExportRequest;
 export type OperationRequest =
 	| {
 			readonly kind: Exclude<AdminKind, "account.connect" | WantedRequest["kind"]>;
@@ -69,7 +71,6 @@ export const OperationRequest: z.ZodType<OperationRequest> = z
 				"account.connect",
 				"account.disconnect",
 				"account.mode-full",
-				"data.export",
 				"ai.credential-connect",
 				"ai.credential-disconnect",
 			]),
@@ -78,6 +79,7 @@ export const OperationRequest: z.ZodType<OperationRequest> = z
 		AdminBindAddressRequest,
 		AdminAdvertisedAddressesRequest,
 		AdminDeviceCapabilitiesRequest,
+		AdminDataExportRequest,
 		z.strictObject({ kind: z.literal("data.backup"), ids: z.array(Ulid).max(0) }),
 		z.strictObject({
 			kind: z.literal("pair-confirm"),

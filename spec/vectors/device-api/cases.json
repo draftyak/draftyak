@@ -4600,7 +4600,8 @@
       "schema": "OperationRequest",
       "value": {
         "kind": "data.export",
-        "ids": []
+        "ids": [],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
       },
       "valid": false
     },
@@ -4612,7 +4613,8 @@
         "kind": "data.export",
         "ids": [
           "01JAZ3W3B6Q8M2V0G5T9K00000"
-        ]
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
       },
       "valid": true
     },
@@ -4625,7 +4627,8 @@
         "ids": [
           "01JAZ3W3B6Q8M2V0G5T9K00000",
           "01JAZ3W3B6Q8M2V0G5T9K00001"
-        ]
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
       },
       "valid": false
     },
@@ -4852,6 +4855,7 @@
         "ids": [
           "01JAZ3W3B6Q8M2V0G5T9K00000"
         ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m",
         "address": "192.168.1.20:8443"
       },
       "valid": false
@@ -5045,6 +5049,7 @@
         "ids": [
           "01JAZ3W3B6Q8M2V0G5T9K00000"
         ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m",
         "addresses": [
           "192.168.1.20:8443"
         ]
@@ -5262,6 +5267,7 @@
         "ids": [
           "01JAZ3W3B6Q8M2V0G5T9K00000"
         ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m",
         "capabilities": [
           "read",
           "draft",
@@ -5348,6 +5354,190 @@
           "draft",
           "organize"
         ]
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationRequest-data.export-no-wanted-value",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-plugin.install-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "plugin.install",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-plugin.upgrade-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "plugin.upgrade",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.connect-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.connect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.disconnect-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.disconnect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.mode-full-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.mode-full",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-access.bind-address-add-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.bind-address-add",
+        "ids": [],
+        "address": "192.168.1.20:8443",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-access.advertised-addresses-set-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.advertised-addresses-set",
+        "ids": [],
+        "addresses": [
+          "192.168.1.20:8443"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.device-capabilities-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-data.backup-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.backup",
+        "ids": [],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-ai.credential-connect-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "ai.credential-connect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-ai.credential-disconnect-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "ai.credential-disconnect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-tool.enable-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "tool.enable",
+        "ids": [],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "new-operation-data.export",
+      "action": "request",
+      "route": "new-operation",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
       },
       "valid": true
     },

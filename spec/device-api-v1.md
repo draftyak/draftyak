@@ -163,14 +163,20 @@ Its subject is the immutable pending record that `admin.v1` binds through
 request's IDs are `[registryId,to.versionId]` for both plugin kinds,
 `[account]` for the account kinds and `data.export`, `[device]` for
 `security.device-capabilities`, `[instance]` for the AI kinds and `[]` for the
-address kinds and `data.backup`. Three kinds also carry the wanted value, while
-the hub reads the current one from its own record: `access.bind-address-add` an
-`address` and `access.advertised-addresses-set` its `addresses`, in their
-subject's form, and `security.device-capabilities` its `capabilities`, the whole
-set the device should hold, nonempty, unique and in
+address kinds and `data.backup`. Four kinds also carry the wanted value, while
+the hub reads everything else from its own records: `access.bind-address-add` an
+`address`, `access.advertised-addresses-set` its `addresses` and `data.export`
+its `recipient`, in their subject's form, and `security.device-capabilities` its
+`capabilities`, the whole set the device should hold, nonempty, unique and in
 read/draft/organize/approve/admin order. OperationRequest refuses any other
 count, a missing wanted value and every other member for these kinds, so the hub
 answers `INVALID_REQUEST`.
+
+An ID that the hub has no record of is `NOT_FOUND`. A well-formed request can
+still make no valid subject from the hub's current records: an address that was
+added before or would be the ninth, an unchanged list, a set the device can't be
+widened to, or an export of a chat account. The hub then creates nothing and
+answers `STALE`.
 
 - Plugin kinds have the closed subject
   `{v:1,intent,registryId,pluginId,ownerUserId,epoch,from,to}`.
@@ -245,9 +251,11 @@ answers `INVALID_REQUEST`.
   `recipient` is `age1` and 58 lower-case Bech32 characters. Whoever holds the
   matching secret key can read the whole mailbox, so the record names the key;
   a secret key and every other recipient form are refused. This contract checks
-  only the written form, so the executor checks the Bech32 checksum before it
-  reads any mail. The folder is chosen natively and is not part of the record.
-  A chat account has no export.
+  only the written form, so the hub checks the Bech32 checksum before it creates
+  the operation, answering `INVALID_REQUEST` if it is wrong, and the executor
+  checks it again before it reads any mail. The folder is chosen natively and is
+  not part of the record, and the hub hands the files to no device but the one
+  that signed. No chat account has an export subject yet.
 - `data.backup`: `{scope:'backup'}`, Back up now's encrypted hub backup. The save
   location is chosen natively and is not part of the record.
 - `ai.credential-connect`: `{instance,name,flow,enablePlan,account}`: the AI

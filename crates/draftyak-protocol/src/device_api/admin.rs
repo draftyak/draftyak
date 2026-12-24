@@ -62,6 +62,10 @@ pub(super) fn wanted(kind: &str, value: &Value) -> bool {
             shape(value, &["kind", "ids", "capabilities"])
                 && capability_list(&value["capabilities"]).is_some()
         }
+        "data.export" => {
+            shape(value, &["kind", "ids", "recipient"])
+                && is_text(value, "recipient", age_recipient)
+        }
         _ => shape(value, &["kind", "ids"]),
     }
 }
@@ -313,7 +317,7 @@ pub(super) fn device_capabilities_subject(value: &Value) -> bool {
         && safe(&value["pairedAt"])
 }
 
-/// An age X25519 public key in its written form; the operation's executor checks the checksum.
+/// An age X25519 public key in its written form; the hub checks the checksum.
 pub fn age_recipient(s: &str) -> bool {
     s.strip_prefix("age1").is_some_and(|data| {
         data.len() == 58

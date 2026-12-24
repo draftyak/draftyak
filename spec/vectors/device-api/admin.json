@@ -40940,6 +40940,271 @@
         ],
         "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
       },
+      "valid": true
+    },
+    {
+      "id": "admin-request-data.export-recipient-null",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "recipient": null
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-data.export-recipient-empty",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "recipient": ""
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-data.export-recipient-list",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "recipient": [
+          "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-data.export-recipient-upper-case",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "recipient": "AGE1QQQSYQCYQ5RQWZQFPG9SCRGWPUGPZYSNZS23V9CCRYDPK8QARC0SAVHH7M"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-data.export-recipient-mixed-case",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "recipient": "age1qqqSYqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-data.export-recipient-61",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-data.export-recipient-63",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7mq"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-data.export-recipient-line-feed",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m\n"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-data.export-recipient-leading-space",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "recipient": " age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-data.export-recipient-other-prefix",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "recipient": "agf1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-data.export-recipient-letter-1",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc1savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-data.export-recipient-letter-b",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarcbsavhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-data.export-recipient-letter-i",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarcisavhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-data.export-recipient-letter-o",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarcosavhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-data.export-recipient-secret-key",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "recipient": "AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-data.export-recipient-secret-key-lower-case",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "recipient": "age-secret-key-1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-data.export-bad-id",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01jaz3w3b6q8m2v0g5t9k4x7rd"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-data.export-scope",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m",
+        "scope": "export"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-data.export-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m",
+        "address": "owner@example.test"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-request-data.export-path",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m",
+        "path": "mail-export"
+      },
       "valid": false
     },
     {

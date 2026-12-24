@@ -571,7 +571,6 @@
                 "account.connect",
                 "account.disconnect",
                 "account.mode-full",
-                "data.export",
                 "ai.credential-connect",
                 "ai.credential-disconnect"
               ]
@@ -693,6 +692,43 @@
             "kind",
             "ids",
             "capabilities"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "data.export"
+            },
+            "ids": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "string",
+                  "minLength": 26,
+                  "maxLength": 26,
+                  "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                  "description": "A ULID: 26 upper-case Crockford base32 characters."
+                }
+              ],
+              "items": false,
+              "minItems": 1,
+              "maxItems": 1
+            },
+            "recipient": {
+              "type": "string",
+              "minLength": 62,
+              "maxLength": 62,
+              "pattern": "^age1[ac-hj-np-z02-9]{58}$(?![\\s\\S])",
+              "description": "An age X25519 public key: age1 and 58 lower-case Bech32 characters."
+            }
+          },
+          "required": [
+            "kind",
+            "ids",
+            "recipient"
           ],
           "additionalProperties": false
         },

@@ -43,6 +43,8 @@ function publicPoint(scalar: number): string {
 }
 export const publicKey: string = publicPoint(1);
 const otherKey = publicPoint(2);
+// A fixture key only: Bech32 of the bytes 0 to 31.
+export const ageRecipient = "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m";
 // A pairing SAS with leading zeros, as the hub shows it for the fixture's candidate.
 export const reviewSas = "004917";
 export function sendFixture(scheduled = false): ObjectValue {
@@ -317,6 +319,7 @@ const wantedValues: Readonly<Record<string, ObjectValue>> = {
 	"access.bind-address-add": { address: "192.168.1.20:8443" },
 	"access.advertised-addresses-set": { addresses: ["192.168.1.20:8443"] },
 	"security.device-capabilities": { capabilities: ["read", "draft", "organize"] },
+	"data.export": { recipient: ageRecipient },
 };
 export function apiCases(): ApiCase[] {
 	const cases: ApiCase[] = [];
