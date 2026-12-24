@@ -2,6 +2,7 @@
 //! unsafe code, so each such call lives here behind a safe function.
 #![deny(unsafe_code, unsafe_op_in_unsafe_fn)]
 
+pub mod browser;
 #[cfg(target_os = "linux")]
 mod logind;
 pub mod power;
