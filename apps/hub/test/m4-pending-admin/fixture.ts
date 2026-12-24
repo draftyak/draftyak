@@ -165,6 +165,11 @@ export function envelope(
 		pin,
 	};
 }
+/** The same envelope with one character of its signature changed. */
+export const misSigned = (signed: SignedEnvelope): SignedEnvelope => ({
+	...signed,
+	signature: `${signed.signature.startsWith("A") ? "B" : "A"}${signed.signature.slice(1)}`,
+});
 export const issueAdmin = (f: Fixture, id: string, device: TestDevice = f.device): Challenge =>
 	f.challenges.issue(device.peer, { kind: "admin.v1", id });
 

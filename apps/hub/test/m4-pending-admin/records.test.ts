@@ -1,16 +1,32 @@
-import type { OperationRequest } from "@draftyak/protocol/device-api";
+import type { OperationRequest, SignedEnvelope } from "@draftyak/protocol/device-api";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { TestDevice } from "../authz/native-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { Fixture } from "./fixture.ts";
 
 requireLoopbackNetworkGuard();
-const { count, envelope, fixture, issueAdmin, native, refusal, refusalOf, refused, row, tamper } =
-	await import("./fixture.ts");
+const {
+	count,
+	envelope,
+	fixture,
+	issueAdmin,
+	misSigned,
+	native,
+	refusal,
+	refusalOf,
+	refused,
+	row,
+	tamper,
+} = await import("./fixture.ts");
 const { openNativeAdminOperation } = await import("../../src/identity/admin-operations.ts");
+const { advanceEpochForRestore, revokeDuringRecovery } = await import(
+	"../../src/identity/devices.ts"
+);
 const {
 	assertPendingAdminRecords,
 	createPendingAdminRecords,
 	MAX_DEVICE_PENDING_ADMIN,
+	MAX_PENDING_ADMIN,
 	PENDING_ADMIN_TTL_MS,
 } = await import("../../src/identity/pending-admin/records.ts");
 const { revokePinScope } = await import("../../src/authz/scopes.ts");
@@ -210,24 +226,17 @@ describe("approving a pending operation", () => {
 		expect(f.current().generation).toBe(before + 1);
 	});
 
-	it("stays pending after a wrong PIN, which spends only the challenge", async () => {
+	it.each([
+		["a wrong PIN", "PIN_INVALID", (signed: SignedEnvelope) => ({ ...signed, pin: "111222" })],
+		["a changed signature", "SIGNATURE_INVALID", misSigned],
+	])("stays pending after %s, which spends only the challenge", async (_name, code, change) => {
 		const f = await setup();
 		const id = f.open();
-		const challenge = issueAdmin(f, id);
-		expect(
-			(
-				await refusalOf(
-					f.challenges.accept(f.device.peer, "admin.v1", envelope(challenge, f.device, "111222")),
-				)
-			).wire,
-		).toBe("PIN_INVALID");
-		expect(
-			(
-				await refusalOf(
-					f.challenges.accept(f.device.peer, "admin.v1", envelope(challenge, f.device)),
-				)
-			).wire,
-		).toBe("CHALLENGE_INVALID");
+		const signed = envelope(issueAdmin(f, id), f.device);
+		const accept = async (value: SignedEnvelope) =>
+			(await refusalOf(f.challenges.accept(f.device.peer, "admin.v1", value))).wire;
+		expect(await accept(change(signed))).toBe(code);
+		expect(await accept(signed)).toBe("CHALLENGE_INVALID");
 		expect(row(f, id)?.consumed_at).toBeNull();
 		expect(f.current().account.mode).toBe("read_only");
 		await f.accept(f.device, id, envelope(issueAdmin(f, id), f.device));
@@ -308,7 +317,9 @@ describe("approving a pending operation", () => {
 		expect(row(f, id)).toEqual(bound);
 		f.native.store.write((tx) => f.records.consume(tx, own));
 		expect(row(f, id)?.consumed_at).toBe(f.time.wall);
-		expect(refuses("consume", {})).toBe("STALE");
+		// Spent, but settle() hasn't made the records forget it yet.
+		for (const step of ["bind", "consume"] as const) expect(refuses(step, {})).toBe("STALE");
+		expect(refusal(() => f.records.find(f.device.peer, id))).toEqual(refused("STALE"));
 	});
 
 	it("rolls back with the change it approves and can then be approved again", async () => {
@@ -457,6 +468,72 @@ describe("the records service", () => {
 		f.time.mono += PENDING_ADMIN_TTL_MS + 1;
 		expect(f.records.find(f.device.peer, f.open()).remainingMs).toBe(PENDING_ADMIN_TTL_MS);
 	});
+
+	it("limits what all devices together can leave open", async () => {
+		const f = await setup();
+		const request: OperationRequest = {
+			kind: "account.mode-full",
+			ids: [f.account.account.id],
+		};
+		const review = openNativeAdminOperation(f.operations, f.device.peer, request);
+		const open = (device: TestDevice): string =>
+			f.records.open(device.peer, request, () => ({ ...review, id: newId() }));
+		let device = f.device;
+		for (let opened = 0; opened < MAX_PENDING_ADMIN; opened += MAX_DEVICE_PENDING_ADMIN) {
+			for (let own = 0; own < MAX_DEVICE_PENDING_ADMIN; own++) open(device);
+			device = await f.succeed();
+		}
+		expect(refusal(() => open(device))).toEqual(refused("UNAVAILABLE"));
+		expect(count(f, "pending_admin_operations")).toBe(MAX_PENDING_ADMIN);
+	}, 60_000);
+
+	it.each([
+		[
+			"is revoked",
+			(f: Fixture) => {
+				f.native.store.write((tx) =>
+					revokeDuringRecovery(f.native.registry, tx, native.idOf(f.device)),
+				);
+			},
+			refused("DEVICE_REFUSED", "FORBIDDEN"),
+		],
+		[
+			"is confirmed again after a restore",
+			(f: Fixture) => {
+				f.native.store.write((tx) => {
+					advanceEpochForRestore(f.native.registry, tx);
+					tx.run("UPDATE main.device_authority SET bootstrap_done=1");
+					tx.run("UPDATE main.devices SET confirmed_epoch=confirmed_epoch+1");
+				});
+			},
+			refused("STALE"),
+		],
+		[
+			"runs out of time",
+			(f: Fixture) => {
+				f.time.mono += PENDING_ADMIN_TTL_MS + 1;
+			},
+			refused("STALE"),
+		],
+	])(
+		"records nothing when the requester %s while the operation opens",
+		async (_name, change, expected) => {
+			const f = await setup();
+			const request: OperationRequest = {
+				kind: "account.mode-full",
+				ids: [f.account.account.id],
+			};
+			const open = () =>
+				f.records.open(f.device.peer, request, () => {
+					const review = openNativeAdminOperation(f.operations, f.device.peer, request);
+					change(f);
+					return review;
+				});
+			expect(refusal(open)).toEqual(expected);
+			expect(count(f, "native_admin_operations")).toBe(1);
+			expect(count(f, "pending_admin_operations")).toBe(0);
+		},
+	);
 
 	it("records nothing when the reviewed subject is not the requested one", async () => {
 		const f = await setup();
