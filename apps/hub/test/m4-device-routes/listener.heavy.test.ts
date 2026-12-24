@@ -91,6 +91,9 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	reveal: Array(7).fill("403 PAIR_WINDOW_CLOSED"),
 	getOwnerSettings: forRead("200"),
 	putOwnerSettings: forDesktop("200"),
+	pageConversations: absent,
+	pageMessages: absent,
+	getMessageBody: absent,
 	pageAccounts: forRead("200"),
 	getAccount: forRead("400 INVALID_REQUEST"),
 	getSchedulingNotice: absent,
@@ -107,7 +110,12 @@ it("answers every route by the caller's role, capability, confirmation and epoch
 	for (const row of DEVICE_ROUTE_ALLOWLIST) {
 		const bytes = (
 			REQUESTS[row.id] ??
-			((to: number) => http(to, row.method, row.path.replace(/<id>|\{(?:account|outbox)Id\}/, ID)))
+			((to: number) =>
+				http(
+					to,
+					row.method,
+					row.path.replace(/<id>|\{(?:account|conversation|message|outbox)Id\}/, ID),
+				))
 		)(port);
 		seen[row.id] = await Promise.all(
 			STANDINGS.map((standing) => answer(port, identities[standing], bytes)),

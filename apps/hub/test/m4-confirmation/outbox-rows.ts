@@ -171,6 +171,7 @@ export function seedItem(
 				lockId,
 				notBefore: pending ? null : scheduled ? at : now,
 				deliverBy: pending ? null : (scheduled ? at : now) + 900_000,
+				inboundWatermark: null,
 				createdAt: now,
 				updatedAt: now,
 			};

@@ -75,7 +75,7 @@ it("has no browser login, consent, agent, tool, host, mobile, MCP or issuer rout
 	).toEqual(["/device/v1/login", "/device/v1/consents", "/device/v1/agent-sessions"]);
 });
 
-it("publishes only the settings, account and scheduling routes, for devices, in its API description", () => {
+it("publishes only the settings, mail, account and scheduling routes, for devices, in its API description", () => {
 	const document = JSON.parse(
 		readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
 	) as {
@@ -92,6 +92,9 @@ it("publishes only the settings, account and scheduling routes, for devices, in 
 	expect(published.toSorted()).toEqual([
 		"GET /api/v1/accounts read",
 		"GET /api/v1/accounts/{accountId} read",
+		"GET /api/v1/conversations read",
+		"GET /api/v1/conversations/{conversationId}/messages read",
+		"GET /api/v1/messages/{messageId}/body read",
 		"GET /api/v1/scheduling/notice read",
 		"GET /api/v1/scheduling/outbox read",
 		"GET /api/v1/settings read",

@@ -26,7 +26,8 @@ const desktop: PeerFacts = {
 const pending: PeerFacts = { ...desktop, confirmedEpoch: null, capabilities: [] };
 const unknown: PeerFacts = { ...pending, known: false };
 const revoked: PeerFacts = { ...desktop, revoked: true };
-const at = (row: DeviceRouteRow): string => row.path.replace(/<id>|\{(?:account|outbox)Id\}/, ID);
+const at = (row: DeviceRouteRow): string =>
+	row.path.replace(/<id>|\{(?:account|conversation|message|outbox)Id\}/, ID);
 const ask = (peer: PeerFacts, row: DeviceRouteRow): string | undefined =>
 	decideDeviceRequest(peer, row.method, at(row));
 
@@ -60,6 +61,9 @@ it("lists every route of the device listener with its right, confirmation and st
 		"reveal POST /pair/v1/reveal - unpaired served",
 		"getOwnerSettings GET /api/v1/settings read confirmed served",
 		"putOwnerSettings PUT /api/v1/settings admin confirmed served",
+		"pageConversations GET /api/v1/conversations read confirmed reserved",
+		"pageMessages GET /api/v1/conversations/{conversationId}/messages read confirmed reserved",
+		"getMessageBody GET /api/v1/messages/{messageId}/body read confirmed reserved",
 		"pageAccounts GET /api/v1/accounts read confirmed served",
 		"getAccount GET /api/v1/accounts/{accountId} read confirmed served",
 		"getSchedulingNotice GET /api/v1/scheduling/notice read confirmed reserved",
@@ -92,6 +96,9 @@ const NEEDS: Readonly<Record<string, readonly DeviceCapability[]>> = {
 	relay: ["admin"],
 	getOwnerSettings: ["read"],
 	putOwnerSettings: ["admin"],
+	pageConversations: ["read"],
+	pageMessages: ["read"],
+	getMessageBody: ["read"],
 	pageAccounts: ["read"],
 	getAccount: ["read"],
 	getSchedulingNotice: ["read"],
@@ -199,6 +206,9 @@ it("gives each confirmation preset exactly its own routes", () => {
 	const read = ["events", "scheduling", "scheduling-outbox", ...open];
 	const product = [
 		"getOwnerSettings",
+		"pageConversations",
+		"pageMessages",
+		"getMessageBody",
 		"pageAccounts",
 		"getAccount",
 		"getSchedulingNotice",

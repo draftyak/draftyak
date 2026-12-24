@@ -59,6 +59,10 @@ const assets = [
 		"credentials/migrations/0002_sealed_credentials.sql",
 		"credentials/migrations/0002_sealed_credentials.sql",
 	],
+	[
+		"credentials/migrations/0003_open_credential_kinds.sql",
+		"credentials/migrations/0003_open_credential_kinds.sql",
+	],
 	["outbox/migrations/0001_send_attempts.sql", "outbox/migrations/0001_send_attempts.sql"],
 	["outbox/migrations/0002_gmail_receipts.sql", "outbox/migrations/0002_gmail_receipts.sql"],
 	["accounts/migrations/0001_accounts.sql", "accounts/migrations/0001_accounts.sql"],
@@ -104,6 +108,19 @@ const assets = [
 		"identity/backup-challenge-migrations/0001_backup_challenges.sql",
 	],
 	["api/migrations/0001_owner_settings.sql", "api/migrations/0001_owner_settings.sql"],
+	[
+		"drafts/reply-source-migrations/0001_reply_source.sql",
+		"drafts/reply-source-migrations/0001_reply_source.sql",
+	],
+	["sync/migrations/0001_content.sql", "sync/migrations/0001_content.sql"],
+	["sync/migrations/0002_parsed.sql", "sync/migrations/0002_parsed.sql"],
+	["sync/migrations/0003_sync.sql", "sync/migrations/0003_sync.sql"],
+	["sync/migrations/0004_sync_anchors.sql", "sync/migrations/0004_sync_anchors.sql"],
+	["sync/migrations/0005_parsed_search.sql", "sync/migrations/0005_parsed_search.sql"],
+	["sync/migrations/0006_metadata_receipt.sql", "sync/migrations/0006_metadata_receipt.sql"],
+	["sync/raw-migrations/0001_raw.sql", "sync/raw-migrations/0001_raw.sql"],
+	["sync/raw-migrations/0002_account_purge.sql", "sync/raw-migrations/0002_account_purge.sql"],
+	["sync/chat-migrations/0001_chat.sql", "chat-migrations/0001_chat.sql"],
 	["api/migrations/0002_scheduling_notice.sql", "api/migrations/0002_scheduling_notice.sql"],
 ] as const;
 
@@ -287,7 +304,7 @@ function compiled(mode: "healthy" | "missing-asset" | "invalid-sql" | "refused-s
 			path.join(import.meta.dirname, "fixtures/compiled-native-storage-core2.mjs"),
 			path.join(stage, "fixture.mjs"),
 		);
-		expect(assets).toHaveLength(28);
+		expect(assets).toHaveLength(39);
 		for (const [source, built] of assets) {
 			const file = path.join(hub, "dist", built);
 			const original = path.join(hub, "src", source);
@@ -367,7 +384,7 @@ function compiled(mode: "healthy" | "missing-asset" | "invalid-sql" | "refused-s
 				receipt.mode === mode &&
 				receipt.networkAllowed === false &&
 				receipt.nativeAddonPermission === true &&
-				receipt.schemas === 20,
+				receipt.schemas === 24,
 			"Native fixture success receipt",
 		).toBe(true);
 		// Stderr stays opaque. Allowing native addons does not establish OS isolation.

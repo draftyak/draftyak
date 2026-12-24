@@ -41,6 +41,10 @@ const assets = [
 		"credentials/migrations/0002_sealed_credentials.sql",
 		"credentials/migrations/0002_sealed_credentials.sql",
 	],
+	[
+		"credentials/migrations/0003_open_credential_kinds.sql",
+		"credentials/migrations/0003_open_credential_kinds.sql",
+	],
 	["outbox/migrations/0001_send_attempts.sql", "outbox/migrations/0001_send_attempts.sql"],
 	["outbox/migrations/0002_gmail_receipts.sql", "outbox/migrations/0002_gmail_receipts.sql"],
 	["accounts/migrations/0001_accounts.sql", "accounts/migrations/0001_accounts.sql"],
@@ -86,6 +90,19 @@ const assets = [
 		"identity/backup-challenge-migrations/0001_backup_challenges.sql",
 	],
 	["api/migrations/0001_owner_settings.sql", "api/migrations/0001_owner_settings.sql"],
+	[
+		"drafts/reply-source-migrations/0001_reply_source.sql",
+		"drafts/reply-source-migrations/0001_reply_source.sql",
+	],
+	["sync/migrations/0001_content.sql", "sync/migrations/0001_content.sql"],
+	["sync/migrations/0002_parsed.sql", "sync/migrations/0002_parsed.sql"],
+	["sync/migrations/0003_sync.sql", "sync/migrations/0003_sync.sql"],
+	["sync/migrations/0004_sync_anchors.sql", "sync/migrations/0004_sync_anchors.sql"],
+	["sync/migrations/0005_parsed_search.sql", "sync/migrations/0005_parsed_search.sql"],
+	["sync/migrations/0006_metadata_receipt.sql", "sync/migrations/0006_metadata_receipt.sql"],
+	["sync/raw-migrations/0001_raw.sql", "sync/raw-migrations/0001_raw.sql"],
+	["sync/raw-migrations/0002_account_purge.sql", "sync/raw-migrations/0002_account_purge.sql"],
+	["sync/chat-migrations/0001_chat.sql", "chat-migrations/0001_chat.sql"],
 	["api/migrations/0002_scheduling_notice.sql", "api/migrations/0002_scheduling_notice.sql"],
 ] as const;
 
@@ -148,7 +165,7 @@ it.each(["cached", "closed-before-use"] as const)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 20,
+				schemas: 24,
 				cached: mode === "cached",
 				beforeBootstrap: true,
 				closedRefused: true,

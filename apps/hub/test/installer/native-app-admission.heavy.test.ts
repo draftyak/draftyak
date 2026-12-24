@@ -158,6 +158,10 @@ const folders = [
 	["identity/backup-migrations", "identity/backup-migrations"],
 	["identity/backup-challenge-migrations", "identity/backup-challenge-migrations"],
 	["api/migrations", "api/migrations"],
+	["drafts/reply-source-migrations", "drafts/reply-source-migrations"],
+	["sync/migrations", "sync/migrations"],
+	["sync/raw-migrations", "sync/raw-migrations"],
+	["sync/chat-migrations", "chat-migrations"],
 ] as const;
 interface Owned {
 	readonly root: string;
@@ -392,7 +396,7 @@ async function prepare(configured: boolean): Promise<Built> {
 			copyFileSync(path.join(hub, "src", from, name), target);
 			migrations++;
 		}
-	expect(migrations).toBe(28);
+	expect(migrations).toBe(39);
 	const packages = BUNDLED_PLUGIN_IDS.map((id, index) =>
 		bundle(id, { version: index + 1 + ".2.3" }),
 	);
@@ -686,7 +690,7 @@ function execute(base: Built<NativeAppRelease | NativeReleaseV2>, mode: string):
 					ok: true,
 					capture: "configured-signed-node-fixture",
 					mode,
-					schemas: 20,
+					schemas: 24,
 					bundles: 5,
 				});
 		} catch {

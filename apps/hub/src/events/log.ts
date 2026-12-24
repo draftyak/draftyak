@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { types } from "node:util";
 import { DataClass } from "@draftyak/protocol/data-class";
 import { WorkDatabase, type WorkScope } from "../jobs/database.ts";
-import { fields, id, integer, WorkError } from "../jobs/values.ts";
+import { fields, id, integer, list, WorkError } from "../jobs/values.ts";
 import type { SqlTransaction } from "../store/store.ts";
 
 export const EVENT_MIGRATIONS: string = fileURLToPath(
@@ -113,19 +113,9 @@ const ROWS = `SELECT
  FROM main.events`;
 
 function ids(raw: unknown): readonly string[] {
-	if (types.isProxy(raw) || !Array.isArray(raw) || Object.getPrototypeOf(raw) !== Array.prototype)
-		throw new WorkError("input");
-	const length = Object.getOwnPropertyDescriptor(raw, "length")?.value;
-	integer(length, 0, EVENT_PAGE_SIZE);
-	if (Reflect.ownKeys(raw).length !== length + 1) throw new WorkError("input");
-	const copy: string[] = [];
-	for (let index = 0; index < length; index++) {
-		const descriptor = Object.getOwnPropertyDescriptor(raw, String(index));
-		if (!descriptor?.enumerable || !("value" in descriptor)) throw new WorkError("input");
-		copy.push(id(descriptor.value));
-	}
+	const copy = list(raw, id, EVENT_PAGE_SIZE);
 	if (new Set(copy).size !== copy.length) throw new WorkError("input");
-	return Object.freeze(copy);
+	return copy;
 }
 
 function input(raw: unknown): EventInput {

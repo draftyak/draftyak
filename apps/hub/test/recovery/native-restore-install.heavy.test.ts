@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it, onTestFinished } from "vitest";
+import { NativeDraftRevisions } from "../../src/drafts/revisions.ts";
 import {
 	closeNativeBackupPreparation,
 	type HubSession,
@@ -14,6 +15,7 @@ import {
 	prepareNativeBackup,
 	resetNativeBackupAuthority,
 } from "../../src/index.ts";
+import { newId } from "../../src/kernel/ids.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
 import {
 	generateRecoveryCode,
@@ -21,6 +23,7 @@ import {
 	RECOVERY_FILE,
 } from "../../src/recovery/recovery-code.ts";
 import * as native from "../authz/native-fixture.ts";
+import type { NativeBackupFixture } from "../identity/native-backup-fixture.ts";
 import {
 	closeSessionTransport,
 	expectErased,
@@ -39,6 +42,11 @@ import {
 } from "./authority-reset-fixture.ts";
 import type { InstallChildInput, KillPoint } from "./native-install-child.ts";
 import { type RestoreArtifactFacts, selectedRestoreArtifact } from "./restore-artifact-fixture.ts";
+import {
+	CONTENT_ROW_TABLES,
+	insertReplySource,
+	insertSyncedContent,
+} from "./synced-content-rows.ts";
 
 const INSTALLED = ["draftyak.db", RECOVERY_FILE, "run"];
 const code = generateRecoveryCode();
@@ -48,13 +56,46 @@ let artifactFile = "";
 let folders = 0;
 let source: ReturnType<typeof selectedRestoreArtifact> | undefined;
 let facts: RestoreArtifactFacts;
+const ANSWER = newId();
+
+/** A hub that has synced mail and chat and holds a draft that answers one of the messages. */
+function seedSyncedHub({ session, key, clock }: NativeBackupFixture): void {
+	const revisions = new NativeDraftRevisions(session.store, session.audit, key, clock);
+	try {
+		session.store.write((tx) => {
+			const account = tx.get<{ id: string; user_id: string }>("SELECT id,user_id FROM accounts");
+			if (!account) throw new Error("DYTEST source account missing");
+			revisions.createInTransaction(tx, {
+				draftId: ANSWER,
+				accountId: account.id,
+				conversationId: newId(),
+				channel: "email",
+				author: { kind: "owner", id: account.user_id },
+				content: {
+					channel: "email",
+					to: ["sender@example.invalid"],
+					cc: [],
+					bcc: [],
+					subject: "Re: Synthetic original",
+					body: "Synthetic reply",
+					attachments: [],
+				},
+				flags: [],
+			});
+			insertReplySource(tx, ANSWER, "DYTEST-REPLY-SOURCE");
+			insertSyncedContent(tx, "DYTEST-SYNCED-CONTENT");
+		});
+	} finally {
+		revisions.destroy();
+	}
+}
 
 beforeAll(async () => {
 	root = realpathSync.native(
 		mkdtempSync(path.join(realpathSync.native(os.tmpdir()), "draftyak-restore-install-")),
 	);
 	artifactFile = path.join(root, "backup.dyb");
-	source = selectedRestoreArtifact(artifactFile, code);
+	source = selectedRestoreArtifact(artifactFile, code, seedSyncedHub);
 	facts = await source.ready;
 });
 afterAll(async () => {
@@ -153,6 +194,23 @@ it("opens from the recovery code alone, with the hub's identity and no device's 
 	await opened(folder, code, (session) => {
 		expect(session.devices.currentState()).toMatchObject({ epoch, bootstrapDone: true });
 	});
+});
+
+it("keeps what a draft answers and starts with empty tables for synced mail and chat", async () => {
+	const folder = emptyFolder();
+	await restore(folder, { artifactFile, recoveryCode: code });
+	// Without them in the image, the first open creates the tables; the second finds them there.
+	for (let open = 0; open < 2; open++)
+		await opened(folder, code, (session) => {
+			session.store.read((db) => {
+				expect(db.all("SELECT draft_id,payload FROM main.native_reply_sources")).toEqual([
+					{ draft_id: ANSWER, payload: JSON.stringify({ source: "DYTEST-REPLY-SOURCE" }) },
+				]);
+				for (const name of CONTENT_ROW_TABLES)
+					expect(db.get(`SELECT count(*) AS n FROM main.${name}`), name).toEqual({ n: 0 });
+				session.audit.verify(db);
+			});
+		});
 });
 
 it("holds nothing approved, claimable or connected from the archive", async () => {

@@ -14,11 +14,16 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { AuditChain } from "../../src/audit/chain.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
-import { HUB_NAMESPACES, migrateHubSchemas } from "../../src/kernel/namespaces.ts";
+import { CONTENT_NAMESPACES, HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import { BackupImageCopyError, copyBackupImageRows } from "../../src/recovery/backup-image-copy.ts";
 import { openEncrypted, type SqliteDatabase } from "../../src/store/open.ts";
 import { HubStore, type SqlTransaction } from "../../src/store/store.ts";
 import { nativeBinding } from "../store/helpers.ts";
+import {
+	CONTENT_ROW_TABLES,
+	insertReplySource,
+	insertSyncedContent,
+} from "./synced-content-rows.ts";
 
 let root: string;
 let born: { readonly dev: number; readonly ino: number };
@@ -26,6 +31,7 @@ let key: MasterKey;
 let audit: AuditChain;
 let source: HubStore;
 let template: HubStore;
+let content: HubStore;
 const stores: HubStore[] = [];
 const images: SqliteDatabase[] = [];
 const temporary = realpathSync.native(os.tmpdir());
@@ -41,8 +47,9 @@ beforeEach(async () => {
 	} finally {
 		derived.fill(0);
 	}
-	source = await store("source.db");
-	template = await store("template.db");
+	source = await store("source.db", FOLDERS.source);
+	template = await store("template.db", FOLDERS.template);
+	content = await store("content.db", FOLDERS.content);
 });
 afterEach(() => {
 	try {
@@ -63,16 +70,22 @@ afterEach(() => {
 		throw new Error("Unowned image fixture folder");
 	rmSync(root, { recursive: true, force: false });
 });
-async function store(name: string, extra: Readonly<Record<string, string>> = {}) {
+/** What the running hub, the image and the left-out content consist of. */
+const FOLDERS = {
+	source: { ...HUB_NAMESPACES, ...CONTENT_NAMESPACES },
+	template: HUB_NAMESPACES,
+	content: CONTENT_NAMESPACES,
+} as const;
+async function store(name: string, folders: Readonly<Record<string, string>>) {
 	const created = new HubStore({
 		filename: path.join(root, name),
 		nativeBinding,
 		masterKey: key,
 		create: true,
-		migrations: { ...HUB_NAMESPACES, ...extra },
+		migrations: folders,
 	});
 	stores.push(created);
-	await migrateHubSchemas(created);
+	for (const namespace of Object.keys(folders)) await created.migrate(namespace);
 	return created;
 }
 function image(name = "image.db"): SqliteDatabase {
@@ -86,7 +99,9 @@ function image(name = "image.db"): SqliteDatabase {
 }
 function copy(source: HubStore, destination: SqliteDatabase, template: HubStore): void {
 	source.write((reader) =>
-		template.read((canonical) => copyBackupImageRows(reader, destination, canonical)),
+		template.read((canonical) =>
+			content.read((synced) => copyBackupImageRows(reader, destination, canonical, synced)),
+		),
 	);
 }
 function reopen(filename = "image.db", masterKey = key): HubStore {
@@ -266,6 +281,55 @@ it("pages literal rows and preserves BLOBs, full audit history and exact INT64 s
 		bytes.fill(0);
 	}
 });
+it("copies what a draft answers and none of the synced mail, raw bytes or chat", () => {
+	const synced = "DYTEST-SYNCED-CONTENT";
+	const answered = "DYTEST-REPLY-SOURCE";
+	const draft = newId();
+	const mac = "0".repeat(64);
+	source.write((sql) => {
+		sql.run("INSERT INTO native_drafts VALUES(?,'{}',1,?)", [draft, mac]);
+		sql.run("INSERT INTO native_draft_revisions VALUES(?,1,'{}','',?)", [draft, mac]);
+		insertReplySource(sql, draft, answered);
+		insertSyncedContent(sql, synced);
+	});
+	for (const name of CONTENT_ROW_TABLES)
+		expect(
+			source.read((sql) => sql.get(`SELECT count(*) AS n FROM ${name}`)),
+			name,
+		).toEqual({
+			n: 1,
+		});
+	const before = source.read((sql) => sql.all("SELECT * FROM native_reply_sources"));
+	expect(before).toEqual([
+		{ draft_id: draft, initial_rev: 1, payload: JSON.stringify({ source: answered }), mac },
+	]);
+
+	const { restored } = roundTrip(source, template);
+	expect(restored.read((sql) => sql.all("SELECT * FROM native_reply_sources"))).toEqual(before);
+	const names = restored.read((sql) =>
+		sql.all<{ name: string }>("SELECT name FROM sqlite_schema").map(({ name }) => name),
+	);
+	expect(names.filter((name) => /content|^sync_/.test(name))).toEqual([]);
+	// The decrypted pages: the same search finds both texts in the running hub.
+	const pages = (name: string): Buffer => {
+		const opened = openEncrypted({ filename: path.join(root, name), nativeBinding }, key);
+		try {
+			return opened.serialize();
+		} finally {
+			opened.close();
+		}
+	};
+	expect([synced, answered].map((text) => pages("source.db").includes(text))).toEqual([true, true]);
+	expect([synced, answered].map((text) => pages("image.db").includes(text))).toEqual([false, true]);
+	expect(() => restored.write((sql) => sql.run("UPDATE native_reply_sources SET mac=mac"))).toThrow(
+		"immutable",
+	);
+});
+it("refuses a hub without the content tables", async () => {
+	source = await store("without-content.db", FOLDERS.template);
+	append(source);
+	expectRefusal(source, image(), template);
+});
 it("refuses a nonempty destination without changing its original data", async () => {
 	const destination = image();
 	destination.exec(
@@ -278,7 +342,7 @@ it("refuses a nonempty destination without changing its original data", async ()
 		destination.prepare("SELECT name FROM sqlite_schema WHERE name='audit_events'").get(),
 	).toBeUndefined();
 });
-it.each(["source", "template"] as const)(
+it.each(["source", "template", "content"] as const)(
 	"rejects an unsupported %s namespace without changing the source or empty image",
 	async (side) => {
 		const migrations = path.join(root, "extra");
@@ -289,10 +353,10 @@ it.each(["source", "template"] as const)(
 			{ mode: 0o600 },
 		);
 		const extra = { extra: migrations };
-		const changed = await store(`${side}-extra.db`, extra);
+		const changed = await store(`${side}-extra.db`, { ...FOLDERS[side], ...extra });
 		if (side === "source") source = changed;
-		else template = changed;
-		await changed.migrate("extra");
+		else if (side === "template") template = changed;
+		else content = changed;
 		append(source);
 		const head = source.read((sql) => sql.get("SELECT * FROM audit_meta"));
 		const destination = image();

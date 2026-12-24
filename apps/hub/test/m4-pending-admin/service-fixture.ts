@@ -204,6 +204,7 @@ export async function serviceFixture(
 					conversationId: null,
 					dataClass: "gmail.content",
 					footer,
+					inboundWatermark: null,
 					email: { from, references: [] },
 				});
 				return proposals.propose(device.peer, {

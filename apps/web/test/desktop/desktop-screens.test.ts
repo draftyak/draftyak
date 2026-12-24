@@ -40,7 +40,7 @@ const button = (name: string): HTMLElement => screen.getByRole("button", { name 
 const disabled = (name: string): string | null => button(name).getAttribute("aria-disabled");
 const region = (): HTMLElement => screen.getByRole("region");
 const utc = (at: number): string =>
-	`${new Date(at).toISOString().slice(0, -1).replace("T", " ")} UTC`;
+	`${new Date(at).toISOString().slice(0, 19).replace("T", " ")} UTC`;
 const statusLine = (): string => region().querySelector('[role="status"]')?.textContent ?? "";
 async function go(label: string, said: RegExp): Promise<void> {
 	fireEvent.click(button(label));

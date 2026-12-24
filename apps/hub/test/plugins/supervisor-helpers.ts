@@ -117,7 +117,7 @@ export function writeBundle(
 }
 
 export interface LineOptions {
-	readonly startup?: "ok" | "silent" | "crash" | "exit-now";
+	readonly startup?: "ok" | "silent" | "crash" | "exit-now" | "unread" | "closed";
 	readonly tools?: readonly string[];
 	readonly nextCursor?: boolean;
 	/** Sends this host request before answering the first discover, so before the plugin is ready. */

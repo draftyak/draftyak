@@ -18,7 +18,7 @@ for (const name of ["SystemRoot", "WINDIR", "TEMP", "TMP"])
 
 const NAMESPACES = Object.keys(HUB_NAMESPACES) as Namespace[];
 const EARLIER = NAMESPACES.slice(0, NAMESPACES.indexOf("outbox"));
-// Each has a second file, which the earlier hub had not applied.
+// Each has files after its first, which the earlier hub had not applied.
 const EXTENDED: readonly Namespace[] = ["revisions", "credentials", "pluginregistry"];
 const DRAFT = newId(1);
 const CREDENTIAL = newId(2);
@@ -79,7 +79,7 @@ const before = {
 const after = {
 	draft: before.draft,
 	credential: { status: "revoked", value: null, generation: 2 },
-	applied: { revisions: 2, credentials: 2, pluginregistry: 2 },
+	applied: { revisions: 2, credentials: 3, pluginregistry: 2 },
 };
 
 it("finishes an upgrade a hard kill interrupted, and each run's copy opens as the hub it was", async () => {
