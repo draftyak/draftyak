@@ -7,9 +7,11 @@ import { CredentialVault } from "../../src/credentials/vault.ts";
 import { NativeDraftRevisions } from "../../src/drafts/revisions.ts";
 import { HubIdentity } from "../../src/identity/hub-key.ts";
 import { PinService } from "../../src/identity/pin.ts";
+import { HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import { NativeOutboxProposals } from "../../src/outbox/propose.ts";
 import { ApprovalRestoreError, NativeApprovalRestore } from "../../src/outbox/restore-approvals.ts";
 import { SendTicketStorage } from "../../src/outbox/ticket-storage.ts";
+import { captureMigrationPlan } from "../../src/store/migrator.ts";
 import { HubStore, type SqlReader, type SqlTransaction } from "../../src/store/store.ts";
 import {
 	APPROVED_PROPOSAL,
@@ -17,6 +19,7 @@ import {
 	type AuthorityArchiveOptions,
 	AuthorityResetFixture,
 	CONSUMED_STORED_APPROVAL,
+	EARLIER_PLUGIN,
 	EXPIRED_PENDING_PROPOSAL,
 	FRESH_PENDING_PROPOSAL,
 	FULL_CHAT_ACCOUNT,
@@ -39,6 +42,7 @@ const wholeBodies = new Set<Promise<void>>();
 const gateReleases = new Set<() => void>();
 const apply = Reflect.apply;
 const originalWrite = HubStore.prototype.write;
+const originalMigrate = HubStore.prototype.migrate;
 const originalVerify = AuditChain.prototype.verify;
 const originalClose = HubStore.prototype.close;
 const originalProposalDestroy = NativeOutboxProposals.prototype.destroy;
@@ -47,11 +51,14 @@ const originalApprovalStorageDestroy = NativeApprovalRestore.prototype.destroy;
 const originalTicketStorageDestroy = SendTicketStorage.prototype.destroy;
 const originalVaultDrain = CredentialVault.prototype.drain;
 const originalAuditDestroy = AuditChain.prototype.destroy;
+let beforePreparation: (() => void) | undefined;
+let beforeRealMigrate: ((namespace: string) => unknown) | undefined;
 let beforeRealWrite: ((store: HubStore) => void) | undefined;
 let afterRealWrite: ((store: HubStore, tx: SqlTransaction) => void) | undefined;
 let afterRealWriteFailure: ((tx: SqlTransaction, error: unknown) => void) | undefined;
 let afterRealVerify: ((db: SqlReader) => void) | undefined;
 let beforeRealClose: ((store: HubStore) => void) | undefined;
+let restoreMigrateObserver: (() => void) | undefined;
 let restoreWriteObserver: (() => void) | undefined;
 let restoreAuditObserver: (() => void) | undefined;
 let restoreCloseObserver: (() => void) | undefined;
@@ -135,6 +142,16 @@ beforeAll(async () => {
 	});
 	restoreWriteObserver = () => {
 		writeObserver.mockRestore();
+	};
+	const migrateObserver = vi.spyOn(HubStore.prototype, "migrate").mockImplementation(function (
+		this: HubStore,
+		namespace: string,
+	): Promise<string[]> {
+		if (beforeRealMigrate?.(namespace) === "leave out") return Promise.resolve([]);
+		return apply(originalMigrate, this, [namespace]) as Promise<string[]>;
+	});
+	restoreMigrateObserver = () => {
+		migrateObserver.mockRestore();
 	};
 	const auditObserver = vi.spyOn(AuditChain.prototype, "verify").mockImplementation(function (
 		this: AuditChain,
@@ -223,6 +240,8 @@ afterEach(async () => {
 	afterRealWrite = undefined;
 	afterRealWriteFailure = undefined;
 	afterRealVerify = undefined;
+	beforePreparation = undefined;
+	beforeRealMigrate = undefined;
 	beforeRealWrite = undefined;
 	beforeRealClose = undefined;
 	beforeProposalDestroy = undefined;
@@ -253,6 +272,7 @@ afterAll(async () => {
 		restoreProposalObserver?.();
 		restoreCloseObserver?.();
 		restoreAuditObserver?.();
+		restoreMigrateObserver?.();
 		restoreWriteObserver?.();
 	}
 });
@@ -289,6 +309,7 @@ async function prepared(
 			return handle;
 		});
 	try {
+		beforePreparation?.();
 		const token = await api.prepareNativeBackup({
 			artifactFile: fixture.artifactFile,
 			destination: fixture.destination,
@@ -303,6 +324,100 @@ async function prepared(
 		observer.mockRestore();
 	}
 }
+
+describe("a backup from before an update", () => {
+	const current = Object.entries(HUB_NAMESPACES)
+		.flatMap(([namespace, folder]) =>
+			captureMigrationPlan(folder).map(({ name }) => `${namespace}/${name}`),
+		)
+		.toSorted();
+
+	it(
+		"is updated in the private copy only, checked before and after, and keeps its data",
+		retained(async () => {
+			const steps: string[] = [];
+			beforePreparation = () => {
+				afterRealVerify = () => steps.push("audit chain");
+				beforeRealMigrate = (namespace) => steps.push(namespace);
+			};
+			const { fixture, token } = await prepared(false, false, false, { beforeUpdate: true });
+			expect(steps).toEqual(["audit chain", ...Object.keys(HUB_NAMESPACES), "audit chain"]);
+			afterRealVerify = undefined;
+			beforeRealMigrate = undefined;
+			const { before } = fixture;
+			if (!before) throw new Error("Fixture state missing");
+			const missing = current.filter((name) => !before.migrations.includes(name));
+			expect(missing).toEqual(
+				current.filter((name) => /^(?:ownersettings\/|pluginregistry\/(?!0001_))/.test(name)),
+			);
+			expect(missing.length).toBeGreaterThanOrEqual(2);
+			expect((await fixture.readCopy(OLD_PIN)).state).toEqual({
+				...before,
+				migrations: current,
+				pluginIdentities: [EARLIER_PLUGIN],
+			});
+			await fixture.track(api.resetNativeBackupAuthority(token, NEW_PIN));
+			const { state, pinAccepted } = await fixture.readCopy(NEW_PIN);
+			expect(pinAccepted).toBe(true);
+			expect(state).toMatchObject({ epoch: before.epoch + 1, migrations: current });
+		}),
+	);
+
+	it(
+		"runs no migration on a backup of this version",
+		retained(async () => {
+			const migrated: string[] = [];
+			beforePreparation = () => {
+				beforeRealMigrate = (namespace) => migrated.push(namespace);
+			};
+			const { fixture } = await prepared();
+			expect(fixture.before?.migrations).toEqual(current);
+			expect(migrated).toEqual([]);
+		}),
+	);
+
+	it.each([
+		["the audit chain is wrong before the update", 1, 0],
+		["the audit chain is wrong after the update", 2, Object.keys(HUB_NAMESPACES).length],
+	] as const)(
+		"is refused with nothing left behind when %s",
+		retained(async (_case: string, failing: number, expected: number) => {
+			let checks = 0;
+			let migrated = 0;
+			beforePreparation = () => {
+				afterRealVerify = () => {
+					if (++checks === failing) throw new Error("DYTEST audit chain refused");
+				};
+				beforeRealMigrate = () => migrated++;
+			};
+			await fixedRefusal(prepared(false, false, false, { beforeUpdate: true }));
+			expect([checks, migrated]).toEqual([failing, expected]);
+			expect(await fs.readdir(fixtures[0]?.destination ?? "")).toEqual(["run"]);
+		}),
+	);
+
+	it.each([
+		["ownersettings", "fails"],
+		["ownersettings", "is left out"],
+		["pluginregistry", "is left out"],
+	])(
+		"is refused with nothing left behind when the %s migration %s",
+		retained(async (missing: string, fault: string) => {
+			let reached = false;
+			beforePreparation = () => {
+				beforeRealMigrate = (namespace) => {
+					if (namespace !== missing) return undefined;
+					reached = true;
+					if (fault === "fails") throw new Error("DYTEST migration refused");
+					return "leave out";
+				};
+			};
+			await fixedRefusal(prepared(false, false, false, { beforeUpdate: true }));
+			expect(reached).toBe(true);
+			expect(await fs.readdir(fixtures[0]?.destination ?? "")).toEqual(["run"]);
+		}),
+	);
+});
 
 describe("prepared native backup authority reset", () => {
 	it(
