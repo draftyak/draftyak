@@ -8,7 +8,7 @@ import path from "node:path";
 import type { TLSSocket } from "node:tls";
 import { headersSha256, sha256Hex } from "@draftyak/protocol/hash";
 import type { TicketedRequest } from "@draftyak/protocol/send-ticket";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuditChain } from "../../src/audit/chain.ts";
 import { type CredentialBinding, CredentialVault } from "../../src/credentials/vault.ts";
 import { systemClock, type TimerClock } from "../../src/kernel/clock.ts";
@@ -1275,6 +1275,24 @@ describe("native Slack send completion", () => {
 	}
 	const complete = (pending: PendingNativeSendClassification) =>
 		http.completeNativeSlackSendClassification(pending);
+	/** Its timers never fire; they only end when their owner stops them. */
+	function heldClock() {
+		const time = { wall: Date.now(), mono: 10_000 },
+			timers: AbortSignal[] = [];
+		const clock: TimerClock = {
+			wallMs: () => time.wall,
+			monotonicMs: () => time.mono,
+			after: (_ms, signal) =>
+				new Promise<void>((_resolve, reject) => {
+					if (!signal) throw new Error("DYTEST timer without a stop");
+					timers.push(signal);
+					signal.addEventListener("abort", () => reject(new Error("DYTEST stopped timer")), {
+						once: true,
+					});
+				}),
+		};
+		return { clock, time, timers };
+	}
 	const auditLog = (store: HubStore): string =>
 		JSON.stringify(store.read((db) => db.all("SELECT * FROM main.audit_events")));
 
@@ -1347,14 +1365,33 @@ describe("native Slack send completion", () => {
 			ambiguous,
 		],
 		["an unknown error", json(refusal(canary)), "UNKNOWN", ambiguous],
+		[
+			"an unlisted error beside the channel and a timestamp",
+			json({ ...posted, ...refusal("fatal_error") }),
+			"UNKNOWN",
+			ambiguous,
+		],
+		["a post without ok", json({ ...posted, ok: undefined }), "UNKNOWN", ambiguous],
 		["another channel", json({ ...posted, channel: "C0OTHER01" }), "UNKNOWN", ambiguous],
 		["no timestamp", json({ ...posted, ts: undefined }), "UNKNOWN", ambiguous],
 		["success with status 400", json(posted, 400), "UNKNOWN", ambiguous],
 		["a broken body", (res) => res.end(`{"ok":true,"${canary}`), "UNKNOWN", ambiguous],
 		["an empty body", (res) => res.end(), "UNKNOWN", ambiguous],
 		[
-			"a body that says both",
-			(res) => res.end(`{"ok":false,"error":"not_in_channel","ok":true}`),
+			"a post that ends as a refusal",
+			(res) =>
+				res.end(
+					`{"ok":true,"channel":"${channel}","ts":"${ts}","ok":false,"error":"not_in_channel"}`,
+				),
+			"UNKNOWN",
+			ambiguous,
+		],
+		[
+			"a refusal that ends as a post",
+			(res) =>
+				res.end(
+					`{"ok":false,"error":"not_in_channel","ok":true,"channel":"${channel}","ts":"${ts}"}`,
+				),
 			"UNKNOWN",
 			ambiguous,
 		],
@@ -1390,17 +1427,7 @@ describe("native Slack send completion", () => {
 		expect(complete(f.pending).attempt.state).toBe("SENT");
 	});
 	it("ends as UNKNOWN once the classification deadline passed, even before its timer fires", async () => {
-		const time = { wall: Date.now(), mono: 10_000 },
-			clock: TimerClock = {
-				wallMs: () => time.wall,
-				monotonicMs: () => time.mono,
-				after: (_ms, signal) =>
-					new Promise<void>((_resolve, reject) =>
-						signal?.addEventListener("abort", () => reject(new Error("DYTEST stopped timer")), {
-							once: true,
-						}),
-					),
-			},
+		const { clock, time } = heldClock(),
 			f = await answered(json(posted), { clock });
 		time.wall += 15_000;
 		time.mono += 15_000;
@@ -1408,6 +1435,26 @@ describe("native Slack send completion", () => {
 		expect(completed.attempt.state).toBe("UNKNOWN");
 		expect(completed.result).toEqual(ambiguous);
 		expect(f.ledger.getSlackSend(f.outboxId)).toStrictEqual({ attempt: completed.attempt });
+	});
+	it("wipes a judged answer and stops the timer that closing would wait for", async () => {
+		const { clock, timers } = heldClock(),
+			body = Buffer.from(JSON.stringify(posted)),
+			concat = vi.spyOn(Buffer, "concat");
+		let f: Awaited<ReturnType<typeof answered>>, held: Buffer[];
+		try {
+			f = await answered(json(posted), { clock });
+			held = concat.mock.results.flatMap((made) =>
+				made.type === "return" && made.value.equals(body) ? [made.value] : [],
+			);
+		} finally {
+			concat.mockRestore();
+		}
+		expect(held).toHaveLength(1);
+		expect(timers.at(-1)?.aborted).toBe(false);
+		expect(complete(f.pending).attempt.state).toBe("SENT");
+		expect(held[0]?.every((byte) => byte === 0)).toBe(true);
+		expect(timers.every((timer) => timer.aborted)).toBe(true);
+		await f.transport.drain();
 	});
 	it.each(["abandon", "close"] as const)("refuses to judge after %s", async (end) => {
 		const f = await answered(json(posted));
