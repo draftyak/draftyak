@@ -13,6 +13,7 @@ import { AuditScreen } from "./AuditScreen.tsx";
 import { DevicesScreen } from "./DevicesScreen.tsx";
 import type { DesktopController, DesktopFailure, DesktopSnapshot } from "./desktop-controller.ts";
 import { type DesktopScreen, showsRow } from "./desktop-view.ts";
+import { OwnerZoneScreen } from "./OwnerZoneScreen.tsx";
 import { PluginsScreen } from "./PluginsScreen.tsx";
 import { SecurityScreen } from "./SecurityScreen.tsx";
 import "./desktop-screens.css";
@@ -30,6 +31,7 @@ const SCREENS: readonly {
 	{ screen: "plugins", label: "Plugins", loading: "Loading plugins." },
 	{ screen: "security", label: "Security", loading: "Loading the security status." },
 	{ screen: "audit", label: "Audit log", loading: "Loading the audit log." },
+	{ screen: "settings", label: "Time zone", loading: "Loading the time zone." },
 ];
 const FAILURES: Readonly<Record<DesktopFailure, string>> = {
 	NOT_CONFIRMED:
@@ -52,6 +54,8 @@ function statusText({ status, view, pageNumber }: DesktopSnapshot, loading: stri
 			return `Plugins the hub reports: ${view.list.plugins.length}.`;
 		case "security":
 			return "The hub reported its security status.";
+		case "settings":
+			return view.settings.status === "error" ? "" : "The hub reported its time zone.";
 		default:
 			return "";
 	}
@@ -69,6 +73,13 @@ function ScreenContent({ snapshot }: { readonly snapshot: DesktopSnapshot }): Re
 			return <SecurityScreen access={access} scheduling={view.scheduling} />;
 		case "audit":
 			return <AuditScreen page={view.page} />;
+		case "settings":
+			return (
+				<OwnerZoneScreen
+					settings={view.settings}
+					mayChange={access.capabilities.includes("admin")}
+				/>
+			);
 		default:
 			return null;
 	}
@@ -114,7 +125,7 @@ function useFocusFallback(target: RefObject<HTMLElement | null>): {
 	};
 }
 
-/** The devices, plugins, security and audit screens of the desktop app. */
+/** The devices, plugins, security, audit and owner time zone screens of the desktop app. */
 export function DesktopScreens({ controller }: DesktopScreensProps): ReactElement {
 	const headingId = useId();
 	const heading = useRef<HTMLHeadingElement>(null);

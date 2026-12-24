@@ -14,7 +14,7 @@
 	padding: 0;
 }
 
-.desktop-screens button {
+.desktop-screens :is(button, select) {
 	min-block-size: 2.75rem;
 	max-inline-size: 100%;
 	padding: 0.5rem 0.75rem;
@@ -42,7 +42,7 @@
 	cursor: pointer;
 }
 
-.desktop-screens :is(button, summary):focus-visible,
+.desktop-screens :is(button, select, summary):focus-visible,
 .desktop-screens h2:focus {
 	outline: 0.2rem solid currentColor;
 	outline-offset: 0.2rem;
@@ -60,7 +60,8 @@
 }
 
 .desktop-screens__header,
-.desktop-screens__pages {
+.desktop-screens__pages,
+.desktop-screens__editor {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;

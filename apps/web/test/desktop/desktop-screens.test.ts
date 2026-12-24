@@ -16,12 +16,13 @@ import {
 	plugin,
 	pluginList,
 	reply,
+	settings,
 	status,
 	THIS_DEVICE,
 	without,
 } from "./desktop-fixtures.ts";
 
-const SCREENS = ["Devices", "Plugins", "Security", "Audit log"];
+const SCREENS = ["Devices", "Plugins", "Security", "Audit log", "Time zone"];
 const pending = device(3, {
 	name: "dytest-new-laptop",
 	capabilities: [],
@@ -87,6 +88,7 @@ describe("DesktopScreens", () => {
 			["Plugins", "Loading plugins.", /reports: 1/],
 			["Security", "Loading the security status.", /reported/],
 			["Audit log", "Loading the audit log.", /Events on this page: 1/],
+			["Time zone", "Loading the time zone.", /reported/],
 			["Devices", "Loading devices.", /Devices on this page: 2/],
 		] as const) {
 			button(label).focus();
@@ -216,7 +218,7 @@ describe("DesktopScreens", () => {
 		expect(screen.getByText("More entries exist, but this list ends here.")).toBeDefined();
 	});
 
-	it("puts only operation names and ids on the wire", async () => {
+	it("puts only operation names, ids and the owner's settings on the wire", async () => {
 		const hostile = `<a href="https://attacker.example/">dytest</a>`;
 		const input = open(({ answers }) => {
 			answers.pageDevices = devicePage([device(1, { name: hostile }), pending], pending.id);
@@ -224,6 +226,7 @@ describe("DesktopScreens", () => {
 				plugin({ candidate: { versionId: id(42), version: "1.3.0" } }),
 			);
 			answers.pageAudit = auditPage([auditEvent(9)], id(9));
+			answers.putOwnerSettings = settings;
 		});
 		await screen.findByRole("heading", { level: 3, name: /dytest-new-laptop/ });
 		for (const label of SCREENS) {
@@ -244,7 +247,7 @@ describe("DesktopScreens", () => {
 		for (const { call } of input.bridge.calls) {
 			expect(Object.keys(call)).toEqual(["operation", "id", "body"]);
 			expect(call.id === null || /^[0-9A-Z]{26}$/.test(call.id)).toBe(true);
-			expect(call.body).toBeNull();
+			if (call.operation !== "putOwnerSettings") expect(call.body).toBeNull();
 		}
 		expect(input.bridge.reviews).toEqual([
 			{ kind: "pair-confirm", ids: [pending.id], preset: "desktop" },
@@ -572,5 +575,137 @@ describe("audit log", () => {
 		});
 		await go("Audit log", /Events on this page: 0/);
 		expect(screen.getByText("No events on this page.")).toBeDefined();
+	});
+});
+
+describe("owner time zone", () => {
+	const zone = (): HTMLSelectElement => screen.getByRole("combobox", { name: "Owner time zone" });
+	const note = (): string | null | undefined =>
+		zone().parentElement?.querySelector('[role="status"]')?.textContent;
+	const savedZone = (): string | null | undefined => region().querySelector("strong")?.textContent;
+	async function openZone(change?: (input: DesktopFixture) => void): Promise<DesktopFixture> {
+		const input = open(change);
+		fireEvent.click(button("Time zone"));
+		await waitFor(() => expect(input.controller.getSnapshot().status).toBe("ready"));
+		return input;
+	}
+	const sent = ({ bridge }: DesktopFixture): unknown[] =>
+		bridge.calls.flatMap(({ call }) =>
+			call.body === null ? [] : [JSON.parse(new TextDecoder().decode(call.body))],
+		);
+
+	it("saves a chosen zone and sends the other settings back unchanged", async () => {
+		const input = await openZone(({ answers }) => {
+			answers.putOwnerSettings = { ...settings, zone: "Europe/Paris" };
+		});
+		expect(zone().value).toBe("America/Chicago");
+		expect(within(region()).getAllByRole("combobox")).toHaveLength(1);
+		fireEvent.click(button("Save time zone"));
+		expect(note()).toBe("Time zone saved.");
+		expect(sent(input)).toEqual([]);
+		fireEvent.change(zone(), { target: { value: "Europe/Paris" } });
+		expect(note()).toBe("");
+		button("Save time zone").focus();
+		fireEvent.click(button("Save time zone"));
+		expect(note()).toBe("Saving the time zone.");
+		expect(disabled("Save time zone")).toBe("true");
+		fireEvent.click(button("Save time zone"));
+		await waitFor(() => expect(note()).toBe("Time zone saved."));
+		expect(document.activeElement).toBe(button("Save time zone"));
+		expect(savedZone()).toBe("Europe/Paris");
+		expect(sent(input)).toEqual([{ ...settings, zone: "Europe/Paris" }]);
+	});
+
+	it("keeps an unsaved choice through a refresh until another zone was saved", async () => {
+		const input = await openZone();
+		fireEvent.change(zone(), { target: { value: "Europe/Paris" } });
+		await refresh(input);
+		expect(zone().value).toBe("Europe/Paris");
+		input.answers.getOwnerSettings = { ...settings, zone: "Asia/Tokyo" };
+		await refresh(input);
+		expect(zone().value).toBe("Asia/Tokyo");
+		expect(sent(input)).toEqual([]);
+	});
+
+	it("does not guess what is saved after a failed save", async () => {
+		const input = await openZone(({ answers }) => {
+			answers.putOwnerSettings = 503;
+		});
+		fireEvent.change(zone(), { target: { value: "Europe/Paris" } });
+		button("Save time zone").focus();
+		fireEvent.click(button("Save time zone"));
+		expect((await screen.findByRole("alert")).textContent).toMatch(/did not confirm/);
+		expect(screen.queryByRole("combobox")).toBeNull();
+		expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2 }));
+		fireEvent.click(button("Refresh"));
+		await waitFor(() => expect(note()).toBe("The time zone was not saved."));
+		expect(savedZone()).toBe("America/Chicago");
+		expect(zone().value).toBe("Europe/Paris");
+		expect(sent(input)).toHaveLength(1);
+		input.answers.putOwnerSettings = { ...settings, zone: "Europe/Paris" };
+		fireEvent.click(button("Save time zone"));
+		await waitFor(() => expect(note()).toBe("Time zone saved."));
+		expect(savedZone()).toBe("Europe/Paris");
+	});
+
+	it("finds out that a save without an answer worked", async () => {
+		const input = await openZone();
+		fireEvent.change(zone(), { target: { value: "Europe/Paris" } });
+		fireEvent.click(button("Save time zone"));
+		await screen.findByRole("alert");
+		input.answers.getOwnerSettings = { ...settings, zone: "Europe/Paris" };
+		fireEvent.click(button("Refresh"));
+		await waitFor(() => expect(note()).toBe("Time zone saved."));
+	});
+
+	it("reports a failed save even when a live refresh was waiting behind it", async () => {
+		const input = await openZone(({ answers }) => {
+			answers.putOwnerSettings = 503;
+		});
+		const release = input.hold("putOwnerSettings");
+		fireEvent.change(zone(), { target: { value: "Europe/Paris" } });
+		fireEvent.click(button("Save time zone"));
+		await waitFor(() => expect(sent(input)).toHaveLength(1));
+		const refreshed = refresh(input);
+		await waitFor(() => expect(input.asked().at(-1)).toBe("status"));
+		release();
+		await refreshed;
+		expect(savedZone()).toBe("America/Chicago");
+		expect(note()).toBe("The time zone was not saved.");
+	});
+
+	it("only shows the zone to a device that may not change it", async () => {
+		await openZone(({ answers }) => {
+			answers.status = without("admin");
+		});
+		expect(savedZone()).toBe("America/Chicago");
+		expect(screen.queryByRole("combobox")).toBeNull();
+		expect(region().textContent).toContain("may change hub settings");
+	});
+
+	it("offers a first zone when none is saved", async () => {
+		const input = await openZone(({ answers }) => {
+			answers.getOwnerSettings = 404;
+			answers.putOwnerSettings = settings;
+		});
+		expect(region().textContent).toContain("No time zone is saved yet.");
+		expect(zone().value).toBe("UTC");
+		fireEvent.change(zone(), { target: { value: settings.zone } });
+		fireEvent.click(button("Save time zone"));
+		await waitFor(() => expect(note()).toBe("Time zone saved."));
+		expect(sent(input)).toMatchObject([{ zone: "America/Chicago" }]);
+	});
+
+	it("offers the saved zone and UTC when the browser lists no zones", async () => {
+		const known = Intl.supportedValuesOf;
+		Intl.supportedValuesOf = () => {
+			throw new RangeError("DYTEST");
+		};
+		try {
+			await openZone();
+			expect([...zone().options].map(({ value }) => value)).toEqual(["America/Chicago", "UTC"]);
+		} finally {
+			Intl.supportedValuesOf = known;
+		}
 	});
 });
