@@ -356,6 +356,15 @@ export function nativeOutboxContext(session: unknown): NativeOutboxReadContext {
 	return owner.outbox;
 }
 
+function pairingWindowsHandle(session: unknown): NativePairingWindowsHandle {
+	const owner = sessionOwner(session, "open");
+	owner.pairingWindows ??= createNativePairingWindowsHandle(
+		session as HubSession,
+		owner.config.masterKey,
+	);
+	return owner.pairingWindows;
+}
+
 /** Deep consuming seam; the original Session retains and drains the private handle. */
 export async function nativePairingWindows(
 	...arguments_: unknown[]
@@ -364,11 +373,7 @@ export async function nativePairingWindows(
 		if (arguments_.length !== 1) throw new HubSessionError("SESSION_UNAVAILABLE");
 		const session = arguments_[0];
 		const owner = sessionOwner(session, "open");
-		owner.pairingWindows ??= createNativePairingWindowsHandle(
-			session as HubSession,
-			owner.config.masterKey,
-		);
-		const handle = owner.pairingWindows;
+		const handle = pairingWindowsHandle(session);
 		const facade = await handle.get();
 		if (
 			sessionOwner(session, "open") !== owner ||
@@ -470,6 +475,7 @@ export function nativeDeviceAuthority(session: unknown): NativeDeviceAuthority {
 		clock: owner.config.clock,
 		codeOf: nativePairingSas(session as HubSession),
 		capsule: () => nativeBackupRecovery(session).readCapsule(),
+		windows: () => pairingWindowsHandle(session),
 	});
 	const facade = owner.deviceAuthority.get();
 	if (sessionOwner(session, "open") !== owner || owner.deviceAuthorityClosed)
