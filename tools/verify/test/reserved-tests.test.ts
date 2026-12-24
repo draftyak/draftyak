@@ -1208,6 +1208,32 @@ describe.concurrent("reserved-test discovery in real Vitest runs", () => {
 		expect(results[3]?.ran).toEqual({ "empty-package heavy": "passed" });
 	});
 
+	it("fails a heavy run without test files where the command line or the package's config says so, but not one that is off", async ({
+		expect,
+	}) => {
+		const strict =
+			'import { vitestConfig } from "../../vitest.shared.ts";\nexport default (env) => {\n\tconst base = vitestConfig(env);\n\treturn { ...base, test: { ...base.test, passWithNoTests: false } };\n};\n';
+		const files: Files = { "a.test.ts": ["no-heavy unit", passing] };
+		const none = (config = sharedConfig) => instance("pkgs", "no-heavy", config, files);
+		const heavy = ["--mode", "heavy"];
+		const failEmpty = [...heavy, "--passWithNoTests=false"];
+		const results = await Promise.all([
+			vitest(none(), heavy),
+			vitest(none(), failEmpty),
+			vitest(none(), failEmpty, on),
+			vitest(none(strict), heavy),
+			vitest(only(), failEmpty),
+		]);
+		expect(results.map((result) => [result.code, result.ran])).toEqual([
+			[0, {}],
+			[1, {}],
+			[1, {}],
+			[1, {}],
+			[0, {}],
+		]);
+		expect(results[1]?.err).toContain("No test files found, exiting with code 1");
+	});
+
 	it("keeps a reserved-only package off when --root or --dir points at it from elsewhere", async ({
 		expect,
 	}) => {

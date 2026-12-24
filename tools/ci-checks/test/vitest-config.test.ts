@@ -86,7 +86,7 @@ describe("consumed Vitest configuration", () => {
 					: defaultExclude),
 				...reservedGlobs,
 			]);
-			expect(config.test?.passWithNoTests).toBe(false);
+			expect(config.test?.passWithNoTests).toBeUndefined();
 			expect(config.test?.fsModuleCache).toBe(false);
 			expect(config.test?.fsModuleCachePath).toBeUndefined();
 		},
