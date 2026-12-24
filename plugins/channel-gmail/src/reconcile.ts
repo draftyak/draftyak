@@ -9,6 +9,7 @@ import { copyHistoryData } from "./history/page.ts";
 import {
 	fetchGmailBody,
 	fetchGmailSentPageData,
+	fetchGmailThreadStart,
 	type GmailMessageBody,
 	type GmailMessagePageData,
 } from "./read.ts";
@@ -46,14 +47,12 @@ function capture(args: unknown): { attemptAt: number; target: EmailTarget } {
 async function listSent(
 	context: PluginContext,
 	search: string,
-	threadId?: string,
 ): Promise<{ refs: ListedMessage[]; complete: boolean }> {
 	const refs = new Map<string, ListedMessage>();
 	let pageToken: string | undefined;
 	for (let page = 0; page < MAX_PAGES; page++) {
 		const found = await fetchGmailSentPageData(context, search, pageToken);
-		for (const ref of found.messages)
-			if (threadId === undefined || ref.threadId === threadId) refs.set(ref.providerId, ref);
+		for (const ref of found.messages) refs.set(ref.providerId, ref);
 		pageToken = found.nextPageToken;
 		if (pageToken === undefined) return { refs: [...refs.values()], complete: true };
 	}
@@ -72,13 +71,24 @@ async function readSent(
 	call: AbortSignal,
 	refs: readonly ListedMessage[],
 	since: number,
+	target?: string,
 ): Promise<{ candidates: GmailMessageBody[]; complete: boolean }> {
+	const elsewhere = (threadId: string): boolean => target !== undefined && threadId !== target;
 	// Gmail lists the newest first; the attempt's own message is among the oldest.
-	const wanted = refs.toReversed().slice(0, MAX_CANDIDATES);
+	const wanted = refs
+		.toReversed()
+		.sort((a, b) => Number(elsewhere(a.threadId)) - Number(elsewhere(b.threadId)))
+		.slice(0, MAX_CANDIDATES);
 	const candidates: GmailMessageBody[] = [];
 	let complete = wanted.length === refs.length;
 	for (const { providerId, threadId } of wanted) {
 		try {
+			// Gmail starts a new thread for a reply whose subject doesn't fit; an older one can't hold it.
+			if (
+				elsewhere(threadId) &&
+				(await fetchGmailThreadStart(context, threadId)) < since - CLOCK_SKEW_SECONDS * 1_000
+			)
+				continue;
 			const { message } = await fetchGmailBody(context, { kind: "email", providerId });
 			if (message.threadId !== threadId) throw new PluginError("TRANSIENT");
 			if (!isSent(message)) continue;
@@ -97,7 +107,8 @@ async function readSent(
 }
 
 /**
- * The account's sent messages since the attempt, for the host to match. It never decides whether
+ * The account's sent messages since the attempt, for the host to match: a reply's in its thread or
+ * in one that began since, for Gmail may have split it off. It never decides whether
  * a send took effect: whatever it can't list, read or date only leaves the scan incomplete.
  */
 export async function reconcileGmailSend(
@@ -115,8 +126,8 @@ export async function reconcileGmailSend(
 		signal: AbortSignal.any([context.signal, deadline.signal]),
 	});
 	const scan = async (search: string, threadId?: string) => {
-		const listed = await listSent(bounded, search, threadId);
-		const read = await readSent(bounded, context.signal, listed.refs, second * 1_000);
+		const listed = await listSent(bounded, search);
+		const read = await readSent(bounded, context.signal, listed.refs, second * 1_000, threadId);
 		return {
 			empty: listed.refs.length === 0,
 			candidates: Object.freeze(read.candidates.sort((a, b) => a.internalDate - b.internalDate)),

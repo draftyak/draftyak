@@ -16,6 +16,7 @@ import {
 	gmailMessageUrl,
 	gmailPathId,
 	gmailSentUrl,
+	gmailThreadUrl,
 } from "./boundary.ts";
 import { decodeGmailMetadata } from "./decode.ts";
 import { copyHistoryData, historyDecimal, historyRecord } from "./history/page.ts";
@@ -486,6 +487,34 @@ export function fetchGmailBody(
 		return Object.freeze({
 			message: Object.freeze({ ...result.data, raw: Object.freeze(reference.data) }),
 		});
+	});
+}
+
+/** The date of a thread's oldest message. */
+export function fetchGmailThreadStart(context: PluginContext, threadId: string): Promise<number> {
+	let url: URL;
+	try {
+		url = gmailThreadUrl(threadId);
+	} catch {
+		return Promise.reject(new PluginError("INVALID_INPUT"));
+	}
+	return operation(context, async (signal) => {
+		const response = await fetchResponse(context, url, signal);
+		await checked(response, signal);
+		const data = await jsonBody(response, signal, MAX_METADATA_BYTES);
+		try {
+			const { id, messages } = historyRecord(copyHistoryData(data));
+			if (id !== threadId || !Array.isArray(messages) || messages.length === 0) throw new Error();
+			return Math.min(
+				...messages.map((item) => {
+					const { internalDate, threadId: thread } = decodeGmailMetadata(item);
+					if (thread !== threadId || internalDate === undefined) throw new Error();
+					return internalDate;
+				}),
+			);
+		} catch {
+			throw new PluginError("TRANSIENT");
+		}
 	});
 }
 
