@@ -10,6 +10,7 @@ const config: UserConfig = {
 		"src/decode.ts",
 		"src/limits.ts",
 		"src/read.ts",
+		"src/reconcile.ts",
 		"src/send.ts",
 		"src/sync-history.ts",
 	],
