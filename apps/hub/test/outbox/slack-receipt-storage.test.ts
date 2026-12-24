@@ -251,8 +251,7 @@ describe("atomic native Slack receipt persistence", () => {
 
 	it("needs the prepared Slack dispatch of its own ledger, and only once", async () => {
 		const f = await fixture(),
-			other = await fixture(),
-			gmail = await fixture({ kind: "gmail-oauth" });
+			other = await fixture();
 		expect(() => f.ledger.completeSlackSend(f.dispatch, posted)).toThrow(unavailable);
 		expect(f.row().state).toBe("SENDING");
 		other.prepare();
@@ -261,9 +260,26 @@ describe("atomic native Slack receipt persistence", () => {
 		expect(other.ledger.completeSlackSend(other.dispatch, posted).attempt.state).toBe("SENT");
 		expect(() => other.ledger.completeSlackSend(other.dispatch, posted)).toThrow(unavailable);
 		expect(() => other.ledger.recordOutcome(other.dispatch, "UNKNOWN")).toThrow(unavailable);
-		gmail.prepare();
-		expect(() => gmail.ledger.completeSlackSend(gmail.dispatch, posted)).toThrow(unavailable);
-		expect(gmail.row().state).toBe("SENDING");
+	});
+
+	it.each([
+		["a posted message", posted],
+		["a refusal", answer({ ok: false, error: "not_in_channel" })],
+		["a server error", answer({}, 500)],
+	])("never ends a Gmail attempt from %s in Slack's form", async (_, given) => {
+		const f = await fixture({ kind: "gmail-oauth" });
+		f.prepare();
+		const before = f.durable();
+		expect(() => f.ledger.completeSlackSend(f.dispatch, given)).toThrow(unavailable);
+		expect(f.durable()).toEqual(before);
+	});
+
+	it("doesn't show a Gmail receipt as Slack's", async () => {
+		const f = await fixture({ kind: "gmail-oauth" });
+		f.prepare();
+		const completed = f.ledger.completeGmailSend(f.dispatch, gmailReceipt);
+		expect(f.ledger.getGmailSend(f.input.outboxId)).toStrictEqual(completed);
+		expect(f.ledger.getSlackSend(f.input.outboxId)).toStrictEqual({ attempt: completed.attempt });
 	});
 
 	it.each([
@@ -356,18 +372,26 @@ describe("atomic native Slack receipt persistence", () => {
 	});
 
 	it.each([
-		["update", "UPDATE native_slack_send_receipts SET receipt=X'7b7d' WHERE attempt_id=?"],
+		[
+			"update",
+			"UPDATE native_slack_send_receipts SET receipt=X'7b7d' WHERE attempt_id=?",
+			"Slack send receipts are immutable",
+		],
 		[
 			"replacement",
 			"INSERT OR REPLACE INTO native_slack_send_receipts(attempt_id,receipt) VALUES(?,X'7b7d')",
+			"Slack send receipts are immutable",
 		],
-	])("refuses a direct %s of a stored receipt", async (_, statement) => {
+		[
+			"rowid replacement",
+			"INSERT OR REPLACE INTO native_slack_send_receipts(rowid,attempt_id,receipt) VALUES(1,?,X'7b7d')",
+			"has no column named rowid",
+		],
+	])("refuses a direct %s of a stored receipt", async (_, statement, refusal) => {
 		const f = await completed(),
 			{ id } = f.row(),
 			before = f.durable();
-		expect(() => f.store.write((tx) => tx.run(statement, [id]))).toThrow(
-			"Slack send receipts are immutable",
-		);
+		expect(() => f.store.write((tx) => tx.run(statement, [id]))).toThrow(refusal);
 		expect(f.durable()).toEqual(before);
 	});
 

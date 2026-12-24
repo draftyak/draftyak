@@ -12,6 +12,11 @@ const fixtures = JSON.parse(
 ) as { name: string; observation: unknown; expected: unknown }[];
 const context = { channelId: "C0CHAN001", now: 0, deliverBy: 900_000, retryAttempt: 0 };
 const rate = { kind: "response", status: 429, retryAfter: "30" };
+const posted = {
+	kind: "response",
+	status: 200,
+	body: { ok: true, channel: context.channelId, ts: "1760000001.000100" },
+};
 
 describe("Slack send outcomes", () => {
 	it.each(fixtures)("golden: $name", ({ observation, expected }) => {
@@ -69,6 +74,16 @@ describe("Slack send outcomes", () => {
 		}
 	});
 	it.each([
+		"channel_not_found",
+		"not_in_channel",
+		"msg_too_long",
+		"no_text",
+		"is_archived",
+		"invalid_arguments",
+		"invalid_arg_name",
+		"invalid_array_arg",
+		"invalid_charset",
+		"restricted_action",
 		"restricted_action_read_only_channel",
 		"restricted_action_thread_only_channel",
 		"restricted_action_thread_locked",
@@ -76,6 +91,14 @@ describe("Slack send outcomes", () => {
 		"cannot_reply_to_message",
 		"ekm_access_denied",
 		"team_access_not_granted",
+		"posting_to_general_channel_denied",
+		"missing_scope",
+		"not_authed",
+		"invalid_auth",
+		"token_revoked",
+		"token_expired",
+		"account_inactive",
+		"not_allowed_token_type",
 	])("recognizes the definite %s refusal independently of HTTP status", (error) => {
 		for (const status of [200, 400, 403])
 			expect(
@@ -100,6 +123,20 @@ describe("Slack send outcomes", () => {
 					}),
 				).toEqual({ state: "UNKNOWN", reason: "ambiguous" });
 			}
+		}
+	});
+	it("believes a channel and timestamp only beside ok:true", () => {
+		const post = { channel: context.channelId, ts: "1760000001.000100" };
+		for (const body of [
+			post,
+			{ ...post, ok: "true" },
+			{ ...post, ok: 1 },
+			{ ...post, ok: false },
+			{ ...post, ok: false, error: "fatal_error" },
+		]) {
+			expect(
+				classifySlackSend({ ...context, observation: { kind: "response", status: 200, body } }),
+			).toEqual({ state: "UNKNOWN", reason: "ambiguous" });
 		}
 	});
 	it("honors the entire Retry-After instead of shortening it to fit the approved window", () => {
@@ -220,6 +257,23 @@ describe("Slack send outcomes", () => {
 			).toEqual({ state: "UNKNOWN", reason: "ambiguous" });
 		}
 	});
+	it.each([
+		["an unknown input field", { attempt: 1 }],
+		["a missing deadline", { deliverBy: undefined }],
+		["a fractional deadline", { deliverBy: 900_000.5 }],
+		["a missing attempt number", { retryAttempt: undefined }],
+		["a negative attempt number", { retryAttempt: -1 }],
+		["an unknown kind of observation", { observation: { ...posted, kind: "DYTEST" } }],
+		["a response with a transport field", { observation: { ...posted, written: "maybe" } }],
+		[
+			"a transport result with a response field",
+			{ observation: { kind: "transport", written: "none", status: 429 } },
+		],
+	])("refuses %s", (_, change) => {
+		expect(() => classifySlackSend({ ...context, observation: rate, ...change })).toThrow(
+			"INVALID_INPUT",
+		);
+	});
 	it("never schedules a retry outside deliverBy (200 runs)", () => {
 		fc.assert(
 			fc.property(
@@ -266,6 +320,7 @@ describe("Retry-After", () => {
 		"9".repeat(513),
 		"\ud800",
 		"30\n",
+		"30\r",
 		30,
 	])("treats malformed headers as absent", (value) =>
 		expect(parseSlackRetryAfter(value, now)).toBeNull(),
