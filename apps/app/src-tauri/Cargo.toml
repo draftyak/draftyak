@@ -29,7 +29,6 @@ required-features = ["desktop-tests"]
 default = []
 native-engine-tests = ["desktop"]
 desktop = [
-  "dep:serde",
   "dep:tauri",
   "dep:tauri-build",
   "tauri/wry",
@@ -39,16 +38,14 @@ desktop = [
   "tauri/x11",
   "tauri/dbus",
 ]
-desktop-tests = ["dep:serde", "dep:tauri", "dep:tauri-build", "tauri/test"]
+desktop-tests = ["dep:tauri", "dep:tauri-build", "tauri/test"]
 
 [dependencies]
 draftyak-native-profile-resource = { path = "../../../crates/draftyak-native-profile-resource" }
-serde = { version = "=1.0.230", optional = true, features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
 tauri = { version = "=2.12.4", optional = true, default-features = false, features = ["isolation"] }
 zeroize = { version = "=1.9.1", default-features = false, features = ["alloc"] }
 
 [build-dependencies]
 tauri-build = { version = "=2.7.3", optional = true, features = ["isolation"] }
-
-[dev-dependencies]
-serde_json = "=1.0.157"

@@ -1,0 +1,242 @@
+//! One run of the bundled hub: which files it starts from, what it can see and its streams.
+
+use std::env::consts::EXE_SUFFIX;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io::{self, BufRead, BufReader, ErrorKind, Read};
+use std::path::{Path, PathBuf};
+use std::process::ExitStatus;
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
+use draftyak_native_profile_resource::{ContainedChild, ContainedCommand};
+
+pub mod wire;
+
+use wire::{ControlFrame, HubFrame, StartFrame, read_frame};
+
+const MAX_LOG_LINE_BYTES: u64 = 4096;
+const MAX_CODE_BYTES: usize = 64;
+const CODE_WITHIN: Duration = Duration::from_secs(1);
+const DATA_DIRECTORY: &str = "DRAFTYAK_DATA_DIR";
+/// The installers put the hub into a folder of this name.
+const RUNTIME_FOLDER: &str = "hub-runtime";
+// Everything else stays out, above all PATH and the NODE_* variables.
+const KEPT_VARIABLES: [&str; 15] = [
+    "SystemRoot",
+    "TEMP",
+    "TMP",
+    "USERPROFILE",
+    "LOCALAPPDATA",
+    "APPDATA",
+    "HOME",
+    "TMPDIR",
+    "XDG_DATA_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_RUNTIME_DIR",
+    "LANG",
+    "LC_ALL",
+    "TZ",
+];
+
+/// The checked command for the hub of one profile.
+pub struct HubLaunch(ContainedCommand);
+
+impl HubLaunch {
+    /// The hub that is installed with the app: `hub-runtime/` in the app's resource directory holds
+    /// Node and `hub/hub.mjs`. `variables` is the app's own environment.
+    pub fn bundled(
+        resources: &Path,
+        data_directory: &Path,
+        variables: impl IntoIterator<Item = (OsString, OsString)>,
+    ) -> io::Result<Self> {
+        let runtime = real_path(resources)?.join(RUNTIME_FOLDER);
+        let node = runtime.join(format!("node{EXE_SUFFIX}"));
+        let entry = runtime.join("hub").join("hub.mjs");
+        let launch = Self::new(&node, &entry, data_directory, variables)?;
+        // Below the resource directory a link could lead to another program or script.
+        let entry_is_plain = launch.0.arguments.last().is_some_and(|last| *last == entry);
+        if launch.0.program == node && entry_is_plain {
+            Ok(launch)
+        } else {
+            Err(ErrorKind::PermissionDenied.into())
+        }
+    }
+
+    pub fn new(
+        node: &Path,
+        entry: &Path,
+        data_directory: &Path,
+        variables: impl IntoIterator<Item = (OsString, OsString)>,
+    ) -> io::Result<Self> {
+        if !data_directory.is_absolute() {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        let data_directory = real_path(data_directory)?;
+        let program = real_file(node)?;
+        let entry = real_file(entry)?;
+        let directory = entry.parent().ok_or(ErrorKind::InvalidInput)?.to_owned();
+        Ok(Self(ContainedCommand {
+            program,
+            arguments: vec!["--disable-sigusr1".into(), entry.into()],
+            environment: scrubbed(variables, &data_directory),
+            directory,
+        }))
+    }
+}
+
+fn scrubbed(
+    variables: impl IntoIterator<Item = (OsString, OsString)>,
+    data_directory: &Path,
+) -> Vec<(OsString, OsString)> {
+    let kept = |name: &OsStr| {
+        KEPT_VARIABLES.iter().any(|kept| {
+            if cfg!(windows) {
+                name.eq_ignore_ascii_case(kept)
+            } else {
+                name == *kept
+            }
+        })
+    };
+    variables
+        .into_iter()
+        .filter(|(name, _)| kept(name))
+        .chain([(DATA_DIRECTORY.into(), data_directory.into())])
+        .collect()
+}
+
+fn real_file(path: &Path) -> io::Result<PathBuf> {
+    let real = real_path(path)?;
+    if fs::metadata(&real)?.is_file() {
+        Ok(real)
+    } else {
+        Err(ErrorKind::InvalidInput.into())
+    }
+}
+
+// Node resolves its entry the same way, and its permission checks compare real paths.
+fn real_path(path: &Path) -> io::Result<PathBuf> {
+    let real = fs::canonicalize(path)?;
+    if !cfg!(windows) {
+        return Ok(real);
+    }
+    // Node doesn't take the verbatim form as an entry.
+    let text = real.to_str().ok_or(ErrorKind::InvalidInput)?;
+    match text.strip_prefix(r"\\?\") {
+        Some(drive) if drive.as_bytes().get(1) == Some(&b':') => Ok(drive.into()),
+        _ => Err(ErrorKind::Unsupported.into()),
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum HubEvent {
+    Frame(HubFrame),
+    /// The hub closed its output or wrote something that isn't a frame.
+    Lost,
+}
+
+/// A started hub. Its streams are served by threads of their own, so nothing here waits for it.
+pub struct HubProcess {
+    child: ContainedChild,
+    control: mpsc::Sender<ControlFrame>,
+    code: mpsc::Receiver<Option<String>>,
+}
+
+impl HubProcess {
+    /// Starts the hub and hands it the start frame. On Linux the calling thread has to outlive the
+    /// hub.
+    pub fn start(
+        launch: &HubLaunch,
+        start: StartFrame,
+        on_event: impl Fn(HubEvent) + Send + 'static,
+    ) -> io::Result<Self> {
+        let mut child = ContainedChild::spawn(&launch.0)?;
+        let (Some(mut stdin), Some(mut stdout), Some(stderr)) =
+            (child.take_stdin(), child.take_stdout(), child.take_stderr())
+        else {
+            return Err(ErrorKind::BrokenPipe.into());
+        };
+        let (control, frames) = mpsc::channel::<ControlFrame>();
+        // Each thread ends with its stream: ending the child closes the other side of all three.
+        serve("hub-input", move || {
+            let mut written = start.write_to(&mut stdin);
+            drop(start);
+            while written.is_ok() {
+                let Ok(frame) = frames.recv() else { return };
+                written = frame.write_to(&mut stdin);
+            }
+        })?;
+        serve("hub-output", move || {
+            while let Ok(frame) = read_frame(&mut stdout) {
+                on_event(HubEvent::Frame(frame));
+            }
+            on_event(HubEvent::Lost);
+        })?;
+        let (last_code, code) = mpsc::channel();
+        serve("hub-log", move || {
+            let _ = last_code.send(read_code(stderr));
+        })?;
+        Ok(Self {
+            child,
+            control,
+            code,
+        })
+    }
+
+    pub fn send(&self, frame: ControlFrame) {
+        // The thread that takes this is gone only when the hub closed its input.
+        let _ = self.control.send(frame);
+    }
+
+    /// The hub's exit status, or `None` while it runs.
+    pub fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.child.poll_exit()
+    }
+
+    /// Ends the hub and everything it started, and waits until all of it is gone.
+    pub fn end(&mut self, within: Duration) -> io::Result<ExitStatus> {
+        self.child.end(within)
+    }
+
+    /// The code that an ended hub gave as the reason.
+    pub fn code(&self) -> Option<String> {
+        self.code.recv_timeout(CODE_WITHIN).ok().flatten()
+    }
+}
+
+/// Reads the hub's log to its end and returns the code of the last `hub: <CODE>` line. Everything
+/// else in the log is dropped here.
+fn read_code(log: impl Read) -> Option<String> {
+    let mut log = BufReader::new(log);
+    let mut last = None;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let mut bounded = (&mut log).take(MAX_LOG_LINE_BYTES);
+        if !bounded
+            .read_until(b'\n', &mut line)
+            .is_ok_and(|read| read > 0)
+        {
+            return last;
+        }
+        if let Some(code) = line.trim_ascii_end().strip_prefix(b"hub: ") {
+            let known = |byte: &u8| byte.is_ascii_uppercase() || b"_0123456789".contains(byte);
+            if (1..=MAX_CODE_BYTES).contains(&code.len()) && code.iter().all(known) {
+                last = String::from_utf8(code.to_vec()).ok();
+            }
+        }
+    }
+}
+
+fn serve(name: &str, work: impl FnOnce() + Send + 'static) -> io::Result<()> {
+    thread::Builder::new()
+        .name(name.into())
+        .spawn(work)
+        .map(drop)
+}
+
+#[cfg(test)]
+#[path = "hub_child/tests.rs"]
+mod tests;

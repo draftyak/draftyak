@@ -1,0 +1,241 @@
+use super::*;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+static SEQUENCE: AtomicU32 = AtomicU32::new(0);
+
+struct Installation(PathBuf);
+
+impl Installation {
+    fn new() -> Self {
+        let installation = Self(std::env::temp_dir().join(format!(
+            "DYTEST-installation-{}-{}",
+            std::process::id(),
+            SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        )));
+        for file in [installation.node(), installation.entry()] {
+            let folder = file.parent().expect("its folder");
+            fs::create_dir_all(folder).expect("create an installation folder");
+            fs::write(file, "DYTEST").expect("write an installed file");
+        }
+        installation
+    }
+
+    fn runtime(&self) -> PathBuf {
+        self.0.join("hub-runtime")
+    }
+
+    fn node(&self) -> PathBuf {
+        let name = if cfg!(windows) { "node.exe" } else { "node" };
+        self.runtime().join(name)
+    }
+
+    fn entry(&self) -> PathBuf {
+        self.runtime().join("hub").join("hub.mjs")
+    }
+
+    fn launch(&self) -> io::Result<ContainedCommand> {
+        HubLaunch::bundled(&self.0, &self.0, []).map(|launch| launch.0)
+    }
+}
+
+impl Drop for Installation {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).expect("remove the installation");
+    }
+}
+
+fn pairs(variables: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
+    variables
+        .iter()
+        .map(|(name, value)| (name.into(), value.into()))
+        .collect()
+}
+
+fn data_directory() -> PathBuf {
+    std::env::current_dir().expect("an absolute folder")
+}
+
+#[test]
+fn only_the_listed_variables_and_the_data_directory_reach_the_hub() {
+    let kept: Vec<_> = KEPT_VARIABLES
+        .iter()
+        .map(|name| (*name, "DYTEST"))
+        .collect();
+    let mut offered = kept.clone();
+    offered.extend(
+        [
+            "PATH",
+            "NODE_OPTIONS",
+            "NODE_PATH",
+            "NODE_EXTRA_CA_CERTS",
+            "NODE_V8_COVERAGE",
+            "OPENSSL_CONF",
+            "DRAFTYAK_MASTER_KEY",
+            "CREDENTIALS_DIRECTORY",
+            "DRAFTYAK_DATA_DIR",
+            "LD_PRELOAD",
+            "DYLD_INSERT_LIBRARIES",
+            "XDG_CONFIG_DIRS",
+            "TEMP_EXTRA",
+            "HTTPS_PROXY",
+            "",
+        ]
+        .map(|name| (name, "DYTEST-dropped")),
+    );
+    let mut expected = pairs(&kept);
+    expected.push((DATA_DIRECTORY.into(), data_directory().into()));
+    assert_eq!(scrubbed(pairs(&offered), &data_directory()), expected);
+}
+
+#[test]
+fn variable_names_ignore_case_only_on_windows() {
+    let offered = pairs(&[
+        ("temp", "DYTEST"),
+        ("SYSTEMROOT", "DYTEST"),
+        ("path", "DYTEST"),
+    ]);
+    let kept = scrubbed(offered, &data_directory());
+    assert_eq!(kept.len(), if cfg!(windows) { 3 } else { 1 });
+}
+
+#[test]
+fn a_launch_needs_real_files_and_an_absolute_data_directory() {
+    let file = std::env::current_exe().expect("find this test program");
+    let folder = file.parent().expect("its folder").to_owned();
+    let missing = folder.join("DYTEST-missing");
+    let start = |node: &Path, entry: &Path, data: &Path| {
+        HubLaunch::new(node, entry, data, []).map(|launch| launch.0)
+    };
+    for (node, entry, data) in [
+        (&missing, &file, &folder),
+        (&file, &missing, &folder),
+        (&folder, &file, &folder),
+        (&file, &folder, &folder),
+        (&file, &file, &PathBuf::from("data")),
+    ] {
+        assert!(start(node, entry, data).is_err());
+    }
+    let command = start(&file, &file, &folder).expect("a usable launch");
+    let real = real_path(&file).expect("resolve the test program");
+    assert_eq!(command.program, real);
+    assert_eq!(
+        command.arguments,
+        ["--disable-sigusr1".into(), OsString::from(&real)]
+    );
+    assert_eq!(Some(command.directory.as_path()), real.parent());
+    assert!(!real.as_os_str().as_encoded_bytes().starts_with(br"\\?\"));
+}
+
+#[test]
+fn the_bundled_hub_needs_both_of_its_files() {
+    let installation = Installation::new();
+    let command = installation.launch().expect("both files are there");
+    let real = |path: &Path| real_path(path).expect("resolve an installed file");
+    assert_eq!(command.program, real(&installation.node()));
+    assert_eq!(command.arguments[1], real(&installation.entry()));
+    for file in [installation.node(), installation.entry()] {
+        fs::remove_file(&file).expect("remove an installed file");
+        let refused = installation.launch().err().expect("refuse the launch");
+        assert_eq!(refused.kind(), ErrorKind::NotFound);
+        fs::write(&file, "DYTEST").expect("put it back");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_bundled_hub_is_refused() {
+    use std::os::unix::fs::symlink;
+    let installation = Installation::new();
+    let elsewhere = Installation::new();
+    let beside = |file: &Path| file.with_extension("DYTEST");
+    for (link, target) in [
+        (installation.node(), elsewhere.node()),
+        (installation.entry(), elsewhere.entry()),
+        (installation.node(), beside(&installation.node())),
+        (installation.entry(), beside(&installation.entry())),
+        (
+            installation.runtime().join("hub"),
+            elsewhere.runtime().join("hub"),
+        ),
+        (installation.runtime(), elsewhere.runtime()),
+    ] {
+        let kept = installation.0.join("DYTEST-kept");
+        fs::rename(&link, &kept).expect("move the installed file away");
+        if !target.exists() {
+            fs::write(&target, "DYTEST").expect("write the file beside it");
+        }
+        symlink(target, &link).expect("link to another file");
+        let refused = installation.launch().err().expect("refuse the launch");
+        assert_eq!(refused.kind(), ErrorKind::PermissionDenied);
+        fs::remove_file(&link).expect("remove the link");
+        fs::rename(&kept, &link).expect("put it back");
+    }
+    installation.launch().expect("without links it starts");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_junction_in_the_bundled_hub_is_refused() {
+    let installation = Installation::new();
+    let elsewhere = Installation::new();
+    for (junction, target) in [
+        (
+            installation.runtime().join("hub"),
+            elsewhere.runtime().join("hub"),
+        ),
+        (installation.runtime(), elsewhere.runtime()),
+    ] {
+        let kept = installation.0.join("DYTEST-kept");
+        fs::rename(&junction, &kept).expect("move the installed folder away");
+        let made = std::process::Command::new("cmd")
+            .args(["/D", "/C", "mklink", "/J"])
+            .args([&junction, &target])
+            .output()
+            .expect("run mklink");
+        assert!(made.status.success(), "{made:?}");
+        let refused = installation.launch().err().expect("refuse the launch");
+        assert_eq!(refused.kind(), ErrorKind::PermissionDenied);
+        fs::remove_dir(&junction).expect("remove the junction");
+        fs::rename(&kept, &junction).expect("put it back");
+    }
+    installation.launch().expect("without junctions it starts");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_that_leads_to_the_whole_installation_is_followed() {
+    let installation = Installation::new();
+    let link = installation.0.with_extension("DYTEST-link");
+    std::os::unix::fs::symlink(&installation.0, &link).expect("link to the installation");
+    let launch = HubLaunch::bundled(&link, &installation.0, []);
+    fs::remove_file(&link).expect("remove the link");
+    let program = launch.expect("resolve the installation").0.program;
+    assert_eq!(
+        program,
+        real_path(&installation.node()).expect("resolve Node")
+    );
+}
+
+#[test]
+fn only_the_last_fixed_code_of_the_log_is_kept() {
+    let long = format!("{}\n", "x".repeat(3 * MAX_LOG_LINE_BYTES as usize));
+    let longest = "A".repeat(MAX_CODE_BYTES);
+    for (log, code) in [
+        ("", None),
+        ("a line without a code\n", None),
+        ("hub: KEY_REFUSED\n", Some("KEY_REFUSED")),
+        ("hub: KEY_REFUSED", Some("KEY_REFUSED")),
+        (
+            "hub: FIRST\r\nother\nhub: SECOND_2\nmore\n",
+            Some("SECOND_2"),
+        ),
+        ("hub: could not open C:\\Users\n", None),
+        ("hub: \n", None),
+        ("  hub: INDENTED\n", None),
+        (format!("hub: {longest}\n").as_str(), Some(longest.as_str())),
+        (format!("hub: {longest}A\n").as_str(), None),
+        (format!("{long}hub: AFTER\n").as_str(), Some("AFTER")),
+    ] {
+        assert_eq!(read_code(log.as_bytes()).as_deref(), code, "{log:?}");
+    }
+}
