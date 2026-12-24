@@ -151,3 +151,23 @@ name the step and the rule, never the report's text.
 The checker cannot tell whether a command really ran. Every summary says
 `"installedCandidateChecks":"required"`, because no fake result replaces the
 owner's walkthrough of the installed release candidate.
+
+## Threat ledger
+
+`threats` checks the [threat ledger](../../docs/threat-model.md) and the evidence
+that is bound to its rows:
+
+```sh
+pnpm --filter @draftyak/launch-checks --fail-if-no-match run threats
+pnpm --filter @draftyak/launch-checks --fail-if-no-match run threats -- --structure-only
+```
+
+The ledger describes the evidence format. It is read from the working tree, and
+the tests that it names are read from the checked-out commit. Their recorded
+commits must be in the local history, so a shallow clone leaves those rows open.
+`--structure-only` checks the document alone and is not a release pass.
+
+Exit code 0 means a sound document with no open row; with `--structure-only`,
+open rows are listed but do not count. Exit code 1 means document problems or
+open rows, and 2 means wrong arguments or refused input. Each diagnostic gives a
+line, a rule and the row's ID, never the document's text.

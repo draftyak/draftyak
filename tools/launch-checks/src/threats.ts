@@ -1,13 +1,39 @@
+import { type Target, targets } from "./runbook.ts";
+
 export interface ThreatLedgerProblem {
 	line: number;
 	rule: string;
 	id?: string;
 }
 
-/** Document diagnostics only; neither array contains accepted security results. */
+/** One row of the evidence table: what the document claims, not what a repository confirms. */
+export interface ThreatEvidence {
+	id: string;
+	line: number;
+	threats: readonly string[];
+	file: string;
+	title: string;
+	command: string;
+	targets: readonly Target[];
+	commit: string;
+	result: string;
+}
+
+/** Document diagnostics only; no array contains accepted security results. */
 export interface ThreatLedgerDiagnostics {
 	structure: ThreatLedgerProblem[];
 	unresolved: ThreatLedgerProblem[];
+	evidence: ThreatEvidence[];
+}
+
+/** Answers for one checked-out commit. */
+export interface EvidenceRepository {
+	/** A regular file's text, or undefined when the commit has no such file. */
+	text(file: string): string | undefined;
+	/** Whether the given commit is the checked-out one or an ancestor of it. */
+	contains(commit: string): boolean;
+	/** Whether the file still has the bytes it had at the given commit. */
+	unchangedSince(commit: string, file: string): boolean;
 }
 
 interface Line {
@@ -78,7 +104,12 @@ const headings: readonly string[] = [
 
 const retained = new Set([1, 2, 17, 25, 26, 27, 28, 32, 33, 34, 37, 47, 49, 50]);
 const trimmed = new Set([11, 12, 15, 16, 18, 29, 30, 31, 36, 48]);
+// Rows whose required property names every selected operating system or its native behavior.
+const everyTarget = new Set([12, 15, 16, 17, 25, 26, 27, 28, 31, 34, 47, 50]);
 const threatIds = headings.map((_, index) => `T${String(index + 1).padStart(2, "0")}`);
+const bindableIds = threatIds.filter(
+	(_, index) => retained.has(index + 1) || trimmed.has(index + 1),
+);
 const invariantHeadings: readonly string[] = [
 	"I1 no send without approval",
 	"I2 untrusted data stays in data sinks unless flagged",
@@ -97,11 +128,17 @@ const absenceOwners: readonly string[] = [
 	"M10 release-guard owner and separately assigned module owners",
 	"M11.8/.15",
 ];
+const evidenceId = /^E(?:0[1-9]|[1-9]\d{1,2})$/;
+// A spike is a prototype, and only TypeScript and Rust suites cover the retained rows.
+const evidenceFile =
+	/^(?!spikes\/)(?:[\w@-][\w.@-]*\/)+[\w@-][\w.@-]*(?:\.(?:test|spec)\.(?:tsx?|mjs)|\.rs)$/;
+const evidenceResults: readonly string[] = ["passed", "failed", "cancelled", "skipped", "unrun"];
+const unverified = "evidence-unverified";
 
 function problem(line: number, rule: string, value = ""): ThreatLedgerProblem {
 	const invariant = invariantHeadings.indexOf(value);
 	const id =
-		threatIds.includes(value) || value === "A01"
+		threatIds.includes(value) || value === "A01" || evidenceId.test(value)
 			? value
 			: invariant === -1
 				? undefined
@@ -327,6 +364,79 @@ function identities(
 	}
 }
 
+function inlineCode(cell: string): string {
+	return /^`([^`\s](?:[^`]*[^`\s])?)`$/.exec(cell)?.[1] ?? "";
+}
+
+/** Values from `allowed`, in its order and at most once each; anything else empties the list. */
+function listed<T extends string>(cell: string, allowed: readonly T[]): T[] {
+	const values = cell.split(", ");
+	const found = allowed.filter((value) => values.includes(value));
+	return found.join(", ") === cell ? found : [];
+}
+
+function boundIds(binding: string): string[] {
+	const ids = /^Bound: (.+)$/.exec(binding)?.[1]?.split(", ") ?? [];
+	const ordered = ids.every(
+		(id, index) =>
+			evidenceId.test(id) &&
+			(index === 0 || Number(id.slice(1)) > Number(ids[index - 1]?.slice(1))),
+	);
+	return ordered ? ids : [];
+}
+
+function readEvidence(row: Row, problems: ThreatLedgerProblem[]): ThreatEvidence {
+	const [id = "", threats = "", file = "", title = "", command = ""] = row.cells;
+	const [ranOn = "", commit = "", result = ""] = row.cells.slice(5);
+	const evidence = {
+		id,
+		line: row.line,
+		threats: listed(threats, bindableIds),
+		file: inlineCode(file),
+		title: inlineCode(title),
+		command: inlineCode(command),
+		targets: listed(ranOn, targets),
+		commit,
+		result,
+	};
+	const accepted: Readonly<Record<string, boolean>> = {
+		"evidence-id": evidenceId.test(id),
+		"evidence-threats": evidence.threats.length > 0,
+		"evidence-file": evidenceFile.test(evidence.file),
+		"evidence-title": evidence.title !== "",
+		"evidence-command": /^(?:pnpm|node|cargo) \S/.test(evidence.command),
+		"evidence-targets": evidence.targets.length > 0,
+		"evidence-commit": /^[0-9a-f]{40}$/.test(commit),
+		"evidence-result": evidenceResults.includes(result),
+	};
+	for (const [rule, valid] of Object.entries(accepted))
+		if (!valid) problems.push(problem(row.line, rule, id));
+	return evidence;
+}
+
+/** Every binding names existing evidence, and each evidence row names exactly its bound threats. */
+function matchBindings(
+	bindings: readonly { id: string; line: number; evidence: readonly string[] }[],
+	evidence: readonly ThreatEvidence[],
+	problems: ThreatLedgerProblem[],
+): void {
+	const known = new Set(evidence.map(({ id }) => id));
+	for (const { id, line, evidence: named } of bindings)
+		if (!named.every((name) => known.has(name)))
+			problems.push(problem(line, "evidence-unknown", id));
+	for (const [index, { id, line, threats }] of evidence.entries()) {
+		const earlier = evidence.slice(0, index);
+		if (earlier.some((other) => other.id === id))
+			problems.push(problem(line, "evidence-duplicate", id));
+		else if (earlier.some((other) => Number(other.id.slice(1)) > Number(id.slice(1))))
+			problems.push(problem(line, "evidence-order", id));
+		const users = bindings.filter((binding) => binding.evidence.includes(id));
+		if (users.length === 0) problems.push(problem(line, "evidence-unused", id));
+		else if (users.map((binding) => binding.id).join(", ") !== threats.join(", "))
+			problems.push(problem(line, "evidence-threats-differ", id));
+	}
+}
+
 /** Checks only the current document grammar. It cannot accept evidence or qualify a candidate. */
 export function checkThreatLedger(source: string): ThreatLedgerDiagnostics {
 	const structure: ThreatLedgerProblem[] = [];
@@ -350,6 +460,7 @@ export function checkThreatLedger(source: string): ThreatLedgerDiagnostics {
 		structure,
 	);
 	identities(threats, threatIds, structure);
+	const bindings: { id: string; line: number; evidence: string[] }[] = [];
 	const rowLines = new Set(threats.map((row) => row.line));
 	for (const line of threatSection) {
 		if (/^ {0,3}\|\s*T\d/.test(line.text) && !rowLines.has(line.number))
@@ -368,6 +479,12 @@ export function checkThreatLedger(source: string): ThreatLedgerDiagnostics {
 			structure.push(problem(row.line, "disposition-unsupported", id));
 		else if (disposition !== expected) structure.push(problem(row.line, "disposition-changed", id));
 		const isDeferred = expected === "Postponed";
+		const bound = isDeferred ? [] : boundIds(binding);
+		if (bound.length > 0) {
+			bindings.push({ id, line: row.line, evidence: bound });
+			unresolved.push(problem(row.line, unverified, id));
+			continue;
+		}
 		if (binding !== (isDeferred ? deferred : unbound))
 			structure.push(problem(row.line, "binding-unsupported", id));
 		if (!isDeferred || binding !== deferred)
@@ -375,6 +492,26 @@ export function checkThreatLedger(source: string): ThreatLedgerDiagnostics {
 				problem(row.line, binding === unbound ? "evidence-unbound" : "binding-unqualified", id),
 			);
 	}
+	const evidenceSection = section(lines, "## Evidence bindings", structure);
+	const evidence = table(
+		evidenceSection,
+		[
+			"Evidence",
+			"Threats",
+			"Test file",
+			"Test title",
+			"Command",
+			"Targets",
+			"Source commit",
+			"Result",
+		],
+		structure,
+	).map((row) => readEvidence(row, structure));
+	for (const { text, number } of evidenceSection) {
+		if (/^ {0,3}\|\s*E\d/.test(text) && !evidence.some(({ line }) => line === number))
+			structure.push({ line: number, rule: "evidence-row-outside-table" });
+	}
+	matchBindings(bindings, evidence, structure);
 
 	const invariantSection = section(lines, "## Invariants and retained suite ownership", structure);
 	const invariants = table(
@@ -408,5 +545,88 @@ export function checkThreatLedger(source: string): ThreatLedgerDiagnostics {
 	});
 	const owners = table(absence, ["Implementing owner", "Required current evidence"], structure);
 	identities(owners, absenceOwners, structure);
-	return { structure, unresolved };
+	return { structure, unresolved, evidence };
+}
+
+// Biome starts every test call on a line of its own, and a wrapped `each` table ends at that
+// line's indentation. That is enough to tell a test from a comment, a suite and a longer title.
+function scriptTests(source: string, title: string): number {
+	const named = new RegExp(`\\(\\s*(["'\`])${RegExp.escape(title)}\\1(?=\\s*[,)])`, "g");
+	return [...source.matchAll(named)].filter(({ index }) => {
+		const lines = source.slice(0, index).split("\n");
+		const last = lines.pop() ?? "";
+		if (/^[ \t]*(?:test|it)(?:\.(?:concurrent|sequential))*$/.test(last)) return true;
+		const indent = /^[ \t]*/.exec(last)?.[0] ?? "";
+		const deeper = new RegExp(`^${indent}[ \\t]`);
+		const opener = /^[ \t]*[)\]}]/.test(last)
+			? lines.findLast((line) => line.trim() && !deeper.test(line))
+			: last;
+		return (
+			last.endsWith(")") &&
+			opener?.startsWith(indent) &&
+			/^(?:test|it)(?:\.(?:concurrent|sequential))*\.(?:each|for|runIf|skipIf)\b/.test(
+				opener.slice(indent.length),
+			)
+		);
+	}).length;
+}
+
+function rustTests(source: string, title: string, command: string): number {
+	const named = new RegExp(
+		`((?:^[ \\t]*(?:#\\[|//)[^\\n]*\\n)+)[ \\t]*(?:pub )?(?:async )?fn ${RegExp.escape(title)}\\(`,
+		"gm",
+	);
+	// Cargo passes without running an ignored test unless the command asks for it.
+	const leftOut = /^cargo (?!.* --(?:include-)?ignored(?: |$))/.test(command);
+	return [...source.matchAll(named)].filter(
+		([, attributes = ""]) =>
+			/^[ \t]*#\[(?:\w+::)*test\b/m.test(attributes) &&
+			!(leftOut && /^[ \t]*#\[ignore\b/m.test(attributes)),
+	).length;
+}
+
+/** The evidence rules that a row breaks in this repository. */
+function brokenRules(evidence: ThreatEvidence, repository: EvidenceRepository): string[] {
+	const { file, title, command, commit, result } = evidence;
+	const rules = result === "passed" ? [] : ["evidence-not-passed"];
+	const text = repository.text(file);
+	if (text === undefined) return [...rules, "evidence-file-missing"];
+	// Only at the start of a line: glob strings hold the same characters.
+	const source = text.replace(/^[ \t]*\/\*[\s\S]*?\*\//gm, "");
+	const tests = file.endsWith(".rs")
+		? rustTests(source, title, command)
+		: scriptTests(source, title);
+	if (tests !== 1) rules.push(tests === 0 ? "evidence-test-missing" : "evidence-test-repeated");
+	if (!repository.contains(commit)) rules.push("evidence-commit-unknown");
+	else if (!repository.unchangedSince(commit, file)) rules.push("evidence-stale");
+	return rules;
+}
+
+/**
+ * Holds the bound evidence against a repository and returns what stays open. A row closes only when
+ * all of its evidence holds. A01 has no evidence grammar, so it stays open here.
+ */
+export function resolveThreatEvidence(
+	{ structure, unresolved, evidence }: ThreatLedgerDiagnostics,
+	repository: EvidenceRepository,
+): ThreatLedgerProblem[] {
+	// An unsound document supplies no evidence, and nothing in it is looked up.
+	if (structure.length > 0) return unresolved;
+	const checked = evidence.map((row) => ({ row, rules: brokenRules(row, repository) }));
+	const open = unresolved.flatMap((entry) => {
+		const { id = "", line, rule } = entry;
+		if (rule !== unverified) return [entry];
+		const bound = checked.filter(({ row }) => row.threats.includes(id));
+		if (bound.length === 0 || bound.some(({ rules }) => rules.length > 0))
+			return [problem(line, "evidence-refused", id)];
+		if (!everyTarget.has(Number(id.slice(1)))) return [];
+		// Separate tests may cover the targets, since a native store's test runs on one system only.
+		return targets
+			.filter((target) => !bound.some(({ row }) => row.targets.includes(target)))
+			.map((target) => problem(line, `evidence-missing-${target}`, id));
+	});
+	return [
+		...open,
+		...checked.flatMap(({ row, rules }) => rules.map((rule) => problem(row.line, rule, row.id))),
+	];
 }

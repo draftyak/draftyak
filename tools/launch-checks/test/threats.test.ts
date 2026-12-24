@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { checkThreatLedger } from "../src/threats.ts";
+import {
+	checkThreatLedger,
+	type EvidenceRepository,
+	resolveThreatEvidence,
+} from "../src/threats.ts";
 
 function normalize(source: string): string {
 	return source.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
@@ -239,7 +243,9 @@ test("checked headings and table lines count only at column 0", () => {
 	expect(checkThreatLedger(indentedRow).structure).toEqual([
 		{ line: lineOf(indentedRow, t17), rule: "table-row" },
 	]);
-	expect(rules(replace(current, separator, ` ${separator}`))).toEqual(["table-separator"]);
+	expect(rules(replace(current, `\n${separator}\n`, `\n ${separator}\n`))).toEqual([
+		"table-separator",
+	]);
 	expect(rules(replace(current, tableHeader, `   ${tableHeader}`))).toEqual(["table-header"]);
 	const heading = "## Original threat identities and pilot obligations";
 	expect(rules(replace(current, `\n${heading}\n`, `\n  ${heading}\n`))).toEqual(["section"]);
@@ -271,7 +277,7 @@ test("wrong field count, header, separator and incomplete row fail", () => {
 	expect(
 		rules(replace(current, tableHeader, tableHeader.replace("Pilot disposition", "Status"))),
 	).toContain("table-header");
-	expect(rules(replace(current, separator, "|--|---|---|---|---|---|"))).toContain(
+	expect(rules(replace(current, `\n${separator}\n`, "\n|--|---|---|---|---|---|\n"))).toContain(
 		"table-separator",
 	);
 	expect(rules(replace(current, row("T01"), row("T01").slice(0, -1)))).toContain("table-row");
@@ -722,4 +728,392 @@ test("empty input cannot produce structurally valid or qualified diagnostics", (
 	const result = checkThreatLedger("");
 	expect(result.structure.length).toBeGreaterThan(0);
 	expect(result.unresolved).toContainEqual(expect.objectContaining({ id: "A01" }));
+});
+
+const evidenceTable = `| Evidence | Threats | Test file | Test title | Command | Targets | Source commit | Result |
+|---|---|---|---|---|---|---|---|`;
+const evidence = {
+	id: "E01",
+	threats: "T33",
+	file: "`packages/protocol/test/hash.test.ts`",
+	title: "`refuses a changed body`",
+	command: "`pnpm --filter @draftyak/protocol run test`",
+	targets: "win32-x64",
+	commit: "0123456789abcdef0123456789abcdef01234567",
+	result: "passed",
+};
+type EvidenceCells = Partial<typeof evidence>;
+const requiredIds = checkThreatLedger(current)
+	.unresolved.map(({ id = "" }) => id)
+	.filter((id) => id !== "A01");
+const targets = ["win32-x64", "darwin-arm64", "linux-x64"];
+
+function evidenceRow(cells: EvidenceCells): string {
+	return `| ${Object.values({ ...evidence, ...cells }).join(" | ")} |`;
+}
+
+/** The current ledger with these Binding cells and evidence rows. */
+function bind(bindings: Readonly<Record<string, string>>, ...rows: EvidenceCells[]): string {
+	const bound = Object.entries(bindings).reduce((source, [id, binding]) => {
+		const before = row(id);
+		return replace(source, before, before.replace(/[^|]+\|$/, ` ${binding} |`));
+	}, current);
+	return replace(bound, evidenceTable, [evidenceTable, ...rows.map(evidenceRow)].join("\n"));
+}
+
+const sound = 'test("refuses a changed body", () => {});\n';
+
+function repository(
+	text: string | undefined = sound,
+	answers: Partial<EvidenceRepository> = {},
+): EvidenceRepository {
+	return { text: () => text, contains: () => true, unchangedSince: () => true, ...answers };
+}
+
+/** What is open beyond the rows that the ledger never bound. */
+function open(source: string, answers = repository()): string[] {
+	const ledger = checkThreatLedger(source);
+	expect(ledger.structure).toEqual([]);
+	return resolveThreatEvidence(ledger, answers)
+		.filter(({ rule }) => rule !== "evidence-unbound")
+		.map(({ rule, id }) => `${rule} ${id}`);
+}
+
+function structure(source: string): string[] {
+	return checkThreatLedger(source).structure.map(({ rule, id }) => (id ? `${rule} ${id}` : rule));
+}
+
+test("the document alone never closes a bound row", () => {
+	const source = bind({ T33: "Bound: E01" }, {});
+	const ledger = checkThreatLedger(source);
+	expect(ledger.structure).toEqual([]);
+	expect(ledger.unresolved.map(({ id }) => id)).toEqual([...requiredIds, "A01"]);
+	expect(ledger.unresolved).toContainEqual({
+		line: lineOf(source, row("T33", source)),
+		rule: "evidence-unverified",
+		id: "T33",
+	});
+	expect(ledger.evidence).toEqual([
+		{
+			id: "E01",
+			line: lineOf(source, evidenceRow({})),
+			threats: ["T33"],
+			file: "packages/protocol/test/hash.test.ts",
+			title: "refuses a changed body",
+			command: "pnpm --filter @draftyak/protocol run test",
+			targets: ["win32-x64"],
+			commit: evidence.commit,
+			result: "passed",
+		},
+	]);
+});
+
+test("confirmed evidence closes its own rows and no other", () => {
+	const source = bind({ T33: "Bound: E01", T36: "Bound: E01" }, { threats: "T33, T36" });
+	const left = resolveThreatEvidence(checkThreatLedger(source), repository());
+	expect(left.map(({ id }) => id)).toEqual([
+		...requiredIds.filter((id) => id !== "T33" && id !== "T36"),
+		"A01",
+	]);
+	expect(left.every(({ rule }) => rule === "evidence-unbound")).toBe(true);
+});
+
+test("A01 stays open when every required threat is confirmed", () => {
+	const source = bind(Object.fromEntries(requiredIds.map((id) => [id, "Bound: E01"])), {
+		threats: requiredIds.join(", "),
+		targets: targets.join(", "),
+	});
+	const ledger = checkThreatLedger(source);
+	expect(ledger.structure).toEqual([]);
+	expect(resolveThreatEvidence(ledger, repository())).toEqual([
+		{
+			line: lineOf(source, lineStarting("**Binding: UNBOUND.**")),
+			rule: "evidence-unbound",
+			id: "A01",
+		},
+	]);
+});
+
+test.each([
+	{
+		rule: "evidence-id",
+		cells: ["E1", "E00", "E001", "E1000", "e01", "T33"].map((id) => ({ id })),
+	},
+	{
+		rule: "evidence-threats",
+		cells: ["T99", "T03", "A01", "T33, T33", "T36, T33", "T33,T36", "T33 and T36"].map(
+			(threats) => ({ threats }),
+		),
+	},
+	{
+		rule: "evidence-file",
+		cells: [
+			"packages/protocol/test/hash.test.ts",
+			"`hash.test.ts`",
+			"`../protocol/test/hash.test.ts`",
+			"`packages/../test/hash.test.ts`",
+			"`/packages/protocol/test/hash.test.ts`",
+			"`packages/protocol/src/hash.ts`",
+			"`packages/protocol/test/hash_test.py`",
+			"`spikes/s01/test/hash.test.ts`",
+		].map((file) => ({ file })),
+	},
+	{
+		rule: "evidence-title",
+		cells: ["refuses a changed body", "` refuses a changed body `", "`refuses` a changed body"].map(
+			(title) => ({ title }),
+		),
+	},
+	{
+		rule: "evidence-command",
+		cells: ["pnpm test", "`see CI`", "`pnpm`"].map((command) => ({ command })),
+	},
+	{
+		rule: "evidence-targets",
+		cells: ["win32", "all", "linux-x64, win32-x64", "win32-x64, win32-x64"].map((ranOn) => ({
+			targets: ranOn,
+		})),
+	},
+	{
+		rule: "evidence-commit",
+		cells: ["HEAD", "0123456", evidence.commit.toUpperCase(), `${evidence.commit}0`].map(
+			(commit) => ({ commit }),
+		),
+	},
+	{
+		rule: "evidence-result",
+		cells: ["PASS", "Passed", "passed (cached)", "green"].map((result) => ({ result })),
+	},
+])("a malformed cell fails with $rule and nothing is looked up", ({ rule, cells }) => {
+	const refuse = (): never => {
+		throw new Error("looked up");
+	};
+	const answers = { text: refuse, contains: refuse, unchangedSince: refuse };
+	for (const cell of cells) {
+		const ledger = checkThreatLedger(bind({ T33: "Bound: E01" }, cell));
+		expect(
+			ledger.structure.map((problem) => problem.rule),
+			JSON.stringify(cell),
+		).toContain(rule);
+		expect(resolveThreatEvidence(ledger, answers)).toEqual(ledger.unresolved);
+		expect(ledger.unresolved).toContainEqual(expect.objectContaining({ id: "T33" }));
+	}
+});
+
+test("evidence IDs must be known, unique, used, ascending and inside the table", () => {
+	expect(structure(bind({ T33: "Bound: E01, E02" }, {}))).toEqual(["evidence-unknown T33"]);
+	expect(structure(bind({ T33: "Bound: E01" }, {}, {}))).toEqual(["evidence-duplicate E01"]);
+	expect(structure(bind({}, {}))).toEqual(["evidence-unused E01"]);
+	expect(structure(bind({ T33: "Bound: E02, E10" }, { id: "E10" }, { id: "E02" }))).toEqual([
+		"evidence-order E02",
+	]);
+	const second = evidenceRow({ id: "E02" });
+	const stray = bind({ T33: "Bound: E01, E02" }, {}, { id: "E02" });
+	expect(structure(stray)).toEqual([]);
+	expect(structure(replace(stray, second, `\n${second}`))).toEqual([
+		"evidence-row-outside-table",
+		"evidence-unknown T33",
+	]);
+});
+
+test("a threat and its evidence must name each other", () => {
+	const both = { T33: "Bound: E01", T36: "Bound: E01" };
+	expect(structure(bind(both, { threats: "T33, T36" }))).toEqual([]);
+	expect(structure(bind(both, {}))).toEqual(["evidence-threats-differ E01"]);
+	expect(structure(bind({ T33: "Bound: E01" }, { threats: "T33, T36" }))).toEqual([
+		"evidence-threats-differ E01",
+	]);
+});
+
+test("a postponed threat takes no evidence", () => {
+	const source = bind({ T03: "Bound: E01" }, { threats: "T03" });
+	expect(structure(source)).toEqual([
+		"binding-unsupported T03",
+		"evidence-threats E01",
+		"evidence-unused E01",
+	]);
+	expect(resolveThreatEvidence(checkThreatLedger(source), repository())).toContainEqual(
+		expect.objectContaining({ rule: "binding-unqualified", id: "T03" }),
+	);
+});
+
+test.each([
+	"Bound:",
+	"Bound: E01,E02",
+	"Bound: E02, E01",
+	"Bound: E01, E01",
+	"Bound: E01.",
+	"bound: E01",
+	"PASS. Bound: E01",
+])("the Binding cell %j is unsupported", (binding) => {
+	const ledger = checkThreatLedger(bind({ T33: binding }, {}, { id: "E02" }));
+	expect(ledger.structure).toContainEqual(
+		expect.objectContaining({ rule: "binding-unsupported", id: "T33" }),
+	);
+	expect(ledger.unresolved).toContainEqual(
+		expect.objectContaining({ rule: "binding-unqualified", id: "T33" }),
+	);
+});
+
+test("a missing or repeated evidence section fails", () => {
+	const heading = "## Evidence bindings";
+	expect(rules(replace(current, `\n${heading}\n`, "\n## Evidence\n"))).toContain("section");
+	expect(rules(`${current}\n${heading}\n`)).toContain("section");
+	expect(rules(replace(current, evidenceTable, "None."))).toContain("table-header");
+});
+
+test("evidence that the repository does not confirm keeps its threat open", () => {
+	const source = bind({ T33: "Bound: E01" }, {});
+	const refused = (rule: string): string[] => ["evidence-refused T33", `${rule} E01`];
+	expect(open(source)).toEqual([]);
+	for (const result of ["failed", "cancelled", "skipped", "unrun"])
+		expect(open(bind({ T33: "Bound: E01" }, { result }))).toEqual(refused("evidence-not-passed"));
+	expect(open(source, repository(sound, { text: () => undefined }))).toEqual(
+		refused("evidence-file-missing"),
+	);
+	expect(open(source, repository(sound.replace("changed", "forged")))).toEqual(
+		refused("evidence-test-missing"),
+	);
+	expect(open(source, repository(sound + sound))).toEqual(refused("evidence-test-repeated"));
+	expect(open(source, repository(sound, { contains: () => false }))).toEqual(
+		refused("evidence-commit-unknown"),
+	);
+	expect(open(source, repository(sound, { unchangedSince: () => false }))).toEqual(
+		refused("evidence-stale"),
+	);
+});
+
+test("one refused row keeps a threat open beside confirmed evidence", () => {
+	const source = bind({ T33: "Bound: E01, E02" }, {}, { id: "E02", result: "failed" });
+	expect(open(source)).toEqual(["evidence-refused T33", "evidence-not-passed E02"]);
+});
+
+test("the repository is asked about the row's own file and commit", () => {
+	const asked: string[] = [];
+	open(bind({ T33: "Bound: E01" }, {}), {
+		text: (file) => {
+			asked.push(file);
+			return sound;
+		},
+		contains: (commit) => asked.push(commit) > 0,
+		unchangedSince: (commit, file) => asked.push(`${commit}:${file}`) > 0,
+	});
+	const file = "packages/protocol/test/hash.test.ts";
+	expect(asked).toEqual([file, evidence.commit, `${evidence.commit}:${file}`]);
+});
+
+test("a Windows-only result leaves macOS and Linux properties open", () => {
+	const named = /properties of ([^.]+) depend on the operating system/.exec(
+		current.replace(/\s+/g, " "),
+	)?.[1];
+	const everyTarget: readonly string[] = named?.match(/T\d\d/g) ?? [];
+	expect(everyTarget).toHaveLength(12);
+	for (const id of requiredIds)
+		expect(open(bind({ [id]: "Bound: E01" }, { threats: id }))).toEqual(
+			everyTarget.includes(id)
+				? [`evidence-missing-darwin-arm64 ${id}`, `evidence-missing-linux-x64 ${id}`]
+				: [],
+		);
+});
+
+test("separate tests may cover the three targets", () => {
+	const rows = targets.map((ranOn, index) => ({
+		id: `E0${index + 1}`,
+		threats: "T34",
+		targets: ranOn,
+	}));
+	const source = bind({ T34: "Bound: E01, E02, E03" }, ...rows);
+	expect(open(source)).toEqual([]);
+	expect(open(bind({ T34: "Bound: E01, E03" }, ...rows.filter(({ id }) => id !== "E02")))).toEqual([
+		"evidence-missing-darwin-arm64 T34",
+	]);
+});
+
+test("a cargo command must ask for an ignored test", () => {
+	const missing = ["evidence-refused T33", "evidence-test-missing E01"];
+	for (const [command, expected] of [
+		["cargo test -p store", missing],
+		["cargo test -p store ignored", missing],
+		["cargo test -p store -- --ignored", []],
+		["cargo test -p store -- --include-ignored refuses", []],
+		["pnpm --filter @draftyak/transport-tests run test", []],
+	] as const) {
+		const source = bind(
+			{ T33: "Bound: E01" },
+			{ file: "`crates/store/tests/store.rs`", title: "`refuses`", command: `\`${command}\`` },
+		);
+		for (const attributes of ["#[ignore]\n#[test]", '#[tokio::test]\n#[ignore = "real store"]'])
+			expect(open(source, repository(`${attributes}\nfn refuses() {}`)), command).toEqual(expected);
+		expect(open(source, repository("#[test]\nfn refuses() {}")), command).toEqual([]);
+	}
+});
+
+const title = "refuses a changed body";
+const scripts = {
+	counted: [
+		`it("${title}", () => {});`,
+		`\tit('${title}', () => {});`,
+		`test.concurrent(\`${title}\`, async () => {});`,
+		`\tit(\n\t\t"${title}",\n\t\t() => {},\n\t);`,
+		`it.each(cases)("${title}", () => {});`,
+		`\tit.each([\n\t\t["(", 1],\n\n\t\t["b", 2],\n\t])("${title}", () => {});`,
+		`test.runIf(process.platform === "win32")(\n\t"${title}",\n\t() => {},\n);`,
+		`const files = "**/*.ts";\ntest("${title}", () => {});\nconst more = "**/*.ts";`,
+	],
+	refused: [
+		`it("${title} after a restart", () => {});`,
+		`it("${title}" + suffix, () => {});`,
+		`// it("${title}", () => {});`,
+		`/*\nit("${title}", () => {});\n*/`,
+		`describe("${title}", () => {});`,
+		`describe.each(cases)("${title}", () => {});`,
+		`it.skip("${title}", () => {});`,
+		`it.todo("${title}");`,
+		`it.skip.each(cases)("${title}", () => {});`,
+		`const title = "${title}";`,
+		`it("runs", () => {\n\texpect(rule()).toBe("${title}");\n});`,
+		`it.each(cases)("runs", () => {\n\tbuild()("${title}", 1);\n});`,
+		`describe("suite", () => {\n\tit.each(cases)("runs", () => {});\n\tbuild([\n\t\t1,\n\t])("${title}", 1);\n});`,
+	],
+};
+const rust = {
+	counted: [
+		"#[test]\nfn refuses() {}",
+		"\t#[cfg(windows)]\n\t#[test]\n\t// A note.\n\tfn refuses() {}",
+		"#[tokio::test(start_paused = true)]\npub async fn refuses() {}",
+	],
+	refused: [
+		"fn refuses() {}",
+		"#[test]\nfn refuses_twice() {}",
+		"#[cfg(test)]\nfn refuses() {}",
+		"// #[test]\n// fn refuses() {}",
+		"// #[test]\nfn refuses() {}",
+		"/*\n#[test]\nfn refuses() {}\n*/",
+	],
+};
+
+test("a title counts only as the full name of one test that runs", () => {
+	const script = bind({ T33: "Bound: E01" }, {});
+	const native = bind(
+		{ T33: "Bound: E01" },
+		{ file: "`crates/hash/src/lib.rs`", title: "`refuses`", command: "`cargo test`" },
+	);
+	for (const [source, { counted, refused }] of [
+		[script, scripts],
+		[native, rust],
+	] as const) {
+		for (const text of counted) {
+			expect(open(source, repository(text)), text).toEqual([]);
+			expect(open(source, repository(text.replaceAll("\n", "\r\n"))), text).toEqual([]);
+			expect(open(source, repository(`${text}\n${text}`)), text).toEqual([
+				"evidence-refused T33",
+				"evidence-test-repeated E01",
+			]);
+		}
+		for (const text of refused)
+			expect(open(source, repository(text)), text).toEqual([
+				"evidence-refused T33",
+				"evidence-test-missing E01",
+			]);
+	}
 });

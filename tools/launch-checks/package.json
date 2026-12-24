@@ -8,6 +8,7 @@
     "issues": "node src/issues-cli.ts",
     "runbook": "node src/runbook-cli.ts ../..",
     "performance:samples": "node src/performance-samples-cli.ts",
+    "threats": "node src/threats-cli.ts ../..",
     "typecheck": "tsc -b",
     "test": "vitest run"
   },

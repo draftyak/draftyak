@@ -19,7 +19,7 @@ const packageFiles = ["apps", "packages", "plugins", "tools"].map(
 	(folder) => `:(glob)${folder}/*/package.json`,
 );
 
-function git(root: string, ...args: string[]): string {
+export function git(root: string, ...args: string[]): string {
 	return execFileSync("git", args, {
 		cwd: root,
 		// A hook exports GIT_DIR and more, which would point git at another repository.
@@ -32,7 +32,7 @@ function git(root: string, ...args: string[]): string {
 	});
 }
 
-function repositoryRoot(argument: string): string {
+export function repositoryRoot(argument: string): string {
 	const root = directory(path.resolve(argument));
 	const top = git(root, "rev-parse", "--show-toplevel").replace(/\r?\n$/, "");
 	if (realpathSync.native(top) !== realpathSync.native(root))
@@ -40,7 +40,7 @@ function repositoryRoot(argument: string): string {
 	return root;
 }
 
-function sourceText(root: string, file: string): string {
+export function sourceText(root: string, file: string): string {
 	const name = resolveFile(root, file);
 	if (lstatSync(name).size >= 3 * 1024 * 1024) throw new Error("oversized input");
 	return new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(name));
