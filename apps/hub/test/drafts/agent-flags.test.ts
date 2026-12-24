@@ -112,6 +112,17 @@ describe("what an agent brought into a draft", () => {
 			"ATTACHMENT_ADDED_BY_AGENT mine.pdf",
 		]);
 	});
+	it("includes a hidden recipient whom the agent shows to the others", () => {
+		const hidden = { to: ["a@example.invalid"], bcc: ["b@example.invalid"] };
+		const changed = (from: Partial<EmailContent>, to: Partial<EmailContent>) =>
+			marks(box.append(box.create(mail(from)), mail(to), { author: by("agent") }));
+		const shown = { to: [...hidden.to, ...hidden.bcc] };
+		expect(changed(hidden, shown)).toEqual([
+			"AGENT_AUTHORED",
+			"RECIPIENT_ADDED_BY_AGENT b@example.invalid",
+		]);
+		expect(changed(shown, hidden)).toEqual(["AGENT_AUTHORED"]);
+	});
 	it("stays flagged through the owner's edits until the owner takes it out", () => {
 		const parts = { to: ["added@example.invalid"], attachments: [file("added.pdf")] };
 		const contact = "Ask help@example.invalid";
@@ -138,19 +149,63 @@ describe("what an agent brought into a draft", () => {
 			marks(box.create(mail({ body }), { author: by("agent") })).includes("AGENT_INSERTED_CONTACT");
 		for (const body of [
 			"On 2026-12-24, 24.12.2026 or 12/24/2026 at 10:30",
-			"From 2026/12/24-2026/12/31",
+			"From 2026/12/24-2026/12/31, 9/30/2026 and 30.9.2026",
 			"Order 123456 costs 1,234,567.89",
 			"Room 12, 3rd floor, 45 desks, 67 chairs",
+			"report_2026_12_24.pdf",
 		])
 			expect(contacts(body), body).toBe(false);
 		for (const body of [
 			"Call 5550109",
 			"0555/010 99 99",
 			"+49 (0)30 1234567 on 2026-12-24",
+			"Call 2079.46.09.58",
+			"1955-12-34 5678",
+			"12-34-2055",
+			"555_010_9999",
+			"555\u2212010\u22129999",
 			"\u0665\u0665\u0665\u0660\u0661\u0660\u0669",
 			"<a@example.invalid>",
 		])
 			expect(contacts(body), body).toBe(true);
+	});
+	it("holds an address whatever punctuation touches it", () => {
+		const address = "help@example.invalid";
+		for (const body of [
+			`Ask ${address}!`,
+			`${address}?`,
+			`'${address}'`,
+			`"${address}"`,
+			`\u2018${address}\u2019`,
+			`\u201c${address}\u201d`,
+			`\`${address}\``,
+			`**${address}**`,
+			`_${address}_`,
+			`/${address}/`,
+			`|${address}|`,
+			`{${address}}`,
+			`${address}...`,
+			`${address}\u2026`,
+			`${address}-`,
+			`<mailto:${address}|${address}>`,
+		]) {
+			const draft = box.create(mail({ body }), { author: by("agent") });
+			const added = ["AGENT_AUTHORED", "AGENT_INSERTED_CONTACT"];
+			expect(marks(draft), body).toEqual(added);
+			// Changing only what touches it doesn't make it the owner's.
+			expect(marks(box.append(draft, mail({ body: `Ask ${address}` }))), body).toEqual(added);
+		}
+	});
+	it("tells an address from the owner's by the characters in front of it", () => {
+		const mine = "Ask mine@example.invalid";
+		const rewritten = (body: string) =>
+			marks(box.append(box.create(mail({ body: mine })), mail({ body }), { author: by("agent") }));
+		expect(rewritten(`Please: ${mine}!`)).toEqual(["AGENT_AUTHORED"]);
+		for (const other of ["_mine@example.invalid!", "o'mine@example.invalid?"])
+			expect(rewritten(`${mine} or ${other}`), other).toEqual([
+				"AGENT_AUTHORED",
+				"AGENT_INSERTED_CONTACT",
+			]);
 	});
 	it("is flagged in a chat draft too, which has no recipients or files", () => {
 		const options = { accountId: newId(), conversationId: newId(), author: by("agent") };
