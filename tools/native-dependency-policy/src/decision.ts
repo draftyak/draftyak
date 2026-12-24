@@ -5,6 +5,7 @@ const WEEK = 7 * 24 * HOUR;
 const FIRST_REVIEW = Date.parse("2026-10-27T13:15:04Z");
 const GLIB_EXPIRY = Date.parse("2026-11-03T13:15:04Z");
 const OTHER_EXPIRY = Date.parse("2026-11-19T13:15:04Z");
+const FINITE_EXPIRY = Date.parse("2027-01-31T23:59:59Z");
 const SOURCE = "registry+https://github.com/rust-lang/crates.io-index";
 const DIGEST = /^[a-f0-9]{64}$/;
 const BINDING_KEYS = [
@@ -37,8 +38,8 @@ const FIXED_EXPIRY_ADVISORIES = new Set([
 // This exact graph also contains the time-bounded duplicate-version scope.
 export const CURRENT_FINITE_GRAPH_TERM: Readonly<{ digest: string; expiresAt: number }> =
 	Object.freeze({
-		digest: "a4662c495976436a169207f85fe6ecd21aea53adbcb6d7e8ecb8349a18d446ce",
-		expiresAt: OTHER_EXPIRY,
+		digest: "680b944db8fdc9dbf22ac7ad590ba686a1b5b085aaa52a883448fa6d96bfdf86",
+		expiresAt: FINITE_EXPIRY,
 	});
 
 export interface ScopedFinding {

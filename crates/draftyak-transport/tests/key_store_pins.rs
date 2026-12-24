@@ -7,6 +7,7 @@ use std::{
 const MANIFEST: &str = include_str!("../Cargo.toml");
 const PROTOCOL_MANIFEST: &str = include_str!("../../draftyak-protocol/Cargo.toml");
 const DESKTOP_MANIFEST: &str = include_str!("../../draftyak-desktop-pairing/Cargo.toml");
+const APP_MANIFEST: &str = include_str!("../../../apps/app/src-tauri/Cargo.toml");
 const WORKSPACE: &str = include_str!("../../Cargo.toml");
 const LOCK: &str = include_str!("../../Cargo.lock");
 const POLICY: &str = include_str!("../../deny.toml");
@@ -50,8 +51,8 @@ const STORE_ROWS: [(&str, &str); 4] = [
     ),
     (UNIX_TARGET, UNIX_STORE),
 ];
-const MEMBERS: &str =
-    "members = [\"draftyak-protocol\", \"draftyak-transport\", \"draftyak-desktop-pairing\"]";
+const MEMBERS: &str = "members = [\"draftyak-protocol\", \"draftyak-transport\", \"draftyak-desktop-pairing\", \"../apps/app/src-tauri\"]";
+const APP: &str = "draftyak-desktop";
 const SOURCE_FILES: [&str; 18] = [
     "key_store/forget_tests.rs",
     "key_store/linux_environment.rs",
@@ -129,8 +130,8 @@ const STORE_GRAPH: [(&str, &str, &[&str]); 8] = [
     ("zocket", "0.2.1", &["zbus", "zruntime"]),
     ("zruntime", "0.2.5", &["secret-service", "zbus"]),
 ];
-// The other crates that only the Unix store brings into the lock, for any target. A new one is
-// refused until it is listed here.
+// The other crates that only the Unix store brings to the transport, for any target. A new one is
+// refused until it is listed here, even when the desktop app already has it.
 const STORE_ONLY: [&str; 33] = [
     "aes",
     "async-trait",
@@ -261,7 +262,7 @@ fn enables_mock_store_outside_dev_dependencies(manifest: &str) -> bool {
     })
 }
 
-fn workspace_mock_store_scope(workspace: &str, manifests: [&str; 3]) -> bool {
+fn workspace_mock_store_scope(workspace: &str, manifests: [&str; 4]) -> bool {
     workspace
         .lines()
         .filter(|line| line.trim_start().starts_with("members"))
@@ -654,7 +655,7 @@ fn the_explicit_mock_module_is_gated_and_never_a_product_store_fallback() {
 fn no_workspace_member_enables_the_mock_store_outside_dev_dependencies() {
     assert!(workspace_mock_store_scope(
         WORKSPACE,
-        [MANIFEST, PROTOCOL_MANIFEST, DESKTOP_MANIFEST]
+        [MANIFEST, PROTOCOL_MANIFEST, DESKTOP_MANIFEST, APP_MANIFEST]
     ));
     let consumer =
         "draftyak-transport = { path = \"../draftyak-transport\", features = [\"mock-store\"] }";
@@ -682,39 +683,48 @@ fn no_workspace_member_enables_the_mock_store_outside_dev_dependencies() {
 
 #[test]
 fn desktop_member_mock_checks_cover_regular_target_and_feature_dependencies() {
-    let check = |desktop: &str| {
-        workspace_mock_store_scope(WORKSPACE, [MANIFEST, PROTOCOL_MANIFEST, desktop])
-    };
-    assert!(check(DESKTOP_MANIFEST));
-    let consumer =
-        "draftyak-transport = { path = \"../draftyak-transport\", features = [\"mock-store\"] }";
-    for section in [
-        "[dev-dependencies]",
-        "[target.'cfg(unix)'.dev-dependencies]",
+    let manifests = [MANIFEST, PROTOCOL_MANIFEST, DESKTOP_MANIFEST, APP_MANIFEST];
+    for (member, path) in [
+        (2, "../draftyak-transport"),
+        (3, "../../../crates/draftyak-transport"),
     ] {
-        assert!(check(&format!(
-            "{DESKTOP_MANIFEST}\n{section}\n{consumer}\n"
-        )));
-    }
-    for invalid in [
-        format!("{DESKTOP_MANIFEST}\n[dependencies]\n{consumer}\n"),
-        format!("{DESKTOP_MANIFEST}\n[target.'cfg(unix)'.dependencies]\n{consumer}\n"),
-        format!(
-            "{DESKTOP_MANIFEST}\n[features]\ntest-store = [\"draftyak-transport/mock-store\"]\n"
-        ),
-    ] {
-        assert!(!check(&invalid));
+        let consumer =
+            format!("draftyak-transport = {{ path = \"{path}\", features = [\"mock-store\"] }}");
+        let manifest = manifests[member];
+        let check = |changed: &str| {
+            let mut edited = manifests;
+            edited[member] = changed;
+            workspace_mock_store_scope(WORKSPACE, edited)
+        };
+        assert!(check(manifest));
+        for section in [
+            "[dev-dependencies]",
+            "[target.'cfg(unix)'.dev-dependencies]",
+        ] {
+            assert!(check(&format!("{manifest}\n{section}\n{consumer}\n")));
+        }
+        for invalid in [
+            format!("{manifest}\n[dependencies]\n{consumer}\n"),
+            format!("{manifest}\n[target.'cfg(unix)'.dependencies]\n{consumer}\n"),
+            format!("{manifest}\n[features]\ntest-store = [\"draftyak-transport/mock-store\"]\n"),
+        ] {
+            assert!(!check(&invalid));
+        }
     }
 }
 
 #[test]
 fn workspace_mock_inventory_refuses_unknown_missing_and_repeated_members() {
     let check = |workspace: &str| {
-        workspace_mock_store_scope(workspace, [MANIFEST, PROTOCOL_MANIFEST, DESKTOP_MANIFEST])
+        workspace_mock_store_scope(
+            workspace,
+            [MANIFEST, PROTOCOL_MANIFEST, DESKTOP_MANIFEST, APP_MANIFEST],
+        )
     };
     assert!(check(WORKSPACE));
     for invalid in [
         WORKSPACE.replace(MEMBERS, &MEMBERS.replace(']', ", \"draftyak-future\"]")),
+        WORKSPACE.replace(MEMBERS, &MEMBERS.replace(", \"../apps/app/src-tauri\"", "")),
         WORKSPACE.replace(
             MEMBERS,
             "members = [\"draftyak-protocol\", \"draftyak-transport\"]",
@@ -789,11 +799,15 @@ fn lock_graph<'a>(packages: &[Package<'a>]) -> Option<Graph<'a>> {
     }
     Some(graph)
 }
-fn needed_without<'a>(graph: &Graph<'a>, roots: &[Node<'a>], left_out: &str) -> BTreeSet<Node<'a>> {
+fn needed_without<'a>(
+    graph: &Graph<'a>,
+    roots: &[Node<'a>],
+    left_out: Option<&str>,
+) -> BTreeSet<Node<'a>> {
     let mut needed = BTreeSet::new();
     let mut open = roots.to_vec();
     while let Some(node) = open.pop() {
-        if node.0 != left_out && needed.insert(node) {
+        if Some(node.0) != left_out && needed.insert(node) {
             open.extend(&graph[&node]);
         }
     }
@@ -838,6 +852,7 @@ fn scope_problems(lock: &str, policy: &str, manifest: &str) -> Vec<&'static str>
         .collect();
     require(
         roots.iter().map(|(name, _)| *name).eq([
+            APP,
             "draftyak-desktop-pairing",
             "draftyak-protocol",
             "draftyak-transport",
@@ -871,9 +886,11 @@ fn scope_problems(lock: &str, policy: &str, manifest: &str) -> Vec<&'static str>
         );
         require(dependents(name) == recorded, ROUTES);
     }
-    let elsewhere = needed_without(&graph, &roots, UNIX_STORE_CRATE);
+    let others: Vec<Node> = roots.into_iter().filter(|(name, _)| *name != APP).collect();
+    let needed = needed_without(&graph, &others, None);
+    let elsewhere = needed_without(&graph, &others, Some(UNIX_STORE_CRATE));
     require(
-        graph.keys().all(|node| {
+        needed.iter().all(|node| {
             elsewhere.contains(node)
                 || STORE_GRAPH.iter().any(|(name, ..)| *name == node.0)
                 || STORE_ONLY.contains(&node.0)
@@ -883,7 +900,7 @@ fn scope_problems(lock: &str, policy: &str, manifest: &str) -> Vec<&'static str>
     require(
         STORE_ONLY
             .iter()
-            .all(|name| packages.iter().any(|package| package.name == *name)),
+            .all(|name| needed.iter().any(|(needed, _)| needed == name)),
         LEFT_LOCK,
     );
     require(
@@ -904,6 +921,7 @@ fn scope_problems(lock: &str, policy: &str, manifest: &str) -> Vec<&'static str>
 
 fn edit_package(lock: &str, name: &str, edit: impl Fn(&str) -> String) -> String {
     let start = format!("name = \"{name}\"\n");
+    assert_eq!(lock.matches(&start).count(), 1, "{name} is locked once");
     lock.split("[[package]]\n")
         .map(|block| {
             if block.starts_with(&start) {
@@ -915,15 +933,15 @@ fn edit_package(lock: &str, name: &str, edit: impl Fn(&str) -> String) -> String
         .collect::<Vec<_>>()
         .join("[[package]]\n")
 }
-fn without_package(lock: &str, name: &str) -> String {
-    let start = format!("name = \"{name}\"\n");
-    let edge = format!(" \"{name}\",");
+fn without_package(lock: &str, name: &str, version: &str) -> String {
+    let start = format!("name = \"{name}\"\nversion = \"{version}\"\n");
+    let edges = [format!(" \"{name}\","), format!(" \"{name} {version}\",")];
     lock.split("[[package]]\n")
         .filter(|block| !block.starts_with(&start))
         .map(|block| {
             block
                 .split_inclusive('\n')
-                .filter(|line| line.trim_end() != edge)
+                .filter(|line| !edges.iter().any(|edge| edge == line.trim_end()))
                 .collect::<String>()
                 .replace("dependencies = [\n]\n", "")
         })
@@ -943,13 +961,23 @@ fn native_store_scope_keeps_the_workspace_roots_and_desktop_routes_closed() {
     assert!(check(LOCK).is_empty());
     let unknown = format!("{LOCK}\n[[package]]\nname = \"draftyak-future\"\nversion = \"0.0.0\"\n");
     assert_eq!(check(&unknown), [MEMBERS_CHANGED]);
-    let missing = without_package(LOCK, "draftyak-desktop-pairing");
-    assert_eq!(check(&missing), [MEMBERS_CHANGED]);
+    for root in [APP, "draftyak-desktop-pairing"] {
+        let missing = without_package(LOCK, root, "0.0.0");
+        assert_eq!(check(&missing), [MEMBERS_CHANGED]);
+    }
     let native_route = edit_package(LOCK, "draftyak-desktop-pairing", |block| {
         format!("{block}dependencies = [\n \"draftyak-transport\",\n]\n")
     });
     assert_ne!(native_route, LOCK);
     assert_eq!(check(&native_route), [ROUTES]);
+    for name in ["draftyak-transport", UNIX_STORE_CRATE] {
+        let edge = format!("dependencies = [\n \"{name}\",\n");
+        let app_route = edit_package(LOCK, APP, |block| {
+            block.replacen("dependencies = [\n", &edge, 1)
+        });
+        assert_ne!(app_route, LOCK);
+        assert_eq!(check(&app_route), [ROUTES], "{name}");
+    }
 }
 #[test]
 fn native_store_scope_fails_when_the_affected_graph_changes() {
@@ -961,7 +989,7 @@ fn native_store_scope_fails_when_the_affected_graph_changes() {
         })
     };
     for (name, version, _) in STORE_GRAPH {
-        let removed = without_package(LOCK, name);
+        let removed = without_package(LOCK, name, version);
         assert!(check(&removed).contains(&LEFT_LOCK), "{name}");
         let bumped = edit_package(LOCK, name, |block| {
             block.replacen(&format!("\"{version}\""), "\"99.0.0\"", 1)
@@ -974,13 +1002,28 @@ fn native_store_scope_fails_when_the_affected_graph_changes() {
         assert_eq!(check(&widened(name)), [ROUTES], "{name}");
     }
     assert_eq!(check(&widened("draftyak-transport")), [ROUTES]);
+    let packages = lock_packages(LOCK).unwrap();
+    let graph = lock_graph(&packages).unwrap();
+    let needed = needed_without(&graph, &[("draftyak-transport", "0.0.0")], None);
     for name in STORE_ONLY {
-        assert_eq!(check(&without_package(LOCK, name)), [LEFT_LOCK], "{name}");
+        // The app's own version of the same crate stays and must not stand in for the store's.
+        let mut versions = needed.iter().filter(|(needed, _)| *needed == name);
+        let (Some((_, version)), None) = (versions.next(), versions.next()) else {
+            panic!("the transport must need one version of {name}");
+        };
+        let removed = without_package(LOCK, name, version);
+        assert_eq!(check(&removed), [LEFT_LOCK], "{name}");
     }
     assert!(
         check(&widened("uuid")).is_empty(),
         "a listed crate may gain another user"
     );
+    // Only the app needs dunce so far.
+    let shared = edit_package(LOCK, "zbus", |block| {
+        block.replacen("dependencies = [\n", "dependencies = [\n \"dunce\",\n", 1)
+    });
+    assert_ne!(shared, LOCK);
+    assert_eq!(check(&shared), [UNRECORDED]);
     let grown = edit_package(LOCK, "zbus", |block| {
         block.replacen(
             "dependencies = [\n",
