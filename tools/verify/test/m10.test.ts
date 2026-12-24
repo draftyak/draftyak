@@ -14,7 +14,7 @@ import {
 } from "../lib/registry.ts";
 import { capture, type RunOptions } from "../lib/spawn.ts";
 import { m10Profile } from "../profiles/m10.ts";
-import { type Cell, cells, gateStep, type Suite } from "../steps/m10.ts";
+import { type Cell, cells, gateStep, type Suite, tableProblems } from "../steps/m10.ts";
 
 const here = path.resolve(import.meta.dirname, "..");
 const repo = path.resolve(here, "..", "..");
@@ -159,6 +159,7 @@ describe("the M10 table", () => {
 	it("keeps a cell for each heavy suite of the pilot's backlog items", () => {
 		expect(named("heavy")).toEqual(
 			expect.arrayContaining([
+				"M10.2 apps/cli/test/build-provenance.heavy.test.ts",
 				"M10.2 apps/cli/test/payload-adversarial.heavy.test.ts",
 				"M10.2 apps/cli/test/payload-build.heavy.test.ts",
 				"M10.2 apps/cli/test/runtime-loaders.heavy.test.ts",
@@ -211,11 +212,20 @@ describe("the M10 table", () => {
 		);
 	});
 
+	const landed = ({ folder, file }: Suite): boolean => existsSync(path.join(repo, folder, file));
+
 	it("names files that exist, except for pending suites", () => {
-		const missing = suites
-			.filter(({ state }) => state === "run")
-			.filter(({ folder, file }) => !existsSync(path.join(repo, folder, file)));
+		const missing = suites.filter((suite) => suite.state === "run" && !landed(suite));
 		expect(missing.map(({ id }) => id)).toEqual([]);
+	});
+
+	it("runs each suite whose file exists, instead of calling it pending", () => {
+		const stale = suites.filter((suite) => suite.state !== "run" && landed(suite));
+		expect(stale.map(({ id }) => id)).toEqual([]);
+	});
+
+	it("names every heavy suite in the gate's packages", () => {
+		expect(tableProblems(repo, cells)).toEqual([]);
 	});
 
 	it("has unique ids, can't be changed at run time, and keeps each system's checks by hand", () => {
