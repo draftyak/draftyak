@@ -89,6 +89,7 @@ const saved = {
 	current: { draft: { ...draft, rev: 5 }, revision: revision(5) },
 };
 const { current } = saved;
+const messageId = ulid(1);
 const discardedDraft = { ...current, draft: { ...current.draft, state: "discarded" } };
 const send = {
 	expectedRev: 5,
@@ -128,8 +129,8 @@ describe("inbox API contract", () => {
 		["DraftSaveRequest", save],
 		["DraftSaveResult", saved],
 		["ReplyDraftRequest", { mode: "reply" }],
-		["ReplyDraftResult", { outcome: "created", current }],
-		["ReplyDraftResult", { outcome: "refused", reason: "NO_RECIPIENTS" }],
+		["ReplyDraftResult", { outcome: "created", messageId, current }],
+		["ReplyDraftResult", { outcome: "refused", messageId, reason: "NO_RECIPIENTS" }],
 		["DraftDiscardRequest", { expectedRev: 5 }],
 		["DraftDiscardResult", { outcome: "discarded", current: discardedDraft }],
 		["DraftDiscardResult", { outcome: "locked", reason: "APPROVED", current }],
@@ -302,23 +303,37 @@ describe("inbox API contract", () => {
 	});
 
 	it("reports a started reply as an open draft, or why there is none", () => {
-		expect(ReplyDraftResult.safeParse({ outcome: "existing", current }).success).toBe(true);
-		expect(refused(ReplyDraftResult, { outcome: "created", current: discardedDraft })).toEqual([
+		const existing = { outcome: "existing", messageId, current };
+		expect(ReplyDraftResult.safeParse(existing).success).toBe(true);
+		expect(refused(ReplyDraftResult, { ...existing, current: discardedDraft })).toEqual([
 			"not an open draft",
 		]);
+		const refusal = { outcome: "refused", messageId, reason: "RECIPIENT_LIMIT" };
+		expect(ReplyDraftResult.safeParse(refusal)).toEqual({ success: true, data: refusal });
 		for (const reason of ["INVALID_INPUT", "AMBIGUOUS_FROM", "AMBIGUOUS_REPLY_TO"])
-			expect(ReplyDraftResult.safeParse({ outcome: "refused", reason }).success).toBe(true);
-		expect(ReplyDraftResult.safeParse({ outcome: "refused", reason: "RECIPIENT_LIMIT" })).toEqual({
-			success: true,
-			data: { outcome: "refused", reason: "RECIPIENT_LIMIT" },
-		});
+			expect(ReplyDraftResult.safeParse({ ...refusal, reason }).success).toBe(true);
 		for (const value of [
-			{ outcome: "refused" },
-			{ outcome: "refused", reason: "OTHER" },
-			{ outcome: "created" },
-			{ outcome: "created", reason: "NO_RECIPIENTS", current },
+			{ outcome: "refused", messageId },
+			{ outcome: "refused", messageId, reason: "OTHER" },
+			{ outcome: "created", messageId },
+			{ outcome: "created", messageId, reason: "NO_RECIPIENTS", current },
 		])
 			expect(ReplyDraftResult.safeParse(value).success).toBe(false);
+	});
+
+	it("names the message in every answer to a start", () => {
+		const validator = new Validator(jsonSchemaOf(ReplyDraftResult) as Schema, "2020-12", false);
+		for (const answer of [
+			{ outcome: "created", current },
+			{ outcome: "existing", current },
+			{ outcome: "refused", reason: "NO_RECIPIENTS" },
+		]) {
+			expect(validator.validate({ ...answer, messageId }).valid).toBe(true);
+			for (const value of [answer, { ...answer, messageId: "DYTEST" }]) {
+				expect(ReplyDraftResult.safeParse(value).success).toBe(false);
+				expect(validator.validate(value).valid).toBe(false);
+			}
+		}
 	});
 
 	it("says discarded only of a discarded draft, and what holds a locked one", () => {

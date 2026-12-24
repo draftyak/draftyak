@@ -350,6 +350,23 @@ function savedAs(
 	);
 }
 
+/** What answers a message is an email in a conversation. A new one is the owner's, and empty. */
+function startedFor(messageId: string, result: ReplyDraftResult): boolean {
+	if (result.messageId !== messageId) return false;
+	if (result.outcome === "refused") return true;
+	const { draft, revision } = result.current;
+	const { author, content } = revision;
+	if (content.channel !== "email" || draft.conversationId === null) return false;
+	return (
+		result.outcome === "existing" ||
+		(draft.rev === 1 &&
+			author.kind === "owner" &&
+			content.body === "" &&
+			content.attachments.length === 0 &&
+			content.to.length + content.cc.length > 0)
+	);
+}
+
 function apiError(value: unknown, status: number, allowNotFound: boolean): ApiClientErrorCode {
 	try {
 		const expected =
@@ -735,10 +752,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 			const body = command(ReplyDraftRequest, value);
 			return request(
 				DRAFT_RESPONSE_BYTES,
-				matching(
-					ReplyDraftResult,
-					(result) => result.outcome !== "created" || result.current.draft.rev === 1,
-				),
+				matching(ReplyDraftResult, (result) => startedFor(id, result)),
 				true,
 				callOptions,
 				(client, signal) =>

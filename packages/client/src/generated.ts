@@ -1690,14 +1690,18 @@ export interface components {
 			/** @enum {string} */
 			mode: "reply" | "reply-all";
 		};
-		/** @description created: current is a new, empty reply. An open one that didn't fit the request was discarded for it, if nobody had written in it. existing: an open draft answers this message already, so nothing changed. Its recipients may not fit the mode asked for, so show them, and it can be in a conversation that the message was in before. refused: the message doesn't say clearly whom to answer, and reason says why. */
+		/** @description messageId is the message that the request named. created: current is a new, empty reply. An open one that didn't fit the request was discarded for it, if nobody had written in it. existing: an open draft answers this message already, so nothing changed. It keeps its recipients whatever mode was asked for, so show them, and it can be in a conversation that the message was in before. refused: nothing changed, because the message doesn't say clearly whom to answer or names nobody or too many, and reason says which. */
 		"draftyak.inbox-api.ReplyDraftResult":
 			| {
 					current: components["schemas"]["__draftyak_defs_000090"];
+					/** @description A ULID: 26 upper-case Crockford base32 characters. */
+					messageId: string;
 					/** @enum {string} */
 					outcome: "created" | "existing";
 			  }
 			| {
+					/** @description A ULID: 26 upper-case Crockford base32 characters. */
+					messageId: string;
 					/** @constant */
 					outcome: "refused";
 					/** @enum {string} */

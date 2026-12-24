@@ -608,6 +608,20 @@ const inState = (state: string, rev = 2) => ({
 	...current(rev),
 	draft: { ...header(rev), state },
 });
+const started = (value: unknown, outcome = "created", message = messageId) => ({
+	outcome,
+	messageId: message,
+	current: value,
+});
+/** A new, empty reply, except for what is given. */
+const newReply = (part: { draft?: object; revision?: object; content?: object } = {}) => {
+	const { draft, revision } = current(1, "");
+	const content = { ...revision.content, ...part.content };
+	return {
+		draft: { ...draft, ...part.draft },
+		revision: { ...revision, content, ...part.revision },
+	};
+};
 
 test("asks for drafts and proposals with the documented methods, paths and queries", async () => {
 	const list = { conversationId, drafts: [header()] };
@@ -664,10 +678,13 @@ test("asks for drafts and proposals with the documented methods, paths and queri
 test("starts a reply and discards a draft, and reports each outcome", async () => {
 	const start: Operation = (client) => client.startReplyDraft(messageId, reply);
 	const end: Operation = (client) => client.discardDraft(draftId, discard);
+	const replies = `messages/${messageId}/drafts`;
+	const copied = newReply({ content: { to: [], cc: ["dytest-two@example.invalid"] } });
 	const answers: readonly [Operation, unknown, unknown, string][] = [
-		[start, { outcome: "created", current: current(1, "") }, reply, `messages/${messageId}/drafts`],
-		[start, { outcome: "existing", current: current(4) }, reply, `messages/${messageId}/drafts`],
-		[start, { outcome: "refused", reason: "NO_RECIPIENTS" }, reply, `messages/${messageId}/drafts`],
+		[start, started(newReply()), reply, replies],
+		[start, started(copied), reply, replies],
+		[start, started(current(4), "existing"), reply, replies],
+		[start, { outcome: "refused", messageId, reason: "NO_RECIPIENTS" }, reply, replies],
 		[
 			end,
 			{ outcome: "discarded", current: inState("discarded") },
@@ -727,11 +744,13 @@ test("takes an answer only if it belongs to what was asked", async () => {
 		[(client) => client.saveDraftRevision(draftId, save), saved(current(2, "DYTEST other"))],
 		[(client) => client.saveDraftRevision(draftId, save), saved(current(3))],
 		[(client) => client.saveDraftRevision(draftId, save), saved(current(), "sent")],
-		[(client) => client.startReplyDraft(messageId, reply), saved(current(2), "created")],
-		[(client) => client.startReplyDraft(messageId, reply), saved(inState("discarded"), "existing")],
 		[
 			(client) => client.startReplyDraft(messageId, reply),
-			{ outcome: "refused", reason: "DYTEST" },
+			started(inState("discarded"), "existing"),
+		],
+		[
+			(client) => client.startReplyDraft(messageId, reply),
+			{ outcome: "refused", messageId, reason: "DYTEST" },
 		],
 		[
 			(client) => client.discardDraft(draftId, discard),
@@ -764,6 +783,59 @@ test("takes an answer only if it belongs to what was asked", async () => {
 			fixed("CLIENT_INVALID_RESPONSE"),
 			String(index),
 		);
+});
+
+test("takes the answer to a start only for the message that was asked for", async () => {
+	const other = id(701);
+	for (const [name, value] of Object.entries({
+		"a new reply to another message": started(newReply(), "created", other),
+		"an open reply to another message": started(current(4), "existing", other),
+		"a refusal for another message": {
+			outcome: "refused",
+			messageId: other,
+			reason: "NO_RECIPIENTS",
+		},
+		"no message": { outcome: "created", current: newReply() },
+	}))
+		await assert.rejects(
+			clientWith(() => json(value)).client.startReplyDraft(messageId, reply),
+			fixed("CLIENT_INVALID_RESPONSE"),
+			name,
+		);
+});
+
+test("takes only an empty email of the owner for a new reply", async () => {
+	const answer = (value: unknown, outcome: string) =>
+		clientWith(() => json(started(value, outcome))).client.startReplyDraft(messageId, reply);
+	const chat = { channel: "chat", threadTs: null, broadcast: false, body: "" };
+	for (const [name, value] of Object.entries({
+		"no conversation": newReply({ draft: { conversationId: null } }),
+		"a chat message": newReply({ revision: { content: chat } }),
+	}))
+		for (const outcome of ["created", "existing"])
+			await assert.rejects(
+				answer(value, outcome),
+				fixed("CLIENT_INVALID_RESPONSE"),
+				`${name}, ${outcome}`,
+			);
+	const file = {
+		blobId: id(800),
+		filename: "DYTEST-plan.txt",
+		contentType: "text/plain",
+		size: 12,
+		sha256: "0".repeat(64),
+	};
+	for (const [name, value] of Object.entries({
+		"a later revision": current(2, ""),
+		"a text": current(1),
+		"a file": newReply({ content: { attachments: [file] } }),
+		"no recipient": newReply({ content: { to: [] } }),
+		"another author": newReply({ revision: { author: { kind: "ai", id: id(300) } } }),
+	})) {
+		await assert.rejects(answer(value, "created"), fixed("CLIENT_INVALID_RESPONSE"), name);
+		// An open one can be all of this, because somebody may have worked on it.
+		assert.equal((await answer(value, "existing")).outcome, "existing", name);
+	}
 });
 
 test("reports each outcome of a save with the draft that the hub holds", async () => {
