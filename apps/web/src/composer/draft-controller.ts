@@ -84,11 +84,24 @@ export interface ReadyDraft {
 	readonly editor: DraftEditor;
 }
 
+/** Text of the owner that isn't saved, with enough about its draft to show it without the draft. */
+export interface UnsavedText {
+	readonly draftId: string;
+	readonly accountId: string;
+	/** Null in a chat, which has none. */
+	readonly subject: string | null;
+	readonly body: string;
+	/** The revision the text was written on. */
+	readonly baseRev: number;
+}
+
 export type DraftSnapshot = {
 	readonly accountId: string | null;
 	readonly conversationId: string | null;
 	/** Some draft has unsaved text, this one or one that was left without an answer. */
 	readonly unsaved: boolean;
+	/** The unsaved text of drafts that aren't shown, for example since their account went away. */
+	readonly left: readonly UnsavedText[];
 	/** Someone wants to leave the draft, and the owner has to say what happens to the text. */
 	readonly asking: boolean;
 } & ({ readonly status: "none" | "loading" | "error" | "closed" } | ReadyDraft);
@@ -118,6 +131,8 @@ export interface DraftController {
 	confirmLeave(): Promise<boolean>;
 	stay(): void;
 	leave(): void;
+	/** Drops the text of a draft that isn't shown. The shown one has its own ways to do that. */
+	dropLeft(draftId: string): void;
 	close(): Promise<void>;
 }
 
@@ -148,11 +163,6 @@ interface Shown extends Found {
 	readonly history: readonly DraftRevision[];
 	readonly text: { value: DraftText };
 	readonly editor: DraftEditor;
-}
-
-interface UnsavedText {
-	readonly body: string;
-	readonly baseRev: number;
 }
 
 interface Attempt {
@@ -215,6 +225,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 	const texts = new Map<string, UnsavedText>();
 	const attempts = new Map<string, Attempt>();
 	const saves = new AbortController();
+	let left: readonly UnsavedText[] = Object.freeze([]);
 	let scope: Scope | undefined;
 	let shown: Shown | undefined;
 	let outcome: SaveOutcome = "idle";
@@ -233,6 +244,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 			accountId: scope?.accountId ?? null,
 			conversationId: scope?.conversationId ?? null,
 			unsaved: texts.size > 0,
+			left: leftTexts(),
 			asking: question !== undefined,
 		};
 		if (closing !== undefined) return { ...common, status: "closed" };
@@ -276,6 +288,13 @@ export function createDraftController(client: DraftsClient): DraftController {
 		};
 	}
 
+	/** The same list as long as nothing in it changes, so that the snapshot can stay the same too. */
+	function leftTexts(): readonly UnsavedText[] {
+		const next = [...texts.values()].filter(({ draftId }) => draftId !== shown?.current.draft.id);
+		if (!same(left, next)) left = Object.freeze(next);
+		return left;
+	}
+
 	function refreshState(): ReadyDraft["refresh"] {
 		if (lastRead === "failed") return reading === undefined ? "failed" : "retrying";
 		return reading === undefined ? "idle" : "pending";
@@ -312,6 +331,12 @@ export function createDraftController(client: DraftsClient): DraftController {
 		return shown !== undefined && texts.has(shown.current.draft.id);
 	}
 
+	function keep({ draft, revision }: CurrentDraft, body: string, baseRev: number): void {
+		const { id: draftId, accountId } = draft;
+		const subject = revision.content.channel === "email" ? revision.content.subject : null;
+		texts.set(draftId, Object.freeze({ draftId, accountId, subject, body, baseRev }));
+	}
+
 	function answer(leaving: boolean): void {
 		const asked = question;
 		question = undefined;
@@ -332,8 +357,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 
 	function type(draftId: string, body: string): void {
 		if (closing !== undefined || shown?.current.draft.id !== draftId || !writable(shown)) return;
-		const baseRev = texts.get(draftId)?.baseRev ?? shown.current.revision.rev;
-		texts.set(draftId, { body, baseRev });
+		keep(shown.current, body, texts.get(draftId)?.baseRev ?? shown.current.revision.rev);
 		dropSame(shown.current);
 		outcome = "idle";
 		publish();
@@ -393,7 +417,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 		const typed = texts.get(draftId);
 		if (typed === undefined) return;
 		if (typed.body === request.content.body) texts.delete(draftId);
-		else texts.set(draftId, { body: typed.body, baseRev: revision.rev });
+		else texts.set(draftId, Object.freeze({ ...typed, baseRev: revision.rev }));
 	}
 
 	function settle(current: CurrentDraft, locks: readonly OutboxItem[]): void {
@@ -635,7 +659,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 		const request = frozen({ expectedRev: revision.rev, content: parsed.data });
 		const attempt: Attempt = { request, lost: false };
 		attempts.set(draft.id, attempt);
-		if (!again) texts.set(draft.id, { body: request.content.body, baseRev: revision.rev });
+		if (!again) keep(shown.current, request.content.body, revision.rev);
 		outcome = "idle";
 		publish();
 		let result: DraftSaveResult | undefined;
@@ -689,12 +713,21 @@ export function createDraftController(client: DraftsClient): DraftController {
 		if (typed !== undefined) await submit({ ...revision.content, body: typed.body });
 	}
 
+	function forget(draftId: string): void {
+		texts.delete(draftId);
+		if (attempts.get(draftId)?.lost) attempts.delete(draftId);
+	}
+
 	function dropText(): void {
 		if (shown === undefined) return;
-		const { id } = shown.current.draft;
-		texts.delete(id);
-		if (attempts.get(id)?.lost) attempts.delete(id);
+		forget(shown.current.draft.id);
 		outcome = "idle";
+		publish();
+	}
+
+	function dropLeft(draftId: string): void {
+		if (!left.some((text) => text.draftId === draftId)) return;
+		forget(draftId);
 		publish();
 	}
 
@@ -762,6 +795,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 		confirmLeave,
 		stay,
 		leave,
+		dropLeft,
 		close,
 	});
 }

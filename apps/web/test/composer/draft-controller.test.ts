@@ -1003,6 +1003,36 @@ describe("unsaved text and leaving", () => {
 		expect(editorText(h)).toBe("My text");
 	});
 
+	it("lists the text of a draft that isn't shown, until it is dropped", async () => {
+		const h = await opened();
+		ready(h).editor.type("My text");
+		expect(h.controller.getSnapshot().left).toEqual([]);
+		h.controller.dropLeft(DRAFT);
+		expect(ready(h).changed).toBe(true);
+		h.controller.open(null, null);
+		const { left } = h.controller.getSnapshot();
+		expect(left).toEqual([
+			{ draftId: DRAFT, accountId: ACCOUNT, subject: "Subject", body: "My text", baseRev: 2 },
+		]);
+		expect(Object.isFrozen(left) && left.every(Object.isFrozen)).toBe(true);
+		h.controller.dropLeft(OTHER_DRAFT);
+		h.controller.open(ACCOUNT, OTHER_CONVERSATION);
+		expect(h.controller.getSnapshot().left).toBe(left);
+		expect(h.controller.getSnapshot().unsaved).toBe(true);
+		h.controller.dropLeft(DRAFT);
+		expect(h.controller.getSnapshot()).toMatchObject({ left: [], unsaved: false });
+	});
+
+	it("doesn't list a text any more once its late save is through", async () => {
+		const h = await opened();
+		ready(h).editor.type("My text");
+		void press(h);
+		h.controller.open(null, null);
+		expect(h.controller.getSnapshot().left).toMatchObject([{ body: "My text" }]);
+		await h.waiting("save").answer({ outcome: "saved", current: current(3, "My text") });
+		expect(h.controller.getSnapshot()).toMatchObject({ left: [], unsaved: false });
+	});
+
 	it("drops nothing without a question", async () => {
 		const h = await opened();
 		ready(h).editor.type("My text");

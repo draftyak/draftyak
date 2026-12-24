@@ -39,8 +39,37 @@ input:where([type="checkbox"], [type="radio"]) {
 }
 
 .application__accounts,
+.application__left,
 .application__view {
 	min-inline-size: 0;
+}
+
+.application__left > ul {
+	display: grid;
+	gap: 1.25rem;
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+.application__left li {
+	display: grid;
+	justify-items: start;
+	gap: 0.5rem;
+	min-inline-size: 0;
+}
+
+.application__left p {
+	margin: 0;
+	padding-inline-start: 0.75rem;
+	border-inline-start: 0.25rem solid currentColor;
+}
+
+.application__left textarea {
+	box-sizing: border-box;
+	font: inherit;
+	inline-size: 100%;
+	resize: vertical;
 }
 
 @media (min-width: 60rem) {
@@ -49,6 +78,7 @@ input:where([type="checkbox"], [type="radio"]) {
 	}
 
 	/* The inbox brings its own accounts, so it is alone below the live updates. */
+	.application__left,
 	.application > section[aria-label="Live updates"],
 	.application__view:only-of-type {
 		grid-column: 1 / -1;

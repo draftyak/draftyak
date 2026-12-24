@@ -13,9 +13,13 @@ import {
 import type { ReviewController } from "../approvals/review-controller.ts";
 import type { DraftController } from "../composer/draft-controller.ts";
 import type { ConversationController } from "../conversation/conversation-controller.ts";
-import { AccountDirectoryPane } from "../inbox/AccountDirectoryPane.tsx";
+import {
+	AccountDirectoryPane,
+	type ReadyAccountsSnapshot,
+} from "../inbox/AccountDirectoryPane.tsx";
 import type { AccountsRecord } from "../inbox/accounts-controller.ts";
 import type { ConversationsController } from "../inbox/conversations-controller.ts";
+import { createListPlace, type ListPlace } from "../inbox/list-place.ts";
 import type { EventSession } from "../platform/event-session.ts";
 import type { HubConnection } from "../platform/hub-connection.ts";
 import { SettingsView } from "../settings/SettingsView.tsx";
@@ -26,6 +30,7 @@ import type { ApplicationController } from "./application-controller.ts";
 import type { ChosenAccount } from "./chosen-account.ts";
 import { LiveUpdatesStatus } from "./LiveUpdatesStatus.tsx";
 import type { AppView } from "./router.tsx";
+import { UnsavedReplies } from "./UnsavedReplies.tsx";
 import "./application.css";
 
 /** The chosen account's mail. The page that made these also refreshes and closes them. */
@@ -40,13 +45,18 @@ export interface MailControllers {
 export interface ApplicationViewProps {
 	readonly controller: ApplicationController;
 	readonly mail: MailControllers;
+	/** The page of the directory that was read last. It stays while a page is read or can't be. */
+	readonly lastPage: ReadyAccountsSnapshot | null;
+	/** Where the list of conversations was when the inbox left the screen. */
+	readonly listPlace: ListPlace;
 	/** The account the owner chose, as the directory last showed it. */
 	readonly account: AccountsRecord | null;
 	/** Asks first if the open reply has text that isn't saved. */
 	readonly chooseAccount: (accountId: string) => Promise<void>;
 }
 
-export interface ApplicationProps extends Omit<ApplicationViewProps, "account"> {
+export interface ApplicationProps
+	extends Omit<ApplicationViewProps, "account" | "lastPage" | "listPlace"> {
 	readonly chosen: Pick<ChosenAccount, "getSnapshot" | "subscribe">;
 	readonly router: AnyRouter;
 	/** Asks like chooseAccount before it leaves the inbox. */
@@ -69,6 +79,11 @@ export function ApplicationView({ view }: { readonly view: AppView }): ReactElem
 	const props = useContext(ViewProps);
 	const View = VIEWS[view];
 	return props === null ? null : <View {...props} />;
+}
+
+/** In a directory with more pages the account can be on another one. */
+function isGone(id: string, { accounts, afterId, nextId }: ReadyAccountsSnapshot): boolean {
+	return afterId === null && nextId === null && !accounts.some(({ account }) => account.id === id);
 }
 
 function HubUnavailable({ retry }: { readonly retry: () => Promise<void> }): ReactElement {
@@ -111,9 +126,15 @@ export function Application({
 	const updatesState = useSyncExternalStore(updates.subscribe, updates.getState);
 	const unreachable = useSyncExternalStore(hub.subscribe, hub.getReach) === "unreachable";
 	const account = useSyncExternalStore(chosen.subscribe, chosen.getSnapshot);
+	const { accountDirectory } = controller;
+	const directory = useSyncExternalStore(accountDirectory.subscribe, accountDirectory.getSnapshot);
+	// Both are kept here, because a view that comes back has forgotten what it knew.
+	const [listPlace] = useState(createListPlace);
+	const [lastPage, setLastPage] = useState<ReadyAccountsSnapshot | null>(null);
+	if (directory.status === "ready" && directory !== lastPage) setLastPage(directory);
 	const viewProps = useMemo(
-		() => ({ controller, mail, account, chooseAccount }),
-		[controller, mail, account, chooseAccount],
+		() => ({ controller, mail, lastPage, listPlace, account, chooseAccount }),
+		[controller, mail, lastPage, listPlace, account, chooseAccount],
 	);
 	const content = useRef<HTMLDivElement>(null);
 	const wasUnreachable = useRef(false);
@@ -129,6 +150,11 @@ export function Application({
 		<AppFrame activeView={view} onNavigate={navigate}>
 			{unreachable && <HubUnavailable retry={retry} />}
 			<div className="application" ref={content} tabIndex={-1} hidden={unreachable}>
+				<UnsavedReplies
+					drafts={mail.drafts}
+					isGone={(id) => lastPage !== null && isGone(id, lastPage)}
+					home={content}
+				/>
 				{!unreachable && (
 					<>
 						<LiveUpdatesStatus state={updatesState} retry={updates.retry} />

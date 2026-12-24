@@ -170,6 +170,14 @@ async function write(body: string): Promise<void> {
 const field = () => screen.getByLabelText<HTMLTextAreaElement>("Draft body");
 const question = () => document.querySelector("dialog[open]");
 const alerts = () => screen.queryAllByRole("alert").map(({ textContent }) => textContent);
+const leftText = (reply: number) =>
+	screen.queryByLabelText<HTMLTextAreaElement>(`Your unsaved text for Re: Subject ${reply}`);
+/** True when the browser would ask before it closes the window. */
+function holdsWindow(): boolean {
+	const attempt = new Event("beforeunload", { cancelable: true });
+	window.dispatchEvent(attempt);
+	return attempt.defaultPrevented;
+}
 const shownView = () =>
 	within(screen.getByRole("navigation", { name: "Primary views" })).getByRole("button", {
 		current: "page",
@@ -178,7 +186,7 @@ const shownView = () =>
 const rectangle = HTMLElement.prototype.getBoundingClientRect;
 const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
 
-// jsdom has neither a layout, which the list of conversations needs, nor modal dialogs.
+// jsdom has neither a layout, which the list of conversations needs, nor modal dialogs or scrolling.
 beforeAll(() => {
 	const isList = (item: HTMLElement) => item.classList.contains("inbox-panel__viewport");
 	Object.defineProperties(HTMLElement.prototype, {
@@ -193,6 +201,12 @@ beforeAll(() => {
 			configurable: true,
 			get(this: HTMLElement) {
 				return isList(this) ? 640 : 0;
+			},
+		},
+		scrollTo: {
+			configurable: true,
+			value(this: HTMLElement, { top }: ScrollToOptions) {
+				if (top !== undefined) this.scrollTop = top;
 			},
 		},
 	});
@@ -215,7 +229,8 @@ beforeAll(() => {
 afterAll(() => {
 	for (const name of ["showModal", "close"])
 		Reflect.deleteProperty(HTMLDialogElement.prototype, name);
-	Reflect.deleteProperty(HTMLElement.prototype, "getBoundingClientRect");
+	for (const name of ["getBoundingClientRect", "scrollTo"])
+		Reflect.deleteProperty(HTMLElement.prototype, name);
 	if (height === undefined) Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
 	else Object.defineProperty(HTMLElement.prototype, "clientHeight", height);
 });
@@ -281,6 +296,49 @@ describe("the inbox of the application", () => {
 		expect(screen.getByText("Body of message 112")).toBeTruthy();
 		expect(field().value).toBe("Reply 11");
 		expect(hub.requests).toHaveLength(before);
+	});
+
+	it("comes back to the place in the list where the owner left it", async () => {
+		const list = () => document.querySelector<HTMLElement>(".inbox-panel__viewport");
+		await open();
+		await chooseAccount(/first/);
+		const before = list();
+		if (before === null) throw new Error("DYTEST missing list");
+		fireEvent.scroll(before, { target: { scrollTop: 100 } });
+		await view("Settings");
+		await view("Inbox");
+		expect(list()).not.toBe(before);
+		expect(list()?.scrollTop).toBe(100);
+	});
+
+	it("shows what is open while the accounts are read again", async () => {
+		await open();
+		await openReply();
+		await view("Settings");
+		hub.hold = /accounts$/;
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await settle();
+		await view("Inbox");
+		expect(screen.queryByText("Loading accounts")).toBeNull();
+		expect(screen.getByText("Body of message 112")).toBeTruthy();
+		expect(field().value).toBe("Reply 11");
+	});
+
+	it("shows what is open when the accounts couldn't be read again", async () => {
+		await open();
+		await openReply();
+		await view("Settings");
+		hub.failing = /accounts$/;
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await settle();
+		await view("Inbox");
+		expect(alerts()).toContain("The accounts may be out of date.");
+		expect(screen.getByText("Body of message 112")).toBeTruthy();
+		expect(field().value).toBe("Reply 11");
+		hub.failing = undefined;
+		await press("Update accounts");
+		expect(alerts()).not.toContain("The accounts may be out of date.");
+		expect(field().value).toBe("Reply 11");
 	});
 });
 
@@ -498,6 +556,122 @@ describe("leaving a reply with text that isn't saved", () => {
 	});
 });
 
+describe("closing the window with a reply that isn't saved", () => {
+	it("is asked about only while there is unsaved text", async () => {
+		await open();
+		await openReply();
+		expect(holdsWindow()).toBe(false);
+		await write("My reply");
+		expect(holdsWindow()).toBe(true);
+		await write("Reply 11");
+		expect(holdsWindow()).toBe(false);
+		await write("My reply");
+		hub.hold = /revisions$/;
+		await press("Save draft");
+		expect(holdsWindow()).toBe(true);
+		for (const { release } of hub.held) release();
+		await settle();
+		expect(holdsWindow()).toBe(false);
+	});
+});
+
+describe("text whose reply left the screen", () => {
+	const gone =
+		"The account of this reply is gone, so your text can't be saved there any more. Copy it if you still need it.";
+	const closed =
+		"This reply was closed before your text was saved. Open its conversation again to go on with it, or copy it from here.";
+	async function loseAccounts(...left: number[]): Promise<void> {
+		hub.accounts = left;
+		await event(`DYTEST-${10 - left.length}`);
+	}
+
+	it("stays to be copied when the account goes away, until the owner drops it", async () => {
+		await open();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await openReply();
+		await write("My reply");
+		field().focus();
+		await loseAccounts(2);
+		expect(screen.queryByLabelText("Draft body")).toBeNull();
+		expect(alerts()).toEqual([gone]);
+		expect([leftText(11)?.value, leftText(11)?.readOnly]).toEqual(["My reply", true]);
+		expect(document.activeElement).toBe(leftText(11));
+		await view("Settings");
+		expect(leftText(11)?.value).toBe("My reply");
+		expect(holdsWindow()).toBe(true);
+		screen.getByRole("button", { name: "Drop this text" }).focus();
+		await press("Drop this text");
+		expect(leftText(11)).toBeNull();
+		expect(holdsWindow()).toBe(false);
+		expect(document.activeElement?.className).toBe("application");
+		expect(hub.saves).toEqual([]);
+	});
+
+	it("is listed for every reply, and the keyboard goes on with the next one", async () => {
+		await open();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await openReply();
+		await write("My reply");
+		await loseAccounts(2);
+		await chooseAccount(/second/);
+		await press(/Subject 21/, "Conversations");
+		await write("Another reply");
+		const inbox = screen.getByRole("button", { name: "Inbox" });
+		inbox.focus();
+		await loseAccounts();
+		expect(alerts()).toEqual([gone, gone]);
+		expect(document.activeElement).toBe(inbox);
+		const [first] = screen.getAllByRole("button", { name: "Drop this text" });
+		first?.focus();
+		if (first !== undefined) fireEvent.click(first);
+		await settle();
+		expect([leftText(11), leftText(21)?.value]).toEqual([null, "Another reply"]);
+		expect(document.activeElement).toBe(leftText(21));
+		expect(holdsWindow()).toBe(true);
+	});
+
+	it("blocks nothing when a key comes in the moment of leaving, and comes back", async () => {
+		await open();
+		await openReply();
+		act(() => {
+			fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+			fireEvent.change(field(), { target: { value: "A late key" } });
+		});
+		await settle();
+		expect(shownView()).toBe("Settings");
+		expect(holdsWindow()).toBe(true);
+		await view("Review");
+		expect(shownView()).toBe("Review");
+		act(() => {
+			window.location.hash = "#/settings";
+		});
+		await waitFor(() => expect(shownView()).toBe("Settings"));
+		await view("Inbox");
+		expect(field().value).toBe("A late key");
+		expect(question()).toBeNull();
+	});
+
+	it("can be gone on with after another account was chosen elsewhere", async () => {
+		await open();
+		await openReply();
+		act(() => {
+			fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+			fireEvent.change(field(), { target: { value: "A late key" } });
+		});
+		await settle();
+		await press("second Email");
+		expect(alerts()).toEqual([closed]);
+		expect(leftText(11)?.value).toBe("A late key");
+		await view("Inbox");
+		await openReply();
+		expect(field().value).toBe("A late key");
+		expect(leftText(11)).toBeNull();
+		await press("Save draft");
+		expect(hub.saves).toMatchObject([{ expectedRev: 1, content: { body: "A late key" } }]);
+		expect(holdsWindow()).toBe(false);
+	});
+});
+
 describe("a hub that is older than the page", () => {
 	const older = (what: string) => `If this stays, update your hub. An older one ${what}.`;
 
@@ -600,6 +774,11 @@ describe("closing the application with its mail", () => {
 		expect(hub.requests).toHaveLength(before);
 	});
 
+	const saveReply = async () => {
+		await openReply();
+		await write("My reply");
+		await press("Save draft");
+	};
 	const reviewFirst = async () => {
 		await view("Review");
 		await press("first Email");
@@ -608,6 +787,7 @@ describe("closing the application with its mail", () => {
 		["the conversations", /conversations\?/, () => chooseAccount(/first/), 1],
 		["the messages", /messages$/, openReply, 1],
 		["the reply", /drafts\?/, openReply, 1],
+		["a save of the reply", /revisions$/, saveReply, 1],
 		["the review", /outbox|scheduling/, reviewFirst, 2],
 	])("aborts %s that a part still asks for, and waits", async (_what, path, start, count) => {
 		await open();

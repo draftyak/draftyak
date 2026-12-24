@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { createElement, type ReactElement } from "react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ConversationList, type ConversationListProps } from "../../src/inbox/ConversationList.tsx";
+import { createListPlace } from "../../src/inbox/list-place.ts";
 
 const id = (value: number): string => String(value).padStart(26, "0");
 const text = (value: string) => ({ untrusted: true, text: value });
@@ -893,7 +894,7 @@ describe("virtual conversation presentation", () => {
 		email({ id: id(value), subject: text(`Conversation ${value}`), lastMessageAt });
 	const list = (...items: ReturnType<typeof row>[]) =>
 		view({ data: { status: "ready", items }, selectedConversationId: null });
-	const tenRows = () => Array.from({ length: 10 }, (_, index) => row(10 - index));
+	const tenRows = (first = 10) => Array.from({ length: 10 }, (_, index) => row(first - index));
 	function scrollable(items: ReturnType<typeof row>[]) {
 		const { container, rerender } = render(list(...items));
 		const viewport = container.querySelector<HTMLDivElement>(".inbox-panel__viewport");
@@ -947,6 +948,30 @@ describe("virtual conversation presentation", () => {
 		expect(viewport.scrollTop).toBe(8 * 320);
 		rerender(list(row(11), ...tenRows()));
 		expect(viewport.scrollTop).toBe(9 * 320);
+	});
+
+	it("comes back to the rows that were on screen when it left, wherever they are now", () => {
+		const place = createListPlace();
+		/** Shows the list, tells where it begins, scrolls it and takes it off the screen. */
+		function visit(items: ReturnType<typeof row>[], to: number): number {
+			const { container, unmount } = render(view({ data: { status: "ready", items }, place }));
+			const viewport = container.querySelector<HTMLDivElement>(".inbox-panel__viewport");
+			if (viewport === null) throw new Error("DYTEST missing scroll viewport");
+			const start = viewport.scrollTop;
+			const top = Number(items[Math.floor(start / 320)]?.id);
+			expect(screen.getByText(`Conversation ${top}`, { exact: true })).toBeDefined();
+			fireEvent.scroll(viewport, { target: { scrollTop: to } });
+			unmount();
+			return start;
+		}
+		expect(visit(tenRows(), 4 * 320 + 100)).toBe(0);
+		expect(visit(tenRows(), 4 * 320 + 100)).toBe(4 * 320 + 100);
+		// Two conversations came meanwhile.
+		expect(visit([row(12), row(11), ...tenRows()], 0)).toBe(6 * 320 + 100);
+		// It was left at the top, where new mail comes into view.
+		expect(visit([row(13), row(12), row(11), ...tenRows()], 5 * 320)).toBe(0);
+		// None of its rows is there any more, as in another account.
+		expect(visit(tenRows(40), 0)).toBe(0);
 	});
 
 	it("keeps a larger canonical collection available without truncation or an invented row cap", async () => {
