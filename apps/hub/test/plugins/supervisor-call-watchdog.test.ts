@@ -67,6 +67,7 @@ afterEach(async () => {
 describe("original plugin call lifetime", () => {
 	for (const [kind, milliseconds] of [
 		["call", 30_000],
+		["draft", 600_000],
 		["sync", 120_000],
 		["lookup", 5_000],
 		["calendar.freebusy", 15_000],
