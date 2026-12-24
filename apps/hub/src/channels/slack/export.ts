@@ -30,7 +30,10 @@ export interface SlackExportAccount {
 }
 export interface SlackExportTarget {
 	readonly filename: string;
-	/** Encrypts to the owner's age recipient in the binary age format. */
+	/**
+	 * Encrypts to the owner's age recipient in the binary age format. The caller vouches for that:
+	 * the export checks only the first line of the output.
+	 */
 	readonly encrypt: (plain: AsyncIterable<Uint8Array>) => AsyncIterable<Uint8Array>;
 }
 export interface SlackExportResult {
@@ -87,7 +90,8 @@ export function* slackExportLines(
 				const record = source.accounts.get(scope, userId, accountId);
 				if (
 					record?.account.channel !== "chat" ||
-					record.account.status !== "active" ||
+					// A disconnect deletes messages while this reads; a lost sign-in deletes none.
+					!["active", "credential_lost"].includes(record.account.status) ||
 					(generation !== undefined && record.generation !== generation)
 				)
 					throw new SlackExportError();
@@ -130,7 +134,10 @@ function newFile(filename: string): string {
 	return folder;
 }
 
-/** Writes a new owner-only encrypted file, or leaves nothing behind. */
+/**
+ * Writes a new owner-only file and removes it again after an error. A hub that is killed halfway
+ * leaves a cut file under this name.
+ */
 export async function writeSlackExport(
 	source: SlackExportSource,
 	account: SlackExportAccount,

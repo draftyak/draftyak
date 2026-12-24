@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import {
+import fs, {
 	existsSync,
 	lstatSync,
 	mkdirSync,
@@ -14,8 +14,9 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { Account } from "@draftyak/protocol/entities/account";
 import type { NormalizedChange } from "@draftyak/protocol/normalized-change";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	type SlackExportTarget,
 	slackExportLines,
@@ -64,7 +65,9 @@ function store(changes: readonly NormalizedChange[], cursor: string, generation 
 		queue.complete(scope, messages.applyPage(scope, lease, page).lease);
 	});
 }
-function changeAccount(change: { alias?: string; status?: "paused" }): void {
+function changeAccount(
+	change: Partial<Pick<Account, "alias" | "status" | "deletionDeadline">>,
+): void {
 	const { database, accounts } = chat.initial;
 	database.write((scope) => {
 		const { userId, accountId } = account();
@@ -123,7 +126,10 @@ beforeEach(() => {
 	folder = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "draftyak-slack-export-")));
 	target = path.join(folder, "slack.jsonl.age");
 });
-afterEach(() => rmSync(folder, { recursive: true, force: true }));
+afterEach(() => {
+	vi.restoreAllMocks();
+	rmSync(folder, { recursive: true, force: true });
+});
 
 describe("Slack export lines", () => {
 	it("holds the newest version of every stored message once, also of those from before a change of the account", () => {
@@ -283,7 +289,21 @@ describe("Slack export file", () => {
 		expect(readFileSync(target, "utf8")).toBe("DYTEST other file");
 	});
 
-	it("stops when the account changes during the export and refuses a paused account", async () => {
+	it("writes nothing into a file that replaced its own before it was opened", async () => {
+		const close = fs.closeSync;
+		vi.spyOn(fs, "closeSync").mockImplementationOnce((descriptor) => {
+			close(descriptor);
+			renameSync(target, path.join(folder, "moved"));
+			writeFileSync(target, "");
+		});
+		await expect(
+			writeSlackExport(source(), account(), { filename: target, encrypt }),
+		).rejects.toMatchObject(REFUSED);
+		expect(readdirSync(folder).toSorted()).toEqual(["moved", "slack.jsonl.age"]);
+		expect(readFileSync(target)).toHaveLength(0);
+	});
+
+	it("stops when the account changes during the export", async () => {
 		// The first page is read before the first chunk of it, so the change comes between two pages.
 		const late: SlackExportTarget["encrypt"] = async function* (plain) {
 			yield Buffer.from(HEADER);
@@ -298,7 +318,22 @@ describe("Slack export file", () => {
 			writeSlackExport(source(), account(), { filename: target, encrypt: late }),
 		).rejects.toMatchObject(REFUSED);
 		expect(readdirSync(folder)).toEqual([]);
-		changeAccount({ status: "paused" });
+	});
+
+	// The last test here, because a disconnect can't be undone.
+	it("also reads an account that lost its sign-in, but none that is paused, disconnecting or gone", () => {
+		changeAccount({ status: "credential_lost", deletionDeadline: chat.clock.wall + 86_400_000 });
+		expect(read()).toHaveLength(62);
+		for (const status of ["paused", "disconnecting"] as const) {
+			changeAccount({ status, deletionDeadline: null });
+			expect(read).toThrow(expect.objectContaining(REFUSED));
+		}
+		const { database, accounts } = chat.initial;
+		database.write((scope) => {
+			const { userId, accountId } = account();
+			const generation = accounts.get(scope, userId, accountId)?.generation ?? 0;
+			accounts.retire(scope, userId, accountId, generation);
+		});
 		expect(read).toThrow(expect.objectContaining(REFUSED));
 	});
 });

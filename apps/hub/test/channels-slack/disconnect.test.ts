@@ -1,4 +1,6 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { createSlackSocketFake, type SlackSocketFake } from "@draftyak/fakes/slack";
+import { AccountStatus } from "@draftyak/protocol/entities/common";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
 	createSlackDisconnect,
@@ -31,7 +33,7 @@ interface Case {
 	readonly fake: SlackSocketFake;
 	/** Every outside effect of the disconnect, in order, with the hub state it saw. */
 	readonly log: string[];
-	readonly answers: Partial<Record<Token, (request: SlackWireRequest) => Promise<void>>>;
+	readonly answers: Partial<Record<Token | "other", (request: SlackWireRequest) => Promise<void>>>;
 	parts: SlackDisconnectParts;
 	run(change?: Partial<SlackDisconnectRequest>): Promise<SlackDisconnectReport>;
 }
@@ -40,6 +42,15 @@ let base: Fixture;
 let server: SlackWireServer;
 let current: Case | undefined;
 const fakes: SlackSocketFake[] = [];
+
+// The fake doesn't know this second user token: it ends the call unless the test has an answer.
+const otherToken = {
+	kind: "slack-token",
+	accessToken: "DYTEST-SLACK-USER-other",
+	expiresAt: null,
+} as const;
+const userBinding = (accountId: string) =>
+	({ ownerKind: "account", ownerId: accountId, kind: "slack-token" }) as const;
 
 const json = (value: unknown, status = "200 OK"): Buffer => {
 	const body = typeof value === "string" ? value : JSON.stringify(value);
@@ -59,18 +70,27 @@ async function tokenWorks(fake: SlackSocketFake, token: Token): Promise<boolean>
 	return ((await response.json()) as { ok: boolean }).ok;
 }
 
+const confirm = (request: SlackWireRequest): Promise<void> =>
+	request.end(json({ ok: true, revoked: true }));
+
 // The fake has no auth.revoke route yet: this one ends the token in the fake's own state.
 async function slack(request: SlackWireRequest): Promise<void> {
 	const test = current;
 	const bearer = request.headers.find(([name]) => name.toLowerCase() === "authorization")?.[1];
-	const token = (["user", "app"] as const).find(
-		(kind) => bearer === `Bearer ${kind === "user" ? test?.fake.userToken : test?.fake.appToken}`,
+	const secrets = {
+		user: test?.fake.userToken,
+		app: test?.fake.appToken,
+		other: otherToken.accessToken,
+	};
+	const token = (["user", "app", "other"] as const).find(
+		(kind) => bearer === `Bearer ${secrets[kind]}`,
 	);
 	if (!test || !token || `${request.method} ${request.target}` !== "POST /api/auth.revoke")
 		return request.destroy();
 	test.log.push(`revoke ${token}, account ${status(test.accountId)}`);
 	const scripted = test.answers[token];
 	if (scripted) return scripted(request);
+	if (token === "other") return request.destroy();
 	const alive = await tokenWorks(test.fake, token);
 	if (alive) test.fake.revoke(token);
 	await request.end(
@@ -121,6 +141,21 @@ function addSend(accountId: string, state: string): string {
 		),
 	);
 	return id;
+}
+
+/** Stores the other user token in place of the first one or in a second row. */
+function storeOther(test: Case, where: string): void {
+	const binding = userBinding(test.accountId);
+	const { vault } = test.parts;
+	base.native.store.write((tx) => {
+		if (where !== "a second row") {
+			const { reference } = vault.describeBindingInTransaction(tx, binding);
+			if (where === "the same row")
+				return vault.replaceInTransaction(tx, reference, binding, otherToken);
+			vault.purgeInTransaction(tx, reference, binding);
+		}
+		vault.createInTransaction(tx, binding, otherToken);
+	});
 }
 
 async function openHub(): Promise<HubLifecycle> {
@@ -217,6 +252,7 @@ const FULL_LOG = [
 	"revoke app, account disconnecting",
 	"purge, credentials 0",
 ];
+const OTHER_REVOKE = "revoke other, account disconnecting";
 
 describe("Slack disconnect", () => {
 	it("cancels, stops, revokes, forgets and purges in that order and counts what it deleted", async () => {
@@ -225,6 +261,7 @@ describe("Slack disconnect", () => {
 			"APPROVED",
 			"SCHEDULED",
 			"RETRY_WAIT",
+			"SENDING",
 			"UNKNOWN",
 			"SENT",
 		]);
@@ -248,7 +285,7 @@ describe("Slack disconnect", () => {
 			finished: true,
 			userToken: "confirmed",
 			appToken: "confirmed",
-			unresolvedSends: 1,
+			unresolvedSends: 2,
 			deletedCredentials: 2,
 			deleted: { messages: 3, threads: 1 },
 		});
@@ -263,6 +300,7 @@ describe("Slack disconnect", () => {
 			"CANCELLED",
 			"CANCELLED",
 			"PENDING_APPROVAL",
+			"SENDING",
 			"SENT",
 			"UNKNOWN",
 		]);
@@ -283,6 +321,22 @@ describe("Slack disconnect", () => {
 				),
 			).toEqual([{ found: 1 }]);
 		}
+	});
+
+	it.each(AccountStatus.options)("disconnects an account that is %s", async (before) => {
+		const test = await slackCase();
+		const lost = before === "credential_lost";
+		base.replaceAccount(test.accountId, (account) => ({
+			...account,
+			status: before,
+			deletionDeadline: lost ? base.time.wall + 14 * 86_400_000 : null,
+		}));
+		expect(await test.run()).toMatchObject({ finished: true, deletedCredentials: 2 });
+		expect(test.log).toEqual([`cancel APPROVED, account ${before}`, ...FULL_LOG.slice(1)]);
+		expect(base.readAccount(test.accountId)?.account).toMatchObject({
+			status: "disconnecting",
+			deletionDeadline: null,
+		});
 	});
 
 	it("refuses and changes nothing while the hub is locked, then finishes once it is open", async () => {
@@ -324,7 +378,7 @@ describe("Slack disconnect", () => {
 	it.each([
 		["a confirmation", json({ ok: true, revoked: true }), "confirmed"],
 		["a token that is already dead", json({ ok: false, error: "token_revoked" }), "confirmed"],
-		["a token Slack doesn't know", json({ ok: false, error: "invalid_auth" }), "confirmed"],
+		["a token or an address Slack refuses", json({ ok: false, error: "invalid_auth" }), "unknown"],
 		["a call that revoked nothing", json({ ok: true, revoked: false }), "failed"],
 		["a known refusal", json({ ok: false, error: "missing_scope" }), "failed"],
 		["a rate limit", json({ ok: false, error: "ratelimited" }, "429 Too Many Requests"), "failed"],
@@ -345,6 +399,19 @@ describe("Slack disconnect", () => {
 			appToken: "confirmed",
 		});
 		expect(credentials(test.accountId)).toBe(outcome === "confirmed" ? 0 : 2);
+	});
+
+	it("cuts off an answer that keeps coming", async () => {
+		const test = await slackCase([]);
+		let cut = false;
+		test.answers.user = async (request) => {
+			const head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n";
+			await request.write(Buffer.from(head + "x".repeat(70_000))).catch(() => undefined);
+			cut = await Promise.race([request.closed.then(() => true), delay(3_000, false)]);
+			request.destroy();
+		};
+		expect(await test.run()).toMatchObject({ finished: false, userToken: "unknown" });
+		expect(cut).toBe(true);
 	});
 
 	it("reports unknown when Slack doesn't answer in time", async () => {
@@ -398,30 +465,80 @@ describe("Slack disconnect", () => {
 		expect(test.log).toEqual([FULL_LOG[1], FULL_LOG[2], FULL_LOG[4]]);
 	});
 
-	const userBinding = (accountId: string) =>
-		({ ownerKind: "account", ownerId: accountId, kind: "slack-token" }) as const;
-	const otherToken = {
-		kind: "slack-token",
-		accessToken: "DYTEST-SLACK-USER-other",
-		expiresAt: null,
-	} as const;
-
 	it.each(["a new row", "the same row"])(
 		"asks Slack again about a token stored in %s after the confirmed revoke",
 		async (row) => {
 			const test = await slackCase([]);
 			test.answers.app = async (request) => request.destroy();
 			expect(await test.run()).toMatchObject({ finished: false, userToken: "confirmed" });
-			const binding = userBinding(test.accountId);
-			const { vault } = test.parts;
-			base.native.store.write((tx) => {
-				const { reference } = vault.describeBindingInTransaction(tx, binding);
-				if (row === "the same row")
-					return vault.replaceInTransaction(tx, reference, binding, otherToken);
-				vault.purgeInTransaction(tx, reference, binding);
-				vault.createInTransaction(tx, binding, otherToken);
-			});
+			storeOther(test, row);
 			expect(await test.run()).toMatchObject({ finished: false, userToken: "unknown" });
+		},
+	);
+
+	it.each([
+		["a new row", "user"],
+		["the same row", "user"],
+		["a new row", "app"],
+		["the same row", "app"],
+	] as const)(
+		"forgets nothing when a token is stored in %s while Slack answers about the %s token",
+		async (row, asked) => {
+			const test = await slackCase([]);
+			test.answers[asked] = async (request) => {
+				storeOther(test, row);
+				await confirm(request).catch(() => undefined);
+			};
+			await expect(test.run({ forgetUnconfirmed: true })).rejects.toMatchObject({ step: "forget" });
+			expect(credentials(test.accountId)).toBe(2);
+			expect(test.log.splice(0)).toEqual(FULL_LOG.slice(1, 4));
+			test.answers.other = confirm;
+			expect(await test.run()).toMatchObject({ finished: true, userToken: "confirmed" });
+			expect(test.log).toEqual([FULL_LOG[1], OTHER_REVOKE, FULL_LOG[4]]);
+		},
+	);
+
+	it("revokes two user tokens one by one and asks only about the second after a stop", async () => {
+		const test = await slackCase([]);
+		const parts = test.parts;
+		storeOther(test, "a second row");
+		test.answers.user = test.answers.other = async (request) => {
+			void (parts.lifecycle as HubLifecycle).stop("dytest");
+			await confirm(request);
+		};
+		await expect(test.run()).rejects.toMatchObject({ code: "HUB_STOPPING" });
+		expect(test.log).toHaveLength(2);
+		test.answers.user = test.answers.other = confirm;
+		test.parts = { ...parts, lifecycle: await openHub() };
+		expect(await test.run()).toMatchObject({
+			finished: true,
+			userToken: "confirmed",
+			deletedCredentials: 3,
+		});
+		expect(test.log.toSorted()).toEqual(
+			[...FULL_LOG.slice(1), FULL_LOG[1], OTHER_REVOKE].toSorted(),
+		);
+	});
+
+	it.each([
+		["unknown", "confirmed", "unknown"],
+		["confirmed", "failed", "failed"],
+		["failed", "unknown", "failed"],
+	] as const)(
+		"reports one %s and then one %s revoke of two user tokens as %s",
+		async (first, second, userToken) => {
+			const test = await slackCase([]);
+			storeOther(test, "a second row");
+			const outcomes: string[] = [first, second];
+			test.answers.user = test.answers.other = async (request) => {
+				const outcome = outcomes.shift();
+				if (outcome === "unknown") return request.destroy();
+				await request.end(json({ ok: true, revoked: outcome === "confirmed" }));
+			};
+			const report = { finished: true, userToken, deletedCredentials: 3 };
+			expect(await test.run({ forgetUnconfirmed: true })).toMatchObject(report);
+			// Now no token is left, so this one comes from the audit log alone.
+			expect(await test.run()).toMatchObject(report);
 		},
 	);
 
@@ -576,7 +693,7 @@ describe("Slack disconnect", () => {
 
 	it("doesn't believe a confirmation in a changed audit log", async () => {
 		const test = await slackCase([]);
-		test.answers.user = async (request) => request.destroy();
+		test.answers.user = test.answers.app = async (request) => request.destroy();
 		expect(await test.run()).toMatchObject({ finished: false, userToken: "unknown" });
 		const relabel = (from: string, to: string): void => {
 			const { filename, key } = base.native;
@@ -587,15 +704,24 @@ describe("Slack disconnect", () => {
 					.prepare(
 						"UPDATE audit_events SET action=? WHERE action=? AND json_extract(refs,'$.account')=?",
 					)
-					.run(`slack.revoke.user.${to}`, `slack.revoke.user.${from}`, test.accountId);
+					.run(to, from, test.accountId);
 				expect(changes).toBe(1);
 			} finally {
 				raw.close();
 			}
 		};
-		relabel("unknown", "confirmed");
+		const [unknown, confirmed] = ["slack.revoke.user.unknown", "slack.revoke.user.confirmed"];
+		relabel(unknown, confirmed);
 		await expect(test.run()).rejects.toMatchObject({ step: "revoke" });
-		relabel("confirmed", "unknown");
+		relabel(confirmed, unknown);
+
+		test.answers.user = confirm;
+		test.answers.app = async (request) => {
+			relabel("account.created", "account.renamed");
+			await confirm(request);
+		};
+		await expect(test.run()).rejects.toMatchObject({ step: "forget" });
+		relabel("account.renamed", "account.created");
 		expect(credentials(test.accountId)).toBe(2);
 	});
 });

@@ -30,6 +30,7 @@ import { migrations, nativeBinding } from "../store/helpers.ts";
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
+const HOUR = 60 * MINUTE;
 const CHANNEL = "CDYTEST01";
 const OWNER = "UDYTEST01";
 const OTHER = "UDYTEST02";
@@ -48,8 +49,17 @@ const key = new MasterKey(randomBytes(32));
 const auditKey = key.derive("audit");
 const audit = new AuditChain(auditKey);
 auditKey.fill(0);
-const time = { wall: 1_760_000_000_000 };
-const clock: TimerClock = { ...systemClock, wallMs: () => time.wall };
+const time = { wall: 1_760_000_000_000, mono: 1_000 * SECOND };
+const clock: TimerClock = {
+	...systemClock,
+	wallMs: () => time.wall,
+	monotonicMs: () => time.mono,
+};
+/** Time goes by on both clocks. A change of time.wall alone is a clock that somebody set. */
+function pass(ms: number): void {
+	time.wall += ms;
+	time.mono += ms;
+}
 const storeOptions = {
 	filename: path.join(dir, "hub.db"),
 	nativeBinding,
@@ -76,6 +86,12 @@ function stop(): void {
 	hub.ledger.destroy();
 	hub.store.close();
 }
+/** The monotonic clock starts again with the process. */
+function restart(): void {
+	stop();
+	time.mono = SECOND;
+	hub = start(new HubStore(storeOptions));
+}
 beforeAll(async () => {
 	const store = new HubStore({ ...storeOptions, create: true });
 	for (const name of ["audit", "credentials", "tickets"]) await store.migrate(name);
@@ -95,12 +111,12 @@ afterAll(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
-/** Sends one rendered message through the real ledger, by default well after the one before. */
-function dispatch(
+/** Allows one rendered message in the real ledger, by default well after the one before. */
+function issue(
 	change: object = {},
 	{ gap = 10 * MINUTE, ...wire }: { gap?: number; url?: string; body?: string } = {},
 ) {
-	time.wall += gap;
+	pass(gap);
 	const at = time.wall;
 	const rendered = renderSlackRequest({
 		channelId: CHANNEL,
@@ -138,14 +154,23 @@ function dispatch(
 			approvedBodySha256: sha256Hex(body),
 		}),
 	);
-	const sending = hub.ledger.beginDispatch(hub.ledger.redeem({ ...request, ticket, instanceId }));
-	return { outboxId, at, rendered, dispatch: sending.dispatch };
+	return {
+		outboxId,
+		at,
+		rendered,
+		redeem: () => hub.ledger.redeem({ ...request, ticket, instanceId }),
+	};
+}
+/** Sends it too. */
+function dispatch(...input: Parameters<typeof issue>) {
+	const { redeem, ...issued } = issue(...input);
+	return { ...issued, dispatch: hub.ledger.beginDispatch(redeem()).dispatch };
 }
 /** An attempt whose answer never came, ten minutes later. */
 function lost(...input: Parameters<typeof dispatch>) {
 	const sent = dispatch(...input);
 	hub.ledger.recordOutcome(sent.dispatch, "UNKNOWN");
-	time.wall += 10 * MINUTE;
+	pass(10 * MINUTE);
 	return sent;
 }
 const reconcile = (
@@ -246,24 +271,12 @@ describe("finding out whether an unanswered Slack message was posted", () => {
 		await expect(post(sent.rendered)).rejects.toThrow("fetch failed");
 		hub.ledger.recordOutcome(sent.dispatch, "UNKNOWN");
 		slack.clock.advance(10 * MINUTE);
-		time.wall += 10 * MINUTE;
+		pass(10 * MINUTE);
 
 		const result = await reconcile(sent.outboxId, read);
 		expect(result).toEqual({ state: "found", channelId: CHANNEL, ts: `${ts(sent.at)}000` });
 		expect(urls.map((url) => classifySlackRequest({ method: "GET", url }))).toEqual(["read"]);
 		expect(sender.recorder.takeRequests()).toHaveLength(1);
-	});
-
-	it("finds a message that went out just before the hub crashed", async () => {
-		const sent = dispatch();
-		const { slack, read, post } = workspace();
-		expect((await post(sent.rendered)).status).toBe(200);
-		stop();
-		hub = start(new HubStore(storeOptions));
-		expect(hub.ledger.getAttempt(sent.outboxId)?.state).toBe("UNKNOWN");
-		slack.clock.advance(10 * MINUTE);
-		time.wall += 10 * MINUTE;
-		expect(await reconcile(sent.outboxId, read)).toMatchObject({ state: "found" });
 	});
 
 	it("reports a message that never arrived as not found and posts nothing", async () => {
@@ -281,19 +294,60 @@ describe("finding out whether an unanswered Slack message was posted", () => {
 		expect((await post(sent.rendered)).status).toBe(200);
 		hub.ledger.recordOutcome(sent.dispatch, "UNKNOWN");
 		slack.clock.advance(10 * MINUTE);
-		time.wall += 10 * MINUTE;
+		pass(10 * MINUTE);
 		expect(await reconcile(sent.outboxId, read)).toEqual(INCOMPLETE);
 		slack.clock.advance(10 * MINUTE);
 		expect(await reconcile(sent.outboxId, read)).toEqual(INCOMPLETE);
 	});
 
+	it.each([
+		[3 * MINUTE, "incomplete"],
+		[5 * MINUTE, "incomplete"],
+		[-5 * MINUTE, "incomplete"],
+		[MINUTE, "found"],
+	])(
+		"allows for a clock that was %i ms ahead during the send and is right again",
+		async (ahead, state) => {
+			time.wall += ahead;
+			const sent = dispatch({ text: `DYTEST ${ahead}` });
+			const { slack, read, post } = workspace(time.wall - ahead);
+			expect((await post(sent.rendered)).status).toBe(200);
+			hub.ledger.recordOutcome(sent.dispatch, "UNKNOWN");
+			time.wall -= ahead;
+			slack.clock.advance(10 * MINUTE);
+			pass(10 * MINUTE);
+			expect(await reconcile(sent.outboxId, read)).toMatchObject({ state });
+		},
+	);
+
+	it("calls a message missing only while the hub's clocks agree with each other and with Slack's", async () => {
+		const sent = lost();
+		const outcome = async (aheadMs: number) => {
+			const { read } = scripted(page([]));
+			const other: SlackHistoryReader = async (...call) => ({
+				...(await read(...call)),
+				date: date(time.wall - aheadMs),
+			});
+			return (await reconcile(sent.outboxId, other)).state;
+		};
+		expect(await outcome(114 * SECOND)).toBe("not_found");
+		expect(await outcome(117 * SECOND)).toBe("incomplete");
+		expect(await outcome(-113 * SECOND)).toBe("not_found");
+		expect(await outcome(-116 * SECOND)).toBe("incomplete");
+		time.wall += 5 * SECOND;
+		expect(await outcome(0)).toBe("not_found");
+		time.wall++;
+		expect(await outcome(0)).toBe("incomplete");
+		time.wall -= 5 * SECOND + 1;
+	});
+
 	it("asks nothing while the request may still be on its way", async () => {
 		const sent = lost();
 		const { read, urls } = scripted(page([row(sent.at)]));
-		time.wall = sent.at + 210 * SECOND;
+		pass(sent.at + 210 * SECOND - time.wall);
 		expect(await reconcile(sent.outboxId, read)).toEqual(INCOMPLETE);
 		expect(urls).toEqual([]);
-		time.wall++;
+		pass(1);
 		expect(await reconcile(sent.outboxId, read)).toEqual(found(sent.at));
 	});
 
@@ -382,7 +436,7 @@ describe("finding out whether an unanswered Slack message was posted", () => {
 	it("never credits one message to two attempts at the same message", async () => {
 		const outcome = async (
 			change: object,
-			first: "SENT" | "FAILED",
+			first: "SENT" | "FAILED" | "UNKNOWN",
 			gap = 10 * SECOND,
 			wire: { url?: string; body?: string } = {},
 		) => {
@@ -391,6 +445,7 @@ describe("finding out whether an unanswered Slack message was posted", () => {
 			return (await reconcile(sent.outboxId, scripted(page([row(sent.at)])).read)).state;
 		};
 		expect(await outcome({}, "SENT")).toBe("incomplete");
+		expect(await outcome({}, "UNKNOWN")).toBe("incomplete");
 		// The owner's own words go out as typed, but Slack stores the same text for both.
 		expect(await outcome({ authors: ["owner"] }, "SENT")).toBe("incomplete");
 		expect(await outcome({ text: "DYTEST" }, "SENT")).toBe("found");
@@ -402,9 +457,29 @@ describe("finding out whether an unanswered Slack message was posted", () => {
 		expect(await outcome({}, "SENT", 10 * SECOND, { ...mail, body: "DYTEST" })).toBe("found");
 	});
 
+	it("doesn't count an equal message that was allowed but never sent in time", async () => {
+		const late = issue();
+		pass(MINUTE + 1);
+		expect(late.redeem).toThrow();
+		expect(hub.ledger.getAttempt(late.outboxId)?.state).toBe("EXPIRED");
+		const sent = lost({}, { gap: 10 * SECOND });
+		expect(await reconcile(sent.outboxId, scripted(page([row(sent.at)])).read)).toEqual(
+			found(sent.at),
+		);
+	});
+
+	it("never credits a message from before the clock was set to one from after it", async () => {
+		time.wall += 10 * MINUTE;
+		hub.ledger.recordOutcome(dispatch().dispatch, "SENT");
+		time.wall -= 10 * MINUTE;
+		const sent = lost({}, { gap: MINUTE });
+		const { read } = scripted(page([row(sent.at - MINUTE)]));
+		expect(await reconcile(sent.outboxId, read)).toEqual(INCOMPLETE);
+	});
+
 	it("notices another attempt that starts while the history is being read", async () => {
 		const sent = lost();
-		time.wall = sent.at + 211 * SECOND;
+		pass(sent.at + 211 * SECOND - time.wall);
 		const { read } = scripted(page([row(sent.at)]));
 		const during: SlackHistoryReader = (...call) => {
 			dispatch({}, { gap: 0 });
@@ -515,5 +590,35 @@ describe("finding out whether an unanswered Slack message was posted", () => {
 				reconcileSlackSend({ storage: hub.storage, clock, read }, { outboxId, account }),
 			).rejects.toMatchObject(refused);
 		expect(urls).toEqual([]);
+	});
+
+	// From here on, no equal message from before a restart may be younger than a day.
+	it("finds a message that went out just before the hub crashed", async () => {
+		const sent = dispatch({}, { gap: 25 * HOUR });
+		const { slack, read, post } = workspace();
+		expect((await post(sent.rendered)).status).toBe(200);
+		restart();
+		expect(hub.ledger.getAttempt(sent.outboxId)?.state).toBe("UNKNOWN");
+		slack.clock.advance(10 * MINUTE);
+		pass(10 * MINUTE);
+		expect(await reconcile(sent.outboxId, read)).toMatchObject({ state: "found" });
+	});
+
+	it("never calls a message missing that was sent before a restart", async () => {
+		const sent = dispatch({}, { gap: 25 * HOUR });
+		restart();
+		pass(10 * MINUTE);
+		expect(await reconcile(sent.outboxId, scripted(page([])).read)).toEqual(INCOMPLETE);
+	});
+
+	it("counts an equal message from before a restart for a day", async () => {
+		const outcome = async (gap: number) => {
+			hub.ledger.recordOutcome(dispatch({}, { gap: 25 * HOUR }).dispatch, "SENT");
+			restart();
+			const sent = lost({}, { gap });
+			return (await reconcile(sent.outboxId, scripted(page([row(sent.at)])).read)).state;
+		};
+		expect(await outcome(23 * HOUR)).toBe("incomplete");
+		expect(await outcome(25 * HOUR)).toBe("found");
 	});
 });
