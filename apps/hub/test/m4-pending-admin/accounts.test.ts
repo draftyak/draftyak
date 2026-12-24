@@ -346,6 +346,19 @@ describe("connecting an account", () => {
 		expect(count(f, "accounts")).toBe(1);
 	});
 
+	it("counts as accepted when the channel fails after its commit", async () => {
+		const { f, account, id, accept } = await signedIn(({ write }) => ({
+			write(work) {
+				write(work);
+				throw new ChannelError("GMAIL_FAILED");
+			},
+		}));
+		expect(await accept()).toEqual({ kind: "admin.v1", id });
+		expect(f.account(account.id)).toEqual(account);
+		expect(row(f, id)?.consumed_at).toBe(f.time.wall);
+		expect(await refusalOf(accept())).toEqual(SPENT);
+	});
+
 	it.each([
 		["the approval's time runs out", "mono", 120_001, SPENT],
 		["the sign-in's time runs out", "wall", 60_001, STALE],
@@ -497,6 +510,16 @@ describe("disconnecting an account", () => {
 			[
 				f.createAccount(),
 				{
+					write: (work) =>
+						disconnect.write((scope, sql) => {
+							work(scope, sql);
+							throw new ChannelError("GMAIL_DISCONNECT_REFUSED");
+						}),
+				},
+			],
+			[
+				f.createAccount(),
+				{
 					beginInTransaction: async (scope, account) =>
 						disconnect.beginInTransaction(scope, account),
 				},
@@ -562,6 +585,24 @@ describe("disconnecting an account", () => {
 		expect(await refusalOf(second.accept())).toEqual(STALE);
 		expect(refusal(() => service.open(f.device.peer, disconnecting(accountId)))).toEqual(STALE);
 		expect(purge.steps).toEqual([`run ${accountId}`]);
+	});
+
+	it("deletes at once when the channel fails after its commit", async () => {
+		const f = await setup();
+		const { disconnect, purge } = channel(f);
+		const service = f.create({
+			disconnect: () => ({
+				...disconnect,
+				write(work) {
+					disconnect.write(work);
+					throw new ChannelError("GMAIL_FAILED");
+				},
+			}),
+		});
+		const accountId = f.createAccount();
+		const { id, accept } = approval(f, service, disconnecting(accountId));
+		expect(await accept()).toEqual({ kind: "admin.v1", id });
+		await expect.poll(() => purge.steps).toEqual([`run ${accountId}`, `gone ${accountId}`]);
 	});
 
 	it("tries a deletion again after ever longer pauses, and records once that it failed", async () => {
