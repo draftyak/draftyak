@@ -21,6 +21,7 @@ import { MasterKey } from "../../src/kernel/master-key.ts";
 import { HUB_NAMESPACES, migrateHubSchemas } from "../../src/kernel/namespaces.ts";
 import type { NativeGmailSendReceiptData } from "../../src/outbox/gmail-receipt.ts";
 import type { NativeProposalRecord } from "../../src/outbox/propose.ts";
+import type { NativeSlackSendReceiptData } from "../../src/outbox/slack-receipt.ts";
 import { SendTicketStorage } from "../../src/outbox/ticket-storage.ts";
 import { type NativeGmailSendCompletion, SendTicketLedger } from "../../src/outbox/tickets.ts";
 import { encodeBackupArtifactHeader } from "../../src/recovery/backup-artifact.ts";
@@ -71,6 +72,10 @@ export const SENT_GMAIL_RECEIPT: NativeGmailSendReceiptData = {
 	messageIdHeader: "<archive@example.test>",
 	bytesRead: 512,
 };
+const SENT_SLACK_RECEIPT: NativeSlackSendReceiptData = {
+	channelId: "C0ARCHIVED",
+	ts: "1760000001.000100",
+};
 const digest = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
 export interface AuthorityArchiveOptions {
@@ -117,6 +122,7 @@ export interface AuthorityImageState {
 	approvalChallenges: readonly Record<string, unknown>[];
 	sendAttempts: readonly Record<string, unknown>[];
 	gmailReceipts: readonly Record<string, unknown>[];
+	slackReceipts: readonly Record<string, unknown>[];
 	credentials: readonly Record<string, unknown>[];
 }
 
@@ -509,7 +515,11 @@ function seedSendAttempts(
 			});
 			let row = tickets.find(tx, "ticket_id", ticket.id);
 			if (!row) throw new Error("Original archived attempt was not produced");
-			for (const next of paths[state]) row = tickets.transition(tx, row, next);
+			for (const next of paths[state])
+				row =
+					next === "SENT"
+						? tickets.completeSlackSendInTransaction(tx, row, SENT_SLACK_RECEIPT)
+						: tickets.transition(tx, row, next);
 		}
 		if (!sentGmailReceipt) return;
 		const gmail = vault.createInTransaction(
