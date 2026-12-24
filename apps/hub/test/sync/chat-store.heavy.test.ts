@@ -596,12 +596,15 @@ describe("native chat storage", () => {
 					),
 				).toThrow(NativeChatError);
 			});
-			store.write((sql) =>
-				sql.run("UPDATE main.chatcontent_channels SET metadata_json='{}' WHERE channel_id=?", [
-					CHANNEL,
-				]),
-			);
-			expect(() => place()).toThrow(NativeChatError);
+			for (const damaged of ["{}", JSON.stringify({ ...channel, channelId: "C_DYTEST_OTHER" })]) {
+				store.write((sql) =>
+					sql.run("UPDATE main.chatcontent_channels SET metadata_json=? WHERE channel_id=?", [
+						damaged,
+						CHANNEL,
+					]),
+				);
+				expect(() => place()).toThrow(NativeChatError);
+			}
 			chat.retire();
 			expect(() => place()).toThrow(NativeChatError);
 		});
