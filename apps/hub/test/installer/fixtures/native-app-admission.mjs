@@ -3,7 +3,7 @@ import "reflect-metadata";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash, createPublicKey, generateKeyPairSync, randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { connect } from "node:tls";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,8 @@ import { canonicalize } from "@draftyak/protocol/jcs";
 import { makePairingClaim, pairingEkm, sidecarWindowSecrets } from "@draftyak/protocol/pairing";
 import { exportSpki } from "@draftyak/protocol/sign";
 import {
+	activePluginInstance,
+	Authorizer,
 	DevicePairingAuthority,
 	MasterKey,
 	NativeDeviceTls,
@@ -28,6 +30,7 @@ import {
 	nativeAppAdmissionReviewInputs,
 	openNativeAppAdmission,
 } from "../../../src/installer/native-app-admission.ts";
+import { openNativePluginActivations } from "../../../src/plugins/activation/native.ts";
 import {
 	assertNativePluginInstallerCatalogueCurrent,
 	nativePluginInstallerCatalogue,
@@ -43,7 +46,7 @@ const modes = new Set([
 	"preloaded", "missing-flag", "duplicate-flag", "node-options", "node-path",
 	"during-capture", "drain-retry", "unconfigured",
 	"recovery-starts", "recovery-held", "recovery-retry",
-	"candidate-installer",
+	"candidate-installer", "plugin-activation",
 ]);
 const profile = process.argv[3];
 const install = path.dirname(fileURLToPath(import.meta.url));
@@ -145,9 +148,11 @@ async function bootstrap(session, key) {
 			await session.devices.bootstrap(paired.deviceId, "738294");
 		} finally { claim.fill(0); reveal.fill(0); }
 	} finally { secret.fill(0); nonce.fill(0); ekm.fill(0); }
+	assert.equal(session.devices.currentState().bootstrapDone, true);
+	// The approvals of this mode come from the device that is still connected.
+	if (mode === "plugin-activation") return peer;
 	socket.destroy(); socket = undefined;
 	await tls.close(); tls = undefined;
-	assert.equal(session.devices.currentState().bootstrapDone, true);
 }
 async function open(folder, bundles) {
 	mkdirSync(folder, { mode: 0o700 });
@@ -212,6 +217,66 @@ async function candidateInstaller(session, admission) {
 	await session.close();
 	await refuses(() => nativeAppAdmissionReviewInputs(admission, session));
 	await refuses(() => nativeAppAdmissionCandidateArchive(admission, session, candidate.id, candidate.package.version));
+}
+async function pluginActivation(session, peer) {
+	const id = "channel-gmail";
+	const unavailable = "Native plugin activation unavailable.";
+	const approved = new Map();
+	const approvals = {
+		consume(context) {
+			const facts = approved.get(context);
+			assert.equal(approved.delete(context), true);
+			return facts;
+		},
+	};
+	const host = { request: () => Promise.reject(new Error("DYTEST no plugin runs here")) };
+	const authorizer = new Authorizer(session.devices);
+	const active = () => session.store.read((sql) => activePluginInstance(sql, id));
+	step = 1;
+	const off = [];
+	const plugins = await openNativePluginActivations(session, { host, approvals, switchedOff: (told) => off.push(told) });
+	const approve = async (version, kind) => {
+		const candidate = await plugins.stage(id, version);
+		const review = await plugins.open(peer, { kind, ids: [candidate.registryId, candidate.versionId] });
+		await plugins.prepare(peer, review.id);
+		const device = session.store.read((sql) => authorizer.requirePeerKind(sql, peer, kind));
+		const context = Object.freeze({});
+		approved.set(context, {
+			statement: { hub: session.identity.hid, epoch: device.epoch, device: device.deviceId, op: review.id, kind, digest: review.digest },
+			peer, operationVersion: review.subject.to.registryGeneration,
+			owner: device.userId, epoch: device.epoch, deviceId: device.deviceId, approvalKey: device.approvalKey,
+		});
+		plugins.write((scope) => plugins.apply(scope, context));
+		return review.subject;
+	};
+	step = 2;
+	await refuses(() => plugins.stage(id, "98.2.3"), unavailable);
+	const { to: installed } = await approve("1.2.3", "plugin.install");
+	assert.equal(installed.appVersion === "9.8.7" && installed.version === "1.2.3" && installed.surfaceDigest === "a".repeat(64), true);
+	const instance = active();
+	assert.equal(instance?.generation, 1);
+	step = 3;
+	const { from, to } = await approve("99.2.3", "plugin.upgrade");
+	assert.equal(from.version === "1.2.3" && to.version === "99.2.3" && to.surfaceDigest === "b".repeat(64), true);
+	assert.equal(active()?.generation === 2 && active().pluginInstanceId === instance.pluginInstanceId, true);
+	step = 4;
+	const file = path.join((await session.plugins()).get(id).installed.bundle.directory, "index.mjs");
+	const original = readFileSync(file);
+	chmodSync(file, 0o600);
+	appendFileSync(file, "// DYTEST changed");
+	await refuses(() => plugins.start(id), unavailable);
+	step = 5;
+	writeFileSync(file, original);
+	chmodSync(file, 0o400);
+	const activation = await plugins.start(id);
+	assert.equal(activation.generation === "2" && !activation.revoked, true);
+	step = 6;
+	assert.equal(off.length, 0);
+	plugins.write((scope) => plugins.disable(scope, id, 2));
+	assert.equal(activation.revoked && active() === undefined, true);
+	assert.deepEqual(off, [{ pluginId: id, pluginInstanceId: instance.pluginInstanceId, state: "disabled" }]);
+	await refuses(() => plugins.start(id), unavailable);
+	assert.equal(globalThis[Symbol.for("draftyak.test.installer.executed")] === true, false);
 }
 async function combinedLifetime(session, key, admission) {
  const io = control.recovery;
@@ -315,7 +380,7 @@ async function main() {
 		id: b.id, package: b.package,
 	})));
 	const { session, key } = current;
-	await bootstrap(session, key);
+	const peer = await bootstrap(session, key);
 	assert.equal(loadExtensionConfig(path.join(profile, "data")).modules.length, 0);
 	assert.equal(session.store.read((db) => db.all(
 		"SELECT name FROM main.sqlite_schema WHERE type='table' AND name LIKE '_migrations_%'",
@@ -383,6 +448,10 @@ async function main() {
 	}
 	if (mode === "candidate-installer") {
 		await candidateInstaller(session, admission);
+		return;
+	}
+	if (mode === "plugin-activation") {
+		await pluginActivation(session, peer);
 		return;
 	}
 	if (mode === "positive") {
