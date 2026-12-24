@@ -4,12 +4,14 @@ import { CONFIRMATION_PRESETS, type DeviceCapability } from "@draftyak/protocol/
 import { type Mock, vi } from "vitest";
 import { NativeAccounts } from "../../../src/accounts/records.ts";
 import { CAPABILITY_BITS } from "../../../src/authz/decide.ts";
-import type { NativeDevicePeer } from "../../../src/authz/native-peer.ts";
 import { GMAIL_CONNECTION_MIGRATIONS } from "../../../src/channels/gmail/connection/account-clients.ts";
 import type { GmailInstallation } from "../../../src/channels/gmail/connection/flow-accounts.ts";
 import type { GmailFlowStatus } from "../../../src/channels/gmail/connection/flow-values.ts";
 import { GMAIL_CREDENTIAL_MIGRATIONS } from "../../../src/channels/gmail/connection/google-credentials.ts";
-import type { TokenAnswer } from "../../../src/channels/gmail/connection/google-oauth.ts";
+import type {
+	GmailFlowClient,
+	TokenAnswer,
+} from "../../../src/channels/gmail/connection/google-oauth.ts";
 import type {
 	CodeExchange,
 	GoogleSignInRequests,
@@ -92,10 +94,10 @@ export interface SignInFixture {
 	/** Another service over the same database, as after a restart or with other parts. */
 	open(changes?: Partial<GmailSignInOptions>): GmailSignIn;
 	/** Binds the client, asks for the address, and returns the state Google would send back. */
-	toGoogle(flowId: string, peer?: NativeDevicePeer): string;
+	toGoogle(flowId: string, client?: GmailFlowClient): string;
 	relay(flowId: string, state: string, code?: string): GmailFlowStatus;
 	/** Plays a flow from its start to Google's answer and returns how it stands then. */
-	signInAs(input?: Input): Promise<GmailFlowStatus>;
+	signInAs(input?: Input, client?: GmailFlowClient): Promise<GmailFlowStatus>;
 	now(): GmailFlowStatus;
 	review(): GmailConnectReview;
 	/** A one-use stand-in for the owner's accepted PIN approval of the review. */
@@ -194,18 +196,18 @@ export async function signInFixture(): Promise<SignInFixture> {
 		installed,
 		signIn: open(),
 		open,
-		toGoogle(flowId: string, peer = device.peer): string {
+		toGoogle(flowId: string, client: GmailFlowClient = CLIENT): string {
 			const { signIn } = fixture;
-			signIn.bindClient(peer, { flowId, client: CLIENT, redirectUri: REDIRECT });
-			const { authorizationUrl } = signIn.authorize(peer, { flowId });
+			signIn.bindClient(device.peer, { flowId, client, redirectUri: REDIRECT });
+			const { authorizationUrl } = signIn.authorize(device.peer, { flowId });
 			return new URL(authorizationUrl).searchParams.get("state") as string;
 		},
 		relay(flowId: string, state: string, code = CODE): GmailFlowStatus {
 			return fixture.signIn.relay(device.peer, { flowId, state, code, redirectUri: REDIRECT });
 		},
-		async signInAs(input: Input = NEW_ACCOUNT): Promise<GmailFlowStatus> {
+		async signInAs(input: Input = NEW_ACCOUNT, client?: GmailFlowClient): Promise<GmailFlowStatus> {
 			const { id } = fixture.signIn.start(device.peer, input);
-			fixture.relay(id, fixture.toGoogle(id));
+			fixture.relay(id, fixture.toGoogle(id, client));
 			await settle();
 			return fixture.now();
 		},

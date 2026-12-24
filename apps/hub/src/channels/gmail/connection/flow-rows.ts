@@ -36,8 +36,11 @@ export function latestFlow(sql: SqlReader, userId: string, deviceId: string): Fl
 	);
 }
 
-export function flowPhase(sql: SqlReader, flowId: string): FlowRow["phase"] | undefined {
-	return sql.get<Pick<FlowRow, "phase">>(`SELECT phase FROM ${TABLE} WHERE id=?`, [flowId])?.phase;
+export function flowOutcome(
+	sql: SqlReader,
+	flowId: string,
+): Pick<FlowRow, "phase" | "cleanup"> | undefined {
+	return sql.get(`SELECT phase,cleanup FROM ${TABLE} WHERE id=?`, [flowId]);
 }
 
 /** Adds a live flow in place of the same device's earlier one. Generations never repeat. */
@@ -84,12 +87,17 @@ export function moveFlow(
 	);
 }
 
-export function connectFlow(sql: SqlTransaction, flowId: string, generation: number): boolean {
+export function connectFlow(
+	sql: SqlTransaction,
+	flowId: string,
+	generation: number,
+	cleanup: "none" | "unconfirmed",
+): boolean {
 	return (
 		sql.run(
-			`UPDATE ${TABLE} SET live=NULL,phase='connected'
+			`UPDATE ${TABLE} SET live=NULL,phase='connected',cleanup=?
 			 WHERE id=? AND generation=? AND live=1 AND phase='review'`,
-			[flowId, generation],
+			[cleanup, flowId, generation],
 		).changes === 1
 	);
 }

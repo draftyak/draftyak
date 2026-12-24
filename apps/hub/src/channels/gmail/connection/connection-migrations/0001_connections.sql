@@ -19,7 +19,7 @@ CREATE TABLE gmail_connection_flows (
  expires_at INTEGER NOT NULL CHECK(expires_at>created_at AND expires_at<=9007199254740991),
  CHECK((live IS NULL)=(phase IN ('connected','failed'))),
  CHECK((reason IS NULL)=(phase<>'failed')),
- CHECK(cleanup='none' OR phase='failed')
+ CHECK(cleanup='none' OR phase='failed' OR (phase='connected' AND cleanup='unconfirmed'))
 ) STRICT;
 -- The OAuth client each connected mailbox signed in with. Its secret is sealed in credentials.
 CREATE TABLE gmail_account_clients (

@@ -53,8 +53,9 @@ export const GMAIL_FLOW_REASONS = [
 export type GmailFlowReason = (typeof GMAIL_FLOW_REASONS)[number];
 
 /**
- * What became of a permission Google gave a flow that then failed. `none`: Google gave none.
- * `kept`: revoking would also end a connection in use. `unconfirmed`: it may still exist at Google.
+ * What became of a permission from Google: the one a failed flow was given, or the one of the
+ * client that a connected flow replaced. `none`: there is none. `kept`: the mailbox that signed in
+ * is connected here and works with it. `unconfirmed`: it may still exist at Google.
  */
 export const GMAIL_FLOW_CLEANUPS = ["none", "pending", "revoked", "unconfirmed", "kept"] as const;
 export type GmailFlowCleanup = (typeof GMAIL_FLOW_CLEANUPS)[number];
