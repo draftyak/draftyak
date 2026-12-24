@@ -86,6 +86,7 @@ const compiledSessionModes = [
 	"missing-gmail-receipts",
 	"missing-accounts",
 	"missing-pluginregistry",
+	"missing-pluginactivation",
 	"missing-outbox",
 	"missing-challenges",
 	"missing-verifier",
@@ -96,7 +97,7 @@ const compiledSessionModes = [
 	"missing-backupchallenges",
 ] as const;
 it.each(compiledSessionModes)(
-	"opens and reopens a compiled session using all eighteen staged schemas (%s)",
+	"opens and reopens a compiled session using all nineteen staged schemas (%s)",
 	(mode) => {
 		const hub = path.resolve(import.meta.dirname, "../.."),
 			workspace = path.resolve(hub, "../..");
@@ -156,6 +157,10 @@ it.each(compiledSessionModes)(
 				[
 					"plugins/registry/migrations/0002_candidates.sql",
 					"plugins/registry/migrations/0002_candidates.sql",
+				],
+				[
+					"plugins/activation/migrations/0001_instances.sql",
+					"plugins/activation/migrations/0001_instances.sql",
 				],
 				[
 					"outbox/propose-migrations/0001_proposals.sql",
@@ -223,9 +228,9 @@ it.each(compiledSessionModes)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 18,
-				businessTables: 31,
-				bookkeepingTables: 36,
+				schemas: 19,
+				businessTables: 32,
+				bookkeepingTables: 38,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,
 				refused: mode === "positive" ? null : "STORE_UNAVAILABLE",

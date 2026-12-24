@@ -146,6 +146,7 @@ function snapshot(source: HubStore) {
 		users: sql.all("SELECT * FROM users ORDER BY id"),
 		registryIdentities: sql.all("SELECT * FROM plugin_registry_identities ORDER BY id"),
 		candidates: sql.all("SELECT * FROM plugin_candidates ORDER BY id"),
+		instances: sql.all("SELECT * FROM plugin_instances ORDER BY id"),
 		head: sql.get("SELECT * FROM audit_meta"),
 		events: sql.all("SELECT * FROM audit_events ORDER BY seq"),
 		sequences: sql.all("SELECT name,CAST(seq AS TEXT) AS seq FROM sqlite_sequence ORDER BY rowid"),
@@ -164,6 +165,18 @@ function seedDeviceCycle(source: HubStore): readonly string[] {
 		put("plugin_versions", [version, "DYTEST-copy", "1.0.0", "{}", 1000]);
 		put("plugin_registry_identities", [registry, "DYTEST-copy", user, 3]);
 		put("plugin_candidates", [newId(), registry, version, 0, null, null, 1000]);
+		put("plugin_generations", [registry, "DYTEST-copy", version, user, 3, 1, "staged"]);
+		put("plugin_instances", [
+			newId(),
+			"channel-gmail",
+			registry,
+			version,
+			3,
+			1,
+			...["a", "b", "c"].map((digit) => digit.repeat(64)),
+			newId(),
+			1000,
+		]);
 		for (let epoch = 1; epoch <= 3; epoch++)
 			sql.run("UPDATE device_authority SET epoch=? WHERE singleton=1", [epoch]);
 		sql.run("UPDATE device_authority SET bootstrap_done=1,owner_user_id=? WHERE singleton=1", [
@@ -195,6 +208,7 @@ it("copies epoch above one and a real FK cycle before installing all canonical g
 	const ids = seedDeviceCycle(source);
 	const { expected, restored, actual } = roundTrip(source, template);
 	expect(actual.devices).toHaveLength(2);
+	expect(actual.instances).toHaveLength(1);
 	for (const id of ids)
 		expect(expected.devices).toContainEqual(expect.objectContaining({ confirmed_by: id }));
 	restored.read((sql) => audit.verify(sql));
@@ -203,6 +217,7 @@ it("copies epoch above one and a real FK cycle before installing all canonical g
 		["UPDATE device_authority SET epoch=5", "forward"],
 		["UPDATE audit_events SET action='backup.changed'", "append only"],
 		["DELETE FROM audit_events", "append only"],
+		["UPDATE plugin_instances SET activated_at=2000", "only move forward"],
 	] as const)
 		expect(() => restored.write((sql) => sql.run(statement))).toThrow(message);
 	append(restored, "backup.restored");

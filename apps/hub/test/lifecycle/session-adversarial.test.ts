@@ -295,6 +295,7 @@ describe("first run", () => {
 				["tickets"],
 				["accounts"],
 				["pluginregistry"],
+				["pluginactivation"],
 				["outbox"],
 				["challenges"],
 				["verifier"],
