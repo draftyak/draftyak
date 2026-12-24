@@ -13,6 +13,7 @@ const actions = [
 	"outbox.approved",
 	"outbox.missed",
 	"outbox.claimed",
+	"outbox.voided",
 ] as const;
 const fixtures: {
 	fixture: RevisionFixture;

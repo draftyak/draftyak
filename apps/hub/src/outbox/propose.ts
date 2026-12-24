@@ -40,6 +40,7 @@ import {
 } from "../store/store.ts";
 import { ProposalError, refuseProposal as refused } from "./propose-errors.ts";
 import { consumeVerifiedSendApproval, spendSealedApprovals } from "./verifier.ts";
+import { ApprovalRows } from "./verifier-rows.ts";
 import type {
 	SendApplyResult,
 	SendClaim,
@@ -153,11 +154,37 @@ const terminal = new Set<OutboxState>([
 	"SUPERSEDED",
 	"EXPIRED",
 ]);
-/** Where an approved item can go from here. */
+/** Why an open item may be stopped from outside. Every other reason has a path of its own. */
+export const NATIVE_OUTBOX_VOID_REASONS = [
+	"new_reply",
+	"channel_changed",
+	"approver_revoked",
+	"credential_lost",
+	"plugin_quarantined",
+	"policy",
+] as const;
+Object.freeze(NATIVE_OUTBOX_VOID_REASONS);
+export type NativeOutboxVoidReason = (typeof NATIVE_OUTBOX_VOID_REASONS)[number];
+interface Move {
+	readonly from: readonly OutboxState[];
+	readonly state: OutboxState;
+	readonly reasons: readonly (StateReason | null)[];
+}
+/** Where a stored item can go, from which states and with which reason. */
 const moves = {
-	"outbox.missed": { state: "NEEDS_REAPPROVAL", stateReason: "missed" },
-	"outbox.claimed": { state: "SENDING", stateReason: null },
-} as const;
+	"outbox.superseded": { from: ["PENDING_APPROVAL"], state: "SUPERSEDED", reasons: [null] },
+	"outbox.missed": {
+		from: ["APPROVED", "SCHEDULED"],
+		state: "NEEDS_REAPPROVAL",
+		reasons: ["missed"],
+	},
+	"outbox.voided": {
+		from: ["PENDING_APPROVAL", "APPROVED", "SCHEDULED", "RETRY_WAIT"],
+		state: "NEEDS_REAPPROVAL",
+		reasons: NATIVE_OUTBOX_VOID_REASONS,
+	},
+	"outbox.claimed": { from: ["APPROVED", "SCHEDULED"], state: "SENDING", reasons: [null] },
+} as const satisfies Record<string, Move>;
 const owners = new WeakMap<object, HubStore>();
 const apply = Reflect.apply;
 const accountGet = NativeAccounts.prototype.getInTransaction;
@@ -170,6 +197,7 @@ const revision = Object.freeze({
 	currentInTransaction: NativeDraftRevisions.prototype.currentInTransaction,
 	appendInTransaction: NativeDraftRevisions.prototype.appendInTransaction,
 	auditOutboxInTransaction: NativeDraftRevisions.prototype.auditOutboxInTransaction,
+	settleConsumedInTransaction: NativeDraftRevisions.prototype.settleConsumedInTransaction,
 });
 const freeze = Object.freeze({
 	freezeInTransaction: NativeDraftFreeze.prototype.freezeInTransaction,
@@ -196,6 +224,7 @@ const workWrite = WorkDatabase.prototype.write;
 const workSql = WorkDatabase.prototype.sql;
 const workAbort = WorkDatabase.prototype.abort;
 const appendEvent = EventLog.prototype.append;
+const endApprovals = ApprovalRows.prototype.end;
 const ROW = `SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))=26 THEN id ELSE NULL END AS id,
  CASE WHEN typeof(user_id)='text' AND length(CAST(user_id AS BLOB))=26 THEN user_id ELSE NULL END AS user_id,
  CASE WHEN typeof(account_id)='text' AND length(CAST(account_id AS BLOB))=26 THEN account_id ELSE NULL END AS account_id,
@@ -408,6 +437,13 @@ export class NativeOutboxProposals {
 	readonly #database: WorkDatabase;
 	readonly #events: EventLog;
 	readonly #accounts: NativeAccounts;
+	/** All that the target can do to approvals: end them. It never reads, adds or spends one here. */
+	readonly #endApprovals: (
+		tx: SqlTransaction,
+		outboxId: string,
+		at: number,
+		reason: StateReason,
+	) => void;
 	readonly #owner: object;
 	readonly #settings: Required<NativeOutboxSettings>;
 	readonly #providers: NativeProposalProviders;
@@ -499,6 +535,8 @@ export class NativeOutboxProposals {
 		this.#database = new WorkDatabase(store);
 		this.#events = new EventLog(this.#database, () => this.#now());
 		this.#accounts = new NativeAccounts(this.#database, this.#events, audit, () => this.#now());
+		const approvals = new ApprovalRows(store, audit, masterKey);
+		this.#endApprovals = (...ending) => endApprovals.apply(approvals, ending);
 		owners.set(this, store);
 	}
 	assertActive(): void {
@@ -553,7 +591,7 @@ export class NativeOutboxProposals {
 		)
 			refused();
 		const latest = tx.get<{ seq: number }>(
-			"SELECT seq FROM main.audit_events WHERE refs=? AND action IN ('outbox.proposed','outbox.superseded','outbox.approved','outbox.missed','outbox.restored','outbox.expired','outbox.claimed') ORDER BY seq DESC LIMIT 1",
+			"SELECT seq FROM main.audit_events WHERE refs=? AND action IN ('outbox.proposed','outbox.superseded','outbox.approved','outbox.missed','outbox.restored','outbox.expired','outbox.claimed','outbox.voided') ORDER BY seq DESC LIMIT 1",
 			[canonicalize({ outbox: value.id })],
 		);
 		if (latest?.seq !== row.audit_seq) refused();
@@ -848,21 +886,22 @@ export class NativeOutboxProposals {
 	#save(
 		scope: WorkScope,
 		raw: NativeProposalRecord,
-		action: "outbox.proposed" | "outbox.superseded" | "outbox.approved" | keyof typeof moves,
+		action: "outbox.proposed" | "outbox.approved" | keyof typeof moves,
 		insert = false,
 		expected?: Loaded,
 	): Loaded {
 		const tx = workSql.call(this.#database, scope),
 			value = record(raw),
 			payload = canonicalize(value),
-			move = action === "outbox.missed" || action === "outbox.claimed" ? moves[action] : undefined;
+			move: Move | undefined =
+				action === "outbox.proposed" || action === "outbox.approved" ? undefined : moves[action];
 		if (move) {
 			if (
 				insert ||
 				!expected ||
-				!["APPROVED", "SCHEDULED"].includes(expected.record.state) ||
+				!move.from.includes(expected.record.state) ||
 				value.state !== move.state ||
-				value.stateReason !== move.stateReason ||
+				!move.reasons.includes(value.stateReason) ||
 				value.updatedAt < expected.record.updatedAt ||
 				canonicalize({
 					...value,
@@ -1021,6 +1060,52 @@ export class NativeOutboxProposals {
 			return rows.length;
 		});
 	}
+	/** Ends an item that may no longer go out, with its unused approvals and its draft lock. */
+	#end(
+		scope: WorkScope,
+		loaded: Loaded,
+		action: "outbox.superseded" | "outbox.missed" | "outbox.voided",
+		reason: StateReason,
+		now: number,
+	): void {
+		const tx = workSql.call(this.#database, scope),
+			item = loaded.record,
+			at = Math.max(now, item.updatedAt);
+		this.#endApprovals(tx, item.id, at, reason);
+		// The claim has used up the lock of a waiting retry, so the draft returns as after a failed send.
+		if (item.state === "RETRY_WAIT")
+			revision.settleConsumedInTransaction.call(this.#revisions, tx, {
+				...item.binding,
+				expectedRev: item.rev,
+				lockId: item.lockId,
+				outboxId: item.id,
+				outcome: "returned",
+			});
+		else freeze.releaseInTransaction.call(this.#freeze, tx, item.binding, item.id);
+		this.#save(
+			scope,
+			{
+				...item,
+				state: moves[action].state,
+				stateReason: action === "outbox.superseded" ? null : reason,
+				updatedAt: at,
+			},
+			action,
+			false,
+			loaded,
+		);
+	}
+	/** Stops one open item in the caller's write. One that is under way or finished stays as it is. */
+	voidItem(tx: SqlTransaction, scope: WorkScope, outboxId: string, reason: StateReason): boolean {
+		return this.#mutate(scope, (actualTx) => {
+			if (actualTx !== tx) refused();
+			const loaded = this.#load(tx, outboxId) ?? refused(),
+				open: readonly OutboxState[] = moves["outbox.voided"].from;
+			if (!open.includes(loaded.record.state)) return false;
+			this.#end(scope, loaded, "outbox.voided", reason, this.#now());
+			return true;
+		});
+	}
 	#supersede(scope: WorkScope, draftId: string): void {
 		const tx = workSql.call(this.#database, scope),
 			rows = tx.all<{ id: string }>(
@@ -1029,13 +1114,9 @@ export class NativeOutboxProposals {
 			);
 		if (rows.length > 100) refused();
 		for (const row of rows) {
-			const old = this.#load(tx, row.id)?.record ?? refused();
-			freeze.releaseInTransaction.call(this.#freeze, tx, old.binding, old.id);
-			this.#save(
-				scope,
-				{ ...old, state: "SUPERSEDED", updatedAt: Math.max(this.#now(), old.updatedAt) },
-				"outbox.superseded",
-			);
+			const old = this.#load(tx, row.id) ?? refused();
+			// No void reason says "replaced". One open proposal for each draft is the hub's own policy.
+			this.#end(scope, old, "outbox.superseded", "policy", this.#now());
 		}
 	}
 	#account(
@@ -1507,19 +1588,7 @@ export class NativeOutboxProposals {
 					const at = this.#now();
 					this.#reader(tx);
 					if (at <= item.deliverBy) return false;
-					freeze.releaseInTransaction.call(this.#freeze, tx, item.binding, item.id);
-					this.#save(
-						scope,
-						{
-							...item,
-							state: "NEEDS_REAPPROVAL",
-							stateReason: "missed",
-							updatedAt: Math.max(at, item.updatedAt),
-						},
-						"outbox.missed",
-						false,
-						loaded,
-					);
+					this.#end(scope, loaded, "outbox.missed", "missed", at);
 					return true;
 				}),
 			) as boolean;
@@ -1549,6 +1618,7 @@ const original = Object.freeze({
 	apply: NativeOutboxProposals.prototype.apply,
 	claim: NativeOutboxProposals.prototype.claim,
 	assertClaimed: NativeOutboxProposals.prototype.assertClaimed,
+	voidItem: NativeOutboxProposals.prototype.voidItem,
 	expireMissed: NativeOutboxProposals.prototype.expireMissed,
 	resetForRestoreInTransaction: NativeOutboxProposals.prototype.resetForRestoreInTransaction,
 	expirePendingForRestoreInTransaction:
@@ -1629,6 +1699,16 @@ export function assertNativeOutboxClaimed(
 	spent: readonly StoredSendApproval[],
 ): void {
 	original.assertClaimed.call(actual(target), scope, facts, spent);
+}
+/** Tightens one item in the caller's write; the target accepts only the void reasons. */
+export function voidNativeOutboxTarget(
+	target: unknown,
+	tx: SqlTransaction,
+	scope: WorkScope,
+	outboxId: string,
+	reason: StateReason,
+): boolean {
+	return original.voidItem.call(actual(target), tx, scope, outboxId, reason);
 }
 /** Tightens one native target; the identifier conveys no approval or clock authority. */
 export function expireNativeOutboxMissed(target: unknown, outboxId: string): boolean {

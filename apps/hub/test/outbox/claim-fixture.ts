@@ -72,6 +72,19 @@ export function tamper(f: Fixture, table: "approvals" | "audit_events", change: 
 		db.close();
 	}
 }
+/** Makes one statement fail while the work runs, by a trigger from another connection. */
+export function withFault(f: Fixture, statement: string, work: () => void): void {
+	const db = openEncrypted({ filename: f.native.filename, nativeBinding }, f.native.key);
+	try {
+		db.exec(
+			`CREATE TRIGGER main.dytest_fault BEFORE ${statement} BEGIN SELECT RAISE(ABORT,'DYTEST fault'); END`,
+		);
+		work();
+	} finally {
+		db.exec("DROP TRIGGER IF EXISTS main.dytest_fault");
+		db.close();
+	}
+}
 export function setWall(f: Fixture, wall: number): void {
 	f.time.mono += Math.abs(wall - f.time.wall);
 	f.time.wall = wall;

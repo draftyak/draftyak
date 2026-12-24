@@ -10,6 +10,7 @@ import {
 	type NativeRevision,
 } from "../../src/drafts/revisions.ts";
 import { EVENT_MIGRATIONS, EventLog } from "../../src/events/log.ts";
+import { CHALLENGE_MIGRATIONS } from "../../src/identity/challenges.ts";
 import { WorkDatabase } from "../../src/jobs/database.ts";
 import { JOB_MIGRATIONS } from "../../src/jobs/queue.ts";
 import type { TimerClock } from "../../src/kernel/clock.ts";
@@ -22,6 +23,7 @@ import {
 	type NativeProposalProviders,
 	OUTBOX_MIGRATIONS,
 } from "../../src/outbox/propose.ts";
+import { APPROVAL_MIGRATIONS } from "../../src/outbox/verifier.ts";
 import type { SendTargetRecord } from "../../src/outbox/verifier-types.ts";
 import * as native from "../authz/native-fixture.ts";
 
@@ -85,6 +87,8 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 		revisions: path.resolve(import.meta.dirname, "../../src/drafts/migrations"),
 		outbox: OUTBOX_MIGRATIONS,
 		accounts: path.resolve(import.meta.dirname, "../../src/accounts/migrations"),
+		challenges: CHALLENGE_MIGRATIONS,
+		verifier: APPROVAL_MIGRATIONS,
 	};
 	for (const [key, directory] of Object.entries(options.extraMigrations ?? {}))
 		if (Object.hasOwn(migrations, key) && migrations[key] !== directory)
