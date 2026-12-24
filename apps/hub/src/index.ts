@@ -298,14 +298,19 @@ export type {
 } from "./outbox/verifier-types.ts";
 export {
 	type AiCandidateRequest,
+	type AiMetadataVerifierInput,
+	type AiProfileRegistration,
 	type AiProfileRegistry,
 	type AiRequestBinding,
 	type AiRequestBindingWithoutNetwork,
+	type AiVerifierInput,
 	aiRequestEndpoint,
 	beginMessagesMetadataCall,
+	builtinRegistrations,
 	captureAiRequestInputs,
 	captureResponsesMetadataInputs,
 	closeMessagesMetadataCall,
+	createAiProfileRegistry,
 	createBuiltinAiProfileRegistry,
 	type MessagesMetadataBindingWithoutNetwork,
 	type MessagesMetadataCall,
@@ -344,6 +349,11 @@ export {
 	type ProviderNativeCurrentnessFence,
 	type ProviderStreamSink,
 } from "./plugins/broker/provider-http.ts";
+export {
+	createProductionProviderBroker,
+	type GuardedProviderBroker,
+	type ProductionProviderBrokerOptions,
+} from "./plugins/broker/provider-production.ts";
 export {
 	BUNDLED_PLUGIN_IDS,
 	type BundledPluginId,
