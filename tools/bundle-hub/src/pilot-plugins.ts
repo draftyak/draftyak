@@ -20,7 +20,10 @@ function outsidePilot(entry: string): boolean {
 	return folder !== "plugins" || !PILOT_PLUGIN_IDS.includes(id) || rest.length === 0;
 }
 
-/** Admit a release payload's plugins/ only as the five complete pilot plugins. */
+/**
+ * Admit a release payload's plugins/ only as the five pilot plugins, each with both metadata files.
+ * A plugin without its code still passes: not every package.json names an entry file to require.
+ */
 export function assertPilotPlugins(
 	files: readonly Pick<FileRecord, "path" | "bytes">[],
 	emptyDirectories: readonly string[] = [],
