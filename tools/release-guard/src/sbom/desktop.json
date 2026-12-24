@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "npm": [
+    "apps/app",
+    "apps/cli",
+    "apps/hub",
+    "apps/web",
+    "plugins/ai-chat-completions",
+    "plugins/ai-messages-api",
+    "plugins/ai-responses-api",
+    "plugins/channel-gmail",
+    "plugins/channel-slack"
+  ],
+  "cargo": { "manifest": "apps/app/src-tauri/Cargo.toml", "features": ["desktop"] }
+}

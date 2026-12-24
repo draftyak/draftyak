@@ -855,6 +855,9 @@ importers:
       '@draftyak/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
     devDependencies:
       '@draftyak/bundle-hub':
         specifier: workspace:*

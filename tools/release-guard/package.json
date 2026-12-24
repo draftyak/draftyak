@@ -4,13 +4,15 @@
   "type": "module",
   "dependencies": {
     "@draftyak/bounded-files": "workspace:*",
-    "@draftyak/protocol": "workspace:*"
+    "@draftyak/protocol": "workspace:*",
+    "yaml": "2.9.1"
   },
   "devDependencies": {
     "@draftyak/bundle-hub": "workspace:*"
   },
   "scripts": {
     "guard:release": "node src/cli.ts",
+    "notices:generate": "node src/notices-cli.ts",
     "build": "tsc -b",
     "typecheck": "tsc -b",
     "test": "vitest run",
