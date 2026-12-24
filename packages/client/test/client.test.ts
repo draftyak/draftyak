@@ -135,8 +135,11 @@ test("uses the four actual methods, paths, query and canonical JSON through the 
 	assert.equal(Object.isFrozen(fixture.client), true);
 	assert.deepEqual(Object.keys(fixture.client).sort(), [
 		"getAccount",
+		"getMessageBody",
 		"getOwnerSettings",
 		"pageAccounts",
+		"pageConversations",
+		"pageMessages",
 		"putOwnerSettings",
 	]);
 });

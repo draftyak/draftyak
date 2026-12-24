@@ -5,6 +5,9 @@ export type {
 	ApiClient,
 	ApiClientErrorCode,
 	ApiClientOptions,
+	ApiConversationPage,
+	ApiMessageBody,
+	ApiMessagePage,
 	ApiOwnerSettings,
 	ApiTransport,
 } from "./client.ts";
