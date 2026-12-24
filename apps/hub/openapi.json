@@ -2026,6 +2026,250 @@
         "required": ["account", "generation"],
         "type": "object"
       },
+      "draftyak.native.GmailFlowCancel": {
+        "additionalProperties": false,
+        "properties": {
+          "flowId": {
+            "description": "A ULID: 26 upper-case Crockford base32 characters.",
+            "maxLength": 26,
+            "minLength": 26,
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+            "type": "string"
+          }
+        },
+        "required": ["flowId"],
+        "type": "object"
+      },
+      "draftyak.native.GmailFlowStart": {
+        "$defs": {
+          "draftyak.entities.AccountMode": {
+            "description": "read_only has no send or organize path.",
+            "enum": ["full", "read_only"],
+            "type": "string"
+          }
+        },
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Connects a new mailbox. Without an alias, the hub picks a free one.",
+            "properties": {
+              "alias": {
+                "description": "An owner-chosen account alias.",
+                "not": {
+                  "pattern": "\\n"
+                },
+                "pattern": "^[a-z0-9][a-z0-9-]{0,31}$(?![\\s\\S])",
+                "type": "string"
+              },
+              "disclosureVersion": {
+                "description": "The version of the disclosure the owner agreed to for it.",
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "historyLimitDays": {
+                "description": "How many days back the first sync reaches.",
+                "maximum": 365,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "mode": {
+                "$ref": "#/components/schemas/draftyak.native.GmailFlowStart/$defs/draftyak.entities.AccountMode"
+              }
+            },
+            "required": ["disclosureVersion", "historyLimitDays", "mode"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Signs an existing account in again.",
+            "properties": {
+              "accountId": {
+                "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                "maxLength": 26,
+                "minLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "type": "string"
+              },
+              "disclosureVersion": {
+                "description": "The version of the disclosure the owner agreed to for it.",
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "mode": {
+                "$ref": "#/components/schemas/draftyak.native.GmailFlowStart/$defs/draftyak.entities.AccountMode"
+              }
+            },
+            "required": ["accountId", "disclosureVersion", "mode"],
+            "type": "object"
+          }
+        ]
+      },
+      "draftyak.native.GmailFlowStatus": {
+        "$defs": {
+          "draftyak.entities.AccountMode": {
+            "description": "read_only has no send or organize path.",
+            "enum": ["full", "read_only"],
+            "type": "string"
+          },
+          "draftyak.entities.EmailAddress": {
+            "description": "An address as the hub normalizes it: a dot-atom local part as given, without spaces, quotes or invisible characters, and a lower-case DNS domain with IDN labels as A-labels.",
+            "maxLength": 254,
+            "not": {
+              "pattern": "\\n"
+            },
+            "pattern": "^[-A-Za-z0-9!#$%&'*+/=?^_`{|}~\\u00a1-\\u00ac\\u00ae-\\u034e\\u0350-\\u05ff\\u0606-\\u061b\\u061d-\\u06dc\\u06de-\\u070e\\u0710-\\u088f\\u0892-\\u08e1\\u08e3-\\u115e\\u1161-\\u167f\\u1681-\\u17b3\\u17b6-\\u180a\\u1810-\\u1fff\\u2010-\\u2027\\u2030-\\u205e\\u2070-\\u27ff\\u2801-\\u2fff\\u3001-\\u3163\\u3165-\\ud7ff\\uf900-\\ufdcf\\ufdf0-\\ufdff\\ufe10-\\ufefe\\uff00-\\uff9f\\uffa1-\\uffef]+(?:[.][-A-Za-z0-9!#$%&'*+/=?^_`{|}~\\u00a1-\\u00ac\\u00ae-\\u034e\\u0350-\\u05ff\\u0606-\\u061b\\u061d-\\u06dc\\u06de-\\u070e\\u0710-\\u088f\\u0892-\\u08e1\\u08e3-\\u115e\\u1161-\\u167f\\u1681-\\u17b3\\u17b6-\\u180a\\u1810-\\u1fff\\u2010-\\u2027\\u2030-\\u205e\\u2070-\\u27ff\\u2801-\\u2fff\\u3001-\\u3163\\u3165-\\ud7ff\\uf900-\\ufdcf\\ufdf0-\\ufdff\\ufe10-\\ufefe\\uff00-\\uff9f\\uffa1-\\uffef]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$(?![\\s\\S])",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "description": "A ULID: 26 upper-case Crockford base32 characters.",
+            "maxLength": 26,
+            "minLength": 26,
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+            "type": "string"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/draftyak.native.GmailFlowStatus/$defs/draftyak.entities.EmailAddress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "alias": {
+            "description": "An owner-chosen account alias.",
+            "not": {
+              "pattern": "\\n"
+            },
+            "pattern": "^[a-z0-9][a-z0-9-]{0,31}$(?![\\s\\S])",
+            "type": "string"
+          },
+          "cleanup": {
+            "description": "What became of a permission Google gave a flow that failed. kept: a connection in use needs it. unconfirmed: it may still exist at Google.",
+            "enum": ["none", "pending", "revoked", "unconfirmed", "kept"],
+            "type": "string"
+          },
+          "clientId": {
+            "anyOf": [
+              {
+                "description": "The OAuth client's ID.",
+                "maxLength": 512,
+                "minLength": 1,
+                "pattern": "^[!-~]+$(?![\\s\\S])",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "description": "An instant as UTC milliseconds since the epoch, a safe integer.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "disclosureVersion": {
+            "description": "The version of the disclosure the owner agreed to for it.",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "expiresAt": {
+            "description": "An instant as UTC milliseconds since the epoch, a safe integer.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "historyLimitDays": {
+            "description": "How many days back the first sync reaches.",
+            "maximum": 365,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "id": {
+            "description": "A ULID: 26 upper-case Crockford base32 characters.",
+            "maxLength": 26,
+            "minLength": 26,
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/draftyak.native.GmailFlowStatus/$defs/draftyak.entities.AccountMode"
+          },
+          "phase": {
+            "enum": [
+              "awaiting-client",
+              "ready",
+              "awaiting-google",
+              "exchanging",
+              "review",
+              "connected",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "expired",
+                  "cancelled",
+                  "denied",
+                  "authorization-refused",
+                  "callback-refused",
+                  "exchange-failed",
+                  "scope-refused",
+                  "profile-refused",
+                  "wrong-mailbox",
+                  "already-connected",
+                  "device-changed",
+                  "account-changed",
+                  "installation-changed",
+                  "store-failed",
+                  "interrupted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reconnect": {
+            "type": "boolean"
+          },
+          "remainingMs": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "accountId",
+          "address",
+          "alias",
+          "cleanup",
+          "clientId",
+          "createdAt",
+          "disclosureVersion",
+          "expiresAt",
+          "historyLimitDays",
+          "id",
+          "mode",
+          "phase",
+          "reason",
+          "reconnect",
+          "remainingMs"
+        ],
+        "type": "object"
+      },
       "draftyak.native.OutboxCancelResult": {
         "$defs": {
           "draftyak.entities.OutboxState": {
@@ -2743,6 +2987,340 @@
           }
         },
         "x-draftyak-capability": "read",
+        "x-draftyak-native-only": true
+      }
+    },
+    "/api/v1/accounts/gmail/flow/cancel": {
+      "post": {
+        "operationId": "cancelGmailFlow",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/draftyak.native.GmailFlowCancel"
+              },
+              "x-draftyak-max-bytes": 1024
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/draftyak.native.GmailFlowStatus"
+                },
+                "x-draftyak-max-bytes": 4096
+              }
+            },
+            "description": "Gmail sign-in flow"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "INVALID_REQUEST"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["INVALID_REQUEST"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["FORBIDDEN"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["NOT_FOUND"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "UNAVAILABLE"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["UNAVAILABLE"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "x-draftyak-capability": "admin",
+        "x-draftyak-native-only": true
+      }
+    },
+    "/api/v1/accounts/gmail/flow/current": {
+      "get": {
+        "operationId": "getGmailFlow",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/draftyak.native.GmailFlowStatus"
+                },
+                "x-draftyak-max-bytes": 4096
+              }
+            },
+            "description": "Gmail sign-in flow"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "INVALID_REQUEST"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["INVALID_REQUEST"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["FORBIDDEN"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["NOT_FOUND"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "UNAVAILABLE"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["UNAVAILABLE"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "x-draftyak-capability": "admin",
+        "x-draftyak-native-only": true
+      }
+    },
+    "/api/v1/accounts/gmail/flow/start": {
+      "post": {
+        "operationId": "startGmailFlow",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/draftyak.native.GmailFlowStart"
+              },
+              "x-draftyak-max-bytes": 1024
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/draftyak.native.GmailFlowStatus"
+                },
+                "x-draftyak-max-bytes": 4096
+              }
+            },
+            "description": "Gmail sign-in flow"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "INVALID_REQUEST"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["INVALID_REQUEST"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["FORBIDDEN"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["NOT_FOUND"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "UNAVAILABLE"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["UNAVAILABLE"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "x-draftyak-capability": "admin",
         "x-draftyak-native-only": true
       }
     },

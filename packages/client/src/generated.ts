@@ -31,6 +31,54 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/accounts/gmail/flow/cancel": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post: operations["cancelGmailFlow"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/accounts/gmail/flow/current": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get: operations["getGmailFlow"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/accounts/gmail/flow/start": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post: operations["startGmailFlow"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/conversations": {
 		parameters: {
 			query?: never;
@@ -647,10 +695,22 @@ export interface components {
 		/** @description A provider's own id, opaque to the hub: visible ASCII, no spaces. */
 		__draftyak_defs_000042: string;
 		/**
+		 * @description read_only has no send or organize path.
+		 * @enum {string}
+		 */
+		__draftyak_defs_000043: "full" | "read_only";
+		/**
+		 * @description read_only has no send or organize path.
+		 * @enum {string}
+		 */
+		__draftyak_defs_000044: "full" | "read_only";
+		/** @description An address as the hub normalizes it: a dot-atom local part as given, without spaces, quotes or invisible characters, and a lower-case DNS domain with IDN labels as A-labels. */
+		__draftyak_defs_000045: string;
+		/**
 		 * @description An outbox item's state. APPROVED, SCHEDULED, SENDING, RETRY_WAIT and UNKNOWN are live: while a draft has a live item, it is locked.
 		 * @enum {string}
 		 */
-		__draftyak_defs_000043:
+		__draftyak_defs_000046:
 			| "PENDING_APPROVAL"
 			| "APPROVED"
 			| "SCHEDULED"
@@ -668,7 +728,7 @@ export interface components {
 		 * @description Why an item needs approval again; the UI labels it from this, as Missed.
 		 * @enum {string}
 		 */
-		__draftyak_defs_000044:
+		__draftyak_defs_000047:
 			| "missed"
 			| "new_reply"
 			| "channel_changed"
@@ -679,7 +739,7 @@ export interface components {
 			| "restored"
 			| "not_found";
 		/** @description A frozen send proposal of a draft revision. contentHash and flagsHash cover its snapshot and the flags the owner saw; notBefore and deliverBy bound when it may send, and requiredApprovals counts the approvals it needs. */
-		__draftyak_defs_000045:
+		__draftyak_defs_000048:
 			| {
 					/** @description A ULID: 26 upper-case Crockford base32 characters. */
 					accountId: string;
@@ -695,7 +755,7 @@ export interface components {
 					/** @description A ULID: 26 upper-case Crockford base32 characters. */
 					id: string;
 					notBefore: number | null;
-					proposedBy: components["schemas"]["__draftyak_defs_000046"];
+					proposedBy: components["schemas"]["__draftyak_defs_000049"];
 					requiredApprovals: number;
 					rev: number;
 					/** @enum {string} */
@@ -731,17 +791,17 @@ export interface components {
 					/** @description A ULID: 26 upper-case Crockford base32 characters. */
 					id: string;
 					notBefore: number | null;
-					proposedBy: components["schemas"]["__draftyak_defs_000046"];
+					proposedBy: components["schemas"]["__draftyak_defs_000049"];
 					requiredApprovals: number;
 					rev: number;
 					/** @constant */
 					state: "NEEDS_REAPPROVAL";
-					stateReason: components["schemas"]["__draftyak_defs_000047"];
+					stateReason: components["schemas"]["__draftyak_defs_000050"];
 					/** @description An instant as UTC milliseconds since the epoch, a safe integer. */
 					updatedAt: number;
 			  };
 		/** @description The owner (a user id) or an agent (a grant or agent token id); an agent can cancel only what it proposed. */
-		__draftyak_defs_000046: {
+		__draftyak_defs_000049: {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			id: string;
 			/** @enum {string} */
@@ -751,7 +811,7 @@ export interface components {
 		 * @description Why an item needs approval again; the UI labels it from this, as Missed.
 		 * @enum {string}
 		 */
-		__draftyak_defs_000047:
+		__draftyak_defs_000050:
 			| "missed"
 			| "new_reply"
 			| "channel_changed"
@@ -762,7 +822,7 @@ export interface components {
 			| "restored"
 			| "not_found";
 		/** @description The hub's mode, its scheduler state and its own Pause sync state, which the hub keeps across restarts. */
-		__draftyak_defs_000048: {
+		__draftyak_defs_000051: {
 			/** @enum {string} */
 			mode: "sidecar" | "service";
 			/** @enum {string} */
@@ -770,7 +830,7 @@ export interface components {
 			syncPaused: boolean;
 		};
 		/** @description A scheduled send as the tray and the Quit dialog show it: no body, subject, statement or credential. */
-		__draftyak_defs_000049: {
+		__draftyak_defs_000052: {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			accountId: string;
 			/** @description An owner-chosen account alias. */
@@ -802,12 +862,12 @@ export interface components {
 						localWallTime: string;
 						/** @description An instant as UTC milliseconds since the epoch, a safe integer. */
 						notBefore: number;
-						zone: components["schemas"]["__draftyak_defs_000050"];
+						zone: components["schemas"]["__draftyak_defs_000053"];
 				  }
 			);
 		};
 		/** @description An IANA time zone name, such as America/Chicago; Temporal checks that it exists. */
-		__draftyak_defs_000050: string;
+		__draftyak_defs_000053: string;
 		/** @description A connected account. alias is the owner's own name for it, never taken from provider data. */
 		"draftyak.entities.Account":
 			| components["schemas"]["__draftyak_defs_000003"]
@@ -883,18 +943,93 @@ export interface components {
 			account: components["schemas"]["__draftyak_defs_000036"];
 			generation: number;
 		};
+		"draftyak.native.GmailFlowCancel": {
+			/** @description A ULID: 26 upper-case Crockford base32 characters. */
+			flowId: string;
+		};
+		"draftyak.native.GmailFlowStart":
+			| {
+					/** @description An owner-chosen account alias. */
+					alias?: string;
+					/** @description The version of the disclosure the owner agreed to for it. */
+					disclosureVersion: number;
+					/** @description How many days back the first sync reaches. */
+					historyLimitDays: number;
+					mode: components["schemas"]["__draftyak_defs_000043"];
+			  }
+			| {
+					/** @description A ULID: 26 upper-case Crockford base32 characters. */
+					accountId: string;
+					/** @description The version of the disclosure the owner agreed to for it. */
+					disclosureVersion: number;
+					mode: components["schemas"]["__draftyak_defs_000043"];
+			  };
+		"draftyak.native.GmailFlowStatus": {
+			/** @description A ULID: 26 upper-case Crockford base32 characters. */
+			accountId: string;
+			address: components["schemas"]["__draftyak_defs_000045"] | null;
+			/** @description An owner-chosen account alias. */
+			alias: string;
+			/**
+			 * @description What became of a permission Google gave a flow that failed. kept: a connection in use needs it. unconfirmed: it may still exist at Google.
+			 * @enum {string}
+			 */
+			cleanup: "none" | "pending" | "revoked" | "unconfirmed" | "kept";
+			clientId: string | null;
+			/** @description An instant as UTC milliseconds since the epoch, a safe integer. */
+			createdAt: number;
+			/** @description The version of the disclosure the owner agreed to for it. */
+			disclosureVersion: number;
+			/** @description An instant as UTC milliseconds since the epoch, a safe integer. */
+			expiresAt: number;
+			/** @description How many days back the first sync reaches. */
+			historyLimitDays: number;
+			/** @description A ULID: 26 upper-case Crockford base32 characters. */
+			id: string;
+			mode: components["schemas"]["__draftyak_defs_000044"];
+			/** @enum {string} */
+			phase:
+				| "awaiting-client"
+				| "ready"
+				| "awaiting-google"
+				| "exchanging"
+				| "review"
+				| "connected"
+				| "failed";
+			reason:
+				| (
+						| "expired"
+						| "cancelled"
+						| "denied"
+						| "authorization-refused"
+						| "callback-refused"
+						| "exchange-failed"
+						| "scope-refused"
+						| "profile-refused"
+						| "wrong-mailbox"
+						| "already-connected"
+						| "device-changed"
+						| "account-changed"
+						| "installation-changed"
+						| "store-failed"
+						| "interrupted"
+				  )
+				| null;
+			reconnect: boolean;
+			remainingMs: number;
+		};
 		"draftyak.native.OutboxCancelResult": {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			outboxId: string;
 			/** @enum {string} */
 			outcome: "cancelled" | "unchanged";
-			state: components["schemas"]["__draftyak_defs_000043"];
-			stateReason: components["schemas"]["__draftyak_defs_000044"] | null;
+			state: components["schemas"]["__draftyak_defs_000046"];
+			stateReason: components["schemas"]["__draftyak_defs_000047"] | null;
 		};
 		"draftyak.native.ScheduledSendPage": {
 			holdsKnown: boolean;
 			nextId: string | null;
-			scheduling: components["schemas"]["__draftyak_defs_000048"];
+			scheduling: components["schemas"]["__draftyak_defs_000051"];
 			sends: {
 				/** @enum {string} */
 				accountMode: "full" | "read_only";
@@ -904,8 +1039,8 @@ export interface components {
 					since: number;
 				} | null;
 				inConversation: boolean;
-				item: components["schemas"]["__draftyak_defs_000045"];
-				summary: components["schemas"]["__draftyak_defs_000049"];
+				item: components["schemas"]["__draftyak_defs_000048"];
+				summary: components["schemas"]["__draftyak_defs_000052"];
 			}[];
 		};
 		"draftyak.native.SchedulingNotice": {
@@ -1011,6 +1146,278 @@ export interface operations {
 				};
 				content: {
 					"application/json": components["schemas"]["draftyak.native.AccountRecord"];
+				};
+			};
+			/** @description Invalid request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "INVALID_REQUEST"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "INVALID_REQUEST";
+					};
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "FORBIDDEN"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "FORBIDDEN";
+					};
+				};
+			};
+			/** @description Not found */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "NOT_FOUND"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "NOT_FOUND";
+					};
+				};
+			};
+			/** @description Unavailable */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "UNAVAILABLE"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "UNAVAILABLE";
+					};
+				};
+			};
+		};
+	};
+	cancelGmailFlow: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["draftyak.native.GmailFlowCancel"];
+			};
+		};
+		responses: {
+			/** @description Gmail sign-in flow */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["draftyak.native.GmailFlowStatus"];
+				};
+			};
+			/** @description Invalid request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "INVALID_REQUEST"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "INVALID_REQUEST";
+					};
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "FORBIDDEN"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "FORBIDDEN";
+					};
+				};
+			};
+			/** @description Not found */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "NOT_FOUND"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "NOT_FOUND";
+					};
+				};
+			};
+			/** @description Unavailable */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "UNAVAILABLE"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "UNAVAILABLE";
+					};
+				};
+			};
+		};
+	};
+	getGmailFlow: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Gmail sign-in flow */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["draftyak.native.GmailFlowStatus"];
+				};
+			};
+			/** @description Invalid request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "INVALID_REQUEST"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "INVALID_REQUEST";
+					};
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "FORBIDDEN"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "FORBIDDEN";
+					};
+				};
+			};
+			/** @description Not found */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "NOT_FOUND"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "NOT_FOUND";
+					};
+				};
+			};
+			/** @description Unavailable */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "UNAVAILABLE"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "UNAVAILABLE";
+					};
+				};
+			};
+		};
+	};
+	startGmailFlow: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["draftyak.native.GmailFlowStart"];
+			};
+		};
+		responses: {
+			/** @description Gmail sign-in flow */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["draftyak.native.GmailFlowStatus"];
 				};
 			};
 			/** @description Invalid request */

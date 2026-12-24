@@ -105,6 +105,9 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	acknowledgeSchedulingNotice: absent,
 	pageScheduledSends: absent,
 	cancelOutboxItem: absent,
+	startGmailFlow: absent,
+	getGmailFlow: absent,
+	cancelGmailFlow: absent,
 };
 
 it("answers every route by the caller's role, capability, confirmation and epoch over mTLS", async () => {

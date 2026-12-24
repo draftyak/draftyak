@@ -870,3 +870,114 @@ describe("invalid account API schema refusal", () => {
 		expect(reads).toBe(0);
 	});
 });
+
+const FLOW_PATH = "/api/v1/accounts/gmail/flow";
+const FLOW_START = "draftyak.native.GmailFlowStart";
+const FLOW_CANCEL = "draftyak.native.GmailFlowCancel";
+const FLOW_STATUS = "draftyak.native.GmailFlowStatus";
+function flowRow(
+	operationId: string,
+	method: "GET" | "POST",
+	step: string,
+	schemaRef: string | null,
+): NativeApiOpenApiDescriptor {
+	return {
+		operationId,
+		method,
+		path: `${FLOW_PATH}/${step}`,
+		request: { schemaRef, maxBytes: schemaRef === null ? 0 : 1024 },
+		response: { schemaRef: FLOW_STATUS, maxBytes: 4096 },
+		errors: ACCOUNT_DESCRIPTORS[1].errors,
+		security: { nativeOnly: true, capability: "admin" },
+	};
+}
+const FLOW_DESCRIPTORS = [
+	flowRow("startGmailFlow", "POST", "start", FLOW_START),
+	flowRow("getGmailFlow", "GET", "current", null),
+	flowRow("cancelGmailFlow", "POST", "cancel", FLOW_CANCEL),
+];
+function flowSchemas(): Record<string, Record<string, unknown>> {
+	const mode = { $ref: "#/$defs/DYTEST.Mode" };
+	const form = { type: "object", properties: { mode }, required: ["mode"] };
+	const $defs = { "DYTEST.Mode": { type: "string", enum: ["full"] } };
+	return {
+		[FLOW_START]: { oneOf: [form, { type: "object" }], $defs },
+		[FLOW_CANCEL]: { type: "object" },
+		[FLOW_STATUS]: { ...form, $defs },
+	};
+}
+const flowDocument = (
+	rows: readonly NativeApiOpenApiDescriptor[] = [...FOUR_ROUTE_DATA, ...FLOW_DESCRIPTORS],
+	schemas: Readonly<Record<string, Readonly<Record<string, unknown>>>> = flowSchemas(),
+): NativeApiOpenApiDocument => accountDocument(rows, { ...accountSchemas(), ...schemas });
+
+describe("native Gmail sign-in OpenAPI projection", () => {
+	it("adds the flow's routes and schemas and leaves the others as they are", () => {
+		const document = flowDocument();
+		const { schemas } = document.components;
+		for (const { operationId, method, path, request } of FLOW_DESCRIPTORS) {
+			const emitted = present(document.paths[path]?.[method.toLowerCase()]);
+			expect(emitted).toMatchObject({ operationId, "x-draftyak-capability": "admin" });
+			expect(emitted).not.toHaveProperty("parameters");
+			expect(emitted.requestBody?.content["application/json"]).toEqual(
+				request.schemaRef === null
+					? undefined
+					: {
+							schema: { $ref: `#/components/schemas/${request.schemaRef}` },
+							"x-draftyak-max-bytes": 1024,
+						},
+			);
+			expect(emitted.responses["200"]).toEqual({
+				description: "Gmail sign-in flow",
+				content: {
+					"application/json": {
+						schema: { $ref: `#/components/schemas/${FLOW_STATUS}` },
+						"x-draftyak-max-bytes": 4096,
+					},
+				},
+			});
+			expect(Object.keys(emitted.responses)).toEqual(["200", "400", "403", "404", "503"]);
+		}
+		for (const reference of collectReferences(document))
+			expect(resolve(document, reference)).toBeDefined();
+		expect(collectReferences(schemas[FLOW_START])).toEqual([
+			`#/components/schemas/${FLOW_START}/$defs/DYTEST.Mode`,
+		]);
+		const before = accountDocument();
+		for (const [path, item] of Object.entries(before.paths))
+			expect(document.paths[path]).toEqual(item);
+		expect(schemas).toMatchObject(before.components.schemas);
+	});
+
+	const malformed: readonly [string, (row: Record<string, unknown>) => void][] = [
+		["a weaker right", (row) => Object.assign(object(row.security), { capability: "read" })],
+		[
+			"a route for the network",
+			(row) => Object.assign(object(row.security), { nativeOnly: false }),
+		],
+		["another method", (row) => Object.assign(row, { method: "PUT" })],
+		["another name", (row) => Object.assign(row, { operationId: "startFlow" })],
+		["another step", (row) => Object.assign(row, { path: `${FLOW_PATH}/authorize` })],
+		["another request", (row) => Object.assign(object(row.request), { schemaRef: FLOW_CANCEL })],
+		["a larger request", (row) => Object.assign(object(row.request), { maxBytes: 1025 })],
+		["another answer", (row) => Object.assign(object(row.response), { schemaRef: ACCOUNT_RECORD })],
+		["a larger answer", (row) => Object.assign(object(row.response), { maxBytes: 4097 })],
+		["a refusal it leaves out", (row) => (row.errors as unknown[]).pop()],
+	];
+	it.each(malformed)("refuses %s", (_name, change) => {
+		const rows = structuredClone(FLOW_DESCRIPTORS) as unknown as Record<string, unknown>[];
+		change(present(rows[0]));
+		expect(() => flowDocument(rows as unknown as NativeApiOpenApiDescriptor[])).toThrow(INVALID);
+	});
+
+	it("needs all of the flow's schemas, each of a form it can describe", () => {
+		expect(() => accountDocument(FLOW_DESCRIPTORS)).toThrow(INVALID);
+		for (const id of [FLOW_START, FLOW_CANCEL, FLOW_STATUS]) {
+			const { [id]: _, ...others } = flowSchemas();
+			expect(() => flowDocument(FLOW_DESCRIPTORS, others)).toThrow(INVALID);
+			expect(() =>
+				flowDocument(FLOW_DESCRIPTORS, { ...flowSchemas(), [id]: { type: "string" } }),
+			).toThrow(INVALID);
+		}
+	});
+});

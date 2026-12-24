@@ -10,7 +10,12 @@ import {
 	type OAuthRelayRouteId,
 } from "@draftyak/protocol/oauth-relay";
 import type { NativeDevicePeer } from "../../../authz/native-peer.ts";
-import { GmailFlowError, type GmailFlowStatus, refuseFlow } from "./flow-values.ts";
+import {
+	GmailFlowError,
+	type GmailFlowErrorCode,
+	type GmailFlowStatus,
+	refuseFlow,
+} from "./flow-values.ts";
 import type { GmailSignIn } from "./sign-in.ts";
 
 const BASE = "/api/v1/accounts/gmail/flow";
@@ -18,26 +23,80 @@ export const GMAIL_FLOW_REQUEST_BYTES = 1024;
 const RESPONSE_BYTES = 4096;
 
 interface FlowRoute {
+	readonly operationId: "startGmailFlow" | "getGmailFlow" | "cancelGmailFlow";
 	readonly method: "GET" | "POST";
+	/** The request body in the API's document; null takes none. */
+	readonly schemaRef: "draftyak.native.GmailFlowStart" | "draftyak.native.GmailFlowCancel" | null;
 	readonly call: (signIn: GmailSignIn, peer: NativeDevicePeer, body: unknown) => GmailFlowStatus;
 }
 const API_ROUTES: ReadonlyMap<string, FlowRoute> = new Map<string, FlowRoute>([
-	[`${BASE}/start`, { method: "POST", call: (signIn, peer, body) => signIn.start(peer, body) }],
+	[
+		`${BASE}/start`,
+		{
+			operationId: "startGmailFlow",
+			method: "POST",
+			schemaRef: "draftyak.native.GmailFlowStart",
+			call: (signIn, peer, body) => signIn.start(peer, body),
+		},
+	],
 	[
 		`${BASE}/current`,
 		{
+			operationId: "getGmailFlow",
 			method: "GET",
+			schemaRef: null,
 			call: (signIn, peer) => signIn.current(peer) ?? refuseFlow("NOT_FOUND"),
 		},
 	],
-	[`${BASE}/cancel`, { method: "POST", call: (signIn, peer, body) => signIn.cancel(peer, body) }],
+	[
+		`${BASE}/cancel`,
+		{
+			operationId: "cancelGmailFlow",
+			method: "POST",
+			schemaRef: "draftyak.native.GmailFlowCancel",
+			call: (signIn, peer, body) => signIn.cancel(peer, body),
+		},
+	],
 ]);
-const STATUS = Object.freeze({
+type Refusal = Exclude<GmailFlowErrorCode, "STALE">;
+const STATUS: Readonly<Record<Refusal, 400 | 403 | 404 | 503>> = Object.freeze({
 	INVALID_REQUEST: 400,
 	FORBIDDEN: 403,
 	NOT_FOUND: 404,
 	UNAVAILABLE: 503,
-} as const);
+});
+
+export interface GmailFlowApiRouteDescriptor extends Pick<FlowRoute, "operationId" | "method"> {
+	readonly path: string;
+	readonly request: Readonly<{ schemaRef: FlowRoute["schemaRef"]; maxBytes: number }>;
+	readonly response: Readonly<{ schemaRef: "draftyak.native.GmailFlowStatus"; maxBytes: number }>;
+	readonly errors: ReadonlyArray<Readonly<{ status: 400 | 403 | 404 | 503; code: Refusal }>>;
+	readonly security: Readonly<{ nativeOnly: true; capability: "admin" }>;
+}
+const ERRORS: GmailFlowApiRouteDescriptor["errors"] = Object.freeze(
+	(Object.keys(STATUS) as Refusal[]).map((code) => Object.freeze({ status: STATUS[code], code })),
+);
+/** The routes above, for the hub API's route list and its document. */
+export const GMAIL_FLOW_API_ROUTE_DESCRIPTORS: readonly GmailFlowApiRouteDescriptor[] =
+	Object.freeze(
+		[...API_ROUTES].map(([path, { operationId, method, schemaRef }]) =>
+			Object.freeze({
+				operationId,
+				method,
+				path,
+				request: Object.freeze({
+					schemaRef,
+					maxBytes: schemaRef === null ? 0 : GMAIL_FLOW_REQUEST_BYTES,
+				}),
+				response: Object.freeze({
+					schemaRef: "draftyak.native.GmailFlowStatus",
+					maxBytes: RESPONSE_BYTES,
+				}),
+				errors: ERRORS,
+				security: Object.freeze({ nativeOnly: true, capability: "admin" }),
+			}),
+		),
+	);
 
 export interface GmailFlowApiResponse {
 	readonly status: 200 | 400 | 403 | 404 | 503;

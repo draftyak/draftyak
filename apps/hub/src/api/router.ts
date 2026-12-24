@@ -1,6 +1,10 @@
 import { canonicalize } from "@draftyak/protocol/jcs";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
-import { dispatchGmailFlow } from "../channels/gmail/connection/flow-routes.ts";
+import {
+	dispatchGmailFlow,
+	GMAIL_FLOW_API_ROUTE_DESCRIPTORS,
+	type GmailFlowApiRouteDescriptor,
+} from "../channels/gmail/connection/flow-routes.ts";
 import { type HubSession, nativeGmailSignIn } from "../lifecycle/session.ts";
 import {
 	createNativeAccountApiRoutes,
@@ -68,7 +72,8 @@ export type NativeApiRouteDescriptor =
 	| SettingsApiRouteDescriptor
 	| NativeMailApiRouteDescriptor
 	| NativeAccountApiRouteDescriptor
-	| NativeSchedulingApiRouteDescriptor;
+	| NativeSchedulingApiRouteDescriptor
+	| GmailFlowApiRouteDescriptor;
 
 const encoder = new TextEncoder();
 const ERROR_STATUS = Object.freeze({
@@ -147,6 +152,7 @@ export const NATIVE_API_ROUTE_DESCRIPTORS: readonly NativeApiRouteDescriptor[] =
 	...NATIVE_MAIL_API_ROUTE_DESCRIPTORS,
 	...NATIVE_ACCOUNT_API_ROUTE_DESCRIPTORS,
 	...NATIVE_SCHEDULING_API_ROUTE_DESCRIPTORS,
+	...GMAIL_FLOW_API_ROUTE_DESCRIPTORS,
 ]);
 
 /**

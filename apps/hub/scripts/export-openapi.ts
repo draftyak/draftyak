@@ -11,6 +11,7 @@ const summaries = new URL(
 	"../../../spec/schemas/scheduled-summary-v1.schema.json",
 	import.meta.url,
 );
+const relay = new URL("../../../spec/schemas/oauth-relay-v1.schema.json", import.meta.url);
 const OWNER_SETTINGS = "draftyak.entities.OwnerSettings";
 const inbox = new URL("../../../spec/schemas/inbox-api-v1.schema.json", import.meta.url);
 const DEPENDENCIES = [
@@ -171,6 +172,76 @@ function schedulingSchemas(): Readonly<Record<string, Readonly<Record<string, un
 	};
 }
 
+type FlowValues = typeof import("../src/channels/gmail/connection/flow-values.ts");
+
+/** The sign-in flow's bodies. Shared fields have the rules of the account and the relay contract. */
+function gmailFlowSchemas(
+	values: FlowValues,
+): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
+	const entity = object(object(parseStrict(readFileSync(entities))).$defs);
+	const contract = object(object(parseStrict(readFileSync(relay))).$defs);
+	const members = (schema: unknown) => object(object(schema).properties);
+	const { address, alias, createdAt, disclosureVersion, historyLimitDays, id, mode } = members(
+		entity["draftyak.entities.EmailAccount"],
+	);
+	const { expiresAt, remainingMs } = members(
+		contract["draftyak.oauth-relay.GmailFlowAuthorization"],
+	);
+	const { clientId } = members(
+		members(contract["draftyak.oauth-relay.GmailFlowClientRequest"]).client,
+	);
+	const closed = (properties: Record<string, unknown>, optional: readonly string[] = []) => ({
+		type: "object",
+		properties,
+		required: Object.keys(properties).filter((name) => !optional.includes(name)),
+		additionalProperties: false,
+	});
+	const nullable = (schema: unknown) => ({ anyOf: [schema, { type: "null" }] });
+	const oneOf = (names: readonly string[]) => ({ type: "string", enum: [...names] });
+	const definitions = (names: readonly string[]) =>
+		Object.fromEntries(names.map((name) => [name, object(entity[name])]));
+	return {
+		"draftyak.native.GmailFlowStart": {
+			oneOf: [
+				{
+					...closed({ alias, disclosureVersion, historyLimitDays, mode }, ["alias"]),
+					description: "Connects a new mailbox. Without an alias, the hub picks a free one.",
+				},
+				{
+					...closed({ accountId: id, disclosureVersion, mode }),
+					description: "Signs an existing account in again.",
+				},
+			],
+			$defs: definitions(["draftyak.entities.AccountMode"]),
+		},
+		"draftyak.native.GmailFlowCancel": closed({ flowId: id }),
+		"draftyak.native.GmailFlowStatus": {
+			...closed({
+				accountId: id,
+				address: nullable(address),
+				alias,
+				cleanup: {
+					...oneOf(values.GMAIL_FLOW_CLEANUPS),
+					description:
+						"What became of a permission Google gave a flow that failed. kept: a connection in use needs it. unconfirmed: it may still exist at Google.",
+				},
+				clientId: nullable(clientId),
+				createdAt,
+				disclosureVersion,
+				expiresAt,
+				historyLimitDays,
+				id,
+				mode,
+				phase: oneOf(values.GMAIL_FLOW_PHASES),
+				reason: nullable(oneOf(values.GMAIL_FLOW_REASONS)),
+				reconnect: { type: "boolean" },
+				remainingMs,
+			}),
+			$defs: definitions(["draftyak.entities.AccountMode", "draftyak.entities.EmailAddress"]),
+		},
+	};
+}
+
 function formatDocument(document: unknown): Uint8Array {
 	const manifestFile = createRequire(import.meta.url).resolve("@biomejs/biome/package.json");
 	const manifest = object(JSON.parse(readFileSync(manifestFile, "utf8")));
@@ -218,13 +289,16 @@ async function documentBuilder() {
 }
 
 export async function nativeApiOpenApiBytes(): Promise<Uint8Array> {
-	const [{ buildNativeApiOpenApi }, { NATIVE_API_ROUTE_DESCRIPTORS }] = await Promise.all([
-		documentBuilder(),
-		import("../src/api/router.ts"),
-	]);
+	const [{ buildNativeApiOpenApi }, { NATIVE_API_ROUTE_DESCRIPTORS }, flowValues] =
+		await Promise.all([
+			documentBuilder(),
+			import("../src/api/router.ts"),
+			import("../src/channels/gmail/connection/flow-values.ts"),
+		]);
 	const document = buildNativeApiOpenApi(NATIVE_API_ROUTE_DESCRIPTORS, ownerSettingsSchema(), {
 		...accountSchemas(),
 		...schedulingSchemas(),
+		...gmailFlowSchemas(flowValues),
 	});
 	const sorted = JSON.parse(canonicalize(document));
 	return formatDocument(sorted);

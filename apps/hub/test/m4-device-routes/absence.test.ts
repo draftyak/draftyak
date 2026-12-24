@@ -75,7 +75,7 @@ it("has no browser login, consent, agent, tool, host, mobile, MCP or issuer rout
 	).toEqual(["/device/v1/login", "/device/v1/consents", "/device/v1/agent-sessions"]);
 });
 
-it("publishes only the settings, mail, account and scheduling routes, for devices, in its API description", () => {
+it("publishes only the settings, mail, account, sign-in and scheduling routes, for devices, in its API description", () => {
 	const document = JSON.parse(
 		readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
 	) as {
@@ -91,6 +91,7 @@ it("publishes only the settings, mail, account and scheduling routes, for device
 	);
 	expect(published.toSorted()).toEqual([
 		"GET /api/v1/accounts read",
+		"GET /api/v1/accounts/gmail/flow/current admin",
 		"GET /api/v1/accounts/{accountId} read",
 		"GET /api/v1/conversations read",
 		"GET /api/v1/conversations/{conversationId}/messages read",
@@ -98,6 +99,8 @@ it("publishes only the settings, mail, account and scheduling routes, for device
 		"GET /api/v1/scheduling/notice read",
 		"GET /api/v1/scheduling/outbox read",
 		"GET /api/v1/settings read",
+		"POST /api/v1/accounts/gmail/flow/cancel admin",
+		"POST /api/v1/accounts/gmail/flow/start admin",
 		"POST /api/v1/scheduling/outbox/{outboxId}/cancel draft",
 		"PUT /api/v1/scheduling/notice admin",
 		"PUT /api/v1/settings admin",
