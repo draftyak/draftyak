@@ -98,7 +98,7 @@ const compiledSessionModes = [
 	"missing-ownersettings",
 ] as const;
 it.each(compiledSessionModes)(
-	"opens and reopens a compiled session using all nineteen staged schemas (%s)",
+	"opens and reopens a compiled session using all twenty staged schemas (%s)",
 	(mode) => {
 		const hub = path.resolve(import.meta.dirname, "../.."),
 			workspace = path.resolve(hub, "../..");
