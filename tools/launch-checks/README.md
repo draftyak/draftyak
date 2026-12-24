@@ -91,6 +91,65 @@ partial project overview does not by itself satisfy the required quickstarts,
 sections, tray, reopen or autostart guidance; those documentation obligations
 remain open. The audit creates no placeholders or evidence-result format.
 
+## Privacy destinations
+
+`privacy` holds recorded connection attempts against the
+[table of declared destinations](../../docs/launch/privacy-check.md), and that
+table against the five destinations that [PRIVACY.md](../../PRIVACY.md)
+discloses for this release:
+
+```sh
+pnpm --filter @draftyak/launch-checks --fail-if-no-match run privacy -- --document-only
+pnpm --filter @draftyak/launch-checks --fail-if-no-match run privacy
+pnpm --filter @draftyak/launch-checks --fail-if-no-match run privacy -- --captures captures.json
+```
+
+`--document-only` checks the table alone. Every trigger needs a row under each
+destination that discloses it, with a known caller and either one exact address
+or `open`. A new, changed or removed row in PRIVACY.md fails until the triggers
+in `src/privacy.ts` have been held against it again. A pass says nothing about
+traffic.
+
+Without options, every trigger is listed as having no capture. `--captures` reads
+one capture per trigger:
+
+```json
+{
+  "version": 1,
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "captures": [
+    {
+      "trigger": "gmail-send",
+      "observers": [{ "id": "outbox", "caller": { "kind": "hub", "instanceId": "hub" } }],
+      "result": "what the recorder's finish() returned"
+    }
+  ]
+}
+```
+
+- `commit` is the full ID of the checked-out commit, with no tracked file
+  changed since.
+- `observers` lists everything that had to watch the run. An `instanceId` is a
+  caller from the table: `hub`, or a plugin's name with the kind `plugin`.
+- `result` goes through the [egress recorder's](../egress-recorder/README.md) own
+  reader, which has to find these observers complete, each with a clean canary
+  scan.
+
+A trigger passes when its capture holds at least one attempt, every attempt has a
+declared caller and address, and every declared address was attempted. Refused
+and failed attempts count like any other. An `open` row never passes.
+
+The file is strict UTF-8 JSON of at most 4 MiB in a regular file, with no link on
+the way to it. A relative path starts in the folder that you call pnpm from.
+
+Exit code 0 means a sound table and, unless `--document-only` is given, that every
+trigger passed. Exit code 1 means a problem in the table, PRIVACY.md or a capture,
+and 2 means wrong arguments or refused input. Diagnostics name the trigger, the
+rule and the table's line, never an address or other text from a capture.
+
+Every output says `component only, not release evidence`: the recorder does not
+yet see connections that are opened outside the component under test.
+
 ## Release runbook
 
 `runbook` checks the owner's [release runbook](../../docs/runbook.md) and how

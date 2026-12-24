@@ -785,6 +785,9 @@ importers:
 
   tools/launch-checks:
     dependencies:
+      '@draftyak/egress-recorder':
+        specifier: workspace:*
+        version: link:../egress-recorder
       yaml:
         specifier: 2.9.1
         version: 2.9.1
