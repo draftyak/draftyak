@@ -2651,6 +2651,6 @@ describe("verify's reserved step and profile", () => {
 		expect(moved.filter((step) => step.order === 46).map((step) => step.name)).toEqual([
 			"reserved",
 		]);
-		expect(await heavyFirst(moved)).toEqual(["m0.ts", "m1.ts"]);
+		expect(await heavyFirst(moved)).toEqual(["m0.ts", "m1.ts", "m2.ts"]);
 	});
 });
