@@ -81,7 +81,7 @@ import {
 } from "../src/credential.ts";
 import { checkSiwcDescriptor } from "../src/discovery.ts";
 import { SIWC_BUSY_LINE, SIWC_NOT_SIWC_LINE } from "../src/instance-gate.ts";
-import { siwcNamespace } from "../src/registration.ts";
+import { type SiwcAdminOp, siwcNamespace } from "../src/registration.ts";
 import { SiwcSignInError } from "../src/sign-in-error.ts";
 import {
 	createSiwcSignIn,
@@ -4360,6 +4360,7 @@ describe("the composition", () => {
 				"import value ./instance-gate.ts {SiwcInstanceInfo>SiwcInstanceInfo:type,SiwcInstances>SiwcInstances:type,createSiwcInstanceGate>createSiwcInstanceGate:value}",
 				"import value ./registration.ts {siwcNamespace>siwcNamespace:value}",
 				"import value ./removal.ts {siwcBeforeRemove>siwcBeforeRemove:value}",
+				"import value ./signin-window.ts {SiwcSignInWindow>SiwcSignInWindow:type,SiwcWindowHub>SiwcWindowHub:type,siwcSignInWindow>siwcSignInWindow:value}",
 				"import value ./signin.ts {SiwcSignIn>SiwcSignIn:type,createSiwcSignIn>createSiwcSignIn:value,registerSiwcSignIn>registerSiwcSignIn:value}",
 				"import value ./state.ts {siwcHostsFor>siwcHostsFor:value}",
 				"import value node:util/types {isProxy>isProxy:value}",
@@ -4417,6 +4418,7 @@ describe("the composition", () => {
 				"siwcBeforeRemove call",
 				"siwcHostsFor call",
 				"siwcNamespace call",
+				"siwcSignInWindow call",
 			]);
 			const GLOBALS: ReadonlySet<string> = new Set([
 				"AbortController",
@@ -5686,6 +5688,7 @@ describe("the composition", () => {
 			const named = new Map<string, readonly [string, number]>([
 				["beginCall", ["beginSiwcCall", 1]],
 				["closeCall", ["closeSiwcCall", 1]],
+				["approvalWindow", ["approvalWindow", 1]],
 				["close", ["close", 0]],
 				["settled", ["settled", 0]],
 				["toJSON", ["redacted", 0]],
@@ -5780,7 +5783,16 @@ describe("the composition", () => {
 					keys.map((key) => [String(key), prototypeOf(Reflect.get(composition, key))]),
 				),
 			}).toEqual({
-				strings: ["beginCall", "close", "closeCall", "registry", "settled", "toJSON", "wrap"],
+				strings: [
+					"approvalWindow",
+					"beginCall",
+					"close",
+					"closeCall",
+					"registry",
+					"settled",
+					"toJSON",
+					"wrap",
+				],
 				symbols: [Symbol.for("nodejs.util.inspect.custom")],
 				frozen: true,
 				prototype: null,
@@ -5792,6 +5804,7 @@ describe("the composition", () => {
 				proxies: [],
 				names: Object.fromEntries(named),
 				prototypes: {
+					approvalWindow: "Function.prototype",
 					beginCall: "Function.prototype",
 					close: "Function.prototype",
 					closeCall: "Function.prototype",
@@ -5877,6 +5890,75 @@ describe("the composition", () => {
 				waits: [1, true],
 				before: null,
 				after: true,
+			});
+		} finally {
+			await seam.close();
+		}
+	});
+
+	it("opens the approval window over its own instances, saved state and sign-in", async () => {
+		listen();
+		const seam = await openComposedHub();
+		try {
+			const { signIn: instance, apiKey } = seam.instances;
+			await seam.grant(signInDeps().sink, { instance });
+			const device = ulid();
+			const app = {
+				revoked: false,
+				window: "sidecar",
+				pairedEpoch: 2,
+				confirmedEpoch: 2,
+				epoch: 2,
+			} as const;
+			const window = seam.composition.approvalWindow({
+				mode: "sidecar",
+				device: (id) => (id === device ? app : undefined),
+			});
+			// A connect that ends before its listener opens, so the case needs no port.
+			const id = ulid();
+			const ended = new AbortController();
+			ended.abort();
+			const { connect, disconnect } = {
+				connect: window.subjects["ai.credential-connect"],
+				disconnect: window.subjects["ai.credential-disconnect"],
+			};
+			const op: SiwcAdminOp = {
+				id,
+				kind: SIWC_CONNECT_KIND,
+				ids: [instance],
+				approval: { device, approvedAt: 1, subject: { ...connect([instance], { device }) } },
+			};
+			const run = await seam.adminOps.adminOps.get(SIWC_CONNECT_KIND)?.(op, {
+				signal: ended.signal,
+			});
+			const refusal = (work: () => unknown): unknown => {
+				try {
+					return work();
+				} catch (error) {
+					return (error as { code?: unknown }).code;
+				}
+			};
+			const reviewed = { instance, name: "DYTEST plan", account: seam.row(instance)?.account };
+			expect({
+				done: await run?.done,
+				frozen: Object.isFrozen(window) && Object.isFrozen(window.subjects),
+				kinds: Object.keys(window.subjects),
+				connect: connect([instance], { device }),
+				disconnect: disconnect([instance], { device }),
+				apiKey: refusal(() => connect([apiKey], { device })),
+				other: refusal(() => connect([instance], { device: ulid() })),
+				ended: window.authorization(id, device),
+				unknown: window.authorization(ulid(), device),
+			}).toEqual({
+				done: expect.objectContaining({ ok: false, code: "SIGN_IN_FAILED" }),
+				frozen: true,
+				kinds: ["ai.credential-connect", "ai.credential-disconnect"],
+				connect: { ...reviewed, flow: "hub", enablePlan: false },
+				disconnect: reviewed,
+				apiKey: "NOT_FOUND",
+				other: "FORBIDDEN",
+				ended: { status: 409, body: { code: "STALE" } },
+				unknown: { status: 404, body: { code: "NOT_FOUND" } },
 			});
 		} finally {
 			await seam.close();

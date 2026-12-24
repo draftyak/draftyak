@@ -130,6 +130,8 @@ export interface SiwcInstanceFacts {
 export interface SiwcSignIn {
 	start(request: SiwcSignInRequest, options?: { signal?: AbortSignal }): Promise<SiwcSignInStarted>;
 	flow(op: string): SiwcSignInFlow | undefined;
+	/** Who approved the op, from its start until `flow` forgets it. */
+	actor(op: string): SiwcActor | undefined;
 	facts(instance: string): SiwcInstanceFacts | undefined;
 	close(): void;
 	/** Resolves once every revocation the sign-in started has ended. */
@@ -345,6 +347,7 @@ interface Live {
 
 interface Marker {
 	readonly op: string;
+	readonly actor: SiwcActor;
 	readonly state: "closed" | "port-in-use";
 	readonly at: number;
 }
@@ -383,11 +386,15 @@ export function createSiwcSignIn(deps: SiwcSignInDeps): SiwcSignIn {
 		while (jobs.size > 0) await Promise.all(jobs);
 	};
 
-	const mark = (op: string, state: Marker["state"]): void => {
+	const mark = ({ op, actor }: Pick<Live, "op" | "actor">, state: Marker["state"]): void => {
 		const index = markers.findIndex((marker) => marker.op === op);
 		if (index !== -1) markers.splice(index, 1);
-		markers.push(Object.freeze({ op, state, at: clock.monotonicMs() }));
+		markers.push(Object.freeze({ op, actor, state, at: clock.monotonicMs() }));
 		while (markers.length > MARKERS_MAX) markers.shift();
+	};
+	const marked = (op: string): Marker | undefined => {
+		const now = clock.monotonicMs();
+		return markers.find((entry) => entry.op === op && now - entry.at < MARKER_MS);
 	};
 
 	const event = (
@@ -575,9 +582,14 @@ export function createSiwcSignIn(deps: SiwcSignInDeps): SiwcSignIn {
 		} catch {
 			throw failed("descriptor differs");
 		}
-		if (running) throw new SiwcSignInError("SIGN_IN_BUSY");
+		// The op ends here, so its approver hears that it has ended and not that there is none.
+		const busy = (): SiwcSignInError => {
+			mark({ op, actor }, "closed");
+			return new SiwcSignInError("SIGN_IN_BUSY");
+		};
+		if (running) throw busy();
 		const release = gate.enter(instance, "sign-in");
-		if (release === undefined) throw new SiwcSignInError("SIGN_IN_BUSY");
+		if (release === undefined) throw busy();
 		running = true;
 		const controller = new AbortController();
 		const outer = caller.signal;
@@ -590,7 +602,7 @@ export function createSiwcSignIn(deps: SiwcSignInDeps): SiwcSignIn {
 			outer?.removeEventListener("abort", stop);
 			listener?.close();
 			live.delete(op);
-			mark(op, state);
+			mark(flow, state);
 		};
 		const context: SiwcAuthContext = { ...auth, signal: controller.signal };
 		try {
@@ -695,9 +707,11 @@ export function createSiwcSignIn(deps: SiwcSignInDeps): SiwcSignIn {
 			}
 			if (running?.state === "exchanging") return Object.freeze({ state: "exchanging" as const });
 			if (running !== undefined) return undefined;
-			const now = clock.monotonicMs();
-			const marker = markers.find((entry) => entry.op === op && now - entry.at < MARKER_MS);
+			const marker = marked(op);
 			return marker === undefined ? undefined : Object.freeze({ state: marker.state });
+		},
+		actor(op: string): SiwcActor | undefined {
+			return isUlid(op) ? (live.get(op) ?? marked(op))?.actor : undefined;
 		},
 		facts(instance: string): SiwcInstanceFacts | undefined {
 			if (!isUlid(instance)) return undefined;
@@ -747,8 +761,10 @@ export function registerSiwcSignIn(hooks: AdminOpRegistry, signIn: SiwcSignIn): 
 				return refused(failed("malformed"));
 			const actor = siwcActor(op.approval);
 			if (actor === undefined) return refused(new SiwcSignInError("ACTOR_MISMATCH"));
+			// What the device reviewed is what connect-subject.ts built.
+			const expect = op.approval?.subject as SiwcSignInRequest["expect"];
 			const started = await signIn.start(
-				{ op: op.id, instance: ids[0], actor },
+				{ op: op.id, instance: ids[0], actor, ...(expect && { expect }) },
 				{ signal: context?.signal },
 			);
 			return Object.freeze({

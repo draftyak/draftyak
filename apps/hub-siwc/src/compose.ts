@@ -42,6 +42,7 @@ import {
 import { siwcNamespace } from "./registration.ts";
 import { siwcBeforeRemove } from "./removal.ts";
 import { createSiwcSignIn, registerSiwcSignIn, type SiwcSignIn } from "./signin.ts";
+import { type SiwcSignInWindow, type SiwcWindowHub, siwcSignInWindow } from "./signin-window.ts";
 import { siwcHostsFor } from "./state.ts";
 
 export const SIWC_SIGN_IN_AUTH_KIND = "oauth2-dynamic-agent";
@@ -109,6 +110,7 @@ export interface HubComposed {
 	readonly wrap: (inner: ProviderHttpBroker) => SiwcPlanBroker;
 	beginCall(options: Parameters<SiwcBroker["beginSiwcCall"]>[0]): object;
 	closeCall(call: object): void;
+	approvalWindow(hub: SiwcWindowHub): SiwcSignInWindow;
 	close(): Promise<void>;
 }
 export interface HubComposition {
@@ -142,6 +144,7 @@ export interface SiwcComposeHooks {
 	readonly lifecycle: Pick<Lifecycle, "registerBeforeRemove" | "registerInstanceHosts">;
 }
 export interface SiwcComposition extends SiwcPlanParts {
+	approvalWindow(hub: SiwcWindowHub): SiwcSignInWindow;
 	close(): Promise<void>;
 	settled(): Promise<void>;
 	toJSON(): "[REDACTED]";
@@ -277,6 +280,7 @@ export async function composeSiwc(
 			wrap: parts.wrap,
 			beginCall: parts.beginCall,
 			closeCall: parts.closeCall,
+			approvalWindow: (hub: SiwcWindowHub) => siwcSignInWindow(started, instances, hub),
 			close,
 			settled,
 			toJSON: redacted,
