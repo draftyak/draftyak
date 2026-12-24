@@ -8,8 +8,7 @@ use tauri::{AppHandle, Manager, RunEvent, Runtime};
 #[cfg(target_os = "macos")]
 use super::PairingLink;
 use super::{LaunchRequest, PendingLink};
-use crate::shell;
-use crate::window_security::MAIN_LABEL;
+use crate::tray::native::open_main;
 
 struct Listener(Mutex<Option<InstanceListener>>);
 
@@ -51,20 +50,7 @@ fn open<R: Runtime>(app: &AppHandle<R>, request: LaunchRequest) -> bool {
     if let LaunchRequest::Pair(link) = request {
         app.state::<PendingLink>().put(link);
     }
-    let handle = app.clone();
-    app.run_on_main_thread(move || show_main(&handle)).is_ok()
-}
-
-fn show_main<R: Runtime>(app: &AppHandle<R>) {
-    let window = match app.get_webview_window(MAIN_LABEL) {
-        Some(window) => Ok(window),
-        None => shell::open_main(app),
-    };
-    if let Ok(window) = window {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
+    open_main(app)
 }
 
 pub(crate) fn on_event<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {

@@ -40,6 +40,7 @@ required-features = ["native-engine-tests"]
 default = []
 native-engine-tests = ["desktop"]
 desktop = [
+  "dep:draftyak-sidecar-platform",
   "dep:draftyak-transport",
   "draftyak-transport/native-store",
   "dep:tauri",
@@ -51,12 +52,14 @@ desktop = [
   "tauri/common-controls-v6",
   "tauri/x11",
   "tauri/dbus",
+  "tauri/tray-icon",
 ]
 desktop-tests = ["dep:tauri", "dep:tauri-build", "tauri/test"]
 
 [dependencies]
 draftyak-native-profile-resource = { path = "../../../crates/draftyak-native-profile-resource" }
 draftyak-protocol = { path = "../../../crates/draftyak-protocol" }
+draftyak-sidecar-platform = { path = "../../../crates/draftyak-sidecar-platform", optional = true }
 draftyak-transport = { path = "../../../crates/draftyak-transport", optional = true, default-features = false }
 idna = { version = "=1.1.0", default-features = false, features = ["alloc", "compiled_data"] }
 jiff = { version = "=0.2.38", default-features = false, features = ["std", "tzdb-bundle-always", "tz-system"] }
