@@ -3,7 +3,7 @@
 **Status: partial obligations ledger; no security result or release approval is recorded.**
 M11.8 owns this map. Implementing milestones retain their security mechanisms,
 tests, native consumers and owner checks. The [M11 backlog](roadmap/m11.md)
-defines the retained pilot scope and the remaining checker and gate work.
+defines the retained pilot scope and the remaining evidence and gate work.
 
 T01–T50 preserve the original threat identities and order. They are document
 references, not test IDs or protocol fields. A01 adds the current obligation to
@@ -44,6 +44,8 @@ pilot. No optional implementation, procedure or mounting design is specified.
 - **UNBOUND:** this document has not bound the retained requirement to checked
   current evidence. It does not assert that an upstream implementation or test
   is absent. A candidate cannot pass with required evidence unbound.
+- **Bound:** the Binding cell names rows of [Evidence bindings](#evidence-bindings).
+  The threat stays open until the check below confirms every one of them.
 
 A full binding must identify exact existing source and test IDs, the real
 command/configuration, source and artifact versions, applicable OS/runtime/model
@@ -53,11 +55,12 @@ facts by itself. Missing, stale, unrun, failed, cancelled or required-skipped
 coverage is not a pass. Windows evidence cannot satisfy macOS or Linux duties.
 No test identifiers, executions or producer contracts are invented here.
 
-The eventual `pnpm --filter @draftyak/launch-checks --fail-if-no-match threats`
-check must reject omitted/duplicate identities, unsupported dispositions,
-nonexistent tests, missing selected-OS evidence and stale/unrun passing labels.
-This documentation change supplies no checker, fixture/result schema, test
-selection or execution. Product security corrections remain with their owners.
+`pnpm --filter @draftyak/launch-checks --fail-if-no-match run threats` checks
+this file. It refuses omitted/duplicate identities, unsupported dispositions,
+nonexistent tests, missing selected-OS evidence and stale/unrun passing labels,
+and it fails while any required row is open. With `--structure-only` it checks
+the document alone, which is not a release pass. It reads recorded results and
+runs no test itself. Product security corrections remain with their owners.
 
 ## Invariants and retained suite ownership
 
@@ -158,6 +161,38 @@ M11.8 maps the threat that an unavailable surface, statement, admission path, ke
 
 This absence scope does not prohibit retained Gmail consent, provider disclosure/consent, account/security administration or paired-desktop authorization. S4 consent.v1/access kinds are postponed separately. Optional ai admin-group, auth-descriptor, profile and authorization general seams are currently unmerged and fail closed until available; they are not postponed or permanently absent. Later actual owning M1 contract PRs add permitted entries under normal review. No protected implementation or mounting design is inferred, and optional sign-in never blocks launch.
 
+## Evidence bindings
+
+No evidence is recorded yet. To bind a retained or trimmed threat, add its tests
+to this table and put their IDs in the threat's Binding cell, such as
+`Bound: E01, E02`.
+
+- **Evidence** and **Threats:** ascending IDs. The two tables name each other
+  exactly, and a postponed threat takes no evidence.
+- **Test file** and **Test title:** a TypeScript or Rust test outside `spikes/`
+  and its title as the file spells it; in Rust, the function name. Exactly one
+  test in the file has that title, and it is not switched off.
+- **Command:** the `pnpm`, `node` or `cargo` command that ran the test. Cargo
+  runs a test marked `#[ignore]` only with `--ignored`.
+- **Targets:** where it ran: `win32-x64`, `darwin-arm64`, `linux-x64`. The
+  properties of T12, T15, T16, T17, T25, T26, T27, T28, T31, T34, T47 and T50
+  depend on the operating system. Each needs a pass on all three targets, which
+  separate tests may supply.
+- **Source commit:** the full ID of the tested commit. It is part of the
+  checked-out history, and the test file has not changed since.
+- **Result:** `passed`, `failed`, `cancelled`, `skipped` or `unrun`. Only
+  `passed` counts.
+
+The file, the title and the command are inline code.
+
+| Evidence | Threats | Test file | Test title | Command | Targets | Source commit | Result |
+|---|---|---|---|---|---|---|---|
+
+The check cannot tell whether a recorded run took place, whether product code
+has changed since, or whether the tests cover the whole property. Reviewers and
+the candidate gate decide that. A01 has no evidence format yet and stays open
+until its five owners supply their absence checks.
+
 ## Required coverage and remaining acceptance
 
 Keep one shared injection corpus with at least 60 distinct cases, exercised with
@@ -198,9 +233,9 @@ approved exception termination/renewal scope; this map grants no expansion.
 Actual egress/privacy evidence must use its owner's confirmed contract and
 current retained Gmail/Slack/provider flows, not an invented capture format.
 
-M11.8 stays partial until exact retained bindings and the completeness/evidence
-checker exist and pass, required upstream gates and all selected-OS results are
-accepted, and A01 has actual current snapshots/refusals/artifact evidence.
+M11.8 stays partial until exact retained bindings exist and pass the `threats`
+check, required upstream gates and all selected-OS results are accepted, and A01
+has actual current snapshots/refusals/artifact evidence.
 Real-machine-pending cells must be resolved before RC. Real account sessions,
 legal/trademark decisions, installed-artifact checks and explicit owner release
 approval remain separate. Document research and this ledger satisfy none of them.

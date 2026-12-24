@@ -3,9 +3,9 @@ import { parseStrict } from "../../../packages/protocol/src/jcs.ts";
 export const runbookFile = "docs/runbook.md";
 export const maxReportBytes: number = 16 * 1024;
 
-const targets = ["win32-x64", "darwin-arm64", "linux-x64"] as const;
+export const targets = ["win32-x64", "darwin-arm64", "linux-x64"] as const;
 const outcomes = ["fake-passed", "fake-failed", "real-machine-pending"] as const;
-type Target = (typeof targets)[number];
+export type Target = (typeof targets)[number];
 type Outcome = (typeof outcomes)[number];
 
 export interface RunbookStep {
