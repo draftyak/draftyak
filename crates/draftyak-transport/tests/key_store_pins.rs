@@ -55,12 +55,17 @@ const STORE_ROWS: [(&str, &str); 4] = [
 const MEMBERS: &str = "members = [\"draftyak-protocol\", \"draftyak-transport\", \"draftyak-desktop-pairing\", \"draftyak-native-profile-resource\", \"../apps/app/src-tauri\"]";
 const APP: &str = "draftyak-desktop";
 const PROFILE: &str = "draftyak-native-profile-resource";
-const SOURCE_FILES: [&str; 18] = [
+const SOURCE_FILES: [&str; 23] = [
+    "device_events.rs",
+    "device_request.rs",
     "key_store/forget_tests.rs",
+    "key_store/hub_rotation.rs",
     "key_store/linux_environment.rs",
     "key_store/master_key.rs",
     "key_store/master_key/tests.rs",
     "key_store/mod.rs",
+    "key_store/paired.rs",
+    "key_store/paired/tests.rs",
     "key_store/platform.rs",
     "key_store/platform_controls.rs",
     "key_store/profile_scope.rs",
@@ -920,8 +925,9 @@ fn scope_problems(lock: &str, policy: &str, manifest: &str) -> Vec<&'static str>
         found.dedup();
         found
     };
+    // The app reaches the Unix store through the transport crate, and nothing else may.
     require(
-        dependents(&|(name, _)| *name == "draftyak-transport").is_empty(),
+        dependents(&|(name, _)| *name == "draftyak-transport") == [APP],
         ROUTES,
     );
     for (name, version, recorded) in STORE_GRAPH {
@@ -1043,22 +1049,25 @@ fn native_store_scope_keeps_the_workspace_roots_and_desktop_routes_closed() {
     assert!(check(LOCK).is_empty());
     let unknown = format!("{LOCK}\n[[package]]\nname = \"draftyak-future\"\nversion = \"0.0.0\"\n");
     assert_eq!(check(&unknown), [MEMBERS_CHANGED]);
-    for root in [APP, "draftyak-desktop-pairing", PROFILE] {
+    for root in ["draftyak-desktop-pairing", PROFILE] {
         let missing = without_package(LOCK, root, "0.0.0");
         assert_eq!(check(&missing), [MEMBERS_CHANGED]);
     }
+    let no_app = without_package(LOCK, APP, "0.0.0");
+    assert_eq!(check(&no_app), [MEMBERS_CHANGED, ROUTES]);
     let native_route = edit_package(LOCK, "draftyak-desktop-pairing", |block| {
         format!("{block}dependencies = [\n \"draftyak-transport\",\n]\n")
     });
     assert_ne!(native_route, LOCK);
     assert_eq!(check(&native_route), [ROUTES]);
-    for name in ["draftyak-transport", UNIX_STORE_CRATE] {
-        let edge = format!("dependencies = [\n \"{name}\",\n");
-        let app_route = edit_package(LOCK, APP, |block| {
-            block.replacen("dependencies = [\n", &edge, 1)
-        });
+    let direct = format!("dependencies = [\n \"{UNIX_STORE_CRATE}\",\n");
+    for (old, new) in [
+        ("dependencies = [\n", direct.as_str()),
+        (" \"draftyak-transport\",\n", ""),
+    ] {
+        let app_route = edit_package(LOCK, APP, |block| block.replacen(old, new, 1));
         assert_ne!(app_route, LOCK);
-        assert_eq!(check(&app_route), [ROUTES], "{name}");
+        assert_eq!(check(&app_route), [ROUTES], "{new}");
     }
 }
 #[test]

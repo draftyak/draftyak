@@ -1,5 +1,9 @@
 #![forbid(unsafe_code)]
 
+#[cfg(any(feature = "desktop", test))]
+pub mod device_store;
+#[cfg(any(feature = "desktop", test))]
+pub mod forget;
 pub mod hub_child;
 #[cfg(any(feature = "desktop", test))]
 pub mod instance;
@@ -12,6 +16,10 @@ pub mod shell;
 pub mod sidecar;
 #[cfg(any(feature = "desktop", all(test, feature = "desktop-tests")))]
 mod startup;
+#[cfg(any(feature = "desktop", test))]
+pub mod transport_adapter;
+#[cfg(any(feature = "desktop", test))]
+pub mod trust;
 #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
 pub mod window_security;
 

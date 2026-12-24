@@ -98,7 +98,7 @@ describe("disposable Linux native-store suite", () => {
 		const f = fixture();
 		expect(f.calls).toHaveLength(0);
 		expect(f.suite.cases.map((value) => value.name)).toEqual(linuxCaseNames());
-		expect(new Set(linuxCaseNames()).size).toBe(15);
+		expect(new Set(linuxCaseNames()).size).toBe(16);
 		await f.suite.close();
 		expect(f.calls).toHaveLength(0);
 		await expect(f.suite.cases[0]?.work()).rejects.toThrow("closed");
@@ -118,7 +118,7 @@ describe("disposable Linux native-store suite", () => {
 			expect(command.args).not.toContain("prune");
 		}
 		const containers = f.calls.filter((call) => call.args[2] === "create");
-		expect(containers).toHaveLength(14);
+		expect(containers).toHaveLength(15);
 		const fetch = containers[0]?.args ?? [];
 		expect(fetch).toContain("bridge");
 		expect(fetch.slice(-5)).toEqual([
@@ -139,6 +139,11 @@ describe("disposable Linux native-store suite", () => {
 			expect(call.args).toContain("--offline");
 			expect(call.args).not.toContain("--all-features");
 		}
+		const healthy = containers.filter((call) => call.args.includes("healthy"));
+		expect(healthy.map((call) => call.args[call.args.lastIndexOf("--") - 1])).toEqual([
+			"native_paired_hub_roundtrip",
+			"native_store_roundtrip",
+		]);
 		const failures = containers.slice(-4);
 		expect(
 			failures.map(
@@ -160,7 +165,7 @@ describe("disposable Linux native-store suite", () => {
 		}
 		expect(
 			f.calls.filter((call) => call.args[2] === "container" && call.args[3] === "rm"),
-		).toHaveLength(14);
+		).toHaveLength(15);
 		expect(
 			f.calls.filter((call) => call.args[2] === "volume" && call.args[3] === "rm"),
 		).toHaveLength(3);
@@ -204,7 +209,7 @@ describe("disposable Linux native-store suite", () => {
 				: result,
 		);
 		await prepare(f);
-		await expect(f.suite.cases[11]?.work()).rejects.toThrow("exactly once");
+		await expect(f.suite.cases[12]?.work()).rejects.toThrow("exactly once");
 		await f.suite.close();
 	});
 	it.each(["code", "timeout", "overflow"])(
@@ -253,7 +258,7 @@ describe("disposable Linux native-store suite", () => {
 					: result,
 			);
 			await prepare(f);
-			await expect(f.suite.cases[13]?.work()).rejects.toMatchObject({
+			await expect(f.suite.cases[14]?.work()).rejects.toMatchObject({
 				message: `Native-store test command failed (state=no-collection; code=3; signal=none; started=true; timedOut=false; overflow=false; processError=false; terminationFailed=false; stateVerified=${verified}; stage=${stage})`,
 			});
 			await f.suite.close();
@@ -269,7 +274,7 @@ describe("disposable Linux native-store suite", () => {
 				: result,
 		);
 		await prepare(f);
-		await expect(f.suite.cases[13]?.work()).rejects.toMatchObject({
+		await expect(f.suite.cases[14]?.work()).rejects.toMatchObject({
 			message:
 				"Native-store test command failed (state=no-collection; code=1; signal=none; started=true; timedOut=false; overflow=false; processError=false; terminationFailed=false; stateVerified=true; stage=unknown)",
 		});
@@ -287,7 +292,7 @@ describe("disposable Linux native-store suite", () => {
 				: result,
 		);
 		await prepare(f);
-		await expect(f.suite.cases[13]?.work()).rejects.toMatchObject({
+		await expect(f.suite.cases[14]?.work()).rejects.toMatchObject({
 			message:
 				"Native-store test command failed (state=no-collection; code=73; signal=none; started=true; timedOut=false; overflow=false; processError=false; terminationFailed=false; stateVerified=false; stage=collections-empty)",
 		});
@@ -301,7 +306,7 @@ describe("disposable Linux native-store suite", () => {
 				: result,
 		);
 		await prepare(f);
-		await expect(f.suite.cases[13]?.work()).rejects.toMatchObject({
+		await expect(f.suite.cases[14]?.work()).rejects.toMatchObject({
 			message:
 				"Native-store test command failed (state=no-collection; code=73; signal=none; started=true; timedOut=false; overflow=false; processError=false; terminationFailed=false; stateVerified=true; stage=unknown)",
 		});
@@ -322,7 +327,7 @@ describe("disposable Linux native-store suite", () => {
 				: result,
 		);
 		await prepare(f);
-		await expect(f.suite.cases[13]?.work()).rejects.toMatchObject({
+		await expect(f.suite.cases[14]?.work()).rejects.toMatchObject({
 			message:
 				"Native-store test command failed (state=no-collection; code=unknown; signal=unknown; started=true; timedOut=true; overflow=true; processError=true; terminationFailed=true; stateVerified=true; stage=unknown)",
 		});

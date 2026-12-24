@@ -134,6 +134,7 @@ export function transportCommands(
 		...controls.map((name) =>
 			test(`key_store::platform::controls::${name}`, ["--lib"], "native-store,mock-store"),
 		),
+		test("native_paired_hub_roundtrip", ["--test", "paired_hub"], "native-store,mock-store", true),
 		test("native_store_roundtrip", ["--test", "key_store"], "native-store,mock-store", true),
 	]);
 }

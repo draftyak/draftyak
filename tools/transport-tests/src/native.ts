@@ -43,6 +43,7 @@ export function hostCaseNames(store: "windows" | "macos"): readonly string[] {
 					"apple_authentication_and_interaction_statuses_remain_typed_refusals",
 					"apple_item_not_found_is_absence_without_regeneration",
 				]),
+		"native paired hub roundtrip",
 		"native store roundtrip",
 	].map((name) => `${store}: ${name}`);
 }
