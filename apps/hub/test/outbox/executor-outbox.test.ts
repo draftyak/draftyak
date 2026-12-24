@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
+import type { CredentialRefresh } from "../../src/credentials/vault.ts";
 import type { SendAttemptState } from "../../src/outbox/ticket-storage.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { ApprovedItem } from "./claim-fixture.ts";
@@ -10,11 +11,15 @@ import type { Channel, PortFixture } from "./claim-port-fixture.ts";
 
 requireLoopbackNetworkGuard();
 const { itemRow, setWall } = await import("./claim-fixture.ts");
-const { approved, attemptOf, portFixture, requestFor } = await import("./claim-port-fixture.ts");
+const { approved, attemptOf, credential, portFixture, renewToken, requestFor } = await import(
+	"./claim-port-fixture.ts"
+);
 const { loopbackTo } = await import("./executor-fixture.ts");
 const { createTlsFixture } = await import("../plugins/broker/tls-fixture.ts");
 const { nativeBinding } = await import("../store/helpers.ts");
+const { CredentialRefreshError } = await import("../../src/credentials/vault.ts");
 const { createNativeSender, createSendExecutor } = await import("../../src/outbox/executor.ts");
+const { createNativeCredentialRefresh } = await import("../../src/outbox/executor-credentials.ts");
 const { createNativeHttpSendTransport } = await import("../../src/outbox/http-send.ts");
 const { PACING_MS } = await import("../../src/outbox/scheduler-rules.ts");
 const { settleNativeOutboxAttempt, settleNativeOutboxSends } = await import(
@@ -39,10 +44,12 @@ afterAll(() => void tls?.key.fill(0));
 /** A provider on this machine, reached through the transport's real TLS. */
 async function provide(answer: (request: IncomingMessage, response: ServerResponse) => unknown) {
 	const requests: string[] = [],
+		tokens: (string | undefined)[] = [],
 		server = createServer({ key: tls.key, cert: tls.cert }, (request, response) => {
 			request.on("error", () => undefined).resume();
 			request.once("end", () => {
 				requests.push(`${request.method} ${request.headers.host}`);
+				tokens.push(request.headers.authorization);
 				answer(request, response);
 			});
 		}).on("tlsClientError", () => undefined);
@@ -54,7 +61,7 @@ async function provide(answer: (request: IncomingMessage, response: ServerRespon
 		server.closeAllConnections();
 		await closed;
 	});
-	return { requests, hooks: loopbackTo(tls.ca, (server.address() as AddressInfo).port) };
+	return { requests, tokens, hooks: loopbackTo(tls.ca, (server.address() as AddressInfo).port) };
 }
 const mail = (request: IncomingMessage, response: ServerResponse): unknown =>
 	response.setHeader("content-type", "application/json").end(
@@ -91,7 +98,7 @@ async function setup(
 type Setup = Awaited<ReturnType<typeof setup>>;
 
 /** What a start of the hub builds to send its approved items, in that order. */
-function start({ p, item, provider, committed }: Setup) {
+function start({ p, item, provider, committed }: Setup, email?: CredentialRefresh) {
 	const { f, options } = p,
 		{ store, vault, attempts } = options,
 		ledger = new SendTicketLedger(store, f.native.audit, vault, f.native.key, f.clock),
@@ -108,6 +115,11 @@ function start({ p, item, provider, committed }: Setup) {
 			store,
 			lifecycle: { beginClaim: () => ({ release: () => undefined }) },
 			attempts,
+			credentials: createNativeCredentialRefresh({
+				store,
+				vault,
+				exchanges: email ? { email } : {},
+			}),
 			claims: p.port,
 			settlement: {
 				settle(attemptId, tx) {
@@ -160,6 +172,29 @@ it("claims an approved item, sends it once and ends it in the write that ended i
 	await expect(hub.send()).resolves.toEqual(fenced);
 	expect(provider.requests).toEqual(["POST gmail.googleapis.com", "GET gmail.googleapis.com"]);
 	p.f.native.store.read((db) => p.f.native.audit.verify(db));
+});
+
+it("sends an item whose token has run out as soon as the token can be refreshed", async () => {
+	const s = await setup("email", "now", mail),
+		{ p, item, provider, committed } = s,
+		exchanges = [
+			() => Promise.reject(new CredentialRefreshError("temporary")),
+			async () => credential("email", "DYTEST-next"),
+		],
+		hub = start(s, async () => {
+			const next = exchanges.shift();
+			if (!next) throw new Error("DYTEST exchange");
+			return next();
+		});
+	renewToken(p, item, -1_000);
+	await expect(hub.send()).resolves.toEqual({ kind: "busy", retryInMs: 15_000 });
+	expect(committed()).toEqual({ attempt: null, item: "APPROVED" });
+	expect(provider.requests).toEqual([]);
+	await expect(hub.send()).resolves.toEqual(ended("SENT"));
+	expect(committed()).toEqual({ attempt: "SENT", item: "SENT" });
+	expect(provider.requests).toEqual(["POST gmail.googleapis.com", "GET gmail.googleapis.com"]);
+	expect(new Set(provider.tokens)).toEqual(new Set(["Bearer DYTEST-next"]));
+	expect(exchanges).toEqual([]);
 });
 
 it.each(["email", "chat"] as const)(

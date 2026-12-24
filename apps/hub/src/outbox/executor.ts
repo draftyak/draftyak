@@ -54,10 +54,10 @@ const CLOSED: Partial<Record<SendAttemptState, SendAttemptState>> = {
 	REDEEMED: "NEEDS_REAPPROVAL",
 	SENDING: "UNKNOWN",
 };
-const BUSY: Extract<ClaimResult, { readonly kind: "busy" }> = Object.freeze({
-	kind: "busy",
-	retryInMs: MIN_RETRY_MS,
-});
+/** Nothing was claimed. */
+export type Unclaimed = Exclude<ClaimResult, { readonly kind: "claimed" }>;
+const BUSY: Unclaimed = Object.freeze({ kind: "busy", retryInMs: MIN_RETRY_MS });
+const HELD: Unclaimed = Object.freeze({ kind: "busy", retryInMs: HOLD_RETRY_MS });
 
 export type SendExecutorErrorCode =
 	| "SEND_EXECUTOR_INPUT"
@@ -99,21 +99,31 @@ export interface ChannelSender {
 	 */
 	send(attemptId: string, order: SendOrder, signal: AbortSignal): Promise<unknown>;
 }
+export interface SendCredentialPort {
+	/**
+	 * Refreshes the account's credential if it ends before a send could be over, since neither a claim
+	 * nor a send does that. Answers undefined to let the claim go ahead, and otherwise what the claim
+	 * would answer. Nothing starts once the signal has come. A refresh that runs is waited for, because
+	 * one that is cut off costs the account its sign-in.
+	 */
+	refresh(
+		account: Pick<PlanRow, "accountId" | "kind">,
+		signal: AbortSignal,
+	): Promise<Unclaimed | undefined>;
+}
 /** A due item, as the scheduler planned and checked it. */
 export interface DueSend extends Pick<PlanRow, "kind" | "pacingKey"> {
 	readonly claim: ClaimRequest;
 }
 export type SendExecution =
 	/** The attempt as stored. `settled` is false while its item could not follow it. */
-	| { readonly kind: "ended"; readonly attempt: SendAttempt; readonly settled: boolean }
-	/** Nothing was claimed. */
-	| Exclude<ClaimResult, { readonly kind: "claimed" }>;
+	{ readonly kind: "ended"; readonly attempt: SendAttempt; readonly settled: boolean } | Unclaimed;
 type EndedSend = Extract<SendExecution, { readonly kind: "ended" }>;
 export interface SendExecutor {
 	/**
-	 * Claims one item and sends it. The signal ends the wait and the claim, never a request. Throws
-	 * the lifecycle's own error while the hub gives no claim permit, and SEND_EXECUTOR_STORE if the
-	 * end can't be stored now; the executor goes on trying by itself.
+	 * Claims one item and sends it. The signal ends the wait and the claim, never a refresh or a
+	 * request. Throws the lifecycle's own error while the hub gives no claim permit, and
+	 * SEND_EXECUTOR_STORE if the end can't be stored now; the executor goes on trying by itself.
 	 */
 	execute(due: DueSend, signal: AbortSignal): Promise<SendExecution>;
 	/** When the next send with this pacing key may start, for the scheduler's plan. */
@@ -129,6 +139,7 @@ export interface SendExecutorOptions {
 	readonly lifecycle: Pick<HubLifecycle, "beginClaim">;
 	/** Of the same store. */
 	readonly attempts: SendTicketStorage;
+	readonly credentials: SendCredentialPort;
 	readonly claims: ClaimPort;
 	readonly settlement: SendSettlementPort;
 	/** An item of a channel without a sender is refused before its claim. */
@@ -206,7 +217,7 @@ const isSending = (db: SqlReader, outboxId: string): boolean =>
  * attempt yet doesn't hold up the others.
  */
 export function createSendExecutor(options: SendExecutorOptions): SendExecutor {
-	const { store, lifecycle, attempts, claims, settlement } = options,
+	const { store, lifecycle, attempts, credentials, claims, settlement } = options,
 		senders = { ...options.senders },
 		clock = options.clock ?? systemClock,
 		calls = new Map<Call, Promise<void>>(),
@@ -356,10 +367,24 @@ export function createSendExecutor(options: SendExecutorOptions): SendExecutor {
 		}
 	}
 
+	/** What keeps the account from sending after its credential had the chance of a refresh. */
+	async function refresh(
+		{ kind, claim: { accountId } }: DueSend,
+		signal: AbortSignal,
+	): Promise<Unclaimed | undefined> {
+		try {
+			const held = await credentials.refresh(Object.freeze({ accountId, kind }), signal);
+			if (held === undefined || held.kind === "busy" || held.kind === "refused") return held;
+		} catch {
+			// Nobody knows what became of the credential.
+		}
+		return HELD;
+	}
 	async function claim(
 		request: ClaimRequest,
 		signal: AbortSignal,
 	): Promise<ClaimResult | undefined> {
+		if (signal.aborted) return BUSY;
 		try {
 			const limit = timeoutSignal(clock, CLAIM_TIMEOUT_MS, signal);
 			try {
@@ -397,16 +422,13 @@ export function createSendExecutor(options: SendExecutorOptions): SendExecutor {
 		shared.running++;
 		try {
 			finishLate();
-			const result = await claim(due.claim, call.stop.signal);
+			const stop = call.stop.signal,
+				result = (await refresh(due, stop)) ?? (await claim(due.claim, stop));
 			if (result?.kind === "refused" || result?.kind === "busy") {
 				permit.release();
 				return result;
 			}
-			if (
-				result?.kind === "claimed" &&
-				!call.stop.signal.aborted &&
-				isClaimed(due.claim, result.attempt)
-			) {
+			if (result?.kind === "claimed" && !stop.aborted && isClaimed(due.claim, result.attempt)) {
 				const attemptId = result.attempt.id;
 				try {
 					await sender.send(
