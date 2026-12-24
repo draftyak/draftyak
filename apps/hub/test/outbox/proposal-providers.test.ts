@@ -361,9 +361,12 @@ describe("a chat draft's facts", () => {
 			external: false,
 		});
 	});
-	it.each(["dm", "group_dm"] as const)("name a %s without a name as nothing", (type) => {
-		const chat = facts(room({ type, name: undefined }).draft(ROOT))?.chat;
-		expect(chat).toMatchObject({ channelType: type, channelName: "" });
+	it.each(["dm", "group_dm"] as const)("are unknown for a %s that has no name", (type) => {
+		expect(facts(room({ type, name: undefined }).draft(ROOT))).toBeUndefined();
+		expect(facts(room({ type, name: "dytest-person" }).draft(ROOT))?.chat).toMatchObject({
+			channelType: type,
+			channelName: "dytest-person",
+		});
 	});
 	it.each([
 		["it is archived", { archived: true }],
