@@ -249,8 +249,14 @@ export function policyCases(): ApiCase[] {
 		for (const member of ["pin", "secret", "apiKey", "token", "credential", "model", "ownerUserId"])
 			form(`${name}-extra-${member}`, kind, { ...base, [member]: "DYTEST-key" }, false);
 		form(`${name}-positional`, kind, Object.values(base), false);
+		// Automatic drafting never uses a provider that the owner signs in to.
 		for (const profile of AI_HTTP_PROFILES)
-			form(`${name}-profile-${profile}`, kind, { ...base, profile }, true);
+			form(
+				`${name}-profile-${profile}`,
+				kind,
+				{ ...base, profile },
+				kind === LOOSEN || profile !== "responses-plan-v1",
+			);
 		for (const [label, change] of [
 			["name-64", { providerName: "x".repeat(64) }],
 			["name-unicode", { providerName: "B\u00fcro \u6771\u4eac" }],
@@ -295,6 +301,12 @@ export function policyCases(): ApiCase[] {
 			["endpoint-query", { endpoint: `${https}/v1?key=DYTEST-key` }],
 		] as const)
 			form(`${name}-${label}`, kind, { ...base, ...change }, false);
+		for (const [member, value] of Object.entries(
+			base.channel === "email"
+				? { address: "owner@Example.test" }
+				: { teamId: "T 1", selfUserId: "U 1" },
+		))
+			form(`${name}-wrong-${member}`, kind, { ...base, [member]: value }, false);
 		for (const [member, value] of Object.entries({
 			account: id.author,
 			alias: "other-1",
@@ -390,12 +402,17 @@ export function policyCases(): ApiCase[] {
 		for (const [label, endpoint] of Object.entries(forms))
 			schema(`endpoint-${label}`, schemaOf[LOOSEN], { ...network, endpoint }, valid);
 
-	// A review names the account and the instance each in its own place.
+	// A review names the account and the instance each in its own place, and never one id twice.
 	const swapped = loosenSubject();
 	bound("loosen-swapped-ids", LOOSEN, swapped, {
 		account: swapped.instance,
 		instance: swapped.account,
 	});
+	for (const [name, kind, base] of [
+		["loosen", LOOSEN, loosenSubject()],
+		["auto-draft", AUTO_DRAFT, autoDraftSubject()],
+	] as const)
+		subject(`${name}-instance-as-account`, kind, { ...base, instance: base.account }, false);
 	for (const kind of [LOOSEN, AUTO_DRAFT]) {
 		const { review } = adminFixture(kind);
 		const text = JSON.stringify(review);

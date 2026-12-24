@@ -98,7 +98,10 @@ describe("cross-language PIN and policy reviews", () => {
 				fc.constantFrom(LOOSEN, AUTO_DRAFT),
 				fc.constantFrom(...channels),
 				fc.record({
-					instance: mostly(ulid, fc.constantFrom("", null, "01jaz3w3b6q8m2v0g5t9k4x7rm")),
+					instance: mostly(
+						ulid,
+						fc.constantFrom("", null, "01jaz3w3b6q8m2v0g5t9k4x7rm", adminSubject("email").account),
+					),
 					providerName: mostly(
 						fc
 							.array(character, { minLength: 1, maxLength: 20 })
