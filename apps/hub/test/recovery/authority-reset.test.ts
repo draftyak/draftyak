@@ -1,7 +1,7 @@
 import type { BigIntStats } from "node:fs";
 import fs, { type FileHandle } from "node:fs/promises";
 import path from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuditChain } from "../../src/audit/chain.ts";
 import { CredentialVault } from "../../src/credentials/vault.ts";
 import { NativeDraftRevisions } from "../../src/drafts/revisions.ts";
@@ -36,6 +36,12 @@ import {
 	SENT_GMAIL_RECEIPT,
 	VOIDED_STORED_APPROVAL,
 } from "./authority-reset-fixture.ts";
+
+const laterNamespaces = vi.hoisted((): string[] => []);
+vi.mock("../../src/kernel/namespaces.ts", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../src/kernel/namespaces.ts")>()),
+	LATER_NAMESPACES: laterNamespaces,
+}));
 
 type RestoreApi = typeof import("../../src/recovery/backup-restore.ts");
 let api: RestoreApi;
@@ -242,6 +248,7 @@ afterEach(async () => {
 	afterRealWrite = undefined;
 	afterRealWriteFailure = undefined;
 	afterRealVerify = undefined;
+	laterNamespaces.length = 0;
 	beforePreparation = undefined;
 	beforeRealMigrate = undefined;
 	beforeRealWrite = undefined;
@@ -328,6 +335,9 @@ async function prepared(
 }
 
 describe("a backup from before an update", () => {
+	beforeEach(() => {
+		laterNamespaces.push("ownersettings");
+	});
 	const current = Object.entries(HUB_NAMESPACES)
 		.flatMap(([namespace, folder]) =>
 			captureMigrationPlan(folder).map(({ name }) => `${namespace}/${name}`),
@@ -375,6 +385,21 @@ describe("a backup from before an update", () => {
 			const { fixture } = await prepared();
 			expect(fixture.before?.migrations).toEqual(current);
 			expect(migrated).toEqual([]);
+		}),
+	);
+
+	it(
+		"is refused with nothing left behind when it lacks a namespace that no later release added",
+		retained(async () => {
+			laterNamespaces.length = 0;
+			const steps: string[] = [];
+			beforePreparation = () => {
+				afterRealVerify = () => steps.push("audit chain");
+				beforeRealMigrate = (namespace) => steps.push(namespace);
+			};
+			await fixedRefusal(prepared(false, false, false, { beforeUpdate: true }));
+			expect(steps).toEqual([]);
+			expect(await fs.readdir(fixtures[0]?.destination ?? "")).toEqual(["run"]);
 		}),
 	);
 

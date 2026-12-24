@@ -61,6 +61,9 @@ export const HUB_NAMESPACES: Readonly<Record<HubNamespace, string>> = Object.fre
 	replysources: bundled("drafts/reply-source-migrations"),
 });
 
+/** The namespaces added after the first release: only these may be missing from a backup. */
+export const LATER_NAMESPACES: readonly string[] = Object.freeze<HubNamespace[]>([]);
+
 /** Synced mail and chat. No backup holds these tables: a restored hub fetches their rows again. */
 export const CONTENT_NAMESPACES: Readonly<Record<ContentNamespace, string>> = Object.freeze({
 	content: bundled("sync/migrations"),

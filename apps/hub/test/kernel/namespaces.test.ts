@@ -7,6 +7,7 @@ import {
 	assertHubSchemaFiles,
 	CONTENT_NAMESPACES,
 	HUB_NAMESPACES,
+	LATER_NAMESPACES,
 	migrateHubSchemas,
 	migrateHubStore,
 } from "../../src/kernel/namespaces.ts";
@@ -216,6 +217,11 @@ it("requires every schema file in the delivered folders", () => {
 		access.mock.calls.map(([file]) => path.resolve(String(file))).toSorted(),
 		"A new migration file must join the required files in kernel/namespaces.ts",
 	).toEqual(delivered.map((file) => path.resolve(file)).toSorted());
+});
+
+it("lets a backup lack no namespace until a release adds one", () => {
+	expect(LATER_NAMESPACES).toEqual([]);
+	expect(Object.isFrozen(LATER_NAMESPACES)).toBe(true);
 });
 
 it("checks the same required assets before a store exists", () => {
