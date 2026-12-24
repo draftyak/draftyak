@@ -6,6 +6,8 @@ export const step: Step = {
 	profiles: ["default", "cheap"],
 	run: async (ctx) => {
 		let failed = false;
+		if (ctx.env.DRAFTYAK_GATE_TESTS === "false")
+			console.log("test: without the gate's slow tests, which read nothing this change touches");
 		// Finish repository-wide policy checks before other package tests begin.
 		for (const filter of ["--filter=@draftyak/verify", "--filter=!@draftyak/verify"]) {
 			try {
