@@ -362,6 +362,7 @@ export {
 	type PluginRegistryErrorCode,
 	type PluginRegistryOptions,
 } from "./plugins/registry/index.ts";
+export { installNativeBackup } from "./recovery/backup-install.ts";
 export {
 	captureProviderConsentTarget,
 	NativeProviderConsent,

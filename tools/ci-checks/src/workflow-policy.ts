@@ -71,6 +71,19 @@ const hubCrashTest: YamlMap = {
 		"",
 	].join("\n"),
 };
+const hubSupervisorTest: YamlMap = {
+	...hubCrashTest,
+	id: "plugin-supervisor",
+	run: [
+		'node "$GITHUB_WORKSPACE/node_modules/vitest/vitest.mjs" run \\',
+		"  test/plugins/supervisor.heavy.test.ts \\",
+		"  test/plugins/supervisor-platform.heavy.test.ts \\",
+		"  --mode heavy --maxWorkers=1 --reporter=default --passWithNoTests=false \\",
+		"  --exclude '**/*siwc*/**' --exclude '**/*siwc*' \\",
+		"  --exclude '**/*dynamic-agent*' --exclude '**/*dynamic_agent*'",
+		"",
+	].join("\n"),
+};
 const hubCrashRequired: YamlMap = {
 	if: `${nonDocs} && ${readyRun} && ${hubCrashSelected}`,
 	env: {
@@ -427,6 +440,32 @@ const ciCommands: Record<string, readonly YamlMap[]> = {
 	],
 };
 
+const cratesSelected = "contains(fromJSON(needs.changes.outputs.areas), 'rust:crates')";
+// A cargo-deny bump changes the version and its published SHA-256 here and in ci.yml together.
+const cargoDenyDownload: YamlMap = {
+	if: `${cratesSelected} || contains(fromJSON(needs.changes.outputs.areas), 'workflows')`,
+	env: {
+		DENY_VERSION: "0.20.2",
+		DENY_SHA256: "9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f",
+	},
+	run: [
+		'name="cargo-deny-$DENY_VERSION-x86_64-unknown-linux-musl"',
+		'dir="$RUNNER_TEMP/cargo-deny"',
+		'mkdir -p "$dir"',
+		'url="https://github.com/EmbarkStudios/cargo-deny/releases/download/$DENY_VERSION/$name.tar.gz"',
+		`curl --fail --silent --show-error --location --retry 3 --proto '=https' --tlsv1.2 --output "$dir/$name.tar.gz" "$url"`,
+		'echo "$DENY_SHA256  $dir/$name.tar.gz" | sha256sum --check --strict',
+		'tar -xzf "$dir/$name.tar.gz" -C "$dir" --strip-components=1 "$name/cargo-deny"',
+		'"$dir/cargo-deny" --version',
+		"",
+	].join("\n"),
+};
+const rustChecks: YamlMap = {
+	if: cratesSelected,
+	run: 'DRAFTYAK_CARGO_DENY="$RUNNER_TEMP/cargo-deny/cargo-deny" node tools/verify/verify.ts --profile rust',
+};
+ciCommands.full = [...(ciCommands.full ?? []), cargoDenyDownload, rustChecks];
+
 const nativePlatforms = {
 	full: { platform: "linux", architecture: "x64", runner: "ubuntu-24.04" },
 	windows: { platform: "win32", architecture: "x64", runner: "windows-2025" },
@@ -448,11 +487,17 @@ for (const [job, platform] of Object.entries(nativePlatforms)) {
 	};
 	ciCommands[job] =
 		job === "macos"
-			? [platformCheck, { run: "pnpm install --frozen-lockfile" }, hubCrashTest, execute]
+			? [
+					platformCheck,
+					{ run: "pnpm install --frozen-lockfile" },
+					hubCrashTest,
+					hubSupervisorTest,
+					execute,
+				]
 			: [
 					platformCheck,
 					...(ciCommands[job] ?? []),
-					...(job === "windows" ? [hubCrashTest] : []),
+					...(job === "windows" ? [hubCrashTest, hubSupervisorTest] : []),
 					execute,
 				];
 }
@@ -620,7 +665,8 @@ const labelsContract: Yaml = {
 				},
 				{
 					name: "Validate issue drafts and labels",
-					run: "pnpm --filter @draftyak/launch-checks --fail-if-no-match issues",
+					// Without `run`, pnpm starts its own `issues` command, which fails with --filter.
+					run: "pnpm --filter @draftyak/launch-checks --fail-if-no-match run issues",
 				},
 				{
 					name: "Synchronize approved labels",

@@ -52,6 +52,7 @@ const assets = [
 		"credentials/migrations/0002_sealed_credentials.sql",
 	],
 	["outbox/migrations/0001_send_attempts.sql", "outbox/migrations/0001_send_attempts.sql"],
+	["outbox/migrations/0002_gmail_receipts.sql", "outbox/migrations/0002_gmail_receipts.sql"],
 	["accounts/migrations/0001_accounts.sql", "accounts/migrations/0001_accounts.sql"],
 	[
 		"plugins/registry/migrations/0001_registry.sql",
@@ -273,7 +274,7 @@ function compiled(mode: "healthy" | "missing-asset" | "invalid-sql" | "refused-s
 			path.join(import.meta.dirname, "fixtures/compiled-native-storage-core2.mjs"),
 			path.join(stage, "fixture.mjs"),
 		);
-		expect(assets).toHaveLength(23);
+		expect(assets).toHaveLength(24);
 		for (const [source, built] of assets) {
 			const file = path.join(hub, "dist", built);
 			const original = path.join(hub, "src", source);
@@ -366,7 +367,7 @@ it("opens the built native storage export with delivered SQL, audit first and ba
 	compiled("healthy");
 });
 
-it("closes genuine compiled native storage when a delivered migration asset is missing", () => {
+it("creates no compiled native storage while a delivered migration asset is missing", () => {
 	compiled("missing-asset");
 });
 

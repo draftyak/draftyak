@@ -57,7 +57,8 @@ export function tar(entries: readonly TarEntry[]): Buffer {
 		} else if (records.length > 0) {
 			blocks.push(header(entry, "PaxHeaders/entry", "x", records.length), ...padded(records));
 		}
-		const [stored, prefix] = via === "prefix" ? [name.slice(cut + 1), name.slice(0, cut)] : [name];
+		const [stored, prefix] =
+			via === "prefix" && cut > 0 ? [name.slice(cut + 1), name.slice(0, cut)] : [name];
 		const size = entry.paxSize ? 0 : body.length;
 		blocks.push(header(entry, stored.slice(0, 100), flags[type], size, prefix), ...padded(body));
 	}

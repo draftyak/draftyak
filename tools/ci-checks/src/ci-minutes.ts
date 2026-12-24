@@ -110,7 +110,14 @@ export async function monthJobs(
 			throw error;
 		}
 	};
-	await Promise.all(Array.from({ length: 8 }, worker));
+	const workers = Array.from({ length: 8 }, worker);
+	try {
+		await Promise.all(workers);
+	} catch (error) {
+		// spikes:run --yes goes on after a failure, so no call may outlive it.
+		await Promise.allSettled(workers);
+		throw error;
+	}
 	return { runs, jobs };
 }
 

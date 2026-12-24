@@ -76,12 +76,14 @@ it("refuses every later open after a hard kill between file creation and audit g
 
 const compiledSessionModes = [
 	"positive",
+	"missing-audit",
 	"missing-credentials",
 	"missing-sealed-credentials",
 	"invalid-credentials",
 	"missing-revision-immutability",
 	"missing-devices",
 	"invalid-devices",
+	"missing-gmail-receipts",
 	"missing-accounts",
 	"missing-pluginregistry",
 	"missing-outbox",
@@ -146,6 +148,7 @@ it.each(compiledSessionModes)(
 					"credentials/migrations/0002_sealed_credentials.sql",
 				],
 				["outbox/migrations/0001_send_attempts.sql", "outbox/migrations/0001_send_attempts.sql"],
+				["outbox/migrations/0002_gmail_receipts.sql", "outbox/migrations/0002_gmail_receipts.sql"],
 				["accounts/migrations/0001_accounts.sql", "accounts/migrations/0001_accounts.sql"],
 				[
 					"plugins/registry/migrations/0001_registry.sql",
@@ -223,7 +226,7 @@ it.each(compiledSessionModes)(
 				ok: true,
 				mode,
 				schemas: 19,
-				businessTables: 32,
+				businessTables: 33,
 				bookkeepingTables: 38,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,

@@ -679,20 +679,48 @@ export class CredentialVault {
 							? "deleted"
 							: undefined;
 			if (!status) throw unavailable();
-			const bound = binding(owner),
-				by = auditActor(actor),
-				row = saved(tx, reference, bound);
-			if (row.status === "deleted") throw unavailable();
-			const generation = nextGeneration(row.generation);
-			this.#abort(reference);
-			if (
-				tx.run(
-					"UPDATE main.credentials SET generation=?,status=?,value=NULL WHERE id=? AND generation=?",
-					[generation, status, reference, row.generation],
-				).changes !== 1
-			)
-				throw unavailable();
-			this.#auditChange(tx, reference, bound, `credential.${status}`, by);
+			this.#invalidate(tx, reference, binding(owner), status, auditActor(actor));
+		} catch {
+			throw unavailable();
+		}
+	}
+	#invalidate(
+		tx: SqlTransaction,
+		reference: string,
+		bound: CredentialBinding,
+		status: "revoked" | "disconnected" | "deleted",
+		by: CredentialActor,
+	): void {
+		const row = saved(tx, reference, bound);
+		if (row.status === "deleted") throw unavailable();
+		const generation = nextGeneration(row.generation);
+		this.#abort(reference);
+		if (
+			tx.run(
+				"UPDATE main.credentials SET generation=?,status=?,value=NULL WHERE id=? AND generation=?",
+				[generation, status, reference, row.generation],
+			).changes !== 1
+		)
+			throw unavailable();
+		this.#auditChange(tx, reference, bound, `credential.${status}`, by);
+	}
+	/** Offline restore only: revokes every credential still in use and returns how many. */
+	revokeForRestoreInTransaction(tx: SqlTransaction): number {
+		try {
+			this.#unlocked();
+			assertStoreTransaction(this.#store, tx);
+			const rows = tx.all<{ id: string } & CredentialBinding>(
+				"SELECT id,owner_kind AS ownerKind,owner_id AS ownerId,kind FROM main.credentials WHERE status IN ('active','refreshing') ORDER BY id",
+			);
+			for (const { id, ownerKind, ownerId, kind } of rows)
+				this.#invalidate(
+					tx,
+					id,
+					binding({ ownerKind, ownerId, kind } as CredentialBinding),
+					"revoked",
+					HUB_ACTOR,
+				);
+			return rows.length;
 		} catch {
 			throw unavailable();
 		}
@@ -1072,5 +1100,20 @@ export class CredentialVault {
 	}
 	toJSON(): string {
 		return "[REDACTED]";
+	}
+}
+
+const originalRestoreRevocation = CredentialVault.prototype.revokeForRestoreInTransaction;
+
+/** Offline restore reduction only; it issues no credential, scope or transaction. */
+export function revokeCredentialsForRestoreInTransaction(
+	vault: unknown,
+	tx: SqlTransaction,
+): number {
+	try {
+		if (typeof vault !== "object" || vault === null || types.isProxy(vault)) throw unavailable();
+		return originalRestoreRevocation.call(vault as CredentialVault, tx);
+	} catch {
+		throw unavailable();
 	}
 }

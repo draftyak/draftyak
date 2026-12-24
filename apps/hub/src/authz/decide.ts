@@ -136,10 +136,17 @@ function readPeer(peer: unknown): PeerFacts | "ROLE_REFUSED" | "UNAVAILABLE" {
 	});
 }
 
+/** A dev key is a test key: its row stays readable and revocable, but no build trusts it. */
+export function isDevKey(facts: DeviceFacts): boolean {
+	return facts.keyClass === "dev";
+}
+
 const NONE: readonly DeviceCapability[] = Object.freeze([]);
 /** Stored capabilities count only while unrevoked and confirmed in the current epoch. */
 export function effectiveCapabilities(facts: DeviceFacts): readonly DeviceCapability[] {
-	return !facts.revoked && facts.confirmedEpoch === facts.epoch ? facts.storedCapabilities : NONE;
+	return !isDevKey(facts) && !facts.revoked && facts.confirmedEpoch === facts.epoch
+		? facts.storedCapabilities
+		: NONE;
 }
 
 export function peerOf(
@@ -165,7 +172,8 @@ export function peerOf(
 		confirmedEpoch: facts.confirmedEpoch,
 		capabilities: effectiveCapabilities(facts),
 		// Stricter than M1.26: an older epoch's sidecar claimant never reaches a reopened bootstrap.
-		sidecarClaim: facts.window === "sidecar" && facts.pairedEpoch === facts.epoch,
+		sidecarClaim:
+			!isDevKey(facts) && facts.window === "sidecar" && facts.pairedEpoch === facts.epoch,
 		bootstrapDone: facts.bootstrapDone,
 	});
 }
@@ -210,6 +218,7 @@ export function candidateRefusal(
 ): AuthzErrorCode | undefined {
 	if (!candidate) return "DEVICE_UNKNOWN";
 	if (candidate.revoked) return "DEVICE_REVOKED";
+	if (isDevKey(candidate)) return "CANDIDATE_INVALID";
 	if (candidate.confirmedEpoch === epoch) return "CANDIDATE_NOT_PENDING";
 	// A sidecar claimant reaches authority only through bootstrap.
 	if (candidate.window === "sidecar" && candidate.confirmedEpoch === null)

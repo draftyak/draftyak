@@ -6,6 +6,7 @@ await runDesktopHub({
 	stderr: process.stderr,
 	argv: process.argv.slice(2),
 	execArgv: process.execArgv,
+	ipc: process.channel !== undefined,
 	unicodeVersion: process.versions.unicode,
 	temporal: Reflect.get(globalThis, "Temporal"),
 	env: process.env,
