@@ -298,15 +298,17 @@ answers `STALE`.
   profile,endpoint,destination,disclosureVersion}`: what is new in the account
   gets a suggested draft without the owner asking each time, so its content goes
   to this provider by itself. It never sends anything. `destination` is only
-  `local` or `cloud-no-train`. Another provider for the same account needs a new
-  operation.
-- Both policy kinds name two different IDs, the account and then the instance.
-  `providerName` is a [display name](pairing-v1.md#2-the-payload), `profile` is a
-  profile of the manifest's `ai-http` providers and `disclosureVersion`, from 1,
-  is the version of the disclosure text that the trusted window shows. `endpoint`
-  is where the content will go, in the one form `tool.secret-set` has above, and a
-  cloud destination needs `https`. Turning automatic drafts off, or
-  taking a routing consent back, is a tightening and never an admin operation.
+  `local` or `cloud-no-train`, and `profile` is never `responses-plan-v1`, because
+  automatic drafting doesn't use a provider that the owner signs in to. Another
+  provider for the same account needs a new operation.
+- Both policy kinds name two different IDs, the account and then the instance; a
+  subject whose `instance` is its `account` is refused too. `providerName` is a
+  [display name](pairing-v1.md#2-the-payload), `profile` is a profile of the
+  manifest's `ai-http` providers and `disclosureVersion`, from 1, is the version
+  of the disclosure text that the trusted window shows. `endpoint` is where the
+  content will go, in the one form `tool.secret-set` has above, and a cloud
+  destination needs `https`. Turning automatic drafts off, or taking a routing
+  consent back, is a tightening and never an admin operation.
 - `access.bind-address-add`: `{current,address}`: one more address where devices
   may connect to the hub, and the at most seven that an admin added before it,
   without the hub's own loopback address. Each is one IP address with a port from
@@ -338,9 +340,9 @@ answers `STALE`.
   changes, and the version of it, from 1 through MAX_SAFE_INTEGER-1, that the
   change replaces, so the record is of no use after another change. The new PIN,
   6–64 ASCII digits, travels as the operation's secret and never stands in a
-  request, a subject, a digest or a statement. The statement is signed with the
-  PIN that is still in force. A forgotten PIN isn't changed this way: that is
-  recovery.
+  request, a subject, a digest or a statement. The hub stores only its Argon2
+  hash. The statement is signed with the PIN that is still in force. A forgotten
+  PIN isn't changed this way: that is recovery.
 - `data.export`: `{scope:'export',channel:'email',account,alias,address,
   recipient}`: one mailbox, and the age public key its files are encrypted to.
   `recipient` is `age1` and 58 lower-case Bech32 characters. Whoever holds the
@@ -380,7 +382,7 @@ endpoint, its destination as the hub classifies it at that moment, and the
 declared training posture. For the AI kinds the instance must still exist, and
 its `name` and `account` must still match. The target device must be confirmed in
 the current epoch and not revoked, and `account.mode-full` needs a read-only
-account; otherwise the hub answers `STALE`.
+account. If any of this doesn't hold, the hub answers `STALE`.
 `canGrant(capabilities,subject)`, in TypeScript and Rust, holds when the signer
 holds `admin` and every capability of the new set; the hub checks it at operation
 creation, challenge and acceptance, and the trusted window checks it before asking

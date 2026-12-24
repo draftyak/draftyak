@@ -19,6 +19,7 @@ import { SNAPSHOT_IDS } from "../scripts/vectors/snapshot.ts";
 import * as api from "../src/device-api.ts";
 import { RoutingDestination } from "../src/entities/routing.ts";
 import { jcsSha256 } from "../src/hash.ts";
+import { AI_HTTP_PROFILES } from "../src/manifest/ai-http.ts";
 
 type Value = Record<string, unknown>;
 const { account, author, candidate: instance, op } = SNAPSHOT_IDS;
@@ -136,6 +137,25 @@ describe("policy subjects", () => {
 				`${channel} cloud-no-train https://api.example.test/v1`,
 			]),
 		);
+	});
+	it("never let drafting by itself use a provider that the owner signs in to", () => {
+		for (const channel of channels)
+			for (const profile of AI_HTTP_PROFILES) {
+				expect(loosens({ ...loosenSubject(channel), profile }), profile).toBe(true);
+				for (const destination of ["local", "cloud-no-train"] as const)
+					expect(
+						enables({ ...autoDraftSubject(channel, destination), profile }),
+						`${channel} ${destination} ${profile}`,
+					).toBe(profile !== "responses-plan-v1");
+			}
+	});
+	it("never give the account's own id as the instance", () => {
+		for (const channel of channels) {
+			const [loosen, enable] = [loosenSubject(channel), autoDraftSubject(channel)];
+			expect(loosens(loosen) && enables(enable), channel).toBe(true);
+			expect(loosens({ ...loosen, instance: loosen.account }), channel).toBe(false);
+			expect(enables({ ...enable, instance: enable.account }), channel).toBe(false);
+		}
 	});
 	it("name the account exactly as AdminAccountSubject does", () => {
 		const accounts = adminCases().filter(({ schema }) => schema === "AdminAccountSubject");

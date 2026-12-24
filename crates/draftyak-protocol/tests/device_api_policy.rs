@@ -200,6 +200,29 @@ fn drafting_by_itself_goes_only_to_loopback_or_a_cloud_that_does_not_train() {
 }
 
 #[test]
+fn drafting_by_itself_never_uses_a_provider_the_owner_signs_in_to() {
+    for channel in ["email", "chat"] {
+        for profile in [
+            "messages-api-v1",
+            "responses-api-v1",
+            "chat-completions-v1",
+            "responses-plan-v1",
+        ] {
+            let consent = with(&loosen(channel), "profile", json!(profile));
+            assert!(reviewed(LOOSEN, &consent), "{channel} {profile}");
+            for destination in ["local", "cloud-no-train"] {
+                let subject = with(&account(channel), "destination", json!(destination));
+                assert_eq!(
+                    reviewed(AUTO_DRAFT, &with(&subject, "profile", json!(profile))),
+                    profile != "responses-plan-v1",
+                    "{channel} {destination} {profile}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn policy_subjects_are_closed_and_bind_every_member() {
     for (kind, channel) in [
         (LOOSEN, "email"),
@@ -252,6 +275,7 @@ fn policy_subjects_are_closed_and_bind_every_member() {
             );
         }
         for (member, value) in [
+            ("instance", json!(ACCOUNT)),
             ("alias", json!("Mail-1")),
             ("providerName", json!("Pro\u{200b}vider")),
             ("providerName", json!("x".repeat(65))),

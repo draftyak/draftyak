@@ -34,10 +34,13 @@ export const AdminPinChangeSubject: z.ZodType<AdminPinChangeSubject> = z
 			"never part of the record.",
 	});
 
-interface ProviderFields<Destination extends RoutingDestination> {
+interface ProviderFields<
+	Destination extends RoutingDestination,
+	Profile extends AiProfile = AiProfile,
+> {
 	readonly instance: string;
 	readonly providerName: string;
-	readonly profile: AiProfile;
+	readonly profile: Profile;
 	readonly endpoint: string;
 	readonly destination: Destination;
 	readonly disclosureVersion: number;
@@ -84,6 +87,9 @@ const withAccount = <Fields extends z.ZodRawShape>(fields: Fields) =>
 // Without TLS, content goes only to the owner's own machine or network.
 const cloudUsesTls = (subject: { destination: string; endpoint: string }): boolean =>
 	!subject.destination.startsWith("cloud-") || subject.endpoint.startsWith("https:");
+// The request names two different ids, so its subject does too.
+const twoIds = (subject: { account: string; instance: string }): boolean =>
+	subject.account !== subject.instance;
 
 // What the owner confirms by signing, in the order a record lists it: that training on their
 // content is turned off in the plan's settings, and that they were shown which provider gets it.
@@ -112,6 +118,7 @@ export const AdminRoutingLoosenSubject: z.ZodType<AdminRoutingLoosenSubject> = w
 	training: z.literal("no-train"),
 	acknowledgements: uniqueItems(z.array(z.enum(acknowledgements)).max(acknowledgements.length)),
 })
+	.refine(twoIds, { message: "an instance id other than the account's" })
 	.refine(cloudUsesTls, { message: "https for a cloud destination" })
 	.refine(
 		({ channel, destination, acknowledgements: listed }) =>
@@ -125,22 +132,26 @@ export const AdminRoutingLoosenSubject: z.ZodType<AdminRoutingLoosenSubject> = w
 			"provider instance, that instance as the hub knows it, where its endpoint leads, the " +
 			"owner's declaration that it doesn't train on what it gets, and what the owner confirms by " +
 			"signing. A chat account needs provider-named and cloud-consumer-plan needs training-off; " +
-			"no other acknowledgement is listed. A cloud destination needs https. JSON Schema can't " +
-			"state these rules.",
+			"no other acknowledgement is listed. A cloud destination needs https, and the account and " +
+			"the instance have different ids. JSON Schema can't state these rules.",
 	});
 
 export type AdminAutoDraftEnableSubject = AdminAccountSubject &
-	ProviderFields<"local" | "cloud-no-train">;
+	ProviderFields<"local" | "cloud-no-train", Exclude<AiProfile, "responses-plan-v1">>;
 export const AdminAutoDraftEnableSubject: z.ZodType<AdminAutoDraftEnableSubject> = withAccount({
 	...providerFields,
+	// Automatic drafting never uses a provider that the owner signs in to.
+	profile: providerFields.profile.exclude(["responses-plan-v1"]),
 	destination: RoutingDestination.extract(["local", "cloud-no-train"]),
 })
+	.refine(twoIds, { message: "an instance id other than the account's" })
 	.refine(cloudUsesTls, { message: "https for a cloud destination" })
 	.meta({
 		id: "draftyak.device-api.AdminAutoDraftEnableSubject",
 		description:
 			"A policy.auto-draft-enable operation: the account whose new mail gets a suggested draft " +
 			"without the owner asking each time, and the one AI provider instance that its content " +
-			"then goes to by itself. It never sends anything. A cloud destination needs https, which " +
-			"JSON Schema can't state.",
+			"then goes to by itself, never one that the owner signs in to. It never sends anything. A " +
+			"cloud destination needs https, and the account and the instance have different ids. JSON " +
+			"Schema can't state these two rules.",
 	});

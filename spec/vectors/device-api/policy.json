@@ -3165,6 +3165,27 @@
       "valid": false
     },
     {
+      "id": "policy-subject-loosen-email-wrong-address",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@Example.test",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/messages",
+        "disclosureVersion": 1,
+        "destination": "cloud-no-train",
+        "training": "no-train",
+        "acknowledgements": []
+      },
+      "valid": false
+    },
+    {
       "id": "policy-subject-changed-loosen-email-account",
       "action": "schema",
       "schema": "AdminRoutingLoosenSubject",
@@ -5223,6 +5244,54 @@
       "valid": false
     },
     {
+      "id": "policy-subject-loosen-chat-wrong-teamId",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "chat",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "slack-1",
+        "teamId": "T 1",
+        "selfUserId": "U0123ABCD",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/messages",
+        "disclosureVersion": 1,
+        "destination": "cloud-no-train",
+        "training": "no-train",
+        "acknowledgements": [
+          "provider-named"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-loosen-chat-wrong-selfUserId",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "chat",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "slack-1",
+        "teamId": "T0123ABCD",
+        "selfUserId": "U 1",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/messages",
+        "disclosureVersion": 1,
+        "destination": "cloud-no-train",
+        "training": "no-train",
+        "acknowledgements": [
+          "provider-named"
+        ]
+      },
+      "valid": false
+    },
+    {
       "id": "policy-subject-changed-loosen-chat-account",
       "action": "schema",
       "schema": "AdminRoutingLoosenSubject",
@@ -6323,7 +6392,7 @@
         "disclosureVersion": 1,
         "destination": "cloud-no-train"
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "policy-subject-auto-draft-email-name-64",
@@ -7029,6 +7098,25 @@
         "providerName": "Drafting assistant",
         "profile": "messages-api-v1",
         "endpoint": "https://api.example.test/v1?key=DYTEST-key",
+        "disclosureVersion": 1,
+        "destination": "cloud-no-train"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-auto-draft-email-wrong-address",
+      "action": "schema",
+      "schema": "AdminAutoDraftEnableSubject",
+      "value": {
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@Example.test",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/messages",
         "disclosureVersion": 1,
         "destination": "cloud-no-train"
       },
@@ -8020,7 +8108,7 @@
         "disclosureVersion": 1,
         "destination": "cloud-no-train"
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "policy-subject-auto-draft-chat-name-64",
@@ -8763,6 +8851,46 @@
         "providerName": "Drafting assistant",
         "profile": "messages-api-v1",
         "endpoint": "https://api.example.test/v1?key=DYTEST-key",
+        "disclosureVersion": 1,
+        "destination": "cloud-no-train"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-auto-draft-chat-wrong-teamId",
+      "action": "schema",
+      "schema": "AdminAutoDraftEnableSubject",
+      "value": {
+        "channel": "chat",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "slack-1",
+        "teamId": "T 1",
+        "selfUserId": "U0123ABCD",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/messages",
+        "disclosureVersion": 1,
+        "destination": "cloud-no-train"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-auto-draft-chat-wrong-selfUserId",
+      "action": "schema",
+      "schema": "AdminAutoDraftEnableSubject",
+      "value": {
+        "channel": "chat",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "slack-1",
+        "teamId": "T0123ABCD",
+        "selfUserId": "U 1",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/messages",
         "disclosureVersion": 1,
         "destination": "cloud-no-train"
       },
@@ -16173,6 +16301,124 @@
           "destination": "cloud-no-train",
           "training": "no-train",
           "acknowledgements": []
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-loosen-instance-as-account",
+      "action": "schema",
+      "schema": "AdminRoutingLoosenSubject",
+      "value": {
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/messages",
+        "disclosureVersion": 1,
+        "destination": "cloud-no-train",
+        "training": "no-train",
+        "acknowledgements": []
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-challenge-loosen-instance-as-account",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjljZDMyYmRlYTg0YmViODk3MjEzMDEzYTE0NDNhNDY3N2Q5M2QwYWEzNTkzMjdkNDFhNzg4ZDdmZWMxODQ2NmEiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "9cd32bdea84beb897213013a1443a4677d93d0aa359327d41a788d7fec18466a",
+        "subject": {
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/messages",
+          "disclosureVersion": 1,
+          "destination": "cloud-no-train",
+          "training": "no-train",
+          "acknowledgements": []
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-subject-auto-draft-instance-as-account",
+      "action": "schema",
+      "schema": "AdminAutoDraftEnableSubject",
+      "value": {
+        "channel": "email",
+        "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "alias": "gmail-1",
+        "address": "owner@example.test",
+        "createdAt": 1791817200000,
+        "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "providerName": "Drafting assistant",
+        "profile": "messages-api-v1",
+        "endpoint": "https://api.example.test/v1/messages",
+        "disclosureVersion": 1,
+        "destination": "cloud-no-train"
+      },
+      "valid": false
+    },
+    {
+      "id": "policy-challenge-auto-draft-instance-as-account",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjkxNDUzODQ5ZDNkYzFkZDUzZjU3ZmIxOTg0ZDQwZmRmM2FlYjBiNWVlNDIwNzdmMWIzNmYwMWU5NGQ0NDRlZmYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LmF1dG8tZHJhZnQtZW5hYmxlIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.auto-draft-enable",
+        "digest": "91453849d3dc1dd53f57fb1984d40fdf3aeb0b5ee42077f1b36f01e94d444eff",
+        "subject": {
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/messages",
+          "disclosureVersion": 1,
+          "destination": "cloud-no-train"
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000

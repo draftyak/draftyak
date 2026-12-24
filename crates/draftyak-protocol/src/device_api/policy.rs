@@ -46,6 +46,8 @@ fn account_and_provider(value: &Value, more: &[&str], destinations: &[&str]) -> 
     own.len() == PROVIDER.len() + more.len()
         && account_subject(&Value::Object(account))
         && is_text(value, "instance", id)
+        // The request names two different ids, so its subject does too.
+        && value["instance"] != value["account"]
         && is_text(value, "providerName", display_name)
         && PROFILES.contains(&text(value, "profile"))
         && is_text(value, "endpoint", endpoint)
@@ -74,4 +76,6 @@ pub(super) fn routing_loosen_subject(value: &Value) -> bool {
 
 pub(super) fn auto_draft_enable_subject(value: &Value) -> bool {
     account_and_provider(value, &[], &["local", "cloud-no-train"])
+        // Automatic drafting never uses a provider that the owner signs in to.
+        && value["profile"] != "responses-plan-v1"
 }
