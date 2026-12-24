@@ -3472,7 +3472,7 @@ describe("refusals before any read or child start", () => {
 		const copy = await copyWith([
 			{
 				file: "tools/verify/lib/discovery.ts",
-				from: '(below(rel) && (TSCONFIGS.has(name) || name === "package.json"))',
+				from: '(below(rel) && (TSCONFIGS.has(name) || (name === "package.json" && !typed(rel))))',
 				to: "(below(rel) && TSCONFIGS.has(name))",
 			},
 			{
