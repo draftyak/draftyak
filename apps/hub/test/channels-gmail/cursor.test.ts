@@ -3,11 +3,11 @@ import type { NormalizedChange } from "@draftyak/protocol/normalized-change";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	advanceGmailSyncState,
-	deleteGmailSyncState,
 	GmailPageError,
 	gmailPagePosition,
 	setGmailSyncStop,
 } from "../../src/channels/gmail/cursor.ts";
+import { purgeGmailSync } from "../../src/channels/gmail/sync-purge.ts";
 import type { NativeApplyFixture } from "../sync/apply-fixture.ts";
 import { mail, mailbox, NOW, page } from "./sync-fixture.ts";
 
@@ -131,7 +131,10 @@ describe("the stored position", () => {
 			GmailPageError,
 		);
 		expect(read(2)).toBe("50");
-		expect(f.store.write((sql) => deleteGmailSyncState(sql, f.account.id))).toBe(1);
+		expect(f.store.write((sql) => purgeGmailSync(sql, f.account.id))).toEqual({
+			deleted: 1,
+			more: false,
+		});
 		expect(read(2)).toBeNull();
 	});
 });

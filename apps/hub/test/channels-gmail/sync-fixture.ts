@@ -1,5 +1,6 @@
 import type { SyncPage } from "@draftyak/protocol/channel-v1";
 import type { EmailMessageChange, NormalizedChange } from "@draftyak/protocol/normalized-change";
+import type { GmailBodies, GmailBodiesOptions } from "../../src/channels/gmail/body.ts";
 import type { GmailSyncState } from "../../src/channels/gmail/cursor.ts";
 import type {
 	GmailBodyCall,
@@ -14,12 +15,23 @@ import { FakeClock } from "../kernel/fake-clock.ts";
 import type { NativeApplyFixture } from "../sync/apply-fixture.ts";
 
 requireLoopbackNetworkGuard();
-const [{ emailMessage, fixture }, { gmailSyncServices }, { readGmailSyncState }] =
-	await Promise.all([
-		import("../sync/apply-fixture.ts"),
-		import("../../src/channels/gmail/sync-binding.ts"),
-		import("../../src/channels/gmail/cursor.ts"),
-	]);
+const [
+	{ emailMessage, fixture },
+	{ gmailSyncServices },
+	{ readGmailSyncState },
+	bodyModule,
+	{ NativeMailIngestor },
+	{ NativeParsedStore },
+	{ NativeRawStore, RAW_CONTENT_MIGRATIONS },
+] = await Promise.all([
+	import("../sync/apply-fixture.ts"),
+	import("../../src/channels/gmail/sync-binding.ts"),
+	import("../../src/channels/gmail/cursor.ts"),
+	import("../../src/channels/gmail/body.ts"),
+	import("../../src/content/ingest.ts"),
+	import("../../src/sync/parsed.ts"),
+	import("../../src/sync/raw-store.ts"),
+]);
 
 export const NOW = 1_700_000_000_000;
 export const DAY_MS = 86_400_000;
@@ -116,9 +128,9 @@ export interface Mailbox {
 
 export async function mailbox(
 	opened: NativeApplyFixture[],
-	options: { historyLimitDays?: number; rawMigrations?: string } = {},
+	options: { historyLimitDays?: number; bodies?: boolean } = {},
 ): Promise<Mailbox> {
-	const f = await fixture(options.rawMigrations);
+	const f = await fixture(options.bodies ? RAW_CONTENT_MIGRATIONS : undefined);
 	opened.push(f);
 	const clock = new MailboxClock(f.clock);
 	if (options.historyLimitDays !== undefined) {
@@ -179,6 +191,23 @@ export async function mailbox(
 		},
 	};
 	return box;
+}
+
+/** The stores a body goes through in a mailbox opened with `bodies`, and the real mail reader. */
+export function bodyStores({
+	clock,
+	f,
+}: Mailbox): Pick<GmailBodiesOptions, "ingestor" | "parsed" | "raw"> {
+	const raw = new NativeRawStore(f.database, f.accounts, f.devices, clock);
+	const parsed = new NativeParsedStore(f.database, f.accounts, f.devices, f.jobs, f.model, raw);
+	return { raw, parsed, ingestor: new NativeMailIngestor(f.database, parsed) };
+}
+
+export function gmailBodies(
+	box: Mailbox,
+	options: Pick<GmailBodiesOptions, "keepDays" | "wake"> = {},
+): GmailBodies {
+	return new bodyModule.GmailBodies({ services: box.services, ...bodyStores(box), ...options });
 }
 
 /** A plugin call that stays open until the test ends it. */

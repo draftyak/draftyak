@@ -87,7 +87,7 @@ const EXPECTED = [
 	],
 	["rawcontent", ["0001_raw", "0002_account_purge", "0003_sent_id"]],
 	["chatcontent", ["0001_chat", "0002_message_tokens"]],
-	["gmailsync", ["0001_sync_state", "0002_rescans", "0003_bodies"]],
+	["gmailsync", ["0001_sync_state", "0002_rescans", "0003_bodies", "0004_prefetch"]],
 ] as const;
 const FOLDERS = { ...HUB_NAMESPACES, ...CONTENT_NAMESPACES };
 const DOMAIN_TABLES = [
@@ -131,6 +131,7 @@ const DOMAIN_TABLES = [
 	"gmail_credentials",
 	"gmail_poll_journal",
 	"hub_identity_rotations",
+	"gmail_prefetch",
 	"gmail_rescans",
 	"gmail_sync_state",
 	"hub_meta",

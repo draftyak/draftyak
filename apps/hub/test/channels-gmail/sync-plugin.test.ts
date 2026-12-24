@@ -1,23 +1,26 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { GmailBodies } from "../../src/channels/gmail/body.ts";
 import { GmailSync } from "../../src/channels/gmail/sync.ts";
-import { NativeMailIngestor } from "../../src/content/ingest.ts";
+import {
+	createGmailSyncService,
+	type GmailSyncService,
+} from "../../src/channels/gmail/sync-service.ts";
 import { GmailRescanCheck } from "../../src/sync/gmail-rescan.ts";
-import { NativeParsedStore } from "../../src/sync/parsed.ts";
-import { NativeRawStore, RAW_CONTENT_MIGRATIONS } from "../../src/sync/raw-store.ts";
 import { settle } from "../kernel/fake-clock.ts";
 import type { NativeApplyFixture } from "../sync/apply-fixture.ts";
 import { PluginChannel, rawMail } from "./plugin-port.ts";
-import { DAY_MS, mailbox, NOW } from "./sync-fixture.ts";
+import { bodyStores, DAY_MS, gmailBodies, mailbox, NOW } from "./sync-fixture.ts";
 
 const opened: NativeApplyFixture[] = [];
+const running: GmailSyncService[] = [];
 afterEach(async () => {
+	for (const { workers } of running.splice(0)) await workers.stop();
 	for (const f of opened.splice(0)) await f.cleanup();
 });
 
 async function setup(providerNow?: number) {
-	const box = await mailbox(opened, { rawMigrations: RAW_CONTENT_MIGRATIONS });
+	const box = await mailbox(opened, { bodies: true });
 	const channel = new PluginChannel(() => providerNow ?? box.clock.wallMs());
+	box.services = { ...box.services, channel };
 	const { fake } = channel;
 	const stop = new AbortController();
 	const add = (id: string, ageMs: number, labelIds = ["INBOX"]) =>
@@ -28,7 +31,7 @@ async function setup(providerNow?: number) {
 			labelIds,
 			internalDate: box.clock.wallMs() - ageMs,
 		});
-	const step = () => new GmailSync({ ...box.services, channel }).step(box.ref(), stop.signal);
+	const step = () => new GmailSync(box.services).step(box.ref(), stop.signal);
 	/** Runs steps until a pass ends, waiting out the read budget. */
 	const pass = async (): Promise<string[]> => {
 		const kinds: string[] = [];
@@ -117,7 +120,7 @@ describe("a mailbox behind the real plugin", () => {
 		expect(await pass()).toEqual(["rescan", "page"]);
 		expect(ids()).toHaveLength(3);
 		channel.reads.length = 0;
-		const check = new GmailRescanCheck({ ...box.services, channel });
+		const check = new GmailRescanCheck(box.services);
 		const signal = new AbortController().signal;
 		for (let step = 0; step < 3; step++)
 			expect((await check.step(box.ref(), signal)).worked).toBe(true);
@@ -138,12 +141,7 @@ describe("a mailbox behind the real plugin", () => {
 		add("opened", DAY_MS);
 		add("deleted", DAY_MS);
 		await pass();
-		const { clock, f } = box;
-		const services = { ...box.services, channel };
-		const raw = new NativeRawStore(f.database, f.accounts, f.devices, clock);
-		const parsed = new NativeParsedStore(f.database, f.accounts, f.devices, f.jobs, f.model, raw);
-		const ingestor = new NativeMailIngestor(f.database, parsed);
-		const bodies = new GmailBodies({ services, raw, parsed, ingestor });
+		const bodies = gmailBodies(box);
 		const open = async (providerId: string) => {
 			const message = box.messages().find((found) => found.providerId === providerId);
 			const result = bodies.open(box.ref(), message?.id ?? "");
@@ -161,6 +159,63 @@ describe("a mailbox behind the real plugin", () => {
 		fake.deleteMessage("deleted");
 		expect(await open("deleted")).toEqual({ kind: "unavailable", reason: "missing" });
 		expect(box.messages().map(({ providerId }) => providerId)).toEqual(["opened"]);
+	});
+
+	it("keeps a mailbox and its latest bodies current on its own", async () => {
+		const { box, channel, fake, add, ids } = await setup();
+		add("earlier", 10 * DAY_MS);
+		add("recent", DAY_MS);
+		const { clock, f } = box;
+		const { bodies, polling, workers } = createGmailSyncService({
+			database: f.database,
+			accounts: f.accounts,
+			devices: f.devices,
+			jobs: f.jobs,
+			metadata: f.model,
+			clock,
+			channel,
+			...bodyStores(box),
+			gate: { state: () => "running" },
+			served: ({ id }) => id === f.account.id,
+		});
+		running.push({ bodies, polling, workers });
+		/** Lets the worker go on, and the real mail reader with it, until the store shows it. */
+		const until = async (done: () => boolean): Promise<void> => {
+			for (let turn = 0; turn < 2_000; turn++) {
+				if (done()) return;
+				await new Promise((resolve) => setTimeout(resolve, 5));
+				clock.advance(0);
+			}
+			throw new Error("The worker did not get there");
+		};
+		const stored = () =>
+			box
+				.rows<{ id: string }>(
+					"SELECT provider_id AS id FROM content_parsed_messages ORDER BY provider_id",
+				)
+				.map(({ id }) => id);
+		workers.start();
+		await until(() => stored().length === 1);
+		expect(ids().toSorted()).toEqual(["earlier", "recent"]);
+		expect(stored()).toEqual(["recent"]);
+
+		const earlier = box.messages().find(({ providerId }) => providerId === "earlier");
+		const result = await bodies.open(box.ref(), earlier?.id ?? "");
+		expect(result).toMatchObject({ kind: "ready", body: { mail: { subject: "earlier" } } });
+
+		fake.deleteMessage("recent");
+		clock.advance(1_000);
+		add("late", 0);
+		clock.advance(29_000);
+		await until(() => stored().includes("late"));
+		expect(ids().toSorted()).toEqual(["earlier", "late"]);
+		expect(stored()).toEqual(["earlier", "late"]);
+		expect(polling.status(box.ref())).toEqual({
+			historyId: fake.historyId,
+			syncedAt: clock.wallMs(),
+			stopCode: null,
+		});
+		expect(channel.requests.map(({ mode }) => mode)).toEqual(["initial", "delta"]);
 	});
 
 	it("reports revoked access and leaves the mailbox where it was", async () => {

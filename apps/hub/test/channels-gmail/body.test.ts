@@ -1,18 +1,25 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { GmailBodies, GmailBodyEviction } from "../../src/channels/gmail/body.ts";
+import { type GmailBodies, GmailBodyEviction } from "../../src/channels/gmail/body.ts";
 import { GmailSync } from "../../src/channels/gmail/sync.ts";
 import type { GmailBodyCall, GmailChannelReply } from "../../src/channels/gmail/sync-binding.ts";
-import { NativeMailIngestor } from "../../src/content/ingest.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { COMMITTED_BODY_EVICTION_JOURNAL_SQL } from "../../src/sync/committed-body-eviction.ts";
-import { NativeParsedStore } from "../../src/sync/parsed.ts";
-import { NativeRawStore, RAW_CONTENT_MIGRATIONS } from "../../src/sync/raw-store.ts";
 import { settle } from "../kernel/fake-clock.ts";
 import type { NativeApplyFixture } from "../sync/apply-fixture.ts";
 import { rawMail } from "./plugin-port.ts";
-import { body, DAY_MS, held, mail, mailbox, page, refusal, reply } from "./sync-fixture.ts";
+import {
+	body,
+	DAY_MS,
+	gmailBodies,
+	held,
+	mail,
+	mailbox,
+	page,
+	refusal,
+	reply,
+} from "./sync-fixture.ts";
 
 const opened: NativeApplyFixture[] = [];
 afterEach(async () => {
@@ -20,24 +27,18 @@ afterEach(async () => {
 });
 
 async function setup(options: { keepDays?: number; changes?: ReturnType<typeof mail>[] } = {}) {
-	const box = await mailbox(opened, { rawMigrations: RAW_CONTENT_MIGRATIONS });
+	const box = await mailbox(opened, { bodies: true });
 	const stop = new AbortController();
 	const woken: string[] = [];
 	let bodies: GmailBodies;
 	let eviction: GmailBodyEviction;
 	const build = () => {
-		const { clock, f, services } = box;
-		const raw = new NativeRawStore(f.database, f.accounts, f.devices, clock);
-		const parsed = new NativeParsedStore(f.database, f.accounts, f.devices, f.jobs, f.model, raw);
-		bodies = new GmailBodies({
-			services,
-			raw,
-			parsed,
-			ingestor: new NativeMailIngestor(f.database, parsed),
+		const { keepDays } = options;
+		bodies = gmailBodies(box, {
 			wake: (accountId) => woken.push(accountId),
-			...(options.keepDays === undefined ? {} : { keepDays: options.keepDays }),
+			keepDays,
 		});
-		eviction = new GmailBodyEviction(services, bodies);
+		eviction = new GmailBodyEviction(box.services, bodies);
 	};
 	build();
 	const sync = () => new GmailSync(box.services).step(box.ref(), stop.signal);
@@ -372,6 +373,50 @@ describe("eviction", () => {
 		expect(t.count("rawcontent_objects")).toBe(1);
 		expect(t.count("rawcontent_chunks")).toBe(1);
 	});
+
+	it("makes room for an opened body in a full store, but never for one fetched ahead", async () => {
+		const others = Array.from({ length: 14 }, (_, n) => mail(n + 4));
+		const t = await setup({ changes: [mail(1), mail(2), mail(3), ...others] });
+		t.box.bodyAnswers.push(answer(1), answer(2), answer(3));
+		const [first, second, third] = [t.id(1), t.id(2), t.id(3)];
+		await t.open(first);
+		await t.open(second);
+		t.box.clock.advance(3_600_000);
+		await t.open(first);
+		// Sixteen parsed bodies of the largest size are all that an account may hold.
+		const large = "0".repeat(4_194_304);
+		const { seq: _seq, ...row } =
+			t.box.rows<Record<string, string | number>>("SELECT * FROM content_parsed_messages")[0] ?? {};
+		const copies = others.map(({ providerId }) => ({
+			...row,
+			parsed_json: large,
+			message_id: t.id(Number(providerId.slice("DYTEST-m".length))),
+		}));
+		t.box.f.store.write((sql) => {
+			for (const copy of copies)
+				sql.run(
+					`INSERT INTO content_parsed_messages(${Object.keys(copy)}) VALUES(${Object.keys(copy).fill("?")})`,
+					Object.values(copy),
+				);
+			for (const [id, json] of [
+				[first, large.slice(100)],
+				[second, large],
+			] as const)
+				sql.run("UPDATE content_parsed_messages SET parsed_json=? WHERE message_id=?", [json, id]);
+		});
+		const { signal } = new AbortController();
+		const ahead = await t.bodies.fetch(t.box.ref(), third, { lane: "background", signal });
+		expect(ahead).toEqual({ kind: "unavailable", reason: "unreadable" });
+		expect(t.count("gmail_bodies")).toBe(3);
+		const result = t.bodies.open(t.box.ref(), third);
+		await t.step();
+		await t.step();
+		expect((await result).kind).toBe("ready");
+		expect(t.box.bodyCalls).toHaveLength(3);
+		const kept = t.box.rows<{ id: string }>("SELECT message_id AS id FROM gmail_bodies ORDER BY 1");
+		expect(kept.map(({ id }) => id)).toEqual([first, third].toSorted());
+		expect(t.count("content_parsed_messages")).toBe(16);
+	}, 120_000);
 
 	it("clears the bytes of messages that are gone", async () => {
 		const t = await setup();

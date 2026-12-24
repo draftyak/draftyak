@@ -145,6 +145,7 @@ const contentAssets = [
 	"channels/gmail/sync-migrations/0001_sync_state.sql",
 	"channels/gmail/sync-migrations/0002_rescans.sql",
 	"channels/gmail/sync-migrations/0003_bodies.sql",
+	"channels/gmail/sync-migrations/0004_prefetch.sql",
 ].map((file) => path.join(source, file));
 const allAssets = [...requiredAssets, ...contentAssets];
 const laterAssets = [

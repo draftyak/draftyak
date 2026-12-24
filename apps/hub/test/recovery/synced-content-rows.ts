@@ -27,6 +27,7 @@ export const CONTENT_ROW_TABLES = [
 	"gmail_rescans",
 	"gmail_bodies",
 	"committed_body_evictions",
+	"gmail_prefetch",
 ] as const;
 
 const DIGEST = "a".repeat(64);
@@ -259,6 +260,7 @@ export function insertSyncedContent(sql: SqlTransaction, marker: string): void {
 		phase: "discarding",
 		refetch_state: "pending",
 	});
+	put("gmail_prefetch", { message_id: message, ...account, internal_date: 1000, attempts: 1 });
 }
 
 /** SQL DATA of the record of what this draft answers; its first revision must exist. */

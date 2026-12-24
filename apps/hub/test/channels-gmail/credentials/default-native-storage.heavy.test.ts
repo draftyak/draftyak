@@ -98,7 +98,7 @@ const schemaFiles: Readonly<Record<string, number>> = {
 	content: 10,
 	rawcontent: 2,
 	chatcontent: 2,
-	gmailsync: 3,
+	gmailsync: 4,
 };
 const sqlAssets = [
 	"store/migrations/audit/0001_chain.sql",
@@ -160,6 +160,7 @@ const sqlAssets = [
 	"gmail-sync-migrations/0001_sync_state.sql",
 	"gmail-sync-migrations/0002_rescans.sql",
 	"gmail-sync-migrations/0003_bodies.sql",
+	"gmail-sync-migrations/0004_prefetch.sql",
 ] as const;
 let built: BuiltCopy | undefined;
 let copyLocation: { directory: string; parent: string } | undefined;
@@ -312,7 +313,7 @@ function inspect(f: Fixture, store: Store) {
 			return [namespace, count] as const;
 		});
 		expect(migrations).toHaveLength(34);
-		expect(migrations.reduce((sum, [, n]) => sum + (n ?? 0), 0)).toBe(59);
+		expect(migrations.reduce((sum, [, n]) => sum + (n ?? 0), 0)).toBe(60);
 		expect(sql.get("SELECT count(*) AS n FROM gmail_credentials")).toEqual({ n: 0 });
 		expect(sql.get("SELECT count(*) AS n FROM gmail_poll_journal")).toEqual({ n: 0 });
 		expect(sql.get("SELECT count(*) AS n FROM credentials")).toEqual({ n: 0 });

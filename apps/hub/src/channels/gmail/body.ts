@@ -141,6 +141,7 @@ export class GmailBodies implements GmailAccountTask {
 	readonly #options: GmailBodiesOptions;
 	readonly #keepMs: number;
 	readonly #requests = new Map<string, Request[]>();
+	readonly #ahead = new Map<string, { messageId: string; stop: AbortController }>();
 	constructor(options: GmailBodiesOptions) {
 		this.#options = options;
 		this.#keepMs = integer(options.keepDays ?? GMAIL_BODY_KEEP_DAYS, 1, 365) * DAY_MS;
@@ -174,6 +175,9 @@ export class GmailBodies implements GmailAccountTask {
 				dueAt: services.clock.monotonicMs(),
 			};
 			this.#requests.set(accountId, [...queue, request]);
+			// Nobody waits for a body that is fetched ahead, unless it is this very one.
+			const ahead = this.#ahead.get(accountId);
+			if (ahead?.messageId !== messageId) ahead?.stop.abort();
 		}
 		const { result } = request;
 		request.waiting++;
@@ -226,13 +230,35 @@ export class GmailBodies implements GmailAccountTask {
 		else this.#requests.set(accountId, left);
 	}
 
-	/** Brings one body into the store, from Gmail only when its bytes are not already here. */
+	/**
+	 * Brings one body into the store, from Gmail only when its bytes are not already here. In the
+	 * background lane it gives way as soon as somebody opens another message.
+	 */
 	async fetch(
 		account: MetadataAccountRef,
 		messageId: string,
 		options: { readonly lane: GmailReadLane; readonly signal: AbortSignal },
 	): Promise<GmailBodyFetch> {
 		const { lane, signal } = options;
+		if (lane !== "background") return this.#fetch(account, messageId, lane, signal);
+		const { accountId } = account;
+		if (this.#requests.has(accountId)) return wait(BUSY_MS);
+		const ahead = { messageId, stop: new AbortController() };
+		this.#ahead.set(accountId, ahead);
+		try {
+			const either = AbortSignal.any([signal, ahead.stop.signal]);
+			return await this.#fetch(account, messageId, lane, either);
+		} finally {
+			if (this.#ahead.get(accountId) === ahead) this.#ahead.delete(accountId);
+		}
+	}
+
+	async #fetch(
+		account: MetadataAccountRef,
+		messageId: string,
+		lane: GmailReadLane,
+		signal: AbortSignal,
+	): Promise<GmailBodyFetch> {
 		const { services } = this.#options;
 		let cached: Cached;
 		for (;;) {
@@ -251,7 +277,7 @@ export class GmailBodies implements GmailAccountTask {
 			const lease = this.#claim(account, cached.ownerId, messageId);
 			if (lease === "stale") return unavailable("stale");
 			if (lease === undefined) return wait(BUSY_MS);
-			return this.#ingest(account, messageId, lease, cached.rawRef, signal);
+			return this.#ingest(account, messageId, lease, cached.rawRef, lane, signal);
 		}
 		let saved: string | undefined;
 		let refused = false;
@@ -274,7 +300,7 @@ export class GmailBodies implements GmailAccountTask {
 			case "found":
 				// Only the bytes this very call saved are ever taken for the message.
 				if (saved !== undefined && read.message.raw.ref === saved)
-					return this.#ingest(account, messageId, read.lease, saved, signal);
+					return this.#ingest(account, messageId, read.lease, saved, lane, signal);
 				releaseGmailRead(services, read.lease);
 				return unavailable("failed", { code: "TRANSIENT" });
 			case "gone":
@@ -404,6 +430,7 @@ export class GmailBodies implements GmailAccountTask {
 		messageId: string,
 		lease: JobLease,
 		rawRef: string,
+		lane: GmailReadLane,
 		signal: AbortSignal,
 	): Promise<GmailBodyFetch> {
 		try {
@@ -419,7 +446,10 @@ export class GmailBodies implements GmailAccountTask {
 			releaseGmailRead(this.#options.services, lease);
 			if (signal.aborted) return CANCELLED;
 			try {
-				return this.#makeRoom(account, messageId) ? wait(0) : unavailable("unreadable");
+				// A body fetched ahead never displaces one that somebody opened.
+				return lane !== "background" && this.#makeRoom(account, messageId)
+					? wait(0)
+					: unavailable("unreadable");
 			} catch {
 				return unavailable("stale");
 			}
@@ -432,25 +462,33 @@ export class GmailBodies implements GmailAccountTask {
 		}
 	}
 
-	/** Marks the longest unopened bodies for eviction, when the account's store is almost full. */
+	/** Evicts the longest unopened bodies until the account's store is no longer almost full. */
 	#makeRoom(account: MetadataAccountRef, keep: string): boolean {
 		const { services } = this.#options;
 		return transact(services.database, (scope, sql) => {
 			current.call(services.cursors, scope, account);
-			const used = sql.get<{ records: number; bytes: number | null }>(
-				`SELECT count(*) AS records,sum(length(CAST(parsed_json AS BLOB))) AS bytes
+			const used = sql.get<{ records: number; bytes: number }>(
+				`SELECT count(*) AS records,coalesce(sum(length(CAST(parsed_json AS BLOB))),0) AS bytes
  FROM main.content_parsed_messages WHERE account_id=? AND generation=?`,
 				[account.accountId, account.generation],
 			);
-			if (!used || (used.records < FULL_RECORDS && (used.bytes ?? 0) < FULL_BYTES)) return false;
-			const oldest = sql.all<BodyRow>(
-				`${BODY} WHERE account_id=? AND eviction_id IS NULL AND message_id<>?
- ORDER BY accessed_at,message_id LIMIT ?`,
+			let { records, bytes } = used ?? refuse();
+			const oldest = sql.all<BodyRow & { readonly parsedBytes: number }>(
+				`SELECT b.message_id AS messageId,b.generation,b.raw_ref AS rawRef,b.accessed_at AS accessedAt,
+ b.eviction_id AS evictionId,length(CAST(p.parsed_json AS BLOB)) AS parsedBytes FROM main.gmail_bodies b
+ JOIN main.content_parsed_messages p ON p.message_id=b.message_id
+ WHERE b.account_id=? AND b.eviction_id IS NULL AND b.message_id<>?
+ ORDER BY b.accessed_at,b.message_id LIMIT ?`,
 				[account.accountId, keep, ROOM_BATCH],
 			);
-			let steps = 0;
-			for (const row of oldest) if (this.#start(sql, account, row)) steps++;
-			return steps > 0;
+			let made = false;
+			for (const { parsedBytes, ...row } of oldest) {
+				if (records < FULL_RECORDS && bytes < FULL_BYTES) break;
+				made = this.#start(sql, account, row);
+				records--;
+				bytes -= parsedBytes;
+			}
+			return made;
 		});
 	}
 

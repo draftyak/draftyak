@@ -168,7 +168,3 @@ export function setGmailSyncStop(
 	const current = readGmailSyncState(sql, key);
 	if (current.stopCode !== code) write(sql, key, { ...current, stopCode: code });
 }
-
-export function deleteGmailSyncState(sql: SqlTransaction, accountId: string): number {
-	return sql.run("DELETE FROM main.gmail_sync_state WHERE account_id=?", [id(accountId)]).changes;
-}
