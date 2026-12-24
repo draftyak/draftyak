@@ -18,17 +18,22 @@ import {
 	type TreeAdapter,
 } from "parse5";
 import {
+	type Backdrop,
+	type BackgroundScope,
+	backdropOver,
+	longhands,
+	type Reach,
+} from "./css-background.ts";
+import {
 	asciiLower,
 	type Color,
 	type ColorScope,
 	colorOf,
 	colorText,
-	componentParts,
 	componentsOf,
 	indistinct,
 	type Measure,
 	NAMED,
-	pixelOver,
 	readColor,
 	remembered,
 	rewritten,
@@ -58,10 +63,18 @@ const BLOCKS = new Set(
 	),
 );
 const PROPERTIES = new Set(
-	"display visibility content-visibility opacity font font-size width height max-width max-height line-height mso-hide color color-scheme background background-color -webkit-text-fill-color transform clip clip-path left right top bottom text-indent".split(
+	"display visibility content-visibility opacity font font-size width height max-width max-height line-height mso-hide color color-scheme background background-color background-image background-size background-repeat background-clip -webkit-background-size -webkit-background-clip -webkit-text-fill-color transform clip clip-path left right top bottom text-indent".split(
 		" ",
 	),
 );
+// The longhands of a background that decide what lies behind the text, and the
+// aliases that both engines give two of them.
+const BACKGROUND =
+	"background-color background-image background-size background-repeat background-clip".split(" ");
+const ALIASES = new Map([
+	["-webkit-background-size", "background-size"],
+	["-webkit-background-clip", "background-clip"],
+]);
 type Declaration = {
 	property: string;
 	value: string;
@@ -85,8 +98,7 @@ type Colors = {
 	// The computed color, and the fill that replaces it in the text.
 	current: Color;
 	fill: { value: string; dark: boolean } | undefined;
-	// The opaque pixel behind the text, or undefined where it is unknown.
-	backdrop: string | undefined;
+	backdrop: Backdrop;
 	// The share of each pixel that the groups around the text keep, and the shade
 	// that they add to it, where the pixels behind them are known.
 	share: number;
@@ -131,6 +143,7 @@ type Appearance = {
 };
 // The share of its own colour below which text cannot be read on any background.
 const FAINT = 0.05;
+const BACKGROUND_ATTRIBUTE = /^(?:body|table|thead|tbody|tfoot|tr|td|th)$/;
 const MAX_RENDER_WORK = 2_000_000;
 const MAX_MATCH_WORK = 2_000_000;
 const MAX_NESTING = 32;
@@ -472,7 +485,7 @@ function grammarValue(value: string): string {
 	);
 }
 
-const COLORED = /^(?:color|-webkit-text-fill-color|background(?:-color)?)$/;
+const COLORED = /^(?:color|-webkit-text-fill-color|background(?:-color|-image)?)$/;
 const BLACK: Color = { paint: [0, 0, 0], alpha: 1 };
 // Reads a colour for its syntax alone.
 const SYNTAX: ColorScope = {
@@ -1078,7 +1091,8 @@ function winning(
 		// both, while "line-height" holds the winning longhand alone.
 		if (property === "font" || property === "line-height") add("font", declaration);
 		if (property === "font") add("font-size", declaration);
-		else add(property === "background" ? "background-color" : property, declaration);
+		else if (property === "background") for (const key of BACKGROUND) add(key, declaration);
+		else add(ALIASES.get(property) ?? property, declaration);
 	}
 	// A shorthand resolves once for all its longhands.
 	const texts = new Map<Declaration, string | undefined>();
@@ -1570,7 +1584,8 @@ function computedVariables(
 }
 
 // The properties whose value the model checks again after substitution.
-const CHECKED = /^(?:color|color-scheme|-webkit-text-fill-color|transform|background(?:-color)?)$/;
+const CHECKED =
+	/^(?:color|color-scheme|-webkit-text-fill-color|transform|(?:-webkit-)?background.*)$/;
 
 // A declaration's value after substitution, in lower case, or undefined where it
 // is invalid then and the property computes as unset.
@@ -1728,6 +1743,7 @@ const FRACTION: Context = {
 
 // The components of a colour, whose percentages keep their unit.
 const COMPONENT: Context = { ...FRACTION, angles: true, percent: exactly(1) };
+const LINE: Context = { ...LENGTH, percent: exactly(0.4), font: exactly(16) };
 
 function between(lo: number, hi: number): Amount {
 	return Number.isNaN(lo) || Number.isNaN(hi)
@@ -2263,6 +2279,17 @@ function component(text: string, refuse: () => void): Measure | undefined {
 	return { value: solved.amount.lo, unit: !base ? "" : base === "angle" ? "deg" : "%" };
 }
 
+// How far an image of this size reaches. A line is at most a tenth of the box or
+// 4px wide, at the usual size of an em.
+function reach(size: string): Reach {
+	if (/^(?:auto|cover|contain)$/.test(size)) return "all";
+	const { amount, term } = measure(size, LINE) ?? {};
+	if (!amount) return "part";
+	if (!(amount.hi > 0)) return "none";
+	if (term?.unit === "%" && term.number >= 100) return "all";
+	return amount.hi <= 4 ? "line" : "part";
+}
+
 // Range checking clamps a calculation to the property's range, and a NaN
 // computes as zero, so any value that cannot be positive computes as zero.
 function nonPositive(value: string, context: Context): boolean {
@@ -2332,7 +2359,7 @@ function beyondModel(): never {
 }
 
 const FILL = "-webkit-text-fill-color";
-const COLORS = new Set(["color-scheme", "color", FILL, "opacity", "background-color"]);
+const COLORS = new Set(["color-scheme", "color", FILL, "opacity", ...BACKGROUND]);
 const NOTHING: ReadonlyMap<string, string> = new Map();
 
 export function colorScope(current: Color, dark: boolean): ColorScope {
@@ -2352,16 +2379,19 @@ function isDark(scheme: string): boolean {
 
 function pageColors(dark: boolean): Colors {
 	const current = systemColor("canvastext", dark) ?? BLACK;
-	const backdrop = dark ? "canvas" : "#ffffff";
+	const backdrop = [dark ? "canvas" : "#ffffff"];
 	return { dark, current, fill: undefined, backdrop, share: 1, shade: [0, 0, 0] };
 }
 
 // The colours around the element's text, and its own values of the properties
-// that it does not hand down.
+// that it does not hand down. A box that is not painted keeps what lies beneath.
 function colorsOf(
 	chosen: ReadonlyMap<string, Winner>,
 	inherited: Appearance,
 	{ root, darkPage }: Scope,
+	boxed: boolean,
+	painted: boolean,
+	spend: (count: number) => void,
 ): Pick<Appearance, "colors" | "own"> {
 	if (![...COLORS].some((key) => chosen.has(key)))
 		return { colors: inherited.colors, own: NOTHING };
@@ -2384,31 +2414,31 @@ function colorsOf(
 				: readColor(color, colorScope(current, dark))) ?? current;
 	const filled = given(FILL);
 	if (filled !== undefined) fill = { value: filled, dark };
-	const scope = colorScope(current, dark);
+	const scope: BackgroundScope = { ...colorScope(current, dark), reach, spend };
 	const own = new Map<string, string>();
-	for (const key of ["opacity", "background-color"]) {
-		let value = chosen.get(key)?.text;
+	let shorthand: ReadonlyMap<string, string> | undefined;
+	for (const key of ["opacity", ...BACKGROUND]) {
+		const winner = chosen.get(key);
+		let value = winner?.text;
 		const keyword = defaulting(value);
 		if (keyword) value = keyword === "inherit" ? inherited.own.get(key) : undefined;
-		else if (value !== undefined && COLORED.test(key)) value = inPixels(value, scope);
+		else if (value !== undefined && winner?.property === "background") {
+			shorthand ??= longhands(inPixels(value, scope));
+			value = shorthand.get(key);
+		} else if (value !== undefined && COLORED.test(key)) value = inPixels(value, scope);
 		if (value !== undefined) own.set(key, value);
 	}
 	// An opacity that this model cannot bound counts as 1, and NaN as zero.
 	const opacity = measure(own.get("opacity") ?? "1", FRACTION)?.amount.hi ?? 1;
-	if (!(opacity >= 1)) {
+	if (boxed && !(opacity >= 1)) {
 		const kept = Math.max(0, opacity || 0);
-		const under = componentsOf(backdrop);
+		const under = backdrop?.length === 1 ? componentsOf(backdrop[0]) : undefined;
 		const add = (index: 0 | 1 | 2): number =>
 			(shade?.[index] ?? 0) + share * (1 - kept) * (under?.[index] ?? 0);
 		shade = shade && under && [add(0), add(1), add(2)];
 		share *= kept;
 	}
-	const painted = componentParts(own.get("background-color") ?? "");
-	const [ground] = painted.flatMap((part) => colorOf(part, scope) ?? []);
-	if (ground) backdrop = pixelOver(ground, backdrop);
-	// An image's pixels are unknown.
-	if (painted.some(({ type }) => type === tokenTypes.Function || type === tokenTypes.Url))
-		backdrop = undefined;
+	if (boxed && painted) backdrop = backdropOver(backdrop, own, scope);
 	return { colors: { dark, current, fill, backdrop, share, shade }, own };
 }
 
@@ -2470,12 +2500,14 @@ function appearance(
 		(registered && font && deferred(font.value))
 	)
 		fontLeast = 0;
+	let boxed = true;
 	for (const [key, { property, text: raw }] of chosen) {
 		// A shorthand's own line height is not evidence that the text is hidden.
 		if (raw === undefined || COLORS.has(key) || (key === "font" && property === "font")) continue;
 		// A shorthand replaces a longhand only where the size is certainly at least 1px.
 		if (key === "line-height" && fontLeast >= 1) continue;
 		const value = comparisonValue(raw);
+		if (property === "display" && value === "contents") boxed = false;
 		const offset = /^(left|right|top|bottom|text-indent)$/.test(property)
 			? measure(raw, OFFSET)?.term
 			: undefined;
@@ -2494,7 +2526,7 @@ function appearance(
 		)
 			hidden = true;
 	}
-	const { colors, own } = colorsOf(chosen, inherited, scope);
+	const { colors, own } = colorsOf(chosen, inherited, scope, boxed, !visibilityHidden, spend);
 	return {
 		hidden: hidden || colors.share <= FAINT,
 		visibilityHidden,
@@ -2550,17 +2582,17 @@ export function cleanHtml(input: string, options: HygieneOptions = {}): HygieneR
 	let hidden = inertTextUnits;
 	let suspectedInstructions = instructionLike(input);
 	let lineStart = true;
-	// Whether the text's colour cannot be told from what lies behind it.
+	// Whether the text's colour cannot be told from everything that may lie behind it.
 	const verdicts = new WeakMap<Colors, boolean>();
 	function unseen(colors: Colors): boolean {
 		const known = verdicts.get(colors);
 		if (known !== undefined) return known;
 		const { current, fill, backdrop, share, shade } = colors;
-		spend(8 + (fill?.value.length ?? 0));
+		spend(8 * (backdrop?.length ?? 1) + (fill?.value.length ?? 0));
 		const text = (fill && readColor(fill.value, colorScope(current, fill.dark))) ?? current;
 		const verdict =
 			text.alpha * share <= FAINT ||
-			(backdrop !== undefined && indistinct(text, backdrop, share, shade));
+			(backdrop?.every((pixel) => indistinct(text, pixel, share, shade)) ?? false);
 		verdicts.set(colors, verdict);
 		return verdict;
 	}
@@ -2702,6 +2734,8 @@ export function cleanHtml(input: string, options: HygieneOptions = {}): HygieneR
 			)
 		)
 			attribute("background-color", attributes.bgcolor);
+		if (/[^\t\n\f\r ]/.test(attributes.background ?? "") && BACKGROUND_ATTRIBUTE.test(node.name))
+			presentation("background-image", "url(x)");
 		if (node.name === "body" && attributes.text) attribute("color", attributes.text);
 		const intrinsicallyHidden =
 			NONCONTENT.has(node.name) ||
