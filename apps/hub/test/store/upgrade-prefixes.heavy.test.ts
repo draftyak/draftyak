@@ -112,6 +112,7 @@ function upgraded(old: Rows): Rows {
 		})),
 		// content 0005: every stored body is numbered and indexed.
 		// content 0007: the old digest covers the labels of that time, so they stay with the text.
+		// content 0009: the subject and the mailboxes stand beside the body and are indexed with it.
 		content_parsed_messages: searchable(rows("content_parsed_messages")).map((row) => ({
 			digest_labels: rows("content_messages").find((message) => message.id === row.message_id)
 				?.label_json as string,

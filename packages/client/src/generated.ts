@@ -1904,7 +1904,7 @@ export interface operations {
 		};
 		requestBody?: never;
 		responses: {
-			/** @description Conversation page, the newest message first */
+			/** @description Conversation page, the newest message first, without trash and spam */
 			200: {
 				headers: {
 					[name: string]: unknown;
@@ -1996,7 +1996,7 @@ export interface operations {
 		};
 		requestBody?: never;
 		responses: {
-			/** @description Message page, the newest first */
+			/** @description Message page, the newest first, without trash and spam */
 			200: {
 				headers: {
 					[name: string]: unknown;

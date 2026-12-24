@@ -302,6 +302,8 @@ describe("the text of a body", () => {
 
 describe("a text stored before the labels were left out", () => {
 	const FILE = "0007_keep_parsed.sql";
+	const files = readdirSync(CONTENT_MIGRATIONS);
+	const later = files.filter((name) => name >= FILE);
 	const dir = mkdtempSync(path.join(tmpdir(), "draftyak-keep-parsed-"));
 	let old: NativeParsedFixture;
 	let mails: readonly Received[];
@@ -368,23 +370,46 @@ describe("a text stored before the labels were left out", () => {
 	}
 	const readNow = ({ messageId }: Received) =>
 		old.database.write((scope) => old.model.read(scope, old.ref(), messageId));
+	const deliver = (names: readonly string[]): void => {
+		for (const name of names)
+			copyFileSync(path.join(CONTENT_MIGRATIONS, name), path.join(dir, name));
+	};
+	/** More than a page shows of a subject, of a name and of a list, and names of every kind. */
+	const unusual = (received: Received): Received => ({
+		...received,
+		mail: {
+			...received.mail,
+			subject: `Older subject "\u{1F9A9}"\n${"\u{1F9A9}".repeat(2000)} cutsubject`,
+			from: [{ address: "older@example.invalid", name: 'Ona "O" Older, \\ [link]' }],
+			replyTo: [{ address: "reply@example.invalid", name: "" }],
+			to: Array.from({ length: 101 }, (_, index) => ({
+				address: `person${index}@example.invalid`,
+				...(index % 2 === 0 && { name: `${"\u{1F9A9}".repeat(250)} name cutname` }),
+			})),
+			bcc: [{ address: "blind@example.invalid", name: "Zo\u00eb" }],
+		},
+	});
 
 	beforeAll(async () => {
-		const files = readdirSync(CONTENT_MIGRATIONS);
-		const add = (names: readonly string[]) => {
-			for (const name of names)
-				copyFileSync(path.join(CONTENT_MIGRATIONS, name), path.join(dir, name));
-		};
-		add(files.filter((name) => name < FILE));
+		deliver(files.filter((name) => name < FILE));
 		expect(readdirSync(dir)).toHaveLength(6);
 		old = await fixture(dir);
 		// Today's pages look for removed texts, which had no table then.
-		old.changeSchema("CREATE TABLE content_parsed_removed(seq,account_id,cleaned_body)");
-		mails = [await receive(old), await receive(old), await receive(old)];
+		old.changeSchema(
+			"CREATE TABLE content_parsed_removed(seq,account_id,subject,addresses,cleaned_body)",
+		);
+		mails = [
+			await receive(old),
+			await receive(old),
+			await receive(old),
+			unusual(await receive(old)),
+		];
 		for (const mail of mails) storeThen(mail);
 		old.changeSchema("DROP TABLE content_parsed_removed");
-		add(files.filter((name) => name >= FILE));
-		expect((await old.store.migrate("content"))[0]).toBe(path.basename(FILE, ".sql"));
+		deliver(later);
+		expect(await old.store.migrate("content")).toEqual(
+			later.map((name) => path.basename(name, ".sql")),
+		);
 	}, 60_000);
 	afterAll(async () => {
 		await old?.cleanup();
@@ -404,6 +429,36 @@ describe("a text stored before the labels were left out", () => {
 			expect(storedRaw(old, mail.messageId)).toEqual(mail.raw);
 		}
 		expect(staleRows(old)).toBe(0);
+	});
+
+	it("is found by the header that a page shows, like a mail that is parsed now", () => {
+		const mail = mails[3] as Received;
+		const found = (query: string) =>
+			old.database
+				.write((scope) => old.model.search(scope, old.ref(), query))
+				.records.map(({ messageId }) => messageId);
+		const header = () =>
+			old.store.read((sql) =>
+				sql.get("SELECT subject,addresses FROM main.content_parsed_messages WHERE message_id=?", [
+					mail.messageId,
+				]),
+			);
+		const upgraded = header();
+		for (const parsedAgain of [false, true]) {
+			if (parsedAgain) parse(old, mail, mail.mail);
+			for (const query of [
+				"older subject",
+				"ona older@example.invalid",
+				"reply@example.invalid",
+				"person0@example.invalid name",
+				"person99@example.invalid",
+				"zoe blind@example.invalid",
+			])
+				expect(found(query), query).toEqual([mail.messageId]);
+			for (const query of ["cutsubject", "cutname", "person100@example.invalid"])
+				expect(found(query), query).toEqual([]);
+		}
+		expect(header()).toEqual(upgraded);
 	});
 
 	it("goes with another date, and is a new text once it is parsed again", () => {

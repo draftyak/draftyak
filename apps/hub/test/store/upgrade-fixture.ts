@@ -45,7 +45,14 @@ const hex = (value: SqlValue | undefined): string => Buffer.from(String(value)).
 /** The message whose stored body holds the body canary. */
 export const STORED_BODY: string = id(20);
 
-/** What content's 0005_parsed_search gives each stored body: a number by message id and its text. */
+const MAILBOXES = {
+	from: [{ address: "sender@example.invalid", name: "DYTEST Sender" }],
+	to: [{ address: "owner@example.invalid" }],
+};
+/**
+ * What content's 0005_parsed_search gives each stored body, a number by message id and its text,
+ * and what 0009_search_headers takes from its header.
+ */
 export const searchable = (rows: readonly Row[]): Row[] =>
 	rows
 		.toSorted((a, b) => (String(a.message_id) < String(b.message_id) ? -1 : 1))
@@ -61,6 +68,8 @@ export const searchable = (rows: readonly Row[]): Row[] =>
 				row.account_digest,
 			].join("z"),
 			cleaned_body: JSON.parse(String(row.parsed_json)).body.text,
+			subject: JSON.parse(String(row.parsed_json)).subject,
+			addresses: "DYTEST Sender sender@example.invalid\n owner@example.invalid",
 			...row,
 		}));
 
@@ -92,7 +101,7 @@ function syntheticRows(userId: string, canaries: Canaries): Rows {
 	const parsed = (value: number, text: string): Row => {
 		const removals = { hidden: 0, invisible: 0, quoted: 0, truncated: 0, uris: 0 };
 		const body = { text, removals, links: [], suspectedInstructions: false };
-		const json = JSON.stringify({ subject: canaries.subject, body });
+		const json = JSON.stringify({ ...MAILBOXES, subject: canaries.subject, body });
 		return {
 			...owner,
 			message_id: id(value),

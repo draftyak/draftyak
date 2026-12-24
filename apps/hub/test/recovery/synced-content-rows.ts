@@ -102,6 +102,8 @@ export function insertSyncedContent(sql: SqlTransaction, marker: string): void {
 		seq: 2,
 		account_id: account.account_id,
 		scope_token: marker,
+		subject: marker,
+		addresses: marker,
 		cleaned_body: marker,
 	});
 

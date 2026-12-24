@@ -2,7 +2,11 @@ import { Buffer } from "node:buffer";
 import { createHash, type Hash } from "node:crypto";
 import { types } from "node:util";
 import { checkedParsedMail, contentErrorCode, type ParsedMail } from "@draftyak/content";
-import { EmailAddress, type Provenance } from "@draftyak/protocol/entities/common";
+import {
+	EmailAddress,
+	MAX_EMAIL_LIST_ITEMS,
+	type Provenance,
+} from "@draftyak/protocol/entities/common";
 import type { BlobRef } from "@draftyak/protocol/normalized-change";
 import { NativeAccounts } from "../accounts/records.ts";
 import { DeviceRegistry } from "../identity/devices.ts";
@@ -11,7 +15,9 @@ import { type JobLease, JobQueue } from "../jobs/queue.ts";
 import { fields, id, integer } from "../jobs/values.ts";
 import type { SqlTransaction } from "../store/store.ts";
 import { type MetadataAccountRef, type MetadataCheckpoint, NativeMetadataStore } from "./apply.ts";
+import { cursorOf, NEWEST, OUTSIDE_TRASH_AND_SPAM, type Position, positionOf } from "./listing.ts";
 import { storeMessageTokens, tokenRows } from "./message-tokens.ts";
+import { untrustedText } from "./projection.ts";
 import {
 	NativeRawStore,
 	RAW_CONTENT_CHUNK_BYTES,
@@ -52,13 +58,15 @@ export interface NativeParsedThreadPage {
 	readonly nextAfterId: string | null;
 	readonly scanned: number;
 }
-/** Proposed literal-phrase search DATA; no provider association or history authority. */
+/** Found mail as DATA, the newest first; no provider association or history authority. */
 export interface NativeParsedSearchPage {
 	readonly account: MetadataAccountRef;
 	readonly query: string;
 	readonly checkpoint: MetadataCheckpoint;
 	readonly records: readonly NativeParsedRecord[];
-	readonly nextAfterId: string | null;
+	/** The place of the last examined hit, in the form of the mail pages' cursor. */
+	readonly nextBefore: string | null;
+	/** Hits examined for this page; an outdated one isn't among the records. */
 	readonly scanned: number;
 	readonly coverage: {
 		readonly state: "unknown";
@@ -348,6 +356,22 @@ function searchQuery(value: unknown): string {
 	return query;
 }
 const ftsLiteral = (value: string): string => `"${value.replaceAll('"', '""')}"`;
+/**
+ * Every word has to occur. A quoted word is text and never an operator. Without the written AND,
+ * FTS5 would skip a word in which it knows no letter.
+ */
+function ftsMatch(token: string, query: string): string {
+	const words = query.split(/\s+/u).filter((word) => /[\p{L}\p{N}]/u.test(word));
+	return `scope_token : ${ftsLiteral(token)}
+ AND {subject addresses cleaned_body} : (${words.map(ftsLiteral).join(" AND ")})`;
+}
+/** What a page shows of a mail's header. 0009_search_headers.sql fills older rows the same way. */
+function searchedHeader(mail: ParsedMail): { subject: string; addresses: string } {
+	const boxes = [mail.from, mail.replyTo, mail.to, mail.cc, mail.bcc]
+		.flatMap((list) => list.slice(0, MAX_EMAIL_LIST_ITEMS))
+		.map(({ name, address }) => `${untrustedText(name ?? "", 256).text} ${address}`);
+	return { subject: untrustedText(mail.subject, 2000).text, addresses: boxes.join("\n") };
+}
 interface SourceState {
 	owner: NativeParsedStore;
 	ref: MetadataAccountRef;
@@ -397,6 +421,16 @@ const STORED = `SELECT message_id AS messageId,provider_id AS providerId,thread_
   parsed_digest AS parsedDigest,association,scope_token AS scopeToken,
   CASE WHEN typeof(cleaned_body)='text' AND length(CAST(cleaned_body AS BLOB))<=160000 THEN cleaned_body END AS cleanedBody
   FROM main.content_parsed_messages`;
+// A parsed row holds a whole mail, and a common word has thousands of hits. So this only reads the
+// index of the parsed rows, whose scope token stands for the account, its generation and its owner.
+const SEARCH = `SELECT m.internal_date AS at,m.id AS id
+ FROM main.content_parsed_messages p INDEXED BY content_parsed_search_page
+ CROSS JOIN main.content_messages m ON m.id=p.message_id
+ WHERE p.scope_token=? AND p.seq IN
+ (SELECT rowid FROM main.content_parsed_fts WHERE content_parsed_fts MATCH ?)
+ AND m.account_id=? AND m.generation=? AND m.user_id=? AND ${OUTSIDE_TRASH_AND_SPAM}
+ AND (m.internal_date<? OR (m.internal_date=? AND m.id<?))
+ ORDER BY m.internal_date DESC,m.id DESC LIMIT ?`;
 
 /** Parsed extraction DATA, not verified provider-message association, history or send authority. */
 export class NativeParsedStore {
@@ -664,6 +698,7 @@ export class NativeParsedStore {
 				)
 					refuse();
 				original.complete.call(this.#jobs, scope, state.lease);
+				const header = searchedHeader(mail);
 				const params = [
 					state.message.messageId,
 					state.ref.accountId,
@@ -683,12 +718,14 @@ export class NativeParsedStore {
 					json,
 					digest(json),
 					parsedScope(state.ref, state.context),
+					header.subject,
+					header.addresses,
 					mail.body.text,
 				];
 				if (
 					sql.run(
-						`INSERT INTO main.content_parsed_messages(seq,message_id,account_id,generation,user_id,plugin_instance_id,mode,provider_id,thread_id,account_digest,metadata_digest,source_cursor,source_revision,raw_ref,raw_sha256,raw_bytes,parsed_json,parsed_digest,scope_token,cleaned_body,association)
- VALUES(${NEXT_SEQ},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'unverified') ON CONFLICT(message_id) DO UPDATE SET provider_id=excluded.provider_id,thread_id=excluded.thread_id,account_digest=excluded.account_digest,metadata_digest=excluded.metadata_digest,source_cursor=excluded.source_cursor,source_revision=excluded.source_revision,raw_ref=excluded.raw_ref,raw_sha256=excluded.raw_sha256,raw_bytes=excluded.raw_bytes,parsed_json=excluded.parsed_json,parsed_digest=excluded.parsed_digest,scope_token=excluded.scope_token,cleaned_body=excluded.cleaned_body,association='unverified',digest_labels=NULL
+						`INSERT INTO main.content_parsed_messages(seq,message_id,account_id,generation,user_id,plugin_instance_id,mode,provider_id,thread_id,account_digest,metadata_digest,source_cursor,source_revision,raw_ref,raw_sha256,raw_bytes,parsed_json,parsed_digest,scope_token,subject,addresses,cleaned_body,association)
+ VALUES(${NEXT_SEQ},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'unverified') ON CONFLICT(message_id) DO UPDATE SET provider_id=excluded.provider_id,thread_id=excluded.thread_id,account_digest=excluded.account_digest,metadata_digest=excluded.metadata_digest,source_cursor=excluded.source_cursor,source_revision=excluded.source_revision,raw_ref=excluded.raw_ref,raw_sha256=excluded.raw_sha256,raw_bytes=excluded.raw_bytes,parsed_json=excluded.parsed_json,parsed_digest=excluded.parsed_digest,scope_token=excluded.scope_token,subject=excluded.subject,addresses=excluded.addresses,cleaned_body=excluded.cleaned_body,association='unverified',digest_labels=NULL
  WHERE account_id=excluded.account_id AND generation=excluded.generation AND user_id=excluded.user_id AND plugin_instance_id=excluded.plugin_instance_id AND mode=excluded.mode`,
 						params,
 					).changes !== 1 ||
@@ -833,13 +870,17 @@ export class NativeParsedStore {
 			return row ? blob(row) : undefined;
 		});
 	}
-	/** The continuation advances scanned candidates, including stale cached rows. */
+	/**
+	 * The continuation advances scanned candidates, including stale cached rows. Mail in the trash
+	 * or marked as spam is no candidate, except for the message that is being answered.
+	 */
 	forThread(
 		scope: WorkScope,
 		input: MetadataAccountRef,
 		threadId: string,
 		afterId: string | null = null,
 		scanLimit: number = PARSED_READ_LIMIT,
+		answeredId: string | null = null,
 	): NativeParsedThreadPage {
 		return this.#work(scope, (sql) => {
 			const account = ref(input),
@@ -847,7 +888,9 @@ export class NativeParsedStore {
 				count = integer(scanLimit, 1, PARSED_READ_LIMIT);
 			const records: NativeParsedRecord[] = [];
 			const rows = sql.all<StoredRow>(
-				`${STORED} WHERE account_id=? AND generation=? AND user_id=? AND plugin_instance_id=? AND mode=? AND thread_id=? AND message_id>? ORDER BY message_id LIMIT ?`,
+				`${STORED} WHERE account_id=? AND generation=? AND user_id=? AND plugin_instance_id=? AND mode=? AND thread_id=? AND message_id>?
+ AND (message_id=? OR EXISTS(SELECT 1 FROM main.content_messages m WHERE m.id=content_parsed_messages.message_id AND ${OUTSIDE_TRASH_AND_SPAM}))
+ ORDER BY message_id LIMIT ?`,
 				[
 					account.accountId,
 					account.generation,
@@ -856,6 +899,7 @@ export class NativeParsedStore {
 					account.mode,
 					visible(threadId),
 					afterId === null ? "" : id(afterId),
+					answeredId === null ? null : id(answeredId),
 					count,
 				],
 			);
@@ -873,28 +917,23 @@ export class NativeParsedStore {
 		});
 	}
 	/**
-	 * UNAPPLIED API proposal: literal phrase with the proposed unicode61 tokenizer.
-	 * Walk at most 100 account-indexed rows and issue at most one point MATCH each.
-	 * This is a Source-level bound, not a proved bound on the native FTS engine.
+	 * Mail that has every word of the query in its subject, its addresses or its text, the newest
+	 * first. Mail in the trash or marked as spam is left out.
 	 */
 	search(
 		scope: WorkScope,
 		input: MetadataAccountRef,
 		query: string,
-		afterId: string | null = null,
+		before: string | null = null,
 		scanLimit: number = PARSED_SEARCH_SCAN_LIMIT,
 	): NativeParsedSearchPage {
 		return this.#work(scope, (sql) => {
 			const account = ref(input),
-				phrase = searchQuery(query),
-				context = this.#context(scope, sql, account);
-			const maximum = integer(scanLimit, 1, PARSED_SEARCH_SCAN_LIMIT),
+				terms = searchQuery(query),
+				from = positionOf(before) ?? refuse(),
+				maximum = integer(scanLimit, 1, PARSED_SEARCH_SCAN_LIMIT),
+				context = this.#context(scope, sql, account),
 				token = parsedScope(account, context);
-			const match = `scope_token : ${ftsLiteral(token)} AND cleaned_body : ${ftsLiteral(phrase)}`;
-			let cursor = afterId === null ? null : id(afterId),
-				scanned = 0,
-				more = false;
-			const records: NativeParsedRecord[] = [];
 			const coverage: NativeParsedSearchPage["coverage"] = Object.freeze({
 				state: "unknown",
 				reason: "provider-history-unproven",
@@ -902,73 +941,46 @@ export class NativeParsedStore {
 			let bytes = Buffer.byteLength(
 				JSON.stringify({
 					account,
-					query: phrase,
+					query: terms,
 					checkpoint: context.checkpoint,
 					records: [],
-					nextAfterId: "00000000000000000000000000",
+					nextBefore: cursorOf({ ...NEWEST, id: "0".repeat(26) }),
 					scanned: PARSED_SEARCH_SCAN_LIMIT,
 					coverage,
 				}),
 				"utf8",
 			);
 			if (bytes > MAX_PARSED_SEARCH_BYTES) refuse();
-			while (scanned < maximum && records.length < PARSED_READ_LIMIT) {
-				const candidate = sql.get<{ seq: number; messageId: string }>(
-					`SELECT seq,message_id AS messageId FROM main.content_parsed_messages INDEXED BY content_parsed_search_page
- WHERE scope_token=? AND account_id=? AND generation=? AND user_id=? AND plugin_instance_id=? AND mode=? AND message_id>? ORDER BY message_id LIMIT 1`,
-					[
-						token,
-						account.accountId,
-						account.generation,
-						context.ownerId,
-						account.pluginInstanceId,
-						account.mode,
-						cursor ?? "",
-					],
-				);
-				if (!candidate) {
-					more = false;
-					break;
-				}
-				const next = id(candidate.messageId),
-					seq = integer(candidate.seq, 1);
-				if (cursor !== null && next <= cursor) refuse();
-				scanned++;
-				const hit = sql.get<{ seq: number }>(
-					"SELECT rowid AS seq FROM main.content_parsed_fts WHERE rowid BETWEEN ? AND ? AND content_parsed_fts MATCH ?",
-					[seq, seq, match],
-				);
-				if (hit) {
-					if (integer(hit.seq, 1) !== seq) refuse();
-					const row = sql.get<StoredRow>(
-						`${STORED} WHERE seq=? AND message_id=? AND scope_token=? AND account_id=? AND generation=? AND user_id=? AND plugin_instance_id=? AND mode=?`,
-						[
-							seq,
-							next,
-							token,
-							account.accountId,
-							account.generation,
-							context.ownerId,
-							account.pluginInstanceId,
-							account.mode,
-						],
-					);
-					const record = row ? this.#record(scope, sql, account, context, row) : undefined;
-					if (record) {
-						if (record.messageId !== next || record.association !== "unverified") refuse();
-						const added =
-							Buffer.byteLength(JSON.stringify(record), "utf8") + (records.length === 0 ? 0 : 1);
-						if (bytes + added > MAX_PARSED_SEARCH_BYTES) {
-							if (records.length === 0) refuse();
-							more = true;
-							break;
-						}
-						records.push(record);
-						bytes += added;
+			const hits = sql.all<Position>(SEARCH, [
+				token,
+				ftsMatch(token, terms),
+				account.accountId,
+				account.generation,
+				context.ownerId,
+				from.at,
+				from.at,
+				from.id,
+				maximum + 1,
+			]);
+			const records: NativeParsedRecord[] = [];
+			let last: Position | undefined,
+				scanned = 0;
+			// Decode one stored record at a time, so that a page never holds more than its budget.
+			for (const hit of hits.slice(0, maximum)) {
+				const row = sql.get<StoredRow>(`${STORED} WHERE message_id=?`, [id(hit.id)]) ?? refuse();
+				const record = this.#record(scope, sql, account, context, row);
+				if (record) {
+					const added =
+						Buffer.byteLength(JSON.stringify(record), "utf8") + (records.length === 0 ? 0 : 1);
+					if (bytes + added > MAX_PARSED_SEARCH_BYTES) {
+						if (records.length === 0) refuse();
+						break;
 					}
+					records.push(record);
+					bytes += added;
 				}
-				cursor = next;
-				more = true;
+				last = hit;
+				scanned++;
 			}
 			const after = this.#context(scope, sql, account);
 			if (
@@ -980,10 +992,10 @@ export class NativeParsedStore {
 				refuse();
 			const result: NativeParsedSearchPage = Object.freeze({
 				account,
-				query: phrase,
+				query: terms,
 				checkpoint: Object.freeze({ ...after.checkpoint }),
 				records: Object.freeze(records),
-				nextAfterId: more ? cursor : null,
+				nextBefore: last && hits.length > scanned ? cursorOf(last) : null,
 				scanned,
 				coverage,
 			});
