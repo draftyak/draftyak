@@ -12,10 +12,20 @@ import { Authorizer } from "./authorizer.ts";
 import { plainArray, plainRecord } from "./decide.ts";
 import { AUTHZ_ERROR_CODES, AuthzError, type AuthzErrorCode } from "./errors.ts";
 
+/** A device's approval of an op: what its review showed, which device approved it, and when. */
+export interface AdminOpApproval {
+	/** The device that asked for the op and then approved it. No other device can. */
+	readonly device: string;
+	readonly approvedAt: number;
+	/** The frozen subject whose digest the device signed. Do what it says or fail. */
+	readonly subject: Readonly<Record<string, unknown>>;
+}
 export interface AdminOp {
 	readonly id: string;
 	readonly kind: string;
 	readonly ids: readonly string[];
+	/** Set only when a device approved the op; its id is then that of the reviewed operation. */
+	readonly approval?: AdminOpApproval;
 }
 /**
  * A code has up to 64 characters from A-Z, 0-9 and _, the first a letter. `ownerAction` means that
@@ -97,6 +107,7 @@ interface Input {
 	readonly onNotice: ((line: string) => void) | undefined;
 }
 type Notify = ((line: string) => void) | undefined;
+type Recorded = Pick<Input, "action" | "ids">;
 
 const KINDS: ReadonlySet<string> = new Set<string>(ADMIN_KINDS);
 // An audit entry holds 32 ids: the op's own and these.
@@ -172,6 +183,8 @@ function codeOf(error: unknown): string {
 	return codes && typeof code === "string" && codes.has(code) ? code : "UNAVAILABLE";
 }
 
+const actionOf = (kind: string): string => `admin.${kind.replaceAll("-", "_")}`;
+
 function readInput(request: unknown, options: unknown): Input | string {
 	const record = plainRecord(request, ["kind", "ids"], ["pin"]);
 	if (!record) return "INVALID_REQUEST";
@@ -193,7 +206,7 @@ function readInput(request: unknown, options: unknown): Input | string {
 		kind,
 		ids: Object.freeze(ids as string[]),
 		scope: [kind, ...ids.slice(0, 1)].join(":").toLowerCase(),
-		action: `admin.${kind.replaceAll("-", "_")}`,
+		action: actionOf(kind),
 		pin,
 		signal: signal as AbortSignal | undefined,
 		onNotice: onNotice as Notify,
@@ -214,6 +227,26 @@ function wallTime(service: Service): number {
 	return at;
 }
 
+function recordApproval(
+	service: Service,
+	tx: SqlTransaction,
+	{ action, ids }: Recorded,
+	id: string,
+	at: number,
+	device: string | null,
+): void {
+	const refs: Record<string, string> = { operation: id };
+	for (const [index, target] of ids.entries())
+		refs[index === 0 ? "target" : `target${index + 1}`] = target;
+	auditAppend.call(service.audit, tx, {
+		id: newId(at),
+		at,
+		action: `${action}.approved`,
+		actor: device === null ? { kind: "cli", id: null } : { kind: "device", id: device },
+		refs,
+	});
+}
+
 // Authority, the PIN and the approval record commit together or not at all.
 function approve(
 	service: Service,
@@ -226,28 +259,19 @@ function approve(
 	pinConsume.call(service.pins, tx, proof, owner, input.scope);
 	const at = wallTime(service);
 	const id = newId(at);
-	const refs: Record<string, string> = { operation: id };
-	for (const [index, target] of input.ids.entries())
-		refs[index === 0 ? "target" : `target${index + 1}`] = target;
-	auditAppend.call(service.audit, tx, {
-		id: newId(at),
-		at,
-		action: `${input.action}.approved`,
-		actor: { kind: "cli", id: null },
-		refs,
-	});
+	recordApproval(service, tx, input, id, at, null);
 	return id;
 }
 
 // An approval without an end is an op that the hub stopped under, or whose end couldn't be written.
-function recordEnd(service: Service, input: Input, id: string, ok: boolean): void {
+function recordEnd(service: Service, { action }: Recorded, id: string, ok: boolean): void {
 	try {
 		const at = wallTime(service);
 		storeWrite.call(service.store, (tx: SqlTransaction) =>
 			auditAppend.call(service.audit, tx, {
 				id: newId(at),
 				at,
-				action: `${input.action}.${ok ? "completed" : "failed"}`,
+				action: `${action}.${ok ? "completed" : "failed"}`,
 				actor: { kind: "hub", id: null },
 				refs: { operation: id },
 			}),
@@ -443,21 +467,49 @@ async function execute(
 	}
 }
 
-function enter(service: unknown, request: unknown, options: unknown): Promise<AdminOpResult> {
+// Runs what a device approved. The op's record gets its end even when it could no longer start.
+async function executeApproved(
+	service: Service,
+	op: AdminOp,
+	handler: AdminOpHandler,
+	recorded: Recorded,
+): Promise<AdminOpResult> {
+	const controller = new AbortController();
+	service.controllers.add(controller);
+	try {
+		const args = [op, Object.freeze({ signal: controller.signal })] as const;
+		const result = service.closed
+			? refusal("UNAVAILABLE")
+			: await handle(handler, args, controller, undefined);
+		recordEnd(service, recorded, op.id, result.ok);
+		return result;
+	} finally {
+		service.controllers.delete(controller);
+	}
+}
+
+const stateOf = (service: unknown): Service | undefined => {
 	const state = service !== null && typeof service === "object" ? services.get(service) : undefined;
-	if (!state || state.closed) return Promise.resolve(refusal("UNAVAILABLE"));
-	// Tracked before anything is read: reading a caller's signal can run its code, close() included.
+	return state?.closed ? undefined : state;
+};
+
+// Tracked before the run starts: it can run foreign code at once, close() included.
+function track(service: Service, run: () => Promise<AdminOpResult>): Promise<AdminOpResult> {
 	const entry = Promise.withResolvers<AdminOpResult>();
 	const untrack = (): void => {
-		state.running.delete(entry.promise);
+		service.running.delete(entry.promise);
 	};
-	state.running.add(entry.promise);
+	service.running.add(entry.promise);
 	Reflect.apply(promiseThen, entry.promise, [untrack, untrack]);
-	Reflect.apply(promiseThen, execute(state, request, options), [
-		entry.resolve,
-		() => entry.resolve(refusal("UNAVAILABLE")),
-	]);
+	Reflect.apply(promiseThen, run(), [entry.resolve, () => entry.resolve(refusal("UNAVAILABLE"))]);
 	return entry.promise;
+}
+
+function enter(service: unknown, request: unknown, options: unknown): Promise<AdminOpResult> {
+	const state = stateOf(service);
+	return state
+		? track(state, () => execute(state, request, options))
+		: Promise.resolve(refusal("UNAVAILABLE"));
 }
 
 async function drain(service: Service): Promise<void> {
@@ -546,4 +598,32 @@ export function runCliAdminOp(
 	options?: AdminOpRunOptions,
 ): Promise<AdminOpResult> {
 	return enter(service, request, options);
+}
+
+/** Whether an op of this kind could run now. */
+export function hasAdminOp(service: AdminOps, kind: string): boolean {
+	return stateOf(service)?.handlers.has(kind) === true;
+}
+
+/**
+ * Records a device's approval inside the transaction that takes it, and answers the op's one start.
+ * Call that once the transaction has committed, and not at all if it hasn't. The caller has checked
+ * the signature, the PIN and the device's rights; close() stops the op like any other.
+ */
+export function approveDeviceAdminOp(
+	service: AdminOps,
+	tx: SqlTransaction,
+	op: AdminOp & { readonly approval: AdminOpApproval },
+): () => void {
+	const state = stateOf(service);
+	const handler = state?.handlers.get(op.kind);
+	if (!state || !handler) return refuse("UNAVAILABLE");
+	const recorded: Recorded = { action: actionOf(op.kind), ids: op.ids };
+	recordApproval(state, tx, recorded, op.id, op.approval.approvedAt, op.approval.device);
+	let started = false;
+	return () => {
+		if (started) return;
+		started = true;
+		void track(state, () => executeApproved(state, op, handler, recorded));
+	};
 }

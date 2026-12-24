@@ -9,7 +9,9 @@ import {
 	type AdminOpHandler,
 	type AdminOpResult,
 	type AdminOps,
+	approveDeviceAdminOp,
 	createAdminOps,
+	hasAdminOp,
 	runCliAdminOp,
 } from "../../src/authz/admin-ops.ts";
 import { AuthzError } from "../../src/authz/errors.ts";
@@ -89,6 +91,22 @@ const exportRequest = (pin: string | null = native.PIN) => ({
 	ids: [newId()],
 	...(pin === null ? {} : { pin }),
 });
+/** An op as the approvals of a device hand it over. */
+function approvedOp(f: native.NativeFixture, ids: readonly string[] = [newId()]) {
+	const device = f.registry.currentState().ownerUserId ?? newId();
+	return Object.freeze({
+		id: newId(),
+		kind: "data.export",
+		ids: Object.freeze([...ids]),
+		approval: Object.freeze({
+			device,
+			approvedAt: 1_800_000_000_000,
+			subject: Object.freeze({ shown: "DYTEST" }),
+		}),
+	});
+}
+const approveOp = (f: native.NativeFixture, service: AdminOps, op: ReturnType<typeof approvedOp>) =>
+	f.store.write((tx) => approveDeviceAdminOp(service, tx, op));
 const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 /** Spends the last PIN check's proof as another write could, and expects it to be gone. */
 async function expectProofGone(f: native.NativeFixture): Promise<void> {
@@ -139,6 +157,8 @@ it("runs a registered CLI op only after its PIN is verified and the approval is 
 		kind: "data.export",
 		ids,
 	});
+	// Only a device's approval comes with the op.
+	expect(Object.hasOwn(call?.op ?? {}, "approval")).toBe(false);
 	expect(Reflect.ownKeys(call?.context ?? {})).toEqual(["signal"]);
 	expect(call?.context.signal).toBeInstanceOf(AbortSignal);
 	expect(call?.context.signal.aborted).toBe(false);
@@ -1110,4 +1130,115 @@ it("gives each op a new id and frozen inputs", async () => {
 	expect(first?.op.id).not.toBe(second?.op.id);
 	for (const value of [first?.op, first?.op.ids, first?.context])
 		expect(Object.isFrozen(value)).toBe(true);
+});
+
+it("runs an op that a device approved once, under its own id, and records both ends", async () => {
+	const { f } = await setup();
+	const service = build(f);
+	const checks = pinChecks.length;
+	let result: AdminOpResult = DONE;
+	const calls: Call[] = [];
+	service.registry.registerAdminOp("data.export", async (op, context) => {
+		calls.push({ op, context });
+		return { notices: [], done: Promise.resolve(result) };
+	});
+	for (const [answer, end] of [
+		[DONE, "completed"],
+		[refused("EXPORT_STOPPED"), "failed"],
+	] as const) {
+		result = answer;
+		const op = approvedOp(f, [newId(), newId()]);
+		const before = calls.length;
+		const start = approveOp(f, service, op);
+		expect(calls).toHaveLength(before);
+		const approved = {
+			action: "admin.data.export.approved",
+			actor: { kind: "device", id: op.approval.device },
+			at: op.approval.approvedAt,
+			refs: { operation: op.id, target: op.ids[0], target2: op.ids[1] },
+		};
+		expect(events(f).at(-1)).toEqual(approved);
+		start();
+		start();
+		await vi.waitFor(() =>
+			expect(events(f).slice(-2)).toEqual([
+				approved,
+				{
+					action: `admin.data.export.${end}`,
+					actor: { kind: "hub", id: null },
+					at: expect.any(Number),
+					refs: { operation: op.id },
+				},
+			]),
+		);
+		expect(calls).toHaveLength(before + 1);
+		// The handler gets what was approved itself, not a copy that could differ.
+		expect(calls.at(-1)?.op).toBe(op);
+		expect(calls.at(-1)?.context.signal.aborted).toBe(false);
+	}
+	// The device's approval was checked before; no PIN is asked for here.
+	expect(pinChecks).toHaveLength(checks);
+});
+
+it("takes a device's approval only for a kind that it can run", async () => {
+	const { f } = await setup();
+	const service = build(f);
+	const { calls, handler } = recorder();
+	const before = events(f);
+	expect(hasAdminOp(service, "data.export")).toBe(false);
+	expect(() => approveOp(f, service, approvedOp(f))).toThrow("UNAVAILABLE");
+	service.registry.registerAdminOp("data.export", handler);
+	expect(hasAdminOp(service, "data.export")).toBe(true);
+	expect(hasAdminOp(service, "data.backup")).toBe(false);
+	for (const other of [{}, { ...service }, null, undefined]) {
+		expect(hasAdminOp(other as never, "data.export")).toBe(false);
+		expect(() => approveOp(f, other as never, approvedOp(f))).toThrow("UNAVAILABLE");
+	}
+	await service.close();
+	expect(hasAdminOp(service, "data.export")).toBe(false);
+	expect(() => approveOp(f, service, approvedOp(f))).toThrow("UNAVAILABLE");
+	expect(events(f)).toEqual(before);
+	expect(calls).toEqual([]);
+});
+
+it("ends an approved op as failed when the hub closes before or while it runs", async () => {
+	const { f } = await setup();
+	const early = build(f);
+	const { calls, handler } = recorder();
+	early.registry.registerAdminOp("data.export", handler);
+	const unstarted = approvedOp(f);
+	const start = approveOp(f, early, unstarted);
+	await early.close();
+	start();
+	await vi.waitFor(() =>
+		expect(events(f).at(-1)).toMatchObject({
+			action: "admin.data.export.failed",
+			refs: { operation: unstarted.id },
+		}),
+	);
+	expect(calls).toEqual([]);
+
+	const service = build(f);
+	const finish = Promise.withResolvers<AdminOpResult>();
+	const called = Promise.withResolvers<AbortSignal>();
+	service.registry.registerAdminOp("data.export", async (_op, { signal }) => {
+		called.resolve(signal);
+		return { notices: [], done: finish.promise };
+	});
+	const running = approvedOp(f);
+	approveOp(f, service, running)();
+	const signal = await called.promise;
+	let closed = false;
+	const closing = service.close().then(() => {
+		closed = true;
+	});
+	expect(signal.aborted).toBe(true);
+	await turn();
+	expect(closed).toBe(false);
+	finish.resolve(refused("EXPORT_STOPPED"));
+	await closing;
+	expect(events(f).at(-1)).toMatchObject({
+		action: "admin.data.export.failed",
+		refs: { operation: running.id },
+	});
 });
