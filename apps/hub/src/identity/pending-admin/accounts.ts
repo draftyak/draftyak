@@ -138,6 +138,7 @@ const WAITING_SEND = `SELECT 1 FROM main.outbox WHERE account_id=?
 /** The account's own record goes before its purge ends, so an account without one counts too. */
 const DISCONNECTED = `SELECT id FROM main.accounts WHERE account_json IS NULL OR
  CASE WHEN json_valid(account_json) THEN json_extract(account_json,'$.status') END='disconnecting' ORDER BY id`;
+const SPENT = "SELECT 1 FROM main.pending_admin_operations WHERE id=? AND consumed_at IS NOT NULL";
 /** The pause after a deletion that failed doubles from the first to the longest one. */
 const FIRST_PAUSE_MS = 15_000,
 	LONGEST_PAUSE_MS = 3_600_000;
@@ -415,27 +416,33 @@ export function createAccountApprovals(
 			read.call(store, approver);
 			const target = current(peer, operation);
 			let accepted: Accepted | undefined;
-			target.write((scope, sql) => {
-				const grant = approver(sql);
-				consumePin.call(pins, sql, verified, grant.userId, pinScope);
-				records.consume(sql, held);
-				const facts: AdminAcceptedFacts = Object.freeze({
-					statement: Object.freeze(statement),
-					peer,
-					operationVersion: operation.version,
-					owner: grant.ownerUserId,
-					epoch: grant.epoch,
-					deviceId: grant.deviceId,
-					approvalKey: grant.approvalKey,
-					now: sample(clock),
-					challengeId: held.id,
+			try {
+				target.write((scope, sql) => {
+					const grant = approver(sql);
+					consumePin.call(pins, sql, verified, grant.userId, pinScope);
+					records.consume(sql, held);
+					const facts: AdminAcceptedFacts = Object.freeze({
+						statement: Object.freeze(statement),
+						peer,
+						operationVersion: operation.version,
+						owner: grant.ownerUserId,
+						epoch: grant.epoch,
+						deviceId: grant.deviceId,
+						approvalKey: grant.approvalKey,
+						now: sample(clock),
+						challengeId: held.id,
+					});
+					target.apply(scope, sql, facts);
+					record(sql, `admin.${kind.replace(".", "_")}.approved`, { account, operation: id });
+					// The channel's part may have taken time or changed rights.
+					approver(sql);
+					accepted = Object.freeze({ kind: STATEMENT, id });
 				});
-				target.apply(scope, sql, facts);
-				record(sql, `admin.${kind.replace(".", "_")}.approved`, { account, operation: id });
-				// The channel's part may have taken time or changed rights.
-				approver(sql);
-				accepted = Object.freeze({ kind: STATEMENT, id });
-			});
+			} catch (error) {
+				// A channel can still fail after its commit. The change stands then, and so does this.
+				const spent = (db: SqlReader) => db.get(SPENT, [id]);
+				if (!accepted || !read.call(store, spent)) throw error;
+			}
 			if (!accepted) return refuse("UNAVAILABLE");
 			operations.delete(id);
 			target.committed?.();
