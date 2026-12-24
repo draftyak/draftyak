@@ -13,12 +13,14 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { writeBackupDeliveryFile } from "../../src/recovery/backup-delivery-file.ts";
+import { HubStore } from "../../src/store/store.ts";
 import { type SessionFixture, sessionFixture } from "../lifecycle/session-helpers.ts";
 
 const cleanups: Array<() => unknown> = [];
 afterEach(async () => {
+	vi.restoreAllMocks();
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 function scratch(): string {
@@ -70,8 +72,11 @@ describe("the file of a finished backup", () => {
 
 describe("the next start of a hub", () => {
 	const HEX = "0123456789abcdef".repeat(2);
-	/** Plants entries in the data folder of a hub that has run before. */
-	async function plant(place: (files: SessionFixture, add: Add) => void): Promise<SessionFixture> {
+	/** Plants entries in the data folder of a hub that has run before, and starts it again. */
+	async function plant(
+		place: (files: SessionFixture, add: Add) => void,
+		start = async (files: SessionFixture): Promise<void> => (await files.open()).close(),
+	): Promise<SessionFixture> {
 		const files = sessionFixture("draftyak-delivery-");
 		cleanups.push(() => files.remove());
 		await (await files.open()).close();
@@ -81,7 +86,7 @@ describe("the next start of a hub", () => {
 			writeFileSync(filename, "DYTEST", { mode: 0o600 });
 			return filename;
 		});
-		await (await files.open()).close();
+		await start(files);
 		return files;
 	}
 	type Add = (...parts: string[]) => string;
@@ -98,6 +103,24 @@ describe("the next start of a hub", () => {
 			mkdirSync(path.join(_files.folder, ".backup-image-000000"), { mode: 0o700 });
 		});
 		expect(kept(files)).toEqual([]);
+	});
+
+	it("removes it before an upgrade, which may need its room, but not for a wrong key", async () => {
+		await plant(
+			(_files, add) => {
+				add(`.backup-delivery-${HEX}`);
+				add(".backup-image-aB3xY9", "image.db");
+			},
+			async (files) => {
+				const wrong = files.open({ masterKey: files.otherKey() });
+				await expect(wrong).rejects.toMatchObject({ code: "UNLOCK_REFUSED" });
+				expect(kept(files)).toHaveLength(2);
+				const full = new Error("DYTEST disk full");
+				vi.spyOn(HubStore.prototype, "upgrade").mockRejectedValueOnce(full);
+				await expect(files.open()).rejects.toMatchObject({ code: "STORE_UNAVAILABLE" });
+				expect(kept(files)).toEqual([]);
+			},
+		);
 	});
 
 	it("leaves everything that isn't its own work, and never follows a link", async () => {
