@@ -7,6 +7,8 @@ import {
 	type OperationCreated,
 	OperationRequest,
 	type OperationReview,
+	OperationSecret,
+	type OperationSecretHeld,
 } from "@draftyak/protocol/device-api";
 import { Ulid } from "@draftyak/protocol/scalars";
 import { Authorizer } from "../../authz/authorizer.ts";
@@ -21,7 +23,9 @@ import {
 } from "../challenges.ts";
 import { dataCopy, failure, guard, refuse } from "../challenges-support.ts";
 import type { NativeApprovalsHandle } from "../native-account-approvals.ts";
+import { pinChangeSecret } from "./pin-change.ts";
 import type { PluginExecutor, PluginOperationRequest } from "./plugins.ts";
+import type { OperationSecretCheck } from "./records.ts";
 
 export type PendingAdminStatement = "approval.send.v1" | "pair-confirm.v1" | "admin.v1";
 
@@ -31,6 +35,8 @@ export interface PendingAdminService {
 	open(peer: NativeDevicePeer, request: PluginOperationRequest): Promise<OperationCreated>;
 	open(peer: NativeDevicePeer, request: unknown): OperationCreated;
 	review(peer: NativeDevicePeer, id: string): OperationReview;
+	/** The one secret an operation takes, sent after its review and before its challenge. */
+	secret(peer: NativeDevicePeer, id: string, body: unknown): OperationSecretHeld;
 	challenge(peer: NativeDevicePeer, request: unknown): Challenge;
 	accept(
 		peer: NativeDevicePeer,
@@ -51,6 +57,8 @@ export interface PendingAdminService {
 
 interface Executor {
 	readonly statement: PendingAdminStatement;
+	/** Present for a kind that takes a secret. Until it holds one, it gets no challenge. */
+	readonly secret?: OperationSecretCheck;
 	open(peer: NativeDevicePeer, request: OperationRequest): OperationReview;
 	review(peer: NativeDevicePeer, id: string): OperationReview;
 }
@@ -66,6 +74,7 @@ export function createPendingAdminService(approvals: NativeApprovalsHandle): Pen
 		accountMode,
 		backups,
 		deliveries,
+		pinChange,
 		records,
 		challenges,
 		accountChanges,
@@ -82,6 +91,15 @@ export function createPendingAdminService(approvals: NativeApprovalsHandle): Pen
 				statement: "admin.v1",
 				open: (peer, request) => openNativeAdminOperation(accountMode, peer, request),
 				review: (peer, id) => reviewNativeAdminOperation(accountMode, peer, id),
+			},
+		],
+		[
+			"security.pin-change",
+			{
+				statement: "admin.v1",
+				secret: pinChangeSecret,
+				open: (peer, request) => pinChange.open(peer, request),
+				review: (peer, id) => pinChange.review(peer, id),
 			},
 		],
 		[
@@ -113,6 +131,10 @@ export function createPendingAdminService(approvals: NativeApprovalsHandle): Pen
 	]);
 	const executor = (kind: string): Executor | PluginExecutor =>
 		executors.get(kind) ?? refuse("KIND_UNAVAILABLE");
+	const secretOf = (kind: string): OperationSecretCheck | undefined => {
+		const chosen = executors.get(kind);
+		return chosen && "secret" in chosen ? chosen.secret : undefined;
+	};
 	const entry = <T>(work: () => T): T =>
 		guard(() => {
 			approvals.get();
@@ -139,7 +161,8 @@ export function createPendingAdminService(approvals: NativeApprovalsHandle): Pen
 						throw failure(error);
 					},
 				);
-			const id = records.open(peer, request, () => chosen.open(peer, request));
+			const { open, secret } = chosen;
+			const id = records.open(peer, request, () => open(peer, request), secret !== undefined);
 			return Object.freeze({ id });
 		});
 	}
@@ -162,6 +185,21 @@ export function createPendingAdminService(approvals: NativeApprovalsHandle): Pen
 					...review,
 					remainingMs: Math.min(review.remainingMs, held.remainingMs),
 				});
+			});
+		},
+		secret(peer: NativeDevicePeer, id: string, raw: unknown): OperationSecretHeld {
+			return entry(() => {
+				const parsed = OperationSecret.safeParse(dataCopy(raw));
+				if (!parsed.success || !Ulid.safeParse(id).success) return refuse("INVALID_REQUEST");
+				const { secret } = parsed.data;
+				const bytes = Buffer.alloc(secret.length);
+				try {
+					bytes.write(secret, "latin1");
+					records.hold(peer, id, bytes, secretOf);
+				} finally {
+					bytes.fill(0);
+				}
+				return Object.freeze({ id });
 			});
 		},
 		challenge(peer: NativeDevicePeer, raw: unknown): Challenge {

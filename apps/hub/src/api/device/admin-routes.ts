@@ -13,6 +13,8 @@ import {
 	OperationCreated,
 	OperationRequest,
 	OperationReview,
+	OperationSecret,
+	OperationSecretHeld,
 	SignedEnvelope,
 } from "@draftyak/protocol/device-api";
 import { canonicalize, parseStrict } from "@draftyak/protocol/jcs";
@@ -36,12 +38,14 @@ export type AdminDeviceRequest =
 	| { readonly route: "operation-review"; readonly id: string }
 	| { readonly route: "backup-file"; readonly id: string }
 	| { readonly route: "backup-part"; readonly body: BackupPartRequest }
+	| { readonly route: "operation-secret"; readonly id: string; readonly body: OperationSecret }
 	| { readonly route: "challenge"; readonly body: ChallengeRequest }
 	| { readonly route: StatementRoute; readonly body: SignedEnvelope };
 export type AdminDeviceRoute = AdminDeviceRequest["route"];
 export type AdminDeviceResult =
 	| OperationCreated
 	| OperationReview
+	| OperationSecretHeld
 	| Challenge
 	| Accepted
 	| BackupFile
@@ -52,13 +56,17 @@ interface Contract<T> {
 }
 const REVIEW_PREFIX = "/device/v1/operations/";
 const BACKUP_SUFFIX = "/backup";
+const SECRET_SUFFIX = "/secret";
 const BODIES: Readonly<
 	Record<
 		Exclude<AdminDeviceRoute, "operation-review" | "backup-file">,
-		Contract<OperationRequest | ChallengeRequest | SignedEnvelope | BackupPartRequest>
+		Contract<
+			OperationRequest | OperationSecret | ChallengeRequest | SignedEnvelope | BackupPartRequest
+		>
 	>
 > = Object.freeze({
 	"new-operation": OperationRequest,
+	"operation-secret": OperationSecret,
 	"backup-part": BackupPartRequest,
 	challenge: ChallengeRequest,
 	"send-approval": SignedEnvelope,
@@ -70,6 +78,7 @@ const RESULTS: Readonly<Record<AdminDeviceRoute, Contract<AdminDeviceResult>>> =
 	"operation-review": OperationReview,
 	"backup-file": BackupFile,
 	"backup-part": BackupPart,
+	"operation-secret": OperationSecretHeld,
 	challenge: Challenge,
 	"send-approval": Accepted,
 	"pair-confirmation": Accepted,
@@ -94,6 +103,7 @@ export const isAdminDeviceRequest = (request: {
 export function matchAdminDeviceRoute(target: string): AdminDeviceRoute | undefined {
 	if (!target.startsWith(REVIEW_PREFIX)) return PATHS.get(target);
 	if (target.endsWith(BACKUP_SUFFIX)) return "backup-file";
+	if (target.endsWith(SECRET_SUFFIX)) return "operation-secret";
 	return target.includes("/", REVIEW_PREFIX.length) ? undefined : "operation-review";
 }
 export function adminDeviceRouteMethod(route: AdminDeviceRoute): string | undefined {
@@ -114,6 +124,11 @@ export function readAdminDeviceRequest(
 		const id = Ulid.safeParse(target.slice(REVIEW_PREFIX.length, end)).data;
 		return id === undefined || bytes.byteLength > 0 ? undefined : Object.freeze({ route, id });
 	}
+	const id =
+		route === "operation-secret"
+			? Ulid.safeParse(target.slice(REVIEW_PREFIX.length, -SECRET_SUFFIX.length)).data
+			: undefined;
+	if (route === "operation-secret" && id === undefined) return undefined;
 	const body = BODIES[route].safeParse(parseBody(route, bytes)).data;
 	// A signed statement is read only on the route of its kind.
 	if (
@@ -122,7 +137,11 @@ export function readAdminDeviceRequest(
 			!decodeDeviceStatement(STATEMENTS[route as StatementRoute], body.statement))
 	)
 		return undefined;
-	return Object.freeze({ route, body: Object.freeze(body) }) as AdminDeviceRequest;
+	return Object.freeze({
+		route,
+		...(id === undefined ? {} : { id }),
+		body: Object.freeze(body),
+	}) as AdminDeviceRequest;
 }
 /** Parses the bytes in place: checkRouteRequestBytes would leave a copy that nothing can clear. */
 function parseBody(route: AdminDeviceRoute, bytes: Uint8Array): unknown {
@@ -172,6 +191,8 @@ export async function dispatchAdminDeviceRequest(
 			return service.backupFile(peer, request.id);
 		case "backup-part":
 			return service.backupPart(peer, request.body, sent);
+		case "operation-secret":
+			return service.secret(peer, request.id, request.body);
 		case "challenge":
 			return service.challenge(peer, request.body);
 		default:

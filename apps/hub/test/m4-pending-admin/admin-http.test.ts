@@ -142,7 +142,16 @@ async function refused(reply: Promise<HttpReply>, status: number, code: string):
 	expect([got.status, JSON.parse(got.body.toString())]).toEqual([status, { code }]);
 	expect(checkApiErrorBytes(got.body, status)).toBe(true);
 }
+/** The new PIN, on the one route that takes the secret of an operation. */
+const sendSecret = (
+	hub: NativeDeviceContext,
+	device: TestDevice | undefined,
+	id: string,
+	secret: unknown = { secret: NEW_PIN },
+) => ask(hub, device, "POST", pathOf("operation-secret").replace("<id>", id), secret);
 const modeFull = (account: string) => ({ kind: "account.mode-full", ids: [account] });
+const PIN_CHANGE = { kind: "security.pin-change", ids: [] };
+const NEW_PIN = "482915730284";
 /** Another device of the owner, confirmed by the first one. */
 async function confirmed(f: ServiceFixture, preset: ConfirmationPreset): Promise<TestDevice> {
 	const candidate = await f.candidate();
@@ -159,13 +168,11 @@ async function confirmed(f: ServiceFixture, preset: ConfirmationPreset): Promise
 async function open(
 	hub: NativeDeviceContext,
 	device: TestDevice,
-	account: string,
+	wanted: string | object,
 ): Promise<string> {
+	const operation = typeof wanted === "string" ? modeFull(wanted) : wanted;
 	return (
-		await answer<{ id: string }>(
-			"new-operation",
-			post(hub, device, "new-operation", modeFull(account)),
-		)
+		await answer<{ id: string }>("new-operation", post(hub, device, "new-operation", operation))
 	).id;
 }
 /** What the hub left in its folder: the account's mode and whether the operation was spent. */
@@ -227,6 +234,88 @@ it("takes an account to full mode once, with every step on its own connection", 
 	expect(await stored(f, account, id)).toEqual({ mode: "full", spent: 1 });
 });
 
+it("changes the PIN once, after which the old one approves and opens nothing", async () => {
+	const f = await setup();
+	const accounts = [f.createAccount(), f.createAccount()] as const;
+	const before = await serve(f);
+	const id = await open(before, f.device, PIN_CHANGE);
+	const shown = await answer<OperationReview>("operation-review", review(before, f.device, id));
+	expect(shown).toMatchObject({
+		id,
+		kind: "security.pin-change",
+		subject: { scope: "pin", pinVersion: 1 },
+	});
+	const wanted = { kind: "admin.v1", id } as const;
+	await refused(post(before, f.device, "challenge", wanted), 409, "STALE");
+	expect(await answer("operation-secret", sendSecret(before, f.device, id))).toEqual({ id });
+	await refused(sendSecret(before, f.device, id, { secret: "555555" }), 409, "STALE");
+	const challenge = await answer<Challenge>(
+		"challenge",
+		post(before, f.device, "challenge", wanted),
+	);
+	expect(
+		checkChallenge(challenge, shown, wanted, {
+			hub: before.endpoint.hid,
+			device: native.idOf(f.device),
+		}),
+	).toBe(true);
+	const signed = envelope(challenge, f.device);
+	expect(await answer("admin", post(before, f.device, "admin", signed))).toEqual(wanted);
+	await refused(sendSecret(before, f.device, id), 409, "STALE");
+
+	/** A pairing window and an account approval, both asked for with this PIN. */
+	const use = async (hub: NativeDeviceContext, account: string, pin: string, right: boolean) => {
+		const opener = await connect(hub, f.device);
+		try {
+			const asked = Buffer.from(canonicalize({ role: "device", pin }));
+			const opened = await converse(opener, pairingRequest(hub.endpoint.port, asked), right);
+			const target = { kind: "admin.v1", id: await open(hub, f.device, account) };
+			const issued = await answer<Challenge>("challenge", post(hub, f.device, "challenge", target));
+			const approved = await post(hub, f.device, "admin", envelope(issued, f.device, pin));
+			for (const { status, body } of [opened, approved])
+				expect([status, JSON.parse(body.toString()).code]).toEqual(
+					right ? [200, undefined] : [403, "PIN_INVALID"],
+				);
+		} finally {
+			await opener.close();
+		}
+	};
+	await use(before, accounts[0], PIN, false);
+	await use(before, accounts[0], NEW_PIN, true);
+	for (const hub of hubs.splice(0)) await hub.close();
+	const after = await start(f.files);
+	await use(after, accounts[1], PIN, false);
+	await use(after, accounts[1], NEW_PIN, true);
+});
+
+it("takes a secret only from the desktop that opened a change, in the contract's shape", async () => {
+	const f = await setup();
+	const account = f.createAccount();
+	const desktop = await confirmed(f, "desktop");
+	const hub = await serve(f);
+	const id = await open(hub, f.device, PIN_CHANGE);
+	const other = await open(hub, f.device, account);
+	const target = pathOf("operation-secret");
+	await refused(sendSecret(hub, desktop, id), 404, "NOT_FOUND");
+	await refused(sendSecret(hub, f.device, other), 404, "NOT_FOUND");
+	await refused(sendSecret(hub, f.device, newId()), 404, "NOT_FOUND");
+	for (const body of [
+		{},
+		{ secret: "" },
+		{ secret: "12345" },
+		{ secret: "482915a" },
+		{ secret: 482915 },
+		{ secret: NEW_PIN, pin: PIN },
+		Buffer.alloc(32_768, 0x20),
+	])
+		await refused(sendSecret(hub, f.device, id, body), 400, "INVALID_REQUEST");
+	await refused(sendSecret(hub, f.device, id, Buffer.alloc(32_769, 0x20)), 413, "TOO_LARGE");
+	await refused(sendSecret(hub, f.device, "not-an-id"), 400, "INVALID_REQUEST");
+	await refused(ask(hub, f.device, "GET", target.replace("<id>", id)), 400, "INVALID_REQUEST");
+	await refused(post(hub, f.device, "challenge", { kind: "admin.v1", id }), 409, "STALE");
+	expect(await answer("operation-secret", sendSecret(hub, f.device, id))).toEqual({ id });
+});
+
 it("confirms a device that paired through a window, by the digits both sides work out", async () => {
 	const f = await setup();
 	const hub = await serve(f);
@@ -286,7 +375,7 @@ it("serves an operation only to the desktop that opened it", async () => {
 	expect(await stored(f, account, id)).toEqual({ mode: "read_only", spent: 0 });
 });
 
-it("refuses a phone, a waiting and an unknown device on all six routes before it reads a body", async () => {
+it("refuses a phone, a waiting and an unknown device on all seven routes before it reads a body", async () => {
 	const f = await setup();
 	const account = f.createAccount();
 	const phone = await confirmed(f, "mobile");
@@ -304,6 +393,7 @@ it("refuses a phone, a waiting and an unknown device on all six routes before it
 			["send-approval", signed],
 			["pair-confirmation", signed],
 			["admin", signed],
+			["operation-secret", { secret: NEW_PIN }],
 		] as const) {
 			const { method, path, requestBytes } = routeOf(route);
 			for (const sent of [body, Buffer.alloc(requestBytes + 1, 0x20)])

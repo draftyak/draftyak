@@ -60,7 +60,7 @@ it("lists every route of the device listener with its right, confirmation and st
 		"listener-removal POST /device/v1/listeners/remove admin confirmed reserved",
 		"backup-file GET /device/v1/operations/<id>/backup admin confirmed served",
 		"backup-part POST /device/v1/backup/parts admin confirmed served",
-		"operation-secret POST /device/v1/operations/<id>/secret admin confirmed reserved",
+		"operation-secret POST /device/v1/operations/<id>/secret admin confirmed served",
 		"export-status GET /device/v1/operations/<id>/export admin confirmed reserved",
 		"export-part POST /device/v1/export/parts admin confirmed reserved",
 		"export-cancel POST /device/v1/export/cancel admin confirmed reserved",

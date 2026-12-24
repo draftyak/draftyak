@@ -37,6 +37,7 @@ import {
 import { API } from "typescript/unstable/sync";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { NativeAppRelease } from "../../src/installer/native-app-release.ts";
+import { CONTENT_NAMESPACES, HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import type { NativeReleaseV2 } from "../../src/plugins/installer/native-release-v2.ts";
 import { BUNDLED_PLUGIN_IDS } from "../../src/plugins/installer/policy.ts";
 import { bundle } from "../plugins/installer-fixtures.ts";
@@ -399,7 +400,8 @@ async function prepare(configured: boolean): Promise<Built> {
 			copyFileSync(path.join(hub, "src", from, name), target);
 			migrations++;
 		}
-	expect(migrations).toBe(48);
+	const required = Object.values({ ...HUB_NAMESPACES, ...CONTENT_NAMESPACES });
+	expect(migrations).toBe(required.flatMap((folder) => readdirSync(folder)).length);
 	const packages = BUNDLED_PLUGIN_IDS.map((id, index) =>
 		bundle(id, { version: index + 1 + ".2.3" }),
 	);

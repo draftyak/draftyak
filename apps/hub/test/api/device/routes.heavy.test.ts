@@ -1085,6 +1085,36 @@ it.each<[string, number, number, (port: number) => Buffer]>([
 	}
 });
 
+const SECRET = "482915730284";
+it.each<[string, number, (id: string) => [id: string, secret: string]]>([
+	["the hub keeps it", 200, (id) => [id, SECRET]],
+	["it breaks its rules", 400, (id) => [id, `${SECRET}a`]],
+	["its operation is unknown", 404, () => ["01ARZ3NDEKTSV4RRFFQ69G5FAV", SECRET]],
+])("clears every copy of an operation's secret after %s", async (_outcome, status, asked) => {
+	const fixture = folder();
+	const prepared = await prepareRouteDevices(fixture);
+	const { context } = await start(fixture, false);
+	const ask = async (target: string, body: object) =>
+		exchange(
+			await connect(context, prepared.confirmed),
+			post(context.endpoint.port, target, Buffer.from(JSON.stringify(body)), [
+				"Content-Type: application/json",
+			]),
+		);
+	const opened = await ask("/device/v1/operations", { kind: "security.pin-change", ids: [] });
+	expect(opened.status).toBe(200);
+	const [id, secret] = asked(JSON.parse(opened.body.toString()).id);
+	const observed = await observeBody(`"secret":"${SECRET}`);
+	try {
+		const reply = await ask(`/device/v1/operations/${id}/secret`, { secret });
+		expect(reply.status).toBe(status);
+		expect(observed.count).toBe(2);
+		expect(observed.cleared).toBe(true);
+	} finally {
+		observed.stop();
+	}
+});
+
 it("clears the PIN body of a second request that closes the opener connection", async () => {
 	const fixture = folder();
 	const prepared = await prepareRouteDevices(fixture);

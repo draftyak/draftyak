@@ -113,6 +113,7 @@ const HUB_SCHEMAS: SchemaFiles = Object.freeze([
 	["admin", "0001_operations.sql"],
 	["adminchallenges", "0001_admin_challenges.sql"],
 	["pendingadmin", "0001_pending_operations.sql"],
+	["pendingadmin", "0002_challenges.sql"],
 	["backup", "0001_backup_recovery.sql"],
 	["backupops", "0001_backup_operations.sql"],
 	["backupchallenges", "0001_backup_challenges.sql"],

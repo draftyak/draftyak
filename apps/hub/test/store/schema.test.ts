@@ -31,7 +31,11 @@ const COMPONENT_SCHEMAS = [
 	["verifier", "0001_approvals", ["approvals"]],
 	["admin", "0001_operations", ["native_admin_operations"]],
 	["adminchallenges", "0001_admin_challenges", ["native_admin_challenges"]],
-	["pendingadmin", "0001_pending_operations", ["pending_admin_operations"]],
+	[
+		"pendingadmin",
+		["0001_pending_operations", "0002_challenges"],
+		["pending_admin_operations", "pending_admin_challenges"],
+	],
 	["backup", "0001_backup_recovery", ["native_backup_recovery"]],
 	["backupops", "0001_backup_operations", ["native_backup_operations"]],
 	["backupchallenges", "0001_backup_challenges", ["native_backup_challenges"]],
@@ -103,10 +107,10 @@ async function created(migrations: Readonly<Record<string, string>>): Promise<vo
 }
 function expectComponentSchemas(store: HubStore): void {
 	store.read((db) => {
-		for (const [namespace, migration, tables] of COMPONENT_SCHEMAS) {
-			expect(db.all(`SELECT name FROM main._migrations_${namespace} ORDER BY name`)).toEqual([
-				{ name: migration },
-			]);
+		for (const [namespace, migrations, tables] of COMPONENT_SCHEMAS) {
+			expect(db.all(`SELECT name FROM main._migrations_${namespace} ORDER BY name`)).toEqual(
+				[migrations].flat().map((name) => ({ name })),
+			);
 			for (const table of tables)
 				expect(db.get(`SELECT count(*) AS n FROM main.${table}`)).toEqual({ n: 0 });
 		}

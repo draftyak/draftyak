@@ -75,6 +75,8 @@ import {
 	BACKUP_CHALLENGE_SQL,
 	backupOperationPinScope,
 	delegatedAdminApproval,
+	PENDING_CHALLENGE_SQL,
+	pinChangePinScope,
 } from "./challenges-admin.ts";
 import { PairConfirmOperations } from "./challenges-pair-confirm.ts";
 import {
@@ -88,8 +90,14 @@ import {
 } from "./challenges-support.ts";
 import { type DeviceGrant, DeviceRegistry } from "./devices.ts";
 import type { HubIdentity } from "./hub-key.ts";
+import {
+	assertPinChangeOperations,
+	type PinChangeOperations,
+	type PinChangePrepared,
+	pinChangeOperations,
+} from "./pending-admin/pin-change.ts";
 import { assertPendingAdminRecords, type PendingAdminRecords } from "./pending-admin/records.ts";
-import { type PinProof, PinService } from "./pin.ts";
+import { type PinProof, type PinReplacement, PinService } from "./pin.ts";
 
 export { PAIR_CONFIRM_OPERATION_TTL_MS } from "./challenges-pair-confirm.ts";
 export { ChallengeError, type ChallengeErrorCode, type ClockSample } from "./challenges-support.ts";
@@ -190,8 +198,8 @@ export function assertChallengeContext(
 		refuse("UNAVAILABLE");
 	if (tx) assertStoreTransaction(store, tx);
 }
-type NativeAdminIssuer = NativeAccountModeOperations | NativeBackupOperations;
-type AdminPrepared = AccountModePrepared | BackupPrepared;
+type NativeAdminIssuer = NativeAccountModeOperations | NativeBackupOperations | PinChangeOperations;
+type AdminPrepared = AccountModePrepared | BackupPrepared | PinChangePrepared;
 /** What differs between the issuers of admin operations: their rows, their PIN scope and their calls. */
 interface AdminFamily {
 	readonly kind: AdminPrepared["fields"]["kind"];
@@ -210,11 +218,14 @@ interface AdminFamily {
 		peer: NativeDevicePeer,
 		operationId: string,
 	) => AdminPrepared;
+	/** Slow work on the operation's secret, after the PIN check and before the transaction. */
+	readonly hash?: (issuer: unknown, operationId: string) => Promise<PinReplacement>;
 	readonly apply: (
 		issuer: unknown,
 		tx: SqlTransaction,
 		scope: WorkScope,
 		context: AdminAcceptContext,
+		hashed: PinReplacement | undefined,
 	) => void;
 }
 const ACCOUNT_MODE: AdminFamily = Object.freeze({
@@ -242,6 +253,22 @@ const DATA_BACKUP: AdminFamily = Object.freeze({
 	abortScope: abortNativeBackupScope,
 	prepare: prepareNativeBackupOperation,
 	apply: applyNativeBackupOperation,
+});
+const PIN_CHANGE: AdminFamily = Object.freeze<AdminFamily>({
+	kind: "security.pin-change",
+	table: "main.pending_admin_challenges",
+	sql: PENDING_CHALLENGE_SQL,
+	pinScope: pinChangePinScope,
+	assertIssuer: assertPinChangeOperations,
+	owns: (issuer, operationId) => pinChangeOperations(issuer).owns(operationId),
+	write: (issuer, work) => pinChangeOperations(issuer).write(work),
+	assertScope: (issuer, tx, scope) => pinChangeOperations(issuer).assertScope(tx, scope),
+	abortScope: (issuer, scope) => pinChangeOperations(issuer).abortScope(scope),
+	prepare: (issuer, tx, scope, peer, operationId) =>
+		pinChangeOperations(issuer).prepare(tx, scope, peer, operationId),
+	hash: (issuer, operationId) => pinChangeOperations(issuer).hash(operationId),
+	apply: (issuer, tx, scope, context, hashed) =>
+		pinChangeOperations(issuer).apply(tx, scope, context, hashed),
 });
 
 interface OpenChallenge {
@@ -335,6 +362,8 @@ export interface ChallengeServiceOptions {
 	readonly admin?: NativeAccountModeOperations;
 	/** A genuine same-store backup issuer; no structural target or callback is accepted. */
 	readonly backup?: NativeBackupOperations;
+	/** The genuine same-store issuer of PIN changes. */
+	readonly pinChange?: PinChangeOperations;
 	/** Native composition data only. Absent retained SAS makes pairing review unavailable. */
 	readonly pairConfirmSas?: (candidateId: string) => string | undefined;
 	/** Genuine same-store records. When present, every operation challenge needs its requester's. */
@@ -365,12 +394,13 @@ export class ChallengeService {
 		const settings = plainRecord(
 			options,
 			["identity", "send"],
-			["clock", "pairConfirmSas", "admin", "backup", "pending"],
+			["clock", "pairConfirmSas", "admin", "backup", "pinChange", "pending"],
 		) as unknown as ChallengeServiceOptions | undefined;
 		if (!settings) refuse("UNAVAILABLE");
 		const admins = new Map<NativeAdminIssuer, AdminFamily>();
 		if (settings.admin !== undefined) admins.set(settings.admin, ACCOUNT_MODE);
 		if (settings.backup !== undefined) admins.set(settings.backup, DATA_BACKUP);
+		if (settings.pinChange !== undefined) admins.set(settings.pinChange, PIN_CHANGE);
 		guard(() => {
 			if (types.isProxy(store) || types.isProxy(audit) || types.isProxy(pins))
 				refuse("UNAVAILABLE");
@@ -459,8 +489,9 @@ export class ChallengeService {
 		tx: SqlTransaction,
 		scope: WorkScope,
 		context: AdminAcceptContext,
+		hashed: PinReplacement | undefined,
 	): void {
-		this.#family(issuer).apply(issuer, tx, scope, context);
+		this.#family(issuer).apply(issuer, tx, scope, context, hashed);
 	}
 	#writeAdmin<T>(issuer: NativeAdminIssuer, work: (tx: SqlTransaction, scope: WorkScope) => T): T {
 		const family = this.#family(issuer);
@@ -831,6 +862,7 @@ export class ChallengeService {
 		if (delegated) return delegated.accept(peer, envelope.data, () => this.#ready());
 		let item: OpenChallenge | undefined;
 		let pin: PinProof | undefined;
+		let hashed: PinReplacement | undefined;
 		let context: SendAcceptContext | undefined;
 		try {
 			const initial = guard(
@@ -873,6 +905,11 @@ export class ChallengeService {
 					held.targetVersion ?? refuse("CHALLENGE_INVALID"),
 				) as SendAcceptContext;
 				await gateSendApproval(this.#send, context);
+				this.#ready();
+			}
+			if (kind === "admin.v1") {
+				const issuer = this.#heldAdmin(held);
+				hashed = await this.#family(issuer).hash?.(issuer, held.target);
 				this.#ready();
 			}
 			const apply = (tx: SqlTransaction, scope?: SendTargetScope): Accepted => {
@@ -951,7 +988,7 @@ export class ChallengeService {
 						liveScope,
 					);
 					try {
-						this.#applyAdmin(this.#heldAdmin(held), tx, liveScope, accepted.context);
+						this.#applyAdmin(this.#heldAdmin(held), tx, liveScope, accepted.context, hashed);
 						if (!accepted.state.consumed) refuse("UNAVAILABLE");
 					} finally {
 						adminContexts.delete(accepted.context);
@@ -1006,6 +1043,7 @@ export class ChallengeService {
 		} finally {
 			if (context) contexts.delete(context);
 			if (pin) discardPin.call(this.#pins, pin);
+			if (hashed) discardPin.call(this.#pins, hashed);
 			if (item) item.busy = false;
 		}
 	}

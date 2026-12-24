@@ -11,7 +11,7 @@ const namespaces = [
 ].sort();
 const approvalTables = [
 	"outbox", "approval_challenges", "pair_confirm_operations", "approvals",
-	"native_admin_operations", "native_admin_challenges", "pending_admin_operations",
+	"native_admin_operations", "native_admin_challenges", "pending_admin_operations", "pending_admin_challenges",
 	"native_backup_operations", "native_backup_challenges",
 ];
 let phase = "arguments";
