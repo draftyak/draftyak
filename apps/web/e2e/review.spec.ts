@@ -289,6 +289,63 @@ test("a queue that didn't load says so and is loaded again by keyboard", async (
 	expect(await asked(page)).toEqual(["retry"]);
 });
 
+/** Lets the hub answer these questions of the view once it has asked them all. */
+async function answer(page: Page, questions: readonly string[], ok = true): Promise<void> {
+	await expect
+		.poll(() => page.evaluate(() => [...window.review.open].toSorted()))
+		.toEqual(questions);
+	await page.evaluate((value) => window.review.answer(value), ok);
+}
+
+test("the review says what it waits for, and keeps rows and keyboard while it reads again", async ({
+	page,
+}) => {
+	const both = ["proposals", "scheduling"];
+	const checking = page.getByText("Checking for changes.");
+	const loading = page.getByRole("status");
+	await show(page, { screen: "view" });
+	await expect(loading).toHaveText(["Loading approval queue.", "Loading scheduled sends."]);
+	await expect(page.getByText(/^(?:No|None)\b/)).toHaveCount(0);
+	await expectAccessible(page);
+	await answer(page, both);
+	const proposal = page.getByRole("article");
+	await expect(proposal).toContainText("Loading the details.");
+	await expect(loading).toHaveCount(0);
+	await answer(page, [`review ${String(1).padStart(26, "0")}`]);
+	await expect(proposal).toContainText("DYTEST body");
+
+	const inspect = page.getByRole("table").getByRole("button");
+	await tabTo(page, inspect);
+	await page.evaluate(() => window.review.refresh());
+	await expect(checking).toBeVisible();
+	await expect(proposal).toContainText("DYTEST body");
+	await expect(inspect).toBeFocused();
+	await answer(page, both, false);
+	await expect(checking).toHaveCount(0);
+	const alerts = page.getByRole("alert");
+	await expect(alerts).toHaveText([
+		"These proposals couldn't be updated and may be out of date.",
+		"The scheduling status couldn't be updated and may be out of date.",
+	]);
+	await expect(proposal).toContainText("DYTEST body");
+	await expect(inspect).toBeFocused();
+	await expectNoApproval(page);
+	await expectAccessible(page);
+
+	const again = page.getByRole("button", { name: "Try again" });
+	await tabTo(page, again);
+	await page.keyboard.press("Enter");
+	await page.keyboard.press("Enter");
+	await expect(checking).toBeVisible();
+	await expect(again).toBeFocused();
+	await answer(page, both);
+	await expect(again).toHaveCount(0);
+	await expect(alerts).toHaveCount(0);
+	await expect(proposal).toContainText("DYTEST body");
+	await expect(page.getByRole("heading", { level: 1, name: "Review workspace" })).toBeFocused();
+	expect(await page.evaluate(() => [...window.review.open])).toEqual([]);
+});
+
 for (const screen of ["composer", "workspace"] as const) {
 	test(`the ${screen} fits a narrow and a wide window, also with endless words`, async ({
 		page,
