@@ -1,6 +1,8 @@
 import { types } from "node:util";
 import {
+	HOST_DRAFT_TOTAL_TIMEOUT_MS,
 	HOST_MAX_FRAME_BYTES,
+	HOST_REQUEST_TIMEOUT_MS,
 	jsonCopy,
 	LOOKUP_PERMIT_META_KEY,
 	LookupPermit,
@@ -30,6 +32,7 @@ import { type StdioServerHandle, serveStdio } from "@modelcontextprotocol/server
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/server/validators/cf-worker";
 import * as z from "zod";
 import { createPluginContext, type PluginContext, type PluginInstance } from "./context.ts";
+import { DraftCall, startDeadline } from "./deadline.ts";
 import { dataCopy, fields, freezeJson } from "./definitions.ts";
 import { PluginError, pluginErrorResult } from "./errors.ts";
 import { type HostChannel, HostError } from "./host.ts";
@@ -115,9 +118,17 @@ function configuredPluginServer(
 	for (const value of Object.values(extensions))
 		if (!value || typeof value !== "object" || Array.isArray(value))
 			throw new Error("Invalid plugin extension");
+	const drafts = (name: string): boolean =>
+		keys[0] === "io.github.draftyak/ai-provider" && name === "ai_draft_generate";
 	const tools = entry.tools.map((tool) => {
-		const timeoutMs = tool.timeoutMs ?? 30_000;
-		if (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 120_000)
+		const draft = drafts(tool.name);
+		const timeoutMs =
+			tool.timeoutMs ?? (draft ? HOST_DRAFT_TOTAL_TIMEOUT_MS : HOST_REQUEST_TIMEOUT_MS);
+		if (
+			!Number.isInteger(timeoutMs) ||
+			timeoutMs <= 0 ||
+			timeoutMs > (draft ? HOST_DRAFT_TOTAL_TIMEOUT_MS : 120_000)
+		)
 			throw new Error("Invalid plugin timeout");
 		return { ...tool, timeoutMs };
 	});
@@ -164,7 +175,9 @@ function configuredPluginServer(
 					const controller = new AbortController();
 					let active = true;
 					const signal = AbortSignal.any([context.mcpReq.signal, controller.signal]);
-					const timer = setTimeout(() => controller.abort(), tool.timeoutMs);
+					const expire = (): void => controller.abort();
+					const draft = drafts(tool.name) ? new DraftCall(expire, tool.timeoutMs) : undefined;
+					const deadline = draft ?? startDeadline(expire, tool.timeoutMs);
 					let candidate: ListenerCandidate | undefined;
 					try {
 						if (signal.aborted) throw new Error("Plugin call cancelled");
@@ -188,10 +201,7 @@ function configuredPluginServer(
 								}
 								const metadata = Object.freeze(jsonCopy(raw));
 								let request: PluginRequestContext | undefined;
-								if (
-									keys[0] === "io.github.draftyak/ai-provider" &&
-									tool.name === "ai_draft_generate"
-								) {
+								if (draft) {
 									const token = metadata.progressToken;
 									if (token !== undefined && !isSpecType.ProgressToken(token))
 										throw new PluginError("INVALID_INPUT");
@@ -210,12 +220,13 @@ function configuredPluginServer(
 											if (!isSpecType.ProgressNotification(notification))
 												throw new PluginError("INVALID_INPUT");
 											await context.mcpReq.notify(notification);
+											draft.reported();
 										},
 									});
 								}
 								return tool.handler(
 									args,
-									createPluginContext(identity, host, signal, lookupScope, candidate?.scope),
+									createPluginContext(identity, host, signal, lookupScope, candidate?.scope, draft),
 									metadata,
 									request,
 								);
@@ -250,7 +261,7 @@ function configuredPluginServer(
 						);
 					} finally {
 						active = false;
-						clearTimeout(timer);
+						deadline.clear();
 						controller.abort();
 					}
 				},
