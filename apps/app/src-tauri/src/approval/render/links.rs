@@ -1,4 +1,4 @@
-//! Every web and mail link in what is sent, by the host it really opens.
+//! Every web link in what is sent, and every mail link in chat markup, by the host it really opens.
 //!
 //! The rules follow the hub's link flags: hidden characters are ignored and closing punctuation
 //! isn't part of a link. Chat markup such as `<address|label>` is read too, because where it acts

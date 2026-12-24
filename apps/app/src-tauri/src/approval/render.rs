@@ -9,6 +9,7 @@ use serde::Serialize;
 
 pub mod changes;
 pub mod links;
+pub mod page;
 pub mod people;
 pub mod text;
 
@@ -296,7 +297,7 @@ impl View {
         let mut account = vec![Row::new("Account ID", snapshot.account(), None)];
         if review.required_users() > 1 {
             account.push(Row::new(
-                "Approvals needed",
+                "People who must approve",
                 review.required_users().to_string(),
                 None,
             ));

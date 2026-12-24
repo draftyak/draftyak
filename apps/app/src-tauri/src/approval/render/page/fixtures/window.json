@@ -1,0 +1,580 @@
+{
+	"chat": {
+		"clock": {
+			"notices": [
+				{
+					"text": "The hub's desktop must be awake, online and running DraftYak until the message is sent. A closed lid, an empty battery or suspend stops the send.",
+					"tone": "info"
+				},
+				{
+					"text": "If it can't be sent in time, it isn't sent late. It needs a new approval.",
+					"tone": "info"
+				}
+			],
+			"rows": [
+				{
+					"label": "Send time",
+					"value": "Now, once approved"
+				},
+				{
+					"label": "Not sent after",
+					"value": "15 minutes after approval"
+				},
+				{
+					"label": "Approve before",
+					"note": "UTC-05:00, America/Chicago, in 2 days 1 hour",
+					"value": "Sunday 18 October 2026, 12:02"
+				}
+			],
+			"serial": 2,
+			"status": {
+				"text": "Waiting for your approval",
+				"tone": "info"
+			}
+		},
+		"review": {
+			"serial": 2,
+			"state": "open",
+			"view": {
+				"account": [
+					{
+						"label": "Account ID",
+						"value": "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+					}
+				],
+				"changes": {
+					"kind": "unavailable"
+				},
+				"channel": {
+					"badges": [],
+					"name": [
+						"general"
+					],
+					"rows": [
+						{
+							"label": "Type",
+							"value": "Public channel"
+						},
+						{
+							"label": "Members",
+							"value": "12"
+						},
+						{
+							"label": "Channel ID",
+							"value": "C024BE91L"
+						}
+					]
+				},
+				"details": [
+					{
+						"label": "Content hash",
+						"value": "b3665944932be90ca52f9e261e823dba768c854a9f6cd1af7dfb6b9d3e3aba35"
+					},
+					{
+						"label": "Flags hash",
+						"value": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+					},
+					{
+						"label": "Message ID",
+						"value": "01JAZ3W3B6Q8M2V0G5T9K4X7RC"
+					},
+					{
+						"label": "Draft ID",
+						"note": "Version 1",
+						"value": "01JAZ3W3B6Q8M2V0G5T9K4X7RE"
+					},
+					{
+						"label": "Written by",
+						"note": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
+						"value": "Owner"
+					},
+					{
+						"label": "Conversation ID",
+						"value": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+					},
+					{
+						"label": "Hub",
+						"value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+					}
+				],
+				"files": [],
+				"fingerprint": "B3665944",
+				"flags": [],
+				"links": [],
+				"message": {
+					"footer": [
+						"\nSent with DraftYak"
+					],
+					"size": "3 lines, 23 characters",
+					"text": [
+						"Hello,\n\nSee you there.\n"
+					]
+				},
+				"recipients": [],
+				"title": "Review chat message"
+			}
+		}
+	},
+	"hostile": {
+		"clock": {
+			"notices": [
+				{
+					"text": "The hub's desktop must be awake, online and running DraftYak at the send time. A closed lid, an empty battery or suspend stops the send.",
+					"tone": "info"
+				},
+				{
+					"text": "If it can't be sent by Sunday 18 October 2026, 04:00, it isn't sent late or right away. It needs a new approval.",
+					"tone": "info"
+				}
+			],
+			"rows": [
+				{
+					"label": "Send time",
+					"note": "UTC+11:00, Australia/Lord_Howe, in 24 hours",
+					"value": "Sunday 18 October 2026, 03:00"
+				},
+				{
+					"label": "On this computer",
+					"note": "UTC-05:00, America/Chicago",
+					"value": "Saturday 17 October 2026, 11:00"
+				},
+				{
+					"label": "Exact instant",
+					"value": "2026-10-17T16:00:00Z"
+				},
+				{
+					"label": "Not sent after",
+					"note": "1 hour after the send time, in 25 hours",
+					"value": "Sunday 18 October 2026, 04:00"
+				},
+				{
+					"label": "If a reply arrives first",
+					"value": "The message is held for you"
+				},
+				{
+					"label": "Approve before",
+					"note": "UTC-05:00, America/Chicago, in 2 days 1 hour",
+					"value": "Sunday 18 October 2026, 12:02"
+				}
+			],
+			"serial": 1,
+			"status": {
+				"text": "Waiting for your approval",
+				"tone": "info"
+			}
+		},
+		"review": {
+			"serial": 1,
+			"state": "open",
+			"view": {
+				"account": [
+					{
+						"label": "Account ID",
+						"value": "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+					},
+					{
+						"label": "People who must approve",
+						"value": "2"
+					}
+				],
+				"changes": {
+					"after": {
+						"saved": "Wednesday 14 October 2026, 12:48, UTC-05:00, America/Chicago",
+						"title": "Version 2, saved by Automation"
+					},
+					"before": {
+						"saved": "Wednesday 14 October 2026, 12:47, UTC-05:00, America/Chicago",
+						"title": "Version 1, saved by Owner"
+					},
+					"body": [
+						{
+							"characters": 64,
+							"kind": "added",
+							"text": [
+								"<img src=x onerror=\"window.ran=1\"><script>window.ran=1</script>\n"
+							]
+						},
+						{
+							"characters": 3,
+							"kind": "same",
+							"text": [
+								"Pay"
+							]
+						},
+						{
+							"characters": 1,
+							"kind": "added",
+							"text": [
+								{
+									"mark": "U+200B",
+									"times": 1
+								}
+							]
+						},
+						{
+							"characters": 1,
+							"kind": "same",
+							"text": [
+								" "
+							]
+						},
+						{
+							"characters": 3,
+							"kind": "removed",
+							"text": [
+								"100"
+							]
+						},
+						{
+							"characters": 3,
+							"kind": "added",
+							"text": [
+								"900"
+							]
+						},
+						{
+							"characters": 4,
+							"kind": "same",
+							"text": [
+								" EUR"
+							]
+						},
+						{
+							"characters": 16,
+							"kind": "added",
+							"text": [
+								" at https://bank"
+							]
+						},
+						{
+							"characters": 1,
+							"kind": "same",
+							"text": [
+								"."
+							]
+						},
+						{
+							"characters": 1001,
+							"kind": "added",
+							"text": [
+								"example@evil.example/login\nשלום, 100.",
+								{
+									"emptyLines": 59
+								},
+								"PS: wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+							]
+						},
+						{
+							"characters": 1,
+							"kind": "same",
+							"text": [
+								"\n"
+							]
+						}
+					],
+					"fields": [
+						{
+							"added": [
+								[
+									"ops@xn--pypal-4ve.example"
+								]
+							],
+							"label": "To",
+							"removed": []
+						},
+						{
+							"added": [
+								[
+									"audit@example.test"
+								]
+							],
+							"label": "Bcc",
+							"removed": []
+						},
+						{
+							"added": [
+								[
+									"Re: <img src=x onerror=\"window.ran=1\"><script>window.ran=1</script>"
+								]
+							],
+							"label": "Subject",
+							"removed": [
+								[
+									"Re: Invoice"
+								]
+							]
+						},
+						{
+							"added": [
+								[
+									"<img src=x onerror=\"window.ran=1\"><script>window.ran=1</script>",
+									{
+										"mark": "U+202E",
+										"times": 1
+									},
+									"fdp.exe (application/pdf, 12345 bytes, SHA-256 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd)"
+								],
+								[
+									"invoice.pdf",
+									{
+										"mark": "U+0020",
+										"times": 80
+									},
+									".exe (application/pdf, 12345 bytes, SHA-256 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd)"
+								]
+							],
+							"label": "Attachments",
+							"removed": []
+						}
+					],
+					"kind": "compared"
+				},
+				"details": [
+					{
+						"label": "Content hash",
+						"value": "e351b29a941ab8a24b69cf5cd502000b54d945ba8fcd96ad9add427af9973b9a"
+					},
+					{
+						"label": "Flags hash",
+						"value": "2182165033d89fd7468ac4496463bf8fb74328d202ece3d756a6b4aa00f04e0d"
+					},
+					{
+						"label": "Message ID",
+						"value": "01JAZ3W3B6Q8M2V0G5T9K4X7RC"
+					},
+					{
+						"label": "Draft ID",
+						"note": "Version 2",
+						"value": "01JAZ3W3B6Q8M2V0G5T9K4X7RE"
+					},
+					{
+						"label": "Written by",
+						"note": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
+						"value": "Owner"
+					},
+					{
+						"label": "Written by",
+						"note": "01JAZ3W3B6Q8M2V0G5T9K4X7RG",
+						"value": "Automation"
+					},
+					{
+						"label": "Conversation ID",
+						"value": "01JAZ3W3B6Q8M2V0G5T9K4X7RG"
+					},
+					{
+						"label": "In reply to",
+						"value": "<a@example.test>"
+					},
+					{
+						"label": "References",
+						"value": "<a@example.test>"
+					},
+					{
+						"label": "Hub",
+						"value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+					}
+				],
+				"files": [
+					{
+						"badges": [],
+						"name": [
+							"<img src=x onerror=\"window.ran=1\"><script>window.ran=1</script>",
+							{
+								"mark": "U+202E",
+								"times": 1
+							},
+							"fdp.exe"
+						],
+						"rows": [
+							{
+								"label": "Type",
+								"value": "application/pdf"
+							},
+							{
+								"label": "Size",
+								"value": "12,345 bytes"
+							},
+							{
+								"label": "SHA-256",
+								"value": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+							}
+						]
+					},
+					{
+						"badges": [],
+						"name": [
+							"invoice.pdf",
+							{
+								"mark": "U+0020",
+								"times": 80
+							},
+							".exe"
+						],
+						"rows": [
+							{
+								"label": "Type",
+								"value": "application/pdf"
+							},
+							{
+								"label": "Size",
+								"value": "12,345 bytes"
+							},
+							{
+								"label": "SHA-256",
+								"value": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+							}
+						]
+					}
+				],
+				"fingerprint": "E351B29A",
+				"flags": [
+					{
+						"code": "NEW_RECIPIENT",
+						"detail": [
+							"ops@xn--pypal-4ve.example"
+						],
+						"label": "New recipient",
+						"severity": "ack",
+						"severityLabel": "Acknowledgement required"
+					},
+					{
+						"code": "EXTERNAL_LINK",
+						"detail": [
+							"evil.example"
+						],
+						"label": "External link",
+						"severity": "ack",
+						"severityLabel": "Acknowledgement required"
+					},
+					{
+						"code": "INVISIBLE_CHARS",
+						"label": "Invisible characters",
+						"severity": "ack",
+						"severityLabel": "Acknowledgement required"
+					},
+					{
+						"code": "SUSPECTED_INSTRUCTIONS",
+						"label": "Suspected instructions",
+						"severity": "advisory",
+						"severityLabel": "Advisory warning"
+					},
+					{
+						"code": "TOOL_CONTEXT_USED",
+						"label": "Tool context used",
+						"severity": "info",
+						"severityLabel": "Information"
+					}
+				],
+				"from": {
+					"address": [
+						"owner@example.test"
+					],
+					"badges": []
+				},
+				"links": [
+					{
+						"host": {
+							"ascii": "evil.example",
+							"badges": []
+						},
+						"links": [
+							{
+								"address": [
+									"https://bank.example@evil.example/login"
+								],
+								"badges": [
+									{
+										"label": "The text before @ isn't the host",
+										"tone": "warning"
+									}
+								],
+								"place": "message"
+							}
+						],
+						"more": 0
+					}
+				],
+				"message": {
+					"footer": [
+						"\n<img src=x onerror=\"window.ran=1\"><script>window.ran=1</script>"
+					],
+					"size": "63 lines, 1,095 characters",
+					"text": [
+						"<img src=x onerror=\"window.ran=1\"><script>window.ran=1</script>\nPay",
+						{
+							"mark": "U+200B",
+							"times": 1
+						},
+						" 900 EUR at https://bank.example@evil.example/login\nשלום, 100.",
+						{
+							"emptyLines": 59
+						},
+						"PS: wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\n"
+					]
+				},
+				"recipients": [
+					{
+						"label": "To",
+						"people": [
+							{
+								"address": [
+									"ops@xn--pypal-4ve.example"
+								],
+								"badges": [
+									{
+										"label": "New recipient",
+										"tone": "warning"
+									},
+									{
+										"label": "International name",
+										"tone": "warning"
+									},
+									{
+										"label": "Mixed alphabets",
+										"tone": "warning"
+									}
+								],
+								"decoded": [
+									"ops@pаypal.example"
+								]
+							},
+							{
+								"address": [
+									"ann@example.test"
+								],
+								"badges": []
+							}
+						]
+					},
+					{
+						"label": "Bcc, hidden from the others",
+						"people": [
+							{
+								"address": [
+									"audit@example.test"
+								],
+								"badges": []
+							}
+						]
+					}
+				],
+				"subject": [
+					"Re: <img src=x onerror=\"window.ran=1\"><script>window.ran=1</script>"
+				],
+				"testHub": "This is a test hub. It sends to test servers, not to real mail or chat services.",
+				"title": "Review email reply"
+			}
+		}
+	},
+	"refused": {
+		"clock": {
+			"serial": 3
+		},
+		"review": {
+			"code": "REVIEW_CONTENT_MISMATCH",
+			"serial": 3,
+			"state": "refused",
+			"text": "The message doesn't match its hash."
+		}
+	}
+}
