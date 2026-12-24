@@ -298,6 +298,7 @@ export function InboxWorkspace({
 								) : composer.status === "error" ? (
 									<>
 										<p role="alert">Reply draft unavailable</p>
+										<p>If this stays, update your hub. An older one can't show reply drafts.</p>
 										<button
 											ref={bindReplyRetry}
 											type="button"

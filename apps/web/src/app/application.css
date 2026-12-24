@@ -48,7 +48,9 @@ input:where([type="checkbox"], [type="radio"]) {
 		grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr);
 	}
 
-	.application > section[aria-label="Live updates"] {
+	/* The inbox brings its own accounts, so it is alone below the live updates. */
+	.application > section[aria-label="Live updates"],
+	.application__view:only-of-type {
 		grid-column: 1 / -1;
 	}
 }

@@ -526,6 +526,18 @@ describe("pages and refreshes on screen", () => {
 		expect(messageRow(101)).toBeDefined();
 	});
 
+	it("says that an older hub may not know the conversations, and tries again", async () => {
+		const h = mount();
+		await h.answer("list", new ApiClientError("NOT_FOUND"));
+		expect(screen.getByRole("alert").textContent).toBe("Conversations unavailable");
+		expect(screen.getByText(/^If this stays, update your hub\./)).toBeDefined();
+		expect(screen.queryByText(/has no messages yet/)).toBeNull();
+		press(button("Retry conversations"));
+		await h.answer("list", conversations([conversation(1)]));
+		expect(rowNames()).toEqual(["Conversation 1"]);
+		expect(screen.queryByText(/update your hub/)).toBeNull();
+	});
+
 	it("says when the open conversation is gone and offers the way back", async () => {
 		const h = await opened();
 		await h.refetch("conversation");
@@ -645,6 +657,50 @@ describe("accounts", () => {
 		await h.refetch();
 		await h.answer("list", conversations([conversation(1)]));
 		expect(screen.queryByText(sentence) === null).toBe(!("status" in overrides));
+	});
+});
+
+describe("leaving the open conversation", () => {
+	it("asks first and keeps the conversation when the owner stays", async () => {
+		const h = await opened();
+		const answers: ((leave: boolean) => void)[] = [];
+		const confirmLeave = vi.fn(() => {
+			const { promise, resolve } = Promise.withResolvers<boolean>();
+			answers.push(resolve);
+			return promise;
+		});
+		const answer = (leave: boolean): Promise<void> =>
+			act(async () => {
+				answers.at(-1)?.(leave);
+				await yieldEventLoop();
+			});
+		h.update({ confirmLeave });
+		press(row(2));
+		expect(confirmLeave).not.toHaveBeenCalled();
+
+		for (const leave of [() => press(row(1)), () => press(button("Back to inbox"))]) {
+			confirmLeave.mockClear();
+			leave();
+			const focused = document.activeElement;
+			expect(confirmLeave).toHaveBeenCalledExactlyOnceWith();
+			expect(screen.getByText("Body 102")).toBeDefined();
+			await answer(false);
+			expect(screen.getByText("Body 102")).toBeDefined();
+			expect(row(2).getAttribute("aria-current")).toBe("true");
+			expect(document.activeElement).toBe(focused);
+		}
+		expect(h.requests).toHaveLength(3);
+
+		press(row(1));
+		await answer(true);
+		expect(row(1).getAttribute("aria-current")).toBe("true");
+		await h.answer("messages", messages([message(101)]));
+		await h.answer("body", body(101));
+		expect(screen.getByText("Body 101")).toBeDefined();
+		press(button("Back to inbox"));
+		await answer(true);
+		expect(screen.getByText("Choose a conversation")).toBeDefined();
+		expect(document.activeElement).toBe(row(1));
 	});
 });
 

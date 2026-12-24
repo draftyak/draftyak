@@ -1,0 +1,666 @@
+import { EventFrame } from "@draftyak/protocol/device-api";
+import type { OutboxItem } from "@draftyak/protocol/entities/outbox";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { type MountedApplication, mountApplication } from "../../src/app/mount-application.tsx";
+import { proposal, reviewOf } from "../approvals/proposal-fixture.ts";
+import { id, scriptedMail } from "./scripted-mail.ts";
+
+vi.hoisted(() => {
+	// jsdom has its own EventTarget, but the abort signals are Node's, and the client joins the two.
+	globalThis.EventTarget = Object.getPrototypeOf(AbortSignal.prototype).constructor;
+	window.scrollTo = () => {};
+});
+
+const CONVERSATIONS = "/api/v1/conversations";
+const DRAFTS = "/api/v1/drafts";
+const OUTBOX = "/api/v1/outbox";
+const SCHEDULING = "/device/v1/scheduling";
+const ORIGIN = "https://dytest-hub.example.invalid";
+const ACCOUNTS_AND_SETTINGS = ["GET /api/v1/accounts", "GET /api/v1/settings"];
+const INBOX_OF_11 = [
+	`GET ${CONVERSATIONS}/${id(11)}/messages`,
+	`GET ${CONVERSATIONS}?accountId=${id(1)}`,
+	`GET ${DRAFTS}/${id(411)}`,
+	`GET ${DRAFTS}?conversationId=${id(11)}`,
+	`GET ${OUTBOX}?accountId=${id(1)}`,
+];
+
+interface Held {
+	readonly line: string;
+	readonly signal: AbortSignal;
+	release(): void;
+}
+
+function scriptedHub() {
+	const mail = scriptedMail();
+	const requests: string[] = [];
+	const saves: unknown[] = [];
+	const held: Held[] = [];
+	const hub = {
+		mail,
+		requests,
+		saves,
+		held,
+		accounts: [1, 2],
+		nextAccounts: null as string | null,
+		proposals: [] as OutboxItem[],
+		/** Paths that this hub doesn't know, that it can't serve, or whose answers wait for release. */
+		unknown: undefined as RegExp | undefined,
+		failing: undefined as RegExp | undefined,
+		hold: undefined as RegExp | undefined,
+		settings: true,
+		closes: 0,
+		send(_frame: unknown): void {},
+		endStream(): void {},
+		platform: {
+			async fetch(request: Request): Promise<Response> {
+				const { pathname, search } = new URL(request.url);
+				const target = pathname + search;
+				requests.push(`${request.method} ${target}`);
+				if (request.method === "POST") saves.push(await request.clone().json());
+				if (hub.hold?.test(target))
+					await new Promise<void>((release) => {
+						held.push({ line: `${request.method} ${target}`, signal: request.signal, release });
+					});
+				if (hub.unknown?.test(target)) return refusal(404, "NOT_FOUND");
+				if (hub.failing?.test(target)) return refusal(503, "UNAVAILABLE");
+				const value = await answer(request, pathname);
+				return value === undefined ? refusal(404, "NOT_FOUND") : json(value);
+			},
+			events(_request: unknown, _signal: AbortSignal, receive: (frame: EventFrame) => void) {
+				hub.send = (frame) => receive(EventFrame.parse(frame));
+				return new Promise<void>((resolve) => {
+					hub.endStream = resolve;
+				});
+			},
+			async close(): Promise<void> {
+				hub.closes += 1;
+			},
+		},
+	};
+
+	async function answer(request: Request, path: string): Promise<unknown> {
+		if (path === "/api/v1/settings")
+			return hub.settings
+				? {
+						zone: "America/Chicago",
+						workingHours: { days: ["mon"], start: "09:00", end: "17:00" },
+					}
+				: undefined;
+		if (path === "/api/v1/accounts")
+			return {
+				accounts: hub.accounts.map((value) => ({ account: account(value), generation: 1 })),
+				nextId: hub.nextAccounts,
+			};
+		if (path === SCHEDULING) return { mode: "service", scheduler: "running", syncPaused: false };
+		if (path === OUTBOX && hub.proposals.length > 0)
+			return { accountId: id(1), items: hub.proposals, nextBefore: null };
+		const waiting = hub.proposals.find((item) => path === `/device/v1/outbox/${item.id}/snapshot`);
+		return waiting === undefined ? hub.mail.answer(request) : reviewOf(waiting);
+	}
+	return hub;
+}
+type Hub = ReturnType<typeof scriptedHub>;
+
+function json(value: unknown, status = 200): Response {
+	return new Response(JSON.stringify(value), {
+		status,
+		headers: { "content-type": "application/json" },
+	});
+}
+const refusal = (status: number, code: string): Response => json({ code }, status);
+
+function account(value: number) {
+	return {
+		channel: "email",
+		id: id(value),
+		userId: id(800),
+		alias: ["", "first", "second"][value],
+		mode: "full",
+		status: "active",
+		deletionDeadline: null,
+		historyLimitDays: 30,
+		disclosureVersion: 1,
+		createdAt: 0,
+		pluginInstanceId: id(801),
+		address: `mailbox${value}@example.test`,
+	};
+}
+
+let hub: Hub;
+let application: MountedApplication;
+let element: HTMLElement;
+
+async function settle(): Promise<void> {
+	await act(async () => {
+		for (let turn = 0; turn < 12; turn++) await new Promise<void>((done) => setImmediate(done));
+	});
+}
+async function open(hash = "#/inbox"): Promise<void> {
+	window.location.hash = hash;
+	act(() => {
+		application = mountApplication(element, {
+			platform: hub.platform,
+			baseUrl: new URL(`${ORIGIN}/`),
+		});
+	});
+	await settle();
+}
+async function event(cursor: string): Promise<void> {
+	const kind = "message.changed";
+	act(() => hub.send({ type: "event", cursor, kind, ids: [id(111)] }));
+	await settle();
+}
+async function press(name: string | RegExp, list?: string): Promise<void> {
+	const place = list === undefined ? screen : within(screen.getByRole("list", { name: list }));
+	fireEvent.click(place.getByRole("button", { name }));
+	await settle();
+}
+const view = (name: string): Promise<void> => press(name);
+const chooseAccount = (name: RegExp): Promise<void> => press(name, "Accounts");
+async function openReply(): Promise<void> {
+	await chooseAccount(/first/);
+	await press(/^Subject 11Email/, "Conversations");
+}
+async function write(body: string): Promise<void> {
+	fireEvent.change(field(), { target: { value: body } });
+	await settle();
+}
+const field = () => screen.getByLabelText<HTMLTextAreaElement>("Draft body");
+const question = () => document.querySelector("dialog[open]");
+const alerts = () => screen.queryAllByRole("alert").map(({ textContent }) => textContent);
+const shownView = () =>
+	within(screen.getByRole("navigation", { name: "Primary views" })).getByRole("button", {
+		current: "page",
+	}).textContent;
+
+const rectangle = HTMLElement.prototype.getBoundingClientRect;
+const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+
+// jsdom has neither a layout, which the list of conversations needs, nor modal dialogs.
+beforeAll(() => {
+	const isList = (item: HTMLElement) => item.classList.contains("inbox-panel__viewport");
+	Object.defineProperties(HTMLElement.prototype, {
+		getBoundingClientRect: {
+			configurable: true,
+			writable: true,
+			value(this: HTMLElement) {
+				return isList(this) ? DOMRect.fromRect({ width: 800, height: 640 }) : rectangle.call(this);
+			},
+		},
+		clientHeight: {
+			configurable: true,
+			get(this: HTMLElement) {
+				return isList(this) ? 640 : 0;
+			},
+		},
+	});
+	Object.defineProperties(HTMLDialogElement.prototype, {
+		showModal: {
+			configurable: true,
+			value(this: HTMLDialogElement) {
+				this.open = true;
+			},
+		},
+		close: {
+			configurable: true,
+			value(this: HTMLDialogElement) {
+				this.open = false;
+				queueMicrotask(() => this.dispatchEvent(new Event("close")));
+			},
+		},
+	});
+});
+afterAll(() => {
+	for (const name of ["showModal", "close"])
+		Reflect.deleteProperty(HTMLDialogElement.prototype, name);
+	Reflect.deleteProperty(HTMLElement.prototype, "getBoundingClientRect");
+	if (height === undefined) Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
+	else Object.defineProperty(HTMLElement.prototype, "clientHeight", height);
+});
+beforeEach(() => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	hub = scriptedHub();
+	element = document.createElement("div");
+	document.body.append(element);
+});
+afterEach(async () => {
+	hub.hold = undefined;
+	await act(async () => {
+		const closing = application.close();
+		hub.endStream();
+		for (const { release } of hub.held) release();
+		await closing;
+	});
+	element.remove();
+	window.history.replaceState(null, "", window.location.pathname);
+	vi.unstubAllGlobals();
+});
+
+describe("the inbox of the application", () => {
+	it("reads a message and saves the reply once", async () => {
+		await open();
+		expect(screen.getByText("Choose an account")).toBeTruthy();
+		expect(screen.queryByRole("region", { name: "Account directory" })).toBeNull();
+		await openReply();
+		expect(screen.getByRole("heading", { name: "Subject 11" })).toBeTruthy();
+		expect(screen.getByText("Body of message 112")).toBeTruthy();
+		await press(/sender111@/, "Messages");
+		expect(screen.getByText("Body of message 111")).toBeTruthy();
+		expect(field().value).toBe("Reply 11");
+		await write("My reply");
+		await press("Save draft");
+		expect(hub.requests.filter((line) => line.startsWith("POST"))).toEqual([
+			`POST ${DRAFTS}/${id(411)}/revisions`,
+		]);
+		expect(hub.saves).toMatchObject([{ expectedRev: 1, content: { body: "My reply" } }]);
+		expect(screen.getByText("Saved as revision 2 (Owner).")).toBeTruthy();
+		expect(field().value).toBe("My reply");
+		expect(alerts()).toEqual([]);
+	});
+
+	it("keeps the owner's text when another revision came first", async () => {
+		await open();
+		await openReply();
+		await write("My reply");
+		hub.mail.writeDraft(11, "An agent's reply");
+		await press("Save draft");
+		expect(screen.getByText(/revision 2 \(Agent\) came first/)).toBeTruthy();
+		expect(field().value).toBe("My reply");
+		await press("Save my text on top of revision 2");
+		expect(screen.getByText("Saved as revision 3 (Owner).")).toBeTruthy();
+	});
+
+	it("keeps the open conversation while another view is shown", async () => {
+		await open();
+		await openReply();
+		await view("Settings");
+		const before = hub.requests.length;
+		await view("Inbox");
+		expect(screen.getByText("Body of message 112")).toBeTruthy();
+		expect(field().value).toBe("Reply 11");
+		expect(hub.requests).toHaveLength(before);
+	});
+});
+
+describe("the refresh after an event", () => {
+	it("reads each part exactly once", async () => {
+		await open();
+		await openReply();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await settle();
+		hub.requests.length = 0;
+		hub.mail.writeDraft(11, "An agent's reply");
+		await event("DYTEST-2");
+		expect(hub.requests.toSorted()).toEqual([...ACCOUNTS_AND_SETTINGS, ...INBOX_OF_11].toSorted());
+		expect(field().value).toBe("An agent's reply");
+		await view("Review");
+		hub.requests.length = 0;
+		await event("DYTEST-3");
+		const review = [`GET ${OUTBOX}?accountId=${id(1)}`, `GET ${SCHEDULING}`];
+		expect(hub.requests.toSorted()).toEqual(
+			[...ACCOUNTS_AND_SETTINGS, ...INBOX_OF_11, ...review].toSorted(),
+		);
+		expect(screen.getByText("Live updates current.")).toBeTruthy();
+	});
+
+	it.each([
+		["conversations", new RegExp(`${CONVERSATIONS}\\?`), "These conversations may be out of date."],
+		["messages", /messages$/, "These messages may be out of date."],
+		["reply", /drafts/, "The draft couldn't be refreshed. This is what was loaded last."],
+	])("waits for the %s, reports a failure and tries it again", async (_part, path, words) => {
+		await open();
+		await openReply();
+		hub.hold = path;
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await settle();
+		expect(screen.getByText("Refreshing data.")).toBeTruthy();
+		hub.hold = undefined;
+		hub.failing = path;
+		for (const { release } of hub.held) release();
+		await settle();
+		expect(alerts()).toEqual(expect.arrayContaining(["Live update refresh unavailable.", words]));
+		expect(screen.getByText("Body of message 112")).toBeTruthy();
+		hub.failing = undefined;
+		await press("Retry updates");
+		expect(screen.getByText("Live updates current.")).toBeTruthy();
+		expect(alerts()).toEqual([]);
+	});
+
+	it("lets go of an account that another view leaves", async () => {
+		await open();
+		await openReply();
+		await view("Review");
+		await press("second Email");
+		hub.requests.length = 0;
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await settle();
+		expect(hub.requests.toSorted()).toEqual(
+			[
+				...ACCOUNTS_AND_SETTINGS,
+				`GET ${OUTBOX}?accountId=${id(2)}`,
+				`GET ${SCHEDULING}`,
+			].toSorted(),
+		);
+		await view("Inbox");
+		await press(/Subject 21/, "Conversations");
+		expect(field().value).toBe("Reply 21");
+		hub.requests.length = 0;
+		await chooseAccount(/first/);
+		await event("DYTEST-2");
+		expect(hub.requests.filter((line) => line.includes(id(2)))).toEqual([]);
+	});
+
+	it("ends with an account that is gone, also in a hidden view", async () => {
+		await open();
+		await openReply();
+		await view("Review");
+		hub.accounts = [2];
+		hub.unknown = new RegExp(`accountId=${id(1)}`);
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await settle();
+		expect(screen.getByText("Live updates current.")).toBeTruthy();
+		expect(screen.getByText("No account chosen.")).toBeTruthy();
+		await view("Inbox");
+		expect(screen.getByText("Choose an account")).toBeTruthy();
+		hub.requests.length = 0;
+		await event("DYTEST-2");
+		expect(hub.requests.toSorted()).toEqual(ACCOUNTS_AND_SETTINGS);
+	});
+});
+
+describe("leaving a reply with text that isn't saved", () => {
+	const inbox = "#/inbox";
+	const ways: readonly [string, () => Promise<void>, () => void][] = [
+		[
+			"another conversation",
+			() => press(/^Subject 12Email/, "Conversations"),
+			() => expect(field().value).toBe("Reply 12"),
+		],
+		[
+			"the way back to the list",
+			() => press("Back to inbox"),
+			() => expect(screen.getByText("Choose a conversation")).toBeTruthy(),
+		],
+		[
+			"another account",
+			() => chooseAccount(/second/),
+			() => expect(screen.getByRole("button", { name: /Subject 21/ })).toBeTruthy(),
+		],
+		["another view", () => view("Review"), () => expect(shownView()).toBe("Review")],
+		[
+			"the browser's way back",
+			async () => window.history.back(),
+			() => expect(shownView()).toBe("Settings"),
+		],
+		[
+			"a typed address",
+			async () => {
+				window.location.hash = "#/review";
+			},
+			() => expect(shownView()).toBe("Review"),
+		],
+		[
+			"a typed address without a view",
+			async () => {
+				window.location.hash = "#/nowhere";
+			},
+			() => expect(screen.getByText("View unavailable.")).toBeTruthy(),
+		],
+	];
+
+	it.each(ways)("asks on %s, and stays or goes as the owner says", async (_way, go, arrived) => {
+		await open("#/settings");
+		await view("Inbox");
+		await openReply();
+		await write("My reply");
+		// Refused twice, the way out still leads to the same place.
+		for (const answer of [
+			"Stay and keep my text",
+			"Stay and keep my text",
+			"Leave and drop my text",
+		]) {
+			expect(question()).toBeNull();
+			await act(go);
+			await waitFor(() => expect(question()).not.toBeNull());
+			expect(field().value).toBe("My reply");
+			await press(answer);
+			if (answer.startsWith("Leave")) break;
+			expect(field().value).toBe("My reply");
+			expect(screen.getByRole("heading", { name: "Subject 11" })).toBeTruthy();
+			expect([shownView(), window.location.hash]).toEqual(["Inbox", inbox]);
+		}
+		await waitFor(arrived);
+		expect(question()).toBeNull();
+		expect(hub.saves).toEqual([]);
+		if (shownView() !== "Inbox" || window.location.hash !== inbox) await view("Inbox");
+		await chooseAccount(/first/);
+		await press(/^Subject 11Email/, "Conversations");
+		expect(field().value).toBe("Reply 11");
+	});
+
+	it("doesn't ask for the conversation, account or view that is already open", async () => {
+		await open();
+		await openReply();
+		await write("My reply");
+		await press(/^Subject 11Email/, "Conversations");
+		await chooseAccount(/first/);
+		await view("Inbox");
+		expect(question()).toBeNull();
+		expect(field().value).toBe("My reply");
+	});
+
+	it("goes on by itself when the running save ends", async () => {
+		await open();
+		await openReply();
+		await write("My reply");
+		hub.hold = /revisions$/;
+		await press("Save draft");
+		await view("Settings");
+		expect(question()).not.toBeNull();
+		for (const { release } of hub.held) release();
+		await settle();
+		expect(shownView()).toBe("Settings");
+		await view("Inbox");
+		expect(field().value).toBe("My reply");
+	});
+
+	it("follows the last of several address changes", async () => {
+		await open("#/review");
+		await view("Settings");
+		await view("Inbox");
+		await openReply();
+		await write("My reply");
+		for (const address of ["#/settings", "#/review"]) {
+			act(() => window.history.back());
+			await waitFor(() => expect(window.location.hash).toBe(address));
+			await settle();
+			expect(question()).not.toBeNull();
+			expect(shownView()).toBe("Inbox");
+		}
+		await press("Leave and drop my text");
+		await waitFor(() => expect(shownView()).toBe("Review"));
+		expect(window.location.hash).toBe("#/review");
+	});
+
+	it("takes the question back when the browser returns to the inbox", async () => {
+		await open("#/settings");
+		await view("Inbox");
+		await openReply();
+		await write("My reply");
+		act(() => window.history.back());
+		await waitFor(() => expect(question()).not.toBeNull());
+		act(() => window.history.forward());
+		await waitFor(() => expect(question()).toBeNull());
+		expect(window.location.hash).toBe(inbox);
+		expect(field().value).toBe("My reply");
+	});
+});
+
+describe("a hub that is older than the page", () => {
+	const older = (what: string) => `If this stays, update your hub. An older one ${what}.`;
+
+	it("is named in each view and breaks neither the settings nor the live updates", async () => {
+		hub.unknown = /conversations|messages|drafts|outbox|scheduling/;
+		await open();
+		await chooseAccount(/first/);
+		expect(alerts()).toEqual(["Conversations unavailable"]);
+		expect(screen.getByText(older("can't show conversations"))).toBeTruthy();
+		expect(screen.queryByText(/no messages yet/)).toBeNull();
+		await view("Review");
+		expect(screen.getByText("Approval queue could not be loaded.")).toBeTruthy();
+		expect(screen.getByText(older("can't show proposals"))).toBeTruthy();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await settle();
+		expect(screen.getByText("Live updates current.")).toBeTruthy();
+		await view("Settings");
+		expect(screen.getByLabelText("Owner time zone")).toBeTruthy();
+		expect(alerts()).toEqual([]);
+		hub.unknown = undefined;
+		await event("DYTEST-2");
+		await view("Inbox");
+		await press(/^Subject 11Email/, "Conversations");
+		expect(field().value).toBe("Reply 11");
+	});
+
+	it("shows the mail that it knows without the reply and the scheduling status", async () => {
+		hub.unknown = /drafts|scheduling/;
+		await open();
+		await openReply();
+		expect(screen.getByText("Body of message 112")).toBeTruthy();
+		expect(alerts()).toEqual(["Reply draft unavailable"]);
+		expect(screen.getByText(older("can't show reply drafts"))).toBeTruthy();
+		await view("Review");
+		expect(screen.getByText("No proposals awaiting approval")).toBeTruthy();
+		expect(alerts()).toEqual(["The scheduling status couldn't be loaded."]);
+		expect(screen.getByText(older("doesn't report it"))).toBeTruthy();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await settle();
+		expect(screen.getByText("Live updates current.")).toBeTruthy();
+	});
+});
+
+describe("the review of the application", () => {
+	const words = { accountId: id(1) };
+
+	it("shows the chosen account's proposals in the owner's time zone", async () => {
+		hub.proposals = [proposal(702, { state: "SENT" }, words), proposal(701, {}, words)];
+		await open("#/review");
+		expect(hub.requests.toSorted()).toEqual(ACCOUNTS_AND_SETTINGS);
+		await press("first Email");
+		// The page checks the proposal's hash first, and the platform does that off the main thread.
+		expect(await screen.findByText("Subject 701", {}, { timeout: 20_000 })).toBeTruthy();
+		expect(screen.getAllByText(/\(America\/Chicago\)$/).length).toBeGreaterThan(0);
+		expect(hub.requests).toContain(`GET /device/v1/outbox/${id(701)}/snapshot`);
+	});
+
+	it("says that times are in UTC while no time zone is saved", async () => {
+		hub.settings = false;
+		hub.proposals = [proposal(702, { state: "SENT" }, words)];
+		await open("#/review");
+		await press("first Email");
+		expect(
+			screen.getByText(
+				"Your time zone isn't known here, so times are shown in UTC. Check your settings.",
+			),
+		).toBeTruthy();
+		expect(screen.getAllByText(/\(UTC\)$/).length).toBeGreaterThan(0);
+	});
+});
+
+describe("closing the application with its mail", () => {
+	it("aborts what is open, waits for it and starts nothing more", async () => {
+		await open();
+		await openReply();
+		hub.hold = /./;
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await settle();
+		// The reply's own three reads follow each other, so only the first one is open.
+		expect(hub.held.map(({ line }) => line).toSorted()).toEqual(
+			[...ACCOUNTS_AND_SETTINGS, INBOX_OF_11[0], INBOX_OF_11[1], INBOX_OF_11[3]].toSorted(),
+		);
+		const before = hub.requests.length;
+		let ended = false;
+		act(() => {
+			void application.close().then(() => {
+				ended = true;
+			});
+		});
+		expect(hub.held.every(({ signal }) => signal.aborted)).toBe(true);
+		expect(hub.closes).toBe(1);
+		hub.endStream();
+		const last = hub.held.pop();
+		for (const { release } of hub.held) release();
+		await settle();
+		expect(ended).toBe(false);
+		last?.release();
+		await settle();
+		expect(ended).toBe(true);
+		expect(hub.requests).toHaveLength(before);
+	});
+
+	const reviewFirst = async () => {
+		await view("Review");
+		await press("first Email");
+	};
+	it.each([
+		["the conversations", /conversations\?/, () => chooseAccount(/first/), 1],
+		["the messages", /messages$/, openReply, 1],
+		["the reply", /drafts\?/, openReply, 1],
+		["the review", /outbox|scheduling/, reviewFirst, 2],
+	])("aborts %s that a part still asks for, and waits", async (_what, path, start, count) => {
+		await open();
+		hub.hold = path;
+		await start();
+		const before = hub.requests.length;
+		let ended = false;
+		act(() => {
+			void application.close().then(() => {
+				ended = true;
+			});
+		});
+		hub.endStream();
+		expect(hub.held.map(({ signal }) => signal.aborted)).toEqual(Array(count).fill(true));
+		await settle();
+		expect(ended).toBe(false);
+		for (const { release } of hub.held) release();
+		await settle();
+		expect(ended).toBe(true);
+		expect(hub.requests).toHaveLength(before);
+	});
+
+	it("leaves the address alone when it ends during a question", async () => {
+		await open("#/settings");
+		await view("Inbox");
+		await openReply();
+		await write("My reply");
+		act(() => window.history.back());
+		await waitFor(() => expect(question()).not.toBeNull());
+		const entries = window.history.length;
+		await act(async () => {
+			const closing = application.close();
+			hub.endStream();
+			await closing;
+		});
+		await settle();
+		expect([window.location.hash, window.history.length]).toEqual(["#/settings", entries]);
+	});
+});
+
+describe("a directory with several pages", () => {
+	it("says so in the inbox and keeps the chosen account", async () => {
+		hub.nextAccounts = id(2);
+		await open();
+		const note = "Not all accounts are listed here. The settings have the other pages.";
+		expect(screen.getByText(note)).toBeTruthy();
+		await chooseAccount(/first/);
+		hub.accounts = [2];
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await settle();
+		const names = within(screen.getByRole("list", { name: "Accounts" })).getAllByRole("button");
+		expect(names.map(({ textContent }) => textContent)).toEqual(["firstEmail", "secondEmail"]);
+		expect(names[0]?.getAttribute("aria-current")).toBe("true");
+		expect(screen.getByText(note)).toBeTruthy();
+	});
+});

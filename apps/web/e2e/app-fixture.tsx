@@ -1,6 +1,7 @@
 import type { EventFrame } from "@draftyak/protocol/device-api";
 import { mountApplication } from "../src/app/mount-application.tsx";
 import type { SpaPlatform } from "../src/platform/spa-platform.ts";
+import { id, scriptedMail } from "../test/app/scripted-mail.ts";
 
 export interface ScriptedHub {
 	readonly requests: readonly string[];
@@ -18,7 +19,7 @@ declare global {
 	}
 }
 
-const id = (value: number): string => String(value).padStart(26, "0");
+const mail = scriptedMail();
 let reachable = window.hubOffForTest !== true;
 let closed = false;
 let streams = 0;
@@ -64,8 +65,14 @@ const platform: SpaPlatform = {
 		if (!reachable) throw new Error("DYTEST private transport detail");
 		if (url.pathname === "/api/v1/accounts")
 			return json({ accounts: [account(1, "first"), account(2, "second")], nextId: null });
-		if (request.method === "PUT") settings = await request.json();
-		return json(settings);
+		if (url.pathname === "/api/v1/settings") {
+			if (request.method === "PUT") settings = await request.json();
+			return json(settings);
+		}
+		if (url.pathname === "/device/v1/scheduling")
+			return json({ mode: "service", scheduler: "running", syncPaused: false });
+		const answer = await mail.answer(request);
+		return answer === undefined ? json({ code: "NOT_FOUND" }, 404) : json(answer);
 	},
 	events(_request, signal, receive) {
 		if (!reachable) return Promise.reject(new Error("DYTEST private stream detail"));

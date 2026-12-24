@@ -598,7 +598,7 @@ describe("local application router", () => {
 
 describe("page addresses", () => {
 	const addressed = (href: string) =>
-		addressedView(createMemoryHistory({ initialEntries: [href] }));
+		addressedView(createMemoryHistory({ initialEntries: [href] }).location.href);
 
 	it.each<[string, AppView | undefined]>([
 		["/inbox", "inbox"],

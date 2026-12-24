@@ -1,4 +1,3 @@
-import type { ApiClient } from "@draftyak/client";
 import { type AnyRouter, RouterProvider } from "@tanstack/react-router";
 import {
 	type ComponentType,
@@ -11,55 +10,55 @@ import {
 	useState,
 	useSyncExternalStore,
 } from "react";
+import type { ReviewController } from "../approvals/review-controller.ts";
+import type { DraftController } from "../composer/draft-controller.ts";
+import type { ConversationController } from "../conversation/conversation-controller.ts";
 import { AccountDirectoryPane } from "../inbox/AccountDirectoryPane.tsx";
 import type { AccountsRecord } from "../inbox/accounts-controller.ts";
+import type { ConversationsController } from "../inbox/conversations-controller.ts";
 import type { EventSession } from "../platform/event-session.ts";
 import type { HubConnection } from "../platform/hub-connection.ts";
 import { SettingsView } from "../settings/SettingsView.tsx";
 import { AppFrame } from "./AppFrame.tsx";
-import type { ApplicationController, ApplicationSnapshot } from "./application-controller.ts";
+import { ApplicationInbox } from "./ApplicationInbox.tsx";
+import { ApplicationReview } from "./ApplicationReview.tsx";
+import type { ApplicationController } from "./application-controller.ts";
+import type { ChosenAccount } from "./chosen-account.ts";
 import { LiveUpdatesStatus } from "./LiveUpdatesStatus.tsx";
 import type { AppView } from "./router.tsx";
 import "./application.css";
 
+/** The chosen account's mail. The page that made these also refreshes and closes them. */
+export interface MailControllers {
+	readonly conversations: ConversationsController;
+	readonly conversation: ConversationController;
+	readonly drafts: DraftController;
+	readonly review: ReviewController;
+}
+
 /** What every view gets, and all it gets. */
 export interface ApplicationViewProps {
-	readonly client: ApiClient;
 	readonly controller: ApplicationController;
+	readonly mail: MailControllers;
 	/** The account the owner chose, as the directory last showed it. */
 	readonly account: AccountsRecord | null;
-	/** Reloads a view's own data with every refresh after an event, until the result is called. */
-	readonly onRefresh: (refetch: (signal: AbortSignal) => Promise<void>) => () => void;
+	/** Asks first if the open reply has text that isn't saved. */
+	readonly chooseAccount: (accountId: string) => Promise<void>;
 }
 
 export interface ApplicationProps extends Omit<ApplicationViewProps, "account"> {
-	readonly router: { readonly router: AnyRouter; navigate(view: AppView): Promise<void> };
+	readonly chosen: Pick<ChosenAccount, "getSnapshot" | "subscribe">;
+	readonly router: AnyRouter;
+	/** Asks like chooseAccount before it leaves the inbox. */
+	readonly navigate: (view: AppView) => Promise<void>;
 	readonly updates: Pick<EventSession, "getState" | "retry"> & Pick<HubConnection, "subscribe">;
 	readonly hub: Pick<HubConnection, "getReach" | "subscribe">;
 	readonly retry: () => Promise<void>;
 }
 
-function InboxNotReady(): ReactElement {
-	return (
-		<section aria-label="Inbox">
-			<h2>Inbox</h2>
-			<p>The inbox isn't available yet.</p>
-		</section>
-	);
-}
-
-function ReviewNotReady(): ReactElement {
-	return (
-		<section aria-label="Review">
-			<h2>Review</h2>
-			<p>Reviewing replies isn't available yet.</p>
-		</section>
-	);
-}
-
 const VIEWS: Readonly<Record<AppView, ComponentType<ApplicationViewProps>>> = {
-	inbox: InboxNotReady,
-	review: ReviewNotReady,
+	inbox: ApplicationInbox,
+	review: ApplicationReview,
 	settings: SettingsView,
 };
 
@@ -97,35 +96,24 @@ function HubUnavailable({ retry }: { readonly retry: () => Promise<void> }): Rea
 	);
 }
 
-/** The directory's newest record of the chosen account. Another page of it changes nothing. */
-function chosenAccount(
-	snapshot: ApplicationSnapshot,
-	chosen: AccountsRecord | null,
-): AccountsRecord | null {
-	if (chosen === null || snapshot.status === "closed" || snapshot.accounts.status !== "ready")
-		return chosen;
-	return (
-		snapshot.accounts.accounts.find(({ account }) => account.id === chosen.account.id) ?? chosen
-	);
-}
-
 export function Application({
-	client,
 	controller,
+	mail,
+	chosen,
+	chooseAccount,
 	router,
+	navigate,
 	updates,
 	hub,
 	retry,
-	onRefresh,
 }: ApplicationProps): ReactElement {
-	const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+	const { view } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
 	const updatesState = useSyncExternalStore(updates.subscribe, updates.getState);
 	const unreachable = useSyncExternalStore(hub.subscribe, hub.getReach) === "unreachable";
-	const [chosen, setChosen] = useState<AccountsRecord | null>(null);
-	const account = chosenAccount(snapshot, chosen);
+	const account = useSyncExternalStore(chosen.subscribe, chosen.getSnapshot);
 	const viewProps = useMemo(
-		() => ({ client, controller, account, onRefresh }),
-		[client, controller, account, onRefresh],
+		() => ({ controller, mail, account, chooseAccount }),
+		[controller, mail, account, chooseAccount],
 	);
 	const content = useRef<HTMLDivElement>(null);
 	const wasUnreachable = useRef(false);
@@ -138,33 +126,35 @@ export function Application({
 	}, [unreachable]);
 
 	return (
-		<AppFrame activeView={snapshot.view} onNavigate={router.navigate}>
+		<AppFrame activeView={view} onNavigate={navigate}>
 			{unreachable && <HubUnavailable retry={retry} />}
 			<div className="application" ref={content} tabIndex={-1} hidden={unreachable}>
 				{!unreachable && (
 					<>
 						<LiveUpdatesStatus state={updatesState} retry={updates.retry} />
-						<div className="application__accounts">
-							<AccountDirectoryPane
-								controller={controller.accountDirectory}
-								onSelectAccount={(record) => setChosen(record)}
-							/>
-							<p role="status">
-								{account === null ? (
-									"No account chosen."
-								) : (
-									<>
-										Chosen account: <bdi>{account.account.alias}</bdi>
-									</>
-								)}
-							</p>
-						</div>
+						{view !== "inbox" && (
+							<div className="application__accounts">
+								<AccountDirectoryPane
+									controller={controller.accountDirectory}
+									onSelectAccount={({ account: { id } }) => chooseAccount(id)}
+								/>
+								<p role="status">
+									{account === null ? (
+										"No account chosen."
+									) : (
+										<>
+											Chosen account: <bdi>{account.account.alias}</bdi>
+										</>
+									)}
+								</p>
+							</div>
+						)}
 					</>
 				)}
 				<div className="application__view">
 					{/* Without a mounted router the address and the marked view would part. */}
 					<ViewProps value={unreachable ? null : viewProps}>
-						<RouterProvider router={router.router} />
+						<RouterProvider router={router} />
 					</ViewProps>
 				</div>
 			</div>
