@@ -6,6 +6,7 @@ import {
 	type LexerMatchResult,
 	lexer,
 	parse,
+	string,
 	tokenize,
 	tokenTypes,
 	walk,
@@ -90,6 +91,19 @@ type StyleBranch = {
 // bounded model and must not incorrectly select a known fallback.
 type VariableValue = string | undefined | null;
 type Variables = { own: Map<string, VariableValue>; parent?: Variables };
+// What a reading of the mail assumes wherever browsers can differ: whether one
+// knows a group of environment variables, and which engine reads an attribute.
+type Answers = ReadonlyMap<string, boolean>;
+type Scope = {
+	attributes: Readonly<Record<string, string>>;
+	ask: (question: string) => boolean;
+	// The attributes whose value or fallback is being resolved, and those whose
+	// value turned out to need itself.
+	active: string[];
+	falling: string[];
+	cyclic: Set<string>;
+};
+type Source = Scope & { lookup: (name: string) => VariableValue };
 type Appearance = {
 	hidden: boolean;
 	visibilityHidden: boolean;
@@ -98,6 +112,7 @@ type Appearance = {
 	fontLeast: number;
 	colors: Colors;
 	variables: Variables;
+	answers: Answers;
 };
 const MAX_RENDER_WORK = 2_000_000;
 const MAX_MATCH_WORK = 2_000_000;
@@ -475,12 +490,16 @@ function declarations(
 		const name = ident.decode(node.property);
 		const property = name.startsWith("--") ? name : asciiLower(name);
 		if (FONT_PROPERTY.test(property)) unfollowed++;
+		if (!PROPERTIES.has(property) && !property.startsWith("--")) continue;
+		const raw = rawValues.get(node.value);
+		// The pinned parser has no attr() types and leaves a value with one raw. Both
+		// engines drop a value that holds a block in braces.
 		if (
-			(!PROPERTIES.has(property) && !property.startsWith("--")) ||
-			(node.value.type === "Raw" && !property.startsWith("--"))
+			node.value.type === "Raw" &&
+			!property.startsWith("--") &&
+			!(raw !== undefined && deferred(raw) && !braced(raw))
 		)
 			continue;
-		const raw = rawValues.get(node.value);
 		// Only !important is a flag; the pinned parser also takes any other
 		// "!" and identifier, which CSS keeps in the value and then rejects.
 		if (
@@ -1207,7 +1226,7 @@ function precedence(a: Declaration, b: Declaration): number {
 
 function winning(
 	values: Declaration[],
-	variables: Variables | undefined,
+	source: Source,
 	spend: (count: number) => void,
 ): Map<string, Declaration> {
 	const groups = new Map<string, Declaration[]>();
@@ -1227,11 +1246,7 @@ function winning(
 	}
 	const result = new Map<string, Declaration>();
 	for (const [key, group] of groups) {
-		const declaration = cascaded(
-			group,
-			(value) => (variables ? resolved(value, variables, spend) : value),
-			spend,
-		);
+		const declaration = cascaded(group, (value) => resolved(value, source, spend), spend);
 		if (declaration) result.set(key, declaration);
 	}
 	return result;
@@ -1365,6 +1380,13 @@ function topLevel(tokens: readonly Token[], from: number, to: number): Token[] {
 	return head;
 }
 
+function braced(value: string): boolean {
+	const tokens = valueTokens(value);
+	return topLevel(tokens, 0, tokens.length).some(
+		({ type }) => type === tokenTypes.LeftCurlyBracket,
+	);
+}
+
 type Syntax = "valid" | "disputed" | "dropped";
 
 // What each var(), env() and attr() names before its fallback. Both engines
@@ -1393,32 +1415,93 @@ function substitutionSyntax(value: string): Syntax {
 						: rest.every((token) => token.type === tokenTypes.Number && /^\d+$/.test(token.raw))
 							? "disputed"
 							: "dropped";
-		else verdict = attributeReference(head) ? "valid" : "disputed";
+		else verdict = attributeReference(tokens, head)?.disputed === false ? "valid" : "disputed";
 		if (verdict === "dropped") return verdict;
 		if (verdict === "disputed") syntax = verdict;
 	}
 	return syntax;
 }
 
-// attr( [ <ident>? '|' ]? <ident> <attr-type>? , ... )
-function attributeReference(head: readonly Token[]): boolean {
-	let at = 0;
+type AttributeReference = {
+	name: string;
+	// A mail has no attributes in a namespace.
+	foreign: boolean;
+	// A unit, "number", "raw-string", "type" with a syntax, or empty when omitted.
+	type: string;
+	syntax?: string;
+	// One engine drops this form as it parses the declaration.
+	disputed: boolean;
+};
+const SYNTAX_TYPE =
+	/^(?:<(?:angle|color|custom-ident|image|integer|length|length-percentage|number|percentage|resolution|string|time|transform-function|url)>[+#]?|<transform-list>)$/;
+const SYNTAX_WORD = /^(?:--|-?[A-Za-z_\u0080-\uffff])[\w\u0080-\uffff-]*[+#]?$/;
+
+function syntaxComponents(syntax: string): string[] | undefined {
+	const components = syntax.split("|").map((component) => component.trim());
+	return components.every((component) =>
+		component.startsWith("<")
+			? SYNTAX_TYPE.test(component)
+			: SYNTAX_WORD.test(component) &&
+				!/^(?:default|inherit|initial|revert(?:-layer|-rule)?|unset)[+#]?$/i.test(component),
+	)
+		? components
+		: undefined;
+}
+
+function matchesComponent(component: string, value: string, source: Source): boolean {
+	// One engine reads a transform list as the transform property does.
+	if (component === "<transform-list>" && asciiLower(value) === "none")
+		return source.ask("attribute");
+	if (component.startsWith("<"))
+		return (
+			matches(lexer.match(component, grammarValue("color", value))) &&
+			// The pinned grammar does not check the type of a calculation.
+			(!valueTokens(value).some((token) => MATH_FUNCTIONS.has(functionName(token) ?? "")) ||
+				source.ask("calculation"))
+		);
+	// A word compares by case, unlike a keyword of the pinned grammar.
+	const [, word, multiplier] = component.match(/^(.*?)([+#]?)$/) ?? [];
+	const words = valueTokens(value).filter(significant);
+	return (
+		(multiplier === "+"
+			? words.length > 0
+			: multiplier
+				? words.length % 2 === 1
+				: words.length === 1) &&
+		words.every(({ type, raw }, index) =>
+			multiplier === "#" && index % 2
+				? type === tokenTypes.Comma
+				: type === tokenTypes.Ident && ident.decode(raw) === word,
+		)
+	);
+}
+
+// attr( [ [ <ident> | '*' ]? '|' ]? <ident> <attr-type>? , ... )
+function attributeReference(
+	tokens: readonly Token[],
+	head: readonly Token[],
+): AttributeReference | undefined {
 	const delim = (token: Token | undefined, raw: string): boolean =>
 		token?.type === tokenTypes.Delim && token.raw === raw;
-	if (delim(head[at + 1], "|") && (head[at]?.type === tokenTypes.Ident || delim(head[at], "*")))
-		at += 2;
-	else if (delim(head[at], "|")) at++;
-	if (head[at]?.type !== tokenTypes.Ident) return false;
-	at++;
-	const type = head[at];
-	if (
-		type &&
-		(type.type === tokenTypes.Ident ||
-			delim(type, "%") ||
-			(type.type === tokenTypes.Function && functionName(type) === "type"))
-	)
-		at++;
-	return at === head.length;
+	const prefixed = head[0]?.type === tokenTypes.Ident || delim(head[0], "*");
+	const bar = delim(head[0], "|") ? 0 : prefixed && delim(head[1], "|") ? 1 : -1;
+	const [named, type, ...rest] = head.slice(bar + 1);
+	if (named?.type !== tokenTypes.Ident || rest.length) return undefined;
+	const common = { name: ident.decode(named.raw), foreign: bar > 0, disputed: bar >= 0 };
+	if (!type) return { ...common, type: "" };
+	if (type.type === tokenTypes.Ident || delim(type, "%"))
+		return { ...common, type: asciiLower(ident.decode(type.raw)) };
+	if (functionName(type) !== "type") return undefined;
+	const open = tokens.indexOf(type);
+	const syntax = tokens
+		.slice(open + 1, reference(tokens, open).close)
+		.filter((token) => token.type !== tokenTypes.Comment)
+		.map((token) => token.raw)
+		.join("")
+		.trim();
+	return syntax === "*" || syntaxComponents(syntax)
+		? { ...common, type: "type", syntax }
+		: undefined;
 }
 
 // Substitution can nest a value more deeply than any source text.
@@ -1432,41 +1515,133 @@ function boundedNesting(value: string, spend: (count: number) => void): void {
 	});
 }
 
+const ENVIRONMENT =
+	/^(?:(safe-area-inset|safe-area-max-inset|fullscreen-inset)-(?:top|right|bottom|left)|(titlebar-area)-(?:x|y|width|height)|(keyboard-inset)-(?:top|right|bottom|left|width|height)|(fullscreen-auto-hide-duration)|(preferred-text-scale))$/;
+const INDEXED_ENVIRONMENT = /^(viewport-segment)-(?:width|height|top|right|bottom|left)$/;
+
+// A browser that knows an environment variable has a zero inset in a plain
+// window. Every other name is as missing as an unset custom property.
+function environment(head: readonly Token[], source: Source): string | undefined {
+	const name = ident.decode(head[0]?.raw ?? "");
+	const match = name.match(head.length > 1 ? INDEXED_ENVIRONMENT : ENVIRONMENT);
+	const group = match?.slice(1).find((part) => part !== undefined);
+	if (group === undefined || !source.ask(group)) return undefined;
+	return group === "preferred-text-scale" ? "1" : group.endsWith("-duration") ? "0s" : "0px";
+}
+
+function trimmed(value: string): string {
+	const tokens = valueTokens(value);
+	const first = tokens.find(significant);
+	const last = tokens.findLast(significant);
+	return first && last ? value.slice(first.start, last.end) : "";
+}
+
+// The element's own attribute as the reference types it: undefined selects the
+// fallback, and false makes the whole declaration invalid without one.
+function attributeValue(
+	{ name: written, foreign, type, syntax }: AttributeReference,
+	source: Source,
+	spend: (count: number) => void,
+	depth: number,
+): VariableValue | false {
+	if (foreign) return undefined;
+	const name = asciiLower(written);
+	// One engine compares the names in a cycle by case.
+	const position = (names: readonly string[]): number =>
+		names.findIndex(
+			(other) => other === written || (asciiLower(other) === name && !source.ask("attribute")),
+		);
+	// An attribute that its own fallback reads is a cycle, but one engine still
+	// takes the inner fallback of an untyped reference.
+	if (position(source.falling) >= 0) return type || source.ask("attribute") ? false : undefined;
+	const raw = Object.hasOwn(source.attributes, name) ? source.attributes[name] : undefined;
+	if (raw === undefined) return undefined;
+	spend(raw.length);
+	if (!type || type === "raw-string") return string.encode(raw);
+	if (syntax === undefined) {
+		const unit = type === "number" ? "" : type;
+		if (unit && unit !== "%" && !knownUnit(unit)) return undefined;
+		// One engine reads a leading number, the other a single number between spaces.
+		const tokens = valueTokens(raw).filter((token) => token.type !== tokenTypes.Comment);
+		const [only, ...others] = tokens.filter(significant);
+		const leading = tokens[0]?.type === tokenTypes.Number ? tokens[0].raw : undefined;
+		const single = !others.length && only?.type === tokenTypes.Number ? only.raw : undefined;
+		const number = leading === single || source.ask("attribute") ? leading : single;
+		return number === undefined ? undefined : `${number}${unit}`;
+	}
+	const cycle = position(source.active);
+	if (cycle >= 0) {
+		for (const member of source.active.slice(cycle)) source.cyclic.add(member);
+		return undefined;
+	}
+	const value = lexicalValue(closedValue(raw));
+	if (value.length > 4_096) return null;
+	const tokens = valueTokens(value);
+	if (
+		!wellFormed(value) ||
+		topLevel(tokens, 0, tokens.length).some(
+			(token) => token.type === tokenTypes.Semicolon || token.raw === "!",
+		)
+	)
+		return syntax !== "*" || source.ask("attribute") ? undefined : false;
+	source.active.push(written);
+	const result = substituted(value, source, spend, depth + 1);
+	source.active.pop();
+	if (source.cyclic.delete(written)) return undefined;
+	if (typeof result !== "string") return result;
+	if (syntax === "*") return defaulting(result) && source.ask("attribute") ? undefined : result;
+	const typed = trimmed(result);
+	const component = syntaxComponents(syntax)?.find((each) => matchesComponent(each, typed, source));
+	if (component === undefined) return undefined;
+	const [only, ...others] = valueTokens(typed);
+	// A unitless zero computes to a length.
+	return component.startsWith("<length") && only?.type === tokenTypes.Number && !others.length
+		? `${typed}px`
+		: typed;
+}
+
 function substituted(
 	value: string,
-	lookup: (name: string) => VariableValue,
+	source: Source,
 	spend: (count: number) => void,
 	depth = 0,
 ): VariableValue {
-	if (depth >= 8) return null;
+	if (depth > MAX_NESTING) return null;
 	spend(value.length);
 	const tokens = valueTokens(value);
-	// The length bound applies to substitution; a value without var() is unchanged.
-	const bounded = tokens.some((token) => functionName(token) === "var");
-	if (bounded && value.length > 4_096) return null;
+	// The length bound applies to substitution; a value without a reference is unchanged.
+	const bounded = tokens.some((token) => SUBSTITUTIONS.has(functionName(token) ?? ""));
 	let output = "";
 	let cursor = 0;
 	for (let index = 0; index < tokens.length; index++) {
 		const token = tokens[index];
 		const name = functionName(token);
-		if (name === "env") return null;
-		if (!token || name !== "var") continue;
+		if (!token || name === undefined || !SUBSTITUTIONS.has(name)) continue;
 		const { name: property, comma, close } = reference(tokens, index);
 		const separator = tokens[comma];
 		const end = tokens[close];
 		if (!end) return null;
+		let replacement: VariableValue | false;
+		const head = topLevel(tokens, index + 1, separator ? comma : close);
+		const attribute = name === "attr" ? attributeReference(tokens, head) : undefined;
+		if (name === "env") replacement = environment(head, source);
+		else if (attribute) replacement = attributeValue(attribute, source, spend, depth);
 		// A reference without a custom property name is invalid at computed-value time.
-		if (property === undefined) return undefined;
-		let replacement = lookup(property);
+		else replacement = name === "var" && property !== undefined && source.lookup(property);
+		if (replacement === false) return undefined;
+		// One engine resolves a custom property within the attribute that falls back on it.
+		if (name === "var" && replacement && source.falling.length && source.ask("cycle"))
+			replacement = undefined;
 		if (replacement === undefined && separator) {
 			// A fallback, like a declared value, excludes whitespace and comments
 			// at either end.
-			let [first, last] = [comma + 1, close];
-			while (first < last && !significant(tokens[first])) first++;
-			while (last > first && !significant(tokens[last - 1])) last--;
-			const fallback = first < last ? value.slice(tokens[first]?.start, tokens[last - 1]?.end) : "";
-			replacement = substituted(fallback, lookup, spend, depth + 1);
+			const fallback = trimmed(value.slice(separator.end, end.start));
+			if (attribute) source.falling.push(attribute.name);
+			replacement = substituted(fallback, source, spend, depth + 1);
+			if (attribute) source.falling.pop();
 		}
+		// Without a type and a fallback, a missing attribute is an empty string.
+		else if (replacement === undefined && attribute?.type === "") replacement = '""';
 		if (replacement === undefined || replacement === null) return replacement;
 		// Substitution inserts tokens, never joins an identifier to a following
 		// parenthesis to manufacture a function (or to another token).
@@ -1485,6 +1660,7 @@ function substituted(
 function computedVariables(
 	values: Declaration[],
 	parent: Variables,
+	scope: Scope,
 	spend: (count: number) => void,
 ): Variables {
 	const groups = new Map<string, Declaration[]>();
@@ -1524,7 +1700,7 @@ function computedVariables(
 				spend(value.length);
 				// Only the references substitution follows can form a cycle;
 				// inherited values have already resolved theirs.
-				result = substituted(value, compute, spend);
+				result = substituted(value, { ...scope, lookup: compute }, spend);
 				return typeof result === "string" ? result : undefined;
 			},
 			spend,
@@ -1549,10 +1725,10 @@ function computedVariables(
 
 function resolved(
 	value: string,
-	variables: Variables,
+	source: Source,
 	spend: (count: number) => void,
 ): string | undefined {
-	const result = substituted(value, (name) => variable(variables, name), spend);
+	const result = substituted(value, source, spend);
 	return typeof result === "string" ? asciiLower(result) : undefined;
 }
 
@@ -1580,22 +1756,12 @@ const MATH_FUNCTIONS = new Set(
 	),
 );
 
-function substitutes(value: string): boolean {
-	let found = false;
-	tokenize(value, (type, start, end) => {
-		found ||=
-			type === tokenTypes.Function &&
-			ident.decode(value.slice(start, end)).toLowerCase() === "var(";
-	});
-	return found;
-}
-
 function computedInheritedValue(
 	declaration: Declaration,
-	variables: Variables,
+	source: Source,
 	spend: (count: number) => void,
 ): string | undefined {
-	const value = resolved(declaration.value, variables, spend);
+	const value = resolved(declaration.value, source, spend);
 	if (value === undefined || unknownUnit(value)) return undefined;
 	// An inherited property invalid after substitution computes as unset;
 	// it neither resets its inherited value nor revives an earlier declaration.
@@ -1604,7 +1770,7 @@ function computedInheritedValue(
 		const checked = grammarValue(declaration.property, value);
 		if (
 			!matches(lexer.matchProperty(declaration.property, checked)) ||
-			(substitutes(declaration.value) && !validCalculations(declaration.property, checked))
+			(deferred(declaration.value) && !validCalculations(declaration.property, checked))
 		)
 			return undefined;
 	} catch (error) {
@@ -2165,7 +2331,12 @@ const DROPPED_FUNCTIONS = new Set(
 // The properties that can set the font size or the line height.
 const FONT_PROPERTY = /^(?:all|font(?:-size)?|line-height)$/;
 // The functions this model evaluates in a font value.
-const FONT_FUNCTIONS = new Set([...MATH_FUNCTIONS, "sibling-index", "sibling-count", "var"]);
+const FONT_FUNCTIONS = new Set([
+	...MATH_FUNCTIONS,
+	...SUBSTITUTIONS,
+	"sibling-index",
+	"sibling-count",
+]);
 
 // Whether this model evaluates every function in a font value and the value rolls
 // back no layer or rule. Browsers and the model can differ on what that restores.
@@ -2186,7 +2357,17 @@ function fontSyntax(property: string, value: string): Syntax {
 	// Substitution decides a deferred value.
 	if (!FONT_PROPERTY.test(property) || deferred(value)) return "valid";
 	const { tokens, close } = componentTokens(value);
+	const words = tokens.filter(significant);
+	const rollback = words.findIndex(
+		({ type, raw }, index) =>
+			type === tokenTypes.Ident &&
+			asciiLower(ident.decode(raw)) === "revert-rule" &&
+			(words[index + 1]?.type ?? tokenTypes.Comma) === tokenTypes.Comma,
+	);
+	// Before it, a word is either a size or part of the same family name.
+	if (rollback > 0 && words[rollback - 1]?.type !== tokenTypes.Ident) return "dropped";
 	let disputed =
+		rollback > 0 ||
 		/^-apple-system-/i.test(comparisonValue(value)) ||
 		tokens.some((token) => DROPPED_FUNCTIONS.has(functionName(token) ?? ""));
 	// A calculation clamps to its range, so only a literal can lie outside it.
@@ -2278,36 +2459,41 @@ function fontSize(value: string): string | undefined {
 	return undefined;
 }
 
+// One zero factor flattens the text whatever else the list applies.
 function zeroScale(value: string): boolean {
-	const match = value.match(/^scale(x|y|3d)?\(([^()]*)\)$/);
-	if (!match) return false;
-	const parts = (match[2] ?? "")
-		.split(/[\s,]+/)
-		.filter(Boolean)
-		.map((part) => measure(part, FRACTION)?.term);
-	const required = match[1] === "3d" ? 3 : match[1] ? 1 : undefined;
-	if (
-		(required && parts.length !== required) ||
-		(!required && ![1, 2].includes(parts.length)) ||
-		parts.some((part) => !part || (part.unit && part.unit !== "%"))
-	)
-		return false;
-	return parts.slice(0, match[1] === "3d" ? 2 : parts.length).some((part) => part?.number === 0);
+	return [...value.matchAll(/(?<![\w-])scale(x|y|3d)?\(([^()]*)\)/g)].some(
+		([, axis, list = ""]) => {
+			const parts = list
+				.split(/[\s,]+/)
+				.filter(Boolean)
+				.map((part) => measure(part, FRACTION)?.term);
+			const required = axis === "3d" ? 3 : axis ? 1 : undefined;
+			if (
+				(required && parts.length !== required) ||
+				(!required && ![1, 2].includes(parts.length)) ||
+				parts.some((part) => !part || (part.unit && part.unit !== "%"))
+			)
+				return false;
+			return parts.slice(0, axis === "3d" ? 2 : parts.length).some((part) => part?.number === 0);
+		},
+	);
 }
 
 function appearance(
 	values: Declaration[],
 	inherited: Appearance,
+	scope: Scope,
 	spend: (count: number) => void,
 	registered: boolean,
 ): Appearance {
-	const variables = computedVariables(values, inherited.variables, spend);
-	const chosen = winning(values, variables, spend);
+	const variables = computedVariables(values, inherited.variables, scope, spend);
+	const source: Source = { ...scope, lookup: (name) => variable(variables, name) };
+	const chosen = winning(values, source, spend);
 	let hidden = false;
 	let visibilityHidden = inherited.visibilityHidden;
 	const visibility = chosen.get("visibility");
 	if (visibility) {
-		const original = computedInheritedValue(visibility, variables, spend);
+		const original = computedInheritedValue(visibility, source, spend);
 		const value = original === undefined ? undefined : comparisonValue(original);
 		if (value !== undefined && !/^(?:inherit|unset)$/.test(value))
 			visibilityHidden = /^(?:hidden|collapse)$/.test(value);
@@ -2315,7 +2501,7 @@ function appearance(
 	let { fontZero, fontLeast } = inherited;
 	const font = chosen.get("font-size");
 	if (font) {
-		const value = computedInheritedValue(font, variables, spend);
+		const value = computedInheritedValue(font, source, spend);
 		if (value !== undefined) {
 			const size = font.property === "font" ? fontSize(value) : value;
 			const compared = size === undefined ? undefined : comparisonValue(size);
@@ -2326,7 +2512,7 @@ function appearance(
 			else if (size === undefined) fontZero = false;
 			fontLeast = followed(value) ? leastSize(size ?? value, inherited.fontLeast) : 0;
 			// An engine that drops the substituted value inherits the parent's size.
-			if (substitutes(font.value)) {
+			if (deferred(font.value)) {
 				const syntax = fontSyntax(font.property, value);
 				if (syntax === "dropped") {
 					fontZero = inherited.fontZero;
@@ -2339,7 +2525,7 @@ function appearance(
 		} else {
 			// An invalid substitution inherits the parent's size, but the pinned grammar
 			// may reject a word or a function that browsers accept.
-			const result = substituted(font.value, (name) => variable(variables, name), spend);
+			const result = substituted(font.value, source, spend);
 			if (
 				result === null ||
 				valueTokens(result ?? "").some(
@@ -2352,19 +2538,20 @@ function appearance(
 	if (
 		values.some(({ property }) => property === "all") ||
 		// @property can give a variable another value than the declared one.
-		(registered && font && substitutes(font.value))
+		(registered && font && deferred(font.value))
 	)
 		fontLeast = 0;
 	let current = inherited.colors.current;
 	let opaqueCurrent = inherited.colors.opaqueCurrent;
 	let fill = inherited.colors.fill;
 	let background = inherited.colors.background;
-	for (const [key, { property, value: original }] of chosen) {
+	for (const [key, declaration] of chosen) {
+		const { property, value: original } = declaration;
 		// A shorthand's own line height is not evidence that the text is hidden.
 		if (key === "font" && property === "font") continue;
 		// A shorthand replaces a longhand only where the size is certainly at least 1px.
 		if (key === "line-height" && fontLeast >= 1) continue;
-		const raw = resolved(original, variables, spend);
+		const raw = resolved(original, source, spend);
 		if (raw === undefined) continue;
 		const value = comparisonValue(raw);
 		const offset = /^(left|right|top|bottom|text-indent)$/.test(property)
@@ -2377,16 +2564,18 @@ function appearance(
 			(property === "opacity" && nonPositive(raw, FRACTION)) ||
 			(/^(?:max-)?(?:width|height)$/.test(property) && nonPositive(raw, LENGTH)) ||
 			(property === "line-height" && nonPositive(raw, LINE_HEIGHT)) ||
-			(property === "transform" && zeroScale(value)) ||
+			(property === "transform" && zeroScale(value) && !substitutedInvalid(declaration, raw)) ||
 			(offset && /^(?:px|em|rem|vw|vh|%)$/.test(offset.unit) && offset.number <= -100) ||
-			(property === "clip-path" && value !== "none" && !/\b(?:calc|var|env)\(/.test(value)) ||
-			(property === "clip" && value !== "auto" && !/\b(?:calc|var|env)\(/.test(value))
+			(/^clip(?:-path)?$/.test(property) &&
+				!/\b(?:calc|var|env)\(/.test(value) &&
+				// A shape is a function or a URL; a keyword alone clips nothing.
+				valueTokens(value).some(({ type }) => OPENERS.has(type) || type === tokenTypes.Url))
 		)
 			hidden = true;
 	}
 	const textColor = chosen.get("color");
 	if (textColor) {
-		const result = substituted(textColor.value, (name) => variable(variables, name), spend);
+		const result = substituted(textColor.value, source, spend);
 		const raw = typeof result === "string" ? asciiLower(result) : undefined;
 		const value = raw === undefined ? undefined : comparisonValue(raw);
 		if (value === "initial") current = opaqueCurrent = "000000";
@@ -2405,7 +2594,7 @@ function appearance(
 	}
 	const textFill = chosen.get("-webkit-text-fill-color");
 	if (textFill) {
-		const result = substituted(textFill.value, (name) => variable(variables, name), spend);
+		const result = substituted(textFill.value, source, spend);
 		const raw = typeof result === "string" ? asciiLower(result) : undefined;
 		const value = raw === undefined ? undefined : comparisonValue(raw);
 		if (value === "initial") fill = "currentcolor";
@@ -2421,7 +2610,7 @@ function appearance(
 	const foreground = fill === "currentcolor" ? current : fill ? color(fill) : undefined;
 	const backgroundColor = chosen.get("background-color");
 	if (backgroundColor) {
-		const raw = resolved(backgroundColor.value, variables, spend);
+		const raw = resolved(backgroundColor.value, source, spend);
 		const value =
 			raw === undefined || substitutedInvalid(backgroundColor, raw)
 				? undefined
@@ -2450,6 +2639,7 @@ function appearance(
 		fontLeast,
 		colors: { foreground, background, current, opaqueCurrent, fill },
 		variables,
+		answers: inherited.answers,
 	};
 }
 
@@ -2525,12 +2715,15 @@ export function cleanHtml(input: string, options: HygieneOptions = {}): HygieneR
 			opaqueCurrent,
 			fill,
 			id,
+			[...state.answers].sort(),
 		]);
 	}
 	// Every reading of an element's uncertain matches and declarations, under
 	// every reading of its parent. A scenario hides text that any reading hides.
+	// The first question that a reading asks splits it for all the content below.
 	function readings(
 		values: Declaration[],
+		attributes: Readonly<Record<string, string>>,
 		parents: readonly Appearance[],
 		intrinsicallyHidden: boolean,
 	): Appearance[] {
@@ -2540,21 +2733,37 @@ export function cleanHtml(input: string, options: HygieneOptions = {}): HygieneR
 		for (const parent of parents)
 			for (let mask = 0; mask < 2 ** groups.length; mask++) {
 				const holds = new Set(groups.filter((_, bit) => (mask & (2 ** bit)) !== 0));
-				const state = appearance(
-					groups.length
-						? values.filter((value) => value.uncertain.every((group) => holds.has(group)))
-						: values,
-					parent,
-					spend,
-					registered,
-				);
-				state.hidden ||= parent.hidden || intrinsicallyHidden;
-				if (parents.length === 1 && !groups.length) return [state];
-				spend(values.length + 1);
-				const key = readingKey(state);
-				// Readings alike in everything else share the lower font size bound.
-				state.fontLeast = Math.min(state.fontLeast, result.get(key)?.fontLeast ?? Infinity);
-				result.set(key, state);
+				const applied = groups.length
+					? values.filter((value) => value.uncertain.every((group) => holds.has(group)))
+					: values;
+				const pending = [parent.answers];
+				for (const answers of pending) {
+					let open: string | undefined;
+					const ask = (question: string): boolean => {
+						const answer = answers.get(question);
+						if (answer === undefined) open ??= question;
+						return answer ?? false;
+					};
+					const state = appearance(
+						applied,
+						{ ...parent, answers },
+						{ attributes, ask, active: [], falling: [], cyclic: new Set() },
+						spend,
+						registered,
+					);
+					if (open !== undefined) {
+						for (const answer of [false, true]) pending.push(new Map(answers).set(open, answer));
+						if (pending.length > 2 * MAX_READINGS) throw new ContentError("STRUCTURE_LIMIT");
+						continue;
+					}
+					state.hidden ||= parent.hidden || intrinsicallyHidden;
+					if (parents.length === 1 && !groups.length && pending.length === 1) return [state];
+					spend(values.length + 1);
+					const key = readingKey(state);
+					// Readings alike in everything else share the lower font size bound.
+					state.fontLeast = Math.min(state.fontLeast, result.get(key)?.fontLeast ?? Infinity);
+					result.set(key, state);
+				}
 			}
 		if (result.size > MAX_READINGS) throw new ContentError("STRUCTURE_LIMIT");
 		return [...result.values()];
@@ -2638,7 +2847,7 @@ export function cleanHtml(input: string, options: HygieneOptions = {}): HygieneR
 			spend(values.reduce((total, value) => total + value.value.length + 1, 0));
 			const parents = inherited[index];
 			if (!parents) throw new ContentError("INVALID_INPUT");
-			return readings(values, parents, intrinsicallyHidden);
+			return readings(values, attributes, parents, intrinsicallyHidden);
 		});
 		const isHidden = states.every((scenario) => scenario.some((state) => state.hidden));
 		const quote =
@@ -2678,6 +2887,7 @@ export function cleanHtml(input: string, options: HygieneOptions = {}): HygieneR
 				fill: "currentcolor",
 			},
 			variables: { own: new Map() },
+			answers: new Map(),
 		},
 	]);
 	for (const child of root.children) render(child, initial, false);
