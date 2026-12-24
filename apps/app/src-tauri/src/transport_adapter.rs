@@ -16,7 +16,7 @@ use draftyak_transport::{
 };
 use tokio::{sync::Semaphore, time::Instant};
 
-use crate::trust::{Admission, HubTrust, TrustError};
+use crate::trust::{Admission, DeviceReport, HubTrust, TrustError};
 
 /// Shared equally by the hub's addresses, so that dead ones cannot starve a working one.
 const CONNECTING: Duration = Duration::from_secs(25);
@@ -136,11 +136,25 @@ impl HubClient {
         Ok(HubAnswer { answer, window })
     }
 
-    /// Asks the hub what it knows about this device, and stores a later epoch it reports.
+    /// Asks the hub what it knows about this device, and stores a later epoch it reports. The
+    /// trust keeps what was learned as [`HubTrust::device`].
     pub async fn status(&self) -> Result<DeviceStatus, HubError> {
         let request = DeviceRequest::new("status", None, None).map_err(HubError::Exchange)?;
         let admission = self.trust.admit()?;
-        let answer = self.exchange(&admission, &request).await?;
+        let at = admission.at();
+        let answered = self.read_status(admission, &request).await;
+        if let Some(report) = device_report(&answered) {
+            self.trust.learn(at, report);
+        }
+        answered
+    }
+
+    async fn read_status(
+        &self,
+        admission: Admission,
+        request: &DeviceRequest,
+    ) -> Result<DeviceStatus, HubError> {
+        let answer = self.exchange(&admission, request).await?;
         let status =
             DeviceStatus::read(&answer).ok_or(HubError::Exchange(ExchangeError::InvalidAnswer))?;
         self.trust.observe(admission, &status).await?;
@@ -206,6 +220,25 @@ impl HubClient {
 
     fn route(&self) -> MutexGuard<'_, Route> {
         self.route.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// What an answer to `status` says about this device. A hub that can't be reached says nothing.
+fn device_report(answered: &Result<DeviceStatus, HubError>) -> Option<DeviceReport> {
+    match answered {
+        Ok(status) if status.confirmed => Some(DeviceReport::Confirmed),
+        Ok(_) => Some(DeviceReport::Unconfirmed),
+        Err(
+            HubError::WrongHub
+            | HubError::Trust(TrustError::OtherDevice | TrustError::EarlierEpoch),
+        ) => Some(DeviceReport::Changed),
+        // Every paired device may ask for its status, so this one isn't paired there any more.
+        Err(HubError::Exchange(ExchangeError::Refused(refusal)))
+            if refusal.code() == "FORBIDDEN" =>
+        {
+            Some(DeviceReport::Changed)
+        }
+        Err(_) => None,
     }
 }
 

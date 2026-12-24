@@ -2,11 +2,13 @@
 
 pub mod approval;
 pub mod autostart;
-#[cfg(any(feature = "desktop", test))]
+#[cfg(any(feature = "desktop", feature = "desktop-tests", test))]
 pub mod device_store;
-#[cfg(any(feature = "desktop", test))]
+#[cfg(any(feature = "desktop", feature = "desktop-tests", test))]
 pub mod forget;
 pub mod hub_child;
+#[cfg(any(feature = "desktop", feature = "desktop-tests"))]
+pub mod hub_host;
 #[cfg(any(feature = "desktop", test))]
 pub mod instance;
 #[cfg(any(feature = "desktop", test))]
@@ -21,10 +23,10 @@ pub mod shutdown;
 pub mod sidecar;
 #[cfg(any(feature = "desktop", all(test, feature = "desktop-tests")))]
 mod startup;
-#[cfg(any(feature = "desktop", test))]
+#[cfg(any(feature = "desktop", feature = "desktop-tests", test))]
 pub mod transport_adapter;
 pub mod tray;
-#[cfg(any(feature = "desktop", test))]
+#[cfg(any(feature = "desktop", feature = "desktop-tests", test))]
 pub mod trust;
 #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
 pub mod window_security;
@@ -46,19 +48,21 @@ pub fn run() -> Result<(), &'static str> {
     let isolation = window_security::prepare_context(&mut context)?;
     let site = std::sync::Arc::new(quit::site::Site::default());
     let builder = quit::native::serve(tauri::Builder::default(), &isolation, site.clone());
-    let builder = shell::configure(builder, isolation).manage(sidecar::desktop::Hub::default());
+    let builder = shell::configure(builder, isolation);
     let app = startup::start(builder, context, &choice, how, |app| {
-        native_profile::desktop::hold(app, choice.clone(), launch.request)
+        let held = native_profile::desktop::hold(app, choice.clone(), launch.request)?;
+        if held {
+            hub_host::desktop::manage(app.handle(), &choice)?;
+        }
+        Ok(held)
     })?;
     if let Some(app) = app {
-        let hub = std::sync::Arc::new(tray::hub::NoHub);
         app.run(move |app, event| {
             startup::when_ready(app, &event, || {
-                tray::native::start(app, &choice, hub.clone(), site.clone())
+                hub_host::desktop::begin(app, &choice, site.clone())
             });
             shutdown::native::on_event(app, &event);
             instance::desktop::on_event(app, &event);
-            sidecar::desktop::on_event(app, &event);
             native_profile::desktop::on_event(app, &event);
         });
     }

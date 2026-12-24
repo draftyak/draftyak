@@ -54,7 +54,7 @@ desktop = [
   "tauri/x11",
   "tauri/dbus",
 ]
-desktop-tests = ["dep:tauri", "dep:tauri-build", "tauri/test"]
+desktop-tests = ["dep:draftyak-transport", "dep:tauri", "dep:tauri-build", "dep:tokio", "tauri/test"]
 
 [dependencies]
 draftyak-native-profile-resource = { path = "../../../crates/draftyak-native-profile-resource" }

@@ -96,6 +96,16 @@ pub enum HubStanding {
     Unavailable(TrustError),
 }
 
+/// What the trusted hub last said about this device.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeviceReport {
+    /// The owner has to confirm this device, for the first time or again.
+    Unconfirmed,
+    Confirmed,
+    /// The hub no longer knows this device as pairing recorded it, or proves another key.
+    Changed,
+}
+
 pub(crate) enum Trusted {
     Hub(Arc<PairedHub>),
     Nobody,
@@ -128,6 +138,10 @@ pub(crate) struct Shared {
     /// Counts the ends of trust. Every admitted use holds a receiver, so the channel is closed
     /// exactly while there is none.
     ended: watch::Sender<u64>,
+    /// Belongs to the trusted hub and ends with the trust in it.
+    report: Mutex<Option<DeviceReport>>,
+    /// Counts the changes of `trusted` and `report`. Unlike `ended`, anyone may wait on it.
+    changed: watch::Sender<u64>,
     /// Store changes run one at a time and to their end.
     turns: Arc<Turns<()>>,
 }
@@ -135,6 +149,9 @@ pub(crate) struct Shared {
 impl Shared {
     fn trusted(&self) -> MutexGuard<'_, Trusted> {
         self.trusted.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    fn report(&self) -> MutexGuard<'_, Option<DeviceReport>> {
+        self.report.lock().unwrap_or_else(PoisonError::into_inner)
     }
     /// Shows `next` to later uses, and ends the earlier ones unless it is the same hub key.
     pub(crate) fn publish(&self, next: Trusted) {
@@ -144,8 +161,10 @@ impl Shared {
                 && old.identity().transport_spki_hash() == new.identity().transport_spki_hash());
         *trusted = next;
         if !same_key {
+            *self.report() = None;
             self.ended.send_modify(|ends| *ends += 1);
         }
+        self.changed.send_modify(|changes| *changes += 1);
     }
     fn publish_stored(&self) -> Result<(), TrustError> {
         let (next, result) = match self.store.paired_hub() {
@@ -199,6 +218,8 @@ impl HubTrust {
             store,
             trusted: Mutex::new(Trusted::Unknown(StoreError::Unavailable)),
             ended: watch::Sender::new(0),
+            report: Mutex::new(None),
+            changed: watch::Sender::new(0),
             turns: Arc::default(),
         }));
         let _ = trust.reload().await;
@@ -219,6 +240,27 @@ impl HubTrust {
             Err(TrustError::NotPaired) => HubStanding::Unpaired,
             Err(error) => HubStanding::Unavailable(error),
         }
+    }
+
+    /// What the paired hub last said about this device, or `None` while it hasn't been asked.
+    pub fn device(&self) -> Option<DeviceReport> {
+        *self.0.report()
+    }
+
+    /// Wakes its owner after each change of [`Self::standing`] and [`Self::device`].
+    pub fn changes(&self) -> watch::Receiver<u64> {
+        self.0.changed.subscribe()
+    }
+
+    /// Keeps what a hub said to the use that was admitted `at` this count, unless the trust in that
+    /// hub ended since.
+    pub(crate) fn learn(&self, at: u64, report: DeviceReport) {
+        let trusted = self.0.trusted();
+        if *self.0.ended.borrow() != at || self.0.report().replace(report) == Some(report) {
+            return;
+        }
+        drop(trusted);
+        self.0.changed.send_modify(|changes| *changes += 1);
     }
 
     /// Makes this device's keys for one pairing attempt with the hub that `hub_pin` names, after
@@ -354,6 +396,10 @@ pub(crate) struct Admission {
 impl Admission {
     pub(crate) fn hub(&self) -> &PairedHub {
         &self.hub
+    }
+    /// For [`HubTrust::learn`].
+    pub(crate) fn at(&self) -> u64 {
+        self.at
     }
     /// Runs `work` only while its hub stays trusted. After that, `work` is dropped and its
     /// result, if any, is not returned.
