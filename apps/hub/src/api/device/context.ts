@@ -481,8 +481,10 @@ async function openContext(
 				nativeDeviceAuthority(session).recovery.resume();
 				owner.outbox = createNativeOutboxReadContext(session, startup.masterKey, owner.runtime);
 				owner.api = createNativeApiRouter(session);
+				const mode = startup.config.runtimeMode;
 				owner.admin = createPendingAdminService(session, startup.masterKey, {
 					pairConfirmSas: nativePairingSas(session),
+					...(mode === undefined ? {} : { mode }),
 				});
 				if (startup.secret && !session.devices.currentState().bootstrapDone) {
 					owner.sidecar = new DevicePairingAuthority(

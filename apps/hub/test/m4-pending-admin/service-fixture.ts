@@ -5,6 +5,7 @@ import type {
 	PendingAdminService,
 } from "../../src/identity/pending-admin/service.ts";
 import type { TimerClock } from "../../src/kernel/clock.ts";
+import type { HubComposition } from "../../src/kernel/composition.ts";
 import type { MasterKey } from "../../src/kernel/master-key.ts";
 import type { HubSession } from "../../src/lifecycle/session.ts";
 import type {
@@ -66,6 +67,7 @@ export interface ServiceFixture {
 
 export async function serviceFixture(
 	configure: (files: SessionFixture) => void = () => {},
+	composed?: (files: SessionFixture) => HubComposition,
 ): Promise<ServiceFixture> {
 	const files = sessionFixture("draftyak-pending-admin-");
 	const services: PendingAdminService[] = [];
@@ -80,8 +82,12 @@ export async function serviceFixture(
 	};
 	try {
 		configure(files);
+		const composition = composed?.(files);
 		const key = files.key();
-		const session = await files.open({ masterKey: key });
+		const session = await files.open({
+			masterKey: key,
+			...(composition === undefined ? {} : { composition }),
+		});
 		releases.push(() => session.close());
 		const transport = await sessionTransport(session, key, files.folder);
 		releases.push(() => closeSessionTransport(transport));

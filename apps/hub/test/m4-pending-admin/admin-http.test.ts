@@ -1,4 +1,6 @@
 import { once } from "node:events";
+import { copyFileSync, existsSync } from "node:fs";
+import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
 	type Challenge,
@@ -16,6 +18,7 @@ import { canonicalize } from "@draftyak/protocol/jcs";
 import { pairingEkm, pairingSas } from "@draftyak/protocol/pairing";
 import { afterEach, expect, it } from "vitest";
 import type { NativeDeviceContext } from "../../src/api/device/context.ts";
+import type { HubComposition } from "../../src/kernel/composition.ts";
 import type { TestDevice } from "../authz/native-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { SessionFixture } from "../lifecycle/session-helpers.ts";
@@ -35,6 +38,7 @@ const { pairingExchange } = await import("../identity/original-session-admin-fix
 const { nativeBinding, sessionFixture } = await import("../lifecycle/session-helpers.ts");
 const { openFakeDevice } = await import("../support/fake-device/client.ts");
 const { envelope, misSigned, SAS } = await import("./fixture.ts");
+const { finished, KIND, madeUpModule } = await import("./module-fixture.ts");
 const { native, serviceFixture } = await import("./service-fixture.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
 
@@ -49,18 +53,28 @@ async function setup(): Promise<ServiceFixture> {
 	fixtures.push(f);
 	return f;
 }
-/** The product's own device API over a data folder. */
-async function start(files: SessionFixture): Promise<NativeDeviceContext> {
+/** The product's own device API over a data folder, with an optional module's composition. */
+async function start(
+	files: Pick<SessionFixture, "folder" | "key">,
+	composition?: HubComposition,
+): Promise<NativeDeviceContext> {
+	const startup = { folder: files.folder, nativeBinding, masterKey: files.key() };
 	const hub = await openNativeDeviceApi(
-		{ folder: files.folder, nativeBinding, masterKey: files.key() },
-		Object.freeze({ testUpstreams: false }),
+		composition ? { ...startup, composition } : startup,
+		Object.freeze({
+			testUpstreams: false,
+			...(composition ? { runtimeMode: "sidecar" as const } : {}),
+		}),
 	);
 	hubs.push(hub);
 	return hub;
 }
-async function serve(f: ServiceFixture): Promise<NativeDeviceContext> {
+async function serve(
+	f: ServiceFixture,
+	composition?: HubComposition,
+): Promise<NativeDeviceContext> {
 	await f.retire();
-	return start(f.files);
+	return start(f.files, composition);
 }
 const routeOf = (route: string) => {
 	const found = DEVICE_API_ROUTES.find(({ id }) => id === route);
@@ -414,4 +428,54 @@ it("keeps no pending operation or challenge across a restart", async () => {
 		"cut off": [untouched, approved],
 	};
 	expect(possible[answered]).toContainEqual(await stored(f, account, id));
+});
+
+/** A review of the made-up module's operation and the owner's signed answer to it. */
+async function reviewed(hub: NativeDeviceContext, device: TestDevice, account: string) {
+	const asked = { kind: KIND, ids: [account] };
+	const { id } = await answer<{ id: string }>(
+		"new-operation",
+		post(hub, device, "new-operation", asked),
+	);
+	const shown = await answer<OperationReview>("operation-review", review(hub, device, id));
+	const wanted = { kind: "admin.v1", id } as const;
+	const issued = await answer<Challenge>("challenge", post(hub, device, "challenge", wanted));
+	const facts = { hub: hub.endpoint.hid, device: native.idOf(device) };
+	expect(checkChallenge(issued, shown, wanted, facts)).toBe(true);
+	return { id, shown, wanted, signed: envelope(issued, device) };
+}
+
+it("runs no approved operation after a restart", async () => {
+	const f = await setup();
+	let image = "";
+	const { composition, ops } = madeUpModule(f.files, {
+		run() {
+			// What a hub that stops right here, before the operation does anything, leaves on the disk.
+			image = f.files.scratch();
+			for (const name of ["draftyak.db", "draftyak.db-wal"])
+				if (existsSync(path.join(f.files.folder, name)))
+					copyFileSync(path.join(f.files.folder, name), path.join(image, name));
+			return finished();
+		},
+	});
+	const hub = await serve(f, composition);
+	const { id, wanted, signed } = await reviewed(hub, f.device, newId());
+	await answer("admin", post(hub, f.device, "admin", signed));
+	expect(ops).toHaveLength(1);
+	await hub.close();
+
+	const files = { folder: image, key: () => f.files.key() };
+	const after = madeUpModule(f.files);
+	const next = await start(files, after.composition);
+	await refused(review(next, f.device, id), 409, "STALE");
+	await refused(post(next, f.device, "challenge", wanted), 409, "STALE");
+	await refused(post(next, f.device, "admin", signed), 409, "CHALLENGE_INVALID");
+	await next.close();
+	expect([after.ops, after.asked]).toEqual([[], []]);
+	const { composition: last } = madeUpModule(f.files);
+	const session = await f.files.open({ folder: image, composition: last });
+	const log = session.store.read((db) => session.audit.exportVerifiedJsonl(db).jsonl);
+	expect(log.split("\n").filter((line) => line.includes(id))).toEqual([
+		expect.stringContaining("admin.account.disconnect.approved"),
+	]);
 });
