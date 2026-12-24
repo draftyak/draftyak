@@ -34,7 +34,8 @@ type HubNamespace =
 	| "backupchallenges"
 	| "ownersettings"
 	| "replysources"
-	| "contacts";
+	| "contacts"
+	| "draftruns";
 type ContentNamespace = "content" | "rawcontent" | "chatcontent";
 
 /** The hub's own state, which every backup holds; callers cannot substitute migration folders. */
@@ -61,6 +62,7 @@ export const HUB_NAMESPACES: Readonly<Record<HubNamespace, string>> = Object.fre
 	ownersettings: bundled("api/migrations"),
 	replysources: bundled("drafts/reply-source-migrations"),
 	contacts: bundled("contacts/migrations"),
+	draftruns: bundled("ai/run-migrations"),
 });
 
 /** Synced mail and chat. No backup holds these tables: a restored hub fetches their rows again. */
@@ -109,6 +111,7 @@ const HUB_SCHEMAS: SchemaFiles = Object.freeze([
 	["ownersettings", "0001_owner_settings.sql"],
 	["replysources", "0001_reply_source.sql"],
 	["contacts", "0001_known_contacts.sql"],
+	["draftruns", "0001_native_draft_runs.sql"],
 ] as const);
 const CONTENT_SCHEMAS: SchemaFiles = Object.freeze([
 	["content", "0001_content.sql"],

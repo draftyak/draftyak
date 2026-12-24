@@ -1,0 +1,25 @@
+import type { DraftRunFailure } from "./runs.ts";
+
+export type DraftingCode =
+	| "DRAFT_UNAVAILABLE"
+	| "DRAFT_BUSY"
+	| "DRAFT_CHANGED"
+	| "DRAFT_CANCELLED"
+	| "THREAD_INCOMPLETE";
+
+/** Fixed codes only. A run that ended without a draft also names its reason. */
+export class DraftingError extends Error {
+	readonly code: DraftingCode;
+	readonly reason: DraftRunFailure | null;
+	constructor(code: DraftingCode = "DRAFT_UNAVAILABLE", reason: DraftRunFailure | null = null) {
+		super(code);
+		this.name = "DraftingError";
+		this.code = code;
+		this.reason = reason;
+	}
+}
+
+/** Keeps a fixed refusal and hides every other error. */
+export function draftingError(error: unknown): DraftingError {
+	return error instanceof DraftingError ? error : new DraftingError();
+}

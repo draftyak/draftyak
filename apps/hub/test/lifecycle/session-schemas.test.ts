@@ -61,6 +61,7 @@ const EXPECTED = [
 	["ownersettings", ["0001_owner_settings"]],
 	["replysources", ["0001_reply_source"]],
 	["contacts", ["0001_known_contacts"]],
+	["draftruns", ["0001_native_draft_runs"]],
 	[
 		"content",
 		[
@@ -107,6 +108,7 @@ const DOMAIN_TABLES = [
 	"credentials",
 	"device_authority",
 	"devices",
+	"draft_runs",
 	"event_meta",
 	"events",
 	"hub_meta",
@@ -150,6 +152,7 @@ const UNUSABLE = [
 	["audit", "0001_chain.sql", "empty"],
 	["outbox", "0001_proposals.sql", "missing"],
 	["contacts", "0001_known_contacts.sql", "missing"],
+	["draftruns", "0001_native_draft_runs.sql", "missing"],
 	["content", "0005_parsed_search.sql", "missing"],
 	["rawcontent", "0002_account_purge.sql", "denied"],
 	["chatcontent", "0001_chat.sql", "empty"],
@@ -197,6 +200,7 @@ function expectSchemas(store: HubStore): void {
 		for (const table of [
 			"credentials",
 			"devices",
+			"draft_runs",
 			"native_drafts",
 			"native_draft_revisions",
 			"native_draft_locks",
