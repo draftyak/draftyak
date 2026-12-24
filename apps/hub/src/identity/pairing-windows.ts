@@ -100,6 +100,7 @@ interface Runtime {
 	assertGrant: Authorizer["assertCurrentGrant"];
 	state: DeviceRegistry["state"];
 	facts: DeviceRegistry["facts"];
+	waiting: DeviceRegistry["waiting"];
 	assertStore: DeviceRegistry["assertStore"];
 	assertIdentity: DeviceRegistry["assertIdentity"];
 	record: DeviceRegistry["recordCandidate"];
@@ -128,6 +129,7 @@ async function loadRuntime(): Promise<Runtime> {
 		assertGrant: hub.Authorizer.prototype.assertCurrentGrant,
 		state: hub.DeviceRegistry.prototype.state,
 		facts: hub.DeviceRegistry.prototype.facts,
+		waiting: hub.DeviceRegistry.prototype.waiting,
 		assertStore: hub.DeviceRegistry.prototype.assertStore,
 		assertIdentity: hub.DeviceRegistry.prototype.assertIdentity,
 		record: hub.DeviceRegistry.prototype.recordCandidate,
@@ -630,7 +632,8 @@ class PairingWindows {
 				claimant = false;
 				const nh = randomBytes(16),
 					answer = Object.freeze({
-						deviceId: b.runtime.newId(),
+						deviceId:
+							b.runtime.waiting.call(b.devices, tx, spki, claim.signingKey) ?? b.runtime.newId(),
 						epoch: frame.principal.epoch,
 						nh: nh.toString("base64url"),
 					});
@@ -707,6 +710,8 @@ class PairingWindows {
 				});
 				return recorded;
 			});
+			// A device that paired again has a new code; its earlier one no longer counts.
+			this.#receipts.delete(candidate.deviceId);
 			this.#read((db) => {
 				const b = this.#current(db, frame, peer),
 					stored = b.runtime.facts.call(b.devices, db, candidate.deviceId);

@@ -2,6 +2,7 @@ import type { NativePairingWindows } from "../../src/identity/pairing-windows.ts
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { OriginalSessionAdminFixture } from "../identity/original-session-admin-fixture.ts";
 import type { FakeDeviceConnection } from "../support/fake-device/harness.ts";
+import type { FakeDeviceIdentity } from "../support/fake-device/index.ts";
 
 requireLoopbackNetworkGuard();
 const [
@@ -30,14 +31,15 @@ export interface PairingBytes {
 }
 export interface PairingDevice extends FakeDeviceConnection {
 	/** Fresh claim and reveal bytes for a code, bound to this device's own connection. */
-	pair(pairingCode: string): PairingBytes;
+	pair(pairingCode: string, name?: string): PairingBytes;
 }
 export interface PairingHub {
 	readonly fixture: OriginalSessionAdminFixture;
 	readonly windows: NativePairingWindows;
 	/** Opens a window as the confirmed owner and returns its pairing code. */
 	open(pin?: string): Promise<string>;
-	connect(): Promise<PairingDevice>;
+	/** A new device, or the one with this identity again. */
+	connect(identity?: FakeDeviceIdentity): Promise<PairingDevice>;
 	/** Devices recorded through an opened window. */
 	recorded(): number;
 }
@@ -52,10 +54,13 @@ export async function pairingHub(): Promise<PairingHub> {
 		async open(pin = PIN) {
 			return (await windows.open(fixture.owner.device.peer, { role: "device", pin })).pairingCode;
 		},
-		async connect() {
-			const connection = await connectFakeDevice(fixture.native);
+		async connect(identity) {
+			const connection = await connectFakeDevice(fixture.native, identity);
 			fixture.clients.push(connection.client);
-			return { ...connection, pair: (code) => pairingExchange(connection.client, code) };
+			return {
+				...connection,
+				pair: (code, name) => pairingExchange(connection.client, code, name),
+			};
 		},
 		recorded: () =>
 			fixture.originalSession.store.read(
