@@ -12,7 +12,9 @@ export interface TempRepo {
 }
 
 // A throwaway repository for tests, isolated from the user's git config (signing, hooks, eol) and
-// without background maintenance, which writes into .git while a test reads or removes it.
+// without background maintenance, which writes into .git while a test reads or removes it. Its own
+// config names empty excludes and attributes files: git reads its default global ones (git/ignore
+// and git/attributes under XDG_CONFIG_HOME, or ~/.config) whatever GIT_CONFIG_GLOBAL names.
 export function tempRepo(): TempRepo {
 	const root = mkdtempSync(path.join(tmpdir(), "draftyak-ci-checks-"));
 	const dir = path.join(root, "repo");
@@ -33,6 +35,13 @@ export function tempRepo(): TempRepo {
 		return result.stdout.trim();
 	};
 	run(["init", "-q", "-b", "main"]);
+	for (const [key, name] of [
+		["core.excludesFile", "excludes"],
+		["core.attributesFile", "attributes"],
+	] as const) {
+		writeFileSync(path.join(root, name), "");
+		run(["config", key, path.join(root, name)]);
+	}
 	return {
 		dir,
 		git: (...args) => run(args),

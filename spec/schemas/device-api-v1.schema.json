@@ -277,6 +277,12 @@
       "$ref": "#/$defs/draftyak.device-api.AdminPluginUpgradeSubject"
     },
     {
+      "$ref": "#/$defs/draftyak.device-api.AdminAiConnectSubject"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.AdminAiDisconnectSubject"
+    },
+    {
       "$ref": "#/$defs/draftyak.device-api.ChallengeRequest"
     },
     {
@@ -465,9 +471,7 @@
                 "access.advertised-addresses-set",
                 "security.pin-change",
                 "security.key-rotate",
-                "data.export",
-                "ai.credential-connect",
-                "ai.credential-disconnect"
+                "data.export"
               ]
             },
             "ids": {
@@ -528,7 +532,9 @@
                 "account.connect",
                 "account.disconnect",
                 "account.mode-full",
-                "security.device-capabilities"
+                "security.device-capabilities",
+                "ai.credential-connect",
+                "ai.credential-disconnect"
               ]
             },
             "ids": {
@@ -2410,6 +2416,98 @@
             "remainingMs"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "kind": {
+              "type": "string",
+              "const": "ai.credential-connect"
+            },
+            "digest": {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64,
+              "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+              "description": "A SHA-256 digest as 64 lower-case hex characters."
+            },
+            "subject": {
+              "$ref": "#/$defs/draftyak.device-api.AdminAiConnectSubject"
+            },
+            "expiresAt": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "An instant as UTC milliseconds since the epoch, a safe integer."
+            },
+            "remainingMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 120000
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "digest",
+            "subject",
+            "expiresAt",
+            "remainingMs"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "kind": {
+              "type": "string",
+              "const": "ai.credential-disconnect"
+            },
+            "digest": {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64,
+              "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+              "description": "A SHA-256 digest as 64 lower-case hex characters."
+            },
+            "subject": {
+              "$ref": "#/$defs/draftyak.device-api.AdminAiDisconnectSubject"
+            },
+            "expiresAt": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "An instant as UTC milliseconds since the epoch, a safe integer."
+            },
+            "remainingMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 120000
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "digest",
+            "subject",
+            "expiresAt",
+            "remainingMs"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -3251,6 +3349,82 @@
       ],
       "additionalProperties": false,
       "description": "A data.backup operation: Back up now's encrypted hub backup. Its save location is chosen natively and isn't part of the record."
+    },
+    "draftyak.device-api.AdminAiConnectSubject": {
+      "type": "object",
+      "properties": {
+        "instance": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "name": {
+          "$ref": "#/$defs/draftyak.pairing.DisplayName"
+        },
+        "flow": {
+          "type": "string",
+          "enum": [
+            "hub",
+            "transfer"
+          ]
+        },
+        "enablePlan": {
+          "type": "boolean"
+        },
+        "account": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/draftyak.entities.EmailAddress"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "instance",
+        "name",
+        "flow",
+        "enablePlan",
+        "account"
+      ],
+      "additionalProperties": false,
+      "description": "The AI instance an ai.credential-connect operation signs in, the name the hub shows for it, where the sign-in runs (hub: in a browser on the hub's machine; transfer: on this desktop, which hands the credential to the hub), whether it turns plan usage on, and the address of the account the hub knows for it, or null on a first sign-in or when it knows none. It holds no host, credential, PIN or code."
+    },
+    "draftyak.device-api.AdminAiDisconnectSubject": {
+      "type": "object",
+      "properties": {
+        "instance": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "name": {
+          "$ref": "#/$defs/draftyak.pairing.DisplayName"
+        },
+        "account": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/draftyak.entities.EmailAddress"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "instance",
+        "name",
+        "account"
+      ],
+      "additionalProperties": false,
+      "description": "The AI instance an ai.credential-disconnect operation signs out, the name the hub shows for it, and the address of the account the hub knows for it, or null when it knows none. It holds no host, credential, PIN or code."
     },
     "draftyak.device-api.ChallengeRequest": {
       "oneOf": [
