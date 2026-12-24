@@ -108,6 +108,12 @@ export {
 export type { AutomaticRefusal, DraftFailure } from "./features/ai-drafting/drafting-text.ts";
 export { type AiModeSlots, addAiMode } from "./features/ai-modes.ts";
 export {
+	type AiCredentialOperation,
+	type AiModuleHost,
+	type AiModuleLoader,
+	startAiModule,
+} from "./features/ai-module.ts";
+export {
 	type AiRoutingIntents,
 	AiRoutingScreen,
 	type AiRoutingScreenProps,

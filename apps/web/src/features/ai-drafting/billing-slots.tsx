@@ -13,7 +13,7 @@ export interface BillingSlot {
 	/** The billing mode of an AI instance, as the hub names it. */
 	readonly mode: string;
 	/** What the owner reads for the mode. */
-	readonly label: string;
+	readonly label: ReactNode;
 	/** Gets the AI instance id only and reads any other state of that instance itself. */
 	readonly component: (props: BillingSlotProps) => ReactNode;
 	/** What the owner can do about a failed draft of this mode, shown below the failure. */
