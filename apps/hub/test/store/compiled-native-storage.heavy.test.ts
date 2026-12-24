@@ -47,6 +47,10 @@ const assets = [
 		"credentials/migrations/0002_sealed_credentials.sql",
 		"credentials/migrations/0002_sealed_credentials.sql",
 	],
+	[
+		"credentials/migrations/0003_open_credential_kinds.sql",
+		"credentials/migrations/0003_open_credential_kinds.sql",
+	],
 	["outbox/migrations/0001_send_attempts.sql", "outbox/migrations/0001_send_attempts.sql"],
 	["outbox/migrations/0002_gmail_receipts.sql", "outbox/migrations/0002_gmail_receipts.sql"],
 	["accounts/migrations/0001_accounts.sql", "accounts/migrations/0001_accounts.sql"],
@@ -225,7 +229,7 @@ function compiled(mode: "healthy" | "missing-asset" | "invalid-sql" | "refused-s
 			path.join(import.meta.dirname, "fixtures/compiled-native-storage.mjs"),
 			path.join(stage, "fixture.mjs"),
 		);
-		expect(assets).toHaveLength(22);
+		expect(assets).toHaveLength(23);
 		for (const [source, built] of assets) {
 			const file = path.join(hub, "dist", built);
 			const original = path.join(hub, "src", source);
