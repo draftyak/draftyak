@@ -1,0 +1,29 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/hub/src/artifacts/**",
+        "$TURBO_ROOT$/apps/hub/src/kernel/integrity.ts",
+        "$TURBO_ROOT$/apps/hub/src/plugins/installer/policy.ts"
+      ]
+    },
+    "typecheck": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/hub/src/artifacts/**",
+        "$TURBO_ROOT$/apps/hub/src/kernel/integrity.ts",
+        "$TURBO_ROOT$/apps/hub/src/plugins/installer/policy.ts"
+      ]
+    },
+    "test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/hub/src/artifacts/**",
+        "$TURBO_ROOT$/apps/hub/src/kernel/integrity.ts",
+        "$TURBO_ROOT$/apps/hub/src/plugins/installer/policy.ts"
+      ]
+    }
+  }
+}

@@ -5,7 +5,8 @@ import { packageEntry, refuse } from "./paths.ts";
 const keyType = Object.getOwnPropertyDescriptor(KeyObject.prototype, "type")?.get;
 const keyEquals = KeyObject.prototype.equals;
 
-function publicKeyDer(key: KeyObject): string {
+/** The canonical SPKI bytes, in base64, of a genuine Ed25519 public key. */
+export function publicKeyDer(key: KeyObject): string {
 	try {
 		if (
 			types.isProxy(key) ||

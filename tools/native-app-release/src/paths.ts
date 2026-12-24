@@ -18,6 +18,7 @@ export function refuse(code: NativeAppReleaseCode): never {
 
 export const MANIFEST_FILE = "release.manifest.json";
 export const SIGNATURE_FILE = "release.signature";
+export const INVENTORY_FILE = "inventory.json";
 
 export function releasePath(raw: unknown): string {
 	try {
