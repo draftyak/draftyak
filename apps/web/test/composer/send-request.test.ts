@@ -110,6 +110,9 @@ const WAITING = waiting("If you chose a time for it, the desktop app shows that 
 const WAITING_NOW = waiting("It goes out after your approval.");
 const WAITING_AT = waiting(`It's planned for ${TIME}.`);
 const REJECTED = "Revision 2 wasn't sent, because the request was rejected.";
+const EARLIER = "An earlier send of this reply may have gone out.";
+const TWICE =
+	"Look among your sent messages before you ask again, so that it doesn't go out twice.";
 const inPanel = (): readonly HTMLElement[] => within(panel()).queryAllByRole("button");
 const LOST = /^The hub didn't answer, so it isn't clear whether it took your request\./;
 
@@ -447,6 +450,29 @@ describe("a request without an answer", () => {
 	});
 });
 
+describe("a request after a send that the page still followed", () => {
+	it.each([
+		["lost", (h: Harness) => h.waiting("send").fail(), LOST],
+		[
+			"refused",
+			(h: Harness) => h.waiting("send").answer({ kind: "refused", reason: "UNAVAILABLE" }),
+			/^The hub couldn't prepare this send/,
+		],
+	] as const)("isn't settled by that send's end when it is %s", async (_name, end, words) => {
+		const h = await shown({ current: current(2), items: [waits()] });
+		write("My text");
+		press(button("Save draft"));
+		await act(() => h.waiting("save").answer({ outcome: "saved", current: current(3, "My text") }));
+		press(now());
+		await act(() => end(h));
+		event(h);
+		const items = [proposal(70, "SUPERSEDED", { rev: 2 })];
+		await answered(h, { current: current(3, "My text"), items });
+		expect(problem()).toMatch(words);
+		expect(news()).toBe("");
+	});
+});
+
 describe("a conflict", () => {
 	it("shows the newer revision and asks for that one only on another press", async () => {
 		const h = await shown();
@@ -731,15 +757,13 @@ describe("a send that waits", () => {
 describe("a send that is over", () => {
 	const because = (reason: string): string => `Revision 2 wasn't sent, because ${reason}.`;
 	const again = " To send it, ask again and approve it again.";
-	const TWICE =
-		"Look among your sent messages before you ask again, so that it doesn't go out twice.";
 	const voided = (stateReason: string) => ({ stateReason });
 	const ends = [
 		["REJECTED", {}, REJECTED],
 		["EXPIRED", {}, because("it wasn't approved in time")],
 		["CANCELLED", {}, because("the send was cancelled")],
 		["FAILED", {}, because("sending it failed")],
-		["SUPERSEDED", {}, because("the reply was changed later")],
+		["SUPERSEDED", {}, "Another request took the place of the one for revision 2."],
 		["SENT", {}, "Revision 2 was sent."],
 		[
 			"NEEDS_REAPPROVAL",
@@ -771,13 +795,65 @@ describe("a send that is over", () => {
 		await answered(h, over);
 		expect(news()).toBe(words);
 		press(now());
-		expect(news()).toBe("Asking the hub. Nothing has been sent.");
+		const sure = !/ was sent\.$|may have/.test(words);
+		expect(news()).toBe(`Asking the hub.${sure ? " Nothing has been sent." : ""}`);
 		await reply(h, { kind: "refused", reason: "UNAVAILABLE" });
 		event(h);
 		await answered(h, over);
 		expect(news()).toBe("");
 		expect(problem()).toMatch(/^The hub couldn't prepare this send/);
 	});
+
+	it.each([
+		["REJECTED", {}, REJECTED],
+		[
+			"NEEDS_REAPPROVAL",
+			voided("not_found"),
+			`The hub couldn't confirm whether revision 2 was sent, so it may have gone out. ${TWICE}`,
+		],
+	] as const)(
+		"is told about the request that took its place, for %s %j",
+		async (state, overrides, words) => {
+			const h = await shown({ current: current(2), items: [waits()] });
+			event(h);
+			const items = [
+				proposal(71, state, { rev: 2, ...overrides }),
+				proposal(70, "SUPERSEDED", { rev: 2 }),
+				proposal(60, "CANCELLED", { rev: 2 }),
+			];
+			await answered(h, { current: current(2), items });
+			expect(news()).toBe(words);
+			expect(off(now())).toBe(false);
+		},
+	);
+
+	it.each([
+		["not_found", 2],
+		["restored", 1],
+	] as const)(
+		"never denies an earlier send that may have gone out, for %s of revision %i",
+		async (stateReason, rev) => {
+			const earlier = proposal(60, "NEEDS_REAPPROVAL", { rev, stateReason });
+			// The page has just been loaded, so it has followed none of them.
+			const h = await shown({ current: current(2), items: [earlier] });
+			expect(news()).toBe(`${EARLIER} ${TWICE}`);
+			press(now());
+			expect(news()).toBe("Asking the hub.");
+			await reply(h, { kind: "waiting", item: waits() });
+			expect(news()).toBe(
+				WAITING_NOW.replace(
+					"Nothing has been sent.",
+					`${EARLIER} Look among your sent messages before you approve this one.`,
+				),
+			);
+			event(h);
+			const over = proposal(70, "REJECTED", { rev: 2 });
+			await answered(h, { current: current(2), items: [over, earlier] });
+			expect(news()).toBe(
+				`Revision 2 wasn't sent this time, because the request was rejected. ${EARLIER} ${TWICE}`,
+			);
+		},
+	);
 
 	it.each(StateReason.options)(
 		"says that it wasn't sent only when that is sure, for %s",
