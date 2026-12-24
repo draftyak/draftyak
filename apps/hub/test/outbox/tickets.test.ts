@@ -382,6 +382,66 @@ describe("native encrypted send-ticket transaction kernel", () => {
 			expect(f.ledger.getAttempt(input.outboxId)?.state).toBe("NEEDS_REAPPROVAL");
 		},
 	);
+	it("lets a step join the write that stores the outcome, after the attempt has reached it", async () => {
+		const f = await fixture(),
+			input = f.make(),
+			ticket = f.insert(input),
+			seen: unknown[] = [],
+			redemption = f.ledger.redeem(f.request(ticket, input), (tx) => {
+				seen.push(f.storage.find(tx, "ticket_id", ticket.id)?.state);
+				tx.run("INSERT INTO ticket_parent(id) VALUES(1)");
+			}),
+			{ dispatch } = f.ledger.beginDispatch(redemption);
+		expect(seen).toEqual([]);
+		expect(f.ledger.recordOutcome(dispatch, "FAILED").state).toBe("FAILED");
+		expect(seen).toEqual(["FAILED"]);
+		expect(f.store.read((db) => db.all("SELECT id FROM ticket_parent"))).toEqual([{ id: 1 }]);
+	});
+	it.each<[string, (tx: SqlTransaction) => void]>([
+		[
+			"throws",
+			() => {
+				throw new Error("DYTEST-step");
+			},
+		],
+		["breaks the commit", (tx) => void tx.run("INSERT INTO ticket_child(id) VALUES(99)")],
+		["is asynchronous", () => Promise.reject(new Error("DYTEST-step"))],
+	])("stores the outcome alone when the step that joins its write %s", async (_, step) => {
+		const f = await fixture(),
+			input = f.make(),
+			ticket = f.insert(input),
+			redemption = f.ledger.redeem(f.request(ticket, input), (tx) => {
+				tx.run("INSERT INTO ticket_parent(id) VALUES(1)");
+				return step(tx);
+			}),
+			{ dispatch } = f.ledger.beginDispatch(redemption);
+		expect(f.ledger.recordOutcome(dispatch, "UNKNOWN").state).toBe("UNKNOWN");
+		expect(f.ledger.getAttempt(input.outboxId)?.state).toBe("UNKNOWN");
+		expect(f.store.read((db) => db.all("SELECT id FROM ticket_parent"))).toEqual([]);
+		expect(
+			f.store.read((db) => db.all("SELECT action FROM audit_events WHERE action='send.unknown'")),
+		).toHaveLength(1);
+		f.store.read((db) => f.audit.verify(db));
+		expect(() => f.ledger.recordOutcome(dispatch, "SENT")).toThrow("Send ticket unavailable");
+	});
+	it("runs no step for a refused ticket", async () => {
+		const f = await fixture(),
+			step = () => {
+				throw new Error("DYTEST-step");
+			},
+			changed = f.make(),
+			rotated = f.make(),
+			changedTicket = f.insert(changed),
+			rotatedTicket = f.insert(rotated);
+		expect(() =>
+			f.ledger.redeem({ ...f.request(changedTicket, changed), instanceId: newId() }, step),
+		).toThrowError(expect.objectContaining({ reason: "TICKET_INSTANCE_MISMATCH" }));
+		const redemption = f.ledger.redeem(f.request(rotatedTicket, rotated), step);
+		f.time.mono += 60_001;
+		expect(() => f.ledger.beginDispatch(redemption)).toThrow("Send ticket unavailable");
+		for (const { outboxId } of [changed, rotated])
+			expect(f.ledger.getAttempt(outboxId)?.state).toBe("NEEDS_REAPPROVAL");
+	});
 	it("enforces both the wall-clock window and monotonic ticket lifetime", async () => {
 		const f = await fixture(),
 			input = f.make(),

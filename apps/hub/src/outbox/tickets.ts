@@ -61,6 +61,7 @@ interface Lease {
 		readonly generation: number;
 		readonly binding: CredentialBinding;
 	};
+	readonly within: ((tx: SqlTransaction) => void) | undefined;
 }
 interface Coordinator {
 	readonly redemptions: WeakMap<SendRedemption, Lease>;
@@ -224,7 +225,7 @@ export class SendTicketLedger {
 			throw unavailable();
 		}
 	}
-	#lease(row: StoredAttempt): Lease {
+	#lease(row: StoredAttempt, within: Lease["within"]): Lease {
 		const payload = this.#storage.payload(row),
 			now = this.#storage.now();
 		if (now < payload.issuedAt || now > payload.ticket.exp) throw unavailable();
@@ -239,6 +240,7 @@ export class SendTicketLedger {
 				generation: payload.credentialGeneration,
 				binding: credentialOwner(payload),
 			},
+			within,
 		};
 	}
 	#current(tx: SqlTransaction, row: StoredAttempt, lease?: Lease): void {
@@ -257,7 +259,8 @@ export class SendTicketLedger {
 			throw unavailable();
 		this.#storage.assertCredential(tx, payload);
 	}
-	redeem(input: TicketedRequest): SendRedemption {
+	/** `within` joins the write that stores what the request did. No refusal reaches it. */
+	redeem(input: TicketedRequest, within?: (tx: SqlTransaction) => void): SendRedemption {
 		const captured = presented(input);
 		let reason: TicketMismatch | "SEND_STATE_CHANGED" | undefined,
 			accepted: StoredAttempt | undefined;
@@ -290,7 +293,7 @@ export class SendTicketLedger {
 			});
 			if (reason) throw new SendTicketRefusal(reason);
 			if (!accepted) throw unavailable();
-			const lease = this.#lease(accepted),
+			const lease = this.#lease(accepted, within),
 				handle = Object.freeze(Object.create(null)) as SendRedemption;
 			this.#coordinator.redemptions.set(handle, lease);
 			return handle;
@@ -397,6 +400,25 @@ export class SendTicketLedger {
 			throw unavailable();
 		}
 	}
+	/** What a request did stays recorded even if the step that joins its write refuses. */
+	#store<T>(lease: Lease, work: (tx: SqlTransaction) => T): T {
+		const { within } = lease;
+		if (within) {
+			let stored: T | undefined;
+			try {
+				receiptApply(receiptStorage.write, this.#storage, [
+					(tx: SqlTransaction) => {
+						stored = work(tx);
+						return within(tx);
+					},
+				]);
+				return stored as T;
+			} catch {
+				/* That write rolled back as a whole; the outcome is stored on its own. */
+			}
+		}
+		return receiptApply(receiptStorage.write, this.#storage, [work]);
+	}
 	/** Called only by the native executor holding the IO handle, after its real observation. */
 	recordOutcome(dispatch: SendDispatch, outcome: "SENT" | "FAILED" | "UNKNOWN"): SendAttempt {
 		const lease = this.#coordinator.dispatches.get(dispatch);
@@ -408,7 +430,7 @@ export class SendTicketLedger {
 		)
 			throw unavailable();
 		try {
-			return this.#storage.write((tx) => {
+			return this.#store(lease, (tx) => {
 				const row = this.#storage.find(tx, "id", lease.id);
 				if (row?.state !== "SENDING") throw unavailable();
 				// Outcome recording remains possible after expiry/revocation: losing authority cannot
@@ -433,24 +455,22 @@ export class SendTicketLedger {
 		)
 			throw unavailable();
 		try {
-			return receiptApply(receiptStorage.write, this.#storage, [
-				(tx: SqlTransaction) => {
-					const row = receiptApply(receiptStorage.find, this.#storage, [tx, "id", lease.id]);
-					if (row?.state !== "SENDING") throw unavailable();
-					const payload = receiptApply(receiptStorage.payload, this.#storage, [row]);
-					if (
-						payload.accountId !== lease.credential.binding.ownerId ||
-						payload.credentialKind !== "gmail-oauth" ||
-						payload.credentialReference !== lease.credential.reference ||
-						payload.credentialGeneration !== lease.credential.generation
-					)
-						throw unavailable();
-					const actual = receiptApply(receiptStorage.complete, this.#storage, [tx, row, receipt]);
-					const saved = receiptApply(receiptStorage.receipt, this.#storage, [tx, actual]);
-					if (!saved) throw unavailable();
-					return Object.freeze({ attempt: attemptView(actual), receipt: saved });
-				},
-			]);
+			return this.#store(lease, (tx) => {
+				const row = receiptApply(receiptStorage.find, this.#storage, [tx, "id", lease.id]);
+				if (row?.state !== "SENDING") throw unavailable();
+				const payload = receiptApply(receiptStorage.payload, this.#storage, [row]);
+				if (
+					payload.accountId !== lease.credential.binding.ownerId ||
+					payload.credentialKind !== "gmail-oauth" ||
+					payload.credentialReference !== lease.credential.reference ||
+					payload.credentialGeneration !== lease.credential.generation
+				)
+					throw unavailable();
+				const actual = receiptApply(receiptStorage.complete, this.#storage, [tx, row, receipt]);
+				const saved = receiptApply(receiptStorage.receipt, this.#storage, [tx, actual]);
+				if (!saved) throw unavailable();
+				return Object.freeze({ attempt: attemptView(actual), receipt: saved });
+			});
 		} catch {
 			throw unavailable();
 		}

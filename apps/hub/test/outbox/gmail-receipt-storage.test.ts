@@ -17,7 +17,7 @@ import {
 	type StoredAttempt,
 } from "../../src/outbox/ticket-storage.ts";
 import { type SendDispatch, SendTicketLedger } from "../../src/outbox/tickets.ts";
-import { HubStore } from "../../src/store/store.ts";
+import { HubStore, type SqlTransaction } from "../../src/store/store.ts";
 import { migrations, nativeBinding } from "../store/helpers.ts";
 
 const cleanup: (() => void)[] = [];
@@ -25,7 +25,11 @@ afterEach(() => {
 	for (const close of cleanup.splice(0).reverse()) close();
 });
 
-async function fixture(kind: "gmail-oauth" | "slack-token" = "gmail-oauth", faultAction?: string) {
+async function fixture(
+	kind: "gmail-oauth" | "slack-token" = "gmail-oauth",
+	faultAction?: string,
+	within?: (tx: SqlTransaction) => void,
+) {
 	const taskTempRoot = path.resolve(os.tmpdir()),
 		taskTempPrefix = "draftyak-gmail-receipt-",
 		dir = mkdtempSync(path.join(taskTempRoot, taskTempPrefix)),
@@ -137,15 +141,18 @@ async function fixture(kind: "gmail-oauth" | "slack-token" = "gmail-oauth", faul
 		};
 	// Internal DML setup proves persistence semantics, not approval, account or native IO authority.
 	const ticket = store.write((tx) => current.storage.insertInTransaction(tx, input)),
-		redemption = current.ledger.redeem({
-			ticket,
-			instanceId: input.instanceId,
-			method: input.method,
-			url: input.url,
-			contentType,
-			headers,
-			body,
-		}),
+		redemption = current.ledger.redeem(
+			{
+				ticket,
+				instanceId: input.instanceId,
+				method: input.method,
+				url: input.url,
+				contentType,
+				headers,
+				body,
+			},
+			within,
+		),
 		dispatched = current.ledger.beginDispatch(redemption);
 	const row = () =>
 		current.storage.read((tx) =>
@@ -240,6 +247,25 @@ describe("atomic native Gmail receipt persistence", () => {
 		).toEqual(input);
 		next.store.read((tx) => f.audit.verify(tx));
 	});
+
+	it.each([true, false])(
+		"keeps SENT and its receipt whether or not the step that joins them succeeds: %s",
+		async (succeeds) => {
+			const f = await fixture("gmail-oauth", undefined, (tx) => {
+				expect(tx.get("SELECT attempt_id FROM native_gmail_send_receipts")).toBeDefined();
+				tx.run("INSERT INTO receipt_parent(id) VALUES(1)");
+				if (!succeeds) throw new Error("DYTEST-step");
+			});
+			f.prepare();
+			expect(f.ledger.completeGmailSend(f.dispatch, receipt()).attempt.state).toBe("SENT");
+			expect(f.storedReceipt()).toEqual(receipt());
+			expect(f.receiptCount()).toBe(1);
+			expect(f.store.read((db) => db.all("SELECT id FROM receipt_parent"))).toEqual(
+				succeeds ? [{ id: 1 }] : [],
+			);
+			f.store.read((db) => f.audit.verify(db));
+		},
+	);
 
 	it("reads the stored completion by outbox id after a restart", async () => {
 		const f = await fixture();
