@@ -1,8 +1,11 @@
+use draftyak_protocol::sign::base64url_encode;
 use draftyak_transport::{
     CodecError,
     payload::{Payload, hub_id},
+    sidecar::derive_window_secrets,
 };
 use serde_json::Value;
+use zeroize::Zeroize;
 
 #[test]
 fn every_merged_payload_vector_checks_error_precedence_and_native_round_trip() {
@@ -53,6 +56,29 @@ fn both_merged_public_hub_id_vectors_use_the_full_pin_prefix() {
             case["display"].as_str().unwrap()
         );
     }
+}
+#[test]
+fn the_sidecar_window_keeps_the_forms_of_a_code_and_names_only_this_computer() {
+    let (pin, now) = ([0xa5; 32], 1_792_342_800_000);
+    let mut window = derive_window_secrets(&[7; 16]).unwrap();
+    let payload = Payload::for_sidecar(&pin, 49_152, &window, now).unwrap();
+    assert_eq!(payload.hub_pin(), pin);
+    assert_eq!(payload.native_addresses(), ["127.0.0.1:49152"]);
+    assert_eq!(payload.expires_at_ms(), now + 300_000);
+    assert_eq!(base64url_encode(&payload.exporter_context()), window.pid());
+    assert_eq!(format!("{payload:?}"), "Payload([redacted])");
+    let code = payload.encode_native();
+    let decoded = Payload::decode(&code, now).unwrap();
+    assert_eq!(decoded.encode_native(), code);
+
+    let refused = |port, window: &_, now| {
+        let payload = Payload::for_sidecar(&pin, port, window, now);
+        matches!(payload, Err(CodecError::PayloadInvalid))
+    };
+    assert!(refused(0, &window, now), "a port that nothing listens on");
+    assert!(refused(1, &window, u64::MAX), "a clock past every code");
+    window.zeroize();
+    assert!(refused(1, &window, now), "a window without its secrets");
 }
 #[test]
 fn invalid_clock_input_and_static_diagnostics_never_include_payload_text() {

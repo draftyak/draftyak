@@ -166,6 +166,37 @@ mod mock_cases {
     }
 
     #[test]
+    fn an_explicit_master_key_store_keeps_one_key_beside_the_device_identity() {
+        let backend = TestStore::new();
+        let store = backend.open_master_key("dytest-master-key").unwrap();
+        assert!(matches!(store.load(), Err(StoreError::Missing)));
+        let created = store.create_for_owned_first_initialization().unwrap();
+        let created = created.into_native_owned_material();
+        let device = backend.open("dytest-store-basic").unwrap();
+        device.create_identity([7; 32]).unwrap();
+        let record = backend.record("dytest-master-key").unwrap().unwrap();
+        assert!(
+            record.as_slice() == created.as_slice(),
+            "the store holds the key itself"
+        );
+        let reopened = backend.open_master_key("dytest-master-key").unwrap();
+        assert!(
+            *reopened.load().unwrap().into_native_owned_material() == *created,
+            "the key changed"
+        );
+        assert!(matches!(
+            reopened.create_for_owned_first_initialization(),
+            Err(StoreError::AlreadyExists)
+        ));
+        backend.fail_reads(true).unwrap();
+        assert!(matches!(reopened.load(), Err(StoreError::Unavailable)));
+        assert!(matches!(
+            backend.open_master_key("../other-app"),
+            Err(StoreError::InvalidInput)
+        ));
+    }
+
+    #[test]
     fn corrupt_or_partial_records_are_never_replaced_by_new_keys() {
         let valid = {
             let source = TestStore::new();

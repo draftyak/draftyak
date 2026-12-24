@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use draftyak_transport::key_store::{
-    HubRecord, NativeProfileScope, NativeStore, PairedHub, StoreError,
+    HubRecord, NativeProfileScope, NativeStore, PairedHub, StoreError, StoredIdentity,
 };
 
 /// Store calls can wait on the system, for example for the owner to unlock a keychain, so async
@@ -30,6 +30,19 @@ impl DeviceStore {
         match self.0.load_hub() {
             Ok(HubRecord::Paired(hub)) => Ok(Some(hub)),
             Ok(HubRecord::Unfinished(_)) | Err(StoreError::Missing) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The keys of a pairing with the hub that `hub_pin` names that has not completed.
+    pub(crate) fn unfinished(
+        &self,
+        hub_pin: [u8; 32],
+    ) -> Result<Option<StoredIdentity>, StoreError> {
+        match self.0.load_hub() {
+            Ok(HubRecord::Unfinished(keys)) if keys.hub_pin() == hub_pin => Ok(Some(keys)),
+            Ok(HubRecord::Unfinished(_)) | Err(StoreError::Missing) => Ok(None),
+            Ok(HubRecord::Paired(_)) => Err(StoreError::AlreadyExists),
             Err(error) => Err(error),
         }
     }

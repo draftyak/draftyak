@@ -9,11 +9,16 @@ use draftyak_protocol::{jcs, sign};
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::codec::{CodecError, display_name, unhex};
+use crate::{
+    codec::{CodecError, display_name, hex, unhex},
+    sidecar::SidecarWindowSecrets,
+};
 
 pub const PREFIX: &str = "draftyak-pair:v1:";
 pub const MAX_PAYLOAD_LENGTH: usize = 1000;
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+/// How long the hub keeps the sidecar's window open after its start.
+const SIDECAR_WINDOW_MS: u64 = 300_000;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -75,7 +80,35 @@ impl Payload {
         let value = jcs::parse_strict(&bytes).map_err(|_| CodecError::Encoding)?;
         let payload: WirePayload =
             serde_json::from_value(value).map_err(|_| CodecError::PayloadInvalid)?;
-        let fixed16 = |text: &str| sign::base64url_decode(text).is_some_and(|v| v.len() == 16);
+        Self::checked(payload, now_ms)
+    }
+
+    /// The sidecar's window, for which no code is shown: the hub that this computer started, at
+    /// its loopback port, with the secrets that both sides derived.
+    pub fn for_sidecar(
+        hub_pin: &[u8; 32],
+        port: u16,
+        window: &SidecarWindowSecrets,
+        now_ms: u64,
+    ) -> Result<Self, CodecError> {
+        let payload = WirePayload {
+            hid: hex(hub_pin),
+            addr: vec![format!("127.0.0.1:{port}")],
+            pid: window.pid().to_owned(),
+            sec: window.sec().to_owned(),
+            exp: now_ms.saturating_add(SIDECAR_WINDOW_MS),
+            name: "DraftYak".to_owned(),
+            role: "device".to_owned(),
+        };
+        Self::checked(payload, now_ms)
+    }
+
+    fn checked(payload: WirePayload, now_ms: u64) -> Result<Self, CodecError> {
+        let fixed16 = |text: &str| {
+            sign::base64url_decode(text)
+                .map(Zeroizing::new)
+                .is_some_and(|bytes| bytes.len() == 16)
+        };
         if unhex::<32>(&payload.hid).is_none()
             || !fixed16(&payload.pid)
             || !fixed16(&payload.sec)

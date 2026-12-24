@@ -2,6 +2,8 @@
 
 pub mod approval;
 pub mod autostart;
+#[cfg(any(feature = "desktop", test))]
+pub mod bootstrap;
 #[cfg(any(feature = "desktop", feature = "desktop-tests", test))]
 pub mod device_store;
 #[cfg(any(feature = "desktop", feature = "desktop-tests", test))]
@@ -11,6 +13,8 @@ pub mod hub_child;
 pub mod hub_host;
 #[cfg(any(feature = "desktop", test))]
 pub mod instance;
+#[cfg(any(feature = "desktop", test))]
+pub mod master_key;
 #[cfg(any(feature = "desktop", test))]
 pub mod native_profile;
 pub mod power;

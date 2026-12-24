@@ -1,5 +1,7 @@
 use draftyak_protocol::sign;
-use draftyak_transport::sidecar::{SidecarError, SidecarWindowSecrets, derive_window_secrets};
+use draftyak_transport::sidecar::{
+    SidecarError, SidecarWindowSecrets, derive_window_secrets, random_bootstrap_secret,
+};
 use serde::Deserialize;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
@@ -114,6 +116,30 @@ fn wrong_bootstrap_lengths_have_only_fixed_typed_errors() {
             "sidecar input error diagnostics are fixed"
         );
     }
+}
+
+#[test]
+fn every_launch_draws_a_secret_of_its_own_that_opens_a_window() {
+    let drawn: Vec<_> = (0..4).map(|_| random_bootstrap_secret()).collect();
+    let drawn: Vec<_> = drawn.into_iter().flatten().collect();
+    assert!(drawn.len() == 4, "the system's random source answers");
+    for (index, secret) in drawn.iter().enumerate() {
+        assert!(**secret != [0; 16], "a drawn secret holds random bytes");
+        assert!(
+            drawn[..index].iter().all(|earlier| **earlier != **secret),
+            "drawn secrets differ"
+        );
+        assert!(
+            derive_window_secrets(&**secret).is_ok(),
+            "a drawn secret derives its window"
+        );
+    }
+    let error = SidecarError::RandomUnavailable;
+    assert!(
+        error.code() == "SIDECAR_RANDOM_UNAVAILABLE"
+            && error.to_string() == "sidecar random source unavailable",
+        "the random source error is fixed"
+    );
 }
 
 #[test]

@@ -1,5 +1,5 @@
 //! Explicit test-only store injection; never selected by NativeStore::open.
-use super::{NativeStore, RecordStore, StoreError, profile};
+use super::{NativeHubMasterKeyStore, NativeStore, RecordStore, StoreError, profile};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -37,6 +37,16 @@ impl TestStore {
     pub fn open(&self, name: &str) -> Result<NativeStore, StoreError> {
         profile(name)?;
         Ok(NativeStore {
+            record: Arc::new(TestRecord {
+                state: self.state.clone(),
+                name: name.to_owned(),
+            }),
+        })
+    }
+    /// A hub master-key store on the record `name`, which must not be a device identity's.
+    pub fn open_master_key(&self, name: &str) -> Result<NativeHubMasterKeyStore, StoreError> {
+        profile(name)?;
+        Ok(NativeHubMasterKeyStore {
             record: Arc::new(TestRecord {
                 state: self.state.clone(),
                 name: name.to_owned(),

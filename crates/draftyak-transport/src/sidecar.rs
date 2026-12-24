@@ -21,6 +21,7 @@ const SEC_INFO: &[u8] = b"draftyak/pair/v1/sidecar-sec";
 pub enum SidecarError {
     InvalidBootstrapLength,
     DerivationFailed,
+    RandomUnavailable,
 }
 
 impl SidecarError {
@@ -28,6 +29,7 @@ impl SidecarError {
         match self {
             Self::InvalidBootstrapLength => "SIDECAR_BOOTSTRAP_LENGTH",
             Self::DerivationFailed => "SIDECAR_DERIVATION_FAILED",
+            Self::RandomUnavailable => "SIDECAR_RANDOM_UNAVAILABLE",
         }
     }
 }
@@ -37,6 +39,7 @@ impl fmt::Display for SidecarError {
         f.write_str(match self {
             Self::InvalidBootstrapLength => "invalid sidecar bootstrap length",
             Self::DerivationFailed => "sidecar derivation failed",
+            Self::RandomUnavailable => "sidecar random source unavailable",
         })
     }
 }
@@ -104,6 +107,16 @@ const _: () = {
     impl<T: serde::Serialize> AmbiguousIfImpl<u32> for T {}
     <SidecarWindowSecrets as AmbiguousIfImpl<_>>::CHECK
 };
+
+/// A random bootstrap secret. The supervisor sends the same one at every hub start of one launch.
+pub fn random_bootstrap_secret() -> Result<Zeroizing<[u8; SECRET_LENGTH]>, SidecarError> {
+    let mut secret = Zeroizing::new([0u8; SECRET_LENGTH]);
+    rustls::crypto::ring::default_provider()
+        .secure_random
+        .fill(&mut *secret)
+        .map_err(|_| SidecarError::RandomUnavailable)?;
+    Ok(secret)
+}
 
 /// Derive the two fixed 16-byte outputs with HKDF-SHA-256 and an empty salt.
 ///

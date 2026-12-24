@@ -1,4 +1,5 @@
 use super::{NativeProfileError, NativeProfileLocation, ProfileChoice, ProfileName};
+use draftyak_transport::key_store::NativeProfileScope;
 use std::path::PathBuf;
 
 fn native_base() -> PathBuf {
@@ -231,4 +232,16 @@ fn successful_location_debug_is_redacted_instead_of_disclosing_profile_data() {
     assert!(!rendered.contains("profile-base"));
     assert!(!rendered.contains("secret-team"));
     assert!(!rendered.contains("com.draftyak.client"));
+}
+
+#[test]
+fn every_profile_has_store_records_of_its_own() {
+    let default = NativeProfileScope::default_profile();
+    assert!(ProfileChoice::Default.store_scope() == Ok(default.clone()));
+    let longest = "a".repeat(32);
+    for name in ["work", "default", "7-a", longest.as_str()] {
+        let scope = named(name).store_scope();
+        assert!(scope == NativeProfileScope::named_profile(name), "{name}");
+        assert!(scope.is_ok_and(|scope| scope != default), "{name}");
+    }
 }
