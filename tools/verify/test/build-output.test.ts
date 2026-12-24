@@ -151,11 +151,12 @@ describe("a package's own build output", () => {
 			"packages/s/package.json": manifest("s", { build: "node scripts/build.ts" }),
 			"packages/s/scripts/build.ts": NOTHING,
 			"packages/s/test/addon.mjs":
-				'import { createRequire } from "node:module";\ncreateRequire(import.meta.url)("../dist/x");\n',
+				'import { createRequire } from "node:module";\nconst load = createRequire(import.meta.url);\nload("../dist/x");\nload("../dist/y.node");\nload("../dist/z.json");\n',
 		};
 		const addon = "packages/s/dist/x.node";
 		expect(await refusals(files)).toEqual([]);
-		expect(await refusals(files, { [addon]: "" })).toEqual([]);
+		const built = { [addon]: "", "packages/s/dist/y.node": "", "packages/s/dist/z.json": "{}\n" };
+		expect(await refusals(files, built)).toEqual([]);
 		const last = (repo: TempRepo): void => repo.write(addon, "");
 		expect(await refusals(files, {}, { last })).toEqual([`${addon} (unsupported)`]);
 		const anyFile = await copyWith(

@@ -14395,7 +14395,7 @@ const MODULE_RULES: readonly (readonly [
 		"a workspace package's file a load takes by name is held to the types a reader reads",
 		{
 			file: LIB,
-			from: 'if (file !== null && unparsedFile(input, rel, route)) candidates.refuse(file, "unsupported");',
+			from: 'if (file !== null && unparsedFile(candidates, rel, route))\n\t\t\tcandidates.refuse(file, "unsupported");',
 			to: "",
 		},
 		{
@@ -14433,7 +14433,7 @@ const MODULE_RULES: readonly (readonly [
 		"a workspace package's exports target a load takes by name is held to the types a reader reads",
 		{
 			file: LIB,
-			from: 'if (targets.some((rel) => unparsedFile(input, rel, route))) {\n\t\t\tcandidates.refuse(file, "unsupported");\n\t\t}',
+			from: 'if (targets.some((rel) => unparsedFile(candidates, rel, route))) {\n\t\t\tcandidates.refuse(file, "unsupported");\n\t\t}',
 			to: "",
 		},
 		{
@@ -14453,7 +14453,7 @@ const MODULE_RULES: readonly (readonly [
 		"a module a runner config's value loads is held to the types a reader reads",
 		{
 			file: LIB,
-			from: 'const runs = loads && unparsedFile(input, rel, "vite");',
+			from: 'const runs = loads && unparsedFile(candidates, rel, "vite");',
 			to: "const runs = false;",
 		},
 		{
@@ -14500,7 +14500,7 @@ const MODULE_RULES: readonly (readonly [
 		"an imports map's target is held to the types a reader reads",
 		{
 			file: LIB,
-			from: 'if (unparsedFile(input, rel, "node")) candidates.refuse(file, "unsupported");\n\t\t\tmoduleTarget(input, candidates, rel, 0, "node");',
+			from: 'if (unparsedFile(candidates, rel, "node")) candidates.refuse(file, "unsupported");\n\t\t\tmoduleTarget(input, candidates, rel, 0, "node");',
 			to: 'moduleTarget(input, candidates, rel, 0, "node");',
 		},
 		{
@@ -14660,7 +14660,7 @@ const MODULE_RULES: readonly (readonly [
 		"a module's load of a file no reader reads as what loading makes of it is refused",
 		{
 			file: LIB,
-			from: 'if (loads !== null && unparsedFile(input, rel, loads)) {\n\t\t\t\tcandidates.refuse(file, "unsupported");\n\t\t\t}',
+			from: 'if (loads !== null && unparsedFile(candidates, rel, loads)) {\n\t\t\t\tcandidates.refuse(file, "unsupported");\n\t\t\t}',
 			to: "",
 		},
 		{ files: { "p/a.ts": 'import "./payload.md";\nexport {};\n', "p/payload.md": "# x\n" } },
@@ -14672,7 +14672,7 @@ const MODULE_RULES: readonly (readonly [
 		"a loaded folder's entry point of a type no reader reads refuses its package.json",
 		{
 			file: LIB,
-			from: 'if (loads !== null && unparsedFile(input, target, loads)) {\n\t\t\t\t\tcandidates.refuse(manifest, "unsupported");\n\t\t\t\t}',
+			from: 'if (loads !== null && unparsedFile(candidates, target, loads)) {\n\t\t\t\t\tcandidates.refuse(manifest, "unsupported");\n\t\t\t\t}',
 			to: "",
 		},
 		{
@@ -14690,8 +14690,8 @@ const MODULE_RULES: readonly (readonly [
 		"a file of no extension is one no reader reads",
 		{
 			file: LIB,
-			from: 'return input.checkout.kindOf(rel) === "file" && !runsOn(route, baseOf(rel));',
-			to: 'return input.checkout.kindOf(rel) === "file" && baseOf(rel).includes(".") && !runsOn(route, baseOf(rel));',
+			from: 'return candidates.kindOf(rel) === "file" && !runsOn(route, baseOf(rel));',
+			to: 'return candidates.kindOf(rel) === "file" && baseOf(rel).includes(".") && !runsOn(route, baseOf(rel));',
 		},
 		{ files: { "p/a.ts": 'import "./payload";\nexport {};\n', "p/payload": "export {};\n" } },
 		{},
@@ -15688,8 +15688,8 @@ const MODULE_RULES: readonly (readonly [
 		"a package's imports target is read on Node's route",
 		{
 			file: LIB,
-			from: 'if (unparsedFile(input, rel, "node")) candidates.refuse(file, "unsupported");',
-			to: 'if (unparsedFile(input, rel)) candidates.refuse(file, "unsupported");',
+			from: 'if (unparsedFile(candidates, rel, "node")) candidates.refuse(file, "unsupported");',
+			to: 'if (unparsedFile(candidates, rel)) candidates.refuse(file, "unsupported");',
 		},
 		{
 			files: {
@@ -15705,8 +15705,8 @@ const MODULE_RULES: readonly (readonly [
 		"a folder's entry point is read on the route that loads the folder",
 		{
 			file: LIB,
-			from: "if (loads !== null && unparsedFile(input, target, loads)) {",
-			to: 'if (loads !== null && unparsedFile(input, target, "vite")) {',
+			from: "if (loads !== null && unparsedFile(candidates, target, loads)) {",
+			to: 'if (loads !== null && unparsedFile(candidates, target, "vite")) {',
 		},
 		{
 			files: {
