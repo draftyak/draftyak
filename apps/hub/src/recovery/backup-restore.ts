@@ -696,7 +696,7 @@ function authoritySnapshot(db: SqlReader, devices: DeviceRegistry): AuthorityRes
 	if (
 		typeof state.ownerUserId !== "string" ||
 		!Number.isSafeInteger(state.epoch) ||
-		state.epoch < 1
+		state.epoch < 0
 	)
 		refuse();
 	const row = db.get<{ version: unknown }>(

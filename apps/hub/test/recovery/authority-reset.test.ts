@@ -582,6 +582,18 @@ describe("prepared native backup authority reset", () => {
 	);
 
 	it(
+		"resets the backup of a hub that was never restored, at epoch 0",
+		retained(async () => {
+			const { fixture, token } = await prepared(false, false, false, { epoch: 0 });
+			expect(fixture.before!.epoch).toBe(0);
+			await fixture.track(api.resetNativeBackupAuthority(token, NEW_PIN));
+			const { state, pinAccepted } = await fixture.readCopy(NEW_PIN);
+			expect(pinAccepted).toBe(true);
+			expect(state).toMatchObject({ epoch: 1, bootstrap: 0, owner: OWNER });
+		}),
+	);
+
+	it(
 		"consumes a successful preparation once without a second PIN or epoch change",
 		retained(async () => {
 			const { fixture, token } = await prepared();
