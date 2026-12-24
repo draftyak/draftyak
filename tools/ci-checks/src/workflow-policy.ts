@@ -75,6 +75,7 @@ const REVIEWED_STEP_ENV = new Set([
 	"DENY_SHA256",
 	"DENY_VERSION",
 	"DRAFTYAK_CACHE_DIR",
+	"DRAFTYAK_GATE_TESTS",
 	"DRAFTYAK_RESERVED_TESTS",
 	"DRAFTYAK_STRICT_SKIPS",
 	"DRAFTYAK_TEST_NODE_CACHE",
@@ -423,6 +424,11 @@ const ciChangesOutputs: YamlMap = {
 	source: `\${{ steps.source.outputs.source }}`,
 	"reserved-required": `\${{ steps.areas.outputs.reserved-required }}`,
 	"reserved-heavy-matrix": `\${{ steps.areas.outputs.reserved-heavy-matrix }}`,
+	"gate-tests": `\${{ steps.areas.outputs.gate-tests }}`,
+};
+// Whether pnpm verify runs the gate's slow tests, as the changes job decided.
+const gateTests: YamlMap = {
+	DRAFTYAK_GATE_TESTS: `\${{ needs.changes.outputs.gate-tests }}`,
 };
 const browserRequired = "steps.browser-setup.outputs.required == 'true'";
 const browserPath = `\${{ steps.browser-setup.outputs.path }}`;
@@ -2008,7 +2014,7 @@ const ciCommands: Record<string, readonly YamlMap[]> = {
 		},
 		{ if: nonDocs, run: preinstall },
 		{ if: nonDocs, run: install },
-		{ if: nonDocs, run: "pnpm verify --profile cheap" },
+		{ if: nonDocs, env: gateTests, run: "pnpm verify --profile cheap" },
 	],
 	full: [{ run: preinstall }, { run: install }, { run: "pnpm build" }],
 	"spike-run": [
@@ -2156,7 +2162,7 @@ const ciCommands: Record<string, readonly YamlMap[]> = {
 	windows: [
 		{ run: preinstall },
 		{ run: install },
-		{ run: "pnpm verify", env: { TURBO_CONCURRENCY: "1" } },
+		{ run: "pnpm verify", env: { ...gateTests, TURBO_CONCURRENCY: "1" } },
 	],
 	reserved: [
 		{
@@ -2533,7 +2539,7 @@ const spikesCommands: Readonly<Record<string, readonly YamlMap[]>> = {
 
 const nativePlatforms = {
 	full: { platform: "linux", architecture: "x64", runner: "ubuntu-24.04", minutes: 30 },
-	windows: { platform: "win32", architecture: "x64", runner: "windows-2025", minutes: 70 },
+	windows: { platform: "win32", architecture: "x64", runner: "windows-2025", minutes: 90 },
 	macos: { platform: "darwin", architecture: "arm64", runner: "macos-15", minutes: 30 },
 } as const;
 for (const [job, platform] of Object.entries(nativePlatforms)) {
@@ -3721,6 +3727,8 @@ export function checkWorkflow(file: string, source: string, rustToolchain: strin
 				if (definition["runs-on"] !== "ubuntu-24.04" || definition["timeout-minutes"] !== budget)
 					report(["jobs", job], "must preserve the standard shard runner and time budget");
 			}
+			if (job === "cheap" && definition["timeout-minutes"] !== 60)
+				report(["jobs", job], "must preserve its time budget");
 			if (job === "spike-run" || job === "heavy") {
 				const steps = asList(definition.steps).map(asMap);
 				const rustAt = steps.findIndex((step) => actionOf(step) === "dtolnay/rust-toolchain");

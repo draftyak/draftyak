@@ -183,6 +183,41 @@ export function reservedRequired(input: {
 	return null;
 }
 
+// Product code, which the gate's slow tests don't read but for the files below: most work on
+// repositories they make.
+const productFolder = /^(?:apps|crates|docs|packages|plugins)\//;
+// Any package's manifest and settings, which tests of the whole workspace read.
+const packageSettings =
+	/(?:^|\/)(?:package\.json|turbo\.json|tsconfig[^/]*\.json|cargo\.(?:toml|lock)|\.[^/]+)$/i;
+
+// Whether the gate's slow tests (tools/verify/vitest.config.ts) run: on push and dispatch, when no
+// diff gave the files, and for a change to anything they read, which is every file but documents and
+// product code, and in product code a reserved path, a reserved control, a package's settings and
+// each file that tools/verify names, such as one whose reviewed reason a test checks. The gate
+// itself checks every job's checkout either way.
+export function gateTests(
+	event: string,
+	files: readonly string[] | null,
+	named: (file: string) => boolean,
+): boolean {
+	if (event !== "pull_request" || files === null || files.length === 0) return true;
+	return files.some(
+		(file) =>
+			reservedWord.test(file) ||
+			reservedControl(file) ||
+			!(isDocs(file) || productFolder.test(file)) ||
+			(!isDocs(file) && (packageSettings.test(file) || named(file))),
+	);
+}
+
+// Whether the gate's code, lists or tests spell a file's path.
+export function namedByGate(root: string): (file: string) => boolean {
+	const texts = tracked(root)
+		.filter((file) => /^tools\/verify\/.+\.(?:ts|json)$/.test(file) && !reservedWord.test(file))
+		.map((file) => readFileSync(path.join(root, file), "utf8"));
+	return (file) => texts.some((text) => text.includes(file));
+}
+
 const reasons: Readonly<Record<ReservedReason, string>> = {
 	event: "outside pull requests",
 	"every file": "with every file selected",
@@ -544,6 +579,11 @@ function main(argv: readonly string[]): number {
 			? "advisory: no reserved path, reserved control, package a reserved one uses, root script or tool pin changed"
 			: `required ${reasons[reason]}`;
 	console.log(`changes: the reserved suites are ${reserved}`);
+	const withGateTests = gateTests(event ?? "", origin === "diff" ? files : null, namedByGate(root));
+	const gateLine = withGateTests
+		? "The gate's slow tests run."
+		: "The gate's slow tests are left out: nothing they read changed.";
+	console.log(`changes: ${gateLine}`);
 	const reservedHeavy = reservedHeavyMatrix(
 		readFileSync(path.join(root, RESERVED_INVENTORY), "utf8"),
 		workspacePackageDirs(root),
@@ -562,9 +602,10 @@ function main(argv: readonly string[]): number {
 		spikes: areas.spikes.join("\n"),
 		"reserved-required": String(reason !== null),
 		"reserved-heavy-matrix": JSON.stringify(reservedHeavy),
+		"gate-tests": String(withGateTests),
 	});
 	appendSummary(
-		`### Changed areas\n\n${names.map((name) => `- ${name}`).join("\n") || "none"}\n\n${postponedHeavyDisposition}\n\nThe reserved suites are ${reserved}.`,
+		`### Changed areas\n\n${names.map((name) => `- ${name}`).join("\n") || "none"}\n\n${postponedHeavyDisposition}\n\nThe reserved suites are ${reserved}.\n\n${gateLine}`,
 	);
 	return 0;
 }

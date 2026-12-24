@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { GIT_REPO_VARS } from "../lib/bootstrap.ts";
 import { context as stepContext } from "../lib/context.ts";
 import type { Profile, StepContext } from "../lib/registry.ts";
@@ -140,6 +142,45 @@ describe("isolated verification unit-test step", () => {
 			expect(calls).toEqual(selections);
 		},
 	);
+});
+
+// CI's changes job says whether a pull request can affect them (tools/ci-checks/src/changes.ts).
+describe("the gate's slow tests", () => {
+	it("are the files in parts and two more, left out only when the variable is false", () => {
+		const text = readFileSync(path.join(import.meta.dirname, "..", "vitest.config.ts"), "utf8");
+		expect(text).toContain('process.env.DRAFTYAK_GATE_TESTS === "false" ? slow : [];');
+		const left: string[] = JSON.parse(/^const slow = (\[.+\]);$/m.exec(text)?.[1] ?? "[]");
+		expect(left).toEqual([
+			"test/*.[0-9]*.test.ts",
+			"test/imports.test.ts",
+			"test/source-route.test.ts",
+		]);
+		const files = readdirSync(import.meta.dirname);
+		const inParts = files.filter((file) => /^.*\.[0-9].*\.test\.ts$/.test(file));
+		const names = inParts.map((file) => file.replace(/\.\d+\.test\.ts$/, ""));
+		expect([...new Set(names)].toSorted()).toEqual(["gate", "references", "routes"]);
+		expect(files).toEqual(expect.arrayContaining(["imports.test.ts", "source-route.test.ts"]));
+	});
+
+	it("are named in the log when they are left out", async () => {
+		const log = console.log;
+		onTestFinished(() => {
+			console.log = log;
+		});
+		for (const [value, count] of [
+			[undefined, 0],
+			["true", 0],
+			["false", 1],
+		] as const) {
+			const lines: unknown[] = [];
+			console.log = (line: unknown) => lines.push(line);
+			const { context, calls } = fakeContext(async () => 0);
+			if (value !== undefined) context.env.DRAFTYAK_GATE_TESTS = value;
+			expect(await step.run(context)).toEqual({ status: "passed" });
+			expect(calls).toEqual(selections);
+			expect(lines).toHaveLength(count);
+		}
+	});
 });
 
 // vendor-guard's git, through the step context: git acts on the repository, index or tree that a
