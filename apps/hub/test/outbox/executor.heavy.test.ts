@@ -254,6 +254,7 @@ describe("the hub's own sender", () => {
 			sending = f.send();
 		await f.provider.first;
 		const drained = f.executor.drain();
+		// The transport's own limit runs on the same clock, so only the cut can end the request.
 		f.clock.advance(8_000);
 		await drained;
 		expect(f.state()).toEqual(["UNKNOWN", "UNKNOWN"]);
