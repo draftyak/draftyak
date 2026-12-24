@@ -126,6 +126,7 @@ const registryStore = DeviceRegistry.prototype.assertStore,
 	registryIdentity = DeviceRegistry.prototype.assertIdentity,
 	registryState = DeviceRegistry.prototype.state;
 const requirePeer = Authorizer.prototype.requirePeerDevice,
+	requireDevice = Authorizer.prototype.requireDevice,
 	assertGrant = Authorizer.prototype.assertCurrentGrant;
 const opFields = [
 	"id",
@@ -676,7 +677,19 @@ export class NativeBackupOperations {
 			});
 		});
 	}
-	#checkAuthorization(value: Authorized): void {
+	/** The signing device's present rights, read by its id: its connection may have ended. */
+	#signer(db: SqlReader, value: Authorized): void {
+		const grant = requireDevice.call(this.#authorizer, db, value.deviceId, "admin");
+		if (
+			grant.userId !== value.owner ||
+			grant.ownerUserId !== value.owner ||
+			grant.epoch !== value.epoch ||
+			grant.approvalKey !== value.approvalKey
+		)
+			refuse("STALE");
+		assertGrant.call(this.#authorizer, db, grant);
+	}
+	#checkAuthorization(value: Authorized, connected = true): void {
 		this.#active();
 		if (
 			value.issuer !== this ||
@@ -696,6 +709,7 @@ export class NativeBackupOperations {
 				refuse("STALE");
 			this.#time(value.live, now);
 			this.#authority(db, value.owner, value.epoch);
+			if (!connected) return this.#signer(db, value);
 			const grant = this.#grant(db, value.peer, value.owner, value.epoch);
 			if (grant.deviceId !== value.deviceId || grant.approvalKey !== value.approvalKey)
 				refuse("STALE");
@@ -748,7 +762,9 @@ export class NativeBackupOperations {
 		const state = executionState(execution);
 		if (!state.active || state.value.issuer !== this || state.value.session !== originalSession)
 			refuse();
-		this.#checkAuthorization(state.value);
+		// The connection that signed ends with its answer. The file is made after that, so a spent
+		// authorization belongs to the device: revoking it, or ending its confirmation, stops the work.
+		this.#checkAuthorization(state.value, false);
 		if (!state.active) refuse();
 		return state;
 	}
@@ -767,6 +783,8 @@ export class NativeBackupOperations {
 		try {
 			const state = this.#execution(execution, originalSession),
 				value = state.value;
+			// Any other connection proves on its own that it is the signing device.
+			if (peer === value.peer) return;
 			read.call(this.#store, (db: SqlReader) => {
 				const now = this.#sample();
 				this.#time(value.live, now);
@@ -809,6 +827,9 @@ export class NativeBackupOperations {
 // Capture original concrete methods only after this class is initialized; no cross-class TDZ.
 const original = Object.freeze({
 	active: NativeBackupOperations.prototype.assertActive,
+	open: NativeBackupOperations.prototype.open,
+	review: NativeBackupOperations.prototype.review,
+	lock: NativeBackupOperations.prototype.lock,
 	write: NativeBackupOperations.prototype.write,
 	assertScope: NativeBackupOperations.prototype.assertScope,
 	abortScope: NativeBackupOperations.prototype.abortScope,
@@ -826,6 +847,23 @@ function actual(issuer: unknown, active = true): NativeBackupOperations {
 		refuse();
 	if (active) original.active.call(issuer as NativeBackupOperations);
 	return issuer as NativeBackupOperations;
+}
+export function openNativeBackupOperation(
+	issuer: NativeBackupOperations,
+	peer: NativeDevicePeer,
+	request: OperationRequest,
+): OperationReview {
+	return original.open.call(issuer, peer, request);
+}
+export function reviewNativeBackupOperation(
+	issuer: NativeBackupOperations,
+	peer: NativeDevicePeer,
+	operationId: string,
+): OperationReview {
+	return original.review.call(issuer, peer, operationId);
+}
+export function lockNativeBackupOperations(issuer: NativeBackupOperations): void {
+	original.lock.call(issuer);
 }
 export function assertNativeBackupOperations(issuer: unknown, store: HubStore): void {
 	const target = actual(issuer);

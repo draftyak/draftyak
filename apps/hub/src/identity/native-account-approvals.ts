@@ -29,6 +29,7 @@ import {
 	openNativeAdminOperation,
 	reviewNativeAdminOperation,
 } from "./admin-operations.ts";
+import { lockNativeBackupOperations, NativeBackupOperations } from "./backup-operations.ts";
 import {
 	acceptNativeChallenge,
 	ChallengeService,
@@ -42,6 +43,7 @@ import {
 	createAccountApprovals,
 } from "./pending-admin/accounts.ts";
 import { createAdminApprovals } from "./pending-admin/approvals.ts";
+import { type BackupDeliveries, createBackupDeliveries } from "./pending-admin/backup.ts";
 import {
 	createPluginApprovals,
 	type PluginApprovalParts,
@@ -72,6 +74,8 @@ export interface NativeApprovals {
 	readonly store: HubStore;
 	readonly authorizer: Authorizer;
 	readonly accountMode: NativeAccountModeOperations;
+	readonly backups: NativeBackupOperations;
+	readonly deliveries: BackupDeliveries;
 	readonly records: PendingAdminRecords;
 	readonly challenges: ChallengeService;
 	/** Connecting and disconnecting accounts, as far as a channel handed in a port. */
@@ -185,8 +189,21 @@ export function createNativeApprovalsHandle(
 			),
 			lockNativeAdminOperations,
 		);
+		const backups = keep(
+			new NativeBackupOperations(session, masterKey, clock),
+			lockNativeBackupOperations,
+		);
+		const deliveries = createBackupDeliveries({ session, operations: backups, authorizer, clock });
 		const records = keep(
-			createPendingAdminRecords({ store, masterKey, authorizer, clock }),
+			createPendingAdminRecords({
+				store,
+				masterKey,
+				authorizer,
+				clock,
+				admit: (operation, device) => {
+					if (operation.kind === "data.backup") deliveries.admit(device);
+				},
+			}),
 			(part) => part.lock(),
 		);
 		const challenges = keep(
@@ -195,6 +212,7 @@ export function createNativeApprovalsHandle(
 				clock,
 				send,
 				admin: accountMode,
+				backup: backups,
 				pending: records,
 				pairConfirmSas: ports.pairConfirmSas,
 			}),
@@ -222,6 +240,7 @@ export function createNativeApprovalsHandle(
 			const work: Promise<Accepted> = acceptNativeChallenge(challenges, peer, statement, envelope)
 				.then((accepted) => {
 					records.settle(accepted.id);
+					if (statement === "admin.v1") deliveries.start(peer, accepted.id);
 					return accepted;
 				})
 				.finally(() => accepting.delete(work));
@@ -263,6 +282,8 @@ export function createNativeApprovalsHandle(
 			store,
 			authorizer,
 			accountMode,
+			backups,
+			deliveries,
 			records,
 			challenges,
 			accountChanges: accountChanges.executors,
@@ -294,9 +315,10 @@ export function createNativeApprovalsHandle(
 		close(): Promise<void> {
 			if (closing) return closing;
 			beginClose();
+			const deliveries = composed?.deliveries.close();
 			// An acceptance still in its synchronous first part is added only after it.
 			const attempt = Promise.resolve()
-				.then(() => Promise.allSettled([...accepting]))
+				.then(() => Promise.allSettled([...accepting, deliveries]))
 				.then(() => {
 					if (!release()) unavailable();
 				});
