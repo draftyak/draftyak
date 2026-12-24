@@ -1,4 +1,6 @@
 import { once } from "node:events";
+import { IncomingMessage } from "node:http";
+import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import { FakeClock } from "../kernel/fake-clock.ts";
@@ -10,12 +12,14 @@ const [
 	{ deviceHub, PIN, WRONG_PIN },
 	{ seedItem, storedItem },
 	{ closeRunning, dial, openStream },
-	{ ask, refused, REVOKE, startRequest },
+	{ ask, enrollRecovery, RECOVERY, refused, REVOKE, startRequest },
+	{ nativeDeviceAuthority },
 ] = await Promise.all([
 	import("../m4-confirmation/fixture.ts"),
 	import("../m4-confirmation/outbox-rows.ts"),
 	import("../m4-device-routes/running.ts"),
 	import("./asking.ts"),
+	import("../../src/lifecycle/session.ts"),
 ]);
 
 const UNKNOWN = "01HZZZZZZZZZZZZZZZZZZZZZZZ";
@@ -31,6 +35,12 @@ describe("revoking a device from another device", { concurrent: false }, () => {
 	const approver = async (): Promise<PairedDevice> => {
 		const device = await hub.pair();
 		await hub.confirm(hub.owner, device);
+		return device;
+	};
+	const readOnly = async (): Promise<PairedDevice> => {
+		const device = await hub.pair();
+		const { id, sas } = device;
+		await hub.authority.confirmation.confirmFromCli({ device: id, sas, pin: PIN });
 		return device;
 	};
 	const revoke = (port: number, by: PairedDevice, device: string, pin = PIN) =>
@@ -146,9 +156,7 @@ describe("revoking a device from another device", { concurrent: false }, () => {
 	});
 
 	it("keeps the last approver, and refuses a device without the right", async () => {
-		const reader = await hub.pair();
-		const { id, sas } = reader;
-		await hub.authority.confirmation.confirmFromCli({ device: id, sas, pin: PIN });
+		const reader = await readOnly();
 		const pending = await hub.pair();
 		const before = hub.audit();
 		await serve(async ({ port }) => {
@@ -164,6 +172,19 @@ describe("revoking a device from another device", { concurrent: false }, () => {
 		expect(hub.held(hub.owner)).toContain("approve");
 		expect(revocations(hub)).toBe(2);
 		expect(hub.audit().slice(before.length)).not.toContain("pin.failed");
+	});
+
+	it("lets the last approver leave once a recovery is running", async () => {
+		const code = await enrollRecovery(hub.session);
+		await serve(async ({ port, session }) => {
+			const { recovery } = nativeDeviceAuthority(session);
+			expect(await revoke(port, hub.owner, hub.owner.id)).toEqual(FORBIDDEN);
+			await recovery.start(code);
+			expect(await revoke(port, hub.owner, hub.owner.id)).toEqual(done());
+			expect(await ask(port, hub.owner.client, "GET", RECOVERY)).toEqual(FORBIDDEN);
+			expect(recovery.statusFromCli()?.state).toBe("waiting");
+		});
+		expect(revocations(hub)).toBe(1);
 	});
 
 	it("lets only one of two devices win when both revoke at once", async () => {
@@ -212,5 +233,47 @@ describe("revoking a device from another device", { concurrent: false }, () => {
 		});
 		expect(joined).toHaveLength(3);
 		for (const bytes of [...joined, ...parts]) expect(bytes.every((byte) => byte === 0)).toBe(true);
+	});
+
+	it("overwrites a PIN also when it refuses the request unread or never gets the rest of it", async () => {
+		const reader = await readOnly();
+		const parts: Buffer[] = [];
+		const { push } = Readable.prototype;
+		const spy = vi.spyOn(Readable.prototype, "push").mockImplementation(function (
+			this: Readable,
+			part: unknown,
+			encoding?: BufferEncoding,
+		) {
+			if (this instanceof IncomingMessage && Buffer.isBuffer(part) && part.includes(PIN))
+				parts.push(part);
+			return push.call(this, part, encoding);
+		});
+		const body = { device: hub.owner.id, pin: PIN };
+		try {
+			await serve(async ({ port, session }) => {
+				expect(await ask(port, reader.client, "POST", REVOKE, body)).toEqual(FORBIDDEN);
+				const oversized = { ...body, reason: "x".repeat(1024) };
+				expect(await ask(port, hub.owner.client, "POST", REVOKE, oversized)).toEqual(
+					refused("413", "TOO_LARGE"),
+				);
+				const { client } = hub.owner;
+				const asking = await startRequest(port, session.hid, client, REVOKE, body);
+				await vi.waitFor(() => expect(parts).toHaveLength(3), 10_000);
+				expect(parts[2]?.includes(PIN)).toBe(true);
+				asking.drop();
+				await vi.waitFor(
+					() =>
+						expect(parts.map((part) => part.every((byte) => byte === 0))).toEqual([
+							true,
+							true,
+							true,
+						]),
+					10_000,
+				);
+			});
+		} finally {
+			spy.mockRestore();
+		}
+		expect(revocations(hub)).toBe(0);
 	});
 });

@@ -21,6 +21,7 @@ import {
 	pendingDevice,
 	refuseUnlessNamed,
 } from "../device-confirmation/index.ts";
+import { settleDeviceListeners } from "../device-pairing/listener-changes.ts";
 import { confirmForRecovery, DeviceRegistry } from "../devices.ts";
 import { currentApprovers } from "../devices-rows.ts";
 import type { NativePairingWindowsHandle, RecoveryWindowGrant } from "../pairing-windows.ts";
@@ -70,9 +71,11 @@ export interface NativeDeviceRecovery {
 	start(code: unknown): Promise<DeviceRecoveryStatus>;
 	/**
 	 * Trusted hub surface, once the wait is over and no approver is left to open a window: the one
-	 * window in which the new device can pair. A missed one takes a new recovery.
+	 * window in which the new device can pair. A missed one takes a new recovery, so it refuses while
+	 * no address that an admin added is open. An app on the hub's own computer needs none: with
+	 * `onHub` its code opens the window even then.
 	 */
-	openWindow(): Promise<PairingWindow>;
+	openWindow(options?: { readonly onHub?: boolean }): Promise<PairingWindow>;
 	/** Trusted hub surface: the code again, and a pending device whose digits were compared. */
 	complete(input: unknown): Promise<ConfirmedDevice>;
 	/** Continues the wait after a restart. */
@@ -285,10 +288,12 @@ export function createDeviceRecovery(
 			throw new DeviceRecoveryError("RECOVERY_WINDOW_USED");
 		return (db) => current(db)?.id === row.id && currentApprovers(db, row.epoch) === 0;
 	};
-	const openWindow = async (): Promise<PairingWindow> => {
+	const openWindow = async (onHub: boolean): Promise<PairingWindow> => {
 		try {
 			settle();
-			return await windows().openForRecovery(grantWindow);
+			// Otherwise a listener whose address is gone would use the one window up for nothing.
+			await settleDeviceListeners(lifetime.active());
+			return await windows().openForRecovery(grantWindow, onHub);
 		} catch (error) {
 			throw named(error);
 		}
@@ -329,7 +334,8 @@ export function createDeviceRecovery(
 		statusFromCli: (): DeviceRecoveryStatus | undefined => show(),
 		cancelFromCli: (): boolean => cancel(() => undefined),
 		start: (code: unknown): Promise<DeviceRecoveryStatus> => lifetime.track(() => start(code)),
-		openWindow: (): Promise<PairingWindow> => lifetime.track(openWindow),
+		openWindow: (options?: { readonly onHub?: boolean }): Promise<PairingWindow> =>
+			lifetime.track(() => openWindow(options?.onHub === true)),
 		complete: (input: unknown): Promise<ConfirmedDevice> => lifetime.track(() => complete(input)),
 		resume(): void {
 			const row = settle();

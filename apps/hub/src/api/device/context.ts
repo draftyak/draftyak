@@ -416,12 +416,8 @@ function dispatch(
 		}
 		if (isAuthorityDeviceRequest(request)) {
 			session.store.read((db) => authorizer.requirePeerRoute(db, peer, request.route));
-			const result = await dispatchAuthorityDeviceRequest(
-				nativeDeviceAuthority(session),
-				peer,
-				request,
-				() => owner.connections?.recheck(peer),
-			);
+			const authority = nativeDeviceAuthority(session);
+			const result = await dispatchAuthorityDeviceRequest(authority, peer, request);
 			admitted(owner);
 			return result;
 		}

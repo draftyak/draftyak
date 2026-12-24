@@ -96,23 +96,17 @@ export function encodeAuthorityDeviceResult(
 	return checkRouteResponseBytes(route, bytes) ? bytes : undefined;
 }
 
-/**
- * Undefined when the hub has no such device. `recheck` ends the connections of a device that lost
- * its rights; the one that asked still gets its answer.
- */
+/** Undefined when the hub has no such device. */
 export async function dispatchAuthorityDeviceRequest(
 	authority: NativeDeviceAuthority,
 	peer: NativeDevicePeer,
 	request: AuthorityDeviceRequest,
-	recheck: () => void,
 ): Promise<AuthorityDeviceResult | undefined> {
 	const { recovery } = authority;
 	if (request.route === "recovery-status") return { recovery: recovery.status(peer) ?? null };
 	if (request.route === "recovery-cancel") return { cancelled: recovery.cancel(peer) };
 	try {
-		const result = await authority.revocation.revoke(peer, request.body);
-		recheck();
-		return result;
+		return await authority.revocation.revoke(peer, request.body);
 	} catch (error) {
 		// The caller has checked the asking device, so this is about the one it named.
 		if (error instanceof AuthzError && error.code === "DEVICE_UNKNOWN") return undefined;

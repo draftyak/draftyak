@@ -62,6 +62,7 @@ export interface OpenRequest {
 	readonly closed: Promise<unknown>;
 	/** Sends the rest of the request. */
 	finish(): void;
+	drop(): void;
 }
 /** A connection whose request has started, with its last byte still missing. */
 export async function startRequest(
@@ -86,5 +87,6 @@ export async function startRequest(
 		finish: () => {
 			if (socket.writable) socket.write(bytes.subarray(-1));
 		},
+		drop: () => void socket.destroy(),
 	};
 }

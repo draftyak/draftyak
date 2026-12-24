@@ -95,24 +95,17 @@ describe("the routes about the hub's devices", () => {
 			expect(recovery(wrong)).toBeUndefined();
 	});
 
-	it("recheck the open connections after a revocation, and only then", async () => {
+	it("hand a revocation on, and answer nothing for a device the hub doesn't know", async () => {
 		const peer = {} as NativeDevicePeer;
 		const request: AuthorityDeviceRequest = {
 			route: "device-revocation",
 			body: { device: DEVICE, pin: PIN },
 		};
-		const order: string[] = [];
-		const revoke = vi.fn(async () => {
-			order.push("revoked");
-			return { revoked: true, reapproval: 0 };
-		});
-		const recheck = () => order.push("rechecked");
+		const revoke = vi.fn(async () => ({ revoked: true, reapproval: 0 }));
 		const authority = { revocation: { revoke } } as unknown as NativeDeviceAuthority;
-		const dispatch = () =>
-			dispatchAuthorityDeviceRequest(authority, peer, request, () => void recheck());
+		const dispatch = () => dispatchAuthorityDeviceRequest(authority, peer, request);
 		expect(await dispatch()).toEqual({ revoked: true, reapproval: 0 });
 		expect(revoke).toHaveBeenCalledExactlyOnceWith(peer, request.body);
-		expect(order).toEqual(["revoked", "rechecked"]);
 
 		revoke.mockRejectedValueOnce(new AuthzError("DEVICE_UNKNOWN"));
 		expect(await dispatch()).toBeUndefined();
@@ -120,6 +113,5 @@ describe("the routes about the hub's devices", () => {
 			revoke.mockRejectedValueOnce(refusal);
 			await expect(dispatch()).rejects.toBe(refusal);
 		}
-		expect(order).toEqual(["revoked", "rechecked"]);
 	});
 });
