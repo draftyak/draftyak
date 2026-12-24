@@ -905,6 +905,16 @@ test("reports each answer to a send request", async () => {
 			await clientWith(() => json(value)).client.requestDraftSend(draftId, send),
 			value,
 		);
+	// A conflict brings the whole draft, so its answer may be as long as every other one with a draft.
+	const long = (bytes: number) =>
+		clientWith(
+			() =>
+				new Response(JSON.stringify({ kind: "conflict", current: current(3) }).padEnd(bytes), {
+					headers: { "content-type": "application/json" },
+				}),
+		).client.requestDraftSend(draftId, send);
+	assert.equal((await long(2_162_688)).kind, "conflict");
+	await assert.rejects(long(2_162_689), fixed("CLIENT_INVALID_RESPONSE"));
 	const fixture = clientWith(() => json({ kind: "waiting", item: item() }));
 	const now = { expectedRev: 2, schedule: { kind: "now" } };
 	await fixture.client.requestDraftSend(draftId, now);
