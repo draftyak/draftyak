@@ -12,7 +12,6 @@ import {
 	type JsonMemberWriter,
 	writeJsonMember,
 } from "@draftyak/json-member";
-import { CHANNEL_V1, channelV1 } from "@draftyak/protocol/channel-v1";
 import { type HeaderList, headersSha256, sha256Hex } from "@draftyak/protocol/hash";
 import {
 	HOST_JSON_MEMBER_MAX_DECODED_BYTES,
@@ -22,14 +21,16 @@ import {
 	HOST_METHOD_SCHEMAS,
 	HOST_REQUEST_TIMEOUT_MS,
 	type HostErrorCode,
-	HostFetchParams,
+	type HostFetchParams,
 	type HostFetchResult,
 	HostHeaders,
 	type HostMethod,
 	type HostMethods,
+	type HostStreamChunk,
 	jsonCopy,
 	parseHostResult,
 } from "@draftyak/protocol/host-channel";
+import type { ListenerRef } from "@draftyak/protocol/listener-v1";
 import type { PluginManifestV1 } from "@draftyak/protocol/manifest";
 import {
 	createResponsesHttpBinding,
@@ -55,12 +56,13 @@ import {
 	type ToolKind,
 	toolKindsV1,
 } from "@draftyak/protocol/tool-v1";
-import { HostError, type HostRequestOptions, memoryHost } from "@draftyak/sdk";
+import { HostError, type HostHandler, type HostRequestOptions, memoryHost } from "@draftyak/sdk";
 import {
 	type CompatibleHttpBinding,
 	type CompatibleHttpBindingInput,
 	createCompatibleHttpBinding,
 } from "./compatible-http.ts";
+import { createListeners, type Listeners, type PrepareArguments } from "./listeners.ts";
 import {
 	createMessagesHttpBinding,
 	type MessagesHttpBinding,
@@ -84,7 +86,8 @@ import {
 	type RenderedRequest,
 } from "./types.ts";
 
-interface Lookup {
+/** The authority of one running call, or of the listener one left behind. */
+export interface Lookup {
 	readonly id: number;
 	readonly generation: symbol;
 	readonly instance: string;
@@ -95,48 +98,10 @@ interface Lookup {
 	readonly startedAt: number;
 	readonly deadline: number;
 	readonly permit: string | undefined;
+	readonly listener?: ListenerRef;
 	active: boolean;
 	requests: number;
 	pending: number;
-}
-/** Private constructor plumbing for work owned by one actual channel-listen call. */
-export interface ProcessLease {
-	readonly signal: AbortSignal;
-	readonly deadline: number;
-	run<T>(action: () => T): T;
-	accepts(method: HostMethod, params: unknown): boolean;
-	commit(result: unknown): boolean;
-	close(): void;
-}
-const processLeaseFactories = new WeakMap<
-	MockHost,
-	{
-		readonly plugin: string;
-		readonly instance: string;
-		readonly begin: (method: string, params: Record<string, unknown>) => ProcessLease | undefined;
-	}
->();
-/** Resolve constructor-issued plumbing; structural hosts cannot issue background authority. */
-export function getProcessLeaseFactory(
-	host: MockHost,
-	identity: { readonly plugin: string; readonly instance: string },
-): ((method: string, params: Record<string, unknown>) => ProcessLease | undefined) | undefined {
-	const issued = processLeaseFactories.get(host);
-	return issued?.plugin === identity.plugin && issued.instance === identity.instance
-		? issued.begin
-		: undefined;
-}
-interface ChannelLease {
-	readonly scope: Lookup;
-	readonly sockets: Map<string, string>;
-	readonly urls: Set<string>;
-	readonly reconnects: Set<string>;
-	reconnectOpens: number;
-	reconnectFetches: number;
-	committed: boolean;
-	transferred: boolean;
-	accepts(method: HostMethod, params: unknown): boolean;
-	close(): void;
 }
 interface Attempt {
 	scope?: Lookup;
@@ -241,7 +206,12 @@ export function createMockHost(
 ): {
 	readonly host: MockHost;
 	settled(): Promise<void>;
-	beginProcessLease(method: string, params: Record<string, unknown>): ProcessLease | undefined;
+	/** Sends the running lookup's channel_listen call. */
+	listen(
+		send: (prepare: PrepareArguments) => Promise<Record<string, unknown>>,
+	): Promise<Record<string, unknown>>;
+	/** Ends every listener, once its plugin process is gone. */
+	endListeners(): void;
 	lookup<T>(
 		action: (signal: AbortSignal, permit?: string) => Promise<T>,
 		kind?: ToolKind,
@@ -327,12 +297,10 @@ export function createMockHost(
 		if (!checked.ok) throw new MockHubError(checked.refusal);
 		secrets.set(name, checked.url);
 	}
-	const scopes = new AsyncLocalStorage<Lookup>();
+	const scopes = new AsyncLocalStorage<Lookup | undefined>();
 	const attempts = new AsyncLocalStorage<Attempt>();
 	const retained = new Set<Lookup>();
 	const ownedWork = new Set<Promise<unknown>>();
-	const channelLeases = new WeakMap<Lookup, ChannelLease>();
-	const retainedLeases = new Set<ChannelLease>();
 	const grants = new Map<string, Lookup>();
 	const reserved = new Set<string>();
 	const tickets = new Map<string, { ticket: SendTicket; headers: HeaderList }>();
@@ -354,10 +322,6 @@ export function createMockHost(
 	const elapsed = (): number => performance.now();
 	const release = (scope: Lookup): void => {
 		if (scope.active || scope.pending !== 0) return;
-		const lease = channelLeases.get(scope);
-		if (lease?.transferred) lease.close();
-		if (scope.pending !== 0) return;
-		if (lease) retainedLeases.delete(lease);
 		retained.delete(scope);
 		if (scope.permit !== undefined) reserved.delete(scope.permit);
 	};
@@ -381,11 +345,7 @@ export function createMockHost(
 	};
 	const disable = (): void => {
 		disabled = true;
-		for (const scope of retained) {
-			const lease = channelLeases.get(scope);
-			if (lease) lease.close();
-			else retire(scope, new HostError("DENIED"));
-		}
+		for (const scope of retained) retire(scope, new HostError("DENIED"));
 	};
 	const recordDenial = (method: HostMethod, reason: string, scope?: Lookup): void => {
 		if (denials.length < 4096)
@@ -406,6 +366,27 @@ export function createMockHost(
 		const attempt = attempts.getStore();
 		if (attempt) attempt.reason = reason;
 		throw new Refusal(reason, code);
+	};
+	const draw = (taken: (id: string) => boolean): string => {
+		try {
+			for (let attempt = 0; attempt < 4; attempt++) {
+				const bytes = controls.entropy ? controls.entropy() : randomBytes(32);
+				if (!(bytes instanceof Uint8Array) || bytes.byteLength !== 32) break;
+				const drawn = Buffer.from(bytes).toString("base64url");
+				if (!taken(drawn)) return drawn;
+			}
+		} catch {
+			// Refused below, like bytes that are unusable or all taken.
+		}
+		throw new HostError("DENIED");
+	};
+	const sendChunk = (scope: Lookup | undefined, params: HostStreamChunk): void => {
+		base.notify({
+			jsonrpc: "2.0",
+			...(scope?.listener ? { listener: scope.listener } : {}),
+			method: "host/stream.chunk",
+			params,
+		});
 	};
 	const putBlob = (bytes: Uint8Array): { readonly ref: string } => {
 		if (
@@ -491,16 +472,12 @@ export function createMockHost(
 					return;
 				}
 				if (elapsed() >= deadline) {
-					base.notify({
-						jsonrpc: "2.0",
-						method: "host/stream.chunk",
-						params: {
-							streamId,
-							sequence: sequence++,
-							base64: "",
-							done: true,
-							error: "TIMEOUT",
-						},
+					sendChunk(scope, {
+						streamId,
+						sequence: sequence++,
+						base64: "",
+						done: true,
+						error: "TIMEOUT",
 					});
 					cancel();
 					if (scope && elapsed() >= scope.deadline)
@@ -509,15 +486,11 @@ export function createMockHost(
 				}
 				const chunk = bytes.subarray(position, position + MAX_INLINE_BYTES);
 				position += chunk.length;
-				base.notify({
-					jsonrpc: "2.0",
-					method: "host/stream.chunk",
-					params: {
-						streamId,
-						sequence: sequence++,
-						base64: Buffer.from(chunk).toString("base64url"),
-						done: position === bytes.length,
-					},
+				sendChunk(scope, {
+					streamId,
+					sequence: sequence++,
+					base64: Buffer.from(chunk).toString("base64url"),
+					done: position === bytes.length,
 				});
 				if (position < bytes.length) schedule();
 				else cancel();
@@ -859,16 +832,12 @@ export function createMockHost(
 					streams.delete(cancel);
 					if (denial !== undefined) recordDenial("host/fetch", denial, scope);
 					if (!closed)
-						base.notify({
-							jsonrpc: "2.0",
-							method: "host/stream.chunk",
-							params: {
-								streamId,
-								sequence: sequence++,
-								base64: "",
-								done: true,
-								...(error ? { error } : {}),
-							},
+						sendChunk(scope, {
+							streamId,
+							sequence: sequence++,
+							base64: "",
+							done: true,
+							...(error ? { error } : {}),
 						});
 					const cancellation = ownedReader?.cancel().catch(() => {}) ?? Promise.resolve();
 					track(cancellation).finally(() => {
@@ -920,17 +889,13 @@ export function createMockHost(
 								if (ended) return;
 								if (++emittedChunks > STREAM_DATA_CHUNK_LIMIT)
 									return finish("TOO_LARGE", "RESPONSE_TOO_LARGE");
-								base.notify({
-									jsonrpc: "2.0",
-									method: "host/stream.chunk",
-									params: {
-										streamId,
-										sequence: sequence++,
-										base64: Buffer.from(
-											chunk.subarray(position, position + MAX_INLINE_BYTES),
-										).toString("base64url"),
-										done: false,
-									},
+								sendChunk(scope, {
+									streamId,
+									sequence: sequence++,
+									base64: Buffer.from(
+										chunk.subarray(position, position + MAX_INLINE_BYTES),
+									).toString("base64url"),
+									done: false,
 								});
 							}
 						}
@@ -990,23 +955,32 @@ export function createMockHost(
 		}
 	};
 	let socketManager: MockSocketManager | undefined;
-	const reconnectRequest = (params: HostFetchParams): string | undefined => {
-		if (
-			manifest.kind !== "channel" ||
-			!("profile" in manifest.egress) ||
-			manifest.egress.profile !== "slack-v1" ||
-			params.method !== "POST" ||
-			params.url !== "https://slack.com/api/apps.connections.open" ||
-			params.lookupPermit !== undefined ||
-			params.sendTicket !== undefined ||
-			params.saveAs !== undefined ||
-			params.stream === true ||
-			(params.body !== undefined && (!("base64" in params.body) || params.body.base64 !== ""))
-		)
-			return undefined;
-		return JSON.stringify(jsonCopy(params));
-	};
-	const base = memoryHost(async (method, params, signal) => {
+	const listeners: Listeners = createListeners({
+		admit(origin, listener, deadline) {
+			if (retained.size >= 16) throw new MockHubError("LOOKUP_LIMIT");
+			const scope: Lookup = {
+				...origin,
+				controller: new AbortController(),
+				get deadline() {
+					return deadline();
+				},
+				permit: undefined,
+				listener,
+				active: true,
+				requests: 0,
+				pending: 0,
+			};
+			retained.add(scope);
+			return scope;
+		},
+		retire,
+		own,
+		draw,
+		sockets: () => socketManager,
+		notify: (notification) => base.notify(notification),
+		close: () => host.close(),
+	});
+	const handle: HostHandler = async (method, params, signal, listener) => {
 		if (closed) return deny("HOST_CLOSED");
 		if (disabled) return deny("PLUGIN_DISABLED");
 		if (
@@ -1015,44 +989,40 @@ export function createMockHost(
 		)
 			return deny("TOOL_METHOD_FORBIDDEN");
 		const scope = scopes.getStore();
-		const lease = scope && channelLeases.get(scope);
+		if (listener) {
+			const refusal = listeners.refusal(listener, method);
+			if (refusal) return deny(refusal);
+		} else if (scope?.listener) {
+			// Running in a listener's scope doesn't present it.
+			return deny("LISTENER_NOT_PRESENTED");
+		} else if (scope && !scope.active && method !== "host/fetch") {
+			// A fetch is judged further on, by the ticket or permit it presents.
+			return deny("LOOKUP_ENDED");
+		}
+		const holder = listener && scope;
 		switch (method) {
 			case "host/ws.open": {
 				if (!socketManager) return deny("METHOD_UNSUPPORTED", "UNSUPPORTED");
-				if (lease?.committed && ++lease.reconnectOpens > 3) return deny("LEASE_RECONNECT_LIMIT");
-				const url = (params as { url: string }).url;
-				const result = await own(
-					lease?.scope,
-					socketManager.open(
-						url,
-						signal,
-						lease?.scope.controller.signal ?? attempts.getStore()?.signal,
-					),
-				);
-				if (lease) {
-					if (!lease.scope.active || lease.scope.controller.signal.aborted) {
-						await own(lease.scope, socketManager.closeSocket(result.socketId));
-						return deny("LOOKUP_ENDED");
-					}
-					lease.sockets.set(result.socketId, url);
-					lease.urls.add(url);
-				}
-				return result;
+				// A listener's socket ends with the listener, any other with its call or its request's signal.
+				const ends = listener ? [] : [scope?.controller.signal, attempts.getStore()?.signal];
+				const lifetime = AbortSignal.any(ends.filter((end) => end !== undefined));
+				const { url } = params as { url: string };
+				return own(holder, socketManager.open(url, signal, lifetime, listener));
 			}
 			case "host/ws.send": {
 				if (!socketManager) return deny("METHOD_UNSUPPORTED", "UNSUPPORTED");
-				const request = params as { socketId: string; envelopeId: string };
-				return own(lease?.scope, socketManager.ack(request.socketId, request.envelopeId, signal));
+				const { socketId, envelopeId } = params as { socketId: string; envelopeId: string };
+				return own(holder, socketManager.ack(socketId, envelopeId, signal, listener));
 			}
-			case "host/ws.close":
+			case "host/ws.close": {
 				if (!socketManager) return deny("METHOD_UNSUPPORTED", "UNSUPPORTED");
-				return own(
-					lease?.scope,
-					socketManager.closeSocket((params as { socketId: string }).socketId),
-				);
+				const { socketId } = params as { socketId: string };
+				return own(holder, socketManager.closeSocket(socketId, listener));
+			}
 			case "host/fetch": {
 				const request = params as HostFetchParams;
-				if (lease?.committed && ++lease.reconnectFetches > 3) return deny("LEASE_RECONNECT_LIMIT");
+				// A ticket belongs to the channel_send call it came with.
+				if (listener && request.sendTicket !== undefined) return deny("LISTENER_SEND_FORBIDDEN");
 				const scope =
 					manifest.kind === "tool"
 						? request.lookupPermit === undefined
@@ -1071,17 +1041,7 @@ export function createMockHost(
 					}
 					if (++scope.requests > TOOL_REQUESTS_PER_LOOKUP) return deny("LOOKUP_REQUEST_LIMIT");
 				}
-				const result = await own(scope, fetch(request, signal, scope));
-				const fingerprint = reconnectRequest(request);
-				if (
-					lease &&
-					!lease.committed &&
-					fingerprint !== undefined &&
-					result.status >= 200 &&
-					result.status < 300
-				)
-					lease.reconnects.add(fingerprint);
-				return result;
+				return own(scope, fetch(request, signal, scope));
 			}
 			case "host/log": {
 				if (logs.length >= STATE_LIMIT) return deny("LOG_LIMIT", "TOO_LARGE");
@@ -1113,7 +1073,8 @@ export function createMockHost(
 			default:
 				return deny("METHOD_UNSUPPORTED", "UNSUPPORTED");
 		}
-	});
+	};
+	const base = memoryHost(handle, manifest.kind === "channel" ? { listeners } : {});
 	try {
 		socketManager = createMockSocketManager(socketInputs, upstreams, (message) =>
 			base.notify(message),
@@ -1123,31 +1084,38 @@ export function createMockHost(
 		throw error;
 	}
 	const host: MockHost = {
+		...(base.listeners ? { listeners: base.listeners } : {}),
 		request<M extends HostMethod>(
 			method: M,
 			params: HostMethods[M]["params"],
 			requestOptions?: HostRequestOptions,
 		): Promise<HostMethods[M]["result"]> {
-			const owner = scopes.getStore();
+			let owner = scopes.getStore();
 			const work = (async (): Promise<HostMethods[M]["result"]> => {
 				const startedAt = elapsed();
 				const attempt: Attempt = {};
-				if (manifest.kind !== "tool" || method !== "host/fetch") attempt.scope = scopes.getStore();
 				try {
-					const lease = attempt.scope && channelLeases.get(attempt.scope);
-					if (lease && !lease.accepts(method, params)) return deny("LEASE_OPERATION_REFUSED");
+					const listener = requestOptions?.listener;
+					if (listener !== undefined) owner = listeners.find(listener);
+					if (manifest.kind !== "tool" || method !== "host/fetch") attempt.scope = owner;
 					const signal = requestOptions?.signal;
-					const timeoutMs = requestOptions?.timeoutMs;
+					let timeoutMs = requestOptions?.timeoutMs;
 					attempt.signal = signal;
 					const budget = timeoutMs ?? HOST_REQUEST_TIMEOUT_MS;
 					// Invalid options remain the memory host's refusal, without coercing caller values here.
-					if (Number.isFinite(budget) && budget > 0 && budget <= HOST_REQUEST_TIMEOUT_MS)
-						attempt.deadline = startedAt + budget;
-					return await attempts.run(attempt, () =>
-						base.request(
-							method,
-							params,
-							requestOptions === undefined ? undefined : { signal, timeoutMs },
+					if (Number.isFinite(budget) && budget > 0 && budget <= HOST_REQUEST_TIMEOUT_MS) {
+						// A renewal doesn't extend what its predecessor was admitted to do.
+						if (listener !== undefined && owner)
+							timeoutMs = Math.min(budget, owner.deadline - startedAt);
+						attempt.deadline = startedAt + (timeoutMs ?? budget);
+					}
+					return await scopes.run(owner, () =>
+						attempts.run(attempt, () =>
+							base.request(
+								method,
+								params,
+								requestOptions === undefined ? undefined : { signal, timeoutMs, listener },
+							),
 						),
 					);
 				} catch (error) {
@@ -1161,8 +1129,8 @@ export function createMockHost(
 					throw failure;
 				}
 			})();
-			// A transferred scope may release its controller only after the complete
-			// host reply has settled, including the memory host's signal arbitration.
+			// The scope keeps its place until the complete host reply has settled, including the
+			// memory host's signal arbitration.
 			return own(owner, work);
 		},
 		subscribe: base.subscribe,
@@ -1222,6 +1190,7 @@ export function createMockHost(
 		close() {
 			if (closed) return;
 			closed = true;
+			listeners.end();
 			for (const scope of retained) retire(scope, new HostError("DENIED"));
 			for (const cancel of streams) cancel();
 			streams.clear();
@@ -1247,195 +1216,12 @@ export function createMockHost(
 			while (ownedWork.size) await Promise.allSettled([...ownedWork]);
 			for (const result of results) if (result.status === "rejected") throw result.reason;
 		},
-		beginProcessLease(method, params) {
+		async listen(send) {
 			const origin = scopes.getStore();
-			if (
-				method !== "tools/call" ||
-				params.name !== "channel_listen" ||
-				manifest.kind !== "channel" ||
-				manifest.contract.extension !== CHANNEL_V1 ||
-				manifest.contract.version !== 1 ||
-				!socketManager ||
-				!origin ||
-				origin.generation !== generation ||
-				origin.instance !== options.instance ||
-				origin.account !== account ||
-				!origin.active ||
-				origin.controller.signal.aborted ||
-				closed ||
-				disabled ||
-				elapsed() >= origin.deadline
-			)
-				return undefined;
-			const input = channelV1.tools.channel_listen.input.safeParse(params.arguments);
-			if (
-				!input.success ||
-				sha256Hex(Buffer.from(JSON.stringify(jsonCopy(params.arguments)))) !==
-					origin.argumentsDigest
-			)
-				return undefined;
-			if (retained.size >= 16) throw new MockHubError("LOOKUP_LIMIT");
-			let leaseDeadline = origin.deadline;
-			let timer: NodeJS.Timeout | undefined;
-			let disposing = false;
-			const scope: Lookup = {
-				id: origin.id,
-				generation,
-				instance: origin.instance,
-				account: origin.account,
-				kind: undefined,
-				argumentsDigest: origin.argumentsDigest,
-				controller: new AbortController(),
-				startedAt: origin.startedAt,
-				get deadline() {
-					return leaseDeadline;
-				},
-				permit: undefined,
-				active: true,
-				requests: 0,
-				pending: 0,
-			};
-			const revoke = (): void => {
-				if (disposing) return;
-				disposing = true;
-				if (timer) clearTimeout(timer);
-				origin.controller.signal.removeEventListener("abort", revoke);
-				for (const socketId of lease.sockets.keys())
-					own(scope, socketManager?.closeSocket(socketId).catch(() => {}) ?? Promise.resolve());
-				retire(scope, new HostError("DENIED"));
-			};
-			const accepts = (method: HostMethod, params: unknown): boolean => {
-				if (closed || disabled || !scope.active || scope.controller.signal.aborted) return false;
-				if (elapsed() >= scope.deadline) {
-					revoke();
-					return false;
-				}
-				if (!lease.committed)
-					return origin.active && !origin.controller.signal.aborted && elapsed() < origin.deadline;
-				if (!params || typeof params !== "object" || Array.isArray(params)) return false;
-				const data = params as Record<string, unknown>;
-				switch (method) {
-					case "host/ws.send":
-					case "host/ws.close":
-						return typeof data.socketId === "string" && lease.sockets.has(data.socketId);
-					case "host/ws.open":
-						return (
-							lease.reconnectOpens < 3 && typeof data.url === "string" && lease.urls.has(data.url)
-						);
-					case "host/changed":
-						return lease.sockets.size > 0;
-					case "host/fetch": {
-						const parsed = HostFetchParams.safeParse(params);
-						if (!parsed.success) return false;
-						const fingerprint = reconnectRequest(parsed.data);
-						return (
-							lease.reconnectFetches < 3 &&
-							fingerprint !== undefined &&
-							lease.reconnects.has(fingerprint)
-						);
-					}
-					default:
-						return false;
-				}
-			};
-			const lease: ChannelLease = {
-				scope,
-				sockets: new Map(),
-				urls: new Set(),
-				reconnects: new Set(),
-				reconnectOpens: 0,
-				reconnectFetches: 0,
-				committed: false,
-				transferred: false,
-				accepts,
-				close: revoke,
-			};
-			channelLeases.set(scope, lease);
-			retainedLeases.add(lease);
-			retained.add(scope);
-			origin.controller.signal.addEventListener("abort", revoke, { once: true });
-			scope.controller.signal.addEventListener("abort", revoke, { once: true });
-			return Object.freeze({
-				signal: scope.controller.signal,
-				get deadline() {
-					return scope.deadline;
-				},
-				run<T>(action: () => T): T {
-					if (!scope.active || scope.controller.signal.aborted || elapsed() >= scope.deadline)
-						throw new HostError("DENIED");
-					return scopes.run(scope, action);
-				},
-				accepts,
-				commit(result: unknown): boolean {
-					if (lease.committed) return scope.active && !scope.controller.signal.aborted;
-					const body =
-						result && typeof result === "object" && !Array.isArray(result)
-							? (result as Record<string, unknown>)
-							: undefined;
-					const output = channelV1.tools.channel_listen.output.safeParse(body?.structuredContent);
-					if (
-						!body ||
-						(body.isError !== undefined && body.isError !== false) ||
-						(body.resultType !== undefined && body.resultType !== "complete") ||
-						!output.success ||
-						output.data.leaseMs > input.data.leaseMs ||
-						!origin.active ||
-						origin.controller.signal.aborted ||
-						!scope.active ||
-						scope.controller.signal.aborted ||
-						closed ||
-						disabled ||
-						elapsed() >= origin.deadline ||
-						elapsed() >= origin.startedAt + output.data.leaseMs
-					) {
-						revoke();
-						return false;
-					}
-					if (!lease.sockets.size) {
-						const previous = [...retainedLeases].filter(
-							(candidate) =>
-								candidate !== lease &&
-								candidate.committed &&
-								candidate.scope.active &&
-								!candidate.scope.controller.signal.aborted &&
-								elapsed() < candidate.scope.deadline,
-						);
-						if (previous.length !== 1) {
-							revoke();
-							return false;
-						}
-						const old = previous[0]!;
-						const moved = socketManager?.retarget(
-							[...old.sockets.keys()],
-							old.scope.controller.signal,
-							scope.controller.signal,
-						);
-						if (!moved?.length) {
-							revoke();
-							return false;
-						}
-						for (const socketId of moved) {
-							const url = old.sockets.get(socketId)!;
-							lease.sockets.set(socketId, url);
-							lease.urls.add(url);
-							old.sockets.delete(socketId);
-						}
-						for (const fingerprint of old.reconnects) lease.reconnects.add(fingerprint);
-						// Invalidate old authority now. In-flight work keeps its original deadline
-						// and capacity until it settles; aborting it here could kill a transferred socket.
-						old.transferred = true;
-						old.scope.active = false;
-						release(old.scope);
-					}
-					leaseDeadline = origin.startedAt + output.data.leaseMs;
-					lease.committed = true;
-					origin.controller.signal.removeEventListener("abort", revoke);
-					timer = setTimeout(revoke, Math.max(0, leaseDeadline - elapsed()));
-					return true;
-				},
-				close: revoke,
-			});
+			if (!origin) throw new HostError("DENIED");
+			return listeners.listen(origin, send);
 		},
+		endListeners: () => listeners.end(),
 		async lookup<T>(
 			action: (signal: AbortSignal, permit?: string) => Promise<T>,
 			kind?: ToolKind,
@@ -1444,24 +1230,10 @@ export function createMockHost(
 			if (closed || disabled) throw new MockHubError(closed ? "HOST_CLOSED" : "PLUGIN_DISABLED");
 			// Trusted-fixture safeguard, including disposing work; no native admission bound is implied.
 			if (retained.size >= 16) throw new MockHubError("LOOKUP_LIMIT");
-			let permit: string | undefined;
-			if (manifest.kind === "tool" && kind !== undefined) {
-				try {
-					for (let draw = 0; draw < 4; draw++) {
-						const bytes = controls.entropy ? controls.entropy() : randomBytes(32);
-						if (!(bytes instanceof Uint8Array) || bytes.byteLength !== 32)
-							throw new Error("entropy");
-						const candidate = Buffer.from(bytes).toString("base64url");
-						if (!reserved.has(candidate)) {
-							permit = candidate;
-							break;
-						}
-					}
-				} catch {
-					throw new HostError("DENIED");
-				}
-				if (permit === undefined) throw new HostError("DENIED");
-			}
+			const permit =
+				manifest.kind === "tool" && kind !== undefined
+					? draw((drawn) => reserved.has(drawn))
+					: undefined;
 			const budget = kind
 				? toolKindsV1[kind].timeoutMs
 				: manifest.kind === "tool"
@@ -1517,10 +1289,5 @@ export function createMockHost(
 			}
 		},
 	};
-	processLeaseFactories.set(host, {
-		plugin: manifest.id,
-		instance: options.instance,
-		begin: bridge.beginProcessLease,
-	});
 	return bridge;
 }

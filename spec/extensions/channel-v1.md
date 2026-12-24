@@ -57,7 +57,7 @@ The hub reads only a result's `structuredContent`: on success it must match the 
 | `channel_mutate` | no | `{op, messages, labelIds?}` | `{}` |
 | `channel_send` | yes, executor only | `{method, url, contentType, body: {ref}}`, ticket in `_meta` | `{message?}` |
 | `channel_send_reconcile` | yes | `{attemptAt, target}` | `{candidates, complete}` |
-| `channel_listen` | no | `{leaseMs}` | `{leaseMs}` |
+| `channel_listen` | no | `{leaseMs, listener, predecessor?, adoptSockets?}` | `{leaseMs, listener, adoptSockets?}` |
 
 - `channel_describe` says which family of changes the plugin reports (`email` or `chat`), which organize actions it performs at the provider (`archive`, `unarchive`, `read`, `unread`, `label`, `unlabel`; any it doesn't list stay hub-local), and whether it serves attachments and listening.
 - A message is named by a `MessageRef`: `{kind: "email", providerId}` or `{kind: "chat", channelId, ts}`. `channel_mutate` takes 1 to 100 of them, and `labelIds` (1 to 20) exactly for `label` and `unlabel`.
@@ -168,7 +168,7 @@ Every refusal is audited. `TICKET_UNKNOWN`, `TICKET_ALTERED`, `TICKET_INSTANCE_M
 ### Reconcile and listen
 
 - `channel_send_reconcile` lists, with their bodies, at most 50 messages the account sent since `attemptAt`, in an email thread or under a Message-ID (`rfc822MessageId`, with its angle brackets), or in a chat conversation or thread. The hub matches them itself and never resends; `complete: false` means the scan stopped early, and the hub asks again later.
-- `channel_listen` holds the provider's event connection for a lease of 1 s to 10 minutes and signals new events with `host/changed`. The result is the lease granted; the hub renews it by calling again.
+- `channel_listen` holds the provider's event connection for a lease of 1 s to 10 minutes and signals new events with `host/changed`. The call names the listener that may outlive it, and the result repeats that name with the lease granted; the hub renews by calling again and naming the listener to replace. [Listener v1](../listener-v1.md) defines the lease, the listener and what a renewal takes over.
 
 ## Errors
 

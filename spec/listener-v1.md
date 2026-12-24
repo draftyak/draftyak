@@ -26,6 +26,8 @@ result  = {leaseMs, listener, adoptSockets?}
 
 A result says that setup succeeded. It activates nothing.
 
+There is no listener without a reference: both directions refuse a bare `{leaseMs}`, and a plugin built against the earlier contract declares another `schemaDigest`.
+
 ## The lease
 
 The grant counts from the moment the parent sent the call, on the parent's monotonic clock: the deadline is that moment plus the granted `leaseMs`. Setup spends the lease, and neither the arrival of the answer nor anything later restarts it. The parent commits only before the deadline: a 1,000 ms grant answered after 999 ms leaves 1 ms, and after 1,000 ms it leaves nothing. A child's own timer is a hint that can end work early and never extends a lease.
