@@ -91,6 +91,35 @@ partial project overview does not by itself satisfy the required quickstarts,
 sections, tray, reopen or autostart guidance; those documentation obligations
 remain open. The audit creates no placeholders or evidence-result format.
 
+## Documentation site
+
+`docs` checks the [documentation site](../../apps/docs/README.md) after it was
+built. It never opens another site:
+
+```sh
+pnpm --filter @draftyak/docs --fail-if-no-match run build
+pnpm --filter @draftyak/launch-checks --fail-if-no-match run docs
+pnpm --filter @draftyak/launch-checks --fail-if-no-match run docs -- --release
+```
+
+It reads the HTML and CSS in `apps/docs/dist` the way a browser does and refuses:
+
+- a link whose page, file or fragment is missing, or differs in letter case;
+- a script, style, font, image or frame that is missing or comes from another
+  server;
+- a base URL, an unusual scheme, credentials in a URL, a malformed or ambiguous
+  address and a path that leaves the site.
+
+The HTTP and mail links of a page are only counted. Requests that a script makes
+while it runs are not checked. A folder that contains a link or special file, no
+pages, or an HTML or CSS file over 10 MiB is refused as a whole.
+
+The user pages in `apps/docs/src/required-pages.ts` that the site doesn't have
+are listed each time. They fail the check only with `--release`.
+
+Exit code 0 means no problem, 1 means problems or, with `--release`, a missing
+page, and 2 means wrong arguments or a site that can't be read.
+
 ## Release runbook
 
 `runbook` checks the owner's [release runbook](../../docs/runbook.md) and how
