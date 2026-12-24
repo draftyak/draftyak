@@ -12,6 +12,9 @@ import {
 	appValue,
 	cleanupFixtures,
 	deferred,
+	example,
+	exampleKinds,
+	exampleValue,
 	gmail,
 	holdsAny,
 	keyValue,
@@ -92,6 +95,28 @@ describe("credential revocation for a restore", () => {
 		expect(holdsAny(f.store, f.filename, values.flatMap(secrets))).toBe(false);
 		expect(revokeAll(f)).toBe(0);
 		expect(f.actions()).toHaveLength(before + 5);
+	});
+
+	it("revokes a registered kind's credential in a vault without its registration", async () => {
+		const { kinds, state } = exampleKinds(),
+			f = await vaultFixture({ credentialKinds: kinds }),
+			owner = example(),
+			reference = f.create(owner, exampleValue()),
+			builtin = f.create(provider(), keyValue()),
+			parsed = state.parsed,
+			before = f.actions().length,
+			bare = f.open(f.store, undefined, null);
+		expect(f.store.write((tx) => revokeCredentialsForRestoreInTransaction(bare, tx))).toBe(2);
+		for (const revoked of [reference, builtin])
+			expect(f.row(revoked)).toMatchObject({ status: "revoked", generation: 2, value: null });
+		const added = f.actions().slice(before);
+		expect(added).toHaveLength(2);
+		expect(added.map(({ refs }) => JSON.parse(refs))).toContainEqual({
+			credential: reference,
+			provider: owner.ownerId,
+		});
+		expect(state.parsed).toBe(parsed);
+		expect(() => f.vault.describe(reference, owner)).toThrow(CredentialError);
 	});
 
 	it("ends uses in progress and lets an authorized replacement connect again", async () => {
