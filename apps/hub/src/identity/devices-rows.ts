@@ -216,6 +216,21 @@ export function deviceConflict(
 	);
 }
 
+/** The device with exactly these keys that a pairing window recorded and nobody has confirmed. */
+export function waitingDevice(
+	db: SqlReader,
+	spkiSha256: string,
+	approvalKey: string,
+): string | undefined {
+	const { facts } = readFacts(db, "transport", spkiSha256);
+	return facts?.window === "pairing" &&
+		facts.approvalKey === approvalKey &&
+		facts.confirmedEpoch === null &&
+		!facts.revoked
+		? facts.deviceId
+		: undefined;
+}
+
 export function currentApprovers(db: SqlReader, epoch: number): number {
 	const count = db.get<{ count: unknown }>(
 		"SELECT count(*) AS count FROM main.devices AS d WHERE d.revoked_at IS NULL AND d.confirmed_epoch=? AND (d.capabilities & ?)<>0",
@@ -256,6 +271,22 @@ export function insertCandidate(
 				values.epoch,
 				values.at,
 			],
+		),
+	);
+}
+
+/** A waiting device that pairs again keeps its record; only the name it gives can change. */
+export function renewCandidate(
+	store: HubStore,
+	tx: SqlTransaction,
+	id: string,
+	name: string,
+): void {
+	assertStoreTransaction(store, tx);
+	once(
+		tx.run(
+			"UPDATE main.devices SET name=? WHERE id=? AND claim_window='pairing' AND confirmed_epoch IS NULL AND revoked_at IS NULL",
+			[name, id],
 		),
 	);
 }
