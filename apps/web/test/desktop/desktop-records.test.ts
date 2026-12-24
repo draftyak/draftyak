@@ -11,7 +11,7 @@ import {
 	PublicKeySpki,
 } from "@draftyak/protocol/entities/device";
 import { SchedulingStatus } from "@draftyak/protocol/hub-runtime";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type * as z from "zod";
 import {
 	AuditPage,
@@ -25,6 +25,8 @@ import {
 	PluginList,
 	SchedulingReply,
 } from "../../src/desktop/desktop-records.ts";
+import { publishAiModes } from "../../src/features/ai-mode-store.ts";
+import { addAiMode } from "../../src/features/ai-modes.ts";
 import {
 	auditEvent,
 	auditPage,
@@ -183,6 +185,15 @@ describe("device pages", () => {
 
 describe("plugin lists", () => {
 	const accepts = (value: unknown): boolean => PluginList.safeParse(value).success;
+	const added = plugin({
+		id: id(54),
+		pluginId: "dytest-ai",
+		kind: "ai-provider",
+		dataClasses: ["gmail.content"],
+		egress: { profile: "responses-plan-v1", hosts: [], access: [] },
+	});
+	const other = { ...added, id: id(55), pluginId: "dytest-other-ai" };
+	afterEach(() => publishAiModes({ added: [], module: "none" }));
 
 	it("accepts the five built-in plugins, each once", () => {
 		const provider = {
@@ -216,6 +227,58 @@ describe("plugin lists", () => {
 		expect(list.plugins.map(({ pluginId }) => pluginId)).toEqual(BUILT_IN_PLUGIN_IDS);
 		expect(accepts(pluginList(plugin(), plugin({ id: id(60) })))).toBe(false);
 		expect(accepts(pluginList(plugin(), plugin({ pluginId: "channel-slack" })))).toBe(false);
+	});
+
+	it("accepts a plugin that came with a billing mode while the mode is there", () => {
+		publishAiModes({ module: "loaded" });
+		const slot = { mode: "dytest-mode", component: () => null };
+		const entry = (id: string) => ({
+			provider: slot,
+			billing: { ...slot, label: "DYTEST" },
+			plugin: { id, label: "DYTEST plan", profiles: ["responses-plan-v1"] as const },
+		});
+		const release = addAiMode(entry("dytest-ai"));
+		expect(accepts(pluginList(added))).toBe(true);
+		const wrong = { ...added.egress, profile: "responses-api-v1" as const };
+		expect(accepts(pluginList({ ...added, egress: wrong }))).toBe(false);
+		release();
+		expect(accepts(pluginList(added))).toBe(false);
+		const forged = addAiMode(entry("ai-messages-api"));
+		expect(accepts(pluginList({ ...added, pluginId: "ai-messages-api" }))).toBe(false);
+		forged();
+	});
+
+	it.each(["none", "loading", "failed"] as const)(
+		"leaves an unknown provider out while the app's optional module is %s",
+		(module) => {
+			publishAiModes({ module });
+			expect(PluginList.parse(pluginList(added, plugin(), other))).toEqual(pluginList(plugin()));
+			expect(PluginList.parse(pluginList(added))).toEqual(pluginList());
+			publishAiModes({ module: "loaded" });
+			expect(accepts(pluginList(added, plugin()))).toBe(false);
+			expect(accepts(pluginList(plugin()))).toBe(true);
+		},
+	);
+
+	it.each([
+		["the kind and profile of a channel", { kind: "channel", egress: plugin().egress }],
+		["the profile of a channel", { egress: plugin().egress }],
+		["another trust level", { trust: "community" }],
+		["an id no plugin can have", { pluginId: "<b>dytest</b>" }],
+		["no plugin id", { pluginId: "" }],
+		["a missing hash", { digests: { ...added.digests, manifest: null } }],
+		["a new version without its candidate", { state: "available" }],
+		["a changed version under one id", { candidate: { versionId: id(41), version: "1.2.4" } }],
+		["a secret", { token: "DYTEST-token" }],
+		["the plugin id of the app's own channel", { pluginId: "channel-slack" }],
+		["the plugin id of the app's own provider", { pluginId: "ai-messages-api" }],
+		["the row id of a known plugin", { id: plugin().id }],
+		["the row id of another unknown one", { id: other.id }],
+		["the plugin id of another unknown one", { pluginId: other.pluginId }],
+	])("refuses the list if an unknown provider's row has %s", (_name, changes) => {
+		publishAiModes({ module: "failed" });
+		expect(accepts(pluginList(plugin(), added, other))).toBe(true);
+		expect(accepts({ plugins: [plugin(), { ...added, ...changes }, other] })).toBe(false);
 	});
 
 	it.each([

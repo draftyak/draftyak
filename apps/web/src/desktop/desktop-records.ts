@@ -4,8 +4,10 @@ import { AuditEvent } from "@draftyak/protocol/entities/audit";
 import type { DeviceCapability, KeyClass } from "@draftyak/protocol/entities/device";
 import type { SchedulingStatus } from "@draftyak/protocol/hub-runtime";
 import type { AiProfile, ChannelProfile } from "@draftyak/protocol/manifest";
+import { AI_HTTP_PROFILES } from "@draftyak/protocol/manifest/ai-http";
 import { boundedText, Sha256Hex, Ulid, UtcMs } from "@draftyak/protocol/scalars";
 import * as z from "zod";
+import { addedPlugins, aiModes } from "../features/ai-mode-store.ts";
 import type { DesktopReview } from "./desktop-bridge.ts";
 
 // The device API's own schemas need Node, so these are its browser copies; a test compares them.
@@ -138,7 +140,7 @@ interface BuiltInPlugin {
 	readonly kind: "channel" | "ai-provider";
 	readonly profiles: readonly (ChannelProfile | AiProfile)[];
 }
-/** The only plugins this app ships; a record for any other one is refused. */
+/** The app's own plugins, which it always ships. */
 export const BUILT_IN_PLUGINS: Readonly<Record<BuiltInPluginId, BuiltInPlugin>> = Object.freeze({
 	"channel-gmail": {
 		label: "Gmail",
@@ -165,13 +167,27 @@ export const BUILT_IN_PLUGINS: Readonly<Record<BuiltInPluginId, BuiltInPlugin>> 
 export const BUILT_IN_PLUGIN_IDS: readonly BuiltInPluginId[] = Object.freeze(
 	Object.keys(BUILT_IN_PLUGINS) as BuiltInPluginId[],
 );
+interface ShippedPlugin extends BuiltInPlugin {
+	readonly id: string;
+}
+/** The only plugins this app ships: its own, then the ones that came with a billing mode. */
+export function shippedPlugins(): readonly ShippedPlugin[] {
+	const own = BUILT_IN_PLUGIN_IDS.map((id) => ({ id, ...BUILT_IN_PLUGINS[id] }));
+	const added = addedPlugins().filter(({ id }) => !Object.hasOwn(BUILT_IN_PLUGINS, id));
+	return [
+		...own,
+		...added.map(
+			({ id, label, profiles }) => ({ id, label, kind: "ai-provider", profiles }) as const,
+		),
+	];
+}
 
 export type EgressAccess = "read" | "organize" | "send";
 /** "available": shipped with the app and verified, but never installed. */
 export type PluginState = "available" | "staged" | "enabled" | "disabled" | "quarantined";
 export interface PluginRecord {
 	readonly id: string;
-	readonly pluginId: BuiltInPluginId;
+	readonly pluginId: string;
 	readonly kind: "channel" | "ai-provider";
 	readonly versionId: string;
 	readonly version: string;
@@ -209,7 +225,10 @@ const accesses: readonly EgressAccess[] = ["read", "organize", "send"];
 const plugin: z.ZodType<PluginRecord> = z
 	.strictObject({
 		id: Ulid,
-		pluginId: z.enum(BUILT_IN_PLUGIN_IDS),
+		pluginId: z
+			.string()
+			.max(64)
+			.regex(/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/),
 		kind: z.enum(["channel", "ai-provider"]),
 		versionId: Ulid,
 		version,
@@ -219,7 +238,10 @@ const plugin: z.ZodType<PluginRecord> = z
 		isolation: z.literal("standard"),
 		dataClasses: z.array(DataClass).min(1).max(32).refine(distinct),
 		egress: z.strictObject({
-			profile: z.enum(Object.values(BUILT_IN_PLUGINS).flatMap(({ profiles }) => profiles)),
+			profile: z.enum([
+				...Object.values(BUILT_IN_PLUGINS).flatMap(({ profiles }) => profiles),
+				...AI_HTTP_PROFILES,
+			]),
 			hosts: z
 				.array(
 					z
@@ -247,24 +269,39 @@ const plugin: z.ZodType<PluginRecord> = z
 		}),
 		candidate: z.strictObject({ versionId: Ulid, version }).nullable(),
 	})
-	.refine(({ pluginId, kind, versionId, version, state, egress, candidate }) => {
-		const known = BUILT_IN_PLUGINS[pluginId];
-		return (
-			kind === known.kind &&
-			known.profiles.includes(egress.profile) &&
+	.refine(
+		({ kind, versionId, version, state, egress, candidate }) =>
+			(kind === "ai-provider") === AI_HTTP_PROFILES.some((profile) => profile === egress.profile) &&
 			(state !== "available" || candidate?.versionId === versionId) &&
 			(candidate === null ||
-				(candidate.versionId === versionId) === (candidate.version === version))
-		);
-	});
+				(candidate.versionId === versionId) === (candidate.version === version)),
+	);
+
+function shipped({ pluginId, kind, egress }: PluginRecord): boolean {
+	const known = shippedPlugins().find(({ id }) => id === pluginId);
+	return kind === known?.kind && known.profiles.includes(egress.profile);
+}
+function leftOut({ pluginId, kind }: PluginRecord): boolean {
+	return (
+		kind === "ai-provider" &&
+		aiModes.getSnapshot().module !== "loaded" &&
+		!shippedPlugins().some(({ id }) => id === pluginId)
+	);
+}
+/**
+ * A record for a plugin that the app doesn't ship refuses the list. Only an unknown provider is left
+ * out instead until the app's optional module, which may bring it, has loaded.
+ */
 export const PluginList: z.ZodType<PluginList> = z.strictObject({
 	plugins: z
 		.array(plugin)
-		.max(BUILT_IN_PLUGIN_IDS.length)
+		.max(64)
 		.refine(
 			(rows) =>
 				distinct(rows.map(({ id }) => id)) && distinct(rows.map(({ pluginId }) => pluginId)),
-		),
+		)
+		.transform((rows) => rows.filter((row) => !leftOut(row)))
+		.refine((rows) => rows.every(shipped)),
 });
 
 /** Newest first; nextId asks for the events before it. */
