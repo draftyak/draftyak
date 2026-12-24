@@ -252,6 +252,19 @@ describe("data-only comparison helpers", () => {
 			expect(() => normalize(value)).toThrow(new MimeError("BAD_INPUT"));
 		expect(calls).toBe(0);
 	});
+	it.each([
+		["high", "\uD800"],
+		["low", "\uDC00"],
+	])("rejects an unpaired %s surrogate in comparison text", (_kind, surrogate) => {
+		expect(() => normalizeSubject(`Subject ${surrogate}`)).toThrow(new MimeError("HEADER_UNICODE"));
+		expect(() => textSha256(`Body ${surrogate}`)).toThrow(new MimeError("BAD_INPUT"));
+	});
+	it("preserves supplementary characters during whitespace normalization", () => {
+		expect(normalizeSubject(" Re:  \u{1F680}\r\n\t update ")).toBe("Re: \u{1F680} update");
+		expect(textSha256("A\u{1F680}\r\nB\u{1F30D}\r\n\r\n")).toBe(
+			createHash("sha256").update("A\u{1F680}\nB\u{1F30D}").digest("hex"),
+		);
+	});
 	it("preserves primitive subject/body whitespace comparison semantics", () => {
 		expect(normalizeSubject(" Re:  Café\r\n\t update ")).toBe("Re: Café update");
 		expect(textSha256("A\r\nB\r\n\r\n")).toBe(createHash("sha256").update("A\nB").digest("hex"));

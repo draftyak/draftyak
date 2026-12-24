@@ -60,10 +60,10 @@ in [host-channel-v1](../../spec/host-channel-v1.md).
 
 Each `subscribe` registration is independent, even when callbacks are reused,
 and unsubscription is idempotent. Subscribing after `close()` throws
-`HostError("DENIED")`. Callback exceptions cannot block other subscriptions;
-closing notifies each registered close callback once. New notification listeners
-start with the next notification, and closure stops any remaining notification
-callbacks.
+`HostError("DENIED")`. Callback exceptions and rejections cannot block other
+subscriptions; closing notifies each registered close callback once. New
+notification listeners start with the next notification, and closure stops any
+remaining notification callbacks.
 
 `createPluginContext({plugin, account}, host, signal)` exposes fetch, ws, kv,
 changed, progress and log. It holds identifiers rather than credentials.

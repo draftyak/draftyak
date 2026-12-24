@@ -16,14 +16,17 @@ const built = path.join(root, "built-hub");
 const expected = [
 	"accounts/migrations/0001_accounts.sql",
 	"api/migrations/0001_owner_settings.sql",
+	"api/migrations/0002_scheduling_notice.sql",
 	"chat-migrations/0001_chat.sql",
 	"consent-migrations/0001_native_provider_consents.sql",
 	"credential-migrations/0001_credentials.sql",
 	"credentials/migrations/0001_credentials.sql",
 	"credentials/migrations/0002_sealed_credentials.sql",
 	"devices-migrations/0001_devices.sql",
+	"devices-migrations/0002_device_listeners.sql",
 	"drafts/migrations/0001_native_revisions.sql",
 	"drafts/migrations/0002_immutable_revisions.sql",
+	"drafts/reply-source-migrations/0001_reply_source.sql",
 	"events-migrations/0001_events.sql",
 	"identity/admin-challenge-migrations/0001_admin_challenges.sql",
 	"identity/admin-migrations/0001_operations.sql",
@@ -32,10 +35,12 @@ const expected = [
 	"identity/challenges-migrations/0001_challenges.sql",
 	"jobs-migrations/0001_jobs.sql",
 	"outbox/migrations/0001_send_attempts.sql",
+	"outbox/migrations/0002_gmail_receipts.sql",
 	"outbox/propose-migrations/0001_proposals.sql",
 	"outbox/verifier-migrations/0001_approvals.sql",
 	"plugins/registry/migrations/0001_registry.sql",
 	"plugins/registry/migrations/0002_candidates.sql",
+	"poll-journal-migrations/0001_poll_journal.sql",
 	"recovery/backup-migrations/0001_backup_recovery.sql",
 	"store/migrations/audit/0001_chain.sql",
 	"store/migrations/core/0001_identity.sql",
@@ -57,6 +62,7 @@ const movedFolders: Readonly<Record<string, string>> = {
 	"devices-migrations": "identity",
 	"events-migrations": "events",
 	"jobs-migrations": "jobs",
+	"poll-journal-migrations": "channels/gmail",
 };
 let actual: FileRecord[] = [];
 

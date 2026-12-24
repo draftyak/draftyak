@@ -44,6 +44,18 @@ interface DiscoverySchema {
 }
 
 describe("Gmail response field schemas", () => {
+	it("counts distinct threads and messages in the selected profile fields", async () => {
+		const fake = create();
+		const profile = () => json(call(fake, "/profile", "messagesTotal,threadsTotal"));
+		expect(await profile()).toEqual({ messagesTotal: 0, threadsTotal: 0 });
+		fake.addMessage({ id: "m1", threadId: "t1", raw: RAW });
+		fake.addMessage({ id: "m2", threadId: "t1", raw: RAW });
+		fake.addMessage({ id: "m3", threadId: "t2", raw: RAW });
+		expect(await profile()).toEqual({ messagesTotal: 3, threadsTotal: 2 });
+		fake.deleteMessage("m3");
+		expect(await profile()).toEqual({ messagesTotal: 2, threadsTotal: 1 });
+	});
+
 	it("matches the technical field graph of every supported discovery response", () => {
 		const document = JSON.parse(
 			readFileSync(

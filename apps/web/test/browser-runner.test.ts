@@ -175,6 +175,44 @@ it("retains an async spawn error until close and refuses the next fixture", asyn
 	expect(doubles.build).toHaveBeenCalledTimes(1);
 });
 
+it("joins the preview server after a synchronous launch failure", async () => {
+	doubles.spawn.mockImplementationOnce(() => {
+		throw new Error("DYTEST launch failed");
+	});
+	const run = start();
+	const settled = vi.fn();
+	void run.then(settled, settled);
+	await vi.waitFor(() => expect(servers[0]?.close).toHaveBeenCalledTimes(1));
+	await flush();
+	expect(settled).not.toHaveBeenCalled();
+	servers[0]?.finish();
+	await expect(run).rejects.toThrow("Browser test process could not start");
+	expect(doubles.build).toHaveBeenCalledTimes(1);
+	expect(doubles.spawn).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+	{
+		label: "missing entry",
+		output: [{ fileName: "DYTEST.js" }],
+		error: "Browser fixture has no expected HTML entry",
+	},
+	{
+		label: "path with a parent segment",
+		output: [{ fileName: "index.html" }, { fileName: "assets/../DYTEST.js" }],
+		error: "Browser fixture emitted an invalid asset path",
+	},
+])(
+	"refuses a build with $label before starting preview or a test process",
+	async ({ output, error }) => {
+		doubles.build.mockResolvedValueOnce({ output });
+		await expect(start()).rejects.toThrow(error);
+		expect(doubles.build).toHaveBeenCalledTimes(1);
+		expect(doubles.preview).not.toHaveBeenCalled();
+		expect(doubles.spawn).not.toHaveBeenCalled();
+	},
+);
+
 it("joins the current child/server after interruption and starts no next fixture", async () => {
 	const run = start();
 	await vi.waitFor(() => expect(invocations).toHaveLength(1));

@@ -151,10 +151,15 @@ export function contractChannel(variant: ChannelVariant = {}): MockPlugin {
 			const value = await response.json() as { id: string; conversationId: string };
 			return { message: { kind: "chat", channelId: value.conversationId, ts: value.id } };
 		},
-		reconcileSend: async ({ attemptAt }, context) => ({
-			candidates: (await read(context)).messages.filter((item) => item.author === "me" && item.createdAt >= attemptAt).map(message),
-			complete: true,
-		}),
+		reconcileSend: async ({ attemptAt }, context) => {
+			const page = await read(context);
+			return {
+				candidates: page.messages
+					.filter((item) => item.author === "me" && item.createdAt >= attemptAt)
+					.map(message),
+				complete: page.more === false,
+			};
+		},
 	});
 	const tools = entry.tools.map((tool) => variant.replace?.[tool.name] ? { ...tool, handler: variant.replace[tool.name] as PluginTool["handler"] } : tool);
 	if (variant.listen) tools.push({ name: "channel_listen", inputSchema: channelV1.tools.channel_listen.input, outputSchema: channelV1.tools.channel_listen.output, handler: variant.listen });

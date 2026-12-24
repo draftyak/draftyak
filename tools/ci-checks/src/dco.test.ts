@@ -26,6 +26,14 @@ describe("dco", () => {
 		for (const [index, part] of expected.entries()) expect(problems[index]).toContain(part);
 	});
 
+	it("keeps CRLF out of the reported subject and still checks the sign-off", () => {
+		const message = (signer: string) => `fix: x\r\n\r\nSigned-off-by: ${signer}\r\n`;
+		expect(dcoProblems([{ ...author, message: message(bob) }])).toEqual([
+			`aaaaaaaaaaaa fix: x: signed off by ${bob}, not the author ${ada}`,
+		]);
+		expect(dcoProblems([{ ...author, message: message(ada) }])).toEqual([]);
+	});
+
 	const repo = tempRepo();
 	afterAll(() => repo.remove());
 	const base = repo.commit("chore: base");

@@ -1289,6 +1289,27 @@ describe("synthetic Slack send effects", () => {
 		expect((await history(reader)).messages).toHaveLength(0);
 		expect((await send(sender)).status).toBe(200);
 	});
+	it("resolves equivalent reply queries without accepting aliased thread timestamps on send", async () => {
+		const { reader, sender } = setup();
+		const root = "1700000000.100";
+		const replies = (ts: string) =>
+			json(reader, `/api/conversations.replies?channel=${channel().id}&ts=${ts}`);
+		reader.addMessage(channel().id, { ts: root, user: reader.ownerId, text: "DYTEST root" });
+
+		const aliasedSend = await send(sender, wire({ thread_ts: "1700000000.1" }));
+		expect(aliasedSend.status).toBe(400);
+		expect(await aliasedSend.json()).toMatchObject({ ok: false });
+		expect((await replies(root)).messages).toMatchObject([{ ts: root, reply_count: 0 }]);
+
+		const exactSend = await send(sender, wire({ thread_ts: root }));
+		expect(exactSend.status).toBe(200);
+		expect(await exactSend.json()).toMatchObject({ ok: true, message: { thread_ts: root } });
+		expect((await replies("1700000000.100000000")).messages).toMatchObject([
+			{ ts: root, reply_count: 1 },
+			{ thread_ts: root },
+		]);
+		expect((await replies("1700000000.100000001")).error).toBe("thread_not_found");
+	});
 	it("does not consume sequence on a public-reader insertion collision", async () => {
 		const { reader, sender } = setup();
 		const collision = `${reader.clock.now() / 1000}.000000000`;

@@ -17,13 +17,17 @@ export function tempRepo(): TempRepo {
 	const root = mkdtempSync(path.join(tmpdir(), "draftyak-ci-checks-"));
 	const dir = path.join(root, "repo");
 	const config = path.join(root, "gitconfig");
+	// Git hooks can export a repository, index and configuration to every child.
+	const environment = Object.fromEntries(
+		Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith("GIT_")),
+	);
 	mkdirSync(dir);
 	writeFileSync(config, "[maintenance]\n\tauto = false\n");
 	const run = (args: string[], env: Record<string, string> = {}): string => {
 		const result = spawnSync("git", args, {
 			cwd: dir,
 			encoding: "utf8",
-			env: { ...process.env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1", ...env },
+			env: { ...environment, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1", ...env },
 		});
 		if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
 		return result.stdout.trim();

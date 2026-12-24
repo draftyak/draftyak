@@ -37,11 +37,12 @@ function completed(fields: Record<string, unknown> = {}): Record<string, unknown
 		...message(fields),
 	};
 }
-function streamReply(): Response {
+function streamReply(model: Pin["model"]): Response {
 	const events = [
 		{
 			type: "message_start",
 			message: completed({
+				model,
 				content: [],
 				stop_reason: null,
 				usage: { input_tokens: 300, output_tokens: 0 },
@@ -69,11 +70,18 @@ function streamReply(): Response {
 	);
 }
 function recorder(
-	respond: (request: Recorded, attempt: number) => Response = (request) =>
-		(request.body as { stream?: boolean }).stream ? streamReply() : Response.json(completed()),
+	respond?: (request: Recorded, attempt: number) => Response,
 	instancePin: Pin = pin,
 ): { fetch: MessagesFetch; requests: Recorded[] } {
 	const requests: Recorded[] = [];
+	const reply =
+		respond ??
+		((request: Recorded) => {
+			const model = instancePin.model;
+			return (request.body as { stream?: boolean }).stream
+				? streamReply(model)
+				: Response.json(completed({ model }));
+		});
 	const fetch: MessagesFetch = async (target, init = {}) => {
 		const url =
 			typeof target === "string" ? target : target instanceof URL ? target.href : target.url;
@@ -87,7 +95,7 @@ function recorder(
 		const recorded = { ...request, verdict: verifyRequest(request, instancePin) };
 		requests.push(recorded);
 		return recorded.verdict.ok
-			? respond(recorded, requests.length)
+			? reply(recorded, requests.length)
 			: Response.json(
 					{
 						type: "error",
@@ -236,13 +244,21 @@ if (
 	assert.equal(JSON.stringify(stub.requests[0]?.verdict).includes(canary), false);
 } else if (mode === "no-fallback") {
 	const model = "claude-haiku-5-5";
-	const stub = recorder(() => Response.json(completed({ model })), { ...pin, model });
+	const stub = recorder(undefined, { ...pin, model });
+	const client = createClient(stub.fetch);
 	const { params, headers } = draftCall(input, { model });
-	const result = await createClient(stub.fetch).beta.messages.parse(params, { headers });
-	assert.equal(readDraft(result, ["c1"]).kind, "draft");
-	assert.equal(Object.hasOwn(stub.requests[0]?.body as object, "fallbacks"), false);
-	assert.equal(stub.requests[0]?.headers.has("anthropic-beta"), false);
-	assert.equal(stub.requests[0]?.verdict.ok, true);
+	const complete = await client.beta.messages.parse(params, { headers });
+	const streamed = await client.beta.messages.stream(params, { headers }).finalMessage();
+	for (const result of [complete, streamed]) {
+		assert.equal(result.model, model);
+		assert.equal(readDraft(result, ["c1"]).kind, "draft");
+	}
+	assert.equal(stub.requests.length, 2);
+	for (const request of stub.requests) {
+		assert.equal(Object.hasOwn(request.body as object, "fallbacks"), false);
+		assert.equal(request.headers.has("anthropic-beta"), false);
+		assert.equal(request.verdict.ok, true);
+	}
 } else if (mode === "model-pin") {
 	const stub = recorder();
 	const { params, headers } = draftCall(input, { model: "claude-sonnet-5-5" });

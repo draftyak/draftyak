@@ -20,7 +20,7 @@ export const COMPATIBLE_PROGRESS_INTERVAL_MS: number = 5_000;
 export const COMPATIBLE_MAX_ACTIVE_CALLS: number = HOST_MAX_ACTIVE_REQUESTS;
 
 export const manifest: PluginManifestV1 = {
-	id: "@draftyak/ai-chat-completions",
+	id: "ai-chat-completions",
 	version: "0.0.0",
 	sdk: "1.0.0",
 	runtime: "node",
@@ -30,7 +30,7 @@ export const manifest: PluginManifestV1 = {
 	auth: { kind: "none", scopes: [], requiredGrantedScopes: [] },
 	credentials: { mode: "brokered", urlSecrets: [] },
 	permissions: {},
-	dataClasses: ["gmail.content", "slack.content"],
+	dataClasses: ["gmail.metadata", "gmail.content", "slack.metadata", "slack.content"],
 	egress: { profile: "chat-completions-v1" },
 	license: "Apache-2.0",
 };

@@ -49,8 +49,8 @@ export interface ChatCompletionReply {
 export interface OllamaChatReply {
 	/** COMPATIBLE_MODEL by default. */
 	readonly model?: string;
-	/** The message text, COMPATIBLE_DRAFT as JSON by default. */
-	readonly content?: string;
+	/** The message text, COMPATIBLE_DRAFT as JSON by default; null sends `content: null`. */
+	readonly content?: string | null;
 	/** `done_reason`: "stop" by default; "length" truncates. */
 	readonly doneReason?: string;
 	/** true by default. */
@@ -113,7 +113,7 @@ export function chatCompletionBody(reply: ChatCompletionReply = {}): Record<stri
 export function ollamaChatBody(reply: OllamaChatReply = {}): Record<string, unknown> {
 	const message: Record<string, unknown> = {
 		role: "assistant",
-		content: reply.content ?? draftText(),
+		content: reply.content === undefined ? draftText() : reply.content,
 	};
 	if (reply.toolCalls !== undefined)
 		message.tool_calls = reply.toolCalls.map((call) => ({

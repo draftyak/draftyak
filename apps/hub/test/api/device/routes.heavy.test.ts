@@ -1,9 +1,14 @@
 import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import type { DeviceStatus as DeviceStatusValue } from "@draftyak/protocol/device-api";
+import { type DeviceStatus as DeviceStatusValue, EventFrame } from "@draftyak/protocol/device-api";
 import { afterEach, expect, it, vi } from "vitest";
-import type { NativeDeviceContext } from "../../../src/api/device/context.ts";
+import WebSocket from "ws";
+import type {
+	NativeDeviceApiContext,
+	NativeDeviceContext,
+} from "../../../src/api/device/context.ts";
 import type { MasterKey } from "../../../src/kernel/master-key.ts";
 import type { SqlTransaction } from "../../../src/store/store.ts";
 import type { NativeFixture } from "../../authz/native-fixture.ts";
@@ -127,7 +132,7 @@ async function start(
 	},
 	bootstrapSecret?: Uint8Array,
 	runtimeMode?: "sidecar" | "service",
-): Promise<{ readonly context: NativeDeviceContext; readonly key: MasterKey }> {
+): Promise<{ readonly context: NativeDeviceApiContext; readonly key: MasterKey }> {
 	const key = runtime?.key ?? fixture.key();
 	try {
 		const open = runtime?.open ?? openNativeDeviceApi;
@@ -611,6 +616,44 @@ it("consumes a repeated startup secret without reopening bootstrap or changing o
 	}
 });
 
+it("reports the status and Events bindings on the original API listener", async () => {
+	const fixture = folder();
+	const prepared = await prepareRouteDevices(fixture);
+	const { context } = await start(fixture, false);
+	const endpoint = context.endpoint;
+	const registration = context.mountedRegistration();
+	expect(registration).toEqual({
+		status: { route: "status", method: "GET", path: "/device/v1/status" },
+		eventsUpgrade: true,
+	});
+	const reply = await send(
+		context,
+		prepared.confirmed,
+		request(endpoint.port, registration.status.method, registration.status.path),
+	);
+	expect(status(reply)).toMatchObject({ deviceId: prepared.confirmedId, confirmed: true });
+
+	const peer = await connect(context, prepared.confirmed);
+	const protocol = "draftyak.events.v1";
+	const eventsUrl = `wss://${endpoint.address}:${endpoint.port}/device/v1/events`;
+	const events = new WebSocket(eventsUrl, protocol, { createConnection: () => peer.socket });
+	try {
+		await bounded(once(events, "open"));
+		expect(events.protocol).toBe(protocol);
+		const message = once(events, "message");
+		events.send(JSON.stringify({ after: null }));
+		const [data, binary] = await bounded(message);
+		if (binary !== false || !Buffer.isBuffer(data))
+			throw new Error("Expected an Events text frame");
+		expect(EventFrame.parse(JSON.parse(data.toString("utf8"))).type).toBe("ready");
+	} finally {
+		events.terminate();
+		await bounded(destroySocket(peer.socket));
+	}
+	await bounded(context.close());
+	expect(() => context.mountedRegistration()).toThrow("CONTEXT_UNAVAILABLE");
+});
+
 it.each([false, true])(
 	"binds status to native testUpstreams=%s and ignores HTTP overrides",
 	async (mode) => {
@@ -675,11 +718,10 @@ it("requires the real owner PIN and keeps the QR usable through claim and reveal
 	const { context } = await start(fixture, false);
 	const endpoint = context.endpoint;
 	const wrong = Buffer.from(JSON.stringify({ role: "device", pin: "000000" }));
-	// The current native pairing service deliberately flattens its internal PIN failure.
 	apiError(
 		await send(context, prepared.confirmed, pairingRequest(endpoint.port, wrong)),
-		503,
-		"UNAVAILABLE",
+		403,
+		"PIN_INVALID",
 	);
 	const opener = await connect(context, prepared.confirmed);
 	const reply = await exchange(opener, pairingRequest(endpoint.port, validBody()), true);
@@ -919,6 +961,190 @@ it("closes an unfinished original HTTP socket before releasing its session and k
 	const reopened = await fixture.open();
 	expect(reopened.hid).toBe(endpoint.hid);
 	await reopened.close();
+});
+
+/** Tracks the hub's own buffers that carried the marked body, whichever step made them. */
+async function observeBody(marker: string) {
+	const { IncomingMessage, Server } = await import("node:http");
+	const buffers = new Set<Uint8Array>();
+	const note = (value: unknown): void => {
+		if (value instanceof Uint8Array && Buffer.from(value).includes(marker)) buffers.add(value);
+	};
+	const originalPush = IncomingMessage.prototype.push;
+	const originalDecode = TextDecoder.prototype.decode;
+	const originalEmit = Server.prototype.emit;
+	const spies = [
+		vi.spyOn(IncomingMessage.prototype, "push").mockImplementation(function (
+			this: InstanceType<typeof IncomingMessage>,
+			...args: Parameters<typeof originalPush>
+		): boolean {
+			note(args[0]);
+			return Reflect.apply(originalPush, this, args);
+		}),
+		vi.spyOn(TextDecoder.prototype, "decode").mockImplementation(function (
+			this: TextDecoder,
+			...args: Parameters<typeof originalDecode>
+		): string {
+			note(args[0]);
+			return Reflect.apply(originalDecode, this, args);
+		}),
+		vi.spyOn(Server.prototype, "emit").mockImplementation(function (
+			this: InstanceType<typeof Server>,
+			event: string | symbol,
+			...args: unknown[]
+		): boolean {
+			if (event === "clientError") note((args[0] as { rawPacket?: unknown }).rawPacket);
+			return Reflect.apply(originalEmit, this, [event, ...args]);
+		}),
+	];
+	return {
+		get count(): number {
+			return buffers.size;
+		},
+		get cleared(): boolean {
+			return [...buffers].every((bytes) => bytes.every((byte) => byte === 0));
+		},
+		stop(): void {
+			for (const spy of spies) spy.mockRestore();
+		},
+	};
+}
+
+const pinMember = `"pin":"${PIN}`;
+const windowBody = (fields: object): Buffer =>
+	Buffer.from(JSON.stringify({ role: "device", pin: PIN, ...fields }));
+const post = (port: number, target: string, body: Buffer, headers: readonly string[] = []) =>
+	request(port, "POST", target, [`Content-Length: ${body.byteLength}`, ...headers], body);
+
+// Expected buffers: the received chunk, the joined body and, after a parse error, its packet.
+it.each<[string, number, number, (port: number) => Buffer]>([
+	["success", 200, 2, (port) => pairingRequest(port, validBody())],
+	["a handler error", 403, 2, (port) => pairingRequest(port, windowBody({ pin: `${PIN}0` }))],
+	["a malformed body", 400, 2, (port) => pairingRequest(port, windowBody({ extra: true }))],
+	[
+		"a refused bootstrap",
+		409,
+		1,
+		(port) => post(port, "/device/v1/bootstrap", Buffer.from(JSON.stringify({ pin: PIN }))),
+	],
+	[
+		"an oversized body",
+		413,
+		1,
+		(port) => pairingRequest(port, Buffer.concat([validBody(), Buffer.alloc(1024, 0x20)])),
+	],
+	[
+		"a refused expectation",
+		400,
+		1,
+		(port) => post(port, "/device/v1/pairing/windows", validBody(), ["Expect: 100-continue"]),
+	],
+	[
+		"bytes past the declared length",
+		400,
+		3,
+		(port) => Buffer.concat([pairingRequest(port, validBody()), Buffer.from("x")]),
+	],
+])("clears every copy of a PIN body after %s", async (_outcome, status, buffers, bytes) => {
+	const fixture = folder();
+	const prepared = await prepareRouteDevices(fixture);
+	const { context } = await start(fixture, false);
+	const client = await connect(context, prepared.confirmed);
+	const observed = await observeBody(pinMember);
+	try {
+		const reply = await exchange(client, bytes(context.endpoint.port), status === 200);
+		expect(reply.status).toBe(status);
+		expect(observed.count).toBe(buffers);
+		expect(observed.cleared).toBe(true);
+	} finally {
+		observed.stop();
+	}
+});
+
+it("clears the PIN body of a second request that closes the opener connection", async () => {
+	const fixture = folder();
+	const prepared = await prepareRouteDevices(fixture);
+	const { context } = await start(fixture, false);
+	const port = context.endpoint.port;
+	const opener = await connect(context, prepared.confirmed);
+	const window = await exchange(opener, pairingRequest(port, validBody()), true);
+	expect(validPairing(window, context.endpoint.hid)).toBe(true);
+	const observed = await observeBody(pinMember);
+	try {
+		opener.socket.write(pairingRequest(port, validBody()));
+		await bounded(socketClosed(opener.socket));
+		expect(observed.count).toBe(1);
+		expect(observed.cleared).toBe(true);
+	} finally {
+		observed.stop();
+	}
+});
+
+it.each(["disconnects", "misses the deadline"])(
+	"clears an unfinished PIN body when its client %s",
+	async (ending) => {
+		const fixture = folder();
+		const prepared = await prepareRouteDevices(fixture);
+		const { context } = await start(fixture, false);
+		const client = await connect(context, prepared.confirmed);
+		const observed = await observeBody(pinMember);
+		try {
+			client.socket.write(pairingRequest(context.endpoint.port, validBody()).subarray(0, -1));
+			await vi.waitFor(() => expect(observed.count).toBe(1), { timeout: 5_000 });
+			expect(observed.cleared).toBe(false);
+			if (ending === "disconnects") client.socket.destroy();
+			await vi.waitFor(() => expect(observed.cleared).toBe(true), { timeout: 15_000 });
+			expect(observed.count).toBe(1);
+		} finally {
+			observed.stop();
+		}
+	},
+);
+
+it("clears claim and reveal bytes only once their handlers settle", async () => {
+	const { attachNativeDeviceHttp } = await import("../../../src/api/device/routes.ts");
+	const session = await folder().open();
+	const whole: boolean[] = [];
+	const listener = new NativeDeviceTls(session.devices, session.identity, (_peer, socket) =>
+		attachNativeDeviceHttp(socket, async (received) => {
+			if (received.route !== "pairing-claim" && received.route !== "pairing-reveal")
+				throw new Error("Unexpected pairing dispatch");
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			const sent = received.route === "pairing-claim" ? proofs.claim : proofs.reveal;
+			// The window decodes these bytes itself, so the stand-in does too.
+			whole.push(new TextDecoder().decode(received.body) === Buffer.from(sent).toString("utf8"));
+			if (received.route === "pairing-reveal") throw new Error("Synthetic handler failure");
+			return {
+				deviceId: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+				epoch: 0,
+				nh: randomBytes(16).toString("base64url"),
+			};
+		}),
+	);
+	failedOpenings.push(async () => {
+		await listener.close();
+		await session.close();
+	});
+	const port = await listener.listen();
+	const client = await openFakeDevice({ port, hid: session.hid });
+	clients.add(client);
+	const secret = randomBytes(16);
+	const proofs = client.pairing(secret);
+	const observed = await observeBody(sidecarWindowSecrets(secret).pid);
+	try {
+		const claimed = await exchange(client, candidateRequest(port, "claim", proofs.claim), true);
+		expect(claimed.status).toBe(200);
+		expect(whole).toEqual([true]);
+		expect(observed.count).toBe(2);
+		expect(observed.cleared).toBe(true);
+		const revealed = await exchange(client, candidateRequest(port, "reveal", proofs.reveal));
+		apiError(revealed, 503, "UNAVAILABLE");
+		expect(whole).toEqual([true, true]);
+		expect(observed.count).toBe(4);
+		expect(observed.cleared).toBe(true);
+	} finally {
+		observed.stop();
+	}
 });
 
 it("serves status and genuine pairing through the same compiled public runtime", async () => {

@@ -175,7 +175,7 @@ export function copyMimeInput(raw: unknown): MimeInput {
 			: array(input.attachments, MAX_ATTACHMENTS, "TOO_MANY_ATTACHMENTS")
 	).map((rawAttachment) => {
 		const attachment = own(rawAttachment, ["filename", "contentType", "content"], "BAD_ATTACHMENT"),
-			filename = text(attachment.filename),
+			filename = text(attachment.filename, MAX_HEADER_INPUT_BYTES, "BAD_ATTACHMENT"),
 			contentType = text(attachment.contentType, MAX_HEADER_INPUT_BYTES, "BAD_ATTACHMENT"),
 			content = bytes(attachment.content);
 		total += Buffer.byteLength(filename) + content.length;

@@ -62,6 +62,18 @@ function canonicalSettings(value: unknown): OwnerSettings {
 	return Object.freeze(parsed);
 }
 
+function sameSettings(left: OwnerSettings, right: OwnerSettings): boolean {
+	const leftHours = left.workingHours;
+	const rightHours = right.workingHours;
+	return (
+		left.zone === right.zone &&
+		leftHours.start === rightHours.start &&
+		leftHours.end === rightHours.end &&
+		leftHours.days.length === rightHours.days.length &&
+		leftHours.days.every((day, index) => day === rightHours.days[index])
+	);
+}
+
 /** Only fixed own DATA from this trusted client port denotes an absence observation. */
 function absentFromClientPort(reason: unknown): boolean {
 	try {
@@ -430,6 +442,12 @@ export function createOwnerSettingsController(client: SettingsClient): OwnerSett
 		}
 		if (!current(operation)) {
 			complete(operation, false);
+			return;
+		}
+		if (status === "ready" && sameSettings(value, previous)) {
+			active = undefined;
+			operation.resolveJoined();
+			pumpRefresh();
 			return;
 		}
 		if (!configuredEver) {
