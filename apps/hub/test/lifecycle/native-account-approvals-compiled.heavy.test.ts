@@ -74,6 +74,10 @@ const assets = [
 		"identity/backup-challenge-migrations/0001_backup_challenges.sql",
 	],
 	["api/migrations/0001_owner_settings.sql", "api/migrations/0001_owner_settings.sql"],
+	[
+		"drafts/reply-source-migrations/0001_reply_source.sql",
+		"drafts/reply-source-migrations/0001_reply_source.sql",
+	],
 ] as const;
 
 it.each(["cached", "closed-before-use"] as const)(
@@ -135,7 +139,7 @@ it.each(["cached", "closed-before-use"] as const)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 19,
+				schemas: 20,
 				cached: mode === "cached",
 				beforeBootstrap: true,
 				closedRefused: true,

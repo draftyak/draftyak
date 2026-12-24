@@ -59,6 +59,7 @@ const EXPECTED = [
 	["backupops", ["0001_backup_operations"]],
 	["backupchallenges", ["0001_backup_challenges"]],
 	["ownersettings", ["0001_owner_settings"]],
+	["replysources", ["0001_reply_source"]],
 ] as const;
 const DOMAIN_TABLES = [
 	"accounts",
@@ -84,6 +85,7 @@ const DOMAIN_TABLES = [
 	"native_draft_revisions",
 	"native_drafts",
 	"native_gmail_send_receipts",
+	"native_reply_sources",
 	"native_runtime_settings",
 	"native_send_attempts",
 	"outbox",
@@ -101,7 +103,7 @@ const UNUSABLE = [
 	["audit", "0001_chain.sql", "denied"],
 	["audit", "0001_chain.sql", "empty"],
 	["outbox", "0001_proposals.sql", "missing"],
-	["backupchallenges", "0001_backup_challenges.sql", "missing"],
+	["replysources", "0001_reply_source.sql", "missing"],
 ] as const;
 const PENDING_IDENTITY =
 	"SELECT identity_wrapped IS NULL AS transport, statement_wrapped IS NULL AS signing, identity_cert IS NULL AS certificate FROM main.hub_meta WHERE singleton=1";
@@ -150,6 +152,7 @@ function expectSchemas(store: HubStore): void {
 			"native_draft_revisions",
 			"native_draft_locks",
 			"native_gmail_send_receipts",
+			"native_reply_sources",
 			"native_send_attempts",
 			"plugin_candidates",
 			"plugin_generations",

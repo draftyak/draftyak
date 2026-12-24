@@ -31,7 +31,8 @@ type HubNamespace =
 	| "backup"
 	| "backupops"
 	| "backupchallenges"
-	| "ownersettings";
+	| "ownersettings"
+	| "replysources";
 
 /** The current fixed native schema inventory; callers cannot substitute migration folders. */
 export const HUB_NAMESPACES: Readonly<Record<HubNamespace, string>> = Object.freeze({
@@ -54,6 +55,7 @@ export const HUB_NAMESPACES: Readonly<Record<HubNamespace, string>> = Object.fre
 	backupops: bundled("identity/backup-migrations"),
 	backupchallenges: bundled("identity/backup-challenge-migrations"),
 	ownersettings: bundled("api/migrations"),
+	replysources: bundled("drafts/reply-source-migrations"),
 });
 
 const SCHEMAS = Object.freeze([
@@ -81,6 +83,7 @@ const SCHEMAS = Object.freeze([
 	["backupops", "0001_backup_operations.sql"],
 	["backupchallenges", "0001_backup_challenges.sql"],
 	["ownersettings", "0001_owner_settings.sql"],
+	["replysources", "0001_reply_source.sql"],
 ] as const);
 
 const assertPresent = (namespace: HubNamespace, file: string): void =>

@@ -80,13 +80,16 @@ const tables: readonly Table[] = [
 	table("owner_settings", "user_id,settings_json", "user_id"),
 	table("_migrations_ownersettings", "name,timestamp", "name"),
 	table("_migrations_ownersettings_lock", "id,is_locked"),
+	table("native_reply_sources", "draft_id,initial_rev,payload,mac", "draft_id"),
+	table("_migrations_replysources", "name,timestamp", "name"),
+	table("_migrations_replysources_lock", "id,is_locked"),
 ];
 const nameSet = (names: string): ReadonlySet<string> => new Set(names.split(","));
 const indexes = nameSet(
 	"accounts_owner,accounts_plugin,events_user_seq,events_at_seq,native_admin_challenges_open,native_admin_operations_owner,native_backup_challenges_open,native_backup_operations_owner,approval_challenges_open,jobs_one_running_account,jobs_pending,jobs_expiring,outbox_one_live_draft,outbox_draft,outbox_scheduled,approvals_one_live_user,approvals_live_item",
 );
 const triggers = nameSet(
-	"native_draft_revisions_no_update,native_draft_revisions_no_replace,native_gmail_send_receipts_no_update,native_gmail_send_receipts_no_replace,native_admin_challenges_fixed,native_admin_challenges_final,native_backup_challenges_fixed,native_backup_challenges_final,approval_challenges_fixed,approval_challenges_final,pair_confirm_operations_fixed,pair_confirm_operations_final,device_authority_no_delete,device_authority_forward,devices_no_delete,devices_fixed_identity,devices_final_revocation,devices_forward,devices_preset_fixed,approvals_fixed,approvals_final,plugin_versions_no_update,plugin_versions_no_delete,plugin_registry_identities_no_update,plugin_registry_identities_no_delete,plugin_candidates_no_update,plugin_candidates_no_delete,audit_no_update,audit_no_delete",
+	"native_draft_revisions_no_update,native_draft_revisions_no_replace,native_gmail_send_receipts_no_update,native_gmail_send_receipts_no_replace,native_admin_challenges_fixed,native_admin_challenges_final,native_backup_challenges_fixed,native_backup_challenges_final,approval_challenges_fixed,approval_challenges_final,pair_confirm_operations_fixed,pair_confirm_operations_final,device_authority_no_delete,device_authority_forward,devices_no_delete,devices_fixed_identity,devices_final_revocation,devices_forward,devices_preset_fixed,approvals_fixed,approvals_final,plugin_versions_no_update,plugin_versions_no_delete,plugin_registry_identities_no_update,plugin_registry_identities_no_delete,plugin_candidates_no_update,plugin_candidates_no_delete,audit_no_update,audit_no_delete,native_reply_sources_no_update,native_reply_sources_no_replace",
 );
 const tableNames = new Set([...tables.map((value) => value.name), "sqlite_sequence"]);
 const catalogSql =

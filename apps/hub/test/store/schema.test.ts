@@ -32,6 +32,7 @@ const COMPONENT_SCHEMAS = [
 	["backup", "0001_backup_recovery", ["native_backup_recovery"]],
 	["backupops", "0001_backup_operations", ["native_backup_operations"]],
 	["backupchallenges", "0001_backup_challenges", ["native_backup_challenges"]],
+	["replysources", "0001_reply_source", ["native_reply_sources"]],
 ] as const;
 const require = createRequire(import.meta.url);
 const addon = require(nativeBinding) as { Database: { prototype: { close(): unknown } } };

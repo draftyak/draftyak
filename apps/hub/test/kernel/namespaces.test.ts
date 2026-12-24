@@ -48,6 +48,7 @@ const expectedFolders = [
 	["backupops", "identity/backup-migrations"],
 	["backupchallenges", "identity/backup-challenge-migrations"],
 	["ownersettings", "api/migrations"],
+	["replysources", "drafts/reply-source-migrations"],
 ] as const;
 const namespaces = expectedFolders.map(([namespace]) => namespace);
 const requiredAssets = [
@@ -75,8 +76,9 @@ const requiredAssets = [
 	"identity/backup-migrations/0001_backup_operations.sql",
 	"identity/backup-challenge-migrations/0001_backup_challenges.sql",
 	"api/migrations/0001_owner_settings.sql",
+	"drafts/reply-source-migrations/0001_reply_source.sql",
 ].map((file) => path.join(source, file));
-const approvalAssets = [
+const laterAssets = [
 	["outbox", "outbox/propose-migrations/0001_proposals.sql"],
 	["challenges", "identity/challenges-migrations/0001_challenges.sql"],
 	["verifier", "outbox/verifier-migrations/0001_approvals.sql"],
@@ -84,6 +86,7 @@ const approvalAssets = [
 	["adminchallenges", "identity/admin-challenge-migrations/0001_admin_challenges.sql"],
 	["backupops", "identity/backup-migrations/0001_backup_operations.sql"],
 	["backupchallenges", "identity/backup-challenge-migrations/0001_backup_challenges.sql"],
+	["replysources", "drafts/reply-source-migrations/0001_reply_source.sql"],
 ] as const;
 const access = vi.mocked(accessSync);
 const read = vi.mocked(readFileSync);
@@ -105,7 +108,7 @@ function recorder(): { store: HubStore; calls: string[] } {
 	return { store, calls };
 }
 
-it("checks all twenty-four required assets and migrates all nineteen namespaces exactly once", async () => {
+it("checks all twenty-five required assets and migrates all twenty namespaces exactly once", async () => {
 	const { store, calls } = recorder();
 	await migrateHubSchemas(store);
 	expect(Object.keys(HUB_NAMESPACES)).toEqual(namespaces);
@@ -129,7 +132,7 @@ it("checks all twenty-four required assets and migrates all nineteen namespaces 
 	expect(access).toHaveBeenCalledWith(requiredBackupAsset, constants.R_OK);
 	expect(access).toHaveBeenCalledWith(requiredOwnerSettingsAsset, constants.R_OK);
 	expect(calls).toEqual(namespaces);
-	expect(new Set(calls).size).toBe(19);
+	expect(new Set(calls).size).toBe(20);
 });
 
 it("checks the same required assets before a store exists", () => {
@@ -305,12 +308,12 @@ it("refuses a missing owner settings asset before its namespace can migrate", as
 	expect(calls).not.toContain("ownersettings");
 });
 
-it.each(approvalAssets)(
+it.each(laterAssets)(
 	"refuses a missing %s asset after only the preceding namespaces migrate",
 	async (namespace, relative) => {
 		const { store, calls } = recorder();
 		const asset = path.join(source, relative);
-		const missing = Object.assign(new Error("Required approval asset missing"), { code: "ENOENT" });
+		const missing = Object.assign(new Error("Required asset missing"), { code: "ENOENT" });
 		access.mockImplementation((filename) => {
 			if (filename === asset) throw missing;
 		});
