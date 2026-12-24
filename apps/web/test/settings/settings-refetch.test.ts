@@ -292,15 +292,17 @@ describe("settings freshness reads", () => {
 		await failed(refresh);
 		const retained = ready(input.controller);
 		expect(retained.refresh?.status).toBe("failed");
-		expect(retained.editor.disabled).toBe(true);
+		expect(retained.editor.disabled).toBe(false);
 		expect(OwnerSettings.parse(retained.editor.value).zone).toBe("UTC");
-		retained.editor.onEdit(value("Europe/London"));
-		expect(input.puts).toHaveLength(0);
 		for (const snapshot of seen) {
 			if (snapshot.status === "ready")
 				expect(OwnerSettings.parse(snapshot.editor.value).zone).not.toBe("Asia/Tokyo");
 		}
 		expect(input.gets).toHaveLength(2);
+		// Nobody knows what is in force now, so a save asks first.
+		retained.editor.onEdit(value("Europe/London"));
+		expect(input.gets).toHaveLength(3);
+		expect(input.puts).toHaveLength(0);
 	});
 
 	it("reserves one subsequent refresh during an active refresh rather than crediting its older GET", async () => {
@@ -319,6 +321,97 @@ describe("settings freshness reads", () => {
 		expect(next.fulfilled).toBe(true);
 		expect(OwnerSettings.parse(ready(input.controller).editor.value).zone).toBe("Asia/Tokyo");
 	});
+
+	it("shows a refresh only once the user waits for it", async () => {
+		const input = owner();
+		await load(input);
+		const before = input.controller.getSnapshot();
+		const refresh = observe(input.controller.refetch(new AbortController().signal));
+		expect(input.controller.getSnapshot()).toBe(before);
+		ready(input.controller).editor.onEdit(value());
+		expect(ready(input.controller).refresh?.status).toBe("pending");
+		expect(input.gets).toHaveLength(2);
+		input.gets[1]?.result.reject(new Error("DYTEST failure"));
+		await failed(refresh);
+
+		const next = observe(input.controller.refetch(new AbortController().signal));
+		const stale = ready(input.controller).refresh;
+		if (stale?.status !== "failed") throw new Error("DYTEST expected a failed refresh");
+		void stale.retry();
+		expect(ready(input.controller).refresh?.status).toBe("pending");
+		expect(input.gets).toHaveLength(3);
+		input.gets[2]?.result.resolve(value());
+		await next.joined;
+		expect(next.fulfilled).toBe(true);
+		expect(ready(input.controller).refresh).toBeUndefined();
+		expect(input.puts).toHaveLength(0);
+	});
+
+	it("sends one save after the running and the queued refresh, as it was when it was asked for", async () => {
+		const input = owner();
+		await load(input);
+		const signal = () => new AbortController().signal;
+		const refreshes = [
+			observe(input.controller.refetch(signal())),
+			observe(input.controller.refetch(signal())),
+		];
+		const wanted = structuredClone(value("Europe/London"));
+		ready(input.controller).editor.onEdit(wanted);
+		wanted.zone = "Asia/Tokyo";
+		expect(ready(input.controller).submission).toBe("pending");
+		ready(input.controller).editor.onEdit(value("Europe/Berlin"));
+		input.gets[1]?.result.resolve(value());
+		await checkpoint();
+		expect(ready(input.controller).submission).toBe("pending");
+		expect(input.gets).toHaveLength(3);
+		expect(input.puts).toHaveLength(0);
+		input.gets[2]?.result.resolve(value());
+		for (const { joined } of refreshes) await joined;
+		await checkpoint();
+		expect(input.puts.map((call) => call.input)).toEqual([value("Europe/London")]);
+		input.puts[0]?.result.resolve(value("Europe/London"));
+		await checkpoint();
+		expect(ready(input.controller).saved).toBe(true);
+		expect(input.gets).toHaveLength(3);
+	});
+
+	it("sends the first save when a running refresh still finds none", async () => {
+		const input = owner();
+		const absent = Object.assign(new Error("API request failed"), {
+			name: "ApiClientError",
+			code: "NOT_FOUND",
+		});
+		void input.controller.load();
+		input.gets[0]?.result.reject(absent);
+		await checkpoint();
+		void input.controller.refetch(new AbortController().signal);
+		const setup = input.controller.getSnapshot();
+		if (setup.status !== "setup") throw new Error("DYTEST expected a first setup");
+		setup.editor.onEdit(setup.editor.value);
+		expect(input.puts).toHaveLength(0);
+		input.gets[1]?.result.reject(absent);
+		await checkpoint();
+		expect(input.puts.map((call) => call.input)).toEqual([setup.editor.value]);
+	});
+
+	it.each(["the same settings", "a closed controller"] as const)(
+		"sends no waiting save after %s",
+		async (reason) => {
+			const input = owner();
+			await load(input);
+			void input.controller.refetch(new AbortController().signal).catch(() => {});
+			ready(input.controller).editor.onEdit(value("Europe/London"));
+			const closing = reason === "a closed controller" ? input.controller.close() : undefined;
+			input.gets[1]?.result.resolve(value(closing ? "UTC" : "Europe/London"));
+			await closing;
+			await checkpoint();
+			expect(input.puts).toHaveLength(0);
+			if (closing) return;
+			expect(ready(input.controller).saved).toBe(true);
+			expect(ready(input.controller).unsaved).toBeUndefined();
+			expect(ready(input.controller).submissionVersion).toBe(1);
+		},
+	);
 
 	it.each(["client rejection", "invalid canonical value"] as const)(
 		"rejects a refresh on %s and exposes actual GET reconciliation",

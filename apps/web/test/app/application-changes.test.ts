@@ -166,11 +166,17 @@ it("shows settings that were saved elsewhere, but not over what is being typed",
 	hub.settings = settingsFrom("10:00");
 	await send([changed("settings.changed", [])]);
 	expect(start().value).toBe("10:00");
-	fireEvent.change(start(), { target: { value: "08:30" } });
+	fireEvent.change(start(), { target: { value: "08:3" } });
 	hub.settings = settingsFrom("11:00");
+	const release = hub.hold();
 	await send([changed("settings.changed", [])]);
+	const { disabled } = start();
+	fireEvent.change(start(), { target: { value: "08:30" } });
+	release();
+	await settle();
+	expect(disabled).toBe(false);
 	expect(start().value).toBe("08:30");
-	expect(screen.getByText(/^Other settings were saved while you typed\./)).toBeTruthy();
+	expect(screen.getByText(/^Other settings were saved in the meantime\./)).toBeTruthy();
 });
 
 it("reads the page a bounded number of times while 500 mails are parsed", async () => {
