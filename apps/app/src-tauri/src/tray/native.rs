@@ -4,7 +4,7 @@
 mod icon;
 
 use std::error::Error;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, PoisonError};
 use std::thread;
 
 use tauri::{AppHandle, Manager, Runtime};
@@ -17,7 +17,7 @@ use crate::power::native::SystemPower;
 use crate::profile::ProfileChoice;
 use crate::quit::native::Screen;
 use crate::quit::site::Site;
-use crate::shell;
+use crate::shell::{self, OpeningMain};
 use crate::shutdown::native::listen;
 use crate::window_security::MAIN_LABEL;
 
@@ -48,8 +48,8 @@ pub(crate) fn start<R: Runtime>(
     app.manage(resident.clone());
     listen(&resident);
     // A quiet start opened no window.
-    if !resident.has_tray && app.get_webview_window(MAIN_LABEL).is_none() {
-        shell::open_main(app)?;
+    if !resident.has_tray {
+        shell::open_main_once(app)?;
     }
     Ok(resident)
 }
@@ -92,8 +92,8 @@ pub(crate) fn open_main<R: Runtime>(app: &AppHandle<R>) -> bool {
 
 /// Not on the event loop's thread: building a window there would wait for itself.
 fn open_main_now<R: Runtime>(app: &AppHandle<R>) {
-    static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let opening = app.state::<OpeningMain>();
+    let _opening = opening.0.lock().unwrap_or_else(PoisonError::into_inner);
     let opened = match app.get_webview_window(MAIN_LABEL) {
         Some(window) => window
             .unminimize()

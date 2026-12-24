@@ -13,12 +13,15 @@ use std::time::{Duration, Instant};
 use draftyak_desktop::hub_child::HubLaunch;
 use draftyak_desktop::hub_child::wire::{HubEndpoint, StartFrame};
 use draftyak_desktop::sidecar::{
-    HubFailure, HubStatus, HubSupervisor, Policy, StartMaterialUnavailable, StopOutcome,
+    HubFailure, HubStatus, HubSupervisor, Policy, StartMaterial, StartMaterialUnavailable,
+    StopOutcome,
 };
 use serde_json::{Value, json};
 
 const MASTER_KEY: [u8; 32] = [0x5a; 32];
 const PATIENCE: Duration = Duration::from_secs(60);
+/// How long `opens-slowly` is busy with its store.
+const OPENS_FOR: Duration = Duration::from_secs(8);
 
 static SEQUENCE: AtomicU32 = AtomicU32::new(0);
 
@@ -61,6 +64,7 @@ impl Scene {
         let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let plan = json!({
             "runs": runs,
+            "opensFor": OPENS_FOR.as_millis() as u64,
             "reader": apps.join("hub/src/kernel/sidecar-input.ts"),
             "meeting": meeting.local_addr().expect("read the port").port(),
         });
@@ -69,6 +73,14 @@ impl Scene {
     }
 
     fn start(&self, policy: Policy) -> Running {
+        let mut starts = 0u8;
+        self.start_with(policy, move || {
+            starts += 1;
+            Ok::<_, StartMaterialUnavailable>(StartFrame::new(&MASTER_KEY, &[starts; 16]))
+        })
+    }
+
+    fn start_with(&self, policy: Policy, material: impl StartMaterial) -> Running {
         let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sidecar/hub.mjs");
         let unwanted = [
             ("NODE_OPTIONS", "--bogus"),
@@ -78,11 +90,6 @@ impl Scene {
             env::vars_os().chain(unwanted.map(|(name, value)| (name.into(), value.into())));
         let launch =
             HubLaunch::new(&node(), &entry, &self.data, variables).expect("a usable launch");
-        let mut starts = 0u8;
-        let material = move || {
-            starts += 1;
-            Ok::<_, StartMaterialUnavailable>(StartFrame::new(&MASTER_KEY, &[starts; 16]))
-        };
         let (changed, statuses) = mpsc::channel();
         let (asked, keep_awake) = mpsc::channel();
         let supervisor = HubSupervisor::start(
@@ -167,8 +174,13 @@ impl Running {
             .expect("the status changes")
     }
 
-    fn ready(&self) -> HubEndpoint {
+    fn opening(&self) {
         assert_eq!(self.next(), HubStatus::Starting);
+        assert_eq!(self.next(), HubStatus::Opening);
+    }
+
+    fn ready(&self) -> HubEndpoint {
+        self.opening();
         match self.next() {
             HubStatus::Ready(endpoint) => endpoint,
             other => panic!("the hub should be ready: {other:?}"),
@@ -308,31 +320,48 @@ fn a_hub_that_does_not_listen_on_its_port_is_replaced() {
 }
 
 #[test]
-fn a_hub_that_breaks_the_protocol_is_replaced() {
+fn a_hub_that_breaks_the_protocol_while_it_opens_its_store_is_replaced_at_once() {
     let scene = Scene::new(&[
+        "no-opening",
+        "opening-twice",
         "partial-frame",
         "oversized-frame",
         "console-line",
-        "ready-twice",
         "serve",
     ]);
-    let running = scene.start(quick());
-    for _ in 0..3 {
-        assert_eq!(running.next(), HubStatus::Starting);
+    let running = scene.start(Policy {
+        start_within: 2 * PATIENCE,
+        ..quick()
+    });
+    assert_eq!(running.next(), HubStatus::Starting);
+    running.restarting();
+    for _ in 0..4 {
+        running.opening();
         running.restarting();
     }
     running.ready();
-    running.restarting();
-    running.ready();
     running.drained();
-    assert_eq!(scene.starts().len(), 5);
+    assert_eq!(scene.starts().len(), 6);
 }
 
 #[test]
-fn a_hub_that_never_gets_ready_is_replaced() {
-    let scene = Scene::new(&["never-ready"]);
+fn a_ready_hub_that_breaks_the_protocol_is_replaced() {
+    let scene = Scene::new(&["ready-twice", "opening-late", "serve"]);
+    let running = scene.start(quick());
+    for _ in 0..2 {
+        running.ready();
+        running.restarting();
+    }
+    running.ready();
+    running.drained();
+    assert_eq!(scene.starts().len(), 3);
+}
+
+#[test]
+fn a_hub_that_never_opens_its_store_is_replaced() {
+    let scene = Scene::new(&["never-opens"]);
     let running = scene.start(Policy {
-        ready_within: Duration::from_secs(3),
+        start_within: Duration::from_secs(3),
         ..quick()
     });
     assert_eq!(running.next(), HubStatus::Starting);
@@ -341,15 +370,78 @@ fn a_hub_that_never_gets_ready_is_replaced() {
 }
 
 #[test]
+fn a_hub_may_open_its_store_for_longer_than_it_may_take_to_start() {
+    let scene = Scene::new(&["opens-slowly"]);
+    let start_within = Duration::from_secs(5);
+    let running = scene.start(Policy {
+        start_within,
+        ..quick()
+    });
+    // On a loaded machine an earlier start can take too long.
+    while running.next() != HubStatus::Opening {}
+    let opening = Instant::now();
+    assert!(matches!(running.next(), HubStatus::Ready(_)));
+    assert!(opening.elapsed() > start_within);
+    running.drained();
+}
+
+#[test]
+fn a_hub_that_never_finishes_opening_its_store_is_replaced_later_when_that_is_larger() {
+    let scene = Scene::new(&["opens-forever+child"]);
+    fs::write(scene.data.join("draftyak.db"), vec![0; 1024 * 1024 + 1]).expect("write a store");
+    let running = scene.start(Policy {
+        open_within: Duration::from_millis(500),
+        open_per_mib: Duration::from_millis(750),
+        ..quick()
+    });
+    running.opening();
+    let opening = Instant::now();
+    let hanging = scene.processes();
+    running.restarting();
+    let waited = opening.elapsed();
+    assert!(waited >= Duration::from_millis(1_500), "{waited:?}");
+    assert!(waited < Duration::from_secs(20), "{waited:?}");
+    assert_gone(hanging);
+    drop(running);
+}
+
+#[test]
+fn a_quit_ends_a_hub_that_is_still_opening_its_store() {
+    let scene = Scene::new(&["opens-forever+child"]);
+    let running = scene.start(quick());
+    running.opening();
+    let processes = scene.processes();
+    let asked = Instant::now();
+    let outcome = running.supervisor.stop(Duration::from_secs(1));
+    assert_eq!(outcome, StopOutcome::Ended);
+    assert!(asked.elapsed() >= Duration::from_secs(1));
+    assert!(asked.elapsed() < Duration::from_secs(1) + Policy::default().end_within);
+    assert_gone(processes);
+    assert_eq!(
+        running.statuses.iter().collect::<Vec<_>>(),
+        [HubStatus::Stopped(StopOutcome::Ended)]
+    );
+}
+
+#[test]
+fn a_quit_waits_for_a_hub_that_finishes_opening_its_store_in_time() {
+    let scene = Scene::new(&["opens-slowly"]);
+    let running = scene.start(quick());
+    running.opening();
+    running.drained();
+    assert_eq!(scene.events(), ["started", "ready", "shutdown", "drained"]);
+}
+
+#[test]
 fn a_hub_that_refuses_to_start_is_given_up_after_five_restarts() {
     let scene = Scene::new(&["refuse-key"]);
     let running = scene.start(quick());
     let code = Some("DYTEST_KEY_REFUSED".to_owned());
     for _ in 0..5 {
-        assert_eq!(running.next(), HubStatus::Starting);
+        running.opening();
         assert_eq!(running.restarting().1, code);
     }
-    assert_eq!(running.next(), HubStatus::Starting);
+    running.opening();
     assert_eq!(
         running.next(),
         HubStatus::Failed(HubFailure::TooManyRestarts { code })
@@ -416,7 +508,7 @@ fn a_quit_does_not_wait_for_the_next_start() {
         longest_wait: PATIENCE,
         ..quick()
     });
-    assert_eq!(running.next(), HubStatus::Starting);
+    running.opening();
     assert_eq!(running.restarting().0, PATIENCE);
     let asked = Instant::now();
     assert_eq!(running.supervisor.stop(PATIENCE), StopOutcome::NotRunning);
@@ -426,26 +518,47 @@ fn a_quit_does_not_wait_for_the_next_start() {
 
 #[test]
 fn missing_key_material_keeps_the_hub_off() {
+    let refuses = || Err::<StartFrame, _>(StartMaterialUnavailable);
+    let breaks = || -> Result<StartFrame, StartMaterialUnavailable> { panic!("DYTEST") };
+    for material in [refuses as fn() -> _, breaks] {
+        let scene = Scene::new(&["serve"]);
+        let running = scene.start_with(quick(), material);
+        let seen: Vec<_> = running.statuses.iter().collect();
+        assert_eq!(
+            seen,
+            [
+                HubStatus::Starting,
+                HubStatus::Failed(HubFailure::StartMaterial)
+            ]
+        );
+        assert_eq!(running.supervisor.stop(PATIENCE), StopOutcome::NotRunning);
+        assert!(scene.journal().is_empty());
+    }
+}
+
+#[test]
+fn a_quit_does_not_wait_for_key_material_and_no_hub_starts_with_it() {
     let scene = Scene::new(&["serve"]);
-    let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sidecar/hub.mjs");
-    let launch = HubLaunch::new(&node(), &entry, &scene.data, env::vars_os()).expect("a launch");
-    let (changed, statuses) = mpsc::channel();
-    let supervisor = HubSupervisor::start(
-        launch,
-        || Err::<StartFrame, _>(StartMaterialUnavailable),
-        quick(),
-        move |status| changed.send(status).expect("report the status"),
-        |_| {},
-    )
-    .expect("start the supervisor");
-    let seen: Vec<_> = statuses.iter().collect();
+    let (answer, prompt) = mpsc::channel::<()>();
+    let (returned, material_returned) = mpsc::channel();
+    let running = scene.start_with(quick(), move || {
+        // As when the system asks the user first.
+        let _ = prompt.recv();
+        let _ = returned.send(());
+        Ok::<_, StartMaterialUnavailable>(StartFrame::new(&MASTER_KEY, &[1; 16]))
+    });
+    assert_eq!(running.next(), HubStatus::Starting);
+    let asked = Instant::now();
+    assert_eq!(running.supervisor.stop(PATIENCE), StopOutcome::NotRunning);
+    assert!(asked.elapsed() < Duration::from_secs(10));
     assert_eq!(
-        seen,
-        [
-            HubStatus::Starting,
-            HubStatus::Failed(HubFailure::StartMaterial)
-        ]
+        running.statuses.iter().collect::<Vec<_>>(),
+        [HubStatus::Stopped(StopOutcome::NotRunning)]
     );
-    assert_eq!(supervisor.stop(PATIENCE), StopOutcome::NotRunning);
+    drop(answer);
+    material_returned
+        .recv_timeout(PATIENCE)
+        .expect("the answer comes too late");
+    std::thread::sleep(Duration::from_millis(200));
     assert!(scene.journal().is_empty());
 }

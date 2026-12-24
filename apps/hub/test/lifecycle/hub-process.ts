@@ -25,6 +25,8 @@ export const initial = (
 		...(code && { recoveryCode: Buffer.from(code).toString("hex") }),
 	});
 export const shutdown = (): Buffer => frame({ shutdown: true });
+/** The hub says this before it opens its store. */
+export const OPENING: Buffer = frame({ opening: true });
 
 export interface Ready {
 	readonly l2Port: number;
@@ -55,7 +57,8 @@ export interface HubProcess {
 	ready(): Promise<Ready>;
 	/** Stdout has to end with what it carried when the stop was asked for. */
 	stopped(code: 0 | 1, stderr?: string): Promise<void>;
-	refused(code: string): Promise<void>;
+	refused(code: string, said?: string): Promise<void>;
+	refusedOpening(code: string): Promise<void>;
 	cleanup(): Promise<void>;
 }
 
@@ -87,7 +90,10 @@ export function launch(options: LaunchOptions): HubProcess {
 	child.stderr.on("data", (chunk: Buffer) => {
 		stderr += chunk.toString("utf8");
 	});
-	const announced = (): boolean => stdout.length > 4 && stdout.length >= 4 + stdout.readUInt32BE(0);
+	const announced = (): boolean => {
+		const next = stdout.subarray(OPENING.length);
+		return next.length > 4 && next.length >= 4 + next.readUInt32BE(0);
+	};
 	const exited = async () => {
 		await vi.waitUntil(() => exit !== undefined, WAIT);
 		return { ...exit, stdout: stdout.toString("latin1"), stderr };
@@ -102,8 +108,10 @@ export function launch(options: LaunchOptions): HubProcess {
 		async ready() {
 			await vi.waitUntil(() => exit !== undefined || announced(), WAIT);
 			expect(announced(), stderr).toBe(true);
-			expect(stdout.length).toBe(4 + stdout.readUInt32BE(0));
-			const ready = JSON.parse(stdout.toString("utf8", 4)) as Ready;
+			expect(stdout.subarray(0, OPENING.length)).toEqual(OPENING);
+			const last = stdout.subarray(OPENING.length);
+			expect(last.length).toBe(4 + last.readUInt32BE(0));
+			const ready = JSON.parse(last.toString("utf8", 4)) as Ready;
 			expect(ready).toEqual({
 				ready: true,
 				l2Port: expect.any(Number),
@@ -116,9 +124,12 @@ export function launch(options: LaunchOptions): HubProcess {
 			const before = stdout.toString("latin1");
 			expect(await exited()).toEqual({ code, signal: null, stdout: before, stderr });
 		},
-		async refused(code) {
+		async refused(code, said = "") {
 			const line = `hub: ${code}\n`;
-			expect(await exited()).toEqual({ code: 1, signal: null, stdout: "", stderr: line });
+			expect(await exited()).toEqual({ code: 1, signal: null, stdout: said, stderr: line });
+		},
+		refusedOpening(code) {
+			return this.refused(code, OPENING.toString("latin1"));
 		},
 		async cleanup() {
 			if (exit === undefined) child.kill("SIGKILL");

@@ -55,6 +55,7 @@ import {
 	initial,
 	type LaunchOptions,
 	launch,
+	OPENING,
 	type Ready,
 	shutdown,
 } from "./hub-process.ts";
@@ -349,7 +350,7 @@ describe("a refused start from a backup file", () => {
 		const folder = emptyFolder();
 		const hub = start({ folder });
 		hub.send(restoring(backup()));
-		await hub.refused(code);
+		await hub.refusedOpening(code);
 		expect(tree(folder).filter((name) => !name.startsWith("run"))).toEqual([]);
 		await usualStart(folder);
 	});
@@ -359,7 +360,7 @@ describe("a refused start from a backup file", () => {
 		writeFileSync(path.join(folder, "notes.txt"), "DYTEST");
 		const hub = start({ folder });
 		hub.send(restoring(marked));
-		await hub.refused("RESTORE_FOLDER_NOT_EMPTY");
+		await hub.refusedOpening("RESTORE_FOLDER_NOT_EMPTY");
 		expect(tree(folder)).toEqual(["notes.txt"]);
 	});
 
@@ -370,7 +371,7 @@ describe("a refused start from a backup file", () => {
 		const ready = await running.ready();
 		const second = start({ folder });
 		second.send(restoring(marked));
-		await second.refused("RESTORE_FOLDER_NOT_EMPTY");
+		await second.refusedOpening("RESTORE_FOLDER_NOT_EMPTY");
 		const { status } = await ask(ready, undefined, (_, port) => request(port, "GET", OUTBOX));
 		expect(status).toBe(403);
 		running.send(shutdown());
@@ -389,7 +390,7 @@ describe("a refused start from a backup file", () => {
 			const before = tree(folder);
 			const second = start({ folder });
 			second.send(restoring(marked));
-			await second.refused("RESTORE_FAILED");
+			await second.refusedOpening("RESTORE_FAILED");
 			expect(tree(folder)).toEqual(before);
 			await resetNativeBackupAuthority(token, NEW_PIN);
 			await installNativeBackup(token);
@@ -407,7 +408,8 @@ describe("a restore that a crash ended", () => {
 		const hub = start({ folder, entry: CHILD, args: [step] });
 		hub.send(restoring(marked));
 		const { stdout, stderr } = await hub.exited();
-		expect({ stdout, stderr }).toEqual({ stdout: "", stderr: `DYTEST ${step}\n` });
+		expect(stdout).toBe(OPENING.toString("latin1"));
+		expect(stderr).toBe(`DYTEST ${step}\n`);
 		return folder;
 	}
 	async function starts(folder: string, first: Buffer): Promise<void> {
@@ -427,7 +429,7 @@ describe("a restore that a crash ended", () => {
 			expect(left.some((name) => path.basename(name) === "image.db")).toBe(true);
 			const normal = start({ folder });
 			normal.send(initial(marked.key));
-			await normal.refused("HUB_STATE_INCOMPLETE");
+			await normal.refusedOpening("HUB_STATE_INCOMPLETE");
 			expect(tree(folder)).toEqual(left);
 			await starts(folder, restoring(marked));
 			expect(tree(folder).some((name) => path.basename(name) === "image.db")).toBe(false);
@@ -439,7 +441,7 @@ describe("a restore that a crash ended", () => {
 		expect(tree(folder)).toEqual(expect.arrayContaining(["draftyak.db", RECOVERY_FILE]));
 		const again = start({ folder });
 		again.send(restoring(marked));
-		await again.refused("RESTORE_FOLDER_NOT_EMPTY");
+		await again.refusedOpening("RESTORE_FOLDER_NOT_EMPTY");
 		await starts(folder, initial(marked.key));
 	});
 });

@@ -117,8 +117,13 @@ impl Running {
             .expect("the status changes")
     }
 
-    fn ready(&self) -> HubEndpoint {
+    fn opening(&self) {
         assert_eq!(self.next(), HubStatus::Starting);
+        assert_eq!(self.next(), HubStatus::Opening);
+    }
+
+    fn ready(&self) -> HubEndpoint {
+        self.opening();
         match self.next() {
             HubStatus::Ready(endpoint) => endpoint,
             other => panic!("the hub should be ready: {other:?}"),
@@ -195,7 +200,7 @@ fn a_second_hub_is_refused_and_the_first_keeps_running() {
     let first = profile.start(1, quick());
     first.ready();
     let second = profile.start(1, quick());
-    assert_eq!(second.next(), HubStatus::Starting);
+    second.opening();
     assert_eq!(second.restarting().1.as_deref(), Some("SESSION_ACTIVE"));
     drop(second);
     let quiet = first.statuses.recv_timeout(Duration::from_secs(1));
@@ -214,10 +219,10 @@ fn a_wrong_key_is_given_up_after_five_restarts_and_harms_nothing() {
     let code = Some("UNLOCK_REFUSED".to_owned());
     let wrong = profile.start(2, quick());
     for _ in 0..5 {
-        assert_eq!(wrong.next(), HubStatus::Starting);
+        wrong.opening();
         assert_eq!(wrong.restarting().1, code);
     }
-    assert_eq!(wrong.next(), HubStatus::Starting);
+    wrong.opening();
     assert_eq!(
         wrong.next(),
         HubStatus::Failed(HubFailure::TooManyRestarts { code })

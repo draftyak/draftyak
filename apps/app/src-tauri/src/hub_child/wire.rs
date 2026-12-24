@@ -88,6 +88,8 @@ pub struct HubEndpoint {
 /// What the hub tells the app.
 #[derive(Debug, Eq, PartialEq)]
 pub enum HubFrame {
+    /// The hub has its start frame and opens its store next. It can be silent for minutes then.
+    Opening,
     /// The hub's store is open, and it listens.
     Ready(HubEndpoint),
     /// Keep the computer awake until this time in milliseconds since 1970, or let it sleep.
@@ -105,6 +107,12 @@ pub fn read_frame(stream: &mut impl Read) -> io::Result<HubFrame> {
     let mut payload = vec![0; length as usize];
     stream.read_exact(&mut payload)?;
     parse(&payload).ok_or_else(|| ErrorKind::InvalidData.into())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Opening {
+    opening: bool,
 }
 
 #[derive(Deserialize)]
@@ -132,6 +140,9 @@ fn parse(payload: &[u8]) -> Option<HubFrame> {
     if let Ok(KeepAwake { keep_awake }) = serde_json::from_slice(payload) {
         let exact = keep_awake.is_none_or(|until| until <= MAX_SAFE_INTEGER);
         return exact.then_some(HubFrame::KeepAwake(keep_awake));
+    }
+    if let Ok(Opening { opening }) = serde_json::from_slice(payload) {
+        return opening.then_some(HubFrame::Opening);
     }
     let frame: Ready = serde_json::from_slice(payload).ok()?;
     let hid = key_hash(&frame.hid)?;

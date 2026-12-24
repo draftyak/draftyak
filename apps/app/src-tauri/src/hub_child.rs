@@ -20,6 +20,8 @@ const MAX_LOG_LINE_BYTES: u64 = 4096;
 const MAX_CODE_BYTES: usize = 64;
 const CODE_WITHIN: Duration = Duration::from_secs(1);
 const DATA_DIRECTORY: &str = "DRAFTYAK_DATA_DIR";
+/// The hub's store in the data directory, and what SQLite has yet to write into it.
+const STORE_FILES: [&str; 2] = ["draftyak.db", "draftyak.db-wal"];
 /// The installers put the hub into a folder of this name.
 const RUNTIME_FOLDER: &str = "hub-runtime";
 // Everything else stays out, above all PATH and the NODE_* variables.
@@ -42,7 +44,10 @@ const KEPT_VARIABLES: [&str; 15] = [
 ];
 
 /// The checked command for the hub of one profile.
-pub struct HubLaunch(ContainedCommand);
+pub struct HubLaunch {
+    command: ContainedCommand,
+    data_directory: PathBuf,
+}
 
 impl HubLaunch {
     /// The hub that is installed with the app: `hub-runtime/` in the app's resource directory holds
@@ -57,8 +62,11 @@ impl HubLaunch {
         let entry = runtime.join("hub").join("hub.mjs");
         let launch = Self::new(&node, &entry, data_directory, variables)?;
         // Below the resource directory a link could lead to another program or script.
-        let entry_is_plain = launch.0.arguments.last().is_some_and(|last| *last == entry);
-        if launch.0.program == node && entry_is_plain {
+        let ContainedCommand {
+            program, arguments, ..
+        } = &launch.command;
+        let entry_is_plain = arguments.last().is_some_and(|last| *last == entry);
+        if *program == node && entry_is_plain {
             Ok(launch)
         } else {
             Err(ErrorKind::PermissionDenied.into())
@@ -78,12 +86,22 @@ impl HubLaunch {
         let program = real_file(node)?;
         let entry = real_file(entry)?;
         let directory = entry.parent().ok_or(ErrorKind::InvalidInput)?.to_owned();
-        Ok(Self(ContainedCommand {
-            program,
-            arguments: vec!["--disable-sigusr1".into(), entry.into()],
-            environment: scrubbed(variables, &data_directory),
-            directory,
-        }))
+        Ok(Self {
+            command: ContainedCommand {
+                program,
+                arguments: vec!["--disable-sigusr1".into(), entry.into()],
+                environment: scrubbed(variables, &data_directory),
+                directory,
+            },
+            data_directory,
+        })
+    }
+
+    /// How much the hub reads when it opens its store. Before the first start that is nothing.
+    pub(crate) fn store_bytes(&self) -> u64 {
+        let size =
+            |name: &str| fs::metadata(self.data_directory.join(name)).map_or(0, |file| file.len());
+        STORE_FILES.into_iter().map(size).sum()
     }
 }
 
@@ -152,7 +170,7 @@ impl HubProcess {
         start: StartFrame,
         on_event: impl Fn(HubEvent) + Send + 'static,
     ) -> io::Result<Self> {
-        let mut child = ContainedChild::spawn(&launch.0)?;
+        let mut child = ContainedChild::spawn(&launch.command)?;
         let (Some(mut stdin), Some(mut stdout), Some(stderr)) =
             (child.take_stdin(), child.take_stdout(), child.take_stderr())
         else {

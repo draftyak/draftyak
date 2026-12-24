@@ -138,6 +138,13 @@ fn each_state_has_its_own_status_and_only_a_known_one_can_be_paused() {
             Pause::Unknown,
         ),
         (
+            HubState::Opening,
+            None,
+            Awake::NotAsked,
+            false,
+            Pause::Unknown,
+        ),
+        (
             HubState::Stopped,
             None,
             Awake::NotAsked,
@@ -199,7 +206,12 @@ fn each_state_has_its_own_status_and_only_a_known_one_can_be_paused() {
 #[test]
 fn an_older_answer_is_not_shown_once_the_hub_left() {
     let known = answer('a', &[item(0)], 1, 4);
-    for hub in [HubState::Elsewhere, HubState::Starting, HubState::Stopped] {
+    for hub in [
+        HubState::Elsewhere,
+        HubState::Starting,
+        HubState::Opening,
+        HubState::Stopped,
+    ] {
         let shown = view(&Facts {
             hub,
             summary: Some(summary(&known)),

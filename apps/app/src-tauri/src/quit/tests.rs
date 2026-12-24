@@ -443,6 +443,7 @@ fn only_an_app_that_runs_the_hub_guards_quit() {
     let (quit, screen, _) = started(hub.clone());
     for (state, guards) in [
         (HubState::Starting, true),
+        (HubState::Opening, true),
         (HubState::Running, true),
         (HubState::Stopped, true),
         (HubState::Elsewhere, false),

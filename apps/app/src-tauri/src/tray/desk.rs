@@ -160,7 +160,9 @@ impl Keeper {
                 .scheduled_summary()
                 .ok()
                 .and_then(|answer| parse_scheduled_summary(&answer)),
-            HubState::Elsewhere | HubState::Starting | HubState::Stopped => None,
+            HubState::Elsewhere | HubState::Starting | HubState::Opening | HubState::Stopped => {
+                None
+            }
         };
         let here = Some(state != HubState::Elsewhere);
         if self.settled != here {

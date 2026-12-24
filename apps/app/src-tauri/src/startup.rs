@@ -27,7 +27,8 @@ pub(crate) fn start<R: Runtime>(
         return Ok(None);
     }
     if how != How::Minimized {
-        shell::open_main(app.handle()).map_err(|_| FAILED)?;
+        // With the profile held, a further start can already have asked for this window.
+        shell::open_main_once(app.handle()).map_err(|_| FAILED)?;
     }
     Ok(Some(app))
 }

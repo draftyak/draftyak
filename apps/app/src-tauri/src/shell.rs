@@ -1,4 +1,4 @@
-use std::sync::Mutex;
+use std::sync::{Mutex, TryLockError};
 
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -30,6 +30,10 @@ pub struct ShellSnapshot {
 
 #[derive(Default)]
 struct ShellState(Mutex<ShellSnapshot>);
+
+/// Held while the main window opens, because Tauri knows a window only once it is there.
+#[derive(Default)]
+pub(crate) struct OpeningMain(pub(crate) Mutex<()>);
 
 fn require_main<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), &'static str> {
     let url = window.url().map_err(|_| "SHELL_UNAVAILABLE")?;
@@ -71,6 +75,7 @@ fn shell_select_mode<R: Runtime>(
 pub fn configure<R: Runtime>(builder: Builder<R>, isolation: IsolationOrigin) -> Builder<R> {
     builder
         .manage(ShellState::default())
+        .manage(OpeningMain::default())
         .manage(Desk::default())
         .invoke_handler(tauri::generate_handler![shell_state, shell_select_mode])
         .register_uri_scheme_protocol(TRUSTED_SCHEME, move |context, request| {
@@ -108,6 +113,21 @@ pub fn open_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<
         .title("DraftYak")
         .data_directory(directory)
         .build()
+}
+
+/// Opens the main window unless it is there or on its way. For the event loop's thread, which can't
+/// wait here: another thread that opens the window needs it.
+pub fn open_main_once<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    let opening = app.state::<OpeningMain>();
+    let _opening = match opening.0.try_lock() {
+        Ok(held) => held,
+        Err(TryLockError::Poisoned(held)) => held.into_inner(),
+        Err(TryLockError::WouldBlock) => return Ok(()),
+    };
+    if app.get_webview_window(MAIN_LABEL).is_none() {
+        open_main(app)?;
+    }
+    Ok(())
 }
 
 fn trusted_document() -> Url {

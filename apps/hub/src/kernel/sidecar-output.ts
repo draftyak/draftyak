@@ -14,6 +14,8 @@ export class SidecarOutputError extends Error {
 }
 
 export interface SidecarOutput {
+	/** Says that the store opens next, which can take minutes and lets the hub do nothing else. */
+	opening(): Promise<void>;
 	/** Names the loopback port the hub listens on and the SPKI hash the app pins there. */
 	ready(endpoint: { readonly port: number; readonly hid: string }): Promise<void>;
 	/** Asks the app to keep the machine awake until this epoch millisecond; null lets it sleep. */
@@ -71,6 +73,7 @@ export function openSidecarOutput(output: Writable): SidecarOutput {
 
 	return Object.freeze({
 		lost,
+		opening: () => send({ opening: true }),
 		ready: async ({ port, hid }: { readonly port: number; readonly hid: string }) =>
 			send({ ready: true, l2Port: port, hubId: displayHubId(hid), hid }),
 		keepAwake: async (untilMs: number | null) => {

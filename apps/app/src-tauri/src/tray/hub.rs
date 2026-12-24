@@ -9,6 +9,8 @@ pub enum HubState {
     /// closing the app stops nothing.
     Elsewhere,
     Starting,
+    /// It opens its store, which can take minutes when that is large.
+    Opening,
     Running,
     /// It ended, and nothing starts it again.
     Stopped,

@@ -29,6 +29,12 @@ describe("sidecar output frames", () => {
 		expect(frames.map(payload)).toEqual([READY]);
 	});
 
+	it("says that the store is about to open", async () => {
+		const { frames, output } = sink();
+		await openSidecarOutput(output).opening();
+		expect(frames.map(payload)).toEqual(['{"opening":true}']);
+	});
+
 	it("asks for keep-awake and releases it", async () => {
 		const { frames, output } = sink();
 		const app = openSidecarOutput(output);

@@ -94,6 +94,7 @@ fn status(facts: &Facts, summary: Option<&ScheduledSummary>) -> &'static str {
     match (facts.hub, summary) {
         (HubState::Elsewhere, _) => "DraftYak runs no hub on this computer",
         (HubState::Starting, _) => "DraftYak is starting",
+        (HubState::Opening, _) => "DraftYak is opening its mail store: a large one takes minutes",
         (HubState::Stopped, _) => "DraftYak has stopped: nothing is sent or synced",
         (HubState::Running, _) if facts.pause_failed => "Sync couldn't be changed: try again",
         (HubState::Running, None) => "DraftYak is running, but its schedule can't be read",

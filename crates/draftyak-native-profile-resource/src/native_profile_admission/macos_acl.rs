@@ -20,10 +20,8 @@ const EXTENDED_SECURITY: u32 = 0x0000_0400;
 const INTERFACES: usize = 1;
 const PROPERTY_OWNER: c_int = 1;
 const PROPERTY_GROUP: c_int = 2;
-const PROPERTY_UUID: c_int = 3;
 const PROPERTY_MODE: c_int = 4;
 const PROPERTY_ACL: c_int = 5;
-const PROPERTY_GROUP_UUID: c_int = 6;
 const DENY: c_int = 2;
 const MAX_ENTRIES: c_int = 128;
 
@@ -225,8 +223,9 @@ pub(super) fn verify(file: &File) -> Result<(), MacPermissionError> {
     if unsafe { extended_stat(file.as_raw_fd(), &mut observed, security.0.as_ptr()) } != 0 {
         return Err(MacPermissionError::Unavailable);
     }
-    // fstatx can report success after running out of memory. Only when every other property is
-    // there does a missing list mean that there is none.
+    // fstatx can report success after running out of memory, but then it sets no property at all.
+    // So with owner, group and mode there, a missing list means that the file has none. The two
+    // UUID properties prove nothing here: they are only set for a list with at least one entry.
     let mut owner: libc::uid_t = 0;
     let mut group: libc::gid_t = 0;
     let mut mode: libc::mode_t = 0;
@@ -236,12 +235,7 @@ pub(super) fn verify(file: &File) -> Result<(), MacPermissionError> {
         security.scalar(PROPERTY_GROUP, &mut group)?;
         security.scalar(PROPERTY_MODE, &mut mode)?;
     }
-    if owner != observed.st_uid
-        || group != observed.st_gid
-        || mode != observed.st_mode
-        || !security.present(PROPERTY_UUID)?
-        || !security.present(PROPERTY_GROUP_UUID)?
-    {
+    if owner != observed.st_uid || group != observed.st_gid || mode != observed.st_mode {
         return Err(MacPermissionError::Unavailable);
     }
     if security.present(PROPERTY_ACL)? {
