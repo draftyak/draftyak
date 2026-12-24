@@ -1,7 +1,8 @@
 import type { Conversation } from "@draftyak/protocol/entities/conversation";
 import type { Draft, DraftRevision } from "@draftyak/protocol/entities/draft";
 import type { Message } from "@draftyak/protocol/entities/message";
-import type { DraftSaveRequest, MessageBody } from "@draftyak/protocol/inbox-api";
+import type { OutboxItem } from "@draftyak/protocol/entities/outbox";
+import type { DraftSaveRequest, DraftSendRequest, MessageBody } from "@draftyak/protocol/inbox-api";
 
 export const id = (value: number): string => String(value).padStart(26, "0");
 
@@ -107,6 +108,25 @@ function reply(value: number, account: number, rev: number, body: string, owner:
 	} as Reply;
 }
 
+function waitingSend({ id: draftId, accountId, rev }: Draft): OutboxItem {
+	return {
+		id: id(700),
+		accountId,
+		draftId,
+		rev,
+		proposedBy: { kind: "owner", id: id(800) },
+		contentHash: "a".repeat(64),
+		flagsHash: "b".repeat(64),
+		notBefore: null,
+		deliverBy: null,
+		requiredApprovals: 1,
+		createdAt: 1000,
+		updatedAt: 1000,
+		state: "PENDING_APPROVAL",
+		stateReason: null,
+	} as OutboxItem;
+}
+
 /** Account 1 has the conversations 11 and 12, account 2 has 21. Each has two messages and a reply. */
 export function scriptedMail(): ScriptedMail {
 	const accountOf = new Map([
@@ -121,6 +141,8 @@ export function scriptedMail(): ScriptedMail {
 		]),
 	);
 
+	const sends: OutboxItem[] = [];
+
 	function write(value: number, body: string, owner: boolean): void {
 		const before = replies.get(value);
 		const account = accountOf.get(value);
@@ -131,12 +153,15 @@ export function scriptedMail(): ScriptedMail {
 	async function answer(request: Request): Promise<unknown> {
 		const { pathname, searchParams } = new URL(request.url);
 		const [, kind, part, rest = ""] =
-			/^\/api\/v1\/(conversations|messages|drafts|outbox)(?:\/(\d+))?(\/\w+)?$/.exec(pathname) ??
+			/^\/api\/v1\/(conversations|messages|drafts|outbox)(?:\/(\d+))?(\/[\w-]+)?$/.exec(pathname) ??
 			[];
 		const value = Number(part);
 		const reads = request.method === "GET";
 		const account = Number(searchParams.get("accountId"));
-		if (kind === "outbox" && reads) return { accountId: id(account), items: [], nextBefore: null };
+		if (kind === "outbox" && reads) {
+			const items = sends.filter(({ accountId }) => accountId === id(account));
+			return { accountId: id(account), items, nextBefore: null };
+		}
 		if (kind === "conversations" && reads && rest === "") {
 			const rows = [...accountOf].filter(([, owner]) => owner === account).toReversed();
 			return {
@@ -165,6 +190,13 @@ export function scriptedMail(): ScriptedMail {
 		const found = replies.get(value - 400);
 		if (found === undefined) return undefined;
 		if (reads && rest === "") return found;
+		if (request.method === "POST" && rest === "/send-requests") {
+			const { expectedRev } = (await request.json()) as DraftSendRequest;
+			if (expectedRev !== found.draft.rev) return { kind: "conflict", current: found };
+			const item = waitingSend(found.draft);
+			sends.push(item);
+			return { kind: "waiting", item };
+		}
 		if (request.method !== "POST" || rest !== "/revisions") return undefined;
 		const { expectedRev, content } = (await request.json()) as DraftSaveRequest;
 		if (expectedRev !== found.draft.rev) return { outcome: "conflict", current: found };

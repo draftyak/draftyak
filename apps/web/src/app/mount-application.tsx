@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { createReviewReaders } from "../approvals/review-client.ts";
 import { createReviewController } from "../approvals/review-controller.ts";
 import { createDraftController } from "../composer/draft-controller.ts";
+import { createSendRequests } from "../composer/send-request.ts";
 import { createConversationController } from "../conversation/conversation-controller.ts";
 import { createConversationsController } from "../inbox/conversations-controller.ts";
 import { createEventSession } from "../platform/event-session.ts";
@@ -69,6 +70,7 @@ export function mountApplication(
 		conversations: createConversationsController(client),
 		conversation: createConversationController(client),
 		drafts,
+		sends: createSendRequests(client, drafts),
 		review: createReviewController({
 			client,
 			...createReviewReaders({ platform: hub.platform, baseUrl }),
@@ -200,6 +202,7 @@ export function mountApplication(
 			controller.close(),
 			extension?.close(),
 			...parts.map((part) => part.close()),
+			mail.sends.close(),
 			hub.close(),
 		]).then((ended) => {
 			if (ended.every(({ status }) => status === "fulfilled")) closed.resolve();

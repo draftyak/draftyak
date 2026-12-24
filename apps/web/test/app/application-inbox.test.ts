@@ -313,6 +313,39 @@ describe("the inbox of the application", () => {
 		expect(screen.queryByText(line)).toBeNull();
 	});
 
+	it("asks once for a send of the saved reply, which then waits for approval", async () => {
+		await open();
+		await openReply();
+		await write("My reply");
+		await press("Ask to send now");
+		expect(hub.saves).toEqual([]);
+		await press("Save draft");
+		await press("Ask to send now");
+		await press("Ask to send now");
+		expect(hub.saves.slice(1)).toEqual([{ expectedRev: 2, schedule: { kind: "now" } }]);
+		const waits = /^Nothing has been sent\. Revision 2 waits for your approval/;
+		expect(screen.getByText(waits)).toBeTruthy();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await settle();
+		expect(screen.getByText(waits)).toBeTruthy();
+		expect(alerts()).toEqual([]);
+	});
+
+	it.each([
+		["offers a chosen time in the owner's time zone", true, "Choose a time"],
+		[
+			"offers no chosen time while no time zone is saved",
+			false,
+			"Your time zone isn't loaded yet, so you can't choose a time.",
+		],
+	])("%s", async (_name, saved, words) => {
+		hub.settings = saved;
+		await open();
+		await openReply();
+		expect(screen.getByText(words)).toBeTruthy();
+		expect(screen.queryAllByText(/America\/Chicago/).length > 0).toBe(saved);
+	});
+
 	it("keeps the open conversation while another view is shown", async () => {
 		await open();
 		await openReply();
@@ -1044,12 +1077,17 @@ describe("closing the application with its mail", () => {
 		await view("Review");
 		await press("first Email");
 	};
+	const askForSend = async () => {
+		await openReply();
+		await press("Ask to send now");
+	};
 	it.each([
 		["the conversations", /conversations\?/, () => chooseAccount(/first/), 1],
 		["the messages", /messages$/, openReply, 1],
 		["the reply", /drafts\?/, openReply, 1],
 		["a save of the reply", /revisions$/, saveReply, 1],
 		["the review", /outbox|scheduling/, reviewFirst, 2],
+		["a request for a send", /send-requests$/, askForSend, 1],
 	])("aborts %s that a part still asks for, and waits", async (_what, path, start, count) => {
 		await open();
 		hub.hold = path;
