@@ -8,6 +8,7 @@ import { WorkDatabase } from "../../src/jobs/database.ts";
 import { type JobLease, JobQueue } from "../../src/jobs/queue.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
+import type { HubSession } from "../../src/lifecycle/session.ts";
 import { createJsonMemberDecoder, writeJsonMember } from "../../src/plugins/broker/blob/index.ts";
 import { HubStore } from "../../src/store/store.ts";
 import {
@@ -17,7 +18,6 @@ import {
 } from "../../src/sync/apply.ts";
 import { NativeParsedStore } from "../../src/sync/parsed.ts";
 import { NativeRawStore, RAW_CONTENT_MIGRATIONS } from "../../src/sync/raw-store.ts";
-import { owner } from "../authz/native-fixture.ts";
 import {
 	nativeBinding,
 	type SessionFixture,
@@ -48,10 +48,11 @@ export interface Mailbox {
 	/** Hands the account and its stored mail to another user. */
 	give(userId: string): void;
 }
-export interface MailFixture extends NativeApiFixture {
+export interface MailSource {
 	mailbox(): Promise<Mailbox>;
 	chat(): string;
 }
+export type MailFixture = NativeApiFixture & MailSource;
 
 export function parsedMail(changes: Partial<ParsedMail> = {}): ParsedMail {
 	return {
@@ -98,7 +99,11 @@ export async function openMailApi(): Promise<MailFixture> {
 	const storage = sessionFixture("draftyak-mail-api-");
 	await createMailSchemas(storage);
 	const f = await openNativeApi(storage);
-	const { store, audit, devices } = f.session;
+	return { ...f, ...mailSource(f.session) };
+}
+
+/** Accounts of the session's owner, and mail stored in them the way a sync does. */
+export function mailSource({ store, audit, devices }: HubSession): MailSource {
 	const clock = { wallMs: Date.now, monotonicMs: () => performance.now() };
 	const database = new WorkDatabase(store);
 	const events = new EventLog(database, Date.now);
@@ -112,7 +117,7 @@ export async function openMailApi(): Promise<MailFixture> {
 	function create(channel: object): Account {
 		const account = {
 			id: newId(),
-			userId: owner(f.native),
+			userId: devices.currentState().ownerUserId,
 			alias: `mail-${count++}`,
 			mode: "full",
 			status: "active",
@@ -128,7 +133,6 @@ export async function openMailApi(): Promise<MailFixture> {
 	}
 
 	return {
-		...f,
 		chat() {
 			return create({ channel: "chat", teamId: "DYTEST-team", selfUserId: "DYTEST-user" }).id;
 		},
