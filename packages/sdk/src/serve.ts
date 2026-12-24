@@ -190,7 +190,7 @@ function configuredPluginServer(
 								let lookupScope: Readonly<{ lookupPermit?: LookupPermit }> | undefined;
 								if (
 									keys[0] === "io.github.draftyak/tool" &&
-									Object.hasOwn(toolKindsV1, tool.name)
+									(tool.name === "tool_probe" || Object.hasOwn(toolKindsV1, tool.name))
 								) {
 									const slots = fields(raw, 65_536);
 									if (Object.hasOwn(slots, LOOKUP_PERMIT_META_KEY)) {
