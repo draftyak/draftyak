@@ -30,7 +30,7 @@ export interface Answer {
 export async function ask(
 	port: number,
 	device: FakeDeviceIdentity,
-	method: "GET" | "POST",
+	method: "GET" | "POST" | "PUT",
 	target: string,
 	body?: unknown,
 ): Promise<Answer> {
