@@ -80,6 +80,7 @@ function open(
 // later file documents. A table that is new and not named here must be empty.
 function upgraded(old: Rows): Rows {
 	const rows = (table: string): readonly Row[] => old[table] ?? [];
+	const unknown = (message: Row[string]): Row => ({ message_id: message as string, token: "?" });
 	return {
 		...old,
 		// core 0002: syncing starts unpaused.
@@ -116,6 +117,12 @@ function upgraded(old: Rows): Rows {
 				?.label_json as string,
 			...row,
 		})),
+		// content 0008 and chatcontent 0002: what an old message holds is unknown.
+		content_message_tokens:
+			old.content_message_tokens ?? rows("content_messages").map(({ id }) => unknown(id)),
+		chatcontent_message_tokens:
+			old.chatcontent_message_tokens ??
+			rows("chatcontent_messages").flatMap(({ id, deleted }) => (deleted ? [] : [unknown(id)])),
 	};
 }
 

@@ -11,6 +11,7 @@ import { type JobLease, JobQueue } from "../jobs/queue.ts";
 import { fields, id, integer } from "../jobs/values.ts";
 import type { SqlTransaction } from "../store/store.ts";
 import { type MetadataAccountRef, type MetadataCheckpoint, NativeMetadataStore } from "./apply.ts";
+import { storeMessageTokens } from "./message-tokens.ts";
 import {
 	NativeRawStore,
 	RAW_CONTENT_CHUNK_BYTES,
@@ -693,6 +694,7 @@ export class NativeParsedStore {
 					]).changes !== 1
 				)
 					refuse();
+				storeMessageTokens(sql, "mail", state.message.messageId, mail.body.text);
 				state.active = false;
 				if (old?.same !== 1)
 					original.announce.call(

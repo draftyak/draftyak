@@ -31,12 +31,12 @@ const migrations = {
 	ownersettings: ["0001_owner_settings"],
 	replysources: ["0001_reply_source"],
 	contacts: ["0001_known_contacts"],
-	content: ["0001_content", "0002_parsed", "0003_sync", "0004_sync_anchors", "0005_parsed_search", "0006_metadata_receipt", "0007_keep_parsed"],
+	content: ["0001_content", "0002_parsed", "0003_sync", "0004_sync_anchors", "0005_parsed_search", "0006_metadata_receipt", "0007_keep_parsed", "0008_message_tokens"],
 	rawcontent: ["0001_raw", "0002_account_purge"],
-	chatcontent: ["0001_chat"],
+	chatcontent: ["0001_chat", "0002_message_tokens"],
 };
 const namespaces = Object.keys(migrations);
-const business = "accounts,approval_challenges,approval_pins,approvals,audit_events,audit_meta,chatcontent_channels,chatcontent_checkpoints,chatcontent_messages,chatcontent_threads,content_checkpoints,content_conversations,content_messages,content_pages,content_parsed_fts,content_parsed_fts_config,content_parsed_fts_data,content_parsed_fts_docsize,content_parsed_fts_idx,content_parsed_messages,credentials,device_authority,devices,event_meta,events,hub_meta,jobs,jobs_meta,known_contacts,native_admin_challenges,native_admin_operations,native_backup_challenges,native_backup_operations,native_backup_recovery,native_draft_locks,native_draft_revisions,native_drafts,native_gmail_send_receipts,native_reply_sources,native_runtime_settings,native_send_attempts,native_slack_send_receipts,outbox,owner_settings,pair_confirm_operations,plugin_candidates,plugin_generations,plugin_instances,plugin_registry_identities,plugin_versions,rawcontent_chunks,rawcontent_objects,sync_page_observations,sync_scan_anchors,sync_scan_pages,sync_scans,users".split(",");
+const business = "accounts,approval_challenges,approval_pins,approvals,audit_events,audit_meta,chatcontent_channels,chatcontent_checkpoints,chatcontent_message_tokens,chatcontent_messages,chatcontent_threads,content_checkpoints,content_conversations,content_message_tokens,content_messages,content_pages,content_parsed_fts,content_parsed_fts_config,content_parsed_fts_data,content_parsed_fts_docsize,content_parsed_fts_idx,content_parsed_messages,credentials,device_authority,devices,event_meta,events,hub_meta,jobs,jobs_meta,known_contacts,native_admin_challenges,native_admin_operations,native_backup_challenges,native_backup_operations,native_backup_recovery,native_draft_locks,native_draft_revisions,native_drafts,native_gmail_send_receipts,native_reply_sources,native_runtime_settings,native_send_attempts,native_slack_send_receipts,outbox,owner_settings,pair_confirm_operations,plugin_candidates,plugin_generations,plugin_instances,plugin_registry_identities,plugin_versions,rawcontent_chunks,rawcontent_objects,sync_page_observations,sync_scan_anchors,sync_scan_pages,sync_scans,users".split(",");
 const bookkeeping = namespaces.flatMap(name => [`_migrations_${name}`, `_migrations_${name}_lock`]);
 const expectedTables = [...business, ...bookkeeping].sort();
 const coreAsset = path.join(stage, "store/migrations/core/0002_native_runtime_state.sql");

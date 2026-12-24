@@ -27,6 +27,7 @@ import { type NativeChatConversation, NativeChatStore } from "../sync/chat-store
 import { NativeParsedStore } from "../sync/parsed.ts";
 import { NativeRawStore } from "../sync/raw-store.ts";
 import type { NativeProposalFacts, NativeProposalProviders } from "./propose.ts";
+import { watermarkMicros } from "./scheduler-rules.ts";
 
 export interface NativeProposalProviderSet {
 	readonly providers: NativeProposalProviders;
@@ -53,11 +54,17 @@ const original = Object.freeze({
 	destroyRevisions: NativeDraftRevisions.prototype.destroy,
 });
 
+const messageIds = (header: string | undefined): readonly string[] =>
+	header?.match(/<[^<>\s]+>/g)?.filter(isMessageId) ?? [];
+
 /** A long thread keeps its first message and its latest ones. */
 function threading({ threadId, mail }: AnsweredMail): Omit<EmailFacts, "from"> | undefined {
 	const inReplyTo = mail.messageId?.trim();
 	if (inReplyTo === undefined || !isMessageId(inReplyTo)) return undefined;
-	const earlier = new Set(mail.references?.match(/<[^<>\s]+>/g)?.filter(isMessageId));
+	const answered = messageIds(mail.inReplyTo);
+	const earlier = new Set(messageIds(mail.references));
+	// RFC 5322, 3.6.4: the one message that the answered mail answers stands in for its references.
+	if (earlier.size === 0 && answered.length === 1) for (const one of answered) earlier.add(one);
 	earlier.delete(inReplyTo);
 	const all = [...earlier, inReplyTo];
 	return {
@@ -68,10 +75,10 @@ function threading({ threadId, mail }: AnsweredMail): Omit<EmailFacts, "from"> |
 }
 
 function chatFacts(
-	conversation: NativeChatConversation | undefined,
+	conversation: NativeChatConversation,
 	{ threadTs, broadcast }: ChatDraftContent,
 ): ChatFacts | undefined {
-	if (!conversation?.channel) return undefined;
+	if (conversation.channel === null) return undefined;
 	const {
 		channelId,
 		name = "",
@@ -184,25 +191,28 @@ export function createNativeProposalProviders(
 		const common = { accountId, conversationId, footer };
 		if (content.channel === "email") {
 			if (from.account.channel !== "email") return undefined;
-			const thread =
-				conversationId === null
-					? { references: [] }
-					: threading(original.answered.call(replies, tx, bound));
-			return (
-				thread && {
-					...common,
-					kind: "email",
-					dataClass: "gmail.content",
-					email: { from: from.account.address, ...thread },
-				}
-			);
+			const answered = conversationId === null ? null : original.answered.call(replies, tx, bound);
+			const thread = answered === null ? { references: [] } : threading(answered);
+			const inboundWatermark =
+				answered === null ? null : watermarkMicros("email", String(answered.newestInbound));
+			if (thread === undefined || inboundWatermark === undefined) return undefined;
+			return {
+				...common,
+				kind: "email",
+				dataClass: "gmail.content",
+				inboundWatermark,
+				email: { from: from.account.address, ...thread },
+			};
 		}
 		if (conversationId === null) return undefined;
-		const chat = chatFacts(
-			original.conversation.call(chats, tx, from.ref, conversationId),
-			content,
-		);
-		return chat && { ...common, kind: "chat", dataClass: "slack.content", chat };
+		const conversation = original.conversation.call(chats, tx, from.ref, conversationId);
+		if (conversation === undefined) return undefined;
+		const { newestInboundTs } = conversation;
+		const chat = chatFacts(conversation, content);
+		const inboundWatermark =
+			newestInboundTs === null ? null : watermarkMicros("chat", newestInboundTs);
+		if (chat === undefined || inboundWatermark === undefined) return undefined;
+		return { ...common, kind: "chat", dataClass: "slack.content", inboundWatermark, chat };
 	}
 
 	return Object.freeze({

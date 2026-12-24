@@ -1,8 +1,8 @@
+import { addressesIn } from "@draftyak/content/addresses";
 import { normalizeAddress } from "@draftyak/content/mail-parser";
 import type { DraftAuthorKind, DraftContent } from "@draftyak/protocol/entities/draft";
 import type { Flag } from "@draftyak/protocol/flags";
 import type { SqlTransaction } from "../store/store.ts";
-import { addressesIn } from "./addresses.ts";
 import { type DraftBinding, NativeDraftRevisions } from "./revisions.ts";
 
 const visitInTransaction = NativeDraftRevisions.prototype.visitInTransaction;

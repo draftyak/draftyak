@@ -12,7 +12,6 @@ import type { ChallengeService as ChallengeServiceType } from "../../src/identit
 import type { NativeProposalProviderSet } from "../../src/outbox/proposal-providers.ts";
 import type { NativeProposalRecord } from "../../src/outbox/propose.ts";
 import type { SendApprovalVerifier as SendApprovalVerifierType } from "../../src/outbox/verifier.ts";
-import type { NativeParsedRecord } from "../../src/sync/parsed.ts";
 import type { Mailbox, MailboxParts } from "../drafts/mailbox-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { Fixture } from "./propose-fixture.ts";
@@ -110,12 +109,6 @@ function start(footer = "DYTEST footer"): Sending {
 	});
 	sending = { set, verifier, challenges };
 	return sending;
-}
-/** The stored text is gone until the message is parsed again. */
-function unparse({ messageId }: NativeParsedRecord): void {
-	f.native.store.write((tx) =>
-		tx.run("DELETE FROM main.content_parsed_messages WHERE message_id=?", [messageId]),
-	);
 }
 /** The next revision with the flags that the hub computes for it. */
 function save(current: NativeRevision, content: DraftContent): NativeRevision {
@@ -236,15 +229,25 @@ describe("a reply", () => {
 		if (!waiting || !later) throw new Error("DYTEST drafts missing");
 		const id = propose(hub, waiting);
 		const before = review(hub, id);
-		unparse(mail);
+		box.unparse(mail);
 		expect(() => review(hub, id)).toThrow(expect.objectContaining({ code: "STALE" }));
 		expect(() => propose(hub, later)).toThrow("DYTEST facts unknown");
 		await box.reparse(mail, ANSWERED);
 		expect(review(hub, id)).toEqual(before);
-		unparse(mail);
+		box.unparse(mail);
 		await box.reparse(mail, { ...ANSWERED, body: "DYTEST something else" });
 		await expect(approve(hub, id, ["NEW_RECIPIENT"])).rejects.toMatchObject({ code: "STALE" });
 		expect(stored(id).state).toBe("PENDING_APPROVAL");
+	});
+	it("tells the outbox of a newer mail in its thread than it was proposed with", async () => {
+		const hub = start();
+		const answered = { ...ANSWERED, threadId: "DYTEST-newer" };
+		const id = propose(hub, save(box.answer(await box.receive(answered)), emailContent()));
+		const newest = () => f.target.write((tx) => f.target.current(tx, id)?.inboundWatermark);
+		expect(newest()).toBe(990_000_000);
+		await box.receive({ ...answered, internalDate: 991_000 });
+		expect(newest()).toBe(991_000_000);
+		expect(stored(id).inboundWatermark).toBe(990_000_000);
 	});
 	it("refuses once a new mail gives it a flag that the owner hasn't seen", async () => {
 		const hub = start();

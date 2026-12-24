@@ -4,7 +4,6 @@ import type { ChatConversationChange } from "@draftyak/protocol/normalized-chang
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { DraftBinding, NativeRevision } from "../../src/drafts/revisions.ts";
 import type { NativeProposalProviderSet } from "../../src/outbox/proposal-providers.ts";
-import type { NativeParsedRecord } from "../../src/sync/parsed.ts";
 import type { Mailbox, MailboxParts } from "../drafts/mailbox-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 
@@ -19,7 +18,7 @@ const [
 	{ CONTENT_NAMESPACES, HUB_NAMESPACES },
 	{ createNativeProposalProviders },
 	{ bootstrap, closeFixture, fixture, owner },
-	{ bindingOf, chatContent, emailContent, mailbox, storeChatMessage },
+	{ bindingOf, chatContent, emailContent, mailbox },
 	{ channelChange, chatRoom, messageChange },
 ] = await Promise.all([
 	import("../../src/drafts/draft-flags.ts"),
@@ -66,12 +65,6 @@ function openMailbox(): Mailbox {
 	boxes.push(box);
 	return box;
 }
-/** The stored text is gone until the message is parsed again. */
-const unparse = ({ messageId }: NativeParsedRecord): void => {
-	native.store.write((tx) =>
-		tx.run("DELETE FROM main.content_parsed_messages WHERE message_id=?", [messageId]),
-	);
-};
 const facts = (current: NativeRevision, bound: DraftBinding = bindingOf(current), from = set) =>
 	native.store.write((tx) => from.providers.facts(tx, bound, current));
 const flags = (current: NativeRevision, bound: DraftBinding = bindingOf(current), from = set) =>
@@ -98,6 +91,7 @@ describe("an e-mail's facts", () => {
 			conversationId: null,
 			dataClass: "gmail.content",
 			footer: FOOTER,
+			inboundWatermark: null,
 			email: { from: box.account.address, references: [] },
 		});
 		expect(Object.isFrozen(result)).toBe(true);
@@ -115,6 +109,7 @@ describe("an e-mail's facts", () => {
 			conversationId: mail.conversationId,
 			dataClass: "gmail.content",
 			footer: FOOTER,
+			inboundWatermark: 990_000_000,
 			email: {
 				from: box.account.address,
 				threadId: "DYTEST-thread",
@@ -151,6 +146,50 @@ describe("an e-mail's facts", () => {
 			"<last@example.org>",
 		]);
 	});
+	it("take the mail before the answered one from its In-Reply-To when it has no references", async () => {
+		const box = openMailbox();
+		const references = async (...headers: readonly string[]) => {
+			const mail = await box.receive({ headers: ["Message-ID: <last@example.org>", ...headers] });
+			return facts(box.answer(mail))?.email?.references;
+		};
+		expect(await references("In-Reply-To: <first@example.org>")).toEqual([
+			"<first@example.org>",
+			"<last@example.org>",
+		]);
+		for (const headers of [
+			["In-Reply-To: <one@example.org> <two@example.org>"],
+			["In-Reply-To: <no-domain>"],
+			["In-Reply-To: <last@example.org>"],
+		])
+			expect(await references(...headers), headers[0]).toEqual(["<last@example.org>"]);
+		expect(
+			await references("In-Reply-To: <first@example.org>", "References: <other@example.org>"),
+		).toEqual(["<other@example.org>", "<last@example.org>"]);
+	});
+	it("tell the newest mail in the thread, read or not, whatever its account went through", async () => {
+		const box = openMailbox();
+		const thread = { threadId: `DYTEST-${newId()}`, headers: ["Message-ID: <a@example.org>"] };
+		const draft = box.answer(await box.receive({ ...thread, internalDate: 1_000 }));
+		const newest = () => facts(draft)?.inboundWatermark;
+		expect(newest()).toBe(1_000_000);
+		await box.receive({ internalDate: 9_000 });
+		await box.receive({ ...thread, internalDate: 500 });
+		expect(newest()).toBe(1_000_000);
+		box.unparse(await box.receive({ ...thread, internalDate: 2_000 }));
+		expect(newest()).toBe(2_000_000);
+		box.resume();
+		expect(newest()).toBe(2_000_000);
+		await box.receive({ ...thread, internalDate: 3_000 });
+		expect(newest()).toBe(3_000_000);
+	});
+	it("are unknown when the newest mail's time can't be a provider's", async () => {
+		const box = openMailbox();
+		const thread = { threadId: `DYTEST-${newId()}`, headers: ["Message-ID: <a@example.org>"] };
+		const draft = box.answer(await box.receive(thread));
+		expect(facts(draft)).toBeDefined();
+		await box.receive({ ...thread, internalDate: 10 ** 13 });
+		expect(facts(draft)).toBeUndefined();
+	});
 	it.each([
 		["none", []],
 		["one without a domain", ["Message-ID: <local-only>"]],
@@ -175,7 +214,7 @@ describe("an e-mail's facts", () => {
 			"<a@example.org>",
 		]);
 		box.remove(deleted);
-		unparse(changed);
+		box.unparse(changed);
 		await box.reparse(changed, { headers, body: "DYTEST something else" });
 		expect(drafts.map((draft) => facts(draft))).toEqual([undefined, undefined]);
 	});
@@ -186,7 +225,7 @@ describe("an e-mail's facts", () => {
 		const draft = box.answer(mail);
 		const before = facts(draft);
 		expect(before).toBeDefined();
-		unparse(mail);
+		box.unparse(mail);
 		expect(facts(draft)).toBeUndefined();
 		await box.reparse(mail, original);
 		expect(facts(draft)).toEqual(before);
@@ -265,6 +304,7 @@ describe("a chat draft's facts", () => {
 			conversationId: chat.conversation(ROOT),
 			dataClass: "slack.content",
 			footer: FOOTER,
+			inboundWatermark: 1_700_000_001_000_200,
 			chat: {
 				channelId: "C-DYTEST",
 				channelName: "dytest-room",
@@ -318,6 +358,39 @@ describe("a chat draft's facts", () => {
 		chat.apply({ kind: "chat.deleted", channelId: "C-DYTEST", ts: ROOT });
 		expect(facts(reply)).toBeUndefined();
 		expect(facts(post)).toBeDefined();
+	});
+	it("tell the newest message in the thread that isn't the owner's own", () => {
+		const chat = room();
+		const reply = (ts: string, id = "U-DYTEST-sender", kind: "user" | "bot" = "user") =>
+			chat.apply(messageChange(ts, { threadTs: ROOT, author: { kind, id } }));
+		const [draft, other] = [ROOT, "1700000002.000300"].map((ts) =>
+			chat.draft(ts, { conversationId: chat.conversation(ts) }),
+		);
+		if (!draft || !other) throw new Error("DYTEST drafts missing");
+		const newest = () => facts(draft)?.inboundWatermark;
+		reply("1700000003.000400", chat.account.selfUserId);
+		expect(newest()).toBe(1_700_000_001_000_200);
+		reply("1700000004.000500", chat.account.selfUserId, "bot");
+		expect(newest()).toBe(1_700_000_004_000_500);
+		reply("1700000005.000600");
+		expect(newest()).toBe(1_700_000_005_000_600);
+		chat.apply({ kind: "chat.deleted", channelId: "C-DYTEST", ts: "1700000005.000600" });
+		expect(newest()).toBe(1_700_000_004_000_500);
+		expect(facts(other)?.inboundWatermark).toBe(1_700_000_002_000_300);
+	});
+	it("tell no newest message in a thread of the owner's own", () => {
+		const chat = room();
+		const ts = "1700000009.000100";
+		chat.apply(messageChange(ts, { author: { kind: "user", id: chat.account.selfUserId } }));
+		const known = facts(chat.draft(ts, { conversationId: chat.conversation(ts) }));
+		expect(known?.inboundWatermark).toBeNull();
+	});
+	it("are unknown when the newest message's id isn't a time", () => {
+		const chat = room();
+		const draft = chat.draft(ROOT);
+		expect(facts(draft)).toBeDefined();
+		chat.apply(messageChange("1700000001.9", { threadTs: ROOT }));
+		expect(facts(draft)).toBeUndefined();
 	});
 	it("are unknown before the provider described the channel", () => {
 		const chat = chatRoom(partsOf(native));
@@ -413,35 +486,22 @@ describe("a draft's flags", () => {
 		await box.receive({ body: "Your invoice is 2718281828" });
 		expect(flags(draft)).toEqual([{ code: "CROSS_THREAD_DATA", severity: "ack" }]);
 	});
-	it("don't come from a deleted chat message", async () => {
-		const other = await fixture({ ...own, chatcontent: CHAT_CONTENT_MIGRATIONS });
-		let otherSet: NativeProposalProviderSet | undefined;
-		let box: Mailbox | undefined;
-		try {
-			await bootstrap(other);
-			otherSet = createNativeProposalProviders(partsOf(other), other.key, { footer: FOOTER });
-			box = mailbox(partsOf(other));
-			const { providers } = otherSet;
-			// A text with more numbers than the hub searches for is flagged for any other message.
-			const many = Array.from({ length: 65 }, (_, index) => String(100_000_000 + index));
-			const draft = box.create(emailContent({ to: [], body: many.join(" ") }));
-			const found = () =>
-				other.store.write((tx) => providers.flags(tx, bindingOf(draft), draft, {} as never));
-			expect(found()).toEqual([]);
-			const thread = storeChatMessage(other.store, owner(other), "DYTEST");
-			expect(found()).toEqual([{ code: "CROSS_THREAD_DATA", severity: "ack" }]);
-			other.store.write((tx) =>
-				tx.run(
-					"UPDATE main.chatcontent_messages SET deleted=1,payload_json=NULL,payload_sha256=NULL WHERE conversation_id=?",
-					[thread],
-				),
+	it("follow what a chat message says, until it is deleted", () => {
+		const [box, chat] = [openMailbox(), chatRoom(partsOf(native))];
+		const flagged = (body: string) =>
+			flags(box.create(emailContent({ to: [], body }))).some(
+				({ code }) => code === "CROSS_THREAD_DATA",
 			);
-			expect(found()).toEqual([]);
-		} finally {
-			box?.destroy();
-			otherSet?.close();
-			await closeFixture(other);
-		}
+		const said = (text: string, overrides = {}) =>
+			chat.apply(messageChange(ROOT, { text, ...overrides }));
+		const [first, second] = ["Desk 5550002222", "Desk 5550003333"] as const;
+		const both = () => [flagged(first), flagged(second)];
+		said(first);
+		expect(both()).toEqual([true, false]);
+		said(second, { editedAt: 1_700_000_100_000 });
+		expect(both()).toEqual([false, true]);
+		chat.apply({ kind: "chat.deleted", channelId: "C-DYTEST", ts: ROOT });
+		expect(both()).toEqual([false, false]);
 	});
 	it("don't take the draft's own thread for another one after its account was resumed", async () => {
 		const [box, chat] = [openMailbox(), chatRoom(partsOf(native))];
@@ -505,7 +565,7 @@ describe("a draft's flags", () => {
 			"REPLY_TO_REDIRECT",
 		]);
 		expect(facts(saved)).toBeDefined();
-		unparse(mail);
+		box.unparse(mail);
 		expect(flags(saved)).toEqual(saved.revision.flags);
 		expect(facts(saved)).toBeUndefined();
 	});

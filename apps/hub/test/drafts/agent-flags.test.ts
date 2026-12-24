@@ -9,7 +9,7 @@ requireLoopbackNetworkGuard();
 const [
 	{ computeDraftFlags, DraftFlagsError },
 	{ newId },
-	{ HUB_NAMESPACES },
+	{ CONTENT_NAMESPACES, HUB_NAMESPACES },
 	{ bootstrap, closeFixture, fixture, owner },
 	{ bindingOf, chatContent, emailContent, mailbox },
 ] = await Promise.all([
@@ -23,13 +23,10 @@ const [
 let native: Awaited<ReturnType<typeof fixture>>;
 let box: Mailbox;
 beforeAll(async () => {
-	native = await fixture(
-		Object.fromEntries(
-			Object.entries(HUB_NAMESPACES).filter(
-				([name]) => !["audit", "core", "devices"].includes(name),
-			),
-		),
+	const own = Object.entries(HUB_NAMESPACES).filter(
+		([name]) => !["audit", "core", "devices"].includes(name),
 	);
+	native = await fixture({ ...Object.fromEntries(own), ...CONTENT_NAMESPACES });
 	await bootstrap(native);
 	const { store, audit, registry: devices, key } = native;
 	box = mailbox({ store, audit, devices, key, ownerUserId: owner(native) });
