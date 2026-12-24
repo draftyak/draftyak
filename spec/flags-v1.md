@@ -48,7 +48,7 @@ A new revision gets its own flags, so an edit after approval needs a new approva
 | `EXTERNAL_LINK` | ack | the body holds a link | the link's host |
 | `AGENT_INSERTED_CONTACT` | ack | an agent put an address or a phone number into the body | |
 | `ATTACHMENT_ADDED_BY_AGENT` | ack | an agent attached a file | the file name |
-| `INVISIBLE_CHARS` | ack | the body or an email's subject holds zero-width, bidi, tag or other invisible characters | |
+| `INVISIBLE_CHARS` | ack | the body holds zero-width, bidi, tag or other invisible characters | |
 | `MASS_MENTION` | ack | a chat body notifies a whole channel or workspace | the mention |
 | `CROSS_THREAD_DATA` | ack | an exact search finds an email address, URL or number of 6 or more digits from another conversation in the body | |
 | `SECRET_PATTERN` | ack | the body holds a one-time code, a key shape, a Luhn-valid number or an IBAN | |
