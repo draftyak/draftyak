@@ -13,7 +13,8 @@ interface Received {
 	/** What stays of a thread when its account changes and the hub stores it again under a new id. */
 	readonly thread: readonly string[];
 }
-const RECEIVED = {
+type Kind = "mail" | "chat";
+const RECEIVED: Readonly<Record<Kind, Received>> = {
 	mail: {
 		tokens: "content_message_tokens",
 		messages: "content_messages",
@@ -26,7 +27,7 @@ const RECEIVED = {
 		threads: "chatcontent_threads",
 		thread: ["account_id", "channel_id", "thread_ts"],
 	},
-} as const satisfies Record<string, Received>;
+};
 
 /** The migrations gave it to every message stored before them: its text may hold any token. */
 const UNKNOWN = "?";
@@ -50,7 +51,7 @@ function tokensOf(text: string): readonly string[] {
 /** Belongs in the transaction that stores the message's cleaned text, or removes a chat message's. */
 export function storeMessageTokens(
 	sql: SqlTransaction,
-	kind: keyof typeof RECEIVED,
+	kind: Kind,
 	messageId: string,
 	text: string,
 ): void {
