@@ -409,23 +409,18 @@ describe("verify:m1b", () => {
 
 	it("checks the desktop app's approved dependencies in place of plain cargo-deny", async () => {
 		const input = fixture({ extra: { "apps/app/src-tauri/Cargo.toml": "[package]\n" } });
-		const database = path.join(input.root, "advisories");
 		const entry = path.join(input.root, "tools/native-dependency-policy/src/finite-policy-ci.ts");
-		const ready = context({
-			...input,
-			env: { ...input.env, DRAFTYAK_NATIVE_POLICY_DATABASE_ROOT: database },
-		});
+		const ready = context(input);
 		expect(passed(await runAll(m1bProfile().select(steps().all), ready.ctx))).toBe(true);
 		expect(ready.calls.some((call) => phase(call) === "deny")).toBe(false);
 		const policy = ready.calls.findIndex((call) => call.kind === "node");
 		expect(ready.calls[policy]?.args).toEqual([entry]);
-		expect(ready.calls[policy]?.env.DRAFTYAK_NATIVE_POLICY_DATABASE_ROOT).toBe(database);
 		expect(policy).toBeLessThan(ready.calls.findIndex((call) => phase(call) === "clippy"));
 
-		const unprepared = context(input);
-		const outcomes = await runAll(m1bProfile().select(steps().all), unprepared.ctx);
+		const refused = context(input, "probe");
+		const outcomes = await runAll(m1bProfile().select(steps().all), refused.ctx);
 		expect(outcomes.find(({ name }) => name === "transport")?.outcome.status).toBe("failed");
-		expect(unprepared.calls).toHaveLength(0);
+		expect(refused.calls).toHaveLength(1);
 	});
 
 	it("fails closed when the required wrapper command rejects", async () => {

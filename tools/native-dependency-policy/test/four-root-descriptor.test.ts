@@ -391,7 +391,7 @@ type Observation = Awaited<ReturnType<Source["observe"]>>;
 const sources: Source[] = [];
 const GRAPH_DIGEST = "680b944db8fdc9dbf22ac7ad590ba686a1b5b085aaa52a883448fa6d96bfdf86";
 const LOCK_SHA = "d7b2eb941236880fcdf472edf5e011cc875dfd98829abd50d034c32035a31356";
-const POLICY_SHA = "9e87fdb5c95315df562774d62e4c11354b3a761d67bae022a1e24191011c735c";
+const POLICY_SHA = "e02dcb7969ed06fcda21993c3bb03b6463042ce29da313c103a56aea613453da";
 const REGISTRY = "registry+https://github.com/rust-lang/crates.io-index";
 const MEMBERS = [
 	["crates/draftyak-protocol/Cargo.toml", "draftyak-protocol"],

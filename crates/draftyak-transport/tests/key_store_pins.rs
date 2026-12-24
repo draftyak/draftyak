@@ -171,7 +171,12 @@ const ADVISORIES: [&str; 4] = [
     "unmaintained = \"all\"",
     "unsound = \"all\"",
     "yanked = \"deny\"",
-    "ignore = []",
+    "ignore = [",
+];
+// The advisories deny.toml accepts, each for one exact crate that only the desktop app needs.
+const ACCEPTED: [(&str, &str, &str); 2] = [
+    ("RUSTSEC-2024-0429", "glib", "0.18.5"),
+    ("RUSTSEC-2024-0370", "proc-macro-error", "1.0.4"),
 ];
 const SOURCES: [&str; 4] = [
     "unknown-registry = \"deny\"",
@@ -194,12 +199,13 @@ const OUTSIDE_SRC: &str = "a module path or include leaves src/";
 
 const UNRESOLVED: &str = "Cargo.lock is unreadable or has an unresolvable dependency";
 const MEMBERS_CHANGED: &str = "the workspace members changed";
-const LEFT_LOCK: &str = "a store crate left the lock but its row remains";
+const LEFT_LOCK: &str = "a recorded crate left the lock but its row remains";
 const UNRECORDED: &str = "the Unix store brings in a new crate; check it, then list it";
-const VERSION_OR_SOURCE: &str = "a store crate's version or source changed";
-const ROUTES: &str = "a route to a store crate changed";
+const VERSION_OR_SOURCE: &str = "a recorded crate's version or source changed";
+const ROUTES: &str = "a route to a recorded crate changed";
 const GRAPH: &str = "deny.toml must audit all features on every target";
-const ADVISORY_POLICY: &str = "deny.toml advisories must stay strict, without any exception";
+const ADVISORY_POLICY: &str =
+    "deny.toml advisories must stay strict, with exactly the recorded exceptions";
 const SOURCES_CHANGED: &str = "deny.toml sources changed";
 const STORE_SCOPE: &str = "a store row or feature left its approved section";
 
@@ -829,6 +835,24 @@ fn section<'a>(policy: &'a str, header: &str) -> Option<Vec<&'a str>> {
             .collect(),
     )
 }
+/// [advisories] holds the strict lines and one reasoned row for each accepted crate.
+fn advisory_policy(policy: &str) -> bool {
+    let Some(lines) = section(policy, "[advisories]") else {
+        return false;
+    };
+    let Some(rows) = lines
+        .strip_prefix(&ADVISORIES)
+        .and_then(|rows| rows.strip_suffix(&["]"]))
+    else {
+        return false;
+    };
+    rows.len() == ACCEPTED.len()
+        && rows.iter().zip(ACCEPTED).all(|(row, (id, name, version))| {
+            row.strip_prefix(&format!("{{ id = \"{id}\", reason = \"{name} {version} "))
+                .and_then(|row| row.strip_suffix("\" },"))
+                .is_some_and(|reason| reason.len() > 20 && !reason.contains('"'))
+        })
+}
 
 /// Checks the crates behind the Unix store, the audit policy and the store rows of the manifest.
 /// Every problem is fixed text; an empty list means all of them match the records above.
@@ -903,14 +927,22 @@ fn scope_problems(lock: &str, policy: &str, manifest: &str) -> Vec<&'static str>
             .all(|name| needed.iter().any(|(needed, _)| needed == name)),
         LEFT_LOCK,
     );
+    for (_, name, version) in ACCEPTED {
+        let locked: Vec<_> = packages.iter().filter(|p| p.name == name).collect();
+        require(!locked.is_empty(), LEFT_LOCK);
+        require(
+            locked
+                .iter()
+                .all(|p| p.version == version && p.source == Some(REGISTRY)),
+            VERSION_OR_SOURCE,
+        );
+        require(needed.iter().all(|(needed, _)| *needed != name), ROUTES);
+    }
     require(
         section(policy, "[graph]") == Some(vec!["all-features = true"]),
         GRAPH,
     );
-    require(
-        section(policy, "[advisories]") == Some(ADVISORIES.to_vec()),
-        ADVISORY_POLICY,
-    );
+    require(advisory_policy(policy), ADVISORY_POLICY);
     require(
         section(policy, "[sources]") == Some(SOURCES.to_vec()),
         SOURCES_CHANGED,
@@ -1050,27 +1082,79 @@ fn native_store_scope_fails_when_the_affected_graph_changes() {
     assert_eq!(check(&dangling), [UNRESOLVED]);
 }
 #[test]
+fn accepted_advisories_hold_only_for_their_exact_crates_below_the_desktop_app() {
+    let check = |lock: &str| scope_problems(lock, POLICY, MANIFEST);
+    for (_, name, version) in ACCEPTED {
+        let removed = without_package(LOCK, name, version);
+        assert_eq!(check(&removed), [LEFT_LOCK], "{name}");
+        let bumped = edit_package(LOCK, name, |block| {
+            block.replacen(&format!("\"{version}\""), "\"99.0.0\"", 1)
+        });
+        assert_eq!(check(&bumped), [VERSION_OR_SOURCE], "{name}");
+        let moved = edit_package(LOCK, name, |block| {
+            block.replacen(REGISTRY, "registry+https://example.invalid/index", 1)
+        });
+        assert_eq!(check(&moved), [VERSION_OR_SOURCE], "{name}");
+        let duplicated = format!(
+            "{}\n[[package]]\nname = \"{name}\"\nversion = \"99.0.0\"\nsource = \"{REGISTRY}\"\n",
+            LOCK.replace(
+                &format!(" \"{name}\",\n"),
+                &format!(" \"{name} {version}\",\n")
+            )
+        );
+        assert_eq!(check(&duplicated), [VERSION_OR_SOURCE], "{name}");
+        for member in ["draftyak-protocol", "draftyak-transport"] {
+            let edge = format!("dependencies = [\n \"{name}\",\n");
+            let elsewhere = edit_package(LOCK, member, |block| {
+                block.replacen("dependencies = [\n", &edge, 1)
+            });
+            assert_eq!(check(&elsewhere), [ROUTES], "{name} below {member}");
+        }
+    }
+}
+#[test]
 fn native_store_scope_fails_when_the_audit_policy_or_store_target_changes() {
     let check = |policy: &str, manifest: &str| scope_problems(LOCK, policy, manifest);
-    let ignore = "ignore = []\n";
+    let ignore = "ignore = [\n";
+    let row = |id: &str| {
+        let mut lines = POLICY.split_inclusive('\n');
+        lines.find(|line| line.contains(id)).unwrap()
+    };
+    let [glib, macros] = ACCEPTED.map(|(id, ..)| row(id));
     for (policy, problem) in [
         (
             POLICY.replacen(
                 ignore,
-                "ignore = [\n    { id = \"RUSTSEC-2026-0370\", reason = \"DYTEST renewed until 2027-01-31T23:59:59Z\" },\n]\n",
+                &format!("{ignore}    {{ id = \"RUSTSEC-2026-0370\", reason = \"DYTEST renewed until 2027-01-31T23:59:59Z\" }},\n"),
                 1,
             ),
             ADVISORY_POLICY,
         ),
         (
-            POLICY.replacen(ignore, "ignore = [\"RUSTSEC-2026-0001\"]\n", 1),
+            POLICY.replacen(ignore, &format!("{ignore}    \"RUSTSEC-2026-0001\",\n"), 1),
             ADVISORY_POLICY,
         ),
         (
-            POLICY.replacen(ignore, "ignore = [{ crate = \"zbus@6.7.0\" }]\n", 1),
+            POLICY.replacen(ignore, &format!("{ignore}    {{ crate = \"zbus@6.7.0\" }},\n"), 1),
             ADVISORY_POLICY,
         ),
-        (POLICY.replacen(ignore, "", 1), ADVISORY_POLICY),
+        (
+            POLICY.replacen(&format!("{ignore}{glib}{macros}]\n"), "", 1),
+            ADVISORY_POLICY,
+        ),
+        (POLICY.replacen(glib, "", 1), ADVISORY_POLICY),
+        (
+            POLICY.replacen(macros, &format!("{macros}{macros}"), 1),
+            ADVISORY_POLICY,
+        ),
+        (
+            POLICY.replacen("RUSTSEC-2024-0429", "RUSTSEC-2026-0001", 1),
+            ADVISORY_POLICY,
+        ),
+        (
+            POLICY.replacen("\"glib 0.18.5 ", "\"glib 0.18.6 ", 1),
+            ADVISORY_POLICY,
+        ),
         (
             POLICY.replacen("unmaintained = \"all\"", "unmaintained = \"workspace\"", 1),
             ADVISORY_POLICY,

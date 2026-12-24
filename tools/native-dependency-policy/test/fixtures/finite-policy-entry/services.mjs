@@ -1,66 +1,65 @@
-// TEST_ONLY invented service results. Nothing here supplies actual policy or native authority.
+// TEST_ONLY invented service results. Nothing here supplies an actual tool, input or audit.
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 const root = process.env.TEST_ONLY_POLICY_ENTRY_ROOT;
 const tracePath = process.env.TEST_ONLY_POLICY_ENTRY_TRACE;
 const mode = process.env.TEST_ONLY_POLICY_ENTRY_CASE;
 if (!root || !tracePath || path.dirname(tracePath) !== root) throw new Error('TEST_ONLY_TRACE_REFUSED');
-const entry = fileURLToPath(new URL('../../../src/finite-policy-ci.ts', import.meta.url));
-const expectedKeys = ['HOME', 'USERPROFILE', 'TEMP', 'TMP', 'TMPDIR', 'CARGO', 'CARGO_HOME',
-  'RUSTUP_HOME', 'RUSTUP_TOOLCHAIN', 'CARGO_NET_OFFLINE', 'CARGO_TERM_COLOR', 'NO_COLOR', 'PATH', 'SYSTEMROOT'].toSorted();
-const trace = { authority: 0, producer: 0, runner: 0, constructorArgsEmpty: false,
-  physicalBindings: false, optionKeysExact: false, environmentKeysExact: false,
-  environmentFrozenNullPrototype: false, selectorLeak: true, itemPhase: false, sameServices: false };
-let authority, producer;
+const trace = { inputs: null, deny: null, commands: [], config: null };
 const save = () => fs.writeFileSync(tracePath, JSON.stringify(trace));
+const resourceStatus = () => ({ activeOperations: 0, pendingFiles: 0, complete: true });
+const closeResources = async () => resourceStatus();
 
-export class RepositoryAuthority {
-  constructor(...args) {
-    trace.authority++;
-    trace.constructorArgsEmpty = args.length === 0;
-    authority = this;
-    save();
-  }
-}
-export function createProductionProducer(options) {
-  trace.producer++;
-  trace.optionKeysExact = JSON.stringify(Object.keys(options).toSorted()) === JSON.stringify(
-    ['repositoryRoot', 'databaseRoot', 'cargoHome', 'expectedCargo', 'expectedDeny', 'environment'].toSorted(),
-  );
-  trace.physicalBindings = options.repositoryRoot === path.resolve(path.dirname(entry), '../../..') &&
-    options.databaseRoot === path.join(root, 'database') && options.cargoHome === path.join(root, 'cargo-home') &&
-    options.expectedCargo === path.join(root, 'cargo') && options.expectedDeny === path.join(root, 'deny');
-  const environment = options.environment;
-  trace.environmentKeysExact = JSON.stringify(Object.keys(environment).toSorted()) === JSON.stringify(expectedKeys);
-  trace.environmentFrozenNullPrototype = Object.isFrozen(environment) && Object.getPrototypeOf(environment) === null;
-  trace.selectorLeak = Object.keys(environment).some(key => key.startsWith('DRAFTYAK_') || key.startsWith('TEST_ONLY_'));
-  trace.physicalBindings &&= environment.CARGO === options.expectedCargo && environment.CARGO_HOME === options.cargoHome &&
-    environment.PATH === path.join(root, 'search') && environment.SYSTEMROOT === path.join(root, 'system');
-  producer = Object.freeze({ testOnlyProducer: true });
-  save();
-  return producer;
-}
-export async function runNativePolicy(input) {
-  trace.runner++;
-  trace.itemPhase = input.phase === 'item';
-  trace.sameServices = input.authority === authority && input.producer === producer &&
-    JSON.stringify(Object.keys(input).toSorted()) === JSON.stringify(['phase', 'authority', 'producer'].toSorted());
-  save();
+export function createNativeInputsSource() {
   if (mode === 'throw') throw new Error('TEST_ONLY_PRIVATE_ERROR_MUST_NOT_ESCAPE');
-  const exitCode = mode === 'ordinary-failure' ? 1 : ['stale', 'finalizer-failure'].includes(mode) ? 2 : 0;
-  const output = {
-    version: 1, phase: 'item', verdict: exitCode === 0 ? 'strict-pass' : 'refuse',
-    reason: mode === 'stale' ? 'AUTHORITY_CHANGED' : mode === 'finalizer-failure' ? 'PRODUCER_UNAVAILABLE' :
-      mode === 'ordinary-failure' ? 'AUDIT_INVALID' : null,
-    authorityRevision: null, authorityRecordDigest: null, runId: null, reportDigest: null,
-    binding: null, audit: null, rawExits: null, accepted: [],
+  return {
+    capture: async (...args) => {
+      trace.inputs = args;
+      save();
+      return Object.freeze({});
+    },
+    bindCargoPaths: async () => Object.freeze({}),
+    assertUnchanged: async () => undefined,
+    resourceStatus,
+    closeResources,
   };
-  if (mode === 'finalizer-failure') {
-    output.rawExits = { full: { exitCode: 0, signal: null }, advisory: { exitCode: 0, signal: null } };
-    output.finalizerFailure = 'PRODUCER_UNAVAILABLE';
-  }
-  if (mode === 'large-output') output.authorityRevision = 'x'.repeat(65537);
-  return { exitCode, output };
+}
+export function createNativeToolProvenanceSource() {
+  let environment;
+  return {
+    capture: async (_root, _probe, given) => {
+      environment = given;
+      trace.deny = given.DRAFTYAK_CARGO_DENY;
+      save();
+      return Object.freeze({});
+    },
+    nativeToolPath: async (_provenance, name) => (name === 'cargo' ? environment.CARGO : environment.DRAFTYAK_CARGO_DENY),
+    assertUnchanged: async () => undefined,
+    resourceStatus,
+    closeResources,
+  };
+}
+export async function createEvidenceDirectory({ directory }) {
+  fs.mkdirSync(directory);
+  return Object.freeze({});
+}
+export const evidenceReaderStatus = () => ({ active: 0, pending: 0 });
+export const closeEvidenceReaders = async () => ({ active: 0, pending: 0, attempted: 0, closed: 0 });
+export async function readCapturedBytes(_evidence, { id }, stream) {
+  if (id === 'full-locked-metadata' && stream === 'stdout') return Buffer.from('{}');
+  if (id !== 'finite-policy-check') return Buffer.from('');
+  if (stream === 'stdout') return Buffer.from(mode === 'finding' ? ' advisories FAILED\n' : ' advisories ok\n');
+  return Buffer.from(mode === 'finding' ? 'error[unsound]: a third advisory\r\n\n::error::injected\n' : '');
+}
+export async function captureNativeProcess(_evidence, id, { executable, args, cwd, env }) {
+  trace.commands.push({ id, executable, args, cwd, env });
+  if (id === 'finite-policy-check') trace.config = fs.readFileSync(args[args.indexOf('--config') + 1], 'utf8');
+  save();
+  return { id, exitCode: mode === 'finding' && id === 'finite-policy-check' ? 1 : 0, signal: null, failure: null };
+}
+export function projectCargoGraph() {
+  const graph = JSON.parse(fs.readFileSync(new URL('../mobile-http-approved-graph.json', import.meta.url), 'utf8'));
+  if (mode === 'other-version') graph.tuplePayload[3].find(([crate]) => crate[1] === 'glib')[0][2] = '0.18.6';
+  return graph;
 }

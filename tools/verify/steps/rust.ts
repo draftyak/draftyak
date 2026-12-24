@@ -86,8 +86,8 @@ const policyVariables = new Set([
 ]);
 
 // The desktop app's dependencies are approved as one exact list with a few dated exceptions, which
-// plain cargo-deny refuses. Returns the reason when the check can't start.
-export function dependencyCheck(ctx: StepContext, cargo: string, deny: string): Check | string {
+// plain cargo-deny refuses.
+export function dependencyCheck(ctx: StepContext, cargo: string, deny: string): Check {
 	if (!hasApp(ctx.root)) {
 		const args = ["--locked", "check"];
 		const cwd = path.join(ctx.root, "crates");
@@ -96,10 +96,6 @@ export function dependencyCheck(ctx: StepContext, cargo: string, deny: string): 
 			shown: `cargo-deny ${args.join(" ")}`,
 			run: () => ctx.run(deny, args, { cwd }),
 		};
-	}
-	const database = ctx.env.DRAFTYAK_NATIVE_POLICY_DATABASE_ROOT;
-	if (database === undefined || !path.isAbsolute(database)) {
-		return "the desktop dependency check needs DRAFTYAK_NATIVE_POLICY_DATABASE_ROOT, the full path of an advisory database from tools/native-dependency-policy/src/database-materializer-cli.ts";
 	}
 	const env = Object.fromEntries(
 		Object.entries(ctx.env).map(([name, value]) => [
@@ -121,7 +117,6 @@ export function dependencyCheck(ctx: StepContext, cargo: string, deny: string): 
 					CARGO_TERM_COLOR: "never",
 					NO_COLOR: "1",
 					DRAFTYAK_CARGO_DENY: deny,
-					DRAFTYAK_NATIVE_POLICY_DATABASE_ROOT: path.resolve(database),
 				},
 			}),
 	};
@@ -230,9 +225,7 @@ export const step: Step = {
 			const { stdout } = await ctx.capture(deny.file, ["--version"]);
 			console.log(`rust: ${stdout.trim() || "cargo-deny"} at ${deny.file}`);
 			// Ahead of clippy and the tests, so no dependency's build code runs before the policy check.
-			const check = dependencyCheck(ctx, cargo, deny.file);
-			if (typeof check === "string") return { status: "failed", reason: check };
-			checks.push(check);
+			checks.push(dependencyCheck(ctx, cargo, deny.file));
 		}
 		checks.push(
 			crates("clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"),

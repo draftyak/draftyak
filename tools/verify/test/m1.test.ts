@@ -533,12 +533,7 @@ describe("rust step", () => {
 		) {
 			const root = fakeRoot({ ...workspace, [manifest]: "[package]\nname = 'draftyak-desktop'\n" });
 			const bin = fakeBin(`bin-app-${++fixtures}`, ["cargo", "cargo-deny"]);
-			const database = path.join(root, "advisories");
-			const env = {
-				PATH: bin,
-				DRAFTYAK_NATIVE_POLICY_DATABASE_ROOT: database,
-				...options.env,
-			};
+			const env = { PATH: bin, ...options.env };
 			const members = options.members ?? ["crates/draftyak-protocol", "apps/app/src-tauri"];
 			const { ctx } = context(root, env, answers(root, [...members]));
 			const commands: string[] = [];
@@ -568,7 +563,7 @@ describe("rust step", () => {
 					turbo: record("turbo"),
 				}),
 			);
-			return { root, bin, database, result, commands, policy: passed[0] };
+			return { root, bin, result, commands, policy: passed[0] };
 		}
 
 		it("checks the approved dependencies, then the workspace, then the built page and the shell", async () => {
@@ -594,7 +589,7 @@ describe("rust step", () => {
 
 		it("gives the dependency check the selected tools and nothing else it inherited", async () => {
 			const home = path.join(tmp, "cargo-home");
-			const { bin, database, policy } = await checked({
+			const { bin, policy } = await checked({
 				env: {
 					CARGO_HOME: home,
 					HOME: tmp,
@@ -615,23 +610,8 @@ describe("rust step", () => {
 				CARGO_TERM_COLOR: "never",
 				NO_COLOR: "1",
 				DRAFTYAK_CARGO_DENY: path.join(bin, `cargo-deny${exe}`),
-				DRAFTYAK_NATIVE_POLICY_DATABASE_ROOT: database,
 			});
 		});
-
-		it.each([undefined, "", "advisories"])(
-			"fails before any command without the advisory database's full path: %j",
-			async (database) => {
-				const { result, commands } = await checked({
-					env: { DRAFTYAK_NATIVE_POLICY_DATABASE_ROOT: database },
-				});
-				expect(result).toEqual({
-					status: "failed",
-					reason: expect.stringContaining("needs DRAFTYAK_NATIVE_POLICY_DATABASE_ROOT"),
-				});
-				expect(commands).toEqual([]);
-			},
-		);
 
 		it("fails when the app isn't a member of the crates/ workspace", async () => {
 			const { result, commands } = await checked({ members: ["crates/draftyak-protocol"] });
