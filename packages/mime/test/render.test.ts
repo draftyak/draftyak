@@ -67,6 +67,10 @@ describe("shared native MIME bytes", () => {
 		const { raw } = await renderMime({ ...input, subject }, stamp);
 		expect(raw.toString()).toContain(`\r\nSubject: ${wire}\r\n`);
 	});
+	it("sends a carriage return on its own as a line break", async () => {
+		const { raw } = await renderMime({ ...input, text: "a\rb\r\r\nc" }, stamp);
+		expect(raw.toString()).toMatch(/\r\n\r\na\r\nb\r\n\r\nc\r\n$/);
+	});
 	it("copies attachment and mailbox inputs before the asynchronous composer completes", async () => {
 		const content = Buffer.from("ATTACHMENT_ORIGINAL"),
 			to = [{ address: "before@example.test" }];

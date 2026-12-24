@@ -170,7 +170,7 @@ function options(input: MimeInput, stamp: ClaimStamp): MailComposerOptions {
 		cc: (input.cc ?? []).map(mailbox),
 		bcc: (input.bcc ?? []).map(mailbox),
 		subject: subjectText(input.subject),
-		text: input.text,
+		text: input.text.replace(/\r\n?/g, "\n"),
 		...(input.inReplyTo === undefined ? {} : { inReplyTo: input.inReplyTo }),
 		...(input.references === undefined ? {} : { references: [...input.references] }),
 		messageId: stamp.messageId,
