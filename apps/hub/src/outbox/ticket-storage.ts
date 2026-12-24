@@ -100,6 +100,7 @@ const derive = MasterKey.prototype.derive;
 const restoreApply = Reflect.apply;
 const receiptFill = Uint8Array.prototype.fill;
 const restoreResets = new WeakMap<object, (tx: SqlTransaction) => number>();
+const opened = new WeakMap<HubStore, Set<SendTicketStorage>>();
 const states: readonly string[] = [
 	"ISSUED",
 	"REDEEMED",
@@ -259,6 +260,7 @@ export class SendTicketStorage {
 		this.#clock = clock;
 		this.#key = key;
 		restoreResets.set(this, (tx) => this.#resetForRestore(tx));
+		opened.set(store, (opened.get(store) ?? new Set()).add(this));
 	}
 	#restoreTransaction(tx: SqlTransaction): void {
 		if (this.#destroyed) throw unavailable();
@@ -424,7 +426,8 @@ export class SendTicketStorage {
 				if (!row || row.id !== id) throw unavailable();
 				this.#restoreValid(tx, row);
 				if (row.state === "ISSUED" || row.state === "REDEEMED" || row.state === "SENDING") {
-					this.#restoreReduce(tx, row, row.state === "SENDING" ? "UNKNOWN" : "NEEDS_REAPPROVAL");
+					// The original hub may have sent it after the backup, even if it was only issued then.
+					this.#restoreReduce(tx, row, "UNKNOWN");
 					if (!Number.isSafeInteger(changed + 1)) throw unavailable();
 					changed++;
 				}
@@ -753,13 +756,7 @@ export class SendTicketStorage {
 				throw unavailable();
 			this.assertCredential(tx, bound);
 			// Retaining the authenticated history prevents deleting a row from enabling a resend.
-			if (
-				tx.get(
-					"SELECT 1 FROM main.audit_events WHERE action LIKE 'send.%' AND json_extract(refs,'$.outbox')=? LIMIT 1",
-					[ticket.outboxId],
-				)
-			)
-				throw unavailable();
+			if (everIssued(tx, ticket.outboxId)) throw unavailable();
 			const payload = canonicalize({
 				...bound,
 				ticket,
@@ -787,6 +784,7 @@ export class SendTicketStorage {
 		}
 	}
 	destroy(): void {
+		opened.get(this.#store)?.delete(this);
 		this.#destroyed = true;
 		this.#key.fill(0);
 	}
@@ -795,7 +793,58 @@ export class SendTicketStorage {
 const restoreOriginal = Object.freeze({
 	payload: SendTicketStorage.prototype.payload,
 	now: SendTicketStorage.prototype.now,
+	find: SendTicketStorage.prototype.find,
 });
+
+function everIssued(tx: SqlReader, outboxId: string): boolean {
+	return (
+		tx.get(
+			"SELECT 1 FROM main.audit_events WHERE action LIKE 'send.%' AND json_extract(refs,'$.outbox')=? LIMIT 1",
+			[outboxId],
+		) !== undefined
+	);
+}
+
+/** What the ticket of an outbox item repeats of it. */
+export interface TicketedItem {
+	readonly id: string;
+	readonly accountId: string;
+	readonly snapshot: { readonly epoch: number };
+	readonly contentHash: string;
+	readonly flagsHash: string;
+}
+/**
+ * The stored attempt of one outbox item, authenticated by the store's own open storage, so that a
+ * caller can name an item but never an outcome. Undefined means that no ticket was ever issued for
+ * it. An attempt whose row is gone refuses, and so does one whose ticket was issued for other facts.
+ */
+export function readSendAttemptInTransaction(
+	store: HubStore,
+	tx: SqlTransaction,
+	item: TicketedItem,
+): SendAttempt | undefined {
+	try {
+		assertStoreTransaction(store, tx);
+		const [storage] = opened.get(store) ?? [];
+		if (!storage) throw unavailable();
+		const row = restoreApply(restoreOriginal.find, storage, [tx, "outbox_id", item.id]);
+		if (!row) {
+			if (everIssued(tx, item.id)) throw unavailable();
+			return undefined;
+		}
+		const ticketed = restoreApply(restoreOriginal.payload, storage, [row]);
+		if (
+			ticketed.accountId !== item.accountId ||
+			ticketed.epoch !== item.snapshot.epoch ||
+			ticketed.contentHash !== item.contentHash ||
+			ticketed.flagsHash !== item.flagsHash
+		)
+			throw unavailable();
+		return attemptView(row);
+	} catch {
+		throw unavailable();
+	}
+}
 
 /** Restrict existing persistence DATA in the caller's live write; errors must escape that write. */
 export function resetSendTicketStorageForRestore(storage: unknown, tx: SqlTransaction): number {

@@ -12,7 +12,7 @@ const migrations = [
 	["jobs", ["0001_jobs"]],
 	["events", ["0001_events"]],
 	["revisions", ["0001_native_revisions", "0002_immutable_revisions"]],
-	["credentials", ["0001_credentials", "0002_sealed_credentials"]],
+	["credentials", ["0001_credentials", "0002_sealed_credentials", "0003_open_credential_kinds"]],
 	["tickets", ["0001_send_attempts", "0002_gmail_receipts"]],
 	["accounts", ["0001_accounts"]],
 	["pluginregistry", ["0001_registry", "0002_candidates"]],

@@ -152,6 +152,10 @@ it.each(compiledSessionModes)(
 					"credentials/migrations/0002_sealed_credentials.sql",
 					"credentials/migrations/0002_sealed_credentials.sql",
 				],
+				[
+					"credentials/migrations/0003_open_credential_kinds.sql",
+					"credentials/migrations/0003_open_credential_kinds.sql",
+				],
 				["outbox/migrations/0001_send_attempts.sql", "outbox/migrations/0001_send_attempts.sql"],
 				["outbox/migrations/0002_gmail_receipts.sql", "outbox/migrations/0002_gmail_receipts.sql"],
 				["accounts/migrations/0001_accounts.sql", "accounts/migrations/0001_accounts.sql"],

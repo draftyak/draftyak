@@ -1275,11 +1275,10 @@ describe("prepared native backup authority reset", () => {
 			for (const prior of before.sendAttempts) {
 				const saved = state.sendAttempts.find((row) => row.id === prior.id);
 				if (!saved) throw new Error("Original archived send attempt missing");
-				const expected = prior.state === "SENDING" ? "UNKNOWN" : "NEEDS_REAPPROVAL";
 				if (["ISSUED", "REDEEMED", "SENDING"].includes(String(prior.state))) {
 					expect(saved).toEqual({
 						...prior,
-						state: expected,
+						state: "UNKNOWN",
 						updated_at: saved.updated_at,
 						audit_seq: saved.audit_seq,
 						mac: saved.mac,
@@ -1288,7 +1287,7 @@ describe("prepared native backup authority reset", () => {
 					expect(saved.audit_seq).not.toBe(prior.audit_seq);
 					const event = state.auditEvents.find((row) => row.seq === saved.audit_seq);
 					expect(event).toMatchObject({
-						action: "send." + expected.toLowerCase(),
+						action: "send.unknown",
 						actor_kind: "hub",
 						actor_id: null,
 					});
@@ -1366,8 +1365,8 @@ describe("prepared native backup authority reset", () => {
 				changedInside =
 					JSON.stringify(rows.map((row) => row.state)) ===
 						JSON.stringify([
-							"NEEDS_REAPPROVAL",
-							"NEEDS_REAPPROVAL",
+							"UNKNOWN",
+							"UNKNOWN",
 							"UNKNOWN",
 							"SENT",
 							"FAILED",
@@ -1476,7 +1475,7 @@ describe("prepared native backup authority reset", () => {
 	);
 
 	it(
-		"preserves in-flight proposals while invalidating only stored live approvals",
+		"keeps in-flight proposals unresolved while invalidating only stored live approvals",
 		retained(async () => {
 			const { fixture, token } = await prepared(true, true, true, { inFlightProposals: true });
 			const before = fixture.before!;
@@ -1491,15 +1490,26 @@ describe("prepared native backup authority reset", () => {
 			for (const [id] of IN_FLIGHT_PROPOSALS) {
 				const prior = before.outbox.find((row) => row.id === id);
 				if (!prior) throw new Error("Original in-flight proposal missing");
-				expect(state.outbox.find((row) => row.id === id)).toEqual(prior);
+				const row = state.outbox.find((current) => current.id === id);
+				// The original hub may have sent it after the backup, so nobody may send its draft again.
+				const sending = prior.state === "SENDING";
+				if (sending)
+					expect(JSON.parse(String(row?.payload))).toEqual({
+						...JSON.parse(String(prior.payload)),
+						state: "UNKNOWN",
+						updatedAt: expect.any(Number),
+					});
+				else expect(row).toEqual(prior);
 				expect(state.draftLocks.filter((row) => row.draft_id === prior.draft_id)).toEqual(
 					before.draftLocks.filter((row) => row.draft_id === prior.draft_id),
 				);
 				expect(
 					state.events
 						.slice(before.events.length)
-						.filter((row) => row.kind === "outbox.changed" && JSON.parse(row.ids).includes(id)),
-				).toEqual([]);
+						.filter(
+							(event) => event.kind === "outbox.changed" && JSON.parse(event.ids).includes(id),
+						),
+				).toHaveLength(sending ? 1 : 0);
 			}
 			expect(state.outbox.find((row) => row.id === EXPIRED_PENDING_PROPOSAL)?.state).toBe(
 				"EXPIRED",
@@ -1556,8 +1566,8 @@ describe("prepared native backup authority reset", () => {
 						(id) => proposals.find((row) => row.id === id)?.state === "NEEDS_REAPPROVAL",
 					) &&
 					[
-						["00000000000000000000000070", "NEEDS_REAPPROVAL"],
-						["00000000000000000000000071", "NEEDS_REAPPROVAL"],
+						["00000000000000000000000070", "UNKNOWN"],
+						["00000000000000000000000071", "UNKNOWN"],
 						["00000000000000000000000072", "UNKNOWN"],
 					].every(([id, state]) => tickets.find((row) => row.outbox_id === id)?.state === state)
 				)
