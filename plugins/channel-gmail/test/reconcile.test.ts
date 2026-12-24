@@ -121,6 +121,7 @@ describe("Gmail reconciliation against a mailbox", () => {
 		const f = mailbox();
 		f.add("before", SECOND - 301_000, ["SENT"]);
 		f.add("received", SECOND + 1_000, ["INBOX", "UNREAD"]);
+		f.add("older-question", SECOND - 301_000, ["INBOX"], { threadId: "DYTEST-other" });
 		f.add("elsewhere", SECOND + 1_000, ["SENT"], { threadId: "DYTEST-other" });
 		const raw = f.add("reply", SECOND, ["SENT"]);
 		const later = f.add("later", SECOND + 5_000, ["SENT", "TRASH"]);
@@ -188,6 +189,23 @@ describe("Gmail reconciliation against a mailbox", () => {
 		]);
 	});
 
+	it("finds a reply that Gmail moved to a new thread under another Message-ID", async () => {
+		const f = mailbox();
+		f.add("question", SECOND - 86_400_000, ["INBOX"]);
+		const raw = f.add("reply", SECOND + 1_000, ["SENT"], {
+			threadId: "DYTEST-split",
+			messageId: "<other@mail.draftyak.example>",
+		});
+		const result = await f.run({ threadId: THREAD, rfc822MessageId: MESSAGE_ID });
+		expect(result).toMatchObject({
+			candidates: [{ providerId: "reply", threadId: "DYTEST-split" }],
+			complete: true,
+		});
+		const [found] = result.candidates;
+		if (found?.kind !== "email.message") throw new Error("Expected a mail");
+		expect(f.bytes(found.raw)).toEqual(raw);
+	});
+
 	it.each(["<a~b@mail.draftyak.example>", '<"quoted"@mail.draftyak.example>', "<no-host>"])(
 		"doesn't put the unusual Message-ID %s into a search",
 		async (rfc822MessageId) => {
@@ -215,6 +233,7 @@ describe("Gmail reconciliation against a mailbox", () => {
 	it.each([
 		["under the approved Message-ID", { rfc822MessageId: MESSAGE_ID, threadId: "DYTEST-none" }],
 		["in the thread", { threadId: THREAD }],
+		["in a new thread", { threadId: "DYTEST-none" }],
 	])("can't rule out a message %s dated just before the attempt", async (_name, target) => {
 		const f = mailbox();
 		f.add("skewed", SECOND - 1_000, ["SENT"], { messageId: MESSAGE_ID });
@@ -231,14 +250,26 @@ const row = (id: string) => ({ id, threadId: THREAD });
 const metadata = (id: string, date = SECOND + 1_000) =>
 	json({ ...row(id), labelIds: ["SENT"], internalDate: String(date) });
 const raw: HostFetchResult = { status: 200, headers: [], body: { ref: ACCOUNT } };
+const thread = (id: string, dates = [SECOND - 86_400_000, SECOND + 1_000]) =>
+	json({
+		id,
+		messages: dates.map((date, at) => ({
+			id: `${id}-${at}`,
+			threadId: id,
+			labelIds: ["SENT"],
+			internalDate: String(date),
+		})),
+	});
 
-/** Scripted SDK wire results only; `read` answers each message's metadata request. */
+/** Scripted SDK wire results only; `read` answers each message's metadata request, `start` a thread's. */
 function wire(
 	list: (page: number) => HostFetchResult,
 	read: (id: string) => HostFetchResult | Promise<HostFetchResult> = metadata,
+	start: (id: string) => HostFetchResult = thread,
 ) {
 	const controller = new AbortController();
 	const reads: string[] = [];
+	const threads: string[] = [];
 	let pages = 0;
 	const host = memoryHost((method, params) => {
 		if (method !== "host/fetch") throw new HostError("UNSUPPORTED");
@@ -247,6 +278,10 @@ function wire(
 		if (url.searchParams.has("q")) return list(++pages);
 		if (request.saveAs) return raw;
 		const id = url.pathname.split("/").at(-1) ?? "";
+		if (url.pathname.includes("/threads/")) {
+			threads.push(id);
+			return start(id);
+		}
 		reads.push(id);
 		return read(id);
 	});
@@ -258,6 +293,7 @@ function wire(
 	return {
 		context,
 		reads,
+		threads,
 		abort: () => controller.abort(),
 		get pages() {
 			return pages;
@@ -289,6 +325,34 @@ describe("Gmail reconciliation of partial answers", () => {
 		expect(result.complete).toBe(false);
 		expect(result.candidates).toMatchObject(ids.slice(0, 50).map((providerId) => ({ providerId })));
 		expect(f.reads).toEqual(ids.slice(0, 50));
+	});
+
+	it("reads the thread's own mail first and nothing of older threads", async () => {
+		const others = Array.from({ length: 50 }, (_, at) => ({ id: `m${at}`, threadId: `t${at}` }));
+		const f = wire(() => json({ messages: [row("reply"), ...others] }));
+		const result = await f.run();
+		expect(result.candidates).toMatchObject([{ providerId: "reply" }]);
+		expect(result.complete).toBe(false);
+		expect(f.reads).toEqual(["reply"]);
+		expect(f.threads).toHaveLength(49);
+	});
+
+	it.each([
+		["vanished", () => json({}, 404)],
+		["failing", () => json({}, 503)],
+		["wrong", () => thread("DYTEST-wrong")],
+		["empty", (id: string) => thread(id, [])],
+		["undated", (id: string) => json({ id, messages: [{ id: "m1", threadId: id, labelIds: [] }] })],
+	])("calls the scan incomplete after a %s thread elsewhere", async (_name, start) => {
+		const f = wire(
+			() => json({ messages: [{ id: "elsewhere", threadId: "DYTEST-other" }, row("reply")] }),
+			metadata,
+			start,
+		);
+		const result = await f.run();
+		expect(result.candidates).toMatchObject([{ providerId: "reply" }]);
+		expect(result.complete).toBe(false);
+		expect(f.reads).toEqual(["reply"]);
 	});
 
 	it("stops listing after four pages and calls the scan incomplete", async () => {
@@ -330,7 +394,10 @@ describe("Gmail reconciliation of partial answers", () => {
 		["another message's metadata", () => metadata("other")],
 		[
 			"a message that changed thread",
-			() => json({ id: "bad", threadId: "moved", labelIds: ["SENT"], internalDate: "1" }),
+			() => {
+				const internalDate = String(SECOND + 1_000);
+				return json({ id: "bad", threadId: "moved", labelIds: ["SENT"], internalDate });
+			},
 		],
 	] as const)("keeps what it found and calls the scan incomplete after %s", async (_name, bad) => {
 		const f = wire(

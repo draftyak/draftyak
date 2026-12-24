@@ -30,6 +30,13 @@ export function gmailSentUrl(search: string): URL {
 	return url;
 }
 
+/** A thread's messages without their content. */
+export function gmailThreadUrl(value: unknown): URL {
+	const url = new URL(`${GMAIL_API_BASE}/threads/${encodeURIComponent(gmailPathId(value))}`);
+	url.searchParams.set("format", "minimal");
+	return url;
+}
+
 export function gmailMessageUrl(value: unknown, format: "metadata" | "raw"): URL {
 	const id = gmailPathId(value);
 	if (format !== "metadata" && format !== "raw") throw new PluginError("INVALID_INPUT");
