@@ -207,6 +207,17 @@ describe("background layers", () => {
 			expect(nested(`background:${background}`, "color:#fff;background:#fff")).toBe("");
 		}
 	});
+	it("follows the colours that lie farthest apart when there are too many", () => {
+		const greys = Array.from({ length: 10 }, (_, index) => `hsl(0 0% ${100 - 10 * index}%)`).join();
+		const shades = Array.from({ length: 8 }, (_, index) => `rgb(255 0 0/${index}%)`).join();
+		const under = `linear-gradient(to right,${shades}),linear-gradient(${greys})`;
+		const veiled = (share: number): string =>
+			`linear-gradient(rgb(255 255 255/${share}%) 0 0),${under}`;
+		// The lower half of the box is still grey enough for white text.
+		expectText(`color:#fff;background:${veiled(80)}`, true);
+		expectText(`color:#fff;background:${veiled(99)}`, false);
+		expectText(`color:#333;background:${veiled(99)}`, true);
+	});
 	it("needs the text to match both sides of a gradient that covers a part", () => {
 		const part = "linear-gradient(#fff,#fff) 0 0/50% 100% no-repeat";
 		expectText(`color:#fff;background:${part} #333`, true);

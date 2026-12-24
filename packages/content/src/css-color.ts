@@ -751,13 +751,13 @@ export function componentsOf(pixel: string | undefined): Triple | undefined {
 	return typeof paint === "string" ? undefined : paint;
 }
 
-// Whether two pixels differ so much that no opaque text comes near both.
-export function apart(...pair: [string, string]): boolean {
+// The difference between two pixels, or zero where one is a system colour.
+export function pixelDifference(...pair: [string, string]): number {
 	const [one, other] = pair.map((pixel) => {
 		const paint = componentsOf(pixel);
 		return paint && LAB.fromSrgb(paint);
 	});
-	return one !== undefined && other !== undefined && colorDifference(one, other) > 12;
+	return one && other ? colorDifference(one, other) : 0;
 }
 
 function blended(under: Triple, { paint, alpha }: Color): Triple {

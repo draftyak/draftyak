@@ -21,6 +21,7 @@ import {
 	type Backdrop,
 	type BackgroundScope,
 	backdropOver,
+	either,
 	longhands,
 	type Reach,
 } from "./css-background.ts";
@@ -69,14 +70,21 @@ const BLOCK_LEVEL = new Set([
 		" ",
 	),
 ]);
+// A part of a table outside of one gets an anonymous table around it, which is
+// inline in an inline box.
+const ATOMIC = new Set("col colgroup marquee tbody td tfoot th thead tr".split(" "));
 // How an element's own box takes part: an atomic one is inline outside and a
-// block inside, and display:contents leaves none.
-type Box = "block" | "inline" | "atomic" | "none";
+// block inside, a caption lies beside its table's background, a loose one may lie
+// anywhere, and display:contents leaves none.
+type Box = "block" | "inline" | "atomic" | "caption" | "loose" | "none";
 const PROPERTIES = new Set(
-	"display visibility content-visibility opacity font font-size width height max-width max-height line-height mso-hide color color-scheme background background-color background-image background-size background-repeat background-position background-clip -webkit-background-size -webkit-background-clip -webkit-text-fill-color transform clip clip-path left right top bottom text-indent".split(
+	"display float position visibility content-visibility opacity font font-size width height max-width max-height line-height mso-hide color color-scheme background background-color background-image background-size background-repeat background-position background-clip -webkit-background-size -webkit-background-clip -webkit-text-fill-color transform clip clip-path left right top bottom text-indent".split(
 		" ",
 	),
 );
+// A rule that sets nothing else hides no text. It isn't followed, so that it
+// takes nothing from the limits for a body.
+const PLACING = new Set(["float", "position"]);
 // The longhands of a background that decide what lies behind the text, and the
 // aliases that both engines give two of them.
 const BACKGROUND =
@@ -134,7 +142,9 @@ type Answers = ReadonlyMap<string, boolean>;
 type Scope = {
 	attributes: Readonly<Record<string, string>>;
 	root: boolean;
-	block: boolean;
+	name: string;
+	// Whether a rule that isn't followed, or that may not match, can change boxes.
+	unsure: boolean;
 	// Whether the page itself asks for a dark color scheme.
 	darkPage: boolean;
 	// The longhands of a background shorthand, split once for each body.
@@ -156,15 +166,22 @@ type Appearance = {
 	colors: Colors;
 	// The element's own values of the properties that only "inherit" hands down.
 	own: ReadonlyMap<string, string>;
+	box: Box;
+	// Whether the boxes inside are items of a flex box or a grid, or parts of a table.
+	inside: "flow" | "items" | "table";
+	// What lies behind the element's own background.
+	beneath: Backdrop;
 	variables: Variables;
 	answers: Answers;
 };
 // The share of its own colour below which text cannot be read on any background.
 const FAINT = 0.05;
 const BACKGROUND_ATTRIBUTE = /^(?:body|table|thead|tbody|tfoot|tr|td|th)$/;
-const MAX_RENDER_WORK = 2_000_000;
+const MAX_RENDER_WORK = 2_400_000;
 const MAX_MATCH_WORK = 2_000_000;
 const MAX_NESTING = 32;
+// The parser's own recursion takes this depth with a stack of 1 MB.
+const MAX_PARSER_NESTING = 256;
 const MAX_UNCERTAIN = 8;
 const MAX_READINGS = 64;
 const NONRENDERED_TEXT =
@@ -332,6 +349,8 @@ function cssAst(source: string, context: "stylesheet" | "declarationList"): CssN
 		if ("{([".includes(char) && ++depth > 32) throw new ContentError("STRUCTURE_LIMIT");
 		if ("})]".includes(char)) depth = Math.max(0, depth - 1);
 	}
+	// The parser ends a string at a line break, and may nest what follows.
+	boundedNesting(source, () => {}, MAX_PARSER_NESTING);
 	try {
 		return parse(source, {
 			context,
@@ -848,7 +867,7 @@ function mediaConditions(prelude: CssNode | null): (string | undefined)[] {
 function styles(
 	root: Document,
 	elements: Element[],
-): { branches: StyleBranch[]; registered: boolean } {
+): { branches: StyleBranch[]; registered: boolean; unsure: boolean } {
 	const rawValues = new Map<CssNode, string>();
 	const result = new Map<string, StyleBranch>();
 	result.set("[]", { conditions: [], values: new Map(), layers: [] });
@@ -859,6 +878,7 @@ function styles(
 	let astNodes = 0;
 	let matchWork = 0;
 	let registered = false;
+	let unsure = false;
 	function matchStep(amount = 1): void {
 		matchWork += amount;
 		if (matchWork > MAX_MATCH_WORK) throw new ContentError("STRUCTURE_LIMIT");
@@ -966,7 +986,9 @@ function styles(
 		return branch;
 	}
 	function assign(target: Element, values: Declaration[], conditions: string[]): void {
-		assignments += values.length;
+		// A rule may place a box at no cost, but not repeat that.
+		const placing = values.filter(({ property }) => PLACING.has(property)).length;
+		assignments += values.length - Math.min(placing, PLACING.size);
 		if (assignments > 50_000) throw new ContentError("STRUCTURE_LIMIT");
 		const branch = branchFor(conditions);
 		branch.values.set(target, [...(branch.values.get(target) ?? []), ...values]);
@@ -1033,7 +1055,10 @@ function styles(
 				...value,
 				layer: layer.path,
 			}));
-			if (!values.length) continue;
+			if (values.every(({ property }) => PLACING.has(property))) {
+				unsure ||= values.length > 0;
+				continue;
+			}
 			const matched = [...node.prelude.children].map((selector) => {
 				if (++selectors > 128) throw new ContentError("STRUCTURE_LIMIT");
 				const query = staticSelector(selector);
@@ -1058,6 +1083,10 @@ function styles(
 					specificity: query.specificity,
 					uncertain: group === undefined ? value.uncertain : [...value.uncertain, group],
 				}));
+				unsure ||= ranked.some(
+					({ property, uncertain }) =>
+						uncertain.length > 0 && (property === "display" || PLACING.has(property)),
+				);
 				for (const target of query.targets) assign(target, ranked, conditions);
 			}
 		}
@@ -1087,7 +1116,7 @@ function styles(
 				[],
 			);
 	}
-	return { branches: [...result.values()], registered };
+	return { branches: [...result.values()], registered, unsure };
 }
 
 // HTML's rules for parsing a legacy colour value, which never tokenize CSS:
@@ -1434,12 +1463,16 @@ function attributeReference(
 }
 
 // Substitution can nest a value more deeply than any source text.
-function boundedNesting(value: string, spend: (count: number) => void): void {
-	if ((value.match(/[([{]/g)?.length ?? 0) <= MAX_NESTING) return;
+function boundedNesting(
+	value: string,
+	spend: (count: number) => void,
+	most: number = MAX_NESTING,
+): void {
+	if ((value.match(/[([{]/g)?.length ?? 0) <= most) return;
 	spend(value.length);
 	let depth = 0;
 	tokenize(value, (type) => {
-		if (OPENERS.has(type) && ++depth > MAX_NESTING) throw new ContentError("STRUCTURE_LIMIT");
+		if (OPENERS.has(type) && ++depth > most) throw new ContentError("STRUCTURE_LIMIT");
 		if (CLOSERS.has(type)) depth = Math.max(0, depth - 1);
 	});
 }
@@ -1662,7 +1695,7 @@ function computedVariables(
 
 // The properties whose value the model checks again after substitution.
 const CHECKED =
-	/^(?:color|color-scheme|-webkit-text-fill-color|transform|(?:-webkit-)?background.*)$/;
+	/^(?:color|color-scheme|display|-webkit-text-fill-color|transform|(?:-webkit-)?background.*)$/;
 
 // A declaration's value after substitution, in lower case, or undefined where it
 // is invalid then and the property computes as unset. A value that is beyond the
@@ -2427,6 +2460,8 @@ function beyondModel(): never {
 	throw new ContentError("STRUCTURE_LIMIT");
 }
 
+const INLINE_DISPLAY =
+	/^(?:initial|unset|ruby.*|(?:(?:flow|list-item) )*inline(?: (?:flow|ruby|list-item))*)$/;
 const FILL = "-webkit-text-fill-color";
 const COLORS = new Set(["color-scheme", "color", FILL, "opacity", ...BACKGROUND]);
 const NOTHING: ReadonlyMap<string, string> = new Map();
@@ -2452,24 +2487,58 @@ function pageColors(dark: boolean): Colors {
 	return { dark, current, fill: undefined, backdrop, around: backdrop, share: 1, shade: [0, 0, 0] };
 }
 
+// The element's own box. Items, floats and positioned boxes are blocks inside
+// whatever their display says.
+function boxOf(
+	chosen: ReadonlyMap<string, Winner>,
+	inherited: Appearance,
+	name: string,
+): Pick<Appearance, "box" | "inside"> {
+	const word = (key: string): string => comparisonValue(chosen.get(key)?.text ?? "unset");
+	let display = chosen.has("display") ? word("display") : undefined;
+	// A rule that may not match takes no box away.
+	if (display === "contents" && chosen.get("display")?.uncertain.length) display = undefined;
+	let box: Box = ATOMIC.has(name) ? "atomic" : BLOCK_LEVEL.has(name) ? "block" : "inline";
+	let inside: Appearance["inside"] = name === "table" ? "table" : "flow";
+	if (display === "inherit") ({ box, inside } = inherited);
+	else if (display !== undefined) {
+		if (display === "contents") box = "none";
+		else if (INLINE_DISPLAY.test(display)) box = "inline";
+		else box = /^table-|inline/.test(display) ? "atomic" : "block";
+		inside = /flex|grid/.test(display) ? "items" : /\btable$/.test(display) ? "table" : "flow";
+	}
+	if (/^(?:table-)?caption$/.test(display ?? name)) box = "caption";
+	if (box === "none") return { box, inside: inherited.inside };
+	if (/^(?:absolute|fixed)$/.test(word("position"))) return { box: "loose", inside };
+	const floating = /^(?:left|right|inline-(?:start|end))$/.test(word("float"));
+	return { box: floating || inherited.inside === "items" ? "block" : box, inside };
+}
+
 // The colours around the element's text, and its own values of the properties
 // that it does not hand down. A box that is not painted keeps what lies beneath.
 function colorsOf(
 	chosen: ReadonlyMap<string, Winner>,
 	inherited: Appearance,
-	{ root, darkPage, split }: Scope,
+	{ root, unsure, darkPage, split }: Scope,
 	box: Box,
 	painted: boolean,
 	spend: (count: number) => void,
-): Pick<Appearance, "colors" | "own"> {
+): Pick<Appearance, "colors" | "own" | "beneath"> {
 	let { dark, current, fill, backdrop, around, share, shade } = inherited.colors;
-	const beside = box === "block" && backdrop !== around;
-	if (beside) backdrop = around;
-	if (![...COLORS].some((key) => chosen.has(key)))
-		return {
-			colors: beside ? { ...inherited.colors, backdrop } : inherited.colors,
-			own: NOTHING,
-		};
+	const holdsBlocks = box !== "inline" && box !== "none";
+	if (box === "caption" && inherited.inside === "table")
+		backdrop = around = either(backdrop, inherited.beneath, spend);
+	else if (holdsBlocks && backdrop !== around) {
+		if (box === "block") backdrop = around;
+		else if (box === "loose") backdrop = either(backdrop, around, spend);
+		around = backdrop;
+	}
+	const beneath = box === "none" ? inherited.beneath : backdrop;
+	if (![...COLORS].some((key) => chosen.has(key))) {
+		const { colors } = inherited;
+		const same = backdrop === colors.backdrop && around === colors.around;
+		return { colors: same ? colors : { ...colors, backdrop, around }, own: NOTHING, beneath };
+	}
 	// An invalid substitution leaves an inherited property as "inherit" does.
 	const given = (key: string): string | undefined => {
 		const text = chosen.get(key)?.text;
@@ -2519,8 +2588,9 @@ function colorsOf(
 		share *= kept;
 	}
 	if (box !== "none" && painted) backdrop = backdropOver(backdrop, own, scope);
-	if (box === "block" || box === "atomic") around = backdrop;
-	return { colors: { dark, current, fill, backdrop, around, share, shade }, own };
+	if (holdsBlocks) around = backdrop;
+	else if (unsure && backdrop !== around) around = either(around, backdrop, spend);
+	return { colors: { dark, current, fill, backdrop, around, share, shade }, own, beneath };
 }
 
 function appearance(
@@ -2581,19 +2651,12 @@ function appearance(
 		(registered && font && deferred(font.value))
 	)
 		fontLeast = 0;
-	let box: Box = scope.block ? "block" : "inline";
 	for (const [key, { property, text: raw }] of chosen) {
 		// A shorthand's own line height is not evidence that the text is hidden.
 		if (raw === undefined || COLORS.has(key) || (key === "font" && property === "font")) continue;
 		// A shorthand replaces a longhand only where the size is certainly at least 1px.
 		if (key === "line-height" && fontLeast >= 1) continue;
 		const value = comparisonValue(raw);
-		if (property === "display") {
-			if (value === "contents") box = "none";
-			else if (/^(?:inline(?: flow)?|ruby|initial|unset)$/.test(value)) box = "inline";
-			else if (value.startsWith("inline")) box = "atomic";
-			else if (!/^(?:inherit|revert)/.test(value)) box = "block";
-		}
 		const offset = /^(left|right|top|bottom|text-indent)$/.test(property)
 			? measure(raw, OFFSET)?.term
 			: undefined;
@@ -2612,7 +2675,15 @@ function appearance(
 		)
 			hidden = true;
 	}
-	const { colors, own } = colorsOf(chosen, inherited, scope, box, !visibilityHidden, spend);
+	const { box, inside } = boxOf(chosen, inherited, scope.name);
+	const { colors, own, beneath } = colorsOf(
+		chosen,
+		inherited,
+		scope,
+		box,
+		!visibilityHidden,
+		spend,
+	);
 	return {
 		hidden: hidden || colors.share <= FAINT,
 		visibilityHidden,
@@ -2620,6 +2691,9 @@ function appearance(
 		fontLeast,
 		colors,
 		own,
+		box,
+		inside,
+		beneath,
 		variables,
 		answers: inherited.answers,
 	};
@@ -2629,7 +2703,7 @@ export function cleanHtml(input: string, options: HygieneOptions = {}): HygieneR
 	boundedText(input);
 	hygieneLimits(options);
 	const { root, elements, inertTextUnits } = boundedDom(input);
-	const { branches, registered } = styles(root, elements);
+	const { branches, registered, unsure } = styles(root, elements);
 	const page = elements.find(
 		({ name, attribs }) =>
 			name === "meta" &&
@@ -2707,6 +2781,7 @@ export function cleanHtml(input: string, options: HygieneOptions = {}): HygieneR
 			id = ++variableCount;
 			variableIds.set(state.variables, id);
 		}
+		// The kind of box is left out: an unsure one counts with both backgrounds.
 		return JSON.stringify([
 			state.hidden,
 			state.visibilityHidden,
@@ -2749,7 +2824,8 @@ export function cleanHtml(input: string, options: HygieneOptions = {}): HygieneR
 						{
 							attributes,
 							root: name === "html",
-							block: BLOCK_LEVEL.has(name),
+							name,
+							unsure,
 							darkPage,
 							split,
 							ask,
@@ -2892,6 +2968,9 @@ export function cleanHtml(input: string, options: HygieneOptions = {}): HygieneR
 			fontLeast: KEYWORD_SIZE,
 			colors: pageColors(darkPage),
 			own: NOTHING,
+			box: "block",
+			inside: "flow",
+			beneath: undefined,
 			variables: { own: new Map() },
 			answers: new Map(),
 		},

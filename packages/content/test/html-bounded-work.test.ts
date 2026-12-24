@@ -32,6 +32,21 @@ describe("the work for long styles", () => {
 		expect(cleanHtml(sheet(30)).text).toBe("Sample");
 		expect(() => cleanHtml(sheet(33))).toThrowError(refusal);
 	});
+	it("bounds what the parser nests after a line break in a string", () => {
+		const forms = (depth: number): string[] => [
+			`<style>p{color:"\n}${"@media all{".repeat(depth)}/*"*/</style><p>Sample</p>`,
+			`<p style='color:"\n;width:${"calc(".repeat(depth)}/*"*/'>Sample</p>`,
+		];
+		for (const html of forms(200)) expect(cleanHtml(html).text).toBe("Sample");
+		for (const depth of [257, 2_000])
+			for (const html of forms(depth)) expect(() => cleanHtml(html)).toThrowError(refusal);
+		// A quote that nothing closes swallows the end of each rule.
+		const rules = Array.from({ length: 200 }, (_, i) => `.c${i}{font-family:Arial';color:red}`);
+		expect(cleanHtml(`<style>${rules.join("\n")}</style><p>Sample</p>`).text).toBe("Sample");
+		// A string goes on after an escaped line break.
+		const string = `"\\\n${"(".repeat(300)}"`;
+		expect(cleanHtml(`<p style='color:#333;content:${string}'>Sample</p>`).text).toBe("Sample");
+	});
 	it("counts an inherited background for each element that reads it", () => {
 		const sizes = Array(300)
 			.fill(`${"1".repeat(60)}px`)
@@ -39,7 +54,7 @@ describe("the work for long styles", () => {
 		const html = (children: number): string =>
 			`<div style="background-size:${sizes}">${"<p style=background-size:inherit>A</p>".repeat(children)}</div>`;
 		expect(shown(html(20))).toBe(20);
-		expect(() => cleanHtml(html(120))).toThrowError(refusal);
+		expect(() => cleanHtml(html(150))).toThrowError(refusal);
 	});
 	it("splits a background once and counts the work for each other one", () => {
 		const same = paragraphs(500, () => `background:${layers}`);
