@@ -3,7 +3,8 @@
  * right. `not_found`: no such staged version, or no such operation of this device. `conflict`:
  * another operation on the same plugin is open. `stale`: the time, the candidate or the record moved
  * on. `approval`: no valid approval. `files`: the unpacked files or their package aren't what was
- * approved. `inactive`: the plugin isn't switched on.
+ * approved. `inactive`: the plugin isn't switched on. `unsettled`: what the plugin had waiting when
+ * it was last switched off, such as unsent messages, couldn't be stopped yet.
  */
 export type PluginActivationErrorCode =
 	| "input"
@@ -14,6 +15,7 @@ export type PluginActivationErrorCode =
 	| "approval"
 	| "files"
 	| "inactive"
+	| "unsettled"
 	| "unavailable";
 
 /** Fixed and content-free: no path, id or cause is carried. */

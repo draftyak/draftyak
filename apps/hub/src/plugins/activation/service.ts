@@ -236,7 +236,8 @@ class Activations implements PluginActivations {
 				const surfaceDigest = await this.#check(candidate);
 				// Nothing is switched on again before the last switch-off has been dealt with.
 				this.#save(plugin);
-				if (plugin.unsaved || !this.#tell(plugin)) return refuseActivation();
+				if (plugin.unsaved) return refuseActivation();
+				if (!this.#tell(plugin)) return refuseActivation("unsettled");
 				const now = this.#run((scope, sql) => this.#requested(scope, sql, peer, request));
 				if (now.candidate.id !== candidate.id || !sameDevice(now.device, device))
 					return refuseActivation("stale");
