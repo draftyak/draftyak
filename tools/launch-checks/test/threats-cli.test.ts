@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, test, vi } from "vitest";
-import { checkThreatLedger } from "../src/threats.ts";
+import { checkThreatLedger, resolveThreatEvidence } from "../src/threats.ts";
 import { checkedOut, main } from "../src/threats-cli.ts";
 
 const packageFolder = fileURLToPath(new URL("..", import.meta.url));
@@ -115,7 +115,13 @@ function bind(root: string, commit = "0123456789abcdef0123456789abcdef01234567")
 	writeFileSync(path.join(root, ledgerFile), bound);
 }
 
-function run(...args: string[]): { code: number; out: string[]; err: string[] } {
+interface Result {
+	code: number | null;
+	out: string[];
+	err: string[];
+}
+
+function run(...args: string[]): Result {
 	const out: string[] = [];
 	const err: string[] = [];
 	vi.spyOn(console, "log").mockImplementation((line) => {
@@ -127,31 +133,40 @@ function run(...args: string[]): { code: number; out: string[]; err: string[] } 
 	return { code: main(args), out, err };
 }
 
-test("the committed ledger is sound, and the command lists every open row", () => {
+/** Holds both modes against a sound ledger: it lists every row that no bound evidence closes. */
+function expectEveryRow(root: string, check: (...args: string[]) => Result): void {
+	const ledger = checkThreatLedger(readFileSync(path.join(root, ledgerFile), "utf8"));
+	expect(ledger.structure).toEqual([]);
+	expect(ledger.unresolved).toHaveLength(25);
+	const open = resolveThreatEvidence(ledger, checkedOut(root));
+	const unbound = ledger.unresolved.filter(({ rule }) => rule === "evidence-unbound");
+	expect(unbound.map(({ id }) => id)).toContain("A01");
+	expect(open).toEqual(expect.arrayContaining(unbound));
+	for (const [args, code, listed, end] of [
+		[[], 1, open, ""],
+		[["--", "--structure-only"], 0, ledger.unresolved, "; not a release pass"],
+	] as const) {
+		const rows = new Set(listed.map(({ id }) => id).filter((id) => !id?.startsWith("E"))).size;
+		expect(check(...args)).toEqual({
+			code,
+			out: [`launch threats: 0 structure problems, ${rows} open row${rows === 1 ? "" : "s"}${end}`],
+			err: listed.map(({ line, rule, id }) => `${ledgerFile}:${line}: ${rule} ${id}`),
+		});
+	}
+}
+
+test("the committed ledger is sound, and the command accounts for every required row", () => {
 	const manifest = JSON.parse(readFileSync(path.join(packageFolder, "package.json"), "utf8"));
 	const [node, ...command] = manifest.scripts.threats.split(" ");
 	expect(node).toBe("node");
-	const ledger = path.join(packageFolder, "../..", ledgerFile);
-	const { structure, unresolved } = checkThreatLedger(readFileSync(ledger, "utf8"));
-	expect(structure).toEqual([]);
-	expect(unresolved).toHaveLength(25);
-	const script = (...args: string[]) =>
-		spawnSync(process.execPath, [...command, ...args], {
+	expectEveryRow(path.join(packageFolder, "../.."), (...args) => {
+		const { status, stdout, stderr } = spawnSync(process.execPath, [...command, ...args], {
 			cwd: packageFolder,
 			env,
 			encoding: "utf8",
 		});
-	for (const [args, status, end] of [
-		[[], 1, ""],
-		[["--", "--structure-only"], 0, "; not a release pass"],
-	] as const) {
-		const result = script(...args);
-		expect(result.status, result.stderr).toBe(status);
-		expect(result.stderr.trim().split("\n")).toEqual(
-			unresolved.map(({ line, rule, id }) => `${ledgerFile}:${line}: ${rule} ${id}`),
-		);
-		expect(result.stdout).toBe(`launch threats: 0 structure problems, 25 open rows${end}\n`);
-	}
+		return { code: status, out: stdout.trim().split("\n"), err: stderr.trim().split("\n") };
+	});
 });
 
 test("bound evidence closes its row until the test is renamed", () => {
@@ -173,6 +188,7 @@ test("bound evidence closes its row until the test is renamed", () => {
 	expect(confirmed.err).toHaveLength(24);
 	expect(confirmed.err.filter((line) => !line.includes("evidence-unbound"))).toEqual([]);
 	expect(confirmed.out).toEqual(["launch threats: 0 structure problems, 24 open rows"]);
+	expectEveryRow(root, (...args) => run(root, ...args));
 
 	checkOut(root, renamed);
 	const refusedRow = run(root);
@@ -183,6 +199,7 @@ test("bound evidence closes its row until the test is renamed", () => {
 		"evidence-stale E01",
 	]);
 	expect(refusedRow.out).toEqual(["launch threats: 0 structure problems, 25 open rows"]);
+	expectEveryRow(root, (...args) => run(root, ...args));
 });
 
 test("a commit answers for its own files and history", () => {

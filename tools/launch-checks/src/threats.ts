@@ -133,6 +133,15 @@ const evidenceId = /^E(?:0[1-9]|[1-9]\d{1,2})$/;
 const evidenceFile =
 	/^(?!spikes\/)(?:[\w@-][\w.@-]*\/)+[\w@-][\w.@-]*(?:\.(?:test|spec)\.(?:tsx?|mjs)|\.rs)$/;
 const evidenceResults: readonly string[] = ["passed", "failed", "cancelled", "skipped", "unrun"];
+// Where a test with one of these tags runs; on the other targets it is skipped and the run passes.
+const systemTags: ReadonlyMap<string, readonly Target[]> = new Map([
+	["requires:windows", ["win32-x64"]],
+	["requires:linux", ["linux-x64"]],
+	["requires:macos", ["darwin-arm64"]],
+	["requires:posix", ["darwin-arm64", "linux-x64"]],
+	["requires:ext4", ["linux-x64"]],
+	["requires:temp-file-scan", ["win32-x64", "linux-x64"]],
+]);
 const unverified = "evidence-unverified";
 
 function problem(line: number, rule: string, value = ""): ThreatLedgerProblem {
@@ -548,11 +557,21 @@ export function checkThreatLedger(source: string): ThreatLedgerDiagnostics {
 	return { structure, unresolved, evidence };
 }
 
+// What may follow a title: options that leave no test out, and then the function. Any other option
+// is refused unread, since `skip` has many spellings. Without a function the test is only a todo.
+const tag = String.raw`(?:"[\w:./-]+"|'[\w:./-]+')`;
+const option = String.raw`(?:(?:timeout|retry|repeats|concurrent)(?::[\w.* ]+)?|tags:\s*(?:${tag}|\[\s*(?:${tag},?\s*)*\]))`;
+const written = String.raw`(?:async\b|function\b|\(|\w+\s*=>)`;
+const byName = String.raw`(?!undefined\b|null\b)[A-Za-z_]\w*\s*(?:,\s*\d[\w.* ]*)?,?\s*\)`;
+const afterTitle = String.raw`\s*,\s*(?:\{((?:\s*${option},?)*)\s*\}\s*,\s*)?(?:${written}|\w+\(\s*${written}|${byName})`;
+const switchedOff = /\.(?:skip|todo|fails|only)\b/;
+
 // Biome starts every test call on a line of its own, and a wrapped `each` table ends at that
 // line's indentation. That is enough to tell a test from a comment, a suite and a longer title.
-function scriptTests(source: string, title: string): number {
-	const named = new RegExp(`\\(\\s*(["'\`])${RegExp.escape(title)}\\1(?=\\s*[,)])`, "g");
-	return [...source.matchAll(named)].filter(({ index }) => {
+// Each test found is returned as its tags.
+function scriptTests(source: string, title: string): string[][] {
+	const named = new RegExp(`\\(\\s*(["'\`])${RegExp.escape(title)}\\1${afterTitle}`, "g");
+	const tests = [...source.matchAll(named)].filter(({ index }) => {
 		const lines = source.slice(0, index).split("\n");
 		const last = lines.pop() ?? "";
 		if (/^[ \t]*(?:test|it)(?:\.(?:concurrent|sequential))*$/.test(last)) return true;
@@ -564,25 +583,34 @@ function scriptTests(source: string, title: string): number {
 		return (
 			last.endsWith(")") &&
 			opener?.startsWith(indent) &&
+			!switchedOff.test(`${opener}\n${last}`) &&
 			/^(?:test|it)(?:\.(?:concurrent|sequential))*\.(?:each|for|runIf|skipIf)\b/.test(
 				opener.slice(indent.length),
 			)
 		);
-	}).length;
+	});
+	return tests.map(([, , options = ""]) => options.match(/requires:[\w-]+/g) ?? []);
 }
 
-function rustTests(source: string, title: string, command: string): number {
+function rustTests(source: string, title: string, command: string): string[][] {
 	const named = new RegExp(
 		`((?:^[ \\t]*(?:#\\[|//)[^\\n]*\\n)+)[ \\t]*(?:pub )?(?:async )?fn ${RegExp.escape(title)}\\(`,
 		"gm",
 	);
-	// Cargo passes without running an ignored test unless the command asks for it.
-	const leftOut = /^cargo (?!.* --(?:include-)?ignored(?: |$))/.test(command);
-	return [...source.matchAll(named)].filter(
-		([, attributes = ""]) =>
-			/^[ \t]*#\[(?:\w+::)*test\b/m.test(attributes) &&
-			!(leftOut && /^[ \t]*#\[ignore\b/m.test(attributes)),
-	).length;
+	// Cargo leaves out the ignored tests, or with `--ignored` all others, and passes nevertheless.
+	// It refuses the two flags together.
+	const flags = / -- (.*)$/.exec(command)?.[1]?.split(/[\s"']+/) ?? [];
+	const onlyIgnored = flags.includes("--ignored");
+	const covers = (ignored: boolean): boolean =>
+		!command.startsWith("cargo ") ||
+		(flags.includes("--include-ignored") ? !onlyIgnored : ignored === onlyIgnored);
+	return [...source.matchAll(named)]
+		.filter(
+			([, attributes = ""]) =>
+				/^[ \t]*#\[(?:\w+::)*test\b/m.test(attributes) &&
+				covers(/^[ \t]*#\[ignore\b/m.test(attributes)),
+		)
+		.map(() => []);
 }
 
 /** The evidence rules that a row breaks in this repository. */
@@ -596,7 +624,11 @@ function brokenRules(evidence: ThreatEvidence, repository: EvidenceRepository): 
 	const tests = file.endsWith(".rs")
 		? rustTests(source, title, command)
 		: scriptTests(source, title);
-	if (tests !== 1) rules.push(tests === 0 ? "evidence-test-missing" : "evidence-test-repeated");
+	const runsOn = (target: Target): boolean =>
+		tests.flat().every((name) => systemTags.get(name)?.includes(target) ?? true);
+	if (tests.length !== 1)
+		rules.push(tests.length === 0 ? "evidence-test-missing" : "evidence-test-repeated");
+	else if (!evidence.targets.every(runsOn)) rules.push("evidence-target-skipped");
 	if (!repository.contains(commit)) rules.push("evidence-commit-unknown");
 	else if (!repository.unchangedSince(commit, file)) rules.push("evidence-stale");
 	return rules;

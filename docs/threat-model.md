@@ -165,19 +165,25 @@ This absence scope does not prohibit retained Gmail consent, provider disclosure
 
 No evidence is recorded yet. To bind a retained or trimmed threat, add its tests
 to this table and put their IDs in the threat's Binding cell, such as
-`Bound: E01, E02`.
+`Bound: E01, E02`. CI treats a change to this file alone as documentation and
+does not check its bindings, so the author of the change has to run `threats`.
 
 - **Evidence** and **Threats:** ascending IDs. The two tables name each other
   exactly, and a postponed threat takes no evidence.
 - **Test file** and **Test title:** a TypeScript or Rust test outside `spikes/`
   and its title as the file spells it; in Rust, the function name. Exactly one
-  test in the file has that title, and it is not switched off.
+  test in the file has that title, and it is not switched off. A TypeScript call
+  has a function and no options but `timeout`, `retry`, `repeats`, `concurrent`
+  and `tags`, all spelled out.
 - **Command:** the `pnpm`, `node` or `cargo` command that ran the test. Cargo
-  runs a test marked `#[ignore]` only with `--ignored`.
-- **Targets:** where it ran: `win32-x64`, `darwin-arm64`, `linux-x64`. The
-  properties of T12, T15, T16, T17, T25, T26, T27, T28, T31, T34, T47 and T50
-  depend on the operating system. Each needs a pass on all three targets, which
-  separate tests may supply.
+  leaves out a test marked `#[ignore]`. With `-- --ignored` it leaves out every
+  other test, and with `-- --include-ignored` none.
+- **Targets:** where it ran: `win32-x64`, `darwin-arm64`, `linux-x64`. A test
+  tagged `requires:windows`, `requires:linux`, `requires:macos`,
+  `requires:posix`, `requires:ext4` or `requires:temp-file-scan` counts only for
+  the systems that its tags allow. The properties of T12, T15, T16, T17, T25,
+  T26, T27, T28, T31, T34, T47 and T50 depend on the operating system. Each needs
+  a pass on all three targets, which separate tests may supply.
 - **Source commit:** the full ID of the tested commit. It is part of the
   checked-out history, and the test file has not changed since.
 - **Result:** `passed`, `failed`, `cancelled`, `skipped` or `unrun`. Only
@@ -189,9 +195,15 @@ The file, the title and the command are inline code.
 |---|---|---|---|---|---|---|---|
 
 The check cannot tell whether a recorded run took place, whether product code
-has changed since, or whether the tests cover the whole property. Reviewers and
-the candidate gate decide that. A01 has no evidence format yet and stays open
-until its five owners supply their absence checks.
+has changed since, whether the tests cover the whole property, or whether the
+command runs this file and this test on that system. It also misses a skip that
+comes from outside the test's own call or depends on the run: `context.skip()`,
+a surrounding `describe`, a condition such as `skipIf` or `runIf`, an empty
+`each`, or a tag such as `requires:cargo` where Cargo is missing. It takes a name
+in the function's place for a function. Reviewers and the candidate gate decide
+all of that. The reviewer of a binding has to see in the run's own output that
+the test passed on each target and was not skipped. A01 has no evidence format
+yet and stays open until its five owners supply their absence checks.
 
 ## Required coverage and remaining acceptance
 
