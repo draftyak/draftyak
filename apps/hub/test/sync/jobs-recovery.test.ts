@@ -197,6 +197,28 @@ describe("a listing that breaks off", () => {
 });
 
 describe("a scan of several pages", () => {
+	it.each(["initial", "resync", "delta"])(
+		"may end with an empty page that repeats the last cursor: %s",
+		async (mode) => {
+			const h = await harness();
+			const { sync } = await h.launch();
+			if (mode !== "initial") {
+				await h.last().answer(page("u1", [mail(1)]));
+				await h.pass(MINUTE);
+			}
+			if (mode === "resync") await h.last().answer(EXPIRED);
+			expect(request(h).mode).toBe(mode);
+			// The cursor is the place behind the last message, and only the empty page shows the end.
+			await h.last().answer(page("u2", [mail(1), mail(2)], true));
+			await h.last().answer(page("u4", [mail(3), mail(4)], true));
+			await h.last().answer(page("u4"));
+			expect(h.scans().at(-1)).toMatchObject({ mode, status: "waiting" });
+			expect([h.stored(), sync.failure(id(h))]).toEqual([mails(1, 2, 3, 4), null]);
+			await h.pass(MINUTE);
+			expect(request(h)).toEqual({ mode: "delta", cursor: "DYTEST-u4" });
+		},
+	);
+
 	it("may end where it began when nothing changed", async () => {
 		const h = await harness();
 		const { sync } = await h.launch();

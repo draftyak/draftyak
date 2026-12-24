@@ -80,8 +80,14 @@ function cursor(input: unknown): string {
 	if (!Cursor.safeParse(input).success) refuse();
 	return input;
 }
-function digest(input: string): string {
-	return createHash("sha256").update(input).digest("hex");
+/**
+ * Lets no two pages of a pass go on at the same cursor. The last page goes on nowhere, so it gets a
+ * digest that no other can have: no cursor holds a space.
+ */
+export function continuationDigest(cursor: string, more: boolean): string {
+	return createHash("sha256")
+		.update(more ? cursor : `end ${cursor}`)
+		.digest("hex");
 }
 interface StoredScan extends SyncScan {
 	readonly originCursor: string | null;
@@ -684,25 +690,28 @@ export class NativeSyncCursors {
 				page.previousRevision !== row.revision ||
 				page.resync !== row.resyncCount ||
 				page.more !== (value.reportedMore ? 1 : 0) ||
-				page.digest !== digest(nextCursor)
+				page.digest !== continuationDigest(nextCursor, value.reportedMore)
 			)
 				refuse();
-			// A delta may end where it began only without any change. The cursors of a listing are
-			// compared with those of its own pass alone: its origin belongs to an earlier one.
+			// A pass never returns to a cursor that it has had. Only its last page may stay at that of the
+			// page before, and the last one of a delta may end where the delta began. In a delta nothing
+			// may have changed since, or the next one would bring that change again. The origin of a
+			// listing belongs to an earlier pass, so it isn't compared.
+			const delta = row.requestMode === "delta";
+			const began = delta && nextCursor === row.originCursor;
+			const had = sql.get(
+				"SELECT 1 FROM main.sync_scan_pages WHERE scan_id=? AND resync_count=? AND continuation_digest=? AND ordinal<>? LIMIT 1",
+				[row.scanId, row.resyncCount, continuationDigest(nextCursor, true), row.ordinal],
+			);
 			if (
-				row.requestMode === "delta" &&
-				nextCursor === row.originCursor &&
+				(began || had) &&
 				(value.reportedMore ||
-					sql.get("SELECT 1 FROM main.sync_page_observations WHERE scan_id=? LIMIT 1", [
-						row.scanId,
-					]))
-			)
-				refuse();
-			if (
-				sql.get(
-					"SELECT 1 FROM main.sync_scan_pages WHERE scan_id=? AND resync_count=? AND continuation_digest=? AND ordinal<>? LIMIT 1",
-					[row.scanId, row.resyncCount, page.digest, row.ordinal],
-				)
+					(!began && nextCursor !== row.cursor) ||
+					(delta &&
+						sql.get(
+							"SELECT 1 FROM main.sync_page_observations WHERE scan_id=? AND page_ordinal>=? LIMIT 1",
+							[row.scanId, began ? 0 : row.ordinal],
+						)))
 			)
 				refuse();
 			const nextJobId = value.nextJobId === null ? null : id(value.nextJobId);
