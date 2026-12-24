@@ -36,6 +36,10 @@ const DELIVERED: ReadonlyMap<string, string> = new Map([
 		"adminchallenges",
 		delivered("identity/admin-challenge-migrations", "identity/admin-challenge-migrations"),
 	],
+	[
+		"pendingadmin",
+		delivered("identity/pending-admin/migrations", "identity/pending-admin/migrations"),
+	],
 	["rawcontent", delivered("sync/raw-migrations", "sync/raw-migrations")],
 	["chatcontent", delivered("sync/chat-migrations", "chat-migrations")],
 	["backup", delivered("recovery/backup-migrations", "recovery/backup-migrations")],

@@ -31,6 +31,10 @@ const config: UserConfig = defineConfig({
 			from: "src/identity/admin-challenge-migrations/*.sql",
 			to: "dist/identity/admin-challenge-migrations",
 		},
+		{
+			from: "src/identity/pending-admin/migrations/*.sql",
+			to: "dist/identity/pending-admin/migrations",
+		},
 		{ from: "src/sync/raw-migrations/*.sql", to: "dist/sync/raw-migrations" },
 		{ from: "src/sync/chat-migrations/*.sql", to: "dist/chat-migrations" },
 		{ from: "src/recovery/backup-migrations/*.sql", to: "dist/recovery/backup-migrations" },

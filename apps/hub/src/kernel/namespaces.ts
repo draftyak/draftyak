@@ -28,6 +28,7 @@ type HubNamespace =
 	| "verifier"
 	| "admin"
 	| "adminchallenges"
+	| "pendingadmin"
 	| "backup"
 	| "backupops"
 	| "backupchallenges"
@@ -50,6 +51,7 @@ export const HUB_NAMESPACES: Readonly<Record<HubNamespace, string>> = Object.fre
 	verifier: bundled("outbox/verifier-migrations"),
 	admin: bundled("identity/admin-migrations"),
 	adminchallenges: bundled("identity/admin-challenge-migrations"),
+	pendingadmin: bundled("identity/pending-admin/migrations"),
 	backup: bundled("recovery/backup-migrations"),
 	backupops: bundled("identity/backup-migrations"),
 	backupchallenges: bundled("identity/backup-challenge-migrations"),
@@ -79,6 +81,7 @@ const SCHEMAS = Object.freeze([
 	["verifier", "0001_approvals.sql"],
 	["admin", "0001_operations.sql"],
 	["adminchallenges", "0001_admin_challenges.sql"],
+	["pendingadmin", "0001_pending_operations.sql"],
 	["backup", "0001_backup_recovery.sql"],
 	["backupops", "0001_backup_operations.sql"],
 	["backupchallenges", "0001_backup_challenges.sql"],

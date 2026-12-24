@@ -21,6 +21,7 @@ const migrations = [
 	["verifier", ["0001_approvals"]],
 	["admin", ["0001_operations"]],
 	["adminchallenges", ["0001_admin_challenges"]],
+	["pendingadmin", ["0001_pending_operations"]],
 	["backup", ["0001_backup_recovery"]],
 	["backupops", ["0001_backup_operations"]],
 	["backupchallenges", ["0001_backup_challenges"]],
@@ -32,7 +33,7 @@ const businessTables = [
 	"credentials", "native_send_attempts", "native_gmail_send_receipts", "device_authority", "device_recovery", "devices", "accounts",
 	"plugin_generations", "plugin_versions", "plugin_registry_identities", "plugin_candidates",
 	"outbox", "approval_challenges", "pair_confirm_operations", "approvals",
-	"native_admin_operations", "native_admin_challenges", "native_backup_recovery",
+	"native_admin_operations", "native_admin_challenges", "pending_admin_operations", "native_backup_recovery",
 	"native_backup_operations", "native_backup_challenges",
 	"native_runtime_settings", "owner_settings", "scheduling_notices", "device_listener_binds", "device_listener_advertised",
 ].sort();
@@ -42,7 +43,7 @@ async function main() {
 	assert.equal(process.permission?.has("net"), false);
 	const [nativeBinding, mode, hub] = process.argv.slice(2);
 	assert.equal(typeof nativeBinding, "string");
-	assert.ok(["positive", "missing-audit", "missing-credentials", "missing-sealed-credentials", "invalid-credentials", "missing-revision-immutability", "missing-devices", "invalid-devices", "missing-gmail-receipts", "missing-accounts", "missing-pluginregistry", "missing-outbox", "missing-challenges", "missing-verifier", "missing-admin", "missing-adminchallenges", "missing-backup", "missing-backupops", "missing-backupchallenges", "missing-ownersettings"].includes(mode));
+	assert.ok(["positive", "missing-audit", "missing-credentials", "missing-sealed-credentials", "invalid-credentials", "missing-revision-immutability", "missing-devices", "invalid-devices", "missing-gmail-receipts", "missing-accounts", "missing-pluginregistry", "missing-outbox", "missing-challenges", "missing-verifier", "missing-admin", "missing-adminchallenges", "missing-pendingadmin", "missing-backup", "missing-backupops", "missing-backupchallenges", "missing-ownersettings"].includes(mode));
 	assert.equal(typeof hub, "string");
 	for (const denied of ["src/store/migrations/audit/0001_chain.sql", "dist/index.mjs"]) {
 		assert.throws(() => readFileSync(path.join(hub, denied)), { code: "ERR_ACCESS_DENIED" });
@@ -79,6 +80,7 @@ async function main() {
 				: mode === "missing-verifier" ? "outbox/verifier-migrations/0001_approvals.sql"
 				: mode === "missing-admin" ? "identity/admin-migrations/0001_operations.sql"
 				: mode === "missing-adminchallenges" ? "identity/admin-challenge-migrations/0001_admin_challenges.sql"
+				: mode === "missing-pendingadmin" ? "identity/pending-admin/migrations/0001_pending_operations.sql"
 				: mode === "missing-backup" ? "recovery/backup-migrations/0001_backup_recovery.sql"
 				: mode === "missing-backupops" ? "identity/backup-migrations/0001_backup_operations.sql"
 				: mode === "missing-backupchallenges" ? "identity/backup-challenge-migrations/0001_backup_challenges.sql"

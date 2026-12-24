@@ -87,6 +87,7 @@ import {
 } from "./challenges-support.ts";
 import { type DeviceGrant, DeviceRegistry } from "./devices.ts";
 import type { HubIdentity } from "./hub-key.ts";
+import { assertPendingAdminRecords, type PendingAdminRecords } from "./pending-admin/records.ts";
 import { type PinProof, PinService } from "./pin.ts";
 
 export { PAIR_CONFIRM_OPERATION_TTL_MS } from "./challenges-pair-confirm.ts";
@@ -288,6 +289,8 @@ export interface ChallengeServiceOptions {
 	readonly backup?: NativeBackupOperations;
 	/** Native composition data only. Absent retained SAS makes pairing review unavailable. */
 	readonly pairConfirmSas?: (candidateId: string) => string | undefined;
+	/** Genuine same-store records. When present, every operation challenge needs its requester's. */
+	readonly pending?: PendingAdminRecords;
 }
 export class ChallengeService {
 	readonly #store: HubStore;
@@ -298,6 +301,7 @@ export class ChallengeService {
 	readonly #send: SendApprovalVerifier;
 	readonly #admin: NativeAccountModeOperations | undefined;
 	readonly #backup: NativeBackupOperations | undefined;
+	readonly #pending: PendingAdminRecords | undefined;
 	readonly #clock: Clock;
 	readonly #hub: string;
 	readonly #open: Map<string, OpenChallenge>;
@@ -314,7 +318,7 @@ export class ChallengeService {
 		const settings = plainRecord(
 			options,
 			["identity", "send"],
-			["clock", "pairConfirmSas", "admin", "backup"],
+			["clock", "pairConfirmSas", "admin", "backup", "pending"],
 		) as unknown as ChallengeServiceOptions | undefined;
 		if (!settings) refuse("UNAVAILABLE");
 		guard(() => {
@@ -326,6 +330,7 @@ export class ChallengeService {
 			assertSendApprovalVerifier(settings.send, store);
 			if (settings.admin !== undefined) assertNativeAdminOperations(settings.admin, store);
 			if (settings.backup !== undefined) assertNativeBackupOperations(settings.backup, store);
+			if (settings.pending !== undefined) assertPendingAdminRecords(settings.pending, store);
 			discardPin.call(pins, Object.freeze(Object.create(null)));
 			read.call(store, (db: SqlReader) => verifyAudit.call(audit, db));
 		});
@@ -337,6 +342,7 @@ export class ChallengeService {
 		this.#send = settings.send;
 		this.#admin = settings.admin;
 		this.#backup = settings.backup;
+		this.#pending = settings.pending;
 		this.#clock = settings.clock ?? systemClock;
 		this.#hub = settings.identity.hid;
 		if (
@@ -677,6 +683,7 @@ export class ChallengeService {
 						`DELETE FROM ${this.#challengeTable(item)} WHERE id IN(SELECT id FROM ${this.#challengeTable(item)} WHERE consumed_at IS NULL AND burned_at IS NULL AND expires_at<? ORDER BY expires_at LIMIT 64)`,
 						[Math.max(0, now.wall - 86_400_000)],
 					);
+					if (item.kind !== "approval.send.v1") this.#pending?.bind(tx, item);
 					if (request.kind === "admin.v1") {
 						const finalGrant = requireKind.call(this.#authorizer, tx, peer, request.kind);
 						if (
@@ -882,6 +889,7 @@ export class ChallengeService {
 					).changes !== 1
 				)
 					refuse("CHALLENGE_INVALID");
+				if (kind !== "approval.send.v1") this.#pending?.consume(tx, held);
 				if (kind === "approval.send.v1") {
 					const current = this.#context(
 						requireKind.call(this.#authorizer, tx, peer, kind),

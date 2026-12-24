@@ -70,6 +70,10 @@ const assets = [
 		"identity/admin-challenge-migrations/0001_admin_challenges.sql",
 	],
 	[
+		"identity/pending-admin/migrations/0001_pending_operations.sql",
+		"identity/pending-admin/migrations/0001_pending_operations.sql",
+	],
+	[
 		"recovery/backup-migrations/0001_backup_recovery.sql",
 		"recovery/backup-migrations/0001_backup_recovery.sql",
 	],

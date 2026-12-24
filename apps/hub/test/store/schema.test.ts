@@ -29,6 +29,7 @@ const COMPONENT_SCHEMAS = [
 	["verifier", "0001_approvals", ["approvals"]],
 	["admin", "0001_operations", ["native_admin_operations"]],
 	["adminchallenges", "0001_admin_challenges", ["native_admin_challenges"]],
+	["pendingadmin", "0001_pending_operations", ["pending_admin_operations"]],
 	["backup", "0001_backup_recovery", ["native_backup_recovery"]],
 	["backupops", "0001_backup_operations", ["native_backup_operations"]],
 	["backupchallenges", "0001_backup_challenges", ["native_backup_challenges"]],

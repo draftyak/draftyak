@@ -88,6 +88,10 @@ const assets = [
 		"identity/admin-challenge-migrations/0001_admin_challenges.sql",
 	],
 	[
+		"identity/pending-admin/migrations/0001_pending_operations.sql",
+		"identity/pending-admin/migrations/0001_pending_operations.sql",
+	],
+	[
 		"recovery/backup-migrations/0001_backup_recovery.sql",
 		"recovery/backup-migrations/0001_backup_recovery.sql",
 	],
@@ -283,7 +287,7 @@ function compiled(mode: "healthy" | "missing-asset" | "invalid-sql" | "refused-s
 			path.join(import.meta.dirname, "fixtures/compiled-native-storage-core2.mjs"),
 			path.join(stage, "fixture.mjs"),
 		);
-		expect(assets).toHaveLength(27);
+		expect(assets).toHaveLength(28);
 		for (const [source, built] of assets) {
 			const file = path.join(hub, "dist", built);
 			const original = path.join(hub, "src", source);

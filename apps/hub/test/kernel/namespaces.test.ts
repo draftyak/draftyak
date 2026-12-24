@@ -44,6 +44,7 @@ const expectedFolders = [
 	["verifier", "outbox/verifier-migrations"],
 	["admin", "identity/admin-migrations"],
 	["adminchallenges", "identity/admin-challenge-migrations"],
+	["pendingadmin", "identity/pending-admin/migrations"],
 	["backup", "recovery/backup-migrations"],
 	["backupops", "identity/backup-migrations"],
 	["backupchallenges", "identity/backup-challenge-migrations"],
@@ -73,6 +74,7 @@ const requiredAssets = [
 	"outbox/verifier-migrations/0001_approvals.sql",
 	"identity/admin-migrations/0001_operations.sql",
 	"identity/admin-challenge-migrations/0001_admin_challenges.sql",
+	"identity/pending-admin/migrations/0001_pending_operations.sql",
 	"recovery/backup-migrations/0001_backup_recovery.sql",
 	"identity/backup-migrations/0001_backup_operations.sql",
 	"identity/backup-challenge-migrations/0001_backup_challenges.sql",
@@ -85,6 +87,7 @@ const approvalAssets = [
 	["verifier", "outbox/verifier-migrations/0001_approvals.sql"],
 	["admin", "identity/admin-migrations/0001_operations.sql"],
 	["adminchallenges", "identity/admin-challenge-migrations/0001_admin_challenges.sql"],
+	["pendingadmin", "identity/pending-admin/migrations/0001_pending_operations.sql"],
 	["backupops", "identity/backup-migrations/0001_backup_operations.sql"],
 	["backupchallenges", "identity/backup-challenge-migrations/0001_backup_challenges.sql"],
 ] as const;
@@ -108,7 +111,7 @@ function recorder(): { store: HubStore; calls: string[] } {
 	return { store, calls };
 }
 
-it("checks all twenty-seven required assets and migrates all nineteen namespaces exactly once", async () => {
+it("checks all twenty-eight required assets and migrates all twenty namespaces exactly once", async () => {
 	const { store, calls } = recorder();
 	await migrateHubSchemas(store);
 	expect(Object.keys(HUB_NAMESPACES)).toEqual(namespaces);
@@ -132,7 +135,7 @@ it("checks all twenty-seven required assets and migrates all nineteen namespaces
 	expect(access).toHaveBeenCalledWith(requiredBackupAsset, constants.R_OK);
 	expect(access).toHaveBeenCalledWith(requiredOwnerSettingsAsset, constants.R_OK);
 	expect(calls).toEqual(namespaces);
-	expect(new Set(calls).size).toBe(19);
+	expect(new Set(calls).size).toBe(20);
 });
 
 it("checks the same required assets before a store exists", () => {
