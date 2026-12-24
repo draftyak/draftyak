@@ -11,6 +11,8 @@ pub mod device_store;
 #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
 pub mod events_adapter;
 #[cfg(any(feature = "desktop", feature = "desktop-tests", test))]
+pub mod external;
+#[cfg(any(feature = "desktop", test))]
 pub mod forget;
 #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
 pub mod hub_api;
