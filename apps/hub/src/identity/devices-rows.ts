@@ -365,6 +365,26 @@ export function confirmDevice(
 	);
 }
 
+/** Only while the device holds exactly `from` and is confirmed in this epoch. */
+export function changeCapabilities(
+	store: HubStore,
+	tx: SqlTransaction,
+	values: {
+		readonly id: string;
+		readonly epoch: number;
+		readonly from: number;
+		readonly to: number;
+	},
+): void {
+	assertStoreTransaction(store, tx);
+	once(
+		tx.run(
+			"UPDATE main.devices SET capabilities=? WHERE id=? AND capabilities=? AND confirmed_epoch=? AND revoked_at IS NULL",
+			[values.to, values.id, values.from, values.epoch],
+		),
+	);
+}
+
 export function revokeDevice(store: HubStore, tx: SqlTransaction, id: string, at: number): void {
 	assertStoreTransaction(store, tx);
 	once(tx.run("UPDATE main.devices SET revoked_at=? WHERE id=? AND revoked_at IS NULL", [at, id]));

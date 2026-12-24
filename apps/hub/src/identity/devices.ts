@@ -1,13 +1,25 @@
 import { createHash, X509Certificate } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { types } from "node:util";
-import type { ConfirmationPreset, DeviceCapability } from "@draftyak/protocol/entities/device";
+import {
+	CONFIRMATION_PRESETS,
+	type ConfirmationPreset,
+	type DeviceCapability,
+} from "@draftyak/protocol/entities/device";
 import { DisplayName, type PairingRole } from "@draftyak/protocol/pairing";
 import { Sha256Hex } from "@draftyak/protocol/scalars";
 import { exportSpki } from "@draftyak/protocol/sign";
 import { SigningKey } from "@draftyak/protocol/statements/common";
 import { AuditChain } from "../audit/chain.ts";
-import { decideCapability, peerOf, plainRecord } from "../authz/decide.ts";
+import {
+	CAPABILITY_BITS,
+	capabilitiesOf,
+	decideCapability,
+	effectiveCapabilities,
+	maskOf,
+	peerOf,
+	plainRecord,
+} from "../authz/decide.ts";
 import { AuthzError } from "../authz/errors.ts";
 import { revokePinScope } from "../authz/scopes.ts";
 import { type Clock, systemClock } from "../kernel/clock.ts";
@@ -36,6 +48,7 @@ import {
 import { takeCandidate, type VerifiedCandidate } from "./devices-pairing.ts";
 import {
 	advanceEpoch,
+	changeCapabilities,
 	deviceConflict,
 	insertCandidate,
 	isLastApprover,
@@ -133,6 +146,17 @@ export interface ApproverConfirmation {
 	readonly statement: Uint8Array;
 	/** 86-character base64url. */
 	readonly signature: string;
+}
+/** A change of what a confirmed device may do, as an admin of another device decided it. */
+export interface CapabilityChange {
+	readonly device: string;
+	/** The whole set the device held when it was decided. */
+	readonly from: readonly DeviceCapability[];
+	/** The whole set it holds from then on: more than before, or less. */
+	readonly to: readonly DeviceCapability[];
+	readonly admin: string;
+	/** The approved operation behind a change that gives rights. */
+	readonly operation?: string;
 }
 export type RevocationActor =
 	| { readonly kind: "device"; readonly id: string; readonly proof: PinProof }
@@ -254,6 +278,8 @@ let hasRegistryBrand: (value: object) => boolean;
 export class DeviceRegistry {
 	#locked = false;
 	readonly #context: RegistryContext;
+	/** Only operations opened while the hub runs compare these, so they needn't outlive it. */
+	readonly #changes = new Map<string, number>();
 	constructor(
 		store: HubStore,
 		audit: AuditChain,
@@ -408,6 +434,69 @@ export class DeviceRegistry {
 	/** Always the cli preset: the CLI never creates an approver. */
 	confirmFromCli(tx: SqlTransaction, candidate: string, proof: PinProof): DeviceGrant {
 		return confirmFromCli(this.#context, tx, candidate, proof);
+	}
+	/**
+	 * Gives or takes rights of a confirmed device. Only a comparison of the codes gives the right to
+	 * approve, so this never does. No device changes its own rights, so an admin always remains.
+	 */
+	changeCapabilities(tx: SqlTransaction, raw: CapabilityChange): void {
+		const context = this.#context;
+		guard(() => {
+			checkTransaction(context, tx);
+			const change = plainRecord(raw, ["device", "from", "to", "admin"], ["operation"]);
+			if (!change) return refuse("CANDIDATE_INVALID");
+			const { operation } = change;
+			const from = maskOf(change.from as CapabilityChange["from"]);
+			const to = maskOf(change.to as CapabilityChange["to"]);
+			const given = to & ~from;
+			const taken = from & ~to;
+			if (to === 0 || (given === 0) === (taken === 0)) return refuse("CANDIDATE_INVALID");
+			if (operation !== undefined && !isUlid(operation)) return refuse("CANDIDATE_INVALID");
+			const { authority, facts } = deviceFacts(tx, change.device);
+			if (!facts) return refuse("DEVICE_UNKNOWN");
+			const held = maskOf(effectiveCapabilities(facts));
+			if (held === 0) return refuse(facts.revoked ? "DEVICE_REVOKED" : "DEVICE_PENDING");
+			const admin = deviceFacts(tx, change.admin).facts;
+			const refusal = decideCapability(peerOf(admin, authority), "admin");
+			if (refusal || !admin) return refuse(refusal ?? "UNAVAILABLE");
+			if (admin.deviceId === facts.deviceId) return refuse("PRINCIPAL_REFUSED");
+			const { approve, admin: administer } = CAPABILITY_BITS;
+			const ceiling = facts.confirmedPreset
+				? maskOf(CONFIRMATION_PRESETS[facts.confirmedPreset])
+				: 0;
+			if (
+				(to & ~ceiling) !== 0 ||
+				(given & approve) !== 0 ||
+				((to & administer) !== 0 && (to & approve) === 0)
+			)
+				return refuse("PRESET_REFUSED");
+			if (given !== 0 && (to & ~maskOf(effectiveCapabilities(admin))) !== 0)
+				return refuse("CAPABILITY_MISSING");
+			if (held !== from) return refuse("STATEMENT_STALE");
+			if ((taken & approve) !== 0 && isLastApprover(tx, facts)) return refuse("LAST_APPROVER");
+			changeCapabilities(context.store, tx, {
+				id: facts.deviceId,
+				epoch: authority.epoch,
+				from,
+				to,
+			});
+			this.#changes.set(facts.deviceId, this.capabilityChanges(facts.deviceId) + 1);
+			const names = capabilitiesOf(given || taken).join("_");
+			appendEvent(
+				context,
+				tx,
+				now(context),
+				`device.capabilities_${given ? "added" : "removed"}.${names}`,
+				{ kind: "device", id: admin.deviceId },
+				operation === undefined
+					? { device: facts.deviceId }
+					: { device: facts.deviceId, operation },
+			);
+		});
+	}
+	/** Grows with every change of the device's rights, so that one put back still shows. */
+	capabilityChanges(deviceId: string): number {
+		return this.#changes.get(deviceId) ?? 0;
 	}
 	/** False when the target was already revoked; nothing is written then. */
 	revoke(tx: SqlTransaction, target: string, actor: RevocationActor): boolean {
