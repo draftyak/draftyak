@@ -19,7 +19,6 @@ import {
 	holdsAny,
 	keyValue,
 	provider,
-	secrets,
 	slack,
 	slackApp,
 	slackValue,
@@ -45,8 +44,7 @@ describe("credential revocation for a restore", () => {
 		const references = live.map(([owner, value]) => f.create(owner, value));
 		// An exchange that ended without a known result keeps its sealed value in a refreshing row.
 		const unfinished = gmail(),
-			kept = token();
-		const refreshing = f.create(unfinished, kept);
+			refreshing = f.create(unfinished, token());
 		await expect(
 			f.vault.withCredential(
 				refreshing,
@@ -69,6 +67,8 @@ describe("credential revocation for a restore", () => {
 			return { reference, row: f.row(reference) };
 		});
 		const before = f.actions().length;
+		const sealed = [...references, refreshing].map((each) => f.row(each)?.value as Uint8Array);
+		for (const value of sealed) expect(holdsAny(f.store, f.filename, [value])).toBe(true);
 
 		expect(revokeAll(f)).toBe(5);
 
@@ -91,8 +91,7 @@ describe("credential revocation for a restore", () => {
 		for (const [index, [owner]] of live.entries())
 			expect(() => f.vault.describe(references[index] as string, owner)).toThrow(CredentialError);
 		f.store.checkpoint();
-		const values = [...live.map(([, value]) => value), kept];
-		expect(holdsAny(f.store, f.filename, values.flatMap(secrets))).toBe(false);
+		expect(holdsAny(f.store, f.filename, sealed)).toBe(false);
 		expect(revokeAll(f)).toBe(0);
 		expect(f.actions()).toHaveLength(before + 5);
 	});

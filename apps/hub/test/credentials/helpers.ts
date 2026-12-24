@@ -278,9 +278,12 @@ export interface StoredRow {
 	readonly value: Uint8Array | null;
 }
 /** True when any column of any table, or the database, -wal or -shm file, holds a needle. */
-export function holdsAny(store: HubStore, filename: string, needles: readonly string[]): boolean {
-	const found = (bytes: Buffer): boolean =>
-		needles.some((needle) => bytes.includes(Buffer.from(needle)));
+export function holdsAny(
+	store: HubStore,
+	filename: string,
+	needles: readonly (string | Uint8Array)[],
+): boolean {
+	const found = (bytes: Buffer): boolean => needles.some((needle) => bytes.includes(needle));
 	for (const suffix of ["", "-wal", "-shm"])
 		if (existsSync(filename + suffix) && found(readFileSync(filename + suffix))) return true;
 	return store.read((db) => {
