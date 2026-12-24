@@ -861,6 +861,36 @@ describe("virtual conversation presentation", () => {
 		expect(document.activeElement).toBe(screen.getByRole("region", { name: "Inbox" }));
 	});
 
+	it("leaves the rows on screen in place when others come, move or go above them", () => {
+		const row = (value: number, lastMessageAt = value) =>
+			email({ id: id(value), subject: text(`Conversation ${value}`), lastMessageAt });
+		const list = (...items: ReturnType<typeof row>[]) =>
+			view({ data: { status: "ready", items }, selectedConversationId: null });
+		const { container, rerender } = render(list(row(5), row(4), row(3), row(2), row(1)));
+		const viewport = container.querySelector<HTMLDivElement>(".inbox-panel__viewport");
+		if (viewport === null) throw new Error("DYTEST missing scroll viewport");
+
+		// At the top new mail comes into view.
+		rerender(list(row(6), row(5), row(4), row(3), row(2), row(1)));
+		expect(viewport.scrollTop).toBe(0);
+
+		// Rows 4 and 3 are on screen now.
+		fireEvent.scroll(viewport, { target: { scrollTop: 2 * 320 + 100 } });
+		rerender(list(row(8), row(7), row(6), row(5), row(4), row(3), row(2), row(1)));
+		expect(viewport.scrollTop).toBe(4 * 320 + 100);
+		// Row 1 moves from below to the top.
+		rerender(list(row(1, 9), row(8), row(7), row(6), row(5), row(4), row(3), row(2)));
+		expect(viewport.scrollTop).toBe(5 * 320 + 100);
+		// The first row on screen moves to the top itself, so the next one is what stays.
+		rerender(list(row(4, 10), row(1, 9), row(8), row(7), row(6), row(5), row(3), row(2)));
+		expect(viewport.scrollTop).toBe(5 * 320 + 100);
+		rerender(list(row(8), row(5), row(3), row(2)));
+		expect(viewport.scrollTop).toBe(320 + 100);
+		// Nothing on screen is known anymore.
+		rerender(list(row(20), row(19), row(18)));
+		expect(viewport.scrollTop).toBe(320 + 100);
+	});
+
 	it("keeps a larger canonical collection available without truncation or an invented row cap", async () => {
 		const { container } = render(
 			view({ data: { status: "ready", items: manyConversations(1500) } }),

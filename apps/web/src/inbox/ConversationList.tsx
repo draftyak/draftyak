@@ -98,6 +98,27 @@ export function ConversationList({
 		},
 	});
 	const virtualItems = virtualizer.getVirtualItems();
+	const lastRows = useRef(rows);
+
+	// The rows on screen stay where they are when others come, move or go above them.
+	useLayoutEffect(() => {
+		const before = lastRows.current;
+		lastRows.current = rows;
+		const element = viewport.current;
+		if (element === null || element.scrollTop === 0 || before === undefined || rows === undefined)
+			return;
+		const first = Math.floor(element.scrollTop / ROW_HEIGHT);
+		const last = Math.floor((element.scrollTop + element.clientHeight - 1) / ROW_HEIGHT);
+		for (let index = first; index <= last; index++) {
+			const row = before[index];
+			const next = rows.findIndex(
+				({ id, lastMessageAt }) => id === row?.id && lastMessageAt === row.lastMessageAt,
+			);
+			if (next < 0) continue;
+			if (next !== index) element.scrollTop += (next - index) * ROW_HEIGHT;
+			return;
+		}
+	}, [rows]);
 
 	useLayoutEffect(() => {
 		if (focusTarget !== null) {

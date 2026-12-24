@@ -317,6 +317,40 @@ describe("conversation view", () => {
 		expect(screen.queryByRole("alert")).toBeNull();
 	});
 
+	it("says that a conversation is gone and leaves only the way back", () => {
+		const intents = { back: vi.fn(), retry: vi.fn(), selectMessage: vi.fn() };
+		render(view({ messages: { status: "missing" }, messagesHeader: "DYTEST controls", intents }));
+		expect(screen.getByRole("alert").textContent).toBe("This conversation is no longer available.");
+		expect(screen.queryByText("DYTEST body presentation")).toBeNull();
+		expect(screen.queryByText("DYTEST controls")).toBeNull();
+		fireEvent.click(screen.getByRole("button"));
+		expect(intents.back).toHaveBeenCalledExactlyOnceWith();
+		expect(intents.retry).not.toHaveBeenCalled();
+	});
+
+	it("shows the added controls above the messages, also when there are none", () => {
+		const messagesHeader = createElement("button", { type: "button" }, "DYTEST older messages");
+		const result = render(view({ messagesHeader }));
+		const position = (element: HTMLElement) =>
+			screen
+				.getByRole("button", { name: "DYTEST older messages" })
+				.compareDocumentPosition(element);
+		expect(position(screen.getByRole("list", { name: "Messages" }))).toBe(
+			Node.DOCUMENT_POSITION_FOLLOWING,
+		);
+		const empty = { selectedMessageId: null, bodyPresentation: null } as const;
+		result.rerender(view({ ...empty, messagesHeader, messages: { status: "ready", items: [] } }));
+		expect(position(screen.getByText("No messages"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+		result.rerender(
+			view({
+				messagesHeader,
+				messages: { status: "ready", items: [email({ accountId: id(21) })] },
+			}),
+		);
+		expect(screen.getByRole("alert").textContent).toBe("Conversation unavailable");
+		expect(screen.queryByRole("button", { name: "DYTEST older messages" })).toBeNull();
+	});
+
 	it("shows body pending/unavailable without using email snippet as content", () => {
 		const result = render(view({ bodyPresentation: { messageId: id(30), status: "pending" } }));
 		expect(screen.getByRole("status").textContent).toBe("Loading message body");
