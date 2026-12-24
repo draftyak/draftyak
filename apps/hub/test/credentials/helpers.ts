@@ -3,8 +3,13 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync 
 import os from "node:os";
 import path from "node:path";
 import { canonicalize } from "@draftyak/protocol/jcs";
+import type { AiProfile } from "@draftyak/protocol/manifest/ai-http";
 import { expect } from "vitest";
 import { AuditChain } from "../../src/audit/chain.ts";
+import {
+	type CredentialKindRegistration,
+	CredentialKindRegistry,
+} from "../../src/credentials/registry.ts";
 import {
 	type CredentialActor,
 	type CredentialBinding,
@@ -74,6 +79,66 @@ export const slackValue = (expiresAt: number | null = null): CredentialValue => 
 	expiresAt,
 });
 export const appValue = (): CredentialValue => ({ kind: "slack-app-token", accessToken: canary() });
+/** A provider binding of a kind only a registration makes usable. */
+export const example = (ownerId: string = newId(), kind = "example-kind"): CredentialBinding => ({
+	ownerKind: "provider",
+	ownerId,
+	kind,
+});
+export interface ExampleValue {
+	readonly secret: string;
+	readonly dueAt: number | null;
+}
+/** A value of the example registration; it travels through the vault typed as CredentialValue. */
+export const exampleValue = (dueAt: number | null = null): CredentialValue =>
+	({ secret: canary(), dueAt }) as unknown as CredentialValue;
+export interface ExampleKind {
+	readonly registration: CredentialKindRegistration;
+	/** parse calls so far; set refuse to make parse throw. */
+	readonly state: { parsed: number; refuse: boolean };
+}
+/**
+ * Values are { secret, dueAt }: parse takes exactly those keys and returns a frozen copy, and
+ * refreshDueAt returns dueAt.
+ */
+export function exampleKind(profiles: readonly AiProfile[] = ["responses-api-v1"]): ExampleKind {
+	const state = { parsed: 0, refuse: false };
+	const registration: CredentialKindRegistration = {
+		ownerKind: "provider",
+		profiles: [...profiles],
+		parse(value) {
+			state.parsed++;
+			if (
+				state.refuse ||
+				!value ||
+				typeof value !== "object" ||
+				Reflect.ownKeys(value).length !== 2 ||
+				!Object.hasOwn(value, "secret") ||
+				!Object.hasOwn(value, "dueAt")
+			)
+				throw new Error("DYTEST refused value");
+			const { secret, dueAt } = value as ExampleValue;
+			if (typeof secret !== "string" || (dueAt !== null && typeof dueAt !== "number"))
+				throw new Error("DYTEST refused value");
+			return Object.freeze({ secret, dueAt });
+		},
+		refreshDueAt: (value) => (value as ExampleValue).dueAt,
+		token: async () => {
+			throw new Error("DYTEST unused");
+		},
+	};
+	return { registration, state };
+}
+/** A holder with the example registration under kind, and its parse state. */
+export function exampleKinds(
+	kind = "example-kind",
+	profiles: readonly AiProfile[] = ["responses-api-v1"],
+): { readonly kinds: CredentialKindRegistry; readonly state: ExampleKind["state"] } {
+	const kinds = new CredentialKindRegistry(),
+		{ registration, state } = exampleKind(profiles);
+	kinds.registerCredentialKind(kind, registration);
+	return { kinds, state };
+}
 /** Every secret string a value holds. */
 export const secrets = (value: CredentialValue): string[] =>
 	value.kind === "provider-key"
@@ -247,7 +312,12 @@ export interface VaultFixture {
 	readonly audit: AuditChain;
 	readonly store: HubStore;
 	readonly vault: CredentialVault;
-	open(on?: HubStore, clock?: TimerClock): CredentialVault;
+	/** credentialKinds defaults to the fixture's holder; null opens a facade without one. */
+	open(
+		on?: HubStore,
+		clock?: TimerClock,
+		credentialKinds?: CredentialKindRegistry | null,
+	): CredentialVault;
 	create(owner: CredentialBinding, value: CredentialValue, actor?: CredentialActor): string;
 	reopen(): HubStore;
 	row(reference: string, on?: HubStore): StoredRow | undefined;
@@ -256,7 +326,11 @@ export interface VaultFixture {
 }
 /** With legacy, the credentials namespace starts with 0001 only, in a folder the test extends. */
 export async function vaultFixture(
-	options: { readonly clock?: TimerClock; readonly legacy?: boolean } = {},
+	options: {
+		readonly clock?: TimerClock;
+		readonly legacy?: boolean;
+		readonly credentialKinds?: CredentialKindRegistry;
+	} = {},
 ): Promise<VaultFixture> {
 	const dir = mkdtempSync(path.join(os.tmpdir(), "draftyak-credentials-"));
 	const filename = path.join(dir, "hub.db"),
@@ -289,8 +363,12 @@ export async function vaultFixture(
 	tracked.push(entry);
 	await store.migrate("audit");
 	await store.migrate("credentials");
-	const open = (on: HubStore = store, clock = options.clock): CredentialVault => {
-		const vault = new CredentialVault(on, audit, key, clock);
+	const open = (
+		on: HubStore = store,
+		clock = options.clock,
+		credentialKinds: CredentialKindRegistry | null | undefined = options.credentialKinds,
+	): CredentialVault => {
+		const vault = new CredentialVault(on, audit, key, clock, credentialKinds ?? undefined);
 		entry.vaults.push(vault);
 		return vault;
 	};

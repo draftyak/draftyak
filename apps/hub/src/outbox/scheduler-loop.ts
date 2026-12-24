@@ -39,7 +39,7 @@ export interface SchedulerStatus {
 	readonly lastTickWall: number | null;
 }
 
-type Method = (...args: unknown[]) => unknown;
+export type Method = (...args: unknown[]) => unknown;
 type Episode = "reading" | "result" | "store" | "wait";
 
 // Reasons that arrive before a tick runs merge into the strongest one.
@@ -58,12 +58,12 @@ const EARLY_SLACK_MS = 2;
 const stronger = (a: TickReason, b: TickReason | undefined): TickReason =>
 	b !== undefined && PRIORITY[b] > PRIORITY[a] ? b : a;
 
-function callable(value: unknown): value is Method {
+export function callable(value: unknown): value is Method {
 	return typeof value === "function" && !types.isProxy(value);
 }
 
 // A data-property method of a non-proxy object or its prototypes, pinned at construction.
-function method(target: unknown, name: string): Method {
+export function method(target: unknown, name: string): Method {
 	let current = target;
 	for (let depth = 0; depth < 16; depth++) {
 		if (

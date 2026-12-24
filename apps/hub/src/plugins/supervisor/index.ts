@@ -28,6 +28,7 @@ export type {
 	ProgressUpdate,
 	SupervisedRun,
 } from "./channel.ts";
+export type { InstanceOptions } from "./configuration.ts";
 export { PluginHostRefusal, PluginSupervisorError, type SupervisorErrorCode } from "./errors.ts";
 export type {
 	ActivationEpoch,

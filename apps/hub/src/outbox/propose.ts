@@ -39,9 +39,15 @@ import {
 	type SqlTransaction,
 } from "../store/store.ts";
 import { ProposalError, refuseProposal as refused } from "./propose-errors.ts";
-import { consumeVerifiedSendApproval } from "./verifier.ts";
+import { sendEnding } from "./settle.ts";
+import { readSendAttemptInTransaction } from "./ticket-storage.ts";
+import { consumeVerifiedSendApproval, spendSealedApprovals } from "./verifier.ts";
+import { ApprovalRows } from "./verifier-rows.ts";
 import type {
 	SendApplyResult,
+	SendClaim,
+	SendClaimFacts,
+	SendClaimInput,
 	SendTargetRecord,
 	StoredSendApproval,
 	VerifiedSendApproval,
@@ -86,6 +92,8 @@ export interface NativeProposalFacts {
 		readonly references: readonly string[];
 	};
 	readonly chat?: Extract<CurrentSendSnapshotV1, { kind: "chat" }>["chat"];
+	/** The newest inbound message of the conversation, in whole microseconds, or null without one. */
+	readonly inboundWatermark: number | null;
 }
 /** Native composition supplies data, never rights or a substitute target/approval proof. */
 export interface NativeProposalProviders {
@@ -108,6 +116,13 @@ export interface NativeProposalRecord extends Omit<SendTargetRecord, "targetVers
 	readonly lockId: string;
 	readonly notBefore: number | null;
 	readonly deliverBy: number | null;
+	/** The newest inbound message when the item was proposed. With null, every inbound one is new. */
+	readonly inboundWatermark: number | null;
+	/** What the item was approved with. The claim spends these approvals and no others. */
+	readonly sealedApprovals?: {
+		readonly targetVersion: number;
+		readonly approvalIds: readonly string[];
+	};
 	readonly createdAt: number;
 	readonly updatedAt: number;
 }
@@ -125,6 +140,17 @@ interface Row {
 interface Loaded {
 	readonly record: NativeProposalRecord;
 	readonly version: number;
+	/** The text as it is stored, which an older record can't be written back to. */
+	readonly payload: string;
+}
+/** What the scheduler can read. Nothing here writes, and none of it outlives the read. */
+export interface NativeOutboxView {
+	/** Finds candidates only: what it returns isn't authenticated. */
+	readonly db: SqlReader;
+	/** The owner's account, unless it is being disconnected. It may not be allowed to send now. */
+	account(accountId: string): AccountRecord | undefined;
+	/** The authenticated item, if it still waits for its send under today's owner, hub and epoch. */
+	item(outboxId: string): Loaded | undefined;
 }
 const live = new Set<OutboxState>(["APPROVED", "SCHEDULED", "SENDING", "RETRY_WAIT", "UNKNOWN"]);
 const terminal = new Set<OutboxState>([
@@ -136,10 +162,49 @@ const terminal = new Set<OutboxState>([
 	"SUPERSEDED",
 	"EXPIRED",
 ]);
+/** Why an open item may be stopped from outside. Every other reason has a path of its own. */
+export const NATIVE_OUTBOX_VOID_REASONS = [
+	"new_reply",
+	"channel_changed",
+	"approver_revoked",
+	"credential_lost",
+	"plugin_quarantined",
+	"policy",
+] as const;
+Object.freeze(NATIVE_OUTBOX_VOID_REASONS);
+export type NativeOutboxVoidReason = (typeof NATIVE_OUTBOX_VOID_REASONS)[number];
+interface Move {
+	readonly from: readonly OutboxState[];
+	readonly state: OutboxState;
+	readonly reasons: readonly (StateReason | null)[];
+}
+/**
+ * Where a stored item can go, from which states and with which reason. No attempt leaves UNKNOWN yet;
+ * once one can, `outbox.sent` and `outbox.failed` may start there too.
+ */
+const moves = {
+	"outbox.superseded": { from: ["PENDING_APPROVAL"], state: "SUPERSEDED", reasons: [null] },
+	"outbox.missed": {
+		from: ["APPROVED", "SCHEDULED", "SENDING"],
+		state: "NEEDS_REAPPROVAL",
+		reasons: ["missed"],
+	},
+	"outbox.voided": {
+		from: ["PENDING_APPROVAL", "APPROVED", "SCHEDULED", "RETRY_WAIT"],
+		state: "NEEDS_REAPPROVAL",
+		reasons: NATIVE_OUTBOX_VOID_REASONS,
+	},
+	"outbox.claimed": { from: ["APPROVED", "SCHEDULED"], state: "SENDING", reasons: [null] },
+	"outbox.sent": { from: ["SENDING"], state: "SENT", reasons: [null] },
+	"outbox.failed": { from: ["SENDING"], state: "FAILED", reasons: [null] },
+	"outbox.refused": { from: ["SENDING"], state: "NEEDS_REAPPROVAL", reasons: ["policy"] },
+	"outbox.unknown": { from: ["SENDING"], state: "UNKNOWN", reasons: [null] },
+} as const satisfies Record<string, Move>;
 const owners = new WeakMap<object, HubStore>();
 const apply = Reflect.apply;
 const accountGet = NativeAccounts.prototype.getInTransaction;
 const storeRead = HubStore.prototype.read;
+const storeWrite = HubStore.prototype.write;
 const assertMasterKey = HubStore.prototype.assertMasterKey;
 const derive = MasterKey.prototype.derive;
 const revision = Object.freeze({
@@ -147,10 +212,12 @@ const revision = Object.freeze({
 	currentInTransaction: NativeDraftRevisions.prototype.currentInTransaction,
 	appendInTransaction: NativeDraftRevisions.prototype.appendInTransaction,
 	auditOutboxInTransaction: NativeDraftRevisions.prototype.auditOutboxInTransaction,
+	settleConsumedInTransaction: NativeDraftRevisions.prototype.settleConsumedInTransaction,
 });
 const freeze = Object.freeze({
 	freezeInTransaction: NativeDraftFreeze.prototype.freezeInTransaction,
 	proofInTransaction: NativeDraftFreeze.prototype.proofInTransaction,
+	consumeInTransaction: NativeDraftFreeze.prototype.consumeInTransaction,
 	releaseInTransaction: NativeDraftFreeze.prototype.releaseInTransaction,
 });
 const authorizer = Object.freeze({
@@ -165,12 +232,15 @@ const registry = Object.freeze({
 });
 const auditVerify = AuditChain.prototype.verify;
 const auditVerifyScope = AuditChain.prototype.verifyScope;
+const auditVerifySegment = AuditChain.prototype.verifySegment;
 const auditAppend = AuditChain.prototype.append;
 const workAssertTransaction = WorkDatabase.prototype.assertTransaction;
 const workWrite = WorkDatabase.prototype.write;
+const workJoin = WorkDatabase.prototype.join;
 const workSql = WorkDatabase.prototype.sql;
 const workAbort = WorkDatabase.prototype.abort;
 const appendEvent = EventLog.prototype.append;
+const endApprovals = ApprovalRows.prototype.end;
 const ROW = `SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))=26 THEN id ELSE NULL END AS id,
  CASE WHEN typeof(user_id)='text' AND length(CAST(user_id AS BLOB))=26 THEN user_id ELSE NULL END AS user_id,
  CASE WHEN typeof(account_id)='text' AND length(CAST(account_id AS BLOB))=26 THEN account_id ELSE NULL END AS account_id,
@@ -205,7 +275,7 @@ const recordKeys = [
 	"createdAt",
 	"updatedAt",
 ] as const;
-function users(raw: unknown, empty = false): readonly string[] {
+function distinctIds(raw: unknown, empty = false): readonly string[] {
 	const values = captureDraftData(raw);
 	if (!Array.isArray(values) || values.length < (empty ? 0 : 1) || values.length > 16) refused();
 	const result = values.map(id).sort();
@@ -213,7 +283,11 @@ function users(raw: unknown, empty = false): readonly string[] {
 	return Object.freeze(result);
 }
 function record(raw: unknown): NativeProposalRecord {
-	const v = fields(raw, recordKeys),
+	const {
+			sealedApprovals,
+			inboundWatermark = null,
+			...v
+		} = fields(raw, recordKeys, ["sealedApprovals", "inboundWatermark"]),
 		snapshot = CurrentSendSnapshotV1.parse(v.snapshot),
 		bound = captureDraftBinding(v.binding as DraftBinding),
 		state = OutboxState.parse(v.state),
@@ -222,11 +296,15 @@ function record(raw: unknown): NativeProposalRecord {
 		outboxId = id(v.id),
 		createdAt = integer(v.createdAt),
 		updatedAt = integer(v.updatedAt),
-		requiredUsers = users(v.requiredUsers),
+		requiredUsers = distinctIds(v.requiredUsers),
 		lockId = id(v.lockId),
 		notBefore = v.notBefore === null ? null : integer(v.notBefore),
 		deliverBy = v.deliverBy === null ? null : integer(v.deliverBy),
-		stateReason = v.stateReason === null ? null : StateReason.parse(v.stateReason);
+		stateReason = v.stateReason === null ? null : StateReason.parse(v.stateReason),
+		sealed =
+			sealedApprovals === undefined
+				? undefined
+				: fields(sealedApprovals, ["targetVersion", "approvalIds"]);
 	if (
 		snapshot.outbox !== outboxId ||
 		snapshot.account !== id(v.accountId) ||
@@ -244,11 +322,19 @@ function record(raw: unknown): NativeProposalRecord {
 		integer(v.expiresAt) <= createdAt ||
 		(state === "NEEDS_REAPPROVAL") !== (stateReason !== null) ||
 		(live.has(state) && (deliverBy === null || notBefore === null)) ||
-		(state === "PENDING_APPROVAL" && (deliverBy !== null || notBefore !== null))
+		(state === "PENDING_APPROVAL" && (deliverBy !== null || notBefore !== null)) ||
+		(state === "PENDING_APPROVAL" && sealed !== undefined) ||
+		(bound.conversationId === null && inboundWatermark !== null)
 	)
 		refused();
 	return immutableDraftData({
 		...v,
+		...(sealed && {
+			sealedApprovals: {
+				targetVersion: integer(sealed.targetVersion, 1),
+				approvalIds: distinctIds(sealed.approvalIds),
+			},
+		}),
 		id: outboxId,
 		userId,
 		accountId: snapshot.account,
@@ -270,6 +356,7 @@ function record(raw: unknown): NativeProposalRecord {
 		lockId,
 		notBefore,
 		deliverBy,
+		inboundWatermark: inboundWatermark === null ? null : integer(inboundWatermark),
 		createdAt,
 		updatedAt,
 	}) as NativeProposalRecord;
@@ -294,6 +381,41 @@ function projection(value: NativeProposalRecord, targetVersion: number): SendTar
 		targetVersion,
 	});
 }
+const longest = <T extends string>(names: readonly T[]): T =>
+	names.reduce((found, name) => (name.length > found.length ? name : found));
+/** The bytes of an item's review in the longest state and with the longest reason it can ever get. */
+function longestReview(value: NativeProposalRecord): number {
+	return Buffer.byteLength(
+		canonicalize(
+			SendReview.parse({
+				id: value.id,
+				snapshot: value.snapshot,
+				contentHash: value.contentHash,
+				flags: value.flags,
+				flagsHash: value.flagsHash,
+				state: longest(OutboxState.options),
+				stateReason: longest(StateReason.options),
+				requiredUsers: value.requiredUsers,
+				expiresAt: value.expiresAt,
+			}),
+		),
+	);
+}
+/** What a claim says about the item it moved on. */
+function claimFacts(
+	value: NativeProposalRecord,
+	targetVersion: number,
+	accountGeneration: number,
+): SendClaimFacts {
+	if (value.notBefore === null || value.deliverBy === null) refused();
+	return Object.freeze({
+		item: projection(value, targetVersion),
+		accountGeneration,
+		claimedAt: value.updatedAt,
+		notBefore: value.notBefore,
+		deliverBy: value.deliverBy,
+	});
+}
 /** Counts current users, never devices; the owner and every required user must be present. */
 export function tallyApprovals(
 	input: {
@@ -307,8 +429,8 @@ export function tallyApprovals(
 		captured = captureDraftData(voterUserIds);
 	if (!Array.isArray(captured)) refused();
 	const owner = id(value.userId),
-		required = users(value.requiredUsers),
-		voters = users([...new Set(captured.map(id))], true);
+		required = distinctIds(value.requiredUsers),
+		voters = distinctIds([...new Set(captured.map(id))], true);
 	if (!required.includes(owner)) refused("POLICY_DENIED");
 	return (
 		voters.includes(owner) &&
@@ -357,6 +479,13 @@ export class NativeOutboxProposals {
 	readonly #database: WorkDatabase;
 	readonly #events: EventLog;
 	readonly #accounts: NativeAccounts;
+	/** All that the target can do to approvals: end them. It never reads, adds or spends one here. */
+	readonly #endApprovals: (
+		tx: SqlTransaction,
+		outboxId: string,
+		at: number,
+		reason: StateReason,
+	) => void;
 	readonly #owner: object;
 	readonly #settings: Required<NativeOutboxSettings>;
 	readonly #providers: NativeProposalProviders;
@@ -407,7 +536,10 @@ export class NativeOutboxProposals {
 					1,
 					16,
 				),
-				requiredUsers: users(config.requiredUsers === undefined ? [] : config.requiredUsers, true),
+				requiredUsers: distinctIds(
+					config.requiredUsers === undefined ? [] : config.requiredUsers,
+					true,
+				),
 				proposalTtlMs: integer(
 					config.proposalTtlMs === undefined ? NATIVE_OUTBOX_DEFAULT_TTL_MS : config.proposalTtlMs,
 					1,
@@ -445,6 +577,8 @@ export class NativeOutboxProposals {
 		this.#database = new WorkDatabase(store);
 		this.#events = new EventLog(this.#database, () => this.#now());
 		this.#accounts = new NativeAccounts(this.#database, this.#events, audit, () => this.#now());
+		const approvals = new ApprovalRows(store, audit, masterKey);
+		this.#endApprovals = (...ending) => endApprovals.apply(approvals, ending);
 		owners.set(this, store);
 	}
 	assertActive(): void {
@@ -486,34 +620,41 @@ export class NativeOutboxProposals {
 			!timingSafeEqual(Buffer.from(mac, "hex"), Buffer.from(this.#mac(signed), "hex"))
 		)
 			refused();
-		const value = record(JSON.parse(row.payload));
+		const raw = JSON.parse(row.payload),
+			value = record(raw),
+			// Items from before the watermark was stored have no such field. They read as null.
+			{ inboundWatermark: _, ...older } = value;
 		if (
-			canonicalize(value) !== row.payload ||
+			canonicalize(Object.hasOwn(raw, "inboundWatermark") ? value : older) !== row.payload ||
 			value.id !== row.id ||
 			value.userId !== row.user_id ||
 			value.accountId !== row.account_id ||
 			value.draftId !== row.draft_id ||
 			value.state !== row.state ||
-			value.snapshot.schedule.kind !== row.schedule_kind
+			value.snapshot.schedule.kind !== row.schedule_kind ||
+			(value.sealedApprovals && value.sealedApprovals.targetVersion >= row.audit_seq)
 		)
 			refused();
 		const latest = tx.get<{ seq: number }>(
-			"SELECT seq FROM main.audit_events WHERE refs=? AND action IN ('outbox.proposed','outbox.superseded','outbox.approved','outbox.missed','outbox.restored','outbox.expired') ORDER BY seq DESC LIMIT 1",
+			"SELECT seq FROM main.audit_events WHERE refs=? AND action IN ('outbox.proposed','outbox.superseded','outbox.approved','outbox.missed','outbox.restored','outbox.expired','outbox.claimed','outbox.voided','outbox.sent','outbox.failed','outbox.refused','outbox.unknown') ORDER BY seq DESC LIMIT 1",
 			[canonicalize({ outbox: value.id })],
 		);
 		if (latest?.seq !== row.audit_seq) refused();
-		return { record: value, version: integer(row.audit_seq, 1) };
+		return { record: value, version: integer(row.audit_seq, 1), payload: row.payload };
 	}
 	#restoreReader(tx: SqlTransaction): void {
 		this.#active();
 		apply(workAssertTransaction, this.#database, [tx]);
 		if (readStamp(tx)?.owner !== this.#owner) refused();
-		apply(auditVerify, this.#audit, [tx]);
+		// Only an expiry on a running hub has a scope here, and that write has read the log already.
+		apply(this.#scopes.has(tx) ? auditVerifyScope : auditVerify, this.#audit, [tx]);
 	}
 	#restoreOne(tx: SqlTransaction, loaded: Loaded, expiredAt?: number): void {
 		this.#restoreReader(tx);
 		const before = loaded.record;
 		const expiring = expiredAt !== undefined;
+		// The original hub may have sent it after the backup was made, so its draft stays locked.
+		const sending = before.state === "SENDING";
 		if (expiredAt !== undefined) {
 			if (
 				before.state !== "PENDING_APPROVAL" ||
@@ -521,7 +662,7 @@ export class NativeOutboxProposals {
 				expiredAt < before.expiresAt
 			)
 				refused();
-		} else if (before.state !== "APPROVED" && before.state !== "SCHEDULED") {
+		} else if (before.state !== "APPROVED" && before.state !== "SCHEDULED" && !sending) {
 			refused();
 		}
 		const current = apply(revision.currentInTransaction, this.#revisions, [tx, before.binding]);
@@ -534,11 +675,11 @@ export class NativeOutboxProposals {
 			refused();
 		const at = Math.max(expiredAt ?? this.#now(), before.updatedAt);
 		this.#restoreReader(tx);
-		apply(freeze.releaseInTransaction, this.#freeze, [tx, before.binding, before.id]);
+		if (!sending) apply(freeze.releaseInTransaction, this.#freeze, [tx, before.binding, before.id]);
 		const value = record({
 			...before,
-			state: expiring ? "EXPIRED" : "NEEDS_REAPPROVAL",
-			stateReason: expiring ? null : "restored",
+			state: expiring ? "EXPIRED" : sending ? "UNKNOWN" : "NEEDS_REAPPROVAL",
+			stateReason: expiring || sending ? null : "restored",
 			updatedAt: at,
 		});
 		apply(auditAppend, this.#audit, [
@@ -546,7 +687,7 @@ export class NativeOutboxProposals {
 			{
 				id: newId(at),
 				at,
-				action: expiring ? "outbox.expired" : "outbox.restored",
+				action: expiring ? "outbox.expired" : sending ? "outbox.unknown" : "outbox.restored",
 				actor: { kind: "hub", id: null },
 				refs: { outbox: value.id },
 			},
@@ -571,7 +712,7 @@ export class NativeOutboxProposals {
 			draft_id: before.draftId,
 			state: before.state,
 			schedule_kind: before.snapshot.schedule.kind,
-			payload: canonicalize(before),
+			payload: loaded.payload,
 			audit_seq: loaded.version,
 		};
 		this.#restoreReader(tx);
@@ -602,7 +743,7 @@ export class NativeOutboxProposals {
 			!saved ||
 			saved.version !== signed.audit_seq ||
 			canonicalize(saved.record) !== signed.payload ||
-			finalCurrent.lockId !== null ||
+			finalCurrent.lockId !== (sending ? before.lockId : null) ||
 			finalCurrent.revision.rev !== before.rev ||
 			finalCurrent.flagsHash !== before.flagsHash ||
 			finalCurrent.revision.contentSha256 !== before.revisionContentHash
@@ -626,7 +767,7 @@ export class NativeOutboxProposals {
 					const outboxId = id(row.id);
 					if (outboxId <= after) refused();
 					const loaded = this.#authenticatedLoad(tx, outboxId) ?? refused();
-					if (loaded.record.state === "APPROVED" || loaded.record.state === "SCHEDULED") {
+					if (["APPROVED", "SCHEDULED", "SENDING"].includes(loaded.record.state)) {
 						this.#restoreOne(tx, loaded);
 						changed = integer(changed + 1, 1);
 					}
@@ -693,54 +834,95 @@ export class NativeOutboxProposals {
 		return this.#reading(db, () => {
 			const loaded = this.#load(db, outboxId);
 			if (!loaded) return undefined;
-			const tx = this.#reader(db),
-				item = loaded.record,
-				current = revision.currentInTransaction.call(this.#revisions, tx, item.binding),
-				authority = registry.state.call(this.#registry, tx);
-			if (
-				authority.ownerUserId !== item.userId ||
-				authority.epoch !== item.snapshot.epoch ||
-				item.snapshot.hub !== this.#identity.hid ||
-				current.revision.rev !== item.rev ||
-				current.flagsHash !== item.flagsHash ||
-				current.revision.contentSha256 !== item.revisionContentHash ||
-				current.lockId !== item.lockId
-			)
-				refused();
-			this.#nativeData(tx, item.userId, item.binding, current, item.snapshot, item.dataClass);
-			freeze.proofInTransaction.call(this.#freeze, tx, item.binding, item.id);
-			const after = this.#load(tx, item.id),
-				authorityAfter = registry.state.call(this.#registry, tx);
-			if (
-				!after ||
-				after.version !== loaded.version ||
-				canonicalize(after.record) !== canonicalize(item) ||
-				authorityAfter.ownerUserId !== item.userId ||
-				authorityAfter.epoch !== item.snapshot.epoch
-			)
-				refused();
-			this.#account(tx, item.userId, item.binding, item.snapshot);
-			return projection(item, loaded.version);
+			this.#assertCurrentItem(this.#reader(db), loaded);
+			return projection(loaded.record, loaded.version);
 		});
+	}
+	/** An unchanged item's version, and the watermark that the hub's own data gives it now. */
+	current(
+		db: SqlReader,
+		outboxId: string,
+	): { readonly version: number; readonly inboundWatermark: number | null } | undefined {
+		return this.#reading(db, () => {
+			const loaded = this.#load(db, outboxId);
+			if (!loaded) return undefined;
+			const inboundWatermark = this.#assertCurrentItem(this.#reader(db), loaded);
+			return { version: loaded.version, inboundWatermark };
+		});
+	}
+	#frozenRevision(tx: SqlTransaction, item: NativeProposalRecord): NativeRevision {
+		const current = revision.currentInTransaction.call(this.#revisions, tx, item.binding),
+			authority = registry.state.call(this.#registry, tx);
+		if (
+			authority.ownerUserId !== item.userId ||
+			authority.epoch !== item.snapshot.epoch ||
+			item.snapshot.hub !== this.#identity.hid ||
+			current.revision.rev !== item.rev ||
+			current.flagsHash !== item.flagsHash ||
+			current.revision.contentSha256 !== item.revisionContentHash ||
+			current.lockId !== item.lockId
+		)
+			refused();
+		return current;
+	}
+	/** Refuses unless the item is still what was proposed. Returns today's watermark. */
+	#assertCurrentItem(tx: SqlTransaction, loaded: Loaded): number | null {
+		const item = loaded.record,
+			current = this.#frozenRevision(tx, item),
+			inboundWatermark = this.#nativeData(
+				tx,
+				item.userId,
+				item.binding,
+				current,
+				item.snapshot,
+				item.dataClass,
+			);
+		freeze.proofInTransaction.call(this.#freeze, tx, item.binding, item.id);
+		const after = this.#load(tx, item.id),
+			authorityAfter = registry.state.call(this.#registry, tx);
+		if (
+			!after ||
+			after.version !== loaded.version ||
+			canonicalize(after.record) !== canonicalize(item) ||
+			authorityAfter.ownerUserId !== item.userId ||
+			authorityAfter.epoch !== item.snapshot.epoch
+		)
+			refused();
+		this.#account(tx, item.userId, item.binding, item.snapshot);
+		return inboundWatermark;
 	}
 	write<T>(work: (tx: SqlTransaction, scope: WorkScope) => T): T {
 		this.#active();
 		if (typeof work !== "function" || types.isProxy(work) || types.isAsyncFunction(work)) refused();
-		return workWrite.call(this.#database, (scope: WorkScope) => {
-			const tx = workSql.call(this.#database, scope);
-			this.#scopes.set(tx, scope);
-			this.#currentScope = scope;
-			try {
-				this.#reader(tx);
-				return work(tx, scope);
-			} catch (error) {
-				workAbort.call(this.#database, scope);
-				throw error instanceof ProposalError ? error : new ProposalError();
-			} finally {
-				this.#scopes.delete(tx);
-				this.#currentScope = undefined;
-			}
-		}) as T;
+		return workWrite.call(this.#database, (scope: WorkScope) => this.#within(scope, work)) as T;
+	}
+	/** Works in a write that another module of this store opened. A refusal undoes all of that write. */
+	join<T>(tx: SqlTransaction, work: (tx: SqlTransaction, scope: WorkScope) => T): T {
+		this.#active();
+		if (typeof work !== "function" || types.isProxy(work) || types.isAsyncFunction(work)) refused();
+		if (this.#currentScope) refused();
+		try {
+			return workJoin.call(this.#database, tx, (scope: WorkScope) =>
+				this.#within(scope, work),
+			) as T;
+		} catch (error) {
+			throw error instanceof ProposalError ? error : new ProposalError();
+		}
+	}
+	#within<T>(scope: WorkScope, work: (tx: SqlTransaction, scope: WorkScope) => T): T {
+		const tx = workSql.call(this.#database, scope);
+		this.#scopes.set(tx, scope);
+		this.#currentScope = scope;
+		try {
+			this.#reader(tx);
+			return work(tx, scope);
+		} catch (error) {
+			workAbort.call(this.#database, scope);
+			throw error instanceof ProposalError ? error : new ProposalError();
+		} finally {
+			this.#scopes.delete(tx);
+			this.#currentScope = undefined;
+		}
 	}
 	assertScope(tx: SqlTransaction, scope: WorkScope): void {
 		this.#mutate(scope, (actualTx) => {
@@ -787,20 +969,22 @@ export class NativeOutboxProposals {
 	#save(
 		scope: WorkScope,
 		raw: NativeProposalRecord,
-		action: "outbox.proposed" | "outbox.superseded" | "outbox.approved" | "outbox.missed",
+		action: "outbox.proposed" | "outbox.approved" | keyof typeof moves,
 		insert = false,
 		expected?: Loaded,
 	): Loaded {
 		const tx = workSql.call(this.#database, scope),
 			value = record(raw),
-			payload = canonicalize(value);
-		if (action === "outbox.missed") {
+			payload = canonicalize(value),
+			move: Move | undefined =
+				action === "outbox.proposed" || action === "outbox.approved" ? undefined : moves[action];
+		if (move) {
 			if (
 				insert ||
 				!expected ||
-				!["APPROVED", "SCHEDULED"].includes(expected.record.state) ||
-				value.state !== "NEEDS_REAPPROVAL" ||
-				value.stateReason !== "missed" ||
+				!move.from.includes(expected.record.state) ||
+				value.state !== move.state ||
+				!move.reasons.includes(value.stateReason) ||
 				value.updatedAt < expected.record.updatedAt ||
 				canonicalize({
 					...value,
@@ -811,24 +995,8 @@ export class NativeOutboxProposals {
 			)
 				refused();
 		} else if (expected !== undefined) refused();
-		if (
-			Buffer.byteLength(payload) > 2097152 ||
-			Buffer.byteLength(
-				canonicalize(
-					SendReview.parse({
-						id: value.id,
-						snapshot: value.snapshot,
-						contentHash: value.contentHash,
-						flags: value.flags,
-						flagsHash: value.flagsHash,
-						state: value.state,
-						stateReason: value.stateReason,
-						requiredUsers: value.requiredUsers,
-						expiresAt: value.expiresAt,
-					}),
-				),
-			) > 1048576
-		)
+		// Only a new item is measured: a stored one can always be stopped and settled.
+		if (Buffer.byteLength(payload) > 2097152 || (insert && longestReview(value) > 1048576))
 			refused();
 		const audit_seq = revision.auditOutboxInTransaction.call(
 				this.#revisions,
@@ -852,7 +1020,7 @@ export class NativeOutboxProposals {
 				"INSERT INTO main.outbox(id,user_id,account_id,draft_id,state,schedule_kind,payload,audit_seq,mac) VALUES(?,?,?,?,?,?,?,?,?)",
 				Object.values({ ...signed, mac }),
 			);
-		else if (action === "outbox.missed") {
+		else if (move) {
 			if (!expected) refused();
 			const before = expected.record;
 			const prior = {
@@ -862,7 +1030,7 @@ export class NativeOutboxProposals {
 				draft_id: before.draftId,
 				state: before.state,
 				schedule_kind: before.snapshot.schedule.kind,
-				payload: canonicalize(before),
+				payload: expected.payload,
 				audit_seq: expected.version,
 			};
 			if (
@@ -886,7 +1054,7 @@ export class NativeOutboxProposals {
 			kind: "outbox.changed",
 			ids: [value.id],
 		});
-		return { record: value, version: audit_seq };
+		return { record: value, version: audit_seq, payload };
 	}
 	draftLocked(db: SqlReader, draftId: string): boolean {
 		return this.#reading(db, () => {
@@ -900,6 +1068,48 @@ export class NativeOutboxProposals {
 				if (!live.has(this.#load(tx, row.id)?.record.state ?? "FAILED")) refused();
 			return rows.length === 1;
 		});
+	}
+	/**
+	 * The scheduler reads this way again and again, so it checks the audit log only from the oldest
+	 * item it read to the end, and only if asked to. The claim checks all of it again.
+	 */
+	view<T>(work: (view: NativeOutboxView) => T, checkLog: boolean): T {
+		try {
+			this.#active();
+			return storeWrite.call(this.#store, (tx: SqlTransaction) => {
+				const { ownerUserId, epoch } = registry.state.call(this.#registry, tx);
+				let oldest = Number.POSITIVE_INFINITY;
+				const result = work(
+					Object.freeze({
+						db: Object.freeze({ get: tx.get, all: tx.all }),
+						account: (accountId: string): AccountRecord | undefined => {
+							const found: AccountRecord | undefined = apply(accountGet, this.#accounts, [
+								tx,
+								ownerUserId,
+								accountId,
+							]);
+							return found?.account.status === "disconnecting" ? undefined : found;
+						},
+						item: (outboxId: string): Loaded | undefined => {
+							const loaded = this.#authenticatedLoad(tx, outboxId);
+							if (!loaded) return undefined;
+							oldest = Math.min(oldest, loaded.version);
+							const { state, userId, snapshot } = loaded.record;
+							return (state === "APPROVED" || state === "SCHEDULED") &&
+								userId === ownerUserId &&
+								snapshot.hub === this.#identity.hid &&
+								snapshot.epoch === epoch
+								? loaded
+								: undefined;
+						},
+					}),
+				);
+				if (checkLog && Number.isFinite(oldest)) auditVerifySegment.call(this.#audit, tx, oldest);
+				return result;
+			}) as T;
+		} catch (error) {
+			throw error instanceof ProposalError ? error : new ProposalError();
+		}
 	}
 	scheduledCount(db: SqlReader, accountId: string, excludeOutboxId: string): number {
 		return this.#reading(db, () => {
@@ -915,6 +1125,52 @@ export class NativeOutboxProposals {
 			return rows.length;
 		});
 	}
+	/** Ends an item that may no longer go out, with its unused approvals and its draft lock. */
+	#end(
+		scope: WorkScope,
+		loaded: Loaded,
+		action: "outbox.superseded" | "outbox.missed" | "outbox.voided",
+		reason: StateReason,
+		now: number,
+	): void {
+		const tx = workSql.call(this.#database, scope),
+			item = loaded.record,
+			at = Math.max(now, item.updatedAt);
+		this.#endApprovals(tx, item.id, at, reason);
+		// The claim has used up the lock of a waiting retry, so the draft returns as after a failed send.
+		if (item.state === "RETRY_WAIT")
+			revision.settleConsumedInTransaction.call(this.#revisions, tx, {
+				...item.binding,
+				expectedRev: item.rev,
+				lockId: item.lockId,
+				outboxId: item.id,
+				outcome: "returned",
+			});
+		else freeze.releaseInTransaction.call(this.#freeze, tx, item.binding, item.id);
+		this.#save(
+			scope,
+			{
+				...item,
+				state: moves[action].state,
+				stateReason: action === "outbox.superseded" ? null : reason,
+				updatedAt: at,
+			},
+			action,
+			false,
+			loaded,
+		);
+	}
+	/** Stops one open item in the caller's write. One that is under way or finished stays as it is. */
+	voidItem(tx: SqlTransaction, scope: WorkScope, outboxId: string, reason: StateReason): boolean {
+		return this.#mutate(scope, (actualTx) => {
+			if (actualTx !== tx) refused();
+			const loaded = this.#load(tx, outboxId) ?? refused(),
+				open: readonly OutboxState[] = moves["outbox.voided"].from;
+			if (!open.includes(loaded.record.state)) return false;
+			this.#end(scope, loaded, "outbox.voided", reason, this.#now());
+			return true;
+		});
+	}
 	#supersede(scope: WorkScope, draftId: string): void {
 		const tx = workSql.call(this.#database, scope),
 			rows = tx.all<{ id: string }>(
@@ -923,13 +1179,9 @@ export class NativeOutboxProposals {
 			);
 		if (rows.length > 100) refused();
 		for (const row of rows) {
-			const old = this.#load(tx, row.id)?.record ?? refused();
-			freeze.releaseInTransaction.call(this.#freeze, tx, old.binding, old.id);
-			this.#save(
-				scope,
-				{ ...old, state: "SUPERSEDED", updatedAt: Math.max(this.#now(), old.updatedAt) },
-				"outbox.superseded",
-			);
+			const old = this.#load(tx, row.id) ?? refused();
+			// No void reason says "replaced". One open proposal for each draft is the hub's own policy.
+			this.#end(scope, old, "outbox.superseded", "policy", this.#now());
 		}
 	}
 	#account(
@@ -937,7 +1189,7 @@ export class NativeOutboxProposals {
 		ownerUserId: string,
 		bound: DraftBinding,
 		snapshot: CurrentSendSnapshotV1,
-	): void {
+	): AccountRecord {
 		const record: AccountRecord | undefined = apply(accountGet, this.#accounts, [
 			tx,
 			ownerUserId,
@@ -945,6 +1197,7 @@ export class NativeOutboxProposals {
 		]);
 		const account = record?.account;
 		if (
+			!record ||
 			!account ||
 			account.id !== bound.accountId ||
 			account.userId !== ownerUserId ||
@@ -960,7 +1213,56 @@ export class NativeOutboxProposals {
 			(account.channel !== "email" || account.address !== snapshot.email.from)
 		)
 			refused("POLICY_DENIED");
+		return record;
 	}
+	/** Whether an item asks for at least the approvals that the hub's settings ask for today. */
+	#meetsRule(item: Pick<NativeProposalRecord, "requiredApprovals" | "requiredUsers">): boolean {
+		return (
+			item.requiredApprovals >= this.#settings.requiredApprovals &&
+			this.#settings.requiredUsers.every((user) => item.requiredUsers.includes(user))
+		);
+	}
+	/** Refuses unless every approval still counts today. Returns whether they are enough. */
+	#approved(
+		tx: SqlTransaction,
+		item: NativeProposalRecord,
+		stored: readonly StoredSendApproval[],
+		at: number,
+	): boolean {
+		const voters = new Set<string>();
+		if (stored.length < 1 || stored.length > 16) refused();
+		for (const accepted of stored) {
+			const grant = authorizer.requireDevice.call(
+					this.#authorizer,
+					tx,
+					accepted.deviceId,
+					"approve",
+				),
+				window = sendWindow(item.snapshot, accepted.iat);
+			if (
+				grant.userId !== accepted.userId ||
+				grant.ownerUserId !== item.userId ||
+				grant.epoch !== item.snapshot.epoch ||
+				voters.has(grant.userId) ||
+				accepted.approvedAt > at ||
+				accepted.iat > accepted.approvedAt ||
+				accepted.deliverBy !== window.deliverBy ||
+				accepted.notBefore !== (window.notBefore ?? null)
+			)
+				refused();
+			authorizer.assertCurrentGrant.call(this.#authorizer, tx, grant);
+			voters.add(grant.userId);
+		}
+		return tallyApprovals(
+			{
+				userId: item.userId,
+				requiredApprovals: item.requiredApprovals,
+				requiredUsers: item.requiredUsers,
+			},
+			[...voters],
+		);
+	}
+	/** Refuses unless the native facts still say what the snapshot says. Returns today's watermark. */
 	#nativeData(
 		tx: SqlTransaction,
 		ownerUserId: string,
@@ -968,13 +1270,13 @@ export class NativeOutboxProposals {
 		current: NativeRevision,
 		snapshot: CurrentSendSnapshotV1,
 		dataClass: string,
-	): void {
+	): number | null {
 		this.#account(tx, ownerUserId, bound, snapshot);
 		const rawFacts = this.#providers.facts(tx, bound, current);
 		if (rawFacts === undefined) refused("NATIVE_FACTS_UNAVAILABLE");
-		const facts = fields(
+		const { inboundWatermark, ...facts } = fields(
 			captureDraftData(rawFacts),
-			["accountId", "conversationId", "dataClass", "footer", "kind"],
+			["accountId", "conversationId", "dataClass", "footer", "inboundWatermark", "kind"],
 			["email", "chat"],
 		);
 		const expected =
@@ -1011,6 +1313,7 @@ export class NativeOutboxProposals {
 		if (flagsHash(Flags.parse(captureDraftData(recomputed))) !== current.flagsHash)
 			refused("PROPOSAL_STALE");
 		this.#account(tx, ownerUserId, bound, snapshot);
+		return inboundWatermark === null ? null : integer(inboundWatermark);
 	}
 	propose(peer: NativeDevicePeer, input: NativeProposalInput): SendTargetRecord {
 		return this.write((_tx, scope) => this.proposeInTransaction(scope, peer, input));
@@ -1042,7 +1345,7 @@ export class NativeOutboxProposals {
 				snapshot = CurrentSendSnapshotV1.parse(raw.snapshot),
 				current = revision.currentInTransaction.call(this.#revisions, tx, bound),
 				at = this.#now(),
-				requiredUsers = users(raw.requiredUsers),
+				requiredUsers = distinctIds(raw.requiredUsers),
 				expectedRev = integer(raw.expectedRev, 1),
 				dataClass = DataClass.parse(raw.dataClass),
 				undo = integer(raw.undoWindowMs, 0, 30_000);
@@ -1060,7 +1363,14 @@ export class NativeOutboxProposals {
 			)
 				refused();
 			if (this.draftLocked(tx, bound.draftId)) refused("DRAFT_LOCKED");
-			this.#nativeData(tx, grant.ownerUserId, bound, current, snapshot, dataClass);
+			const inboundWatermark = this.#nativeData(
+				tx,
+				grant.ownerUserId,
+				bound,
+				current,
+				snapshot,
+				dataClass,
+			);
 			const latestGrant = authorizer.requirePeerDevice.call(this.#authorizer, tx, peer, "draft");
 			if (
 				latestGrant.userId !== grant.userId ||
@@ -1071,8 +1381,10 @@ export class NativeOutboxProposals {
 			authorizer.assertCurrentGrant.call(this.#authorizer, tx, latestGrant);
 			if (
 				undo < this.#settings.undoWindowMs ||
-				integer(raw.requiredApprovals, 1, 16) < this.#settings.requiredApprovals ||
-				this.#settings.requiredUsers.some((user) => !requiredUsers.includes(user))
+				!this.#meetsRule({
+					requiredApprovals: integer(raw.requiredApprovals, 1, 16),
+					requiredUsers,
+				})
 			)
 				refused("POLICY_DENIED");
 			const expiresAt = Math.min(
@@ -1134,6 +1446,7 @@ export class NativeOutboxProposals {
 					lockId: locked.lockId,
 					notBefore: null,
 					deliverBy: null,
+					inboundWatermark,
 					createdAt: at,
 					updatedAt: at,
 				},
@@ -1186,6 +1499,8 @@ export class NativeOutboxProposals {
 				item.state !== "PENDING_APPROVAL" ||
 				approval.approvedAt >= item.expiresAt ||
 				approval.approvedAt > at ||
+				// An approval can't be older than what it approves.
+				at < item.updatedAt ||
 				approval.hub !== this.#identity.hid ||
 				approval.epoch !== authority.epoch ||
 				item.snapshot.hub !== approval.hub ||
@@ -1193,6 +1508,7 @@ export class NativeOutboxProposals {
 				approval.contentHash !== item.contentHash ||
 				approval.flagsHash !== item.flagsHash ||
 				authority.ownerUserId !== item.userId ||
+				!this.#meetsRule(item) ||
 				this.draftLocked(tx, item.draftId)
 			)
 				refused();
@@ -1225,51 +1541,23 @@ export class NativeOutboxProposals {
 			)
 				refused();
 			freeze.proofInTransaction.call(this.#freeze, tx, item.binding, item.id);
-			const freshUndoEnd = integer(freshAt + item.undoWindowMs);
-			const voters = new Set<string>();
-			let found = false;
-			if (stored.length < 1 || stored.length > 16) refused();
-			for (const accepted of stored) {
-				const grant = authorizer.requireDevice.call(
-						this.#authorizer,
-						tx,
-						accepted.deviceId,
-						"approve",
-					),
-					window = sendWindow(item.snapshot, accepted.iat);
-				if (
-					grant.userId !== accepted.userId ||
-					grant.ownerUserId !== item.userId ||
-					grant.epoch !== approval.epoch ||
-					voters.has(grant.userId) ||
-					accepted.approvedAt > freshAt ||
-					accepted.iat > accepted.approvedAt ||
-					accepted.deliverBy !== window.deliverBy ||
-					accepted.notBefore !== (window.notBefore ?? null) ||
-					accepted.deliverBy < freshUndoEnd ||
-					(accepted.notBefore !== null && accepted.notBefore < freshUndoEnd)
-				)
-					refused();
-				authorizer.assertCurrentGrant.call(this.#authorizer, tx, grant);
-				voters.add(grant.userId);
-				if (
-					accepted.approvalId === approval.approvalId &&
-					accepted.userId === approval.userId &&
-					accepted.deviceId === approval.deviceId
-				)
-					found = true;
-			}
-			if (!found) refused();
+			const freshUndoEnd = integer(freshAt + item.undoWindowMs),
+				enough = this.#approved(tx, item, stored, freshAt);
 			if (
-				!tallyApprovals(
-					{
-						userId: item.userId,
-						requiredApprovals: item.requiredApprovals,
-						requiredUsers: item.requiredUsers,
-					},
-					[...voters],
+				!stored.some(
+					(accepted) =>
+						accepted.approvalId === approval.approvalId &&
+						accepted.userId === approval.userId &&
+						accepted.deviceId === approval.deviceId,
+				) ||
+				stored.some(
+					(accepted) =>
+						accepted.deliverBy < freshUndoEnd ||
+						(accepted.notBefore !== null && accepted.notBefore < freshUndoEnd),
 				)
-			) {
+			)
+				refused();
+			if (!enough) {
 				this.#account(tx, item.userId, item.binding, item.snapshot);
 				return "pending";
 			}
@@ -1285,7 +1573,11 @@ export class NativeOutboxProposals {
 					...item,
 					state: item.snapshot.schedule.kind === "at" ? "SCHEDULED" : "APPROVED",
 					...window,
-					updatedAt: Math.max(freshAt, item.updatedAt),
+					sealedApprovals: {
+						targetVersion: loaded.version,
+						approvalIds: stored.map(({ approvalId }) => approvalId),
+					},
+					updatedAt: freshAt,
 				},
 				"outbox.approved",
 			);
@@ -1293,34 +1585,167 @@ export class NativeOutboxProposals {
 			return item.snapshot.schedule.kind === "at" ? "scheduled" : "approved";
 		});
 	}
+	/** Spends a due item's sealed approvals and its draft lock, and moves it on to SENDING. */
+	claim(scope: WorkScope, claim: SendClaim, input: SendClaimInput): SendClaimFacts {
+		return this.#mutate(scope, (tx) => {
+			const loaded = this.#load(tx, input.outboxId) ?? refused(),
+				item = loaded.record,
+				{ sealedApprovals, notBefore, deliverBy } = item;
+			if (
+				loaded.version !== input.version ||
+				(item.state !== "APPROVED" && item.state !== "SCHEDULED") ||
+				!sealedApprovals ||
+				notBefore === null ||
+				deliverBy === null
+			)
+				refused();
+			this.#assertCurrentItem(tx, loaded);
+			if (!this.#meetsRule(item)) refused();
+			const at = this.#now(),
+				claimedAt = Math.max(at, item.updatedAt);
+			if (at < notBefore || at > deliverBy) refused();
+			spendSealedApprovals(
+				claim,
+				tx,
+				scope,
+				this,
+				{
+					...sealedApprovals,
+					outboxId: item.id,
+					accountId: item.accountId,
+					dataClass: item.dataClass,
+					contentHash: item.contentHash,
+					flagsHash: item.flagsHash,
+					epoch: item.snapshot.epoch,
+				},
+				claimedAt,
+			);
+			const frozen = freeze.consumeInTransaction.call(
+				this.#freeze,
+				tx,
+				freeze.proofInTransaction.call(this.#freeze, tx, item.binding, item.id),
+			);
+			if (
+				frozen.snapshotHash !== item.contentHash ||
+				frozen.revisionContentHash !== item.revisionContentHash ||
+				frozen.flagsHash !== item.flagsHash
+			)
+				refused();
+			const saved = this.#save(
+				scope,
+				{ ...item, state: "SENDING", updatedAt: claimedAt },
+				"outbox.claimed",
+				false,
+				loaded,
+			);
+			return claimFacts(saved.record, saved.version, input.accountGeneration);
+		});
+	}
+	/**
+	 * Checks a claim's item, approvals, account and draft against the stored state again. The draft
+	 * lock's own row was checked when it was consumed. Here the draft only has to name it still.
+	 */
+	assertClaimed(
+		scope: WorkScope,
+		facts: SendClaimFacts,
+		spent: readonly StoredSendApproval[],
+	): void {
+		this.#mutate(scope, (tx) => {
+			const { record: item, version } = this.#load(tx, facts.item.id) ?? refused(),
+				{ generation } = this.#account(tx, item.userId, item.binding, item.snapshot);
+			if (canonicalize(claimFacts(item, version, generation)) !== canonicalize(facts)) refused();
+			this.#frozenRevision(tx, item);
+			if (
+				!this.#approved(tx, item, spent, facts.claimedAt) ||
+				spent.some(
+					(accepted) =>
+						facts.deliverBy > accepted.deliverBy ||
+						facts.notBefore < (accepted.notBefore ?? accepted.approvedAt + item.undoWindowMs),
+				)
+			)
+				refused();
+		});
+	}
+	/** Ends a claimed item the way its own stored attempt ended. The caller only names the item. */
+	settle(
+		tx: SqlTransaction,
+		scope: WorkScope,
+		outboxId: string,
+		afterRestart: boolean,
+	): { readonly item: NativeProposalRecord; readonly changed: boolean } {
+		return this.#mutate(scope, (actualTx) => {
+			if (actualTx !== tx) refused();
+			const loaded = this.#load(tx, outboxId) ?? refused(),
+				item = loaded.record,
+				ending = sendEnding(readSendAttemptInTransaction(this.#store, tx, item), afterRestart);
+			if (!ending) {
+				if (item.state !== "SENDING") refused();
+				return { item, changed: false };
+			}
+			const {
+				state,
+				reasons: [stateReason],
+			} = moves[ending.action];
+			if (item.state === state && item.stateReason === stateReason) return { item, changed: false };
+			if (ending.draft)
+				revision.settleConsumedInTransaction.call(this.#revisions, tx, {
+					...item.binding,
+					expectedRev: item.rev,
+					lockId: item.lockId,
+					outboxId: item.id,
+					outcome: ending.draft,
+				});
+			else if (
+				revision.currentInTransaction.call(this.#revisions, tx, item.binding).lockId !== item.lockId
+			)
+				refused();
+			const saved = this.#save(
+				scope,
+				{ ...item, state, stateReason, updatedAt: Math.max(this.#now(), item.updatedAt) },
+				ending.action,
+				false,
+				loaded,
+			);
+			return { item: saved.record, changed: true };
+		});
+	}
 	/** Restriction only: the original receiver supplies clock, authentication and transaction. */
 	expireMissed(outboxId: string): boolean {
+		return this.#sweep(outboxId, (tx, scope, loaded) => {
+			const item = loaded.record;
+			if (item.state !== "APPROVED" && item.state !== "SCHEDULED") return false;
+			if (item.notBefore === null || item.deliverBy === null) refused();
+			const at = this.#now();
+			this.#reader(tx);
+			if (at <= item.deliverBy) return false;
+			this.#end(scope, loaded, "outbox.missed", "missed", at);
+			return true;
+		});
+	}
+	/** The same for a proposal that didn't get its approvals in time, on the path of a restore. */
+	expirePending(outboxId: string): boolean {
+		return this.#sweep(outboxId, (tx, _scope, loaded) => {
+			const item = loaded.record;
+			if (item.state !== "PENDING_APPROVAL") return false;
+			const at = this.#now();
+			this.#reader(tx);
+			if (at < item.expiresAt) return false;
+			this.#endApprovals(tx, item.id, at, "missed");
+			this.#restoreOne(tx, loaded, at);
+			return true;
+		});
+	}
+	#sweep(
+		outboxId: string,
+		work: (tx: SqlTransaction, scope: WorkScope, loaded: Loaded) => boolean,
+	): boolean {
 		try {
 			this.#active();
 			return original.write.call(this, (tx: SqlTransaction, scope: WorkScope) =>
 				this.#mutate(scope, (actualTx) => {
 					if (actualTx !== tx) refused();
 					const loaded = this.#load(tx, id(outboxId));
-					if (!loaded || !["APPROVED", "SCHEDULED"].includes(loaded.record.state)) return false;
-					const item = loaded.record;
-					if (item.notBefore === null || item.deliverBy === null) refused();
-					const at = this.#now();
-					this.#reader(tx);
-					if (at <= item.deliverBy) return false;
-					freeze.releaseInTransaction.call(this.#freeze, tx, item.binding, item.id);
-					this.#save(
-						scope,
-						{
-							...item,
-							state: "NEEDS_REAPPROVAL",
-							stateReason: "missed",
-							updatedAt: Math.max(at, item.updatedAt),
-						},
-						"outbox.missed",
-						false,
-						loaded,
-					);
-					return true;
+					return loaded !== undefined && work(tx, scope, loaded);
 				}),
 			) as boolean;
 		} catch (error) {
@@ -1345,13 +1770,20 @@ export class NativeOutboxProposals {
 const original = Object.freeze({
 	assertActive: NativeOutboxProposals.prototype.assertActive,
 	write: NativeOutboxProposals.prototype.write,
+	join: NativeOutboxProposals.prototype.join,
 	item: NativeOutboxProposals.prototype.item,
 	apply: NativeOutboxProposals.prototype.apply,
+	claim: NativeOutboxProposals.prototype.claim,
+	assertClaimed: NativeOutboxProposals.prototype.assertClaimed,
+	voidItem: NativeOutboxProposals.prototype.voidItem,
+	settle: NativeOutboxProposals.prototype.settle,
 	expireMissed: NativeOutboxProposals.prototype.expireMissed,
+	expirePending: NativeOutboxProposals.prototype.expirePending,
 	resetForRestoreInTransaction: NativeOutboxProposals.prototype.resetForRestoreInTransaction,
 	expirePendingForRestoreInTransaction:
 		NativeOutboxProposals.prototype.expirePendingForRestoreInTransaction,
 	draftLocked: NativeOutboxProposals.prototype.draftLocked,
+	view: NativeOutboxProposals.prototype.view,
 	scheduledCount: NativeOutboxProposals.prototype.scheduledCount,
 	assertScope: NativeOutboxProposals.prototype.assertScope,
 	abortScope: NativeOutboxProposals.prototype.abortScope,
@@ -1377,6 +1809,14 @@ export function writeNativeOutboxTarget<T>(
 	work: (tx: SqlTransaction, scope: WorkScope) => T,
 ): T {
 	return original.write.call(actual(target), work) as T;
+}
+/** For a write that the target can't open itself, because store writes don't nest. */
+export function joinNativeOutboxTarget<T>(
+	target: unknown,
+	tx: SqlTransaction,
+	work: (tx: SqlTransaction, scope: WorkScope) => T,
+): T {
+	return original.join.call(actual(target), tx, work) as T;
 }
 export function readNativeOutboxTarget(
 	target: unknown,
@@ -1410,9 +1850,50 @@ export function applyNativeOutboxTarget(
 		throw error;
 	}
 }
+/** Only an open claim of the target's own verifier can spend approvals; the input is data. */
+export function claimNativeOutboxTarget(
+	target: unknown,
+	scope: WorkScope,
+	claim: SendClaim,
+	input: SendClaimInput,
+): SendClaimFacts {
+	return original.claim.call(actual(target), scope, claim, input);
+}
+export function assertNativeOutboxClaimed(
+	target: unknown,
+	scope: WorkScope,
+	facts: SendClaimFacts,
+	spent: readonly StoredSendApproval[],
+): void {
+	original.assertClaimed.call(actual(target), scope, facts, spent);
+}
+/** Tightens one item in the caller's write; the target accepts only the void reasons. */
+export function voidNativeOutboxTarget(
+	target: unknown,
+	tx: SqlTransaction,
+	scope: WorkScope,
+	outboxId: string,
+	reason: StateReason,
+): boolean {
+	return original.voidItem.call(actual(target), tx, scope, outboxId, reason);
+}
+/** The identifier conveys no outcome: the target reads the attempt itself. */
+export function settleNativeOutboxTarget(
+	target: unknown,
+	tx: SqlTransaction,
+	scope: WorkScope,
+	outboxId: string,
+	afterRestart: boolean,
+): { readonly item: NativeProposalRecord; readonly changed: boolean } {
+	return original.settle.call(actual(target), tx, scope, outboxId, afterRestart);
+}
 /** Tightens one native target; the identifier conveys no approval or clock authority. */
 export function expireNativeOutboxMissed(target: unknown, outboxId: string): boolean {
 	return original.expireMissed.call(actual(target), outboxId);
+}
+/** The same for a proposal that is still waiting when its time to be approved ends. */
+export function expireNativeOutboxPending(target: unknown, outboxId: string): boolean {
+	return original.expirePending.call(actual(target), outboxId);
 }
 /** Fixed restore reduction only; this entry creates no scope, transaction or approval authority. */
 export function resetNativeOutboxProposalsForRestoreInTransaction(
@@ -1443,6 +1924,13 @@ export function isNativeOutboxDraftLocked(
 		}
 		throw error;
 	}
+}
+export function viewNativeOutboxTarget<T>(
+	target: unknown,
+	work: (view: NativeOutboxView) => T,
+	checkLog: boolean,
+): T {
+	return original.view.call(actual(target), work, checkLog) as T;
 }
 export function countNativeOutboxScheduled(
 	target: unknown,

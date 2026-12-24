@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import type { StateReason } from "@draftyak/protocol/entities/outbox";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { Sha256Hex, Ulid } from "@draftyak/protocol/scalars";
 import { AuditChain } from "../audit/chain.ts";
@@ -11,7 +12,11 @@ import {
 	type SqlReader,
 	type SqlTransaction,
 } from "../store/store.ts";
-import type { StoredSendApproval, VerifiedSendApprovalFacts } from "./verifier-types.ts";
+import type {
+	SealedSendApprovals,
+	StoredSendApproval,
+	VerifiedSendApprovalFacts,
+} from "./verifier-types.ts";
 
 interface Row {
 	id: string;
@@ -64,19 +69,37 @@ const numbers = [
 const projection = [
 	...Object.entries(columns).map(
 		([name, max]) =>
-			`CASE WHEN ${name} IS NULL OR (typeof(${name})='text' AND length(CAST(${name} AS BLOB))<=${max}) THEN ${name} END AS ${name}`,
+			`CASE WHEN ${name} IS NULL OR (typeof(${name})='text' AND length(CAST(${name} AS BLOB))<=${max}) THEN ${name} ELSE '!' END AS ${name}`,
 	),
 	...numbers.map(
 		(name) =>
-			`CASE WHEN ${name} IS NULL OR (typeof(${name})='integer' AND ${name} BETWEEN 0 AND 9007199254740991) THEN ${name} END AS ${name}`,
+			`CASE WHEN ${name} IS NULL OR (typeof(${name})='integer' AND ${name} BETWEEN 0 AND 9007199254740991) THEN ${name} ELSE -1 END AS ${name}`,
 	),
 ].join(",");
 const derive = MasterKey.prototype.derive,
-	verify = AuditChain.prototype.verify,
+	verifyScope = AuditChain.prototype.verifyScope,
 	append = AuditChain.prototype.append;
 const sameMac = (left: string, right: string): boolean =>
 	Sha256Hex.safeParse(left).success &&
 	timingSafeEqual(Buffer.from(left, "hex"), Buffer.from(right, "hex"));
+const signed = (
+	row: Row,
+	facts: Pick<SealedSendApprovals, "contentHash" | "flagsHash" | "epoch" | "targetVersion">,
+): boolean =>
+	row.content_hash === facts.contentHash &&
+	row.flags_hash === facts.flagsHash &&
+	row.epoch === facts.epoch &&
+	row.target_version === facts.targetVersion;
+const stored = (row: Row): StoredSendApproval =>
+	Object.freeze({
+		approvalId: row.id,
+		userId: row.user_id,
+		deviceId: row.device_id,
+		iat: row.iat,
+		notBefore: row.not_before,
+		deliverBy: row.deliver_by,
+		approvedAt: row.accepted_at,
+	});
 
 /** Authenticated approval data. Only the verifier's private proof can turn rows into a tally. */
 export class ApprovalRows {
@@ -124,19 +147,24 @@ export class ApprovalRows {
 			!sameMac(mac, this.#mac(facts))
 		)
 			refuse("UNAVAILABLE");
-		const latest = db.get<{ seq: number; mac: string }>(
-			`SELECT seq,CASE WHEN typeof(mac)='text' AND length(CAST(mac AS BLOB))=64 THEN mac END AS mac
-   FROM main.audit_events WHERE action IN ('approval.accepted','approval.lapsed') AND json_extract(refs,'$.approval')=? ORDER BY seq DESC LIMIT 1`,
-			[row.id],
+		const event =
+			row.consumed_at === null
+				? ["approval.accepted", row.accepted_at, "device", row.device_id]
+				: ["approval.consumed", row.consumed_at, "hub", null];
+		const latest = db.get<{ seq: number; mac: string; fits: number }>(
+			`SELECT seq,CASE WHEN typeof(mac)='text' AND length(CAST(mac AS BLOB))=64 THEN mac END AS mac,
+   action=? AND at=? AND actor_kind=? AND actor_id IS ? AND refs=? AS fits
+   FROM main.audit_events WHERE action IN ('approval.accepted','approval.lapsed','approval.consumed') AND json_extract(refs,'$.approval')=? ORDER BY seq DESC LIMIT 1`,
+			[...event, canonicalize({ approval: row.id, outbox: row.outbox_id }), row.id],
 		);
-		if (!latest || latest.seq !== row.audit_seq || latest.mac !== row.audit_mac)
+		if (latest?.seq !== row.audit_seq || latest.mac !== row.audit_mac || latest.fits !== 1)
 			refuse("UNAVAILABLE");
 	}
 	#audit(
 		tx: SqlTransaction,
 		at: number,
 		action: string,
-		device: string,
+		device: string | null,
 		approval: string,
 		outbox: string,
 	): { audit_seq: number; audit_mac: string } {
@@ -144,7 +172,7 @@ export class ApprovalRows {
 			id: newId(at),
 			at,
 			action,
-			actor: { kind: "device", id: device },
+			actor: device === null ? { kind: "hub", id: null } : { kind: "device", id: device },
 			refs: { approval, outbox },
 		});
 		const head = tx.get<{ audit_seq: number; audit_mac: string }>(
@@ -154,7 +182,7 @@ export class ApprovalRows {
 	}
 	#live(db: SqlReader, outbox: string): Row[] {
 		assertStoreTransaction(this.store, db as SqlTransaction);
-		verify.call(this.audit, db);
+		verifyScope.call(this.audit, db);
 		const rows = db.all<Row>(
 			`SELECT ${projection} FROM main.approvals WHERE outbox_id=? AND consumed_at IS NULL AND voided_at IS NULL ORDER BY accepted_at,id LIMIT 65`,
 			[outbox],
@@ -163,25 +191,38 @@ export class ApprovalRows {
 		for (const row of rows) this.#check(db, row);
 		return rows;
 	}
+	#void(
+		tx: SqlTransaction,
+		{ mac, ...old }: Row,
+		at: number,
+		reason: StateReason,
+		device: string | null,
+	): void {
+		const facts = {
+			...old,
+			voided_at: at,
+			void_reason: reason,
+			...this.#audit(tx, at, "approval.lapsed", device, old.id, old.outbox_id),
+		};
+		if (
+			tx.run(
+				"UPDATE main.approvals SET voided_at=?,void_reason=?,audit_seq=?,audit_mac=?,mac=? WHERE id=? AND mac=? AND consumed_at IS NULL AND voided_at IS NULL",
+				[at, reason, facts.audit_seq, facts.audit_mac, this.#mac(facts), old.id, mac],
+			).changes !== 1
+		)
+			refuse("STALE");
+	}
 	lapse(tx: SqlTransaction, outbox: string, at: number, undo: number, actor: string): void {
 		assertStoreTransaction(this.store, tx);
 		for (const old of this.#live(tx, outbox))
-			if (old.not_before === null && old.deliver_by < at + undo) {
-				const { mac: _, ...oldFacts } = old;
-				const facts = {
-					...oldFacts,
-					voided_at: at,
-					void_reason: "missed",
-					...this.#audit(tx, at, "approval.lapsed", actor, old.id, outbox),
-				};
-				if (
-					tx.run(
-						"UPDATE main.approvals SET voided_at=?,void_reason='missed',audit_seq=?,audit_mac=?,mac=? WHERE id=? AND consumed_at IS NULL AND voided_at IS NULL",
-						[at, facts.audit_seq, facts.audit_mac, this.#mac(facts), old.id],
-					).changes !== 1
-				)
-					refuse("STALE");
-			}
+			if (old.not_before === null && old.deliver_by < at + undo)
+				this.#void(tx, old, at, "missed", actor);
+	}
+	/** Ends every approval of an item that is still unused. None of them can count again. */
+	end(tx: SqlTransaction, outbox: string, at: number, reason: StateReason): void {
+		assertStoreTransaction(this.store, tx);
+		for (const old of this.#live(tx, outbox))
+			this.#void(tx, old, Math.max(at, old.accepted_at), reason, null);
 	}
 	insert(
 		tx: SqlTransaction,
@@ -227,23 +268,61 @@ export class ApprovalRows {
 	current(db: SqlReader, approval: VerifiedSendApprovalFacts): readonly StoredSendApproval[] {
 		return Object.freeze(
 			this.#live(db, approval.outboxId).map((row) => {
-				if (
-					row.content_hash !== approval.contentHash ||
-					row.flags_hash !== approval.flagsHash ||
-					row.epoch !== approval.epoch ||
-					row.target_version !== approval.targetVersion
-				)
-					refuse("STALE");
-				return Object.freeze({
-					approvalId: row.id,
-					userId: row.user_id,
-					deviceId: row.device_id,
-					iat: row.iat,
-					notBefore: row.not_before,
-					deliverBy: row.deliver_by,
-					approvedAt: row.accepted_at,
-				});
+				if (!signed(row, approval)) refuse("STALE");
+				return stored(row);
 			}),
 		);
+	}
+	#assertSealed(rows: readonly Row[], sealed: SealedSendApprovals): void {
+		if (
+			rows.length !== sealed.approvalIds.length ||
+			!rows.every(
+				(row) =>
+					sealed.approvalIds.includes(row.id) &&
+					row.outbox_id === sealed.outboxId &&
+					row.account_id === sealed.accountId &&
+					row.data_class === sealed.dataClass &&
+					signed(row, sealed),
+			)
+		)
+			refuse("STALE");
+	}
+	/** Spends exactly the sealed approvals: one that is missing, settled or added later refuses. */
+	consume(tx: SqlTransaction, sealed: SealedSendApprovals, at: number): void {
+		assertStoreTransaction(this.store, tx);
+		const rows = this.#live(tx, sealed.outboxId);
+		this.#assertSealed(rows, sealed);
+		for (const { mac, ...old } of rows) {
+			const facts = {
+				...old,
+				consumed_at: at,
+				...this.#audit(tx, at, "approval.consumed", null, old.id, old.outbox_id),
+			};
+			if (
+				tx.run(
+					"UPDATE main.approvals SET consumed_at=?,audit_seq=?,audit_mac=?,mac=? WHERE id=? AND mac=? AND consumed_at IS NULL AND voided_at IS NULL",
+					[at, facts.audit_seq, facts.audit_mac, this.#mac(facts), old.id, mac],
+				).changes !== 1
+			)
+				refuse("STALE");
+		}
+	}
+	/** Reads the sealed approvals as spent at this time, with no live approval left beside them. */
+	consumed(
+		tx: SqlTransaction,
+		sealed: SealedSendApprovals,
+		at: number,
+	): readonly StoredSendApproval[] {
+		if (this.#live(tx, sealed.outboxId).length !== 0) refuse("STALE");
+		const rows = sealed.approvalIds.map(
+			(id) =>
+				tx.get<Row>(`SELECT ${projection} FROM main.approvals WHERE id=?`, [id]) ?? refuse("STALE"),
+		);
+		for (const row of rows) {
+			this.#check(tx, row);
+			if (row.consumed_at !== at) refuse("STALE");
+		}
+		this.#assertSealed(rows, sealed);
+		return Object.freeze(rows.map(stored));
 	}
 }

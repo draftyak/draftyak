@@ -10,6 +10,7 @@ import {
 	type NativeRevision,
 } from "../../src/drafts/revisions.ts";
 import { EVENT_MIGRATIONS, EventLog } from "../../src/events/log.ts";
+import { CHALLENGE_MIGRATIONS } from "../../src/identity/challenges.ts";
 import { WorkDatabase } from "../../src/jobs/database.ts";
 import { JOB_MIGRATIONS } from "../../src/jobs/queue.ts";
 import type { TimerClock } from "../../src/kernel/clock.ts";
@@ -22,6 +23,7 @@ import {
 	type NativeProposalProviders,
 	OUTBOX_MIGRATIONS,
 } from "../../src/outbox/propose.ts";
+import { APPROVAL_MIGRATIONS } from "../../src/outbox/verifier.ts";
 import type { SendTargetRecord } from "../../src/outbox/verifier-types.ts";
 import * as native from "../authz/native-fixture.ts";
 
@@ -55,12 +57,17 @@ export interface Fixture {
 	): AccountRecord;
 	candidate(input?: CandidateOptions): Candidate;
 	proposal(input?: CandidateOptions): ProposalCandidate;
-	replaceTarget(dataProviders?: NativeProposalProviders | null): NativeOutboxProposals;
+	replaceTarget(
+		dataProviders?: NativeProposalProviders | null,
+		settings?: NativeOutboxSettings,
+	): NativeOutboxProposals;
 	close(): Promise<void>;
 }
 export interface ProposalFixtureOptions {
 	readonly settings?: NativeOutboxSettings;
 	readonly extraMigrations?: Readonly<Record<string, string>>;
+	/** The hub's key, for a test that opens the same hub in a second process. It is cleared. */
+	readonly seed?: Uint8Array;
 	/** Null composes the real production default: unavailable facts and flagger. */
 	readonly providers?: NativeProposalProviders | null;
 }
@@ -75,6 +82,8 @@ export interface CandidateOptions {
 	readonly undoWindowMs?: number;
 	readonly expiresAt?: number;
 	readonly dataClass?: string;
+	/** By default a chat has an inbound message, and a mail starts its conversation. */
+	readonly inboundWatermark?: number | null;
 }
 
 /** Real native authority/storage; the explicitly labelled providers below supply synthetic DATA only. */
@@ -85,11 +94,13 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 		revisions: path.resolve(import.meta.dirname, "../../src/drafts/migrations"),
 		outbox: OUTBOX_MIGRATIONS,
 		accounts: path.resolve(import.meta.dirname, "../../src/accounts/migrations"),
+		challenges: CHALLENGE_MIGRATIONS,
+		verifier: APPROVAL_MIGRATIONS,
 	};
 	for (const [key, directory] of Object.entries(options.extraMigrations ?? {}))
 		if (Object.hasOwn(migrations, key) && migrations[key] !== directory)
 			throw new Error("DYTEST migration collision");
-	const f = await native.fixture({ ...migrations, ...options.extraMigrations });
+	const f = await native.fixture({ ...migrations, ...options.extraMigrations }, options.seed);
 	const time = { wall: Date.now(), mono: 0 };
 	const clock: TimerClock = {
 		wallMs: () => time.wall,
@@ -139,7 +150,10 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 			options.providers === null
 				? undefined
 				: (options.providers ?? TEST_ONLY_NATIVE_PROPOSAL_PROVIDERS);
-		const makeTarget = (dataProviders: NativeProposalProviders | undefined) =>
+		const makeTarget = (
+			dataProviders: NativeProposalProviders | undefined,
+			settings: NativeOutboxSettings | undefined = options.settings,
+		) =>
 			new NativeOutboxProposals(
 				f.store,
 				f.audit,
@@ -149,7 +163,7 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 				f.authorizer,
 				f.identity,
 				clock,
-				options.settings,
+				settings,
 				dataProviders,
 			);
 		target = makeTarget(providers);
@@ -234,6 +248,7 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 					dataClass,
 					footer: base.body.footer,
 					email: { from: email.from, references: [] },
+					inboundWatermark: input.inboundWatermark ?? null,
 				});
 			} else {
 				const chat = {
@@ -253,6 +268,10 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 					dataClass,
 					footer: base.body.footer,
 					chat,
+					inboundWatermark:
+						input.inboundWatermark === undefined
+							? (time.wall - 60_000) * 1_000
+							: input.inboundWatermark,
 				});
 			}
 			return {
@@ -292,9 +311,12 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 				const p = candidate(input);
 				return { ...p, record: currentTarget.propose(device.peer, p.input) };
 			},
-			replaceTarget(dataProviders: NativeProposalProviders | null = null) {
+			replaceTarget(
+				dataProviders: NativeProposalProviders | null = null,
+				settings?: NativeOutboxSettings,
+			) {
 				currentTarget.destroy();
-				currentTarget = makeTarget(dataProviders ?? undefined);
+				currentTarget = makeTarget(dataProviders ?? undefined, settings);
 				return currentTarget;
 			},
 			async close() {

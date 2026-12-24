@@ -34,13 +34,16 @@ export type Fixture = Base & {
 export async function fixture(
 	policy?: SendApprovalPolicy,
 	settings: NonNullable<Parameters<typeof proposalFixture>[0]>["settings"] = {},
+	extra: Pick<NonNullable<Parameters<typeof proposalFixture>[0]>, "extraMigrations" | "seed"> = {},
 ): Promise<Fixture> {
 	const base = await proposalFixture({
+		...extra,
 		settings,
 		extraMigrations: {
 			challenges: CHALLENGE_MIGRATIONS,
 			verifier: APPROVAL_MIGRATIONS,
 			faults: fileURLToPath(new URL("./fixtures/challenge-faults/", import.meta.url)),
+			...extra.extraMigrations,
 		},
 	});
 	try {
