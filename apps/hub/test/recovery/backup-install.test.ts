@@ -207,7 +207,7 @@ describe("installing a reset backup image", () => {
 		const key = observed.keys.at(-1);
 		const before = lstatSync(filename, { bigint: true }),
 			content = digest(filename);
-		expect(await api.installNativeBackup(token)).toBeUndefined();
+		expect(await api.installNativeBackup(token)).toEqual({ released: true });
 
 		expect(listing(destination)).toEqual(INSTALLED);
 		expect(listing(path.join(destination, "run"))).toEqual(["hub.lock"]);
@@ -524,19 +524,24 @@ describe("closing during an install", () => {
 		expect(openInstalled(destination)).toEqual(EXPECTED);
 	});
 
-	it.each(["image flush", "stage removal"])(
-		"keeps the installed hub and its lock when the %s fails, until a retry",
+	it.each(["image flush", "stage removal", "lock release"])(
+		"reports the installed hub and keeps its lock when the %s fails, until a retry",
 		async (step) => {
 			const { destination, token, image, stage } = await staged();
+			const foreign = path.join(destination, "run", "foreign");
 			const failing = step === "image flush" ? vi.spyOn(image, "sync") : vi.spyOn(fs, "rmdir");
-			failing.mockRejectedValue(new Error("DYTEST release refused"));
+			// The lock is given back only from a run folder that holds nothing else.
+			if (step === "lock release") hooks.recoveryWritten = () => writeFileSync(foreign, "");
+			else failing.mockRejectedValue(new Error("DYTEST release refused"));
 			try {
-				await api.installNativeBackup(token);
+				expect(await api.installNativeBackup(token)).toEqual({ released: false });
 				await refused(api.closeNativeBackupPreparation(token));
-				expect(listing(destination)).toEqual([path.basename(stage), ...INSTALLED].toSorted());
+				const left = step === "lock release" ? [] : [path.basename(stage)];
+				expect(listing(destination)).toEqual([...left, ...INSTALLED].toSorted());
 				expect(held(destination)).toBe(true);
 			} finally {
 				failing.mockRestore();
+				rmSync(foreign, { force: true });
 			}
 			// Another restore finishes the release first, then finds the installed hub.
 			if (step === "stage removal") await refused(prepare(destination));

@@ -440,7 +440,7 @@ export {
 	providerConsentPinScope,
 	providerRouteNeedsConsent,
 } from "./policy/consent.ts";
-export { installNativeBackup } from "./recovery/backup-install.ts";
+export { installNativeBackup, type NativeBackupInstallation } from "./recovery/backup-install.ts";
 export {
 	closeNativeBackupPreparation,
 	type NativeBackupPreparation,
