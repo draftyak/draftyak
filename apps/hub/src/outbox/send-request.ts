@@ -2,7 +2,6 @@ import { canonicalAddress } from "@draftyak/mime";
 import type { CurrentDraft } from "@draftyak/protocol/draft-read";
 import type { Account } from "@draftyak/protocol/entities/account";
 import type { DraftAttachment, DraftContent } from "@draftyak/protocol/entities/draft";
-import { flagsHash } from "@draftyak/protocol/flags";
 import type { DraftSendRequest, SendRefusal } from "@draftyak/protocol/inbox-api";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import type { CurrentSendSnapshotV1, Schedule } from "@draftyak/protocol/snapshot";
@@ -23,7 +22,11 @@ import {
 	type NativeProposalProviders,
 	type NativeProposalRecord,
 } from "./propose.ts";
-import { refuseProposal as failed, ProposalError } from "./propose-errors.ts";
+import {
+	refuseProposal as failed,
+	ProposalError,
+	type ProposalErrorCode,
+} from "./propose-errors.ts";
 import { renderSlackPostMessage } from "./renderers/slack-postmessage.ts";
 import { sendSnapshotFor } from "./send-snapshot.ts";
 
@@ -54,6 +57,7 @@ const original = Object.freeze({
 	account: NativeAccounts.prototype.getInTransaction,
 	mail: NativeReplySourceStore.prototype.mailInTransaction,
 	get: NativeOutboxProposals.prototype.get,
+	assertItem: NativeOutboxProposals.prototype.current,
 	draftLocked: NativeOutboxProposals.prototype.draftLocked,
 	propose: NativeOutboxProposals.prototype.proposeInTransaction,
 });
@@ -70,8 +74,14 @@ const UNREAD = `SELECT 1 FROM main.content_messages AS m
  AND m.id NOT IN (SELECT ref_id FROM (SELECT ref_id,state,max(seq) FROM main.jobs WHERE kind='sync' GROUP BY ref_id) WHERE state='FAILED') LIMIT 1`;
 const MINUTE = 60_000;
 const LONGEST_WAIT = 30 * 24 * 60 * MINUTE;
-// Only the proposal itself finds these, and its whole write is undone by then.
-const NAMED = ["LOCAL_TIME_MISMATCH", "SCHEDULING_UNAVAILABLE", "SCHEDULE_LIMIT"] as const;
+// Only the proposals themselves find these, and the whole write is undone by then.
+const NAMED: ReadonlyMap<ProposalErrorCode, SendRefusal> = new Map([
+	["NATIVE_FLAGS_CHANGED", "FLAGS_CHANGED"],
+	["NATIVE_FLAGS_UNAVAILABLE", "UNAVAILABLE"],
+	["LOCAL_TIME_MISMATCH", "LOCAL_TIME_MISMATCH"],
+	["SCHEDULING_UNAVAILABLE", "SCHEDULING_UNAVAILABLE"],
+	["SCHEDULE_LIMIT", "SCHEDULE_LIMIT"],
+]);
 
 const refusal = (reason: SendRefusal): SendRequestOutcome => ({ kind: "refused", reason });
 
@@ -231,12 +241,11 @@ export function requestSendInTransaction(
 	});
 	const unsupported = channelRefusal(snapshot);
 	if (unsupported !== undefined) return refusal(unsupported);
-	const flags = providers.flags(tx, bound, current, snapshot);
-	if (flags === undefined) return refusal("UNAVAILABLE");
-	if (flagsHash(flags) !== current.flagsHash) return refusal("FLAGS_CHANGED");
 	// The answer to this request was lost. The item still says what a new one would say.
-	if (waiting !== undefined && sameSend(waiting.snapshot, snapshot))
+	if (waiting !== undefined && sameSend(waiting.snapshot, snapshot)) {
+		original.assertItem.call(proposals, tx, waiting.id);
 		return { kind: "waiting", record: waiting };
+	}
 	if (!timeAllowed(schedule, at)) return refusal("SCHEDULE_TIME_INVALID");
 	if (mailWaits(operation, bound.conversationId)) return refusal("MAIL_PROCESSING");
 	const { id } = original.propose.call(proposals, scope, peer, {
@@ -252,14 +261,14 @@ export function requestSendInTransaction(
 	return { kind: "waiting", record: original.get.call(proposals, tx, id) ?? failed() };
 }
 
-/** Runs the write of one request. A refusal that the proposal names becomes the answer. */
+/** Runs the write of one request. A refusal that the proposals name becomes the answer. */
 export function answerSendRequest(
 	write: () => SendRequestOutcome | undefined,
 ): SendRequestOutcome | undefined {
 	try {
 		return write();
 	} catch (error) {
-		const reason = NAMED.find((code) => error instanceof ProposalError && error.code === code);
+		const reason = error instanceof ProposalError ? NAMED.get(error.code) : undefined;
 		if (reason === undefined) throw error;
 		return refusal(reason);
 	}

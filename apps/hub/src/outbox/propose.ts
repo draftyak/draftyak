@@ -1394,7 +1394,7 @@ export class NativeOutboxProposals {
 		const recomputed = this.#providers.flags(tx, bound, current, snapshot);
 		if (recomputed === undefined) refused("NATIVE_FLAGS_UNAVAILABLE");
 		if (flagsHash(Flags.parse(captureDraftData(recomputed))) !== current.flagsHash)
-			refused("PROPOSAL_STALE");
+			refused("NATIVE_FLAGS_CHANGED");
 		this.#account(tx, ownerUserId, bound, snapshot);
 		return inboundWatermark === null ? null : integer(inboundWatermark);
 	}

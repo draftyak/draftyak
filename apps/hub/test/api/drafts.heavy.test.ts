@@ -536,7 +536,7 @@ describe("saving a draft", () => {
 });
 
 describe("a mailbox that changes under a draft", () => {
-	const stale = expect.objectContaining({ code: "PROPOSAL_STALE" });
+	const stale = expect.objectContaining({ code: "NATIVE_FLAGS_CHANGED" });
 	it("needs the same text again after a mail that repeats a number arrived", async () => {
 		const { draft } = api.box.create(emailContent());
 		const content = mail("DYTEST invoice 8800553535");
