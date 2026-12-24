@@ -188,6 +188,7 @@ it("serves all four metadata operations using the original Session and real TLS 
 		"acknowledgeSchedulingNotice",
 		"cancelOutboxItem",
 		"getAccount",
+		"getAiInstanceState",
 		"getMessageBody",
 		"getOwnerSettings",
 		"getSchedulingNotice",

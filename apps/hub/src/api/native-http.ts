@@ -1,6 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import { types } from "node:util";
 import { INBOX_RESPONSE_BYTES } from "@draftyak/protocol/inbox-api";
+import { AI_INSTANCES_BASE } from "./instance-state-paths.ts";
 import { isMailPath } from "./mail-paths.ts";
 import {
 	isBodylessSchedulingWrite,
@@ -53,7 +54,8 @@ export function isNativeHttpPath(path: string | undefined): path is string {
 			path === "/api/v1/settings" ||
 			path.startsWith("/api/v1/settings?") ||
 			path.startsWith("/api/v1/settings/") ||
-			path.startsWith(SCHEDULING_BASE))
+			path.startsWith(SCHEDULING_BASE) ||
+			path.startsWith(AI_INSTANCES_BASE))
 	);
 }
 

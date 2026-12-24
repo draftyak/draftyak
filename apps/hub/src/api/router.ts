@@ -1,3 +1,4 @@
+import type { HubMode } from "@draftyak/protocol/hub-runtime";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
 import type { HubSession } from "../lifecycle/session.ts";
@@ -6,6 +7,11 @@ import {
 	NATIVE_ACCOUNT_API_ROUTE_DESCRIPTORS,
 	type NativeAccountApiRouteDescriptor,
 } from "./account-routes.ts";
+import {
+	createNativeInstanceStateApiRoute,
+	NATIVE_INSTANCE_STATE_API_ROUTE_DESCRIPTOR,
+	type NativeInstanceStateApiRouteDescriptor,
+} from "./instance-state.ts";
 import {
 	createNativeMailApiRoutes,
 	NATIVE_MAIL_API_ROUTE_DESCRIPTORS,
@@ -67,7 +73,8 @@ export type NativeApiRouteDescriptor =
 	| SettingsApiRouteDescriptor
 	| NativeMailApiRouteDescriptor
 	| NativeAccountApiRouteDescriptor
-	| NativeSchedulingApiRouteDescriptor;
+	| NativeSchedulingApiRouteDescriptor
+	| NativeInstanceStateApiRouteDescriptor;
 
 const encoder = new TextEncoder();
 const ERROR_STATUS = Object.freeze({
@@ -146,20 +153,24 @@ export const NATIVE_API_ROUTE_DESCRIPTORS: readonly NativeApiRouteDescriptor[] =
 	...NATIVE_MAIL_API_ROUTE_DESCRIPTORS,
 	...NATIVE_ACCOUNT_API_ROUTE_DESCRIPTORS,
 	...NATIVE_SCHEDULING_API_ROUTE_DESCRIPTORS,
+	NATIVE_INSTANCE_STATE_API_ROUTE_DESCRIPTOR,
 ]);
 
 /**
  * Peer identity comes from the native caller, separately from untrusted request data. Without its
- * scheduling sources the router refuses scheduled lists and cancellation as unavailable.
+ * scheduling sources the router refuses scheduled lists and cancellation as unavailable, and without
+ * the hub's mode what a module shows of an AI instance.
  */
 export function createNativeApiRouter(
 	session: HubSession,
 	scheduling?: NativeSchedulingSources,
+	mode?: HubMode,
 ): NativeApiRouter {
 	const settings = createOwnerSettings(session);
 	const mail = createNativeMailApiRoutes(session);
 	const accounts = createNativeAccountApiRoutes(session);
 	const schedules = createNativeSchedulingApiRoutes(session, scheduling);
+	const instanceState = createNativeInstanceStateApiRoute(session, mode);
 	return Object.freeze({
 		dispatch(
 			peer: NativeDevicePeer,
@@ -175,6 +186,8 @@ export function createNativeApiRouter(
 			if (accountResponse !== undefined) return accountResponse;
 			const scheduleResponse = schedules.dispatch(peer, method, path, body);
 			if (scheduleResponse !== undefined) return scheduleResponse;
+			const stateResponse = instanceState.dispatch(peer, method, path, body);
+			if (stateResponse !== undefined) return stateResponse;
 			const route = ROUTES.find((entry) => entry.method === method && entry.path === path);
 			if (route === undefined) return errorResponse("NOT_FOUND");
 			try {

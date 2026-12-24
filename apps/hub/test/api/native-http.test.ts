@@ -75,7 +75,7 @@ afterEach(async () => {
 });
 
 describe("native HTTP operation DATA", () => {
-	it("captures only the accounts/settings namespace and preserves exact method and target bytes", async () => {
+	it("captures only its own namespaces and preserves exact method and target bytes", async () => {
 		for (const path of [
 			undefined,
 			"/device/v1/events",
@@ -85,6 +85,7 @@ describe("native HTTP operation DATA", () => {
 			"/api/v1/conversations/01ARZ3NDEKTSV4RRFFQ69G5FAV/drafts",
 			"/api/v1/message",
 			"/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			"/api/v1/ai/instances",
 		]) {
 			expect(isNativeHttpPath(path)).toBe(false);
 		}
@@ -94,6 +95,7 @@ describe("native HTTP operation DATA", () => {
 			["GET", "/api/v1/conversations?accountId=01ARZ3NDEKTSV4RRFFQ69G5FAV"],
 			["GET", "/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV/body"],
 			["PATCH", "/api/v1/settings?zone=UTC"],
+			["GET", "/api/v1/ai/instances/01ARZ3NDEKTSV4RRFFQ69G5FAV/state"],
 		]) {
 			const fixture = incoming(method, path);
 			const pending = readNativeHttpOperation(fixture.request);
@@ -254,6 +256,7 @@ describe("native HTTP response DATA", () => {
 		["/api/v1/accounts", 1_048_576],
 		["/api/v1/conversations?accountId=01ARZ3NDEKTSV4RRFFQ69G5FAV", 1_048_576],
 		["/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV/body", 1_048_576],
+		["/api/v1/ai/instances/01ARZ3NDEKTSV4RRFFQ69G5FAV/state", 4096],
 	] as const)("enforces the %s cap and owns the returned copy", (path, limit) => {
 		const bytes = new Uint8Array(limit).fill(0x61);
 		const copied = nativeHttpResponseBytes(operation(path), response(bytes));

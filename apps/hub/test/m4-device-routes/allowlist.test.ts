@@ -27,7 +27,7 @@ const pending: PeerFacts = { ...desktop, confirmedEpoch: null, capabilities: [] 
 const unknown: PeerFacts = { ...pending, known: false };
 const revoked: PeerFacts = { ...desktop, revoked: true };
 const at = (row: DeviceRouteRow): string =>
-	row.path.replace(/<id>|\{(?:account|conversation|message|outbox)Id\}/, ID);
+	row.path.replace(/<id>|\{(?:account|conversation|message|outbox|instance)Id\}/, ID);
 const ask = (peer: PeerFacts, row: DeviceRouteRow): string | undefined =>
 	decideDeviceRequest(peer, row.method, at(row));
 
@@ -70,6 +70,7 @@ it("lists every route of the device listener with its right, confirmation and st
 		"acknowledgeSchedulingNotice PUT /api/v1/scheduling/notice admin confirmed reserved",
 		"pageScheduledSends GET /api/v1/scheduling/outbox read confirmed reserved",
 		"cancelOutboxItem POST /api/v1/scheduling/outbox/{outboxId}/cancel draft confirmed reserved",
+		"getAiInstanceState GET /api/v1/ai/instances/{instanceId}/state read confirmed served",
 		"operation-authorization GET /device/v1/ai/<id>/authorization admin confirmed served",
 	]);
 	expect([DEVICE_ROUTE_ALLOWLIST, ...DEVICE_ROUTE_ALLOWLIST].every(Object.isFrozen)).toBe(true);
@@ -106,6 +107,7 @@ const NEEDS: Readonly<Record<string, readonly DeviceCapability[]>> = {
 	acknowledgeSchedulingNotice: ["admin"],
 	pageScheduledSends: ["read"],
 	cancelOutboxItem: ["draft"],
+	getAiInstanceState: ["read"],
 	"operation-authorization": ["admin"],
 };
 /** The rule in words, kept apart from the tables it checks. */
@@ -216,6 +218,7 @@ it("gives each confirmation preset exactly its own routes", () => {
 		"getSchedulingNotice",
 		"pageScheduledSends",
 		"cancelOutboxItem",
+		"getAiInstanceState",
 	];
 	expect(reach({ ...desktop, capabilities: CONFIRMATION_PRESETS.cli })).toEqual([
 		"status",

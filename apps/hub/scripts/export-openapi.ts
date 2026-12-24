@@ -171,6 +171,15 @@ function schedulingSchemas(): Readonly<Record<string, Readonly<Record<string, un
 	};
 }
 
+const INSTANCE_STATE_SCHEMAS = {
+	"draftyak.native.AiInstanceState": {
+		description:
+			"What the owner may see of one AI instance, without a secret. The module of its provider defines the members.",
+		type: "object",
+		additionalProperties: true,
+	},
+};
+
 function formatDocument(document: unknown): Uint8Array {
 	const manifestFile = createRequire(import.meta.url).resolve("@biomejs/biome/package.json");
 	const manifest = object(JSON.parse(readFileSync(manifestFile, "utf8")));
@@ -225,6 +234,7 @@ export async function nativeApiOpenApiBytes(): Promise<Uint8Array> {
 	const document = buildNativeApiOpenApi(NATIVE_API_ROUTE_DESCRIPTORS, ownerSettingsSchema(), {
 		...accountSchemas(),
 		...schedulingSchemas(),
+		...INSTANCE_STATE_SCHEMAS,
 	});
 	const sorted = JSON.parse(canonicalize(document));
 	return formatDocument(sorted);

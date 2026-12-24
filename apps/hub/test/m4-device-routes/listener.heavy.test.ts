@@ -100,6 +100,7 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	acknowledgeSchedulingNotice: absent,
 	pageScheduledSends: absent,
 	cancelOutboxItem: absent,
+	getAiInstanceState: forRead("404 NOT_FOUND"),
 	// This hub has no composed module, so it knows no operation.
 	"operation-authorization": forDesktop("404 NOT_FOUND"),
 };
@@ -116,7 +117,7 @@ it("answers every route by the caller's role, capability, confirmation and epoch
 				http(
 					to,
 					row.method,
-					row.path.replace(/<id>|\{(?:account|conversation|message|outbox)Id\}/, ID),
+					row.path.replace(/<id>|\{(?:account|conversation|message|outbox|instance)Id\}/, ID),
 				))
 		)(port);
 		seen[row.id] = await Promise.all(
