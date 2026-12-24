@@ -1,8 +1,9 @@
 import * as z from "zod";
-import { BASE64URL, fromBase64Url, Sha256Hex, Ulid } from "../scalars.ts";
+import { Sha256Hex, Ulid } from "../scalars.ts";
+import { isPart, PART_BYTES, PartData } from "./parts.ts";
 
 /** Every part of a backup file but its last holds exactly this many bytes. */
-export const BACKUP_PART_BYTES = 524_288;
+export const BACKUP_PART_BYTES: typeof PART_BYTES = PART_BYTES;
 
 interface BackupBinding {
 	/** The accepted `data.backup` operation. */
@@ -47,12 +48,7 @@ export interface BackupPart {
 	readonly data: string;
 }
 export const BackupPart: z.ZodType<BackupPart> = z
-	.strictObject({
-		id: Ulid,
-		offset: z.int().min(0),
-		// 524,288 bytes in unpadded base64url.
-		data: z.string().max(699_051).regex(BASE64URL),
-	})
+	.strictObject({ id: Ulid, offset: z.int().min(0), data: PartData })
 	.meta({ id: "draftyak.device-api.BackupPart" });
 
 const BackupContext = z.strictObject({ operation: Ulid, device: Ulid });
@@ -82,14 +78,12 @@ export function checkBackupPart(part: unknown, request: unknown, file: unknown):
 			whole = BackupFile.safeParse(file);
 		if (!answer.success || !asked.success || !whole.success || whole.data.state !== "ready")
 			return false;
-		const { id, offset } = asked.data,
-			left = whole.data.byteLength - offset;
+		const { id, offset } = asked.data;
 		return (
 			whole.data.id === id &&
 			answer.data.id === id &&
 			answer.data.offset === offset &&
-			(left === 0 || (left > 0 && offset % BACKUP_PART_BYTES === 0)) &&
-			fromBase64Url(answer.data.data)?.byteLength === Math.min(left, BACKUP_PART_BYTES)
+			isPart(answer.data.data, offset, whole.data.byteLength)
 		);
 	} catch {
 		return false;
