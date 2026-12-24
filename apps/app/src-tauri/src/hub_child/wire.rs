@@ -16,18 +16,29 @@ const SHUTDOWN: &[u8] = br#"{"shutdown":true}"#;
 pub struct StartFrame(Zeroizing<Vec<u8>>);
 
 impl StartFrame {
-    pub fn new(master_key: &[u8; 32], bootstrap_secret: &[u8; 16]) -> Self {
+    /// The recovery code goes along, always the same one, until the hub has an owner.
+    pub fn new(
+        master_key: &[u8; 32],
+        bootstrap_secret: &[u8; 16],
+        recovery_code: Option<&[u8; 20]>,
+    ) -> Self {
         const KEY: &[u8] = br#"{"masterKey":""#;
         const SECRET: &[u8] = br#"","bootstrapSecret":""#;
+        const CODE: &[u8] = br#"","recoveryCode":""#;
         const END: &[u8] = br#""}"#;
-        const LENGTH: usize = KEY.len() + 64 + SECRET.len() + 32 + END.len();
+        let code = recovery_code.map_or(0, |code| CODE.len() + 2 * code.len());
+        let length = KEY.len() + 64 + SECRET.len() + 32 + code + END.len();
         // Reserved up front, because growing would leave a copy behind.
-        let mut frame = Zeroizing::new(Vec::with_capacity(4 + LENGTH));
-        frame.extend_from_slice(&(LENGTH as u32).to_be_bytes());
+        let mut frame = Zeroizing::new(Vec::with_capacity(4 + length));
+        frame.extend_from_slice(&(length as u32).to_be_bytes());
         frame.extend_from_slice(KEY);
         push_lower_hex(&mut frame, master_key);
         frame.extend_from_slice(SECRET);
         push_lower_hex(&mut frame, bootstrap_secret);
+        if let Some(code) = recovery_code {
+            frame.extend_from_slice(CODE);
+            push_lower_hex(&mut frame, code);
+        }
         frame.extend_from_slice(END);
         Self(frame)
     }

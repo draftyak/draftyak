@@ -97,7 +97,7 @@ impl Scene {
         let mut starts = 0u8;
         self.start_with(policy, move || {
             starts += 1;
-            Ok::<_, StartMaterialUnavailable>(StartFrame::new(&MASTER_KEY, &[starts; 16]))
+            Ok::<_, StartMaterialUnavailable>(StartFrame::new(&MASTER_KEY, &[starts; 16], None))
         })
     }
 
@@ -615,7 +615,7 @@ fn a_quit_does_not_wait_for_key_material_and_no_hub_starts_with_it() {
         // As when the system asks the user first.
         let _ = prompt.recv();
         let _ = returned.send(());
-        Ok::<_, StartMaterialUnavailable>(StartFrame::new(&MASTER_KEY, &[1; 16]))
+        Ok::<_, StartMaterialUnavailable>(StartFrame::new(&MASTER_KEY, &[1; 16], None))
     });
     assert_eq!(running.next(), HubStatus::Starting);
     let asked = Instant::now();

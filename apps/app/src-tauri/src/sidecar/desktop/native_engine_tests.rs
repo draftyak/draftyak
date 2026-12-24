@@ -38,7 +38,7 @@ impl Drop for DataFolder {
 }
 
 fn material() -> Result<StartFrame, StartMaterialUnavailable> {
-    Ok(StartFrame::new(&[0x5a; 32], &[1; 16]))
+    Ok(StartFrame::new(&[0x5a; 32], &[1; 16], None))
 }
 
 /// Starts the stand-in hub in Node.
