@@ -130,13 +130,12 @@ afterEach(() => {
 function expectOwnerSettings(store: HubStore): void {
 	expect(
 		store.read((db) => db.all("SELECT name FROM main._migrations_ownersettings ORDER BY name")),
-	).toEqual([{ name: "0001_owner_settings" }]);
+	).toEqual([{ name: "0001_owner_settings" }, { name: "0002_scheduling_notice" }]);
 	expect(
 		store.read((db) => db.get("SELECT type FROM main.sqlite_schema WHERE name = 'owner_settings'")),
 	).toEqual({ type: "table" });
-	expect(store.read((db) => db.get("SELECT count(*) AS n FROM main.owner_settings"))).toEqual({
-		n: 0,
-	});
+	for (const table of ["owner_settings", "scheduling_notices"])
+		expect(store.read((db) => db.get(`SELECT count(*) AS n FROM main.${table}`))).toEqual({ n: 0 });
 }
 
 function earlierLedgers(store: HubStore) {
@@ -187,7 +186,10 @@ it("refuses a bare reopen when real owner settings were registered under an unkn
 		if (!EARLIER_NAMESPACES.some((earlier) => earlier === namespace))
 			await registered.migrate(namespace);
 	}
-	await expect(registered.migrate("futureowner")).resolves.toEqual(["0001_owner_settings"]);
+	await expect(registered.migrate("futureowner")).resolves.toEqual([
+		"0001_owner_settings",
+		"0002_scheduling_notice",
+	]);
 	for (const namespace of Object.keys(known)) {
 		expect(
 			registered.read((db) => db.all(`SELECT name FROM main._migrations_${namespace}`)).length,
@@ -195,7 +197,7 @@ it("refuses a bare reopen when real owner settings were registered under an unkn
 	}
 	expect(
 		registered.read((db) => db.all("SELECT name FROM main._migrations_futureowner ORDER BY name")),
-	).toEqual([{ name: "0001_owner_settings" }]);
+	).toEqual([{ name: "0001_owner_settings" }, { name: "0002_scheduling_notice" }]);
 	expect(
 		registered.read((db) =>
 			db.get("SELECT name FROM main.sqlite_schema WHERE name = '_migrations_ownersettings'"),

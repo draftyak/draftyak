@@ -1,10 +1,10 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { renderMime } from "../src/index.ts";
-import { GOLDEN_NODEMAILER, goldenCases, goldenDir } from "./golden.ts";
+import { GOLDEN_NODEMAILER, goldenCases, goldenDir, writeGolden } from "./golden.ts";
 
-// node test/make-golden.ts (from packages/mime): deliberately rewrites test/fixtures/*.eml.
+// node test/make-golden.ts (from packages/mime): deliberately rewrites changed test/fixtures/*.eml.
 const manifest = createRequire(import.meta.url).resolve("nodemailer/package.json");
 const { version } = JSON.parse(readFileSync(manifest, "utf8")) as { version: string };
 if (version !== GOLDEN_NODEMAILER) {
@@ -19,6 +19,6 @@ for (const [name, { input, stamp }] of Object.entries(goldenCases)) {
 		continue;
 	}
 	const { raw } = await renderMime(input, stamp);
-	writeFileSync(path.join(goldenDir, `${name}.eml`), raw);
-	console.log(`${name}.eml: ${raw.byteLength} bytes`);
+	const written = writeGolden(path.join(goldenDir, `${name}.eml`), raw);
+	console.log(`${name}.eml: ${raw.byteLength} bytes${written ? "" : ", unchanged"}`);
 }

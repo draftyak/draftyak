@@ -129,7 +129,7 @@ export function stdioHost(options: StdioHostOptions = {}): StdioHost {
 		earlyTerminals.clear();
 		for (const subscription of closing) {
 			try {
-				subscription.onclose?.();
+				void Promise.resolve(subscription.onclose?.()).catch(() => {});
 			} catch {
 				/* Cleanup still closes every consumer. */
 			}
@@ -227,7 +227,7 @@ export function stdioHost(options: StdioHostOptions = {}): StdioHost {
 			for (const subscription of [...subscriptions]) {
 				if (closed) break;
 				try {
-					subscription.listener(message);
+					void Promise.resolve(subscription.listener(message)).catch(() => {});
 				} catch {
 					/* One callback cannot suppress another subscription's control frame. */
 				}

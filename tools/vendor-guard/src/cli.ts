@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 import { type Finding, listFiles, loadAllow, scanCommits, scanFiles, toplevel } from "./scan.ts";
 
 const usage = [
-	"usage: pnpm guard [--json] [--commits <range>]",
+	"usage: pnpm guard [--json] [--commits <range>] [-h | --help]",
 	"  Checks the repository's tracked files, and untracked ones that aren't ignored, and their paths",
 	"  for vendor references (guardrails 3-6), secret shapes, attribution lines, vendor marks in",
 	"  identifiers and, under spikes/**/evidence/, content-shaped strings. Text that may be UTF-16 is",

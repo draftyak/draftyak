@@ -10,7 +10,8 @@ import { canonicalize, parseStrict } from "@draftyak/protocol/jcs";
 import { Authorizer, assertAuthorizerStore } from "../authz/authorizer.ts";
 import { deviceApiError } from "../authz/errors.ts";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
-import { EVENT_PAGE_SIZE, EventLog, type EventPage } from "../events/log.ts";
+import { EVENT_PAGE_SIZE, EVENT_RETENTION_MS, EventLog, type EventPage } from "../events/log.ts";
+import type { ResumePositions } from "../identity/device-events/resume.ts";
 import { WorkDatabase } from "../jobs/database.ts";
 import { WorkError } from "../jobs/values.ts";
 import { assertHubSessionAdmission, type HubSession } from "../lifecycle/session.ts";
@@ -34,7 +35,12 @@ export interface NativeEventPage {
 	readonly more: boolean;
 }
 export interface NativeEventPageReader {
-	read(peer: NativeDevicePeer, requestBytes: Uint8Array): NativeEventPage;
+	/** With `resumed`, the cursor is a client's own: a replayed or expired one gets a reset. */
+	read(
+		peer: NativeDevicePeer,
+		requestBytes: Uint8Array,
+		resumed?: ResumePositions,
+	): NativeEventPage;
 	/** Retires only this reader and its cursor key, never the original session. */
 	close(): void;
 }
@@ -195,7 +201,11 @@ export function createNativeEventPageReader(session: HubSession): NativeEventPag
 		};
 		return Object.freeze({
 			close,
-			read(peer: NativeDevicePeer, requestBytes: Uint8Array): NativeEventPage {
+			read(
+				peer: NativeDevicePeer,
+				requestBytes: Uint8Array,
+				resumed?: ResumePositions,
+			): NativeEventPage {
 				try {
 					admit();
 					const input = request(requestBytes);
@@ -217,6 +227,8 @@ export function createNativeEventPageReader(session: HubSession): NativeEventPag
 							return { ...initial, afterSeq: 0, reset: "resync_required" };
 						if (position && position.epoch !== initial.epoch)
 							return { ...initial, afterSeq: position.seq, reset: "epoch_changed" };
+						if (position && resumed?.replayed(initial.deviceId, position))
+							return { ...initial, afterSeq: position.seq, reset: "resync_required" };
 						const afterSeq = position?.seq ?? 0;
 						let page: EventPage;
 						try {
@@ -230,7 +242,12 @@ export function createNativeEventPageReader(session: HubSession): NativeEventPag
 								return { ...initial, afterSeq, reset: "resync_required" };
 							throw error;
 						}
-						return input.after !== null && page.resyncRequired
+						// Past retention is past resuming, even before the purge has reached those events.
+						const cutoff = Date.now() - EVENT_RETENTION_MS;
+						const expired =
+							page.resyncRequired ||
+							(resumed !== undefined && page.events.some((event) => event.at < cutoff));
+						return input.after !== null && expired
 							? { ...initial, afterSeq, reset: "cursor_expired" }
 							: { ...initial, afterSeq, page };
 					});
@@ -307,6 +324,11 @@ export function createNativeEventPageReader(session: HubSession): NativeEventPag
 						admit();
 						if (!sameReadStamp(before, readStamp(db)))
 							throw new NativeEventPageError("UNAVAILABLE");
+						if (captured.after !== null && captured.reset === undefined)
+							resumed?.advance(captured.deviceId, {
+								epoch: captured.epoch,
+								seq: captured.afterSeq,
+							});
 						return result;
 					});
 				} catch (error) {

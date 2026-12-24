@@ -158,6 +158,18 @@ describe("message-id grammar", () => {
 
 describe("renderer limits and safe attachment types", () => {
 	it.each([
+		{ kind: "missing", metadata: {} },
+		{ kind: "null", metadata: { filename: null } },
+		{ kind: "numeric", metadata: { filename: 42 } },
+	])("reports a $kind attachment filename as BAD_ATTACHMENT", async ({ metadata }) => {
+		const compile = vi.spyOn(MailComposer.prototype, "compile");
+		const attachment = { ...metadata, contentType: "text/plain", content: Buffer.from("payload") };
+		const invalid = { ...input(), attachments: [attachment] } as unknown as MimeInput;
+		await expect(renderMime(invalid, stamp())).rejects.toEqual(new MimeError("BAD_ATTACHMENT"));
+		expect(compile).not.toHaveBeenCalled();
+	});
+
+	it.each([
 		{ name: "ASCII", subject: `${"word ".repeat(3276)}tail` },
 		{ name: "multibyte UTF-8", subject: `${"é ".repeat(5460)}tail` },
 	])("pins the 16384-byte input limit with a foldable $name Subject", async ({ name, subject }) => {

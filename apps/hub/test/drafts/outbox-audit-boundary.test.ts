@@ -12,6 +12,7 @@ const actions = [
 	"outbox.superseded",
 	"outbox.approved",
 	"outbox.missed",
+	"outbox.cancelled",
 ] as const;
 const fixtures: {
 	fixture: RevisionFixture;

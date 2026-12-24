@@ -248,6 +248,28 @@ it("preserves a Gmail credential binding and its deletion deadline in the copied
 			},
 		]);
 });
+it("preserves every Gmail polling journal row in the copied image", () => {
+	const [account, plugin] = [newId(), newId()] as const;
+	const rows = Array.from({ length: 20 }, (_, index) => ({
+		account_id: account,
+		generation: (index >> 2) + 1,
+		plugin_instance_id: plugin,
+		owner_epoch: (index >> 1) & 1,
+		mode: index & 1 ? "read_only" : "full",
+		format_version: 1,
+		revision: index,
+		payload: `DYTEST ${index}`,
+	}));
+	source.write((sql) => {
+		for (const row of rows)
+			sql.run("INSERT INTO gmail_poll_journal VALUES(?,?,?,?,?,?,?,?)", Object.values(row));
+	});
+	const { restored } = roundTrip(source, template);
+	for (const store of [source, restored])
+		expect(
+			store.read((sql) => sql.all("SELECT * FROM gmail_poll_journal ORDER BY revision")),
+		).toEqual(rows);
+});
 it("pages literal rows and preserves BLOBs, full audit history and exact INT64 sequence state", async () => {
 	const bytes = randomBytes(1024),
 		userIds = Array.from({ length: 25 }, () => newId());

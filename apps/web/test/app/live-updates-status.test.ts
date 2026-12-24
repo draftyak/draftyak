@@ -123,9 +123,11 @@ describe("live update status presentation", () => {
 					retry: () => {},
 				}),
 			);
+			const summary = screen.getByText("Connection details", { selector: "summary" });
 			if (disclosure === "expanded") {
-				fireEvent.click(screen.getByText("Connection details", { selector: "summary" }));
+				fireEvent.click(summary);
 			}
+			expect(summary.closest("details")?.open).toBe(disclosure === "expanded");
 			expect(screen.getByRole("region", { name: "Live updates" })).toBeTruthy();
 			expect(screen.getByRole("alert").textContent).toBe("Live update refresh unavailable.");
 			expect(screen.getByRole("button", { name: "Retry updates" })).toBeTruthy();

@@ -1,4 +1,5 @@
 import { types } from "node:util";
+import type { Account } from "@draftyak/protocol/entities/account";
 import { checkHubRuntimeResponse } from "@draftyak/protocol/hub-runtime";
 import { boundedText, Ulid } from "@draftyak/protocol/scalars";
 import {
@@ -18,7 +19,7 @@ import type { NativeDevicePeer } from "../../authz/native-peer.ts";
 import { immutableDraftData, NativeDraftRevisions } from "../../drafts/revisions.ts";
 import { EventLog } from "../../events/log.ts";
 import type { DeviceGrant } from "../../identity/devices.ts";
-import { WorkDatabase } from "../../jobs/database.ts";
+import { WorkDatabase, type WorkScope } from "../../jobs/database.ts";
 import { systemClock } from "../../kernel/clock.ts";
 import type { MasterKey } from "../../kernel/master-key.ts";
 import {
@@ -90,6 +91,91 @@ interface Operation {
 	proposals?: NativeOutboxProposals;
 }
 
+type OutboxWork<T> = (
+	proposals: NativeOutboxProposals,
+	tx: SqlTransaction,
+	grant: DeviceGrant,
+	scope: WorkScope,
+) => T;
+type Operate = <T>(
+	peer: NativeDevicePeer,
+	capability: "approve" | "read" | "draft",
+	work: OutboxWork<T>,
+) => T;
+const operators = new WeakMap<object, Operate>();
+
+/** One admitted operation on a context's own session, for the hub's scheduling routes. */
+export function operateNativeOutbox<T>(
+	context: NativeOutboxReadContext,
+	peer: NativeDevicePeer,
+	capability: "read" | "draft",
+	work: OutboxWork<T>,
+): T {
+	const operate = operators.get(context);
+	if (operate === undefined) throw new AuthzError("UNAVAILABLE");
+	return operate(peer, capability, work);
+}
+
+export interface OwnedOutboxRecord {
+	readonly record: NativeProposalRecord;
+	readonly account: Account;
+}
+
+/** Reads the owner's saved records, each authenticated by the domain and joined to its account. */
+export function ownedOutboxReader(
+	session: HubSession,
+	proposals: NativeOutboxProposals,
+	tx: SqlTransaction,
+	grant: DeviceGrant,
+): (rawId: string) => OwnedOutboxRecord {
+	const database = new WorkDatabase(session.store);
+	const accounts = new NativeAccounts(
+		database,
+		new EventLog(database, systemClock.wallMs),
+		session.audit,
+		systemClock.wallMs,
+	);
+	return (rawId) => {
+		const record = get.call(proposals, tx, Ulid.parse(rawId));
+		if (record === undefined || record.userId !== grant.ownerUserId)
+			throw new AuthzError("UNAVAILABLE");
+		const account = accountGet.call(accounts, tx, grant.ownerUserId, record.accountId)?.account;
+		if (
+			account === undefined ||
+			account.id !== record.accountId ||
+			account.userId !== grant.ownerUserId ||
+			account.channel !== record.snapshot.kind
+		)
+			throw new AuthzError("UNAVAILABLE");
+		return { record, account };
+	};
+}
+
+/** A frozen scheduled send as lists show it: no body, subject, statement or credential. */
+export function scheduledItemOf({ record, account }: OwnedOutboxRecord): ScheduledItem {
+	const snapshot = record.snapshot;
+	if (snapshot.schedule.kind !== "at") throw new AuthzError("UNAVAILABLE");
+	const recipients =
+		snapshot.kind === "email"
+			? [...snapshot.email.to, ...snapshot.email.cc, ...snapshot.email.bcc]
+			: [];
+	const first = snapshot.kind === "email" ? recipients[0] : snapshot.chat.channelName;
+	if (first === undefined) throw new AuthzError("UNAVAILABLE");
+	const shown = cutDestination(first);
+	const projected = ScheduledItem.parse({
+		outboxId: record.id,
+		accountId: record.accountId,
+		alias: account.alias,
+		destination: shown.destination,
+		destinationTruncated: shown.destinationTruncated,
+		moreRecipients: snapshot.kind === "email" ? recipients.length - 1 : 0,
+		schedule: snapshot.schedule,
+		deliverBy: snapshot.schedule.notBefore + snapshot.schedule.latenessSec * 1000,
+	} satisfies ScheduledItem);
+	if (!checkScheduledItemSource(projected, snapshot)) throw new AuthzError("UNAVAILABLE");
+	return projected;
+}
+
 /** Same-session native composition. No SQL scope, device grant or derived key is exported. */
 export function createNativeOutboxReadContext(
 	session: HubSession,
@@ -133,8 +219,8 @@ export function createNativeOutboxReadContext(
 
 	function operate<T>(
 		peer: NativeDevicePeer,
-		capability: "approve" | "read",
-		work: (proposals: NativeOutboxProposals, tx: SqlTransaction, grant: DeviceGrant) => T,
+		capability: "approve" | "read" | "draft",
+		work: OutboxWork<T>,
 	): T {
 		admitted();
 		if (active || retained.size !== 0) throw new AuthzError("UNAVAILABLE");
@@ -157,13 +243,17 @@ export function createNativeOutboxReadContext(
 			try {
 				// The domain reader requires this receiver's real write scope. Its jobs_meta
 				// guards execute UPDATEs, and the store advances its in-memory revision.
-				return write.call(proposals, (tx: SqlTransaction) => {
+				return write.call(proposals, (tx: SqlTransaction, scope: WorkScope) => {
 					try {
 						admitted();
 						if (capability === "approve") requireRoute.call(authorizer, tx, peer, "send-review");
 						const grant = requireDevice.call(authorizer, tx, peer, capability);
-						const result = work(proposals, tx, grant);
-						assertGrant.call(authorizer, tx, grant);
+						const result = work(proposals, tx, grant, scope);
+						// A change moves the read stamp, so its last check needs a grant of its own.
+						const last =
+							capability === "draft" ? requireDevice.call(authorizer, tx, peer, capability) : grant;
+						if (last.ownerUserId !== grant.ownerUserId) throw new AuthzError("UNAVAILABLE");
+						assertGrant.call(authorizer, tx, last);
 						admitted();
 						return result;
 					} catch (error) {
@@ -218,27 +308,11 @@ export function createNativeOutboxReadContext(
 				scheduled.n < 0
 			)
 				throw new AuthzError("UNAVAILABLE");
-			const database = new WorkDatabase(session.store);
-			const accounts = new NativeAccounts(
-				database,
-				new EventLog(database, systemClock.wallMs),
-				session.audit,
-				systemClock.wallMs,
-			);
+			const owned = ownedOutboxReader(session, proposals, tx, grant);
 			function ownedRecord(rawId: string, state: "PENDING_APPROVAL" | "SCHEDULED") {
-				const id = Ulid.parse(rawId);
-				const record = get.call(proposals, tx, id);
-				if (record === undefined || record.userId !== grant.ownerUserId || record.state !== state)
-					throw new AuthzError("UNAVAILABLE");
-				const account = accountGet.call(accounts, tx, grant.ownerUserId, record.accountId)?.account;
-				if (
-					account === undefined ||
-					account.id !== record.accountId ||
-					account.userId !== grant.ownerUserId ||
-					account.channel !== record.snapshot.kind
-				)
-					throw new AuthzError("UNAVAILABLE");
-				return { record, account };
+				const found = owned(rawId);
+				if (found.record.state !== state) throw new AuthzError("UNAVAILABLE");
+				return found;
 			}
 			// Selection returns ids only. The original domain reader authenticates every listed record.
 			const pendingApprovalIds = tx
@@ -253,30 +327,7 @@ export function createNativeOutboxReadContext(
 					[grant.ownerUserId, MAX_SCHEDULED_ITEMS],
 				)
 				.map(({ id }) => ownedRecord(id, "SCHEDULED"));
-			const items = listed.map(({ record, account }) => {
-				const snapshot = record.snapshot;
-				if (snapshot.schedule.kind !== "at") throw new AuthzError("UNAVAILABLE");
-				const recipients =
-					snapshot.kind === "email"
-						? [...snapshot.email.to, ...snapshot.email.cc, ...snapshot.email.bcc]
-						: [];
-				const first = snapshot.kind === "email" ? recipients[0] : snapshot.chat.channelName;
-				if (first === undefined) throw new AuthzError("UNAVAILABLE");
-				const shown = cutDestination(first);
-				const sourceItem: ScheduledItem = {
-					outboxId: record.id,
-					accountId: record.accountId,
-					alias: account.alias,
-					destination: shown.destination,
-					destinationTruncated: shown.destinationTruncated,
-					moreRecipients: snapshot.kind === "email" ? recipients.length - 1 : 0,
-					schedule: snapshot.schedule,
-					deliverBy: snapshot.schedule.notBefore + snapshot.schedule.latenessSec * 1000,
-				};
-				const projected = ScheduledItem.parse(sourceItem);
-				if (!checkScheduledItemSource(projected, snapshot)) throw new AuthzError("UNAVAILABLE");
-				return projected;
-			});
+			const items = listed.map(scheduledItemOf);
 			const scheduling = nativeRuntimeStatusInTransaction(runtime, tx);
 			const result = ScheduledSummary.parse({
 				scheduling,
@@ -306,7 +357,7 @@ export function createNativeOutboxReadContext(
 		});
 	}
 
-	return Object.freeze({
+	const context: NativeOutboxReadContext = Object.freeze({
 		get(peer: NativeDevicePeer, id: string): NativeProposalRecord | undefined {
 			return read(peer, id, get);
 		},
@@ -328,4 +379,6 @@ export function createNativeOutboxReadContext(
 			if (failed) throw new AuthzError("UNAVAILABLE");
 		},
 	});
+	operators.set(context, operate);
+	return context;
 }

@@ -112,6 +112,24 @@ function repoWith(adrs: Record<string, string>): string {
 	return root;
 }
 
+// Git hooks and `git rebase -x` can export their own repository in GIT_* variables. The git started
+// for a fixture, here or by the checker, must never act on that one. Children inherit the real
+// environment even while process.env is replaced, so the names are deleted from it and put back.
+function withoutGitVariables<T>(run: () => T): T {
+	const inherited = Object.entries(process.env).filter(([name]) => /^GIT_/i.test(name));
+	for (const [name] of inherited) delete process.env[name];
+	try {
+		return run();
+	} finally {
+		Object.assign(process.env, Object.fromEntries(inherited));
+	}
+}
+
+function initGit(root: string): void {
+	const init = withoutGitVariables(() => spawnSync("git", ["init", "-q"], { cwd: root }));
+	expect(init.status).toBe(0);
+}
+
 // Output in order, and stderr's lines on their own.
 function cli(argv: string[], root: string): { code: number; lines: string[]; stderr: string[] } {
 	const lines: string[] = [];
@@ -124,7 +142,7 @@ function cli(argv: string[], root: string): { code: number; lines: string[]; std
 	const log = vi.spyOn(console, "log").mockImplementation(collect(lines));
 	const error = vi.spyOn(console, "error").mockImplementation(collect(lines, stderr));
 	try {
-		return { code: main(argv, root), lines, stderr };
+		return { code: withoutGitVariables(() => main(argv, root)), lines, stderr };
 	} finally {
 		log.mockRestore();
 		error.mockRestore();
@@ -184,7 +202,7 @@ describe("pnpm adr", () => {
 		});
 		write(root, ".gitignore", "ignored/\n");
 		write(root, "ignored/kept.test.ts", "");
-		expect(spawnSync("git", ["init", "-q"], { cwd: root }).status).toBe(0);
+		initGit(root);
 		const { code, lines } = cli([], root);
 		expect(code).toBe(1);
 		expect(lines.filter((line) => line.includes("does not exist"))).toEqual([
@@ -192,6 +210,28 @@ describe("pnpm adr", () => {
 			expect.stringMatching(/^docs\/adr\/0004-ignored\.md:\d+: kept-test path ignored\/kept/),
 		]);
 		expect(lines.at(-1)).toBe("3 ADRs, 2 problems");
+	});
+
+	it("ignores the repository that inherited GIT_* variables point to", () => {
+		const caller = path.join(tmp, "caller");
+		const gitDir = path.join(caller, ".git");
+		const config = path.join(gitDir, "config");
+		mkdirSync(path.join(caller, "work"), { recursive: true });
+		initGit(caller);
+		const before = readFileSync(config, "utf8");
+		vi.stubEnv("GIT_DIR", gitDir);
+		vi.stubEnv("GIT_COMMON_DIR", gitDir);
+		vi.stubEnv("GIT_WORK_TREE", path.join(caller, "work"));
+		vi.stubEnv("GIT_INDEX_FILE", path.join(gitDir, "index"));
+		try {
+			const root = repoWith({ "0002-sample.md": valid });
+			initGit(root);
+			expect(readFileSync(config, "utf8")).toBe(before);
+			expect(existsSync(path.join(root, ".git", "config"))).toBe(true);
+			expect(cli([], root)).toMatchObject({ code: 0, lines: ["1 ADR, 0 problems"] });
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 
 	it("--index writes docs/adr/README.md, and refuses while problems remain", () => {
@@ -203,6 +243,24 @@ describe("pnpm adr", () => {
 		const failing = repoWith({ "0002-sample.md": valid.replace("proposed", "draft") });
 		expect(cli(["--index"], failing).code).toBe(1);
 		expect(existsSync(path.join(failing, "docs", "adr", "README.md"))).toBe(false);
+	});
+
+	it("reports why it could not read an ADR on stderr", () => {
+		const root = repoWith({});
+		mkdirSync(path.join(root, "docs", "adr", "0002-unreadable.md"));
+		const message = expect.stringMatching(/^adr: could not read docs\/adr: EISDIR: /);
+		expect(cli([], root)).toEqual({ code: 2, lines: [message], stderr: [message] });
+	});
+
+	it("reports why it could not write the index, without a success line", () => {
+		const root = repoWith({});
+		mkdirSync(path.join(root, "docs", "adr", "README.md"));
+		const message = expect.stringMatching(/^adr: could not write docs\/adr\/README\.md: EISDIR: /);
+		expect(cli(["--index"], root)).toEqual({ code: 2, lines: [message], stderr: [message] });
+	});
+
+	it("throws an error that isn't a file error, so it keeps its stack", () => {
+		expect(() => main([], undefined as never)).toThrow(TypeError);
 	});
 
 	it("--report prints the gate's spike table", () => {

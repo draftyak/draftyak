@@ -182,10 +182,22 @@ describe("bounded provider observations", () => {
 		["array root", () => bytes([document()])],
 		["null root", () => bytes(null)],
 		["missing thread", () => bytes({ id: first, labelIds: [] })],
-		["missing labels", () => bytes({ id: first, threadId: "cafe01" })],
+		["null labels", () => bytes(document(first, { labelIds: null }))],
 		["wrong label shape", () => bytes(document(first, { labelIds: "INBOX" }))],
 	] as const)("keeps %s unverified rather than synthesizing provider DATA", (_name, make) => {
 		unverified(make());
+	});
+
+	it("takes missing labels as none, as Google leaves out an empty list", () => {
+		const body = bytes({ id: first, threadId: "cafe01" });
+		expect(observeGmailMutation(request(), [row(first, body)])).toMatchObject({
+			completeObservation: true,
+			observations: [{ requestedId: first, state: "observed", provider: { labelIds: [] } }],
+		});
+		const unarchive = { ...request(), op: "unarchive" as const };
+		expect(observeGmailMutation(unarchive, [row(first, body)]).observations).toEqual([
+			{ requestedId: first, state: "unverified" },
+		]);
 	});
 
 	it("keeps parser error details and unselected text out of the result", () => {

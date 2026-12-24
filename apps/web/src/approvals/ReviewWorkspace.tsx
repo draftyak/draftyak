@@ -94,7 +94,7 @@ function QueuePanel({
 			/>
 		);
 	return (
-		<section aria-labelledby={headingId} aria-busy={available && queue.status === "loading"}>
+		<section aria-labelledby={headingId}>
 			<h2 id={headingId}>Pending approval queue</h2>
 			{!available ? (
 				<p role="alert">Approval queue unavailable for this account.</p>

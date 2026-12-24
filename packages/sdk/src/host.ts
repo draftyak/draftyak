@@ -162,7 +162,7 @@ export function memoryHost(handler: HostHandler): MemoryHost {
 			for (const subscription of [...subscriptions]) {
 				if (closed) break;
 				try {
-					subscription.listener(value);
+					void Promise.resolve(subscription.listener(value)).catch(() => {});
 				} catch {
 					/* One callback cannot suppress another subscription's control frame. */
 				}
@@ -176,7 +176,7 @@ export function memoryHost(handler: HostHandler): MemoryHost {
 			for (const controller of active) controller.abort(new HostError("DENIED"));
 			for (const subscription of closing) {
 				try {
-					subscription.onclose?.();
+					void Promise.resolve(subscription.onclose?.()).catch(() => {});
 				} catch {
 					/* Cleanup still reaches every subscription. */
 				}
