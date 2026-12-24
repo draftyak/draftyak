@@ -1,12 +1,11 @@
 import { createMockHub } from "@draftyak/plugin-testkit";
+import type { AccountMode } from "@draftyak/protocol/entities/common";
 import { SEND_TICKET_META } from "@draftyak/protocol/send-ticket";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { canonicalChannelUrl } from "../../../apps/hub/src/plugins/broker/channel/canonical.ts";
+import { beforeAll, describe, expect, it } from "vitest";
 import {
-	type ChannelMethod,
-	classifyChannelRequest,
-	PROFILE_CLASSES,
-} from "../../../apps/hub/src/plugins/broker/channel/profiles.ts";
+	type ChannelRequest,
+	decideChannelRequest,
+} from "../../../apps/hub/src/plugins/broker/channel/decision.ts";
 import {
 	ACCOUNT,
 	CONTENT_TYPE,
@@ -18,13 +17,8 @@ import {
 	THREAD,
 } from "./fixtures.ts";
 
-interface Sent {
-	readonly method: string;
-	readonly url: string;
-}
-
 /** Every kind of request the plugin makes for a full account, as it reached the provider. */
-async function requests(): Promise<Sent[]> {
+async function requests(): Promise<ChannelRequest[]> {
 	const { backend, upstream } = gmailMailbox("full");
 	const hub = createMockHub({
 		mode: "in-memory",
@@ -62,42 +56,49 @@ async function requests(): Promise<Sent[]> {
 				attemptAt: NOW,
 				target: { kind: "email", ...target },
 			});
-		return upstream.recorder
-			.takeRequests()
-			.map(({ method, host, target }) => ({ method, url: `https://${host}${target}` }));
+		return upstream.recorder.takeRequests().map(({ method, host, target, headers }) => ({
+			method,
+			url: `https://${host}${target}`,
+			headers: Object.entries(headers),
+		}));
 	} finally {
 		await hub.close();
 	}
 }
 
-describe("the hub's Gmail request profiles", () => {
-	let made: Sent[];
+describe("the hub's broker rules for Gmail", () => {
+	let made: ChannelRequest[];
 	beforeAll(async () => {
 		made = await requests();
 	});
-	afterAll(() => {
-		made = [];
-	});
-	const classify = (profile: "gmail-v1" | "gmail-readonly-v1", { method, url }: Sent) => {
-		const canonical = canonicalChannelUrl(url);
-		if (canonical === undefined) throw new Error(`Not canonical: ${url}`);
-		const found = classifyChannelRequest(profile, method as ChannelMethod, canonical);
-		return "class" in found && PROFILE_CLASSES[profile].includes(found.class)
-			? found.class
-			: "refused";
-	};
+	const path = ({ url }: ChannelRequest) => new URL(url).pathname;
+	const decide = (accountMode: AccountMode, request: ChannelRequest) =>
+		decideChannelRequest(
+			{ profile: accountMode === "full" ? "gmail-v1" : "gmail-readonly-v1", accountMode },
+			request,
+			{ state: path(request).endsWith("/messages/send") ? "redeemed" : "absent" },
+		);
 
-	it("permit everything the plugin requests for a full account", () => {
-		const classes = made.map((request) => classify("gmail-v1", request));
-		expect(classes).not.toContain("refused");
-		expect(classes.filter((found) => found !== "read")).toEqual(["organize", "send"]);
+	it("let through everything the plugin requests for a full account, unchanged", () => {
+		const others: string[] = [];
+		for (const { method, url, headers } of made) {
+			const decision = decide("full", { method, url, headers });
+			if (!decision.allowed) throw new Error(`${decision.code}: ${method} ${url}`);
+			if (decision.class !== "read") others.push(decision.class);
+			// A ticketed send carries the rendered headers instead of the plugin's.
+			expect(decision).toMatchObject({ method, url, headers: decision.ticketed ? [] : headers });
+		}
+		expect(others).toEqual(["organize", "send"]);
 	});
 
 	it("leave a read-only account the plugin's reads", () => {
-		const refused = made.filter((request) => classify("gmail-readonly-v1", request) === "refused");
-		expect(refused.map(({ method, url }) => [method, new URL(url).pathname])).toEqual([
-			["POST", "/gmail/v1/users/me/messages/question/modify"],
-			["POST", "/upload/gmail/v1/users/me/messages/send"],
+		const refused = made.flatMap((request) => {
+			const decision = decide("read_only", request);
+			return decision.allowed ? [] : [[request.method, path(request), decision.code]];
+		});
+		expect(refused).toEqual([
+			["POST", "/gmail/v1/users/me/messages/question/modify", "off_profile"],
+			["POST", "/upload/gmail/v1/users/me/messages/send", "ticket_off_profile"],
 		]);
 	});
 });

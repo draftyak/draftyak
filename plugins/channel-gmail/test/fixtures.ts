@@ -107,7 +107,7 @@ export function gmailMailbox(mode: AccountMode): { backend: GmailFake; upstream:
 				return backend.fetch(new Request(request, { headers }));
 			},
 		},
-		{ host: GMAIL_HOST, recorder: createRecorder({ headerValues: ["content-type"] }) },
+		{ host: GMAIL_HOST, recorder: createRecorder({ headerValues: ["accept", "content-type"] }) },
 	);
 	return { backend, upstream };
 }
