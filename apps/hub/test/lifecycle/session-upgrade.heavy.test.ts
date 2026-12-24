@@ -8,7 +8,13 @@ import { newId } from "../../src/kernel/ids.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
 import { HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import { HubStore } from "../../src/store/store.ts";
-import { listing, nativeBinding, type SessionFixture, sessionFixture } from "./session-helpers.ts";
+import {
+	digest,
+	listing,
+	nativeBinding,
+	type SessionFixture,
+	sessionFixture,
+} from "./session-helpers.ts";
 
 type Namespace = keyof typeof HUB_NAMESPACES;
 const child = path.join(import.meta.dirname, "fixtures", "upgrade-child.ts");
@@ -82,7 +88,7 @@ const after = {
 	applied: { revisions: 2, credentials: 3, pluginregistry: 2 },
 };
 
-it("finishes an upgrade a hard kill interrupted, and each run's copy opens as the hub it was", async () => {
+it("finishes an upgrade a hard kill interrupted with one copy, which opens as the hub it was", async () => {
 	const f = fixture();
 	const earlier = f.scratch();
 	for (const name of EXTENDED) {
@@ -132,6 +138,9 @@ it("finishes an upgrade a hard kill interrupted, and each run's copy opens as th
 	const snapshots = path.join(f.folder, "snapshots");
 	const interrupted = listing(snapshots);
 	expect(interrupted.map(namespace)).toEqual(["revisions"]);
+	const [kept] = interrupted as [string];
+	expect(kept).toContain("-unfinished-");
+	const bytes = digest(path.join(snapshots, kept));
 	expect(await reading(f.database, content)).toEqual({
 		...before,
 		applied: { ...before.applied, revisions: 2 },
@@ -142,25 +151,16 @@ it("finishes an upgrade a hard kill interrupted, and each run's copy opens as th
 	expect(content(session.store)).toEqual(after);
 	session.store.read((db) => session.audit.verify(db));
 	await session.close();
+	// The run that got through goes on with the killed run's copy, which now has a time.
 	const copies = listing(snapshots);
-	expect(copies).toEqual(expect.arrayContaining(interrupted));
-	// The killed run's copy stays beside the finished run's, which began at the credentials step.
-	expect(copies.map(namespace).toSorted()).toEqual(["credentials", "revisions"]);
-	const scratch = f.scratch();
-	for (const [index, copy] of copies.entries()) {
-		const filename = path.join(scratch, `${index}.db`);
-		copyFileSync(path.join(snapshots, copy), filename);
-		await reading(filename, async (store, key) => {
-			const identity = await HubIdentity.loadExisting(store, key);
-			identity.lock();
-			expect(identity.hubId).toBe(hubId);
-		});
-	}
+	expect(copies).toEqual([expect.stringMatching(/^pre-migration-revisions-[0-9]+-/)]);
+	const [copy] = copies as [string];
+	expect(copy.split("-").at(-1)).toBe(kept.split("-").at(-1));
+	expect(digest(path.join(snapshots, copy))).toBe(bytes);
 
-	// The first copy put into another data folder is the hub from before the upgrade.
-	const first = copies.find((copy) => namespace(copy) === "revisions") as string;
+	// Put into another data folder, it is the hub from before the upgrade.
 	const again = fixture();
-	copyFileSync(path.join(snapshots, first), again.database);
+	copyFileSync(path.join(snapshots, copy), again.database);
 	expect(await reading(again.database, content)).toEqual(before);
 	const reopened = await again.open({ masterKey: new MasterKey(Buffer.alloc(32, 0x0b)) });
 	expect(reopened.hubId).toBe(hubId);

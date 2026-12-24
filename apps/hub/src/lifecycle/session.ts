@@ -954,7 +954,9 @@ function session(
  * refuses before any migration, deletes nothing and creates no identity. A first run that stopped
  * before its first schema begins again: its database is moved aside, unless it may have been a hub's.
  * Reopening a hub first removes copies older than seven days from `snapshots/`. An upgrade then
- * copies the existing database there once, before its first change; a failed copy refuses.
+ * copies the existing database there once, before its first change; a failed copy refuses. After a
+ * killed or failed upgrade the next start goes on with that copy, whose seven days begin when an
+ * upgrade is through.
  */
 export async function openHubSession(options: HubSessionOptions): Promise<HubSession> {
 	const offered = offeredKey(options);

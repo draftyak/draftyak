@@ -26,6 +26,7 @@ import { bindReadStamp, type ReadStamp, releaseReadStamp } from "./read-stamp.ts
 import { SCHEMA_REFUSED, StoreSchema } from "./schema.ts";
 import {
 	expirePreMigrationSnapshots,
+	finishPreMigrationSnapshots,
 	removePreMigrationSnapshots,
 	SnapshotError,
 	type SnapshotOptions,
@@ -54,13 +55,14 @@ export interface StoreOptions extends OpenOptions {
 	readonly migrations?: Readonly<Record<string, string>>;
 	/**
 	 * migrate() copies the file here before a namespace's pending files run on an existing schema,
-	 * and upgrade() once for all its namespaces. A run that changes nothing removes its copy again.
+	 * and upgrade() once for all its namespaces. A run that changes nothing removes its copy again,
+	 * and one that goes on after a killed or failed run keeps the copy which that one made.
 	 */
 	readonly snapshots?: SnapshotOptions;
 }
 interface Upgrade {
 	changed: boolean;
-	/** Removes the upgrade's snapshot; unset until one is taken. */
+	/** Removes a snapshot that this upgrade took; unset until it takes one or goes on with one. */
 	remove: (() => void) | undefined;
 }
 const promiseThen = Promise.prototype.then;
@@ -331,20 +333,33 @@ export class HubStore {
 	}
 	/**
 	 * Runs several migrate() calls as one upgrade. The first with files to apply takes the only
-	 * snapshot, before any change; it is removed again if the whole upgrade changed nothing. Until
-	 * the end, write() and the snapshot methods refuse.
+	 * snapshot, before any change; it is removed again if the whole upgrade changed nothing. If the
+	 * upgrade fails, that snapshot serves the next attempt; its retention period begins only when one
+	 * is through. Until the end, write() and the snapshot methods refuse.
 	 */
 	async upgrade(work: (store: HubStore) => Promise<void>): Promise<void> {
 		if (this.#closed || this.#busy || this.#upgrade)
 			throw new Error("Database is unavailable or already in use");
 		const upgrade: Upgrade = { changed: false, remove: undefined };
 		this.#upgrade = upgrade;
+		let through = false;
 		try {
 			await work(this);
+			through = true;
 		} finally {
 			this.#upgrade = undefined;
-			// A schema refusal closed the store: the file may have changed, so the snapshot stays.
-			if (!upgrade.changed && !this.#closed) upgrade.remove?.();
+			this.#endUpgrade(upgrade, through);
+		}
+	}
+	#endUpgrade(upgrade: Upgrade, through: boolean): void {
+		// A schema refusal closed the store: the file may have changed, so the snapshot stays.
+		if (this.#closed) return;
+		if (!upgrade.changed) upgrade.remove?.();
+		if (!through || this.#snapshots === undefined) return;
+		try {
+			finishPreMigrationSnapshots(this.#snapshots);
+		} catch {
+			// The upgrade stands; the next expiry or start repeats this.
 		}
 	}
 	async migrate(namespace: string): Promise<string[]> {
@@ -362,13 +377,14 @@ export class HubStore {
 		this.#busy = true;
 		this.#revision++;
 		let initializing = false,
+			through = false,
 			started: MigrationPlan | undefined;
 		try {
 			// The migrator runs the same captured SQL that the schema checks replay.
 			const plan = captureMigrationPlan(dir);
 			this.#checked(() => this.#schema.beforeMigration(this.#db, namespace, plan));
 			started = plan;
-			return await migrate(this.#db, namespace, plan, snapshot, (name) => {
+			const applied = await migrate(this.#db, namespace, plan, snapshot, (name) => {
 				if (namespace !== "audit" || name !== "0001_chain.sql") return;
 				if (
 					!this.#newAuditStorage ||
@@ -388,6 +404,8 @@ export class HubStore {
 				)
 					throw new Error("Audit genesis initialization failed");
 			});
+			through = true;
+			return applied;
 		} catch (error) {
 			// Only the migrator's failed transaction can restore this open's creation authority.
 			// A post-commit failure must never allow a later reset to mint another genesis.
@@ -412,7 +430,7 @@ export class HubStore {
 					upgrade.changed = true;
 				// A file commits with its ledger row or not at all, so this copy repeats the unchanged
 				// database. Kept, every retry of a failing upgrade would add another.
-				if (!this.#upgrade && !upgrade.changed) upgrade.remove?.();
+				if (!this.#upgrade && upgrade.remove) this.#endUpgrade(upgrade, through);
 			} finally {
 				this.#busy = false;
 			}
