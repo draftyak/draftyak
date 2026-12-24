@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -25,6 +33,7 @@ import {
 	cargoFile,
 	commentImports,
 	inertKeys,
+	LATER_USES,
 	MANIFEST,
 	OUTSIDE,
 	packageAt,
@@ -33,6 +42,7 @@ import {
 	type Reading,
 	type ReferenceCheck,
 	type ReferenceInput,
+	type Reviewed,
 	RUNNERS,
 	RUST_TOOLCHAIN,
 	references,
@@ -44,6 +54,7 @@ import {
 import { Checkout, type FsOps, fold, nodeFs } from "../lib/safe-fs.ts";
 import { dependencySpec, type WorkspacePackage, workspacePackages } from "../reserved-tripwire.ts";
 import { ANY_GIT_WORD, PLACES_ALL } from "./module-rows.ts";
+import { afterAll, afterEach, beforeAll, describe, it } from "./parts.ts";
 import {
 	gitEnvOf,
 	type LibraryChange,
@@ -55,7 +66,6 @@ import {
 	tempRepo,
 	word,
 } from "./temp-repo.ts";
-import { afterAll, afterEach, beforeAll, describe, it } from "./parts.ts";
 
 // The references listed files make, on synthetic repositories. A candidate is only kind-checked:
 // the reader spy refuses every open of an ignored file or of one outside the repository, and no
@@ -9217,12 +9227,27 @@ describe("the reviewed table", () => {
 			scans.set(file, held);
 			return held;
 		};
-		for (const { file, call, tokens, uses } of REVIEWED) {
-			const items = heldIn(file).filter((item) => item.call === call && item.tokens === tokens);
-			expect([file, tokens, items.length, reservedWord.test(file)]).toEqual([
+		const count = ({ file, call, tokens }: Reviewed): number =>
+			heldIn(file).filter((item) => item.call === call && item.tokens === tokens).length;
+		const same = (a: Reviewed) => (b: Reviewed) =>
+			a.file === b.file && a.call === b.call && a.tokens === b.tokens;
+		for (const entry of REVIEWED) {
+			const { file, tokens } = entry;
+			const later = LATER_USES.find(same(entry));
+			const found = count(entry);
+			const wanted = later !== undefined && found === (later.uses ?? 1) ? found : (entry.uses ?? 1);
+			expect([file, tokens, found, reservedWord.test(file)]).toEqual([file, tokens, wanted, false]);
+		}
+		// A later branch's use is in its file as often as its entry says, or not here yet.
+		for (const entry of LATER_USES) {
+			const { file, tokens, uses } = entry;
+			const found = existsSync(path.join(ownRepo, ...file.split("/"))) ? count(entry) : 0;
+			const now = REVIEWED.find(same(entry));
+			const before = now === undefined ? 0 : (now.uses ?? 1);
+			expect([file, tokens, [before, uses ?? 1].includes(found), reservedWord.test(file)]).toEqual([
 				file,
 				tokens,
-				uses ?? 1,
+				true,
 				false,
 			]);
 		}
@@ -15214,6 +15239,28 @@ const MODULE_RULES: readonly (readonly [
 		{},
 		[],
 		["spikes/s02-plugin-sandbox/fixtures/template-plugin/validator-control.mjs: unsupported"],
+	],
+	[
+		"a use the later branches' table names passes in its own file only",
+		{
+			file: LIB,
+			from: "[...REVIEWED, ...LATER_USES].filter(",
+			to: "REVIEWED.filter(",
+		},
+		{
+			files: Object.fromEntries(
+				["changes.test.ts", "other.test.ts"].map((name) => [
+					`tools/ci-checks/src/${name}`,
+					'import { spawnSync } from "node:child_process";\nexport const run = (repo, script, env) =>\n\tspawnSync(process.execPath, [script], {\n\t\tcwd: repo.dir,\n\t\tencoding: "utf8",\n\t\tenv: { ...process.env, ...env },\n\t});\n',
+				]),
+			),
+		},
+		{},
+		["tools/ci-checks/src/other.test.ts: unsupported"],
+		[
+			"tools/ci-checks/src/changes.test.ts: unsupported",
+			"tools/ci-checks/src/other.test.ts: unsupported",
+		],
 	],
 	[
 		"a module key's joined value refuses its config",
