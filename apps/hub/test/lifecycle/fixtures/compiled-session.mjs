@@ -97,10 +97,12 @@ async function main() {
 		const { MasterKey, HubSessionError, openHubSession } = api;
 		const order = [];
 		let identities = 0;
+		let bookkeepingTables = 0;
 		const inspectSchemas = (store) => store.read((db) => {
 			const actual = db.all("SELECT name FROM main.sqlite_schema WHERE type='table'")
 				.map((row) => row.name);
 			assert.deepEqual(actual.filter((name) => !name.startsWith("_migrations_") && !name.startsWith("sqlite_")).sort(), businessTables);
+			bookkeepingTables = actual.filter((name) => name.startsWith("_migrations_")).length;
 			for (const [namespace, names] of migrations) {
 				assert.ok(actual.includes(`_migrations_${namespace}`));
 				assert.ok(actual.includes(`_migrations_${namespace}_lock`));
@@ -303,7 +305,7 @@ async function main() {
 		assert.deepEqual(order.slice(beforeHealthy), [...migrations, ...migrations].map(([namespace]) => namespace));
 		assert.equal(modules, 0);
 		process.stdout.write(`${JSON.stringify({
-			ok: true, mode, schemas: 21, businessTables: businessTables.length, bookkeepingTables: 42, recoveryCapsule,
+			ok: true, mode, schemas: migrations.length, businessTables: businessTables.length, bookkeepingTables, recoveryCapsule,
 			beforeIdentity: true, refused, failedOpenClosed: mode !== "positive",
 			failedKeyErased: mode !== "positive", reopened: true, auditVerified: true, accountsRoundTrip: true, modules,
 		})}\n`);
