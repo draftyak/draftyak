@@ -247,8 +247,9 @@ describe("DesktopScreens", () => {
 			}
 		}
 		for (const { call } of input.bridge.calls) {
-			expect(Object.keys(call)).toEqual(["operation", "id", "body"]);
+			expect(Object.keys(call)).toEqual(["operation", "id", "before", "body"]);
 			expect(call.id === null || /^[0-9A-Z]{26}$/.test(call.id)).toBe(true);
+			expect(call.before).toBeNull();
 			if (call.operation !== "putOwnerSettings") expect(call.body).toBeNull();
 		}
 		expect(input.bridge.reviews).toEqual([
