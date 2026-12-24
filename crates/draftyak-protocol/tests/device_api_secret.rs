@@ -98,15 +98,37 @@ fn an_endpoint_takes_exactly_the_listed_characters_in_its_host_and_path() {
 }
 
 #[test]
-fn an_endpoint_port_is_written_only_when_it_is_not_the_schemes_own() {
-    for (scheme, standard) in [("http", 80), ("https", 443)] {
-        assert!(takes_endpoint(&format!("{scheme}://api.example.test/v1")));
-        for port in 0..=65_700_u32 {
-            assert_eq!(
-                takes_endpoint(&format!("{scheme}://api.example.test:{port}/v1")),
-                (1..=65_535).contains(&port) && port != standard,
-                "{scheme} {port}"
-            );
-        }
+fn an_endpoint_port_is_written_only_when_it_is_not_443() {
+    assert!(takes_endpoint("https://api.example.test/v1"));
+    for port in 0..=65_700_u32 {
+        assert_eq!(
+            takes_endpoint(&format!("https://api.example.test:{port}/v1")),
+            (1..=65_535).contains(&port) && port != 443,
+            "{port}"
+        );
+    }
+}
+
+#[test]
+fn a_key_goes_only_over_https_to_the_owners_own_machine_and_network_too() {
+    assert!(!takes_endpoint("http://api.example.test:443/v1"));
+    for address in [
+        "api.example.test",
+        "localhost:11434",
+        "127.0.0.1:11434",
+        "10.0.0.5:8000",
+        "172.16.0.5:8000",
+        "192.168.1.20:8000",
+        "[::1]:11434",
+        "[fd7a:115c:a1e0::1]:8000",
+    ] {
+        assert!(
+            takes_endpoint(&format!("https://{address}/v1")),
+            "{address}"
+        );
+        assert!(
+            !takes_endpoint(&format!("http://{address}/v1")),
+            "{address}"
+        );
     }
 }

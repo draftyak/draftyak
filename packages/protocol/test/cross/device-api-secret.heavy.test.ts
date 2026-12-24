@@ -24,8 +24,8 @@ const authorities = [
 	"[2001::3:4:5:6:7:8]",
 	"[::ffff:7f00:1]",
 ];
-// The two schemes an endpoint may have come up more often, so that both answers are common.
-const schemes = ["http://", "http://", "https://", "https://", "HTTP://", "ws://"];
+// The one scheme an endpoint may have comes up more often, so that both answers are common.
+const schemes = ["https://", "https://", "https://", "https://", "http://", "HTTPS://", "ws://"];
 const paths = ["/", "/v1", "/v1/chat/completions", "//v1", "/v1/../v2", "/.../v1", "/v1/."];
 const pieces =
 	"a F 0 1 9 x 0x fe80 ff02 - _ . .. / // : :: :0 :80 :443 :65535 :65536 @ me@ ? # % %2e \\ [ ] ~ ' é ａ".split(

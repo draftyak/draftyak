@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { jsonSchemaOf } from "../scripts/export-spec.ts";
 import { adminFixture, adminSubject } from "../scripts/vectors/device-api/admin.ts";
 import { encoded } from "../scripts/vectors/device-api/cases.ts";
+import { loosenSubject } from "../scripts/vectors/device-api/policy.ts";
 import { SECRET, secretCases } from "../scripts/vectors/device-api/secret.ts";
 import { SNAPSHOT_IDS } from "../scripts/vectors/snapshot.ts";
 import * as api from "../src/device-api.ts";
@@ -143,6 +144,27 @@ describe("the tool.secret-set subject", () => {
 	const base = adminSubject("secret-set");
 	const accepts = (endpoint: string): boolean =>
 		api.AdminSecretSetSubject.safeParse({ ...base, endpoint }).success;
+	it("sends a key only over https, to the owner's own machine and network too", () => {
+		const schema = validator(api.AdminSecretSetSubject);
+		const network = loosenSubject("email", "local-network");
+		for (const address of [
+			"api.example.test/v1",
+			"localhost:11434/v1",
+			"127.0.0.1:11434/v1",
+			"10.0.0.5:8000/v1",
+			"172.16.0.5:8000/v1",
+			"192.168.1.20:8000/v1",
+			"[::1]:11434/v1",
+			"[fd7a:115c:a1e0::1]:8000/v1",
+		]) {
+			const plain = `http://${address}`;
+			expect([accepts(plain), accepts(`https://${address}`)], address).toEqual([false, true]);
+			expect(schema.validate({ ...base, endpoint: plain }).valid, address).toBe(false);
+			// A provider without a key may still be reached there.
+			const consent = { ...network, endpoint: plain };
+			expect(api.AdminRoutingLoosenSubject.safeParse(consent).success, address).toBe(true);
+		}
+	});
 	it("takes exactly the listed characters in an endpoint's host and path", () => {
 		const listed = { host: 0, path: 0 };
 		for (const character of characters) {
@@ -171,7 +193,7 @@ describe("the tool.secret-set subject", () => {
 					for (let to = from + 1; groups[to - 1] === 0; to++)
 						spellings.add(`${text.slice(0, from).join(":")}::${text.slice(to).join(":")}`);
 			}
-			return [...spellings].filter((host) => accepts(`http://[${host}]/v1`));
+			return [...spellings].filter((host) => accepts(`https://[${host}]/v1`));
 		};
 		const loopback = [0, 0, 0, 0, 0, 0, 0, 1];
 		expect(taken(loopback)).toEqual(["::1"]);
