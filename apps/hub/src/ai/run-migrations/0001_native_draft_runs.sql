@@ -5,7 +5,9 @@ CREATE TABLE draft_runs (
     account_id TEXT NOT NULL,
     draft_id TEXT NOT NULL,
     instance_id TEXT NOT NULL,
-    destination TEXT CHECK (destination IN ('local', 'local-network', 'cloud')),
+    destination TEXT CHECK (destination IN (
+        'local', 'local-network', 'cloud-no-train', 'cloud', 'cloud-consumer-plan'
+    )),
     model TEXT NOT NULL,
     answer_model TEXT,
     prompt_sha256 TEXT NOT NULL,

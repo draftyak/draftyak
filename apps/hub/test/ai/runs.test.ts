@@ -3,6 +3,7 @@ import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DraftingError } from "../../src/ai/errors.ts";
 import {
+	type DraftDestination,
 	type DraftNotes,
 	type DraftRun,
 	type DraftRunFailure,
@@ -15,8 +16,10 @@ import { WorkDatabase } from "../../src/jobs/database.ts";
 import { JOB_LEASE_MS, JobQueue } from "../../src/jobs/queue.ts";
 import type { Clock } from "../../src/kernel/clock.ts";
 import { HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
+import { openEncrypted } from "../../src/store/open.ts";
 import type { HubStore } from "../../src/store/store.ts";
 import { ACCOUNT, fixture, OWNER, testId } from "../jobs/fixture.ts";
+import { nativeBinding } from "../store/helpers.ts";
 
 const PROMPT = "a".repeat(64),
 	REPAIR = "b".repeat(64),
@@ -35,6 +38,13 @@ const RUN: DraftRunStart = {
 	promptSha256: PROMPT,
 };
 const DONE = { model: MODEL, usage: { input: 7, output: 3 }, draftRev: 2, notes: NOTES };
+const DESTINATIONS: readonly DraftDestination[] = [
+	"local",
+	"local-network",
+	"cloud-no-train",
+	"cloud",
+	"cloud-consumer-plan",
+];
 
 let f: Awaited<ReturnType<typeof fixture>>;
 let clock: Clock;
@@ -257,13 +267,37 @@ it("stops a run whose lease ran out, and can still end it", () => {
 	expect(read()).toMatchObject({ state: "FAILED", reason: "INTERRUPTED" });
 });
 
-it("sends every request of a run to the same kind of place", () => {
+it.each(DESTINATIONS)("sends every request of a run to %s once one went there", (destination) => {
 	const run = start();
-	f.database.write((scope) => runs.route(scope, run, "local"));
-	f.database.write((scope) => runs.route(scope, run, "local"));
-	refusal(() => f.database.write((scope) => runs.route(scope, run, "cloud")));
-	expect(read()?.destination).toBe("local");
+	const route = (to: DraftDestination) => f.database.write((scope) => runs.route(scope, run, to));
+	route(destination);
+	route(destination);
+	for (const other of DESTINATIONS) if (other !== destination) refusal(() => route(other));
+	expect(read()).toMatchObject({ state: "RUNNING", destination });
+	f.database.write((scope) => runs.succeed(scope, run, DONE));
+	expect(read()).toMatchObject({ state: "SUCCEEDED", destination });
 });
+
+it.each(["mcp-client", "cloud-tool", "Cloud", "cloud ", ""])(
+	"never records %j as a run's destination",
+	(unknown) => {
+		const run = start();
+		refusal(() => f.database.write((scope) => runs.route(scope, run, unknown as DraftDestination)));
+		const set = "UPDATE main.draft_runs SET destination=?";
+		expect(() => f.store.write((sql) => sql.run(set, [unknown]))).toThrow("CHECK");
+		expect(read()).toMatchObject({ state: "RUNNING", destination: null });
+
+		// A row that got past the table's own check isn't read.
+		const other = openEncrypted({ filename: f.filename, nativeBinding }, f.key);
+		try {
+			other.pragma("ignore_check_constraints=ON");
+			other.prepare(set).run(unknown);
+		} finally {
+			other.close();
+		}
+		expect(refusal(() => read()).code).toBe("DRAFT_UNAVAILABLE");
+	},
+);
 
 it("ends a run a restart cut off, once, and never repeats it", () => {
 	const run = start();
