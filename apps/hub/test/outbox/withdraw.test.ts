@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import path from "node:path";
 import type { Account } from "@draftyak/protocol/entities/account";
 import type { DraftContent } from "@draftyak/protocol/entities/draft";
+import type { OutboxState } from "@draftyak/protocol/entities/outbox";
 import type { Flag } from "@draftyak/protocol/flags";
 import { type HeaderList, headersSha256, sha256Hex } from "@draftyak/protocol/hash";
 import { canonicalize } from "@draftyak/protocol/jcs";
@@ -12,13 +13,16 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CredentialVault } from "../../src/credentials/vault.ts";
 import { NativeDraftFreeze } from "../../src/drafts/freeze.ts";
 import type { DraftBinding, NativeRevision } from "../../src/drafts/revisions.ts";
+import type { WorkScope } from "../../src/jobs/database.ts";
 import { newId } from "../../src/kernel/ids.ts";
+import type { NativeGmailSendReceiptData } from "../../src/outbox/gmail-receipt.ts";
 import {
 	type NativeOutboxAccountWithdrawal,
 	type NativeProposalProviders,
 	type NativeProposalRecord,
 	withdrawNativeOutboxAccountInTransaction,
 } from "../../src/outbox/propose.ts";
+import { type SendSettlement, settleNativeOutboxAttempt } from "../../src/outbox/settle.ts";
 import { type SendAttemptState, SendTicketStorage } from "../../src/outbox/ticket-storage.ts";
 import { advanceTo, claimPort, claimRequest } from "../m4-scheduling/scheduling-fixture.ts";
 import { native } from "./propose-fixture.ts";
@@ -179,9 +183,11 @@ const challenge = (f: ExpiryFixture, outboxId: string) =>
 		id: outboxId,
 		flagsAcked: [],
 	});
-async function approve(f: ExpiryFixture, outboxId: string): Promise<NativeProposalRecord> {
+async function accept(
+	f: ExpiryFixture,
+	{ kind, statement }: ReturnType<typeof challenge>,
+): Promise<void> {
 	const { device } = f.base,
-		{ kind, statement } = challenge(f, outboxId),
 		bytes = fromBase64Url(statement),
 		parsed = bytes && parseStatement(kind, bytes);
 	if (!parsed) throw new Error("DYTEST statement missing");
@@ -190,6 +196,9 @@ async function approve(f: ExpiryFixture, outboxId: string): Promise<NativePropos
 		signature: signStatement(kind, parsed, device.privateKey),
 		pin: native.PIN,
 	});
+}
+async function approve(f: ExpiryFixture, outboxId: string): Promise<NativeProposalRecord> {
+	await accept(f, challenge(f, outboxId));
 	return read(f, outboxId);
 }
 const approved = (f: ExpiryFixture, account: Account, kind: "now" | "at" = "now") =>
@@ -222,16 +231,20 @@ function spend(
 	secret.fill(0);
 	return read(f, item.id);
 }
-/** Runs one attempt for each item through the real ledger's storage, up to the last of its states. */
-function attempts(f: ExpiryFixture, account: Account) {
-	const { native: hub, clock, time } = f.base,
+function ledger(f: ExpiryFixture): { vault: CredentialVault; storage: SendTicketStorage } {
+	const { native: hub, clock } = f.base,
 		vault = new CredentialVault(hub.store, hub.audit, hub.key),
 		storage = new SendTicketStorage(hub.store, hub.audit, vault, hub.key, clock);
 	closers.push(() => {
 		storage.destroy();
 		vault.destroy();
 	});
-	const reference = hub.store.write((tx) =>
+	return { vault, storage };
+}
+/** Runs one attempt for each item through the real ledger's storage, up to the last of its states. */
+function attempts(f: ExpiryFixture, account: Account, { vault, storage } = ledger(f)) {
+	const { native: hub, time } = f.base,
+		reference = hub.store.write((tx) =>
 			vault.createInTransaction(
 				tx,
 				{ ownerKind: "account", ownerId: account.id, kind: "gmail-oauth" },
@@ -320,6 +333,18 @@ const lapsed = (f: ExpiryFixture, outboxId: string): unknown =>
 	);
 const current = (f: ExpiryFixture, item: NativeProposalRecord): NativeRevision =>
 	f.base.native.store.write((tx) => f.revisions.currentInTransaction(tx, item.binding));
+const receipt = (providerId: string): NativeGmailSendReceiptData => ({
+	message: {
+		kind: "email.message",
+		providerId,
+		threadId: "DYTEST-thread",
+		internalDate: 1_800_000_000_000,
+		labelIds: ["SENT"],
+		sizeBytes: 321,
+	},
+	messageIdHeader: "DYTEST Message-ID value",
+	bytesRead: 512,
+});
 const ids = (items: readonly NativeProposalRecord[]): string[] =>
 	items.map((item) => item.id).sort();
 const denied = expect.objectContaining({ code: "POLICY_DENIED" });
@@ -424,6 +449,22 @@ it.each<[string, (f: ExpiryFixture, account: Account) => void]>([
 	f.base.native.store.read((db) => f.base.native.audit.verify(db));
 });
 
+it("takes no approval of a review that was open when the sign-in was lost", async () => {
+	const f = await fixture(),
+		account = mailbox(f),
+		item = propose(f, account),
+		shown = challenge(f, item.id);
+	loseCredential(f, account);
+	expect(withdraw(f, account).withdrawn).toEqual([item.id]);
+	change(f, account, { status: "active", deletionDeadline: null });
+	await expect(accept(f, shown)).rejects.toThrow();
+	expect(read(f, item.id)).toMatchObject({
+		state: "NEEDS_REAPPROVAL",
+		stateReason: "credential_lost",
+	});
+	expect(lapsed(f, item.id)).toEqual([]);
+});
+
 it("goes by the send attempt when an item's own state says that it is still unsent", async () => {
 	const f = await fixture(),
 		account = mailbox(f),
@@ -466,6 +507,48 @@ it("goes by the send attempt when an item's own state says that it is still unse
 		expect(current(f, item).lockId).toBe(item.lockId);
 	}
 });
+
+it.each<[string, (f: ExpiryFixture, account: Account) => void]>([
+	["is disconnected", (f, account) => change(f, account, { status: "disconnecting" })],
+	["loses its sign-in", loseCredential],
+])(
+	"lets a later proof end the sends that were on their way when their account %s",
+	async (_name, restrict) => {
+		const f = await fixture(),
+			account = mailbox(f),
+			{ storage, vault } = ledger(f),
+			attempt = attempts(f, account, { storage, vault }),
+			sending = spend(f, await approved(f, account), "SENDING"),
+			proven = spend(f, await approved(f, account), "UNKNOWN"),
+			absent = spend(f, await approved(f, account), "UNKNOWN"),
+			end = (item: NativeProposalRecord, providerId?: string): SendSettlement =>
+				f.base.native.store.write((tx) => {
+					const row = storage.find(tx, "outbox_id", item.id) ?? expect.unreachable();
+					if (providerId === undefined) storage.transition(tx, row, "NEEDS_REAPPROVAL");
+					else storage.completeGmailSendInTransaction(tx, row, receipt(providerId));
+					return settleNativeOutboxAttempt(f.target, tx, row.id);
+				}),
+			nothing = { withdrawn: [], afterId: null };
+		attempt(sending, "REDEEMED", "SENDING");
+		for (const item of [proven, absent]) attempt(item, "REDEEMED", "SENDING", "UNKNOWN");
+		restrict(f, account);
+		expect(withdraw(f, account)).toEqual(nothing);
+		for (const item of [sending, proven]) {
+			expect(end(item, `DYTEST-sent-${item.id}`)).toMatchObject({ state: "SENT", changed: true });
+			expect(current(f, item).draft.state).toBe("sent");
+		}
+		expect(end(absent)).toMatchObject({
+			state: "NEEDS_REAPPROVAL",
+			stateReason: "not_found",
+			changed: true,
+		});
+		expect(current(f, absent)).toMatchObject({ lockId: null, draft: { state: "open" } });
+		const settled = stored(f);
+		expect(withdraw(f, account)).toEqual(nothing);
+		expect(stored(f)).toEqual(settled);
+		f.base.native.store.read((db) => f.base.native.audit.verify(db));
+	},
+);
 
 it("ends an item whose claim is still being prepared, but not one that was claimed", async () => {
 	const f = await fixture(),
@@ -579,6 +662,65 @@ describe("a long list", () => {
 				db.all("SELECT state,count(*) AS n FROM main.outbox GROUP BY state"),
 			),
 		).toEqual([{ state: "CANCELLED", n: 35 }]);
+	});
+
+	it.each<[string, OutboxState, (f: ExpiryFixture, scope: WorkScope, account: Account) => void]>([
+		[
+			"disconnects the account",
+			"CANCELLED",
+			({ base: { accounts } }, scope, { userId, id }) => {
+				const found = accounts.get(scope, userId, id) ?? expect.unreachable();
+				accounts.replace(scope, { ...found.account, status: "disconnecting" }, found.generation);
+			},
+		],
+		[
+			"records its lost sign-in",
+			"NEEDS_REAPPROVAL",
+			({ base: { accounts, time } }, scope, { userId, id }) =>
+				void accounts.loseCredentials(scope, userId, id, time.wall + 30 * 86_400_000),
+		],
+	])("ends as a whole in the write that %s, or not at all", async (_name, state, restrict) => {
+		const f = await fixture(),
+			account = mailbox(f),
+			first = Array.from({ length: 32 }, () => propose(f, account)),
+			{ store, audit } = f.base.native;
+		// The ids of these come later, so all of them are in the second step.
+		f.base.time.wall += 1_000;
+		const now = await approved(f, account),
+			later = await approved(f, account, "at"),
+			retrying = spend(f, await approved(f, account), "RETRY_WAIT"),
+			sending = spend(f, await approved(f, account), "SENDING"),
+			ended = [...first, now, later, retrying],
+			sign = (mac: string): string =>
+				store.write((tx) => {
+					const old = tx.get<{ mac: string }>("SELECT mac FROM main.outbox WHERE id=?", [later.id]);
+					tx.run("UPDATE main.outbox SET mac=? WHERE id=?", [mac, later.id]);
+					return old?.mac ?? expect.unreachable();
+				}),
+			endAll = (): string[] =>
+				f.base.accountDatabase.write((scope) => {
+					restrict(f, scope, account);
+					const withdrawn: string[] = [],
+						tx = f.base.accountDatabase.sql(scope);
+					let after: string | null = null;
+					do {
+						const step = withdrawNativeOutboxAccountInTransaction(f.target, tx, account.id, after);
+						withdrawn.push(...step.withdrawn);
+						after = step.afterId;
+					} while (after !== null);
+					return withdrawn;
+				});
+		const mac = sign("0".repeat(64)),
+			before = stored(f);
+		expect(endAll).toThrow();
+		expect(stored(f)).toEqual(before);
+		sign(mac);
+		expect(endAll()).toEqual(ids(ended));
+		for (const item of ended) expect(read(f, item.id).state).toBe(state);
+		for (const item of [now, later]) expect(lapsed(f, item.id)).not.toContain(null);
+		expect(read(f, sending.id)).toEqual(sending);
+		expect(current(f, sending).lockId).toBe(sending.lockId);
+		store.read((db) => audit.verify(db));
 	});
 
 	it("goes on past a step in which nothing can be withdrawn", async () => {
