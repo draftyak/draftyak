@@ -136,7 +136,7 @@ fn unsafe_context_configuration_is_refused_before_startup() {
 
 #[test]
 fn navigation_policy_is_specific_to_each_window_and_document() {
-    for path in ["/", "/index.html"] {
+    for path in ["", "/", "/index.html"] {
         assert!(may_navigate(
             MAIN_LABEL,
             &Url::parse(&format!("{}{path}", main_origin())).unwrap()
@@ -149,7 +149,9 @@ fn navigation_policy_is_specific_to_each_window_and_document() {
     for label in [MAIN_LABEL, TRUSTED_LABEL, "other"] {
         for url in [
             "https://untrusted.invalid/index.html".to_string(),
+            format!("{}?next=x", main_origin()),
             format!("{}/index.html?next=x", main_origin()),
+            trusted_origin(),
             format!("{}/ready.js", trusted_origin()),
         ] {
             assert!(!may_navigate(label, &Url::parse(&url).unwrap()));
@@ -167,7 +169,7 @@ fn navigation_policy_is_specific_to_each_window_and_document() {
         "other",
         &Url::parse(&format!("{}/index.html", main_origin())).unwrap()
     ));
-    for suffix in [":123/index.html", ".invalid/index.html"] {
+    for suffix in [":123", ":123/index.html", ".invalid", ".invalid/index.html"] {
         assert!(!may_navigate(
             MAIN_LABEL,
             &Url::parse(&format!("{}{suffix}", main_origin())).unwrap()

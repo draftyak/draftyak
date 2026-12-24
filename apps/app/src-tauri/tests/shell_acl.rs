@@ -49,6 +49,27 @@ fn state(window: &WebviewWindow<MockRuntime>) -> Value {
 }
 
 #[test]
+fn each_window_may_load_the_address_that_it_opens_at() {
+    let app = app();
+    let (main, trusted) = if cfg!(windows) {
+        (
+            "https://tauri.localhost/",
+            "https://approval.localhost/index.html",
+        )
+    } else {
+        ("tauri://localhost", "approval://localhost/index.html")
+    };
+    for (window, address) in [
+        (shell::open_main(app.handle()).unwrap(), main),
+        (shell::open_trusted(app.handle()).unwrap(), trusted),
+    ] {
+        let url = window.url().unwrap();
+        assert_eq!(url.as_str(), address);
+        assert!(window_security::may_navigate(window.label(), &url));
+    }
+}
+
+#[test]
 fn compiled_main_capability_allows_only_local_mode_selection() {
     let app = app();
     let main = shell::open_main(app.handle()).unwrap();

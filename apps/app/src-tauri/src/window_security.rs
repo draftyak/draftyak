@@ -102,9 +102,15 @@ fn document_at(url: &Url, origin: &str, paths: &[&str]) -> bool {
         && paths.contains(&url.path())
 }
 
+// Tauri opens the main window at the bare origin. With a scheme of its own, as on macOS and Linux,
+// that address has no path at all.
+fn main_document_at(url: &Url, origin: &str) -> bool {
+    document_at(url, origin, &["", "/", "/index.html"])
+}
+
 pub fn may_navigate(label: &str, url: &Url) -> bool {
     match label {
-        MAIN_LABEL => document_at(url, &main_origin(), &["/index.html", "/"]),
+        MAIN_LABEL => main_document_at(url, &main_origin()),
         TRUSTED_LABEL => document_at(url, &trusted_origin(), &["/index.html"]),
         _ => false,
     }
@@ -166,3 +172,6 @@ pub fn trusted_response(
         .body(body)
         .expect("fixed trusted response headers")
 }
+
+#[cfg(test)]
+mod tests;
