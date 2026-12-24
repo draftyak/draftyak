@@ -3,7 +3,7 @@ import { createServer, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Account } from "@draftyak/protocol/entities/account";
 import type { ScheduleAt } from "@draftyak/protocol/snapshot";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	createNativeOutboxReadContext,
 	type NativeOutboxReadContext,
@@ -26,6 +26,7 @@ import {
 	resetNativeOutboxProposalsForRestoreInTransaction,
 } from "../../src/outbox/propose.ts";
 import type { HoldView } from "../../src/outbox/scheduler-ports.ts";
+import { watchChainReads } from "../audit/segment-fixture.ts";
 import { native } from "../outbox/propose-fixture.ts";
 import {
 	advanceTo,
@@ -348,6 +349,21 @@ describe("the scheduled sends", () => {
 			expect(call(desktop(), "GET", `${SENDS}?afterId=${cursor}`)).toEqual(
 				refusal(400, "INVALID_REQUEST"),
 			);
+	});
+
+	it("take no more reads of the audit log than an empty page", async () => {
+		for (let count = 0; count < 3; count += 1) await f.expiry.approve("at");
+		const reads = watchChainReads();
+		try {
+			const { sends } = page();
+			const full = reads.splice(0).length;
+			expect(sends.length).toBeGreaterThanOrEqual(3);
+			expect(page(`${SENDS}?afterId=${sends.at(-1)?.item.id}`).sends).toEqual([]);
+			expect(reads.length).toBeGreaterThan(0);
+			expect(full).toBe(reads.length);
+		} finally {
+			vi.restoreAllMocks();
+		}
 	});
 
 	it("are hidden from a device the hub doesn't know", async () => {
