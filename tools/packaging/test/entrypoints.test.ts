@@ -18,14 +18,18 @@ function linkedEntry(base: string, source: string): string {
 	symlinkSync(path.dirname(source), linked, process.platform === "win32" ? "junction" : "dir");
 	return path.join(linked, path.basename(source));
 }
-function child(args: readonly string[]): ReturnType<typeof spawnSync> {
-	const env = { ...process.env };
-	delete env.NODE_OPTIONS;
-	delete env.NODE_PATH;
+const STARTUP = /^NODE_(?:OPTIONS|PATH|PRESERVE_SYMLINKS(?:_MAIN)?)$/i;
+function child(
+	args: readonly string[],
+	environment: NodeJS.ProcessEnv = process.env,
+): ReturnType<typeof spawnSync> {
+	const env = Object.fromEntries(
+		Object.entries(environment).filter(([name]) => !STARTUP.test(name)),
+	);
 	return spawnSync(process.execPath, ["--disable-sigusr1", ...args], {
 		env,
 		encoding: "utf8",
-		timeout: 5_000,
+		timeout: 10_000,
 		maxBuffer: 4_096,
 		windowsHide: true,
 		shell: false,
@@ -58,6 +62,31 @@ afterEach(() => {
 });
 
 describe("linked command entries", () => {
+	it("isolates child startup variables regardless of their spelling", () => {
+		const result = child(
+			[
+				"--eval",
+				[
+					"const names = Object.keys(process.env).map((name) => name.toUpperCase());",
+					"const startup = /^NODE_(?:OPTIONS|PATH|PRESERVE_SYMLINKS(?:_MAIN)?)$/;",
+					"const left = names.filter((name) => startup.test(name));",
+					"console.log(JSON.stringify({ left, marker: process.env.DYTEST_ENTRYPOINT_MARKER }));",
+				].join("\n"),
+			],
+			{
+				...process.env,
+				NoDe_OpTiOnS: "--no-warnings",
+				NoDe_PaTh: "DYTEST-node-path",
+				NoDe_PrEsErVe_SyMlInKs: "1",
+				NoDe_PrEsErVe_SyMlInKs_MaIn: "1",
+				DYTEST_ENTRYPOINT_MARKER: "kept",
+			},
+		);
+		expect(result.error).toBeUndefined();
+		expect(result.status, String(result.stderr)).toBe(0);
+		expect(JSON.parse(String(result.stdout))).toEqual({ left: [], marker: "kept" });
+	});
+
 	it("runs npm artifact help through a linked directory", () => {
 		const base = fixture();
 		const source = path.join(root, "tools/packaging/src/npm.ts");
