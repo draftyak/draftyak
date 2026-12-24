@@ -136,7 +136,8 @@ function options(input: MimeInput, stamp: ClaimStamp): MailComposerOptions {
 	if ((input.references?.length ?? 0) > MAX_REFERENCES) throw new MimeError("TOO_MANY_REFERENCES");
 	if (input.inReplyTo !== undefined) messageId(input.inReplyTo);
 	for (const id of input.references ?? []) messageId(id);
-	const list: Record<string, string> = {};
+	// Prepared, because the composer would turn a value with a quoted phrase into encoded words.
+	const list: Record<string, { prepared: true; foldLines: true; value: string }> = {};
 
 	for (const [name, value] of Object.entries(input.list ?? {})) {
 		header(value);
@@ -146,7 +147,7 @@ function options(input: MimeInput, stamp: ClaimStamp): MailComposerOptions {
 				.split("-")
 				.map((part) => part[0]?.toUpperCase() + part.slice(1))
 				.join("-")}`
-		] = value;
+		] = { prepared: true, foldLines: true, value: value.trim() };
 	}
 	let bytes = Buffer.byteLength(input.text) + Buffer.byteLength(input.subject);
 	for (const item of input.attachments ?? []) {

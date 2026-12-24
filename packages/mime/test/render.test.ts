@@ -71,6 +71,11 @@ describe("shared native MIME bytes", () => {
 		const { raw } = await renderMime({ ...input, text: "a\rb\r\r\nc" }, stamp);
 		expect(raw.toString()).toMatch(/\r\n\r\na\r\nb\r\n\r\nc\r\n$/);
 	});
+	it("keeps a quoted phrase in a list header as it is", async () => {
+		const id = '"Lunch, weekly" <lunch.example.org>';
+		const { raw } = await renderMime({ ...input, list: { id } }, stamp);
+		expect(raw.toString()).toContain(`List-ID: ${id}\r\n`);
+	});
 	it("copies attachment and mailbox inputs before the asynchronous composer completes", async () => {
 		const content = Buffer.from("ATTACHMENT_ORIGINAL"),
 			to = [{ address: "before@example.test" }];
