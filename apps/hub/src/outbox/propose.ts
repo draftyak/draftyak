@@ -1481,10 +1481,18 @@ export class NativeOutboxProposals {
 			authorizer.assertCurrentGrant.call(this.#authorizer, tx, grant);
 			if (this.draftLocked(tx, bound.draftId)) refused("DRAFT_LOCKED");
 			this.#supersede(scope, bound.draftId);
-			return revision.appendInTransaction.call(this.#revisions, tx, {
+			const saved = revision.appendInTransaction.call(this.#revisions, tx, {
 				...captured,
 				author: { kind: "owner", id: grant.userId },
 			});
+			appendEvent.call(this.#events, scope, {
+				userId: grant.ownerUserId,
+				accountId: bound.accountId,
+				dataClass: bound.channel === "email" ? "gmail.content" : "slack.content",
+				kind: "drafts.changed",
+				ids: [bound.draftId],
+			});
+			return saved;
 		});
 	}
 	apply(scope: WorkScope, proof: VerifiedSendApproval): SendApplyResult {

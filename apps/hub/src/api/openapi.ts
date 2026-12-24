@@ -1,6 +1,8 @@
+import { DRAFT_API_ROUTES, DRAFT_API_SCHEMA_IDS, type DraftApiParameter } from "./draft-openapi.ts";
+
 export interface NativeApiOpenApiDescriptor {
 	readonly operationId: string;
-	readonly method: "GET" | "PUT";
+	readonly method: "GET" | "PUT" | "POST";
 	readonly path: string;
 	readonly request: Readonly<{ schemaRef: string | null; maxBytes: number }>;
 	readonly response: Readonly<{ schemaRef: string; maxBytes: number }>;
@@ -10,7 +12,7 @@ export interface NativeApiOpenApiDescriptor {
 			code: "INVALID_REQUEST" | "FORBIDDEN" | "NOT_FOUND" | "UNAVAILABLE";
 		}>
 	>;
-	readonly security: Readonly<{ nativeOnly: true; capability: "read" | "admin" }>;
+	readonly security: Readonly<{ nativeOnly: true; capability: "read" | "draft" | "admin" }>;
 }
 
 export interface NativeApiOpenApiMediaType {
@@ -25,9 +27,9 @@ export interface NativeApiOpenApiResponse {
 export interface NativeApiOpenApiOperation {
 	operationId: string;
 	"x-draftyak-native-only": true;
-	"x-draftyak-capability": "read" | "admin";
+	"x-draftyak-capability": "read" | "draft" | "admin";
 	parameters?: ReadonlyArray<{
-		name: "accountId" | "afterId";
+		name: "accountId" | "afterId" | DraftApiParameter["name"];
 		in: "path" | "query";
 		required: boolean;
 		schema: Record<string, unknown>;
@@ -58,6 +60,7 @@ const ACCOUNT_PATH = "/api/v1/accounts/{accountId}";
 const PAGE_PATH = "/api/v1/accounts";
 // Only this API's encoded JSON response is capped; the M1 Account contract is unchanged.
 const ACCOUNT_RESPONSE_BYTES = 1_048_576;
+const REVISION = { type: "integer", minimum: 0, maximum: 999_999_999_999_999 };
 const DIALECT = "https://json-schema.org/draft/2020-12/schema";
 const ERRORS = {
 	INVALID_REQUEST: { status: 400, description: "Invalid request" },
@@ -123,9 +126,21 @@ function bound(value: unknown): void {
 	if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) refuse();
 }
 
-function descriptor(value: unknown, accountsAvailable = false): NativeApiOpenApiDescriptor {
+const draftRoutes = new Map(DRAFT_API_ROUTES.map((entry) => [entry.route.operationId, entry]));
+
+function descriptor(
+	value: unknown,
+	accountsAvailable = false,
+	draftsAvailable = false,
+): NativeApiOpenApiDescriptor {
 	const route = record(value);
 	keys(route, ["operationId", "method", "path", "request", "response", "errors", "security"]);
+	const known = draftRoutes.get(String(route.operationId));
+	if (known !== undefined) {
+		if (!draftsAvailable || JSON.stringify(route) !== JSON.stringify(copyJson(known.route)))
+			return refuse();
+		return route as unknown as NativeApiOpenApiDescriptor;
+	}
 	if (
 		typeof route.operationId !== "string" ||
 		!/^[A-Za-z_][A-Za-z0-9_]*$/.test(route.operationId) ||
@@ -314,6 +329,25 @@ function accountSchemas(input: Record<string, unknown>): {
 	};
 }
 
+/** Removes the draft and outbox schemas from the input: either every one of them or none. */
+function takeDraftSchemas(
+	input: Record<string, unknown>,
+): Record<string, Record<string, unknown>> | undefined {
+	if (!DRAFT_API_SCHEMA_IDS.some((id) => Object.hasOwn(input, id))) return undefined;
+	return Object.fromEntries(
+		DRAFT_API_SCHEMA_IDS.map((id) => {
+			const document = record(input[id]);
+			delete input[id];
+			if (document.type !== "object" && !Array.isArray(document.oneOf)) return refuse();
+			const root = record(copyJson(document));
+			return [
+				id,
+				record(relocateSchema(document, root, true, `#/components/schemas/${id}`)),
+			] as const;
+		}),
+	);
+}
+
 function media(
 	maxBytes: number,
 	schemaRef = SCHEMA_ID,
@@ -358,8 +392,11 @@ export function buildNativeApiOpenApi(
 	const input = copyJson(actualDescriptors);
 	if (!Array.isArray(input) || input.length === 0) return refuse();
 	const additional = record(copyJson(additionalJsonSchemas));
+	const drafts = takeDraftSchemas(additional);
 	const accounts = Object.keys(additional).length === 0 ? undefined : accountSchemas(additional);
-	const routes = input.map((value) => descriptor(value, accounts !== undefined));
+	const routes = input.map((value) =>
+		descriptor(value, accounts !== undefined, drafts !== undefined),
+	);
 	routes.sort((left, right) => {
 		const a = `${left.path}\0${left.method}\0${left.operationId}`;
 		const b = `${right.path}\0${right.method}\0${right.operationId}`;
@@ -377,14 +414,16 @@ export function buildNativeApiOpenApi(
 		const path: Record<string, NativeApiOpenApiOperation> = paths[route.path] ?? {};
 		if (Object.hasOwn(path, method) || operationIds.has(route.operationId)) return refuse();
 		operationIds.add(route.operationId);
+		const draftRoute = draftRoutes.get(route.operationId);
 		const responses: NativeApiOpenApiOperation["responses"] = {
 			"200": {
 				description:
-					route.response.schemaRef === RECORD_ID
+					draftRoute?.description ??
+					(route.response.schemaRef === RECORD_ID
 						? "Account snapshot"
 						: route.response.schemaRef === PAGE_ID
 							? "Account page"
-							: "Owner settings",
+							: "Owner settings"),
 				content: media(route.response.maxBytes, route.response.schemaRef),
 			},
 		};
@@ -396,7 +435,10 @@ export function buildNativeApiOpenApi(
 			responses,
 		};
 		if (route.request.schemaRef !== null) {
-			operation.requestBody = { required: true, content: media(route.request.maxBytes) };
+			operation.requestBody = {
+				required: true,
+				content: media(route.request.maxBytes, route.request.schemaRef),
+			};
 		}
 		if (route.response.schemaRef === RECORD_ID || route.response.schemaRef === PAGE_ID) {
 			if (accounts === undefined) return refuse();
@@ -410,6 +452,13 @@ export function buildNativeApiOpenApi(
 				},
 			];
 		}
+		if (draftRoute !== undefined) {
+			if (accounts === undefined) return refuse();
+			operation.parameters = draftRoute.parameters.map((parameter) => ({
+				...parameter,
+				schema: record(copyJson(parameter.name === "afterRev" ? REVISION : accounts.idSchema)),
+			}));
+		}
 		path[method] = operation;
 		paths[route.path] = path;
 	}
@@ -420,8 +469,8 @@ export function buildNativeApiOpenApi(
 		paths,
 		components: {
 			schemas: Object.fromEntries(
-				Object.entries({ [SCHEMA_ID]: projected, ...accounts?.schemas }).sort(([a], [b]) =>
-					a < b ? -1 : a > b ? 1 : 0,
+				Object.entries({ [SCHEMA_ID]: projected, ...accounts?.schemas, ...drafts }).sort(
+					([a], [b]) => (a < b ? -1 : a > b ? 1 : 0),
 				),
 			),
 		},

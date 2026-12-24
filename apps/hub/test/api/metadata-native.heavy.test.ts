@@ -186,12 +186,18 @@ it("serves all four metadata operations using the original Session and real TLS 
 	expect(value.device.socket.getProtocol()).toBe("TLSv1.3");
 	expect(NATIVE_API_ROUTE_DESCRIPTORS.map((route) => route.operationId).sort()).toEqual([
 		"getAccount",
+		"getCurrentDraft",
 		"getMessageBody",
+		"getOutboxItem",
 		"getOwnerSettings",
+		"listConversationDrafts",
 		"pageAccounts",
 		"pageConversations",
+		"pageDraftRevisions",
 		"pageMessages",
+		"pageOutboxItems",
 		"putOwnerSettings",
+		"saveDraftRevision",
 	]);
 	expect(body(router.dispatch(peer, "GET", "/api/v1/settings", undefined), 404)).toEqual({
 		code: "NOT_FOUND",

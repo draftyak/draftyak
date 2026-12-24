@@ -82,7 +82,7 @@ function refused(work: () => unknown): string {
 	}
 	return expect.unreachable("the flags were computed");
 }
-const NEW = flag("NEW_RECIPIENT", "sender@example.invalid");
+const NEW = flag("NEW_RECIPIENT", "sender@example.invalid") as Flag;
 
 describe("a new e-mail", () => {
 	it("flags every recipient, link, invisible character and secret", () => {

@@ -15,6 +15,10 @@ import {
 	type NativeDraftReadContext,
 	type NativeDraftReads,
 } from "../api/device/draft-context.ts";
+import {
+	createNativeOutboxReadContext,
+	type NativeOutboxReadContext,
+} from "../api/device/outbox-context.ts";
 import { AuditChain } from "../audit/chain.ts";
 import { EventLog } from "../events/log.ts";
 import { singleOwnerIdentity } from "../extensions/free/identity.ts";
@@ -204,6 +208,8 @@ interface NativeOwner {
 	draftReads?: NativeDraftReadContext;
 	draftReadFacade?: NativeDraftReads;
 	draftReadsClosed: boolean;
+	outbox?: NativeOutboxReadContext;
+	outboxClosed: boolean;
 	pairingWindows?: NativePairingWindowsHandle;
 	pairingWindowsClosed: boolean;
 	recovery?: NativeBackupRecoveryHandle;
@@ -310,6 +316,13 @@ export function nativeBackupRecovery(session: unknown): NativeBackupRecovery {
 	const facade = owner.recovery.get();
 	assertNativeBackupRecoveryOwner(session, owner.recovery);
 	return facade;
+}
+
+/** Deep consuming seam for the draft and outbox routes; the original Session closes the context. */
+export function nativeOutboxContext(session: unknown): NativeOutboxReadContext {
+	const owner = sessionOwner(session, "open");
+	owner.outbox ??= createNativeOutboxReadContext(session as HubSession, owner.config.masterKey);
+	return owner.outbox;
 }
 
 /** Deep consuming seam; the original Session retains and drains the private handle. */
@@ -591,6 +604,7 @@ function session(
 		drained: false,
 		accountApprovalsClosed: false,
 		draftReadsClosed: false,
+		outboxClosed: false,
 		pairingWindowsClosed: false,
 		recoveryClosed: false,
 		artifactsClosed: false,
@@ -617,6 +631,7 @@ function session(
 		}
 		const approvals = owner.accountApprovals;
 		const drafts = owner.draftReads;
+		const outbox = owner.outbox;
 		const recovery = owner.recovery;
 		const pairingWindows = owner.pairingWindows;
 		const images = owner.images;
@@ -627,6 +642,13 @@ function session(
 				drafts.beginClose();
 			} catch {
 				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
+			}
+		}
+		if (outbox && !owner.outboxClosed) {
+			try {
+				outbox.close();
+			} catch {
+				// Refused from here on; the drain below repeats the cleanup.
 			}
 		}
 		if (artifacts && !owner.artifactsClosed) {
@@ -692,6 +714,15 @@ function session(
 			} catch {
 				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
 			}
+		}
+		if (outbox && !owner.outboxClosed) {
+			// A request that is still running has unwound before this microtask.
+			draining.push(
+				Promise.resolve().then(() => {
+					outbox.close();
+					owner.outboxClosed = true;
+				}),
+			);
 		}
 		if (approvals && !owner.accountApprovalsClosed) {
 			try {

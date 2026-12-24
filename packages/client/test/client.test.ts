@@ -135,12 +135,18 @@ test("uses the four actual methods, paths, query and canonical JSON through the 
 	assert.equal(Object.isFrozen(fixture.client), true);
 	assert.deepEqual(Object.keys(fixture.client).sort(), [
 		"getAccount",
+		"getCurrentDraft",
 		"getMessageBody",
+		"getOutboxItem",
 		"getOwnerSettings",
+		"listConversationDrafts",
 		"pageAccounts",
 		"pageConversations",
+		"pageDraftRevisions",
 		"pageMessages",
+		"pageOutboxItems",
 		"putOwnerSettings",
+		"saveDraftRevision",
 	]);
 });
 
@@ -540,4 +546,242 @@ test("rejects overflowed raw account values before JSON normalization can rehabi
 	);
 	await assert.rejects(fixture.client.getAccount(accountId), fixed("CLIENT_INVALID_RESPONSE"));
 	assert.equal(fixture.requests.length, 1);
+});
+
+const draftId = id(400);
+const conversationId = id(500);
+const outboxId = id(600);
+const email = (body = "DYTEST body") => ({
+	channel: "email",
+	to: ["dytest-one@example.invalid"],
+	cc: [],
+	bcc: [],
+	subject: "DYTEST subject",
+	body,
+	attachments: [],
+});
+const revision = (rev = 2, body?: string, draft = draftId) => ({
+	draftId: draft,
+	rev,
+	author: { kind: "owner", id: id(200) },
+	content: email(body),
+	contentSha256: "0".repeat(64),
+	flags: [],
+	createdAt: 2,
+});
+const header = (rev = 2, draft = draftId, conversation = conversationId) => ({
+	id: draft,
+	accountId,
+	conversationId: conversation,
+	rev,
+	state: "open",
+	createdAt: 1,
+	updatedAt: 2,
+});
+const current = (rev = 2, body?: string, draft = draftId) => ({
+	draft: header(rev, draft),
+	revision: revision(rev, body, draft),
+});
+const item = (sequence = 600, account = accountId) => ({
+	id: id(sequence),
+	accountId: account,
+	draftId,
+	rev: 2,
+	proposedBy: { kind: "owner", id: id(200) },
+	contentHash: "0".repeat(64),
+	flagsHash: "0".repeat(64),
+	notBefore: null,
+	deliverBy: null,
+	requiredApprovals: 1,
+	createdAt: 1,
+	updatedAt: 1,
+	state: "PENDING_APPROVAL",
+	stateReason: null,
+});
+const save = { expectedRev: 1, content: email() };
+
+test("asks for drafts and proposals with the documented methods, paths and queries", async () => {
+	const list = { conversationId, drafts: [header()] };
+	const first = { draftId, revisions: [revision(1), revision(2)], nextAfterRev: 2 };
+	const next = { draftId, revisions: [revision(3)], nextAfterRev: null };
+	const page = { accountId, items: [item(601), item(600)], nextBefore: outboxId };
+	const older = { accountId, items: [item(599)], nextBefore: null };
+	const stored = { outcome: "saved", current: current() };
+	const calls: readonly [Operation, unknown, string, string][] = [
+		[
+			(client) => client.listConversationDrafts(conversationId),
+			list,
+			"GET",
+			`drafts?conversationId=${conversationId}`,
+		],
+		[(client) => client.getCurrentDraft(draftId), current(), "GET", `drafts/${draftId}`],
+		[(client) => client.pageDraftRevisions(draftId), first, "GET", `drafts/${draftId}/revisions`],
+		[
+			(client) => client.pageDraftRevisions(draftId, 2),
+			next,
+			"GET",
+			`drafts/${draftId}/revisions?afterRev=2`,
+		],
+		[
+			(client) => client.saveDraftRevision(draftId, save),
+			stored,
+			"POST",
+			`drafts/${draftId}/revisions`,
+		],
+		[(client) => client.pageOutboxItems(accountId), page, "GET", `outbox?accountId=${accountId}`],
+		[
+			(client) => client.pageOutboxItems(accountId, outboxId),
+			older,
+			"GET",
+			`outbox?accountId=${accountId}&before=${outboxId}`,
+		],
+		[(client) => client.getOutboxItem(outboxId), item(), "GET", `outbox/${outboxId}`],
+	];
+	for (const [operation, value, method, target] of calls) {
+		const fixture = clientWith(() => json(value));
+		assert.deepEqual(await operation(fixture.client), value);
+		const [request] = fixture.requests;
+		assert.equal(fixture.requests.length, 1);
+		assert.equal(request?.method, method);
+		assert.equal(request?.url, `${origin}/api/v1/${target}`);
+		assert.equal(
+			request?.headers.get("content-type"),
+			method === "POST" ? "application/json" : null,
+		);
+		if (method === "POST") assert.deepEqual(await request?.json(), save);
+	}
+});
+
+test("takes an answer only if it belongs to what was asked", async () => {
+	const saved = (value: unknown, outcome = "saved") => ({ outcome, current: value });
+	const cases: readonly [Operation, unknown][] = [
+		[
+			(client) => client.listConversationDrafts(conversationId),
+			{ conversationId: id(501), drafts: [] },
+		],
+		[
+			(client) => client.listConversationDrafts(conversationId),
+			{ conversationId, drafts: [header(2, draftId, id(501))] },
+		],
+		[(client) => client.getCurrentDraft(draftId), current(2, undefined, id(401))],
+		[(client) => client.getCurrentDraft(draftId), { draft: header(3), revision: revision(2) }],
+		[
+			(client) => client.pageDraftRevisions(draftId),
+			{ draftId: id(401), revisions: [], nextAfterRev: null },
+		],
+		[
+			(client) => client.pageDraftRevisions(draftId, 2),
+			{ draftId, revisions: [revision(2)], nextAfterRev: null },
+		],
+		[
+			(client) => client.pageDraftRevisions(draftId),
+			{ draftId, revisions: [revision(2)], nextAfterRev: null },
+		],
+		[
+			(client) => client.saveDraftRevision(draftId, save),
+			saved(current(2, undefined, id(401)), "conflict"),
+		],
+		[(client) => client.saveDraftRevision(draftId, save), saved(current(2, "DYTEST other"))],
+		[(client) => client.saveDraftRevision(draftId, save), saved(current(3))],
+		[(client) => client.saveDraftRevision(draftId, save), saved(current(), "sent")],
+		[
+			(client) => client.pageOutboxItems(accountId),
+			{ accountId: id(101), items: [], nextBefore: null },
+		],
+		[
+			(client) => client.pageOutboxItems(accountId),
+			{ accountId, items: [item(600, id(101))], nextBefore: null },
+		],
+		[
+			(client) => client.pageOutboxItems(accountId, outboxId),
+			{ accountId, items: [item(600)], nextBefore: null },
+		],
+		[(client) => client.getOutboxItem(outboxId), item(601)],
+		[(client) => client.getOutboxItem(outboxId), { ...item(), stateReason: "missed" }],
+	];
+	for (const [index, [operation, value]] of cases.entries())
+		await assert.rejects(
+			operation(clientWith(() => json(value)).client),
+			fixed("CLIENT_INVALID_RESPONSE"),
+			String(index),
+		);
+});
+
+test("reports each outcome of a save with the draft that the hub holds", async () => {
+	for (const value of [
+		{ outcome: "saved", current: current(1) },
+		{ outcome: "saved", current: current(2) },
+		{ outcome: "conflict", current: current(7, "DYTEST from another window") },
+		{ outcome: "locked", current: current(1, "DYTEST approved") },
+	])
+		assert.deepEqual(
+			await clientWith(() => json(value)).client.saveDraftRevision(draftId, save),
+			value,
+		);
+	// The hub stores a body in NFC with LF line ends, so that is what the client sends and expects.
+	const stored = "Caf\u00e9\nnext\nlast";
+	const fixture = clientWith(() => json({ outcome: "saved", current: current(2, stored) }));
+	const written = { expectedRev: 1, content: email("Cafe\u0301\r\nnext\rlast") };
+	await fixture.client.saveDraftRevision(draftId, written);
+	const sent = (await fixture.requests[0]?.json()) as typeof written;
+	assert.equal(sent.content.body, stored);
+	assert.equal(written.content.body, "Cafe\u0301\r\nnext\rlast");
+});
+
+test("refuses a draft or proposal request that the hub would refuse, before sending it", async () => {
+	const fixture = clientWith(() => {
+		throw new Error("DYTEST should not fetch");
+	});
+	const { client } = fixture;
+	const operations: Operation[] = [];
+	for (const invalid of ["../DYTEST", `${draftId}\n`, "", "01arz3ndektsv4rrffq69g5fav"])
+		operations.push(
+			() => client.listConversationDrafts(invalid),
+			() => client.getCurrentDraft(invalid),
+			() => client.pageDraftRevisions(invalid),
+			() => client.saveDraftRevision(invalid, save),
+			() => client.pageOutboxItems(invalid),
+			() => client.pageOutboxItems(accountId, invalid),
+			() => client.getOutboxItem(invalid),
+		);
+	for (const afterRev of [-1, 1.5, Number.NaN, "1"])
+		operations.push(() => client.pageDraftRevisions(draftId, afterRev as number));
+	const { attachments: _, ...incomplete } = email();
+	for (const value of [
+		undefined,
+		{ content: email() },
+		{ ...save, expectedRev: 0 },
+		{ ...save, content: null },
+		{ ...save, content: incomplete },
+		{ ...save, content: { ...email(), flags: [] } },
+		{ ...save, content: email("DYTEST \ud800") },
+		{ ...save, content: email("x".repeat(100_001)) },
+	])
+		operations.push(() => client.saveDraftRevision(draftId, value));
+	for (const [index, operation] of operations.entries())
+		await assert.rejects(operation(client), fixed("CLIENT_INVALID_REQUEST"), String(index));
+	assert.equal(fixture.requests.length, 0);
+});
+
+test("accepts the documented errors of the draft and outbox operations only", async () => {
+	const operations: readonly [Operation, boolean][] = [
+		[(client) => client.listConversationDrafts(conversationId), false],
+		[(client) => client.getCurrentDraft(draftId), true],
+		[(client) => client.pageDraftRevisions(draftId), true],
+		[(client) => client.saveDraftRevision(draftId, save), true],
+		[(client) => client.pageOutboxItems(accountId), true],
+		[(client) => client.getOutboxItem(outboxId), true],
+	];
+	for (const [operation, permitsNotFound] of operations) {
+		for (const [status, code] of [
+			[400, "INVALID_REQUEST"],
+			[403, "FORBIDDEN"],
+			[503, "UNAVAILABLE"],
+		] as const)
+			await assert.rejects(operation(clientWith(() => json({ code }, status)).client), fixed(code));
+		await assert.rejects(
+			operation(clientWith(() => json({ code: "NOT_FOUND" }, 404)).client),
+			fixed(permitsNotFound ? "NOT_FOUND" : "CLIENT_INVALID_RESPONSE"),
+		);
+	}
 });
