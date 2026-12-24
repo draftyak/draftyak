@@ -983,6 +983,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tokio",
+ "tray-icon",
  "url",
  "winreg",
  "zeroize",

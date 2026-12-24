@@ -1,11 +1,15 @@
 use draftyak_desktop::{
     approval::{render::page::Desk, snapshot::Refusal},
+    quit::{
+        flow::Page,
+        site::{LABEL, SCHEME, Site},
+    },
     shell, window_security,
 };
 use serde_json::{Value, json};
 use tauri::{
     App, Context, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-    http::HeaderMap,
+    http::{HeaderMap, Response},
     ipc::{CallbackFn, InvokeBody},
     test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder},
     webview::InvokeRequest,
@@ -183,6 +187,33 @@ fn a_review_opens_the_one_approval_window_and_the_next_one_reuses_it() {
         assert!(desk.current().is_none());
         assert_eq!(desk.clear(), round * 2);
     }
+}
+
+#[test]
+fn quit_window_has_no_commands_on_its_own_pages() {
+    let mut context: Context<MockRuntime> = tauri::generate_context!(test = true);
+    context.config_mut().identifier = "com.draftyak.tests.quit".into();
+    let isolation = window_security::prepare_context(&mut context).unwrap();
+    // With a registered scheme its pages count as the app's own.
+    let builder =
+        mock_builder().register_uri_scheme_protocol(SCHEME, |_, _| Response::new(Vec::new()));
+    let app = shell::configure(builder, isolation).build(context).unwrap();
+    let main = shell::open_main(app.handle()).unwrap();
+    let page = Site::default().show(1, &Page::Stopping);
+    let own = Url::parse(&page).unwrap();
+    let quit = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::External(own))
+        .use_https_scheme(true)
+        .build()
+        .unwrap();
+    for origin in [page, window_security::main_origin()] {
+        for command in ["shell_state", "shell_select_mode", "quit", "choose"]
+            .into_iter()
+            .chain(PLUGIN_COMMANDS)
+        {
+            assert_not_permitted(invoke(&quit, &origin, command, json!({"mode": "hub"})));
+        }
+    }
+    assert_eq!(state(&main), json!({"mode": null}));
 }
 
 #[test]

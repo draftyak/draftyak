@@ -41,8 +41,10 @@ const MEMBERS = [
 	["crates/draftyak-desktop-pairing/Cargo.toml", "draftyak-desktop-pairing"],
 	["crates/draftyak-native-profile-resource/Cargo.toml", "draftyak-native-profile-resource"],
 	["crates/draftyak-protocol/Cargo.toml", "draftyak-protocol"],
+	["crates/draftyak-sidecar-platform/Cargo.toml", "draftyak-sidecar-platform"],
 	["crates/draftyak-transport/Cargo.toml", "draftyak-transport"],
 ] as const;
+const PACKAGES = 532;
 const TARGETS = [
 	["glib", "0.18.5", "RUSTSEC-2024-0429", "D102"],
 	["proc-macro-error", "1.0.4", "RUSTSEC-2024-0370", "D102"],
@@ -835,7 +837,7 @@ async function collect(state: State): Promise<FourRootDescriptorObservation> {
 	const metadata = parseStrictJson(captured.stdout),
 		paths: ValidatedCargoPaths = await state.inputsSource.bindCargoPaths(state.inputs, metadata);
 	if (
-		paths.rootIds.length !== 5 ||
+		paths.rootIds.length !== MEMBERS.length ||
 		encoded(paths.workspacePackages.map((value) => value.manifestPath).sort(compare)) !==
 			encoded(MEMBERS.map((value) => value[0]).sort(compare))
 	)

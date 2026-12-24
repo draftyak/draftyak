@@ -11,17 +11,32 @@ const MEMBERS = [
 	["crates/draftyak-transport/Cargo.toml", "draftyak-transport"],
 	["apps/app/src-tauri/Cargo.toml", "draftyak-desktop"],
 ] as const;
-const FIVE_MEMBERS = [
-	...MEMBERS,
-	["crates/draftyak-sidecar-platform/Cargo.toml", "draftyak-sidecar-platform"],
+const PLATFORM = [
+	"crates/draftyak-sidecar-platform/Cargo.toml",
+	"draftyak-sidecar-platform",
 ] as const;
-const PROFILE_MEMBERS = [
-	...MEMBERS,
-	["crates/draftyak-native-profile-resource/Cargo.toml", "draftyak-native-profile-resource"],
+const PROFILE = [
+	"crates/draftyak-native-profile-resource/Cargo.toml",
+	"draftyak-native-profile-resource",
 ] as const;
-type Members = typeof MEMBERS | typeof FIVE_MEMBERS | typeof PROFILE_MEMBERS;
-const FIVE_WORKSPACE_SHA = "712f78c418fe86521d5177f265a4ab5975df8056a1e0849896b8630769de7f48";
-const PROFILE_WORKSPACE_SHA = "2c5cb5236fe0188211e1cf60c5d10b8559d6496f64426a95ce40a107699b1e76";
+type Members = readonly (readonly [string, string])[];
+const WIDER_WORKSPACES: readonly { bytes: bigint; sha256: string; members: Members }[] = [
+	{
+		bytes: 163n,
+		sha256: "712f78c418fe86521d5177f265a4ab5975df8056a1e0849896b8630769de7f48",
+		members: [...MEMBERS, PLATFORM],
+	},
+	{
+		bytes: 170n,
+		sha256: "2c5cb5236fe0188211e1cf60c5d10b8559d6496f64426a95ce40a107699b1e76",
+		members: [...MEMBERS, PROFILE],
+	},
+	{
+		bytes: 199n,
+		sha256: "124d3ac6264d5d1e4270fb1008a4b34a946b57577f807767724a1fcaf03d2d80",
+		members: [...MEMBERS, PROFILE, PLATFORM],
+	},
+];
 const RAW = ["crates/Cargo.toml", "crates/Cargo.lock", "crates/deny.toml", "rust-toolchain.toml"];
 const REGISTRY = "registry+https://github.com/rust-lang/crates.io-index";
 const DOMAIN = "draftyak/native-dependency-policy/inputs/v1\0";
@@ -378,14 +393,12 @@ async function capture(
 			workspaceBytes = captured.size;
 		}
 	}
-	// Only the exact retained five-member declarations select the additional DATA input.
+	// Only these exact declarations select the additional DATA inputs.
 	// Fresh Cargo metadata must still match that entire fixed captured member set.
 	const members =
-		workspaceBytes === 163n && workspaceHash === FIVE_WORKSPACE_SHA
-			? FIVE_MEMBERS
-			: workspaceBytes === 170n && workspaceHash === PROFILE_WORKSPACE_SHA
-				? PROFILE_MEMBERS
-				: MEMBERS;
+		WIDER_WORKSPACES.find(
+			(wider) => wider.bytes === workspaceBytes && wider.sha256 === workspaceHash,
+		)?.members ?? MEMBERS;
 	if (expectedMembers !== undefined && members !== expectedMembers) return refuse("INPUTS_CHANGED");
 	for (const [manifest] of members) await captureFile(manifest);
 	for (const directory of configDirectories(members)) {

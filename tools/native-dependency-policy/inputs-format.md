@@ -27,9 +27,9 @@ The workspace root is `crates`. These four local packages are always there:
 | `crates/draftyak-transport/Cargo.toml` | `draftyak-transport` |
 | `apps/app/src-tauri/Cargo.toml` | `draftyak-desktop` |
 
-Two exact versions of `crates/Cargo.toml` add a fifth one, either
-`draftyak-native-profile-resource` or `draftyak-sidecar-platform`, in the folder
-of that name beneath `crates`. No other local package is known.
+Three exact versions of `crates/Cargo.toml` add `draftyak-native-profile-resource`,
+`draftyak-sidecar-platform` or both, each in the folder of that name beneath
+`crates`. No other local package is known.
 
 The app is contained in the repository, not beneath `crates`. All metadata
 workspace members must identify these exact packages once. A workspace target

@@ -510,7 +510,7 @@ fn a_choice_that_failed_moves_the_tick_back_and_is_logged() {
     let folder = Folder::new();
     let autostart = Autostart::new(
         Ok(Box::new(Fake::new(Entry::Missing))),
-        folder.join("missing").join("chosen"),
+        folder.no_folder().join("chosen"),
     );
     let (sender, views) = mpsc::channel();
     let (log, codes) = log();
