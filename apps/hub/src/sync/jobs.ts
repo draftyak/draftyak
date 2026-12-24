@@ -31,8 +31,11 @@ export const SYNC_ATTEMPTS = 5;
 export const SYNC_CALL_MS = 120_000;
 /** Longer than the 5 s after which a plugin that ignores its cancellation is stopped. */
 export const SYNC_END_MS = 7_000;
+/** The most rows that one round clears away behind the ended scans of an account. */
+export const SYNC_PRUNE_ROWS = 500;
 const RETRY_MS = { first: 15_000, most: 120_000 } as const;
 const REST_MS = { first: 60_000, most: 900_000 } as const;
+const RELIST_MS = { first: 60_000, most: 3_600_000 } as const;
 const LEAST_RETRY_MS = 1_000;
 
 export interface ChannelPageCall {
@@ -69,8 +72,9 @@ export interface ChannelPort {
 
 /**
  * Why an account's last scan failed. CREDENTIAL, PLUGIN: the channel said so. PAGE: an answer broke
- * the protocol or the journal's rules. CURSOR: the cursor expired again after the one resync.
- * LIMITED, UNREACHABLE: the attempts are used up, with and without a wait set by the provider.
+ * the protocol or the journal's rules. CURSOR: the cursors keep expiring, so the whole mailbox is
+ * listed again and again. LIMITED, UNREACHABLE: the attempts are used up, with and without a wait
+ * set by the provider.
  */
 export type SyncFailure =
 	| "SYNC_CREDENTIAL"
@@ -79,7 +83,10 @@ export type SyncFailure =
 	| "SYNC_PAGE"
 	| "SYNC_PLUGIN"
 	| "SYNC_UNREACHABLE";
-/** STORE: an account's scan could not be stored. CLOCK: the clock can't be read or can't wait. */
+/**
+ * STORE: an account's scan could not be stored, or the old ones not cleared away. CLOCK: the clock
+ * can't be read or can't wait.
+ */
 export type SyncJobsError = "SYNC_CLOCK" | "SYNC_STORE";
 
 /** One hub's own set. A transaction or a lease of another set means nothing to these services. */
@@ -112,13 +119,21 @@ type PageAnswer =
 
 interface Hold {
 	readonly generation: number;
-	readonly code: SyncFailure;
+	/** Null while a scan that hasn't failed waits for its provider. */
+	readonly code: SyncFailure | null;
+	/** The failed scans in a row. */
 	readonly tries: number;
 	/** Monotonic. */
 	readonly at: number;
 	readonly restMs: number;
 	/** The part of the rest that the provider asked for; nothing shortens it. */
 	readonly providerMs: number;
+}
+/** The deltas in a row that found their cursor expired, and the last such cursor. */
+interface Expiry {
+	readonly generation: number;
+	readonly times: number;
+	readonly cursor: string | null;
 }
 
 const write = WorkDatabase.prototype.write;
@@ -130,6 +145,7 @@ const getAccount = NativeAccounts.prototype.get;
 const accountPage = NativeAccounts.prototype.page;
 const registryState = DeviceRegistry.prototype.state;
 const activeScan = NativeSyncCursors.prototype.active;
+const pruneScans = NativeSyncCursors.prototype.prune;
 const enqueueScan = NativeSyncEngine.prototype.enqueue;
 const claimPage = NativeSyncEngine.prototype.claim;
 const preparePage = NativeSyncEngine.prototype.preparePage;
@@ -199,8 +215,9 @@ export class SyncJobs {
 	readonly #loop: SchedulerLoop;
 	/** Accounts whose last call hasn't ended, whatever became of its job. */
 	readonly #calls = new Set<string>();
-	/** Accounts whose last scan failed. In memory only: neither a scan nor a job can hold a reason. */
+	/** Accounts that rest. In memory only: neither a scan nor a job can hold a reason. */
 	readonly #holds = new Map<string, Hold>();
+	readonly #expiries = new Map<string, Expiry>();
 	#roundAt = 0;
 	#refused = false;
 
@@ -275,7 +292,10 @@ export class SyncJobs {
 		return this.stop();
 	}
 
-	/** Null once a scan got through, and after a restart until a scan has failed again. */
+	/**
+	 * Null once a scan got through, and after a restart until a scan has failed again. Listing the
+	 * mailbox once more doesn't count while every delta finds its cursor expired.
+	 */
 	failure(accountId: string): SyncFailure | null {
 		return this.#holds.get(accountId)?.code ?? null;
 	}
@@ -297,7 +317,13 @@ export class SyncJobs {
 		let refused = false;
 		let stored = false;
 		try {
-			for (const ref of this.#write((scope) => this.#due(scope, mono, asked))) {
+			for (const ref of this.#write((scope) => this.#mailboxes(scope))) {
+				try {
+					this.#write((scope) => pruneScans.call(this.#cursors, scope, ref, SYNC_PRUNE_ROWS));
+				} catch {
+					refused = true;
+				}
+				if (this.#rests(ref, mono, asked)) continue;
 				const scanId = newId();
 				try {
 					const options = { scanId, jobId: newId(), maxAttempts: SYNC_ATTEMPTS };
@@ -315,7 +341,8 @@ export class SyncJobs {
 		if (stored) wake();
 	}
 
-	#due(scope: WorkScope, mono: number, asked: boolean): readonly MetadataAccountRef[] {
+	/** The accounts to keep up to date, none while syncing is paused. */
+	#mailboxes(scope: WorkScope): readonly MetadataAccountRef[] {
 		const sql = sqlFor.call(this.#database, scope);
 		const { bootstrapDone, ownerUserId, epoch } = registryState.call(this.#devices, sql);
 		if (!bootstrapDone || ownerUserId === null || this.#isPaused(sql)) return [];
@@ -330,9 +357,9 @@ export class SyncJobs {
 			after = page.nextId;
 		} while (after !== null);
 		const known = new Set(refs.map(({ accountId }) => accountId));
-		for (const accountId of this.#holds.keys())
-			if (!known.has(accountId)) this.#holds.delete(accountId);
-		return refs.filter((ref) => !this.#rests(ref, mono, asked));
+		for (const kept of [this.#holds, this.#expiries])
+			for (const accountId of kept.keys()) if (!known.has(accountId)) kept.delete(accountId);
+		return refs;
 	}
 
 	/** A changed account and a request end a rest early, but never the wait the provider asked for. */
@@ -439,9 +466,17 @@ export class SyncJobs {
 		if (answer.kind === "page") this.#record(ref, scan, lease, answer.page);
 		else if (answer.kind === "permanent") this.#fail(ref, scan, answer.code);
 		else if (answer.kind === "temporary") this.#retry(ref, scan, lease, answer.retryAfterMs);
-		else if (scan.resyncCount === 0)
-			resyncScan.call(this.#engine, ref, scan.version, lease, newId());
+		else if (scan.resyncCount === 0) this.#resync(ref, scan, lease);
 		else this.#fail(ref, scan, "SYNC_CURSOR");
+	}
+
+	#resync(ref: SyncScanRef, scan: SyncScan, lease: JobLease): void {
+		resyncScan.call(this.#engine, ref, scan.version, lease, newId());
+		if (scan.requestMode !== "delta") return;
+		const { accountId, generation } = ref;
+		const before = this.#expiries.get(accountId);
+		const times = before?.generation === generation ? before.times + 1 : 1;
+		this.#expiries.set(accountId, { generation, times, cursor: scan.cursor });
 	}
 
 	#record(ref: SyncScanRef, scan: SyncScan, lease: JobLease, page: SyncPage): void {
@@ -453,7 +488,7 @@ export class SyncJobs {
 			const recorded = this.#write((scope) =>
 				recordPage.call(this.#pages, scope, lease, ref, scan.version, { ...page, changes }),
 			);
-			if (recorded.scan.status === "waiting") this.#holds.delete(ref.accountId);
+			if (recorded.scan.status === "waiting") this.#finished(ref, recorded.scan);
 		} catch (error) {
 			if (!(error instanceof NativeSyncError)) throw error;
 			// The lease and the scan were good a moment ago, so the page itself was refused.
@@ -461,32 +496,56 @@ export class SyncJobs {
 		}
 	}
 
+	/** Without a rest every round would list a mailbox again whose cursors always expire. */
+	#finished(ref: SyncScanRef, scan: SyncScan): void {
+		const { accountId, generation } = ref;
+		const expiry = this.#expiries.get(accountId);
+		if (scan.requestMode === "delta") this.#expiries.delete(accountId);
+		else if (
+			expiry?.generation === generation &&
+			(expiry.times > 1 || expiry.cursor === scan.cursor)
+		) {
+			const restMs = growing(RELIST_MS, expiry.times);
+			this.#hold(ref, { code: "SYNC_CURSOR", tries: 0, restMs, providerMs: 0 });
+			return;
+		}
+		this.#holds.delete(accountId);
+	}
+
 	#retry(ref: SyncScanRef, scan: SyncScan, lease: JobLease, retryAfterMs: number | null): void {
 		const wait = Math.min(
 			JOB_MAX_RETRY_MS,
 			Math.max(LEAST_RETRY_MS, retryAfterMs ?? growing(RETRY_MS, lease.job.attempts)),
 		);
-		if (retryPage.call(this.#engine, ref, scan.version, lease, wait).status !== "failed") return;
-		if (retryAfterMs === null) this.#hold(ref, "SYNC_UNREACHABLE");
-		else this.#hold(ref, "SYNC_LIMITED", wait);
+		const { status } = retryPage.call(this.#engine, ref, scan.version, lease, wait);
+		if (status === "failed") {
+			if (retryAfterMs === null) this.#failed(ref, "SYNC_UNREACHABLE");
+			else this.#failed(ref, "SYNC_LIMITED", wait);
+		} else if (retryAfterMs !== null) {
+			// The job waits by itself, but a changed account would get a new one that is due at once.
+			const code = this.failure(ref.accountId);
+			this.#hold(ref, { code, tries: this.#tries(ref), restMs: wait, providerMs: wait });
+		}
 	}
 
 	#fail(ref: SyncScanRef, scan: SyncScan, code: SyncFailure): void {
 		failScan.call(this.#engine, ref, scan.version);
-		this.#hold(ref, code);
+		this.#failed(ref, code);
 	}
 
-	#hold({ accountId, generation }: SyncScanRef, code: SyncFailure, providerMs = 0): void {
-		const previous = this.#holds.get(accountId);
-		const tries = previous?.generation === generation ? previous.tries + 1 : 1;
-		this.#holds.set(accountId, {
-			generation,
-			code,
-			tries,
-			at: this.#clock.monotonicMs(),
-			restMs: Math.max(providerMs, growing(REST_MS, tries)),
-			providerMs,
-		});
+	#failed(ref: SyncScanRef, code: SyncFailure, providerMs = 0): void {
+		const tries = this.#tries(ref) + 1;
+		const restMs = Math.max(providerMs, growing(REST_MS, tries));
+		this.#hold(ref, { code, tries, restMs, providerMs });
+	}
+
+	#tries({ accountId, generation }: SyncScanRef): number {
+		const hold = this.#holds.get(accountId);
+		return hold?.generation === generation ? hold.tries : 0;
+	}
+
+	#hold({ accountId, generation }: SyncScanRef, hold: Omit<Hold, "generation" | "at">): void {
+		this.#holds.set(accountId, { ...hold, generation, at: this.#clock.monotonicMs() });
 	}
 
 	/** A switch that can't be read counts as on. */

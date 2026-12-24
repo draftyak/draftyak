@@ -44,11 +44,10 @@ function start(f: Fixture, cursors: InstanceType<typeof NativeSyncCursors>, sinc
 			kind: "sync",
 			refId: scanId,
 		});
-		const current = cursors.current(scope, f.ref());
 		const scan = cursors.create(scope, f.ref(), {
 			scanId,
 			jobId,
-			requestMode: current.checkpoint.cursor === null ? "initial" : "delta",
+			requestMode: cursors.nextMode(scope, f.ref()),
 			since,
 		});
 		const lease = f.jobs.claim(scope, f.account.id, jobId);
@@ -135,6 +134,27 @@ function claim(f: Fixture, scan: SyncScan): JobLease {
 	return lease;
 }
 
+function stop(f: Fixture, cursors: InstanceType<typeof NativeSyncCursors>, scan: SyncScan) {
+	return f.database.write((scope) => {
+		f.jobs.cancel(scope, scan.jobId);
+		return cursors.stop(scope, f.ref(), scan.scanId, scan.version, "failed");
+	});
+}
+function replace(f: Fixture, cursors: InstanceType<typeof NativeSyncCursors>, scan: SyncScan) {
+	return f.database.write((scope) => {
+		f.jobs.cancel(scope, scan.jobId);
+		const jobId = newId();
+		f.jobs.enqueue(scope, {
+			id: jobId,
+			accountId: scan.accountId,
+			ownerId: scan.ownerId,
+			kind: "sync",
+			refId: scan.scanId,
+		});
+		return cursors.resync(scope, f.ref(), scan.scanId, scan.version, jobId);
+	});
+}
+
 const RESCAN_ORIGIN = "DYTEST-rescan-origin";
 
 function startReplacement(f: Fixture, cursors: InstanceType<typeof NativeSyncCursors>) {
@@ -143,18 +163,7 @@ function startReplacement(f: Fixture, cursors: InstanceType<typeof NativeSyncCur
 	const delta = start(f, cursors);
 	const expired = commit(f, cursors, delta.scan, delta.lease, RESCAN_ORIGIN, true);
 	const retiredLease = claim(f, expired);
-	const scan = f.database.write((scope) => {
-		f.jobs.cancel(scope, expired.jobId);
-		const jobId = newId();
-		f.jobs.enqueue(scope, {
-			id: jobId,
-			accountId: expired.accountId,
-			ownerId: expired.ownerId,
-			kind: "sync",
-			refId: expired.scanId,
-		});
-		return cursors.resync(scope, f.ref(), expired.scanId, expired.version, jobId);
-	});
+	const scan = replace(f, cursors, expired);
 	return { scan, lease: claim(f, scan), retiredLease };
 }
 
@@ -476,13 +485,34 @@ describe("native sync cursor journal", () => {
 		const seed = start(f, cursors);
 		commit(f, cursors, seed.scan, seed.lease, "DYTEST-a");
 		const next = start(f, cursors);
-		const advanced = commit(f, cursors, next.scan, next.lease, "DYTEST-b", true);
+		const advanced = commit(f, cursors, next.scan, next.lease, "DYTEST-b", true, true);
 		expect(() => commit(f, cursors, advanced, claim(f, advanced), "DYTEST-a")).toThrow(
 			NativeSyncCursorError,
 		);
 		expect(f.database.write((scope) => f.model.checkpoint(scope, f.ref()))).toEqual({
 			cursor: "DYTEST-b",
 			revision: 2,
+		});
+	});
+	it("lets a delta of several pages without a change end where it began, but not go on there", async () => {
+		const { f, cursors } = await setup();
+		const seed = start(f, cursors);
+		commit(f, cursors, seed.scan, seed.lease, "DYTEST-a");
+		const next = start(f, cursors);
+		const advanced = commit(f, cursors, next.scan, next.lease, "DYTEST-b", true);
+		const lease = claim(f, advanced);
+		expect(() => commit(f, cursors, advanced, lease, "DYTEST-a", true)).toThrow(
+			NativeSyncCursorError,
+		);
+		const again = f.database.write((scope) => f.jobs.get(scope, advanced.jobId));
+		expect(again?.state).toBe("RUNNING");
+		f.clock.wall += 60_000;
+		f.clock.monotonic += 60_000;
+		expect(commit(f, cursors, advanced, claim(f, advanced), "DYTEST-a")).toMatchObject({
+			status: "waiting",
+			ordinal: 2,
+			cursor: "DYTEST-a",
+			revision: 3,
 		});
 	});
 	it("rejects a terminal cursor already seen earlier in the same pass", async () => {
@@ -683,19 +713,25 @@ describe("native sync cursor journal", () => {
 			);
 		},
 	);
-	it("rolls back a continuing replacement at the saved origin", async () => {
+	it("continues a replacement at the saved origin and rolls back its second page there", async () => {
 		const { f, cursors } = await setup();
 		const { scan, lease } = startReplacement(f, cursors);
+		const advanced = commit(f, cursors, scan, lease, RESCAN_ORIGIN, true);
+		expect(advanced).toMatchObject({ status: "active", ordinal: 2, revision: scan.revision + 1 });
+		const nextLease = claim(f, advanced);
+		expect(
+			f.database.write((scope) =>
+				cursors.continuation(scope, f.ref(), scan.scanId, advanced.version),
+			),
+		).toBe(RESCAN_ORIGIN);
 		const before = scanRowCounts(f, scan);
-		expect(() => commit(f, cursors, scan, lease, RESCAN_ORIGIN, true, true)).toThrow(
-			NativeSyncCursorError,
-		);
+		expect(() => commit(f, cursors, advanced, nextLease, RESCAN_ORIGIN, true, true)).toThrow();
 		expect(f.database.write((scope) => f.model.checkpoint(scope, f.ref()))).toEqual({
 			cursor: RESCAN_ORIGIN,
-			revision: scan.revision,
+			revision: advanced.revision,
 		});
-		expect(f.database.write((scope) => cursors.get(scope, f.ref(), scan.scanId))).toEqual(scan);
-		expect(f.database.write((scope) => f.jobs.get(scope, scan.jobId))?.state).toBe("RUNNING");
+		expect(f.database.write((scope) => cursors.get(scope, f.ref(), scan.scanId))).toEqual(advanced);
+		expect(f.database.write((scope) => f.jobs.get(scope, advanced.jobId))?.state).toBe("RUNNING");
 		expect(scanRowCounts(f, scan)).toEqual(before);
 		expect(f.database.write((scope) => f.model.messages(scope, f.ref()))).toEqual([]);
 	});
@@ -759,21 +795,81 @@ describe("native sync cursor journal", () => {
 		expect(f.database.write((scope) => cursors.get(scope, f.ref(), scan.scanId))).toEqual(applied);
 		expect(scanRowCounts(f, scan)).toEqual(before);
 	});
-	it("refuses to return to the saved origin after replacement progress", async () => {
+	it("refuses to return to a page of the replacement but not to the saved origin", async () => {
 		const { f, cursors } = await setup();
 		const { scan, lease } = startReplacement(f, cursors);
-		const advanced = commit(f, cursors, scan, lease, "DYTEST-rescan-forward", true);
+		const forward = commit(f, cursors, scan, lease, "DYTEST-rescan-forward", true, true);
+		const advanced = commit(f, cursors, forward, claim(f, forward), "DYTEST-rescan-further", true);
 		const nextLease = claim(f, advanced);
 		const before = scanRowCounts(f, scan);
-		expect(() => commit(f, cursors, advanced, nextLease, RESCAN_ORIGIN)).toThrow(
-			NativeSyncCursorError,
-		);
+		expect(() => commit(f, cursors, advanced, nextLease, "DYTEST-rescan-forward")).toThrow();
 		expect(f.database.write((scope) => f.model.checkpoint(scope, f.ref()))).toEqual({
-			cursor: "DYTEST-rescan-forward",
+			cursor: "DYTEST-rescan-further",
 			revision: advanced.revision,
 		});
 		expect(f.database.write((scope) => cursors.get(scope, f.ref(), scan.scanId))).toEqual(advanced);
 		expect(scanRowCounts(f, scan)).toEqual(before);
+		f.clock.wall += 60_000;
+		f.clock.monotonic += 60_000;
+		expect(commit(f, cursors, advanced, claim(f, advanced), RESCAN_ORIGIN)).toMatchObject({
+			status: "waiting",
+			cursor: RESCAN_ORIGIN,
+			revision: advanced.revision + 1,
+		});
+	});
+	it("starts over after a listing that broke off, however far its resync got", async () => {
+		const { f, cursors } = await setup();
+		const next = () => f.database.write((scope) => cursors.nextMode(scope, f.ref()));
+		const begin = (mode: "initial" | "delta") => {
+			expect(next()).toBe(mode);
+			const work = start(f, cursors);
+			expect(work.scan.requestMode).toBe(mode);
+			return work;
+		};
+		const first = begin("initial");
+		stop(f, cursors, first.scan);
+		const listing = begin("initial");
+		const paged = commit(f, cursors, listing.scan, listing.lease, "DYTEST-p1", true);
+		stop(f, cursors, replace(f, cursors, paged));
+		const second = begin("initial");
+		expect(second.scan).toMatchObject({ cursor: "DYTEST-p1", revision: 1, resyncCount: 0 });
+		expect(
+			f.database.write((scope) => cursors.continuation(scope, f.ref(), second.scan.scanId, 1)),
+		).toBeNull();
+		stop(f, cursors, second.scan);
+		const third = begin("initial");
+		const resync = replace(f, cursors, third.scan);
+		stop(f, cursors, commit(f, cursors, resync, claim(f, resync), "DYTEST-p1", true));
+		const last = begin("initial");
+		commit(f, cursors, last.scan, last.lease, "DYTEST-end");
+		stop(f, cursors, begin("delta").scan);
+		const delta = begin("delta");
+		stop(f, cursors, commit(f, cursors, delta.scan, delta.lease, "DYTEST-d1", true));
+		expect(begin("delta").scan.cursor).toBe("DYTEST-d1");
+	});
+	it("creates a scan in no other mode than the next one", async () => {
+		const { f, cursors } = await setup();
+		const create = (requestMode: "initial" | "delta") => {
+			const scanId = newId();
+			const jobId = newId();
+			return f.database.write((scope) => {
+				f.jobs.enqueue(scope, {
+					id: jobId,
+					accountId: f.account.id,
+					ownerId: f.account.userId,
+					kind: "sync",
+					refId: scanId,
+				});
+				return cursors.create(scope, f.ref(), { scanId, jobId, requestMode });
+			});
+		};
+		const listing = start(f, cursors);
+		stop(f, cursors, commit(f, cursors, listing.scan, listing.lease, "DYTEST-p1", true));
+		expect(() => create("delta")).toThrow(NativeSyncCursorError);
+		const again = create("initial");
+		commit(f, cursors, again, claim(f, again), "DYTEST-end");
+		expect(() => create("initial")).toThrow(NativeSyncCursorError);
+		expect(create("delta").cursor).toBe("DYTEST-end");
 	});
 	it("allows one native cancelled-job resync and retains the total page budget", async () => {
 		const { f, cursors } = await setup();

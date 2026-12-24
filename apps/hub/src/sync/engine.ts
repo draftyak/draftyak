@@ -54,6 +54,7 @@ const cancelJob = JobQueue.prototype.cancel;
 const current = NativeSyncCursors.prototype.current;
 const activeScan = NativeSyncCursors.prototype.active;
 const retireUnanchored = NativeSyncCursors.prototype.retireUnanchored;
+const nextScanMode = NativeSyncCursors.prototype.nextMode;
 const createScan = NativeSyncCursors.prototype.create;
 const checkScan = NativeSyncCursors.prototype.check;
 const scanContinuation = NativeSyncCursors.prototype.continuation;
@@ -348,7 +349,7 @@ export class NativeSyncEngine {
 			return createScan.call(this.#cursors, scope, ref, {
 				scanId: value.scanId,
 				jobId: value.jobId,
-				requestMode: state.checkpoint.cursor === null ? "initial" : "delta",
+				requestMode: nextScanMode.call(this.#cursors, scope, ref),
 			});
 		});
 	}
