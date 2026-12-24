@@ -9,6 +9,10 @@ import {
 	voidNativeOutboxTarget,
 } from "./propose.ts";
 import { ProposalError, refuseProposal as refused } from "./propose-errors.ts";
+import {
+	type ExpiryCandidatePage,
+	readOutboxCandidatePage,
+} from "./scheduler-expiry-candidates.ts";
 
 export const OUTBOX_VOID_PAGE_SIZE = 100;
 /** Exactly one of them: an account, a plugin instance with all its accounts, or an approving device. */
@@ -29,10 +33,19 @@ const selectors: Readonly<Record<string, string>> = Object.freeze({
 	pluginInstanceId: "account_id IN (SELECT id FROM main.accounts WHERE plugin_instance_id=?)",
 	deviceId: "id IN (SELECT outbox_id FROM main.approvals WHERE device_id=? AND voided_at IS NULL)",
 });
-const candidates = (selector: string): string =>
+const candidates = (condition: string): string =>
 	`SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))=26 THEN id END AS id
- FROM main.outbox WHERE ${selector} AND state IN ('PENDING_APPROVAL','APPROVED','SCHEDULED','RETRY_WAIT')
- ORDER BY id COLLATE BINARY LIMIT ${OUTBOX_VOID_PAGE_SIZE + 1}`;
+ FROM main.outbox WHERE ${condition} ORDER BY id COLLATE BINARY LIMIT ${OUTBOX_VOID_PAGE_SIZE + 1}`;
+/** The fixed SQL that finds the open items of a selector, and the one id that it needs. */
+function openItems(selector: OutboxVoidSelector): readonly [condition: string, value: string] {
+	const [chosen, ...others] = Object.entries(fields(selector, [], Object.keys(selectors)));
+	if (!chosen || others.length > 0) refused();
+	const [name, value] = chosen;
+	return [
+		`${selectors[name] ?? refused()} AND state IN ('PENDING_APPROVAL','APPROVED','SCHEDULED','RETRY_WAIT')`,
+		id(value),
+	];
+}
 
 function assertReason(reason: unknown): asserts reason is NativeOutboxVoidReason {
 	if (!NATIVE_OUTBOX_VOID_REASONS.some((allowed) => allowed === reason)) refused();
@@ -68,7 +81,11 @@ export function voidNativeOutboxItem(
 		return voidNativeOutboxTarget(target, tx, scope, outboxId, reason);
 	});
 }
-/** Stops the open items that the selector finds, at most one page of them in each call. */
+/**
+ * Stops the open items that the selector finds, at most one page of them in each call. One damaged
+ * item refuses its whole page: then stop the ids of readNativeOutboxOpenPage one by one, each in its
+ * own write, so that it can't protect the others.
+ */
 export function voidNativeOutboxItems(
 	target: unknown,
 	tx: SqlTransaction,
@@ -79,13 +96,24 @@ export function voidNativeOutboxItems(
 	return whole(target, scope, () => {
 		assertReason(reason);
 		assertNativeOutboxScope(target, tx, scope);
-		const [chosen, ...others] = Object.entries(fields(selector, [], Object.keys(selectors)));
-		if (!chosen || others.length > 0) refused();
-		const [name, value] = chosen,
-			rows = tx.all<{ id: unknown }>(candidates(selectors[name] ?? refused()), [id(value)]);
+		const [condition, value] = openItems(selector),
+			rows = tx.all<{ id: unknown }>(candidates(condition), [value]);
 		let voided = 0;
 		for (const row of rows.slice(0, OUTBOX_VOID_PAGE_SIZE))
 			if (voidNativeOutboxTarget(target, tx, scope, id(row.id), reason)) voided++;
 		return Object.freeze({ voided, more: rows.length > OUTBOX_VOID_PAGE_SIZE });
 	});
+}
+/** The ids of the same items, page by page and read in a write of its own. Each is only a hint. */
+export function readNativeOutboxOpenPage(
+	target: unknown,
+	selector: OutboxVoidSelector,
+	after: string | null = null,
+): ExpiryCandidatePage {
+	try {
+		const [condition, value] = openItems(selector);
+		return readOutboxCandidatePage(target, after, condition, [value]);
+	} catch {
+		throw new ProposalError();
+	}
 }

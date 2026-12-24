@@ -651,7 +651,10 @@ export class SendApprovalVerifier {
 		this.#readClaim(tx, scope, claim);
 		return claim;
 	}
-	/** Reads a claim after checking its item, approvals, account and draft again. */
+	/**
+	 * Reads a claim after checking its item, approvals, account and draft again. An old log row that
+	 * changes inside the claim's own write isn't noticed any more; that needs the database key.
+	 */
 	readClaim(tx: SqlTransaction, scope: SendTargetScope, claim: SendClaim): SendClaimFacts {
 		try {
 			return guard(() => this.#readClaim(tx, scope, claim));

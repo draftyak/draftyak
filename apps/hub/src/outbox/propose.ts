@@ -381,6 +381,26 @@ function projection(value: NativeProposalRecord, targetVersion: number): SendTar
 		targetVersion,
 	});
 }
+const longest = <T extends string>(names: readonly T[]): T =>
+	names.reduce((found, name) => (name.length > found.length ? name : found));
+/** The bytes of an item's review in the longest state and with the longest reason it can ever get. */
+function longestReview(value: NativeProposalRecord): number {
+	return Buffer.byteLength(
+		canonicalize(
+			SendReview.parse({
+				id: value.id,
+				snapshot: value.snapshot,
+				contentHash: value.contentHash,
+				flags: value.flags,
+				flagsHash: value.flagsHash,
+				state: longest(OutboxState.options),
+				stateReason: longest(StateReason.options),
+				requiredUsers: value.requiredUsers,
+				expiresAt: value.expiresAt,
+			}),
+		),
+	);
+}
 /** What a claim says about the item it moved on. */
 function claimFacts(
 	value: NativeProposalRecord,
@@ -954,24 +974,8 @@ export class NativeOutboxProposals {
 			)
 				refused();
 		} else if (expected !== undefined) refused();
-		if (
-			Buffer.byteLength(payload) > 2097152 ||
-			Buffer.byteLength(
-				canonicalize(
-					SendReview.parse({
-						id: value.id,
-						snapshot: value.snapshot,
-						contentHash: value.contentHash,
-						flags: value.flags,
-						flagsHash: value.flagsHash,
-						state: value.state,
-						stateReason: value.stateReason,
-						requiredUsers: value.requiredUsers,
-						expiresAt: value.expiresAt,
-					}),
-				),
-			) > 1048576
-		)
+		// Only a new item is measured: a stored one can always be stopped and settled.
+		if (Buffer.byteLength(payload) > 2097152 || (insert && longestReview(value) > 1048576))
 			refused();
 		const audit_seq = revision.auditOutboxInTransaction.call(
 				this.#revisions,
