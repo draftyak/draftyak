@@ -1,0 +1,51 @@
+.ai-routing {
+	display: grid;
+	gap: 1.25rem;
+	min-inline-size: 0;
+	max-inline-size: 60rem;
+	overflow-wrap: anywhere;
+}
+
+.ai-routing dialog {
+	position: static;
+	box-sizing: border-box;
+	inline-size: 100%;
+	max-inline-size: 100%;
+	margin: 0.75rem 0;
+	padding: 1rem;
+	border: 0.125rem solid currentColor;
+	color: inherit;
+	background: transparent;
+}
+
+.ai-routing :is(bdi, dt) {
+	font-weight: 700;
+}
+
+.ai-routing dd {
+	margin-inline-start: 0;
+	margin-block-end: 0.5rem;
+}
+
+.ai-routing label {
+	display: block;
+	padding-block: 0.75rem;
+}
+
+.ai-routing button {
+	min-block-size: 2.75rem;
+	margin-block-end: 0.5rem;
+	margin-inline-end: 0.5rem;
+	padding: 0.5rem 0.75rem;
+	font: inherit;
+}
+
+.ai-routing button[aria-disabled="true"] {
+	border-style: dashed;
+	cursor: default;
+}
+
+.ai-routing :is(button, input, h4):focus-visible {
+	outline: 0.2rem solid currentColor;
+	outline-offset: 0.2rem;
+}
