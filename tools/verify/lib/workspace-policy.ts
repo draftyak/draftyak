@@ -97,6 +97,61 @@ export function approvedManager(text: string): boolean {
 	);
 }
 
+// The spike-import check: no module outside spikes/ imports spike code, by a @draftyak/spike- name
+// or by a path into spikes/. It reads these module files, outside node_modules and dist folders.
+// Default runs check apps/, packages/ and plugins/ without their reserved files, and the opted-in
+// proof checks those (lib/proof.ts).
+export const SPIKE_IMPORT_EXTENSIONS: readonly string[] = Object.freeze([
+	"ts",
+	"tsx",
+	"mts",
+	"cts",
+	"js",
+	"jsx",
+	"mjs",
+	"cjs",
+]);
+export const SPIKE_IMPORT_SKIPS: readonly string[] = Object.freeze(["node_modules", "dist"]);
+const SPIKE_IMPORT = /(?:from|import|require)\s*\(?\s*["'](?:@draftyak\/spike-|[^"']*\bspikes\/)/;
+const SPIKE_IMPORT_FILE = new RegExp(`\\.(?:${SPIKE_IMPORT_EXTENSIONS.join("|")})$`);
+
+export function importsSpikeCode(text: string): boolean {
+	return SPIKE_IMPORT.test(text);
+}
+
+// Whether the check reads this path (/ separators): a module file outside node_modules and dist.
+export function spikeImportChecked(file: string): boolean {
+	const folders = file.split("/").slice(0, -1);
+	return (
+		SPIKE_IMPORT_FILE.test(file) && !folders.some((folder) => SPIKE_IMPORT_SKIPS.includes(folder))
+	);
+}
+
+// The manifest rules: every dependency exact, every package private, and none outside spikes/ on
+// spike code. Default runs check them without the reserved packages, whose manifests they never read
+// (tools/verify/test/workspace-policy.test.ts), and the opted-in proof checks those (lib/proof.ts).
+// An exact version, an exact npm: alias, or a workspace package.
+export function exactSpec(spec: string): boolean {
+	return (
+		spec.startsWith("workspace:") ||
+		/^(?:npm:(?:@[\w.-]+\/)?[\w.-]+@)?\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(spec)
+	);
+}
+
+// By name, through a workspace: or npm: alias, or by a path into spikes/.
+export function onSpike([name, spec]: readonly [string, string]): boolean {
+	return (
+		name.startsWith("@draftyak/spike-") ||
+		spec.includes("@draftyak/spike-") ||
+		/(?:^|[:/])spikes\//.test(spec)
+	);
+}
+
+// A package.json in a folder of vendored code, fixtures, vectors or templates, which needn't be private.
+export function flagExempt(file: string): boolean {
+	return /(?:^|\/)(?:vendor|fixtures|vectors|templates?)\//.test(file);
+}
+
 interface Kind {
 	isDirectory(): boolean;
 	isSymbolicLink(): boolean;
