@@ -310,6 +310,7 @@ describe("first run", () => {
 				["ownersettings"],
 				["replysources"],
 				["contacts"],
+				["draftruns"],
 				["content"],
 				["rawcontent"],
 				["chatcontent"],

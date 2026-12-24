@@ -99,13 +99,14 @@ const compiledSessionModes = [
 	"missing-ownersettings",
 	"missing-replysources",
 	"missing-contacts",
+	"missing-draftruns",
 	"missing-content",
 	"invalid-content",
 	"missing-rawcontent",
 	"missing-chatcontent",
 ] as const;
 it.each(compiledSessionModes)(
-	"opens and reopens a compiled session using all twenty-five staged schemas (%s)",
+	"opens and reopens a compiled session using all twenty-six staged schemas (%s)",
 	(mode) => {
 		const hub = path.resolve(import.meta.dirname, "../.."),
 			workspace = path.resolve(hub, "../..");
@@ -216,6 +217,10 @@ it.each(compiledSessionModes)(
 					"contacts/migrations/0001_known_contacts.sql",
 					"contacts/migrations/0001_known_contacts.sql",
 				],
+				[
+					"ai/run-migrations/0001_native_draft_runs.sql",
+					"ai/run-migrations/0001_native_draft_runs.sql",
+				],
 				["sync/migrations/0001_content.sql", "sync/migrations/0001_content.sql"],
 				["sync/migrations/0002_parsed.sql", "sync/migrations/0002_parsed.sql"],
 				["sync/migrations/0003_sync.sql", "sync/migrations/0003_sync.sql"],
@@ -267,9 +272,9 @@ it.each(compiledSessionModes)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 25,
-				businessTables: 60,
-				bookkeepingTables: 50,
+				schemas: 26,
+				businessTables: 61,
+				bookkeepingTables: 52,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,
 				refused: mode === "positive" ? null : "STORE_UNAVAILABLE",

@@ -400,6 +400,26 @@ function purgeRawAccount(
 	};
 }
 
+/** A run's notes tell what the account's messages say. A hub without drafting has no such table. */
+function purgeDraftRuns(
+	sql: SqlTransaction,
+	accountId: string,
+): { deleted: number; more: boolean } {
+	if (!sql.get("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='draft_runs'"))
+		return { deleted: 0, more: false };
+	const deleted = sql.run(
+		`DELETE FROM main.draft_runs WHERE rowid IN
+ (SELECT rowid FROM main.draft_runs WHERE account_id=? LIMIT ?)`,
+		[accountId, CONTENT_PURGE_BATCH],
+	).changes;
+	return {
+		deleted,
+		more:
+			sql.get("SELECT 1 FROM main.draft_runs WHERE account_id=? LIMIT 1", [accountId]) !==
+			undefined,
+	};
+}
+
 /**
  * Native metadata persistence, not a channel-admission or content-verification issuer.
  * The native caller must already have admitted the source before invoking it. Expected
@@ -747,7 +767,8 @@ export class NativeMetadataStore {
 			this.#lease(lease, record, "retention");
 			const raw = purgeRawAccount(sql, ref.accountId, record.account.userId);
 			const contacts = purgeKnownContacts(sql, ref.accountId, CONTENT_PURGE_BATCH);
-			let deleted = raw.deleted + contacts.deleted;
+			const runs = purgeDraftRuns(sql, ref.accountId);
+			let deleted = raw.deleted + contacts.deleted + runs.deleted;
 			// Drain bounded journal children before deleting their metadata parents.
 			deleted += sql.run(
 				`DELETE FROM main.sync_page_observations WHERE rowid IN
@@ -828,7 +849,7 @@ export class NativeMetadataStore {
 					sql.get(`SELECT 1 FROM main.${table} WHERE account_id=? LIMIT 1`, [ref.accountId]) !==
 					undefined,
 			);
-			const more = raw.more || contacts.more || metadataMore || linksMore;
+			const more = raw.more || contacts.more || runs.more || metadataMore || linksMore;
 			let next: JobLease | null = null;
 			if (more) next = renewJob.call(this.#jobs, scope, lease);
 			else completeJob.call(this.#jobs, scope, lease);

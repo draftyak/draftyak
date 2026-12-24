@@ -28,6 +28,7 @@ const migrations = [
 	["ownersettings", ["0001_owner_settings"]],
 	["replysources", ["0001_reply_source"]],
 	["contacts", ["0001_known_contacts"]],
+	["draftruns", ["0001_native_draft_runs"]],
 	["content", ["0001_content", "0002_parsed", "0003_sync", "0004_sync_anchors", "0005_parsed_search", "0006_metadata_receipt", "0007_keep_parsed", "0008_message_tokens", "0009_search_headers", "0010_removed_texts"]],
 	["rawcontent", ["0001_raw", "0002_account_purge"]],
 	["chatcontent", ["0001_chat", "0002_message_tokens"]],
@@ -40,7 +41,7 @@ const businessTables = [
 	"outbox", "approval_challenges", "pair_confirm_operations", "approvals",
 	"native_admin_operations", "native_admin_challenges", "native_backup_recovery",
 	"native_backup_operations", "native_backup_challenges",
-	"native_runtime_settings", "owner_settings", "native_reply_sources", "known_contacts",
+	"native_runtime_settings", "owner_settings", "native_reply_sources", "known_contacts", "draft_runs",
 	"content_checkpoints", "content_conversations", "content_messages", "content_message_tokens", "content_pages", "content_parsed_messages", "content_parsed_removed",
 	"content_parsed_fts", "content_parsed_fts_config", "content_parsed_fts_data", "content_parsed_fts_docsize",
 	"content_parsed_fts_idx", "sync_scans", "sync_scan_pages", "sync_page_observations", "sync_scan_anchors",
@@ -54,7 +55,7 @@ async function main() {
 	assert.equal(process.permission?.has("net"), false);
 	const [nativeBinding, mode, hub] = process.argv.slice(2);
 	assert.equal(typeof nativeBinding, "string");
-	assert.ok(["positive", "missing-audit", "missing-credentials", "missing-sealed-credentials", "invalid-credentials", "missing-revision-immutability", "missing-devices", "invalid-devices", "missing-gmail-receipts", "missing-slack-receipts", "missing-accounts", "missing-pluginregistry", "missing-pluginactivation", "missing-outbox", "missing-challenges", "missing-verifier", "missing-admin", "missing-adminchallenges", "missing-backup", "missing-backupops", "missing-backupchallenges", "missing-ownersettings", "missing-replysources", "missing-contacts", "missing-content", "invalid-content", "missing-rawcontent", "missing-chatcontent"].includes(mode));
+	assert.ok(["positive", "missing-audit", "missing-credentials", "missing-sealed-credentials", "invalid-credentials", "missing-revision-immutability", "missing-devices", "invalid-devices", "missing-gmail-receipts", "missing-slack-receipts", "missing-accounts", "missing-pluginregistry", "missing-pluginactivation", "missing-outbox", "missing-challenges", "missing-verifier", "missing-admin", "missing-adminchallenges", "missing-backup", "missing-backupops", "missing-backupchallenges", "missing-ownersettings", "missing-replysources", "missing-contacts", "missing-draftruns", "missing-content", "invalid-content", "missing-rawcontent", "missing-chatcontent"].includes(mode));
 	assert.equal(typeof hub, "string");
 	for (const denied of ["src/store/migrations/audit/0001_chain.sql", "dist/index.mjs"]) {
 		assert.throws(() => readFileSync(path.join(hub, denied)), { code: "ERR_ACCESS_DENIED" });
@@ -99,6 +100,7 @@ async function main() {
 				: mode === "missing-ownersettings" ? "api/migrations/0001_owner_settings.sql"
 				: mode === "missing-replysources" ? "drafts/reply-source-migrations/0001_reply_source.sql"
 				: mode === "missing-contacts" ? "contacts/migrations/0001_known_contacts.sql"
+				: mode === "missing-draftruns" ? "ai/run-migrations/0001_native_draft_runs.sql"
 				: mode === "missing-content" ? "sync/migrations/0005_parsed_search.sql"
 				: mode === "invalid-content" ? "sync/migrations/0006_metadata_receipt.sql"
 				: mode === "missing-rawcontent" ? "sync/raw-migrations/0002_account_purge.sql"
@@ -303,7 +305,7 @@ async function main() {
 		assert.deepEqual(order.slice(beforeHealthy), [...migrations, ...migrations].map(([namespace]) => namespace));
 		assert.equal(modules, 0);
 		process.stdout.write(`${JSON.stringify({
-			ok: true, mode, schemas: 25, businessTables: businessTables.length, bookkeepingTables: 50, recoveryCapsule,
+			ok: true, mode, schemas: 26, businessTables: businessTables.length, bookkeepingTables: 52, recoveryCapsule,
 			beforeIdentity: true, refused, failedOpenClosed: mode !== "positive",
 			failedKeyErased: mode !== "positive", reopened: true, auditVerified: true, accountsRoundTrip: true, modules,
 		})}\n`);
