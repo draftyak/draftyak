@@ -39,6 +39,7 @@ const ticket = {
 };
 const chatRef = { kind: "chat", channelId: "conv-1", ts: "msg_000001" };
 const emailRef = { kind: "email", providerId: "18c2f0a1b2c3d4e5" };
+const listener = { version: 1, id: "A".repeat(43) };
 
 // One call of every tool, shaped as §3 and §4 describe them: together a channel-v1 document.
 const calls: Record<string, { input: object; output: object; meta?: object }> = {
@@ -73,7 +74,10 @@ const calls: Record<string, { input: object; output: object; meta?: object }> = 
 		input: { attemptAt: 1_792_000_000_000, target: { kind: "chat", channelId: "conv-1" } },
 		output: { candidates: [changes.chatHello], complete: true },
 	},
-	channel_listen: { input: { leaseMs: MAX_LEASE_MS }, output: { leaseMs: 300_000 } },
+	channel_listen: {
+		input: { leaseMs: MAX_LEASE_MS, listener },
+		output: { leaseMs: 300_000, listener },
+	},
 };
 
 const document = new Validator(committed("schemas/channel-v1.schema.json"), "2020-12", false);
@@ -242,11 +246,22 @@ describe("channel-v1", () => {
 		];
 		for (const input of mutations) expect(judged("channel_mutate", "input", input)).toBe(false);
 		for (const leaseMs of [1_000, MAX_LEASE_MS])
-			expect(judged("channel_listen", "input", { leaseMs })).toBe(true);
+			expect(judged("channel_listen", "input", { leaseMs, listener })).toBe(true);
 		for (const leaseMs of [999, MAX_LEASE_MS + 1, 1_500.5]) {
-			expect(judged("channel_listen", "input", { leaseMs })).toBe(false);
-			expect(judged("channel_listen", "output", { leaseMs })).toBe(false);
+			expect(judged("channel_listen", "input", { leaseMs, listener })).toBe(false);
+			expect(judged("channel_listen", "output", { leaseMs, listener })).toBe(false);
 		}
+	});
+
+	it("listens only as the listener a call names, in both directions", () => {
+		const successor = { version: 1, id: `${"A".repeat(42)}E` };
+		const adoptSockets = [{ listener, socketId: "socket-1" }];
+		const result = { leaseMs: 1_000, listener: successor, adoptSockets };
+		expect(judged("channel_listen", "input", { ...result, predecessor: listener })).toBe(true);
+		expect(judged("channel_listen", "output", result)).toBe(true);
+		expect(judged("channel_listen", "output", { ...result, predecessor: listener })).toBe(false);
+		for (const part of ["input", "output"] as const)
+			expect(judged("channel_listen", part, { leaseMs: 1_000 })).toBe(false);
 	});
 
 	it("reconciles by thread, Message-ID or channel", () => {

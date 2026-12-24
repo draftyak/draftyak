@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
+import { sourceCopies } from "../test/source-copies.ts";
 import { parseYaml } from "./yaml.ts";
 
 const source = `name: ci # the name
@@ -20,25 +21,65 @@ jobs:
 
         # script
 `;
+// Each document has a literal block with a line of blanks one space past its indentation on the given
+// line, which YAML reads as a space of the block's text (a: "m2\n ", "x\n \ny\n") or refuses.
+const onePast = [
+	["one space past the indentation after the text", "a: |-\n  m2\n   \nb: 1", 3],
+	["one space past the indentation between texts", "a: |\n  x\n   \n  y\n", 3],
+	["one space past the indentation before the text", "a: |\n   \n  x\n", 2],
+	["one space past the indentation in a sequence item", "- |\n  x\n   \n- y", 3],
+] as const;
+// And with a line of a space and a tab, or a tab and a space, no wider than its indentation, which YAML
+// refuses or reads as a tab of the block's text.
+const spaceThenTab = [
+	["a space and a tab after the text", "a: |-\n  m2\n \t\nb: 1", 3],
+	["a space and a tab before the text", "a: |\n \t\n  x\n", 2],
+] as const;
+const tabThenSpace = [
+	["a tab and a space after the text", "a: |-\n  m2\n\t \nb: 1", 3],
+	["a tab and a space before the text", "a: |\n\t \n  x\n", 2],
+] as const;
+// Each document has a comment or a blank line outside a literal block with a tab before its first other
+// character on the given line, which some YAML parsers refuse.
+const tabLed = [
+	["a comment after a tab", "a: 1\n\t# x\nb: 2", 2],
+	["a comment after spaces and a tab", "a: 1\n  \t# x\nb: 2", 2],
+	["a line of a tab alone", "a: 1\n\t\nb: 2", 2],
+	["a comment after a tab on the first line", "\t# x\na: 1", 1],
+	["a comment after a tab past a literal block's end", "a: |\n  x\n\t# x\nb: 2", 3],
+] as const;
+const keepLine = "only literal block scalars (| and |-) are supported";
+const unendedLine = "a block scalar on the file's last line must end with a line break";
+// Each document has a keep-chomped literal block whose header is on the given line, which YAML reads
+// with a line end for each empty line after its text (a: "\n", "m2\n\n").
+const keepChomped = [
+	["no text", "a: |+\n\nb: 1", 1],
+	["its text at the file's end", "b: 1\na: |+\n  m2\n\n", 2],
+] as const;
+// And a literal block on the file's last line, the given one, with no line break after it, whose text
+// YAML parsers read with a line end after it or without one (a: "echo\n" or "echo").
+const unended = [
+	["its text", "b: 1\na: |\n  echo", 3],
+	["its text stripped", "b: 1\na: |-\n  echo", 3],
+	["a line of blanks after its text", "b: 1\na: |\n  echo\n  ", 4],
+	["no text", "b: 1\na: |", 2],
+] as const;
+// And both, refused on the header's line.
+const keepUnended = [["its text kept", "b: 1\na: |+\n  echo", 2]] as const;
 
 describe("parseYaml", () => {
 	it.each([
-		["no content", "run: |+\n", ""],
-		["unterminated content", "run: |+\n  echo ok", "echo ok"],
-		["one LF", "run: |+\n  echo ok\n", "echo ok\n"],
-		["a trailing blank line", "run: |+\n  echo ok\n\n", "echo ok\n\n"],
-		["CRLF line breaks", "run: |+\r\n  echo ok\r\n\r\n", "echo ok\n\n"],
-		["only a blank line", "run: |+\n\n", "\n"],
-	])("preserves literal keep content with %s", (_, document, expected) => {
-		expect(parseYaml(document).value).toEqual({ run: expected });
-	});
-
-	it.each([
-		["no content", "run: |+\nname: next", ""],
-		["only a blank line", "run: |+\n\nname: next", "\n"],
-		["a trailing blank line", "run: |+\n  echo ok\n\nname: next", "echo ok\n\n"],
-	])("preserves literal keep content with %s before the next field", (_, document, expected) => {
-		expect(parseYaml(document).value).toEqual({ run: expected, name: "next" });
+		["no content", "run: |+\n"],
+		["unterminated content", "run: |+\n  echo ok"],
+		["one LF", "run: |+\n  echo ok\n"],
+		["a trailing blank line", "run: |+\n  echo ok\n\n"],
+		["CRLF line breaks", "run: |+\r\n  echo ok\r\n\r\n"],
+		["only a blank line", "run: |+\n\n"],
+		["no content before the next field", "run: |+\nname: next"],
+		["only a blank line before the next field", "run: |+\n\nname: next"],
+		["a trailing blank line before the next field", "run: |+\n  echo ok\n\nname: next"],
+	])("refuses literal keep content with %s", (_, document) => {
+		expect(() => parseYaml(document)).toThrow(`line 1: ${keepLine}`);
 	});
 
 	const flowPrefixes = [
@@ -175,7 +216,7 @@ describe("parseYaml", () => {
 		["with a mapping value", (key: string) => `${key}:\n  permissions: write-all`, 1],
 		["with a flow sequence value", (key: string) => `${key}: [a, b]`, 1],
 		["with a block sequence value", (key: string) => `${key}:\n- a`, 1],
-		["with a literal block value", (key: string) => `${key}: |\n  a`, 1],
+		["with a literal block value", (key: string) => `${key}: |\n  a\n`, 1],
 		["with a space before its colon", (key: string) => `${key} : 1`, 1],
 		["nested, with a scalar value", (key: string) => `jobs:\n  a:\n    ${key}: write-all`, 3],
 		["nested, with a mapping value", (key: string) => `jobs:\n  ${key}:\n    b: 1`, 2],
@@ -246,7 +287,7 @@ describe("parseYaml", () => {
 			[{ a: 1, b: "c" }],
 		],
 		["a quoted scalar", (sep: string) => `a: ${sep}'b'`, 1, { a: "b" }],
-		["a literal block", (sep: string) => `a: ${sep}|\n  b`, 1, { a: "b\n" }],
+		["a literal block", (sep: string) => `a: ${sep}|\n  b\n`, 1, { a: "b\n" }],
 		["a comment", (sep: string) => `a: ${sep}# b`, 1, { a: null }],
 		["a value after several spaces", (sep: string) => `a:   ${sep}b`, 1, { a: "b" }],
 		["a quoted key's value", (sep: string) => `"a": ${sep}b`, 1, { a: "b" }],
@@ -335,6 +376,60 @@ describe("parseYaml", () => {
 		expect(() => parseYaml(document("\t"))).toThrow(`line 1: ${withTab}`);
 	});
 
+	// Each document has a literal block with a line of blanks on the given line, which YAML reads as
+	// more of the block's text (a: "m2\n  ", "m2\n\t", "x\n  \ny\n") or refuses.
+	it.each([
+		["a space past the indentation after the text", "a: |-\n  m2\n    \nb: 1", 3],
+		["a tab after the indentation", "a: |-\n  m2\n  \t\nb: 1", 3],
+		["a tab alone", "a: |-\n  m2\n\t\nb: 1", 3],
+		["a space past the indentation between texts", "a: |\n  x\n    \n  y", 3],
+		["a wider line before the text", "a: |\n      \n  x", 2],
+		["a tab before the text", "a: |\n\t\n  x", 2],
+		["a tab and no text", "a: |\n\t\nb: 1", 2],
+		["a space past the indentation in a sequence item", "- |\n  x\n    \n- y", 3],
+		["a space past the indentation and CRLF line ends", "a: |-\r\n  m2\r\n    \r\nb: 1", 3],
+		...onePast,
+		...spaceThenTab,
+		...tabThenSpace,
+	] as const)("refuses a literal block's empty line with %s", (_, yaml, line) => {
+		expect(() => parseYaml(yaml)).toThrow(
+			`line ${line}: a block scalar's empty line may hold only spaces, up to its indentation`,
+		);
+	});
+
+	it("reads a literal block's empty lines of spaces up to its indentation as empty, as YAML does", () => {
+		expect(parseYaml("a: |\n  x\n  \n \n\n  y\nb: 1").value).toEqual({ a: "x\n\n\n\ny\n", b: 1 });
+		expect(parseYaml("a: |-\n  m2\n  \nb: 1").value).toEqual({ a: "m2", b: 1 });
+		expect(parseYaml("a: |\n  \n  x\n").value).toEqual({ a: "\nx\n" });
+		expect(parseYaml("a: |\n      \nb: 1").value).toEqual({ a: "", b: 1 });
+		expect(parseYaml("- |\n    x\n   \n- y").value).toEqual(["x\n", "y"]);
+	});
+
+	it.each(tabLed)("refuses %s outside a literal block", (_, yaml, line) => {
+		expect(() => parseYaml(yaml)).toThrow(`line ${line}: tabs can't indent YAML`);
+	});
+
+	it.each([...keepChomped, ...keepUnended])(
+		"refuses a keep-chomped literal block with %s",
+		(_, yaml, line) => {
+			expect(() => parseYaml(yaml)).toThrow(`line ${line}: ${keepLine}`);
+		},
+	);
+
+	it.each(unended)(
+		"refuses a literal block on the file's last line with %s and no line break after it",
+		(_, yaml, line) => {
+			expect(() => parseYaml(yaml)).toThrow(`line ${line}: ${unendedLine}`);
+		},
+	);
+
+	it("reads a literal block on the file's last line with a line break after it, as YAML does", () => {
+		expect(parseYaml("b: 1\na: |\n  echo\n").value).toEqual({ b: 1, a: "echo\n" });
+		expect(parseYaml("b: 1\r\na: |-\r\n  echo\r\n").value).toEqual({ b: 1, a: "echo" });
+		expect(parseYaml("b: 1\na: |\n  echo\n\n").value).toEqual({ b: 1, a: "echo\n" });
+		expect(parseYaml("b: 1\na: |\n").value).toEqual({ b: 1, a: "" });
+	});
+
 	it("keeps tabs inside a value, before a comment and between flow items", () => {
 		expect(parseYaml("a: b\tc\nd: e\t# f\ng: [\th,\ti\t]\nj: k:l\tm\nn: [o:p\t]").value).toEqual({
 			a: "b\tc",
@@ -343,5 +438,71 @@ describe("parseYaml", () => {
 			j: "k:l\tm",
 			n: ["o:p"],
 		});
+	});
+});
+
+// Each case removes one rule from a copy of the reader and gives the copy forms that rule's own test
+// refuses: the reader refuses each, the copy reads it.
+describe("parseYaml with one rule removed from a copy", () => {
+	const copies = sourceCopies(["tools/ci-checks/src/yaml.ts"]);
+	afterAll(() => copies.remove());
+	const reads = async (
+		change: readonly [string, string],
+		rows: readonly (readonly [what: string, yaml: string, line: number])[],
+		refusal: string,
+	): Promise<void> => {
+		const copy = await copies.load<typeof import("./yaml.ts")>(change);
+		for (const [what, yaml, line] of rows) {
+			expect(() => parseYaml(yaml), what).toThrow(`line ${line}: ${refusal}`);
+			expect(() => copy.parseYaml(yaml), what).not.toThrow();
+		}
+	};
+	const blankLine = "a block scalar's empty line may hold only spaces, up to its indentation";
+
+	it("a literal block's line of blanks read as empty one space past its indentation, which reads each such row", async () => {
+		await reads(["raw.length > column)", "raw.length > column + 1)"], onePast, blankLine);
+	});
+
+	it.each([
+		["a tab at its start alone", 'raw.startsWith("\\t")', spaceThenTab],
+		["a tab at its end alone", 'raw.endsWith("\\t")', tabThenSpace],
+	] as const)(
+		"a literal block's line of blanks read for %s, which reads each line with a tab elsewhere",
+		async (_, tab, rows) => {
+			await reads(['raw.includes("\\t")', tab], rows, blankLine);
+		},
+	);
+
+	it("a comment or a blank line skipped before its tab is read, which reads each such row", async () => {
+		await reads(
+			[
+				'if (raw.replace(/^ +/, "").startsWith("\\t")) fail(',
+				'if (text !== "" && !text.startsWith("#") && raw.replace(/^ +/, "").startsWith("\\t")) fail(',
+			],
+			tabLed,
+			"tabs can't indent YAML",
+		);
+	});
+
+	// Keep chomping read as the default's, and a block on the file's last line read without a line break.
+	const keep = ["/^\\|(-?)(?: +#.*)?$/", "/^\\|([+-]?)(?: +#.*)?$/"] as const;
+	const ended = ['if (index === lines.length && lines.at(-1) !== "") {', "if (false) {"] as const;
+
+	it("a keep-chomped literal block read, which reads each such row", async () => {
+		await reads(keep, keepChomped, keepLine);
+	});
+
+	it("a literal block on the file's last line read with no line break after it, which reads each such row", async () => {
+		await reads(ended, unended, unendedLine);
+	});
+
+	it("a keep-chomped literal block read, and one on the file's last line with no line break after it, which reads each such row only with both", async () => {
+		const copy = await copies.load<typeof import("./yaml.ts")>(keep, ended);
+		const keepOnly = await copies.load<typeof import("./yaml.ts")>(keep);
+		for (const [what, yaml, line] of keepUnended) {
+			expect(() => parseYaml(yaml), what).toThrow(`line ${line}: ${keepLine}`);
+			expect(() => keepOnly.parseYaml(yaml), what).toThrow(unendedLine);
+			expect(() => copy.parseYaml(yaml), what).not.toThrow();
+		}
 	});
 });
