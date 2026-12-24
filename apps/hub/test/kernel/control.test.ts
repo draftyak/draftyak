@@ -12,7 +12,7 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { connect, createServer } from "node:net";
+import { connect, createServer, Socket } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -76,6 +76,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+	vi.restoreAllMocks();
 	await channel?.close();
 	channel = undefined;
 	if (path.dirname(root) !== realpathSync.native(os.tmpdir()))
@@ -102,14 +103,36 @@ describe("the control channel's place", () => {
 
 	it("replaces the key of a dead hub but nothing that isn't a plain file", async () => {
 		const keyFile = path.join(runPath, "control.key");
-		writeFileSync(keyFile, "DYTEST left over");
 		await open();
-		expect(await askControl(runPath, HELLO)).toEqual({ done: true });
+		const dead = readFileSync(keyFile);
 		await channel?.close();
+		for (const left of [dead, "DYTEST left over", ""]) {
+			writeFileSync(keyFile, left);
+			await open();
+			expect(await askControl(runPath, HELLO)).toEqual({ done: true });
+			await channel?.close();
+		}
 
 		mkdirSync(keyFile);
 		expect(await refusal(open())).toBe("CONTROL_PLACE_TAKEN");
 		expect(lstatSync(keyFile).isDirectory()).toBe(true);
+	});
+
+	it("refuses a second channel while the first one answers", async () => {
+		await open();
+		const key = readFileSync(path.join(runPath, "control.key"));
+		expect(await refusal(open())).toBe("CONTROL_PLACE_TAKEN");
+		expect(readFileSync(path.join(runPath, "control.key"))).toEqual(key);
+		expect(await askControl(runPath, HELLO)).toEqual({ done: true });
+	});
+
+	it("leaves a key behind that isn't its own", async () => {
+		await open();
+		writeFileSync(path.join(runPath, "control.key"), "DYTEST of another channel");
+		await channel?.close();
+		expect(readFileSync(path.join(runPath, "control.key"), "utf8")).toBe(
+			"DYTEST of another channel",
+		);
 	});
 
 	it("refuses a run folder that isn't a folder and leaves nothing listening", async () => {
@@ -331,6 +354,64 @@ describe("the control channel's bounds", () => {
 	});
 });
 
+describe("what the control channel leaves in memory", () => {
+	const PIN = "918273645";
+	const REQUEST = `{"pin":"${PIN}"}`;
+
+	/** How many buffers of the hub hold these bytes: its sockets' own and the ones it copied to. */
+	function observe(): (bytes: string | Buffer) => number {
+		const received = vi.spyOn(Socket.prototype, "push");
+		const allocated = vi.spyOn(Buffer, "alloc");
+		return (bytes) =>
+			[
+				...received.mock.calls.map(([chunk]) => chunk as Buffer | null),
+				...allocated.mock.results.map(({ value }) => value as Buffer),
+			].filter((held) => held?.includes(bytes)).length;
+	}
+
+	it("erases a request before the work on it begins", async () => {
+		const holding = observe();
+		const held: number[] = [];
+		await open(async () => {
+			held.push(holding(PIN));
+			return { done: true };
+		});
+		expect(await askControl(runPath, REQUEST)).toEqual({ done: true });
+		expect(requests).toEqual([{ pin: PIN }]);
+		expect(Buffer.alloc).toHaveBeenCalledWith(32 + REQUEST.length);
+		expect(held).toEqual([0]);
+	});
+
+	it.each<[string, (client: ControlTestClient) => Buffer]>([
+		["has a wrong proof", () => framed(Buffer.concat([Buffer.alloc(32), Buffer.from(REQUEST)]))],
+		["is cut", (client) => client.request(REQUEST).subarray(0, -1)],
+		[
+			"is followed by another",
+			(client) => Buffer.concat([client.request(REQUEST), client.request(REQUEST)]),
+		],
+	])("erases a request that %s", async (_name, bytes) => {
+		const holding = observe();
+		await open();
+		const client = await ControlTestClient.connect(runPath);
+		expect(await client.greet()).toBe(true);
+		client.socket.end(bytes(client));
+		expect(await client.frame()).toBeUndefined();
+		await channel?.close();
+		expect(requests).toEqual([]);
+		expect(Buffer.alloc).toHaveBeenCalledWith(32 + REQUEST.length);
+		expect(holding(PIN)).toBe(0);
+	});
+
+	it("forgets its secret when it closes", async () => {
+		const holding = observe();
+		await open();
+		const { secret } = controlKey(runPath);
+		expect(holding(secret)).toBe(1);
+		await channel?.close();
+		expect(holding(secret)).toBe(0);
+	});
+});
+
 describe("closing the control channel", () => {
 	it("lets a running request finish, ends the others and takes no more", async () => {
 		const started = Promise.withResolvers<void>();
@@ -380,6 +461,18 @@ describe("closing the control channel", () => {
 		expect(closed).not.toHaveBeenCalled();
 		finish.resolve({ done: true });
 		await closing;
+	});
+
+	it("ends the pause after a wrong proof", async () => {
+		const clock = new FakeClock();
+		await open(undefined, clock);
+		const client = await ControlTestClient.connect(runPath);
+		expect(await client.greet()).toBe(true);
+		client.socket.write(framed(Buffer.alloc(40)));
+		await until(() => clock.pending().some((wait) => wait.ms === CONTROL_PAUSE_MS));
+		const closed = vi.fn();
+		void channel?.close().then(closed);
+		await until(() => closed.mock.calls.length === 1);
 	});
 
 	it("doesn't wait longer than the request may take", async () => {

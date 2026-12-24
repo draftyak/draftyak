@@ -105,6 +105,7 @@ function codeOf(error: unknown): string {
 /**
  * Lets the person at the hub's own computer act when the desktop app can't: `draftyak` in a
  * terminal talks to this. Call it once the session is open and close it before the session closes.
+ * Rejects with a ControlChannelError or, without an open session, with a HubSessionError.
  */
 export async function openHubControl(
 	session: HubSession,
