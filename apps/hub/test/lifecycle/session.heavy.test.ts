@@ -133,6 +133,10 @@ it.each(compiledSessionModes)(
 					"identity/devices-migrations/0002_device_listeners.sql",
 					"devices-migrations/0002_device_listeners.sql",
 				],
+				[
+					"identity/devices-migrations/0003_device_recovery.sql",
+					"devices-migrations/0003_device_recovery.sql",
+				],
 				["jobs/jobs-migrations/0001_jobs.sql", "jobs-migrations/0001_jobs.sql"],
 				["events/events-migrations/0001_events.sql", "events-migrations/0001_events.sql"],
 				[
@@ -231,7 +235,7 @@ it.each(compiledSessionModes)(
 				ok: true,
 				mode,
 				schemas: 19,
-				businessTables: 36,
+				businessTables: 37,
 				bookkeepingTables: 38,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,

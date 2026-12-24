@@ -11,7 +11,7 @@ const modes = ["healthy", "missing-asset", "invalid-sql", "refused-schema"];
 const migrations = {
 	audit: ["0001_chain"],
 	core: ["0001_identity", "0002_native_runtime_state"],
-	devices: ["0001_devices", "0002_device_listeners"],
+	devices: ["0001_devices", "0002_device_listeners", "0003_device_recovery"],
 	jobs: ["0001_jobs"],
 	events: ["0001_events"],
 	revisions: ["0001_native_revisions", "0002_immutable_revisions"],
@@ -30,7 +30,7 @@ const migrations = {
 	ownersettings: ["0001_owner_settings", "0002_scheduling_notice"],
 };
 const namespaces = Object.keys(migrations);
-const business = "accounts,approval_challenges,approval_pins,approvals,audit_events,audit_meta,credentials,device_authority,device_listener_advertised,device_listener_binds,devices,event_meta,events,hub_meta,jobs,jobs_meta,native_admin_challenges,native_admin_operations,native_backup_challenges,native_backup_operations,native_backup_recovery,native_draft_locks,native_draft_revisions,native_drafts,native_gmail_send_receipts,native_runtime_settings,native_send_attempts,outbox,owner_settings,pair_confirm_operations,plugin_candidates,plugin_generations,plugin_registry_identities,plugin_versions,scheduling_notices,users".split(",");
+const business = "accounts,approval_challenges,approval_pins,approvals,audit_events,audit_meta,credentials,device_authority,device_listener_advertised,device_listener_binds,device_recovery,devices,event_meta,events,hub_meta,jobs,jobs_meta,native_admin_challenges,native_admin_operations,native_backup_challenges,native_backup_operations,native_backup_recovery,native_draft_locks,native_draft_revisions,native_drafts,native_gmail_send_receipts,native_runtime_settings,native_send_attempts,outbox,owner_settings,pair_confirm_operations,plugin_candidates,plugin_generations,plugin_registry_identities,plugin_versions,scheduling_notices,users".split(",");
 const bookkeeping = namespaces.flatMap(name => [`_migrations_${name}`, `_migrations_${name}_lock`]);
 const expectedTables = [...business, ...bookkeeping].sort();
 const coreAsset = path.join(stage, "store/migrations/core/0002_native_runtime_state.sql");

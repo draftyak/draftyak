@@ -57,6 +57,8 @@ export interface NativeDeviceConfirmation {
 
 /** The admission every device decision shares; it grants no rights. */
 export interface AuthorityLifetime {
+	/** Aborts as soon as the session starts to close. */
+	readonly closing: AbortSignal;
 	/** Returns the original open session or refuses. */
 	active(): HubSession;
 	/** Keeps the session open until this work has settled. */

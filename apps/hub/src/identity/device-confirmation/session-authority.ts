@@ -2,6 +2,8 @@ import { AuthzError } from "../../authz/errors.ts";
 import type { TimerClock } from "../../kernel/clock.ts";
 import type { MasterKey } from "../../kernel/master-key.ts";
 import type { HubSession } from "../../lifecycle/session.ts";
+import { createDeviceRecovery, type NativeDeviceRecovery } from "../device-recovery/index.ts";
+import { RecoveryRows } from "../device-recovery/rows.ts";
 import { createDeviceRevocation, type NativeDeviceRevocation } from "../device-revocation/index.ts";
 import type { NativeAccountApprovalsHandle } from "../native-account-approvals.ts";
 import {
@@ -15,6 +17,7 @@ import {
 export interface NativeDeviceAuthority {
 	readonly confirmation: NativeDeviceConfirmation;
 	readonly revocation: NativeDeviceRevocation;
+	readonly recovery: NativeDeviceRecovery;
 }
 
 /** Internal session lifetime seam; it is not a second public construction entry. */
@@ -32,16 +35,20 @@ export interface NativeDeviceAuthorityParts {
 	/** Holds the session's one challenge service; a second one would retire the first. */
 	readonly approvals: () => NativeAccountApprovalsHandle;
 	readonly codeOf: PairingCodeSource;
+	/** The authenticated recovery file; the caller erases the bytes. */
+	readonly capsule: () => Promise<Buffer>;
 }
 
 export function createNativeDeviceAuthorityHandle(
 	parts: NativeDeviceAuthorityParts,
 ): NativeDeviceAuthorityHandle {
 	const pending = new Set<Promise<unknown>>();
+	const stopping = new AbortController();
 	let phase: "open" | "closing" | "closed" = "open";
 	let facade: NativeDeviceAuthority | undefined;
 	let closing: Promise<void> | undefined;
 	const lifetime: AuthorityLifetime = Object.freeze({
+		closing: stopping.signal,
 		active(): HubSession {
 			if (phase === "open")
 				try {
@@ -65,9 +72,12 @@ export function createNativeDeviceAuthorityHandle(
 		},
 	});
 	const get = (): NativeDeviceAuthority => {
-		const { store } = lifetime.active();
-		const { masterKey, clock, approvals, codeOf } = parts;
-		facade ??= Object.freeze({
+		const { store, audit } = lifetime.active();
+		if (facade) return facade;
+		const { masterKey, clock, approvals, codeOf, capsule } = parts;
+		const rows = new RecoveryRows(store, audit, masterKey);
+		const recovery = createDeviceRecovery(lifetime, { store, clock, rows, capsule, codeOf });
+		facade = Object.freeze({
 			confirmation: createDeviceConfirmation(lifetime, {
 				store,
 				clock,
@@ -78,12 +88,15 @@ export function createNativeDeviceAuthorityHandle(
 				store,
 				masterKey,
 				clock,
+				recovering: recovery.inProgress,
 			}),
+			recovery: recovery.facade,
 		});
 		return facade;
 	};
 	const beginClose = (): void => {
 		if (phase === "open") phase = "closing";
+		stopping.abort();
 	};
 	const close = (): Promise<void> => {
 		beginClose();

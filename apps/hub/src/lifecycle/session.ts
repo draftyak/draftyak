@@ -356,6 +356,7 @@ export function nativeDeviceAuthority(session: unknown): NativeDeviceAuthority {
 			return owner.accountApprovals;
 		},
 		codeOf: nativePairingSas(session as HubSession),
+		capsule: () => nativeBackupRecovery(session).readCapsule(),
 	});
 	const facade = owner.deviceAuthority.get();
 	if (sessionOwner(session, "open") !== owner || owner.deviceAuthorityClosed)

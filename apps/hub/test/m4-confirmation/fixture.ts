@@ -17,6 +17,7 @@ const [
 	{ nativeDeviceAuthority, nativePairingWindows },
 	{ EventLog },
 	{ WorkDatabase },
+	{ openNativeDeviceApi },
 ] = await Promise.all([
 	import("@draftyak/protocol/pairing"),
 	import("../authz/native-fixture.ts"),
@@ -26,6 +27,7 @@ const [
 	import("../../src/lifecycle/session.ts"),
 	import("../../src/events/log.ts"),
 	import("../../src/jobs/database.ts"),
+	import("../../src/api/device/context.ts"),
 ]);
 
 export const PIN: string = native.PIN;
@@ -52,6 +54,8 @@ export interface DeviceHub {
 	readonly owner: PairedDevice;
 	/** Closes the hub and opens it again on the same data folder; every connection is new. */
 	restart(options?: Partial<HubSessionOptions>): Promise<void>;
+	/** Runs the hub's real device API on the same data folder while the work runs. */
+	serve(work: () => Promise<void>): Promise<void>;
 	connect(device?: FakeDeviceIdentity): Promise<FakeDeviceConnection>;
 	/** A real window, claim and reveal, up to the point where only a confirmation is missing. */
 	pair(opener?: PairedDevice): Promise<PairedDevice>;
@@ -99,6 +103,11 @@ export async function deviceHub(options: Partial<HubSessionOptions> = {}): Promi
 	const connect = (device?: FakeDeviceIdentity): Promise<FakeDeviceConnection> =>
 		connectFakeDevice(wire(), device);
 	let owner: PairedDevice;
+	const restart = async (next: Partial<HubSessionOptions>): Promise<void> => {
+		await shut();
+		await open(next);
+		owner = { ...owner, ...(await connect(owner.client)) };
+	};
 	try {
 		await open(options);
 		const first = await connect();
@@ -141,10 +150,24 @@ export async function deviceHub(options: Partial<HubSessionOptions> = {}): Promi
 		get owner() {
 			return owner;
 		},
-		async restart(next = options) {
+		restart: (next = options) => restart(next),
+		async serve(work) {
 			await shut();
-			await open(next);
-			owner = { ...owner, ...(await connect(owner.client)) };
+			const api = await openNativeDeviceApi(
+				{
+					folder: files.folder,
+					nativeBinding: sessions.nativeBinding,
+					masterKey: files.key(),
+					...options,
+				},
+				Object.freeze({ testUpstreams: false }),
+			);
+			try {
+				await work();
+			} finally {
+				await api.close();
+			}
+			await restart(options);
 		},
 		connect,
 		async pair(opener = owner) {
