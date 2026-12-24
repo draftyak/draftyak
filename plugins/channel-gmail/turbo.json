@@ -3,7 +3,12 @@
   "extends": ["//"],
   "tasks": {
     "test": {
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/hub/src/plugins/**"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/hub/src/artifacts/**",
+        "$TURBO_ROOT$/apps/hub/src/kernel/integrity.ts",
+        "$TURBO_ROOT$/apps/hub/src/plugins/**"
+      ]
     }
   }
 }
