@@ -17,9 +17,11 @@ export interface SendRequestsClient {
 	): Promise<DraftSendResult>;
 }
 
-/** What became of the last request for a draft. A send that waits is part of the draft itself. */
+/** What became of the last request for a draft. */
 export type SendRequest = { readonly request: DraftSendRequest } & (
 	| { readonly status: "asking" | "lost" }
+	/** The hub names no time for a send that waits, so its request is kept with its id. */
+	| { readonly status: "waiting"; readonly itemId: string }
 	| { readonly status: "conflict"; readonly rev: number }
 	/** The reason is null when it isn't one that this page knows. */
 	| { readonly status: "refused"; readonly reason: SendRefusal | null }
@@ -51,8 +53,8 @@ export function sendBlock(
 	last: SendRequest | undefined,
 ): SendBlock | null {
 	if (draft.state !== "open") return "ended";
-	if (waiting !== null) return "waiting";
 	if (locks.length > 0 || save === "locked") return "locked";
+	if (waiting !== null) return "waiting";
 	if (last?.status === "asking" || last?.status === "lost") return last.status;
 	if (save === "saving" || save === "checking" || save === "unknown") return "saving";
 	if (superseded) return "undecided";
@@ -120,7 +122,13 @@ export function createSendRequests(
 		}
 	}
 
-	async function send(draft: Draft, request: DraftSendRequest): Promise<void> {
+	/** Every reading brings a list of locks of its own. One since the press can know more than the answer. */
+	function overtaken(draftId: string, itemId: string, before: ReadyDraft["locks"]): boolean {
+		const draft = shown(draftId);
+		return draft !== undefined && draft.locks !== before && draft.waiting?.id !== itemId;
+	}
+
+	async function send({ draft, locks }: ReadyDraft, request: DraftSendRequest): Promise<void> {
 		put(draft.id, { request, status: "asking" });
 		const answer = call(draft, request);
 		const ended = answer.then(() => {});
@@ -136,8 +144,19 @@ export function createSendRequests(
 			if (shown(draft.id) && (reason === null || reason === "DRAFT_LOCKED")) drafts.retry();
 			return;
 		}
+		if (result.kind === "waiting") {
+			const itemId = result.item.id;
+			const known =
+				overtaken(draft.id, itemId, locks) &&
+				(await drafts.refetch(abort.signal).then(
+					() => true,
+					() => false,
+				));
+			if (closing !== undefined) return;
+			if (!known) drafts.takeSend(draft.id, result);
+			return put(draft.id, { request, status: "waiting", itemId });
+		}
 		drafts.takeSend(draft.id, result);
-		if (result.kind === "waiting") return put(draft.id, undefined);
 		// A reading may have shown an even newer revision than the answer names.
 		const rev = shown(draft.id)?.revision.rev ?? result.current.revision.rev;
 		put(draft.id, { request, status: "conflict", rev });
@@ -153,7 +172,7 @@ export function createSendRequests(
 			data.expectedRev === draft.revision.rev &&
 			sendBlock(draft, last.get(draftId)) === null
 		)
-			await send(draft.draft, frozen(data));
+			await send(draft, frozen(data));
 	}
 
 	async function tryAgain(draftId: string): Promise<void> {
@@ -165,7 +184,7 @@ export function createSendRequests(
 			lost !== undefined &&
 			sendBlock(draft, lost) === "lost"
 		)
-			await send(draft.draft, lost.request);
+			await send(draft, lost.request);
 	}
 
 	// A lost request is settled as soon as the draft shows what became of it.

@@ -1,9 +1,6 @@
-import type { OutboxItem } from "@draftyak/protocol/entities/outbox";
 import type { SendRefusal } from "@draftyak/protocol/inbox-api";
-import { renderLocalWallTime } from "@draftyak/protocol/schedule";
 import type { Schedule } from "@draftyak/protocol/snapshot";
 import { type ReactElement, useId, useRef, useState, useSyncExternalStore } from "react";
-import { displayTime } from "../inbox/presentation.ts";
 import { ScheduleTimeField, type ScheduleTimeSelection } from "../scheduling/ScheduleTimeField.tsx";
 import { AUTHORS } from "./DraftHistory.tsx";
 import type { ReadyDraft } from "./draft-controller.ts";
@@ -66,21 +63,19 @@ const BLOCKS: Readonly<Partial<Record<SendBlock, string>>> = {
 	unsaved: "Save your text first. Only the saved reply can be sent.",
 };
 
-function localTime(instant: number, zone: string | null): string {
-	try {
-		if (zone !== null) {
-			const wall = renderLocalWallTime(instant, zone);
-			return `${wall.slice(0, 10)} ${wall.slice(11, 16)} (${zone}, UTC${wall.slice(16)})`;
-		}
-	} catch {
-		// Without a usable zone the time is shown in UTC.
-	}
-	return displayTime(instant).text;
+function localTime({ localWallTime, zone }: Omit<ScheduleTimeSelection, "notBefore">): string {
+	return `${localWallTime.slice(0, 10)} ${localWallTime.slice(11, 16)} (${zone}, UTC${localWallTime.slice(16)})`;
 }
 
-function waitingText({ rev, notBefore }: OutboxItem, zone: string | null): string {
-	const time = notBefore === null ? "" : ` It's planned for ${localTime(notBefore, zone)}.`;
-	return `Nothing has been sent. Revision ${rev} waits for your approval in the trusted window of the desktop app.${time} If you change the reply and save it, this request is withdrawn.`;
+/** The schedule is only known for a request that was made on this page. */
+function waitingText(rev: number, schedule: Schedule | undefined): string {
+	const time =
+		schedule === undefined
+			? "If you chose a time for it, the desktop app shows that time."
+			: schedule.kind === "now"
+				? "It goes out after your approval."
+				: `It's planned for ${localTime(schedule)}.`;
+	return `Nothing has been sent. Revision ${rev} waits for your approval in the trusted window of the desktop app. ${time} If you change the reply and save it, this request is withdrawn.`;
 }
 
 /** Turns the saved reply into a send that waits for the owner's approval elsewhere. */
@@ -112,8 +107,13 @@ export function SendRequestPanel({
 	const problem =
 		block === "lost" ? LOST : refusal === null ? REFUSED : refusal && REFUSALS[refusal];
 	const news =
-		waiting !== null
-			? waitingText(waiting, ownerZone)
+		waiting !== null && block === "waiting"
+			? waitingText(
+					waiting.rev,
+					last?.status === "waiting" && last.itemId === waiting.id
+						? last.request.schedule
+						: undefined,
+				)
 			: block === "asking"
 				? "Asking the hub. Nothing has been sent."
 				: last?.status === "conflict" && last.rev === revision.rev
@@ -196,9 +196,7 @@ export function SendRequestPanel({
 						</label>
 					</p>
 					<p id={`${id}-time`}>
-						{chosen === undefined
-							? "No time is chosen yet."
-							: `Chosen: ${localTime(chosen.notBefore, chosen.zone)}.`}
+						{chosen === undefined ? "No time is chosen yet." : `Chosen: ${localTime(chosen)}.`}
 					</p>
 					<button
 						type="button"
