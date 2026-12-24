@@ -1,3 +1,4 @@
+import { finished } from "node:stream/promises";
 import type { TLSSocket } from "node:tls";
 import { types } from "node:util";
 import {
@@ -393,6 +394,7 @@ function dispatch(
 	peer: NativeDevicePeer,
 	config: NativeDeviceApiConfig,
 	request: NativeDeviceRequest,
+	sent: () => Promise<unknown>,
 ): Promise<NativeDeviceRouteResult> {
 	admitted(owner);
 	if (request.route === "status") return Promise.resolve(status(owner, peer, config));
@@ -406,7 +408,8 @@ function dispatch(
 			return result;
 		}
 		if (isAdminDeviceRequest(request)) {
-			const result = await dispatchAdminDeviceRequest(owner.admin ?? unavailable(), peer, request);
+			const admin = owner.admin ?? unavailable();
+			const result = await dispatchAdminDeviceRequest(admin, peer, request, sent);
 			admitted(owner);
 			return result;
 		}
@@ -654,7 +657,10 @@ async function openContext(
 					(owner.connections ?? unavailable()).track(peer, socket);
 					attachNativeDeviceHttp(
 						socket,
-						(request) => dispatch(owner, peer, api.config, request),
+						(request) =>
+							dispatch(owner, peer, api.config, request, () =>
+								finished(socket, { readable: false }),
+							),
 						(request, upgradeSocket, head) => {
 							admitted(owner);
 							if (upgradeSocket !== socket || request.socket !== socket) return unavailable();

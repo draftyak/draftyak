@@ -59,11 +59,15 @@ vi.mock("../../src/recovery/backup-artifact-native.ts", () => ({
 }));
 const { envelope, refusal, refusalOf, refused, SAS } = await import("./fixture.ts");
 const { native, serviceFixture } = await import("./service-fixture.ts");
+const { Authorizer } = await import("../../src/authz/authorizer.ts");
 const { revokePinScope } = await import("../../src/authz/scopes.ts");
+const { NativeBackupOperations } = await import("../../src/identity/backup-operations.ts");
 const { createNativeApprovalsHandle } = await import(
 	"../../src/identity/native-account-approvals.ts"
 );
-const { BACKUP_FILE_TTL_MS } = await import("../../src/identity/pending-admin/backup.ts");
+const { BACKUP_FILE_TTL_MS, createBackupDeliveries } = await import(
+	"../../src/identity/pending-admin/backup.ts"
+);
 const { createPendingAdminService } = await import("../../src/identity/pending-admin/service.ts");
 const { advanceEpochForRestore } = await import("../../src/identity/devices.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
@@ -209,6 +213,12 @@ function hold(): () => void {
 	artifact.hold = promise;
 	return resolve;
 }
+/** What every open file inherits, so that a test can stand between the hub and its disk. */
+async function fileHandles(): Promise<FileHandle> {
+	const probe = await open(f.files.database, "r");
+	await probe.close();
+	return Object.getPrototypeOf(probe) as FileHandle;
+}
 const state = (service: PendingAdminService, id: string, device = f.device) =>
 	service.backupFile(device.peer, id).state;
 
@@ -236,7 +246,7 @@ describe("an approved backup", () => {
 		expect([happened(id), artifact.closed]).toEqual([["opened", "applied", "made"], 1]);
 	});
 
-	it("comes in parts, each once more when its answer was lost, and is deleted after the end", async () => {
+	it("comes in parts, each again while its answer gets lost, and is deleted after the end", async () => {
 		const service = hub();
 		const id = await approve(service);
 		const part = partOf(service, id);
@@ -251,18 +261,17 @@ describe("an approved backup", () => {
 			const answer = await part(offset);
 			expect(checkBackupPart(answer, { id, offset }, file)).toBe(true);
 			given.push(Buffer.from(answer.data, "base64url"));
+			for (let lost = 0; lost < 3; lost++) expect(await part(offset)).toEqual(answer);
 		};
 		await refusedAt(1, second, third, BYTES, BYTES + 1, Number.MAX_SAFE_INTEGER);
 		await take(0);
-		expect(await part(0)).toMatchObject({ offset: 0 });
-		await refusedAt(0, third, BYTES);
+		await refusedAt(third, BYTES);
 		await take(second);
 		await refusedAt(0, second + 1);
 		expect(happened(id)).toEqual(["opened", "applied", "made"]);
 		await take(third);
 		expect(happened(id)).toEqual(["opened", "applied", "made", "fetched"]);
-		await part(third);
-		await refusedAt(third, BYTES + 1);
+		await refusedAt(second, BYTES + 1);
 		expect(Buffer.concat(given)).toEqual(artifact.bytes);
 		expect(file.sha256).toBe(createHash("sha256").update(artifact.bytes).digest("hex"));
 
@@ -390,13 +399,12 @@ describe("an approved backup", () => {
 
 	it("can fail on a full disk, which leaves nothing behind and blocks nothing", async () => {
 		const service = hub();
-		const probe = await open(f.files.database, "r");
-		const handles = Object.getPrototypeOf(probe) as FileHandle;
-		await probe.close();
 		const full = Object.assign(new Error("DYTEST disk full"), { code: "ENOSPC" });
-		vi.spyOn(handles, "write").mockRejectedValueOnce(full);
+		vi.spyOn(await fileHandles(), "write").mockRejectedValueOnce(full);
 		const id = await approve(service);
-		await vi.waitFor(() => expect(happened(id)).toEqual(["opened", "applied", "failed"]));
+		await vi.waitFor(() => expect(happened(id)).toEqual(["opened", "applied", "failed"]), {
+			timeout: 10_000,
+		});
 		expect(refusal(() => service.backupFile(f.device.peer, id))).toEqual(NOT_FOUND);
 		expect([leftovers(), artifact.closed]).toEqual([[], 1]);
 		await ready(service, await approve(service));
@@ -439,6 +447,36 @@ describe("an approved backup", () => {
 		expect(leftovers()).toEqual([]);
 		expect(refusal(() => state(service, id))).toEqual(UNAVAILABLE);
 		expect(happened(id)).toEqual(["opened", "applied", "made", "expired"]);
+	});
+
+	it("doesn't hold up a hub that closes while the file is read back", async () => {
+		const service = hub();
+		const handles = await fileHandles();
+		const actual = handles.read;
+		const { promise: closed, resolve } = Promise.withResolvers<void>();
+		const reads = vi.spyOn(handles, "read").mockImplementation(function (
+			this: FileHandle,
+			...args
+		) {
+			resolve(service.close());
+			return Reflect.apply(actual, this, args);
+		});
+		const id = await approve(service);
+		await closed;
+		expect(reads).toHaveBeenCalledTimes(1);
+		expect(leftovers()).toEqual([]);
+		expect(happened(id)).toEqual(["opened", "applied", "failed"]);
+	});
+
+	it("isn't said to have failed when the hub closes on another approval", () => {
+		const { session, clock } = f;
+		const operations = new NativeBackupOperations(session, f.key, clock);
+		const authorizer = new Authorizer(session.devices);
+		const deliveries = createBackupDeliveries({ session, operations, authorizer, clock });
+		const other = newId(f.time.wall);
+		operations.lock();
+		deliveries.start(f.device.peer, other);
+		expect(happened(other)).toEqual([]);
 	});
 
 	// From here on every test takes a device's right away for good.

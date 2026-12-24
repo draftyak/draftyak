@@ -41,12 +41,13 @@ async function readFully(file: FileHandle, target: Buffer, position: number): Pr
 
 /**
  * Writes `source` to a new private file and reads it back: only bytes that are on the disk with
- * the expected length and SHA-256 are ever offered. A failure leaves no file behind.
+ * the expected length and SHA-256 are ever offered. A failure or a stop leaves no file behind.
  */
 export async function writeBackupDeliveryFile(
 	folder: string,
 	source: AsyncIterable<Uint8Array>,
 	expected: { readonly byteLength: number; readonly sha256: string },
+	stop?: AbortSignal,
 ): Promise<BackupDeliveryFile> {
 	const { byteLength, sha256 } = expected;
 	const filename = path.join(folder, `${PREFIX}${randomBytes(16).toString("hex")}`);
@@ -98,6 +99,7 @@ export async function writeBackupDeliveryFile(
 			throw new BackupDeliveryFileError();
 		const digest = createHash("sha256");
 		for (let at = 0; at < byteLength; at += CHUNK_BYTES) {
+			stop?.throwIfAborted();
 			const chunk = Buffer.alloc(Math.min(CHUNK_BYTES, byteLength - at));
 			await readFully(file, chunk, at);
 			digest.update(chunk);

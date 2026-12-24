@@ -78,8 +78,8 @@ interface Delivery {
 	file?: BackupDeliveryFile;
 	/** Where the next part starts. */
 	next: number;
-	/** The part given last, until it was asked for once more. */
-	again?: number | undefined;
+	/** The part given last. Its answer can get lost more than once, so it stays open to its device. */
+	last?: number;
 	/** Every byte was handed out, whether or not the device says so. */
 	fetched: boolean;
 	/** Ends when the part given last has left the hub. */
@@ -185,6 +185,7 @@ export function createBackupDeliveries(options: BackupDeliveriesOptions): Backup
 				nativeBackupFolder(session),
 				artifact.bytes(peer),
 				artifact,
+				delivery.stop.signal,
 			);
 			if (closed || !wanted(delivery)) refuse("UNAVAILABLE");
 			record("made", delivery.id);
@@ -225,7 +226,7 @@ export function createBackupDeliveries(options: BackupDeliveriesOptions): Backup
 		};
 		assertOwn();
 		const { file } = delivery;
-		if (!file || (offset !== delivery.next && offset !== delivery.again)) return refuse("STALE");
+		if (!file || (offset !== delivery.next && offset !== delivery.last)) return refuse("STALE");
 		if (offset === file.byteLength) {
 			await drop(delivery, "expired");
 			return Buffer.alloc(0);
@@ -238,15 +239,12 @@ export function createBackupDeliveries(options: BackupDeliveriesOptions): Backup
 			return refuse("UNAVAILABLE");
 		}
 		assertOwn();
-		if (offset === delivery.again) {
-			delivery.again = undefined;
-			return part;
-		}
+		if (offset === delivery.last) return part;
 		if (offset + part.byteLength === file.byteLength) {
 			record("fetched", id, delivery.signer.deviceId);
 			delivery.fetched = true;
 		}
-		delivery.again = offset;
+		delivery.last = offset;
 		delivery.next = offset + part.byteLength;
 		return part;
 	};
@@ -259,8 +257,10 @@ export function createBackupDeliveries(options: BackupDeliveriesOptions): Backup
 		admit,
 		start(peer: NativeDevicePeer, id: string): void {
 			let execution: NativeBackupExecution | undefined;
+			let backup = false;
 			try {
-				if (!ownsNativeBackupOperation(operations, id)) return;
+				backup = ownsNativeBackupOperation(operations, id);
+				if (!backup) return;
 				const signer = rights(peer);
 				// Spent while the connection that signed is still open; from here on it is the device's.
 				const spent = consumeNativeBackupLease(
@@ -286,7 +286,7 @@ export function createBackupDeliveries(options: BackupDeliveriesOptions): Backup
 				})();
 			} catch {
 				if (execution) retireNativeBackupExecution(execution, session);
-				note("failed", id);
+				if (backup) note("failed", id);
 			}
 		},
 		file(peer: NativeDevicePeer, id: string): BackupFile {
@@ -340,6 +340,7 @@ export function createBackupDeliveries(options: BackupDeliveriesOptions): Backup
 		close(): Promise<void> {
 			closed = true;
 			closing ??= (async () => {
+				current?.stop.abort();
 				if (current?.file) await drop(current, "expired");
 				await making;
 			})();
