@@ -1,0 +1,309 @@
+{
+  "format": "draftyak.vectors.siwc-l2.v1",
+  "description": "The closed error set of the sign-in call, each code with its status, in at most 1 KiB. error cases check a value or received bytes with a status; schema cases check the SiwcL2Error form alone. padToBytes appends legal JSON whitespace to the value's JSON.",
+  "codes": {
+    "INVALID_REQUEST": 400,
+    "FORBIDDEN": 403,
+    "NOT_FOUND": 404,
+    "TOO_LARGE": 413,
+    "STALE": 409,
+    "PORT_IN_USE": 409,
+    "UNAVAILABLE": 503
+  },
+  "cases": [
+    {
+      "id": "error-invalid-request",
+      "action": "error",
+      "value": {
+        "code": "INVALID_REQUEST"
+      },
+      "status": 400,
+      "valid": true
+    },
+    {
+      "id": "error-forbidden",
+      "action": "error",
+      "value": {
+        "code": "FORBIDDEN"
+      },
+      "status": 403,
+      "valid": true
+    },
+    {
+      "id": "error-not-found",
+      "action": "error",
+      "value": {
+        "code": "NOT_FOUND"
+      },
+      "status": 404,
+      "valid": true
+    },
+    {
+      "id": "error-too-large",
+      "action": "error",
+      "value": {
+        "code": "TOO_LARGE"
+      },
+      "status": 413,
+      "valid": true
+    },
+    {
+      "id": "error-stale",
+      "action": "error",
+      "value": {
+        "code": "STALE"
+      },
+      "status": 409,
+      "valid": true
+    },
+    {
+      "id": "error-port-in-use",
+      "action": "error",
+      "value": {
+        "code": "PORT_IN_USE"
+      },
+      "status": 409,
+      "valid": true
+    },
+    {
+      "id": "error-unavailable",
+      "action": "error",
+      "value": {
+        "code": "UNAVAILABLE"
+      },
+      "status": 503,
+      "valid": true
+    },
+    {
+      "id": "error-stale-404",
+      "action": "error",
+      "value": {
+        "code": "STALE"
+      },
+      "status": 404,
+      "valid": false
+    },
+    {
+      "id": "error-port-in-use-403",
+      "action": "error",
+      "value": {
+        "code": "PORT_IN_USE"
+      },
+      "status": 403,
+      "valid": false
+    },
+    {
+      "id": "error-forbidden-404",
+      "action": "error",
+      "value": {
+        "code": "FORBIDDEN"
+      },
+      "status": 404,
+      "valid": false
+    },
+    {
+      "id": "error-transfer-refused",
+      "action": "error",
+      "value": {
+        "code": "TRANSFER_REFUSED"
+      },
+      "status": 403,
+      "valid": false
+    },
+    {
+      "id": "error-pin-invalid",
+      "action": "error",
+      "value": {
+        "code": "PIN_INVALID"
+      },
+      "status": 403,
+      "valid": false
+    },
+    {
+      "id": "error-lower-case",
+      "action": "error",
+      "value": {
+        "code": "stale"
+      },
+      "status": 409,
+      "valid": false
+    },
+    {
+      "id": "error-empty",
+      "action": "error",
+      "value": {
+        "code": ""
+      },
+      "status": 400,
+      "valid": false
+    },
+    {
+      "id": "error-unknown-member",
+      "action": "error",
+      "value": {
+        "code": "STALE",
+        "detail": "x"
+      },
+      "status": 409,
+      "valid": false
+    },
+    {
+      "id": "error-numeric",
+      "action": "error",
+      "value": {
+        "code": 409
+      },
+      "status": 409,
+      "valid": false
+    },
+    {
+      "id": "error-missing-code",
+      "action": "error",
+      "value": {},
+      "status": 400,
+      "valid": false
+    },
+    {
+      "id": "error-received",
+      "action": "error",
+      "receivedHex": "7b22636f6465223a225354414c45227d",
+      "status": 409,
+      "valid": true
+    },
+    {
+      "id": "error-received-repeated-code",
+      "action": "error",
+      "receivedHex": "7b22636f6465223a225354414c45222c22636f6465223a225354414c45227d",
+      "status": 409,
+      "valid": false
+    },
+    {
+      "id": "error-received-1024",
+      "action": "error",
+      "value": {
+        "code": "STALE"
+      },
+      "padToBytes": 1024,
+      "status": 409,
+      "valid": true
+    },
+    {
+      "id": "error-received-1025",
+      "action": "error",
+      "value": {
+        "code": "STALE"
+      },
+      "padToBytes": 1025,
+      "status": 409,
+      "valid": false
+    },
+    {
+      "id": "error-schema-invalid-request",
+      "action": "schema",
+      "schema": "SiwcL2Error",
+      "value": {
+        "code": "INVALID_REQUEST"
+      },
+      "valid": true
+    },
+    {
+      "id": "error-schema-forbidden",
+      "action": "schema",
+      "schema": "SiwcL2Error",
+      "value": {
+        "code": "FORBIDDEN"
+      },
+      "valid": true
+    },
+    {
+      "id": "error-schema-not-found",
+      "action": "schema",
+      "schema": "SiwcL2Error",
+      "value": {
+        "code": "NOT_FOUND"
+      },
+      "valid": true
+    },
+    {
+      "id": "error-schema-too-large",
+      "action": "schema",
+      "schema": "SiwcL2Error",
+      "value": {
+        "code": "TOO_LARGE"
+      },
+      "valid": true
+    },
+    {
+      "id": "error-schema-stale",
+      "action": "schema",
+      "schema": "SiwcL2Error",
+      "value": {
+        "code": "STALE"
+      },
+      "valid": true
+    },
+    {
+      "id": "error-schema-port-in-use",
+      "action": "schema",
+      "schema": "SiwcL2Error",
+      "value": {
+        "code": "PORT_IN_USE"
+      },
+      "valid": true
+    },
+    {
+      "id": "error-schema-unavailable",
+      "action": "schema",
+      "schema": "SiwcL2Error",
+      "value": {
+        "code": "UNAVAILABLE"
+      },
+      "valid": true
+    },
+    {
+      "id": "error-schema-transfer-refused",
+      "action": "schema",
+      "schema": "SiwcL2Error",
+      "value": {
+        "code": "TRANSFER_REFUSED"
+      },
+      "valid": false
+    },
+    {
+      "id": "error-schema-pin-invalid",
+      "action": "schema",
+      "schema": "SiwcL2Error",
+      "value": {
+        "code": "PIN_INVALID"
+      },
+      "valid": false
+    },
+    {
+      "id": "error-schema-lower-case",
+      "action": "schema",
+      "schema": "SiwcL2Error",
+      "value": {
+        "code": "stale"
+      },
+      "valid": false
+    },
+    {
+      "id": "error-schema-empty",
+      "action": "schema",
+      "schema": "SiwcL2Error",
+      "value": {
+        "code": ""
+      },
+      "valid": false
+    },
+    {
+      "id": "error-schema-prefix",
+      "action": "schema",
+      "schema": "SiwcL2Error",
+      "value": {
+        "code": "STAL"
+      },
+      "valid": false
+    }
+  ]
+}

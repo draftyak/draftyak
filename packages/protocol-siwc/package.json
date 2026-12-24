@@ -1,0 +1,19 @@
+{
+  "name": "@draftyak/protocol-siwc",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "node ../../spikes/kit/run.ts --typecheck",
+    "test": "node ../../spikes/kit/run.ts",
+    "test:heavy": "node ../../spikes/kit/run.ts --heavy",
+    "test:live": "node ../../spikes/kit/run.ts --live"
+  },
+  "dependencies": {
+    "@draftyak/protocol": "workspace:*",
+    "zod": "4.6.7"
+  }
+}

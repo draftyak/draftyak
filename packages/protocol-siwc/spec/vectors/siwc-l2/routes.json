@@ -1,0 +1,827 @@
+{
+  "format": "draftyak.vectors.siwc-l2.v1",
+  "description": "The hub's one sign-in call from the desktop and its admission: a confirmed admin device that approved the connect operation <id> reads its authorization. Each admission case gives its answer (admit, FORBIDDEN or NOT_FOUND); cap, request and response cases give valid. present: false is an absent body; receivedHex is a received body.",
+  "routes": [
+    {
+      "id": "authorization",
+      "method": "GET",
+      "path": "/device/v1/ai/<id>/authorization",
+      "role": "device",
+      "confirmation": "confirmed",
+      "capability": "admin",
+      "binding": "approver",
+      "request": "none",
+      "requestBytes": 0,
+      "responseBytes": 16384,
+      "response": "SiwcAuthorization"
+    }
+  ],
+  "cases": [
+    {
+      "id": "admission-approver",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["read", "draft", "organize", "approve", "admin"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "admit",
+      "valid": true
+    },
+    {
+      "id": "admission-pending",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 0,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RF"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-host",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["read", "draft", "organize", "approve", "admin"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-unknown-role",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "unknown",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["read", "draft", "organize", "approve", "admin"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-no-admin",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["read", "approve"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-read-only",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["read"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-read-draft",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["read", "draft"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-read-draft-organize",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["read", "draft", "organize"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-approve-only",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["approve"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-admin-only",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["admin"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "admit",
+      "valid": true
+    },
+    {
+      "id": "admission-revoked",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["read", "draft", "organize", "approve", "admin"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-unknown",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["read", "draft", "organize", "approve", "admin"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-earlier-epoch",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 2,
+        "confirmedEpoch": 1,
+        "capabilities": ["read", "draft", "organize", "approve", "admin"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-confirmed-ahead",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 2,
+        "capabilities": ["read", "draft", "organize", "approve", "admin"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-peer-unknown-member",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["read", "draft", "organize", "approve", "admin"],
+        "sidecarClaim": false,
+        "bootstrapDone": false,
+        "approver": true
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-peer-duplicate-capability",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["admin", "admin"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-unknown-capability",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["admin", "superuser"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-object-capability",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          {
+            "read": null
+          },
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-peer-missing-member",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["read", "draft", "organize", "approve", "admin"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-pending-approver",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 0,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-pending-admin",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": ["read", "draft", "organize", "approve", "admin"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-other-device",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["read", "draft", "organize", "approve", "admin"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RF"
+      },
+      "answer": "NOT_FOUND",
+      "valid": false
+    },
+    {
+      "id": "admission-approver-null",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["read", "draft", "organize", "approve", "admin"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": null
+      },
+      "answer": "NOT_FOUND",
+      "valid": false
+    },
+    {
+      "id": "admission-binding-missing-approver",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["read", "draft", "organize", "approve", "admin"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "NOT_FOUND",
+      "valid": false
+    },
+    {
+      "id": "admission-binding-unknown-member",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["read", "draft", "organize", "approve", "admin"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "op": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "answer": "NOT_FOUND",
+      "valid": false
+    },
+    {
+      "id": "admission-binding-lower-case",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["read", "draft", "organize", "approve", "admin"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01jaz3w3b6q8m2v0g5t9k4x7rh"
+      },
+      "answer": "NOT_FOUND",
+      "valid": false
+    },
+    {
+      "id": "admission-unknown-route",
+      "action": "admission",
+      "route": "transfer",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["read", "draft", "organize", "approve", "admin"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "NOT_FOUND",
+      "valid": false
+    },
+    {
+      "id": "admission-peer-known-number",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": 1,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["read", "draft", "organize", "approve", "admin"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-peer-revoked-zero",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": 0,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["read", "draft", "organize", "approve", "admin"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-peer-null-epochs",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": null,
+        "confirmedEpoch": null,
+        "capabilities": ["read", "draft", "organize", "approve", "admin"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-peer-sidecar-claim-string",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["read", "draft", "organize", "approve", "admin"],
+        "sidecarClaim": "false",
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-peer-bootstrap-done-null",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["read", "draft", "organize", "approve", "admin"],
+        "sidecarClaim": false,
+        "bootstrapDone": null
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "admission-peer-role-suffix",
+      "action": "admission",
+      "route": "authorization",
+      "peer": {
+        "role": "device:x",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": ["read", "draft", "organize", "approve", "admin"],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "binding": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "approver": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "answer": "FORBIDDEN",
+      "valid": false
+    },
+    {
+      "id": "cap-response-16384",
+      "action": "cap",
+      "route": "authorization",
+      "direction": "response",
+      "length": 16384,
+      "valid": true
+    },
+    {
+      "id": "cap-response-16385",
+      "action": "cap",
+      "route": "authorization",
+      "direction": "response",
+      "length": 16385,
+      "valid": false
+    },
+    {
+      "id": "cap-request-0",
+      "action": "cap",
+      "route": "authorization",
+      "direction": "request",
+      "length": 0,
+      "valid": true
+    },
+    {
+      "id": "cap-request-1",
+      "action": "cap",
+      "route": "authorization",
+      "direction": "request",
+      "length": 1,
+      "valid": false
+    },
+    {
+      "id": "cap-unknown-route",
+      "action": "cap",
+      "route": "transfer",
+      "direction": "response",
+      "length": 0,
+      "valid": false
+    },
+    {
+      "id": "request-absent",
+      "action": "request",
+      "route": "authorization",
+      "present": false,
+      "valid": true
+    },
+    {
+      "id": "request-empty",
+      "action": "request",
+      "route": "authorization",
+      "receivedHex": "",
+      "valid": false
+    },
+    {
+      "id": "request-null",
+      "action": "request",
+      "route": "authorization",
+      "value": null,
+      "valid": false
+    },
+    {
+      "id": "request-object",
+      "action": "request",
+      "route": "authorization",
+      "value": {},
+      "valid": false
+    },
+    {
+      "id": "request-unknown-route",
+      "action": "request",
+      "route": "transfer",
+      "present": false,
+      "valid": false
+    },
+    {
+      "id": "response-answer",
+      "action": "response",
+      "route": "authorization",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "authorizationUrl": "https://auth.openai.com/api/accounts/authorize?client_id=dynamic_agent_client&agent_name_hint=DraftYak&ext_agent_host_id=urn%3Auuid%3A00000000-0000-4000-8000-000000000001&response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&scope=openid+profile+email+offline_access+resource.invoke+chatgpt.tokens.use.direct&resource=https%3A%2F%2Fapi.openai.com%2Fv1&state=state-test-00000000000000000000000000000000&nonce=nonce-test-00000000000000000000000000000000&code_challenge_method=S256&code_challenge=challenge-test-0000000000000000000000000000",
+        "expiresAt": 1792343400000,
+        "remainingMs": 600000
+      },
+      "valid": true
+    },
+    {
+      "id": "response-error",
+      "action": "response",
+      "route": "authorization",
+      "value": {
+        "code": "STALE"
+      },
+      "valid": false
+    },
+    {
+      "id": "response-unknown-route",
+      "action": "response",
+      "route": "transfer",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "authorizationUrl": "https://auth.openai.com/api/accounts/authorize?client_id=dynamic_agent_client&agent_name_hint=DraftYak&ext_agent_host_id=urn%3Auuid%3A00000000-0000-4000-8000-000000000001&response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&scope=openid+profile+email+offline_access+resource.invoke+chatgpt.tokens.use.direct&resource=https%3A%2F%2Fapi.openai.com%2Fv1&state=state-test-00000000000000000000000000000000&nonce=nonce-test-00000000000000000000000000000000&code_challenge_method=S256&code_challenge=challenge-test-0000000000000000000000000000",
+        "expiresAt": 1792343400000,
+        "remainingMs": 600000
+      },
+      "valid": false
+    }
+  ]
+}
