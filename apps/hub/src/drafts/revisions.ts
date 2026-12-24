@@ -46,6 +46,9 @@ export interface DraftCreation extends DraftBinding {
 export interface DraftAppend extends DraftCreation {
 	readonly expectedRev: number;
 }
+export interface DraftDiscard extends DraftBinding {
+	readonly expectedRev: number;
+}
 /** Storage data only. The native caller must establish the actual send outcome. */
 export interface ConsumedDraftDisposition extends DraftBinding {
 	readonly expectedRev: number;
@@ -144,6 +147,7 @@ const DRAFT_HEADER_ACTIONS = [
 	"draft.unlocked",
 	"draft.sent",
 	"draft.returned",
+	"draft.discarded",
 ] as const;
 const DRAFT_LOCK_ACTIONS = [
 	"draft.freeze_active",
@@ -913,6 +917,45 @@ export class NativeDraftRevisions {
 				},
 				true,
 			);
+		} catch {
+			throw revisionUnavailable();
+		}
+	}
+	/** Ends an open draft that no send holds. Its revisions stay stored, and none can follow. */
+	discardInTransaction(tx: SqlTransaction, input: DraftDiscard): NativeRevision {
+		try {
+			this.#assertTransaction(tx);
+			const data = draftRecord(input, [...bindingKeys, "expectedRev"]),
+				bound = asBinding(data),
+				loaded = this.#loadedHeader(tx, bound),
+				current = this.#facts(tx, bound, loaded.header);
+			if (
+				current.draft.rev !== data.expectedRev ||
+				current.draft.state !== "open" ||
+				current.lockId !== null
+			)
+				throw revisionUnavailable();
+			const observedAt = this.#now(tx),
+				at = Math.max(observedAt, current.draft.updatedAt),
+				draft = Draft.parse({ ...current.draft, state: "discarded", updatedAt: at });
+			if (observedAt < at)
+				this.#auditInTransaction(tx, "draft.clock_skew", { clockSkewDraft: bound.draftId });
+			const stored = this.#saveHeader(
+					tx,
+					bound,
+					{
+						draft,
+						channel: current.channel,
+						lockId: null,
+						latestRevisionMac: loaded.header.latestRevisionMac,
+					},
+					"draft.discarded",
+					loaded.row,
+				),
+				verified = this.#facts(tx, bound, stored);
+			if (canonicalize(verified) !== canonicalize({ ...current, draft }))
+				throw revisionUnavailable();
+			return verified;
 		} catch {
 			throw revisionUnavailable();
 		}

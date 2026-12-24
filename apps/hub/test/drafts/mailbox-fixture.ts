@@ -53,6 +53,8 @@ export interface MailboxParts {
 }
 export interface ReceivedMail {
 	readonly from?: string;
+	readonly to?: string;
+	readonly subject?: string;
 	readonly headers?: readonly string[];
 	readonly body?: string;
 	readonly threadId?: string;
@@ -85,6 +87,8 @@ export interface DraftOptions {
 export interface Mailbox {
 	readonly database: import("../../src/jobs/database.ts").WorkDatabase;
 	readonly accounts: import("../../src/accounts/records.ts").NativeAccounts;
+	readonly events: import("../../src/events/log.ts").EventLog;
+	readonly parsed: import("../../src/sync/parsed.ts").NativeParsedStore;
 	readonly revisions: import("../../src/drafts/revisions.ts").NativeDraftRevisions;
 	readonly replies: import("../../src/drafts/reply-source.ts").NativeReplySourceStore;
 	readonly account: Extract<Account, { channel: "email" }>;
@@ -108,7 +112,11 @@ export interface Mailbox {
 }
 
 /** One mailbox with the hub's own stores: received mail, replies to it and their drafts. */
-export function mailbox(parts: MailboxParts, address = "dytest-owner@example.invalid"): Mailbox {
+export function mailbox(
+	parts: MailboxParts,
+	address = "dytest-owner@example.invalid",
+	mode: Account["mode"] = "full",
+): Mailbox {
 	const { store, audit, devices, key, ownerUserId } = parts;
 	const database = new WorkDatabase(store);
 	const events = new EventLog(database, systemClock.wallMs);
@@ -124,7 +132,7 @@ export function mailbox(parts: MailboxParts, address = "dytest-owner@example.inv
 		id: newId(),
 		userId: ownerUserId,
 		alias: "dytest-mailbox",
-		mode: "full",
+		mode,
 		status: "active",
 		deletionDeadline: null,
 		historyLimitDays: 30,
@@ -183,16 +191,16 @@ export function mailbox(parts: MailboxParts, address = "dytest-owner@example.inv
 		const mail = await parseMail(bytes, { provider: "generic", ownerAddresses: [address] });
 		return database.write((scope) => parsed.commit(scope, source, mail));
 	};
-	const mailBytes = ({ from, headers = [], body = "DYTEST original" }: ReceivedMail) =>
+	const mailBytes = ({ from, to, subject, headers = [], body }: ReceivedMail) =>
 		new TextEncoder().encode(
 			[
 				`From: ${from ?? "Sender <sender@example.invalid>"}`,
-				`To: ${address}`,
-				"Subject: DYTEST original",
+				`To: ${to ?? address}`,
+				`Subject: ${subject ?? "DYTEST original"}`,
 				...headers,
 				"Content-Type: text/plain; charset=UTF-8",
 				"",
-				body,
+				body ?? "DYTEST original",
 			].join("\r\n"),
 		);
 	const change = (providerId: string, threadId: string, labelIds: readonly string[]) => ({
@@ -232,6 +240,8 @@ export function mailbox(parts: MailboxParts, address = "dytest-owner@example.inv
 	return {
 		database,
 		accounts,
+		events,
+		parsed,
 		revisions,
 		replies,
 		account,

@@ -11,7 +11,7 @@ import { Schedule } from "./schedule-schema.ts";
 export const INBOX_PAGE_ITEMS = 50;
 export const DRAFT_HISTORY_ITEMS = 32;
 export const MAX_CONVERSATION_DRAFTS = 20;
-/** UTF-8 limits of one JSON answer, and of the one request that carries a body. */
+/** UTF-8 limits of one JSON answer, and of the one request that carries a draft's text. */
 export const INBOX_RESPONSE_BYTES = 1_048_576;
 export const DRAFT_RESPONSE_BYTES = 2_162_688;
 export const DRAFT_REQUEST_BYTES = 1_048_576;
@@ -252,6 +252,85 @@ export const DraftSaveResult: z.ZodType<DraftSaveResult> = z
 			"the hub holds now.",
 	});
 
+const replyModes = ["reply", "reply-all"] as const;
+export interface ReplyDraftRequest {
+	readonly mode: (typeof replyModes)[number];
+}
+export const ReplyDraftRequest: z.ZodType<ReplyDraftRequest> = z
+	.strictObject({ mode: z.enum(replyModes) })
+	.meta({
+		id: "draftyak.inbox-api.ReplyDraftRequest",
+		description:
+			"Whether a reply goes to a message's sender or to everyone on it. The hub chooses the " +
+			"recipients, the subject and the flags itself.",
+	});
+
+const replyRefusals = [
+	"INVALID_INPUT",
+	"AMBIGUOUS_FROM",
+	"AMBIGUOUS_REPLY_TO",
+	"NO_RECIPIENTS",
+	"RECIPIENT_LIMIT",
+] as const;
+export type ReplyRefusal = (typeof replyRefusals)[number];
+
+export type ReplyDraftResult =
+	| { readonly outcome: "created" | "existing"; readonly current: CurrentDraft }
+	| { readonly outcome: "refused"; readonly reason: ReplyRefusal };
+export const ReplyDraftResult: z.ZodType<ReplyDraftResult> = z
+	.discriminatedUnion("outcome", [
+		z
+			.strictObject({ outcome: z.enum(["created", "existing"]), current: CurrentDraft })
+			.refine(({ current }) => current.draft.state === "open", { message: "not an open draft" }),
+		z.strictObject({ outcome: z.literal("refused"), reason: z.enum(replyRefusals) }),
+	])
+	.meta({
+		id: "draftyak.inbox-api.ReplyDraftResult",
+		description:
+			"created: current is a new, empty reply. existing: an open draft answers this message " +
+			"already, so nothing was added. refused: the message doesn't say clearly whom to answer, " +
+			"and reason says why.",
+	});
+
+export interface DraftDiscardRequest {
+	readonly expectedRev: number;
+}
+export const DraftDiscardRequest: z.ZodType<DraftDiscardRequest> = z
+	.strictObject({ expectedRev: z.int().min(1) })
+	.meta({
+		id: "draftyak.inbox-api.DraftDiscardRequest",
+		description: "The revision that the owner saw when discarding the draft.",
+	});
+
+const draftLocks = ["PENDING_APPROVAL", "APPROVED"] as const;
+export type DraftLock = (typeof draftLocks)[number];
+
+export type DraftDiscardResult =
+	| { readonly outcome: "discarded" | "conflict"; readonly current: CurrentDraft }
+	| { readonly outcome: "locked"; readonly reason: DraftLock; readonly current: CurrentDraft };
+export const DraftDiscardResult: z.ZodType<DraftDiscardResult> = z
+	.discriminatedUnion("outcome", [
+		z
+			.strictObject({ outcome: z.literal("discarded"), current: CurrentDraft })
+			.refine(({ current }) => current.draft.state === "discarded", {
+				message: "the draft isn't discarded",
+			}),
+		z.strictObject({ outcome: z.literal("conflict"), current: CurrentDraft }),
+		z.strictObject({
+			outcome: z.literal("locked"),
+			reason: z.enum(draftLocks),
+			current: CurrentDraft,
+		}),
+	])
+	.meta({
+		id: "draftyak.inbox-api.DraftDiscardResult",
+		description:
+			"discarded: the draft takes no new revision any more. conflict: the draft was changed or " +
+			"sent first. locked: a send proposal holds the draft, and reason says whether it still " +
+			"waits for approval. Only discarded changed anything, and current is always what the hub " +
+			"holds now.",
+	});
+
 export interface DraftSendRequest {
 	readonly expectedRev: number;
 	readonly schedule: Schedule;
@@ -357,6 +436,10 @@ export const INBOX_API_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.fre
 	DraftRevisionPage,
 	DraftSaveRequest,
 	DraftSaveResult,
+	ReplyDraftRequest,
+	ReplyDraftResult,
+	DraftDiscardRequest,
+	DraftDiscardResult,
 	DraftSendRequest,
 	DraftSendResult,
 	OutboxPage,

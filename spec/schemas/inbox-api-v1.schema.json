@@ -24,6 +24,18 @@
       "$ref": "#/$defs/draftyak.inbox-api.DraftSaveResult"
     },
     {
+      "$ref": "#/$defs/draftyak.inbox-api.ReplyDraftRequest"
+    },
+    {
+      "$ref": "#/$defs/draftyak.inbox-api.ReplyDraftResult"
+    },
+    {
+      "$ref": "#/$defs/draftyak.inbox-api.DraftDiscardRequest"
+    },
+    {
+      "$ref": "#/$defs/draftyak.inbox-api.DraftDiscardResult"
+    },
+    {
       "$ref": "#/$defs/draftyak.inbox-api.DraftSendRequest"
     },
     {
@@ -34,7 +46,7 @@
     }
   ],
   "title": "DraftYak inbox API v1",
-  "description": "Pages of conversations, messages, drafts and send proposals, and the answers to a saved draft and to a request to send it.",
+  "description": "Pages of conversations, messages, drafts and send proposals, and the answers to starting, saving, sending and discarding a draft.",
   "$defs": {
     "draftyak.inbox-api.ConversationPage": {
       "type": "object",
@@ -1682,6 +1694,151 @@
       ],
       "additionalProperties": false,
       "description": "A draft header and its current revision from one read. The draft ids and revision numbers must match; the runtime validator checks that join. This data grants no authority."
+    },
+    "draftyak.inbox-api.ReplyDraftRequest": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "reply",
+            "reply-all"
+          ]
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "additionalProperties": false,
+      "description": "Whether a reply goes to a message's sender or to everyone on it. The hub chooses the recipients, the subject and the flags itself."
+    },
+    "draftyak.inbox-api.ReplyDraftResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "outcome": {
+              "type": "string",
+              "enum": [
+                "created",
+                "existing"
+              ]
+            },
+            "current": {
+              "$ref": "#/$defs/draftyak.draft-read.CurrentDraft"
+            }
+          },
+          "required": [
+            "outcome",
+            "current"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "outcome": {
+              "type": "string",
+              "const": "refused"
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "INVALID_INPUT",
+                "AMBIGUOUS_FROM",
+                "AMBIGUOUS_REPLY_TO",
+                "NO_RECIPIENTS",
+                "RECIPIENT_LIMIT"
+              ]
+            }
+          },
+          "required": [
+            "outcome",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "description": "created: current is a new, empty reply. existing: an open draft answers this message already, so nothing was added. refused: the message doesn't say clearly whom to answer, and reason says why."
+    },
+    "draftyak.inbox-api.DraftDiscardRequest": {
+      "type": "object",
+      "properties": {
+        "expectedRev": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "expectedRev"
+      ],
+      "additionalProperties": false,
+      "description": "The revision that the owner saw when discarding the draft."
+    },
+    "draftyak.inbox-api.DraftDiscardResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "outcome": {
+              "type": "string",
+              "const": "discarded"
+            },
+            "current": {
+              "$ref": "#/$defs/draftyak.draft-read.CurrentDraft"
+            }
+          },
+          "required": [
+            "outcome",
+            "current"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "outcome": {
+              "type": "string",
+              "const": "conflict"
+            },
+            "current": {
+              "$ref": "#/$defs/draftyak.draft-read.CurrentDraft"
+            }
+          },
+          "required": [
+            "outcome",
+            "current"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "outcome": {
+              "type": "string",
+              "const": "locked"
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "PENDING_APPROVAL",
+                "APPROVED"
+              ]
+            },
+            "current": {
+              "$ref": "#/$defs/draftyak.draft-read.CurrentDraft"
+            }
+          },
+          "required": [
+            "outcome",
+            "reason",
+            "current"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "description": "discarded: the draft takes no new revision any more. conflict: the draft was changed or sent first. locked: a send proposal holds the draft, and reason says whether it still waits for approval. Only discarded changed anything, and current is always what the hub holds now."
     },
     "draftyak.inbox-api.DraftSendRequest": {
       "type": "object",
