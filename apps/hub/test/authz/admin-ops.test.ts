@@ -1,4 +1,6 @@
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
+import timers from "node:timers";
 import { AuditEvent } from "@draftyak/protocol/entities/audit";
 import { ADMIN_KINDS } from "@draftyak/protocol/statements/admin";
 import { afterEach, expect, it, vi } from "vitest";
@@ -603,6 +605,7 @@ it("turns a malformed run or result into the fixed failure code", async () => {
 		...["INVALID_REQUEST", "KIND_UNKNOWN", "NOT_BOOTSTRAPPED", "PIN_REQUIRED", "UNAVAILABLE"].map(
 			(code) => () => fail({ ok: false, code, notices: hidden }),
 		),
+		() => fail({ ok: false, code: "CANCELLED", notices: hidden }),
 	];
 	const lines: string[] = [];
 	const onNotice = (line: string): void => {
@@ -657,6 +660,83 @@ it("stops the work behind a malformed run and waits for it", async () => {
 		expect(await pending).toEqual(FAILED);
 	}
 	expect(lines).toEqual([]);
+});
+
+it("aborts the handler's signal on the caller's abort and still awaits done", async () => {
+	const { f } = await setup();
+	const service = build(f);
+	const finish = Promise.withResolvers<AdminOpResult>();
+	const called = Promise.withResolvers<AbortSignal>();
+	service.registry.registerAdminOp("data.export", async (_op, context) => {
+		called.resolve(context.signal);
+		return { notices: ["export started"], done: finish.promise };
+	});
+	const caller = new AbortController();
+	const lines: string[] = [];
+	let settled = false;
+	// node:timers' own exports are faked too, since a module can import its timers from there.
+	const real = { setTimeout: timers.setTimeout, setInterval: timers.setInterval };
+	const realTimers = (): void => {
+		vi.useRealTimers();
+		Object.assign(timers, real);
+		syncBuiltinESMExports();
+	};
+	vi.useFakeTimers({ toFake: ["setTimeout", "setInterval"] });
+	Object.assign(timers, { setTimeout: globalThis.setTimeout, setInterval: globalThis.setInterval });
+	syncBuiltinESMExports();
+	try {
+		const pending = runCliAdminOp(service, exportRequest(), {
+			signal: caller.signal,
+			onNotice: (line) => {
+				lines.push(line);
+			},
+		});
+		pending.then(() => {
+			settled = true;
+		});
+		const signal = await called.promise;
+		await turn();
+		// The run's line arrived, so the handler has returned and done is awaited.
+		expect(lines).toEqual(["export started"]);
+		expect(signal.aborted).toBe(false);
+		caller.abort();
+		expect(signal.aborted).toBe(true);
+		await vi.advanceTimersByTimeAsync(600_000);
+		await turn();
+		expect(settled).toBe(false);
+		realTimers();
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(settled).toBe(false);
+		const stopped: AdminOpResult = {
+			ok: false,
+			code: "EXPORT_STOPPED",
+			notices: ["export stopped at the caller's request"],
+		};
+		finish.resolve(stopped);
+		expect(await pending).toEqual(stopped);
+		expect(lines).toEqual(["export started", "export stopped at the caller's request"]);
+	} finally {
+		realTimers();
+	}
+});
+
+it("answers cancelled when the caller aborts before the handler runs", async () => {
+	const { f } = await setup();
+	const service = build(f);
+	const { calls, handler } = recorder();
+	service.registry.registerAdminOp("data.export", handler);
+	const start = native.auditActions(f);
+	expect(await runCliAdminOp(service, exportRequest(), { signal: AbortSignal.abort() })).toEqual(
+		refused("CANCELLED"),
+	);
+	expect(native.auditActions(f)).toEqual(start);
+	const caller = new AbortController();
+	const pending = runCliAdminOp(service, exportRequest(), { signal: caller.signal });
+	caller.abort();
+	expect(await pending).toEqual(refused("CANCELLED"));
+	expect(native.auditActions(f)).toEqual([...start, "pin.verified"]);
+	await expectProofGone(f);
+	expect(calls).toHaveLength(0);
 });
 
 it("close aborts running ops, waits for them and refuses new ones", async () => {
@@ -779,9 +859,12 @@ it("runs no accessor or proxy trap of a request or its options", async () => {
 	];
 	for (const hostile of requests)
 		expect(await runCliAdminOp(service, hostile as never)).toEqual(refused("INVALID_REQUEST"));
+	const signal = new AbortController().signal;
 	const settings = [
 		proxied({}),
+		getting({}, "signal", signal),
 		getting({}, "onNotice", () => {}),
+		{ signal: proxied(signal) },
 		{ onNotice: proxied(() => {}) },
 	];
 	for (const hostile of settings)
@@ -814,12 +897,135 @@ it("refuses a malformed request or options before any check", async () => {
 		[{ kind, ids: [id], pin, extra: true }, undefined],
 		[{ kind, ids: [id], pin: 738294 }, undefined],
 		[{ kind, ids: [id], pin }, { extra: true }],
+		[{ kind, ids: [id], pin }, { signal: { aborted: false } }],
 		[{ kind, ids: [id], pin }, { onNotice: "log" }],
 	];
 	for (const [request, options] of cases)
 		expect(await runCliAdminOp(service, request as never, options as never)).toEqual(
 			refused("INVALID_REQUEST"),
 		);
+	expect(native.auditActions(f)).toEqual(start);
+	expect(calls).toHaveLength(0);
+});
+
+it("refuses an abort signal that passes the brand check but takes no listener", async () => {
+	const { f } = await setup();
+	const service = build(f);
+	const { calls, handler } = recorder();
+	service.registry.registerAdminOp("data.export", handler);
+	const start = native.auditActions(f);
+	const real = new AbortController().signal;
+	const copy: Record<symbol, unknown> = {};
+	for (const key of Object.getOwnPropertySymbols(real)) copy[key] = Reflect.get(real, key);
+	const own = new AbortController().signal;
+	Object.defineProperty(own, "constructor", { value: Object });
+	const bare = Object.setPrototypeOf(new AbortController().signal, null);
+	const aborted = Object.getOwnPropertyDescriptor(AbortSignal.prototype, "aborted")?.get;
+	const rejections: unknown[] = [];
+	const record = (reason: unknown): void => {
+		rejections.push(reason);
+	};
+	process.on("unhandledRejection", record);
+	try {
+		for (const signal of [copy, own, bare]) {
+			expect(aborted?.call(signal)).toBe(false);
+			expect(await runCliAdminOp(service, exportRequest(), { signal } as never)).toEqual(
+				refused("INVALID_REQUEST"),
+			);
+		}
+		await turn();
+		await turn();
+	} finally {
+		process.off("unhandledRejection", record);
+	}
+	expect(rejections).toEqual([]);
+	await expect(service.close()).resolves.toBeUndefined();
+	expect(native.auditActions(f)).toEqual(start);
+	expect(calls).toHaveLength(0);
+});
+
+it("tracks an op for close before its caller's signal can run code", async () => {
+	const { f } = await setup();
+	const service = build(f);
+	const { calls, handler } = recorder();
+	service.registry.registerAdminOp("data.export", handler);
+	const start = native.auditActions(f);
+	const signal = new AbortController().signal;
+	let closing: Promise<void> | undefined;
+	// Adding a listener reads the constructor, so close() is called while the entry reads the signal.
+	Object.defineProperty(signal, "constructor", {
+		get() {
+			closing ??= service.close();
+			return AbortSignal;
+		},
+	});
+	let settled = false;
+	const entry = runCliAdminOp(service, exportRequest(), { signal });
+	entry.then(() => {
+		settled = true;
+	});
+	expect(closing).toBeDefined();
+	await closing;
+	expect(settled).toBe(true);
+	expect(await entry).toEqual(refused("UNAVAILABLE"));
+	expect(native.auditActions(f)).toEqual([...start, "pin.verified"]);
+	expect(calls).toHaveLength(0);
+});
+
+it("returns the op's result when its listener can't be removed from the caller's signal", async () => {
+	const { f } = await setup();
+	const service = build(f);
+	const caller = new AbortController();
+	service.registry.registerAdminOp("data.export", async () => {
+		Object.setPrototypeOf(caller.signal, null);
+		return { notices: [], done: Promise.resolve(DONE) };
+	});
+	const rejections: unknown[] = [];
+	const record = (reason: unknown): void => {
+		rejections.push(reason);
+	};
+	process.on("unhandledRejection", record);
+	try {
+		expect(await runCliAdminOp(service, exportRequest(), { signal: caller.signal })).toEqual(DONE);
+		await turn();
+		await turn();
+	} finally {
+		process.off("unhandledRejection", record);
+	}
+	expect(rejections).toEqual([]);
+});
+
+it("answers cancelled when the caller's signal aborts while its listener is added", async () => {
+	const { f } = await setup();
+	const service = build(f);
+	const { calls, handler } = recorder();
+	service.registry.registerAdminOp("data.export", handler);
+	const start = native.auditActions(f);
+	const caller = new AbortController();
+	// Adding a listener reads the constructor, so the signal aborts before the entry listens to it.
+	Object.defineProperty(caller.signal, "constructor", {
+		get() {
+			caller.abort();
+			return AbortSignal;
+		},
+	});
+	const rejections: unknown[] = [];
+	const record = (reason: unknown): void => {
+		rejections.push(reason);
+	};
+	process.on("unhandledRejection", record);
+	try {
+		expect(await runCliAdminOp(service, exportRequest(), { signal: caller.signal })).toEqual(
+			refused("CANCELLED"),
+		);
+		await turn();
+		await turn();
+	} finally {
+		process.off("unhandledRejection", record);
+	}
+	expect(rejections).toEqual([]);
+	expect(caller.signal.aborted).toBe(true);
+	await expect(service.close()).resolves.toBeUndefined();
 	expect(native.auditActions(f)).toEqual(start);
 	expect(calls).toHaveLength(0);
 });
