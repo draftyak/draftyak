@@ -22,6 +22,7 @@ import {
 	itemState,
 	loopbackTo,
 	openHub,
+	SLACK_CHANNEL,
 	startNative,
 	TestClaims,
 	type TestHub,
@@ -205,12 +206,43 @@ describe("the hub's own sender", () => {
 		expect(f.provider.requests).toEqual(["POST gmail.googleapis.com", "GET gmail.googleapis.com"]);
 	});
 
+	it("sends a chat once and has its receipt when the item moves", async () => {
+		const receipt = { channelId: SLACK_CHANNEL, ts: "1800000000.000100" },
+			f = await start("chat", (_, response) =>
+				json(response, { ok: true, channel: receipt.channelId, ts: receipt.ts }),
+			);
+		let stored: unknown;
+		f.settlement.last = (tx) => {
+			const row = f.hub.attempts.find(tx, "id", f.settlement.calls[0]?.attemptId ?? "");
+			stored = row && f.hub.attempts.slackReceipt(tx, row);
+		};
+		await expect(f.send()).resolves.toEqual(ended("SENT"));
+		expect(stored).toEqual(receipt);
+		expect(f.state()).toEqual(["SENT", "SENT"]);
+		await expect(f.send()).resolves.toEqual(fenced);
+		expect(f.provider.requests).toEqual(["POST slack.com"]);
+	});
+
+	it.each<[string, number, string]>([
+		["refuses it", 200, "not_in_channel"],
+		["limits the rate", 429, "ratelimited"],
+	])("ends FAILED when Slack %s, and never asks again", async (_, status, error) => {
+		const f = await start("chat", (_, response) => {
+			response.statusCode = status;
+			json(response, { ok: false, error });
+		});
+		await expect(f.send()).resolves.toEqual(ended("FAILED"));
+		expect(f.state()).toEqual(["FAILED", "FAILED"]);
+		await expect(f.send()).resolves.toEqual(fenced);
+		expect(f.provider.requests).toEqual(["POST slack.com"]);
+	});
+
 	it.each<[string, DueSend["kind"], Parameters<typeof provide>[0]]>([
 		["the connection is lost after the request", "email", (request) => request.socket.destroy()],
 		[
 			"the answer proves nothing",
 			"chat",
-			(_, response) => json(response, { ok: true, channel: "DYTEST-channel", ts: "1.000001" }),
+			(_, response) => json(response, { ok: true, channel: "C0DYTEST02", ts: "1.000001" }),
 		],
 	])("ends UNKNOWN when %s, and never asks again", async (_, kind, answer) => {
 		const f = await start(kind, answer);

@@ -77,6 +77,12 @@ const mail = (request: IncomingMessage, response: ServerResponse): unknown =>
 		}),
 	);
 
+/** Slack's answer to a message in the channel that the fixture's chats belong to. */
+const posted = (_: IncomingMessage, response: ServerResponse): unknown =>
+	response
+		.setHeader("content-type", "application/json")
+		.end(JSON.stringify({ ok: true, channel: "C0DYTEST01", ts: "1800000000.000100" }));
+
 /** The hub's own services with one approved item that is due, and a second connection to its file. */
 async function setup(
 	channel: Channel,
@@ -155,24 +161,30 @@ const draftOf = ({ f }: PortFixture, item: ApprovedItem) => {
 	return { state: draft.state, locked: lockId !== null };
 };
 
-it("claims an approved item, sends it once and ends it in the write that ended its attempt", async () => {
-	const s = await setup("email", "at", mail),
-		{ p, item, provider, committed } = s,
-		hub = start(s);
-	expect(committed()).toEqual({ attempt: null, item: "SCHEDULED" });
-	await expect(hub.send()).resolves.toEqual(ended("SENT"));
-	expect(hub.settled).toEqual([
-		{
-			before: { attempt: "SENDING", item: "SENDING" },
-			within: { attempt: "SENT", item: "SENT" },
-		},
-	]);
-	expect(committed()).toEqual({ attempt: "SENT", item: "SENT" });
-	expect(draftOf(p, item)).toEqual({ state: "sent", locked: false });
-	await expect(hub.send()).resolves.toEqual(fenced);
-	expect(provider.requests).toEqual(["POST gmail.googleapis.com", "GET gmail.googleapis.com"]);
-	p.f.native.store.read((db) => p.f.native.audit.verify(db));
-});
+it.each([
+	["email", mail, ["POST gmail.googleapis.com", "GET gmail.googleapis.com"]],
+	["chat", posted, ["POST slack.com"]],
+] as const)(
+	"claims an approved item, sends it once and ends it in the write that ended its attempt (%s)",
+	async (channel, answer, requests) => {
+		const s = await setup(channel, "at", answer),
+			{ p, item, provider, committed } = s,
+			hub = start(s);
+		expect(committed()).toEqual({ attempt: null, item: "SCHEDULED" });
+		await expect(hub.send()).resolves.toEqual(ended("SENT"));
+		expect(hub.settled).toEqual([
+			{
+				before: { attempt: "SENDING", item: "SENDING" },
+				within: { attempt: "SENT", item: "SENT" },
+			},
+		]);
+		expect(committed()).toEqual({ attempt: "SENT", item: "SENT" });
+		expect(draftOf(p, item)).toEqual({ state: "sent", locked: false });
+		await expect(hub.send()).resolves.toEqual(fenced);
+		expect(provider.requests).toEqual(requests);
+		p.f.native.store.read((db) => p.f.native.audit.verify(db));
+	},
+);
 
 it("sends an item whose token has run out as soon as the token can be refreshed", async () => {
 	const s = await setup("email", "now", mail),
