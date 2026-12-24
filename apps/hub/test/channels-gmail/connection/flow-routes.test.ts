@@ -83,7 +83,12 @@ describe("start, current and cancel on the hub API", () => {
 		["broken JSON", "POST", START, "{"],
 		["a repeated member", "POST", START, '{"mode":"full","mode":"full"}'],
 		["an unknown member", "POST", START, { ...NEW_ACCOUNT, clientSecret: "DYTEST" }],
-		["a body over the limit", "POST", START, " ".repeat(GMAIL_FLOW_REQUEST_BYTES + 1)],
+		[
+			"a body over the limit",
+			"POST",
+			START,
+			JSON.stringify(NEW_ACCOUNT).padEnd(GMAIL_FLOW_REQUEST_BYTES + 1),
+		],
 		["a flow id of another form", "POST", CANCEL, { flowId: "1" }],
 	])("refuses %s", (_name, method, path, body) => {
 		expect(call(method, path, body)).toEqual(refusal(400, "INVALID_REQUEST"));
