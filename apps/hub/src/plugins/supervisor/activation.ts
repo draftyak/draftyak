@@ -1,4 +1,5 @@
 import { Ulid } from "@draftyak/protocol/scalars";
+import { bootstrapFrame, type InstanceOptions } from "./configuration.ts";
 import { PluginSupervisorError, type SupervisorErrorCode } from "./errors.ts";
 import type { EpochSnapshot, GenerationSnapshot, PluginKind } from "./generation.ts";
 import {
@@ -31,8 +32,12 @@ export interface PluginActivation {
 	readonly kind: PluginKind;
 	readonly epoch: string;
 	readonly revoked: boolean;
-	/** The same handle per id while it is live; no process starts until the first call. */
-	instance(instanceId: string): SupervisedProcess;
+	/**
+	 * The same handle per id while it is live; no process starts until the first call. A live
+	 * instance keeps the configuration it was made with: asking with another one is refused, as a
+	 * changed configuration belongs to a new epoch.
+	 */
+	instance(instanceId: string, options?: InstanceOptions): SupervisedProcess;
 	/**
 	 * Synchronously refuses further IO; resolves once every process ended (bounded). Idempotent: a
 	 * call after a result with cleanup failures waits again for what was left.
@@ -88,7 +93,8 @@ export class Activation implements ActivationCore {
 			get revoked(): boolean {
 				return activation.refusal() !== undefined;
 			},
-			instance: (instanceId: string): SupervisedProcess => this.instance(instanceId),
+			instance: (instanceId: string, options?: InstanceOptions): SupervisedProcess =>
+				this.instance(instanceId, options),
 			revoke: (reason: ActivationRevokeReason): Promise<RevokeResult> => this.revoke(reason),
 		});
 		// The caller's authority, configuration or credential epoch ended: so does every handle.
@@ -105,17 +111,19 @@ export class Activation implements ActivationCore {
 		return this.#instances.get(instance.id) === instance;
 	}
 
-	instance(instanceId: unknown): SupervisedProcess {
+	instance(instanceId: unknown, options?: unknown): SupervisedProcess {
 		const refusal = this.refusal();
 		if (refusal !== undefined) throw new PluginSupervisorError(refusal);
 		if (typeof instanceId !== "string" || !Ulid.safeParse(instanceId).success)
 			throw new PluginSupervisorError("INSTANCE_INVALID");
+		const bootstrap = bootstrapFrame(instanceId, options);
 		const existing = this.#instances.get(instanceId);
 		if (existing !== undefined) {
 			if (existing.retiring) throw new PluginSupervisorError("INSTANCE_RETIRED");
+			if (!existing.matches(bootstrap)) throw new PluginSupervisorError("INSTANCE_CONFLICT");
 			return existing.handle;
 		}
-		const created = new Instance(this, instanceId);
+		const created = new Instance(this, instanceId, bootstrap);
 		this.#instances.set(instanceId, created);
 		this.#host.minted(created.handle, this, created);
 		return created.handle;

@@ -210,6 +210,8 @@ export class Instance {
 	readonly id: string;
 	readonly core: ActivationCore;
 	readonly handle: SupervisedProcess;
+	/** The encoded configuration, if any. Private, so that no view of the instance shows it. */
+	readonly #bootstrap: string | undefined;
 	readonly #lifetime = new AbortController();
 	readonly #queue: CallEntry[] = [];
 	readonly #leases = new Set<LeaseState>();
@@ -231,9 +233,10 @@ export class Instance {
 	#shutdownStats = { processes: 0, cleanupFailures: 0 };
 	#failed = false;
 
-	constructor(core: ActivationCore, id: string) {
+	constructor(core: ActivationCore, id: string, bootstrap?: string) {
 		this.core = core;
 		this.id = id;
+		this.#bootstrap = bootstrap;
 		this.handle = new SupervisedProcess(MINT, this);
 	}
 
@@ -251,6 +254,11 @@ export class Instance {
 
 	get #clock(): TimerClock {
 		return this.core.context.clock;
+	}
+
+	/** True unless the caller asks for a configuration other than the one its processes get. */
+	matches(bootstrap: string | undefined): boolean {
+		return bootstrap === undefined || bootstrap === this.#bootstrap;
 	}
 
 	#refusalNow(): SupervisorErrorCode | undefined {
@@ -588,6 +596,9 @@ export class Instance {
 			process.stop(this.#stopReason);
 			return;
 		}
+		// The first bytes this process ever gets. One that never takes them meets the start limit, and
+		// its end settles the write.
+		if (this.#bootstrap !== undefined) process.tryWrite(this.#bootstrap)?.catch(() => {});
 		const startup = schedule(this.#clock, STARTUP_MS, this.#runSignal(), () => {
 			if (this.#run === run && !this.#ready) process.kill("start-timeout");
 		});
