@@ -116,11 +116,15 @@ export const it: Cases & Record<"runIf" | "skipIf", (condition: boolean) => Case
 
 // The entries of one part: each case mine() takes, asked once for every case in order, and the blocks
 // that hold one, with their hooks. A block's body runs in every part, so each counts the same cases.
+// A block that holds no case in any part stays in each, where Vitest fails it as it does an empty one.
 export function shareOf(entries: readonly Entry[], mine: () => boolean): Entry[] {
 	return entries.flatMap((entry): readonly Entry[] => {
 		if (entry.kind !== "block") return entry.kind === "hook" || mine() ? [entry] : [];
-		const own = shareOf(entriesOf(entry.body), mine);
-		if (own.every(({ kind }) => kind === "hook")) return [];
+		const inside = entriesOf(entry.body);
+		const own = shareOf(inside, mine);
+		const onlyHooks = (list: readonly Entry[]): boolean =>
+			list.every(({ kind }) => kind === "hook");
+		if (onlyHooks(own) && !onlyHooks(inside)) return [];
 		return [{ ...entry, body: () => own.forEach(add) }];
 	});
 }

@@ -100,7 +100,7 @@ it("runs", () => {});
 	// A clean child: no outer Vitest state, colours (turbo forces them) or CI behaviour.
 	const inherited =
 		/^(?:VITEST|TEST$|NODE_ENV$|DRAFTYAK_(?:STRICT|RESERVED|TEST_COUNTS|TYPECHECK_MARKS)|FORCE_COLOR$|GITHUB_ACTIONS$|CI$)/i;
-	// As under a gated launcher: the input gate has run on this checkout (routes.test.ts runs it).
+	// As under a gated launcher: the input gate has run on this checkout (routes.test.cases.ts runs it).
 	const env = {
 		...Object.fromEntries(Object.entries(process.env).filter(([name]) => !inherited.test(name))),
 		[GATE_ROOT_ENV]: realpathSync.native(repoRoot),

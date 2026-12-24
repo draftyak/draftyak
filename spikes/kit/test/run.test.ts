@@ -445,7 +445,7 @@ describe("run.ts and runner.ts", () => {
 // run.ts decides, with only node: built-ins, its start checks, the off notice (off.ts) and the
 // stop line loaded, whether the folder's scripts may run at all. These runs use a copy of it in a git
 // checkout of its own whose runner.ts throws on load, so a run that gets past those checks says so.
-// Each starts as under a gated launcher, so the input gate (routes.test.ts) isn't run here.
+// Each starts as under a gated launcher, so the input gate (routes.test.cases.ts) isn't run here.
 describe("run.ts before the rest of the kit loads", () => {
 	const RUNNER_LOADED = "the runner of this copy loaded";
 	const base = realpathSync.native(mkdtempSync(path.join(tmpdir(), "draftyak-kit-entry-")));

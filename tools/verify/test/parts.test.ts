@@ -106,6 +106,24 @@ describe("a test file that runs in parts", () => {
 		}
 	});
 
+	it("keeps a block that holds no case in every part, where Vitest fails it", () => {
+		const entries = shared.entriesOf(() => {
+			shared.describe("full", () => shared.it("one", () => {}));
+			shared.describe("empty", () => shared.beforeEach(() => {}));
+			shared.describe("outer", () => shared.describe("empty inside", () => {}));
+		});
+		const blocks = (list: readonly shared.Entry[]): string[] =>
+			list.flatMap((entry) =>
+				entry.kind === "block" ? [entry.name, ...blocks(shared.entriesOf(entry.body))] : [],
+			);
+		for (const part of [0, 1, 2]) {
+			let place = 0;
+			const share = shared.shareOf(entries, () => place++ % 3 === part);
+			const full = part === 0 ? ["full"] : [];
+			expect([part, blocks(share)]).toEqual([part, [...full, "empty", "outer", "empty inside"]]);
+		}
+	});
+
 	it("refuses a table whose rows it can't register one by one", () => {
 		const mixed = (): void => shared.it.each(["a", ["b"]])("row %s", () => {});
 		expect(() => shared.entriesOf(mixed)).toThrow("rows that are arrays and rows that aren't");

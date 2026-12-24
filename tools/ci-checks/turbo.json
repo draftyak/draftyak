@@ -1,6 +1,9 @@
 {
   "extends": ["//"],
   "tasks": {
+    "typecheck": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tools/verify/**/*.ts"]
+    },
     "test": {
       "inputs": [
         "$TURBO_DEFAULT$",
