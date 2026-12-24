@@ -836,6 +836,11 @@ describe("compressed content", () => {
 		end.writeUInt32LE(0x06054b50, 0);
 		end.writeUInt16LE(1, 10);
 		repo.write("assets/data.bin", Buffer.concat([noise(4096), end]));
+		// Blocks whose signed bytes add up to what a tar header's blank checksum counts as, without the
+		// size that a header with data has.
+		const block = Buffer.alloc(512);
+		block.fill(0x80, 0, 2);
+		repo.write("assets/blocks.bin", Buffer.concat([block, block]));
 		// A PDF header without its version, in code that names what a PDF holds.
 		repo.write("src/pdf.ts", 'const header = "%PDF-";\nconst lock = "/Encrypt";\n');
 		// With its version too, or a stream that starts as a zlib one would: text isn't a PDF, which
