@@ -4,15 +4,22 @@ import path from "node:path";
 import { type HeaderList, headersSha256, sha256Hex } from "@draftyak/protocol/hash";
 import { AuditChain } from "../../src/audit/chain.ts";
 import { CredentialVault } from "../../src/credentials/vault.ts";
-import type { Clock } from "../../src/kernel/clock.ts";
+import type { Clock, TimerClock } from "../../src/kernel/clock.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
-import type {
-	ChannelSender,
-	DueSend,
-	SendOrder,
-	SendSettlementPort,
+import {
+	type ChannelSender,
+	createNativeSender,
+	createSendExecutor,
+	type DueSend,
+	type SendExecutor,
+	type SendOrder,
+	type SendSettlementPort,
 } from "../../src/outbox/executor.ts";
+import {
+	createNativeHttpSendTransport,
+	type NativeHttpSendTransport,
+} from "../../src/outbox/http-send.ts";
 import type { ClaimPort, ClaimRequest, ClaimResult } from "../../src/outbox/scheduler-ports.ts";
 import {
 	attemptView,
@@ -21,6 +28,7 @@ import {
 	type StoredSendBinding,
 } from "../../src/outbox/ticket-storage.ts";
 import { SendTicketLedger } from "../../src/outbox/tickets.ts";
+import type { NetworkTestHooks } from "../../src/plugins/broker/network/test-context.ts";
 import { HubStore, type SqlTransaction } from "../../src/store/store.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import { migrations, nativeBinding } from "../store/helpers.ts";
@@ -221,7 +229,7 @@ export class TestClaims implements ClaimPort {
 export class TestSettlement implements SendSettlementPort {
 	readonly calls: { readonly attemptId: string; readonly state: SendAttemptState }[] = [];
 	/** Runs after the item has moved, still inside the write. */
-	last: () => unknown = () => undefined;
+	last: (tx: SqlTransaction) => unknown = () => undefined;
 	readonly #hub: TestHub;
 
 	constructor(hub: TestHub) {
@@ -232,9 +240,45 @@ export class TestSettlement implements SendSettlementPort {
 		if (!row) throw new Error("DYTEST-attempt");
 		this.calls.push({ attemptId, state: row.state });
 		tx.run("UPDATE outbox SET state=? WHERE id=? AND state='SENDING'", [row.state, row.outbox_id]);
-		return this.last() as undefined;
+		return this.last(tx) as undefined;
 	}
 }
+
+/** One run of the hub with its own ledger and transport behind the executor. */
+export function startNative(
+	hub: TestHub,
+	claims: ClaimPort,
+	clock: TimerClock,
+): {
+	readonly executor: SendExecutor;
+	readonly settlement: TestSettlement;
+	readonly transport: NativeHttpSendTransport;
+} {
+	const ledger = hub.openLedger(),
+		transport = createNativeHttpSendTransport({
+			ledger,
+			vault: hub.vault,
+			networkPolicy: { deniedAddresses: [], deniedPorts: [] },
+		}),
+		native = createNativeSender({ ledger, attempts: hub.attempts, transport }),
+		settlement = new TestSettlement(hub),
+		executor = createSendExecutor({
+			store: hub.store,
+			lifecycle: { beginClaim: () => ({ release: () => undefined }) },
+			attempts: hub.attempts,
+			claims,
+			settlement,
+			senders: { email: native, chat: native },
+			clock,
+		});
+	return { executor, settlement, transport };
+}
+/** Leads every provider's name to a TLS server on this machine. */
+export const loopbackTo = (ca: string, port: number): NetworkTestHooks => ({
+	ca,
+	resolve: async () => [{ address: "8.8.8.8", family: 4 }],
+	dial: () => ({ address: "127.0.0.1", family: 4, port }),
+});
 
 export interface TestSend {
 	readonly attemptId: string;
