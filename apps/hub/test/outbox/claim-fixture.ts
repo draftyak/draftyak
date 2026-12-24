@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import type { SendClaim, SendClaimFacts, SendClaimInput } from "../../src/outbox/verifier-types.ts";
-import type { SqlReader } from "../../src/store/store.ts";
+import type { SqlReader, SqlTransaction } from "../../src/store/store.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { Fixture } from "../identity/challenges-fixture.ts";
 
@@ -50,16 +50,23 @@ export function restart(
 		});
 	return { verifier, challenges };
 }
-/** Alters the audit log on another connection, lifting the trigger that forbids it. */
-export function alterAudit(f: Fixture, sql: string): void {
+/** Alters a table on another connection, without the triggers and checks that protect it. */
+export function tamper(f: Fixture, table: "approvals" | "audit_events", change: string): void {
 	const db = openEncrypted({ filename: f.native.filename, nativeBinding }, f.native.key);
 	try {
-		const trigger = db
-			.prepare("SELECT sql FROM main.sqlite_schema WHERE type='trigger' AND name='audit_no_update'")
-			.get() as { sql: string } | undefined;
-		if (!trigger) throw new Error("DYTEST audit trigger required");
+		const triggers = db
+			.prepare("SELECT name,sql FROM main.sqlite_schema WHERE type='trigger' AND tbl_name=?")
+			.all(table) as { name: string; sql: string }[];
+		if (!triggers.length) throw new Error("DYTEST table triggers required");
 		db.exec(
-			`BEGIN IMMEDIATE; DROP TRIGGER audit_no_update; UPDATE audit_events ${sql}; ${trigger.sql}; COMMIT;`,
+			[
+				"PRAGMA ignore_check_constraints=ON",
+				"BEGIN IMMEDIATE",
+				...triggers.map(({ name }) => `DROP TRIGGER ${name}`),
+				`UPDATE ${table} ${change}`,
+				...triggers.map(({ sql }) => sql),
+				"COMMIT;",
+			].join(";"),
 		);
 	} finally {
 		db.close();
@@ -69,8 +76,8 @@ export function setWall(f: Fixture, wall: number): void {
 	f.time.mono += Math.abs(wall - f.time.wall);
 	f.time.wall = wall;
 }
-/** Proposes an item, approves it with the device's PIN and moves the clock to its first due moment. */
-export async function approve(
+/** Proposes an item and approves it with the device's PIN. */
+export async function approveEarly(
 	f: Fixture,
 	kind: Kind,
 	options: Parameters<Propose>[1] = {},
@@ -101,7 +108,6 @@ export async function approve(
 	const record = f.target.write((tx) => f.target.get(tx, p.id));
 	if (!record || record.notBefore === null || record.deliverBy === null)
 		throw new Error("DYTEST approved item missing");
-	setWall(f, record.notBefore);
 	return {
 		id: p.id,
 		kind,
@@ -116,6 +122,12 @@ export async function approve(
 		deliverBy: record.deliverBy,
 		approvals: approvalRows(f, p.id).map((row) => String(row.id)),
 	};
+}
+/** The same, and then moves the clock to the first moment at which the item is due. */
+export async function approve(...args: Parameters<typeof approveEarly>): Promise<ApprovedItem> {
+	const item = await approveEarly(...args);
+	setWall(args[0], item.notBefore);
+	return item;
 }
 export function version(f: Fixture, id: string): number {
 	return Number(itemRow(f, id).audit_seq);
@@ -204,26 +216,30 @@ export function resignItem(
 	f: Fixture,
 	id: string,
 	change: (payload: Record<string, unknown>) => void,
+	within?: SqlTransaction,
 ): void {
-	const { mac: _, ...row } = itemRow(f, id),
-		payload = JSON.parse(String(row.payload)) as Record<string, unknown>;
-	change(payload);
-	const signed = {
+	const write = (tx: SqlTransaction) => {
+		const old = tx.get<Row>("SELECT * FROM main.outbox WHERE id=?", [id]);
+		if (!old) throw new Error("DYTEST outbox row missing");
+		const { mac: _, ...row } = old,
+			payload = JSON.parse(String(row.payload)) as Record<string, unknown>;
+		change(payload);
+		const signed = {
 			...row,
 			user_id: payload.userId as string,
 			state: payload.state as string,
 			payload: canonicalize(payload),
-		},
-		mac = signature(f, "outbox", "draftyak/outbox-proposal/v1", signed);
-	f.native.store.write((tx) =>
+		};
 		tx.run("UPDATE main.outbox SET user_id=?,state=?,payload=?,mac=? WHERE id=?", [
 			signed.user_id,
 			signed.state,
 			signed.payload,
-			mac,
+			signature(f, "outbox", "draftyak/outbox-proposal/v1", signed),
 			id,
-		]),
-	);
+		]);
+	};
+	if (within) write(within);
+	else f.native.store.write(write);
 }
 /** The same for an approval. Its fixed columns can only change in a new row. */
 export function resignApproval(f: Fixture, id: string, change: Row): void {
