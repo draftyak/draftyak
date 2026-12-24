@@ -26,6 +26,13 @@ describe("IPv6 authority punctuation", () => {
 		const { user, system } = process.cpuUsage(started);
 		expect(user + system).toBeLessThan(500_000);
 	});
+	it("keeps the punctuation behind a link and never takes long for closing brackets in it", () => {
+		const started = process.cpuUsage();
+		const result = cleanText(`https://example.test/${")]".repeat(50_000)}a).`);
+		const { user, system } = process.cpuUsage(started);
+		expect(result.text).toBe("[link 1: example.test]).");
+		expect(user + system).toBeLessThan(500_000);
+	});
 	it("keeps the complete IPv6 annotation, reference table and prompt consistent", () => {
 		const body = cleanText("Before http://[::1]");
 		expect(hygienePrefix(body.text, body.text.length - 1, body.links)).toBe("Before ");
