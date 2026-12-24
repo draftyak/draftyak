@@ -230,7 +230,7 @@ export function createLegacySyncFixture(
 				return Reflect.apply(originalRequest, this, [method, params, requestOptions]);
 			};
 			const original = createPluginContext(
-				{ plugin: "@draftyak/channel-slack", account: "dytest-legacy-account" },
+				{ plugin: "channel-slack", account: "dytest-legacy-account" },
 				host,
 				shared.signal,
 			);

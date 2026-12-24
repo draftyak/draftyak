@@ -120,7 +120,7 @@ describe("Slack channel plugin composition", () => {
 
 	it("serves the real mandatory handlers and an honest optional-tool description", async () => {
 		const entry = plugin();
-		expect(entry.plugin).toBe("@draftyak/channel-slack");
+		expect(entry.plugin).toBe("channel-slack");
 		expect(entry.account).toBe(SCOPE);
 		expect(Object.isFrozen(entry)).toBe(true);
 		expect(entry.tools.map((tool) => tool.name).sort()).toEqual([
