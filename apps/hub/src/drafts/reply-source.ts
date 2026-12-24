@@ -70,6 +70,14 @@ const NEWEST_SQL = `SELECT max(m.internal_date) AS newest FROM main.content_chec
  CROSS JOIN main.content_conversations c ON c.account_id=g.account_id AND c.generation=g.generation
  CROSS JOIN main.content_messages m ON m.conversation_id=c.id AND m.direction='inbound'
  WHERE g.account_id=? AND c.provider_id=?`;
+// The account's present generation has the thread, or all mail since before this one, but not the
+// mail: it was deleted at the provider, or moved, while the account was paused.
+const GONE_SQL = `SELECT 1 FROM main.content_messages old JOIN main.accounts a ON a.id=old.account_id
+ WHERE old.id=? AND NOT EXISTS(SELECT 1 FROM main.content_messages m JOIN main.content_conversations c ON c.id=m.conversation_id
+  WHERE m.account_id=a.id AND m.generation=a.generation AND m.provider_id=old.provider_id AND c.provider_id=?)
+ AND (EXISTS(SELECT 1 FROM main.content_conversations c WHERE c.account_id=a.id AND c.generation=a.generation AND c.provider_id=?)
+  OR EXISTS(SELECT 1 FROM main.sync_scans s WHERE s.account_id=a.id AND s.generation=a.generation
+   AND s.status='waiting' AND s.request_mode<>'delta' AND s.since<=old.internal_date))`;
 const original = Object.freeze({
 	sql: WorkDatabase.prototype.sql,
 	abort: WorkDatabase.prototype.abort,
@@ -449,11 +457,15 @@ export class NativeReplySourceStore {
 	mailInTransaction(tx: SqlTransaction, input: DraftBinding): ParsedMail | undefined {
 		return this.#answered(tx, input)?.mail;
 	}
-	/** The same mail with what sending the reply needs of its thread; refused without a mail. */
+	/**
+	 * The same mail with what sending the reply needs of its thread. Refused without a mail, and once
+	 * a resumed account's new copy of the mailbox shows that the mail is gone.
+	 */
 	answeredInTransaction(tx: SqlTransaction, input: DraftBinding): AnsweredMail {
 		const { source, mail } = this.#answered(tx, input) ?? refuse();
 		try {
 			const { threadId } = source;
+			if (tx.get(GONE_SQL, [source.messageId, threadId, threadId])) refuse();
 			const row = tx.get<{ newest: number }>(NEWEST_SQL, [source.account.accountId, threadId]);
 			return immutableDraftData({ threadId, mail, newestInbound: integer(row?.newest) });
 		} catch {

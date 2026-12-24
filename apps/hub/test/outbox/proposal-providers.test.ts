@@ -4,6 +4,7 @@ import type { ChatConversationChange } from "@draftyak/protocol/normalized-chang
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { DraftBinding, NativeRevision } from "../../src/drafts/revisions.ts";
 import type { NativeProposalProviderSet } from "../../src/outbox/proposal-providers.ts";
+import type { SqlValue } from "../../src/store/store.ts";
 import type { Mailbox, MailboxParts } from "../drafts/mailbox-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 
@@ -169,7 +170,8 @@ describe("an e-mail's facts", () => {
 	it("tell the newest mail in the thread, read or not, whatever its account went through", async () => {
 		const box = openMailbox();
 		const thread = { threadId: `DYTEST-${newId()}`, headers: ["Message-ID: <a@example.org>"] };
-		const draft = box.answer(await box.receive({ ...thread, internalDate: 1_000 }));
+		const answered = await box.receive({ ...thread, internalDate: 1_000 });
+		const draft = box.answer(answered);
 		const newest = () => facts(draft)?.inboundWatermark;
 		expect(newest()).toBe(1_000_000);
 		await box.receive({ internalDate: 9_000 });
@@ -178,6 +180,9 @@ describe("an e-mail's facts", () => {
 		box.unparse(await box.receive({ ...thread, internalDate: 2_000 }));
 		expect(newest()).toBe(2_000_000);
 		box.resume();
+		expect(newest()).toBe(2_000_000);
+		const { providerId } = answered;
+		await box.receive({ ...thread, internalDate: 1_000, providerId });
 		expect(newest()).toBe(2_000_000);
 		await box.receive({ ...thread, internalDate: 3_000 });
 		expect(newest()).toBe(3_000_000);
@@ -245,6 +250,71 @@ describe("an e-mail's facts", () => {
 		box.unparse(changed);
 		await box.reparse(changed, { headers, body: "DYTEST something else" });
 		expect(drafts.map((draft) => facts(draft))).toEqual([undefined, undefined]);
+	});
+	it("are unknown once a resumed account's mail has the thread without the answered mail", async () => {
+		const box = openMailbox();
+		const mail = { threadId: "DYTEST-gone", headers: ["Message-ID: <a@example.org>"] };
+		const answered = await box.receive(mail);
+		const draft = box.answer(answered);
+		const before = facts(draft);
+		box.resume();
+		await box.receive();
+		expect(facts(draft)).toEqual(before);
+		await box.receive(mail);
+		expect(facts(draft)).toBeUndefined();
+		const { providerId } = answered;
+		await box.receive({ ...mail, providerId });
+		expect(facts(draft)).toEqual(before);
+		box.remove(answered);
+		expect(facts(draft)).toBeUndefined();
+	});
+	it("are unknown once a resumed account's mail was all read without the answered mail", async () => {
+		const box = openMailbox();
+		const internalDate = 5_000;
+		const headers = ["Message-ID: <a@example.org>"];
+		const draft = box.answer(await box.receive({ headers, internalDate }));
+		const before = facts(draft);
+		box.resume();
+		const known = (scan: Record<string, SqlValue>): boolean => {
+			const { id: account_id, userId: user_id, pluginInstanceId, mode } = box.account;
+			const row = {
+				id: newId(),
+				account_id,
+				user_id,
+				generation: 3,
+				plugin_instance_id: pluginInstanceId,
+				owner_epoch: 1,
+				mode,
+				job_id: newId(),
+				status: "waiting",
+				version: 1,
+				ordinal: 1,
+				resync_count: 0,
+				request_mode: "initial",
+				since: internalDate,
+				cursor: "DYTEST",
+				revision: 1,
+				origin_revision: 0,
+				...scan,
+			};
+			const names = Object.keys(row);
+			native.store.write((tx) => {
+				tx.run("DELETE FROM main.sync_scans WHERE account_id=?", [account_id]);
+				tx.run(
+					`INSERT INTO main.sync_scans(${names}) VALUES(${names.map(() => "?")})`,
+					Object.values(row),
+				);
+			});
+			const now = facts(draft);
+			if (now !== undefined) expect(now).toEqual(before);
+			return now !== undefined;
+		};
+		expect(known({ status: "active" })).toBe(true);
+		expect(known({ since: internalDate + 1 })).toBe(true);
+		expect(known({ generation: 1 })).toBe(true);
+		expect(known({ request_mode: "delta" })).toBe(true);
+		expect(known({})).toBe(false);
+		expect(known({ request_mode: "resync", since: 0 })).toBe(false);
 	});
 	it("are unknown while the answered mail is read again, then the same as before", async () => {
 		const box = openMailbox();

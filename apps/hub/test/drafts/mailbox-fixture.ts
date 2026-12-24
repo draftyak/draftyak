@@ -60,7 +60,7 @@ export interface ReceivedMail {
 	readonly headers?: readonly string[];
 	readonly body?: string;
 	readonly threadId?: string;
-	/** An earlier message's, to receive that message once more. */
+	/** An earlier message's, to receive that message once more, or again after a resume. */
 	readonly providerId?: string;
 	readonly internalDate?: number;
 }
@@ -226,8 +226,11 @@ export function mailbox(
 		sizeBytes: 123,
 	});
 	const receive = async (mail: ReceivedMail = {}): Promise<NativeParsedRecord> => {
-		const providerId = mail.providerId ?? `DYTEST-${newId()}`;
-		const { threadId = `DYTEST-thread-${newId()}`, internalDate } = mail;
+		const {
+			providerId = `DYTEST-${newId()}`,
+			threadId = `DYTEST-thread-${newId()}`,
+			internalDate,
+		} = mail;
 		apply([change(providerId, threadId, ["INBOX", "UNREAD"], internalDate)]);
 		const row = store.read((sql) =>
 			sql.get<{ id: string }>(
