@@ -144,6 +144,8 @@ describe("a reply", () => {
 		const content = emailContent({ to: ["else@example.invalid"] });
 		const before = next(draft, content);
 		box.relabel(mail);
+		expect(next(draft, content)).toEqual(before);
+		box.unparse(mail);
 		// Until the message is parsed again, nothing can say what it means for another recipient.
 		expect(refused(() => next(draft, content))).toBe("UNAVAILABLE");
 		await box.reparse(mail, original);
@@ -184,6 +186,21 @@ describe("a reply", () => {
 		const saved = box.append(before, emailContent(), { flags: failed });
 		box.remove(mail);
 		expect(next(saved, emailContent({ body: "DYTEST edited" }))).toEqual(failed);
+	});
+	it("treats a message in another conversation like a deleted one, parsed again or not", async () => {
+		const original = { headers: ["Reply-To: else@example.invalid"] };
+		const mail = await box.receive(original);
+		const content = emailContent({ to: ["else@example.invalid"] });
+		const draft = box.answer(mail);
+		const saved = box.append(draft, content, { flags: next(draft, content) });
+		const gone = () => {
+			expect(checked(saved)).toEqual(saved.revision.flags);
+			expect(refused(() => next(saved, emailContent()))).toBe("UNAVAILABLE");
+		};
+		box.relabel(mail, ["INBOX"], "DYTEST-another-thread");
+		gone();
+		expect((await box.reparse(mail, original)).mail).toEqual(mail.mail);
+		gone();
 	});
 	it("refuses another text under the answered message's id", async () => {
 		const mail = await box.receive();

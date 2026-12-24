@@ -90,8 +90,10 @@ export interface Mailbox {
 	readonly account: Extract<Account, { channel: "email" }>;
 	receive(mail?: ReceivedMail): Promise<NativeParsedRecord>;
 	create(content: DraftContent, options?: DraftOptions): NativeRevision;
-	/** Marks the message as read, which drops its parsed row until it is parsed again. */
-	relabel(record: NativeParsedRecord): void;
+	/** Marks the message as read, or gives it other labels or another thread. */
+	relabel(record: NativeParsedRecord, labelIds?: readonly string[], threadId?: string): void;
+	/** Drops the message's parsed row, as another date does, until it is parsed again. */
+	unparse(record: NativeParsedRecord): void;
 	reparse(record: NativeParsedRecord, mail?: ReceivedMail): Promise<NativeParsedRecord>;
 	/** The provider reports the message as deleted. */
 	remove(record: NativeParsedRecord): void;
@@ -235,8 +237,13 @@ export function mailbox(parts: MailboxParts, address = "dytest-owner@example.inv
 		account,
 		receive,
 		create,
-		relabel(record): void {
-			apply([change(record.providerId, record.threadId, ["INBOX"])]);
+		relabel(record, labelIds = ["INBOX"], threadId = record.threadId): void {
+			apply([change(record.providerId, threadId, labelIds)]);
+		},
+		unparse(record): void {
+			store.write((tx) =>
+				tx.run("DELETE FROM main.content_parsed_messages WHERE message_id=?", [record.messageId]),
+			);
 		},
 		reparse: (record, mail = {}) => parse(record.messageId, mailBytes(mail)),
 		remove(record): void {

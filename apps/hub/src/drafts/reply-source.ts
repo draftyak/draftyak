@@ -52,8 +52,9 @@ const SOURCE_FIELDS = [
 	"sourceCheckpoint",
 	"mailSha256",
 ];
-const MAIL_SQL = `SELECT CASE WHEN typeof(parsed_json)='text' AND length(CAST(parsed_json AS BLOB)) BETWEEN 1 AND ${MAX_PARSED_JSON_BYTES} THEN parsed_json END AS json
- FROM main.content_parsed_messages WHERE message_id=?`;
+const MAIL_SQL = `SELECT CASE WHEN typeof(p.parsed_json)='text' AND length(CAST(p.parsed_json AS BLOB)) BETWEEN 1 AND ${MAX_PARSED_JSON_BYTES} THEN p.parsed_json END AS json
+ FROM main.content_parsed_messages p JOIN main.content_messages m ON m.id=p.message_id
+ WHERE p.message_id=? AND m.conversation_id=?`;
 const original = Object.freeze({
 	sql: WorkDatabase.prototype.sql,
 	abort: WorkDatabase.prototype.abort,
@@ -406,24 +407,29 @@ export class NativeReplySourceStore {
 	}
 	/**
 	 * Revalidates the stored original ID/anchor; never selects a newer message or checkpoint, so a
-	 * label change, a re-parse at a newer checkpoint, an account change or a new owner epoch retires
-	 * the link. A missing link is refused like an invalid one. Every refusal aborts the caller's
-	 * whole write, even when caught, so read in a write of its own.
+	 * move to another conversation, a re-parse at a newer checkpoint, an account change or a new
+	 * owner epoch retires the link. A label change doesn't. A missing link is refused like an invalid
+	 * one. Every refusal aborts the caller's whole write, even when caught, so read in a write of its
+	 * own.
 	 */
 	read(scope: WorkScope, input: DraftBinding): ReplySourceAssociation {
 		return this.#work(scope, (tx) => this.#read(scope, tx, emailBinding(input)));
 	}
 	/**
 	 * The mail this draft answers, as its flags need it. The link authenticates the mail's digest, so
-	 * unlike read() this outlives a later label, checkpoint or account change. Undefined while the
-	 * message has no parsed row: it was deleted or waits to be parsed again.
+	 * unlike read() this outlives a re-parse with the same result and an account change. Undefined
+	 * while the draft's conversation has no parsed row of the message: it was deleted, moved or waits
+	 * to be parsed again.
 	 */
 	mailInTransaction(tx: SqlTransaction, input: DraftBinding): ParsedMail | undefined {
 		try {
 			this.#live();
 			assertStoreTransaction(this.#store, tx);
 			const { stored } = this.#linked(tx, emailBinding(input));
-			const row = tx.get<{ json: string | null }>(MAIL_SQL, [stored.source.messageId]);
+			const row = tx.get<{ json: string | null }>(MAIL_SQL, [
+				stored.source.messageId,
+				stored.source.conversationId,
+			]);
 			if (row === undefined) return undefined;
 			if (typeof row.json !== "string") refuse();
 			const mail = JSON.parse(row.json) as ParsedMail;

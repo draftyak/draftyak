@@ -13,6 +13,8 @@ const SAFE_ERROR = "Metadata receipt unavailable";
 const LEGACY_PREIMAGE =
 	'{"messageId":"00000000000000000000000001","providerId":"DYTEST-provider","threadId":"DYTEST-thread","conversationId":"00000000000000000000000002","internalDate":123,"labelJson":"[]","sizeBytes":7}';
 const LEGACY_HASH = "1f64b65be6e80760ba9a55170276aee8a86cee490e4c52fd77a8927225e14384";
+/** The same preimage without its labels. */
+const HASH = "9486d4a2f547894cd4a2558dc7c77f1b7dceea2e5beca0fdc978035ba2d14c4f";
 
 function legacyRow(): MetadataDigestRow {
 	return {
@@ -190,8 +192,36 @@ describe("first metadata receipt", () => {
 });
 
 describe("message metadata digest compatibility", () => {
-	it("matches the exact old literal seven-field JSON preimage hash for legacy rows", () => {
-		expect(messageMetadataDigest(legacyRow())).toBe(LEGACY_HASH);
+	it("matches the exact old literal seven-field JSON preimage hash with that row's labels", () => {
+		expect(messageMetadataDigest(legacyRow(), "[]")).toBe(LEGACY_HASH);
+	});
+
+	it("leaves the labels out, whatever they are now", () => {
+		for (const labelJson of ["[]", '["INBOX"]', "DYTEST not JSON"]) {
+			expect(messageMetadataDigest({ ...legacyRow(), labelJson })).toBe(HASH);
+			expect(messageMetadataDigest({ ...legacyRow(), labelJson }, "[]")).toBe(LEGACY_HASH);
+		}
+		expect(messageMetadataDigest(legacyRow(), '["INBOX"]')).not.toBe(LEGACY_HASH);
+	});
+
+	it("covers everything else that ties a text to its message", () => {
+		const changes: readonly Partial<MetadataDigestRow>[] = [
+			{ messageId: OTHER_SOURCE },
+			{ providerId: "DYTEST-other" },
+			{ threadId: "DYTEST-other" },
+			{ conversationId: OTHER_SOURCE },
+			{ internalDate: 124 },
+			{ sizeBytes: 8 },
+			{ sizeBytes: null },
+		];
+		for (const change of changes)
+			expect(messageMetadataDigest({ ...legacyRow(), ...change })).not.toBe(HASH);
+	});
+
+	it("refuses labels that aren't a string", () => {
+		const labels = [] as unknown as string;
+		fixedFailure(() => messageMetadataDigest({ ...legacyRow(), labelJson: labels }));
+		fixedFailure(() => messageMetadataDigest(legacyRow(), labels));
 	});
 
 	it("retains incoming legacy field order rather than rebuilding canonical order", () => {
@@ -202,16 +232,18 @@ describe("message metadata digest compatibility", () => {
 			ingressSourceId: null,
 			receivedAt: null,
 		};
-		expect(messageMetadataDigest(reordered)).toBe(
+		expect(messageMetadataDigest(reordered, "[]")).toBe(
 			"d880842d3d2641d6cf22fb8a245fac9ceab780f78086cd39d7e57cba76aff7ff",
 		);
-		expect(messageMetadataDigest(reordered)).not.toBe(LEGACY_HASH);
+		expect(messageMetadataDigest(reordered)).toBe(
+			"feeb1a0e20d3d1134c04134a418ee353768b91506f0ada653420cd8822c7b39a",
+		);
 	});
 
 	it("includes each known receipt source and time while keeping retries stable", () => {
 		const known: MetadataDigestRow = { ...legacyRow(), ingressSourceId: SOURCE, receivedAt: 42 };
 		const initial = messageMetadataDigest(known);
-		expect(initial).not.toBe(LEGACY_HASH);
+		expect(initial).not.toBe(HASH);
 		expect(messageMetadataDigest({ ...known })).toBe(initial);
 		expect(messageMetadataDigest({ ...known, ingressSourceId: OTHER_SOURCE })).not.toBe(initial);
 		expect(messageMetadataDigest({ ...known, receivedAt: 43 })).not.toBe(initial);

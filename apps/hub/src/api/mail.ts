@@ -83,6 +83,7 @@ interface MessageRow extends MetadataDigestRow {
 	readonly parsedProviderId: string;
 	readonly parsedThreadId: string;
 	readonly metadataDigest: string;
+	readonly digestLabels: string | null;
 	readonly rawSha256: string;
 	readonly parsedDigest: string;
 	readonly json: string;
@@ -134,7 +135,8 @@ const MESSAGE = `SELECT m.id AS messageId,m.provider_id AS providerId,c.provider
  m.conversation_id AS conversationId,m.internal_date AS internalDate,m.label_json AS labelJson,
  m.size_bytes AS sizeBytes,m.ingress_source_id AS ingressSourceId,m.received_at AS receivedAt,
  p.provider_id AS parsedProviderId,p.thread_id AS parsedThreadId,p.metadata_digest AS metadataDigest,
- p.raw_sha256 AS rawSha256,p.parsed_digest AS parsedDigest,p.parsed_json AS json
+ p.digest_labels AS digestLabels,p.raw_sha256 AS rawSha256,p.parsed_digest AS parsedDigest,
+ p.parsed_json AS json
  FROM ${PARSED} JOIN main.content_conversations c
  ON c.id=m.conversation_id AND c.account_id=m.account_id AND c.generation=m.generation AND c.user_id=m.user_id
  WHERE ${SHOWN} AND p.message_id=?`;
@@ -205,6 +207,7 @@ function stored(sql: SqlReader, box: Mailbox, messageId: string): StoredMessage 
 		parsedProviderId,
 		parsedThreadId,
 		metadataDigest,
+		digestLabels,
 		rawSha256,
 		parsedDigest,
 		json,
@@ -213,7 +216,7 @@ function stored(sql: SqlReader, box: Mailbox, messageId: string): StoredMessage 
 	if (
 		parsedProviderId !== metadata.providerId ||
 		parsedThreadId !== metadata.threadId ||
-		metadataDigest !== messageMetadataDigest(metadata) ||
+		metadataDigest !== messageMetadataDigest(metadata, digestLabels) ||
 		parsedDigest !== createHash("sha256").update(json).digest("hex")
 	)
 		return unavailable();

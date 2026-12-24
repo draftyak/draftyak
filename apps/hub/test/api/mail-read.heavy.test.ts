@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { EmailConversation } from "@draftyak/protocol/entities/conversation";
 import type { EmailMessage } from "@draftyak/protocol/entities/message";
 import {
@@ -289,6 +290,52 @@ describe("what is shown", () => {
 		expect(messages(onlyConversation(box)).messages[0]).toMatchObject({
 			snippet: { untrusted: true, text: "" },
 		});
+	});
+
+	it("shows a text under new labels, also one whose digest covers its first labels", async () => {
+		const box = await f.mailbox();
+		const [id] = box.seed([{ thread: "a", at: 1000, labels: ["INBOX", "UNREAD"] }]) as [string];
+		const conversationId = onlyConversation(box);
+		const body = messageBody(id);
+		const relabel = (labelIds: readonly string[]): void => {
+			f.session.store.write((tx) =>
+				tx.run("UPDATE main.content_messages SET label_json=? WHERE id=?", [
+					JSON.stringify(labelIds),
+					id,
+				]),
+			);
+			expect(conversations(box.id).conversations).toMatchObject([{ id: conversationId, labelIds }]);
+			expect(messages(conversationId).messages).toMatchObject([
+				{ id, labelIds, snippet: { text: body.body.text } },
+			]);
+			expect(messageBody(id)).toEqual(body);
+		};
+		relabel(["STARRED"]);
+		// What 0007_keep_parsed.sql leaves of a text that was stored before it.
+		f.session.store.write((tx) => {
+			const message = tx.get<{ labelJson: string }>(
+				`SELECT m.id AS messageId,m.provider_id AS providerId,c.provider_id AS threadId,
+ m.conversation_id AS conversationId,m.internal_date AS internalDate,m.label_json AS labelJson,
+ m.size_bytes AS sizeBytes,m.ingress_source_id AS ingressSourceId,m.received_at AS receivedAt
+ FROM main.content_messages m JOIN main.content_conversations c ON c.id=m.conversation_id WHERE m.id=?`,
+				[id],
+			);
+			tx.run(
+				"UPDATE main.content_parsed_messages SET metadata_digest=?,digest_labels=? WHERE message_id=?",
+				[
+					createHash("sha256").update(JSON.stringify(message)).digest("hex"),
+					message?.labelJson as string,
+					id,
+				],
+			);
+		});
+		relabel(["STARRED"]);
+		relabel(["INBOX"]);
+		f.session.store.write((tx) =>
+			tx.run("UPDATE main.content_parsed_messages SET digest_labels=NULL WHERE message_id=?", [id]),
+		);
+		for (const path of [conversationsPath(box.id), messagesPath(conversationId), bodyPath(id)])
+			expect(get(path)).toEqual(UNAVAILABLE);
 	});
 
 	it("never answers with the HTML, a raw reference or a provider cursor", async () => {

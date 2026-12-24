@@ -377,6 +377,7 @@ interface StoredRow {
 	revision: number;
 	accountDigest: string;
 	metadataDigest: string;
+	digestLabels: string | null;
 	json: string | null;
 	parsedDigest: string;
 	association: string;
@@ -385,7 +386,7 @@ interface StoredRow {
 }
 const STORED = `SELECT message_id AS messageId,provider_id AS providerId,thread_id AS threadId,raw_ref AS rawRef,
  raw_sha256 AS rawSha256,raw_bytes AS rawBytes,source_cursor AS cursor,source_revision AS revision,
- account_digest AS accountDigest,metadata_digest AS metadataDigest,
+ account_digest AS accountDigest,metadata_digest AS metadataDigest,digest_labels AS digestLabels,
  CASE WHEN typeof(parsed_json)='text' AND length(CAST(parsed_json AS BLOB))<=${MAX_PARSED_JSON_BYTES} THEN parsed_json END AS json,
   parsed_digest AS parsedDigest,association,scope_token AS scopeToken,
   CASE WHEN typeof(cleaned_body)='text' AND length(CAST(cleaned_body AS BLOB))<=160000 THEN cleaned_body END AS cleanedBody
@@ -634,6 +635,8 @@ export class NativeParsedStore {
 		try {
 			return this.#work(scope, (sql) => {
 				const mail = parsed(value);
+				// SQLite counts a text only up to a NUL, so the column's limit wouldn't hold behind one.
+				if (mail.body.text.includes("\0")) refuse();
 				this.#check(scope, sql, state);
 				if (state.passes < 2 || state.offset !== null || mail.rawSha256 !== state.rawSha256)
 					refuse();
@@ -679,10 +682,14 @@ export class NativeParsedStore {
 				if (
 					sql.run(
 						`INSERT INTO main.content_parsed_messages(message_id,account_id,generation,user_id,plugin_instance_id,mode,provider_id,thread_id,account_digest,metadata_digest,source_cursor,source_revision,raw_ref,raw_sha256,raw_bytes,parsed_json,parsed_digest,scope_token,cleaned_body,association)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'unverified') ON CONFLICT(message_id) DO UPDATE SET provider_id=excluded.provider_id,thread_id=excluded.thread_id,account_digest=excluded.account_digest,metadata_digest=excluded.metadata_digest,source_cursor=excluded.source_cursor,source_revision=excluded.source_revision,raw_ref=excluded.raw_ref,raw_sha256=excluded.raw_sha256,raw_bytes=excluded.raw_bytes,parsed_json=excluded.parsed_json,parsed_digest=excluded.parsed_digest,scope_token=excluded.scope_token,cleaned_body=excluded.cleaned_body,association='unverified'
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'unverified') ON CONFLICT(message_id) DO UPDATE SET provider_id=excluded.provider_id,thread_id=excluded.thread_id,account_digest=excluded.account_digest,metadata_digest=excluded.metadata_digest,source_cursor=excluded.source_cursor,source_revision=excluded.source_revision,raw_ref=excluded.raw_ref,raw_sha256=excluded.raw_sha256,raw_bytes=excluded.raw_bytes,parsed_json=excluded.parsed_json,parsed_digest=excluded.parsed_digest,scope_token=excluded.scope_token,cleaned_body=excluded.cleaned_body,association='unverified',digest_labels=NULL
  WHERE account_id=excluded.account_id AND generation=excluded.generation AND user_id=excluded.user_id AND plugin_instance_id=excluded.plugin_instance_id AND mode=excluded.mode`,
 						params,
-					).changes !== 1
+					).changes !== 1 ||
+					sql.run("UPDATE main.content_messages SET raw_ref=? WHERE id=?", [
+						state.raw.ref,
+						state.message.messageId,
+					]).changes !== 1
 				)
 					refuse();
 				state.active = false;
@@ -728,7 +735,7 @@ export class NativeParsedStore {
 		if (
 			!message ||
 			row.accountDigest !== context.accountDigest ||
-			row.metadataDigest !== messageMetadataDigest(message)
+			row.metadataDigest !== messageMetadataDigest(message, row.digestLabels)
 		)
 			return undefined;
 		integer(row.revision, 1);
@@ -788,6 +795,27 @@ export class NativeParsedStore {
 				],
 			);
 			return row ? this.#record(scope, sql, account, context, row) : undefined;
+		});
+	}
+	/** A message's stored bytes, to parse it again without a download when its text is gone. */
+	storedRaw(scope: WorkScope, input: MetadataAccountRef, messageId: string): BlobRef | undefined {
+		return this.#work(scope, (sql) => {
+			const account = ref(input),
+				context = this.#context(scope, sql, account);
+			const row = sql.get<BlobRef>(
+				`SELECT r.id AS ref FROM main.content_messages m JOIN main.rawcontent_objects r
+ ON r.id=m.raw_ref AND r.account_id=m.account_id AND r.generation=m.generation AND r.user_id=m.user_id
+ WHERE m.id=? AND m.account_id=? AND m.generation=? AND m.user_id=? AND r.plugin_instance_id=? AND r.mode=? AND r.state='committed'`,
+				[
+					id(messageId),
+					account.accountId,
+					account.generation,
+					context.ownerId,
+					account.pluginInstanceId,
+					account.mode,
+				],
+			);
+			return row ? blob(row) : undefined;
 		});
 	}
 	/** The continuation advances scanned candidates, including stale cached rows. */
@@ -961,10 +989,11 @@ export class NativeParsedStore {
 			const rows = sql.all<{
 				messageId: string;
 				metadataDigest: string;
+				digestLabels: string | null;
 				accountDigest: string;
 				rawValid: number;
 			}>(
-				`SELECT p.message_id AS messageId,p.metadata_digest AS metadataDigest,p.account_digest AS accountDigest,
+				`SELECT p.message_id AS messageId,p.metadata_digest AS metadataDigest,p.digest_labels AS digestLabels,p.account_digest AS accountDigest,
  EXISTS(SELECT 1 FROM main.rawcontent_objects r WHERE r.id=p.raw_ref AND r.account_id=p.account_id AND r.generation=p.generation AND r.user_id=p.user_id
  AND r.plugin_instance_id=p.plugin_instance_id AND r.mode=p.mode AND r.state='committed' AND r.byte_count=p.raw_bytes AND r.sha256=p.raw_sha256) AS rawValid
  FROM main.content_parsed_messages p WHERE p.account_id=? AND p.generation=? AND p.user_id=? AND p.message_id>? ORDER BY p.message_id LIMIT ?`,
@@ -984,7 +1013,7 @@ export class NativeParsedStore {
 					!message ||
 					row.rawValid !== 1 ||
 					row.accountDigest !== context.accountDigest ||
-					row.metadataDigest !== messageMetadataDigest(message)
+					row.metadataDigest !== messageMetadataDigest(message, row.digestLabels)
 				)
 					deleted += sql.run(
 						"DELETE FROM main.content_parsed_messages WHERE message_id=? AND account_id=? AND generation=? AND user_id=?",

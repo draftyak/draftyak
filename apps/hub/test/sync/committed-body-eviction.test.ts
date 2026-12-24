@@ -462,6 +462,37 @@ describe("committed body eviction in the original SQL transaction", () => {
 		});
 	});
 
+	it("forgets where the evicted bytes were for each of their messages, and for no other", async () => {
+		await withFixture((fixture) => {
+			const [target, sharing, neighbor] = fixture.store.write((sql) => [
+				seed(sql),
+				seed(sql, 1, 3),
+				seed(sql, 2, 3),
+			]);
+			if (!target || !sharing || !neighbor) throw new Error("DYTEST rows missing");
+			const refs: readonly (readonly [string, string])[] = [
+				[target.selection.messageId, target.selection.raw.ref],
+				[sharing.selection.messageId, target.selection.raw.ref],
+				[neighbor.selection.messageId, neighbor.selection.raw.ref],
+			];
+			fixture.store.write((sql) => {
+				for (const [messageId, ref] of refs)
+					sql.run("UPDATE content_messages SET raw_ref=? WHERE id=?", [ref, messageId]);
+				stepCommittedBodyEviction(sql, target.selection);
+			});
+			const left = fixture.store.read((sql) =>
+				refs.map(
+					([messageId]) =>
+						sql.get<{ ref: string | null }>(
+							"SELECT raw_ref AS ref FROM content_messages WHERE id=?",
+							[messageId],
+						)?.ref,
+				),
+			);
+			expect(left).toEqual([null, null, neighbor.selection.raw.ref]);
+		});
+	});
+
 	it("rolls invalidation, FTS deletion, chunks and durable intent back with the caller's outer write", async () => {
 		await withFixture((fixture) => {
 			const data = fixture.store.write((sql) => seed(sql));
