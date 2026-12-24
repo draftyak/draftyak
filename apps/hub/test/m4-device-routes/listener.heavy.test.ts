@@ -14,12 +14,19 @@ import {
 } from "./standings.ts";
 
 requireLoopbackNetworkGuard();
-const [{ openNativeDeviceApi }, { DEVICE_ROUTE_ALLOWLIST }, { sessionFixture, nativeBinding }] =
-	await Promise.all([
-		import("../../src/index.ts"),
-		import("../../src/identity/device-routes/allowlist.ts"),
-		import("../lifecycle/session-helpers.ts"),
-	]);
+const [
+	{ CONFIRMATION_PRESETS },
+	{ openNativeDeviceApi },
+	{ DEVICE_ROUTE_ALLOWLIST },
+	{ sessionFixture, nativeBinding },
+	{ AuditPage, DevicePage },
+] = await Promise.all([
+	import("@draftyak/protocol/entities/device"),
+	import("../../src/index.ts"),
+	import("../../src/identity/device-routes/allowlist.ts"),
+	import("../lifecycle/session-helpers.ts"),
+	import("../../../web/src/desktop/desktop-records.ts"),
+]);
 
 const fixtures: SessionFixture[] = [];
 const contexts: NativeDeviceContext[] = [];
@@ -92,6 +99,8 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	reveal: Array(7).fill("403 PAIR_WINDOW_CLOSED"),
 	getOwnerSettings: forRead("200"),
 	putOwnerSettings: forDesktop("200"),
+	pageDevices: forDesktop("200"),
+	pageAudit: forDesktop("200"),
 	pageConversations: forRead("404 NOT_FOUND"),
 	pageMessages: forRead("404 NOT_FOUND"),
 	getMessageBody: forRead("404 NOT_FOUND"),
@@ -166,6 +175,53 @@ it("serves the owner's settings, accounts and scheduling state to its devices", 
 	const pause = http(port, "POST", "/device/v1/sync/pause", [], '{"paused":true}');
 	expect(await answer(port, mobile, pause)).toBe("200");
 	expect(await get("/device/v1/scheduling")).toEqual(state(true));
+});
+
+it("lists the owner's devices and the audit log in the form the desktop's screens read", async () => {
+	const { port, identities, ids } = await start();
+	const get = async (target: string): Promise<unknown> => {
+		const { status, body } = await reply(port, identities.desktop, http(port, "GET", target));
+		expect(status, target).toBe("200");
+		return JSON.parse(body);
+	};
+	const { epoch, devices, nextId } = DevicePage.parse(await get("/api/v1/devices"));
+	expect(nextId).toBeNull();
+	const standing = Object.fromEntries(
+		devices.map(({ id, capabilities, revoked, confirmedEpoch }) => [
+			id,
+			[capabilities, revoked, confirmedEpoch],
+		]),
+	);
+	expect(standing).toEqual({
+		[ids.desktop]: [CONFIRMATION_PRESETS.desktop, false, epoch],
+		[ids.mobile]: [CONFIRMATION_PRESETS.mobile, false, epoch],
+		[ids.cli]: [CONFIRMATION_PRESETS.cli, false, epoch],
+		[ids.revoked]: [[], true, epoch],
+		[ids.pending]: [[], false, null],
+		[ids.stale]: [[], false, epoch - 1],
+	});
+	const [first] = devices;
+	expect(DevicePage.parse(await get(`/api/v1/devices?afterId=${first?.id}`)).devices).toEqual(
+		devices.slice(1),
+	);
+	const { events } = AuditPage.parse(await get("/api/v1/audit"));
+	expect(events.some(({ refs }) => Object.values(refs).includes(ids.revoked))).toBe(true);
+	expect(AuditPage.parse(await get(`/api/v1/audit?beforeId=${events[0]?.id}`)).events[0]).toEqual(
+		events[1],
+	);
+	for (const target of [
+		"/api/v1/devices?",
+		"/api/v1/devices?afterId=x",
+		`/api/v1/devices?beforeId=${ID}`,
+		`/api/v1/audit?afterId=${ID}`,
+		`/api/v1/audit?beforeId=${ID}`,
+	])
+		expect(await answer(port, identities.desktop, http(port, "GET", target)), target).toBe(
+			"400 INVALID_REQUEST",
+		);
+	expect(await answer(port, identities.desktop, http(port, "POST", "/api/v1/devices"))).toBe(
+		"400 INVALID_REQUEST",
+	);
 });
 
 it("accepts nothing but the client certificate as a credential", async () => {
@@ -248,7 +304,6 @@ it("opens one loopback listener and no browser, MCP or issuer port beside it", a
 		"/.well-known/oauth-protected-resource",
 		"/oauth/token",
 		"/openapi.json",
-		"/api/v1/devices",
 		"/host/v1",
 	])
 		expect(await answer(port, identities.desktop, http(port, "GET", target)), target).toBe(
