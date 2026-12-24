@@ -1,4 +1,5 @@
 // @vitest-environment node
+import type { components } from "@draftyak/client";
 import {
 	DeviceStatus,
 	EventFrame,
@@ -11,7 +12,7 @@ import {
 	PublicKeySpki,
 } from "@draftyak/protocol/entities/device";
 import { SchedulingStatus } from "@draftyak/protocol/hub-runtime";
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import type * as z from "zod";
 import {
 	AuditPage,
@@ -37,6 +38,9 @@ import {
 	scheduling,
 	status,
 } from "./desktop-fixtures.ts";
+
+type Published = components["schemas"];
+type Fixed<Value> = { readonly [Key in keyof Value]: Fixed<Value[Key]> };
 
 function agree(local: z.ZodType, contract: z.ZodType, values: readonly unknown[]): void {
 	for (const value of values) {
@@ -133,6 +137,11 @@ describe("browser copies of the device API contracts", () => {
 		])
 			expect(DesktopReviewRequest.safeParse(refused).success).toBe(false);
 	});
+});
+
+it("types both lists as the hub's API description does", () => {
+	expectTypeOf<Fixed<DevicePage>>().toEqualTypeOf<Fixed<Published["draftyak.native.DevicePage"]>>();
+	expectTypeOf<Fixed<AuditPage>>().toEqualTypeOf<Fixed<Published["draftyak.native.AuditPage"]>>();
 });
 
 describe("device pages", () => {
