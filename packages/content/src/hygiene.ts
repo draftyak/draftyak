@@ -116,7 +116,10 @@ export function finishHygiene(
 					removals.uris += value.length;
 					return "";
 				}
-				let tail = value.match(/[),.;!?\]}]+$/)?.[0] ?? "";
+				// Walk once instead of repeatedly searching a long near-matching suffix.
+				let tailStart = value.length;
+				while (tailStart > 0 && "),.;!?]}".includes(value.charAt(tailStart - 1))) tailStart--;
+				let tail = value.slice(tailStart);
 				// The first trailing ] may close a bare IPv6 authority, rather than prose.
 				const authority = value.slice(0, value.length - tail.length + 1);
 				if (tail.startsWith("]") && /^https?:\/\/(?:[^/?#]*@)?\[[^\]@]+\]$/i.test(authority))
