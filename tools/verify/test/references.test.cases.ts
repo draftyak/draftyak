@@ -7148,6 +7148,17 @@ function boundOnce(text: string, ...names: string[]): boolean {
 	return names.every((name) => bindingsIn(text, name).length === 1);
 }
 
+// A statement's uses, each pinned with what stands around it: the one every branch has, and the
+// second one of the branches LATER_USES names it for.
+function laterUse(
+	once: (text: string, ...snippets: string[]) => boolean,
+): (text: string, use: string, first: string, second: string) => boolean {
+	return (text, use, first, second) => {
+		const uses = text.split(use).length - 1;
+		return uses === 1 ? once(text, first) : uses === 2 && once(text, first, second);
+	};
+}
+
 // The places a text binds a name (bindingsOf), scanned once for each text and name.
 const BINDINGS = new Map<string, Map<string, readonly Binding[]>>();
 function bindingsIn(text: string, name: string): readonly Binding[] {
@@ -7202,6 +7213,7 @@ function childReasons(
 		once(text, "execArgv: process.execArgv,", "[...node.execArgv, ...words].some(loads)") &&
 		text.split("node.execArgv").length === 2;
 	const noNodeVariable = (text: string): boolean => !/\bNODE_/.test(text);
+	const used = laterUse(once);
 	const beside = (name: string) => (text: string) =>
 		once(text, `const script = path.join(import.meta.dirname, "${name}");`) && noNodeVariable(text);
 	const record = (run: string) => (text: string) =>
@@ -7374,11 +7386,22 @@ function childReasons(
 		"tools/ci-checks/src/changes.test.ts": (text) =>
 			once(
 				text,
-				'const script = path.join(import.meta.dirname, "changes.ts");',
 				'const { classify, rustWorkspace } = await import(${JSON.stringify(new URL("./changes.ts", import.meta.url).href)});',
-				'const result = spawnSync(process.execPath, [path.join(import.meta.dirname, "changes.ts")], {',
 				// The code --import takes: it answers changes.ts's git calls in git's place.
 				'const bootstrap = `\nimport childProcess from "node:child_process";\nimport { syncBuiltinESMExports } from "node:module";\nchildProcess.spawnSync = (command, args) => {\n\tif (command !== "git") throw new Error("Unexpected external command");\n\tlet stdout = "", stderr = "", status = 0;\n\tif (args[0] === "rev-parse") stdout = ${JSON.stringify(cliRoot)} + "\\\\n";\n\telse if (args[0] === "ls-files") stdout = ${JSON.stringify(tracked.join("\\0"))};\n\telse if (args[0] === "diff") { status = 1; stderr = "Synthetic diff unavailable"; }\n\telse throw new Error("Unexpected git operation");\n\treturn { stdout, stderr, status, signal: null };\n};\nsyncBuiltinESMExports();\n`;',
+			) &&
+			// Later branches' cases run it in the repository they make too: m1's, and m3's below.
+			used(
+				text,
+				"spawnSync(process.execPath, [script], {",
+				'const script = path.join(import.meta.dirname, "changes.ts");\n\t\t\tconst result = spawnSync(process.execPath, [script], { env: { ...process.env, ...env } });',
+				'const script = path.join(import.meta.dirname, "changes.ts");\n\t\t\t\tconst result = spawnSync(process.execPath, [script], {\n\t\t\t\t\tcwd: repo.dir,',
+			) &&
+			used(
+				text,
+				'spawnSync(process.execPath, [path.join(import.meta.dirname, "changes.ts")], {',
+				'const result = spawnSync(process.execPath, [path.join(import.meta.dirname, "changes.ts")], {\n\t\tcwd: dir,',
+				'const result = spawnSync(process.execPath, [path.join(import.meta.dirname, "changes.ts")], {\n\t\t\t\t\tcwd: repo.dir,',
 			) &&
 			boundOnce(text, "bootstrap") &&
 			noNodeVariable(text),
@@ -7457,7 +7480,14 @@ function childReasons(
 				'const location = spawnSync(\n\t\t\t\t"git",\n\t\t\t\t[\n\t\t\t\t\t"--no-optional-locks",\n\t\t\t\t\t"-c",\n\t\t\t\t\t"gc.auto=0",\n\t\t\t\t\t"-c",\n\t\t\t\t\t"maintenance.auto=false",\n\t\t\t\t\t"-C",\n\t\t\t\t\tproject,\n\t\t\t\t\t"rev-parse",\n\t\t\t\t\t"--is-inside-work-tree",\n\t\t\t\t],',
 			) &&
 			text.split(/\n\t{2,}writeFileSync\(/).length === 5 &&
-			noNodeVariable(text),
+			// m1's heavy runs leave NODE_ENV out of the environment they hand on: this one filter may
+			// name it.
+			noNodeVariable(
+				text.replace(
+					"const inherited =\n\t\t/^(?:VITEST|TEST$|NODE_ENV$|DRAFTYAK_STRICT|FORCE_COLOR$|GITHUB_ACTIONS$|CI$|PATH$)/i;\n\tconst env = Object.fromEntries(\n\t\tObject.entries(process.env).filter(([name]) => !inherited.test(name)),\n\t);",
+					"",
+				),
+			),
 		"tools/verify/test/source-route.test.ts": (text) =>
 			once(
 				text,
@@ -7780,6 +7810,7 @@ function stubReasons(
 	const reserved = (text: string): boolean =>
 		/\bRESERVED_TESTS,?\s[^;]*\} from "(?:\.\.\/)+reserved-tests\.ts";/.test(text) &&
 		once(own("reserved-tests.ts"), 'export const RESERVED_TESTS = "DRAFTYAK_RESERVED_TESTS";');
+	const used = laterUse(once);
 	return {
 		"spikes/kit/test/provenance.test.ts": (text) =>
 			once(text, 'vi.stubEnv("GIT_LITERAL_PATHSPECS", "1");'),
@@ -7850,7 +7881,15 @@ function stubReasons(
 			digestOf(own("tools/verify/test/temp-repo.ts"), "export function machineGit(") ===
 				"8a900b0223dd59a6",
 		"tools/verify/tiers.test.ts": (text) =>
-			reserved(text) && once(text, "vi.stubEnv(RESERVED_TESTS, flag);", 'vi.stubEnv("CI", "");'),
+			reserved(text) &&
+			once(text, "vi.stubEnv(RESERVED_TESTS, flag);") &&
+			// m1's heavy settings are read with CI set to no word too.
+			used(
+				text,
+				'vi.stubEnv("CI", "");',
+				'vi.stubEnv("CI", "");\n\t\tconst { envDir, test } = config("test");',
+				'vi.stubEnv("CI", "");\n\t\tvi.stubEnv("DRAFTYAK_STRICT_SKIPS", strict);',
+			),
 		"tools/verify/verify.test.ts": (text) =>
 			reserved(text) &&
 			times(text, 'vi.stubEnv(RESERVED_TESTS, "yes");', 3) &&
@@ -9538,6 +9577,36 @@ describe("the reviewed table", () => {
 					"const loader = process.getBuiltinModule; // raw timer\nconst between = 1;\n",
 				],
 			],
+		],
+		[
+			"tools/ci-checks/src/changes.test.ts",
+			"another script in the repository a case makes",
+			[
+				[
+					'\t\t\t\tconst script = path.join(import.meta.dirname, "changes.ts");\n',
+					'\t\t\t\tconst script = path.join(repo.dir, "changes.ts");\n',
+				],
+			],
+		],
+		[
+			"tools/verify/tiers.test.ts",
+			"a variable of Node's handed to the heavy runs",
+			[
+				[
+					"\t\t\t\t\tPATH: withoutCargo,\n",
+					'\t\t\t\t\tPATH: withoutCargo,\n\t\t\t\t\tNODE_OPTIONS: "--import ./gen/x.mjs",\n',
+				],
+			],
+		],
+		[
+			"tools/verify/tiers.test.ts",
+			"the heavy runs' environment handed on whole",
+			[["filter(([name]) => !inherited.test(name))", 'filter(([name]) => name !== "")']],
+		],
+		[
+			"tools/verify/tiers.test.ts",
+			"a second CI stub that isn't the heavy settings'",
+			[['\t\tvi.stubEnv("DRAFTYAK_STRICT_SKIPS", strict);\n', ""]],
 		],
 		[
 			"spikes/s04-oauth-as/test/console.heavy.test.ts",
