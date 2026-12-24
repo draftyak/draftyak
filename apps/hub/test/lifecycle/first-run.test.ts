@@ -303,7 +303,7 @@ describe("a file that may have been a hub's", () => {
 		const fold = vi
 			.spyOn(HubStore.prototype, "checkpoint")
 			.mockImplementationOnce(failing("SQLITE_FULL"));
-		await refused("IDENTITY_UNAVAILABLE", "IDENTITY_UNAVAILABLE");
+		await refused(expect.stringMatching(/^Not enough disk space /), "IDENTITY_UNAVAILABLE");
 		await starts([]);
 		// The next starts found the identity and no log.
 		expect(fold).toHaveBeenCalledTimes(1);
