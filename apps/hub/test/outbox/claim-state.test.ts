@@ -357,6 +357,46 @@ describe.each(["now", "at"] as const)("claiming an approved send (%s)", (kind) =
 		expect(refusal(f, item.input)).toBe("STALE");
 	});
 
+	it("refuses an item that asks for less than today's rule for approvals", async () => {
+		const f = await setup(),
+			owner = native.owner(f.native),
+			other = newId(f.time.wall),
+			{ challenges } = restart(f, undefined, { requiredUsers: [owner] }),
+			item = await approve(f, kind, {}, challenges);
+		for (const stricter of [
+			{ requiredApprovals: 2 },
+			{ requiredUsers: [other] },
+			{ requiredUsers: [owner, other] },
+		]) {
+			const { verifier } = restart(f, undefined, stricter);
+			expect(refusal(f, item.input, verifier), JSON.stringify(stricter)).toBe("STALE");
+		}
+		const { verifier: weaker } = restart(f, undefined, { requiredApprovals: 1 });
+		expect(claim(f, item.input, weaker).item.state).toBe("SENDING");
+	});
+
+	it("takes no approval while the clock is behind the proposal, as no claim could follow", async () => {
+		const f = await setup();
+		let proposed: ReturnType<typeof proposal> | undefined;
+		const propose: typeof proposal = (...args) => {
+			proposed ??= proposal(...args);
+			return proposed;
+		};
+		await expect(
+			approve(f, kind, {}, undefined, (...args) => {
+				const early = propose(...args);
+				f.time.wall--;
+				return early;
+			}),
+		).rejects.toMatchObject({ code: "STALE" });
+		const { id } = propose(f);
+		expect(itemRow(f, id).state).toBe("PENDING_APPROVAL");
+		expect(approvalRows(f, id)).toEqual([]);
+		f.time.wall++;
+		const item = await approve(f, kind, {}, undefined, propose);
+		expect(claim(f, item.input).item).toMatchObject({ id, state: "SENDING" });
+	});
+
 	it("refuses an approval that is missing, settled or was added later", async () => {
 		const f = await setup(),
 			gone = await approve(f, kind),
@@ -430,6 +470,7 @@ describe.each(["now", "at"] as const)("claiming an approved send (%s)", (kind) =
 			"approvals from the future": {
 				sealedApprovals: { ...seal, targetVersion: item.input.version },
 			},
+			"a change after this moment": { updatedAt: f.time.wall + 1 },
 		})) {
 			resignItem(f, item.id, (payload) => {
 				Object.assign(payload, change);
@@ -477,6 +518,41 @@ describe.each(["now", "at"] as const)("claiming an approved send (%s)", (kind) =
 		);
 		resignApproval(f, item.approvals[0] as string, { ...head });
 		expect(refusal(f, item.input)).toBe("STALE");
+	});
+
+	it("refuses an approval whose newest log entry has another time, device or item", async () => {
+		const f = await setup(),
+			item = await approve(f, kind),
+			[approval] = approvalRows(f, item.id),
+			other = newId(f.time.wall);
+		if (!approval) throw new Error("DYTEST approval missing");
+		const id = String(approval.id),
+			entry = {
+				at: Number(approval.accepted_at),
+				action: "approval.accepted",
+				actor: { kind: "device" as const, id: String(approval.device_id) },
+				refs: { approval: id, outbox: item.id },
+			},
+			/** Adds a genuine entry to the log and makes it the approval's newest one. */
+			relog = (change: Partial<typeof entry>) => {
+				const head = f.native.store.write((tx) => {
+					f.native.audit.append(tx, { id: newId(f.time.wall), ...entry, ...change });
+					return tx.get<{ audit_seq: number; audit_mac: string }>(
+						"SELECT audit_seq,audit_head AS audit_mac FROM main.audit_meta",
+					);
+				});
+				resignApproval(f, id, { ...head });
+			};
+		for (const change of [
+			{ at: entry.at + 1 },
+			{ actor: { kind: "device" as const, id: other } },
+			{ refs: { approval: id, outbox: other } },
+		]) {
+			relog(change);
+			expect(refusal(f, item.input), Object.keys(change)[0]).toBe("STALE");
+		}
+		relog({});
+		expect(claim(f, item.input).item.state).toBe("SENDING");
 	});
 
 	it("refuses when the draft, its lock or its facts changed", async () => {

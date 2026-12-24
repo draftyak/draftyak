@@ -190,12 +190,15 @@ export function spendSealedApprovals(
 	state.sealed = sealed;
 	state.rows.consume(tx, sealed, at);
 }
-/** A refused claim must never become committable because its caller caught the error. */
+/**
+ * A refused claim must never become committable because its caller caught the error. Only the
+ * verifier of another hub can't undo this write, and it has changed nothing in it.
+ */
 function abortClaim(target: SendApprovalTarget, scope: SendTargetScope): void {
 	try {
 		abortNativeOutboxScope(target, scope);
 	} catch {
-		/* A foreign or closed scope has nothing left to commit. */
+		/* A closed scope has nothing left to commit, and a foreign one nothing of this verifier. */
 	}
 }
 export function isVerifiedSendApproval(value: unknown): value is VerifiedSendApproval {
