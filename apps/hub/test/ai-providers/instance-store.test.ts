@@ -901,6 +901,7 @@ describe("authenticity", () => {
 				for (const [use, work] of Object.entries({
 					get: () => read(f, owner, id),
 					find: () => f.store.read((db) => f.instances.find(db, id)),
+					forDrafting: () => f.store.read((db) => f.instances.forDrafting(db, owner, id)),
 					list: () => list(f, owner),
 					configure: () => configure(f, owner, id, local({ model: "x" }), 1),
 					enable: () => setState(f, owner, id, "enabled"),
@@ -1103,7 +1104,10 @@ describe("authenticity", () => {
 		}
 		f.store.read((db) => f.audit.verify(db));
 		putBack(newest);
-		expect(read(f, owner, id)).toMatchObject({ endpoint: moved.endpoint, credentialRef: key });
+		expect(f.store.read((db) => f.instances.forDrafting(db, owner, id))).toMatchObject({
+			endpoint: moved.endpoint,
+			credential: { reference: key },
+		});
 	});
 
 	it("refuses an older row while another connection changes the log under the read", async () => {
@@ -1125,6 +1129,7 @@ describe("authenticity", () => {
 		for (const [use, work] of Object.entries({
 			get: () => read(f, owner, id),
 			find: () => f.store.read((db) => f.instances.find(db, id)),
+			forDrafting: () => f.store.read((db) => f.instances.forDrafting(db, owner, id)),
 			list: () => list(f, owner),
 		})) {
 			// The entry has its own name back once the read has looked for it, so the log is whole.

@@ -10,7 +10,11 @@ import {
 	type CredentialKindRegistry,
 	findProfileCredentialKind,
 } from "../../credentials/registry.ts";
-import { type CredentialActor, CredentialVault } from "../../credentials/vault.ts";
+import {
+	type CredentialActor,
+	type CredentialBinding,
+	CredentialVault,
+} from "../../credentials/vault.ts";
 import { fields, integer, id as ulid } from "../../jobs/values.ts";
 import { type Clock, systemClock } from "../../kernel/clock.ts";
 import { newId } from "../../kernel/ids.ts";
@@ -26,6 +30,7 @@ import {
 import {
 	type AiInstanceConfiguration,
 	admitConfiguration,
+	aiInstanceDestination,
 	guard,
 	readConfiguration,
 	refuse,
@@ -67,6 +72,19 @@ export interface AiInstance extends AiInstanceIdentity, AiInstanceConfiguration 
 	readonly state: AiInstanceState;
 	readonly createdAt: number;
 }
+/** An enabled instance with a model, and the credential its requests use. */
+export interface DraftingAiInstance extends AiInstance {
+	readonly state: "enabled";
+	readonly model: string;
+	/**
+	 * Null for a server that its owner uses without a key: one on this computer, or one known by
+	 * name. The broker looks a name up and asks without a key only if it leads to this computer.
+	 */
+	readonly credential: {
+		readonly reference: string;
+		readonly binding: CredentialBinding;
+	} | null;
+}
 /**
  * Each read checks its rows and the audit log from the oldest row's last change on, so it takes
  * longer with every entry since then. Within one transaction an entry is checked once.
@@ -84,6 +102,11 @@ export interface AiInstanceReads {
  * entry that names ids only. After an error the caller must let its transaction fail.
  */
 export interface AiInstances extends AiInstanceReads {
+	/**
+	 * What a draft needs, or a refusal for an instance that can't draft now. Read it again right
+	 * before a request leaves: a new revision or credential means that the draft must not go on.
+	 */
+	forDrafting(db: SqlReader, ownerUserId: string, id: string): DraftingAiInstance;
 	/** A new instance is enabled and holds no credential. */
 	create(
 		tx: SqlTransaction,
@@ -170,6 +193,8 @@ const STATES: readonly unknown[] = ["enabled", "disabled", "removing"];
 const PLUGIN_ID = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 const PROFILE = /^[a-z0-9][a-z0-9-]*$/;
 const HUB: CredentialActor = Object.freeze({ kind: "hub", id: null });
+/** Where the broker may ask a server without a key; null is a name, whose place it looks up. */
+const UNKEYED: readonly unknown[] = ["local", null];
 // An oversized or mistyped value reads as null, which its MAC then refuses.
 const text = (column: string, bytes: number): string =>
 	`CASE WHEN typeof(${column})='text' AND length(CAST(${column} AS BLOB))<=${bytes} THEN ${column} END AS ${column}`;
@@ -346,13 +371,13 @@ function openRows({ store, audit, masterKey, credentialKinds }: AiInstancesOptio
 			});
 		},
 	});
-	return { sign, owned, instance, reads };
+	return { sign, owned, instance, credentialKind, reads };
 }
 
 export function createAiInstances(options: AiInstancesOptions): AiInstances {
 	const { store, audit, vault, profiles } = options;
 	const clock = options.clock ?? systemClock;
-	const { sign, owned, instance, reads } = openRows(options);
+	const { sign, owned, instance, credentialKind, reads } = openRows(options);
 	guard("AI_INSTANCE_UNAVAILABLE", () => {
 		if ([audit, vault, clock].some(types.isProxy)) refuse("AI_INSTANCE_UNAVAILABLE");
 		aiProfileDestination(profiles, null);
@@ -408,12 +433,57 @@ export function createAiInstances(options: AiInstancesOptions): AiInstances {
 			refuse("AI_INSTANCE_STALE");
 		return instance(tx, next);
 	}
+	/** Whether the vault holds a credential of any kind that a request could carry. */
+	const holdsCredential = (db: SqlReader, id: string): boolean =>
+		db.get(
+			"SELECT 1 FROM main.credentials WHERE owner_kind='provider' AND owner_id=? AND status IN('active','refreshing') LIMIT 1",
+			[id],
+		) !== undefined;
 	const purge = (tx: SqlTransaction, row: Row, actor: CredentialActor): void => {
 		purgeOwner.call(vault, tx, { ownerKind: "provider", ownerId: row.id }, actor);
 	};
 
 	return Object.freeze<AiInstances>({
 		...reads,
+		forDrafting: (db, ownerUserId, id) =>
+			guard("AI_INSTANCE_UNAVAILABLE", () => {
+				const found = reads.get(db, ownerUserId, id) ?? refuse("AI_INSTANCE_NOT_FOUND");
+				if (found.state !== "enabled") return refuse("AI_INSTANCE_DISABLED");
+				const { endpoint, format, model, settings, training, allowPlaintextLan, credentialRef } =
+					found;
+				// Under the rules of today, which may not be those of the day it was saved.
+				admitConfiguration(aiProfileDestination(profiles, found.profile), {
+					endpoint,
+					format,
+					model,
+					settings,
+					training,
+					allowPlaintextLan,
+				});
+				if (model === null) return refuse("AI_INSTANCE_MODEL_MISSING");
+				// Two keys, or one of another kind, don't mean that the server needs none.
+				if (
+					credentialRef === null &&
+					(!UNKEYED.includes(aiInstanceDestination(found)) || holdsCredential(db, found.id))
+				)
+					return refuse("AI_INSTANCE_CREDENTIAL_MISSING");
+				return Object.freeze({
+					...found,
+					state: "enabled",
+					model,
+					credential:
+						credentialRef === null
+							? null
+							: Object.freeze({
+									reference: credentialRef,
+									binding: Object.freeze({
+										ownerKind: "provider",
+										ownerId: found.id,
+										kind: credentialKind(found.profile),
+									}),
+								}),
+				});
+			}),
 		create: (tx, ownerUserId, input, actor = HUB) =>
 			guard("AI_INSTANCE_UNAVAILABLE", () => {
 				assertStoreTransaction(store, tx);
