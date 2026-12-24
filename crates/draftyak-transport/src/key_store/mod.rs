@@ -19,16 +19,20 @@ use crate::{
 
 #[cfg(test)]
 mod forget_tests;
+mod hub_rotation;
 #[cfg(all(test, feature = "native-store", not(feature = "mock-store")))]
 mod linux_environment;
 mod master_key;
+mod paired;
 #[cfg(feature = "native-store")]
 mod platform;
 mod profile_scope;
 #[cfg(any(test, feature = "mock-store"))]
 pub mod testing;
 
+pub use hub_rotation::{HubKeyRotation, RotationError};
 pub use master_key::{NativeHubMasterKey, NativeHubMasterKeyStore};
+pub use paired::{HubPairing, HubRecord, PairedHub, SigningError};
 pub use profile_scope::NativeProfileScope;
 
 const SERVICE: &str = "com.draftyak.transport.device.v1";
@@ -125,6 +129,8 @@ struct WireIdentity {
     transport_key: String,
     signing_key: String,
     hid: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pairing: Option<paired::WirePairing>,
 }
 impl Drop for WireIdentity {
     fn drop(&mut self) {
@@ -132,21 +138,36 @@ impl Drop for WireIdentity {
         self.signing_key.zeroize();
     }
 }
-fn decode(bytes: &[u8]) -> Result<StoredIdentity, StoreError> {
+fn encode(wire: &WireIdentity) -> Result<Zeroizing<Vec<u8>>, StoreError> {
+    let encoded = Zeroizing::new(
+        jcs::canonicalize(wire)
+            .map_err(|_| StoreError::InvalidInput)?
+            .into_bytes(),
+    );
+    if encoded.len() > MAX_RECORD_BYTES {
+        return Err(StoreError::InvalidInput);
+    }
+    Ok(encoded)
+}
+/// Version 1 holds an identity alone; version 2 adds the completed pairing.
+fn read_wire(bytes: &[u8]) -> Result<WireIdentity, StoreError> {
     if bytes.len() > MAX_RECORD_BYTES {
         return Err(StoreError::Corrupt);
     }
     let wire: WireIdentity =
         serde_json::from_value(jcs::parse_strict(bytes).map_err(|_| StoreError::Corrupt)?)
             .map_err(|_| StoreError::Corrupt)?;
-    let canonical = Zeroizing::new(
-        jcs::canonicalize(&wire)
-            .map_err(|_| StoreError::Corrupt)?
-            .into_bytes(),
-    );
-    if wire.v != 1 || canonical.as_slice() != bytes {
+    let known = match (wire.v, &wire.pairing) {
+        (1, None) => true,
+        (2, Some(pairing)) => pairing.valid(),
+        _ => false,
+    };
+    if !known || encode(&wire).map_err(|_| StoreError::Corrupt)?.as_slice() != bytes {
         return Err(StoreError::Corrupt);
     }
+    Ok(wire)
+}
+fn identity(wire: &WireIdentity) -> Result<StoredIdentity, StoreError> {
     let hid = codec::unhex::<32>(&wire.hid).ok_or(StoreError::Corrupt)?;
     let transport_key =
         Zeroizing::new(sign::base64url_decode(&wire.transport_key).ok_or(StoreError::Corrupt)?);
@@ -177,16 +198,9 @@ fn generated(hid: [u8; 32]) -> Result<Zeroizing<Vec<u8>>, StoreError> {
         transport_key: sign::base64url_encode(&transport_bytes),
         signing_key: sign::base64url_encode(&signing_bytes),
         hid: codec::hex(&hid),
+        pairing: None,
     };
-    let encoded = Zeroizing::new(
-        jcs::canonicalize(&wire)
-            .map_err(|_| StoreError::InvalidKey)?
-            .into_bytes(),
-    );
-    if encoded.len() > MAX_RECORD_BYTES {
-        return Err(StoreError::InvalidKey);
-    }
-    Ok(encoded)
+    encode(&wire).map_err(|_| StoreError::InvalidKey)
 }
 fn profile(value: &str) -> Result<(), StoreError> {
     if value.is_empty()
@@ -274,14 +288,29 @@ impl NativeStore {
         }
         Ok(bytes)
     }
+    fn wire(&self) -> Result<WireIdentity, StoreError> {
+        read_wire(&self.read()?.ok_or(StoreError::Missing)?)
+    }
     pub fn load_identity(&self) -> Result<StoredIdentity, StoreError> {
         let _guard = OPERATIONS.lock().map_err(|_| StoreError::Unavailable)?;
-        decode(&self.read()?.ok_or(StoreError::Missing)?)
+        identity(&self.wire()?)
     }
     fn require_missing(&self) -> Result<(), StoreError> {
-        if let Some(bytes) = self.read()? {
-            decode(&bytes)?;
-            return Err(StoreError::AlreadyExists);
+        match self.wire() {
+            Err(StoreError::Missing) => Ok(()),
+            Ok(wire) => {
+                identity(&wire)?;
+                Err(StoreError::AlreadyExists)
+            }
+            Err(error) => Err(error),
+        }
+    }
+    /// A record that does not read back is refused and left for recovery: without
+    /// compare-and-set, removing it could delete another writer's record.
+    fn write_verified(&self, bytes: &[u8]) -> Result<(), StoreError> {
+        self.record.write(bytes)?;
+        if self.read()?.is_none_or(|stored| stored.as_slice() != bytes) {
+            return Err(StoreError::WriteFailed);
         }
         Ok(())
     }
@@ -290,19 +319,11 @@ impl NativeStore {
         let _guard = OPERATIONS.lock().map_err(|_| StoreError::Unavailable)?;
         self.require_missing()?;
         let bytes = generated(hid)?;
-        let identity = decode(&bytes)?;
+        let created = identity(&read_wire(&bytes)?)?;
         // Refuse an entry observed during generation instead of overwriting it.
         self.require_missing()?;
-        self.record.write(&bytes)?;
-        // A record that does not read back is refused and left for recovery: without
-        // compare-and-set, removing it could delete another writer's record.
-        if self
-            .read()?
-            .is_none_or(|stored| stored.as_slice() != bytes.as_slice())
-        {
-            return Err(StoreError::WriteFailed);
-        }
-        Ok(identity)
+        self.write_verified(&bytes)?;
+        Ok(created)
     }
     /// Deletes only this profile's exact persisted identity record and verifies its absence.
     /// The native caller must authorize forgetting, retire the paired session,

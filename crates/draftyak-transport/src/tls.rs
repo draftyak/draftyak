@@ -154,6 +154,50 @@ impl ServerCertVerifier for PinnedServer {
     }
 }
 
+/// Why a connection to the paired hub could not be made. Nothing was sent to it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DialError {
+    InvalidInput,
+    InvalidKey,
+    /// Something answered, but not with the pinned hub's key.
+    WrongHub,
+    Unreachable,
+    TimedOut,
+}
+impl fmt::Display for DialError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::InvalidInput => "invalid hub address",
+            Self::InvalidKey => "invalid transport key",
+            Self::WrongHub => "address does not hold the pinned hub key",
+            Self::Unreachable => "hub not reachable",
+            Self::TimedOut => "hub connection deadline exceeded",
+        })
+    }
+}
+impl std::error::Error for DialError {}
+impl DialError {
+    fn handshake(error: &std::io::Error) -> Self {
+        match error
+            .get_ref()
+            .and_then(|source| source.downcast_ref::<rustls::Error>())
+        {
+            Some(rustls::Error::InvalidCertificate(_)) => Self::WrongHub,
+            _ => Self::Unreachable,
+        }
+    }
+}
+impl From<DialError> for Error {
+    fn from(error: DialError) -> Self {
+        match error {
+            DialError::InvalidInput => Self::InvalidInput,
+            DialError::InvalidKey => Self::InvalidKey,
+            DialError::WrongHub | DialError::Unreachable => Self::ConnectionFailed,
+            DialError::TimedOut => Self::TimedOut,
+        }
+    }
+}
+
 pub struct PinnedConnection {
     stream: TlsStream<TcpStream>,
     authority: String,
@@ -172,7 +216,7 @@ impl PinnedConnection {
         identity: &Identity,
         hub_pin: [u8; 32],
     ) -> Result<Self, Error> {
-        Self::connect_address(&address.to_string(), identity, hub_pin).await
+        Ok(Self::dial(&address.to_string(), identity, hub_pin).await?)
     }
 
     /// A native-decoded address only; the caller must have collected explicit pairing consent.
@@ -185,42 +229,44 @@ impl PinnedConnection {
             .native_addresses()
             .get(address_index)
             .ok_or(Error::InvalidInput)?;
-        Self::connect_address(address, identity, payload.hub_pin()).await
+        Ok(Self::dial(address, identity, payload.hub_pin()).await?)
     }
 
-    async fn connect_address(
+    pub(crate) async fn dial(
         address: &str,
         identity: &Identity,
         hub_pin: [u8; 32],
-    ) -> Result<Self, Error> {
+    ) -> Result<Self, DialError> {
         if !crate::payload::address(address) {
-            return Err(Error::InvalidInput);
+            return Err(DialError::InvalidInput);
         }
         let host = address
             .rsplit_once(':')
-            .ok_or(Error::InvalidInput)?
+            .ok_or(DialError::InvalidInput)?
             .0
             .trim_start_matches('[')
             .trim_end_matches(']');
-        let name = ServerName::try_from(host.to_owned()).map_err(|_| Error::InvalidInput)?;
-        let config = identity.client_config(hub_pin)?;
+        let name = ServerName::try_from(host.to_owned()).map_err(|_| DialError::InvalidInput)?;
+        let config = identity
+            .client_config(hub_pin)
+            .map_err(|_| DialError::InvalidKey)?;
         let connect = async {
             let tcp = TcpStream::connect(address)
                 .await
-                .map_err(|_| Error::ConnectionFailed)?;
-            tcp.set_nodelay(true).map_err(|_| Error::ConnectionFailed)?;
+                .map_err(|_| DialError::Unreachable)?;
+            tcp.set_nodelay(true).map_err(|_| DialError::Unreachable)?;
             let stream = tokio_rustls::TlsConnector::from(Arc::new(config))
                 .connect(name, tcp)
                 .await
-                .map_err(|_| Error::ConnectionFailed)?;
+                .map_err(|error| DialError::handshake(&error))?;
             Ok(Self {
                 stream,
-                authority: address.to_string(),
+                authority: address.to_owned(),
             })
         };
         tokio::time::timeout(IO_TIMEOUT, connect)
             .await
-            .map_err(|_| Error::TimedOut)?
+            .map_err(|_| DialError::TimedOut)?
     }
 
     /// Consumes this connection for a later native protocol layer, retaining its pin result.
@@ -262,15 +308,15 @@ impl PinnedConnection {
             .header("content-type", "application/json")
             .body(Full::new(Bytes::copy_from_slice(body)))
             .map_err(|_| Error::InvalidInput)?;
-        let mut driver = Driver(None);
+        let mut driver = Driver::idle();
         let result = tokio::time::timeout(IO_TIMEOUT, async {
             let (mut sender, connection) =
                 hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(self.stream))
                     .await
                     .map_err(|_| Error::ConnectionFailed)?;
-            driver.0 = Some(tokio::spawn(async move {
+            driver.run(async move {
                 let _ = connection.await;
-            }));
+            });
             let response = sender
                 .send_request(request)
                 .await
@@ -310,9 +356,23 @@ impl fmt::Debug for ResponseBody {
         f.write_str("ResponseBody([redacted])")
     }
 }
-struct Driver(Option<tokio::task::JoinHandle<()>>);
+/// The task that owns one HTTP connection's stream. It never outlives this value.
+pub(crate) struct Driver(Option<tokio::task::JoinHandle<()>>);
 impl Driver {
-    async fn close(&mut self) {
+    pub(crate) fn idle() -> Self {
+        Self(None)
+    }
+    pub(crate) fn run(&mut self, connection: impl Future<Output = ()> + Send + 'static) {
+        self.0 = Some(tokio::spawn(connection));
+    }
+    /// Completes when the connection has ended by itself.
+    pub(crate) async fn finished(&mut self) {
+        if let Some(task) = &mut self.0 {
+            let _ = task.await;
+        }
+        self.0 = None;
+    }
+    pub(crate) async fn close(&mut self) {
         if let Some(task) = self.0.take() {
             task.abort();
             let _ = task.await;

@@ -35,6 +35,7 @@ pub const MAX_FRAME_BYTES: usize = 65_536;
 pub const MAX_MESSAGE_BYTES: usize = 65_536;
 pub const MAX_WRITE_BUFFER_BYTES: usize = 66_560;
 pub const MAX_CONTROL_BYTES: usize = 125;
+const MAX_READ_SECONDS: u64 = 300;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Timeouts {
@@ -59,7 +60,7 @@ impl Timeouts {
     fn valid(self) -> bool {
         [
             (self.upgrade, 10),
-            (self.read, 300),
+            (self.read, MAX_READ_SECONDS),
             (self.write, 10),
             (self.close, 3),
         ]
@@ -109,6 +110,15 @@ impl fmt::Debug for WebSocketMessage {
             Self::Pong(_) => "Pong([redacted])",
         })
     }
+}
+
+/// What one bounded wait for the peer brought.
+#[derive(Debug, Eq, PartialEq)]
+pub enum Reception {
+    Message(WebSocketMessage),
+    /// The peer sent nothing in time. The connection stays open.
+    Quiet,
+    Closed,
 }
 
 type Socket = WebSocketStream<HandshakeStream>;
@@ -183,28 +193,44 @@ impl WebSocketConnection {
     /// One finite idle/read operation; a successful message does not end the connection lifetime.
     /// Cancellation, timeout or peer errors drop the owned stream and make this object terminal.
     pub async fn receive(&mut self) -> Result<Option<WebSocketMessage>, WebSocketError> {
+        match self.receive_within(self.timeouts.read).await? {
+            Reception::Message(message) => Ok(Some(message)),
+            Reception::Closed => Ok(None),
+            Reception::Quiet => {
+                self.stream = None;
+                Err(WebSocketError::TimedOut)
+            }
+        }
+    }
+
+    /// One read that waits up to `quiet`. Silence alone keeps the connection, so that its owner
+    /// can probe the peer first; cancellation and peer errors end it as in [`Self::receive`].
+    pub async fn receive_within(&mut self, quiet: Duration) -> Result<Reception, WebSocketError> {
+        if quiet.is_zero() || quiet > Duration::from_secs(MAX_READ_SECONDS) {
+            return Err(WebSocketError::InvalidInput);
+        }
         let mut socket = self.stream.take().ok_or(WebSocketError::Closed)?;
         let operation = async {
-            match socket.next().await.transpose().map_err(classify_error)? {
-                Some(Message::Text(text)) => Ok(Some(WebSocketMessage::Text(text.to_string()))),
-                Some(Message::Binary(bytes)) => Ok(Some(WebSocketMessage::Binary(bytes.to_vec()))),
+            let message = match socket.next().await.transpose().map_err(classify_error)? {
+                Some(Message::Text(text)) => WebSocketMessage::Text(text.to_string()),
+                Some(Message::Binary(bytes)) => WebSocketMessage::Binary(bytes.to_vec()),
                 Some(Message::Ping(bytes)) => {
                     socket.flush().await.map_err(classify_error)?;
-                    Ok(Some(WebSocketMessage::Ping(bytes.to_vec())))
+                    WebSocketMessage::Ping(bytes.to_vec())
                 }
-                Some(Message::Pong(bytes)) => Ok(Some(WebSocketMessage::Pong(bytes.to_vec()))),
+                Some(Message::Pong(bytes)) => WebSocketMessage::Pong(bytes.to_vec()),
                 Some(Message::Close(_)) | None => {
                     flush_close(&mut socket).await?;
-                    Ok(None)
+                    return Ok(Reception::Closed);
                 }
-                Some(Message::Frame(_)) => Err(WebSocketError::InvalidResponse),
-            }
+                Some(Message::Frame(_)) => return Err(WebSocketError::InvalidResponse),
+            };
+            Ok(Reception::Message(message))
         };
-        let result = tokio::time::timeout(self.timeouts.read, operation)
+        let result = tokio::time::timeout(quiet, operation)
             .await
-            .map_err(|_| WebSocketError::TimedOut)
-            .and_then(|result| result);
-        if matches!(&result, Ok(Some(_))) {
+            .unwrap_or(Ok(Reception::Quiet));
+        if matches!(&result, Ok(Reception::Message(_) | Reception::Quiet)) {
             self.stream = Some(socket);
         }
         result

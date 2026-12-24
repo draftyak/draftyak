@@ -59,6 +59,11 @@ impl Plan {
     pub fn pin(&self) -> [u8; 32] {
         self.pin
     }
+    /// The peer's own key as PKCS#8, for tests that sign what a real hub signs.
+    #[allow(dead_code)]
+    pub fn key_der(&self) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(KeyPair::from_pem(&self.key).unwrap().serialize_der())
+    }
     pub fn start(self, allowed: [u8; 32]) -> Peer {
         let mut command = Command::new(node_executable());
         command.env_clear();

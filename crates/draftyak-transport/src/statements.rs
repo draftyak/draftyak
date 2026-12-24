@@ -90,6 +90,20 @@ impl RetainedStatement {
             Self::PairConfirm(statement) => &statement.hub,
         }
     }
+    pub(crate) fn device(&self) -> &str {
+        match self {
+            Self::Send(statement) => &statement.device,
+            Self::Admin(statement) => &statement.device,
+            Self::PairConfirm(statement) => &statement.device,
+        }
+    }
+    pub(crate) fn epoch(&self) -> u64 {
+        match self {
+            Self::Send(statement) => statement.epoch,
+            Self::Admin(statement) => statement.epoch,
+            Self::PairConfirm(statement) => statement.epoch,
+        }
+    }
     fn valid(&self) -> bool {
         match self {
             Self::Send(statement) => statement.valid(),
