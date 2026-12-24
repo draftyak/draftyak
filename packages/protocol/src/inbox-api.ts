@@ -366,6 +366,7 @@ const sendRefusals = [
 	"DRAFT_LOCKED",
 	"FLAGS_CHANGED",
 	"MAIL_MISSING",
+	"MAIL_PROCESSING",
 	"ACCOUNT_READ_ONLY",
 	"ACCOUNT_INACTIVE",
 	"RECIPIENT_MISSING",
@@ -398,8 +399,10 @@ export const DraftSendResult: z.ZodType<DraftSendResult> = z
 				description:
 					"DRAFT_LOCKED: a send of this draft waits with another time, is approved or is on its " +
 					"way. FLAGS_CHANGED: a warning appeared that the owner hasn't seen; saving the draft " +
-					"again shows it. MAIL_MISSING: the answered message isn't stored. ACCOUNT_READ_ONLY and " +
-					"ACCOUNT_INACTIVE: the account may not send, or is paused or disconnected. " +
+					"again shows it. MAIL_MISSING: the answered message isn't stored. MAIL_PROCESSING: the " +
+					"hub hasn't read all stored mail yet, so a warning could be missing; the same request " +
+					"can succeed later. ACCOUNT_READ_ONLY and ACCOUNT_INACTIVE: the account may not send, " +
+					"or is paused or disconnected. " +
 					"RECIPIENT_MISSING: the email names nobody. BCC_UNSUPPORTED: Bcc can't be sent yet. " +
 					"ATTACHMENTS_UNAVAILABLE: a file's bytes aren't stored. CONTENT_UNSUPPORTED: the " +
 					"channel can't carry the text, the subject or an address as it is. " +
