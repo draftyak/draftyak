@@ -218,8 +218,13 @@ describe("one bounded held file reader", () => {
 		const change = (fd: unknown) => {
 			if (fd === tracked && !changed) {
 				changed = true;
-				fs.linkSync(file, alias);
-				fs.unlinkSync(alias);
+				// Only its ctime shows a finished link change, so repeat it until the clock ticks.
+				const { ctimeNs } = fs.lstatSync(file, { bigint: true });
+				for (let i = 0; i < 1000; i++) {
+					fs.linkSync(file, alias);
+					fs.unlinkSync(alias);
+					if (fs.lstatSync(file, { bigint: true }).ctimeNs !== ctimeNs) break;
+				}
 			}
 		};
 		vi.spyOn(fs, "openSync").mockImplementation((...args) => {
