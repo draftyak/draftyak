@@ -254,7 +254,10 @@ test("hostile proposal text stays text", async ({ page }) => {
 	await expect(proposals.nth(0).locator("dd", { hasText: "onerror" })).toHaveText(
 		`${HOSTILE} subject`,
 	);
-	await expect(proposals.nth(0).getByRole("listitem").first()).toContainText(`${HOSTILE} one`);
+	// A file's name spells out a mark that could disguise it.
+	await expect(proposals.nth(0).getByRole("listitem").first()).toContainText(
+		`${HOSTILE.replace("\u202E", "\\u{202E}")} one`,
+	);
 	await expect(proposals.nth(1)).toContainText(`${HOSTILE} channel`);
 	expect(await activeElements(page)).toEqual([]);
 	await expectNoApproval(page);
