@@ -1,10 +1,16 @@
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import type { Step, StepContext } from "../lib/registry.ts";
+import type { Step, StepContext, StepOutcome } from "../lib/registry.ts";
 
 const exe = process.platform === "win32" ? ".exe" : "";
 const appManifest = "apps/app/src-tauri/Cargo.toml";
+
+// What cargo test runs of the desktop app, by Cargo feature: its library and each file in tests/.
+// Every system takes its runs from here, and a test file that is missing here fails the step.
+const appTests: Readonly<Record<string, readonly string[]>> = {
+	"desktop-tests": ["--lib", "shell_acl", "window_security"],
+};
 
 function isFile(file: string): boolean {
 	try {
@@ -137,18 +143,68 @@ function appChecks(ctx: StepContext, cargo: string): Check[] {
 		};
 	};
 	const web = ["run", "build", "--filter=@draftyak/web"];
+	const linted = ctx.profile === "rust" ? ["desktop-tests", "desktop"] : [];
 	return [
 		{ where: "apps/web", shown: `turbo ${web.join(" ")}`, run: () => ctx.turbo(web) },
-		app("clippy", "desktop-tests", "--all-targets", "--", "-D", "warnings"),
-		app("clippy", "desktop", "--all-targets", "--", "-D", "warnings"),
-		app("test", "desktop-tests", "--lib", "--test", "shell_acl", "--test", "window_security"),
+		...linted.map((feature) => app("clippy", feature, "--all-targets", "--", "-D", "warnings")),
+		...Object.entries(appTests).map(([feature, targets]) =>
+			app(
+				"test",
+				feature,
+				...targets.flatMap((target) => (target === "--lib" ? [target] : ["--test", target])),
+			),
+		),
 		app("build", "desktop", "--bin", "draftyak-desktop"),
 	];
 }
 
+interface CargoPackage {
+	readonly manifest_path: string;
+	readonly targets: readonly {
+		readonly name: string;
+		readonly kind: readonly string[];
+		readonly src_path: string;
+		readonly test: boolean;
+		readonly "required-features"?: readonly string[];
+	}[];
+}
+
+// The files Cargo takes for integration tests: tests/*.rs and tests/*/main.rs.
+function testFiles(dir: string): string[] {
+	const tests = path.join(dir, "tests");
+	if (!statSync(tests, { throwIfNoEntry: false })?.isDirectory()) return [];
+	return readdirSync(tests, { withFileTypes: true })
+		.map((entry) => path.join(tests, entry.name, entry.isDirectory() ? "main.rs" : ""))
+		.filter((file) => file.endsWith(".rs") && isFile(file));
+}
+
+// cargo test says nothing about a test it leaves out: one whose features are off, one with
+// `test = false`, or a file that no target names. The app's tests are the ones in appTests.
+function untestedFiles(root: string, packages: readonly CargoPackage[]): string[] {
+	const listed = new Set(Object.values(appTests).flat());
+	return packages.flatMap(({ manifest_path, targets }) => {
+		const isApp = real(manifest_path) === real(path.join(root, appManifest));
+		const tests = targets.filter(({ kind }) => kind.includes("test"));
+		const tested = tests
+			.filter((target) =>
+				isApp
+					? listed.has(target.name)
+					: target.test && (target["required-features"] ?? []).length === 0,
+			)
+			.map(({ src_path }) => real(src_path));
+		const files = [
+			...tests.map(({ src_path }) => src_path),
+			...testFiles(path.dirname(manifest_path)),
+		];
+		return [...new Set(files.map(real))]
+			.filter((file) => !tested.includes(file))
+			.map((file) => path.relative(real(root), file).replaceAll("\\", "/"));
+	});
+}
+
 // crates/ is one Cargo workspace. A Cargo.toml under it that is neither the root nor a member's is
-// something no command here builds or tests.
-async function outsideWorkspace(
+// something no command here builds or tests, and so is a member's test file that cargo leaves out.
+async function untestedCode(
 	ctx: StepContext,
 	cargo: string,
 	manifests: readonly string[],
@@ -162,7 +218,7 @@ async function outsideWorkspace(
 	}
 	const metadata = JSON.parse(stdout) as {
 		readonly workspace_root: string;
-		readonly packages: readonly { readonly manifest_path: string }[];
+		readonly packages: readonly CargoPackage[];
 	};
 	if (real(metadata.workspace_root) !== real(cwd)) {
 		return `crates/Cargo.toml belongs to the workspace at ${metadata.workspace_root}; it must be the root`;
@@ -171,19 +227,39 @@ async function outsideWorkspace(
 		[path.join(cwd, "Cargo.toml"), ...metadata.packages.map((pkg) => pkg.manifest_path)].map(real),
 	);
 	const strays = manifests.filter((manifest) => !known.has(real(path.join(ctx.root, manifest))));
-	return strays.length === 0
+	if (strays.length > 0) {
+		return `not members of the crates/ workspace, so nothing builds or tests them: ${strays.join(", ")}`;
+	}
+	const untested = untestedFiles(ctx.root, metadata.packages);
+	return untested.length === 0
 		? undefined
-		: `not members of the crates/ workspace, so nothing builds or tests them: ${strays.join(", ")}`;
+		: `no check runs these test files: ${untested.join(", ")}; the desktop app's belong in appTests in tools/verify/steps/rust.ts`;
 }
 
-// pnpm verify skips it without cargo; verify:m1 and CI's rust profile need cargo, and the rust
-// profile, which only CI runs, also needs cargo-deny.
+async function runChecks(checks: readonly Check[]): Promise<StepOutcome> {
+	for (const { where, shown, run } of checks) {
+		console.log(`rust: ${where}: ${shown}`);
+		const code = await run();
+		if (code !== 0) {
+			return { status: "failed", reason: `${shown} failed in ${where} (exit code ${code})` };
+		}
+	}
+	return { status: "passed" };
+}
+
+// pnpm verify skips it without cargo; verify:m1 and CI's own two profiles need cargo. The rust
+// profile runs everything, on Linux, and also needs cargo-deny. The desktop-app profile runs what
+// depends on the system, on macOS and Windows: every crate's tests but draftyak-protocol's, and
+// the app with its features on.
 export const step: Step = {
 	name: "rust",
 	order: 35,
-	profiles: ["default", "m1", "rust"],
+	profiles: ["default", "m1", "rust", "desktop-app"],
 	async run(ctx) {
-		const manifests = crateManifests(ctx.root);
+		const app = hasApp(ctx.root);
+		const native = ctx.profile === "desktop-app";
+		if (native && !app) return { status: "failed", reason: `no ${appManifest}` };
+		const manifests = [...crateManifests(ctx.root), ...(app ? [appManifest] : [])];
 		if (manifests.length === 0) {
 			console.log("rust: no Cargo workspaces under crates/");
 			return { status: "passed" };
@@ -196,7 +272,7 @@ export const step: Step = {
 		if (cargo === undefined) {
 			const reason =
 				"cargo not found on PATH: install Rust with rustup (rust-toolchain.toml pins it)";
-			return ["m1", "rust"].includes(ctx.profile)
+			return ["m1", "rust", "desktop-app"].includes(ctx.profile)
 				? { status: "failed", reason }
 				: { status: "skipped", reason };
 		}
@@ -206,16 +282,21 @@ export const step: Step = {
 			const reason = "cargo-deny not found: the rust profile needs DRAFTYAK_CARGO_DENY or PATH";
 			return { status: "failed", reason };
 		}
-		const app = hasApp(ctx.root);
-		const members = app ? [...manifests, appManifest] : manifests;
-		const stray = await outsideWorkspace(ctx, cargo, members);
-		if (stray !== undefined) return { status: "failed", reason: stray };
+		const untested = await untestedCode(ctx, cargo, manifests);
+		if (untested !== undefined) return { status: "failed", reason: untested };
 		const cwd = path.join(ctx.root, "crates");
 		const crates = (...args: string[]): Check => ({
 			where: "crates",
 			shown: `cargo ${args.join(" ")}`,
 			run: () => ctx.run(cargo, args, { cwd }),
 		});
+		if (native) {
+			return runChecks([
+				crates("fetch", "--locked"),
+				crates("test", "--workspace", "--exclude", "draftyak-protocol", "--locked", "--offline"),
+				...appChecks(ctx, cargo),
+			]);
+		}
 		const checks = [crates("fmt", "--all", "--check")];
 		if (deny.file === undefined) {
 			console.log(
@@ -233,13 +314,6 @@ export const step: Step = {
 		);
 		// Only CI's profile builds the shell: on Linux it needs the system's WebKitGTK libraries.
 		if (app && ctx.profile === "rust") checks.push(...appChecks(ctx, cargo));
-		for (const { where, shown, run } of checks) {
-			console.log(`rust: ${where}: ${shown}`);
-			const code = await run();
-			if (code !== 0) {
-				return { status: "failed", reason: `${shown} failed in ${where} (exit code ${code})` };
-			}
-		}
-		return { status: "passed" };
+		return runChecks(checks);
 	},
 };
