@@ -482,6 +482,25 @@ describe("saving a draft", () => {
 			),
 		).toEqual({ kind: "drafts.changed", data_class: "slack.content" });
 	});
+	it("knows no draft of an account that was removed", () => {
+		const accountId = api.chatAccount();
+		const current = api.box.create(chatContent(), { accountId, conversationId: newId() });
+		const { account, accounts, database } = api.box;
+		database.write((scope) => {
+			const record = accounts.get(scope, account.userId, accountId);
+			if (!record) throw new Error("DYTEST account missing");
+			const leaving = accounts.replace(
+				scope,
+				{ ...record.account, status: "disconnecting" },
+				record.generation,
+			);
+			accounts.retire(scope, account.userId, accountId, leaving.generation);
+		});
+		expect(unchanged(() => api.get(at(current)))).toMatchObject(NOT_FOUND);
+		expect(
+			unchanged(() => api.save(current.draft.id, 1, chatContent("DYTEST later"))),
+		).toMatchObject(NOT_FOUND);
+	});
 });
 
 describe("a mailbox that changes under a draft", () => {
@@ -522,6 +541,25 @@ describe("a mailbox that changes under a draft", () => {
 		// Fewer flags than the owner has seen are no reason for a new revision.
 		expect(saved(unchanged(() => api.save(draft.id, 2, content)))).toEqual(now);
 		expect((await api.approve(api.propose(now).id)).state).toBe("APPROVED");
+	});
+	it("keeps a warning through an edit after the other message was only read", async () => {
+		const other = await api.box.receive({ body: "Your order 6600331313" });
+		const { draft } = api.box.create(emailContent());
+		const chat = api.box.create(chatContent(), {
+			accountId: api.chatAccount(),
+			conversationId: newId(),
+		}).draft;
+		saved(api.save(draft.id, 1, mail("DYTEST order 6600331313")));
+		saved(api.save(chat.id, 1, chatContent("DYTEST order 6600331313")));
+		api.box.relabel(other);
+		const now = saved(api.save(draft.id, 2, mail("DYTEST about 6600331313")));
+		expect(codes(now.revision.flags)).toEqual(["CROSS_THREAD_DATA", "NEW_RECIPIENT"]);
+		const { id } = api.propose(now);
+		expect(api.stored(id).flags).toEqual(now.revision.flags);
+		expect((await api.approve(id)).state).toBe("APPROVED");
+		const chatNow = saved(api.save(chat.id, 2, chatContent("DYTEST about 6600331313")));
+		expect(codes(chatNow.revision.flags)).toEqual(["CROSS_THREAD_DATA"]);
+		api.box.remove(other);
 	});
 });
 

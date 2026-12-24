@@ -36,7 +36,7 @@ export interface DraftFlagChange {
 	readonly suspectedInstructions?: boolean;
 }
 
-// More candidates than this count as a match, so a search stays short and never misses one.
+// More candidates than this count as a match, so a search stays short.
 const SEARCH_TOKENS = 64;
 const SEARCH_ROWS = 32;
 // An agent's or a lookup's part in a draft isn't stored, so nothing can compute these flags again.
@@ -61,7 +61,8 @@ interface Corpus {
 	readonly text: string;
 	readonly body: string;
 }
-// Received messages, each with the cleaned body that the drafting model was shown.
+// Received messages, each with the cleaned body that the drafting model was shown. Nothing else of
+// them is searched: not the sender or the subject, nor a body's text after 40,000 characters.
 const CORPORA: readonly Corpus[] = [
 	{
 		table: "content_parsed_messages",
@@ -116,6 +117,32 @@ function holdsToken(current: NativeRevision, content: DraftContent, row: Candida
 	}
 }
 
+const hasTable = (tx: SqlTransaction, name: string): boolean =>
+	tx.get("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name=?", [name]) !== undefined;
+
+/**
+ * A mail that changed, even if it was only marked as read, can't be searched until it is parsed
+ * again. While any mail waits for that, the saved warning stays as long as the text holds one of the
+ * saved addresses or numbers.
+ */
+function keepsCrossThreadFlag(
+	tx: SqlTransaction,
+	{ draft, revision }: NativeRevision,
+	tokens: readonly string[],
+): boolean {
+	if (!revision.flags.some(({ code }) => code === "CROSS_THREAD_DATA")) return false;
+	const saved = crossThreadTokens(revision.content.body);
+	return (
+		tokens.some((token) => saved.has(token)) &&
+		hasTable(tx, "content_messages") &&
+		tx.get(
+			`SELECT 1 FROM main.content_messages AS m WHERE m.conversation_id IS NOT ?
+ AND NOT EXISTS (SELECT 1 FROM main.content_parsed_messages AS p WHERE p.message_id=m.id) LIMIT 1`,
+			[draft.conversationId],
+		) !== undefined
+	);
+}
+
 /**
  * Addresses and long numbers that another stored conversation holds too. Received links are stored
  * as hosts only, so links aren't compared; EXTERNAL_LINK asks for the same acknowledgement.
@@ -130,8 +157,7 @@ function crossThreadFlags(
 	const wide = tokens.length > SEARCH_TOKENS;
 	const matched = CORPORA.some(({ table, from, id, conversationId, text, body }) => {
 		// A hub without the table has stored no such message.
-		if (!tx.get("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name=?", [table]))
-			return false;
+		if (!hasTable(tx, table)) return false;
 		const holds = wide ? "1" : tokens.map(() => `instr(${text},?)>0`).join(" OR ");
 		const rows = tx.all<Candidate>(
 			`SELECT ${id} AS id,${conversationId} AS conversationId,json_extract(${body},'$.body') AS body
@@ -143,7 +169,9 @@ function crossThreadFlags(
 			rows.some((row) => holdsToken(current, content, row))
 		);
 	});
-	return matched ? [{ code: "CROSS_THREAD_DATA", severity: "ack" }] : [];
+	return matched || keepsCrossThreadFlag(tx, current, tokens)
+		? [{ code: "CROSS_THREAD_DATA", severity: "ack" }]
+		: [];
 }
 
 type EmailContent = Extract<DraftContent, { channel: "email" }>;
@@ -222,7 +250,9 @@ export function addsDraftFlags(saved: readonly Flag[], fresh: readonly Flag[]): 
  * The complete flags of a draft, from what the hub has stored. `current` is the authenticated
  * revision read in this same transaction. Without a change this is a send check: it gets the saved
  * list back, unless the mailbox has since given the text a flag that the owner hasn't seen. A flag
- * that can't be computed throws.
+ * that can't be computed throws, except CROSS_THREAD_DATA for text that is new in the draft: a mail
+ * of another conversation isn't searched before it is parsed, so a first save can miss the flag and
+ * a later check adds it.
  */
 export function computeDraftFlags(
 	tx: SqlTransaction,
