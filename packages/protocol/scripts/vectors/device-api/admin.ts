@@ -5,6 +5,7 @@ import { SigningKey } from "../../../src/statements.ts";
 import type { VectorFile } from "../../vectors.ts";
 import { SNAPSHOT_IAT, SNAPSHOT_IDS } from "../snapshot.ts";
 import { statementBase } from "../statements/shared.ts";
+import { type AiSubjectName, aiSubject, aiSubjectFor } from "./ai-credential.ts";
 import { type ApiCase, agentSessionFixture, encoded, pairFixture, publicKey } from "./cases.ts";
 import { adminKinds, presets } from "./catalogue.ts";
 
@@ -21,6 +22,8 @@ export const reviewKinds: readonly string[] = [
 	"account.mode-full",
 	"security.device-capabilities",
 	"data.backup",
+	"ai.credential-connect",
+	"ai.credential-disconnect",
 ];
 export const refusedKinds: readonly string[] = adminKinds.filter(
 	(kind) => !reviewKinds.includes(kind),
@@ -79,8 +82,10 @@ export type SubjectName =
 	| "device"
 	| "backup"
 	| "plugin-install"
-	| "plugin-upgrade";
+	| "plugin-upgrade"
+	| AiSubjectName;
 export function adminSubject(name: SubjectName): ObjectValue {
+	if (name === "ai-connect" || name === "ai-disconnect") return aiSubject(name);
 	switch (name) {
 		case "connect-email":
 			return {
@@ -166,7 +171,7 @@ export function adminSubject(name: SubjectName): ObjectValue {
 			return { scope: "backup" };
 	}
 }
-const subjectFor = (kind: string): SubjectName =>
+export const subjectFor = (kind: string): SubjectName =>
 	kind === "plugin.install"
 		? "plugin-install"
 		: kind === "plugin.upgrade"
@@ -177,7 +182,7 @@ const subjectFor = (kind: string): SubjectName =>
 					? "email"
 					: kind === "security.device-capabilities"
 						? "device"
-						: "backup";
+						: (aiSubjectFor(kind) ?? "backup");
 const decode = (text: unknown): ObjectValue =>
 	JSON.parse(Buffer.from(text as string, "base64url").toString("utf8"));
 
@@ -431,6 +436,8 @@ export function adminCases(): ApiCase[] {
 		["backup", backup],
 		["plugin-install", adminSubject("plugin-install")],
 		["plugin-upgrade", adminSubject("plugin-upgrade")],
+		["ai-connect", adminSubject("ai-connect")],
+		["ai-disconnect", adminSubject("ai-disconnect")],
 	];
 	const namedSchema: Record<SubjectName, string> = {
 		"connect-email": "AdminAccountConnectSubject",
@@ -441,6 +448,8 @@ export function adminCases(): ApiCase[] {
 		backup: "AdminDataBackupSubject",
 		"plugin-install": "AdminPluginInstallSubject",
 		"plugin-upgrade": "AdminPluginUpgradeSubject",
+		"ai-connect": "AdminAiConnectSubject",
+		"ai-disconnect": "AdminAiDisconnectSubject",
 	};
 	const kindOf: Record<SubjectName, string> = {
 		"connect-email": "account.connect",
@@ -451,6 +460,8 @@ export function adminCases(): ApiCase[] {
 		backup: "data.backup",
 		"plugin-install": "plugin.install",
 		"plugin-upgrade": "plugin.upgrade",
+		"ai-connect": "ai.credential-connect",
+		"ai-disconnect": "ai.credential-disconnect",
 	};
 	// A refused subject fails as its named schema and as the record of a challenge whose review and
 	// statement both carry its own digest, so only the subject rule refuses it.
