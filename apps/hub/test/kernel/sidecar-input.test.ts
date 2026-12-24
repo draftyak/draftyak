@@ -6,6 +6,7 @@ import { inspect } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import { MasterKey } from "../../src/kernel/master-key.ts";
 import {
+	eraseRestoreMaterial,
 	type InitialMaterial,
 	receiveSidecarInput,
 	SIDECAR_INPUT_BOUNDS,
@@ -1479,6 +1480,139 @@ describe("sidecar input ownership and erasure", () => {
 		expect(failing).toBe(false);
 		expect(source.destroyed).toBe(true);
 		expect(input.state).toBe("closed");
+	});
+});
+
+describe("sidecar input that starts from a backup file", () => {
+	const FILE = "/home/DYTEST/Sicherung äöü.dyk";
+	const PIN = "27182818";
+	/** The receiver's buffers in order: header, arena, key, secret, code, PIN, path and key copy. */
+	const RESTORE_SIZES = [4, MIB, 32, 16, 20, PIN.length, Buffer.byteLength(FILE), 32];
+	interface Restore extends Synthetic {
+		readonly code: Buffer;
+		readonly payload: string;
+	}
+	function restoring(): Restore {
+		const values = synthetic();
+		const code = randomBytes(20);
+		const file = Buffer.from(FILE, "utf8").toString("hex");
+		const more = `"recoveryCode":"${code.toString("hex")}","pin":"${PIN}","backupFile":"${file}"`;
+		return { ...values, code, payload: `${values.keyFirst.slice(0, -1)},${more}}` };
+	}
+	const erased = (buffers: readonly Buffer[]): boolean[] => buffers.map(zero);
+
+	it("hands over all of it at once, and only the caller erases what it took", async () => {
+		const values = restoring();
+		let material: InitialMaterial | undefined;
+		const observation = await observeAllocations(async () => {
+			const { input, feed, fed } = open();
+			await feed(frame(values.payload));
+			await input.initialReady;
+			material = input.takeInitial();
+			await feed(frame(SHUTDOWN));
+			await input.closed;
+			expect(fed.every(zero)).toBe(true);
+		});
+		expectMaterial(material, values);
+		const restore = material?.restore ?? expect.unreachable();
+		expect(restore.recoveryCode.equals(values.code)).toBe(true);
+		expect(restore.pin.toString("latin1") === PIN).toBe(true);
+		expect(restore.backupFile.toString("utf8")).toBe(FILE);
+		expect(observation.owned.map((owned) => owned.length)).toEqual(RESTORE_SIZES);
+		expect(observation.others).toBe(0);
+		expect(erased(observation.owned)).toEqual([true, true, true, ...Array(5).fill(false)]);
+		eraseRestoreMaterial(restore);
+		release(material);
+		expect(erased(observation.owned)).toEqual(Array(8).fill(true));
+	});
+
+	it.each<[string, (h: Harness, values: Restore) => unknown, SidecarStop]>([
+		["a shutdown before the take", (h) => h.feed(frame(SHUTDOWN)), stop("shutdown")],
+		[
+			"the same frame again",
+			(h, values) => h.feed(frame(values.payload)),
+			stop("fault", SIDECAR_INPUT_ORDER),
+		],
+		[
+			"bytes after the frame",
+			async (h) => {
+				await h.feed(Buffer.from([0, 0]));
+				h.source.push(null);
+			},
+			stop("fault", SIDECAR_INPUT_TRUNCATED),
+		],
+		["the end of the input", (h) => h.source.push(null), stop("eof")],
+		[
+			"a stream error",
+			(h) => h.source.destroy(new Error("synthetic")),
+			stop("fault", SIDECAR_INPUT_IO),
+		],
+		["disposal", (h) => h.input.dispose(), stop("disposed")],
+	])("erases all of it after %s", async (_label, end, expected) => {
+		const values = restoring();
+		let fed: Buffer[] = [];
+		const observation = await observeAllocations(async () => {
+			const harness = open();
+			fed = harness.fed;
+			await harness.feed(frame(values.payload));
+			expect(harness.input.state).toBe("initial-available");
+			await end(harness, values);
+			await expect(harness.input.terminal).resolves.toEqual(expected);
+			await harness.input.closed.catch(() => undefined);
+			expect(() => harness.input.takeInitial()).toThrow(SidecarInputError);
+		});
+		expect(observation.owned.map((owned) => owned.length)).toEqual(RESTORE_SIZES);
+		expect(erased(observation.owned)).toEqual(Array(8).fill(true));
+		expect(fed.every(zero)).toBe(true);
+	});
+
+	it.each([
+		["a wrong PIN", (payload: string) => payload.replace(PIN, "2718281x")],
+		["a missing path", (payload: string) => `${payload.slice(0, payload.indexOf(',"backupF'))}}`],
+		["an extra field", (payload: string) => `${payload.slice(0, -1)},"extra":"x"}`],
+		["a byte after the object", (payload: string) => `${payload}x`],
+	])("erases a frame it refuses for %s", async (_label, change) => {
+		let fed: Buffer[] = [];
+		const observation = await observeAllocations(async () => {
+			const harness = open();
+			fed = harness.fed;
+			await harness.feed(frame(change(restoring().payload)));
+			await expect(harness.input.terminal).resolves.toEqual(stop("fault", SIDECAR_INPUT_FORMAT));
+			await harness.input.closed;
+		});
+		expect(observation.owned.map((owned) => owned.length)).toEqual([4, MIB]);
+		expect(erased(observation.owned)).toEqual([true, true]);
+		expect(fed.every(zero)).toBe(true);
+	});
+
+	it.each([4, 5, 6, 7])("erases the decoded bytes when allocation %i fails", async (failing) => {
+		const observation = await observeAllocations(
+			async () => {
+				const { input, feed } = open();
+				await feed(frame(restoring().payload));
+				await expect(input.terminal).resolves.toEqual(stop("fault", SIDECAR_INPUT_IO));
+				await input.closed;
+			},
+			(_size, index) => index === failing,
+		);
+		expect(observation.owned.map((owned) => owned.length)).toEqual(RESTORE_SIZES.slice(0, failing));
+		expect(erased(observation.owned)).toEqual(Array(failing).fill(true));
+	});
+
+	it("redacts what it hands over", async () => {
+		const { input, feed } = open();
+		await feed(frame(restoring().payload));
+		const material = input.takeInitial();
+		const restore = material.restore ?? expect.unreachable();
+		expect(Object.keys(material)).toEqual(["masterKey", "bootstrapSecret", "restore"]);
+		expect(Object.isFrozen(restore)).toBe(true);
+		for (const value of [material, restore]) {
+			expect(inspect(value) === "[REDACTED]").toBe(true);
+			expect(JSON.stringify({ value }) === '{"value":"[REDACTED]"}').toBe(true);
+		}
+		await input.dispose();
+		eraseRestoreMaterial(restore);
+		release(material);
 	});
 });
 

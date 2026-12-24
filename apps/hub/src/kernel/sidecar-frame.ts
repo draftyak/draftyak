@@ -1,13 +1,26 @@
 // The sidecar stdin payload grammar: one flat ASCII JSON object of an accepted shape, with
-// ordinary JSON whitespace and either initial key order. Payload bytes are only compared and
+// ordinary JSON whitespace and any initial key order. Payload bytes are only compared and
 // decoded as numbers.
 
+/** The three further fields of an initial frame that starts the hub from a backup file. */
+export interface RestoreFields {
+	/** Offset of the 40 lower-hex recovery code digits. */
+	readonly recoveryCodeAt: number;
+	/** Offset of the new PIN, 6 to 64 decimal digits. */
+	readonly pinAt: number;
+	readonly pinLength: number;
+	/** Offset of the backup file's path: its 1 to 4,096 UTF-8 bytes in lower hex. */
+	readonly backupFileAt: number;
+	readonly backupFileLength: number;
+}
 export interface InitialFrame {
 	readonly kind: "initial";
 	/** Offset of the 64 lower-hex master key digits. */
 	readonly masterKeyAt: number;
 	/** Offset of the 32 lower-hex bootstrap secret digits. */
 	readonly bootstrapSecretAt: number;
+	/** Only in the second form: all three fields or none. */
+	readonly restore?: RestoreFields;
 }
 export interface ControlFrame {
 	readonly kind: "resumed" | "shutdown";
@@ -24,11 +37,19 @@ const MASTER_KEY = 1;
 const BOOTSTRAP_SECRET = 2;
 const POWER = 4;
 const SHUTDOWN = 8;
+const RECOVERY_CODE = 16;
+const PIN = 32;
+const BACKUP_FILE = 64;
+const START = MASTER_KEY | BOOTSTRAP_SECRET;
+const START_FROM_BACKUP = START | RECOVERY_CODE | PIN | BACKUP_FILE;
 const FIELDS: readonly (readonly [name: string, field: number])[] = [
 	['"masterKey"', MASTER_KEY],
 	['"bootstrapSecret"', BOOTSTRAP_SECRET],
 	['"power"', POWER],
 	['"shutdown"', SHUTDOWN],
+	['"recoveryCode"', RECOVERY_CODE],
+	['"pin"', PIN],
+	['"backupFile"', BACKUP_FILE],
 ];
 const RESUMED_FRAME: ControlFrame = Object.freeze({ kind: "resumed" });
 const SHUTDOWN_FRAME: ControlFrame = Object.freeze({ kind: "shutdown" });
@@ -36,8 +57,11 @@ const SHUTDOWN_FRAME: ControlFrame = Object.freeze({ kind: "shutdown" });
 const isSpace = (byte: number | undefined): boolean =>
 	byte === 0x20 || byte === 0x09 || byte === 0x0a || byte === 0x0d;
 
+const isDigit = (byte: number | undefined): boolean =>
+	byte !== undefined && byte >= 0x30 && byte <= 0x39;
+
 const isLowerHex = (byte: number | undefined): boolean =>
-	byte !== undefined && ((byte >= 0x30 && byte <= 0x39) || (byte >= 0x61 && byte <= 0x66));
+	isDigit(byte) || (byte !== undefined && byte >= 0x61 && byte <= 0x66);
 
 function skipSpace(bytes: Uint8Array, end: number, at: number): number {
 	while (at < end && isSpace(bytes[at])) at++;
@@ -51,11 +75,20 @@ function match(bytes: Uint8Array, end: number, at: number, text: string): number
 	return at + text.length;
 }
 
-// The offset after a quoted run of exactly that many lower-hex digits, or -1.
-function quotedHex(bytes: Uint8Array, end: number, at: number, digits: number): number {
-	if (at + digits + 2 > end || bytes[at] !== QUOTE) return -1;
-	for (let i = 1; i <= digits; i++) if (!isLowerHex(bytes[at + i])) return -1;
-	return bytes[at + digits + 1] === QUOTE ? at + digits + 2 : -1;
+// The offset after a quoted run of min to max accepted digits, or -1.
+function quoted(
+	bytes: Uint8Array,
+	end: number,
+	at: number,
+	accepts: (byte: number | undefined) => boolean,
+	min: number,
+	max = min,
+): number {
+	if (at >= end || bytes[at] !== QUOTE) return -1;
+	const first = at + 1;
+	let next = first;
+	while (next < end && next - first < max && accepts(bytes[next])) next++;
+	return next - first >= min && next < end && bytes[next] === QUOTE ? next + 1 : -1;
 }
 
 /** Classify the first length payload bytes, or return undefined for anything else. */
@@ -66,6 +99,11 @@ export function scanSidecarFrame(bytes: Uint8Array, length: number): SidecarFram
 	let seen = 0;
 	let masterKeyAt = -1;
 	let bootstrapSecretAt = -1;
+	let recoveryCodeAt = -1;
+	let pinAt = -1;
+	let pinLength = 0;
+	let backupFileAt = -1;
+	let backupFileLength = 0;
 	for (;;) {
 		at = skipSpace(bytes, length, at + 1);
 		let field = 0;
@@ -84,10 +122,22 @@ export function scanSidecarFrame(bytes: Uint8Array, length: number): SidecarFram
 		at = skipSpace(bytes, length, at + 1);
 		if (field === MASTER_KEY) {
 			masterKeyAt = at + 1;
-			at = quotedHex(bytes, length, at, 64);
+			at = quoted(bytes, length, at, isLowerHex, 64);
 		} else if (field === BOOTSTRAP_SECRET) {
 			bootstrapSecretAt = at + 1;
-			at = quotedHex(bytes, length, at, 32);
+			at = quoted(bytes, length, at, isLowerHex, 32);
+		} else if (field === RECOVERY_CODE) {
+			recoveryCodeAt = at + 1;
+			at = quoted(bytes, length, at, isLowerHex, 40);
+		} else if (field === PIN) {
+			pinAt = at + 1;
+			at = quoted(bytes, length, at, isDigit, 6, 64);
+			pinLength = at - 1 - pinAt;
+		} else if (field === BACKUP_FILE) {
+			backupFileAt = at + 1;
+			at = quoted(bytes, length, at, isLowerHex, 2, 8_192);
+			backupFileLength = (at - 1 - backupFileAt) / 2;
+			if (!Number.isInteger(backupFileLength)) return undefined;
 		} else {
 			at = match(bytes, length, at, field === POWER ? '"resumed"' : "true");
 		}
@@ -98,8 +148,17 @@ export function scanSidecarFrame(bytes: Uint8Array, length: number): SidecarFram
 		if (bytes[at] !== COMMA) return undefined;
 	}
 	if (skipSpace(bytes, length, at + 1) !== length) return undefined;
-	if (seen === (MASTER_KEY | BOOTSTRAP_SECRET))
-		return Object.freeze({ kind: "initial", masterKeyAt, bootstrapSecretAt });
+	if (seen === START) return Object.freeze({ kind: "initial", masterKeyAt, bootstrapSecretAt });
+	if (seen === START_FROM_BACKUP) {
+		const restore = Object.freeze({
+			recoveryCodeAt,
+			pinAt,
+			pinLength,
+			backupFileAt,
+			backupFileLength,
+		});
+		return Object.freeze({ kind: "initial", masterKeyAt, bootstrapSecretAt, restore });
+	}
 	if (seen === POWER) return RESUMED_FRAME;
 	if (seen === SHUTDOWN) return SHUTDOWN_FRAME;
 	return undefined;
