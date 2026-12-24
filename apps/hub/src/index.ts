@@ -180,6 +180,10 @@ export {
 	type SidecarStopReason,
 } from "./kernel/sidecar-input.ts";
 export {
+	createLifecycleJobRunner,
+	type LifecycleJobRunnerOptions,
+} from "./lifecycle/job-runner.ts";
+export {
 	checkLaunch,
 	type LaunchCheck,
 	type LaunchInput,

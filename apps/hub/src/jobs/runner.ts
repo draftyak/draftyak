@@ -159,6 +159,8 @@ export class JobRunner {
 	readonly #runs = new Map<string, Run>();
 	/** By job: self-claiming handlers that left their job as it was. */
 	readonly #waits = new Map<string, Wait>();
+	/** Accounts in the order of their last start, so that no long queue keeps another waiting. */
+	readonly #served = new Set<string>();
 	/** The open trouble of the database, of each kind's handler and of jobs without one. */
 	readonly #troubles = new Map<string, JobRunnerError>();
 	#mono = 0;
@@ -275,7 +277,9 @@ export class JobRunner {
 			const { lost, found, stray } = this.#write((scope) => this.#find(scope, mono));
 			for (const run of lost) this.#lose(run);
 			if (stray) this.#trouble("unhandled", "JOBS_KIND");
-			for (const job of found.jobs) {
+			const served = [...this.#served];
+			const turn = ({ accountId }: Job): number => served.indexOf(accountId);
+			for (const job of found.jobs.toSorted((a, b) => turn(a) - turn(b))) {
 				if (this.#runs.size >= this.#accounts) break;
 				if (this.#runs.has(job.accountId)) continue;
 				if (!this.#open() || this.#stopping) return HOLD_RETRY_MS;
@@ -314,8 +318,7 @@ export class JobRunner {
 		);
 		for (const [id, { job }] of this.#waits) if (!unchanged(job)) this.#waits.delete(id);
 		const ids = [...this.#waits].filter(([, { until }]) => until > mono).map(([id]) => id);
-		// At most #accounts of the jobs can belong to accounts whose handler still runs.
-		const found = due.call(this.#queue, scope, this.#accounts, { kinds: this.#unhandled, ids });
+		const found = due.call(this.#queue, scope, JOB_MAX_HANDLES, { kinds: this.#unhandled, ids });
 		// The handlers never change, so this trouble is never over and needs no second look.
 		const stray =
 			this.#unhandled.length > 0 &&
@@ -344,6 +347,8 @@ export class JobRunner {
 			result: undefined,
 		};
 		this.#runs.set(job.accountId, run);
+		this.#served.delete(job.accountId);
+		this.#served.add(job.accountId);
 		if (this.#stopping) {
 			// The stop came while the job was being claimed.
 			run.result = "interrupted";
@@ -354,14 +359,15 @@ export class JobRunner {
 	}
 
 	async #drive(run: Run): Promise<void> {
-		const { job, handler, controller } = run;
+		const { job, controller } = run;
+		const { lease, run: work } = run.handler;
 		const { signal } = controller;
 		let result: Result;
 		try {
-			if (handler.lease === "runner") result = answer(await handler.run(job, signal));
+			if (lease === "runner") result = answer(await work(job, signal));
 			else {
 				const { id, accountId, ownerId, refId } = job;
-				await handler.run(Object.freeze({ id, accountId, ownerId, refId }), signal);
+				await work(Object.freeze({ id, accountId, ownerId, refId }), signal);
 				result = "done";
 			}
 			this.#troubles.delete(job.kind);
@@ -459,9 +465,10 @@ export class JobRunner {
 	}
 
 	#tell(code: JobRunnerError): void {
+		const onError = this.#onError;
 		try {
 			// Observe asynchronous failures without waiting for the listener to settle.
-			void Promise.resolve(this.#onError?.(code)).catch(() => {});
+			void Promise.resolve(onError?.(code)).catch(() => {});
 		} catch {
 			// A failing listener never stops the runner.
 		}
