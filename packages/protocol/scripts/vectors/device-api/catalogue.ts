@@ -159,6 +159,17 @@ export const routes: readonly RouteVector[] = [
 		1024,
 		"RecoveryCancelled",
 	),
+	route("listener-status", "GET", "listeners", "admin", "none", 0, 4096, "ListenerStatus"),
+	route(
+		"listener-removal",
+		"POST",
+		"listeners/remove",
+		"admin",
+		"ListenerRemovalRequest",
+		1024,
+		1024,
+		"ListenerRemoved",
+	),
 ];
 export const errors: Readonly<Record<string, number>> = {
 	INVALID_REQUEST: 400,
@@ -192,6 +203,8 @@ export const routeErrors: Readonly<Record<string, readonly string[]>> = {
 	],
 	"recovery-status": ["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "UNAVAILABLE"],
 	"recovery-cancel": ["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "TOO_LARGE", "UNAVAILABLE"],
+	"listener-status": ["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "UNAVAILABLE"],
+	"listener-removal": ["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "TOO_LARGE", "UNAVAILABLE"],
 };
 export const adminKinds = [
 	"plugin.install",

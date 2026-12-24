@@ -265,6 +265,8 @@ serve the route yet.
 | device-revocation | `POST /device/v1/devices/revoke` | confirmed approve and the PIN | DeviceRevocationRequest / 1 KiB | DeviceRevocation / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, PIN_INVALID, PIN_LOCKED, UNAVAILABLE |
 | recovery-status | `GET /device/v1/recovery` | confirmed read | none | RecoveryStatus / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, UNAVAILABLE |
 | recovery-cancel | `POST /device/v1/recovery/cancel` | confirmed approve | RecoveryCancelRequest / 1 KiB | RecoveryCancelled / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
+| listener-status | `GET /device/v1/listeners` | confirmed admin | none | ListenerStatus / 4 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, UNAVAILABLE |
+| listener-removal | `POST /device/v1/listeners/remove` | confirmed admin | ListenerRemovalRequest / 1 KiB | ListenerRemoved / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
 
 **Revocation.** DeviceRevocationRequest is `{device,pin}`: the device to revoke,
 which may be the asking one, and the PIN of the approver who asks. A device the
@@ -291,6 +293,23 @@ because it only keeps access from being given. The alert is the
 `recovery.changed` event with the recovery's id, sent when one starts, becomes
 ready, is cancelled, completes or lapses; a device then reads the status. The
 event of a lapse can come later than `lapsesAt`.
+
+**Listeners.** Besides its own loopback address, the hub listens for devices only
+at addresses an admin added. ListenerStatus is `{listeners}`: at most eight of
+`{id,address,port,state,reached}`, no id twice and no address twice with the same
+port. `address` is an IPv4 address in dotted decimal without leading zeros, its
+first octet 1 to 223, or an IPv6 unicast address in RFC 5952's form; never a
+name, a zone or brackets. From the reserved `::/8`, which holds `::` and the
+mapped, compatible and well-known NAT64 forms of an IPv4 address, only `::1` is
+allowed. `port` is 1,024–65,535. `state` is `listening`, or why the hub can't
+listen there: `denied`, `address-missing`, `in-use` or `failed`. `reached` says
+whether a device has connected there since the hub began to listen, because a
+firewall that drops connections leaves no other trace. ListenerRemovalRequest is
+`{id}`, and ListenerRemoved `{id}` repeats it. An id that isn't in the status is
+`NOT_FOUND`. Removal takes no PIN, because it only takes access away. It closes
+the connections made there, so a device that used that address can lose the
+answer; it reads the status over another one. Adding an address remains a signed
+`admin.v1` operation.
 
 ## Events and failures
 

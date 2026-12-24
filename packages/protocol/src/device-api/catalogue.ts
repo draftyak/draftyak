@@ -27,6 +27,7 @@ import {
 	SyncPause,
 } from "./common.ts";
 import { EventFrame, EventsRequest } from "./events.ts";
+import { ListenerRemovalRequest, ListenerRemoved, ListenerStatus } from "./listeners.ts";
 import { RecoveryCancelled, RecoveryCancelRequest, RecoveryStatus } from "./recovery.ts";
 import { OperationRequest, OperationReview, PairConfirmSubject, SendReview } from "./review.ts";
 import { DeviceRevocation, DeviceRevocationRequest } from "./revocation.ts";
@@ -272,6 +273,28 @@ export const DEVICE_API_ROUTES: readonly DeviceApiRoute[] = Object.freeze([
 		1024,
 		"RecoveryCancelled",
 	),
+	entry(
+		"listener-status",
+		"GET",
+		"/device/v1/listeners",
+		"admin",
+		"confirmed",
+		"none",
+		0,
+		4096,
+		"ListenerStatus",
+	),
+	entry(
+		"listener-removal",
+		"POST",
+		"/device/v1/listeners/remove",
+		"admin",
+		"confirmed",
+		"ListenerRemovalRequest",
+		1024,
+		1024,
+		"ListenerRemoved",
+	),
 ]);
 export const DEVICE_API_ERRORS: Readonly<Record<string, number>> = Object.freeze({
 	INVALID_REQUEST: 400,
@@ -306,6 +329,14 @@ export const DEVICE_API_ROUTE_ERRORS: Readonly<Record<string, readonly string[]>
 	]),
 	"recovery-status": Object.freeze(["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "UNAVAILABLE"]),
 	"recovery-cancel": Object.freeze([
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
+		"UNAVAILABLE",
+	]),
+	"listener-status": Object.freeze(["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "UNAVAILABLE"]),
+	"listener-removal": Object.freeze([
 		"INVALID_REQUEST",
 		"FORBIDDEN",
 		"NOT_FOUND",
@@ -386,6 +417,9 @@ export const DEVICE_API_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.fr
 	RecoveryStatus,
 	RecoveryCancelRequest,
 	RecoveryCancelled,
+	ListenerStatus,
+	ListenerRemovalRequest,
+	ListenerRemoved,
 });
 
 function findRoute(routeId: string): DeviceApiRoute | undefined {
