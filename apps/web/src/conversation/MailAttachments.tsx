@@ -163,7 +163,9 @@ export function MailAttachments(props: MailAttachmentsProps): ReactElement | nul
 						</span>
 						<button
 							type="button"
-							disabled={requestDownload === undefined || pending !== null}
+							disabled={requestDownload === undefined}
+							// A disabled button would lose the keyboard focus while its request runs.
+							aria-disabled={pending !== null}
 							onClick={() => download(item.index)}
 						>
 							Download attachment {item.index + 1}
