@@ -289,9 +289,11 @@ export const ReplyDraftResult: z.ZodType<ReplyDraftResult> = z
 	.meta({
 		id: "draftyak.inbox-api.ReplyDraftResult",
 		description:
-			"created: current is a new, empty reply. existing: an open draft answers this message " +
-			"already, so nothing was added. refused: the message doesn't say clearly whom to answer, " +
-			"and reason says why.",
+			"created: current is a new, empty reply. An open one that didn't fit the request was " +
+			"discarded for it, if nobody had written in it. existing: an open draft answers this " +
+			"message already, so nothing changed. Its recipients may not fit the mode asked for, so " +
+			"show them, and it can be in a conversation that the message was in before. refused: the " +
+			"message doesn't say clearly whom to answer, and reason says why.",
 	});
 
 export interface DraftDiscardRequest {

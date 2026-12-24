@@ -55,11 +55,12 @@ const SOURCE_FIELDS = [
 const MAIL_SQL = `SELECT CASE WHEN typeof(p.parsed_json)='text' AND length(CAST(p.parsed_json AS BLOB)) BETWEEN 1 AND ${MAX_PARSED_JSON_BYTES} THEN p.parsed_json END AS json
  FROM main.content_parsed_messages p JOIN main.content_messages m ON m.id=p.message_id
  WHERE p.message_id=? AND m.conversation_id=?`;
-// These row fields choose an id only; the draft and its link are then authenticated.
-const OPEN_REPLY_SQL = `SELECT d.id AS id FROM main.native_reply_sources AS s
- JOIN main.native_drafts AS d ON d.id=s.draft_id
- WHERE json_extract(s.payload,'$.source.messageId')=?
-  AND json_extract(d.payload,'$.draft.conversationId')=?
+// These row fields choose ids only; the draft and its link are then authenticated. An account change
+// or a move to another thread gives a message new ids in the hub, but never at its provider.
+const OPEN_REPLY_SQL = `SELECT d.id AS draftId,
+  json_extract(d.payload,'$.draft.conversationId') AS conversationId
+ FROM main.native_reply_sources AS s JOIN main.native_drafts AS d ON d.id=s.draft_id
+ WHERE json_extract(s.payload,'$.source.providerId')=?
   AND json_extract(d.payload,'$.draft.accountId')=?
   AND json_extract(d.payload,'$.draft.state')='open'
  ORDER BY json_extract(d.payload,'$.draft.createdAt') DESC,d.id DESC LIMIT 1`;
@@ -82,8 +83,7 @@ export interface EmailReplySourceSelection {
 }
 export interface AnsweredMessage {
 	readonly accountId: string;
-	readonly conversationId: string;
-	readonly messageId: string;
+	readonly providerId: string;
 }
 export interface EmailReplySourceAnchor {
 	readonly account: Readonly<MetadataAccountRef>;
@@ -431,8 +431,8 @@ export class NativeReplySourceStore {
 	/**
 	 * The mail this draft answers, as its flags need it. The link authenticates the mail's digest, so
 	 * unlike read() this outlives a re-parse with the same result and an account change. Undefined
-	 * while the draft's conversation has no parsed row of the message: it was deleted, moved or waits
-	 * to be parsed again.
+	 * while the draft's conversation has no such mail: the message was deleted or moved, it waits to
+	 * be parsed again or got another result then.
 	 */
 	mailInTransaction(tx: SqlTransaction, input: DraftBinding): ParsedMail | undefined {
 		try {
@@ -446,13 +446,16 @@ export class NativeReplySourceStore {
 			if (row === undefined) return undefined;
 			if (typeof row.json !== "string") refuse();
 			const mail = JSON.parse(row.json) as ParsedMail;
-			if (jcsSha256(mail) !== stored.source.mailSha256) refuse();
+			if (jcsSha256(mail) !== stored.source.mailSha256) return undefined;
 			return immutableDraftData(mail);
 		} catch {
 			throw new ReplySourceError();
 		}
 	}
-	/** The newest open draft that answers this message, as long as its stored link proves it. */
+	/**
+	 * The newest open draft that answers this message, as long as its stored link proves it. It can
+	 * be in a conversation that the message was in before.
+	 */
 	openReplyInTransaction(
 		tx: SqlTransaction,
 		answered: AnsweredMessage,
@@ -460,15 +463,17 @@ export class NativeReplySourceStore {
 		try {
 			this.#live();
 			assertStoreTransaction(this.#store, tx);
-			const value = draftRecord(answered, ["accountId", "conversationId", "messageId"]);
-			const messageId = id(value.messageId);
-			const conversationId = id(value.conversationId);
+			const value = draftRecord(answered, ["accountId", "providerId"]);
 			const accountId = id(value.accountId);
-			const row = tx.get<{ id: string }>(OPEN_REPLY_SQL, [messageId, conversationId, accountId]);
+			const providerId = text(value.providerId, 256);
+			const row = tx.get<Pick<DraftBinding, "draftId" | "conversationId">>(OPEN_REPLY_SQL, [
+				providerId,
+				accountId,
+			]);
 			if (row === undefined) return undefined;
-			const bound = emailBinding({ draftId: row.id, accountId, conversationId, channel: "email" });
+			const bound = emailBinding({ ...row, accountId, channel: "email" });
 			const { stored, current } = this.#linked(tx, bound);
-			if (stored.source.messageId !== messageId || current.draft.state !== "open") refuse();
+			if (stored.source.providerId !== providerId || current.draft.state !== "open") refuse();
 			return current;
 		} catch {
 			throw new ReplySourceError();

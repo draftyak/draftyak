@@ -211,12 +211,15 @@ describe("a reply", () => {
 		expect((await box.reparse(mail, original)).mail).toEqual(mail.mail);
 		gone();
 	});
-	it("refuses another text under the answered message's id", async () => {
-		const mail = await box.receive();
+	it("treats a message that was stored again with another content like a deleted one", async () => {
+		const mail = await box.receive({ headers: ["Reply-To: else@example.invalid"] });
+		const content = emailContent({ to: ["else@example.invalid"] });
 		const draft = box.answer(mail);
-		box.relabel(mail);
-		await box.reparse(mail, { body: "DYTEST something else" });
-		expect(refused(() => next(draft, emailContent()))).toBe("UNAVAILABLE");
+		const saved = box.append(draft, content, { flags: next(draft, content) });
+		await box.reparse(mail);
+		expect(checked(saved)).toEqual(saved.revision.flags);
+		expect(next(saved, { ...content, body: "DYTEST edited" })).toEqual(saved.revision.flags);
+		expect(refused(() => next(saved, emailContent()))).toBe("UNAVAILABLE");
 	});
 	it("refuses a missing or altered link to the answered message", async () => {
 		const mail = await box.receive();
