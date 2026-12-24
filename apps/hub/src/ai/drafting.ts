@@ -1,12 +1,10 @@
 import { createHash } from "node:crypto";
-import { classifyBodyLinkAndInvisibleFlags } from "@draftyak/content/body-flags";
-import { classifyInstructionSignalFlags } from "@draftyak/content/instruction-signal-flags";
-import { classifySlackMassMentionTokenFlags } from "@draftyak/content/mass-mention-flags";
-import { classifySecretPatternFlags } from "@draftyak/content/secret-pattern-flags";
 import type { DraftOutcome, DraftRequest } from "@draftyak/protocol/ai-provider-v1";
-import type { Flag, FlagCode } from "@draftyak/protocol/flags";
+import type { Flag } from "@draftyak/protocol/flags";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
+import { computeDraftFlags, DraftFlagsError } from "../drafts/draft-flags.ts";
 import { normalizeDraftBody } from "../drafts/normalize.ts";
+import type { NativeReplySourceStore } from "../drafts/reply-source.ts";
 import {
 	captureDraftData,
 	NativeDraftRevisions,
@@ -18,6 +16,7 @@ import { newId } from "../kernel/ids.ts";
 import type { EndpointClassification } from "../policy/classification.ts";
 import { captureProviderConsentTarget, type ProviderConsentTarget } from "../policy/consent.ts";
 import { NativeProviderRouting } from "../policy/routing.ts";
+import type { SqlTransaction } from "../store/store.ts";
 import { DraftingError, draftingError } from "./errors.ts";
 import {
 	type ChatDraftPromptSelection,
@@ -49,6 +48,7 @@ const HEARTBEAT_MS = 8_000;
 
 const writeDatabase = WorkDatabase.prototype.write;
 const sqlFor = WorkDatabase.prototype.sql;
+const currentRevision = NativeDraftRevisions.prototype.currentInTransaction;
 const appendBody = NativeDraftRevisions.prototype.appendModelBodyInTransaction;
 const authorizeRoute = NativeProviderRouting.prototype.authorize;
 const revalidateRoute = NativeProviderRouting.prototype.revalidate;
@@ -74,14 +74,6 @@ const FAILURES: Readonly<Record<Exclude<DraftOutcome["kind"], "draft">, DraftRun
 		truncated: "TRUNCATED",
 		unexpected: "UNEXPECTED",
 	});
-// The flags that a new body changes. The others stay as the revision has them.
-const BODY_FLAGS: ReadonlySet<FlagCode> = new Set<FlagCode>([
-	"EXTERNAL_LINK",
-	"INVISIBLE_CHARS",
-	"SECRET_PATTERN",
-	"MASS_MENTION",
-	"SUSPECTED_INSTRUCTIONS",
-]);
 
 export interface DraftingResult extends DraftNotes {
 	readonly runId: string;
@@ -134,33 +126,13 @@ function spend(before: DraftUsage | null, usage: DraftUsage): DraftUsage {
 	};
 }
 
-function flagsFor(current: NativeRevision, body: string, suspected: boolean): Flag[] {
-	// What was once suspected of the thread stays with its draft.
-	const suspectedInstructions =
-		suspected || current.revision.flags.some(({ code }) => code === "SUSPECTED_INSTRUCTIONS");
-	const found = [
-		classifyBodyLinkAndInvisibleFlags({ channel: current.channel, body }),
-		classifySecretPatternFlags({ channel: current.channel, body }),
-		...(current.channel === "chat"
-			? [classifySlackMassMentionTokenFlags({ channel: "chat", body })]
-			: []),
-		classifyInstructionSignalFlags({ suspectedInstructions }),
-	];
-	return [
-		...current.revision.flags.filter((flag) => !BODY_FLAGS.has(flag.code)),
-		...found.flatMap((result) => {
-			if (result.status !== "classified") throw new DraftingError();
-			return result.flags;
-		}),
-	];
-}
-
 /** One draft at a time with one provider: checked before every disclosure, repaired at most once. */
 export class NativeDrafting {
 	readonly #database: WorkDatabase;
 	readonly #prompts: NativeDraftPrompts;
 	readonly #runs: NativeDraftRuns;
 	readonly #revisions: NativeDraftRevisions;
+	readonly #replies: NativeReplySourceStore;
 	readonly #routing: NativeProviderRouting;
 	readonly #provider: DraftProvider;
 	readonly #target: ProviderConsentTarget;
@@ -175,6 +147,7 @@ export class NativeDrafting {
 		prompts: NativeDraftPrompts,
 		runs: NativeDraftRuns,
 		revisions: NativeDraftRevisions,
+		replies: NativeReplySourceStore,
 		routing: NativeProviderRouting,
 		provider: DraftProvider,
 		clock: Clock = systemClock,
@@ -191,6 +164,7 @@ export class NativeDrafting {
 		this.#prompts = prompts;
 		this.#runs = runs;
 		this.#revisions = revisions;
+		this.#replies = replies;
 		this.#routing = routing;
 		this.#provider = provider;
 		this.#clock = clock;
@@ -235,6 +209,9 @@ export class NativeDrafting {
 					prepared.request.model !== this.#model
 				)
 					throw new DraftingError();
+				// An answer is only kept with its flags, so a draft that can't get them asks no model.
+				const tx = sqlFor.call(this.#database, scope);
+				this.#flags(tx, currentRevision.call(this.#revisions, tx, binding), "", false);
 				const runId = newId(this.#clock.wallMs());
 				const run = startRun.call(this.#runs, scope, {
 					id: runId,
@@ -459,25 +436,43 @@ export class NativeDrafting {
 		}
 	}
 
+	/** The draft's complete flags with this body in it. */
+	#flags(
+		tx: SqlTransaction,
+		current: NativeRevision,
+		body: string,
+		suspectedInstructions: boolean,
+	): readonly Flag[] {
+		return computeDraftFlags(tx, this.#replies, current, {
+			content: { ...current.revision.content, body },
+			suspectedInstructions,
+		});
+	}
+
 	/** The body, its flags, the notes and the end of the run land together or not at all. */
 	#accept(active: Active, { model, output }: Accepted): DraftingResult {
 		return this.#write(active, (scope): DraftingResult => {
 			const current = this.#current(scope, active),
+				tx = sqlFor.call(this.#database, scope),
 				{ binding, expectedRev } = active.data;
-			let body: string, flags: Flag[];
+			let body: string, flags: readonly Flag[];
 			try {
 				body = normalizeDraftBody(output.body);
 				// A model that follows the mail may well say that it holds no instructions.
-				flags = flagsFor(
+				flags = this.#flags(
+					tx,
 					current,
 					body,
 					output.suspectedInstructions || active.data.suspectedInstructions,
 				);
-			} catch {
-				active.reason ??= "INVALID_OUTPUT";
+			} catch (error) {
+				active.reason ??=
+					error instanceof DraftFlagsError && error.code === "UNAVAILABLE"
+						? "UNAVAILABLE"
+						: "INVALID_OUTPUT";
 				throw new DraftingError();
 			}
-			const revision = appendBody.call(this.#revisions, sqlFor.call(this.#database, scope), {
+			const revision = appendBody.call(this.#revisions, tx, {
 				...binding,
 				expectedRev,
 				author: { kind: "ai", id: active.runId },
