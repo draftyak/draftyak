@@ -47,6 +47,7 @@ import { admitDataFolder, type DataFolder } from "../kernel/data-directory.ts";
 import { MasterKey } from "../kernel/master-key.ts";
 import { migrateHubStore, openHubStore } from "../kernel/namespaces.ts";
 import { PluginActivationLifetime } from "../kernel/plugin-runtime-lifetime.ts";
+import type { SchedulerLoop } from "../outbox/scheduler-loop.ts";
 import type { BundledPluginPin } from "../plugins/installer/index.ts";
 import { rootDirectory } from "../plugins/installer/tree.ts";
 import { openNativePluginRegistry, type PluginRegistry } from "../plugins/registry/index.ts";
@@ -72,8 +73,10 @@ import {
 	type NativeMailServices,
 	type NativeMailServicesHandle,
 } from "../sync/native-mail-services.ts";
+import { startMaintenance } from "./maintenance.ts";
 import { drainNativePlugins, type NativePluginSessionParts } from "./native-session-context.ts";
 import { StartupRefusal } from "./preflight.ts";
+import type { HubLifecycle } from "./state.ts";
 
 export type HubSessionErrorCode =
 	| "SESSION_OPTIONS"
@@ -112,6 +115,8 @@ export interface HubSessionOptions {
 	readonly log?: (entry: ExtensionLogEntry) => void;
 	/** Immutable native startup pins; no request or archive supplies this catalog. */
 	readonly bundles?: readonly BundledPluginPin[];
+	/** The running hub's. With it the session does its daily maintenance while the hub is ready. */
+	readonly lifecycle?: Pick<HubLifecycle, "state">;
 }
 
 /** The unlocked hub's services. JSON and inspection show none of them. */
@@ -148,6 +153,7 @@ interface Settings {
 	readonly clock: TimerClock;
 	readonly log: HubSessionOptions["log"];
 	readonly bundles: readonly BundledPluginPin[] | undefined;
+	readonly lifecycle: HubSessionOptions["lifecycle"];
 }
 interface Parts {
 	readonly store: HubStore;
@@ -220,6 +226,7 @@ interface NativeOwner {
 	imagesClosed: boolean;
 	mailServices?: NativeMailServicesHandle;
 	mailServicesClosed: boolean;
+	maintenance?: SchedulerLoop;
 	closePromise?: Promise<void>;
 	stopped: boolean;
 	drained: boolean;
@@ -495,10 +502,11 @@ function settings(options: unknown): Settings {
 		clock = systemClock,
 		log,
 		bundles,
+		lifecycle,
 	} = inertRecord(
 		options,
 		["folder", "nativeBinding", "masterKey"],
-		["clock", "log", "bundles"],
+		["clock", "log", "bundles", "lifecycle"],
 		"config",
 	);
 	if (
@@ -516,7 +524,9 @@ function settings(options: unknown): Settings {
 		clock === null ||
 		types.isProxy(clock) ||
 		!usableClock(clock) ||
-		(log !== undefined && (typeof log !== "function" || types.isProxy(log)))
+		(log !== undefined && (typeof log !== "function" || types.isProxy(log))) ||
+		(lifecycle !== undefined &&
+			(typeof lifecycle !== "object" || lifecycle === null || types.isProxy(lifecycle)))
 	)
 		throw new HubSessionError("SESSION_OPTIONS");
 	return {
@@ -526,6 +536,7 @@ function settings(options: unknown): Settings {
 		clock: clock as TimerClock,
 		log: log as Settings["log"],
 		bundles: bundles === undefined ? undefined : snapshotPins(bundles),
+		lifecycle: lifecycle as Settings["lifecycle"],
 	};
 }
 
@@ -622,6 +633,7 @@ function session(
 		const { promise: closing, resolve, reject } = Promise.withResolvers<void>();
 		owner.closePromise = closing;
 		const draining: Promise<void>[] = [];
+		if (owner.maintenance) draining.push(owner.maintenance.stop());
 		if (owner.runtimeLifetime) {
 			try {
 				draining.push(closeRuntimeLifetime.call(owner.runtimeLifetime));
@@ -919,6 +931,9 @@ function session(
 	nativeOwners.set(result, owner);
 	Object.defineProperty(result, "toJSON", { value: redacted });
 	Object.defineProperty(result, inspect.custom, { value: redacted });
+	const { clock, log, lifecycle } = config,
+		{ store, audit } = parts;
+	if (lifecycle) owner.maintenance = startMaintenance({ lifecycle, clock, store, audit, log });
 	return Object.freeze(result);
 }
 
