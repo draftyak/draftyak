@@ -63,12 +63,15 @@ const history = NativeDraftRevisions.prototype.historyInTransaction;
 const accountGet = NativeAccounts.prototype.getInTransaction;
 const draftLocked = NativeOutboxProposals.prototype.draftLocked;
 const appendRevision = NativeOutboxProposals.prototype.appendRevisionInTransaction;
-// These row fields choose ids only; every listed draft is then authenticated.
-const LISTED = `SELECT d.id AS id FROM main.native_drafts AS d
+// These row fields choose ids only; every listed draft is then authenticated. When not all of them
+// fit, the open ones are chosen first, so that newer ones that ended can't push them out.
+const LISTED = `SELECT id FROM (
+ SELECT d.id AS id,json_extract(d.payload,'$.draft.createdAt') AS at FROM main.native_drafts AS d
  JOIN main.accounts AS a ON a.id=json_extract(d.payload,'$.draft.accountId')
  WHERE a.user_id=? AND a.account_json IS NOT NULL
   AND json_extract(d.payload,'$.draft.conversationId')=?
- ORDER BY json_extract(d.payload,'$.draft.createdAt') DESC,d.id DESC LIMIT ?`;
+ ORDER BY json_extract(d.payload,'$.draft.state')='open' DESC,at DESC,d.id DESC LIMIT ?
+) ORDER BY at DESC,id DESC`;
 // The answer's own braces, names, ids and numbers around the revisions.
 const PAGE_BYTES = 256;
 

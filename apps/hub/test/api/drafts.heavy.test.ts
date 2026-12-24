@@ -174,6 +174,23 @@ describe("reading drafts", () => {
 			value: { conversationId: unknown, drafts: [] },
 		});
 	});
+	it("keeps open drafts in the list, however many newer ones ended", () => {
+		const conversationId = newId();
+		const now = Date.now();
+		const made = Array.from({ length: 23 }, (_, index) => {
+			vi.spyOn(Date, "now").mockReturnValue(now + index);
+			return api.box.create(mail("DYTEST listed"), { conversationId }).draft.id;
+		});
+		vi.restoreAllMocks();
+		const open = new Set([made[0], made[9]]);
+		const ended = made.filter((id) => !open.has(id));
+		for (const [index, id] of ended.entries()) api.setState(id, index % 2 ? "sent" : "discarded");
+		const kept = new Set([...open, ...ended.slice(-18)]);
+		const answer = unchanged(() => api.get(`/api/v1/drafts?conversationId=${conversationId}`));
+		const { drafts } = ConversationDrafts.parse(answer.value);
+		expect(drafts.map(({ id }) => id)).toEqual(made.filter((id) => kept.has(id)).reverse());
+		expect(drafts.filter(({ state }) => state === "open")).toHaveLength(2);
+	});
 	it("shows the current revision and pages all of them", () => {
 		let current = api.box.create(mail("DYTEST 1"));
 		for (let rev = 2; rev <= 34; rev++) current = api.box.append(current, mail(`DYTEST ${rev}`));
