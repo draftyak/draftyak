@@ -351,7 +351,7 @@ describe("the scheduled sends", () => {
 			);
 	});
 
-	it("take no more reads of the audit log than an empty page", async () => {
+	it("check the whole audit log no more often than an empty page does", async () => {
 		for (let count = 0; count < 3; count += 1) await f.expiry.approve("at");
 		const reads = watchChainReads();
 		try {
