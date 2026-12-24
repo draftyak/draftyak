@@ -3911,6 +3911,7 @@
               "enum": [
                 "local-network",
                 "cloud-no-train",
+                "cloud",
                 "cloud-consumer-plan"
               ]
             },
@@ -4028,6 +4029,7 @@
               "enum": [
                 "local-network",
                 "cloud-no-train",
+                "cloud",
                 "cloud-consumer-plan"
               ]
             },
@@ -4067,7 +4069,7 @@
           "additionalProperties": false
         }
       ],
-      "description": "A policy.routing-loosen operation: the account whose content may go to one more AI provider instance, that instance as the hub knows it, where its endpoint leads, the owner's declaration that it doesn't train on what it gets, and what the owner confirms by signing. A chat account needs provider-named and cloud-consumer-plan needs training-off; no other acknowledgement is listed. A cloud destination needs https, and the account and the instance have different ids. JSON Schema can't state these rules."
+      "description": "A policy.routing-loosen operation: the account whose content may go to one more AI provider instance, that instance as the hub knows it, where its endpoint leads, the owner's declaration that it doesn't train on what it gets, and what the owner confirms by signing. A chat account needs training-off and provider-named, and an email account needs training-off for cloud-consumer-plan; no other acknowledgement is listed. A cloud destination needs https, and the account and the instance have different ids. JSON Schema can't state these rules."
     },
     "draftyak.device-api.AdminAutoDraftEnableSubject": {
       "oneOf": [
