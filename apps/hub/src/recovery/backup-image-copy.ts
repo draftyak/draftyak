@@ -23,6 +23,7 @@ const tables: readonly Table[] = [
 		"devices",
 		"id,user_id,role,name,spki_sha256,approval_key,key_class,claim_window,paired_epoch,paired_at,capabilities,confirmed_epoch,confirmed_via,confirmed_preset,confirmed_by,confirmed_at,revoked_at",
 	),
+	table("device_recovery", "singleton,id,epoch,started_at,waited_ms,audit_seq,mac", "singleton"),
 	table("jobs_meta", "singleton", "singleton"),
 	table(
 		"jobs",

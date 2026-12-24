@@ -8,7 +8,7 @@ import path from "node:path";
 const migrations = [
 	["audit", ["0001_chain"]],
 	["core", ["0001_identity", "0002_native_runtime_state"]],
-	["devices", ["0001_devices", "0002_device_listeners"]],
+	["devices", ["0001_devices", "0002_device_listeners", "0003_device_recovery"]],
 	["jobs", ["0001_jobs"]],
 	["events", ["0001_events"]],
 	["revisions", ["0001_native_revisions", "0002_immutable_revisions"]],
@@ -29,7 +29,7 @@ const migrations = [
 const businessTables = [
 	"audit_meta", "audit_events", "hub_meta", "users", "approval_pins", "jobs", "jobs_meta",
 	"events", "event_meta", "native_drafts", "native_draft_revisions", "native_draft_locks",
-	"credentials", "native_send_attempts", "native_gmail_send_receipts", "device_authority", "devices", "accounts",
+	"credentials", "native_send_attempts", "native_gmail_send_receipts", "device_authority", "device_recovery", "devices", "accounts",
 	"plugin_generations", "plugin_versions", "plugin_registry_identities", "plugin_candidates",
 	"outbox", "approval_challenges", "pair_confirm_operations", "approvals",
 	"native_admin_operations", "native_admin_challenges", "native_backup_recovery",

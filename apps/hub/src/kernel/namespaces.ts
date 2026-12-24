@@ -62,6 +62,7 @@ const SCHEMAS = Object.freeze([
 	["core", "0002_native_runtime_state.sql"],
 	["devices", "0001_devices.sql"],
 	["devices", "0002_device_listeners.sql"],
+	["devices", "0003_device_recovery.sql"],
 	["jobs", "0001_jobs.sql"],
 	["events", "0001_events.sql"],
 	["revisions", "0001_native_revisions.sql"],

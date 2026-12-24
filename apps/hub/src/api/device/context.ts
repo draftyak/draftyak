@@ -30,6 +30,7 @@ import {
 	assertHubSessionAdmission,
 	type HubSession,
 	type HubSessionOptions,
+	nativeDeviceAuthority,
 	nativePairingWindows,
 	openHubSession,
 } from "../../lifecycle/session.ts";
@@ -463,6 +464,7 @@ async function openContext(
 				owner.retention = startEventRetention(session);
 				if (startup.config.runtimeMode !== undefined)
 					owner.runtime = createNativeRuntimeState(session, startup.config.runtimeMode);
+				nativeDeviceAuthority(session).recovery.resume();
 				owner.outbox = createNativeOutboxReadContext(session, startup.masterKey, owner.runtime);
 				owner.api = createNativeApiRouter(session);
 				if (startup.secret && !session.devices.currentState().bootstrapDone) {

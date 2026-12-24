@@ -22,6 +22,7 @@ export const EVENT_KINDS = [
 	"plugins.changed",
 	"devices.changed",
 	"tools.changed",
+	"recovery.changed",
 ] as const;
 Object.freeze(EVENT_KINDS);
 export type EventKind = (typeof EVENT_KINDS)[number];
@@ -49,6 +50,10 @@ interface OutboxRestoreChangedInput {
 interface DevicesChangedInput {
 	readonly userId: string;
 	readonly deviceId: string;
+}
+interface RecoveryChangedInput {
+	readonly userId: string;
+	readonly recoveryId: string;
 }
 export interface EventRecord extends EventInput {
 	readonly seq: number;
@@ -257,15 +262,24 @@ export class EventLog {
 
 	/** Fixed invalidation inside the native write that changed this device's authority. */
 	appendDevicesChangedInTransaction(sql: SqlTransaction, raw: DevicesChangedInput): EventRecord {
+		const { userId, deviceId } = fields(raw, ["userId", "deviceId"]);
+		return this.#appendHubState(sql, "devices.changed", userId, deviceId);
+	}
+
+	/** The recovery alert every signed-in surface reads: started, ready, cancelled or completed. */
+	appendRecoveryChangedInTransaction(sql: SqlTransaction, raw: RecoveryChangedInput): EventRecord {
+		const { userId, recoveryId } = fields(raw, ["userId", "recoveryId"]);
+		return this.#appendHubState(sql, "recovery.changed", userId, recoveryId);
+	}
+
+	#appendHubState(
+		sql: SqlTransaction,
+		kind: "devices.changed" | "recovery.changed",
+		userId: unknown,
+		changed: unknown,
+	): EventRecord {
 		invokeOriginal(assertNativeTransaction, this.#database, [sql]);
-		const captured = fields(raw, ["userId", "deviceId"]);
-		const data = input({
-			userId: captured.userId,
-			accountId: null,
-			dataClass: "hub.state",
-			kind: "devices.changed",
-			ids: [captured.deviceId],
-		});
+		const data = input({ userId, accountId: null, dataClass: "hub.state", kind, ids: [changed] });
 		const at = integer(this.#now());
 		invokeOriginal(assertNativeTransaction, this.#database, [sql]);
 		return this.#appendCaptured(sql, data, at);
@@ -350,6 +364,7 @@ export class EventLog {
 const originalAccountRestoreAppend = EventLog.prototype.appendAccountRestoreChangedInTransaction;
 const originalOutboxRestoreAppend = EventLog.prototype.appendOutboxRestoreChangedInTransaction;
 const originalDevicesAppend = EventLog.prototype.appendDevicesChangedInTransaction;
+const originalRecoveryAppend = EventLog.prototype.appendRecoveryChangedInTransaction;
 
 /** Deep native DATA entry only; the fixed offline receiver owns its transaction. */
 export function appendAccountRestoreChangedInTransaction(
@@ -388,6 +403,20 @@ export function appendDevicesChangedInTransaction(
 	try {
 		if (typeof log !== "object" || log === null || types.isProxy(log)) throw new WorkError("scope");
 		return invokeOriginal(originalDevicesAppend, log, [tx, raw]);
+	} catch {
+		throw new WorkError("scope");
+	}
+}
+
+/** Recovery alert DATA only; the native caller owns the transaction and the decision. */
+export function appendRecoveryChangedInTransaction(
+	log: unknown,
+	tx: SqlTransaction,
+	raw: RecoveryChangedInput,
+): EventRecord {
+	try {
+		if (typeof log !== "object" || log === null || types.isProxy(log)) throw new WorkError("scope");
+		return invokeOriginal(originalRecoveryAppend, log, [tx, raw]);
 	} catch {
 		throw new WorkError("scope");
 	}

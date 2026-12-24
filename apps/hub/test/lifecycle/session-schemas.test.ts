@@ -42,7 +42,7 @@ vi.mock("node:fs", async (importOriginal) => {
 const EXPECTED = [
 	["audit", ["0001_chain"]],
 	["core", ["0001_identity", "0002_native_runtime_state"]],
-	["devices", ["0001_devices", "0002_device_listeners"]],
+	["devices", ["0001_devices", "0002_device_listeners", "0003_device_recovery"]],
 	["jobs", ["0001_jobs"]],
 	["events", ["0001_events"]],
 	["revisions", ["0001_native_revisions", "0002_immutable_revisions"]],
@@ -71,6 +71,7 @@ const DOMAIN_TABLES = [
 	"device_authority",
 	"device_listener_advertised",
 	"device_listener_binds",
+	"device_recovery",
 	"devices",
 	"event_meta",
 	"events",
@@ -148,6 +149,7 @@ function expectSchemas(store: HubStore): void {
 		});
 		for (const table of [
 			"credentials",
+			"device_recovery",
 			"devices",
 			"native_drafts",
 			"native_draft_revisions",

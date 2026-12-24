@@ -56,6 +56,7 @@ const requiredAssets = [
 	"store/migrations/core/0002_native_runtime_state.sql",
 	"identity/devices-migrations/0001_devices.sql",
 	"identity/devices-migrations/0002_device_listeners.sql",
+	"identity/devices-migrations/0003_device_recovery.sql",
 	"jobs/jobs-migrations/0001_jobs.sql",
 	"events/events-migrations/0001_events.sql",
 	"drafts/migrations/0001_native_revisions.sql",
@@ -107,7 +108,7 @@ function recorder(): { store: HubStore; calls: string[] } {
 	return { store, calls };
 }
 
-it("checks all twenty-six required assets and migrates all nineteen namespaces exactly once", async () => {
+it("checks all twenty-seven required assets and migrates all nineteen namespaces exactly once", async () => {
 	const { store, calls } = recorder();
 	await migrateHubSchemas(store);
 	expect(Object.keys(HUB_NAMESPACES)).toEqual(namespaces);

@@ -21,7 +21,12 @@ import {
 import { ApprovalRows } from "../../outbox/verifier-rows.ts";
 import { HubStore, type SqlReader, type SqlTransaction } from "../../store/store.ts";
 import { type AuthorityLifetime, refuseUnlessNamed } from "../device-confirmation/index.ts";
-import { type DeviceGrant, DeviceRegistry, type RevocationActor } from "../devices.ts";
+import {
+	type DeviceGrant,
+	DeviceRegistry,
+	type RevocationActor,
+	revokeDuringRecovery,
+} from "../devices.ts";
 import { PinService } from "../pin.ts";
 
 export interface RevokedDevice {
@@ -34,7 +39,7 @@ export interface RevokedDevice {
 export interface NativeDeviceRevocation {
 	/** A current approver and the PIN. An approver may name itself. */
 	revoke(peer: NativeDevicePeer, input: unknown): Promise<RevokedDevice>;
-	/** Trusted hub surface. It needs no PIN, and it never removes the last approver. */
+	/** Trusted hub surface, without a PIN. The last approver goes only once recovery has started. */
 	revokeFromCli(device: unknown): RevokedDevice;
 }
 
@@ -56,9 +61,10 @@ export function createDeviceRevocation(
 		readonly store: HubStore;
 		readonly masterKey: MasterKey;
 		readonly clock: TimerClock;
+		readonly recovering: (db: SqlReader) => boolean;
 	},
 ): NativeDeviceRevocation {
-	const { store, masterKey, clock } = parts;
+	const { store, masterKey, clock, recovering } = parts;
 	const database = new WorkDatabase(store);
 	const events = new EventLog(database, () => clock.wallMs());
 	// Not the approvals' outbox: asking for that one can replace the challenge service in use.
@@ -100,7 +106,11 @@ export function createDeviceRevocation(
 				const facts = registryFacts.call(devices, tx, device);
 				if (!facts) throw new AuthzError("DEVICE_UNKNOWN");
 				const { deviceId } = facts;
-				const revoked = revokeDevice.call(devices, tx, deviceId, by(tx));
+				const actor = by(tx);
+				const revoked =
+					actor.kind === "cli" && recovering(tx)
+						? revokeDuringRecovery(devices, tx, deviceId)
+						: revokeDevice.call(devices, tx, deviceId, actor);
 				let reapproval = 0;
 				if (revoked) {
 					const at = clock.wallMs();
