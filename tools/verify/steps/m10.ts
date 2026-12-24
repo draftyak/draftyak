@@ -1,5 +1,6 @@
 import { existsSync, globSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
+import { withoutReservedTests } from "../../../reserved-tests.ts";
 import { cacheDir } from "../../../spikes/kit/repo.ts";
 import type { Step, StepContext } from "../lib/registry.ts";
 
@@ -98,7 +99,9 @@ export const cells: readonly Cell[] = Object.freeze([
 	heavy("cli-restore", "M10.7", "apps/cli", "recovery/restore", pending("M10.7")),
 	unit("web-backup", "M10.7", "apps/web", "test/recovery/backup.test.ts", pending("M10.7")),
 	unit("web-restore", "M10.7", "apps/web", "test/recovery/restore.test.ts", pending("M10.7")),
-	unit("workflow-policy", "M10.8", "tools/ci-checks", "src/workflow-policy.test.ts"),
+	unit("workflow-policy-1", "M10.8", "tools/ci-checks", "src/workflow-policy.1.test.ts"),
+	unit("workflow-policy-2", "M10.8", "tools/ci-checks", "src/workflow-policy.2.test.ts"),
+	unit("workflow-policy-3", "M10.8", "tools/ci-checks", "src/workflow-policy.3.test.ts"),
 	unit("release-workflow", "M10.8", "tools/ci-checks", "src/release-workflow.test.ts"),
 	unit("guard-pilot-surfaces", "M10.8", "tools/release-guard", "test/pilot-surfaces.test.ts"),
 	unit("guard-desktop-scope", "M10.8", "tools/release-guard", "test/desktop-scope.test.ts"),
@@ -175,7 +178,8 @@ const passed = (tests: number): Verdict => ({
 
 const slashed = (file: string): string => file.replaceAll("\\", "/");
 
-// The release-guard suites read the bundled Node from fetch-node's cache and never download it.
+// The release-guard suites read the bundled Node from fetch-node's cache and never download it. Without
+// DRAFTYAK_RESERVED_TESTS, as in every gate's heavy step.
 function suiteEnv({ root, env }: StepContext): NodeJS.ProcessEnv {
 	const versions = readFileSync(path.join(root, "tools/fetch-node/versions.json"), "utf8");
 	const { bundled } = JSON.parse(versions) as { bundled: string };
@@ -184,6 +188,7 @@ function suiteEnv({ root, env }: StepContext): NodeJS.ProcessEnv {
 		DRAFTYAK_STRICT_SKIPS: "1",
 		DRAFTYAK_CACHE_DIR: cache,
 		DRAFTYAK_TEST_NODE_CACHE: path.join(cache, "node", bundled),
+		...withoutReservedTests(env),
 	};
 }
 

@@ -45,6 +45,8 @@ export async function buildView(
 			configFile: false,
 			envDir: false,
 			publicDir: false,
+			// No PostCSS config search above the root: an inline one.
+			css: { postcss: {} },
 			cacheDir: path.join(stage, "cache"),
 			logLevel: "warn",
 			mode: "production",
