@@ -37,6 +37,8 @@ export interface InboxViewProps {
 	readonly conversation: ConversationController;
 	/** The reply draft of the open conversation. One for another conversation counts as loading. */
 	readonly composer?: InboxWorkspaceComposer;
+	/** Asked before the owner leaves the open conversation. False keeps it open. */
+	readonly confirmLeave?: () => Promise<boolean>;
 }
 
 interface PageWords {
@@ -187,6 +189,7 @@ export function InboxView({
 	conversations,
 	conversation,
 	composer,
+	confirmLeave,
 }: InboxViewProps): ReactElement {
 	const list = useSyncExternalStore(
 		conversations.subscribe,
@@ -230,6 +233,8 @@ export function InboxView({
 	});
 
 	const rows = list.status === "ready" && list.accountId === accountId ? list : undefined;
+	const unavailable =
+		list.accountId === accountId && (list.status === "error" || list.status === "missing");
 	const open =
 		rows !== undefined && detail.conversation?.accountId === accountId ? detail : NOTHING_OPEN;
 	const shown =
@@ -237,16 +242,22 @@ export function InboxView({
 	const conversationId = shown?.id ?? null;
 	const scope = { accountId, conversationId };
 
+	async function leave(go: () => void): Promise<void> {
+		if (confirmLeave === undefined || (await confirmLeave())) go();
+	}
+
 	function selectConversation(id: string): void {
 		const row = rows?.conversations.find((entry) => entry.id === id);
-		if (row !== undefined) conversation.open(row);
+		if (row !== undefined && id !== conversationId) void leave(() => conversation.open(row));
 	}
 
 	function back(): void {
-		const panel = root.current?.querySelector<HTMLElement>(".inbox-panel");
-		const row = panel?.querySelector<HTMLElement>('[aria-current="true"]');
-		(row ?? panel)?.focus();
-		conversation.open(null);
+		void leave(() => {
+			const panel = root.current?.querySelector<HTMLElement>(".inbox-panel");
+			const row = panel?.querySelector<HTMLElement>('[aria-current="true"]');
+			(row ?? panel)?.focus();
+			conversation.open(null);
+		});
 	}
 
 	const conversationList: InboxWorkspaceProps["conversationList"] = {
@@ -254,7 +265,7 @@ export function InboxView({
 		data:
 			rows !== undefined
 				? { status: "ready", items: rows.conversations }
-				: { status: list.status === "error" && list.accountId === accountId ? "error" : "loading" },
+				: { status: unavailable ? "error" : "loading" },
 		selectedConversationId: conversationId,
 		intents: { selectConversation, retry: conversations.retry },
 		footer: rows !== undefined && (

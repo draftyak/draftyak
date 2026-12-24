@@ -18,7 +18,8 @@ export interface ConversationsClient {
 
 export type ConversationsSnapshot =
 	| { readonly status: "idle" | "closed"; readonly accountId: null }
-	| { readonly status: "loading" | "error"; readonly accountId: string }
+	/** missing: the hub doesn't have the account anymore, or it doesn't know this call yet. */
+	| { readonly status: "loading" | "error" | "missing"; readonly accountId: string }
 	| {
 			readonly status: "ready";
 			readonly accountId: string;
@@ -70,16 +71,8 @@ export function createConversationsController(
 				return IDLE;
 			case "loading":
 			case "error":
-				return Object.freeze({ status: state.status, accountId: state.key });
-			// The hub keeps nothing for this account, or not anymore.
 			case "missing":
-				return Object.freeze({
-					status: "ready",
-					accountId: state.key,
-					conversations: Object.freeze([]),
-					older: "none",
-					refresh: "idle",
-				});
+				return Object.freeze({ status: state.status, accountId: state.key });
 			case "ready":
 				return Object.freeze({
 					status: "ready",

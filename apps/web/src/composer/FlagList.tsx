@@ -1,4 +1,4 @@
-import { type Flag, type FlagCode, Flags } from "@draftyak/protocol/flags";
+import { type Flag, type FlagCode, Flags } from "@draftyak/protocol/flags-schema";
 import type { ReactElement } from "react";
 import "./flags.css";
 

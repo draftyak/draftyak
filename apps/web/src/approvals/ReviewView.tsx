@@ -148,6 +148,9 @@ function Freshness({
 						: "The scheduling status couldn't be updated and may be out of date."}
 				</p>
 			)}
+			{status === "ready" && schedulingRead.failed && scheduling === null && (
+				<p>If this stays, update your hub. An older one doesn't report it.</p>
+			)}
 			{(oldRows || schedulingRead.failed) && (
 				<button
 					type="button"

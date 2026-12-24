@@ -264,6 +264,9 @@ export function ConversationList({
 			) : data.status === "error" || rows === undefined ? (
 				<div>
 					<p role="alert">Conversations unavailable</p>
+					{data.status === "error" && (
+						<p>If this stays, update your hub. An older one can't show conversations.</p>
+					)}
 					<button type="button" onClick={() => intents.retry()}>
 						Retry conversations
 					</button>
