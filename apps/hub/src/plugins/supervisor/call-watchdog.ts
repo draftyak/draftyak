@@ -1,6 +1,6 @@
 import { isPromise } from "node:util/types";
 
-export type PluginCallKind = "call" | "sync" | "lookup" | "calendar.freebusy";
+export type PluginCallKind = "call" | "draft" | "sync" | "lookup" | "calendar.freebusy";
 export interface PluginCallWatch<T> {
 	readonly terminal: Promise<T>;
 	readonly drained: Promise<void>;
@@ -25,6 +25,8 @@ function budget(kind: PluginCallKind): number {
 	switch (kind) {
 		case "call":
 			return 30_000;
+		case "draft":
+			return 600_000;
 		case "sync":
 			return 120_000;
 		case "lookup":
