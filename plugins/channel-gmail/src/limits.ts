@@ -37,6 +37,11 @@ function providerError(body: unknown): { messages: string[]; reasons: unknown[] 
 	};
 }
 
+/** A 429 names a limit without its text, which therefore gets little time; a 403 needs its text. */
+export function limitTextSignal(status: number, signal: AbortSignal): AbortSignal {
+	return status === 429 ? AbortSignal.any([signal, AbortSignal.timeout(2_000)]) : signal;
+}
+
 /** Which Gmail limit an answer reports, or undefined when it reports none. */
 export function gmailLimit(
 	status: number,

@@ -473,6 +473,54 @@ describe("Gmail history transport", () => {
 	);
 
 	it.each([
+		["history", 429, "rateLimitExceeded"],
+		["metadata", 429, "rateLimitExceeded"],
+		["history", 403, "rateLimitExceeded"],
+		["metadata", 403, "userRateLimitExceeded"],
+	] as const)(
+		"passes on the wait Gmail asks for when a %s request gets HTTP %i",
+		async (where, status, reason) => {
+			let answer: { text: string; headers: Record<string, string> } = {
+				text: "DYTEST-provider-private-text",
+				headers: { "retry-after": "7200" },
+			};
+			const f = fixture({
+				reply: (request) => {
+					const history = new URL(request.url).pathname === HISTORY;
+					return (where === "history") === history
+						? Response.json(
+								{ error: { message: answer.text, errors: [{ reason }] } },
+								{ status, headers: answer.headers },
+							)
+						: json(addedPage());
+				},
+			});
+			try {
+				expect(await refused(() => direct(f), "RATE_LIMITED", 7_200_000)).toBe(true);
+				answer = { text: "Retry after 1970-01-01T00:00:00Z", headers: {} };
+				expect(await refused(() => direct(f), "RATE_LIMITED", 0)).toBe(true);
+			} finally {
+				await f.close();
+			}
+		},
+	);
+
+	it("keeps the wait of an HTTP 429 whose text never ends", async () => {
+		const f = fixture({
+			reply: () =>
+				new Response(new ReadableStream({ start: (body) => body.enqueue(new Uint8Array([123])) }), {
+					status: 429,
+					headers: { "retry-after": "60" },
+				}),
+		});
+		try {
+			expect(await refused(() => direct(f), "RATE_LIMITED", 60_000)).toBe(true);
+		} finally {
+			await f.close();
+		}
+	});
+
+	it.each([
 		["unknown reason", '{"error":{"errors":[{"reason":"forbidden"}]}}'],
 		["message only", '{"error":{"message":"rateLimitExceeded"}}'],
 		["non-array errors", '{"error":{"errors":{"reason":"rateLimitExceeded"}}}'],

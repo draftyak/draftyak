@@ -19,7 +19,7 @@ import {
 } from "./boundary.ts";
 import { decodeGmailMetadata } from "./decode.ts";
 import { copyHistoryData, historyDecimal, historyRecord } from "./history/page.ts";
-import { gmailLimit } from "./limits.ts";
+import { gmailLimit, limitTextSignal } from "./limits.ts";
 
 const MAX_METADATA_BYTES = 4 * 1024 * 1024;
 export type GmailMessageBody = Extract<MessageBody, { readonly kind: "email.message" }> & {
@@ -276,7 +276,7 @@ async function checked(response: HostResponse, signal: AbortSignal): Promise<voi
 	let refusal: unknown;
 	try {
 		if (status === 403 || status === 429)
-			refusal = await jsonBody(response, signal, MAX_INLINE_BYTES);
+			refusal = await jsonBody(response, limitTextSignal(status, signal), MAX_INLINE_BYTES);
 	} catch (error) {
 		const code = fixedError(error, signal).result.code;
 		// Unlike a 403, a 429 names a limit even when its text can't be read.

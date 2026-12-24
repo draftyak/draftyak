@@ -1,6 +1,7 @@
 import { parseStrict } from "@draftyak/protocol/jcs";
-import { type PluginContext, PluginError, parseGmailRetryAfter } from "@draftyak/sdk";
+import { type PluginContext, PluginError } from "@draftyak/sdk";
 import { GMAIL_API_BASE, GMAIL_JSON_MAX_CHUNKS, gmailMessageUrl } from "../boundary.ts";
+import { gmailLimit, limitTextSignal } from "../limits.ts";
 import {
 	copyHistoryData,
 	decodeHistoryPage,
@@ -12,12 +13,6 @@ import { type HistoryReduction, reduceHistoryPage } from "./reduce.ts";
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const MAX_IDS = 500;
-
-/** Gmail's wait hint, when it is present and valid; it never changes the classification. */
-function rateLimitError(response: Response): PluginError {
-	const retryAfterMs = parseGmailRetryAfter(response.headers.get("retry-after"), Date.now);
-	return new PluginError("RATE_LIMITED", retryAfterMs === null ? {} : { retryAfterMs });
-}
 
 function live(signal: AbortSignal): void {
 	if (signal.aborted) throw new PluginError("TRANSIENT");
@@ -124,31 +119,32 @@ export async function readHistoryPage(
 			throw new PluginError("TRANSIENT");
 		}
 		if (response.status !== 200) {
-			if (response.status === 403) {
-				let rateLimited = false;
-				try {
-					const value = historyRecord(copyHistoryData(await jsonBody(response, signal, budget)));
-					const error = historyRecord(value.error);
-					rateLimited =
-						Array.isArray(error.errors) &&
-						error.errors.some((item) => {
-							const reason = historyRecord(item).reason;
-							return reason === "rateLimitExceeded" || reason === "userRateLimitExceeded";
-						});
-				} catch (error) {
-					if (signal.aborted) throw new PluginError("TRANSIENT");
-					if (error instanceof PluginError && error.result.code === "QUOTA_EXCEEDED")
-						throw new PluginError("QUOTA_EXCEEDED");
-				} finally {
-					cancel(response.body);
-				}
-				live(signal);
-				throw rateLimited ? rateLimitError(response) : new PluginError("PERMISSION_DENIED");
+			const { status } = response;
+			let refusal: unknown;
+			try {
+				if (status === 403 || status === 429)
+					refusal = await jsonBody(response, limitTextSignal(status, signal), budget);
+			} catch (error) {
+				// Unlike a 403, a 429 names a limit even when its text can't be read.
+				if (
+					status === 403 &&
+					error instanceof PluginError &&
+					error.result.code === "QUOTA_EXCEEDED"
+				)
+					throw new PluginError("QUOTA_EXCEEDED");
+			} finally {
+				cancel(response.body);
 			}
-			cancel(response.body);
-			if (response.status === 404 && history) throw new PluginError("CURSOR_EXPIRED");
-			if (response.status === 401) throw new PluginError("AUTH_EXPIRED");
-			if (response.status === 429) throw rateLimitError(response);
+			live(signal);
+			const limit = gmailLimit(status, response.headers.get("retry-after"), refusal);
+			if (limit)
+				throw new PluginError(
+					"RATE_LIMITED",
+					limit.retryAfterMs === undefined ? {} : { retryAfterMs: limit.retryAfterMs },
+				);
+			if (status === 404 && history) throw new PluginError("CURSOR_EXPIRED");
+			if (status === 401) throw new PluginError("AUTH_EXPIRED");
+			if (status === 403) throw new PluginError("PERMISSION_DENIED");
 			throw new PluginError("TRANSIENT");
 		}
 		return jsonBody(response, signal, budget);
