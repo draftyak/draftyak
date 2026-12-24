@@ -74,6 +74,18 @@ const sealedOf = (f: Fixture, item: Item) => {
 		approvalIds: item.approvals,
 	};
 };
+const stored = (f: Fixture, id: string) => f.target.write((tx) => f.target.get(tx, id));
+/** Lets several tries of `approve` share one proposal, with a change right after it was made. */
+function sameProposal(after: () => void): typeof proposal {
+	let proposed: ReturnType<typeof proposal> | undefined;
+	return (...args) => {
+		if (!proposed) {
+			proposed = proposal(...args);
+			after();
+		}
+		return proposed;
+	};
+}
 /** Proves that a claim would pass now, without keeping it. */
 function claimThenUndo(f: Fixture, item: Item, verifier = f.verifier): string | undefined {
 	let state: string | undefined;
@@ -235,6 +247,37 @@ describe.each(["now", "at"] as const)("claiming an approved send (%s)", (kind) =
 		expect(claim(f, item.input).claimedAt).toBe(item.deliverBy);
 	});
 
+	it("keeps to the window when the clock was set back after the approval", async () => {
+		const f = await setup(),
+			item = await approve(f, kind),
+			approvedAt = stored(f, item.id)?.updatedAt ?? 0;
+		setWall(f, item.deliverBy);
+		for (const early of [approvedAt - 60_000, approvedAt, item.notBefore - 1]) {
+			setWall(f, early);
+			expect(refusal(f, item.input)).toBe("STALE");
+		}
+		setWall(f, item.notBefore);
+		expect(claim(f, item.input).claimedAt).toBe(item.notBefore);
+		expect(stored(f, item.id)).toMatchObject({ state: "SENDING", updatedAt: item.notBefore });
+	});
+
+	it("never moves the item's last change back, while the window follows the clock", async () => {
+		const f = await setup();
+		for (const inWindow of [true, false]) {
+			const item = await approve(f, kind),
+				updatedAt = inWindow ? item.notBefore + 60_000 : item.deliverBy + 1;
+			resignItem(f, item.id, (payload) => Object.assign(payload, { updatedAt }));
+			for (const outside of [item.notBefore - 1, item.deliverBy + 1]) {
+				setWall(f, outside);
+				expect(refusal(f, item.input)).toBe("STALE");
+			}
+			setWall(f, item.notBefore);
+			expect(claim(f, item.input).claimedAt).toBe(updatedAt);
+			expect(stored(f, item.id)).toMatchObject({ state: "SENDING", updatedAt });
+			expect(approvalRows(f, item.id)).toMatchObject([{ consumed_at: updatedAt }]);
+		}
+	});
+
 	it("keeps the watermark of the proposal through the approval and the claim", async () => {
 		const f = await setup(),
 			inboundWatermark = f.time.wall * 1_000 - 1,
@@ -375,26 +418,28 @@ describe.each(["now", "at"] as const)("claiming an approved send (%s)", (kind) =
 		expect(claim(f, item.input, weaker).item.state).toBe("SENDING");
 	});
 
-	it("takes no approval while the clock is behind the proposal, as no claim could follow", async () => {
-		const f = await setup();
-		let proposed: ReturnType<typeof proposal> | undefined;
-		const propose: typeof proposal = (...args) => {
-			proposed ??= proposal(...args);
-			return proposed;
-		};
-		await expect(
-			approve(f, kind, {}, undefined, (...args) => {
-				const early = propose(...args);
+	it("takes no approval while the clock is behind the proposal, nor below today's rule", async () => {
+		const f = await setup(),
+			propose = sameProposal(() => {
 				f.time.wall--;
-				return early;
-			}),
-		).rejects.toMatchObject({ code: "STALE" });
+			});
+		await expect(approve(f, kind, {}, undefined, propose)).rejects.toMatchObject({
+			code: "STALE",
+		});
+		f.time.wall++;
+		for (const stricter of [{ requiredApprovals: 2 }, { requiredUsers: [newId(f.time.wall)] }]) {
+			const { challenges } = restart(f, undefined, stricter);
+			await expect(
+				approve(f, kind, {}, challenges, propose),
+				JSON.stringify(stricter),
+			).rejects.toMatchObject({ code: "STALE" });
+		}
 		const { id } = propose(f);
 		expect(itemRow(f, id).state).toBe("PENDING_APPROVAL");
 		expect(approvalRows(f, id)).toEqual([]);
-		f.time.wall++;
-		const item = await approve(f, kind, {}, undefined, propose);
-		expect(claim(f, item.input).item).toMatchObject({ id, state: "SENDING" });
+		const { challenges, verifier } = restart(f),
+			item = await approve(f, kind, {}, challenges, propose);
+		expect(claim(f, item.input, verifier).item).toMatchObject({ id, state: "SENDING" });
 	});
 
 	it("refuses an approval that is missing, settled or was added later", async () => {
@@ -470,7 +515,6 @@ describe.each(["now", "at"] as const)("claiming an approved send (%s)", (kind) =
 			"approvals from the future": {
 				sealedApprovals: { ...seal, targetVersion: item.input.version },
 			},
-			"a change after this moment": { updatedAt: f.time.wall + 1 },
 		})) {
 			resignItem(f, item.id, (payload) => {
 				Object.assign(payload, change);

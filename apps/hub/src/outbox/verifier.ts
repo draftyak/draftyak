@@ -651,7 +651,7 @@ export class SendApprovalVerifier {
 		this.#readClaim(tx, scope, claim);
 		return claim;
 	}
-	/** Reads a claim after checking again that everything it promises still holds. */
+	/** Reads a claim after checking its item, approvals, account and draft again. */
 	readClaim(tx: SqlTransaction, scope: SendTargetScope, claim: SendClaim): SendClaimFacts {
 		try {
 			return guard(() => this.#readClaim(tx, scope, claim));
