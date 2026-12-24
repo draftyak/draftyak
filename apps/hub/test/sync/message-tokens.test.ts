@@ -214,9 +214,13 @@ describe("messages stored before their addresses and numbers were", () => {
 			const user = owner(older);
 			olderBox = mailbox(partsOf(older));
 			const { account } = olderBox;
-			const [conversation, mail, thread, message, deleted] = Array.from({ length: 5 }, () =>
+			const [conversation, mail, thread, message, deleted] = [
 				newId(),
-			);
+				newId(),
+				newId(),
+				newId(),
+				newId(),
+			];
 			older.store.write((tx) => {
 				tx.run(
 					"INSERT INTO main.content_conversations(id,user_id,account_id,generation,provider_id) VALUES(?,?,?,1,'T1')",
@@ -243,9 +247,9 @@ describe("messages stored before their addresses and numbers were", () => {
 			chats.add();
 			expect(await older.store.migrate("content")).toHaveLength(1);
 			expect(await older.store.migrate("chatcontent")).toHaveLength(1);
-			expect(tokensOf(older, "content_message_tokens", mail as string)).toEqual(["?"]);
-			expect(tokensOf(older, "chatcontent_message_tokens", message as string)).toEqual(["?"]);
-			expect(tokensOf(older, "chatcontent_message_tokens", deleted as string)).toEqual([]);
+			expect(tokensOf(older, "content_message_tokens", mail)).toEqual(["?"]);
+			expect(tokensOf(older, "chatcontent_message_tokens", message)).toEqual(["?"]);
+			expect(tokensOf(older, "chatcontent_message_tokens", deleted)).toEqual([]);
 
 			const heldThen = (text: string, conversationId: string | null = null) =>
 				older.store.read((sql) =>
@@ -254,10 +258,10 @@ describe("messages stored before their addresses and numbers were", () => {
 			for (const text of ["No 123456", "Ask kim@example.invalid"])
 				expect(heldThen(text)).toBe(true);
 			expect(heldThen("No 12345 and no address")).toBe(false);
-			older.store.write((tx) => storeMessageTokens(tx, "chat", message as string, "Desk 654321"));
+			older.store.write((tx) => storeMessageTokens(tx, "chat", message, "Desk 654321"));
 			expect(heldThen("No 123456")).toBe(true);
 			expect(heldThen("No 123456", conversation)).toBe(false);
-			older.store.write((tx) => storeMessageTokens(tx, "mail", mail as string, "Ticket 765432"));
+			older.store.write((tx) => storeMessageTokens(tx, "mail", mail, "Ticket 765432"));
 			expect(["123456", "654321", "765432"].map((text) => heldThen(text))).toEqual([
 				false,
 				true,
@@ -295,8 +299,10 @@ describe("an account's purge", () => {
 			const steps: unknown[] = [];
 			let lease: ReturnType<typeof f.lease> | null = f.lease(newId(), "retention");
 			while (lease !== null && steps.length < 10) {
-				const current = lease;
-				const progress = f.database.write((scope) => f.metadata.purge(scope, current, ref));
+				const current: ReturnType<typeof f.lease> = lease;
+				const progress: ReturnType<typeof f.metadata.purge> = f.database.write((scope) =>
+					f.metadata.purge(scope, current, ref),
+				);
 				steps.push(counts());
 				lease = progress.lease;
 			}

@@ -489,7 +489,7 @@ describe("a draft's flags", () => {
 	it("follow what a chat message says, until it is deleted", () => {
 		const [box, chat] = [openMailbox(), chatRoom(partsOf(native))];
 		const flagged = (body: string) =>
-			flags(box.create(emailContent({ to: [], body }))).some(
+			flags(box.create(emailContent({ to: [], body })))?.some(
 				({ code }) => code === "CROSS_THREAD_DATA",
 			);
 		const said = (text: string, overrides = {}) =>
@@ -587,10 +587,12 @@ describe("the providers", () => {
 		try {
 			expect(facts(draft, bindingOf(draft), none)).toBeUndefined();
 			expect(facts(draft, bindingOf(draft), empty)?.footer).toBe("");
+			expect([empty, empty.providers].every(Object.isFrozen)).toBe(true);
 		} finally {
 			none.close();
 			empty.close();
 		}
+		expect(() => open({ footer: "", other: "" } as { footer: string })).toThrow();
 	});
 	it("know nothing after they are closed, and close twice", () => {
 		const draft = openMailbox().create(emailContent());

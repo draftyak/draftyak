@@ -368,14 +368,18 @@ describe("a text stored before the labels were left out", () => {
 		old.database.write((scope) => old.model.read(scope, old.ref(), messageId));
 
 	beforeAll(async () => {
-		for (const name of readdirSync(CONTENT_MIGRATIONS))
-			if (name < FILE) copyFileSync(path.join(CONTENT_MIGRATIONS, name), path.join(dir, name));
+		const files = readdirSync(CONTENT_MIGRATIONS);
+		const add = (names: readonly string[]) => {
+			for (const name of names)
+				copyFileSync(path.join(CONTENT_MIGRATIONS, name), path.join(dir, name));
+		};
+		add(files.filter((name) => name < FILE));
 		expect(readdirSync(dir)).toHaveLength(6);
 		old = await fixture(dir);
 		mails = [await receive(old), await receive(old), await receive(old)];
 		for (const mail of mails) storeThen(mail);
-		copyFileSync(path.join(CONTENT_MIGRATIONS, FILE), path.join(dir, FILE));
-		expect(await old.store.migrate("content")).toHaveLength(1);
+		add(files.filter((name) => name >= FILE));
+		expect((await old.store.migrate("content"))[0]).toBe(path.basename(FILE, ".sql"));
 	}, 60_000);
 	afterAll(async () => {
 		await old?.cleanup();
