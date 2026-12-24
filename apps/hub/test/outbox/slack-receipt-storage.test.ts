@@ -9,6 +9,7 @@ import { AuditChain } from "../../src/audit/chain.ts";
 import { type CredentialBinding, CredentialVault } from "../../src/credentials/vault.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
+import type { NativeGmailSendReceiptData } from "../../src/outbox/gmail-receipt.ts";
 import {
 	captureNativeSlackSendReceiptData,
 	MAX_SLACK_RECEIPT_BLOB_BYTES,
@@ -27,6 +28,17 @@ import { migrations, nativeBinding } from "../store/helpers.ts";
 const channelId = "C0CHAN001",
 	ts = "1760000001.000100",
 	receipt: NativeSlackSendReceiptData = { channelId, ts },
+	gmailReceipt: NativeGmailSendReceiptData = {
+		message: {
+			kind: "email.message",
+			providerId: "DYTEST-message",
+			threadId: "DYTEST-thread",
+			internalDate: 1_800_000_000_000,
+			labelIds: ["SENT"],
+		},
+		messageIdHeader: "<receipt@example.test>",
+		bytesRead: 512,
+	},
 	unavailable = "Send ticket unavailable";
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -339,8 +351,8 @@ describe("atomic native Slack receipt persistence", () => {
 		f.prepare();
 		const before = f.durable();
 		expect(() => f.ledger.completeSlackSend(f.dispatch, posted)).toThrow(unavailable);
+		expect(() => f.ledger.recordOutcome(f.dispatch, "UNKNOWN")).toThrow(unavailable);
 		expect(f.durable()).toEqual(before);
-		expect(() => f.ledger.completeSlackSend(f.dispatch, posted)).toThrow(unavailable);
 	});
 
 	it.each([
@@ -394,16 +406,33 @@ describe("atomic native Slack receipt persistence", () => {
 		expectUnreadable(f);
 	});
 
-	it("refuses a second receipt from the other provider beside its own", async () => {
-		const f = await completed(),
-			id = f.row().id;
+	it.each([
+		["slack-token", "gmail"],
+		["gmail-oauth", "slack"],
+	] as const)("refuses a %s attempt with a second receipt filed under %s", async (kind, other) => {
+		const f = await fixture({ kind });
+		f.prepare();
+		if (kind === "slack-token") f.ledger.completeSlackSend(f.dispatch, posted);
+		else f.ledger.completeGmailSend(f.dispatch, gmailReceipt);
+		const { id, state } = f.row();
+		expect(state).toBe("SENT");
 		f.store.write((tx) =>
-			tx.run("INSERT INTO native_gmail_send_receipts(attempt_id,receipt) VALUES(?,?)", [
+			tx.run(`INSERT INTO native_${other}_send_receipts(attempt_id,receipt) VALUES(?,?)`, [
 				id,
 				Buffer.from("{}"),
 			]),
 		);
 		expectUnreadable(f);
+	});
+
+	it("never stores a Slack receipt for a Gmail attempt", async () => {
+		const f = await fixture({ kind: "gmail-oauth" }),
+			row = f.row(),
+			before = f.durable();
+		expect(() =>
+			f.storage.write((tx) => f.storage.completeSlackSendInTransaction(tx, row, receipt)),
+		).toThrow(unavailable);
+		expect(f.durable()).toEqual(before);
 	});
 
 	it("never lets a receipt be added to an attempt that ended without one", async () => {
