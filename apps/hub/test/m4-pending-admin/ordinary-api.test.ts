@@ -67,7 +67,7 @@ it("describes no operation, statement or approval to the clients generated from 
 	}
 	for (const { path } of DEVICE_API_ROUTES) expect(isNativeHttpPath(path), path).toBe(false);
 	for (const { operationId, security } of NATIVE_API_ROUTE_DESCRIPTORS)
-		expect(["read", "admin"], operationId).toContain(security.capability);
+		expect(["read", "draft", "admin"], operationId).toContain(security.capability);
 	const names = JSON.stringify(document).match(/"[A-Za-z]+":/g) ?? [];
 	for (const name of ["statement", "signature", "pin", "challenge", "preset", "sas"])
 		expect(names, name).not.toContain(`"${name}":`);

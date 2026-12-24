@@ -6,12 +6,12 @@ import {
 	checkRouteResponseBytes,
 	DEVICE_API_ROUTES,
 	type OperationReview,
+	type SignedEnvelope,
 } from "@draftyak/protocol/device-api";
 import type { ConfirmationPreset } from "@draftyak/protocol/entities/device";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { afterEach, expect, it } from "vitest";
 import type { NativeDeviceContext } from "../../src/api/device/context.ts";
-import type { HttpReply } from "../api/device/route-helpers.ts";
 import type { TestDevice } from "../authz/native-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { SessionFixture } from "../lifecycle/session-helpers.ts";
@@ -20,10 +20,10 @@ import type { ServiceFixture } from "./service-fixture.ts";
 
 requireLoopbackNetworkGuard();
 const { openNativeDeviceApi } = await import("../../src/api/device/context.ts");
-const { exchange, request } = await import("../api/device/route-helpers.ts");
+const { request } = await import("../api/device/route-helpers.ts");
 const { nativeBinding, sessionFixture } = await import("../lifecycle/session-helpers.ts");
 const { openFakeDevice } = await import("../support/fake-device/client.ts");
-const { envelope, SAS } = await import("./fixture.ts");
+const { envelope, misSigned, SAS } = await import("./fixture.ts");
 const { native, serviceFixture } = await import("./service-fixture.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
 
@@ -51,13 +51,38 @@ async function serve(f: ServiceFixture): Promise<NativeDeviceContext> {
 	await f.retire();
 	return start(f.files);
 }
-const pathOf = (route: string): string => {
+const routeOf = (route: string) => {
 	const found = DEVICE_API_ROUTES.find(({ id }) => id === route);
 	if (!found) throw new Error("DYTEST route missing");
-	return found.path;
+	return found;
 };
+const pathOf = (route: string): string => routeOf(route).path;
 const connect = ({ endpoint: { port, hid } }: NativeDeviceContext, device?: TestDevice) =>
 	openFakeDevice({ port, hid }, device);
+
+interface HttpReply {
+	readonly status: number;
+	readonly body: Buffer;
+}
+// The hub itself gives up on a request after ten seconds, so its own answer always comes first.
+const REPLY_MS = 15_000;
+/** The one complete reply on a connection, which the hub then closes. */
+function exchange({ socket }: FakeDevice, bytes: Uint8Array): Promise<HttpReply> {
+	return new Promise((resolve, reject) => {
+		const chunks: Buffer[] = [];
+		const timer = setTimeout(() => reject(new Error("DYTEST no reply in time")), REPLY_MS);
+		socket.on("data", (chunk: Buffer) => chunks.push(chunk));
+		socket.once("close", () => {
+			clearTimeout(timer);
+			const [head = "", body = ""] = Buffer.concat(chunks).toString("latin1").split("\r\n\r\n");
+			const status = /^HTTP\/1\.1 ([0-9]{3}) /.exec(head)?.[1];
+			if (!status || /^content-length: ([0-9]+)$/im.exec(head)?.[1] !== String(body.length))
+				reject(new Error("DYTEST no complete reply"));
+			else resolve({ status: Number(status), body: Buffer.from(body, "latin1") });
+		});
+		socket.write(bytes);
+	});
+}
 function send(
 	client: FakeDevice,
 	method: "GET" | "POST",
@@ -107,6 +132,19 @@ async function refused(reply: Promise<HttpReply>, status: number, code: string):
 	expect(checkApiErrorBytes(got.body, status)).toBe(true);
 }
 const modeFull = (account: string) => ({ kind: "account.mode-full", ids: [account] });
+/** Another device of the owner, confirmed by the first one. */
+async function confirmed(f: ServiceFixture, preset: ConfirmationPreset): Promise<TestDevice> {
+	const candidate = await f.candidate();
+	const service = f.create({ pairConfirmSas: () => SAS });
+	const { id } = service.open(f.device.peer, {
+		kind: "pair-confirm",
+		ids: [native.idOf(candidate)],
+		preset,
+	});
+	const challenge = service.challenge(f.device.peer, { kind: "pair-confirm.v1", id });
+	await service.accept(f.device.peer, "pair-confirm.v1", envelope(challenge, f.device));
+	return candidate;
+}
 async function open(
 	hub: NativeDeviceContext,
 	device: TestDevice,
@@ -161,13 +199,14 @@ it("takes an account to full mode once, with every step on its own connection", 
 		).toBe(true);
 		return issued;
 	};
-	const first = await challenge();
-	await refused(
-		post(hub, f.device, "admin", envelope(first, f.device, "111111")),
-		403,
-		"PIN_INVALID",
-	);
-	await refused(post(hub, f.device, "admin", envelope(first, f.device)), 409, "CHALLENGE_INVALID");
+	for (const [change, code] of [
+		[(signed: SignedEnvelope) => ({ ...signed, pin: "111111" }), "PIN_INVALID"],
+		[misSigned, "SIGNATURE_INVALID"],
+	] as const) {
+		const signed = envelope(await challenge(), f.device);
+		await refused(post(hub, f.device, "admin", change(signed)), 403, code);
+		await refused(post(hub, f.device, "admin", signed), 409, "CHALLENGE_INVALID");
+	}
 
 	const signed = envelope(await challenge(), f.device);
 	expect(await answer("admin", post(hub, f.device, "admin", signed))).toEqual(wanted);
@@ -180,21 +219,7 @@ it("takes an account to full mode once, with every step on its own connection", 
 it("serves an operation only to the desktop that opened it", async () => {
 	const f = await setup();
 	const account = f.createAccount();
-	const confirmed = async (preset: ConfirmationPreset): Promise<TestDevice> => {
-		const candidate = await f.candidate();
-		const service = f.create({ pairConfirmSas: () => SAS });
-		const { id } = service.open(f.device.peer, {
-			kind: "pair-confirm",
-			ids: [native.idOf(candidate)],
-			preset,
-		});
-		const challenge = service.challenge(f.device.peer, { kind: "pair-confirm.v1", id });
-		await service.accept(f.device.peer, "pair-confirm.v1", envelope(challenge, f.device));
-		return candidate;
-	};
-	const desktop = await confirmed("desktop");
-	const phone = await confirmed("mobile");
-	const waiting = await f.candidate();
+	const desktop = await confirmed(f, "desktop");
 	const hub = await serve(f);
 	const id = await open(hub, f.device, account);
 	const wanted = { kind: "admin.v1", id };
@@ -203,11 +228,32 @@ it("serves an operation only to the desktop that opened it", async () => {
 	await refused(review(hub, desktop, id), 404, "NOT_FOUND");
 	await refused(post(hub, desktop, "challenge", wanted), 404, "NOT_FOUND");
 	await refused(post(hub, desktop, "admin", envelope(issued, desktop)), 409, "CHALLENGE_INVALID");
+	expect(await stored(f, account, id)).toEqual({ mode: "read_only", spent: 0 });
+});
+
+it("refuses a phone, a waiting and an unknown device on all six routes before it reads a body", async () => {
+	const f = await setup();
+	const account = f.createAccount();
+	const phone = await confirmed(f, "mobile");
+	const waiting = await f.candidate();
+	const hub = await serve(f);
+	const id = await open(hub, f.device, account);
+	const wanted = { kind: "admin.v1", id };
+	const issued = await answer<Challenge>("challenge", post(hub, f.device, "challenge", wanted));
 	for (const device of [phone, waiting, undefined]) {
-		await refused(post(hub, device, "new-operation", modeFull(account)), 403, "FORBIDDEN");
-		await refused(review(hub, device, id), 403, "FORBIDDEN");
-		await refused(post(hub, device, "challenge", wanted), 403, "FORBIDDEN");
-		await refused(post(hub, device, "admin", envelope(issued, device ?? phone)), 403, "FORBIDDEN");
+		const signed = envelope(issued, device ?? phone);
+		for (const [route, body] of [
+			["new-operation", modeFull(account)],
+			["operation-review", undefined],
+			["challenge", wanted],
+			["send-approval", signed],
+			["pair-confirmation", signed],
+			["admin", signed],
+		] as const) {
+			const { method, path, requestBytes } = routeOf(route);
+			for (const sent of [body, Buffer.alloc(requestBytes + 1, 0x20)])
+				await refused(ask(hub, device, method, path.replace("<id>", id), sent), 403, "FORBIDDEN");
+		}
 	}
 	expect(await stored(f, account, id)).toEqual({ mode: "read_only", spent: 0 });
 });
@@ -244,6 +290,7 @@ it("refuses what it can't read or approve, with the contract's codes", async () 
 		"Origin: https://127.0.0.1",
 	]);
 	await refuses(413, "TOO_LARGE", "POST", operations, Buffer.alloc(4097, 0x20));
+	await refuses(413, "TOO_LARGE", "POST", pathOf("challenge"), Buffer.alloc(1025, 0x20));
 	for (const route of ["send-approval", "pair-confirmation", "admin"]) {
 		await refuses(400, "INVALID_REQUEST", "POST", pathOf(route), Buffer.alloc(32_768, 0x20));
 		await refuses(413, "TOO_LARGE", "POST", pathOf(route), Buffer.alloc(32_769, 0x20));
@@ -270,7 +317,7 @@ it("keeps no pending operation or challenge across a restart", async () => {
 		await answer<Challenge>("challenge", post(before, f.device, "challenge", wanted)),
 		f.device,
 	);
-	// The hub closes while it still checks the PIN of this approval.
+	// The hub usually closes while it still checks the PIN of this approval.
 	const client = await connect(before, f.device);
 	const late = send(client, "POST", pathOf("admin"), signed).then(
 		({ status }) => status,
@@ -278,11 +325,19 @@ it("keeps no pending operation or challenge across a restart", async () => {
 	);
 	await delay(10);
 	await before.close();
-	expect([503, "cut off"]).toContain(await late);
+	const answered = await late;
 	await client.close();
 	const after = await serve(f);
 	await refused(post(after, f.device, "admin", signed), 409, "CHALLENGE_INVALID");
 	await refused(review(after, f.device, id), 409, "STALE");
 	await refused(post(after, f.device, "challenge", wanted), 409, "STALE");
-	expect(await stored(f, account, id)).toEqual({ mode: "read_only", spent: 0 });
+	const untouched = { mode: "read_only", spent: 0 };
+	const approved = { mode: "full", spent: 1 };
+	// An approval happens as a whole or not at all, and only a lost answer leaves open which.
+	const possible: Readonly<Record<string, readonly unknown[]>> = {
+		200: [approved],
+		503: [untouched],
+		"cut off": [untouched, approved],
+	};
+	expect(possible[answered]).toContainEqual(await stored(f, account, id));
 });

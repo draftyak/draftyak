@@ -127,7 +127,7 @@ export function createPendingAdminService(
 			target: proposals,
 			masterKey,
 			clock,
-			// Installed policies can only deny a send or ask for more approvals.
+			// Installed policies can only deny: a send that would need more approvals is refused instead.
 			policy: Object.freeze({
 				id: "extensions",
 				evaluate: (input: SendApprovalPolicyInput) =>

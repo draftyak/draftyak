@@ -32,6 +32,8 @@ const { WorkDatabase } = await import("../../src/jobs/database.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
 const { nativePairingWindows } = await import("../../src/lifecycle/session.ts");
 const { NativeOutboxProposals } = await import("../../src/outbox/propose.ts");
+// A session's first pairing window loads the whole hub, which mustn't count against one test's time.
+await import("../../src/index.ts");
 
 export { native };
 
