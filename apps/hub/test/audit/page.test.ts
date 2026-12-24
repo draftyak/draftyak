@@ -85,6 +85,25 @@ const store = (row: AuditRow): void =>
 		row.previous,
 		row.mac,
 	);
+/** Trades the log's id index for one with the entries that a query names. */
+function damageIndex(entries: string): void {
+	connection((db) => {
+		db.unsafeMode(true);
+		db.exec(
+			`CREATE TABLE copy(seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE) STRICT; INSERT INTO copy(seq,id) ${entries}`,
+		);
+		const rootOf = db
+			.prepare("SELECT rootpage FROM sqlite_schema WHERE type='index' AND tbl_name=?")
+			.pluck();
+		const [log, copy] = [rootOf.get("audit_events"), rootOf.get("copy")];
+		db.pragma("writable_schema=ON");
+		const move = db.prepare(
+			"UPDATE sqlite_schema SET rootpage=? WHERE type='index' AND tbl_name=?",
+		);
+		expect(move.run(copy, "audit_events").changes).toBe(1);
+		expect(move.run(log, "copy").changes).toBe(1);
+	});
+}
 
 describe("audit pages", () => {
 	it.each<[number, number[]]>([
@@ -182,6 +201,15 @@ describe("audit pages of a changed log", () => {
 		const events = seed(110);
 		change("UPDATE audit_events SET at=at+1 WHERE seq=61");
 		expect(() => page(idAt(events, 61))).toThrow(REFUSED);
+	});
+
+	it("refuse a position that a damaged index puts at another event", () => {
+		const events = seed(110);
+		damageIndex(
+			"SELECT CASE seq WHEN 61 THEN 90 WHEN 90 THEN 61 ELSE seq END,id FROM audit_events",
+		);
+		for (const seq of [61, 90]) expect(() => page(idAt(events, seq))).toThrow(REFUSED);
+		expect(page(idAt(events, 91))?.events).toEqual(events.slice(20, 70));
 	});
 
 	it("refuse a missing row, wherever it was, instead of showing fewer", () => {
