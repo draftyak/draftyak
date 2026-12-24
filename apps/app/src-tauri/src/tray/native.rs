@@ -13,6 +13,7 @@ use super::desk::TrayMenu;
 use super::hub::HubLink;
 use super::resident::{Resident, System};
 use crate::autostart::native::for_profile;
+use crate::instance::desktop::stop_listening;
 use crate::power::native::SystemPower;
 use crate::profile::ProfileChoice;
 use crate::quit::native::Screen;
@@ -37,12 +38,14 @@ pub(crate) fn start<R: Runtime>(
     hub: Arc<dyn HubLink>,
     site: Arc<Site>,
 ) -> Result<Arc<Resident>, Box<dyn Error>> {
+    let closing = app.clone();
     let system = System {
         menu: tray(app),
         screen: Box::new(Screen::new(app.clone(), site)),
         power: Box::new(SystemPower),
         autostart: for_profile(app, choice)?,
         log: Arc::new(log),
+        closing: Box::new(move || stop_listening(&closing)),
     };
     let resident = Arc::new(Resident::start(hub, system)?);
     app.manage(resident.clone());

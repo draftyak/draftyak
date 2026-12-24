@@ -23,6 +23,7 @@ pub const HUB_STOP_UNCONFIRMED: &str = "HUB_STOP_UNCONFIRMED";
 pub struct Ending {
     hub: Arc<dyn HubLink>,
     power: Arc<Power>,
+    first: Box<dyn Fn() + Send + Sync>,
     outcome: Mutex<Option<Result<(), &'static str>>>,
 }
 
@@ -31,8 +32,15 @@ impl Ending {
         Self {
             hub,
             power,
+            first: Box::new(|| {}),
             outcome: Mutex::new(None),
         }
+    }
+
+    /// What has to happen before the hub is stopped. It must not wait.
+    pub fn first(mut self, first: Box<dyn Fn() + Send + Sync>) -> Self {
+        self.first = first;
+        self
     }
 
     /// Stops the hub and lets the computer sleep again. Whoever comes later waits for the first and
@@ -41,6 +49,7 @@ impl Ending {
     pub fn run(&self, drain: Duration) -> Result<(), &'static str> {
         let mut outcome = self.outcome.lock().unwrap_or_else(PoisonError::into_inner);
         *outcome.get_or_insert_with(|| {
+            (self.first)();
             let stopped = self.stop(drain);
             self.power.quit();
             stopped
