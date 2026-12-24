@@ -60,8 +60,11 @@ export type RecoveryWindowGrant = (tx: SqlTransaction) => (db: SqlReader) => boo
 /** Internal original-Session lifetime seam; not a package-root construction API. */
 export interface NativePairingWindowsHandle {
 	get(): Promise<NativePairingWindows>;
-	/** For the hub's recovery only; the windows that devices reach have no such call. */
-	openForRecovery(grant: RecoveryWindowGrant): Promise<PairingWindow>;
+	/**
+	 * For the hub's recovery only; the windows that devices reach have no such call. With `onHub`, a
+	 * code that works only on the hub's own computer will do when no added listener is open.
+	 */
+	openForRecovery(grant: RecoveryWindowGrant, onHub: boolean): Promise<PairingWindow>;
 	beginClose(): void;
 	close(): Promise<void>;
 }
@@ -177,6 +180,10 @@ interface Pending {
 	readonly answer: PairingResult;
 	readonly nh: Buffer;
 }
+interface Reach {
+	readonly addr: string[];
+	readonly listeners: ReadonlySet<string>;
+}
 interface WindowHolder {
 	readonly owner: string;
 	readonly epoch: number;
@@ -259,6 +266,12 @@ function samePrincipal(a: PrincipalSnapshot, b: DeviceGrant): boolean {
 function sameEndpoint(a: NativePeerEndpoint, b: NativePeerEndpoint): boolean {
 	return a.address === b.address && a.port === b.port && a.hid === b.hid;
 }
+/** The addresses that lead to one of these open listeners, and the listeners they lead to. */
+function reach(addresses: readonly string[], open: readonly string[]): Reach {
+	const addr = addresses.filter((address) => listenersFor(address, open).length > 0);
+	if (addr.length === 0) throw new AuthzError("WINDOW_UNAVAILABLE");
+	return { addr, listeners: new Set(addr.flatMap((address) => listenersFor(address, open))) };
+}
 function pairingCodeOf(payload: PairingPayload): string {
 	try {
 		return encodePairingPayload(payload);
@@ -300,9 +313,9 @@ class PairingWindows {
 		this.#key = key;
 		this.handle = Object.freeze({
 			get: () => this.get(),
-			openForRecovery: async (grant: RecoveryWindowGrant) => {
+			openForRecovery: async (grant: RecoveryWindowGrant, onHub: boolean) => {
 				await this.get();
-				return this.#track(async () => this.#openForRecovery(grant));
+				return this.#track(async () => this.#openForRecovery(grant, onHub));
 			},
 			beginClose: () => this.beginClose(),
 			close: () => this.close(),
@@ -425,26 +438,31 @@ class PairingWindows {
 		b.runtime.assertGrant.call(b.authorizer, db, grant);
 		return grant;
 	}
-	/**
-	 * Where a code can lead: the advertised addresses, or the opener's own until an admin sets them.
-	 * A recovery has no opener; its own address is the hub's loopback one, which no admin added.
-	 */
-	#reachable(
-		db: SqlReader,
-		b: Bindings,
-		opener?: NativePeerEndpoint,
-	): { readonly addr: string[]; readonly listeners: ReadonlySet<string> } {
+	/** Where a code can lead: the advertised addresses, or the opener's own until an admin sets them. */
+	#reachable(db: SqlReader, b: Bindings, opener: NativePeerEndpoint): Reach {
 		const { binds, advertised } = deviceListeners(db, b.runtime.state.call(b.devices, db)),
-			added = binds.map((bind) => hostPort(bind.address, bind.port)),
+			own = hostPort(opener.address, opener.port),
 			live = b.runtime.listening(b.devices),
-			own = opener
-				? [hostPort(opener.address, opener.port)]
-				: live.filter((listener) => !added.includes(listener)),
-			chosen = advertised ? added : own,
-			open = chosen.filter((listener) => live.includes(listener)),
-			addr = (advertised ?? own).filter((address) => listenersFor(address, open).length > 0);
-		if (addr.length === 0) throw new AuthzError("WINDOW_UNAVAILABLE");
-		return { addr, listeners: new Set(addr.flatMap((address) => listenersFor(address, open))) };
+			chosen = advertised ? binds.map((bind) => hostPort(bind.address, bind.port)) : [own],
+			open = chosen.filter((listener) => live.includes(listener));
+		return reach(advertised ?? [own], open);
+	}
+	/**
+	 * A recovery has no opener. Its code leads to the advertised addresses that are open, else to
+	 * every added listener that is, else to the hub's own loopback one. A phone can't use that last
+	 * one, so once anything was added it takes `onHub`.
+	 */
+	#reachableForRecovery(db: SqlReader, b: Bindings, onHub: boolean): Reach {
+		const { binds, advertised = [] } = deviceListeners(db, b.runtime.state.call(b.devices, db)),
+			recorded = binds.map((bind) => hostPort(bind.address, bind.port)),
+			live = b.runtime.listening(b.devices),
+			added = recorded.filter((listener) => live.includes(listener));
+		if (added.length === 0 && (onHub || binds.length === 0)) {
+			const own = live.filter((listener) => !recorded.includes(listener));
+			return reach(own, own);
+		}
+		const leads = advertised.some((address) => listenersFor(address, added).length > 0);
+		return reach(leads ? advertised : added, added);
 	}
 	#discardPin(proof: PinProof): void {
 		const b = this.#bindings ?? unavailable();
@@ -507,7 +525,7 @@ class PairingWindows {
 		frame.expiry.unref();
 	}
 	/** No approver is left to open this window or to hold it, so the recovery does both. */
-	#openForRecovery(grant: RecoveryWindowGrant): PairingWindow {
+	#openForRecovery(grant: RecoveryWindowGrant, onHub: boolean): PairingWindow {
 		const b = this.#live();
 		this.#assertReceiptRoom();
 		let frame: WindowFrame | undefined;
@@ -516,7 +534,7 @@ class PairingWindows {
 				const stands = grant(tx);
 				const { epoch, ownerUserId } = b.runtime.state.call(b.devices, tx);
 				if (ownerUserId === null) return unavailable();
-				const { addr, listeners } = this.#reachable(tx, b);
+				const { addr, listeners } = this.#reachableForRecovery(tx, b, onHub);
 				frame = this.#frame(
 					{
 						owner: ownerUserId,

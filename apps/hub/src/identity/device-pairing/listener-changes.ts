@@ -30,7 +30,7 @@ interface Authority {
 		| { readonly kind: "cli"; readonly id: null };
 }
 
-const followers = new WeakMap<HubSession, () => void>();
+const followers = new WeakMap<HubSession, () => unknown>();
 
 function guarded<T>(session: HubSession, tx: SqlTransaction, work: () => T): T {
 	try {
@@ -171,6 +171,10 @@ export function removeDeviceBind(
 }
 
 /** The one place that opens this session's listeners hears of each change here. */
-export function followDeviceListeners(session: HubSession, follow: () => void): void {
+export function followDeviceListeners(session: HubSession, follow: () => unknown): void {
 	followers.set(session, follow);
+}
+/** Matches this session's open listeners to the record and to the addresses its computer has now. */
+export async function settleDeviceListeners(session: HubSession): Promise<void> {
+	await followers.get(session)?.();
 }
