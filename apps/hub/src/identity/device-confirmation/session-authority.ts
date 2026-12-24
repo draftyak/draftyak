@@ -5,7 +5,6 @@ import type { HubSession } from "../../lifecycle/session.ts";
 import { createDeviceRecovery, type NativeDeviceRecovery } from "../device-recovery/index.ts";
 import { RecoveryRows } from "../device-recovery/rows.ts";
 import { createDeviceRevocation, type NativeDeviceRevocation } from "../device-revocation/index.ts";
-import type { NativeAccountApprovalsHandle } from "../native-account-approvals.ts";
 import {
 	type AuthorityLifetime,
 	createDeviceConfirmation,
@@ -32,8 +31,6 @@ export interface NativeDeviceAuthorityParts {
 	readonly admitted: () => HubSession;
 	readonly masterKey: MasterKey;
 	readonly clock: TimerClock;
-	/** Holds the session's one challenge service; a second one would retire the first. */
-	readonly approvals: () => NativeAccountApprovalsHandle;
 	readonly codeOf: PairingCodeSource;
 	/** The authenticated recovery file; the caller erases the bytes. */
 	readonly capsule: () => Promise<Buffer>;
@@ -74,16 +71,11 @@ export function createNativeDeviceAuthorityHandle(
 	const get = (): NativeDeviceAuthority => {
 		const { store, audit } = lifetime.active();
 		if (facade) return facade;
-		const { masterKey, clock, approvals, codeOf, capsule } = parts;
+		const { masterKey, clock, codeOf, capsule } = parts;
 		const rows = new RecoveryRows(store, audit, masterKey);
 		const recovery = createDeviceRecovery(lifetime, { store, clock, rows, capsule, codeOf });
 		facade = Object.freeze({
-			confirmation: createDeviceConfirmation(lifetime, {
-				store,
-				clock,
-				challenges: () => approvals().challenges(),
-				codeOf,
-			}),
+			confirmation: createDeviceConfirmation(lifetime, { store, clock, codeOf }),
 			revocation: createDeviceRevocation(lifetime, { store, masterKey, clock, recovery }),
 			recovery: recovery.facade,
 		});

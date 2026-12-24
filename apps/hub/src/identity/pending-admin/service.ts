@@ -1,4 +1,3 @@
-import type { SendPolicyInput } from "@draftyak/extensions";
 import {
 	type Accepted,
 	type Challenge,
@@ -10,40 +9,16 @@ import {
 import { Ulid } from "@draftyak/protocol/scalars";
 import { Authorizer } from "../../authz/authorizer.ts";
 import type { NativeDevicePeer } from "../../authz/native-peer.ts";
-import { NativeDraftRevisions } from "../../drafts/revisions.ts";
-import { systemClock, type TimerClock } from "../../kernel/clock.ts";
-import type { MasterKey } from "../../kernel/master-key.ts";
-import { assertHubSessionAdmission, type HubSession } from "../../lifecycle/session.ts";
-import {
-	destroyNativeOutboxProposals,
-	NativeOutboxProposals,
-	type NativeProposalProviders,
-} from "../../outbox/propose.ts";
-import { lockSendApprovalVerifier, SendApprovalVerifier } from "../../outbox/verifier.ts";
-import type { SendApprovalPolicyInput } from "../../outbox/verifier-types.ts";
 import { HubStore, type SqlReader } from "../../store/store.ts";
+import { openNativeAdminOperation, reviewNativeAdminOperation } from "../admin-operations.ts";
 import {
-	lockNativeAdminOperations,
-	NativeAccountModeOperations,
-	openNativeAdminOperation,
-	reviewNativeAdminOperation,
-} from "../admin-operations.ts";
-import {
-	acceptNativeChallenge,
-	ChallengeService,
 	issueNativeChallenge,
-	lockNativeChallenges,
+	openNativePairConfirmation,
+	reviewNativePairConfirmation,
 } from "../challenges.ts";
 import { dataCopy, failure, guard, refuse } from "../challenges-support.ts";
-import { createPendingAdminRecords } from "./records.ts";
+import type { NativeApprovalsHandle } from "../native-account-approvals.ts";
 
-/** Facts other hub services own. An operation that needs an absent one refuses. */
-export interface PendingAdminPorts {
-	/** The six digits kept for a candidate by the pairing window that admitted it. */
-	readonly pairConfirmSas?: (candidateId: string) => string | undefined;
-	/** Current native facts and flags for a saved draft. */
-	readonly proposals?: NativeProposalProviders;
-}
 export type PendingAdminStatement = "approval.send.v1" | "pair-confirm.v1" | "admin.v1";
 
 /** The device side of every approval: request, review, challenge, signed acceptance. */
@@ -66,148 +41,44 @@ interface Executor {
 	review(peer: NativeDevicePeer, id: string): OperationReview;
 }
 
-const read = HubStore.prototype.read,
-	assertKey = HubStore.prototype.assertMasterKey;
+const read = HubStore.prototype.read;
 const requireKind = Authorizer.prototype.requirePeerKind;
-const destroyRevisions = NativeDraftRevisions.prototype.destroy;
-const openPair = ChallengeService.prototype.openPairConfirmation,
-	reviewPair = ChallengeService.prototype.reviewPairConfirmation;
 
-/** One coordinator per unlocked session; it retires any earlier one of the same store. */
-export function createPendingAdminService(
-	session: HubSession,
-	masterKey: MasterKey,
-	ports: PendingAdminPorts = {},
-	clock: TimerClock = systemClock,
-): PendingAdminService {
-	const accepting = new Set<Promise<Accepted>>();
-	const releases: Array<() => void> = [];
-	let closed = false;
-	let closing: Promise<void> | undefined;
-
-	const active = (): void => {
-		if (closed) refuse("UNAVAILABLE");
-		assertHubSessionAdmission(session);
-		assertKey.call(session.store, masterKey);
-	};
-	/** Newest first. A release that fails is kept for the next close. */
-	const release = (): boolean => {
-		for (let index = releases.length - 1; index >= 0; index--) {
-			try {
-				releases[index]?.();
-				releases.splice(index, 1);
-			} catch {
-				/* Kept. */
-			}
-		}
-		return releases.length === 0;
-	};
-
-	const compose = () => {
-		active();
-		const { store, audit, devices, identity, pins, extensions } = session;
-		const authorizer = new Authorizer(devices);
-		const revisions = new NativeDraftRevisions(store, audit, masterKey, clock);
-		releases.push(() => destroyRevisions.call(revisions));
-		const proposals = new NativeOutboxProposals(
-			store,
-			audit,
-			masterKey,
-			revisions,
-			devices,
-			authorizer,
-			identity,
-			clock,
-			{},
-			ports.proposals,
-		);
-		releases.push(() => destroyNativeOutboxProposals(proposals));
-		const send = new SendApprovalVerifier(store, audit, devices, authorizer, {
-			identity,
-			target: proposals,
-			masterKey,
-			clock,
-			// Installed policies can only deny: a send that would need more approvals is refused instead.
-			policy: Object.freeze({
-				id: "extensions",
-				evaluate: (input: SendApprovalPolicyInput) =>
-					extensions.evaluateSendPolicy(input as SendPolicyInput),
-			}),
-		});
-		releases.push(() => lockSendApprovalVerifier(send));
-		const accountMode = new NativeAccountModeOperations(
-			store,
-			audit,
-			masterKey,
-			devices,
-			authorizer,
-			identity,
-			clock,
-		);
-		releases.push(() => lockNativeAdminOperations(accountMode));
-		const records = createPendingAdminRecords({ store, masterKey, authorizer, clock });
-		releases.push(() => records.lock());
-		const challenges = new ChallengeService(store, audit, pins, devices, authorizer, {
-			identity,
-			clock,
-			send,
-			admin: accountMode,
-			pending: records,
-			...(ports.pairConfirmSas === undefined ? {} : { pairConfirmSas: ports.pairConfirmSas }),
-		});
-		releases.push(() => lockNativeChallenges(challenges));
-		// Every other kind lacks a merged subject or an executor, and refuses with one fixed code.
-		const executors: ReadonlyMap<string, Executor> = new Map<string, Executor>([
-			[
-				"account.mode-full",
-				{
-					statement: "admin.v1",
-					open: (peer, request) => openNativeAdminOperation(accountMode, peer, request),
-					review: (peer, id) => reviewNativeAdminOperation(accountMode, peer, id),
-				},
-			],
-			[
-				"pair-confirm",
-				{
-					statement: "pair-confirm.v1",
-					open: (peer, request) =>
-						reviewPair.call(challenges, peer, openPair.call(challenges, peer, request).id),
-					review: (peer, id) => reviewPair.call(challenges, peer, id),
-				},
-			],
-		]);
-		return { store, authorizer, records, challenges, executors };
-	};
-	let parts: ReturnType<typeof compose>;
-	try {
-		parts = compose();
-	} catch (error) {
-		release();
-		throw failure(error);
-	}
-	const { store, authorizer, records, challenges, executors } = parts;
+/** The device's way to the session's one set of approval services; closing it closes them. */
+export function createPendingAdminService(approvals: NativeApprovalsHandle): PendingAdminService {
+	const { store, authorizer, accountMode, records, challenges } = guard(() => approvals.get());
+	// Every other kind lacks a merged subject or an executor, and refuses with one fixed code.
+	const executors: ReadonlyMap<string, Executor> = new Map<string, Executor>([
+		[
+			"account.mode-full",
+			{
+				statement: "admin.v1",
+				open: (peer, request) => openNativeAdminOperation(accountMode, peer, request),
+				review: (peer, id) => reviewNativeAdminOperation(accountMode, peer, id),
+			},
+		],
+		[
+			"pair-confirm",
+			{
+				statement: "pair-confirm.v1",
+				open: (peer, request) =>
+					reviewNativePairConfirmation(
+						challenges,
+						peer,
+						openNativePairConfirmation(challenges, peer, request).id,
+					),
+				review: (peer, id) => reviewNativePairConfirmation(challenges, peer, id),
+			},
+		],
+	]);
 	const executor = (kind: string): Executor => executors.get(kind) ?? refuse("KIND_UNAVAILABLE");
 	const entry = <T>(work: () => T): T =>
 		guard(() => {
-			active();
+			approvals.get();
 			const result = work();
-			active();
+			approvals.get();
 			return result;
 		});
-
-	const close = (): Promise<void> => {
-		if (closing) return closing;
-		closed = true;
-		release();
-		const attempt = Promise.allSettled([...accepting]).then(() => {
-			if (!release()) refuse("UNAVAILABLE");
-		});
-		closing = attempt;
-		void attempt.catch(() => {
-			if (closing === attempt) closing = undefined;
-		});
-		return attempt;
-	};
 
 	return Object.freeze({
 		open(peer: NativeDevicePeer, raw: unknown): OperationCreated {
@@ -259,18 +130,12 @@ export function createPendingAdminService(
 			statement: PendingAdminStatement,
 			envelope: unknown,
 		): Promise<Accepted> {
-			const work = entry(() => acceptNativeChallenge(challenges, peer, statement, envelope));
-			accepting.add(work);
 			try {
-				const accepted = await work;
-				records.settle(accepted.id);
-				return accepted;
+				return await approvals.get().accept(peer, statement, envelope);
 			} catch (error) {
 				throw failure(error);
-			} finally {
-				accepting.delete(work);
 			}
 		},
-		close,
+		close: approvals.close,
 	});
 }

@@ -12,7 +12,12 @@ requireLoopbackNetworkGuard();
 const { count, envelope, refusal, refusalOf, refused, row, SAS } = await import("./fixture.ts");
 const { native, serviceFixture } = await import("./service-fixture.ts");
 const { configureModule } = await import("../lifecycle/session-helpers.ts");
+const { createNativeApprovalsHandle } = await import(
+	"../../src/identity/native-account-approvals.ts"
+);
+const { MAX_DEVICE_PENDING_ADMIN } = await import("../../src/identity/pending-admin/records.ts");
 const { createPendingAdminService } = await import("../../src/identity/pending-admin/service.ts");
+const { nativeApprovals } = await import("../../src/lifecycle/session.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
 const { checkChallenge, checkRouteResponse } = await import("@draftyak/protocol/device-api");
 const { ADMIN_KINDS } = await import("@draftyak/protocol/statements/admin");
@@ -376,6 +381,44 @@ describe("what the device channel refuses", () => {
 		expect(row(f, account)?.consumed_at).toBeNull();
 	});
 
+	it("keeps an operation to the device that opened it, by either entry", async () => {
+		const f = await setup();
+		const service = f.create();
+		const second = await f.candidate();
+		const { id: pair } = service.open(f.device.peer, {
+			kind: "pair-confirm",
+			ids: [native.idOf(second)],
+			preset: "desktop",
+		});
+		const { signed } = approval(f, service, pair, "pair-confirm.v1");
+		await service.accept(f.device.peer, "pair-confirm.v1", signed);
+
+		const accounts = f.session.accountApprovals();
+		const account = f.createAccount();
+		const { id } = accounts.open(f.device.peer, modeFull(account));
+		// An unknown id gets the same answer, so the second device can't tell that this one exists.
+		for (const asked of [id, newId()])
+			for (const work of [
+				() => service.review(second.peer, asked),
+				() => service.challenge(second.peer, { kind: "admin.v1", id: asked }),
+				() => accounts.review(second.peer, asked),
+				() => accounts.issue(second.peer, asked),
+			])
+				expect(refusal(work)).toEqual(refused("NOT_FOUND"));
+		expect(row(f, id)?.challenge_id).toBeNull();
+
+		const own = approval(f, service, id);
+		for (const raw of [own.signed, envelope(own.challenge, second)])
+			for (const accept of [
+				() => service.accept(second.peer, "admin.v1", raw),
+				() => accounts.accept(second.peer, raw),
+			])
+				expect(await refusalOf(accept())).toEqual(refused("CHALLENGE_INVALID"));
+		expect(f.account(account).mode).toBe("read_only");
+		await accounts.accept(f.device.peer, own.signed);
+		expect(f.account(account).mode).toBe("full");
+	});
+
 	it("goes stale when its target changes after the review", async () => {
 		const f = await setup();
 		const service = f.create();
@@ -405,7 +448,9 @@ describe("the service's life", () => {
 		});
 		const closing = service.close();
 		expect(service.close()).toBe(closing);
+		expect(() => f.session.accountApprovals()).toThrow("SESSION_UNAVAILABLE");
 		const unavailable = refused("UNAVAILABLE");
+		expect(refusal(() => service.open(f.device.peer, {}))).toEqual(unavailable);
 		expect(refusal(() => service.open(f.device.peer, modeFull(account)))).toEqual(unavailable);
 		expect(refusal(() => service.review(f.device.peer, id))).toEqual(unavailable);
 		expect(refusal(() => service.challenge(f.device.peer, { kind: "admin.v1", id }))).toEqual(
@@ -419,34 +464,130 @@ describe("the service's life", () => {
 		expect(row(f, id)?.consumed_at).toBeNull();
 	});
 
-	it("ends with its session and gives way to a later service of the same session", async () => {
+	it.each(["service", "session"] as const)(
+		"gives out no digits once the %s starts to close while they are read",
+		async (closing) => {
+			const f = await setup();
+			const service = f.create();
+			const candidate = await f.candidate();
+			const { id } = service.open(f.device.peer, {
+				kind: "pair-confirm",
+				ids: [native.idOf(candidate)],
+				preset: "mobile",
+			});
+			const { mono } = f.time;
+			let reads = 0;
+			let last = 0;
+			Object.defineProperty(f.time, "mono", {
+				get(): number {
+					if (++reads === last) void (closing === "session" ? f.session : service).close();
+					return mono;
+				},
+			});
+			service.review(f.device.peer, id);
+			last = 2 * reads;
+			expect(refusal(() => service.review(f.device.peer, id))).toEqual(refused("UNAVAILABLE"));
+			expect(reads).toBe(last);
+		},
+	);
+
+	it("shares its operations with every other entry of the session and ends with it", async () => {
 		const f = await setup();
 		const first = f.create();
 		const account = f.createAccount();
 		const { id } = first.open(f.device.peer, modeFull(account));
+		const accounts = f.session.accountApprovals();
 		const { signed } = approval(f, first, id);
+		expect(accounts.review(f.device.peer, id).id).toBe(id);
 		const second = f.create();
-		expect(refusal(() => first.challenge(f.device.peer, { kind: "admin.v1", id })).wire).toBe(
-			"UNAVAILABLE",
-		);
-		expect((await refusalOf(first.accept(f.device.peer, "admin.v1", signed))).wire).toBe(
-			"UNAVAILABLE",
-		);
-		// Neither service adopts what the other opened.
-		expect(refusal(() => second.review(f.device.peer, id))).toEqual(refused("STALE"));
-		expect(f.account(account).mode).toBe("read_only");
+		expect(await second.accept(f.device.peer, "admin.v1", signed)).toEqual({
+			kind: "admin.v1",
+			id,
+		});
+		expect(f.account(account).mode).toBe("full");
+
+		// The older entry records what it opens, so the device routes can finish it.
+		const other = f.createAccount();
+		const { id: recorded } = accounts.open(f.device.peer, modeFull(other));
+		expect(row(f, recorded)?.device_id).toBe(f.device.id);
+		const window = approval(f, first, recorded);
+		await accounts.accept(f.device.peer, window.signed);
+		expect(f.account(other).mode).toBe("full");
+		expect(row(f, recorded)?.consumed_at).toBe(f.time.wall);
 		await f.session.close();
 		expect(refusal(() => second.open(f.device.peer, modeFull(account))).wire).toBe("UNAVAILABLE");
 	});
 
+	it("gives the place of an approved operation to a new one", async () => {
+		const f = await setup();
+		const service = f.create();
+		const account = f.createAccount();
+		const other = f.createAccount();
+		const open = (target: string) => service.open(f.device.peer, modeFull(target)).id;
+		const first = open(account);
+		for (let opened = 1; opened < MAX_DEVICE_PENDING_ADMIN; opened++) open(account);
+		expect(refusal(() => open(other))).toEqual(refused("UNAVAILABLE"));
+		await service.accept(f.device.peer, "admin.v1", approval(f, service, first).signed);
+		expect(row(f, open(other))?.consumed_at).toBeNull();
+	});
+
+	it("settles an approval already being checked before its session has closed", async () => {
+		const f = await setup();
+		const service = f.create();
+		const account = f.createAccount();
+		const { id } = service.open(f.device.peer, modeFull(account));
+		const { signed } = approval(f, service, id);
+		const order: string[] = [];
+		const work = refusalOf(service.accept(f.device.peer, "admin.v1", signed)).finally(() =>
+			order.push("settled"),
+		);
+		await f.session.close();
+		order.push("closed");
+		await work;
+		expect(order).toEqual(["settled", "closed"]);
+
+		const reopened = await f.files.open();
+		expect(
+			reopened.store.read((db) => [
+				db.get("SELECT consumed_at FROM main.pending_admin_operations WHERE id=?", [id]),
+				db.get("SELECT json_extract(account_json,'$.mode') AS mode FROM main.accounts WHERE id=?", [
+					account,
+				]),
+			]),
+		).toEqual([{ consumed_at: null }, { mode: "read_only" }]);
+	});
+
+	it("waits for an approval that was only starting when its session began to close", async () => {
+		const f = await setup();
+		const service = f.create();
+		const { id } = service.open(f.device.peer, modeFull(f.createAccount()));
+		const { signed } = approval(f, service, id);
+		const order: string[] = [];
+		const { mono } = f.time;
+		let closing: Promise<unknown> | undefined;
+		Object.defineProperty(f.time, "mono", {
+			get(): number {
+				closing ??= f.session.close().then(() => order.push("closed"));
+				return mono;
+			},
+		});
+		const work = refusalOf(service.accept(f.device.peer, "admin.v1", signed)).finally(() =>
+			order.push("settled"),
+		);
+		expect(closing).toBeDefined();
+		await Promise.all([work, closing]);
+		expect(order).toEqual(["settled", "closed"]);
+	});
+
 	it("is not created for another key or a closed session", async () => {
 		const f = await setup();
-		for (const work of [
-			() => createPendingAdminService(f.session, f.files.otherKey()),
-			() => createPendingAdminService({ ...f.session }, f.key),
+		const own = nativeApprovals(f.session);
+		for (const approvals of [
+			createNativeApprovalsHandle(f.session, f.files.otherKey(), f.clock, {}),
+			createNativeApprovalsHandle({ ...f.session }, f.key, f.clock, {}),
 		])
-			expect(refusal(work).wire).toBe("UNAVAILABLE");
+			expect(refusal(() => createPendingAdminService(approvals)).wire).toBe("UNAVAILABLE");
 		await f.session.close();
-		expect(refusal(() => createPendingAdminService(f.session, f.key)).wire).toBe("UNAVAILABLE");
+		expect(refusal(() => createPendingAdminService(own)).wire).toBe("UNAVAILABLE");
 	});
 });

@@ -15,7 +15,7 @@ const DESKTOP = ["read", "draft", "organize", "approve", "admin"];
 describe("confirming a later device", { concurrent: false }, () => {
 	let hub: DeviceHub;
 	const accept = (by: PairedDevice, envelope: unknown): Promise<unknown> =>
-		hub.authority.confirmation.accept(by.device.peer, envelope);
+		hub.approvals.accept(by.device.peer, "pair-confirm.v1", envelope);
 	beforeAll(async () => {
 		hub = await deviceHub();
 	});
@@ -71,7 +71,7 @@ describe("confirming a later device", { concurrent: false }, () => {
 		const { envelope } = hub.sign(hub.owner, candidate);
 		expect(
 			await refusal(() =>
-				hub.authority.confirmation.open(candidate.device.peer, {
+				hub.approvals.open(candidate.device.peer, {
 					kind: "pair-confirm",
 					ids: [candidate.id],
 					preset: "desktop",
@@ -117,7 +117,7 @@ describe("confirming a later device", { concurrent: false }, () => {
 			);
 		expect(
 			await refusal(() =>
-				hub.authority.confirmation.open(peer, {
+				hub.approvals.open(peer, {
 					kind: "pair-confirm",
 					ids: [phone.id],
 					preset: "sms-host",
@@ -147,10 +147,10 @@ describe("confirming a later device", { concurrent: false }, () => {
 		expect(hub.events("devices.changed")).toHaveLength(seen + 1);
 
 		const raise = { kind: "pair-confirm", ids: [cli.id], preset: "desktop" };
-		expect(await refusal(() => confirmation.open(cli.device.peer, raise))).toBe(
+		expect(await refusal(() => hub.approvals.open(cli.device.peer, raise))).toBe(
 			"CAPABILITY_MISSING",
 		);
-		expect(await refusal(() => confirmation.open(hub.owner.device.peer, raise))).toBe(
+		expect(await refusal(() => hub.approvals.open(hub.owner.device.peer, raise))).toBe(
 			"CANDIDATE_NOT_PENDING",
 		);
 		expect(await refusal(() => confirmation.confirmFromCli(input))).toBe("CANDIDATE_NOT_PENDING");
@@ -221,11 +221,14 @@ describe("restarting the hub", { concurrent: false }, () => {
 			expect(await refusal(() => hub.session.devices.bootstrap(id, PIN))).toBe("BOOTSTRAP_DONE");
 
 		const { confirmation } = hub.authority;
+		const { approvals } = hub;
 		const { peer } = hub.owner.device;
 		const request = { kind: "pair-confirm", ids: [candidate.id], preset: "desktop" };
 		const input = { device: candidate.id, sas: candidate.sas, pin: PIN };
-		expect(await refusal(() => confirmation.accept(peer, envelope))).toBe("CHALLENGE_INVALID");
-		expect(await refusal(() => confirmation.open(peer, request))).toBe("NOT_FOUND");
+		expect(await refusal(() => approvals.accept(peer, "pair-confirm.v1", envelope))).toBe(
+			"CHALLENGE_INVALID",
+		);
+		expect(await refusal(() => approvals.open(peer, request))).toBe("NOT_FOUND");
 		expect(await refusal(() => confirmation.pending(candidate.id))).toBe("CANDIDATE_NOT_PENDING");
 		expect(await refusal(() => confirmation.confirmFromCli(input))).toBe("CANDIDATE_NOT_PENDING");
 		expect(hub.held(await hub.connect(candidate.client))).toEqual([]);

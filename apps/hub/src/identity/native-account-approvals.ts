@@ -1,8 +1,9 @@
-import type {
-	Accepted,
-	Challenge,
+import type { SendPolicyInput } from "@draftyak/extensions";
+import {
+	type Accepted,
+	type Challenge,
 	OperationRequest,
-	OperationReview,
+	type OperationReview,
 } from "@draftyak/protocol/device-api";
 import { Authorizer } from "../authz/authorizer.ts";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
@@ -14,9 +15,14 @@ import {
 	type HubSession,
 	HubSessionError,
 } from "../lifecycle/session.ts";
-import { destroyNativeOutboxProposals, NativeOutboxProposals } from "../outbox/propose.ts";
+import {
+	destroyNativeOutboxProposals,
+	NativeOutboxProposals,
+	type NativeProposalProviders,
+} from "../outbox/propose.ts";
 import { lockSendApprovalVerifier, SendApprovalVerifier } from "../outbox/verifier.ts";
-import { HubStore } from "../store/store.ts";
+import type { SendApprovalPolicyInput } from "../outbox/verifier-types.ts";
+import type { HubStore } from "../store/store.ts";
 import {
 	lockNativeAdminOperations,
 	NativeAccountModeOperations,
@@ -29,6 +35,8 @@ import {
 	issueNativeChallenge,
 	lockNativeChallenges,
 } from "./challenges.ts";
+import { dataCopy, refuse } from "./challenges-support.ts";
+import { createPendingAdminRecords, type PendingAdminRecords } from "./pending-admin/records.ts";
 
 /** Native account-mode approval only; constituent services and keys stay with the session. */
 export interface NativeAccountApprovals {
@@ -38,248 +46,229 @@ export interface NativeAccountApprovals {
 	accept(peer: NativeDevicePeer, raw: unknown): Promise<Accepted>;
 }
 
+/** Facts other hub services own. An operation that needs an absent one refuses. */
+export interface NativeApprovalPorts {
+	/** The six digits kept for a candidate by the pairing window that admitted it. */
+	readonly pairConfirmSas?: (candidateId: string) => string | undefined;
+	/** Current native facts and flags for a saved draft. */
+	readonly proposals?: NativeProposalProviders;
+}
+
+/** The session's one set of approval services; a second challenge service would retire this one. */
+export interface NativeApprovals {
+	readonly store: HubStore;
+	readonly authorizer: Authorizer;
+	readonly accountMode: NativeAccountModeOperations;
+	readonly records: PendingAdminRecords;
+	readonly challenges: ChallengeService;
+	/** What the session's `accountApprovals()` returns. */
+	readonly accounts: NativeAccountApprovals;
+	/** The only way to accept: closing waits until it has settled. */
+	accept(peer: NativeDevicePeer, statement: string, envelope: unknown): Promise<Accepted>;
+}
+
 /** Internal session lifetime seam; it is not a second public construction entry. */
-export interface NativeAccountApprovalsHandle {
-	get(): NativeAccountApprovals;
-	/** The session's one challenge service, for the other approvals that share it. */
-	challenges(): ChallengeService;
+export interface NativeApprovalsHandle {
+	/** Composes on first use and refuses once closing has started. */
+	get(): NativeApprovals;
 	beginClose(): void;
 	close(): Promise<void>;
 }
 
-const original = Object.freeze({
-	assertKey: HubStore.prototype.assertMasterKey,
-	open: openNativeAdminOperation,
-	review: reviewNativeAdminOperation,
-	issue: issueNativeChallenge,
-	accept: acceptNativeChallenge,
-	lockChallenges: lockNativeChallenges,
-	lockVerifier: lockSendApprovalVerifier,
-	lockOperations: lockNativeAdminOperations,
-	destroyProposals: destroyNativeOutboxProposals,
-	destroyRevisions: NativeDraftRevisions.prototype.destroy,
-});
+const destroyRevisions = NativeDraftRevisions.prototype.destroy;
 
 function unavailable(): never {
 	throw new HubSessionError("SESSION_UNAVAILABLE");
 }
 
-interface Resources {
-	authorizer?: Authorizer;
-	revisions?: NativeDraftRevisions;
-	proposals?: NativeOutboxProposals;
-	verifier?: SendApprovalVerifier;
-	operations?: NativeAccountModeOperations;
-	challenges?: ChallengeService;
-}
-
 /** Capture only. The original session caches this handle before calling get(). */
-export function createNativeAccountApprovalsHandle(
-	session: unknown,
+export function createNativeApprovalsHandle(
+	session: HubSession,
 	masterKey: MasterKey,
 	clock: TimerClock,
-	pairConfirmSas?: (candidateId: string) => string | undefined,
-): NativeAccountApprovalsHandle {
-	const resources: Resources = {};
-	const pending = new Set<Promise<Accepted>>();
-	let phase: "new" | "initializing" | "open" | "closing" | "closed" = "new";
-	let facade: NativeAccountApprovals | undefined;
-	let initialization: Promise<void> | undefined;
+	ports: NativeApprovalPorts,
+): NativeApprovalsHandle {
+	const accepting = new Set<Promise<Accepted>>();
+	const releases: Array<() => void> = [];
+	let composed: NativeApprovals | undefined;
+	let started = false;
+	let closed = false;
 	let closing: Promise<void> | undefined;
 
-	const admitted = (): HubSession => {
-		try {
-			assertHubSessionAdmission(session);
-			const current = session as HubSession;
-			original.assertKey.call(current.store, masterKey);
-			return current;
-		} catch {
-			return unavailable();
-		}
-	};
 	const active = (): void => {
-		if (phase !== "open") unavailable();
-		admitted();
+		if (closed) unavailable();
+		assertHubSessionAdmission(session);
 	};
-	const constructing = (): void => {
-		if (phase !== "initializing") unavailable();
-		admitted();
-	};
-
-	// Cleanup never needs OPEN admission or a live original master key. A failed teardown
-	// retains its exact resource so a later close can finish after the session erases that key.
-	const clean = (): boolean => {
-		let complete = true;
-		if (resources.challenges)
+	/** Newest first. A release that fails is kept for the next close. */
+	const release = (): boolean => {
+		for (let index = releases.length - 1; index >= 0; index--) {
 			try {
-				original.lockChallenges(resources.challenges);
-				resources.challenges = undefined;
+				releases[index]?.();
+				releases.splice(index, 1);
 			} catch {
-				complete = false;
+				/* Kept. */
 			}
-		if (resources.verifier)
-			try {
-				original.lockVerifier(resources.verifier);
-				resources.verifier = undefined;
-			} catch {
-				complete = false;
-			}
-		if (resources.operations)
-			try {
-				original.lockOperations(resources.operations);
-				resources.operations = undefined;
-			} catch {
-				complete = false;
-			}
-		if (resources.proposals)
-			try {
-				original.destroyProposals(resources.proposals);
-				resources.proposals = undefined;
-			} catch {
-				complete = false;
-			}
-		if (resources.revisions)
-			try {
-				original.destroyRevisions.call(resources.revisions);
-				resources.revisions = undefined;
-			} catch {
-				complete = false;
-			}
-		if (complete) resources.authorizer = undefined;
-		return complete;
-	};
-	const beginClose = (): void => {
-		if (phase === "closed") return;
-		phase = "closing";
-		clean();
-	};
-	const close = (): Promise<void> => {
-		if (closing) return closing;
-		const settled = Promise.withResolvers<void>();
-		const result = settled.promise;
-		closing = result;
-		beginClose();
-		const finishing = (async (): Promise<void> => {
-			await initialization;
-			await Promise.allSettled([...pending]);
-			if (!clean()) unavailable();
-			phase = "closed";
-		})();
-		void finishing.then(settled.resolve, () => {
-			if (closing === result) closing = undefined;
-			settled.reject(new HubSessionError("SESSION_UNAVAILABLE"));
-		});
-		return result;
-	};
-	const get = (): NativeAccountApprovals => {
-		if (phase === "open" && facade) {
-			active();
-			return facade;
 		}
-		if (phase !== "new") unavailable();
-		phase = "initializing";
-		const ready = Promise.withResolvers<void>();
-		initialization = ready.promise;
-		try {
-			const current = admitted();
-			const authorizer = new Authorizer(current.devices);
-			resources.authorizer = authorizer;
-			constructing();
-			const revisions = new NativeDraftRevisions(current.store, current.audit, masterKey, clock);
-			resources.revisions = revisions;
-			constructing();
-			const proposals = new NativeOutboxProposals(
-				current.store,
-				current.audit,
+		return releases.length === 0;
+	};
+	/** The session can start to close while a part is constructed. */
+	const keep = <T>(part: T, free: (part: T) => void): T => {
+		releases.push(() => free(part));
+		active();
+		return part;
+	};
+	const compose = (): NativeApprovals => {
+		active();
+		const { store, audit, devices, identity, pins, extensions } = session;
+		const authorizer = new Authorizer(devices);
+		const revisions = keep(new NativeDraftRevisions(store, audit, masterKey, clock), (part) =>
+			destroyRevisions.call(part),
+		);
+		const proposals = keep(
+			new NativeOutboxProposals(
+				store,
+				audit,
 				masterKey,
 				revisions,
-				current.devices,
+				devices,
 				authorizer,
-				current.identity,
+				identity,
 				clock,
-			);
-			resources.proposals = proposals;
-			constructing();
-			const verifier = new SendApprovalVerifier(
-				current.store,
-				current.audit,
-				current.devices,
-				authorizer,
-				{ identity: current.identity, target: proposals, masterKey, clock },
-			);
-			resources.verifier = verifier;
-			constructing();
-			const operations = new NativeAccountModeOperations(
-				current.store,
-				current.audit,
+				{},
+				ports.proposals,
+			),
+			destroyNativeOutboxProposals,
+		);
+		const send = keep(
+			new SendApprovalVerifier(store, audit, devices, authorizer, {
+				identity,
+				target: proposals,
 				masterKey,
-				current.devices,
-				authorizer,
-				current.identity,
 				clock,
-			);
-			resources.operations = operations;
-			constructing();
-			const challenges = new ChallengeService(
-				current.store,
-				current.audit,
-				current.pins,
-				current.devices,
+				// Installed policies can only deny: a send that would need more approvals is refused instead.
+				policy: Object.freeze({
+					id: "extensions",
+					evaluate: (input: SendApprovalPolicyInput) =>
+						extensions.evaluateSendPolicy(input as SendPolicyInput),
+				}),
+			}),
+			lockSendApprovalVerifier,
+		);
+		const accountMode = keep(
+			new NativeAccountModeOperations(
+				store,
+				audit,
+				masterKey,
+				devices,
 				authorizer,
-				{ identity: current.identity, clock, send: verifier, admin: operations, pairConfirmSas },
-			);
-			resources.challenges = challenges;
-			constructing();
-			facade = Object.freeze({
-				open(peer: NativeDevicePeer, request: OperationRequest): OperationReview {
-					active();
-					const result = original.open(operations, peer, request);
-					active();
-					return result;
-				},
-				review(peer: NativeDevicePeer, operationId: string): OperationReview {
-					active();
-					const result = original.review(operations, peer, operationId);
-					active();
-					return result;
-				},
-				issue(peer: NativeDevicePeer, operationId: string): Challenge {
-					active();
-					const result = original.issue(challenges, peer, {
-						kind: "admin.v1",
-						id: operationId,
-					});
-					active();
-					return result;
-				},
-				accept(peer: NativeDevicePeer, raw: unknown): Promise<Accepted> {
-					active();
-					const accepting = original.accept(challenges, peer, "admin.v1", raw);
-					const tracked: Promise<Accepted> = accepting
-						.then((result) => {
-							active();
-							return result;
-						})
-						.finally(() => {
-							pending.delete(tracked);
-						});
-					pending.add(tracked);
-					return tracked;
-				},
-			});
-			phase = "open";
+				identity,
+				clock,
+			),
+			lockNativeAdminOperations,
+		);
+		const records = keep(
+			createPendingAdminRecords({ store, masterKey, authorizer, clock }),
+			(part) => part.lock(),
+		);
+		const challenges = keep(
+			new ChallengeService(store, audit, pins, devices, authorizer, {
+				identity,
+				clock,
+				send,
+				admin: accountMode,
+				pending: records,
+				pairConfirmSas: ports.pairConfirmSas,
+			}),
+			lockNativeChallenges,
+		);
+		const accept = (
+			peer: NativeDevicePeer,
+			statement: string,
+			envelope: unknown,
+		): Promise<Accepted> => {
+			const work: Promise<Accepted> = acceptNativeChallenge(challenges, peer, statement, envelope)
+				.then((accepted) => {
+					records.settle(accepted.id);
+					return accepted;
+				})
+				.finally(() => accepting.delete(work));
+			accepting.add(work);
+			return work;
+		};
+		const entry = <T>(work: () => T): T => {
 			active();
-			return facade;
-		} catch {
+			const result = work();
+			active();
+			return result;
+		};
+		const accounts: NativeAccountApprovals = Object.freeze({
+			open: (peer: NativeDevicePeer, raw: OperationRequest): OperationReview =>
+				entry(() => {
+					const parsed = OperationRequest.safeParse(dataCopy(raw));
+					if (!parsed.success) return refuse("INVALID_REQUEST");
+					const request = parsed.data;
+					const id = records.open(peer, request, () =>
+						openNativeAdminOperation(accountMode, peer, request),
+					);
+					return reviewNativeAdminOperation(accountMode, peer, id);
+				}),
+			review: (peer: NativeDevicePeer, id: string): OperationReview =>
+				entry(() => reviewNativeAdminOperation(accountMode, peer, records.find(peer, id).id)),
+			issue: (peer: NativeDevicePeer, id: string): Challenge =>
+				entry(() =>
+					issueNativeChallenge(challenges, peer, {
+						kind: "admin.v1",
+						id: records.find(peer, id).id,
+					}),
+				),
+			accept(peer: NativeDevicePeer, raw: unknown): Promise<Accepted> {
+				active();
+				return accept(peer, "admin.v1", raw);
+			},
+		});
+		return Object.freeze({
+			store,
+			authorizer,
+			accountMode,
+			records,
+			challenges,
+			accounts,
+			accept,
+		});
+	};
+
+	const beginClose = (): void => {
+		closed = true;
+		release();
+	};
+	return Object.freeze({
+		get(): NativeApprovals {
+			if (!started) {
+				started = true;
+				try {
+					composed = compose();
+				} catch {
+					beginClose();
+				}
+			}
+			active();
+			return composed ?? unavailable();
+		},
+		beginClose,
+		close(): Promise<void> {
+			if (closing) return closing;
 			beginClose();
-			return unavailable();
-		} finally {
-			ready.resolve();
-		}
-	};
-	const shared = (): ChallengeService => {
-		get();
-		return resources.challenges ?? unavailable();
-	};
-	return Object.freeze({ get, challenges: shared, beginClose, close });
+			// An acceptance still in its synchronous first part is added only after it.
+			const attempt = Promise.resolve()
+				.then(() => Promise.allSettled([...accepting]))
+				.then(() => {
+					if (!release()) unavailable();
+				});
+			closing = attempt;
+			void attempt.catch(() => {
+				if (closing === attempt) closing = undefined;
+			});
+			return attempt;
+		},
+	});
 }
