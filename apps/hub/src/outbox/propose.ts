@@ -155,6 +155,7 @@ const revision = Object.freeze({
 	currentInTransaction: NativeDraftRevisions.prototype.currentInTransaction,
 	appendInTransaction: NativeDraftRevisions.prototype.appendInTransaction,
 	auditOutboxInTransaction: NativeDraftRevisions.prototype.auditOutboxInTransaction,
+	settleConsumedInTransaction: NativeDraftRevisions.prototype.settleConsumedInTransaction,
 });
 const freeze = Object.freeze({
 	freezeInTransaction: NativeDraftFreeze.prototype.freezeInTransaction,
@@ -506,20 +507,26 @@ export class NativeOutboxProposals {
 		)
 			refused();
 		const latest = tx.get<{ seq: number }>(
-			"SELECT seq FROM main.audit_events WHERE refs=? AND action IN ('outbox.proposed','outbox.superseded','outbox.approved','outbox.missed','outbox.restored','outbox.expired','outbox.cancelled') ORDER BY seq DESC LIMIT 1",
+			"SELECT seq FROM main.audit_events WHERE refs=? AND action IN ('outbox.proposed','outbox.superseded','outbox.approved','outbox.missed','outbox.restored','outbox.expired','outbox.cancelled','outbox.revoked') ORDER BY seq DESC LIMIT 1",
 			[canonicalize({ outbox: value.id })],
 		);
 		if (latest?.seq !== row.audit_seq) refused();
 		return { record: value, version: integer(row.audit_seq, 1) };
 	}
-	#restoreReader(tx: SqlTransaction): void {
+	#fence(tx: SqlTransaction): void {
 		this.#active();
 		apply(workAssertTransaction, this.#database, [tx]);
 		if (readStamp(tx)?.owner !== this.#owner) refused();
+	}
+	#restoreReader(tx: SqlTransaction): void {
+		this.#fence(tx);
 		apply(auditVerify, this.#audit, [tx]);
 	}
-	#restoreOne(tx: SqlTransaction, loaded: Loaded, expiredAt?: number): void {
-		this.#restoreReader(tx);
+	#restoreOne(tx: SqlTransaction, loaded: Loaded, expiredAt?: number, revokedAt?: number): void {
+		const revoking = revokedAt !== undefined;
+		// A running hub authenticates the whole chain once around all revoked items, not for each.
+		const reader = (): void => (revoking ? this.#fence(tx) : this.#restoreReader(tx));
+		reader();
 		const before = loaded.record;
 		const expiring = expiredAt !== undefined;
 		if (expiredAt !== undefined) {
@@ -529,7 +536,11 @@ export class NativeOutboxProposals {
 				expiredAt < before.expiresAt
 			)
 				refused();
-		} else if (before.state !== "APPROVED" && before.state !== "SCHEDULED") {
+		} else if (
+			before.state !== "APPROVED" &&
+			before.state !== "SCHEDULED" &&
+			!(revoking && before.state === "RETRY_WAIT")
+		) {
 			refused();
 		}
 		const current = apply(revision.currentInTransaction, this.#revisions, [tx, before.binding]);
@@ -540,13 +551,25 @@ export class NativeOutboxProposals {
 			current.revision.contentSha256 !== before.revisionContentHash
 		)
 			refused();
-		const at = Math.max(expiredAt ?? this.#now(), before.updatedAt);
-		this.#restoreReader(tx);
-		apply(freeze.releaseInTransaction, this.#freeze, [tx, before.binding, before.id]);
+		const at = Math.max(expiredAt ?? revokedAt ?? this.#now(), before.updatedAt);
+		reader();
+		// The claim that led to a retry consumed the draft lock; every other state still holds it.
+		if (before.state === "RETRY_WAIT")
+			apply(revision.settleConsumedInTransaction, this.#revisions, [
+				tx,
+				{
+					...before.binding,
+					expectedRev: before.rev,
+					lockId: before.lockId,
+					outboxId: before.id,
+					outcome: "returned",
+				},
+			]);
+		else apply(freeze.releaseInTransaction, this.#freeze, [tx, before.binding, before.id]);
 		const value = record({
 			...before,
 			state: expiring ? "EXPIRED" : "NEEDS_REAPPROVAL",
-			stateReason: expiring ? null : "restored",
+			stateReason: expiring ? null : revoking ? "approver_revoked" : "restored",
 			updatedAt: at,
 		});
 		apply(auditAppend, this.#audit, [
@@ -554,7 +577,7 @@ export class NativeOutboxProposals {
 			{
 				id: newId(at),
 				at,
-				action: expiring ? "outbox.expired" : "outbox.restored",
+				action: expiring ? "outbox.expired" : revoking ? "outbox.revoked" : "outbox.restored",
 				actor: { kind: "hub", id: null },
 				refs: { outbox: value.id },
 			},
@@ -582,7 +605,7 @@ export class NativeOutboxProposals {
 			payload: canonicalize(before),
 			audit_seq: loaded.version,
 		};
-		this.#restoreReader(tx);
+		reader();
 		if (
 			tx.run(
 				"UPDATE main.outbox SET state=?,payload=?,audit_seq=?,mac=? WHERE id=? AND user_id=? AND account_id=? AND draft_id=? AND state=? AND schedule_kind=? AND payload=? AND audit_seq=? AND mac=?",
@@ -603,7 +626,7 @@ export class NativeOutboxProposals {
 			dataClass: value.dataClass,
 			outboxId: value.id,
 		});
-		this.#restoreReader(tx);
+		reader();
 		const saved = this.#authenticatedLoad(tx, value.id);
 		const finalCurrent = apply(revision.currentInTransaction, this.#revisions, [tx, value.binding]);
 		if (
@@ -679,6 +702,25 @@ export class NativeOutboxProposals {
 			}
 			this.#restoreReader(tx);
 			return changed;
+		} catch (error) {
+			this.#abortTransaction(tx);
+			this.#abortCurrent();
+			throw error instanceof ProposalError ? error : new ProposalError();
+		}
+	}
+	/** Restriction only; the caller's own native write has just revoked the approver. */
+	returnRevokedInTransaction(
+		tx: SqlTransaction,
+		ids: readonly string[],
+		revokedAt: number,
+	): number {
+		try {
+			this.#restoreReader(tx);
+			const at = integer(revokedAt);
+			for (const outboxId of ids)
+				this.#restoreOne(tx, this.#authenticatedLoad(tx, outboxId) ?? refused(), undefined, at);
+			this.#restoreReader(tx);
+			return ids.length;
 		} catch (error) {
 			this.#abortTransaction(tx);
 			this.#abortCurrent();
@@ -1400,6 +1442,7 @@ const original = Object.freeze({
 	resetForRestoreInTransaction: NativeOutboxProposals.prototype.resetForRestoreInTransaction,
 	expirePendingForRestoreInTransaction:
 		NativeOutboxProposals.prototype.expirePendingForRestoreInTransaction,
+	returnRevokedInTransaction: NativeOutboxProposals.prototype.returnRevokedInTransaction,
 	draftLocked: NativeOutboxProposals.prototype.draftLocked,
 	scheduledCount: NativeOutboxProposals.prototype.scheduledCount,
 	assertScope: NativeOutboxProposals.prototype.assertScope,
@@ -1476,6 +1519,15 @@ export function expireNativeOutboxPendingForRestoreInTransaction(
 	tx: SqlTransaction,
 ): number {
 	return apply(original.expirePendingForRestoreInTransaction, actual(target), [tx]);
+}
+/** Returns the named items for a new approval after the device that approved them was revoked. */
+export function returnRevokedNativeOutboxInTransaction(
+	target: unknown,
+	tx: SqlTransaction,
+	ids: readonly string[],
+	revokedAt: number,
+): number {
+	return apply(original.returnRevokedInTransaction, actual(target), [tx, ids, revokedAt]);
 }
 export function isNativeOutboxDraftLocked(
 	target: unknown,

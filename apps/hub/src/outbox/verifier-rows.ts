@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { DataClass } from "@draftyak/protocol/data-class";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { Sha256Hex, Ulid } from "@draftyak/protocol/scalars";
 import { AuditChain } from "../audit/chain.ts";
@@ -12,6 +13,14 @@ import {
 	type SqlTransaction,
 } from "../store/store.ts";
 import type { StoredSendApproval, VerifiedSendApprovalFacts } from "./verifier-types.ts";
+
+/** Where an approval was lost, as the ids-only event names it. */
+export interface VoidedApproval {
+	readonly outboxId: string;
+	readonly userId: string;
+	readonly accountId: string;
+	readonly dataClass: DataClass;
+}
 
 interface Row {
 	id: string;
@@ -136,7 +145,7 @@ export class ApprovalRows {
 		tx: SqlTransaction,
 		at: number,
 		action: string,
-		device: string,
+		device: string | null,
 		approval: string,
 		outbox: string,
 	): { audit_seq: number; audit_mac: string } {
@@ -144,7 +153,7 @@ export class ApprovalRows {
 			id: newId(at),
 			at,
 			action,
-			actor: { kind: "device", id: device },
+			actor: device === null ? { kind: "hub", id: null } : { kind: "device", id: device },
 			refs: { approval, outbox },
 		});
 		const head = tx.get<{ audit_seq: number; audit_mac: string }>(
@@ -155,33 +164,69 @@ export class ApprovalRows {
 	#live(db: SqlReader, outbox: string): Row[] {
 		assertStoreTransaction(this.store, db as SqlTransaction);
 		verify.call(this.audit, db);
+		return this.#liveRows(db, "outbox_id", outbox);
+	}
+	#liveRows(db: SqlReader, column: "outbox_id" | "device_id", value: string): Row[] {
+		// One item takes at most 64 approvals; one device can have given many more.
 		const rows = db.all<Row>(
-			`SELECT ${projection} FROM main.approvals WHERE outbox_id=? AND consumed_at IS NULL AND voided_at IS NULL ORDER BY accepted_at,id LIMIT 65`,
-			[outbox],
+			`SELECT ${projection} FROM main.approvals WHERE ${column}=? AND consumed_at IS NULL AND voided_at IS NULL ORDER BY accepted_at,id${column === "outbox_id" ? " LIMIT 65" : ""}`,
+			[value],
 		);
-		if (rows.length > 64) refuse("UNAVAILABLE");
+		if (column === "outbox_id" && rows.length > 64) refuse("UNAVAILABLE");
 		for (const row of rows) this.#check(db, row);
 		return rows;
+	}
+	#void(
+		tx: SqlTransaction,
+		old: Row,
+		at: number,
+		reason: "missed" | "approver_revoked",
+		actor: string | null,
+	): void {
+		const { mac: _, ...oldFacts } = old;
+		const facts = {
+			...oldFacts,
+			voided_at: at,
+			void_reason: reason,
+			...this.#audit(tx, at, "approval.lapsed", actor, old.id, old.outbox_id),
+		};
+		if (
+			tx.run(
+				"UPDATE main.approvals SET voided_at=?,void_reason=?,audit_seq=?,audit_mac=?,mac=? WHERE id=? AND consumed_at IS NULL AND voided_at IS NULL",
+				[at, reason, facts.audit_seq, facts.audit_mac, this.#mac(facts), old.id],
+			).changes !== 1
+		)
+			refuse("STALE");
 	}
 	lapse(tx: SqlTransaction, outbox: string, at: number, undo: number, actor: string): void {
 		assertStoreTransaction(this.store, tx);
 		for (const old of this.#live(tx, outbox))
-			if (old.not_before === null && old.deliver_by < at + undo) {
-				const { mac: _, ...oldFacts } = old;
-				const facts = {
-					...oldFacts,
-					voided_at: at,
-					void_reason: "missed",
-					...this.#audit(tx, at, "approval.lapsed", actor, old.id, outbox),
-				};
-				if (
-					tx.run(
-						"UPDATE main.approvals SET voided_at=?,void_reason='missed',audit_seq=?,audit_mac=?,mac=? WHERE id=? AND consumed_at IS NULL AND voided_at IS NULL",
-						[at, facts.audit_seq, facts.audit_mac, this.#mac(facts), old.id],
-					).changes !== 1
-				)
-					refuse("STALE");
-			}
+			if (old.not_before === null && old.deliver_by < at + undo)
+				this.#void(tx, old, at, "missed", actor);
+	}
+	/** Every approval the device gave and nobody used, and any other one on an item it takes down. */
+	voidRevoked(
+		tx: SqlTransaction,
+		device: string,
+		items: readonly string[],
+		at: number,
+	): readonly VoidedApproval[] {
+		assertStoreTransaction(this.store, tx);
+		verify.call(this.audit, tx);
+		const lost = new Map(this.#liveRows(tx, "device_id", device).map((row) => [row.id, row]));
+		for (const item of items)
+			for (const row of this.#liveRows(tx, "outbox_id", item)) lost.set(row.id, row);
+		return Object.freeze(
+			[...lost.values()].map((row) => {
+				this.#void(tx, row, Math.max(at, row.accepted_at), "approver_revoked", null);
+				return Object.freeze({
+					outboxId: row.outbox_id,
+					userId: row.user_id,
+					accountId: row.account_id,
+					dataClass: DataClass.parse(row.data_class),
+				});
+			}),
+		);
 	}
 	insert(
 		tx: SqlTransaction,

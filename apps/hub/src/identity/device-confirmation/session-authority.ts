@@ -1,6 +1,8 @@
 import { AuthzError } from "../../authz/errors.ts";
 import type { TimerClock } from "../../kernel/clock.ts";
+import type { MasterKey } from "../../kernel/master-key.ts";
 import type { HubSession } from "../../lifecycle/session.ts";
+import { createDeviceRevocation, type NativeDeviceRevocation } from "../device-revocation/index.ts";
 import type { NativeAccountApprovalsHandle } from "../native-account-approvals.ts";
 import {
 	type AuthorityLifetime,
@@ -12,6 +14,7 @@ import {
 /** Decisions about devices after bootstrap, bound to one original open session. */
 export interface NativeDeviceAuthority {
 	readonly confirmation: NativeDeviceConfirmation;
+	readonly revocation: NativeDeviceRevocation;
 }
 
 /** Internal session lifetime seam; it is not a second public construction entry. */
@@ -24,6 +27,7 @@ export interface NativeDeviceAuthorityHandle {
 export interface NativeDeviceAuthorityParts {
 	/** Returns the original session while it is open and refuses afterwards. */
 	readonly admitted: () => HubSession;
+	readonly masterKey: MasterKey;
 	readonly clock: TimerClock;
 	/** Holds the session's one challenge service; a second one would retire the first. */
 	readonly approvals: () => NativeAccountApprovalsHandle;
@@ -62,13 +66,18 @@ export function createNativeDeviceAuthorityHandle(
 	});
 	const get = (): NativeDeviceAuthority => {
 		const { store } = lifetime.active();
-		const { clock, approvals, codeOf } = parts;
+		const { masterKey, clock, approvals, codeOf } = parts;
 		facade ??= Object.freeze({
 			confirmation: createDeviceConfirmation(lifetime, {
 				store,
 				clock,
 				challenges: () => approvals().challenges(),
 				codeOf,
+			}),
+			revocation: createDeviceRevocation(lifetime, {
+				store,
+				masterKey,
+				clock,
 			}),
 		});
 		return facade;
