@@ -1,4 +1,5 @@
-import { test as base, expect, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { expectAccessible, fixtureTest } from "./fixture-page.ts";
 
 type Mode = "ready" | "reverse" | "empty" | "loading" | "error" | "large" | "duplicate" | "hostile";
 interface Stats {
@@ -10,132 +11,14 @@ declare global {
 	interface Window {
 		setVirtualListModeForTest?: (mode: Mode) => void;
 		virtualListStatsForTest?: () => Stats;
-		readonly virtualListCspCountForTest: number;
-		readonly virtualListUnsafeExecutedForTest: boolean;
 	}
 }
-const CSP = [
-	"default-src 'none'",
-	"script-src 'self'",
-	"style-src 'self'",
-	"connect-src 'none'",
-	"img-src 'none'",
-	"frame-src 'none'",
-	"object-src 'none'",
-	"form-action 'none'",
-	"base-uri 'none'",
-	"frame-ancestors 'none'",
-	"require-trusted-types-for 'script'",
-	"trusted-types 'none'",
-].join("; ");
 const id = (value: number): string => String(value).padStart(26, "0");
 const button = (page: Page, value: number) =>
 	page.getByRole("button", { name: new RegExp(`^DYTEST Conversation ${value} Email `) });
-const test = base.extend<{ browserGuard: { mounted(): void } }>({
-	browserGuard: [
-		async ({ page, context, baseURL }, use) => {
-			if (baseURL === undefined) throw new Error("DYTEST missing loopback origin");
-			const origin = new URL(baseURL).origin;
-			const raw: unknown = JSON.parse(process.env.DRAFTYAK_E2E_ALLOWED_PATHS ?? "null");
-			if (
-				!Array.isArray(raw) ||
-				!raw.includes("/virtual-list.html") ||
-				new Set(raw).size !== raw.length ||
-				raw.some(
-					(value) =>
-						typeof value !== "string" ||
-						!/^\/[A-Za-z0-9_./-]+$/.test(value) ||
-						value.startsWith("//") ||
-						value.split("/").some((part) => part === "." || part === "..") ||
-						(value !== "/virtual-list.html" && !value.endsWith(".js") && !value.endsWith(".css")),
-				)
-			)
-				throw new Error("DYTEST invalid asset catalogue");
-			const allowed = new Set(raw as string[]);
-			const counts = {
-				pageErrors: 0,
-				consoleErrors: 0,
-				postMountRequests: 0,
-				blockedRequests: 0,
-				sockets: 0,
-				popups: 0,
-				dialogs: 0,
-				cleanupErrors: 0,
-			};
-			const joins: Promise<void>[] = [];
-			let mounted = false;
-			page.on("pageerror", () => {
-				counts.pageErrors++;
-			});
-			page.on("console", (message) => {
-				if (message.type() === "error") counts.consoleErrors++;
-			});
-			page.on("websocket", () => {
-				counts.sockets++;
-			});
-			context.on("page", (opened) => {
-				counts.popups++;
-				joins.push(
-					opened.close().catch(() => {
-						counts.cleanupErrors++;
-					}),
-				);
-			});
-			page.on("dialog", (dialog) => {
-				counts.dialogs++;
-				joins.push(
-					dialog.dismiss().catch(() => {
-						counts.cleanupErrors++;
-					}),
-				);
-			});
-			await context.route("**/*", async (route) => {
-				const request = route.request();
-				const url = new URL(request.url());
-				if (mounted) counts.postMountRequests++;
-				const kind =
-					url.pathname === "/virtual-list.html"
-						? request.resourceType() === "document"
-						: url.pathname.endsWith(".js")
-							? request.resourceType() === "script"
-							: url.pathname.endsWith(".css") && request.resourceType() === "stylesheet";
-				if (
-					request.method() !== "GET" ||
-					url.origin !== origin ||
-					url.search ||
-					url.hash ||
-					!allowed.has(url.pathname) ||
-					!kind
-				) {
-					counts.blockedRequests++;
-					await route.abort("blockedbyclient");
-				} else await route.continue();
-			});
-			await use({
-				mounted: () => {
-					mounted = true;
-				},
-			});
-			await page.waitForLoadState("networkidle");
-			await Promise.allSettled(joins);
-			for (const value of Object.values(counts)) expect(value).toBe(0);
-			expect(await page.evaluate(() => window.virtualListCspCountForTest)).toBe(0);
-			expect(await page.evaluate(() => window.virtualListUnsafeExecutedForTest)).toBe(false);
-			expect(await page.locator("[style]").count()).toBe(0);
-		},
-		{ auto: true },
-	],
-});
-test.beforeEach(async ({ page, browserGuard }) => {
-	const response = await page.goto("/virtual-list.html");
-	expect(response !== null).toBe(true);
-	expect(await response?.headerValue("content-security-policy")).toBe(CSP);
-	await expect(
-		page.getByRole("heading", { name: "Virtual conversation list fixture", exact: true }),
-	).toBeVisible();
+const test = fixtureTest("/virtual-list.html");
+test.beforeEach(async ({ page }) => {
 	await expect(page.locator("html")).toHaveAttribute("data-virtual-list-fixture-ready", "true");
-	await page.waitForLoadState("networkidle");
-	browserGuard.mounted();
 });
 async function mode(page: Page, value: Mode): Promise<void> {
 	await page.evaluate((value) => {
@@ -270,4 +153,21 @@ test("loading refusal bounds and untrusted labels stay honest and inert", async 
 		'<img src="https://synthetic.invalid/DYTEST-image" onerror="globalThis.DYTEST_virtual_unsafe=true">',
 	);
 	await expect(page.locator("img,iframe,object,embed,[onerror]")).toHaveCount(0);
+	expect(await page.evaluate(() => Reflect.get(window, "DYTEST_virtual_unsafe"))).toBeUndefined();
+});
+
+test("has no WCAG A or AA violations with rows, a filter without a match, or an error", async ({
+	page,
+}) => {
+	await page.locator(".inbox-panel__viewport").evaluate((element) => {
+		element.scrollTop = 499 * 320;
+	});
+	await expect(button(page, 500)).toHaveAttribute("aria-current", "true");
+	await expectAccessible(page);
+	await page.getByRole("searchbox").fill("DYTEST no such row");
+	await expect(page.getByRole("list")).toHaveCount(0);
+	await expectAccessible(page);
+	await mode(page, "error");
+	await expect(page.getByRole("alert")).toBeVisible();
+	await expectAccessible(page);
 });

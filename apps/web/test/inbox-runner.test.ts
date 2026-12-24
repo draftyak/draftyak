@@ -37,7 +37,7 @@ beforeEach(() => {
 			process.listeners(signal),
 		]),
 	);
-	process.argv = [process.execPath, "DYTEST-inbox-runner", "--project=chromium"];
+	process.argv = [process.execPath, "DYTEST-inbox-runner", "inbox", "--project=chromium"];
 	process.exitCode = undefined;
 	child = undefined;
 	finishServer = undefined;
@@ -64,7 +64,7 @@ async function flush(): Promise<void> {
 	await turn();
 }
 function start(): Promise<unknown> {
-	running = import("../e2e/run-inbox.ts");
+	running = import("../e2e/run.ts");
 	void running.catch(() => {});
 	return running;
 }
@@ -110,7 +110,7 @@ it("runs only the inbox fixture with exact project/catalogue and joins child and
 	expect(settled).toBe(false);
 	finishServer?.();
 	await run;
-	expect(process.exitCode).toBe(0);
+	expect(process.exitCode).toBeUndefined();
 	expect(doubles.build).toHaveBeenCalledTimes(1);
 });
 
@@ -175,7 +175,7 @@ it("joins the child and server after interruption", async () => {
 it.each([["--project=firefox"], ["--project=chromium", "--project=chromium"], ["--unknown"]])(
 	"refuses unsupported selection %j before building",
 	async (...args) => {
-		process.argv = [process.execPath, "DYTEST-inbox-runner", ...args];
+		process.argv = [process.execPath, "DYTEST-inbox-runner", "inbox", ...args];
 		await expect(start()).rejects.toThrow(
 			"Browser tests accept only explicit chromium/webkit project selections",
 		);
