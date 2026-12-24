@@ -84,8 +84,14 @@ describe("host channel boundaries", () => {
 		'\u001e{"jsonrpc":"2.0","id":"a","result":{},"result":null}\n',
 		'\u001e{"jsonrpc":"2.0","id":"a","method":"host/nope","params":{}}\n',
 		'\u001e{"jsonrpc":"2.0","method":"host/stream.chunk","params":{}}\n',
+		`\u001e${JSON.stringify({
+			jsonrpc: "2.0",
+			listener: { version: 1, id: "A".repeat(43) },
+			method: "host/listener.ack",
+			params: { controlId: "A".repeat(43), status: "active" },
+		})}\n`,
 		"not json\n",
-	])("closes on malformed, internal or duplicate-key frames", async (line) => {
+	])("closes on malformed, internal, child-only or duplicate-key frames", async (line) => {
 		const input = new PassThrough();
 		const output = new PassThrough();
 		let forwarded = 0;

@@ -1,6 +1,7 @@
 import * as z from "zod";
 import type { HeaderList } from "./hash.ts";
 import { canonicalize, parseStrict } from "./jcs.ts";
+import { ListenerAck, ListenerDisposition, ListenerRef } from "./listener-v1.ts";
 import { type BlobRef, Bytes } from "./normalized-change.ts";
 import { Base64Url } from "./scalars.ts";
 
@@ -181,9 +182,19 @@ export const HOST_METHOD_SCHEMAS: Readonly<
 		result: z.null(),
 	},
 };
+// What a listener may ask for itself; every other method belongs to an ordinary call.
+export const LISTENER_HOST_METHODS: readonly HostMethod[] = [
+	"host/fetch",
+	"host/ws.open",
+	"host/ws.send",
+	"host/ws.close",
+	"host/changed",
+];
 export interface HostRequest {
 	readonly jsonrpc: "2.0";
 	readonly id: string;
+	/** The listener whose authority this asks for; without it, only that of a running call. */
+	readonly listener?: ListenerRef;
 	readonly method: HostMethod;
 	readonly params: unknown;
 }
@@ -200,22 +211,32 @@ export interface HostReply {
 export type HostNotification =
 	| {
 			readonly jsonrpc: "2.0";
+			readonly listener?: ListenerRef;
 			readonly method: "host/stream.chunk";
 			readonly params: HostStreamChunk;
 	  }
 	| {
 			readonly jsonrpc: "2.0";
+			readonly listener?: ListenerRef;
 			readonly method: "host/ws.message";
 			readonly params: { readonly socketId: string; readonly data: string };
+	  }
+	| {
+			readonly jsonrpc: "2.0";
+			readonly listener: ListenerRef;
+			readonly method: "host/listener.disposition";
+			readonly params: ListenerDisposition;
 	  };
-const requestSchemas = (Object.keys(HOST_METHOD_SCHEMAS) as HostMethod[]).map((method) =>
-	z.strictObject({
+const requestSchemas = (Object.keys(HOST_METHOD_SCHEMAS) as HostMethod[]).map((method) => {
+	const shape: Record<string, z.ZodType> = {
 		jsonrpc: z.literal("2.0"),
 		id: Id,
 		method: z.literal(method),
 		params: HOST_METHOD_SCHEMAS[method].params,
-	}),
-);
+	};
+	if (LISTENER_HOST_METHODS.includes(method)) shape.listener = ListenerRef.optional();
+	return z.strictObject(shape);
+});
 // The closed method table above is nonempty; each branch fixes its method and corresponding params.
 const RequestSchema: z.ZodType<HostRequest> = z.union(
 	requestSchemas as unknown as [z.ZodType<HostRequest>, ...z.ZodType<HostRequest>[]],
@@ -235,13 +256,21 @@ const ReplySchema = z.union([
 export const HostNotification: z.ZodType<HostNotification> = z.union([
 	z.strictObject({
 		jsonrpc: z.literal("2.0"),
+		listener: ListenerRef.optional(),
 		method: z.literal("host/stream.chunk"),
 		params: HostStreamChunk,
 	}),
 	z.strictObject({
 		jsonrpc: z.literal("2.0"),
+		listener: ListenerRef.optional(),
 		method: z.literal("host/ws.message"),
 		params: z.strictObject({ socketId: Id, data: WsData }),
+	}),
+	z.strictObject({
+		jsonrpc: z.literal("2.0"),
+		listener: ListenerRef,
+		method: z.literal("host/listener.disposition"),
+		params: ListenerDisposition,
 	}),
 ]);
 /** First parent-to-child frame only; intentionally absent from normal HostMessage. */
@@ -285,13 +314,32 @@ export const HostCancel: z.ZodType<HostCancel> = z.strictObject({
 	method: z.literal("host/cancel"),
 	params: z.strictObject({ requestId: Id }),
 });
-export const HostMessage: z.ZodType<HostRequest | HostReply | HostNotification | HostCancel> =
-	z.union([RequestSchema, ReplySchema, HostNotification, HostCancel]);
+/** Child-to-parent receipt of one disposition; like a cancellation, it has no ID or reply. */
+export interface HostListenerAck {
+	readonly jsonrpc: "2.0";
+	readonly listener: ListenerRef;
+	readonly method: "host/listener.ack";
+	readonly params: ListenerAck;
+}
+export const HostListenerAck: z.ZodType<HostListenerAck> = z.strictObject({
+	jsonrpc: z.literal("2.0"),
+	listener: ListenerRef,
+	method: z.literal("host/listener.ack"),
+	params: ListenerAck,
+});
+export const HostMessage: z.ZodType<
+	HostRequest | HostReply | HostNotification | HostCancel | HostListenerAck
+> = z.union([RequestSchema, ReplySchema, HostNotification, HostCancel, HostListenerAck]);
 
 export function jsonCopy<T>(value: T): T {
 	const text = canonicalize(value);
 	if (Buffer.byteLength(text) > HOST_MAX_FRAME_BYTES) throw new Error("Host value too large");
 	return parseStrict(text) as T;
+}
+export function parseHostListener(method: HostMethod, value: unknown): ListenerRef | undefined {
+	if (value === undefined) return undefined;
+	if (!LISTENER_HOST_METHODS.includes(method)) throw new Error("Host method takes no listener");
+	return ListenerRef.parse(jsonCopy(value));
 }
 export function checkHeaders(headers: HeaderList): void {
 	if (

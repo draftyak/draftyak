@@ -134,6 +134,11 @@ const reservedModule = (id: string): boolean => {
 function reservedTestsPlugin(tier: Tier, optIn: boolean) {
 	return {
 		name: "draftyak:reserved-tests",
+		// Vitest has merged the command line in by now. Where neither it nor the package's config says
+		// whether a run without test files passes, the tier does: the unit tier fails.
+		config({ test }: ViteUserConfig): void {
+			if (test) test.passWithNoTests ??= tier !== "unit";
+		},
 		load(id: string): null {
 			if (!optIn && reservedModule(id)) throw new Error(LOADED_RESERVED);
 			return null;
@@ -153,7 +158,7 @@ function reservedTestsPlugin(tier: Tier, optIn: boolean) {
 				if (config.benchmark) config.benchmark.exclude = withReserved(config.benchmark.exclude);
 				if (config.typecheck) config.typecheck.exclude = withReserved(config.typecheck.exclude);
 			}
-			const pass = off || tier !== "unit" || config.passWithNoTests;
+			const pass = off || config.passWithNoTests;
 			config.passWithNoTests = pass;
 			vitest.config.passWithNoTests = pass;
 			if (off) process.stderr.write(`${OFF_NOTICE}\n`);
@@ -191,8 +196,6 @@ export function vitestConfig(env: ConfigEnv): ViteUserConfig {
 			maxWorkers: windowsCi ? 3 : 2,
 			include: [PLUGIN_MISSING],
 			exclude: optIn ? exclude : [...exclude, ...reservedGlobs],
-			// The plugin sets it: the unit tier fails with no test files, except in a reserved folder.
-			passWithNoTests: false,
 			// Many tests spawn git or a CLI, which can outlast Vitest's 5 s default on 2-core CI runners.
 			testTimeout: timeout,
 			hookTimeout: timeout,

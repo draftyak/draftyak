@@ -238,7 +238,7 @@ describe("verify:m0", () => {
 		]);
 	});
 
-	it("proves the reserved suites with the flag set on each proof call, the heavy one with --complete", async () => {
+	it("proves the reserved suites with the flag set on each proof call, the whole heavy tier whatever the profile's own filters select", async () => {
 		const steps = await loadSteps(path.join(here, "steps"));
 		const reserved = steps.find((step) => step.name === "reserved") as Step;
 		const calls: { args: readonly string[]; env?: NodeJS.ProcessEnv }[] = [];
@@ -255,16 +255,7 @@ describe("verify:m0", () => {
 		expect(calls).toStrictEqual([
 			{ args: [proof, "--tier", "unit"], env: { [RESERVED_TESTS]: "1" } },
 			{
-				args: [
-					proof,
-					"--tier",
-					"heavy",
-					"--filter",
-					"./spikes/*",
-					"--filter",
-					"./tools/*",
-					"--complete",
-				],
+				args: [proof, "--tier", "heavy", "--complete"],
 				env: { [RESERVED_TESTS]: "1", DRAFTYAK_STRICT_SKIPS: "1" },
 			},
 		]);

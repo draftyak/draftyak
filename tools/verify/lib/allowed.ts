@@ -6,6 +6,7 @@ export const ALLOWED_ROOTS: readonly string[] = Object.freeze([
 	"apps/hub-siwc/",
 	"packages/fakes-siwc/",
 	"packages/protocol-siwc/",
+	"packages/web-siwc/",
 	"plugins/ai-responses-siwc/",
 	"spikes/s07-siwc/",
 ]);
