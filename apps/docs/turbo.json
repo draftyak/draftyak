@@ -1,0 +1,18 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/*.md",
+        "$TURBO_ROOT$/LICENSE",
+        "$TURBO_ROOT$/.github/CODEOWNERS",
+        "$TURBO_ROOT$/docs/**",
+        "$TURBO_ROOT$/spikes/s06-slack/notes/**"
+      ]
+    },
+    "test": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/*.md", "$TURBO_ROOT$/docs/compliance/**"]
+    }
+  }
+}

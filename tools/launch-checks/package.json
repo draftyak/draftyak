@@ -2,17 +2,22 @@
   "name": "@draftyak/launch-checks",
   "private": true,
   "type": "module",
+  "exports": {
+    "./docs": "./src/docs.ts"
+  },
   "scripts": {
     "metadata": "node src/metadata-cli.ts ../..",
     "community": "node src/community-cli.ts ../..",
     "issues": "node src/issues-cli.ts",
     "runbook": "node src/runbook-cli.ts ../..",
+    "docs": "node src/docs-cli.ts ../../apps/docs/dist",
     "performance:samples": "node src/performance-samples-cli.ts",
     "threats": "node src/threats-cli.ts ../..",
     "typecheck": "tsc -b",
     "test": "vitest run"
   },
   "dependencies": {
+    "parse5": "8.1.1",
     "yaml": "2.9.1"
   }
 }
