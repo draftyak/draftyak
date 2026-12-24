@@ -296,13 +296,16 @@ const ids = Array.from(
 	(_, n) => `01JAZ3W3B6Q8M2V0G5T9K${n.toString().padStart(5, "0")}`,
 );
 // The IDs a request of each admin kind with a review subject names: the account, device or AI
-// instance the subject describes, or none for Back up now. Every other admin kind takes up to 100.
+// instance the subject describes, or none where it describes the hub. Every other admin kind takes
+// up to 100.
 const requestIds: Readonly<Record<string, number>> = {
 	"plugin.install": 2,
 	"plugin.upgrade": 2,
 	"account.connect": 1,
 	"account.disconnect": 1,
 	"account.mode-full": 1,
+	"access.bind-address-add": 0,
+	"access.advertised-addresses-set": 0,
 	"security.device-capabilities": 1,
 	"data.export": 1,
 	"data.backup": 0,
@@ -311,6 +314,8 @@ const requestIds: Readonly<Record<string, number>> = {
 };
 // The wanted value that a request carries beside its IDs, where the hub can't know it.
 const wantedValues: Readonly<Record<string, ObjectValue>> = {
+	"access.bind-address-add": { address: "192.168.1.20:8443" },
+	"access.advertised-addresses-set": { addresses: ["192.168.1.20:8443"] },
 	"security.device-capabilities": { capabilities: ["read", "draft", "organize"] },
 };
 export function apiCases(): ApiCase[] {

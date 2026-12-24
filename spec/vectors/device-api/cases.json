@@ -3397,7 +3397,7 @@
           "01JAZ3W3B6Q8M2V0G5T9K00099"
         ]
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "OperationRequest-access.advertised-addresses-set",
@@ -3508,7 +3508,7 @@
           "01JAZ3W3B6Q8M2V0G5T9K00099"
         ]
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "OperationRequest-security.device-capabilities",
@@ -4463,6 +4463,88 @@
       "valid": false
     },
     {
+      "id": "OperationRequest-access.bind-address-add-count-0",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.bind-address-add",
+        "ids": [],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationRequest-access.bind-address-add-count-1",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.bind-address-add",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-access.bind-address-add-count-2",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.bind-address-add",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-access.advertised-addresses-set-count-0",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.advertised-addresses-set",
+        "ids": [],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationRequest-access.advertised-addresses-set-count-1",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.advertised-addresses-set",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-access.advertised-addresses-set-count-2",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.advertised-addresses-set",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
       "id": "OperationRequest-security.device-capabilities-count-0",
       "action": "schema",
       "schema": "OperationRequest",
@@ -4653,6 +4735,392 @@
       "valid": false
     },
     {
+      "id": "OperationRequest-access.bind-address-add-no-wanted-value",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.bind-address-add",
+        "ids": []
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-plugin.install-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "plugin.install",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-plugin.upgrade-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "plugin.upgrade",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.connect-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.connect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.disconnect-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.disconnect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.mode-full-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.mode-full",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-access.advertised-addresses-set-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.advertised-addresses-set",
+        "ids": [],
+        "addresses": [
+          "192.168.1.20:8443"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.device-capabilities-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-data.export-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-data.backup-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.backup",
+        "ids": [],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-ai.credential-connect-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "ai.credential-connect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-ai.credential-disconnect-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "ai.credential-disconnect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-tool.enable-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "tool.enable",
+        "ids": [],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "new-operation-access.bind-address-add",
+      "action": "request",
+      "route": "new-operation",
+      "value": {
+        "kind": "access.bind-address-add",
+        "ids": [],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationRequest-access.advertised-addresses-set-no-wanted-value",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.advertised-addresses-set",
+        "ids": []
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-plugin.install-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "plugin.install",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-plugin.upgrade-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "plugin.upgrade",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.connect-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.connect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.disconnect-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.disconnect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.mode-full-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.mode-full",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-access.bind-address-add-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.bind-address-add",
+        "ids": [],
+        "address": "192.168.1.20:8443",
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.device-capabilities-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-data.export-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-data.backup-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.backup",
+        "ids": [],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-ai.credential-connect-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "ai.credential-connect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-ai.credential-disconnect-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "ai.credential-disconnect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-tool.enable-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "tool.enable",
+        "ids": [],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "new-operation-access.advertised-addresses-set",
+      "action": "request",
+      "route": "new-operation",
+      "value": {
+        "kind": "access.advertised-addresses-set",
+        "ids": [],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": true
+    },
+    {
       "id": "OperationRequest-security.device-capabilities-no-wanted-value",
       "action": "schema",
       "schema": "OperationRequest",
@@ -4742,6 +5210,40 @@
         "kind": "account.mode-full",
         "ids": [
           "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-access.bind-address-add-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.bind-address-add",
+        "ids": [],
+        "address": "192.168.1.20:8443",
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-access.advertised-addresses-set-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.advertised-addresses-set",
+        "ids": [],
+        "addresses": [
+          "192.168.1.20:8443"
         ],
         "capabilities": [
           "read",

@@ -1,3 +1,4 @@
+export * from "./device-api/addresses.ts";
 export * from "./device-api/admin.ts";
 export * from "./device-api/ai-credential.ts";
 export * from "./device-api/backup.ts";

@@ -20,6 +20,8 @@ export const reviewKinds: readonly string[] = [
 	"account.connect",
 	"account.disconnect",
 	"account.mode-full",
+	"access.bind-address-add",
+	"access.advertised-addresses-set",
 	"security.device-capabilities",
 	"data.export",
 	"data.backup",
@@ -83,6 +85,8 @@ export type SubjectName =
 	| "connect-chat"
 	| "email"
 	| "chat"
+	| "bind-address"
+	| "advertised-addresses"
 	| "device"
 	| "export"
 	| "backup"
@@ -131,6 +135,13 @@ export function adminSubject(name: SubjectName): ObjectValue {
 				teamId: "T0123ABCD",
 				selfUserId: "U0123ABCD",
 				createdAt,
+			};
+		case "bind-address":
+			return { current: ["192.168.1.20:8443"], address: "[fd7a:115c:a1e0::1]:8443" };
+		case "advertised-addresses":
+			return {
+				current: ["192.168.1.20:8443"],
+				addresses: ["hub.home.arpa:8443", "192.168.1.20:8443"],
 			};
 		case "device":
 			return {
@@ -192,6 +203,8 @@ const subjectNames: Readonly<Record<string, SubjectName>> = {
 	"account.connect": "connect-email",
 	"account.disconnect": "email",
 	"account.mode-full": "email",
+	"access.bind-address-add": "bind-address",
+	"access.advertised-addresses-set": "advertised-addresses",
 	"security.device-capabilities": "device",
 	"data.export": "export",
 };
@@ -248,10 +261,10 @@ function patched(fixture: ObjectValue, name: string, change: ObjectValue): Objec
 	return copy;
 }
 // The review shows another record, with its own digest, while the statement keeps the old one.
-function stale(fixture: ObjectValue, subject: ObjectValue): ObjectValue {
+export function stale(fixture: ObjectValue, subject: ObjectValue): ObjectValue {
 	return patched(fixture, "review", { subject, digest: jcsSha256(subject) });
 }
-const without = (value: ObjectValue, name: string): ObjectValue => {
+export const without = (value: ObjectValue, name: string): ObjectValue => {
 	const copy = clone(value);
 	delete copy[name];
 	return copy;
@@ -447,6 +460,8 @@ export function adminCases(): ApiCase[] {
 		["connect-chat", adminSubject("connect-chat")],
 		["email", email],
 		["chat", chat],
+		["bind-address", adminSubject("bind-address")],
+		["advertised-addresses", adminSubject("advertised-addresses")],
 		["device", device],
 		["export", exported],
 		["backup", backup],
@@ -460,6 +475,8 @@ export function adminCases(): ApiCase[] {
 		"connect-chat": "AdminAccountConnectSubject",
 		email: "AdminAccountSubject",
 		chat: "AdminAccountSubject",
+		"bind-address": "AdminBindAddressSubject",
+		"advertised-addresses": "AdminAdvertisedAddressesSubject",
 		device: "AdminDeviceCapabilitiesSubject",
 		export: "AdminDataExportSubject",
 		backup: "AdminDataBackupSubject",
@@ -473,6 +490,8 @@ export function adminCases(): ApiCase[] {
 		"connect-chat": "account.connect",
 		email: "account.disconnect",
 		chat: "account.disconnect",
+		"bind-address": "access.bind-address-add",
+		"advertised-addresses": "access.advertised-addresses-set",
 		device: "security.device-capabilities",
 		export: "data.export",
 		backup: "data.backup",

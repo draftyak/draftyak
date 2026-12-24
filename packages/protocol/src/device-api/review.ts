@@ -14,6 +14,12 @@ import { Sha256Hex, Ulid, UtcMs } from "../scalars.ts";
 import { contentHash, SendSnapshotV1 } from "../snapshot.ts";
 import { AdminKind, AgentSessionReviewSubject, SigningKey } from "../statements.ts";
 import {
+	AdminAdvertisedAddressesRequest,
+	AdminAdvertisedAddressesSubject,
+	AdminBindAddressRequest,
+	AdminBindAddressSubject,
+} from "./addresses.ts";
+import {
 	ADMIN_REVIEW_KINDS,
 	AdminAccountConnectSubject,
 	AdminAccountSubject,
@@ -29,13 +35,17 @@ import {
 import { AdminAiConnectSubject, AdminAiDisconnectSubject } from "./ai-credential.ts";
 import { presetFitsRole } from "./common.ts";
 
+type WantedRequest =
+	| AdminBindAddressRequest
+	| AdminAdvertisedAddressesRequest
+	| AdminDeviceCapabilitiesRequest;
 export type OperationRequest =
 	| {
-			readonly kind: Exclude<AdminKind, "account.connect" | "security.device-capabilities">;
+			readonly kind: Exclude<AdminKind, "account.connect" | WantedRequest["kind"]>;
 			readonly ids: readonly string[];
 	  }
 	| { readonly kind: "account.connect"; readonly ids: readonly [string] }
-	| AdminDeviceCapabilitiesRequest
+	| WantedRequest
 	| {
 			readonly kind: "pair-confirm";
 			readonly ids: readonly [string];
@@ -53,7 +63,7 @@ export const OperationRequest: z.ZodType<OperationRequest> = z
 			ids: uniqueItems(z.array(Ulid).length(2)),
 		}),
 		// A reviewed kind names the account, device or AI instance its subject describes, or nothing
-		// to back up. A wanted value that the hub can't know travels beside the ids.
+		// where that is the hub. A wanted value that the hub can't know travels beside the ids.
 		z.strictObject({
 			kind: AdminKind.extract([
 				"account.connect",
@@ -65,6 +75,8 @@ export const OperationRequest: z.ZodType<OperationRequest> = z
 			]),
 			ids: z.tuple([Ulid]),
 		}),
+		AdminBindAddressRequest,
+		AdminAdvertisedAddressesRequest,
 		AdminDeviceCapabilitiesRequest,
 		z.strictObject({ kind: z.literal("data.backup"), ids: z.array(Ulid).max(0) }),
 		z.strictObject({
@@ -190,6 +202,8 @@ export const OperationReview: z.ZodType<OperationReview> = z
 		adminReview("account.connect", AdminAccountConnectSubject),
 		adminReview("account.disconnect", AdminAccountSubject),
 		adminReview("account.mode-full", AdminAccountSubject),
+		adminReview("access.bind-address-add", AdminBindAddressSubject),
+		adminReview("access.advertised-addresses-set", AdminAdvertisedAddressesSubject),
 		adminReview("security.device-capabilities", AdminDeviceCapabilitiesSubject),
 		adminReview("data.export", AdminDataExportSubject),
 		adminReview("data.backup", AdminDataBackupSubject),

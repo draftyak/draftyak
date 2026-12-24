@@ -265,6 +265,12 @@
       "$ref": "#/$defs/draftyak.device-api.AdminAccountSubject"
     },
     {
+      "$ref": "#/$defs/draftyak.device-api.AdminBindAddressSubject"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.AdminAdvertisedAddressesSubject"
+    },
+    {
       "$ref": "#/$defs/draftyak.device-api.AdminDeviceCapabilitiesSubject"
     },
     {
@@ -503,8 +509,6 @@
                 "access.grant-widen",
                 "access.cimd-host-add",
                 "access.exposure-enable",
-                "access.bind-address-add",
-                "access.advertised-addresses-set",
                 "security.pin-change",
                 "security.key-rotate"
               ]
@@ -591,6 +595,71 @@
           "required": [
             "kind",
             "ids"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "access.bind-address-add"
+            },
+            "ids": {
+              "maxItems": 0,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 26,
+                "maxLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "description": "A ULID: 26 upper-case Crockford base32 characters."
+              }
+            },
+            "address": {
+              "type": "string",
+              "description": "One IP address and a port from 1024 as pairing codes write them, IPv6 as RFC 5952 has it."
+            }
+          },
+          "required": [
+            "kind",
+            "ids",
+            "address"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "access.advertised-addresses-set"
+            },
+            "ids": {
+              "maxItems": 0,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 26,
+                "maxLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "description": "A ULID: 26 upper-case Crockford base32 characters."
+              }
+            },
+            "addresses": {
+              "maxItems": 8,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "host:port as pairing codes write it, IPv6 as RFC 5952 has it."
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "kind",
+            "ids",
+            "addresses"
           ],
           "additionalProperties": false
         },
@@ -2405,6 +2474,98 @@
             },
             "kind": {
               "type": "string",
+              "const": "access.bind-address-add"
+            },
+            "digest": {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64,
+              "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+              "description": "A SHA-256 digest as 64 lower-case hex characters."
+            },
+            "subject": {
+              "$ref": "#/$defs/draftyak.device-api.AdminBindAddressSubject"
+            },
+            "expiresAt": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "An instant as UTC milliseconds since the epoch, a safe integer."
+            },
+            "remainingMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 120000
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "digest",
+            "subject",
+            "expiresAt",
+            "remainingMs"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "kind": {
+              "type": "string",
+              "const": "access.advertised-addresses-set"
+            },
+            "digest": {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64,
+              "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+              "description": "A SHA-256 digest as 64 lower-case hex characters."
+            },
+            "subject": {
+              "$ref": "#/$defs/draftyak.device-api.AdminAdvertisedAddressesSubject"
+            },
+            "expiresAt": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "An instant as UTC milliseconds since the epoch, a safe integer."
+            },
+            "remainingMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 120000
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "digest",
+            "subject",
+            "expiresAt",
+            "remainingMs"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "kind": {
+              "type": "string",
               "const": "security.device-capabilities"
             },
             "digest": {
@@ -3401,6 +3562,59 @@
         }
       ],
       "description": "The account an account.disconnect or account.mode-full operation acts on: the owner's alias for it, the identity only its provider sets (the mailbox address, or the workspace and user ids) and when it was connected."
+    },
+    "draftyak.device-api.AdminBindAddressSubject": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "maxItems": 7,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "One IP address and a port from 1024 as pairing codes write them, IPv6 as RFC 5952 has it."
+          },
+          "uniqueItems": true
+        },
+        "address": {
+          "type": "string",
+          "description": "One IP address and a port from 1024 as pairing codes write them, IPv6 as RFC 5952 has it."
+        }
+      },
+      "required": [
+        "current",
+        "address"
+      ],
+      "additionalProperties": false,
+      "description": "An access.bind-address-add operation: one more address where devices may connect to the hub, and the addresses an admin added before it, without the hub's own loopback address. JSON Schema can't state the address form."
+    },
+    "draftyak.device-api.AdminAdvertisedAddressesSubject": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "host:port as pairing codes write it, IPv6 as RFC 5952 has it."
+          },
+          "uniqueItems": true
+        },
+        "addresses": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "host:port as pairing codes write it, IPv6 as RFC 5952 has it."
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "current",
+        "addresses"
+      ],
+      "additionalProperties": false,
+      "description": "An access.advertised-addresses-set operation: the whole advertisedAddresses setting before and after it, in the order devices try them. An empty list means that nothing is set. JSON Schema can't state the address form."
     },
     "draftyak.device-api.AdminDeviceCapabilitiesSubject": {
       "type": "object",

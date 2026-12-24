@@ -39,6 +39,8 @@ const names: readonly SubjectName[] = [
 	"connect-chat",
 	"email",
 	"chat",
+	"bind-address",
+	"advertised-addresses",
 	"device",
 	"export",
 	"backup",
@@ -181,6 +183,10 @@ describe("admin review kinds", () => {
 		);
 		expect(api.DEVICE_API_SCHEMAS.AdminDataExportSubject).toBe(api.AdminDataExportSubject);
 		expect(api.DEVICE_API_SCHEMAS.AdminDataBackupSubject).toBe(api.AdminDataBackupSubject);
+		expect(api.DEVICE_API_SCHEMAS.AdminBindAddressSubject).toBe(api.AdminBindAddressSubject);
+		expect(api.DEVICE_API_SCHEMAS.AdminAdvertisedAddressesSubject).toBe(
+			api.AdminAdvertisedAddressesSubject,
+		);
 		expect(api.DEVICE_API_SCHEMAS.AdminPluginInstallSubject).toBe(api.AdminPluginInstallSubject);
 		expect(api.DEVICE_API_SCHEMAS.AdminPluginUpgradeSubject).toBe(api.AdminPluginUpgradeSubject);
 	});
@@ -214,11 +220,15 @@ describe("admin subjects", () => {
 			["account", "address", "alias", "channel", "recipient", "scope"],
 		]);
 		expect(required("AdminDataBackupSubject")).toEqual([["scope"]]);
+		expect(required("AdminBindAddressSubject")).toEqual([["address", "current"]]);
+		expect(required("AdminAdvertisedAddressesSubject")).toEqual([["addresses", "current"]]);
 		const schemas = {
 			"connect-email": api.AdminAccountConnectSubject,
 			"connect-chat": api.AdminAccountConnectSubject,
 			email: api.AdminAccountSubject,
 			chat: api.AdminAccountSubject,
+			"bind-address": api.AdminBindAddressSubject,
+			"advertised-addresses": api.AdminAdvertisedAddressesSubject,
 			device: api.AdminDeviceCapabilitiesSubject,
 			export: api.AdminDataExportSubject,
 			backup: api.AdminDataBackupSubject,

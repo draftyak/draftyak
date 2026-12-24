@@ -7,6 +7,7 @@ import { accountFields } from "../entities/fields.ts";
 import { DisplayName } from "../pairing.ts";
 import { Sha256Hex, Ulid, UtcMs } from "../scalars.ts";
 import { type AdminKind, SigningKey } from "../statements.ts";
+import type { AdminAdvertisedAddressesSubject, AdminBindAddressSubject } from "./addresses.ts";
 import type { AdminAiConnectSubject, AdminAiDisconnectSubject } from "./ai-credential.ts";
 
 // The admin kinds that have a review subject, in ADMIN_KINDS order. Every other admin kind fails
@@ -17,6 +18,8 @@ const reviewKinds = [
 	"account.connect",
 	"account.disconnect",
 	"account.mode-full",
+	"access.bind-address-add",
+	"access.advertised-addresses-set",
 	"security.device-capabilities",
 	"data.export",
 	"data.backup",
@@ -409,6 +412,8 @@ export type AdminOperationReview =
 	| AdminReview<"account.connect", AdminAccountConnectSubject>
 	| AdminReview<"account.disconnect", AdminAccountSubject>
 	| AdminReview<"account.mode-full", AdminAccountSubject>
+	| AdminReview<"access.bind-address-add", AdminBindAddressSubject>
+	| AdminReview<"access.advertised-addresses-set", AdminAdvertisedAddressesSubject>
 	| AdminReview<"security.device-capabilities", AdminDeviceCapabilitiesSubject>
 	| AdminReview<"data.export", AdminDataExportSubject>
 	| AdminReview<"data.backup", AdminDataBackupSubject>

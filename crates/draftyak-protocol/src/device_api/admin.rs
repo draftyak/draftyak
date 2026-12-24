@@ -1,7 +1,7 @@
 //! Admin review subjects: the immutable pending record that `admin.v1` binds through its digest.
 //! Each subject is checked member by member on the JSON value, so the array and one-member map
 //! forms that a serde derive would also take are refused, as TypeScript refuses them.
-use super::{display_name, is_text, safe, shape, text};
+use super::{addresses, display_name, is_text, safe, shape, text};
 use crate::{
     snapshot::{address, provider},
     statements::{
@@ -19,6 +19,8 @@ pub const ADMIN_REVIEW_KINDS: &[&str] = &[
     "account.connect",
     "account.disconnect",
     "account.mode-full",
+    "access.bind-address-add",
+    "access.advertised-addresses-set",
     "security.device-capabilities",
     "data.export",
     "data.backup",
@@ -28,7 +30,8 @@ pub const ADMIN_REVIEW_KINDS: &[&str] = &[
 
 /// The fewest and most ids an operation request of `kind` names. A reviewed kind names the
 /// registry and candidate version, the account, device or AI instance its subject describes, or
-/// nothing to back up; every other admin kind keeps up to 100 until its contract adds a subject.
+/// nothing where that is the hub; every other admin kind keeps up to 100 until its contract adds
+/// a subject.
 pub(super) fn request_ids(kind: &str) -> (usize, usize) {
     match kind {
         "plugin.install" | "plugin.upgrade" => (2, 2),
@@ -39,7 +42,7 @@ pub(super) fn request_ids(kind: &str) -> (usize, usize) {
         | "data.export"
         | "ai.credential-connect"
         | "ai.credential-disconnect" => (1, 1),
-        "data.backup" => (0, 0),
+        "access.bind-address-add" | "access.advertised-addresses-set" | "data.backup" => (0, 0),
         _ => (0, 100),
     }
 }
@@ -48,6 +51,13 @@ pub(super) fn request_ids(kind: &str) -> (usize, usize) {
 /// value where the hub can't know it.
 pub(super) fn wanted(kind: &str, value: &Value) -> bool {
     match kind {
+        "access.bind-address-add" => {
+            shape(value, &["kind", "ids", "address"]) && addresses::bind(&value["address"])
+        }
+        "access.advertised-addresses-set" => {
+            shape(value, &["kind", "ids", "addresses"])
+                && addresses::advertised(&value["addresses"])
+        }
         "security.device-capabilities" => {
             shape(value, &["kind", "ids", "capabilities"])
                 && capability_list(&value["capabilities"]).is_some()
