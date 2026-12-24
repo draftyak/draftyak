@@ -849,6 +849,21 @@ describe("native sync cursor journal", () => {
 		const next = start(f, cursors);
 		expect(next.scan.scanId).not.toBe(scan.scanId);
 	});
+	it("stops a scan as failed only after its job has failed or was given up", async () => {
+		const { f, cursors } = await setup();
+		const stop = (scan: SyncScan, status: "cancelled" | "failed") =>
+			f.database.write((scope) => cursors.stop(scope, f.ref(), scan.scanId, scan.version, status));
+		const first = start(f, cursors);
+		expect(() => stop(first.scan, "failed")).toThrow(NativeSyncCursorError);
+		f.database.write((scope) => f.jobs.cancel(scope, first.scan.jobId));
+		expect(stop(first.scan, "failed")).toMatchObject({ status: "failed", version: 2 });
+		const second = start(f, cursors);
+		f.store.write((tx) => tx.run("UPDATE main.jobs SET attempts=max_attempts"));
+		f.clock.wall += 30_000;
+		f.database.write((scope) => f.jobs.recover(scope));
+		expect(() => stop(second.scan, "cancelled")).toThrow(NativeSyncCursorError);
+		expect(stop(second.scan, "failed")).toMatchObject({ status: "failed", version: 2 });
+	});
 	it("rejects copied and retired scopes without invoking supplied accessors", async () => {
 		const { f, cursors } = await setup();
 		let retired: Parameters<typeof cursors.current>[0] | undefined;

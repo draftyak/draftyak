@@ -881,6 +881,44 @@ describe("native sync job engine", () => {
 		expect(job(s, first.jobId)?.state).toBe("PENDING");
 	});
 
+	it("replaces a scan whose job was cancelled or used up without it", async () => {
+		const s = await setup();
+		const first = start(s);
+		s.f.database.write((scope) => s.f.jobs.cancel(scope, first.jobId));
+		const second = start(s, 1);
+		expect(second.scan).toMatchObject({ scanId: second.ref.scanId, status: "active" });
+		const { lease } = claim(s, second.ref, second.scan);
+		const { clock } = s.f;
+		clock.wall += 30_000;
+		clock.monotonic += 30_000;
+		// The lease of the only attempt has ended, but until the queue says so the scan goes on.
+		expect(s.engine.enqueue(s.f.ref(), { scanId: newId(), jobId: newId() })).toEqual(second.scan);
+		s.f.database.write((scope) => s.f.jobs.recover(scope));
+		expect(job(s, lease.job.id)?.state).toBe("FAILED");
+		const third = start(s);
+		expect(third.scan.scanId).toBe(third.ref.scanId);
+		const scans = s.f.database.write((scope) => s.cursors.list(scope, s.f.ref()));
+		const status = (scanId: string) => scans.find((scan) => scan.scanId === scanId)?.status;
+		expect([first, second, third].map(({ ref }) => status(ref.scanId))).toEqual([
+			"cancelled",
+			"failed",
+			"active",
+		]);
+	});
+
+	it("gives up the attempts that are left when a scan fails for good", async () => {
+		const s = await setup();
+		const { ref, scan, jobId } = start(s);
+		const { lease } = claim(s, ref, scan);
+		const failed = s.engine.fail(ref, scan.version);
+		expect(failed).toMatchObject({ status: "failed", version: scan.version + 1 });
+		expect(job(s, jobId)).toMatchObject({ state: "CANCELLED", attempts: 1, maxAttempts: 5 });
+		expect(() => s.engine.renew(ref, failed.version, lease)).toThrow(NativeSyncError);
+		expect(s.engine.fail(ref, failed.version)).toEqual(failed);
+		expect(s.engine.cancel(ref, failed.version)).toEqual(failed);
+		expect(start(s).scan.status).toBe("active");
+	});
+
 	it("claims its exact sync job and preserves an older unrelated draft job", async () => {
 		const s = await setup();
 		const draftId = newId();

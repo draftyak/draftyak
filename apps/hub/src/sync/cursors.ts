@@ -676,10 +676,12 @@ export class NativeSyncCursors {
 				id(scanId),
 				integer(expectedVersion, 1),
 			);
+			const job = this.#job(scope, row, row.jobId);
 			if (
 				row.status !== "active" ||
 				row.version === Number.MAX_SAFE_INTEGER ||
-				this.#job(scope, row, row.jobId).state !== (status === "cancelled" ? "CANCELLED" : "FAILED")
+				// A scan that fails for good gives up the attempts its job had left.
+				(job.state !== "CANCELLED" && (status === "cancelled" || job.state !== "FAILED"))
 			)
 				refuse();
 			if (

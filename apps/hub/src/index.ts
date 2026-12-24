@@ -440,6 +440,7 @@ export * from "./sync/apply.ts";
 export * from "./sync/chat-store.ts";
 export * from "./sync/cursors.ts";
 export * from "./sync/engine.ts";
+export * from "./sync/jobs.ts";
 export * from "./sync/pages.ts";
 export * from "./sync/parsed.ts";
 export * from "./sync/raw-store.ts";
