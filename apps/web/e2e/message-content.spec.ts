@@ -29,6 +29,15 @@ const HOSTILE = [
 	"e\u0301\u0302\u0303\u0304\u0305 \u{1F468}\u200D\u{1F469}\u200D\u{1F467} \u05E9\u05DC\u05D5\u05DD",
 ];
 
+const DISGUISING = ["202E", "202C", "2066", "2069", "0007", "001B"];
+/** A file's name spells out the marks of the list above that could disguise it. */
+const shownName = (name: string): string =>
+	DISGUISING.reduce(
+		(shown, code) =>
+			shown.replaceAll(String.fromCodePoint(Number.parseInt(code, 16)), `\\u{${code}}`),
+		name,
+	);
+
 const REFUSALS = Object.keys({
 	INPUT_LIMIT: true,
 	OUTPUT_LIMIT: true,
@@ -111,7 +120,7 @@ test("hostile text stays text in the body and in every name around it", async ({
 	expect(
 		await links(page).getByRole("listitem", { includeHidden: true }).allTextContents(),
 	).toEqual(HOSTILE.map((host, index) => `[${index + 1}] ${host}`));
-	expect(await files(page).locator("bdi").allTextContents()).toEqual(HOSTILE);
+	expect(await files(page).locator("bdi").allTextContents()).toEqual(HOSTILE.map(shownName));
 	expect(await activeElements(page)).toEqual([]);
 	await bodyText(page).click();
 	await page.getByRole("heading", { level: 2 }).click();
@@ -246,7 +255,7 @@ test("a hundred hostile file names each ask for their own file", async ({ page }
 	const names = () => files(page).locator("bdi").allTextContents();
 	await show(page, {}, { attachments: rows });
 	await expect(downloads(page)).toHaveCount(100);
-	expect(await names()).toEqual(rows.map(({ filename }) => filename));
+	expect(await names()).toEqual(rows.map(({ filename }) => shownName(filename ?? "")));
 	expect(await activeElements(page)).toEqual([]);
 
 	const sort = files(page).getByRole("combobox");
@@ -263,7 +272,7 @@ test("a hundred hostile file names each ask for their own file", async ({ page }
 
 	await sort.selectOption("size");
 	const bySize = rows.toSorted((left, right) => left.size - right.size);
-	expect(await names()).toEqual(bySize.map(({ filename }) => filename));
+	expect(await names()).toEqual(bySize.map(({ filename }) => shownName(filename ?? "")));
 	await downloads(page).nth(1).focus();
 	await page.keyboard.press("Space");
 	expect(await asked(page)).toEqual(["download 0", "download 19"]);
