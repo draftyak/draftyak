@@ -7,6 +7,7 @@ import { NativeAdminError } from "../../src/identity/admin-errors.ts";
 import {
 	assertNativeBackupExecutionCurrent,
 	assertNativeBackupExecutionSigner,
+	BACKUP_WORK_TTL_MS,
 	consumeNativeBackupLease,
 	NativeBackupOperations,
 	retireNativeBackupExecution,
@@ -288,7 +289,13 @@ it("keeps spent authority for the device that signed, not for its connection, wh
 			f.session.store.write((tx) =>
 				tx.run("UPDATE main.device_authority SET epoch=epoch+1,bootstrap_done=0 WHERE singleton=1"),
 			);
-		else f.advance(120_001);
+		else {
+			// The two minutes bound only the start, and their sweep leaves work that runs alone.
+			f.advance(120_001);
+			f.operations.open(again, { kind: "data.backup", ids: [] });
+			for (const check of checks) expect(check).not.toThrow();
+			f.advance(BACKUP_WORK_TTL_MS - 120_000);
+		}
 		for (const check of checks) refused(check);
 	}
 });

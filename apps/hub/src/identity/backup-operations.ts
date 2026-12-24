@@ -35,6 +35,8 @@ import { type ClockSample, dataCopy } from "./challenges-support.ts";
 import { type DeviceGrant, DeviceRegistry } from "./devices.ts";
 
 export const BACKUP_OPERATION_TTL_MS: number = STATEMENT_TTL_MS;
+/** The approval's own limit bounds only the start of the work, which then has this long. */
+export const BACKUP_WORK_TTL_MS = 1_800_000;
 export const BACKUP_OPERATION_MIGRATIONS: string = fileURLToPath(
 	new URL(
 		import.meta.url.endsWith(".ts") ? "./backup-migrations/" : "./identity/backup-migrations/",
@@ -108,6 +110,8 @@ interface WriteFrame {
 }
 interface ExecutionState {
 	readonly value: Authorized;
+	/** When the authorization was spent and its work began. */
+	readonly started: ClockSample;
 	active: boolean;
 }
 const issuers = new WeakMap<object, HubStore>();
@@ -120,6 +124,7 @@ const workWrite = WorkDatabase.prototype.write,
 	workSql = WorkDatabase.prototype.sql,
 	workAbort = WorkDatabase.prototype.abort;
 const auditVerify = AuditChain.prototype.verify,
+	auditVerifySegment = AuditChain.prototype.verifySegment,
 	auditAppend = AuditChain.prototype.append,
 	auditLookup = AuditChain.prototype.lookup;
 const registryStore = DeviceRegistry.prototype.assertStore,
@@ -182,6 +187,12 @@ function failure(error: unknown): NativeAdminError {
 	return !types.isProxy(error) && error instanceof NativeAdminError
 		? error
 		: new NativeAdminError();
+}
+/** Whether time is up: for the approval, or for the work once that has started. */
+function over(live: LiveOperation, now: ClockSample, started?: ClockSample): boolean {
+	const since = started ?? live,
+		limit = started ? BACKUP_WORK_TTL_MS : BACKUP_OPERATION_TTL_MS;
+	return now.wall - since.wall > limit || now.mono - since.mono > limit;
 }
 function executionState(execution: unknown): ExecutionState {
 	if (!execution || typeof execution !== "object" || types.isProxy(execution)) refuse();
@@ -278,14 +289,8 @@ export class NativeBackupOperations {
 			refuse();
 		return Object.freeze({ wall, mono });
 	}
-	#time(live: LiveOperation, now: ClockSample): void {
-		if (
-			now.wall < live.wall ||
-			now.wall > live.expires ||
-			now.mono < live.mono ||
-			now.mono - live.mono > BACKUP_OPERATION_TTL_MS
-		)
-			refuse("STALE");
+	#time(live: LiveOperation, now: ClockSample, started?: ClockSample): void {
+		if (now.wall < live.wall || now.mono < live.mono || over(live, now, started)) refuse("STALE");
 	}
 	#reader(tx: SqlTransaction): void {
 		this.#active();
@@ -377,9 +382,11 @@ export class NativeBackupOperations {
 			.update(canonicalize(value))
 			.digest("hex");
 	}
-	#row(db: SqlReader, operationId: string): Loaded {
+	/** Checks the whole audit log, or for running work only the part from its own row on. */
+	#row(db: SqlReader, operationId: string, from?: number): Loaded {
 		this.#active();
-		auditVerify.call(this.#audit, db);
+		if (from === undefined) auditVerify.call(this.#audit, db);
+		else auditVerifySegment.call(this.#audit, db, from);
 		const row = db.get<Row>(ROW, [id(operationId)]);
 		if (!row) refuse("NOT_FOUND");
 		const { mac, ...signed } = row;
@@ -484,13 +491,13 @@ export class NativeBackupOperations {
 	}
 	#expire(now: ClockSample): void {
 		for (const [operation, live] of this.#live) {
-			if (now.wall <= live.expires && now.mono - live.mono <= BACKUP_OPERATION_TTL_MS) continue;
+			const execution = this.#executions.get(operation);
+			if (!over(live, now, execution && executionState(execution).started)) continue;
 			this.#live.delete(operation);
 			this.#authorized.delete(operation);
 			const lease = this.#leases.get(operation);
 			if (lease) leases.delete(lease);
 			this.#leases.delete(operation);
-			const execution = this.#executions.get(operation);
 			if (execution) executionState(execution).active = false;
 			this.#executions.delete(operation);
 		}
@@ -689,7 +696,7 @@ export class NativeBackupOperations {
 			refuse("STALE");
 		assertGrant.call(this.#authorizer, db, grant);
 	}
-	#checkAuthorization(value: Authorized, connected = true): void {
+	#checkAuthorization(value: Authorized, running?: ExecutionState): ClockSample {
 		this.#active();
 		if (
 			value.issuer !== this ||
@@ -697,8 +704,8 @@ export class NativeBackupOperations {
 			this.#live.get(value.operationId) !== value.live
 		)
 			refuse("STALE");
-		read.call(this.#store, (db: SqlReader) => {
-			const loaded = this.#row(db, value.operationId),
+		const checked = read.call(this.#store, (db: SqlReader) => {
+			const loaded = this.#row(db, value.operationId, running && value.version),
 				now = this.#sample();
 			if (
 				loaded.record.state !== "applied" ||
@@ -707,14 +714,19 @@ export class NativeBackupOperations {
 				loaded.record.epoch !== value.epoch
 			)
 				refuse("STALE");
-			this.#time(value.live, now);
+			this.#time(value.live, now, running?.started);
 			this.#authority(db, value.owner, value.epoch);
-			if (!connected) return this.#signer(db, value);
+			if (running) {
+				this.#signer(db, value);
+				return now;
+			}
 			const grant = this.#grant(db, value.peer, value.owner, value.epoch);
 			if (grant.deviceId !== value.deviceId || grant.approvalKey !== value.approvalKey)
 				refuse("STALE");
-		});
+			return now;
+		}) as ClockSample;
 		this.#active();
+		return checked;
 	}
 	/** Internal only: remove the post-commit authorization before checking its currentness. */
 	takeLease(peer: NativeDevicePeer, operationId: string): NativeBackupLease {
@@ -749,9 +761,9 @@ export class NativeBackupOperations {
 				this.#abortCurrent();
 				refuse();
 			}
-			this.#checkAuthorization(value);
+			const started = this.#checkAuthorization(value);
 			const execution = Object.freeze(Object.create(null)) as NativeBackupExecution;
-			executions.set(execution, { value, active: true });
+			executions.set(execution, { value, started, active: true });
 			this.#executions.set(value.operationId, execution);
 			return execution;
 		} catch (error) {
@@ -764,7 +776,7 @@ export class NativeBackupOperations {
 			refuse();
 		// The connection that signed ends with its answer. The file is made after that, so a spent
 		// authorization belongs to the device: revoking it, or ending its confirmation, stops the work.
-		this.#checkAuthorization(state.value, false);
+		this.#checkAuthorization(state.value, state);
 		if (!state.active) refuse();
 		return state;
 	}
@@ -787,7 +799,7 @@ export class NativeBackupOperations {
 			if (peer === value.peer) return;
 			read.call(this.#store, (db: SqlReader) => {
 				const now = this.#sample();
-				this.#time(value.live, now);
+				this.#time(value.live, now, state.started);
 				this.#authority(db, value.owner, value.epoch);
 				const grant = this.#grant(db, peer, value.owner, value.epoch);
 				if (grant.deviceId !== value.deviceId || grant.approvalKey !== value.approvalKey)

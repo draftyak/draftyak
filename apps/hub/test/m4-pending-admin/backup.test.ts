@@ -61,7 +61,12 @@ const { envelope, refusal, refusalOf, refused, SAS } = await import("./fixture.t
 const { native, serviceFixture } = await import("./service-fixture.ts");
 const { Authorizer } = await import("../../src/authz/authorizer.ts");
 const { revokePinScope } = await import("../../src/authz/scopes.ts");
-const { NativeBackupOperations } = await import("../../src/identity/backup-operations.ts");
+const {
+	BACKUP_OPERATION_TTL_MS,
+	BACKUP_WORK_TTL_MS,
+	NativeBackupOperations,
+	openNativeBackupOperation,
+} = await import("../../src/identity/backup-operations.ts");
 const { createNativeApprovalsHandle } = await import(
 	"../../src/identity/native-account-approvals.ts"
 );
@@ -73,6 +78,7 @@ const { advanceEpochForRestore } = await import("../../src/identity/devices.ts")
 const { newId } = await import("../../src/kernel/ids.ts");
 const { openNativeBackupRecovery } = await import("../../src/recovery/backup-recovery.ts");
 const { generateRecoveryCode } = await import("../../src/recovery/recovery-code.ts");
+const { watchChainReads } = await import("../audit/segment-fixture.ts");
 
 const REQUEST = { kind: "data.backup", ids: [] } as const;
 const NOT_FOUND = refused("NOT_FOUND");
@@ -397,6 +403,40 @@ describe("an approved backup", () => {
 		expect(happened(left)).toEqual(["opened", "applied", "made", "expired"]);
 	});
 
+	it("may take thirty minutes to make, and not longer", async () => {
+		const approvals = createNativeApprovalsHandle(f.session, f.key, f.clock, {});
+		const service = createPendingAdminService(approvals);
+		services.push(service);
+		const pass = (ms: number): void => {
+			f.time.wall += ms;
+			f.time.mono += ms;
+		};
+		const started = async (): Promise<{ id: string; release: () => void }> => {
+			const release = hold();
+			const id = await approve(service);
+			await turn();
+			return { id, release };
+		};
+		const slow = await started();
+		pass(BACKUP_OPERATION_TTL_MS + 1);
+		// Another approval sweeps the ones whose two minutes are over, but never work that runs.
+		openNativeBackupOperation(approvals.get().backups, desktop.peer, REQUEST);
+		pass(BACKUP_WORK_TTL_MS - BACKUP_OPERATION_TTL_MS - 1);
+		slow.release();
+		expect(await ready(service, slow.id)).toMatchObject({
+			byteLength: BYTES,
+			remainingMs: BACKUP_FILE_TTL_MS - BACKUP_WORK_TTL_MS,
+		});
+
+		const late = await started();
+		pass(BACKUP_WORK_TTL_MS + 1);
+		late.release();
+		await vi.waitFor(() => expect(happened(late.id)).toEqual(["opened", "applied", "failed"]), {
+			timeout: 10_000,
+		});
+		expect(refusal(() => state(service, late.id))).toEqual(NOT_FOUND);
+	});
+
 	it("can fail on a full disk, which leaves nothing behind and blocks nothing", async () => {
 		const service = hub();
 		const full = Object.assign(new Error("DYTEST disk full"), { code: "ENOSPC" });
@@ -477,6 +517,35 @@ describe("an approved backup", () => {
 		operations.lock();
 		deliveries.start(f.device.peer, other);
 		expect(happened(other)).toEqual([]);
+	});
+
+	it("reads the whole audit log once before it is offered, however large it is", async () => {
+		const { store, audit } = f.session;
+		const event = () => ({
+			id: newId(f.time.wall),
+			at: f.time.wall,
+			action: "hub.seed",
+			actor: { kind: "hub" as const, id: null },
+			refs: {},
+		});
+		store.write((tx) => {
+			for (let row = 0; row < 3_000; row++) audit.append(tx, event());
+		});
+		const service = hub();
+		const reads = watchChainReads();
+		for (const pieces of [1, 40]) {
+			artifact.bytes = randomBytes(pieces * 65_536);
+			const release = hold();
+			const id = await approve(service);
+			await turn();
+			reads.length = 0;
+			release();
+			await ready(service, id);
+			const whole = reads.filter((seq) => seq === 1).length;
+			expect([pieces, whole]).toEqual([pieces, 1]);
+			// Besides, each piece reads the few rows since the approval, not a part of the log.
+			expect(reads.length).toBeLessThan(Math.max(...reads) + 500);
+		}
 	});
 
 	// From here on every test takes a device's right away for good.

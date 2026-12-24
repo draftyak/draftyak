@@ -1147,6 +1147,9 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 			// Before migrating: an upgrade may need their room, and a refused one must not keep them.
 			expireSnapshots(store, log);
 		}
+		// The same goes for what a crash left of a backup: the folder is held and nothing has started.
+		removeAbandonedBackupImages(folder);
+		removeAbandonedBackupDeliveries(folder);
 		await store.upgrade(migrateHubStore);
 		assertFolder(admission, folder, folderStat);
 		// Every session can then remove its copies, and keeps one before any later migration.
@@ -1173,9 +1176,6 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		code = "IDENTITY_PROVIDER_UNAVAILABLE";
 		const identityProvider = extensions.providers("identity")[0] ?? singleOwnerIdentity(devices);
 		assertFolder(admission, folder, folderStat);
-		// The folder is held and nothing has started, so what is there was left by a crash.
-		removeAbandonedBackupImages(folder);
-		removeAbandonedBackupDeliveries(folder);
 		return session(config, admission, folderStat, {
 			store,
 			audit,

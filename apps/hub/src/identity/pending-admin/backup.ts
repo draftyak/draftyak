@@ -88,7 +88,8 @@ interface Delivery {
 
 const read = HubStore.prototype.read,
 	write = HubStore.prototype.write;
-const append = AuditChain.prototype.append;
+const append = AuditChain.prototype.append,
+	verify = AuditChain.prototype.verify;
 const requireKind = Authorizer.prototype.requireKind,
 	requirePeerKind = Authorizer.prototype.requirePeerKind;
 const same = (left: Signer, right: Signer): boolean =>
@@ -134,15 +135,17 @@ export function createBackupDeliveries(options: BackupDeliveriesOptions): Backup
 	/** Ids only. The device acts when it has fetched everything; the rest is the hub's own work. */
 	const record = (what: "made" | "fetched" | "expired" | "failed", id: string, device?: string) => {
 		const at = sample(clock).wall;
-		write.call(store, (tx: SqlTransaction) =>
+		write.call(store, (tx: SqlTransaction) => {
+			// The steps of the making check only the end of the log; the offer needs all of it to hold.
+			if (what === "made") verify.call(audit, tx);
 			append.call(audit, tx, {
 				id: newId(at),
 				at,
 				action: `admin.data_backup.${what}`,
 				actor: device === undefined ? { kind: "hub", id: null } : { kind: "device", id: device },
 				refs: { operation: id },
-			}),
-		);
+			});
+		});
 	};
 	const note = (what: "expired" | "failed", id: string): void => {
 		try {
