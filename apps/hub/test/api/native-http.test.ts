@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { type IncomingHttpHeaders, IncomingMessage } from "node:http";
 import { Socket } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { isDraftApiPath } from "../../src/api/draft-paths.ts";
 import {
 	isNativeHttpPath,
 	type NativeHttpOperation,
@@ -251,6 +252,8 @@ describe("native HTTP operation DATA", () => {
 describe("draft and outbox operations", () => {
 	const draft = `/api/v1/drafts/${"0".repeat(26)}`;
 	const save = `${draft}/revisions`;
+	const discard = `${draft}/discard`;
+	const reply = `/api/v1/messages/${"0".repeat(26)}/drafts`;
 	const json = (length: number, type = "application/json") => ({
 		"content-length": String(length),
 		"content-type": type,
@@ -263,6 +266,9 @@ describe("draft and outbox operations", () => {
 			save,
 			"/api/v1/outbox?accountId=x",
 			"/api/v1/outbox/x",
+			reply,
+			`${reply}/x`,
+			"/api/v1/messages/x/drafts?mode=reply",
 		]) {
 			const { request } = incoming("GET", path);
 			const pending = readNativeHttpOperation(request);
@@ -276,14 +282,22 @@ describe("draft and outbox operations", () => {
 			"/api/v1/outbox#x",
 		])
 			expect(isNativeHttpPath(path)).toBe(false);
+		// Other groups may own the rest of a message's paths.
+		for (const path of ["", "/x", "/x/body", "/x/drafts-export", "/x/y/drafts", "/drafts"])
+			expect(isDraftApiPath(`/api/v1/messages${path}`)).toBe(false);
 	});
-	it.each([1, 1_048_576])("reads the %i bytes of a save", async (size) => {
-		const { request } = incoming("POST", save, json(size));
+	it.each([
+		[1, save],
+		[1_048_576, save],
+		[4096, reply],
+		[4096, discard],
+	])("reads the %i bytes of a request to %s", async (size, path) => {
+		const { request } = incoming("POST", path, json(size));
 		const pending = readNativeHttpOperation(request);
 		finish(request, [Buffer.alloc(size, 0x20)]);
 		expect((await pending).body?.byteLength).toBe(size);
 	});
-	it("refuses a larger save and a body on every other request", async () => {
+	it("refuses a larger body, and any body on every other request", async () => {
 		const body = json(1);
 		for (const [method, path, headers] of [
 			["POST", save, json(1_048_577)],
@@ -293,6 +307,14 @@ describe("draft and outbox operations", () => {
 			["POST", `${save}?afterRev=1`, body],
 			["POST", draft, body],
 			["PUT", save, body],
+			["POST", reply, json(4097)],
+			["POST", reply, json(1, "text/plain")],
+			["POST", reply, {}],
+			["POST", `${reply}?mode=reply`, body],
+			["PUT", reply, body],
+			["POST", discard, json(4097)],
+			["POST", `${discard}/`, body],
+			["DELETE", discard, body],
 			["POST", "/api/v1/outbox", body],
 			["PUT", "/api/v1/settings", json(4097)],
 		] as const) {
@@ -313,6 +335,7 @@ describe("native HTTP response DATA", () => {
 		["/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV/body", 1_048_576],
 		["/api/v1/outbox", 1_048_576],
 		["/api/v1/drafts", 2_162_688],
+		["/api/v1/messages/x/drafts", 2_162_688],
 	] as const)("enforces the %s cap and owns the returned copy", (path, limit) => {
 		const bytes = new Uint8Array(limit).fill(0x61);
 		const copied = nativeHttpResponseBytes(operation(path), response(bytes));

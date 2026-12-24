@@ -8,6 +8,7 @@ export type {
 	ApiConversationDrafts,
 	ApiConversationPage,
 	ApiCurrentDraft,
+	ApiDraftDiscardResult,
 	ApiDraftRevisionPage,
 	ApiDraftSaveResult,
 	ApiMessageBody,
@@ -15,6 +16,7 @@ export type {
 	ApiOutboxItem,
 	ApiOutboxPage,
 	ApiOwnerSettings,
+	ApiReplyDraftResult,
 	ApiTransport,
 } from "./client.ts";
 export { ApiClientError, createApiClient } from "./client.ts";

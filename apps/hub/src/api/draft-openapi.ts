@@ -1,4 +1,5 @@
 import {
+	DRAFT_COMMAND_BYTES,
 	DRAFT_REQUEST_BYTES,
 	DRAFT_RESPONSE_BYTES,
 	INBOX_RESPONSE_BYTES,
@@ -12,6 +13,10 @@ const CURRENT = "draftyak.draft-read.CurrentDraft";
 const REVISIONS = "draftyak.inbox-api.DraftRevisionPage";
 const SAVE = "draftyak.inbox-api.DraftSaveRequest";
 const SAVED = "draftyak.inbox-api.DraftSaveResult";
+const REPLY = "draftyak.inbox-api.ReplyDraftRequest";
+const STARTED = "draftyak.inbox-api.ReplyDraftResult";
+const DISCARD = "draftyak.inbox-api.DraftDiscardRequest";
+const DISCARDED = "draftyak.inbox-api.DraftDiscardResult";
 const OUTBOX = "draftyak.inbox-api.OutboxPage";
 const ITEM = "draftyak.entities.OutboxItem";
 export const DRAFT_API_SCHEMA_IDS: readonly string[] = Object.freeze([
@@ -20,6 +25,10 @@ export const DRAFT_API_SCHEMA_IDS: readonly string[] = Object.freeze([
 	REVISIONS,
 	SAVE,
 	SAVED,
+	REPLY,
+	STARTED,
+	DISCARD,
+	DISCARDED,
 	OUTBOX,
 	ITEM,
 ]);
@@ -36,7 +45,14 @@ export interface NativeDraftApiRouteDescriptor {
 	readonly security: Readonly<{ nativeOnly: true; capability: "read" | "draft" }>;
 }
 export interface DraftApiParameter {
-	readonly name: "conversationId" | "draftId" | "afterRev" | "accountId" | "before" | "outboxId";
+	readonly name:
+		| "conversationId"
+		| "messageId"
+		| "draftId"
+		| "afterRev"
+		| "accountId"
+		| "before"
+		| "outboxId";
 	readonly in: "path" | "query";
 	readonly required: boolean;
 }
@@ -73,6 +89,13 @@ function route(
 	});
 }
 
+/** What makes a route a change: the draft right and a request of its own. */
+const change = (schemaRef: string, maxBytes: number): Partial<NativeDraftApiRouteDescriptor> => ({
+	method: "POST",
+	request: Object.freeze({ schemaRef, maxBytes }),
+	security: Object.freeze({ nativeOnly: true, capability: "draft" } as const),
+});
+
 /** The draft and outbox operations. The document refuses a route that differs from its entry. */
 export const DRAFT_API_ROUTES: readonly DescribedDraftRoute[] = Object.freeze([
 	{
@@ -103,13 +126,31 @@ export const DRAFT_API_ROUTES: readonly DescribedDraftRoute[] = Object.freeze([
 			`${DRAFTS_PATH}/{draftId}/revisions`,
 			SAVED,
 			DRAFT_RESPONSE_BYTES,
-			{
-				method: "POST",
-				request: Object.freeze({ schemaRef: SAVE, maxBytes: DRAFT_REQUEST_BYTES }),
-				security: Object.freeze({ nativeOnly: true, capability: "draft" } as const),
-			},
+			change(SAVE, DRAFT_REQUEST_BYTES),
 		),
 		description: "Outcome of the save and the draft as the hub holds it now",
+		parameters: [draftId],
+	},
+	{
+		route: route(
+			"startReplyDraft",
+			"/api/v1/messages/{messageId}/drafts",
+			STARTED,
+			DRAFT_RESPONSE_BYTES,
+			change(REPLY, DRAFT_COMMAND_BYTES),
+		),
+		description: "The new or already open reply to a message, or why there is none",
+		parameters: [{ name: "messageId", in: "path", required: true }],
+	},
+	{
+		route: route(
+			"discardDraft",
+			`${DRAFTS_PATH}/{draftId}/discard`,
+			DISCARDED,
+			DRAFT_RESPONSE_BYTES,
+			change(DISCARD, DRAFT_COMMAND_BYTES),
+		),
+		description: "Outcome of the discard and the draft as the hub holds it now",
 		parameters: [draftId],
 	},
 	{

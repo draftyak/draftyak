@@ -7,6 +7,8 @@ import {
 	ConversationPage,
 	DRAFT_REQUEST_BYTES,
 	DRAFT_RESPONSE_BYTES,
+	DraftDiscardRequest,
+	DraftDiscardResult,
 	DraftRevisionPage,
 	DraftSaveRequest,
 	DraftSaveResult,
@@ -15,6 +17,8 @@ import {
 	MessagePage,
 	OutboxPage,
 	PageCursor,
+	ReplyDraftRequest,
+	ReplyDraftResult,
 } from "@draftyak/protocol/inbox-api";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { Ulid } from "@draftyak/protocol/scalars";
@@ -39,6 +43,8 @@ export type ApiCurrentDraft = components["schemas"]["draftyak.draft-read.Current
 export type ApiDraftRevisionPage = components["schemas"]["draftyak.inbox-api.DraftRevisionPage"];
 export type ApiDraftSaveResult = components["schemas"]["draftyak.inbox-api.DraftSaveResult"];
 type ApiDraftSaveRequest = components["schemas"]["draftyak.inbox-api.DraftSaveRequest"];
+export type ApiReplyDraftResult = components["schemas"]["draftyak.inbox-api.ReplyDraftResult"];
+export type ApiDraftDiscardResult = components["schemas"]["draftyak.inbox-api.DraftDiscardResult"];
 export type ApiOutboxPage = components["schemas"]["draftyak.inbox-api.OutboxPage"];
 export type ApiOutboxItem = components["schemas"]["draftyak.entities.OutboxItem"];
 
@@ -105,6 +111,18 @@ export interface ApiClient {
 		value: unknown,
 		options?: ApiCallOptions,
 	): Promise<ApiDraftSaveResult>;
+	/** Starts a reply to a message, or answers with the open one that the message has already. */
+	startReplyDraft(
+		messageId: string,
+		value: unknown,
+		options?: ApiCallOptions,
+	): Promise<ApiReplyDraftResult>;
+	/** Only "discarded" changed anything; the answer always holds what the hub holds now. */
+	discardDraft(
+		draftId: string,
+		value: unknown,
+		options?: ApiCallOptions,
+	): Promise<ApiDraftDiscardResult>;
 	/** The newest send proposals of an account, or the ones before an id. */
 	pageOutboxItems(
 		accountId: string,
@@ -301,6 +319,14 @@ function matching<T, R>(
 		// The generated type and the runtime schema describe the same contract.
 		return belongs(parsed) ? (parsed as unknown as R) : fail("CLIENT_INVALID_RESPONSE");
 	};
+}
+
+function command<T>(schema: { parse(value: unknown): T }, value: unknown): T {
+	try {
+		return schema.parse(value);
+	} catch {
+		return fail("CLIENT_INVALID_REQUEST");
+	}
 }
 
 /** The hub stores a body in NFC with LF line ends, so that is what a save has to answer. */
@@ -696,6 +722,57 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 						// The runtime schema has checked what only the generated type can say about chat.
 						body: prepared as ApiDraftSaveRequest,
 						bodySerializer: () => body,
+						headers: { "content-type": "application/json" },
+					}),
+			);
+		},
+		async startReplyDraft(
+			messageId: string,
+			value: unknown,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiReplyDraftResult> {
+			const id = identifier(messageId, "CLIENT_INVALID_REQUEST");
+			const body = command(ReplyDraftRequest, value);
+			return request(
+				DRAFT_RESPONSE_BYTES,
+				matching(
+					ReplyDraftResult,
+					(result) => result.outcome !== "created" || result.current.draft.rev === 1,
+				),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.POST("/api/v1/messages/{messageId}/drafts", {
+						...(signal === undefined ? {} : { signal }),
+						params: { path: { messageId: id } },
+						body,
+						bodySerializer: () => canonicalize(body),
+						headers: { "content-type": "application/json" },
+					}),
+			);
+		},
+		async discardDraft(
+			draftId: string,
+			value: unknown,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiDraftDiscardResult> {
+			const id = identifier(draftId, "CLIENT_INVALID_REQUEST");
+			const body = command(DraftDiscardRequest, value);
+			return request(
+				DRAFT_RESPONSE_BYTES,
+				matching(
+					DraftDiscardResult,
+					({ outcome, current: { draft } }) =>
+						draft.id === id && (outcome === "conflict" || draft.rev === body.expectedRev),
+				),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.POST("/api/v1/drafts/{draftId}/discard", {
+						...(signal === undefined ? {} : { signal }),
+						params: { path: { draftId: id } },
+						body,
+						bodySerializer: () => canonicalize(body),
 						headers: { "content-type": "application/json" },
 					}),
 			);

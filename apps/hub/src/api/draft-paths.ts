@@ -1,4 +1,5 @@
 import {
+	DRAFT_COMMAND_BYTES,
 	DRAFT_REQUEST_BYTES,
 	DRAFT_RESPONSE_BYTES,
 	INBOX_RESPONSE_BYTES,
@@ -8,17 +9,26 @@ export const DRAFTS_PATH = "/api/v1/drafts";
 export const OUTBOX_PATH = "/api/v1/outbox";
 
 const NAMESPACE = /^\/api\/v1\/(?:drafts|outbox)(?:[/?]|$)/;
+const REPLIES = /^\/api\/v1\/messages\/[^/?]*\/drafts(?:[/?]|$)/;
 const SAVE = /^\/api\/v1\/drafts\/[^/?#]{26}\/revisions$/;
+const COMMAND = /^\/api\/v1\/(?:messages\/[^/?#]{26}\/drafts|drafts\/[^/?#]{26}\/discard)$/;
 
-export function isDraftApiPath(path: string): boolean {
-	return NAMESPACE.test(path);
+/** The drafts that answer a message. Everything else below a message isn't a draft's. */
+export function isReplyDraftPath(path: string): boolean {
+	return REPLIES.test(path);
 }
 
-/** The one request with a body: its UTF-8 limit, or zero for every other request. */
+export function isDraftApiPath(path: string): boolean {
+	return NAMESPACE.test(path) || isReplyDraftPath(path);
+}
+
+/** The UTF-8 limit of a request with a body, or zero for a request that has none. */
 export function draftRequestBytes(method: string, path: string): number {
-	return method === "POST" && SAVE.test(path) ? DRAFT_REQUEST_BYTES : 0;
+	if (method !== "POST") return 0;
+	if (SAVE.test(path)) return DRAFT_REQUEST_BYTES;
+	return COMMAND.test(path) ? DRAFT_COMMAND_BYTES : 0;
 }
 
 export function draftResponseBytes(path: string): number {
-	return path.startsWith(DRAFTS_PATH) ? DRAFT_RESPONSE_BYTES : INBOX_RESPONSE_BYTES;
+	return path.startsWith(OUTBOX_PATH) ? INBOX_RESPONSE_BYTES : DRAFT_RESPONSE_BYTES;
 }

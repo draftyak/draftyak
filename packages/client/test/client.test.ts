@@ -134,6 +134,7 @@ test("uses the four actual methods, paths, query and canonical JSON through the 
 	}
 	assert.equal(Object.isFrozen(fixture.client), true);
 	assert.deepEqual(Object.keys(fixture.client).sort(), [
+		"discardDraft",
 		"getAccount",
 		"getCurrentDraft",
 		"getMessageBody",
@@ -147,6 +148,7 @@ test("uses the four actual methods, paths, query and canonical JSON through the 
 		"pageOutboxItems",
 		"putOwnerSettings",
 		"saveDraftRevision",
+		"startReplyDraft",
 	]);
 });
 
@@ -599,6 +601,13 @@ const item = (sequence = 600, account = accountId) => ({
 	stateReason: null,
 });
 const save = { expectedRev: 1, content: email() };
+const messageId = id(700);
+const reply = { mode: "reply-all" };
+const discard = { expectedRev: 2 };
+const inState = (state: string, rev = 2) => ({
+	...current(rev),
+	draft: { ...header(rev), state },
+});
 
 test("asks for drafts and proposals with the documented methods, paths and queries", async () => {
 	const list = { conversationId, drafts: [header()] };
@@ -652,6 +661,40 @@ test("asks for drafts and proposals with the documented methods, paths and queri
 	}
 });
 
+test("starts a reply and discards a draft, and reports each outcome", async () => {
+	const start: Operation = (client) => client.startReplyDraft(messageId, reply);
+	const end: Operation = (client) => client.discardDraft(draftId, discard);
+	const answers: readonly [Operation, unknown, unknown, string][] = [
+		[start, { outcome: "created", current: current(1, "") }, reply, `messages/${messageId}/drafts`],
+		[start, { outcome: "existing", current: current(4) }, reply, `messages/${messageId}/drafts`],
+		[start, { outcome: "refused", reason: "NO_RECIPIENTS" }, reply, `messages/${messageId}/drafts`],
+		[
+			end,
+			{ outcome: "discarded", current: inState("discarded") },
+			discard,
+			`drafts/${draftId}/discard`,
+		],
+		[end, { outcome: "conflict", current: current(3) }, discard, `drafts/${draftId}/discard`],
+		[end, { outcome: "conflict", current: inState("sent") }, discard, `drafts/${draftId}/discard`],
+		[
+			end,
+			{ outcome: "locked", reason: "PENDING_APPROVAL", current: current() },
+			discard,
+			`drafts/${draftId}/discard`,
+		],
+	];
+	for (const [operation, value, sent, target] of answers) {
+		const fixture = clientWith(() => json(value));
+		assert.deepEqual(await operation(fixture.client), value);
+		const [request] = fixture.requests;
+		assert.equal(fixture.requests.length, 1);
+		assert.equal(request?.method, "POST");
+		assert.equal(request?.url, `${origin}/api/v1/${target}`);
+		assert.equal(request?.headers.get("content-type"), "application/json");
+		assert.deepEqual(await request?.json(), sent);
+	}
+});
+
 test("takes an answer only if it belongs to what was asked", async () => {
 	const saved = (value: unknown, outcome = "saved") => ({ outcome, current: value });
 	const cases: readonly [Operation, unknown][] = [
@@ -684,6 +727,22 @@ test("takes an answer only if it belongs to what was asked", async () => {
 		[(client) => client.saveDraftRevision(draftId, save), saved(current(2, "DYTEST other"))],
 		[(client) => client.saveDraftRevision(draftId, save), saved(current(3))],
 		[(client) => client.saveDraftRevision(draftId, save), saved(current(), "sent")],
+		[(client) => client.startReplyDraft(messageId, reply), saved(current(2), "created")],
+		[(client) => client.startReplyDraft(messageId, reply), saved(inState("discarded"), "existing")],
+		[
+			(client) => client.startReplyDraft(messageId, reply),
+			{ outcome: "refused", reason: "DYTEST" },
+		],
+		[
+			(client) => client.discardDraft(draftId, discard),
+			saved(current(3, undefined, id(401)), "conflict"),
+		],
+		[
+			(client) => client.discardDraft(draftId, discard),
+			saved(inState("discarded", 3), "discarded"),
+		],
+		[(client) => client.discardDraft(draftId, discard), saved(current(), "discarded")],
+		[(client) => client.discardDraft(draftId, discard), saved(current(), "locked")],
 		[
 			(client) => client.pageOutboxItems(accountId),
 			{ accountId: id(101), items: [], nextBefore: null },
@@ -740,6 +799,8 @@ test("refuses a draft or proposal request that the hub would refuse, before send
 			() => client.getCurrentDraft(invalid),
 			() => client.pageDraftRevisions(invalid),
 			() => client.saveDraftRevision(invalid, save),
+			() => client.startReplyDraft(invalid, reply),
+			() => client.discardDraft(invalid, discard),
 			() => client.pageOutboxItems(invalid),
 			() => client.pageOutboxItems(accountId, invalid),
 			() => client.getOutboxItem(invalid),
@@ -758,6 +819,10 @@ test("refuses a draft or proposal request that the hub would refuse, before send
 		{ ...save, content: email("x".repeat(100_001)) },
 	])
 		operations.push(() => client.saveDraftRevision(draftId, value));
+	for (const value of [undefined, null, "reply", {}, { mode: "forward" }, { ...reply, to: [] }])
+		operations.push(() => client.startReplyDraft(messageId, value));
+	for (const value of [undefined, {}, { expectedRev: 0 }, { expectedRev: "2" }, save])
+		operations.push(() => client.discardDraft(draftId, value));
 	for (const [index, operation] of operations.entries())
 		await assert.rejects(operation(client), fixed("CLIENT_INVALID_REQUEST"), String(index));
 	assert.equal(fixture.requests.length, 0);
@@ -769,6 +834,8 @@ test("accepts the documented errors of the draft and outbox operations only", as
 		[(client) => client.getCurrentDraft(draftId), true],
 		[(client) => client.pageDraftRevisions(draftId), true],
 		[(client) => client.saveDraftRevision(draftId, save), true],
+		[(client) => client.startReplyDraft(messageId, reply), true],
+		[(client) => client.discardDraft(draftId, discard), true],
 		[(client) => client.pageOutboxItems(accountId), true],
 		[(client) => client.getOutboxItem(outboxId), true],
 	];
