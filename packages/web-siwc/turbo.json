@@ -9,6 +9,7 @@
         "$TURBO_ROOT$/apps/web/package.json",
         "$TURBO_ROOT$/apps/web/src/**",
         "$TURBO_ROOT$/packages/protocol-siwc/src/**",
+        "$TURBO_ROOT$/plugins/ai-responses-siwc/draftyak.plugin.json",
         "$TURBO_ROOT$/plugins/ai-responses-siwc/src/**"
       ]
     },

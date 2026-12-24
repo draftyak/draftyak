@@ -24,5 +24,10 @@ export function planSlots(host: PlanHost): AiModeSlots {
 				<PlanFailure key={instanceId} host={host} instanceId={instanceId} reason={reason} />
 			),
 		},
+		plugin: {
+			id: "ai-responses-siwc",
+			label: "ChatGPT plan",
+			profiles: ["responses-plan-v1"],
+		},
 	};
 }
