@@ -64,8 +64,11 @@ it("carries a flow from the owner's client to Google's code over the device's ow
 	);
 	const port = await listener.listen();
 	cleanup.push(() => listener.close());
-	const { certificate, transportKey } = s.device;
-	const send = async (id: string, body: unknown): Promise<{ status: number; value: unknown }> => {
+	const send = async (
+		id: string,
+		body: unknown,
+		{ certificate, transportKey } = s.device,
+	): Promise<{ status: number; value: unknown }> => {
 		const socket = connect({
 			host: "127.0.0.1",
 			port,
@@ -87,6 +90,9 @@ it("carries a flow from the owner's client to Google's code over the device's ow
 
 	const { id: flowId } = s.signIn.start(s.device.peer, NEW_ACCOUNT);
 	const client = { flowId, client: CLIENT, redirectUri: REDIRECT };
+	const forbidden = { status: 403, value: { code: "FORBIDDEN" } };
+	const phone = s.secondDevice("mobile");
+	expect(await send("client", client, phone)).toEqual(forbidden);
 	expect(await send("client", client)).toMatchObject({
 		status: 200,
 		value: { id: flowId, phase: "ready", clientId: CLIENT.clientId },
@@ -97,6 +103,8 @@ it("carries a flow from the owner's client to Google's code over the device's ow
 	const { authorizationUrl } = value as { authorizationUrl: string };
 	const state = new URL(authorizationUrl).searchParams.get("state");
 	const answer = { flowId, state, code: CODE, redirectUri: REDIRECT };
+	expect(await send("authorize", { flowId }, phone)).toEqual(forbidden);
+	expect(await send("relay", answer, phone)).toEqual(forbidden);
 	expect(await send("relay", answer)).toMatchObject({ status: 200, value: { id: flowId } });
 	await settle();
 	expect(s.now()).toMatchObject({ phase: "review", address: MAILBOX });
