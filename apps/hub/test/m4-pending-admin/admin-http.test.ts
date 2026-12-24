@@ -38,9 +38,12 @@ const { pairingExchange } = await import("../identity/original-session-admin-fix
 const { nativeBinding, sessionFixture } = await import("../lifecycle/session-helpers.ts");
 const { openFakeDevice } = await import("../support/fake-device/client.ts");
 const { envelope, misSigned, SAS } = await import("./fixture.ts");
-const { finished, KIND, madeUpModule } = await import("./module-fixture.ts");
+const { finished, KIND, madeUpModule, subjectOf } = await import("./module-fixture.ts");
 const { native, serviceFixture } = await import("./service-fixture.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
+const { OPERATION_AUTHORIZATION_BYTES } = await import(
+	"../../src/api/device/authorization-route.ts"
+);
 
 const fixtures: Pick<ServiceFixture, "close">[] = [];
 const hubs: NativeDeviceContext[] = [];
@@ -430,6 +433,7 @@ it("keeps no pending operation or challenge across a restart", async () => {
 	expect(possible[answered]).toContainEqual(await stored(f, account, id));
 });
 
+const authorizationPath = (id: string): string => `/device/v1/ai/${id}/authorization`;
 /** A review of the made-up module's operation and the owner's signed answer to it. */
 async function reviewed(hub: NativeDeviceContext, device: TestDevice, account: string) {
 	const asked = { kind: KIND, ids: [account] };
@@ -444,6 +448,68 @@ async function reviewed(hub: NativeDeviceContext, device: TestDevice, account: s
 	expect(checkChallenge(issued, shown, wanted, facts)).toBe(true);
 	return { id, shown, wanted, signed: envelope(issued, device) };
 }
+
+it("approves a composed module's operation and sends exactly what the module says about it", async () => {
+	const f = await setup();
+	let given: { status: number; body: Record<string, unknown> } | undefined;
+	const module = madeUpModule(f.files, { authorization: () => given });
+	const hub = await serve(f, module.composition);
+	const [account, device] = [newId(), native.idOf(f.device)];
+	const { id, shown, wanted, signed } = await reviewed(hub, f.device, account);
+	expect(shown).toMatchObject({ id, kind: KIND, subject: subjectOf(account) });
+	expect(module.ops).toEqual([]);
+	expect(await answer("admin", post(hub, f.device, "admin", signed))).toEqual(wanted);
+	const approval = { device, approvedAt: expect.any(Number), subject: subjectOf(account) };
+	expect(module.ops).toEqual([{ id, kind: KIND, ids: [account], approval }]);
+
+	const longest = "x".repeat(OPERATION_AUTHORIZATION_BYTES - canonicalize({ text: "" }).length);
+	const next = () => ask(hub, f.device, "GET", authorizationPath(id));
+	for (const [status, body] of [
+		[200, { until: 5, address: "https://example.invalid/next" }],
+		[200, { text: longest }],
+		[409, { code: "DYTEST_BUSY" }],
+	] as const) {
+		given = { status, body };
+		const reply = await next();
+		expect([reply.status, reply.body.toString()]).toEqual([status, canonicalize(body)]);
+	}
+	expect(module.asked.slice(1)).toEqual(Array(3).fill(["authorization", id, device]));
+	for (const broken of [undefined, { status: 200, body: { text: `${longest}x` } }]) {
+		given = broken;
+		await refused(next(), 503, "UNAVAILABLE");
+	}
+});
+
+it("asks the module only for a confirmed admin device and a well-formed request", async () => {
+	const f = await setup();
+	const module = madeUpModule(f.files);
+	const phone = await confirmed(f, "mobile");
+	const waiting = await f.candidate();
+	const id = newId();
+	const plain = await serve(f);
+	await refused(ask(plain, f.device, "GET", authorizationPath(id)), 404, "NOT_FOUND");
+	await plain.close();
+	const hub = await start(f.files, module.composition);
+	for (const device of [phone, waiting, undefined])
+		await refused(ask(hub, device, "GET", authorizationPath(id)), 403, "FORBIDDEN");
+	for (const [method, target, body] of [
+		["GET", authorizationPath("not-an-id"), undefined],
+		["GET", authorizationPath(id.toLowerCase()), undefined],
+		["POST", authorizationPath(id), undefined],
+		["GET", authorizationPath(id), {}],
+	] as const)
+		await refused(ask(hub, f.device, method, target, body), 400, "INVALID_REQUEST");
+	for (const target of [
+		authorizationPath(""),
+		`${authorizationPath(id)}/`,
+		`${authorizationPath(id)}?id=${id}`,
+		authorizationPath(`${id}/${id}`),
+	])
+		await refused(ask(hub, f.device, "GET", target), 404, "NOT_FOUND");
+	expect(module.asked).toEqual([]);
+	await refused(ask(hub, f.device, "GET", authorizationPath(id)), 404, "NOT_FOUND");
+	expect(module.asked).toEqual([["authorization", id, native.idOf(f.device)]]);
+});
 
 it("runs no approved operation after a restart", async () => {
 	const f = await setup();

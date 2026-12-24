@@ -100,6 +100,8 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	acknowledgeSchedulingNotice: absent,
 	pageScheduledSends: absent,
 	cancelOutboxItem: absent,
+	// This hub has no composed module, so it knows no operation.
+	"operation-authorization": forDesktop("404 NOT_FOUND"),
 };
 
 it("answers every route by the caller's role, capability, confirmation and epoch over mTLS", async () => {
