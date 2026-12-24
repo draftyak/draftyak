@@ -63,9 +63,11 @@ const jobSteps = [
 	{ uses: pinned("actions/checkout"), with: { "persist-credentials": false } },
 	{
 		uses: pinned("actions/setup-node"),
-		with: { "node-version-file": ".node-version", "package-manager-cache": false },
+		with: { "node-version": read(".node-version").trim() },
 	},
+	{ run: "node tools/verify/gate.ts" },
 	{ run: "node tools/ci-checks/src/native-transport.ts platform" },
+	{ run: "node tools/verify/preinstall.ts" },
 	{ uses: pinned("pnpm/action-setup") },
 	{ uses: pinned("dtolnay/rust-toolchain"), with: { toolchain, components: "clippy, rustfmt" } },
 	{ run: "pnpm install --frozen-lockfile" },
@@ -75,7 +77,7 @@ const jobSteps = [
 		id: "node",
 		run: [
 			'binary="$(node tools/fetch-node/fetch-node.mjs --version bundled --print-path)"',
-			'echo "cache=$(dirname "$(dirname "$binary")")" >> "$GITHUB_OUTPUT"',
+			`echo "cache=\${binary%[!a-z0-9.-]*[!a-z0-9.-]*}" >> "$GITHUB_OUTPUT"`,
 			"",
 		].join("\n"),
 	},
@@ -165,6 +167,11 @@ const setup = source.slice(
 	source.indexOf("      - uses: pnpm/"),
 	source.indexOf("      - run: pnpm"),
 );
+const gate =
+	"      - name: Reserved paths and execution inputs\n        run: node tools/verify/gate.ts\n";
+const preinstall =
+	"      - name: Pre-install script check\n        run: node tools/verify/preinstall.ts\n";
+const node = `          node-version: ${read(".node-version").trim()}\n`;
 const install = "      - run: pnpm install --frozen-lockfile\n";
 const build = "      - run: pnpm build\n";
 const condition = `        if: ${afterSetup}\n`;
@@ -205,7 +212,17 @@ describe("the release workflow", () => {
 		["an upload step", build, upload("apps/app/bundle/"), "no upload"],
 		["an upload that the policy admits", build, upload("spikes/s01/evidence/"), "no upload"],
 		["an unlisted action", build, upload("spikes/s01/evidence/"), "steps"],
-		["an npm cache", "package-manager-cache: false", "package-manager-cache: true", "steps"],
+		["an npm cache", node, `${node}          package-manager-cache: true\n`, "steps"],
+		["another Node", node, "          node-version: 26.12.0\n", "steps"],
+		["a job without the gate", gate, "", "steps"],
+		["a gate whose refusal is ignored", gate, `${gate}        continue-on-error: true\n`, "steps"],
+		["a job without the pre-install check", preinstall, "", "steps"],
+		[
+			"pnpm before the pre-install check",
+			`${preinstall}${setup}`,
+			`${setup}${preinstall}`,
+			"steps",
+		],
 		["a pnpm cache", pnpmPin, `${pnpmPin}        with:\n          cache: true\n`, "steps"],
 		["an unpinned action", pnpmPin, "v6\n", "policy"],
 		["a secret", strict, `${strict}  KEY: \${{ secrets.KEY }}\n`, "no secrets"],
@@ -238,8 +255,8 @@ describe("the release workflow", () => {
 			"steps",
 		],
 		["a shell without pipefail", "    shell: bash\n", "    shell: sh\n", "shell"],
-	])("refuses %s", (_name, before, after, rule) => {
-		expect(broken(change(before, after))).toContain(rule);
+	])("refuses %s, as the policy's contract does", (_name, before, after, rule) => {
+		expect(broken(change(before, after))).toEqual(expect.arrayContaining(["policy", rule]));
 	});
 
 	it.each([
@@ -251,8 +268,9 @@ describe("the release workflow", () => {
 		"docker push draftyak",
 		"curl --upload-file bundle.tgz https://example.invalid",
 	])("refuses to run %s, in the summary step too", (command) => {
-		expect(broken(change("pnpm build", command))).toEqual(["steps", "no publishing"]);
+		expect(broken(change("pnpm build", command))).toEqual(["policy", "steps", "no publishing"]);
 		expect(broken(change("          {\n", `          ${command}\n          {\n`))).toEqual([
+			"policy",
 			"steps",
 			"no publishing",
 		]);
@@ -319,6 +337,9 @@ describe("the release workflow's shell steps", () => {
 		expect(existsSync(path.join(temp, "output"))).toBe(false);
 		expect(run(script("node"), { PRINTS, EXITS: "0" })).toBe(0);
 		expect(written("output")).toBe("cache=/cache/node/26.12.0\n");
+		const windows = "D:\\cache\\node\\26.12.0\\win-x64\\node.exe";
+		expect(run(script("node"), { PRINTS: windows, EXITS: "0" })).toBe(0);
+		expect(written("output").split("\n")[1]).toBe("cache=D:\\cache\\node\\26.12.0");
 	});
 
 	it("writes each suite's outcome and the printed results to the step summary", () => {

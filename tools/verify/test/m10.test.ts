@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it, vi } from "vitest";
+import { RESERVED_TESTS, reservedPath } from "../../../reserved-tests.ts";
 import { acquireBenchLock } from "../../../spikes/kit/lock.ts";
 import {
 	loadSteps,
@@ -91,10 +92,27 @@ describe("verify:m10", () => {
 			"m10",
 			"adr",
 		]);
+		expect(names.filter((name) => ["build", "reserved", "m10"].includes(name))).toEqual([
+			"build",
+			"reserved",
+			"m10",
+		]);
 		expect(stepsFor("default", steps).map((step) => step.name)).not.toContain("m10");
 		const manifest = readFileSync(path.join(repo, "package.json"), "utf8");
 		const { scripts } = JSON.parse(manifest) as { scripts: Record<string, string> };
 		expect(scripts["verify:m10"]).toBe("node tools/verify/verify.ts --profile m10");
+	});
+
+	it("gives the reserved step no heavy selection, as no M10 suite is reserved, and is incomplete without its run", async () => {
+		const heavyFilters = m10Profile().heavyFilters?.(repo);
+		expect(heavyFilters).toEqual([]);
+		const files = cells.flatMap((cell) =>
+			cell.kind === "by hand" ? [] : [path.join(repo, cell.folder, cell.file)],
+		);
+		expect(files.filter((file) => reservedPath(file))).toEqual([]);
+		const reserved = steps.find((step) => step.name === "reserved");
+		const ctx = context(fakeRoot(), { heavyFilters });
+		expect(await reserved?.run(ctx)).toMatchObject({ status: "incomplete" });
 	});
 
 	it("skips every later step when a tool or the bundled Node is missing", async () => {
@@ -198,7 +216,9 @@ describe("the M10 table", () => {
 				"M10.7 apps/web/test/recovery/backup.test.ts",
 				"M10.7 apps/web/test/recovery/restore.test.ts",
 				"M10.8 tools/ci-checks/src/release-workflow.test.ts",
-				"M10.8 tools/ci-checks/src/workflow-policy.test.ts",
+				"M10.8 tools/ci-checks/src/workflow-policy.1.test.ts",
+				"M10.8 tools/ci-checks/src/workflow-policy.2.test.ts",
+				"M10.8 tools/ci-checks/src/workflow-policy.3.test.ts",
 				"M10.8 tools/release-guard/test/desktop-scope.test.ts",
 				"M10.8 tools/release-guard/test/pilot-surfaces.test.ts",
 				"M10.10 tools/packaging/test/launcher-callers.test.ts",
@@ -334,9 +354,10 @@ describe("the m10 step", () => {
 			DRAFTYAK_STRICT_SKIPS: "1",
 			DRAFTYAK_CACHE_DIR: cache,
 			DRAFTYAK_TEST_NODE_CACHE: path.join(cache, "node", "26.12.0"),
+			[RESERVED_TESTS]: undefined,
 		};
 		const tail = ["--reporter=default", "--reporter=json", `--outputFile=${reportFile}`];
-		expect(calls).toEqual(
+		expect(calls).toStrictEqual(
 			["test/one.heavy.test.ts", "test/two.heavy.test.ts"].map((file) => ({
 				args: ["run", "test:heavy", "--filter=./apps/cli", "--concurrency=1", "--", file, ...tail],
 				env,
