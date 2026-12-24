@@ -2,7 +2,9 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tauri::{
-    AppHandle, Builder, Manager, Runtime, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Builder, Manager, Runtime, State, Webview, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+    webview::{DownloadEvent, NewWindowResponse},
 };
 
 use crate::window_security::{self, IsolationOrigin, MAIN_LABEL, TRUSTED_LABEL, TRUSTED_SCHEME};
@@ -68,15 +70,29 @@ pub fn configure<R: Runtime>(builder: Builder<R>, isolation: IsolationOrigin) ->
         })
 }
 
-pub fn open_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
-    let directory = app.path().app_local_data_dir()?.join("webview/main");
-    WebviewWindowBuilder::new(app, MAIN_LABEL, WebviewUrl::App("index.html".into()))
-        .title("DraftYak")
+fn refuse_download<R: Runtime>(_: Webview<R>, _: DownloadEvent<'_>) -> bool {
+    false
+}
+
+/// A window that shows only its own document, opens no other window and saves no file.
+fn confined_window<'a, R: Runtime>(
+    app: &'a AppHandle<R>,
+    label: &'static str,
+    document: WebviewUrl,
+) -> WebviewWindowBuilder<'a, R, AppHandle<R>> {
+    WebviewWindowBuilder::new(app, label, document)
         .use_https_scheme(true)
         .devtools(false)
+        .on_navigation(move |url| window_security::may_navigate(label, url))
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .on_download(refuse_download)
+}
+
+pub fn open_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
+    let directory = app.path().app_local_data_dir()?.join("webview/main");
+    confined_window(app, MAIN_LABEL, WebviewUrl::App("index.html".into()))
+        .title("DraftYak")
         .data_directory(directory)
-        .on_navigation(|url| window_security::may_navigate(MAIN_LABEL, url))
-        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .build()
 }
 
@@ -86,16 +102,14 @@ pub fn open_trusted<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWind
         .parse()
         .expect("fixed trusted document URL");
     let directory = app.path().app_cache_dir()?.join("webview/approval");
-    WebviewWindowBuilder::new(app, TRUSTED_LABEL, WebviewUrl::External(url))
+    confined_window(app, TRUSTED_LABEL, WebviewUrl::External(url))
         .title("DraftYak review")
-        .use_https_scheme(true)
-        .devtools(false)
         .incognito(true)
         .data_directory(directory)
-        .on_navigation(|url| window_security::may_navigate(TRUSTED_LABEL, url))
-        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .build()
 }
 
 #[cfg(all(test, windows, feature = "native-engine-tests"))]
 mod native_engine_tests;
+#[cfg(all(test, feature = "desktop-tests"))]
+mod tests;
