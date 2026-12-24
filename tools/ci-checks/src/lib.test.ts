@@ -7,7 +7,7 @@ import { cliArgs, execAsync, revision, setOutputs, UsageError } from "./lib.ts";
 describe("ci-checks", () => {
 	it("imports only node: built-ins and relative files, so checks run before pnpm install", () => {
 		const sources = readdirSync(import.meta.dirname).filter(
-			(file) => file.endsWith(".ts") && !file.endsWith(".test.ts"),
+			(file) => file.endsWith(".ts") && !file.includes(".test."),
 		);
 		const bare = sources.flatMap((file) =>
 			[

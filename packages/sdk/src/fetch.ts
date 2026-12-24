@@ -94,7 +94,7 @@ function streamRouter(host: HostChannel): StreamRouter {
 		for (const owner of [...unresolved]) owner.fail("TOO_LARGE");
 	};
 	const notify = (notification: HostNotification): void => {
-		if (notification.method !== "host/stream.chunk") return;
+		if (notification.method !== "host/stream.chunk" || notification.listener) return;
 		let chunk: Chunk;
 		try {
 			chunk = HostStreamChunk.parse(notification.params);

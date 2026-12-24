@@ -23,6 +23,7 @@ import {
 	readNativePullMetadata,
 	readNativeStoreReport,
 } from "./native-store.ts";
+import { sourceNodePin } from "./node-pin.ts";
 
 export const nativeSupervisorFile = "apps/hub/test/plugins/supervisor-platform.heavy.test.ts";
 const nativeSupervisorTargets = [
@@ -126,7 +127,7 @@ export function checkNativeSupervisorContext(
 		context.runnerArch !== "ARM64" ||
 		context.platform !== "darwin" ||
 		context.arch !== "arm64" ||
-		context.node !== "26.12.0" ||
+		context.node !== "26.13.1" ||
 		context.job !== "native-supervisor" ||
 		!runIdentity.test(context.runId) ||
 		!Number.isSafeInteger(Number(context.runId)) ||
@@ -231,7 +232,7 @@ function sourceSnapshot(
 				nativeSupervisorFile ||
 			readGit(cleanArgs, directory) !== "" ||
 			readGit(untrackedArgs, directory) !== "" ||
-			readGit(["show", "HEAD:.node-version"], directory).trim() !== "26.12.0" ||
+			sourceNodePin(directory, readGit) !== "26.13.1" ||
 			record(JSON.parse(readGit(["show", "HEAD:package.json"], directory))).packageManager !==
 				"pnpm@11.28.6"
 		)
@@ -547,6 +548,10 @@ async function main(): Promise<number> {
 		default:
 			return refuse("context");
 	}
+}
+if (typeof import.meta.main !== "boolean") {
+	console.error("nothing ran: this Node can't say if it started this file (see .node-version)");
+	process.exit(1);
 }
 if (import.meta.main)
 	void runCli("native-supervisor", async () => {

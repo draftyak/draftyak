@@ -152,14 +152,16 @@ those subjects or allow an unknown statement body. Unavailable types fail closed
 
 Admin reviews exist only for `ADMIN_REVIEW_KINDS`: `plugin.install`,
 `plugin.upgrade`, `account.disconnect`, `account.mode-full`,
-`security.device-capabilities` and `data.backup`. Each is an
+`security.device-capabilities`, `data.backup`, `ai.credential-connect` and
+`ai.credential-disconnect`. Each is an
 OperationReview member of that kind with the digest and remainingMs rules above.
 Its subject is the immutable pending record that `admin.v1` binds through
 `digest`, built from the hub's own records when the operation is created. The
 request's IDs are `[registryId,to.versionId]` for both plugin kinds,
 `[account]` for the account kinds, `[device]` for
-`security.device-capabilities` and `[]` for `data.backup`. OperationRequest
-refuses any other count for these kinds, so the hub answers `INVALID_REQUEST`.
+`security.device-capabilities`, `[instance]` for the AI kinds and `[]` for
+`data.backup`. OperationRequest refuses any other count for these kinds, so the
+hub answers `INVALID_REQUEST`.
 
 - Plugin kinds have the closed subject
   `{v:1,intent,registryId,pluginId,ownerUserId,epoch,from,to}`.
@@ -207,6 +209,19 @@ refuses any other count for these kinds, so the hub answers `INVALID_REQUEST`.
   device, which grants nothing by itself.
 - `data.backup`: `{scope:'backup'}`, Back up now's encrypted hub backup. The save
   location is chosen natively and is not part of the record.
+- `ai.credential-connect`: `{instance,name,flow,enablePlan,account}`: the AI
+  instance to sign in and the name the hub shows for it, where the sign-in runs,
+  whether it turns plan usage on, and the address of the account the hub knows
+  for it, null on a first sign-in or when it knows none. `flow` is `hub`, in a
+  browser on the hub's machine, or `transfer`, on this desktop, which hands the
+  credential to the hub. The request is `{kind,ids:[instance]}` and carries
+  neither `flow` nor `enablePlan`. The hub sets both itself when it builds the
+  subject, and the review shows them, so the owner approves the values the hub
+  will use. A request that carries either member is refused as `INVALID_REQUEST`.
+- `ai.credential-disconnect`: `{instance,name,account}`, the AI instance to sign
+  out, its name and the same address or null. Both AI kinds are for a provider
+  that the owner signs in to; `tool.secret-set` covers a typed API key. Neither
+  subject holds a host, and neither grants anything by itself.
 
 No subject member holds a credential, secret key, PIN or code.
 
@@ -215,8 +230,10 @@ and accepts the statement only for these kinds and only from the device that
 created the operation. At the challenge and at acceptance, each subject member
 that describes the account or device (for a device: name, keys, pairing time and
 current set) must still match the hub's records, the target device must be
-confirmed in the current epoch and not revoked, and `account.mode-full` needs a
-read-only account; otherwise the hub answers `STALE`. `canGrant(capabilities,
+confirmed in the current epoch and not revoked, `account.mode-full` needs a
+read-only account, and for the AI kinds the instance must still exist and its
+`name` and `account` must still match the hub's records; otherwise the hub
+answers `STALE`. `canGrant(capabilities,
 subject)`, in TypeScript and Rust, holds when the signer holds `admin` and every
 capability of the new set; the hub checks it at operation creation, challenge
 and acceptance, and the trusted window checks it before asking for the PIN. No

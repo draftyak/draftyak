@@ -1,6 +1,12 @@
-import { describe, expect, it } from "vitest";
-import type { StepContext } from "../lib/registry.ts";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { GIT_REPO_VARS } from "../lib/bootstrap.ts";
+import { context as stepContext } from "../lib/context.ts";
+import type { Profile, StepContext } from "../lib/registry.ts";
+import type { Captured, Invocation, RunOptions } from "../lib/spawn.ts";
 import { step } from "../steps/test.ts";
+import { step as vendorGuard } from "../steps/vendor-guard.ts";
 
 const selections = [
 	["run", "test", "--filter=@draftyak/verify"],
@@ -136,4 +142,89 @@ describe("isolated verification unit-test step", () => {
 			expect(calls).toEqual(selections);
 		},
 	);
+});
+
+// CI's changes job says whether a pull request can affect them (tools/ci-checks/src/changes.ts).
+describe("the gate's slow tests", () => {
+	it("are the files in parts and two more, left out only when the variable is false", () => {
+		const text = readFileSync(path.join(import.meta.dirname, "..", "vitest.config.ts"), "utf8");
+		expect(text).toContain('process.env.DRAFTYAK_GATE_TESTS === "false" ? slow : [];');
+		const left: string[] = JSON.parse(/^const slow = (\[.+\]);$/m.exec(text)?.[1] ?? "[]");
+		expect(left).toEqual([
+			"test/*.[0-9]*.test.ts",
+			"test/imports.test.ts",
+			"test/source-route.test.ts",
+		]);
+		const files = readdirSync(import.meta.dirname);
+		const inParts = files.filter((file) => /^.*\.[0-9].*\.test\.ts$/.test(file));
+		const names = inParts.map((file) => file.replace(/\.\d+\.test\.ts$/, ""));
+		expect([...new Set(names)].toSorted()).toEqual(["gate", "references", "routes"]);
+		expect(files).toEqual(expect.arrayContaining(["imports.test.ts", "source-route.test.ts"]));
+	});
+
+	it("are named in the log when they are left out", async () => {
+		const log = console.log;
+		onTestFinished(() => {
+			console.log = log;
+		});
+		for (const [value, count] of [
+			[undefined, 0],
+			["true", 0],
+			["false", 1],
+		] as const) {
+			const lines: unknown[] = [];
+			console.log = (line: unknown) => lines.push(line);
+			const { context, calls } = fakeContext(async () => 0);
+			if (value !== undefined) context.env.DRAFTYAK_GATE_TESTS = value;
+			expect(await step.run(context)).toEqual({ status: "passed" });
+			expect(calls).toEqual(selections);
+			expect(lines).toHaveLength(count);
+		}
+	});
+
+	it("are chosen in the gate's own run alone, so no other package's cache key holds the variable", async () => {
+		const log = console.log;
+		onTestFinished(() => {
+			console.log = log;
+		});
+		console.log = () => {};
+		for (const value of ["true", "false"]) {
+			const { context, calls, environments } = fakeContext(async () => 0);
+			context.env.DRAFTYAK_GATE_TESTS = value;
+			context.env.DRAFTYAK_STRICT_SKIPS = "1";
+			expect(await step.run(context)).toEqual({ status: "passed" });
+			expect(calls).toEqual(selections);
+			// Each turbo run's own env over the step's, as lib/context.ts gives them.
+			const given = environments.map((env) => ({ ...context.env, ...env }));
+			expect(given.map((env) => env.DRAFTYAK_GATE_TESTS)).toEqual([value, undefined]);
+			expect(given.map((env) => env.DRAFTYAK_STRICT_SKIPS)).toEqual(["1", "1"]);
+		}
+	});
+});
+
+// vendor-guard's git, through the step context: git acts on the repository, index or tree that a
+// caller's GIT_DIR and the like name, which a git hook exports.
+describe("vendor-guard's git", () => {
+	it("runs vendor-guard's git with no repository variable of the caller", async () => {
+		const gits: NodeJS.ProcessEnv[] = [];
+		const take = async (invocation: Invocation, options?: RunOptions): Promise<Captured> => {
+			if (invocation.command === "git") gits.push(options?.env ?? {});
+			// On an item branch whose base exists, so both git children run.
+			return { code: 0, stdout: "m0-01-probe\n", stderr: "" };
+		};
+		const parent = {
+			...process.env,
+			GIT_DIR: "/elsewhere/.git",
+			GIT_WORK_TREE: "/elsewhere",
+			GIT_INDEX_FILE: "/elsewhere/index",
+		};
+		const probe: Profile = { name: "probe", description: "", select: () => [] };
+		const ctx = stepContext(probe, async () => 0, parent, undefined, take);
+		expect(await vendorGuard.run(ctx)).toEqual({ status: "passed" });
+		const named = gits.map((env) =>
+			Object.keys(env).filter((name) => GIT_REPO_VARS.includes(name.toUpperCase())),
+		);
+		expect(named).toEqual([[], []]);
+		expect(gits.map((env) => env.GIT_OPTIONAL_LOCKS)).toEqual(["0", "0"]);
+	});
 });

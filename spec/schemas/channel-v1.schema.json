@@ -2462,10 +2462,42 @@
               "type": "integer",
               "minimum": 1000,
               "maximum": 600000
+            },
+            "listener": {
+              "$ref": "#/$defs/draftyak.listener-v1.ListenerRef"
+            },
+            "predecessor": {
+              "$ref": "#/$defs/draftyak.listener-v1.ListenerRef"
+            },
+            "adoptSockets": {
+              "minItems": 1,
+              "maxItems": 64,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "listener": {
+                    "$ref": "#/$defs/draftyak.listener-v1.ListenerRef"
+                  },
+                  "socketId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[!-~]+$(?![\\s\\S])"
+                  }
+                },
+                "required": [
+                  "listener",
+                  "socketId"
+                ],
+                "additionalProperties": false
+              },
+              "uniqueItems": true
             }
           },
           "required": [
-            "leaseMs"
+            "leaseMs",
+            "listener"
           ],
           "additionalProperties": false
         },
@@ -2476,10 +2508,39 @@
               "type": "integer",
               "minimum": 1000,
               "maximum": 600000
+            },
+            "listener": {
+              "$ref": "#/$defs/draftyak.listener-v1.ListenerRef"
+            },
+            "adoptSockets": {
+              "minItems": 1,
+              "maxItems": 64,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "listener": {
+                    "$ref": "#/$defs/draftyak.listener-v1.ListenerRef"
+                  },
+                  "socketId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[!-~]+$(?![\\s\\S])"
+                  }
+                },
+                "required": [
+                  "listener",
+                  "socketId"
+                ],
+                "additionalProperties": false
+              },
+              "uniqueItems": true
             }
           },
           "required": [
-            "leaseMs"
+            "leaseMs",
+            "listener"
           ],
           "additionalProperties": false
         },
@@ -2527,7 +2588,7 @@
       ],
       "additionalProperties": false,
       "title": "channel_listen",
-      "description": "Holds the provider's event connection for the lease and signals host/changed."
+      "description": "Holds the provider's event connection for the lease, as the listener the call names, and signals host/changed."
     }
   },
   "required": [
@@ -2571,6 +2632,28 @@
         "private"
       ],
       "description": "A direct message, a group direct message, or a public or private channel."
+    },
+    "draftyak.listener-v1.ListenerRef": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 43,
+          "maxLength": 43,
+          "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$(?![\\s\\S])",
+          "description": "32 fresh random bytes as canonical unpadded base64url."
+        }
+      },
+      "required": [
+        "version",
+        "id"
+      ],
+      "additionalProperties": false,
+      "description": "Names one listener. Only the parent issues it, and never twice."
     }
   }
 }
