@@ -362,6 +362,42 @@ describe("tool definitions", () => {
 			{ method: "HEAD", url: "https://example.test/read", headers: [], lookupPermit: permitA },
 		]);
 	});
+	it("runs the probe with its own permit and time limit and returns only status and sizes", async () => {
+		const requests: unknown[] = [];
+		const host = memoryHost((_method, params) => {
+			requests.push(params);
+			return { status: 200, headers: [], body: { base64: "b2s" } };
+		});
+		const entry = defineToolPlugin({
+			...definition(),
+			probe: async (_args, context) => {
+				const text = await (await context.fetch("secret://calendarUrl")).text();
+				return { status: "ok", bytes: text.length, items: 0 };
+			},
+		});
+		expect(Object.fromEntries(entry.tools.map((tool) => [tool.name, tool.timeoutMs]))).toEqual({
+			tool_describe: 5000,
+			tool_probe: 15_000,
+			"kb.lookup": 5000,
+		});
+		await served(
+			entry,
+			async (ask) => {
+				const _meta = { [LOOKUP_PERMIT_META_KEY]: permitA };
+				expect(
+					checkToolResult(
+						"tool_probe",
+						(await ask("tools/call", { name: "tool_probe", _meta })).result,
+					),
+				).toMatchObject({ status: "ok", value: { status: "ok", bytes: 2, items: 0 } });
+			},
+			bootstrap,
+			host,
+		);
+		expect(requests).toEqual([
+			{ method: "GET", url: "secret://calendarUrl", headers: [], lookupPermit: permitA },
+		]);
+	});
 	it("checks semantic results and the declared byte cap and sanitizes typed and unknown errors", async () => {
 		for (const lookup of [
 			() => ({ entries: [{ label: "long", text: "x".repeat(2001) }] }),
