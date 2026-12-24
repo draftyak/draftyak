@@ -638,7 +638,7 @@ export function createProviderHttpBroker(options: {
 			lifecycle = verifiedAiRequestLifecycle(verified);
 			const snapshot = snapshotVerifiedAiRequest(verified);
 			if (transport.authentication === "none") {
-				if (classification.destination !== "local" || lifecycle !== undefined) throw refused();
+				if (classification.destination !== "local") throw refused();
 				return HostFetchResult.parse(
 					await fetchPinned(
 						snapshot,
@@ -646,9 +646,10 @@ export function createProviderHttpBroker(options: {
 						pin,
 						policy,
 						undefined,
-						controller.signal,
+						lifecycle ? AbortSignal.any([controller.signal, lifecycle.signal]) : controller.signal,
 						assertNativeCurrent,
 						delivery,
+						lifecycle,
 					),
 				);
 			}
