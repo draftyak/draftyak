@@ -20,7 +20,12 @@ async function bundledNode(ctx: StepContext): Promise<Check> {
 export function m10Profile(wait: BenchWait = {}): Profile {
 	const description =
 		"pnpm verify:m10: prerequisites, the default steps, the M10 suites with strict skips, pnpm adr; it fails while a suite is pending and lists the checks that need a real machine";
-	return gateProfile({ name: "m10", description, suites: step, prerequisite: bundledNode }, wait);
+	// No M10 suite is reserved, so the reserved step proves the unit tier alone.
+	const heavyFilters = (): string[] => [];
+	return gateProfile(
+		{ name: "m10", description, suites: step, heavyFilters, prerequisite: bundledNode },
+		wait,
+	);
 }
 
 export const profile: Profile = m10Profile();

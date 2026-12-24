@@ -66,6 +66,9 @@ describe("required native transport workflow controls", () => {
 			"windows-tests",
 			"windows-hub-tests",
 			"macos",
+			"reserved",
+			"reserved-windows",
+			"reserved-heavy",
 		]);
 		expect(workflow.jobs.macos?.["runs-on"]).toBe("macos-15");
 		for (const name of ["full", "windows", "macos"]) {
@@ -104,8 +107,8 @@ describe("required native transport workflow controls", () => {
 		expect(
 			check(
 				source.replace(
-					"needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-hub-tests, macos]",
-					"needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-hub-tests]",
+					"needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-hub-tests, macos, reserved, reserved-windows, reserved-heavy]",
+					"needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-hub-tests, reserved, reserved-windows, reserved-heavy]",
 				),
 			).join("\n"),
 		).toContain("required job execution controls");
@@ -172,13 +175,18 @@ describe("required native transport workflow controls", () => {
 				].join("\n"),
 			);
 		const misplaced = "test:heavy must preserve the selected shard or ordinary-heavy command";
+		// What the gate's rules say of any step added to full whose words the shell expands.
+		const added =
+			/: full must (?:run after the reserved gate exactly its reviewed list|not expand a word after the reserved gate)/;
 		const ordinary = "needs.changes.outputs.ordinary-heavy != ''";
 		const combined = "needs.changes.outputs.spikes != '' || " + ordinary;
 		for (const text of [
 			addProduct(ordinary, "ordinary-heavy"),
 			addProduct(combined, "ordinary-heavy", true),
 		]) {
-			const problems = check(text);
+			const found = check(text);
+			expect(found.filter((problem) => added.test(problem))).toHaveLength(2);
+			const problems = found.filter((problem) => !added.test(problem));
 			expect(problems).toHaveLength(1);
 			expect(problems[0]).toContain(misplaced);
 		}
