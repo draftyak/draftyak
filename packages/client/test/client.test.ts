@@ -309,8 +309,35 @@ test("accepts only native status/code pairs documented for each actual operation
 	}
 });
 
-test("uses the actual settings and account byte caps on complete valid JSON", async () => {
+test("uses the actual byte caps of each operation on complete valid JSON", async () => {
 	for (const [operation, value, maxBytes] of [
+		[
+			(client: Client) => client.pageConversations(accountId),
+			{ accountId, conversations: [], nextBefore: null },
+			1024 * 1024,
+		],
+		[
+			(client: Client) => client.pageMessages(id(200)),
+			{ conversationId: id(200), messages: [], nextBefore: null },
+			1024 * 1024,
+		],
+		[
+			(client: Client) => client.getMessageBody(id(300)),
+			{
+				messageId: id(300),
+				conversationId: id(200),
+				accountId,
+				body: {
+					text: "DYTEST",
+					removals: { hidden: 0, invisible: 0, quoted: 0, truncated: 0, uris: 0 },
+					links: [],
+					suspectedInstructions: false,
+				},
+				bodyRefusal: null,
+				attachments: [],
+			},
+			1024 * 1024,
+		],
 		[(client: Client) => client.getOwnerSettings(), settings(), 4096],
 		[(client: Client) => client.getAccount(accountId), record(), 1024 * 1024],
 	] as const) {

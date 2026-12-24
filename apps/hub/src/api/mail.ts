@@ -264,7 +264,7 @@ function conversation(sql: SqlReader, box: Mailbox, head: Thread): Read<EmailCon
 			lastMessageAt: head.at,
 			threadId: head.threadId,
 			subject: projectParsedEmailDisplay(mail).subject,
-			labelIds: labels.sort().slice(0, MAX_LABELS),
+			labelIds: labels.slice(0, MAX_LABELS).sort(),
 		},
 		bytes,
 	};

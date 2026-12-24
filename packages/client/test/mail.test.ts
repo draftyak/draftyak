@@ -269,7 +269,7 @@ test("refuses an extra or missing member at every level", async () => {
 		await refused(answering(value).client.getMessageBody(messageId), "CLIENT_INVALID_RESPONSE");
 });
 
-test("passes on the four refusals of the hub, and a page of the hub's largest size", async () => {
+test("passes on the four refusals of the hub, and a body with a long text", async () => {
 	for (const call of calls)
 		for (const [status, code] of [
 			[400, "INVALID_REQUEST"],

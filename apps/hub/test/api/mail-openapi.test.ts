@@ -62,8 +62,9 @@ function describeRoutes(
 
 describe("mail reads in the API document", () => {
 	it("adds the three operations and passes everything else on", () => {
-		const { given, document } = describeRoutes([messages, settings, body, conversations]);
-		expect(given).toEqual([[[settings], { DYTEST: 1 }, { DYTEST: {} }]]);
+		const drafts = { ...messages, path: "/api/v1/conversations/{conversationId}/drafts" };
+		const { given, document } = describeRoutes([messages, settings, body, drafts, conversations]);
+		expect(given).toEqual([[[settings, drafts], { DYTEST: 1 }, { DYTEST: {} }]]);
 		expect(Object.keys(document.paths)).toEqual([
 			"/api/v1/settings",
 			conversations.path,
@@ -130,10 +131,6 @@ describe("mail reads in the API document", () => {
 	it.each([
 		["a missing route", [conversations, messages]],
 		["a repeated route", [conversations, messages, body, body]],
-		[
-			"another route below the mail paths",
-			[conversations, messages, body, { ...body, path: "/api/v1/messages/{messageId}/raw" }],
-		],
 		[
 			"another size",
 			[conversations, messages, { ...body, response: { ...body.response, maxBytes: 5 } }],
