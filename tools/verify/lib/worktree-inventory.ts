@@ -316,6 +316,10 @@ export async function runWorktreeInventory(
 	}
 }
 
+if (typeof import.meta.main !== "boolean") {
+	console.error("nothing ran: this Node can't say if it started this file (see .node-version)");
+	process.exit(1);
+}
 if (import.meta.main) {
 	if (process.argv.length !== 2 || !process.connected) {
 		process.stderr.write("file-name inventory failed\n");
