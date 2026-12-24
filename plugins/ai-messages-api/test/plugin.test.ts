@@ -118,7 +118,10 @@ describe("Messages provider SDK component", () => {
 			["GET", "https://api.anthropic.com/v1/models?limit=100", undefined],
 			["GET", "https://api.anthropic.com/v1/models?limit=100&after_id=claude-model-1", undefined],
 		]);
-		for (const request of f.requests) checkHeaders(request);
+		for (const request of f.requests) {
+			checkHeaders(request);
+			expect(request).not.toHaveProperty("stream");
+		}
 	});
 	it.each([
 		page([model(), model()]),
@@ -164,6 +167,7 @@ describe("Messages provider SDK component", () => {
 				`https://api.anthropic.com/v1/models/${selected ?? "claude-configured-model"}`,
 			);
 			expect(f.requests[0]?.method).toBe("GET");
+			expect(f.requests[0]).not.toHaveProperty("stream");
 			checkHeaders(f.requests[0] as HostFetchParams);
 		},
 	);
@@ -242,6 +246,7 @@ describe("Messages provider SDK component", () => {
 		expect(aiProviderV1.tools.ai_draft_generate.output.safeParse(value).success).toBe(true);
 		expect(f.requests).toHaveLength(1);
 		const request = f.requests[0] as HostFetchParams;
+		expect(request.stream).toBe(true);
 		const bytes = request.body && "base64" in request.body ? request.body.base64 : "";
 		const outgoing = {
 			...request,

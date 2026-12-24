@@ -80,6 +80,7 @@ function failure(error: unknown): PluginError {
 async function call<T>(
 	context: PluginContext,
 	operation: (client: Anthropic, config: Required<Settings>) => Promise<T>,
+	stream = false,
 ): Promise<T> {
 	let brokerFailure: unknown;
 	try {
@@ -88,7 +89,7 @@ async function call<T>(
 		const client = createClient(
 			async (input, init) => {
 				try {
-					return await context.fetch(input, init);
+					return await context.fetch(input, stream ? { ...init, stream } : init);
 				} catch (error) {
 					brokerFailure = error;
 					throw error;
@@ -228,12 +229,18 @@ export function createMessagesPlugin(manifest: unknown): ReturnType<typeof defin
 					: { status: "ok" as const };
 			}),
 		generateDraft: (args, context) =>
-			call(context, (client, config) =>
-				withProgress(context, async () => {
-					const { params, headers } = draftCall(args, { ...config, model: args.model });
-					const message = await client.messages.create(params, { headers, signal: context.signal });
-					return readDraft(message, args.contextIds);
-				}),
+			call(
+				context,
+				(client, config) =>
+					withProgress(context, async () => {
+						const { params, headers } = draftCall(args, { ...config, model: args.model });
+						const message = await client.messages.create(params, {
+							headers,
+							signal: context.signal,
+						});
+						return readDraft(message, args.contextIds);
+					}),
+				true,
 			),
 	});
 }
