@@ -1,11 +1,21 @@
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { withoutReservedTests } from "../../../reserved-tests.ts";
 import { type Profile, type Step, type StepContext, stepsFor } from "../lib/registry.ts";
 import type { RunOptions } from "../lib/spawn.ts";
 import { findCargoDeny, findOnPath } from "../steps/rust.ts";
 import { type BenchWait, benchLockWait } from "./m1.ts";
 
-const requiredDefaults = ["lint", "vendor-guard", "typecheck", "test", "rust", "build", "zizmor"];
+const requiredSteps = [
+	"lint",
+	"vendor-guard",
+	"typecheck",
+	"test",
+	"rust",
+	"build",
+	"zizmor",
+	"reserved",
+];
 const requiredFiles = [
 	"crates/Cargo.toml",
 	"crates/draftyak-transport/Cargo.toml",
@@ -21,9 +31,20 @@ const localNames = [
 	"m1b-completion",
 	"m1b-bench-rust",
 	"m1b-bench-transport",
+	"m1b-bench-reserved",
 	"m1b-bench-heavy",
 	"m1b-bench-transport-heavy",
 ];
+
+// The two heavy phases' turbo filters, without --filter=.
+const packageSuites = ["./packages/*", "./plugins/*", "./tools/verify"];
+const transportSuites = ["./tools/transport-tests"];
+
+// verify hands them to every step as ctx.heavyFilters, so the reserved step proves the reserved suites
+// of what both heavy phases run.
+export function heavyFilters(): string[] {
+	return [...packageSuites, ...transportSuites];
+}
 
 function regularFile(root: string, relative: string): boolean {
 	try {
@@ -53,8 +74,8 @@ function strictContext(ctx: StepContext): StepContext {
 		env: { ...ctx.env, ...value?.env, DRAFTYAK_STRICT_SKIPS: "1" },
 	});
 	return {
-		root: ctx.root,
-		profile: ctx.profile,
+		// heavyFilters and reservedTests too, which the reserved step reads.
+		...ctx,
 		env: { ...ctx.env, DRAFTYAK_STRICT_SKIPS: "1" },
 		run: (command, args, value) => ctx.run(command, args, options(value)),
 		capture: (command, args, value) => ctx.capture(command, args, options(value)),
@@ -70,23 +91,26 @@ export function m1bProfile(wait: BenchWait = {}): Profile {
 	return {
 		name: "m1b",
 		description:
-			"pnpm verify:m1b: default verification, locked transport checks and strict heavy checks including native stores",
+			"pnpm verify:m1b: default verification, locked transport checks, the reserved step and strict heavy checks including native stores",
 		select(steps) {
 			const ordinary = stepsFor("default", steps);
-			const names = ordinary.map((step) => step.name);
+			// The reserved step, which names the gate profiles that run it.
+			const own = stepsFor("m1b", steps).filter((step) => !ordinary.includes(step));
+			const names = [...ordinary, ...own].map((step) => step.name);
 			const selectionValid =
-				requiredDefaults.every((name) => names.includes(name)) &&
+				requiredSteps.every((name) => names.includes(name)) &&
 				new Set(names).size === names.length &&
 				names.every((name) => !localNames.includes(name));
 
 			// A new select() gets new state even when the exported profile object is reused.
 			const completed = new Set<string>();
 			const expected = [
-				...requiredDefaults,
+				...requiredSteps,
 				...names,
 				...localNames.filter((name) => name !== "m1b-completion"),
 			];
 			let blocked: string | undefined;
+			let incomplete = false;
 			let tools: { cargo: string; deny: string } | undefined;
 			const required = (step: Step): Step => ({
 				...step,
@@ -99,6 +123,12 @@ export function m1bProfile(wait: BenchWait = {}): Profile {
 						const outcome = await step.run(
 							step.name === "rust" ? { ...strict, profile: "rust" } : strict,
 						);
+						// Without the reserved files' maintainer's run: no pass, and no failure either, so the
+						// later phases still run, as in verify:m0 and verify:m1.
+						if (step.name === "reserved" && outcome.status === "incomplete") {
+							incomplete = true;
+							return outcome;
+						}
 						if (outcome.status !== "passed") {
 							blocked = step.name;
 							return { status: "failed", reason: `required phase ${step.name} did not pass` };
@@ -198,12 +228,13 @@ export function m1bProfile(wait: BenchWait = {}): Profile {
 						[
 							"run",
 							"test:heavy",
-							...filters,
+							...filters.map((filter) => `--filter=${filter}`),
 							"--concurrency=1",
 							"--continue=dependencies-successful",
 							"--force",
 						],
-						{ env: { DRAFTYAK_STRICT_SKIPS: "1" } },
+						// Without DRAFTYAK_RESERVED_TESTS: the reserved step runs those suites on its own.
+						{ env: { DRAFTYAK_STRICT_SKIPS: "1", ...withoutReservedTests(ctx.env) } },
 					);
 					return code === 0
 						? { status: "passed" }
@@ -218,30 +249,31 @@ export function m1bProfile(wait: BenchWait = {}): Profile {
 				),
 				lock("m1b-bench-transport", tail - 0.5),
 				transport,
+				lock("m1b-bench-reserved", tail + 8.5),
+				...own.map((step) => ({ ...step, order: tail + 9 })),
 				lock("m1b-bench-heavy", tail + 9.5),
-				heavy("test:heavy", tail + 10, [
-					"--filter=./packages/*",
-					"--filter=./plugins/*",
-					"--filter=./tools/verify",
-				]),
+				heavy("test:heavy", tail + 10, packageSuites),
 				lock("m1b-bench-transport-heavy", tail + 10.5),
-				heavy("transport-heavy", tail + 11, ["--filter=./tools/transport-tests"]),
+				heavy("transport-heavy", tail + 11, transportSuites),
 			];
 			const completion: Step = {
 				name: "m1b-completion",
 				order: tail + 20,
 				profiles: [],
 				async run() {
-					return expected.every((name) => completed.has(name))
-						? { status: "passed" }
-						: {
-								status: "failed",
-								reason: "M1b verification did not complete every required phase",
-							};
+					const missing = expected.filter((name) => !completed.has(name));
+					if (missing.length === 0) return { status: "passed" };
+					if (incomplete && missing.every((name) => name === "reserved"))
+						return { status: "incomplete", reason: "the reserved step is incomplete" };
+					return {
+						status: "failed",
+						reason: "M1b verification did not complete every required phase",
+					};
 				},
 			};
 			return [...selected.map(required), completion];
 		},
+		heavyFilters,
 	};
 }
 

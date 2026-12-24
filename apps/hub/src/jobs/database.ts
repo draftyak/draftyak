@@ -16,6 +16,14 @@ function guard(store: HubStore, sql: SqlTransaction): void {
 	if (sql.run("UPDATE main.jobs_meta SET singleton = singleton WHERE singleton = 1").changes !== 1)
 		throw new WorkError("data");
 }
+/** Ends the transaction at once, so that nobody can catch an error and commit what came before it. */
+function undo(sql: SqlTransaction): void {
+	try {
+		sql.run("UPDATE OR ROLLBACK main.jobs_meta SET singleton = 0 WHERE singleton = 1");
+	} catch {
+		/* The refused change is what rolls everything back. */
+	}
+}
 
 /** One short, synchronous native write joins consumer state, jobs, invalidations and audit. */
 export class WorkDatabase {
@@ -27,20 +35,35 @@ export class WorkDatabase {
 	write<T>(work: (scope: WorkScope) => T): T {
 		if (typeof work !== "function" || types.isProxy(work) || types.isAsyncFunction(work))
 			throw new WorkError("input");
-		return write.call(this.#store, (sql) => {
+		return write.call(this.#store, (sql) => this.#lend(sql, work)) as T;
+	}
+
+	/** One step in a write that another module of this store opened. If it fails, that write is undone. */
+	join<T>(sql: SqlTransaction, work: (scope: WorkScope) => T): T {
+		if (typeof work !== "function" || types.isProxy(work) || types.isAsyncFunction(work))
+			throw new WorkError("input");
+		guard(this.#store, sql);
+		try {
+			return this.#lend(sql, work);
+		} catch (error) {
+			undo(sql);
+			throw error;
+		}
+	}
+
+	#lend<T>(sql: SqlTransaction, work: (scope: WorkScope) => T): T {
+		guard(this.#store, sql);
+		const scope: WorkScope = Object.freeze({ sql });
+		const state = { owner: this, sql, failed: false };
+		scopes.set(scope, state);
+		try {
+			const result = work(scope);
+			if (state.failed) throw new WorkError("scope");
 			guard(this.#store, sql);
-			const scope: WorkScope = Object.freeze({ sql });
-			const state = { owner: this, sql, failed: false };
-			scopes.set(scope, state);
-			try {
-				const result = work(scope);
-				if (state.failed) throw new WorkError("scope");
-				guard(this.#store, sql);
-				return result;
-			} finally {
-				scopes.delete(scope);
-			}
-		}) as T;
+			return result;
+		} finally {
+			scopes.delete(scope);
+		}
 	}
 
 	/** Validates this store's existing live native write; issues no scope or SQL facade. */

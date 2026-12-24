@@ -1,9 +1,12 @@
 // A strict subset of YAML 1.2 for workflow files: block mappings and sequences, one-line flow
-// sequences, plain and quoted scalars, literal block scalars and comments, with LF or CRLF line
-// breaks. Anything else throws (anchors, aliases, tags, flow mappings, folded or multi-line
-// scalars, other line breaks and non-ASCII whitespace), so a policy check fails rather than read a
-// file differently from GitHub. `__proto__` keys throw too, as a plain object takes one as its
-// prototype rather than an entry, and so do tabs before a value, which YAML reads as separation.
+// sequences, plain and quoted scalars, literal block scalars (| and |-) and comments, with LF or CRLF
+// line breaks. Anything else throws (anchors, aliases, tags, flow mappings, folded, keep-chomped or
+// multi-line scalars, other line breaks, non-ASCII whitespace, a literal block's empty line with a tab
+// or more spaces than its indentation, and a literal block on the file's last line with no line break
+// after it), so a policy check fails rather than read a file differently from GitHub. `__proto__`
+// keys throw too, as a plain object takes one as its prototype rather than an entry, and so do tabs
+// before a value, which YAML reads as separation, and a tab before a line's first other character
+// outside a literal block, on a comment or a blank line too.
 
 export type Yaml = null | boolean | number | string | Yaml[] | { [key: string]: Yaml };
 export type YamlPath = readonly (string | number)[];
@@ -39,6 +42,15 @@ export function parseYaml(source: string): YamlDocument {
 		const no = source.slice(0, odd.index).split("\n").length;
 		throw new SyntaxError(`line ${no}: U+${code} is not a supported line break or space`);
 	}
+	// A replacement character stands for bytes read in another encoding than the committed text's, which
+	// may hold any of those where it stands.
+	const replaced = source.indexOf("\uFFFD");
+	if (replaced >= 0) {
+		const no = source.slice(0, replaced).split("\n").length;
+		throw new SyntaxError(
+			`line ${no}: U+FFFD stands for bytes read in another encoding, which may hide a line break`,
+		);
+	}
 	const lines = source.split(/\r?\n/);
 	const scalars: Scalar[] = [];
 	let index = 0;
@@ -56,8 +68,9 @@ export function parseYaml(source: string): YamlDocument {
 		for (; index < lines.length; index++) {
 			const raw = lines[index] ?? "";
 			const text = raw.trim();
-			if (text === "" || text.startsWith("#")) continue;
+			// Before a comment or a blank line is skipped too, as some YAML parsers refuse a tab there.
 			if (raw.replace(/^ +/, "").startsWith("\t")) fail("tabs can't indent YAML");
+			if (text === "" || text.startsWith("#")) continue;
 			return { no: index + 1, indent: indentOf(raw), text };
 		}
 		return undefined;
@@ -121,13 +134,17 @@ export function parseYaml(source: string): YamlDocument {
 	}
 
 	function literal(header: string, indent: number, path: YamlPath, no: number): Yaml {
-		const chomp = /^\|([+-]?)(?: +#.*)?$/.exec(header)?.[1];
-		if (chomp === undefined) fail("only literal block scalars (|, |-, |+) are supported", no);
+		// Keep chomping (|+) isn't read: YAML keeps a line end for each empty line after the text, which
+		// a reader of lines counts otherwise where the block has no text or ends the file.
+		const chomp = /^\|(-?)(?: +#.*)?$/.exec(header)?.[1];
+		if (chomp === undefined) fail("only literal block scalars (| and |-) are supported", no);
 		const body: string[] = [];
+		const empty: number[] = [];
 		let column = -1;
 		for (; index < lines.length; index++) {
 			const raw = lines[index] ?? "";
 			if (raw.trim() === "") {
+				empty.push(index);
 				body.push("");
 				continue;
 			}
@@ -136,11 +153,23 @@ export function parseYaml(source: string): YamlDocument {
 			if (indentOf(raw) < column) fail("block scalar line indented less than its first line");
 			body.push(raw.slice(column));
 		}
+		// On a line of blanks YAML reads a tab, or a space past the block's indentation, as the block's
+		// text, and refuses one before the first text line that is wider than that line's indentation.
+		const wide = empty.find((at) => {
+			const raw = lines[at] ?? "";
+			return raw.includes("\t") || (column >= 0 && raw.length > column);
+		});
+		if (wide !== undefined) {
+			fail("a block scalar's empty line may hold only spaces, up to its indentation", wide + 1);
+		}
+		// YAML parsers differ on the line end after a block's last line where the file ends with none.
+		if (index === lines.length && lines.at(-1) !== "") {
+			fail("a block scalar on the file's last line must end with a line break", lines.length);
+		}
 		let end = body.length;
 		while (end > 0 && body[end - 1] === "") end--;
 		const text = body.slice(0, end).join("\n");
-		const trailing = chomp === "+" ? "\n".repeat(body.length - end) : "";
-		return record(path, chomp === "-" || end === 0 ? text : `${text}\n${trailing}`, no);
+		return record(path, chomp === "-" || end === 0 ? text : `${text}\n`, no);
 	}
 
 	function value(rest: string, indent: number, path: YamlPath, no: number, inMap: boolean): Yaml {

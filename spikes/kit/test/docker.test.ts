@@ -10,6 +10,7 @@ import {
 	dockerStartArgs,
 	type EngineState,
 	ensure,
+	findDocker,
 	linuxContainers,
 	namedVolume,
 	stageForDocker,
@@ -19,6 +20,28 @@ import { repoRoot } from "../repo.ts";
 const dir = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), "draftyak-kit-docker-")));
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 const image = `debian:bookworm-slim@sha256:${"a".repeat(64)}`;
+
+describe("findDocker", () => {
+	it("skips directories named like the CLI without changing PATH precedence", () => {
+		const filename = process.platform === "win32" ? "docker.exe" : "docker";
+		const missing = path.join(dir, "docker-cli-missing");
+		const directory = path.join(dir, "docker-cli-directory");
+		const first = path.join(dir, "docker-cli-first");
+		const second = path.join(dir, "docker-cli-second");
+		fs.mkdirSync(path.join(directory, filename), { recursive: true });
+		fs.mkdirSync(first);
+		fs.mkdirSync(second);
+		fs.writeFileSync(path.join(first, filename), "");
+		fs.writeFileSync(path.join(second, filename), "");
+
+		expect(findDocker({ PATH: [missing, directory, first, second].join(path.delimiter) })).toBe(
+			path.join(first, filename),
+		);
+		expect(findDocker({ Path: [second, directory, first].join(path.delimiter) })).toBe(
+			path.join(second, filename),
+		);
+	});
+});
 
 describe("dockerRunArgs", () => {
 	it("runs an unnamed --rm container in the sandbox, with read-only binds", () => {

@@ -25,6 +25,17 @@ const fixtures: readonly Fixture[] = [
 		playwright: "./virtual-list.playwright.config.ts",
 		entry: "/virtual-list.html",
 	},
+	{
+		vite: "../vite.app-e2e.config.ts",
+		playwright: "./app.playwright.config.ts",
+		entry: "/index.html",
+	},
+	// The page that ships, exactly as the build writes it.
+	{
+		vite: "../vite.config.ts",
+		playwright: "./shipped-app.playwright.config.ts",
+		entry: "/index.html",
+	},
 ];
 
 function emittedPaths(result: unknown, entry: Fixture["entry"]): readonly string[] {

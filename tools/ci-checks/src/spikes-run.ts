@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import { RESERVED_TESTS, reservedTestsOn, reservedWord } from "../../../reserved-tests.ts";
 import {
 	type Gh,
 	type Job,
@@ -355,9 +356,12 @@ const runsKit = (dir: string, script: unknown): boolean =>
 	script === kitRun || (dir === "kit" && script === "node run.ts --heavy");
 
 // Validates a request ({ spikes, os, node, tests? }) and each spike's ci.json; any problem throws.
-export function planRun(request: unknown, tree: Tree): Plan {
+// Without the opt-in flag a spike whose folder is reserved is neither listed nor matched, so no file
+// of it is read, whether a request names its folder or an id that would match it.
+export function planRun(request: unknown, tree: Tree, env: NodeJS.ProcessEnv = process.env): Plan {
 	const problems: string[] = [];
 	const value = isObject(request) ? request : {};
+	const hidden = (name: string): boolean => reservedWord.test(name) && !reservedTestsOn(env);
 	unknownKeys(value, ["spikes", "os", "node", "tests"], "the request", problems);
 	const ids = strings(value.spikes, (id) => valid.spike.test(id), "spikes", problems, true);
 	const labels = strings(value.os, (os) => runners.includes(os), "os", problems, true);
@@ -369,9 +373,15 @@ export function planRun(request: unknown, tree: Tree): Plan {
 		problems.push(`tests: allowed only with exactly one spike, not ${ids.join(", ")}`);
 	}
 	const files = tree.files("spikes");
-	const folders = files.flatMap((file) => /^spikes\/([^/]+)\/package\.json$/.exec(file)?.[1] ?? []);
+	const folders = files
+		.flatMap((file) => /^spikes\/([^/]+)\/package\.json$/.exec(file)?.[1] ?? [])
+		.filter((folder) => !hidden(folder));
 	const spikes: string[] = [];
 	for (const id of ids) {
+		if (hidden(id)) {
+			problems.push(`spikes: a reserved spike runs here only with ${RESERVED_TESTS}=1`);
+			continue;
+		}
 		const matches = folders.includes(id) ? [id] : folders.filter((f) => f.startsWith(`${id}-`));
 		const [dir = ""] = matches;
 		if (matches.length !== 1) {
@@ -491,7 +501,7 @@ export function planStep(tree: Tree, env: NodeJS.ProcessEnv, log: (line: string)
 	}
 	let plan: Plan;
 	try {
-		plan = planRun(request, tree);
+		plan = planRun(request, tree, env);
 	} catch (error) {
 		if (!(error instanceof PlanError)) throw error;
 		for (const problem of error.problems) fail(problem);
@@ -709,13 +719,21 @@ function readArtifact(dir: string, job: Entry, problems: string[]): Incoming[] {
 // Jobs that wrote different files under one name keep each as <name>.<runner>.json.
 export function resolveConflicts(incoming: readonly Incoming[]): Map<string, Buffer> {
 	const files = new Map<string, Buffer>();
+	const outputs = new Set<string>();
+	const add = (target: string, bytes: Buffer): void => {
+		if (outputs.has(target.toLowerCase())) {
+			throw new Error(`Evidence files share output path ${target}`);
+		}
+		outputs.add(target.toLowerCase());
+		files.set(target, bytes);
+	};
 	for (const [target, versions] of Map.groupBy(incoming, (file) => file.target)) {
 		const [first] = versions;
 		if (first && versions.every((version) => version.bytes.equals(first.bytes))) {
-			files.set(target, first.bytes);
+			add(target, first.bytes);
 		} else {
 			for (const version of versions) {
-				files.set(target.replace(/\.json$/, `.${version.os}.json`), version.bytes);
+				add(target.replace(/\.json$/, `.${version.os}.json`), version.bytes);
 			}
 		}
 	}
@@ -740,7 +758,7 @@ function applyEvidence(
 	const uncommitted = new Set(
 		ok(status, "git status")
 			.split("\0")
-			.map((line) => line.slice(3)),
+			.map((line) => line.slice(3).toLowerCase()),
 	);
 	const [before, after] = ["working-tree", `run-${runId}`];
 	const changed: string[] = [];
@@ -764,7 +782,7 @@ function applyEvidence(
 	const kept = path.join(".cache", "spikes-run", runId, "replaced");
 	for (const target of changed) {
 		const file = path.join(root, target);
-		if (uncommitted.has(target) && existsSync(file)) {
+		if (uncommitted.has(target.toLowerCase()) && existsSync(file)) {
 			put(path.join(root, kept, target), readFileSync(file));
 			log(`spikes-run: kept your uncommitted ${target} in ${kept.split(path.sep).join("/")}/`);
 		}
@@ -1151,6 +1169,10 @@ const processSignals: Signals = {
 	},
 };
 
+if (typeof import.meta.main !== "boolean") {
+	console.error("nothing ran: this Node can't say if it started this file (see .node-version)");
+	process.exit(1);
+}
 if (import.meta.main) {
 	const root = path.resolve(import.meta.dirname, "..", "..", "..");
 	await runCli("spikes-run", () => {

@@ -19,7 +19,7 @@ const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.tri
 export function dcoProblems(commits: readonly Commit[]): string[] {
 	return commits.flatMap((commit) => {
 		const found = signOffs(commit.message);
-		const label = `${commit.sha.slice(0, 12)} ${commit.message.split("\n", 1)[0]}`;
+		const label = `${commit.sha.slice(0, 12)} ${commit.message.split(/\r?\n/, 1)[0]}`;
 		if (found.length === 0) return [`${label}: no Signed-off-by`];
 		if (found.some((s) => same(s.name, commit.name) && same(s.email, commit.email))) return [];
 		const listed = found.map((s) => `${s.name} <${s.email}>`).join(", ");
@@ -56,4 +56,8 @@ function main(argv: readonly string[]): number {
 	return 1;
 }
 
+if (typeof import.meta.main !== "boolean") {
+	console.error("nothing ran: this Node can't say if it started this file (see .node-version)");
+	process.exit(1);
+}
 if (import.meta.main) await runCli("dco", () => main(process.argv.slice(2)));

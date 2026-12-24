@@ -1,5 +1,12 @@
 import { createHash } from "node:crypto";
-import { constants, crc32, deflateRawSync, deflateSync } from "node:zlib";
+import {
+	constants,
+	crc32,
+	deflateRawSync,
+	deflateSync,
+	gzipSync,
+	zstdCompressSync,
+} from "node:zlib";
 
 export interface Entry {
 	readonly name: string;
@@ -86,7 +93,18 @@ export function repeated(entry: Entry, count: number): Buffer {
 export function afterData(data: Buffer, archive: Buffer, counted: boolean): Buffer {
 	const whole = Buffer.concat([data, archive]);
 	if (!counted) return whole;
-	const end = whole.length - 22;
+	let end = archive.length - 22;
+	const earliest = Math.max(0, end - 0xffff);
+	while (
+		end >= earliest &&
+		(archive.readUInt32LE(end) !== 0x06054b50 ||
+			end + 22 + archive.readUInt16LE(end + 20) !== archive.length ||
+			archive.readUInt32LE(end + 12) + archive.readUInt32LE(end + 16) !== end)
+	) {
+		end--;
+	}
+	if (end < earliest) throw new Error("ZIP fixture end record missing");
+	end += data.length;
 	let at = whole.readUInt32LE(end + 16) + data.length;
 	whole.writeUInt32LE(at, end + 16);
 	for (let index = 0; index < whole.readUInt16LE(end + 10); index++) {
@@ -95,6 +113,19 @@ export function afterData(data: Buffer, archive: Buffer, counted: boolean): Buff
 			46 + whole.readUInt16LE(at + 28) + whole.readUInt16LE(at + 30) + whole.readUInt16LE(at + 32);
 	}
 	return whole;
+}
+
+// Streams of "ok" that start with `blocks`, all but the first few bytes in a field that gzip and
+// zstd readers pass over.
+export function gzipOver(blocks: Buffer): Buffer {
+	const start = Buffer.from([0x1f, 0x8b, 8, 4, 0, 0, 0, 0, 0, 0xff, 0, 0]);
+	start.writeUInt16LE(blocks.length - start.length, 10);
+	return Buffer.concat([start, blocks.subarray(start.length), gzipSync("ok\n").subarray(10)]);
+}
+export function zstdOver(blocks: Buffer): Buffer {
+	const start = Buffer.from([0x50, 0x2a, 0x4d, 0x18, 0, 0, 0, 0]);
+	start.writeUInt32LE(blocks.length - start.length, 4);
+	return Buffer.concat([start, blocks.subarray(start.length), zstdCompressSync("ok\n")]);
 }
 
 export interface TarHeader {
@@ -106,14 +137,24 @@ export interface TarHeader {
 	readonly sizeField?: Uint8Array;
 	// A checksum of signed bytes, as some old tars summed them.
 	readonly signed?: boolean;
+	// The checksum field's 8 bytes, from the sum's octal digits, if not those with a NUL and a space.
+	readonly sumField?: (digits: string) => string;
+}
+
+// Fills in the checksum of a tar header block.
+export function sealed(
+	header: Buffer,
+	{ signed = false, sumField = (digits) => `${digits}\u0000 ` }: TarHeader = {},
+): Buffer {
+	header.write("        ", 148);
+	const sum = header.reduce((total, byte) => total + (signed && byte > 127 ? byte - 256 : byte), 0);
+	header.write(sumField(sum.toString(8).padStart(6, "0")), 148, "latin1");
+	return header;
 }
 
 // One tar header block, its checksum filled in.
-export function tarHeader(
-	name: string,
-	size: number,
-	{ type = "0", ustar = true, sizeField, signed = false }: TarHeader = {},
-): Buffer {
+export function tarHeader(name: string, size: number, options: TarHeader = {}): Buffer {
+	const { type = "0", ustar = true, sizeField } = options;
 	const header = Buffer.alloc(512);
 	header.write(name, 0);
 	header.write("0000644", 100);
@@ -122,12 +163,9 @@ export function tarHeader(
 	if (sizeField === undefined) header.write(size.toString(8).padStart(11, "0"), 124);
 	else Buffer.from(sizeField).copy(header, 124);
 	header.write("00000000000", 136);
-	header.write("        ", 148);
 	header.write(type, 156);
 	if (ustar) header.write("ustar\u000000", 257);
-	const sum = header.reduce((total, byte) => total + (signed && byte > 127 ? byte - 256 : byte), 0);
-	header.write(`${sum.toString(8).padStart(6, "0")}\u0000 `, 148);
-	return header;
+	return sealed(header, options);
 }
 
 // A tar entry: its header, then its data padded to whole blocks.
@@ -142,8 +180,11 @@ export function paxData(records: Readonly<Record<string, string>>): string {
 	return Object.entries(records)
 		.map(([key, value]) => {
 			const record = ` ${key}=${value}\n`;
-			let length = record.length;
-			while (`${length}${record}`.length !== length) length = `${length}${record}`.length;
+			const recordBytes = Buffer.byteLength(record);
+			let length = recordBytes;
+			while (String(length).length + recordBytes !== length) {
+				length = String(length).length + recordBytes;
+			}
 			return `${length}${record}`;
 		})
 		.join("");

@@ -31,6 +31,8 @@ async function singleFile(root: string, page: string, outDir: string, plugins: P
 		configFile: false,
 		envDir: false,
 		publicDir: false,
+		// No PostCSS config search above the root: an inline one.
+		css: { postcss: {} },
 		cacheDir: path.join(outDir, "cache"),
 		logLevel: "warn",
 		mode: "production",

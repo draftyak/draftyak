@@ -11,11 +11,23 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { HELPERS } from "../../verify/lib/bootstrap.ts";
+import { step as reservedStep } from "../../verify/steps/reserved.ts";
+import { sourceCopies } from "../test/source-copies.ts";
 import { tempRepo } from "../test/temp-repo.ts";
 import {
 	areaNames,
+	type Changed,
+	changedFiles,
 	classify,
 	consumingSpikes,
+	gateTests,
+	RESERVED_INVENTORY,
+	reservedControl,
+	reservedControls,
+	reservedDependencies,
+	reservedHeavyMatrix,
+	reservedRequired,
 	rustWorkspace,
 	type SelectionOrigin,
 	untestedRust,
@@ -38,6 +50,35 @@ for (const [file, content] of Object.entries(tree)) {
 	writeFileSync(path.join(root, file), content);
 }
 const manifests = Object.keys(tree).filter((file) => file.endsWith("Cargo.toml"));
+// What the command reads for the reserved suites: the workspace file and an inventory with no row.
+const reservedInputs: Readonly<Record<string, string>> = {
+	"pnpm-workspace.yaml": "packages:\n  - spikes/*\n",
+	[RESERVED_INVENTORY]: '{ "files": [] }\n',
+};
+const writeReservedInputs = (at: string): void => {
+	for (const [file, content] of Object.entries(reservedInputs)) {
+		mkdirSync(path.dirname(path.join(at, file)), { recursive: true });
+		writeFileSync(path.join(at, file), content);
+	}
+};
+// Each step output's value, without the random delimiter around a value of several lines.
+const outputValues = (text: string): Record<string, string> => {
+	const found: Record<string, string> = {};
+	const lines = text.split("\n");
+	for (let at = 0; at < lines.length; at++) {
+		const line = lines[at] ?? "";
+		const [, key = "", delimiter = ""] = /^([\w-]+)<<(EOF_[\w-]+)$/.exec(line) ?? [];
+		if (key !== "") {
+			const end = lines.indexOf(delimiter, at + 1);
+			found[key] = lines.slice(at + 1, end).join("\n");
+			at = end;
+		} else if (line !== "") {
+			const [name = "", ...value] = line.split("=");
+			found[name] = value.join("=");
+		}
+	}
+	return found;
+};
 const fixtureGraph: readonly WorkspacePackage[] = ["spikes/s01", "spikes/s05", "spikes/clock"].map(
 	(folder) => ({ folder, dependencies: [] }),
 );
@@ -48,6 +89,23 @@ const fixtureClassify = (files: readonly string[]) =>
 		() => manifests,
 		() => fixtureGraph,
 	);
+// The shard's own steps, its plan, receipt and browser setup, the helpers they and changes.ts import,
+// and fetch-node's files, which every spike's heavy step runs.
+const sharedSpikeSteps = [
+	"tools/ci-checks/src/heavy-shards.ts",
+	"tools/ci-checks/src/browser-setup.ts",
+	"tools/ci-checks/src/lib.ts",
+	"tools/ci-checks/src/app-heavy.ts",
+	"tools/fetch-node/fetch-node.mjs",
+	"tools/fetch-node/versions.json",
+];
+// A spike's notes and its evidence, which its unit tests read, each one docs once read.
+const spikeRecords = [
+	"spikes/s01/notes/session.md",
+	"spikes/s01/Notes/rate-limits.md",
+	"spikes/s01/evidence/a.json",
+	"spikes/s01/evidence/A.JSON",
+];
 
 describe("transitive consuming spikes", () => {
 	const graph: readonly WorkspacePackage[] = [
@@ -141,6 +199,30 @@ describe("transitive consuming spikes", () => {
 		"vitest.shared.ts",
 		"tsconfig.base.json",
 		"turbo.json",
+		// The reserved controls, the input gate, the pre-install check and the opted-in proof.
+		"reserved-tests.ts",
+		"tools/verify/gate.ts",
+		"tools/verify/lib/gate.ts",
+		"tools/verify/lib/bootstrap.ts",
+		"tools/verify/lib/listing.ts",
+		"tools/verify/lib/references.ts",
+		"tools/verify/lib/discovery.ts",
+		"tools/verify/lib/safe-fs.ts",
+		"tools/verify/lib/rust-source.ts",
+		"tools/verify/lib/imports.ts",
+		"tools/verify/lib/allowed.ts",
+		"tools/verify/reserved-tripwire.ts",
+		"tools/verify/preinstall.ts",
+		"tools/verify/lib/hooks.ts",
+		"tools/verify/lib/workspace-policy.ts",
+		"tools/verify/reserved-proof.ts",
+		"tools/verify/lib/proof.ts",
+		"tools/verify/lib/spawn.ts",
+		"tools/verify/lib/tools.ts",
+		"tools/verify/reserved-inventory.json",
+		"tools/verify/unreviewed-folders.json",
+		// The shard's plan, receipt and browser setup, and fetch-node's files.
+		...sharedSpikeSteps,
 	])("fans shared %s changes out to every spike", (file) => {
 		expect(
 			classify(
@@ -155,6 +237,38 @@ describe("transitive consuming spikes", () => {
 				.map((pkg) => pkg.folder)
 				.sort(),
 		);
+	});
+
+	// The heavy steps start spikes through turbo.ts, the opted-in proof and the kit, which runs the
+	// gate itself outside a launcher. The kit's own files reach every spike through the graph.
+	it("fans out every file the heavy steps' launchers check before loading it", () => {
+		const loaded = new Set([
+			"tools/verify/turbo.ts",
+			"tools/verify/reserved-proof.ts",
+			"tools/verify/gate.ts",
+			"tools/verify/lib/bootstrap.ts",
+			...HELPERS.turbo,
+			...HELPERS.proof,
+			...HELPERS.gate,
+			...HELPERS.kitOff,
+			...HELPERS.kitGate,
+		]);
+		const every = graph
+			.filter((pkg) => pkg.folder.startsWith("spikes/"))
+			.map((pkg) => pkg.folder)
+			.sort();
+		const missed = [...loaded]
+			.filter((file) => !file.startsWith("spikes/kit/"))
+			.filter((file) => {
+				const { spikes } = classify(
+					[file],
+					root,
+					() => [],
+					() => graph,
+				);
+				return spikes.join() !== every.join();
+			});
+		expect(missed).toEqual([]);
 	});
 });
 
@@ -261,19 +375,26 @@ describe("pilot S12 heavy selection", () => {
 		"spikes/s12-sms/test/synthetic.heavy.test.ts",
 		"spikes/s12-sms/package.json",
 		"spikes/s12-sms/vitest.config.ts",
+		"spikes/s12-sms/notes/synthetic.json",
 	])("refuses a direct postponed implementation change %#", (file) => {
 		expect(() => select([file])).toThrow(
 			"postponed spike implementation requires a separate disposition: spikes/s12-sms",
 		);
 	});
 
-	it.each(["spikes/s12-sms/README.md", "spikes/s12-sms/evidence/synthetic.json"])(
-		"keeps documentation and evidence disposition unchanged %#",
+	it("keeps documentation disposition unchanged", () => {
+		const selected = select(["spikes/s12-sms/README.md"]);
+		expect(selected.docsOnly).toBe(true);
+		expect(areaNames(selected)).toEqual(["docs-only"]);
+		expect(selected.spikes).toEqual([]);
+	});
+
+	it.each(["spikes/s12-sms/evidence/synthetic.json", "spikes/s12-sms/notes/synthetic.md"])(
+		"counts its records as a change without refusing them or selecting its heavy %#",
 		(file) => {
 			const selected = select([file]);
-			expect(selected.docsOnly).toBe(true);
-			expect(areaNames(selected)).toEqual(["docs-only"]);
-			expect(selected.spikes).toEqual([]);
+			expect(selected.docsOnly).toBe(false);
+			expect(areaNames(selected)).toEqual(["ts", "spikes/retained-downstream"]);
 		},
 	);
 
@@ -302,6 +423,7 @@ describe("pilot S12 heavy selection", () => {
 				path.join(cliRoot, "pnpm-lock.yaml"),
 				"lockfileVersion: '9.0'\nimporters:\n  .: {}\n  spikes/kit: {}\n  spikes/retained: {}\n  spikes/s12-sms: {}\n",
 			);
+			writeReservedInputs(cliRoot);
 			const tracked = [
 				"README.md",
 				"pnpm-lock.yaml",
@@ -341,6 +463,7 @@ syncBuiltinESMExports();
 						...process.env,
 						BASE_SHA: mode === "no-base" ? "" : "synthetic-base",
 						HEAD_SHA: "HEAD",
+						GITHUB_EVENT_NAME: "push",
 						GITHUB_OUTPUT: output,
 						GITHUB_STEP_SUMMARY: summary,
 					},
@@ -425,7 +548,15 @@ console.log("absolute paths rejected without manifest probes");
 	);
 
 	it.each([
-		[["README.md", "docs/x.md", "LICENSE", "NOTICE", "spikes/s01/evidence/a.json"], ["docs-only"]],
+		[["README.md", "docs/x.md", "LICENSE", "NOTICE", "spikes/s01/README.md"], ["docs-only"]],
+		[
+			["README.md", "spikes/s01/evidence/a.json"],
+			["ts", "spikes/s01"],
+		],
+		[
+			["README.md", "spikes/s01/notes/session.md"],
+			["ts", "spikes/s01"],
+		],
 		[["tools/ci-checks/src/dco.ts", "README.md"], ["ts"]],
 		[
 			[".github/workflows/ci.yml"],
@@ -463,6 +594,38 @@ console.log("absolute paths rejected without manifest probes");
 		[[], []],
 	])("%j → %j", (files, expected) => {
 		expect(areaNames(fixtureClassify(files))).toEqual(expected);
+	});
+
+	// A spike's notes and evidence, which its unit tests read, are a change to that spike, whatever their
+	// type, and a reserved path is docs only as Markdown outside them; any other change runs the full
+	// CI, the reserved job included. The reserved names are built here.
+	it("counts a spike's notes and evidence as a change to that spike, and a reserved path as docs only as Markdown", () => {
+		const word = ["si", "wc"].join("");
+		const docs = (file: string): boolean => fixtureClassify([file]).docsOnly;
+		expect(
+			[
+				"spikes/s01/README.md",
+				"spikes/s01/vendor/x/README.md",
+				`docs/roadmap/m7-${word}.md`,
+				`spikes/s70-${word}/README.md`,
+			].map(docs),
+		).toEqual([true, true, true, true]);
+		expect(
+			[
+				"spikes/s01/evidence/a.txt",
+				"spikes/s01/evidence/run/a.json",
+				"spikes/s01/evidence/a.ts",
+				`spikes/s70-${word}/evidence/a.json`,
+				`spikes/x-${["dynamic", "agent"].join("_")}/evidence/a.json`,
+				`docs/${word}/LICENSE`,
+				`spikes/s70-${word}/notes.txt`,
+				`spikes/s70-${word}/notes/session.md`,
+			].map(docs),
+		).toEqual([false, false, false, false, false, false, false, false]);
+		for (const file of spikeRecords) {
+			const areas = fixtureClassify([file]);
+			expect([file, areas.docsOnly, areas.spikes]).toEqual([file, false, ["spikes/s01"]]);
+		}
 	});
 
 	it("names Rust workspaces that no spike package tests", () => {
@@ -505,6 +668,7 @@ console.log("absolute paths rejected without manifest probes");
 			const env = {
 				BASE_SHA: base,
 				HEAD_SHA: "HEAD",
+				GITHUB_EVENT_NAME: "push",
 				GITHUB_OUTPUT: output,
 				GITHUB_STEP_SUMMARY: "",
 			};
@@ -514,7 +678,800 @@ console.log("absolute paths rejected without manifest probes");
 			return readFileSync(output, "utf8");
 		};
 		expect(outputs("HEAD")).toMatch(/^areas=\[\]\ndocs-only=false\nts=false\n/);
-		expect(outputs("")).toMatch(/^areas=\[.*"ts".*\]\ndocs-only=false\nts=true\n/);
+		const every = outputs("");
+		expect(every).toMatch(/^areas=\[.*"ts".*\]\ndocs-only=false\nts=true\n/);
+		expect(Object.keys(outputValues(every))).toEqual([
+			"areas",
+			"docs-only",
+			"ts",
+			"workflows",
+			"rust",
+			"spikes",
+			"reserved-required",
+			"reserved-heavy-matrix",
+			"gate-tests",
+			"heavy",
+			"template-smoke",
+		]);
+		// A base git can't diff against selects every area too, as no base does.
+		expect(outputValues(outputs("1".repeat(40)))).toEqual(outputValues(every));
+	});
+});
+
+// Throwaway repositories isolated from the user's git config, each commit dated as asked, whose checked-out
+// commit is what a pull request's run tests.
+const histories: string[] = [];
+afterAll(() => {
+	for (const dir of histories) rmSync(dir, { recursive: true, force: true });
+});
+interface History {
+	readonly dir: string;
+	readonly base: string;
+	readonly head: string;
+}
+const repository = () => {
+	const top = mkdtempSync(path.join(tmpdir(), "draftyak-changes-merge-"));
+	histories.push(top);
+	const dir = path.join(top, "repo");
+	const config = path.join(top, "gitconfig");
+	mkdirSync(dir);
+	writeFileSync(config, "[maintenance]\n\tauto = false\n");
+	let date = "";
+	const at = (day: number): void => {
+		date = `2026-01-${String(day).padStart(2, "0")}T00:00:00 +0000`;
+	};
+	const git = (...args: string[]): string => {
+		const result = spawnSync("git", args, {
+			cwd: dir,
+			encoding: "utf8",
+			env: {
+				...process.env,
+				GIT_CONFIG_GLOBAL: config,
+				GIT_CONFIG_NOSYSTEM: "1",
+				GIT_AUTHOR_NAME: "Ada Lovelace",
+				GIT_AUTHOR_EMAIL: "ada@example.com",
+				GIT_COMMITTER_NAME: "Ada Lovelace",
+				GIT_COMMITTER_EMAIL: "ada@example.com",
+				GIT_AUTHOR_DATE: date,
+				GIT_COMMITTER_DATE: date,
+			},
+		});
+		if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
+		return result.stdout.trim();
+	};
+	const commit = (day: number, files: Record<string, string>): string => {
+		at(day);
+		for (const [file, text] of Object.entries(files)) {
+			mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+			writeFileSync(path.join(dir, file), text);
+		}
+		git("add", "-A");
+		git("commit", "-q", "-m", `day ${day}`);
+		return git("rev-parse", "HEAD");
+	};
+	at(1);
+	git("init", "-q", "-b", "base");
+	const first = commit(1, {
+		...reservedInputs,
+		"pnpm-lock.yaml": "lockfileVersion: '9.0'\nimporters:\n  .: {}\n  spikes/s99: {}\n",
+		"spikes/s99/src/a.ts": "v0\n",
+		"spikes/s99/src/f.ts": "old\n",
+		"docs/readme.md": "r0\n",
+	});
+	return { dir, git, at, commit, first };
+};
+// Two side commits off the first, X and Y, Y with a code fix, each merged into the base by a merge
+// commit; the head merges them itself, keeping f.ts as `kept`, then edits a Markdown file and any
+// `others`, so the base and the head have two merge bases. X is dated after Y when `xLater`, and git's
+// range then reads the head from X. The test merge of the head into the base is checked out, as GitHub's
+// is for the run.
+const crisscross = (
+	xLater: boolean,
+	kept: string,
+	others: Readonly<Record<string, string>> = {},
+): History => {
+	const { dir, git, at, commit, first } = repository();
+	git("checkout", "-q", "-b", "x", first);
+	const x = commit(xLater ? 3 : 2, { "spikes/s99/src/a.ts": "vX\n" });
+	git("checkout", "-q", "-b", "y", first);
+	const y = commit(xLater ? 2 : 3, { "spikes/s99/src/f.ts": "new\n" });
+	git("checkout", "-q", "base");
+	at(4);
+	git("merge", "-q", "--no-ff", "-m", "merge x", x);
+	at(5);
+	git("merge", "-q", "--no-ff", "-m", "merge y", y);
+	const base = git("rev-parse", "HEAD");
+	git("checkout", "-q", "-b", "head", x);
+	at(6);
+	git("merge", "-q", "--no-ff", "--no-commit", y);
+	commit(6, { "spikes/s99/src/f.ts": kept, "spikes/s99/src/a.ts": "vX\n" });
+	const head = commit(7, { "docs/readme.md": "r1\n", ...others });
+	git("checkout", "-q", "--detach", base);
+	at(8);
+	git("merge", "-q", "--no-ff", "-m", "test merge", head);
+	return { dir, base, head };
+};
+// A head that edits a Markdown file alone, checked out as a merge into the base that also changes code:
+// one merge base, and git's range reads only the Markdown file.
+const folded = (): History => {
+	const { dir, git, at, commit, first } = repository();
+	git("checkout", "-q", "-b", "head", first);
+	const head = commit(2, { "docs/readme.md": "r1\n" });
+	git("checkout", "-q", "--detach", first);
+	at(3);
+	git("merge", "-q", "--no-ff", "--no-commit", head);
+	commit(3, { "spikes/s99/src/f.ts": "folded\n" });
+	return { dir, base: first, head };
+};
+// A head that edits a Markdown file, checked out as itself, no merge.
+const unmerged = (): History => {
+	const { dir, commit, first } = repository();
+	return { dir, base: first, head: commit(2, { "docs/readme.md": "r1\n" }) };
+};
+// changes.ts's step outputs on a run of `event` in one of these repositories, as the runner starts it.
+const commandOutputs = ({ dir, base, head }: History, event: string): string => {
+	const output = path.join(dir, "..", `output-${event}`);
+	writeFileSync(output, "");
+	const result = spawnSync(process.execPath, [path.join(import.meta.dirname, "changes.ts")], {
+		cwd: dir,
+		encoding: "utf8",
+		env: {
+			...process.env,
+			BASE_SHA: base,
+			HEAD_SHA: head,
+			GITHUB_EVENT_NAME: event,
+			GITHUB_OUTPUT: output,
+			GITHUB_STEP_SUMMARY: "",
+		},
+	});
+	expect(result.status, result.stderr).toBe(0);
+	return readFileSync(output, "utf8");
+};
+const mergeRows = [
+	[
+		"a merge that reverts a code fix, read by git's range from the later side",
+		() => crisscross(true, "old\n"),
+	],
+	["the same merge, read by git's range from the earlier side", () => crisscross(false, "old\n")],
+	["a merge that keeps the fix", () => crisscross(true, "new\n")],
+	["one merge base, a merge that changes code beside a Markdown edit", folded],
+	["a head checked out as no merge", unmerged],
+] as const;
+const mergeGraph: readonly WorkspacePackage[] = [{ folder: "spikes/s99", dependencies: [] }];
+const docsOnly = (changed: Changed, dir: string): boolean =>
+	classify(
+		changed.files,
+		dir,
+		() => [],
+		() => mergeGraph,
+	).docsOnly;
+
+describe("the files a pull request's run classifies", () => {
+	it.each([
+		[0, "2 merge bases of the base and the head, so every retained area", "tracked-fallback"],
+		[1, "2 merge bases of the base and the head, so every retained area", "tracked-fallback"],
+		[2, "2 merge bases of the base and the head, so every retained area", "tracked-fallback"],
+		[3, "HEAD^1..HEAD, the tested merge", "diff"],
+		[4, "HEAD isn't a merge of two parents, so every retained area", "tracked-fallback"],
+	] as const)(
+		"reads row %i from the test merge or as every area, never docs only",
+		(row, scope, origin) => {
+			const [, make] = mergeRows[row];
+			const { dir, base, head } = make();
+			const changed = changedFiles(dir, base, head, "pull_request");
+			expect([changed.scope, changed.origin, docsOnly(changed, dir)]).toEqual([
+				scope,
+				origin,
+				false,
+			]);
+		},
+	);
+
+	it("refuses the postponed spike's implementation with two merge bases too", () => {
+		const { dir, base, head } = crisscross(true, "new\n", {
+			"spikes/s12-sms/src/synthetic.ts": "changed\n",
+		});
+		const changed = changedFiles(dir, base, head, "pull_request");
+		expect([changed.scope, changed.origin]).toEqual(["HEAD^1..HEAD, the tested merge", "diff"]);
+		expect(() =>
+			classify(
+				changed.files,
+				dir,
+				() => [],
+				() => mergeGraph,
+				changed.origin,
+			),
+		).toThrow("postponed spike implementation requires a separate disposition: spikes/s12-sms");
+	});
+
+	// Git's range, which other runs read, takes one merge base when there are two: from the later side the
+	// revert reads as the Markdown edit alone, from the earlier one as the change it is.
+	it("reads git's range on a run that isn't a pull request's, as before", () => {
+		const later = crisscross(true, "old\n");
+		const earlier = crisscross(false, "old\n");
+		expect(docsOnly(changedFiles(later.dir, later.base, later.head, "push"), later.dir)).toBe(true);
+		expect(
+			docsOnly(changedFiles(earlier.dir, earlier.base, earlier.head, "push"), earlier.dir),
+		).toBe(false);
+	});
+
+	// The command takes the run's event from GITHUB_EVENT_NAME, which the runner sets.
+	it("writes docs-only false for the merge that reverts a code fix on a pull request's run", () => {
+		const history = crisscross(true, "old\n");
+		expect(commandOutputs(history, "pull_request")).toContain("docs-only=false\n");
+		expect(commandOutputs(history, "push")).toContain("docs-only=true\n");
+	});
+});
+
+describe("the classifier with one rule removed from a copy", () => {
+	const copies = sourceCopies([
+		"tools/ci-checks/src/changes.ts",
+		"tools/ci-checks/src/app-heavy.ts",
+		"tools/ci-checks/src/lib.ts",
+		"tools/ci-checks/src/yaml.ts",
+		"reserved-tests.ts",
+	]);
+	afterAll(() => copies.remove());
+	it("a spike's notes and evidence, read as docs again, which lets a docs-only run skip that spike's tests", async () => {
+		// The reading before: a spike's evidence JSON directly in its evidence/ folder as docs, and its
+		// notes, as any Markdown.
+		const copy = await copies.load<typeof import("./changes.ts")>(
+			["\tif (spikeRecords.test(file)) return false;\n", ""],
+			[
+				"\treturn communityFiles.has(file);",
+				`\t${String.raw`return communityFiles.has(file) || /^spikes\/[^/]+\/evidence\/[^/]+\.json$/i.test(file);`}`,
+			],
+		);
+		for (const file of spikeRecords) {
+			const cut = copy.classify(
+				[file],
+				root,
+				() => manifests,
+				() => fixtureGraph,
+			);
+			expect([file, fixtureClassify([file]).docsOnly, cut.docsOnly, cut.spikes]).toEqual([
+				file,
+				false,
+				true,
+				[],
+			]);
+		}
+	});
+
+	it.each(sharedSpikeSteps)(
+		"%s, left out of the shared files, which then selects no spike",
+		async (file) => {
+			const change: readonly [string, string] = file.startsWith("tools/fetch-node/")
+				? [
+						'const sharedSpikeFolders = ["tools/fetch-node/"];',
+						"const sharedSpikeFolders: string[] = [];",
+					]
+				: [`\t"${file}",\n`, ""];
+			const copy = await copies.load<typeof import("./changes.ts")>(change);
+			const every = fixtureGraph.map((pkg) => pkg.folder).sort();
+			expect([file, fixtureClassify([file]).spikes]).toEqual([file, every]);
+			expect([
+				file,
+				copy.classify(
+					[file],
+					root,
+					() => manifests,
+					() => fixtureGraph,
+				).spikes,
+			]).toEqual([file, []]);
+		},
+	);
+
+	// Each copy reads every row; the rows it reads as docs only are exactly those named.
+	it.each([
+		[
+			"a pull request's run read as git's range again",
+			['if (event === "pull_request") {', "if (false) {"],
+			[0, 3, 4],
+		],
+		[
+			"the merge's two parents, unread",
+			["if (parents.length !== 3) return", "if (false) return"],
+			[4],
+		],
+		["the merge bases, uncounted", ["if (bases.length !== 1) return", "if (false) return"], [2]],
+		[
+			"git's range in place of the merge's first parent",
+			['diffNames(root, "HEAD^1", "HEAD")', `diffNames(root, \`\${from}...\${head}\`)`],
+			[3],
+		],
+	] as const)("%s", async (_, change, flipped) => {
+		const copy = await copies.load<typeof import("./changes.ts")>(change);
+		for (const [row, [name, make]] of mergeRows.entries()) {
+			const { dir, base, head } = make();
+			const real = docsOnly(changedFiles(dir, base, head, "pull_request"), dir);
+			const cut = docsOnly(copy.changedFiles(dir, base, head, "pull_request"), dir);
+			expect([name, real, cut]).toEqual([
+				name,
+				false,
+				(flipped as readonly number[]).includes(row),
+			]);
+		}
+	});
+});
+
+// When the reserved suites must pass, and when their failures are only advisory. The reserved
+// words are built here.
+describe("the gate's slow tests", () => {
+	const product = [
+		"apps/hub/src/a.ts",
+		"apps/hub/src/package.json.ts",
+		"crates/a/src/lib.rs",
+		"docs/pins.json",
+		"packages/x/test/y.test.ts",
+		"plugins/p/src/index.ts",
+		"spikes/s01-a/README.md",
+		"tools/verify/README.md",
+		"LICENSE",
+	];
+	const named = (file: string): boolean => file === "apps/hub/test/named.ts";
+	const pull = (files: readonly string[] | null): boolean =>
+		gateTests("pull_request", files, named);
+
+	it("run outside pull requests, and for a pull request whose files no diff gave", () => {
+		for (const event of ["push", "workflow_dispatch", ""]) {
+			expect([event, gateTests(event, product, named)]).toEqual([event, true]);
+		}
+		expect(pull(null)).toBe(true);
+		expect(pull([])).toBe(true);
+	});
+
+	it("are left out when only documents and product code changed", () => {
+		for (const file of product) expect([file, pull([file])]).toEqual([file, false]);
+		expect(pull(product)).toBe(false);
+	});
+
+	it("run for one change to anything they read beside product code", () => {
+		for (const file of [
+			...reservedControls,
+			".github/workflows/dco.yml",
+			".gitattributes",
+			"package.json",
+			"pnpm-lock.yaml",
+			"tools/ci-checks/src/dco.ts",
+			"tools/vendor-guard/src/cli.ts",
+			"tools/verify/test/gate.1.test.ts",
+			"tools/verify/vitest.config.ts",
+			"apps/hub/package.json",
+			"apps/hub/test/named.ts",
+			"apps/hub/tsconfig.build.json",
+			"apps/hub/turbo.json",
+			"apps/hub/vitest.config.ts",
+			"crates/a/Cargo.toml",
+			"packages/x/.npmrc",
+			"spikes/kit/src/a.ts",
+			"spikes/s01-a/src/a.ts",
+			`apps/hub-${["si", "wc"].join("")}/src/a.ts`,
+			"elsewhere/a.ts",
+		]) {
+			expect([file, pull([...product, file])]).toEqual([file, true]);
+		}
+	});
+});
+
+describe("reserved suites required", () => {
+	const word = ["si", "wc"].join("");
+	const manifest = (more: Record<string, unknown> = {}): string => {
+		const value = {
+			name: "@draftyak/workspace",
+			private: true,
+			packageManager: "pnpm@11.28.6",
+			engines: { node: ">=26.5.1" },
+			scripts: {
+				lint: "node tools/verify/gate.ts && biome ci .",
+				test: "node tools/verify/turbo.ts run test",
+				verify: "node tools/verify/verify.ts",
+				"verify:m0": "node tools/verify/verify.ts --profile m0",
+			},
+			devDependencies: {
+				"@biomejs/biome": "2.5.15",
+				"@types/node": "26.6.5",
+				turbo: "2.11.8",
+				typescript: "7.0.2",
+				vite: "8.3.4",
+				vitest: "5.0.5",
+			},
+			...more,
+		};
+		return `${JSON.stringify(value, null, 2)}\n`;
+	};
+	const base = JSON.parse(manifest()) as {
+		scripts: Record<string, string>;
+		devDependencies: Record<string, string>;
+	};
+	// The root package.json at the two commits the diff compared.
+	type Sides = readonly [string | undefined, string | undefined];
+	const pr = (
+		files: readonly string[] | null,
+		sides: Sides = [manifest(), manifest()],
+		packages: readonly WorkspacePackage[] = [],
+	) => {
+		let reads = 0;
+		const reason = reservedRequired({
+			event: "pull_request",
+			files,
+			manifest: () => {
+				reads++;
+				return sides;
+			},
+			packages: () => packages,
+		});
+		return { reason, reads };
+	};
+	// The test merge of `head` into `base`, checked out as GitHub's is for a pull request's run.
+	const merged = (
+		{ dir, git, at }: ReturnType<typeof repository>,
+		base: string,
+		head: string,
+	): History => {
+		git("checkout", "-q", "--detach", base);
+		at(9);
+		git("merge", "-q", "--no-ff", "-m", "test merge", head);
+		return { dir, base, head };
+	};
+	// The command's reserved outputs on a run of `event`.
+	const reservedOutputs = (history: History, event: string): Record<string, string> =>
+		Object.fromEntries(
+			Object.entries(outputValues(commandOutputs(history, event))).filter(([name]) =>
+				name.startsWith("reserved-"),
+			),
+		);
+
+	it("requires them outside pull requests, and for a pull request whose files no diff gave", () => {
+		for (const event of ["push", "workflow_dispatch", "schedule", ""]) {
+			const reason = reservedRequired({
+				event,
+				files: [],
+				manifest: () => [undefined, undefined],
+				packages: () => [],
+			});
+			expect([event, reason]).toEqual([event, "event"]);
+		}
+		expect(pr(null).reason).toBe("every file");
+	});
+
+	it("requires them for a reserved path, wherever it sits", () => {
+		for (const file of [
+			`apps/hub-${word}/src/a.ts`,
+			`packages/x/test/y-${word}.test.ts`,
+			`spikes/s70-${word}/package.json`,
+			`docs/roadmap/m7-${word}.md`,
+			`tools/x-${["dynamic", "agent"].join("_")}.ts`,
+		]) {
+			expect([file.replace(word, "<reserved>"), pr([file]).reason]).toEqual([
+				file.replace(word, "<reserved>"),
+				"reserved path",
+			]);
+		}
+	});
+
+	it("names exactly the controls: the shared files but three, the reserved step, profile, receipt and inventory check and its helper, the kit's turbo.json and biome.json", () => {
+		expect(reservedControls).toEqual([
+			".node-version",
+			"pnpm-workspace.yaml",
+			".npmrc",
+			"turbo.json",
+			"tsconfig.json",
+			"vitest.config.ts",
+			"vitest.shared.ts",
+			"tools/verify/turbo.ts",
+			"reserved-tests.ts",
+			"tools/verify/gate.ts",
+			"tools/verify/lib/gate.ts",
+			"tools/verify/lib/bootstrap.ts",
+			"tools/verify/lib/listing.ts",
+			"tools/verify/lib/references.ts",
+			"tools/verify/lib/discovery.ts",
+			"tools/verify/lib/safe-fs.ts",
+			"tools/verify/lib/rust-source.ts",
+			"tools/verify/lib/imports.ts",
+			"tools/verify/lib/allowed.ts",
+			"tools/verify/reserved-tripwire.ts",
+			"tools/verify/preinstall.ts",
+			"tools/verify/lib/hooks.ts",
+			"tools/verify/lib/workspace-policy.ts",
+			"tools/verify/reserved-proof.ts",
+			"tools/verify/lib/proof.ts",
+			"tools/verify/lib/spawn.ts",
+			"tools/verify/lib/tools.ts",
+			"tools/verify/reserved-inventory.json",
+			"tools/verify/unreviewed-folders.json",
+			"tools/ci-checks/src/changes.ts",
+			"tools/ci-checks/src/yaml.ts",
+			".github/workflows/ci.yml",
+			"tools/ci-checks/src/heavy-shards.ts",
+			"tools/ci-checks/src/browser-setup.ts",
+			"tools/ci-checks/src/lib.ts",
+			"tools/ci-checks/src/app-heavy.ts",
+			"tools/verify/steps/reserved.ts",
+			"tools/verify/profiles/reserved.ts",
+			"tools/ci-checks/src/verification-receipt.ts",
+			"tools/ci-checks/src/reserved-inventory.ts",
+			"tools/ci-checks/src/commit-identity.ts",
+			"spikes/kit/turbo.json",
+			"biome.json",
+		]);
+		expect(Object.isFrozen(reservedControls)).toBe(true);
+		// Every file the reserved jobs' launchers and the kit check before loading it is one.
+		const { gate, preinstall, proof, turbo, kitOff, kitGate, kitRun } = HELPERS;
+		const loaded = [gate, preinstall, proof, turbo, kitOff, kitGate, kitRun].flat();
+		expect(loaded.filter((file) => !reservedControl(file))).toEqual([]);
+	});
+
+	it.each([
+		...reservedControls,
+		"apps/vitest.config.ts",
+		"spikes/s01/vitest.config.ts",
+		"tools/ci-checks/vitest.config.ts",
+		"spikes/kit/run.ts",
+		"spikes/kit/test/run.test.ts",
+		"spikes/kit/package.json",
+	])("requires them for the control %s", (file) => {
+		expect(reservedControl(file)).toBe(true);
+		expect(pr([file, "README.md"])).toEqual({ reason: "control", reads: 0 });
+	});
+
+	it("requires them for a package that a reserved one uses, itself or through another, but not for its documents", () => {
+		const packages: readonly WorkspacePackage[] = [
+			{ folder: ".", dependencies: [] },
+			{ folder: `plugins/ai-${word}`, dependencies: ["packages/sdk"] },
+			{ folder: "packages/sdk", dependencies: ["packages/protocol"] },
+			{ folder: "packages/protocol", dependencies: ["packages/sdk"] },
+			{ folder: "packages/ui", dependencies: [] },
+			{ folder: "apps/web", dependencies: ["packages/protocol", "packages/ui"] },
+		];
+		expect(reservedDependencies(packages)).toEqual(["packages/protocol", "packages/sdk"]);
+		const reasonFor = (file: string) => pr([file], undefined, packages).reason;
+		for (const file of ["packages/sdk/src/a.ts", "packages/protocol/package.json"])
+			expect([file, reasonFor(file)]).toEqual([file, "dependency"]);
+		for (const file of [
+			"apps/web/src/a.ts",
+			"packages/ui/src/a.ts",
+			"packages/sdk-x/src/a.ts",
+			"packages/sdk/README.md",
+		])
+			expect([file, reasonFor(file)]).toEqual([file, null]);
+	});
+
+	it("keeps them advisory for the lockfile alone, tsconfig.base.json and every other file", () => {
+		expect(pr(["pnpm-lock.yaml"])).toEqual({ reason: null, reads: 0 });
+		for (const file of [
+			"tsconfig.base.json",
+			"apps/hub/src/server.ts",
+			"apps/hub/vitest.config.mts",
+			"packages/protocol/package.json",
+			"tools/verify/turbo.json",
+			"tools/ci-checks/turbo.json",
+			"spikes/s01/turbo.json",
+			"spikes/kitchen/run.ts",
+			"tools/verify/steps/test.ts",
+			"tools/ci-checks/src/native-transport.ts",
+			"tools/fetch-node/versions.json",
+			".github/workflows/spikes.yml",
+			"README.md",
+		]) {
+			expect([file, reservedControl(file), pr([file]).reason]).toEqual([file, false, null]);
+		}
+		expect(pr([]).reason).toBeNull();
+	});
+
+	it("reads the root package.json as JSON: its scripts but verify:m<N>, and its four tool pins", () => {
+		const changed = (more: Record<string, unknown>): string | null =>
+			pr(["package.json"], [manifest(), manifest(more)]).reason;
+		const scripts = (more: Record<string, string>, drop: readonly string[] = []) => ({
+			scripts: Object.fromEntries(
+				Object.entries({ ...base.scripts, ...more }).filter(([key]) => !drop.includes(key)),
+			),
+		});
+		const pins = (more: Record<string, string>) => ({
+			devDependencies: { ...base.devDependencies, ...more },
+		});
+		expect(pr(["package.json"])).toEqual({ reason: null, reads: 1 });
+		for (const more of [
+			scripts({ test: "node tools/verify/turbo.ts run test --summarize" }),
+			scripts({ build: "node tools/verify/turbo.ts run build" }),
+			scripts({}, ["lint"]),
+			scripts({ verify: "node tools/verify/verify.ts --profile cheap" }),
+			scripts({ "verify:reserved": "node tools/verify/verify.ts --profile reserved" }),
+			scripts({ "verify:cheap": "node tools/verify/verify.ts --profile cheap" }),
+			pins({ vitest: "5.0.6" }),
+			pins({ turbo: "2.11.9" }),
+			pins({ "@biomejs/biome": "2.5.16" }),
+			pins({ typescript: "7.0.3" }),
+			{ dependencies: { typescript: "7.0.2" } },
+			{ optionalDependencies: { turbo: "2.11.8" } },
+			{ peerDependencies: { vitest: "5.0.5" } },
+			{ scripts: "lint" },
+		]) {
+			expect([more, changed(more)]).toEqual([more, "root manifest"]);
+		}
+		for (const more of [
+			scripts({ "verify:m1": "node tools/verify/verify.ts --profile m1" }),
+			scripts({ "verify:m0": "node tools/verify/verify.ts --profile m0 --names" }),
+			scripts({ "verify:m1b": "node tools/verify/verify.ts --profile m1b" }),
+			scripts({}, ["verify:m0"]),
+			{ scripts: Object.fromEntries(Object.entries(base.scripts).toReversed()) },
+			pins({ vite: "8.3.5", "@types/node": "26.6.6" }),
+			{ engines: { node: ">=26.6.0" } },
+			{ packageManager: "pnpm@11.29.0" },
+			{ description: "x" },
+		]) {
+			expect([more, changed(more)]).toEqual([more, null]);
+		}
+		for (const sides of [
+			[manifest(), "{"],
+			[manifest(), "[]"],
+			[manifest(), undefined],
+			[undefined, manifest()],
+			[undefined, undefined],
+			["{", "{"],
+		] as const) {
+			expect(pr(["package.json"], sides).reason).toBe("root manifest");
+		}
+	});
+
+	it("leaves every gate profile's verify script out of the root scripts it reads", () => {
+		const gates = reservedStep.profiles.filter((name) => name !== "reserved");
+		expect(gates.length).toBeGreaterThan(10);
+		for (const name of gates) {
+			const head = manifest({
+				scripts: {
+					...base.scripts,
+					[`verify:${name}`]: `node tools/verify/verify.ts --profile ${name}`,
+				},
+			});
+			expect([name, pr(["package.json"], [manifest(), head]).reason]).toEqual([name, null]);
+		}
+	});
+
+	it("gives the reserved heavy job one shard per package holding a heavy inventory row", () => {
+		const inventory = (files: readonly unknown[]): string => JSON.stringify({ about: "x", files });
+		const packages = ["pkgs/a", "pkgs/b", "pkgs/b/inner", "pkgs/c", "spikes/d"];
+		const rows = [
+			{ file: "spikes/d/test/x.heavy.test.ts", tier: "heavy", minPassed: 1 },
+			{ file: "pkgs/a/test/one.heavy.test.ts", tier: "heavy", minPassed: 1 },
+			{ file: "pkgs/a/test/two.heavy.test.ts", tier: "heavy", minPassed: 2 },
+			{ file: "pkgs/b/inner/test/three.heavy.test.ts", tier: "heavy", minPassed: 1 },
+			{ file: "pkgs/c/test/unit.test.ts", tier: "unit", minPassed: 1 },
+			{ file: "pkgs/c/test/live.live.test.ts", tier: "live", minPassed: 1 },
+			{ file: "loose/test/four.heavy.test.ts", tier: "heavy", minPassed: 1 },
+			{ file: "/pkgs/c/test/five.heavy.test.ts", tier: "heavy", minPassed: 1 },
+			{ file: "pkgs/cc/test/six.heavy.test.ts", tier: "heavy", minPassed: 1 },
+			{ file: 7, tier: "heavy" },
+			"pkgs/c/test/seven.heavy.test.ts",
+		];
+		expect(reservedHeavyMatrix(inventory(rows), packages)).toEqual({
+			include: [
+				{ id: "package-001", package: "pkgs/a" },
+				{ id: "package-002", package: "pkgs/b/inner" },
+				{ id: "package-003", package: "spikes/d" },
+			],
+		});
+		expect(reservedHeavyMatrix(inventory(rows.slice(4)), packages)).toEqual({
+			include: [{ id: "none", package: "" }],
+		});
+		for (const [text, message] of [
+			[`{"files": [{"file": "x-${word}"`, "the reserved inventory isn't valid JSON"],
+			["[]", 'the reserved inventory has no "files" list'],
+			["null", 'the reserved inventory has no "files" list'],
+			['{"files": {}}', 'the reserved inventory has no "files" list'],
+		] as const) {
+			expect(() => reservedHeavyMatrix(text, packages)).toThrow(new Error(message));
+		}
+	});
+
+	it("writes both outputs from the event, the tested merge and the root package.json it changes", () => {
+		const repo = repository();
+		const seed = {
+			"package.json": manifest(),
+			"pkgs/a/package.json": "{}",
+			"pnpm-workspace.yaml": "packages:\n  - pkgs/*\n",
+			[RESERVED_INVENTORY]: JSON.stringify({
+				files: [{ file: "pkgs/a/test/x.heavy.test.ts", tier: "heavy", minPassed: 1 }],
+			}),
+		};
+		const first = repo.commit(2, seed);
+		const lockfile = repo.commit(3, {
+			"pnpm-lock.yaml": "lockfileVersion: '9.0'\nimporters:\n  .: {}\n  pkgs/a: {}\n",
+		});
+		const scripts = repo.commit(4, {
+			"package.json": manifest({ scripts: { ...base.scripts, test: "vitest run" } }),
+		});
+		repo.git("checkout", "-q", "-b", "side", first);
+		const gate = repo.commit(5, {
+			"package.json": manifest({ scripts: { ...base.scripts, "verify:m2": "x" } }),
+		});
+		const matrix = JSON.stringify({ include: [{ id: "package-001", package: "pkgs/a" }] });
+		const locked = merged(repo, first, lockfile);
+		expect(reservedOutputs(locked, "pull_request")).toEqual({
+			"reserved-required": "false",
+			"reserved-heavy-matrix": matrix,
+		});
+		expect(reservedOutputs(locked, "push")["reserved-required"]).toBe("true");
+		expect(reservedOutputs({ ...locked, base: "" }, "pull_request")["reserved-required"]).toBe(
+			"true",
+		);
+		const required = (from: string, to: string): string | undefined =>
+			reservedOutputs(merged(repo, from, to), "pull_request")["reserved-required"];
+		expect(required(lockfile, scripts)).toBe("true");
+		// Compared as the run tests it, not with the head's own tree: only the gate script changed.
+		expect(required(scripts, gate)).toBe("false");
+	});
+
+	it("writes whether the gate's slow tests run, from the event and the tested merge", () => {
+		const repo = repository();
+		const seed = repo.commit(2, {
+			"package.json": manifest(),
+			"pnpm-workspace.yaml": "packages:\n  - apps/*\n",
+			"pnpm-lock.yaml": "lockfileVersion: '9.0'\nimporters:\n  .: {}\n  apps/a: {}\n",
+			"apps/a/package.json": "{}",
+			"tools/verify/lib/list.ts": 'export const files = ["apps/a/src/named.ts"];\n',
+			[RESERVED_INVENTORY]: JSON.stringify({ files: [] }),
+		});
+		const product = repo.commit(3, { "apps/a/src/a.ts": "export const a = 1;\n" });
+		const reviewed = repo.commit(4, { "apps/a/src/named.ts": "export const a = 1;\n" });
+		const tool = repo.commit(5, { "tools/verify/lib/a.ts": "export const a = 1;\n" });
+		const said = (history: History, event: string): string | undefined =>
+			outputValues(commandOutputs(history, event))["gate-tests"];
+		const pull = merged(repo, seed, product);
+		expect(said(pull, "pull_request")).toBe("false");
+		expect(said(pull, "push")).toBe("true");
+		expect(said({ ...pull, base: "" }, "pull_request")).toBe("true");
+		expect(said(merged(repo, product, reviewed), "pull_request")).toBe("true");
+		expect(said(merged(repo, reviewed, tool), "pull_request")).toBe("true");
+	});
+
+	it("requires them for a renamed, moved, deleted or mode-changed control and a reserved path moved out of its root", () => {
+		const repo = repository();
+		// With rename detection on, a diff would list only the new names.
+		repo.git("config", "diff.renames", "true");
+		const text = "export const value = 1;\nexport const other = 2;\n";
+		const seed = repo.commit(2, {
+			"package.json": manifest(),
+			"biome.json": '{ "formatter": { "indentStyle": "tab" } }\n',
+			"tools/verify/lib/proof.ts": text,
+			[`apps/hub-${word}/src/a.ts`]: text,
+			"apps/hub/src/b.ts": text,
+		});
+		const required = (
+			change: () => void,
+			files: Record<string, string> = {},
+		): string | undefined => {
+			repo.git("checkout", "-q", "--detach", seed);
+			change();
+			const head = repo.commit(3, files);
+			return reservedOutputs(merged(repo, seed, head), "pull_request")["reserved-required"];
+		};
+		const mv = (from: string, to: string) => (): void => {
+			repo.git("mv", from, to);
+		};
+		const moved = mv("tools/verify/lib/proof.ts", "tools/verify/lib/proof2.ts");
+		const executable = (): void => {
+			repo.git("config", "core.fileMode", "false");
+			repo.git("update-index", "--chmod=+x", "biome.json");
+		};
+		expect({
+			renamed: required(mv("biome.json", "config-biome.json")),
+			"moved and edited": required(moved, {
+				"tools/verify/lib/proof2.ts": `${text}export const more = 3;\n`,
+			}),
+			"reserved path moved out": required(mv(`apps/hub-${word}/src/a.ts`, "apps/hub/src/a.ts")),
+			deleted: required(() => repo.git("rm", "-q", "biome.json")),
+			"other file renamed": required(mv("apps/hub/src/b.ts", "apps/hub/src/c.ts")),
+			"mode changed": required(executable),
+		}).toEqual({
+			renamed: "true",
+			"moved and edited": "true",
+			"reserved path moved out": "true",
+			deleted: "true",
+			"other file renamed": "false",
+			"mode changed": "true",
+		});
 	});
 });
 
@@ -624,7 +1581,7 @@ describe("heavy selection for full", () => {
 		[["spec/vectors/jcs/a.json"], ["ts", "rust:crates", "heavy:./packages/protocol"]],
 		[["packages/protocol/src/x.ts"], ["ts", "rust:crates", "heavy:...{./packages/protocol}"]],
 		[["packages/sdk/src/x.ts"], ["ts", "heavy:...{./packages/sdk}", "template-smoke"]],
-		[["tools/fetch-node/src/fetch.ts"], ["ts"]],
+		[["tools/fetch-node/src/fetch.ts"], ["ts", "rust:spikes/s05/rust", "spikes/s05"]],
 		[["spec/flags-v1.md", "packages/protocol/README.md"], ["docs-only"]],
 	])("%j → %j", (files, expected) => {
 		expect(areaNames(select(files))).toEqual(expected);
@@ -634,7 +1591,7 @@ describe("heavy selection for full", () => {
 		[".node-version", ["crates", "spikes/s05/rust"]],
 		["vitest.shared.ts", ["crates", "spikes/s05/rust"]],
 		["pnpm-lock.yaml", ["crates", "spikes/s05/rust"]],
-		["tools/fetch-node/versions.json", ["crates"]],
+		["tools/fetch-node/versions.json", ["crates", "spikes/s05/rust"]],
 		["pnpm-workspace.yaml", ["crates", "spikes/s05/rust"]],
 		["package.json", ["crates", "spikes/s05/rust"]],
 		["turbo.json", ["crates", "spikes/s05/rust"]],
@@ -645,6 +1602,18 @@ describe("heavy selection for full", () => {
 			heavy: everyHeavy,
 			templateSmoke: true,
 		});
+	});
+
+	it("leaves a reserved package's heavy suites to the job of their own", () => {
+		const folder = `packages/${["si", "wc"].join("")}-x`;
+		const manifest = path.join(m1Root, folder, "package.json");
+		mkdirSync(path.dirname(manifest), { recursive: true });
+		writeFileSync(manifest, heavy("@draftyak/x"));
+		try {
+			expect(select([".node-version"]).heavy).toEqual(everyHeavy);
+		} finally {
+			rmSync(path.dirname(manifest), { recursive: true });
+		}
 	});
 
 	it("treats pnpm-lock.yaml as global only when no package.json changed", () => {
@@ -720,6 +1689,7 @@ describe("heavy selection for full", () => {
 		const repo = tempRepo();
 		try {
 			for (const [file, content] of Object.entries(m1Tree)) repo.write(file, content);
+			writeReservedInputs(repo.dir);
 			const base = repo.commit("chore: base");
 			repo.write("crates/draftyak-protocol/src/lib.rs", "pub fn x() {}\n");
 			const crates = repo.commit("feat: change the crate");
@@ -737,6 +1707,7 @@ describe("heavy selection for full", () => {
 				const env = {
 					BASE_SHA: from,
 					HEAD_SHA: to,
+					GITHUB_EVENT_NAME: "push",
 					GITHUB_OUTPUT: output,
 					GITHUB_STEP_SUMMARY: "",
 					GIT_CONFIG_GLOBAL: config,
@@ -837,6 +1808,7 @@ describe("explicit external crates workspace members", () => {
 				for (const [file, content] of Object.entries(files)) repo.write(file, content);
 				repo.write("crates/Cargo.toml", workspace);
 				repo.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\nimporters:\n  .: {}\n");
+				writeReservedInputs(repo.dir);
 				const base = repo.commit("chore: external member fixture");
 				repo.write(`${member}/src/lib.rs`, "pub fn changed() {}\n");
 				const head = repo.commit("feat: change external member");
@@ -856,6 +1828,7 @@ describe("explicit external crates workspace members", () => {
 						...process.env,
 						BASE_SHA: base,
 						HEAD_SHA: head,
+						GITHUB_EVENT_NAME: "push",
 						GITHUB_OUTPUT: output,
 						GITHUB_STEP_SUMMARY: summary,
 						GIT_CONFIG_GLOBAL: config,

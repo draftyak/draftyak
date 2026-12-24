@@ -12,23 +12,36 @@ export interface TempRepo {
 }
 
 // A throwaway repository for tests, isolated from the user's git config (signing, hooks, eol) and
-// without background maintenance, which writes into .git while a test reads or removes it.
+// without background maintenance, which writes into .git while a test reads or removes it. Its own
+// config names empty excludes and attributes files: git reads its default global ones (git/ignore
+// and git/attributes under XDG_CONFIG_HOME, or ~/.config) whatever GIT_CONFIG_GLOBAL names.
 export function tempRepo(): TempRepo {
 	const root = mkdtempSync(path.join(tmpdir(), "draftyak-ci-checks-"));
 	const dir = path.join(root, "repo");
 	const config = path.join(root, "gitconfig");
+	// Git hooks can export a repository, index and configuration to every child.
+	const environment = Object.fromEntries(
+		Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith("GIT_")),
+	);
 	mkdirSync(dir);
 	writeFileSync(config, "[maintenance]\n\tauto = false\n");
 	const run = (args: string[], env: Record<string, string> = {}): string => {
 		const result = spawnSync("git", args, {
 			cwd: dir,
 			encoding: "utf8",
-			env: { ...process.env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1", ...env },
+			env: { ...environment, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1", ...env },
 		});
 		if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
 		return result.stdout.trim();
 	};
 	run(["init", "-q", "-b", "main"]);
+	for (const [key, name] of [
+		["core.excludesFile", "excludes"],
+		["core.attributesFile", "attributes"],
+	] as const) {
+		writeFileSync(path.join(root, name), "");
+		run(["config", key, path.join(root, name)]);
+	}
 	return {
 		dir,
 		git: (...args) => run(args),

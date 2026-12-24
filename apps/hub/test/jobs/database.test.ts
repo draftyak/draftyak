@@ -175,3 +175,77 @@ it("rejects a scope in a nested foreign coordinator instead of accepting structu
 	});
 	expect(f.store.read((sql) => sql.all("SELECT id FROM main.jobs"))).toHaveLength(1);
 });
+
+const value = (): number | undefined =>
+	f.store.read((sql) => sql.get<{ value: number }>("SELECT value FROM main.consumer_state")?.value);
+it("lends a scope to one step in a write that another module opened", () => {
+	let lent: WorkScope | undefined;
+	const result = f.store.write((sql) => {
+		sql.run("UPDATE main.consumer_state SET value=1");
+		const joined = f.database.join(sql, (scope) => {
+			lent = scope;
+			expect(f.database.sql(scope)).toBe(sql);
+			enqueue(scope);
+			return "joined";
+		});
+		expect(() => f.database.sql(lent as WorkScope)).toThrow();
+		return joined;
+	});
+	expect(result).toBe("joined");
+	expect(value()).toBe(1);
+	expect(f.store.read((sql) => sql.all("SELECT id FROM main.jobs"))).toHaveLength(1);
+});
+it.each<[string, (scope: WorkScope) => void]>([
+	[
+		"throws",
+		() => {
+			throw new Error("DYTEST step");
+		},
+	],
+	["aborts its scope", (scope) => f.database.abort(scope)],
+])("undoes the whole write when a joined step %s, also when the error is caught", (_, fail) => {
+	const stages: string[] = [];
+	expect(() =>
+		f.store.write((sql) => {
+			sql.run("UPDATE main.consumer_state SET value=1");
+			try {
+				f.database.join(sql, (scope) => {
+					enqueue(scope);
+					fail(scope);
+				});
+			} catch {
+				stages.push("caught");
+			}
+			expect(() => sql.run("UPDATE main.consumer_state SET value=2")).toThrow();
+			stages.push("nothing more is written");
+		}),
+	).toThrow();
+	expect(stages).toEqual(["caught", "nothing more is written"]);
+	expect(value()).toBe(0);
+	expect(f.store.read((sql) => sql.all("SELECT id FROM main.jobs"))).toHaveLength(0);
+	f.database.write(enqueue);
+});
+it("joins no foreign, ended or asynchronous write, and leaves that one alone", async () => {
+	const other = await fixture();
+	try {
+		let ended: SqlTransaction | undefined,
+			calls = 0;
+		const step = () => {
+			calls++;
+		};
+		other.store.write((sql) => {
+			ended = sql;
+			sql.run("UPDATE main.consumer_state SET value=1");
+			expect(() => f.database.join(sql, step)).toThrow();
+			expect(() => other.database.join(sql, async () => step())).toThrow();
+			expect(() => other.database.join(sql, new Proxy(step, {}))).toThrow();
+		});
+		expect(() => other.database.join(ended as SqlTransaction, step)).toThrow();
+		expect(calls).toBe(0);
+		expect(
+			other.store.read((sql) => sql.get<{ value: number }>("SELECT value FROM consumer_state")),
+		).toEqual({ value: 1 });
+	} finally {
+		other.cleanup();
+	}
+});

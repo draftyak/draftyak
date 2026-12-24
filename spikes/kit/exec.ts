@@ -53,7 +53,9 @@ export function execSync(
 	args: readonly string[],
 	options: ExecOptions = {},
 ): ExecResult {
-	const { cwd, env, timeoutMs: timeout } = options;
+	const { cwd, env, signal, timeoutMs: timeout } = options;
+	// spawnSync blocks the thread, so the signal is only checked before the child starts.
+	signal?.throwIfAborted();
 	const spawnOptions = { cwd, env, timeout, encoding: "utf8", windowsHide: true } as const;
 	const result = spawnSync(spawnable(command), args, spawnOptions);
 	if (result.error) throw result.error;

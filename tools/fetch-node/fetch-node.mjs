@@ -34,7 +34,7 @@ const here = import.meta.dirname;
 export const DIST = "https://nodejs.org/dist";
 const GIT_GPGV = "C:/Program Files/Git/usr/bin/gpgv.exe";
 const DOCKER_DESKTOP = "C:/Program Files/Docker/Docker/resources/bin/docker.exe";
-const usage = `usage: pnpm fetch-node [--version <x.y.z|minimum|bundled>] [--platform win|linux|darwin]
+const usage = `usage: pnpm fetch-node [--version <x.y.z|minimum|bundled>] [--platform win|win32|linux|darwin]
                        [--arch x64|arm64] [--offline] [--print-path] [--docker-smoke]
 Fetches an official Node binary from ${DIST}, checks SHASUMS256.txt with gpgv against keys/ and
 the archive against its signed SHA-256, and extracts only node and LICENSE into
@@ -680,9 +680,12 @@ function parse(argv) {
 		},
 	});
 	if (values.help) return { values };
-	const platform = values.platform ?? (process.platform === "win32" ? "win" : process.platform);
+	const requestedPlatform = values.platform ?? process.platform;
+	const platform = requestedPlatform === "win32" ? "win" : requestedPlatform;
 	const arch = values.arch ?? process.arch;
-	if (!isPlatform(platform)) throw new Error("--platform must be win, linux or darwin");
+	if (!isPlatform(platform)) {
+		throw new Error("--platform must be win, linux or darwin (win32 is an alias for win)");
+	}
 	if (!isArch(arch)) throw new Error("--arch must be x64 or arm64");
 	const requested = values.version ?? "bundled";
 	const pinned = requested === "minimum" || requested === "bundled";
@@ -726,4 +729,8 @@ export async function main(argv, deps = {}) {
 	}
 }
 
+if (typeof import.meta.main !== "boolean") {
+	console.error("nothing ran: this Node can't say if it started this file (see .node-version)");
+	process.exit(1);
+}
 if (import.meta.main) process.exitCode = await main(process.argv.slice(2));

@@ -1486,9 +1486,12 @@ export function createSlackReadFake(raw: {
 						if (!channels.has(id)) return failure("channel_not_found", 200);
 						if (!scopes.has(scopeFor(channel(id).kind, true))) return failure("missing_scope", 200);
 						const all = messages.get(id) as readonly SlackReadMessage[];
-						const root = method === "conversations.replies" ? stamp(q.get("ts")) : undefined;
-						if (root !== undefined && !all.some((m) => m.ts === root))
-							return failure("thread_not_found", 200);
+						let root: string | undefined;
+						if (method === "conversations.replies") {
+							const requested = ticks(stamp(q.get("ts")));
+							root = all.find((m) => ticks(m.ts) === requested)?.ts;
+							if (root === undefined) return failure("thread_not_found", 200);
+						}
 						const oldest = q.has("oldest") ? ticks(stamp(q.get("oldest"))) : undefined,
 							latest = q.has("latest") ? ticks(stamp(q.get("latest"))) : undefined;
 						if (oldest !== undefined && latest !== undefined && oldest > latest) refuse();

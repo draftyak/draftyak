@@ -10,9 +10,17 @@ import {
 	MessageBody,
 } from "@draftyak/protocol/normalized-change";
 import { HostError, type HostResponse, type PluginContext, PluginError } from "@draftyak/sdk";
-import { GMAIL_API_BASE, GMAIL_JSON_MAX_CHUNKS, gmailMessageUrl, gmailPathId } from "./boundary.ts";
+import {
+	GMAIL_API_BASE,
+	GMAIL_JSON_MAX_CHUNKS,
+	gmailMessageUrl,
+	gmailPathId,
+	gmailSentUrl,
+	gmailThreadUrl,
+} from "./boundary.ts";
 import { decodeGmailMetadata } from "./decode.ts";
 import { copyHistoryData, historyDecimal, historyRecord } from "./history/page.ts";
+import { gmailLimit, limitTextSignal } from "./limits.ts";
 
 const MAX_METADATA_BYTES = 4 * 1024 * 1024;
 export type GmailMessageBody = Extract<MessageBody, { readonly kind: "email.message" }> & {
@@ -37,6 +45,7 @@ interface JsonDocument {
 }
 const responseStatus = Object.getOwnPropertyDescriptor(Response.prototype, "status")?.get;
 const responseBody = Object.getOwnPropertyDescriptor(Response.prototype, "body")?.get;
+const responseHeaders = Object.getOwnPropertyDescriptor(Response.prototype, "headers")?.get;
 const errorCodes = new Set([
 	"AUTH_EXPIRED",
 	"RATE_LIMITED",
@@ -62,6 +71,14 @@ function bodyOf(response: HostResponse): ReadableStream<Uint8Array> | null {
 	return Reflect.apply(responseBody, response, []) as ReadableStream<Uint8Array> | null;
 }
 
+function retryAfterOf(response: HostResponse): string | null {
+	try {
+		return Headers.prototype.get.call(responseHeaders?.call(response), "retry-after");
+	} catch {
+		return null;
+	}
+}
+
 function cancel(response: HostResponse): void {
 	try {
 		void bodyOf(response)
@@ -77,8 +94,12 @@ function fixedError(error: unknown, signal?: AbortSignal): PluginError {
 			const result = Object.getOwnPropertyDescriptor(error, "result")?.value;
 			if (result && typeof result === "object" && !types.isProxy(result)) {
 				const code = Object.getOwnPropertyDescriptor(result, "code")?.value;
+				const wait = Object.getOwnPropertyDescriptor(result, "retryAfterMs")?.value;
 				if (typeof code === "string" && errorCodes.has(code))
-					return new PluginError(code as PluginError["result"]["code"]);
+					return new PluginError(
+						code as PluginError["result"]["code"],
+						Number.isSafeInteger(wait) && wait >= 0 ? { retryAfterMs: wait } : {},
+					);
 			}
 		}
 		if (error instanceof HostError) {
@@ -253,34 +274,27 @@ async function jsonBody(
 async function checked(response: HostResponse, signal: AbortSignal): Promise<void> {
 	const status = statusOf(response);
 	if (status === 200) return;
-	if (status === 403) {
-		try {
-			const value = historyRecord(
-				copyHistoryData(await jsonBody(response, signal, MAX_INLINE_BYTES)),
-			);
-			const error = historyRecord(value.error);
-			if (
-				Array.isArray(error.errors) &&
-				error.errors.some((item) => {
-					const reason = historyRecord(item).reason;
-					return reason === "rateLimitExceeded" || reason === "userRateLimitExceeded";
-				})
-			)
-				throw new PluginError("RATE_LIMITED");
-		} catch (error) {
-			if (signal.aborted) throw new PluginError("TRANSIENT");
-			const mapped = fixedError(error, signal);
-			if (mapped.result.code === "RATE_LIMITED" || mapped.result.code === "QUOTA_EXCEEDED")
-				throw mapped;
-		} finally {
-			cancel(response);
-		}
-		throw new PluginError("PERMISSION_DENIED");
+	let refusal: unknown;
+	try {
+		if (status === 403 || status === 429)
+			refusal = await jsonBody(response, limitTextSignal(status, signal), MAX_INLINE_BYTES);
+	} catch (error) {
+		const code = fixedError(error, signal).result.code;
+		// Unlike a 403, a 429 names a limit even when its text can't be read.
+		if (signal.aborted || (status === 403 && code === "QUOTA_EXCEEDED"))
+			throw new PluginError(code);
+	} finally {
+		cancel(response);
 	}
-	cancel(response);
+	const limit = gmailLimit(status, retryAfterOf(response), refusal);
+	if (limit)
+		throw new PluginError(
+			"RATE_LIMITED",
+			limit.retryAfterMs === undefined ? {} : { retryAfterMs: limit.retryAfterMs },
+		);
 	if (status === 401) throw new PluginError("AUTH_EXPIRED");
+	if (status === 403) throw new PluginError("PERMISSION_DENIED");
 	if (status === 404) throw new PluginError("NOT_FOUND");
-	if (status === 429) throw new PluginError("RATE_LIMITED");
 	throw new PluginError("TRANSIENT");
 }
 
@@ -476,6 +490,34 @@ export function fetchGmailBody(
 	});
 }
 
+/** The date of a thread's oldest message. */
+export function fetchGmailThreadStart(context: PluginContext, threadId: string): Promise<number> {
+	let url: URL;
+	try {
+		url = gmailThreadUrl(threadId);
+	} catch {
+		return Promise.reject(new PluginError("INVALID_INPUT"));
+	}
+	return operation(context, async (signal) => {
+		const response = await fetchResponse(context, url, signal);
+		await checked(response, signal);
+		const data = await jsonBody(response, signal, MAX_METADATA_BYTES);
+		try {
+			const { id, messages } = historyRecord(copyHistoryData(data));
+			if (id !== threadId || !Array.isArray(messages) || messages.length === 0) throw new Error();
+			return Math.min(
+				...messages.map((item) => {
+					const { internalDate, threadId: thread } = decodeGmailMetadata(item);
+					if (thread !== threadId || internalDate === undefined) throw new Error();
+					return internalDate;
+				}),
+			);
+		} catch {
+			throw new PluginError("TRANSIENT");
+		}
+	});
+}
+
 export interface GmailMessagePageData {
 	readonly messages: readonly { readonly providerId: string; readonly threadId: string }[];
 	readonly nextPageToken?: string;
@@ -531,6 +573,33 @@ export function fetchGmailMessagePageData(
 	const url = new URL(`${GMAIL_API_BASE}/messages`);
 	url.searchParams.set("maxResults", String(maxResults));
 	if (pageToken !== undefined) url.searchParams.set("pageToken", pageToken);
+	return messagePage(context, url, maxResults, maximum);
+}
+
+/** One page of the account's sent mail; the fixed search reaches nothing else. */
+export function fetchGmailSentPageData(
+	context: PluginContext,
+	search: string,
+	pageToken?: string,
+): Promise<GmailMessagePageData> {
+	const maxResults = 500;
+	let url: URL;
+	try {
+		url = gmailSentUrl(search);
+		url.searchParams.set("maxResults", String(maxResults));
+		if (pageToken !== undefined) url.searchParams.set("pageToken", messagePageToken(pageToken));
+	} catch {
+		return Promise.reject(new PluginError("INVALID_INPUT"));
+	}
+	return messagePage(context, url, maxResults, MAX_METADATA_BYTES);
+}
+
+function messagePage(
+	context: PluginContext,
+	url: URL,
+	maxResults: number,
+	maximum: number,
+): Promise<GmailMessagePageData> {
 	return operation(context, async (signal) => {
 		const response = await fetchResponse(context, url, signal);
 		await checked(response, signal);

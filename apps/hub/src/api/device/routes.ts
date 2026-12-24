@@ -19,6 +19,7 @@ import {
 	checkHubRuntimeRequestBytes,
 	checkHubRuntimeResponseBytes,
 	checkHubRuntimeRouteLength,
+	SchedulingStatus,
 } from "@draftyak/protocol/hub-runtime";
 import { canonicalize, parseStrict } from "@draftyak/protocol/jcs";
 import {
@@ -28,30 +29,51 @@ import {
 	PairingRefusal,
 	type PairingRefusalCode,
 	PairingResult,
-	readPairingClaim,
-	readPairingReveal,
 } from "@draftyak/protocol/pairing";
 import { Ulid } from "@draftyak/protocol/scalars";
 import { ScheduledSummary } from "@draftyak/protocol/scheduled-summary";
 import { deviceApiError } from "../../authz/errors.ts";
+import { ChallengeError } from "../../identity/challenges-support.ts";
 import { DevicePairingRefusal } from "../../identity/devices-pairing.ts";
+import {
+	isNativeHttpPath,
+	type NativeHttpDispatch,
+	NativeHttpRequestError,
+	nativeHttpResponseBytes,
+	readNativeHttpOperation,
+} from "../native-http.ts";
+import {
+	type AdminDeviceRequest,
+	type AdminDeviceResult,
+	adminDeviceRequestBytes,
+	adminDeviceRouteMethod,
+	encodeAdminDeviceResult,
+	isAdminDeviceRoute,
+	matchAdminDeviceRoute,
+	readAdminDeviceRequest,
+} from "./admin-routes.ts";
 
 export type NativeDeviceRequest =
 	| { readonly route: "status" }
+	| { readonly route: "scheduling" }
 	| { readonly route: "scheduling-outbox" }
 	| { readonly route: "send-review"; readonly id: string }
 	| { readonly route: "bootstrap"; readonly body: BootstrapRequest }
 	| { readonly route: "sync-pause"; readonly body: SyncPause }
 	| { readonly route: "pairing-window"; readonly body: PairingWindowRequest }
+	// The listener owns these bytes and clears them once dispatch settles.
 	| { readonly route: "pairing-claim"; readonly body: Uint8Array }
-	| { readonly route: "pairing-reveal"; readonly body: Uint8Array };
+	| { readonly route: "pairing-reveal"; readonly body: Uint8Array }
+	| AdminDeviceRequest;
 export type NativeDeviceRouteResult =
 	| DeviceStatus
 	| SendReview
+	| SchedulingStatus
 	| ScheduledSummary
 	| SyncPause
 	| PairingWindow
 	| PairingResult
+	| AdminDeviceResult
 	| undefined;
 
 type Route = NativeDeviceRequest["route"];
@@ -60,6 +82,17 @@ interface Retention {
 	readonly phase: "opener" | "reveal";
 	readonly deadline: number;
 }
+
+export const nativeDeviceStatusRoute: {
+	readonly route: "status";
+	readonly method: "GET";
+	readonly path: "/device/v1/status";
+} = Object.freeze({
+	route: "status",
+	method: "GET",
+	path: "/device/v1/status",
+} as const);
+
 const HEADER_BYTES = 8192;
 const HEADER_COUNT = 16;
 const REQUEST_BYTES = 1024;
@@ -89,7 +122,10 @@ const refuse = (code: RefusalCode): never => {
 	throw new RouteRefusal(code);
 };
 
-function headers(request: IncomingMessage, port: number): ReadonlyMap<string, string> {
+function headers(
+	request: IncomingMessage,
+	names: (host: string | undefined) => boolean,
+): ReadonlyMap<string, string> {
 	if (request.httpVersion !== "1.1" || request.rawHeaders.length % 2 !== 0)
 		return refuse("INVALID_REQUEST");
 	if (request.rawHeaders.length / 2 > HEADER_COUNT) return refuse("TOO_LARGE");
@@ -100,8 +136,9 @@ function headers(request: IncomingMessage, port: number): ReadonlyMap<string, st
 		if (!name || value === undefined || captured.has(name)) return refuse("INVALID_REQUEST");
 		captured.set(name, value);
 	}
-	if (captured.get("host") !== `127.0.0.1:${port}` || captured.has("origin"))
-		return refuse("FORBIDDEN");
+	if (!names(captured.get("host")) || captured.has("origin")) return refuse("FORBIDDEN");
+	// The client certificate is the only credential here; a bearer or cookie never stands in.
+	if (captured.has("authorization") || captured.has("cookie")) return refuse("FORBIDDEN");
 	for (const name of captured.keys()) {
 		if (
 			name === "forwarded" ||
@@ -135,9 +172,13 @@ function match(request: IncomingMessage): Route {
 	const target = request.url;
 	if (target === undefined || !target.startsWith("/") || target.startsWith("//"))
 		return refuse("FORBIDDEN");
-	if (target === "/device/v1/status") {
+	if (target === nativeDeviceStatusRoute.path) {
+		if (request.method !== nativeDeviceStatusRoute.method) return refuse("INVALID_REQUEST");
+		return nativeDeviceStatusRoute.route;
+	}
+	if (target === "/device/v1/scheduling") {
 		if (request.method !== "GET") return refuse("INVALID_REQUEST");
-		return "status";
+		return "scheduling";
 	}
 	if (target === "/device/v1/scheduling/outbox") {
 		if (request.method !== "GET") return refuse("INVALID_REQUEST");
@@ -168,6 +209,11 @@ function match(request: IncomingMessage): Route {
 		if (request.method !== "POST") return refuse("INVALID_REQUEST");
 		return "pairing-reveal";
 	}
+	const admin = matchAdminDeviceRoute(target);
+	if (admin !== undefined) {
+		if (request.method !== adminDeviceRouteMethod(admin)) return refuse("INVALID_REQUEST");
+		return admin;
+	}
 	return refuse("NOT_FOUND");
 }
 
@@ -183,8 +229,15 @@ function contentLength(captured: ReadonlyMap<string, string>, limit: number, rou
 		if (route === "pairing-claim" || route === "pairing-reveal") return refuse(bodyRefusal(route));
 		return refuse("INVALID_REQUEST");
 	}
-	if (text.length > 4 || Number(text) > limit) return refuse(bodyRefusal(route));
+	if (text.length > String(limit).length || Number(text) > limit) return refuse(bodyRefusal(route));
 	return Number(text);
+}
+
+/** Clears a refused request's unread body, which Node still delivers. */
+function discard(request: IncomingMessage): void {
+	request.on("data", (chunk: unknown) => {
+		if (Buffer.isBuffer(chunk)) chunk.fill(0);
+	});
 }
 
 function receive(
@@ -194,6 +247,7 @@ function receive(
 	tooLarge: RefusalCode,
 ): Promise<Uint8Array> {
 	return new Promise((resolve, reject) => {
+		const { socket } = request;
 		const chunks: Buffer[] = [];
 		let total = 0;
 		let settled = false;
@@ -203,6 +257,8 @@ function receive(
 			request.off("aborted", aborted);
 			request.off("error", error);
 			request.off("close", close);
+			socket.off("close", close);
+			for (const chunk of chunks) chunk.fill(0);
 		};
 		const fail = (reason: unknown): void => {
 			if (settled) return;
@@ -217,11 +273,8 @@ function receive(
 				return;
 			}
 			total += chunk.byteLength;
-			if (total > limit || total > expected) {
-				fail(new RouteRefusal(tooLarge));
-				return;
-			}
 			chunks.push(chunk);
+			if (total > limit || total > expected) fail(new RouteRefusal(tooLarge));
 		};
 		const end = (): void => {
 			if (settled) return;
@@ -230,8 +283,9 @@ function receive(
 				return;
 			}
 			settled = true;
+			const body = Buffer.concat(chunks, total);
 			cleanup();
-			resolve(Buffer.concat(chunks, total));
+			resolve(body);
 		};
 		const aborted = (): void => fail(new RouteRefusal("INVALID_REQUEST"));
 		const error = (): void => fail(new RouteRefusal("INVALID_REQUEST"));
@@ -241,7 +295,17 @@ function receive(
 		request.once("aborted", aborted);
 		request.once("error", error);
 		request.once("close", close);
+		// Once a response has finished, Node no longer tells its request that the socket closed.
+		socket.once("close", close);
 	});
+}
+
+/** Parses the bytes in place: checkRouteRequestBytes would leave a copy that nothing can clear. */
+function parseBody(route: Route, bytes: Uint8Array): unknown {
+	try {
+		if (checkRouteLength(route, "request", bytes.byteLength)) return parseStrict(bytes);
+	} catch {}
+	return refuse("INVALID_REQUEST");
 }
 
 function errorBody(code: string): { readonly status: number; readonly body: Buffer } {
@@ -258,12 +322,13 @@ function errorBody(code: string): { readonly status: number; readonly body: Buff
 function failureCode(error: unknown): string {
 	try {
 		if (types.isProxy(error)) return "UNAVAILABLE";
-		if (error instanceof RouteRefusal) return error.code;
+		if (error instanceof RouteRefusal || error instanceof NativeHttpRequestError) return error.code;
 		if (error instanceof DevicePairingRefusal) {
 			const code: unknown = Object.getOwnPropertyDescriptor(error, "code")?.value;
 			const parsed = PairingRefusal.safeParse({ code });
 			if (parsed.success) return parsed.data.code;
 		}
+		if (error instanceof ChallengeError) return error.wire;
 		return deviceApiError(error);
 	} catch {
 		return "UNAVAILABLE";
@@ -275,6 +340,9 @@ export function attachNativeDeviceHttp(
 	socket: TLSSocket,
 	dispatch: (request: NativeDeviceRequest) => Promise<NativeDeviceRouteResult>,
 	nativeEvents?: (request: IncomingMessage, socket: TLSSocket, head: Buffer) => void,
+	refusal?: (method: string | undefined, target: string | undefined) => string | undefined,
+	nativeHttp?: NativeHttpDispatch,
+	names: (host: string | undefined) => boolean = (host) => host === `127.0.0.1:${socket.localPort}`,
 ): void {
 	if (!(socket instanceof TLSSocket)) return;
 	if (
@@ -421,6 +489,8 @@ export function attachNativeDeviceHttp(
 	socket.on("error", destroy);
 	server.on("error", destroy);
 	server.on("clientError", (error, stream) => {
+		// Node attaches the packet that failed to parse; it can hold the body before the error.
+		(error as { rawPacket?: Uint8Array }).rawPacket?.fill(0);
 		if (stream !== socket) return destroy();
 		failure(
 			(error as NodeJS.ErrnoException).code === "HPE_HEADER_OVERFLOW"
@@ -428,8 +498,12 @@ export function attachNativeDeviceHttp(
 				: "INVALID_REQUEST",
 		);
 	});
-	server.on("checkContinue", (_request, response) => failure("INVALID_REQUEST", response));
-	server.on("checkExpectation", (_request, response) => failure("INVALID_REQUEST", response));
+	const refuseExpectation = (request: IncomingMessage, response: ServerResponse): void => {
+		discard(request);
+		failure("INVALID_REQUEST", response);
+	};
+	server.on("checkContinue", refuseExpectation);
+	server.on("checkExpectation", refuseExpectation);
 	server.on("upgrade", (request, stream, head) => {
 		if (
 			stream !== socket ||
@@ -448,6 +522,13 @@ export function attachNativeDeviceHttp(
 		)
 			return destroy();
 		if (typeof nativeEvents !== "function") return failure("FORBIDDEN");
+		// As for every request, an unknown device can't tell which paths exist.
+		try {
+			const refused = refusal?.(request.method, request.url);
+			if (refused !== undefined) return failure(refused);
+		} catch (error) {
+			return failure(failureCode(error));
+		}
 		upgraded = true;
 		if (timer !== undefined) {
 			clearTimeout(timer);
@@ -467,14 +548,32 @@ export function attachNativeDeviceHttp(
 	server.on("request", (request, response) => {
 		response.once("error", destroy);
 		request.once("error", destroy);
-		if (upgraded || inFlight || responding || ending || closed || phase === "opener")
+		if (upgraded || inFlight || responding || ending || closed || phase === "opener") {
+			discard(request);
 			return destroy();
+		}
 		inFlight = true;
 		current = response;
-		arm(Math.min(performance.now() + REQUEST_MS, retainedUntil ?? Infinity));
+		const deadline = Math.min(performance.now() + REQUEST_MS, retainedUntil ?? Infinity);
+		arm(deadline);
+		let held: Uint8Array | undefined;
 		const handle = async (): Promise<void> => {
-			const captured = headers(request, port);
+			const captured = headers(request, names);
 			const target = request.url;
+			const refused = refusal?.(request.method, target);
+			if (refused !== undefined) {
+				discard(request);
+				return failure(refused, response);
+			}
+			if (nativeHttp !== undefined && phase === "initial" && isNativeHttpPath(target)) {
+				const operation = await readNativeHttpOperation(request);
+				if (closed || ending || socket.destroyed) return;
+				return nativeHttp(
+					operation,
+					(result) => send(response, result.status, nativeHttpResponseBytes(operation, result)),
+					deadline,
+				);
+			}
 			const route = match(request);
 			if (phase === "reveal" && route !== "pairing-reveal") return refuse("FORBIDDEN");
 			if (phase === "initial" && route === "pairing-reveal") return refuse("PAIR_WINDOW_CLOSED");
@@ -483,12 +582,33 @@ export function attachNativeDeviceHttp(
 				if (connection !== undefined && connection !== "keep-alive")
 					return refuse("INVALID_REQUEST");
 			}
+			if (isAdminDeviceRoute(route)) {
+				const limit = adminDeviceRequestBytes(route);
+				if (limit === 0 && captured.has("content-length")) return refuse("INVALID_REQUEST");
+				const bytes = await receive(
+					request,
+					limit === 0 ? 0 : contentLength(captured, limit, route),
+					limit,
+					bodyRefusal(route),
+				);
+				const asked =
+					readAdminDeviceRequest(route, target ?? "", bytes) ?? refuse("INVALID_REQUEST");
+				if (closed || ending || socket.destroyed) return;
+				const result = await dispatch(asked);
+				if (closed || ending || socket.destroyed) return;
+				return send(response, 200, encodeAdminDeviceResult(asked, result) ?? refuse("UNAVAILABLE"));
+			}
 			let parsed: NativeDeviceRequest;
-			if (route === "status" || route === "send-review" || route === "scheduling-outbox") {
+			if (
+				route === "status" ||
+				route === "send-review" ||
+				route === "scheduling" ||
+				route === "scheduling-outbox"
+			) {
 				if (captured.has("content-length")) return refuse("INVALID_REQUEST");
 				const bytes = await receive(request, 0, 0, "TOO_LARGE");
 				const absent =
-					route === "scheduling-outbox"
+					route === "scheduling" || route === "scheduling-outbox"
 						? checkHubRuntimeRequestBytes(route, undefined)
 						: checkRouteRequestBytes(route, undefined);
 				if (bytes.byteLength !== 0 || !absent) return refuse("INVALID_REQUEST");
@@ -509,28 +629,21 @@ export function attachNativeDeviceHttp(
 					limit,
 					bodyRefusal(route),
 				);
+				held = bytes;
 				if (route === "sync-pause") {
-					if (!checkRouteRequestBytes(route, bytes)) return refuse("INVALID_REQUEST");
-					const body = SyncPause.safeParse(parseStrict(bytes));
+					const body = SyncPause.safeParse(parseBody(route, bytes));
 					if (!body.success) return refuse("INVALID_REQUEST");
 					parsed = Object.freeze({ route, body: Object.freeze(body.data) });
 				} else if (route === "bootstrap") {
-					if (!checkRouteRequestBytes(route, bytes)) return refuse("INVALID_REQUEST");
-					const body = BootstrapRequest.safeParse(parseStrict(bytes));
+					const body = BootstrapRequest.safeParse(parseBody(route, bytes));
 					if (!body.success) return refuse("INVALID_REQUEST");
 					parsed = Object.freeze({ route, body: Object.freeze(body.data) });
 				} else if (route === "pairing-window") {
-					if (!checkRouteRequestBytes(route, bytes)) return refuse("INVALID_REQUEST");
-					const body = PairingWindowRequest.safeParse(parseStrict(bytes));
+					const body = PairingWindowRequest.safeParse(parseBody(route, bytes));
 					if (!body.success) return refuse("INVALID_REQUEST");
 					parsed = Object.freeze({ route, body: Object.freeze(body.data) });
 				} else {
-					try {
-						if (route === "pairing-claim") readPairingClaim(bytes);
-						else readPairingReveal(bytes);
-					} catch {
-						return refuse(bodyRefusal(route));
-					}
+					// The window reads these bytes itself, so that it can count a malformed claim.
 					parsed = Object.freeze({ route, body: bytes });
 				}
 			}
@@ -548,15 +661,17 @@ export function attachNativeDeviceHttp(
 					? DeviceStatus.safeParse(result)
 					: route === "sync-pause"
 						? SyncPause.safeParse(result)
-						: route === "scheduling-outbox"
-							? ScheduledSummary.safeParse(result)
-							: route === "send-review"
-								? SendReview.safeParse(result)
-								: route === "bootstrap"
-									? BootstrapStatus.safeParse(result)
-									: route === "pairing-window"
-										? PairingWindow.safeParse(result)
-										: PairingResult.safeParse(result);
+						: route === "scheduling"
+							? SchedulingStatus.safeParse(result)
+							: route === "scheduling-outbox"
+								? ScheduledSummary.safeParse(result)
+								: route === "send-review"
+									? SendReview.safeParse(result)
+									: route === "bootstrap"
+										? BootstrapStatus.safeParse(result)
+										: route === "pairing-window"
+											? PairingWindow.safeParse(result)
+											: PairingResult.safeParse(result);
 			if (!checked.success) return refuse("UNAVAILABLE");
 			if (
 				parsed.route === "send-review" &&
@@ -567,12 +682,12 @@ export function attachNativeDeviceHttp(
 			if (
 				(route === "send-review" &&
 					!checkRouteLength(route, "response", Buffer.byteLength(encoded))) ||
-				(route === "scheduling-outbox" &&
+				((route === "scheduling" || route === "scheduling-outbox") &&
 					!checkHubRuntimeRouteLength(route, "response", Buffer.byteLength(encoded)))
 			)
 				return refuse("UNAVAILABLE");
 			const body = Buffer.from(encoded, "utf8");
-			if (route === "scheduling-outbox") {
+			if (route === "scheduling" || route === "scheduling-outbox") {
 				if (!checkHubRuntimeResponseBytes(route, body)) return refuse("UNAVAILABLE");
 			} else if (
 				route === "status" ||
@@ -599,7 +714,12 @@ export function attachNativeDeviceHttp(
 			}
 			send(response, 200, body);
 		};
-		void handle().catch((error: unknown) => failure(failureCode(error), response));
+		void handle()
+			.finally(() => held?.fill(0))
+			.catch((error: unknown) => {
+				discard(request);
+				failure(failureCode(error), response);
+			});
 	});
 	arm(born + REQUEST_MS);
 	// Only the original accepted TLS connection is composed; there is no listen or bind call.

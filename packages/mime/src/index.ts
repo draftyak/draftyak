@@ -69,6 +69,7 @@ export function textSha256(text: string): string {
 	if (typeof text !== "string") throw new MimeError("BAD_INPUT");
 	if (text.length > MAX_BYTES || Buffer.byteLength(text) > MAX_BYTES)
 		throw new MimeError("TOO_LARGE");
+	if (!text.isWellFormed()) throw new MimeError("BAD_INPUT");
 	return createHash("sha256")
 		.update(text.replace(/\r\n?/g, "\n").replace(/\n+$/, ""))
 		.digest("hex");
@@ -81,6 +82,7 @@ export function normalizeSubject(subject: string): string {
 		Buffer.byteLength(subject) > MAX_HEADER_INPUT_BYTES
 	)
 		throw new MimeError("TOO_LARGE");
+	if (!subject.isWellFormed()) throw new MimeError("HEADER_UNICODE");
 	return subject.replace(/\s+/g, " ").trim();
 }
 

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
+import { RESERVED_TESTS } from "../../../reserved-tests.ts";
 import { acquireBenchLock } from "../../../spikes/kit/lock.ts";
 import {
 	loadProfiles,
@@ -11,7 +12,13 @@ import {
 	type StepOutcome,
 } from "../lib/registry.ts";
 import type { Captured, RunOptions } from "../lib/spawn.ts";
-import { benchLockWait, checkPrerequisites, heavy, m1Profile } from "../profiles/m1.ts";
+import {
+	benchLockWait,
+	checkPrerequisites,
+	heavy,
+	heavyFilters,
+	m1Profile,
+} from "../profiles/m1.ts";
 import { crateManifests, findCargoDeny, step as rust } from "../steps/rust.ts";
 
 const here = path.resolve(import.meta.dirname, "..");
@@ -239,9 +246,12 @@ describe("verify:m1", () => {
 		const plan = m1Profile({ path: lock, timeoutMs: 300, pollMs: 50 }).select(steps);
 		const names = plan.map((step) => step.name);
 		const beforeRust = names.indexOf("rust") - 1;
-		expect([names[beforeRust], names[names.indexOf("test:heavy") - 1]]).toEqual([
+		// The reserved step stands between the second wait and the heavy tests.
+		const beforeHeavy = names.indexOf("test:heavy") - 2;
+		expect([names[beforeRust], ...names.slice(beforeHeavy, beforeHeavy + 2)]).toEqual([
 			"bench-lock",
 			"bench-lock",
+			"reserved",
 		]);
 		const start = await quietly(() => runAll(plan.slice(0, 2), ctx));
 		expect(start.result).toEqual([{ status: "passed" }, { status: "passed" }]);
@@ -274,14 +284,38 @@ describe("verify:m1", () => {
 		expect(await heavy.run(record(withPackages))).toEqual({ status: "passed" });
 		expect(await heavy.run(record(fakeRoot()))).toEqual({ status: "passed" });
 		const tail = ["--concurrency=1", "--continue=dependencies-successful"];
-		const options = { env: { DRAFTYAK_STRICT_SKIPS: "1" } };
-		expect(turbo).toEqual([
+		// Without DRAFTYAK_RESERVED_TESTS: verify's reserved step runs those suites.
+		const options = { env: { DRAFTYAK_STRICT_SKIPS: "1", [RESERVED_TESTS]: undefined } };
+		expect(turbo).toStrictEqual([
 			{
 				args: ["run", "test:heavy", "--filter=./packages/*", "--filter=./tools/verify", ...tail],
 				options,
 			},
 			{ args: ["run", "test:heavy", "--filter=./tools/verify", ...tail], options },
 		]);
+	});
+
+	// verify sets ctx.heavyFilters from the profile, for the heavy step and the reserved step.
+	it("shares its heavy selection with the reserved step, which is incomplete without the flag", async () => {
+		const root = fakeRoot({ "packages/protocol/package.json": "{}" });
+		expect(m1Profile().heavyFilters).toBe(heavyFilters);
+		expect(heavyFilters(root)).toEqual(["./packages/*", "./tools/verify"]);
+		const runs: (readonly string[])[] = [];
+		const ctx: StepContext = {
+			...context(root, {}).ctx,
+			heavyFilters: ["./tools/verify"],
+			turbo: async (args) => {
+				runs.push(args);
+				return 0;
+			},
+		};
+		expect(await heavy.run(ctx)).toEqual({ status: "passed" });
+		expect(runs.map((args) => args.filter((arg) => arg.startsWith("--filter=")))).toEqual([
+			["--filter=./tools/verify"],
+		]);
+		const steps = await loadSteps(path.join(here, "steps"));
+		const reserved = steps.find((step) => step.name === "reserved");
+		expect(await reserved?.run(ctx)).toMatchObject({ status: "incomplete" });
 	});
 });
 

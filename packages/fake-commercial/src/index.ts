@@ -124,9 +124,12 @@ function shared(): Observation[] {
 	return global[key] as Observation[];
 }
 
-/** What the modules recorded since the last reset, in order. */
+/**
+ * What the modules recorded since the last reset, in order. The entries are frozen copies, but each
+ * `value` is the recorded object itself, so a suite can check what the hub handed over.
+ */
 export function observations(): readonly Observation[] {
-	return [...shared()];
+	return shared().map((observation) => Object.freeze({ ...observation }));
 }
 
 export function resetObservations(): void {

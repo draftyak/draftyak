@@ -4,18 +4,12 @@ use std::{
     path::Path,
 };
 
-use draftyak_protocol::jcs;
-use jiff::{SignedDuration, Timestamp};
-use serde::Deserialize;
-use serde_json::{Value, json};
-
 const MANIFEST: &str = include_str!("../Cargo.toml");
 const PROTOCOL_MANIFEST: &str = include_str!("../../draftyak-protocol/Cargo.toml");
 const DESKTOP_MANIFEST: &str = include_str!("../../draftyak-desktop-pairing/Cargo.toml");
 const WORKSPACE: &str = include_str!("../../Cargo.toml");
 const LOCK: &str = include_str!("../../Cargo.lock");
 const POLICY: &str = include_str!("../../deny.toml");
-const SCOPE: &str = include_str!("fixtures/native-store-scope.json");
 const LIB: &str = include_str!("../src/lib.rs");
 const STORE: &str = include_str!("../src/key_store/mod.rs");
 const CLIPPY: &str = include_str!("../clippy.toml");
@@ -37,7 +31,7 @@ const P256: &str =
     "p256 = { version = \"=0.14.0\", default-features = false, features = [\"ecdsa\", \"pkcs8\"] }";
 const P256_IMPORT: &str = "use p256::{ecdsa::SigningKey, pkcs8::DecodePrivateKey};";
 const UNIX_TARGET: &str = "[target.'cfg(all(unix, not(any(target_os = \"macos\", target_os = \"ios\", target_os = \"android\"))))'.dependencies]";
-const UNIX_STORE: &str = "zbus-secret-service-keyring-store = { version = \"=1.0.1\", optional = true, features = [\"crypto-rust\"] }";
+const UNIX_STORE: &str = "zbus-secret-service-keyring-store = { version = \"=2.0.0\", optional = true, features = [\"crypto-rust\"] }";
 const NATIVE_STORE_FEATURE: &str = "native-store = [\"dep:keyring-core\", \"dep:windows-native-keyring-store\", \"dep:apple-native-keyring-store\", \"dep:zbus-secret-service-keyring-store\"]";
 const FEATURES: [&str; 3] = ["default = []", NATIVE_STORE_FEATURE, "mock-store = []"];
 const MACOS_TARGET: &str = "[target.'cfg(target_os = \"macos\")'.dependencies]";
@@ -97,17 +91,87 @@ const SIGNING_CALLS: [&str; 9] = [
     "multipart_sign",
     "as_nonzero_scalar",
 ];
+// A saved key is looked up by the service and account it was saved under. On Linux a `target`
+// modifier would become part of that lookup and hide every key saved without it.
+const PLATFORM_OPEN: &str = r#"
+pub(super) fn open(service: &str, account: &str) -> Result<Arc<dyn RecordStore>, StoreError> {
+    let modifiers = if cfg!(target_os = "windows") {
+        HashMap::from([("persistence", "Local")])
+    } else {
+        HashMap::new()
+    };
+    let entry = store()?
+        .build(service, account, Some(&modifiers))
+"#;
 const REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-index";
-// The approved allowance: these rows at most, ending no later than TERM_END. Only the owner
-// renews it, and it goes when the Linux store no longer needs zbus 5.
-const APPROVED_ADVISORIES: [(&str, &str); 3] = [
-    ("RUSTSEC-2026-0370", "zvariant 5.15.1"),
-    ("RUSTSEC-2026-0371", "zbus_names 4.3.5"),
-    ("RUSTSEC-2026-0372", "zvariant_derive 5.15.1"),
+const UNIX_STORE_CRATE: &str = "zbus-secret-service-keyring-store";
+// The Secret Service and D-Bus crates behind the Unix store, each with every crate that may depend
+// on it. A new route to one of them adds a dependent to a row here or to draftyak-transport.
+const STORE_GRAPH: [(&str, &str, &[&str]); 8] = [
+    (
+        "secret-service",
+        "6.0.0",
+        &["zbus-secret-service-keyring-store"],
+    ),
+    (
+        "zbus",
+        "6.7.0",
+        &["secret-service", "zbus-secret-service-keyring-store"],
+    ),
+    (
+        "zbus-secret-service-keyring-store",
+        "2.0.0",
+        &["draftyak-transport"],
+    ),
+    ("zbus_macros", "6.7.0", &["zbus"]),
+    ("zbus_utils", "6.2.0", &["zbus", "zbus_macros"]),
+    ("zcheapstr", "1.4.0", &["zbus"]),
+    ("zocket", "0.2.1", &["zbus", "zruntime"]),
+    ("zruntime", "0.2.5", &["secret-service", "zbus"]),
 ];
-const APPROVED_SKIP: (&str, &str) = ("syn", "2.0.119");
-const TERM_END: &str = "2027-01-31T23:59:59Z";
-const REVIEW_INTERVAL: SignedDuration = SignedDuration::from_hours(7 * 24);
+// The other crates that only the Unix store brings into the lock, for any target. A new one is
+// refused until it is listed here.
+const STORE_ONLY: [&str; 33] = [
+    "aes",
+    "async-trait",
+    "block-padding",
+    "bumpalo",
+    "cbc",
+    "cipher",
+    "endi",
+    "errno",
+    "fastrand",
+    "futures-io",
+    "hex",
+    "inout",
+    "js-sys",
+    "linux-raw-sys",
+    "memoffset",
+    "num",
+    "num-complex",
+    "num-iter",
+    "num-rational",
+    "ordered-stream",
+    "rustix",
+    "rustversion",
+    "serde_repr",
+    "tempfile",
+    "tracing",
+    "tracing-core",
+    "uds_windows",
+    "uuid",
+    "wasm-bindgen",
+    "wasm-bindgen-macro",
+    "wasm-bindgen-macro-support",
+    "wasm-bindgen-shared",
+    "winnow",
+];
+const ADVISORIES: [&str; 4] = [
+    "unmaintained = \"all\"",
+    "unsound = \"all\"",
+    "yanked = \"deny\"",
+    "ignore = []",
+];
 const SOURCES: [&str; 4] = [
     "unknown-registry = \"deny\"",
     "unknown-git = \"deny\"",
@@ -123,29 +187,18 @@ const DEFAULT_STORE: &str = "a source uses the process-wide default credential s
 const P256_USE: &str =
     "p256 is imported once, in key_store/mod.rs, as SigningKey and DecodePrivateKey";
 const SIGNING_CALL: &str = "a source signs directly instead of through the protocol crate";
+const RECORD_LOOKUP: &str =
+    "key_store/platform.rs must look a key up by its service and account alone";
 const OUTSIDE_SRC: &str = "a module path or include leaves src/";
 
-const UNREADABLE: &str = "the scope fixture is unreadable or has a missing or unknown field";
 const UNRESOLVED: &str = "Cargo.lock is unreadable or has an unresolvable dependency";
-const BAD_TIME: &str = "expiresAt and reviewedAt must be UTC timestamps in seconds";
-const PAST_TERM: &str = "expiresAt is later than the approved term";
-const EXPIRED: &str = "the allowance has expired";
-const FUTURE_REVIEW: &str = "reviewedAt is in the future";
-const STALE_REVIEW: &str = "the weekly review is stale";
-const NO_REVIEWER: &str = "reviewer is missing";
-const HEADER: &str = "unknown scope version or source";
-const UNAPPROVED: &str = "only the approved advisory rows and syn skip may be recorded";
 const MEMBERS_CHANGED: &str = "the workspace members changed";
-const LEFT_LOCK: &str = "an advisory crate left the lock but its row remains";
-const VERSION_OR_SOURCE: &str = "an advisory crate's version or source changed";
-const ROUTE_ORDER: &str = "recorded routes and parents must be sorted, unique and non-empty";
-const ROUTES: &str = "a route to an advisory crate changed";
-const SYN_VERSIONS: &str = "the duplicate's locked versions changed";
-const SYN_PARENTS: &str = "a dependent of a duplicate version changed";
+const LEFT_LOCK: &str = "a store crate left the lock but its row remains";
+const UNRECORDED: &str = "the Unix store brings in a new crate; check it, then list it";
+const VERSION_OR_SOURCE: &str = "a store crate's version or source changed";
+const ROUTES: &str = "a route to a store crate changed";
 const GRAPH: &str = "deny.toml must audit all features on every target";
-const ADVISORY_POLICY: &str =
-    "deny.toml advisories must stay strict with exactly the recorded reasoned ignores";
-const SKIP: &str = "deny.toml must skip exactly the recorded duplicate version";
+const ADVISORY_POLICY: &str = "deny.toml advisories must stay strict, without any exception";
 const SOURCES_CHANGED: &str = "deny.toml sources changed";
 const STORE_SCOPE: &str = "a store row or feature left its approved section";
 
@@ -312,6 +365,10 @@ fn source_problems(files: &[(String, String)]) -> Vec<&'static str> {
         require(
             !SIGNING_CALLS.iter().any(|call| text.contains(call)),
             SIGNING_CALL,
+        );
+        require(
+            name != "key_store/platform.rs" || text.contains(&compact(PLATFORM_OPEN)),
+            RECORD_LOOKUP,
         );
         require(!leaves_src(&text), OUTSIDE_SRC);
     }
@@ -481,6 +538,18 @@ fn source_rules_refuse_mock_paths_lint_escapes_default_stores_and_new_signing() 
         ),
         (
             platform,
+            "HashMap::new()",
+            "HashMap::from([(\"target\", \"DYTEST\")])",
+            &[RECORD_LOOKUP],
+        ),
+        (
+            platform,
+            ".build(service, account,",
+            ".build(service, &account.to_uppercase(),",
+            &[RECORD_LOOKUP],
+        ),
+        (
+            platform,
             "#[path = \"platform_controls.rs\"]",
             "#[path = \"../../tests/support/controls.rs\"]",
             &[OUTSIDE_SRC],
@@ -523,7 +592,7 @@ fn stores_have_only_the_approved_exact_target_rows_and_features() {
         ),
         MANIFEST.replace(
             "mock-store = []",
-            "mock-store = []\nextra = [\"zbus-secret-service-keyring-store/rt-tokio-crypto-rust\"]",
+            "mock-store = []\nextra = [\"zbus-secret-service-keyring-store/rt-tokio\"]",
         ),
         MANIFEST.replace("mock-store = []", "mock-store = []\nquiet = []"),
         MANIFEST.replace("default = []", "default = [\"native-store\"]"),
@@ -657,39 +726,6 @@ fn workspace_mock_inventory_refuses_unknown_missing_and_repeated_members() {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Scope {
-    version: u8,
-    source: String,
-    expires_at: String,
-    reviewed_at: String,
-    reviewer: String,
-    advisories: Vec<Advisory>,
-    duplicate: Duplicate,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Advisory {
-    id: String,
-    #[serde(rename = "crate")]
-    package: String,
-    routes: Vec<String>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Duplicate {
-    #[serde(rename = "crate")]
-    package: String,
-    skip: String,
-    parents: BTreeMap<String, Parents>,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Parents {
-    active: Vec<String>,
-    lock_only: Vec<String>,
-}
 struct Package<'a> {
     name: &'a str,
     version: &'a str,
@@ -753,58 +789,15 @@ fn lock_graph<'a>(packages: &[Package<'a>]) -> Option<Graph<'a>> {
     }
     Some(graph)
 }
-fn label((name, version): Node<'_>) -> String {
-    format!("{name} {version}")
-}
-fn routes<'a>(graph: &Graph<'a>, roots: &[Node<'a>], target: Node<'a>) -> Vec<String> {
-    let mut reaching = BTreeSet::from([target]);
-    loop {
-        let more: Vec<_> = graph
-            .iter()
-            .filter(|(node, edges)| {
-                !reaching.contains(*node) && edges.iter().any(|edge| reaching.contains(edge))
-            })
-            .map(|(node, _)| *node)
-            .collect();
-        if more.is_empty() {
-            break;
-        }
-        reaching.extend(more);
-    }
-    fn walk<'a>(
-        graph: &Graph<'a>,
-        reaching: &BTreeSet<Node<'a>>,
-        target: Node<'a>,
-        trail: &mut Vec<Node<'a>>,
-        found: &mut BTreeSet<String>,
-    ) {
-        let node = trail[trail.len() - 1];
-        if node == target {
-            found.insert(
-                trail
-                    .iter()
-                    .map(|node| label(*node))
-                    .collect::<Vec<_>>()
-                    .join(" > "),
-            );
-            return;
-        }
-        for next in &graph[&node] {
-            if reaching.contains(next) && !trail.contains(next) {
-                trail.push(*next);
-                walk(graph, reaching, target, trail, found);
-                trail.pop();
-            }
+fn needed_without<'a>(graph: &Graph<'a>, roots: &[Node<'a>], left_out: &str) -> BTreeSet<Node<'a>> {
+    let mut needed = BTreeSet::new();
+    let mut open = roots.to_vec();
+    while let Some(node) = open.pop() {
+        if node.0 != left_out && needed.insert(node) {
+            open.extend(&graph[&node]);
         }
     }
-    let mut found = BTreeSet::new();
-    for root in roots.iter().filter(|root| reaching.contains(*root)) {
-        walk(graph, &reaching, target, &mut vec![*root], &mut found);
-    }
-    found.into_iter().collect()
-}
-fn sorted_unique(values: &[String]) -> bool {
-    !values.is_empty() && values.windows(2).all(|pair| pair[0] < pair[1])
+    needed
 }
 fn section<'a>(policy: &'a str, header: &str) -> Option<Vec<&'a str>> {
     let lines: Vec<_> = policy.lines().map(str::trim).collect();
@@ -822,72 +815,10 @@ fn section<'a>(policy: &'a str, header: &str) -> Option<Vec<&'a str>> {
             .collect(),
     )
 }
-fn bans_array<'a>(policy: &'a str, key: &str) -> Option<Vec<&'a str>> {
-    let lines = section(policy, "[bans]")?;
-    let open = format!("{key} = [");
-    let mut starts = (0..lines.len()).filter(|index| lines[*index] == open);
-    let start = starts.next()?;
-    if starts.next().is_some() {
-        return None;
-    }
-    let rows = &lines[start + 1..];
-    Some(rows[..rows.iter().position(|line| *line == "]")?].to_vec())
-}
-fn skip_row(row: &str) -> Option<(&str, &str)> {
-    let (name, rest) = row
-        .strip_prefix("{ name = \"")?
-        .split_once("\", version = \"=")?;
-    let (version, reason) = rest.split_once("\", reason = \"")?;
-    let reason = reason.strip_suffix("\" },")?;
-    (reason.len() > 20
-        && ![name, version, reason]
-            .iter()
-            .any(|part| part.contains('"')))
-    .then_some((name, version))
-}
-fn advisory_policy(policy: &str, ids: &[&str]) -> bool {
-    let Some(lines) = section(policy, "[advisories]") else {
-        return false;
-    };
-    let Some((head, rows)) = lines.split_first_chunk::<4>() else {
-        return false;
-    };
-    *head
-        == [
-            "unmaintained = \"all\"",
-            "unsound = \"all\"",
-            "yanked = \"deny\"",
-            "ignore = [",
-        ]
-        && rows.len() == ids.len() + 1
-        && rows.last() == Some(&"]")
-        && ids.iter().zip(rows).all(|(id, row)| {
-            row.strip_prefix(&format!("{{ id = \"{id}\", reason = \""))
-                .and_then(|rest| rest.strip_suffix("\" },"))
-                .is_some_and(|reason| reason.len() > 20 && !reason.contains('"'))
-        })
-}
-fn timestamp(text: &str) -> Option<Timestamp> {
-    (text.len() == 20 && text.ends_with('Z'))
-        .then(|| text.parse().ok())
-        .flatten()
-}
 
-/// Binds the advisory and duplicate allowance to the locked graph it was reviewed against.
-/// Every problem is fixed text; an empty list means the recorded scope is current.
-fn scope_problems(
-    lock: &str,
-    policy: &str,
-    manifest: &str,
-    scope: &str,
-    now: Timestamp,
-) -> Vec<&'static str> {
-    let Some(scope) = jcs::parse_strict(scope.as_bytes())
-        .ok()
-        .and_then(|value| serde_json::from_value::<Scope>(value).ok())
-    else {
-        return vec![UNREADABLE];
-    };
+/// Checks the crates behind the Unix store, the audit policy and the store rows of the manifest.
+/// Every problem is fixed text; an empty list means all of them match the records above.
+fn scope_problems(lock: &str, policy: &str, manifest: &str) -> Vec<&'static str> {
     let Some(packages) = lock_packages(lock) else {
         return vec![UNRESOLVED];
     };
@@ -900,46 +831,6 @@ fn scope_problems(
             problems.push(problem);
         }
     };
-    require(scope.version == 1 && scope.source == REGISTRY, HEADER);
-    match (
-        timestamp(&scope.expires_at),
-        timestamp(&scope.reviewed_at),
-        timestamp(TERM_END),
-    ) {
-        (Some(expires), Some(reviewed), Some(term)) => {
-            require(expires <= term, PAST_TERM);
-            require(now < expires, EXPIRED);
-            require(reviewed <= now, FUTURE_REVIEW);
-            require(
-                reviewed
-                    .checked_add(REVIEW_INTERVAL)
-                    .is_ok_and(|due| now <= due),
-                STALE_REVIEW,
-            );
-        }
-        _ => require(false, BAD_TIME),
-    }
-    let reviewer = scope.reviewer.trim();
-    require(
-        !reviewer.is_empty() && reviewer.len() <= 80 && reviewer.is_ascii(),
-        NO_REVIEWER,
-    );
-    let recorded: Vec<_> = scope
-        .advisories
-        .iter()
-        .map(|advisory| (advisory.id.as_str(), advisory.package.as_str()))
-        .collect();
-    let mut approved = APPROVED_ADVISORIES.iter();
-    require(
-        recorded
-            .iter()
-            .all(|row| approved.any(|allowed| allowed == row))
-            && (
-                scope.duplicate.package.as_str(),
-                scope.duplicate.skip.as_str(),
-            ) == APPROVED_SKIP,
-        UNAPPROVED,
-    );
     let roots: Vec<Node> = packages
         .iter()
         .filter(|package| package.source.is_none())
@@ -953,12 +844,15 @@ fn scope_problems(
         ]),
         MEMBERS_CHANGED,
     );
-    for advisory in &scope.advisories {
-        require(sorted_unique(&advisory.routes), ROUTE_ORDER);
-        let Some((name, version)) = advisory.package.split_once(' ') else {
-            require(false, VERSION_OR_SOURCE);
-            continue;
-        };
+    let dependents = |name: &str| -> Vec<&str> {
+        graph
+            .iter()
+            .filter(|(_, edges)| edges.iter().any(|(edge, _)| *edge == name))
+            .map(|((dependent, _), _)| *dependent)
+            .collect()
+    };
+    require(dependents("draftyak-transport").is_empty(), ROUTES);
+    for (name, version, recorded) in STORE_GRAPH {
         let locked: Vec<_> = packages.iter().filter(|p| p.name == name).collect();
         let [package] = locked[..] else {
             require(
@@ -972,68 +866,33 @@ fn scope_problems(
             continue;
         };
         require(
-            package.version == version && package.source == Some(scope.source.as_str()),
+            package.version == version && package.source == Some(REGISTRY),
             VERSION_OR_SOURCE,
         );
-        require(
-            routes(&graph, &roots, (package.name, package.version)) == advisory.routes,
-            ROUTES,
-        );
+        require(dependents(name) == recorded, ROUTES);
     }
-    let duplicate = &scope.duplicate;
-    let versions: Vec<_> = packages
-        .iter()
-        .filter(|p| p.name == duplicate.package)
-        .map(|p| p.version)
-        .collect();
+    let elsewhere = needed_without(&graph, &roots, UNIX_STORE_CRATE);
     require(
-        duplicate
-            .parents
-            .keys()
-            .map(String::as_str)
-            .eq(versions.iter().copied())
-            && duplicate.parents.contains_key(&duplicate.skip),
-        SYN_VERSIONS,
+        graph.keys().all(|node| {
+            elsewhere.contains(node)
+                || STORE_GRAPH.iter().any(|(name, ..)| *name == node.0)
+                || STORE_ONLY.contains(&node.0)
+        }),
+        UNRECORDED,
     );
-    for (version, parents) in &duplicate.parents {
-        let active: BTreeSet<_> = parents.active.iter().map(String::as_str).collect();
-        let lock_only: BTreeSet<_> = parents.lock_only.iter().map(String::as_str).collect();
-        require(
-            sorted_unique(&parents.active)
-                && (parents.lock_only.is_empty() || sorted_unique(&parents.lock_only))
-                && active.is_disjoint(&lock_only),
-            ROUTE_ORDER,
-        );
-        let target = (duplicate.package.as_str(), version.as_str());
-        let locked: BTreeSet<_> = graph
+    require(
+        STORE_ONLY
             .iter()
-            .filter(|(_, edges)| edges.contains(&target))
-            .map(|(node, _)| label(*node))
-            .collect();
-        require(
-            locked
-                .iter()
-                .map(String::as_str)
-                .eq(active.union(&lock_only).copied()),
-            SYN_PARENTS,
-        );
-    }
+            .all(|name| packages.iter().any(|package| package.name == *name)),
+        LEFT_LOCK,
+    );
     require(
         section(policy, "[graph]") == Some(vec!["all-features = true"]),
         GRAPH,
     );
-    let ids: Vec<_> = recorded.iter().map(|(id, _)| *id).collect();
-    require(advisory_policy(policy, &ids), ADVISORY_POLICY);
-    let skips = bans_array(policy, "skip")
-        .and_then(|rows| rows.into_iter().map(skip_row).collect::<Option<Vec<_>>>())
-        .unwrap_or_default();
     require(
-        skips
-            .iter()
-            .filter(|(name, _)| *name == duplicate.package)
-            .map(|(_, version)| *version)
-            .eq([duplicate.skip.as_str()]),
-        SKIP,
+        section(policy, "[advisories]") == Some(ADVISORIES.to_vec()),
+        ADVISORY_POLICY,
     );
     require(
         section(policy, "[sources]") == Some(SOURCES.to_vec()),
@@ -1043,16 +902,6 @@ fn scope_problems(
     problems
 }
 
-const NOW: &str = "2026-11-10T00:00:00Z";
-fn at(text: &str) -> Timestamp {
-    text.parse().unwrap()
-}
-fn fixture(edit: impl FnOnce(&mut Value)) -> String {
-    let mut value: Value = serde_json::from_str(SCOPE).unwrap();
-    value["reviewedAt"] = json!(NOW);
-    edit(&mut value);
-    serde_json::to_string(&value).unwrap()
-}
 fn edit_package(lock: &str, name: &str, edit: impl Fn(&str) -> String) -> String {
     let start = format!("name = \"{name}\"\n");
     lock.split("[[package]]\n")
@@ -1076,24 +925,21 @@ fn without_package(lock: &str, name: &str) -> String {
                 .split_inclusive('\n')
                 .filter(|line| line.trim_end() != edge)
                 .collect::<String>()
+                .replace("dependencies = [\n]\n", "")
         })
         .collect::<Vec<_>>()
         .join("[[package]]\n")
 }
 
 #[test]
-fn native_store_scope_matches_the_locked_graph_and_its_review_is_current() {
-    let problems = scope_problems(LOCK, POLICY, MANIFEST, SCOPE, Timestamp::now());
-    assert!(
-        problems.is_empty(),
-        "native-store advisory scope: {problems:?}"
-    );
+fn native_store_scope_matches_the_locked_graph_and_audit_policy() {
+    let problems = scope_problems(LOCK, POLICY, MANIFEST);
+    assert!(problems.is_empty(), "native-store scope: {problems:?}");
 }
 
 #[test]
 fn native_store_scope_keeps_the_workspace_roots_and_desktop_routes_closed() {
-    let scope = fixture(|_| {});
-    let check = |lock: &str| scope_problems(lock, POLICY, MANIFEST, &scope, at(NOW));
+    let check = |lock: &str| scope_problems(lock, POLICY, MANIFEST);
     assert!(check(LOCK).is_empty());
     let unknown = format!("{LOCK}\n[[package]]\nname = \"draftyak-future\"\nversion = \"0.0.0\"\n");
     assert_eq!(check(&unknown), [MEMBERS_CHANGED]);
@@ -1106,194 +952,82 @@ fn native_store_scope_keeps_the_workspace_roots_and_desktop_routes_closed() {
     assert_eq!(check(&native_route), [ROUTES]);
 }
 #[test]
-fn native_store_scope_fails_closed_at_the_term_and_without_a_current_review() {
-    let check = |scope: &str, now: &str| scope_problems(LOCK, POLICY, MANIFEST, scope, at(now));
-    let scope = fixture(|_| {});
-    assert!(check(&scope, NOW).is_empty());
-    assert!(check(&scope, "2026-11-17T00:00:00Z").is_empty());
-    assert_eq!(check(&scope, "2026-11-17T00:00:01Z"), [STALE_REVIEW]);
-    assert_eq!(check(&scope, "2026-11-09T23:59:59Z"), [FUTURE_REVIEW]);
-    let late = fixture(|scope| scope["reviewedAt"] = json!("2027-01-31T00:00:00Z"));
-    assert!(check(&late, "2027-01-31T23:59:58Z").is_empty());
-    assert_eq!(check(&late, TERM_END), [EXPIRED]);
-    let extended = fixture(|scope| scope["expiresAt"] = json!("2027-02-01T00:00:00Z"));
-    assert_eq!(check(&extended, NOW), [PAST_TERM]);
-    for invalid in [
-        "2026-11-10T00:00:00+00:00",
-        "2026-11-10T00:00:00.5Z",
-        "2026-11-10T00:00:00z",
-        "2026-11-10",
-    ] {
-        let scope = fixture(|scope| scope["reviewedAt"] = json!(invalid));
-        assert_eq!(check(&scope, NOW), [BAD_TIME]);
-    }
-    let unnamed = fixture(|scope| scope["reviewer"] = json!(" "));
-    assert_eq!(check(&unnamed, NOW), [NO_REVIEWER]);
-}
-#[test]
-fn native_store_scope_refuses_a_missing_unknown_or_repeated_fixture_field() {
-    let check = |scope: &str| scope_problems(LOCK, POLICY, MANIFEST, scope, at(NOW));
-    for field in [
-        "version",
-        "source",
-        "expiresAt",
-        "reviewedAt",
-        "reviewer",
-        "advisories",
-        "duplicate",
-    ] {
-        let scope = fixture(|scope| {
-            scope.as_object_mut().unwrap().remove(field);
-        });
-        assert_eq!(check(&scope), [UNREADABLE]);
-    }
-    for scope in [
-        fixture(|scope| {
-            scope["advisories"][0]
-                .as_object_mut()
-                .unwrap()
-                .remove("routes");
-        }),
-        fixture(|scope| {
-            scope["duplicate"]["parents"]["3.0.9"]
-                .as_object_mut()
-                .unwrap()
-                .remove("lockOnly");
-        }),
-        fixture(|scope| scope["note"] = json!("DYTEST")),
-        fixture(|_| {}).replacen("\"version\":1", "\"version\":1,\"version\":1", 1),
-    ] {
-        assert_eq!(check(&scope), [UNREADABLE]);
-    }
-    let foreign =
-        fixture(|scope| scope["source"] = json!("registry+https://example.invalid/index"));
-    assert!(check(&foreign).contains(&HEADER));
-}
-#[test]
-fn native_store_scope_refuses_unapproved_or_changed_rows() {
-    let check = |scope: &str| scope_problems(LOCK, POLICY, MANIFEST, scope, at(NOW));
-    let route = "draftyak-protocol 0.0.0 > zbus 5.19.0 > zvariant 5.15.1";
-    let added_route = fixture(|scope| {
-        scope["advisories"][0]["routes"]
-            .as_array_mut()
-            .unwrap()
-            .insert(0, json!(route));
-    });
-    assert_eq!(check(&added_route), [ROUTES]);
-    let dropped_route = fixture(|scope| {
-        scope["advisories"][1]["routes"]
-            .as_array_mut()
-            .unwrap()
-            .pop();
-    });
-    assert_eq!(check(&dropped_route), [ROUTES]);
-    let unsorted = fixture(|scope| {
-        scope["advisories"][1]["routes"]
-            .as_array_mut()
-            .unwrap()
-            .reverse();
-    });
-    assert!(check(&unsorted).contains(&ROUTE_ORDER));
-    let added_row = fixture(|scope| {
-        scope["advisories"].as_array_mut().unwrap().push(json!({
-            "id": "RUSTSEC-2026-0001",
-            "crate": "zbus 5.19.0",
-            "routes": ["draftyak-transport 0.0.0 > zbus-secret-service-keyring-store 1.0.1 > zbus 5.19.0"],
-        }));
-    });
-    assert!(check(&added_row).contains(&UNAPPROVED));
-    let other_skip = fixture(|scope| scope["duplicate"]["skip"] = json!("3.0.9"));
-    assert!(check(&other_skip).contains(&UNAPPROVED));
-    let moved_parent = fixture(|scope| {
-        let parents = &mut scope["duplicate"]["parents"]["2.0.119"];
-        let parent = parents["lockOnly"].as_array_mut().unwrap().remove(0);
-        parents["active"].as_array_mut().unwrap().insert(0, parent);
-    });
-    assert!(
-        check(&moved_parent).is_empty(),
-        "the active split is audit data"
-    );
-    let doubled = fixture(|scope| {
-        let parents = &mut scope["duplicate"]["parents"]["2.0.119"];
-        let parent = parents["active"][0].clone();
-        parents["lockOnly"]
-            .as_array_mut()
-            .unwrap()
-            .insert(0, parent);
-    });
-    assert!(check(&doubled).contains(&ROUTE_ORDER));
-}
-#[test]
 fn native_store_scope_fails_when_the_affected_graph_changes() {
-    let scope = fixture(|_| {});
-    let check = |lock: &str| scope_problems(lock, POLICY, MANIFEST, &scope, at(NOW));
-    let removed = without_package(LOCK, "zbus_names");
-    assert!(check(&removed).contains(&LEFT_LOCK));
-    let bumped = edit_package(LOCK, "zvariant", |block| {
-        block.replacen("version = \"5.15.1\"", "version = \"5.15.2\"", 1)
+    let check = |lock: &str| scope_problems(lock, POLICY, MANIFEST);
+    let widened = |name: &str| {
+        let edge = format!("dependencies = [\n \"{name}\",\n");
+        edit_package(LOCK, "draftyak-protocol", |block| {
+            block.replacen("dependencies = [\n", &edge, 1)
+        })
+    };
+    for (name, version, _) in STORE_GRAPH {
+        let removed = without_package(LOCK, name);
+        assert!(check(&removed).contains(&LEFT_LOCK), "{name}");
+        let bumped = edit_package(LOCK, name, |block| {
+            block.replacen(&format!("\"{version}\""), "\"99.0.0\"", 1)
+        });
+        assert_eq!(check(&bumped), [VERSION_OR_SOURCE], "{name}");
+        let moved = edit_package(LOCK, name, |block| {
+            block.replacen(REGISTRY, "registry+https://example.invalid/index", 1)
+        });
+        assert_eq!(check(&moved), [VERSION_OR_SOURCE], "{name}");
+        assert_eq!(check(&widened(name)), [ROUTES], "{name}");
+    }
+    assert_eq!(check(&widened("draftyak-transport")), [ROUTES]);
+    for name in STORE_ONLY {
+        assert_eq!(check(&without_package(LOCK, name)), [LEFT_LOCK], "{name}");
+    }
+    assert!(
+        check(&widened("uuid")).is_empty(),
+        "a listed crate may gain another user"
+    );
+    let grown = edit_package(LOCK, "zbus", |block| {
+        block.replacen(
+            "dependencies = [\n",
+            "dependencies = [\n \"dytest-bus\",\n",
+            1,
+        )
     });
-    assert!(check(&bumped).contains(&VERSION_OR_SOURCE));
-    let moved = edit_package(LOCK, "zvariant", |block| {
-        block.replacen(REGISTRY, "registry+https://example.invalid/index", 1)
-    });
-    assert_eq!(check(&moved), [VERSION_OR_SOURCE]);
+    let added = format!(
+        "{grown}\n[[package]]\nname = \"dytest-bus\"\nversion = \"1.0.0\"\nsource = \"{REGISTRY}\"\n"
+    );
+    assert_eq!(check(&added), [UNRECORDED]);
     let duplicated = format!(
-        "{}\n[[package]]\nname = \"zvariant\"\nversion = \"5.16.0\"\nsource = \"{REGISTRY}\"\n",
-        LOCK.replace(" \"zvariant\",\n", " \"zvariant 5.15.1\",\n")
+        "{}\n[[package]]\nname = \"zbus\"\nversion = \"5.19.0\"\nsource = \"{REGISTRY}\"\n",
+        LOCK.replace(" \"zbus\",\n", " \"zbus 6.7.0\",\n")
     );
     assert_eq!(check(&duplicated), [VERSION_OR_SOURCE]);
-    let widened = edit_package(LOCK, "draftyak-protocol", |block| {
-        block.replacen("dependencies = [\n", "dependencies = [\n \"zbus\",\n", 1)
-    });
-    assert_eq!(check(&widened), [ROUTES]);
     let narrowed = edit_package(LOCK, "secret-service", |block| {
         block.replacen(" \"zbus\",\n", "", 1)
     });
     assert_eq!(check(&narrowed), [ROUTES]);
-    let reparented = edit_package(LOCK, "zbus_names", |block| {
-        block.replacen(
-            "dependencies = [\n",
-            "dependencies = [\n \"syn 2.0.119\",\n",
-            1,
-        )
-    });
-    assert_eq!(check(&reparented), [SYN_PARENTS]);
-    let third = format!(
-        "{LOCK}\n[[package]]\nname = \"syn\"\nversion = \"1.0.109\"\nsource = \"{REGISTRY}\"\n"
-    );
-    assert!(check(&third).contains(&SYN_VERSIONS));
-    let dangling = LOCK.replacen(" \"zvariant\",\n", " \"zvariant 9.9.9\",\n", 1);
+    let joined = format!("{LOCK}\n[[package]]\nname = \"draftyak-future\"\nversion = \"0.0.0\"\n");
+    assert_eq!(check(&joined), [MEMBERS_CHANGED]);
+    let dangling = LOCK.replacen(" \"zbus\",\n", " \"zbus 9.9.9\",\n", 1);
     assert_eq!(check(&dangling), [UNRESOLVED]);
-    for lock in [&removed, &bumped, &widened, &narrowed, &reparented] {
-        assert_ne!(lock.as_str(), LOCK);
-    }
 }
 #[test]
 fn native_store_scope_fails_when_the_audit_policy_or_store_target_changes() {
-    let scope = fixture(|_| {});
-    let check =
-        |policy: &str, manifest: &str| scope_problems(LOCK, policy, manifest, &scope, at(NOW));
-    let last = "    { id = \"RUSTSEC-2026-0372\", reason = \"";
-    let syn_skip = "    { name = \"syn\", version = \"=2.0.119\"";
+    let check = |policy: &str, manifest: &str| scope_problems(LOCK, policy, manifest);
+    let ignore = "ignore = []\n";
     for (policy, problem) in [
         (
             POLICY.replacen(
-                last,
-                &format!(
-                    "    {{ id = \"RUSTSEC-2026-0001\", reason = \"DYTEST unreviewed ignore row\" }},\n{last}"
-                ),
+                ignore,
+                "ignore = [\n    { id = \"RUSTSEC-2026-0370\", reason = \"DYTEST renewed until 2027-01-31T23:59:59Z\" },\n]\n",
                 1,
             ),
             ADVISORY_POLICY,
         ),
         (
-            POLICY.replacen(
-                last,
-                "    { id = \"RUSTSEC-2026-0372\", note = \"",
-                1,
-            ),
+            POLICY.replacen(ignore, "ignore = [\"RUSTSEC-2026-0001\"]\n", 1),
             ADVISORY_POLICY,
         ),
+        (
+            POLICY.replacen(ignore, "ignore = [{ crate = \"zbus@6.7.0\" }]\n", 1),
+            ADVISORY_POLICY,
+        ),
+        (POLICY.replacen(ignore, "", 1), ADVISORY_POLICY),
         (
             POLICY.replacen("unmaintained = \"all\"", "unmaintained = \"workspace\"", 1),
             ADVISORY_POLICY,
@@ -1319,28 +1053,6 @@ fn native_store_scope_fails_when_the_audit_policy_or_store_target_changes() {
             GRAPH,
         ),
         (
-            POLICY.replacen(syn_skip, "    { name = \"syn\", version = \"=3.0.9\"", 1),
-            SKIP,
-        ),
-        (
-            POLICY.replacen(syn_skip, &format!("    \"syn\",\n{syn_skip}"), 1),
-            SKIP,
-        ),
-        (
-            POLICY.replacen(syn_skip, &format!("    \"zvariant@5.15.1\",\n{syn_skip}"), 1),
-            SKIP,
-        ),
-        (
-            POLICY.replacen(
-                syn_skip,
-                &format!(
-                    "    {{ name = \"syn\", version = \"=3.0.9\", reason = \"DYTEST second syn skip row\" }},\n{syn_skip}"
-                ),
-                1,
-            ),
-            SKIP,
-        ),
-        (
             POLICY.replacen(
                 "allow-git = []",
                 "allow-git = [\"https://example.invalid/dytest\"]",
@@ -1359,7 +1071,7 @@ fn native_store_scope_fails_when_the_audit_policy_or_store_target_changes() {
             1,
         ),
         MANIFEST.replacen("default = []", "default = [\"native-store\"]", 1),
-        MANIFEST.replacen("\"crypto-rust\"", "\"rt-tokio-crypto-rust\"", 1),
+        MANIFEST.replacen("\"crypto-rust\"", "\"crypto-rust\", \"rt-tokio\"", 1),
         MANIFEST.replacen(
             MACOS_TARGET,
             "[target.'cfg(any(target_os = \"macos\", target_os = \"ios\"))'.dependencies]",
@@ -1367,7 +1079,7 @@ fn native_store_scope_fails_when_the_audit_policy_or_store_target_changes() {
         ),
         MANIFEST.replacen(
             "mock-store = []",
-            "mock-store = []\nextra = [\"zbus-secret-service-keyring-store/rt-tokio-crypto-rust\"]",
+            "mock-store = []\nextra = [\"zbus-secret-service-keyring-store/rt-tokio\"]",
             1,
         ),
     ] {

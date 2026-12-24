@@ -105,6 +105,7 @@ function remove(dir: string): void {
 }
 export async function fixture(
 	extraMigrations: Readonly<Record<string, string>> = {},
+	seed: Uint8Array = randomBytes(32),
 ): Promise<NativeFixture> {
 	requireLoopbackNetworkGuard();
 	for (const namespace of Object.keys(extraMigrations))
@@ -113,9 +114,8 @@ export async function fixture(
 	const dir = realpathSync(mkdtempSync(path.join(temp, "draftyak-native-authz-"))),
 		stat = lstatSync(dir);
 	owned.set(dir, { dev: stat.dev, ino: stat.ino, born: stat.birthtimeMs });
-	const bytes = randomBytes(32),
-		key = new MasterKey(bytes);
-	bytes.fill(0);
+	const key = new MasterKey(seed);
+	seed.fill(0);
 	let store: HubStoreType | undefined;
 	let audit: AuditChainType | undefined;
 	let identity: HubIdentityType | undefined;

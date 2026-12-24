@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { types } from "node:util";
 import { DataClass } from "@draftyak/protocol/data-class";
 import { WorkDatabase, type WorkScope } from "../jobs/database.ts";
-import { fields, id, integer, WorkError } from "../jobs/values.ts";
+import { fields, id, integer, list, WorkError } from "../jobs/values.ts";
 import type { SqlTransaction } from "../store/store.ts";
 
 export const EVENT_MIGRATIONS: string = fileURLToPath(
@@ -22,6 +22,7 @@ export const EVENT_KINDS = [
 	"plugins.changed",
 	"devices.changed",
 	"tools.changed",
+	"recovery.changed",
 ] as const;
 Object.freeze(EVENT_KINDS);
 export type EventKind = (typeof EVENT_KINDS)[number];
@@ -45,6 +46,14 @@ interface OutboxRestoreChangedInput {
 	readonly accountId: string;
 	readonly dataClass: DataClass;
 	readonly outboxId: string;
+}
+interface DevicesChangedInput {
+	readonly userId: string;
+	readonly deviceId: string;
+}
+interface RecoveryChangedInput {
+	readonly userId: string;
+	readonly recoveryId: string;
 }
 export interface EventRecord extends EventInput {
 	readonly seq: number;
@@ -104,19 +113,9 @@ const ROWS = `SELECT
  FROM main.events`;
 
 function ids(raw: unknown): readonly string[] {
-	if (types.isProxy(raw) || !Array.isArray(raw) || Object.getPrototypeOf(raw) !== Array.prototype)
-		throw new WorkError("input");
-	const length = Object.getOwnPropertyDescriptor(raw, "length")?.value;
-	integer(length, 0, EVENT_PAGE_SIZE);
-	if (Reflect.ownKeys(raw).length !== length + 1) throw new WorkError("input");
-	const copy: string[] = [];
-	for (let index = 0; index < length; index++) {
-		const descriptor = Object.getOwnPropertyDescriptor(raw, String(index));
-		if (!descriptor?.enumerable || !("value" in descriptor)) throw new WorkError("input");
-		copy.push(id(descriptor.value));
-	}
+	const copy = list(raw, id, EVENT_PAGE_SIZE);
 	if (new Set(copy).size !== copy.length) throw new WorkError("input");
-	return Object.freeze(copy);
+	return copy;
 }
 
 function input(raw: unknown): EventInput {
@@ -251,6 +250,31 @@ export class EventLog {
 		return this.#appendCaptured(sql, data, at);
 	}
 
+	/** Fixed invalidation inside the native write that changed this device's authority. */
+	appendDevicesChangedInTransaction(sql: SqlTransaction, raw: DevicesChangedInput): EventRecord {
+		const { userId, deviceId } = fields(raw, ["userId", "deviceId"]);
+		return this.#appendHubState(sql, "devices.changed", userId, deviceId);
+	}
+
+	/** The recovery alert every signed-in surface reads: started, ready or ended. */
+	appendRecoveryChangedInTransaction(sql: SqlTransaction, raw: RecoveryChangedInput): EventRecord {
+		const { userId, recoveryId } = fields(raw, ["userId", "recoveryId"]);
+		return this.#appendHubState(sql, "recovery.changed", userId, recoveryId);
+	}
+
+	#appendHubState(
+		sql: SqlTransaction,
+		kind: "devices.changed" | "recovery.changed",
+		userId: unknown,
+		changed: unknown,
+	): EventRecord {
+		invokeOriginal(assertNativeTransaction, this.#database, [sql]);
+		const data = input({ userId, accountId: null, dataClass: "hub.state", kind, ids: [changed] });
+		const at = integer(this.#now());
+		invokeOriginal(assertNativeTransaction, this.#database, [sql]);
+		return this.#appendCaptured(sql, data, at);
+	}
+
 	page(scope: WorkScope, raw: EventPageInput): EventPage {
 		const values = fields(raw, ["userId", "afterSeq"], ["limit"]);
 		const userId = id(values.userId);
@@ -329,6 +353,8 @@ export class EventLog {
 
 const originalAccountRestoreAppend = EventLog.prototype.appendAccountRestoreChangedInTransaction;
 const originalOutboxRestoreAppend = EventLog.prototype.appendOutboxRestoreChangedInTransaction;
+const originalDevicesAppend = EventLog.prototype.appendDevicesChangedInTransaction;
+const originalRecoveryAppend = EventLog.prototype.appendRecoveryChangedInTransaction;
 
 /** Deep native DATA entry only; the fixed offline receiver owns its transaction. */
 export function appendAccountRestoreChangedInTransaction(
@@ -353,6 +379,34 @@ export function appendOutboxRestoreChangedInTransaction(
 	try {
 		if (typeof log !== "object" || log === null || types.isProxy(log)) throw new WorkError("scope");
 		return invokeOriginal(originalOutboxRestoreAppend, log, [tx, raw]);
+	} catch {
+		throw new WorkError("scope");
+	}
+}
+
+/** Device invalidation DATA only; the native caller owns the transaction and the authority. */
+export function appendDevicesChangedInTransaction(
+	log: unknown,
+	tx: SqlTransaction,
+	raw: DevicesChangedInput,
+): EventRecord {
+	try {
+		if (typeof log !== "object" || log === null || types.isProxy(log)) throw new WorkError("scope");
+		return invokeOriginal(originalDevicesAppend, log, [tx, raw]);
+	} catch {
+		throw new WorkError("scope");
+	}
+}
+
+/** Recovery alert DATA only; the native caller owns the transaction and the decision. */
+export function appendRecoveryChangedInTransaction(
+	log: unknown,
+	tx: SqlTransaction,
+	raw: RecoveryChangedInput,
+): EventRecord {
+	try {
+		if (typeof log !== "object" || log === null || types.isProxy(log)) throw new WorkError("scope");
+		return invokeOriginal(originalRecoveryAppend, log, [tx, raw]);
 	} catch {
 		throw new WorkError("scope");
 	}

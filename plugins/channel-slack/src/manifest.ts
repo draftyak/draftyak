@@ -17,7 +17,7 @@ const userScopes = [
 ];
 
 const declaration: PluginManifestV1 = {
-	id: "@draftyak/channel-slack",
+	id: "channel-slack",
 	version: "0.0.0",
 	kind: "channel",
 	contract: { extension: CHANNEL_V1, version: 1 },

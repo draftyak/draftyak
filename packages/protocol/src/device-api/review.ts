@@ -24,6 +24,7 @@ import {
 	AdminPluginUpgradeSubject,
 	type AdminReviewKind,
 } from "./admin.ts";
+import { AdminAiConnectSubject, AdminAiDisconnectSubject } from "./ai-credential.ts";
 import { presetFitsRole } from "./common.ts";
 
 export type OperationRequest =
@@ -45,13 +46,16 @@ export const OperationRequest: z.ZodType<OperationRequest> = z
 			kind: AdminKind.extract(["plugin.install", "plugin.upgrade"]),
 			ids: uniqueItems(z.array(Ulid).length(2)),
 		}),
-		// A reviewed kind names the account or device its subject describes, or nothing to back up.
+		// A reviewed kind names the account, device or AI instance its subject describes, or nothing
+		// to back up.
 		z.strictObject({
 			kind: AdminKind.extract([
 				"account.connect",
 				"account.disconnect",
 				"account.mode-full",
 				"security.device-capabilities",
+				"ai.credential-connect",
+				"ai.credential-disconnect",
 			]),
 			ids: z.tuple([Ulid]),
 		}),
@@ -181,6 +185,8 @@ export const OperationReview: z.ZodType<OperationReview> = z
 		adminReview("account.mode-full", AdminAccountSubject),
 		adminReview("security.device-capabilities", AdminDeviceCapabilitiesSubject),
 		adminReview("data.backup", AdminDataBackupSubject),
+		adminReview("ai.credential-connect", AdminAiConnectSubject),
+		adminReview("ai.credential-disconnect", AdminAiDisconnectSubject),
 	])
 	.refine(
 		(value) => {

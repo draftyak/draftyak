@@ -377,6 +377,37 @@ describe.each(["memory", "stdio"] as const)("%s listener lifecycle", (kind) => {
 			channel.dispose();
 		}
 	});
+	it("contains notification and close listeners that reject", async () => {
+		const channel = listenerChannel(kind);
+		const unhandled: unknown[] = [];
+		const listener = (reason: unknown): void => {
+			unhandled.push(reason);
+		};
+		process.on("unhandledRejection", listener);
+		const calls: string[] = [];
+		channel.host.subscribe(
+			async () => {
+				throw new Error("Notification listener failed");
+			},
+			async () => {
+				throw new Error("Close listener failed");
+			},
+		);
+		channel.host.subscribe(
+			() => calls.push("message"),
+			() => calls.push("closed"),
+		);
+		try {
+			channel.notify();
+			channel.host.close();
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			expect(calls).toEqual(["message", "closed"]);
+			expect(unhandled).toEqual([]);
+		} finally {
+			process.off("unhandledRejection", listener);
+			channel.dispose();
+		}
+	});
 	it("stops notification listeners when an earlier listener closes the channel", () => {
 		const channel = listenerChannel(kind);
 		let messages = 0;

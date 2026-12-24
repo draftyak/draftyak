@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { ApiClientError, createApiClient } from "@draftyak/client";
 import { Account } from "@draftyak/protocol/entities/account";
+import { OutboxItem } from "@draftyak/protocol/entities/outbox";
 import { OwnerSettings } from "@draftyak/protocol/entities/settings";
 
 type Client = ReturnType<typeof createApiClient>;
@@ -52,6 +53,62 @@ function record(sequence = 100) {
 		generation: 1,
 	};
 }
+
+const outboxId = id(500);
+const notBefore = Date.UTC(2027, 0, 15, 8);
+
+function send(sequence = 500) {
+	const item = OutboxItem.parse({
+		id: id(sequence),
+		accountId,
+		draftId: id(600),
+		rev: 1,
+		proposedBy: { kind: "owner", id: id(200) },
+		contentHash: "0".repeat(64),
+		flagsHash: "1".repeat(64),
+		notBefore,
+		deliverBy: notBefore + 900_000,
+		requiredApprovals: 1,
+		createdAt: 1,
+		updatedAt: 2,
+		state: "SCHEDULED",
+		stateReason: null,
+	});
+	return {
+		item,
+		summary: {
+			outboxId: item.id,
+			accountId,
+			alias: "dytest-client",
+			destination: "dytest-recipient@example.invalid",
+			destinationTruncated: false,
+			moreRecipients: 2,
+			schedule: {
+				kind: "at",
+				notBefore,
+				zone: "UTC",
+				localWallTime: "2027-01-15T08:00+00:00",
+				latenessSec: 900,
+				holdIfNewInbound: true,
+			},
+			deliverBy: notBefore + 900_000,
+		},
+		inConversation: true,
+		accountMode: "full",
+		hold: { kind: "read", since: 3 },
+	};
+}
+
+function sendPage() {
+	return {
+		scheduling: { mode: "sidecar", scheduler: "running", syncPaused: false },
+		holdsKnown: true,
+		sends: [send(), { ...send(501), hold: null }],
+		nextId: id(501),
+	};
+}
+
+const cancelled = { outboxId, outcome: "cancelled", state: "CANCELLED", stateReason: null };
 
 function json(value: unknown, status = 200): Response {
 	return new Response(JSON.stringify(value), {
@@ -134,9 +191,16 @@ test("uses the four actual methods, paths, query and canonical JSON through the 
 	}
 	assert.equal(Object.isFrozen(fixture.client), true);
 	assert.deepEqual(Object.keys(fixture.client).sort(), [
+		"acknowledgeSchedulingNotice",
+		"cancelOutboxItem",
 		"getAccount",
+		"getMessageBody",
 		"getOwnerSettings",
+		"getSchedulingNotice",
 		"pageAccounts",
+		"pageConversations",
+		"pageMessages",
+		"pageScheduledSends",
 		"putOwnerSettings",
 	]);
 });
@@ -277,6 +341,10 @@ test("accepts only native status/code pairs documented for each actual operation
 		[(client) => client.putOwnerSettings(settings()), false],
 		[(client) => client.getAccount(accountId), true],
 		[(client) => client.pageAccounts(), false],
+		[(client) => client.getSchedulingNotice(), false],
+		[(client) => client.acknowledgeSchedulingNotice(), false],
+		[(client) => client.pageScheduledSends(), false],
+		[(client) => client.cancelOutboxItem(outboxId), true],
 	];
 	for (const [operation, permitsNotFound] of operations) {
 		for (const [status, code] of [
@@ -306,10 +374,41 @@ test("accepts only native status/code pairs documented for each actual operation
 	}
 });
 
-test("uses the actual settings and account byte caps on complete valid JSON", async () => {
+test("uses the actual byte caps of each operation on complete valid JSON", async () => {
 	for (const [operation, value, maxBytes] of [
+		[
+			(client: Client) => client.pageConversations(accountId),
+			{ accountId, conversations: [], nextBefore: null },
+			1024 * 1024,
+		],
+		[
+			(client: Client) => client.pageMessages(id(200)),
+			{ conversationId: id(200), messages: [], nextBefore: null },
+			1024 * 1024,
+		],
+		[
+			(client: Client) => client.getMessageBody(id(300)),
+			{
+				messageId: id(300),
+				conversationId: id(200),
+				accountId,
+				body: {
+					text: "DYTEST",
+					removals: { hidden: 0, invisible: 0, quoted: 0, truncated: 0, uris: 0 },
+					links: [],
+					suspectedInstructions: false,
+				},
+				bodyRefusal: null,
+				attachments: [],
+			},
+			1024 * 1024,
+		],
 		[(client: Client) => client.getOwnerSettings(), settings(), 4096],
 		[(client: Client) => client.getAccount(accountId), record(), 1024 * 1024],
+		[(client: Client) => client.getSchedulingNotice(), { acknowledgedAt: 1 }, 4096],
+		[(client: Client) => client.acknowledgeSchedulingNotice(), { acknowledgedAt: 1 }, 4096],
+		[(client: Client) => client.pageScheduledSends(), sendPage(), 256 * 1024],
+		[(client: Client) => client.cancelOutboxItem(outboxId), cancelled, 4096],
 	] as const) {
 		const encoded = JSON.stringify(value);
 		const exact = encoded + " ".repeat(maxBytes - encoder.encode(encoded).length);
@@ -354,7 +453,7 @@ test("maps malformed JSON, UTF-8, BOM and MIME to a fixed local response error",
 	}
 });
 
-test("pre-aborted calls do not invoke transport for any of the four methods", async () => {
+test("pre-aborted calls do not invoke transport for any method", async () => {
 	const abort = new AbortController();
 	abort.abort(new Error("DYTEST-private-abort-detail"));
 	const fixture = clientWith(() => {
@@ -366,6 +465,10 @@ test("pre-aborted calls do not invoke transport for any of the four methods", as
 		() => fixture.client.putOwnerSettings(settings(), options),
 		() => fixture.client.getAccount(accountId, options),
 		() => fixture.client.pageAccounts(null, options),
+		() => fixture.client.getSchedulingNotice(options),
+		() => fixture.client.acknowledgeSchedulingNotice(options),
+		() => fixture.client.pageScheduledSends(null, options),
+		() => fixture.client.cancelOutboxItem(outboxId, options),
 	])
 		await assert.rejects(operation(), fixed("CLIENT_ABORTED"));
 	assert.equal(fixture.requests.length, 0);
@@ -510,4 +613,138 @@ test("rejects overflowed raw account values before JSON normalization can rehabi
 	);
 	await assert.rejects(fixture.client.getAccount(accountId), fixed("CLIENT_INVALID_RESPONSE"));
 	assert.equal(fixture.requests.length, 1);
+});
+
+test("reads and confirms the scheduling notice, lists sends and cancels one without a request body", async () => {
+	const results = [
+		{ acknowledgedAt: null },
+		{ acknowledgedAt: 5 },
+		sendPage(),
+		{ ...sendPage(), holdsKnown: false, sends: [], nextId: null },
+		cancelled,
+		{ outboxId, outcome: "unchanged", state: "SENDING", stateReason: null },
+		{ outboxId, outcome: "unchanged", state: "NEEDS_REAPPROVAL", stateReason: "missed" },
+	];
+	const { client, requests } = clientWith((_request, index) => json(results[index]));
+	const received = [
+		await client.getSchedulingNotice(),
+		await client.acknowledgeSchedulingNotice(),
+		await client.pageScheduledSends(),
+		await client.pageScheduledSends(id(501)),
+		await client.cancelOutboxItem(outboxId),
+		await client.cancelOutboxItem(outboxId),
+		await client.cancelOutboxItem(outboxId),
+	];
+	assert.deepEqual(received, results);
+	const base = `${origin}/api/v1/scheduling`;
+	const cancel = ["POST", `${base}/outbox/${outboxId}/cancel`];
+	assert.deepEqual(
+		requests.map((request) => [request.method, request.url]),
+		[
+			["GET", `${base}/notice`],
+			["PUT", `${base}/notice`],
+			["GET", `${base}/outbox`],
+			["GET", `${base}/outbox?afterId=${id(501)}`],
+			cancel,
+			cancel,
+			cancel,
+		],
+	);
+	for (const request of requests) {
+		assert.equal(request.body, null);
+		assert.equal(request.headers.get("content-type"), null);
+		assert.equal(request.headers.get("accept"), "application/json");
+	}
+	for (const value of ["", "../notice", `${outboxId}/x`, outboxId.slice(1), 5 as unknown as string])
+		for (const call of [client.cancelOutboxItem(value), client.pageScheduledSends(value)])
+			await assert.rejects(call, fixed("CLIENT_INVALID_REQUEST"));
+	assert.equal(requests.length, results.length);
+});
+
+test("refuses a scheduled send whose parts disagree or could mislead", async () => {
+	type Send = ReturnType<typeof send>;
+	const changes: ((value: Send) => unknown)[] = [
+		({ summary }) => Object.assign(summary, { outboxId: id(501) }),
+		({ summary }) => Object.assign(summary, { accountId: id(101) }),
+		({ summary }) => Object.assign(summary, { alias: "Not an alias" }),
+		({ summary }) => Object.assign(summary, { subject: "DYTEST" }),
+		({ summary }) => Object.assign(summary, { deliverBy: notBefore + 3_600_000 }),
+		({ summary }) => Object.assign(summary, { destination: "a\nb" }),
+		({ summary }) => Object.assign(summary, { destination: "a\u202eb" }),
+		({ summary }) => Object.assign(summary, { destination: "\ud800" }),
+		({ summary }) => Object.assign(summary, { destination: "\u00e9".repeat(257) }),
+		({ summary }) => Object.assign(summary, { destinationTruncated: 0 }),
+		({ summary }) => Object.assign(summary, { moreRecipients: -1 }),
+		({ summary }) => Object.assign(summary, { moreRecipients: 1.5 }),
+		({ summary }) => Object.assign(summary, { moreRecipients: 300 }),
+		({ summary }) => Object.assign(summary, { schedule: { kind: "now" } }),
+		({ summary: { schedule } }) => Object.assign(schedule, { kind: "now" }),
+		({ summary: { schedule } }) => Object.assign(schedule, { notBefore: notBefore + 60_000 }),
+		({ summary: { schedule } }) => Object.assign(schedule, { latenessSec: 901 }),
+		({ summary: { schedule } }) => Object.assign(schedule, { latenessSec: 3600 }),
+		({ summary: { schedule } }) => Object.assign(schedule, { localWallTime: "tomorrow" }),
+		({ summary: { schedule } }) => Object.assign(schedule, { zone: "../UTC" }),
+		({ summary: { schedule } }) => Object.assign(schedule, { holdIfNewInbound: "yes" }),
+		({ item }) => Object.assign(item, { notBefore: null, deliverBy: null }),
+		({ item }) => Object.assign(item, { deliverBy: notBefore }),
+		({ item }) => Object.assign(item, { stateReason: "missed" }),
+		(value) => Object.assign(value, { inConversation: null }),
+		(value) => Object.assign(value, { accountMode: "paused" }),
+		({ hold }) => Object.assign(hold, { kind: "DYTEST" }),
+		({ hold }) => Object.assign(hold, { since: -1 }),
+	];
+	for (const change of changes) {
+		const page = sendPage();
+		change(page.sends[0] as Send);
+		await assert.rejects(
+			clientWith(() => json(page)).client.pageScheduledSends(),
+			fixed("CLIENT_INVALID_RESPONSE"),
+			String(change),
+		);
+	}
+	for (const change of [
+		{ sends: Array.from({ length: 51 }, () => send()) },
+		{ sends: {} },
+		{ nextId: "next" },
+		{ holdsKnown: null },
+		{ scheduling: { mode: "cloud", scheduler: "running", syncPaused: false } },
+		{ scheduling: { mode: "sidecar", scheduler: "paused", syncPaused: false } },
+		{ DYTEST: true },
+	])
+		await assert.rejects(
+			clientWith(() => json({ ...sendPage(), ...change })).client.pageScheduledSends(),
+			fixed("CLIENT_INVALID_RESPONSE"),
+		);
+});
+
+test("refuses a cancellation or notice answer that contradicts itself or the request", async () => {
+	for (const value of [
+		{ ...cancelled, outboxId: id(501) },
+		{ ...cancelled, state: "SCHEDULED" },
+		{ ...cancelled, outcome: "unchanged", state: "SCHEDULED" },
+		{ ...cancelled, outcome: "unchanged", state: "APPROVED" },
+		{ ...cancelled, outcome: "done" },
+		{ ...cancelled, stateReason: "missed" },
+		{ ...cancelled, outcome: "unchanged", state: "NEEDS_REAPPROVAL" },
+		{ ...cancelled, state: "STOPPED" },
+		{ ...cancelled, sent: false },
+	])
+		await assert.rejects(
+			clientWith(() => json(value)).client.cancelOutboxItem(outboxId),
+			fixed("CLIENT_INVALID_RESPONSE"),
+		);
+	for (const value of [
+		{},
+		{ acknowledgedAt: "1" },
+		{ acknowledgedAt: -1 },
+		{ acknowledgedAt: 1.5 },
+	])
+		await assert.rejects(
+			clientWith(() => json(value)).client.getSchedulingNotice(),
+			fixed("CLIENT_INVALID_RESPONSE"),
+		);
+	await assert.rejects(
+		clientWith(() => json({ acknowledgedAt: null })).client.acknowledgeSchedulingNotice(),
+		fixed("CLIENT_INVALID_RESPONSE"),
+	);
 });

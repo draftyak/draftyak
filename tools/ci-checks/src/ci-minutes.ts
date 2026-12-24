@@ -110,7 +110,14 @@ export async function monthJobs(
 			throw error;
 		}
 	};
-	await Promise.all(Array.from({ length: 8 }, worker));
+	const workers = Array.from({ length: 8 }, worker);
+	try {
+		await Promise.all(workers);
+	} catch (error) {
+		// spikes:run --yes goes on after a failure, so no call may outlive it.
+		await Promise.allSettled(workers);
+		throw error;
+	}
 	return { runs, jobs };
 }
 
@@ -180,4 +187,8 @@ async function main(argv: readonly string[]): Promise<number> {
 	return 0;
 }
 
+if (typeof import.meta.main !== "boolean") {
+	console.error("nothing ran: this Node can't say if it started this file (see .node-version)");
+	process.exit(1);
+}
 if (import.meta.main) await runCli("ci:minutes", () => main(process.argv.slice(2)));

@@ -5,7 +5,7 @@ import path from "node:path";
 import { OwnerSettings } from "@draftyak/protocol/entities/settings";
 import { afterEach, expect, it } from "vitest";
 import { MasterKey } from "../../src/kernel/master-key.ts";
-import { HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
+import { CONTENT_NAMESPACES, HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import { openNativeStorage } from "../../src/native-storage.ts";
 import { BackupImageCopyError, copyBackupImageRows } from "../../src/recovery/backup-image-copy.ts";
 import { openEncrypted, type SqliteDatabase } from "../../src/store/open.ts";
@@ -74,6 +74,26 @@ async function store(f: DataFixture, name: string): Promise<HubStore> {
 	return retain(f, await openNativeStorage({ ...options(f, name), create: true }));
 }
 
+interface References {
+	readonly template: HubStore;
+	readonly content: HubStore;
+}
+/** The delivered schemas that the source is compared with. */
+async function references(f: DataFixture): Promise<References> {
+	const reference = async (name: string, folders: Readonly<Record<string, string>>) => {
+		const created = retain(
+			f,
+			new HubStore({ ...options(f, name), create: true, migrations: folders }),
+		);
+		for (const namespace of Object.keys(folders)) await created.migrate(namespace);
+		return created;
+	};
+	return {
+		template: await reference("template.db", HUB_NAMESPACES),
+		content: await reference("content.db", CONTENT_NAMESPACES),
+	};
+}
+
 function image(f: DataFixture): SqliteDatabase {
 	const input = options(f, "image.db");
 	return retain(
@@ -133,6 +153,10 @@ function populateSettingsData(source: HubStore): void {
 			DATA_USER_ID,
 			SETTINGS_JSON,
 		]);
+		tx.run("INSERT INTO scheduling_notices(user_id,acknowledged_at) VALUES(?,?)", [
+			DATA_USER_ID,
+			CREATED_AT + 1,
+		]);
 	});
 }
 
@@ -140,32 +164,40 @@ function settingsData(source: HubStore) {
 	return source.read((db) => ({
 		users: db.all("SELECT id,created_at FROM main.users ORDER BY id"),
 		settings: db.all("SELECT user_id,settings_json FROM main.owner_settings ORDER BY user_id"),
+		notices: db.all("SELECT user_id,acknowledged_at FROM main.scheduling_notices ORDER BY user_id"),
 		ledger: db.all("SELECT name,timestamp FROM main._migrations_ownersettings ORDER BY name"),
 		lock: db.all("SELECT id,is_locked FROM main._migrations_ownersettings_lock ORDER BY id"),
 	}));
 }
 
-function copy(source: HubStore, destination: SqliteDatabase, template: HubStore): void {
+function copy(source: HubStore, destination: SqliteDatabase, delivered: References): void {
 	source.read((reader) =>
-		template.read((canonical) => copyBackupImageRows(reader, destination, canonical)),
+		delivered.template.read((template) =>
+			delivered.content.read((content) =>
+				copyBackupImageRows(reader, destination, template, content),
+			),
+		),
 	);
 }
 
 it("copies populated owner settings into an encrypted image without changing the source", async () => {
 	const f = dataFixture();
 	const source = await store(f, "source.db");
-	const template = await store(f, "template.db");
+	const delivered = await references(f);
 	populateSettingsData(source);
 	const before = settingsData(source);
 	expect(before.users).toEqual([{ id: DATA_USER_ID, created_at: CREATED_AT }]);
 	expect(before.settings).toEqual([{ user_id: DATA_USER_ID, settings_json: SETTINGS_JSON }]);
-	expect(before.ledger).toHaveLength(1);
-	expect(before.ledger[0]).toMatchObject({ name: "0001_owner_settings" });
+	expect(before.notices).toEqual([{ user_id: DATA_USER_ID, acknowledged_at: CREATED_AT + 1 }]);
+	expect(before.ledger).toMatchObject([
+		{ name: "0001_owner_settings" },
+		{ name: "0002_scheduling_notice" },
+	]);
 	expect(before.lock).toHaveLength(1);
 	expect(before.lock[0]).toMatchObject({ is_locked: 0 });
-	expect(settingsData(template).settings).toEqual([]);
+	expect(settingsData(delivered.template).settings).toEqual([]);
 	const destination = image(f);
-	copy(source, destination, template);
+	copy(source, destination, delivered);
 	expect(settingsData(source)).toEqual(before);
 	close(f, destination);
 	const copied = retain(f, new HubStore(options(f, "image.db")));
@@ -175,7 +207,7 @@ it("copies populated owner settings into an encrypted image without changing the
 it("refuses a registered extra data schema before writing the image", async () => {
 	const f = dataFixture();
 	const initial = await store(f, "source.db");
-	const template = await store(f, "template.db");
+	const delivered = await references(f);
 	populateSettingsData(initial);
 	const before = settingsData(initial);
 	close(f, initial);
@@ -203,7 +235,7 @@ it("refuses a registered extra data schema before writing the image", async () =
 	const destination = image(f);
 	let failure: unknown;
 	try {
-		copy(source, destination, template);
+		copy(source, destination, delivered);
 	} catch (error) {
 		failure = error;
 	}

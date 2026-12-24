@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	CREDENTIAL_REFRESH_TIMEOUT_MS,
+	type CredentialBinding,
 	CredentialError,
 	type CredentialRefresh,
 	CredentialRefreshError,
 	type CredentialRefreshFailure,
 	type CredentialValue,
 } from "../../src/credentials/vault.ts";
+import type { SqlTransaction } from "../../src/store/store.ts";
 import {
 	canary,
 	cleanupFixtures,
@@ -15,6 +17,8 @@ import {
 	gmail,
 	keptValue,
 	sealWith,
+	slack,
+	slackValue,
 	token,
 	unsealWith,
 	type VaultFixture,
@@ -80,6 +84,45 @@ describe("refresh failure policy", () => {
 		await Promise.all(queued);
 		expect(seen).toEqual([rotated, rotated]);
 		expect(pending.state.calls).toBe(1);
+	});
+	it("says whether a send has to wait for a refresh, which it doesn't once that was cut off", async () => {
+		const { f, until, advance } = await clocked(),
+			owner = gmail(),
+			other = f.open(),
+			pending = exchange(),
+			state = (binding: CredentialBinding = owner) =>
+				f.store.write((tx) => other.refreshStateInTransaction(tx, binding, MINUTE));
+		expect(state()).toBe("none");
+		const reference = f.create(owner, until(10 * MINUTE)),
+			lasting = slack();
+		f.create(lasting, slackValue());
+		advance(9 * MINUTE - 1);
+		expect(state()).toBe("none");
+		advance(1);
+		expect([state(), state(lasting)]).toEqual(["due", "none"]);
+		const over = f.vault
+			.withCredential(
+				reference,
+				owner,
+				{ requestClass: "read", refresh: pending.refresh, refreshAheadMs: WINDOW },
+				() => undefined,
+			)
+			.catch((error: unknown) => error);
+		await pending.started.promise;
+		expect([state(), state(lasting)]).toEqual(["running", "none"]);
+		pending.gate.reject(new Error("DYTEST cut off"));
+		expect(await over).toBeInstanceOf(CredentialError);
+		expect(f.row(reference)?.status).toBe("refreshing");
+		expect(state()).toBe("none");
+		let ended: SqlTransaction | undefined;
+		f.store.write((tx) => {
+			ended = tx;
+		});
+		expect(() => other.refreshStateInTransaction(ended as SqlTransaction, lasting, MINUTE)).toThrow(
+			CredentialError,
+		);
+		other.destroy();
+		expect(() => state(lasting)).toThrow(CredentialError);
 	});
 	it("restores the previous value after a temporary failure and fails the callers waiting on it", async () => {
 		const { f, until } = await clocked(),

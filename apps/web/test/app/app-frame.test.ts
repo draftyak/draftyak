@@ -393,6 +393,34 @@ describe("AppFrame", () => {
 		expect(document.activeElement).toBe(second);
 	});
 
+	it.each([
+		{ altKey: true },
+		{ ctrlKey: true },
+		{ metaKey: true },
+		{ shiftKey: true },
+		{ button: 1 },
+	])("leaves skip-link activation with %o to the browser", (init) => {
+		const input = props();
+		render(view(input));
+		const link = screen.getByRole("link", { name: "Skip to content" });
+		link.focus();
+		const click = new MouseEvent("click", { ...init, bubbles: true, cancelable: true });
+		let preventedByFrame: boolean | undefined;
+		document.addEventListener(
+			"click",
+			(event) => {
+				preventedByFrame = event.defaultPrevented;
+				// Suppress jsdom's delayed fragment navigation after observing React's handler.
+				event.preventDefault();
+			},
+			{ once: true },
+		);
+		fireEvent(link, click);
+		expect(preventedByFrame).toBe(false);
+		expect(document.activeElement).toBe(link);
+		expect(input.onNavigate).not.toHaveBeenCalled();
+	});
+
 	it("keeps hostile child strings inert through the genuine React child slot", () => {
 		const hostile =
 			'<img src=x onerror="alert(1)"><a href="https://example.invalid">DYTEST child</a>';

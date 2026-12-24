@@ -152,6 +152,24 @@ describe("scheduled selection and account grouping", () => {
 		expect(values).toEqual(before);
 	});
 
+	it("keeps valid times chronological and places invalid times last by outbox id", () => {
+		const later = item({ id: id(1), notBefore: WHEN + 1000 });
+		const invalid = { ...item({ id: id(2) }), notBefore: Number.NaN };
+		const earlier = item({ id: id(3), notBefore: WHEN });
+		const negative = { ...item({ id: id(4) }), notBefore: -1 };
+		const values = [later, invalid, earlier, negative];
+		const model = buildScheduledViewModel(values, ZONE, RUNNING);
+		const rows = model.groups[0]?.rows;
+		expect(rows?.map((row) => row.outboxId)).toEqual([id(3), id(1), id(2), id(4)]);
+		expect(rows?.map((row) => row.notBefore.kind)).toEqual([
+			"utc",
+			"utc",
+			"unavailable",
+			"unavailable",
+		]);
+		expect(buildScheduledViewModel([...values].reverse(), ZONE, RUNNING)).toEqual(model);
+	});
+
 	it("filters only the visible account while retaining the total scheduled count", () => {
 		const values = [item(), item({ id: id(2), accountId: ACCOUNT_B })];
 		const model = buildScheduledViewModel(values, ZONE, RUNNING, ACCOUNT_B);

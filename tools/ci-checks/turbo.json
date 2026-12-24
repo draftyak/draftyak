@@ -1,10 +1,20 @@
 {
   "extends": ["//"],
   "tasks": {
+    "typecheck": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tools/verify/**/*.ts"]
+    },
     "test": {
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/.github/workflows/**",
+        "$TURBO_ROOT$/.github/**",
+        "$TURBO_ROOT$/.gitattributes",
+        "$TURBO_ROOT$/**/.[gG][iI\u0131][tT][aA][tT][tT][rR][iI\u0131][bB][uU][tT][eE][sS\u017f]",
+        "$TURBO_ROOT$/tools/verify/lib/safe-fs.ts",
+        "$TURBO_ROOT$/tools/verify/lib/allowed.ts",
+        "$TURBO_ROOT$/tools/verify/lib/spawn.ts",
+        "$TURBO_ROOT$/tools/verify/lib/tools.ts",
+        "$TURBO_ROOT$/tools/verify/test/parts.ts",
         "$TURBO_ROOT$/apps/cli/package.json",
         "$TURBO_ROOT$/apps/hub/package.json",
         "$TURBO_ROOT$/spikes/*/ci.json",
