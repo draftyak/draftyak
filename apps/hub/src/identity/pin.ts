@@ -34,8 +34,10 @@ interface Authorization {
 	mono: number;
 	material: Buffer;
 }
-interface InitialPin {
+interface PreparedPin {
 	user: string;
+	/** The version of the PIN it takes the place of; null for a user's first PIN. */
+	replaces: number | null;
 	salt: Buffer;
 	hash: Buffer;
 	wall: number;
@@ -47,6 +49,9 @@ interface PinLock {
 }
 export interface PinInitialization {
 	readonly __pinInitialization: never;
+}
+export interface PinReplacement {
+	readonly __pinReplacement: never;
 }
 export interface PinProof {
 	readonly __pinProof: never;
@@ -73,6 +78,12 @@ const validPin = (pin: unknown): pin is string =>
 	pin.length >= 6 &&
 	pin.length <= 64 &&
 	/^[0-9]+$/.exec(pin)?.[0] === pin;
+/** The same rule for a PIN that is still bytes: 6 to 64 ASCII digits. */
+export const validPinBytes = (pin: unknown): pin is Uint8Array =>
+	types.isUint8Array(pin) &&
+	pin.byteLength >= 6 &&
+	pin.byteLength <= 64 &&
+	pin.every((byte) => byte >= 0x30 && byte <= 0x39);
 const validUser = (user: unknown): user is string =>
 	typeof user === "string" && Ulid.safeParse(user).success;
 const validScope = (scope: unknown): scope is string =>
@@ -103,6 +114,13 @@ function readPin(db: SqlReader, user: string): PinRow | undefined {
 	}
 	return row;
 }
+/** Which PIN is in force: each change adds one. Undefined for a user without a PIN. */
+export function currentPinVersion(db: SqlReader, user: string): number | undefined {
+	const row = readPin(db, user);
+	row?.hash.fill(0);
+	row?.salt.fill(0);
+	return row?.version;
+}
 const materialDigest = (row: Pick<PinRow, "salt" | "hash" | "version">): Buffer =>
 	createHash("sha256")
 		.update("draftyak/pin-proof/v1\n")
@@ -118,8 +136,8 @@ const restoreInstallers = new WeakMap<
 	(tx: SqlTransaction, prepared: PinInitialization, user: string) => void
 >();
 
-async function hashPin(pin: string, salt: Uint8Array): Promise<Buffer> {
-	const input = Buffer.from(pin, "utf8");
+async function hashPin(pin: string | Uint8Array, salt: Uint8Array): Promise<Buffer> {
+	const input = typeof pin === "string" ? Buffer.from(pin, "utf8") : Buffer.from(pin);
 	try {
 		return await new Promise<Buffer>((resolve, reject) => {
 			argon2(
@@ -138,7 +156,12 @@ export class PinService {
 	readonly #audit: AuditChain;
 	readonly #clock: PinWallClock;
 	readonly #proofs = new Map<PinProof, Authorization>();
-	readonly #initial = new Map<PinInitialization, InitialPin>();
+	readonly #prepared = new Map<PinInitialization | PinReplacement, PreparedPin>();
+	/** The proof each open transaction has consumed; a replacement needs one of the old PIN. */
+	readonly #spent = new WeakMap<
+		SqlTransaction,
+		Pick<Authorization, "user" | "scope" | "version">
+	>();
 	readonly #unrecorded = new Set<string>();
 	readonly #locks = new Map<string, PinLock>();
 	#inFlight = 0;
@@ -174,8 +197,31 @@ export class PinService {
 		if (this.#locked) throw new PinError("PIN_REQUIRED");
 		if (!validUser(user)) throw new PinError("PIN_INVALID");
 		if (!validPin(pin)) throw new PinError("PIN_INVALID");
+		return (await this.#prepare(user, pin, null)) as PinInitialization;
+	}
+	/**
+	 * Hashes a new PIN for the place of the one with this version; `replace` puts it there. The
+	 * bytes are copied before this returns, so the caller can erase its own at once.
+	 */
+	async prepareReplacement(
+		user: string,
+		pin: Uint8Array,
+		replaces: number,
+	): Promise<PinReplacement> {
+		if (this.#locked) throw new PinError("PIN_REQUIRED");
+		if (!validUser(user)) throw new PinError("PIN_INVALID");
+		if (!validPinBytes(pin)) throw new PinError("PIN_INVALID");
+		if (!Number.isSafeInteger(replaces) || replaces < 1 || replaces >= Number.MAX_SAFE_INTEGER)
+			throw new PinError("PIN_CHANGED");
+		return (await this.#prepare(user, pin, replaces)) as PinReplacement;
+	}
+	async #prepare(
+		user: string,
+		pin: string | Uint8Array,
+		replaces: number | null,
+	): Promise<PinInitialization | PinReplacement> {
 		this.#sweep();
-		if (this.#inFlight >= 4 || this.#initial.size >= 16) throw new PinError("PIN_BUSY");
+		if (this.#inFlight >= 4 || this.#prepared.size >= 16) throw new PinError("PIN_BUSY");
 		this.#inFlight++;
 		let salt: Buffer | undefined;
 		let hash: Buffer | undefined;
@@ -186,10 +232,11 @@ export class PinService {
 			readStore.call(this.#store, (db: SqlReader) =>
 				db.get("SELECT singleton FROM main.hub_meta WHERE singleton=1"),
 			);
-			if (this.#initial.size >= 16) throw new PinError("PIN_BUSY");
-			const prepared = Object.freeze(Object.create(null)) as PinInitialization;
-			this.#initial.set(prepared, {
+			if (this.#prepared.size >= 16) throw new PinError("PIN_BUSY");
+			const prepared = Object.freeze(Object.create(null)) as PinInitialization | PinReplacement;
+			this.#prepared.set(prepared, {
 				user,
+				replaces,
 				salt,
 				hash,
 				...readClocks(this.#clock),
@@ -206,11 +253,11 @@ export class PinService {
 	// A trusted native owner composes this with its authorized operation in this store's transaction.
 	install(tx: SqlTransaction, prepared: PinInitialization, user: string): void {
 		assertStoreTransaction(this.#store, tx);
-		const record = this.#initial.get(prepared);
-		this.#initial.delete(prepared);
+		const record = this.#prepared.get(prepared);
+		this.#prepared.delete(prepared);
 		if (!record) throw new PinError("PIN_REQUIRED");
 		try {
-			if (this.#locked || record.user !== user || !this.#fresh(record))
+			if (this.#locked || record.user !== user || record.replaces !== null || !this.#fresh(record))
 				throw new PinError("PIN_REQUIRED");
 			if (tx.get("SELECT 1 FROM main.approval_pins WHERE user_id=?", [user]))
 				throw new PinError("PIN_CHANGED");
@@ -233,15 +280,64 @@ export class PinService {
 			record.salt.fill(0);
 		}
 	}
+	/**
+	 * Puts a prepared PIN in the place of the old one, in the transaction that consumed a proof of
+	 * the old one for this very operation. The count of wrong PINs and a lockout stay as they are.
+	 */
+	replace(
+		tx: SqlTransaction,
+		prepared: PinReplacement,
+		user: string,
+		scope: string,
+		change: { readonly device: string; readonly operation: string },
+	): void {
+		assertStoreTransaction(this.#store, tx);
+		const record = this.#prepared.get(prepared);
+		this.#prepared.delete(prepared);
+		const spent = this.#spent.get(tx);
+		this.#spent.delete(tx);
+		if (!record) throw new PinError("PIN_REQUIRED");
+		try {
+			if (
+				this.#locked ||
+				record.user !== user ||
+				record.replaces === null ||
+				!this.#fresh(record) ||
+				spent?.user !== user ||
+				spent.scope !== scope
+			)
+				throw new PinError("PIN_REQUIRED");
+			if (
+				spent.version !== record.replaces ||
+				tx.run(
+					"UPDATE main.approval_pins SET salt=?,hash=?,version=version+1 WHERE user_id=? AND version=?",
+					[record.salt, record.hash, user, record.replaces],
+				).changes !== 1
+			)
+				throw new PinError("PIN_CHANGED");
+			appendAudit.call(this.#audit, tx, {
+				id: newId(),
+				at: utcMs(this.#clock.wallMs()),
+				action: "pin.changed",
+				actor: { kind: "device", id: change.device },
+				refs: { user, operation: change.operation },
+			});
+		} catch (error) {
+			throw pinFailure(error);
+		} finally {
+			record.hash.fill(0);
+			record.salt.fill(0);
+		}
+	}
 	#installForRestore(tx: SqlTransaction, prepared: PinInitialization, user: string): void {
 		// Refuse foreign, read-only and expired scopes before consuming an original preparation.
 		assertStoreTransaction(this.#store, tx);
-		const record = this.#initial.get(prepared);
-		this.#initial.delete(prepared);
+		const record = this.#prepared.get(prepared);
+		this.#prepared.delete(prepared);
 		if (!record) throw new PinError("PIN_REQUIRED");
 		let previous: PinRow | undefined;
 		try {
-			if (this.#locked || record.user !== user || !this.#fresh(record))
+			if (this.#locked || record.user !== user || record.replaces !== null || !this.#fresh(record))
 				throw new PinError("PIN_REQUIRED");
 			previous = readPin(tx, user);
 			if (!previous || previous.version >= Number.MAX_SAFE_INTEGER)
@@ -402,20 +498,21 @@ export class PinService {
 				row.hash.fill(0);
 				row.salt.fill(0);
 			}
+			this.#spent.set(tx, { user, scope, version: row.version });
 		} catch (error) {
 			throw pinFailure(error);
 		} finally {
 			record.material.fill(0);
 		}
 	}
-	discard(proof: PinProof | PinInitialization): void {
+	discard(proof: PinProof | PinInitialization | PinReplacement): void {
 		this.#proofs.get(proof as PinProof)?.material.fill(0);
 		this.#proofs.delete(proof as PinProof);
-		const initial = this.#initial.get(proof as PinInitialization);
-		if (initial) {
-			initial.hash.fill(0);
-			initial.salt.fill(0);
-			this.#initial.delete(proof as PinInitialization);
+		const prepared = this.#prepared.get(proof as PinInitialization);
+		if (prepared) {
+			prepared.hash.fill(0);
+			prepared.salt.fill(0);
+			this.#prepared.delete(proof as PinInitialization);
 		}
 	}
 	#fresh(record: Pick<Authorization, "wall" | "mono">): boolean {
@@ -445,11 +542,11 @@ export class PinService {
 				record.material.fill(0);
 				this.#proofs.delete(proof);
 			}
-		for (const [proof, record] of this.#initial) {
+		for (const [proof, record] of this.#prepared) {
 			if (!this.#fresh(record)) {
 				record.hash.fill(0);
 				record.salt.fill(0);
-				this.#initial.delete(proof);
+				this.#prepared.delete(proof);
 			}
 		}
 	}
@@ -457,11 +554,11 @@ export class PinService {
 		this.#locked = true;
 		for (const record of this.#proofs.values()) record.material.fill(0);
 		this.#proofs.clear();
-		for (const record of this.#initial.values()) {
+		for (const record of this.#prepared.values()) {
 			record.hash.fill(0);
 			record.salt.fill(0);
 		}
-		this.#initial.clear();
+		this.#prepared.clear();
 	}
 }
 
