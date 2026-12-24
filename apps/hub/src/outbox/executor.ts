@@ -1,8 +1,8 @@
-import { addAbortListener } from "node:events";
+import { addAbortListener, once } from "node:events";
 import { HOST_MAX_ACTIVE_REQUESTS } from "@draftyak/protocol/host-channel";
 import { fields, id } from "../jobs/values.ts";
 import { systemClock, type TimerClock, timeoutSignal, withDeadline } from "../kernel/clock.ts";
-import { HUB_DRAIN_MS, type HubLifecycle } from "../lifecycle/state.ts";
+import { type ClaimPermit, HUB_DRAIN_MS, type HubLifecycle } from "../lifecycle/state.ts";
 import {
 	assertStoreTransaction,
 	type HubStore,
@@ -18,6 +18,7 @@ import {
 import type { ClaimPort, ClaimRequest, ClaimResult } from "./scheduler-ports.ts";
 import {
 	CLAIM_TIMEOUT_MS,
+	HOLD_RETRY_MS,
 	isMonoMs,
 	MIN_RETRY_MS,
 	PACING_MS,
@@ -36,8 +37,12 @@ import type { SendTicketLedger } from "./tickets.ts";
  * request until its cleanup has ended.
  */
 const MAX_RUNNING = HOST_MAX_ACTIVE_REQUESTS / 2;
-/** How long a stop lets a request run on. The rest of HUB_DRAIN_MS is for storing how it ended. */
+/**
+ * How long a stop lets a request run on, and how long at least while the ledger is slow. The rest
+ * of HUB_DRAIN_MS is for storing how it ended.
+ */
 const DRAIN_GRACE_MS = 8_000;
+const MIN_DRAIN_GRACE_MS = 5_000;
 const PAGE_SIZE = 100;
 const LEFT_SENDING = `SELECT
  CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))=26 THEN id END AS id
@@ -75,8 +80,9 @@ export class SendExecutorError extends Error {
 export interface SendSettlementPort {
 	/**
 	 * Moves the attempt's outbox item out of SENDING to where the attempt ended, in the write that
-	 * ended it. It runs synchronously and only through `tx`. If it throws, the attempt ends without
-	 * its item, and the item is offered again after the send and at the next start.
+	 * ended it, or in the next one if the ledger refused its ticket. It runs synchronously and only
+	 * through `tx`. If it throws, the attempt ends without its item, and the item is offered again
+	 * after the send, before later claims and at the next start.
 	 */
 	settle(attemptId: string, tx: SqlTransaction): void;
 }
@@ -102,17 +108,19 @@ export type SendExecution =
 	| { readonly kind: "ended"; readonly attempt: SendAttempt; readonly settled: boolean }
 	/** Nothing was claimed. */
 	| Exclude<ClaimResult, { readonly kind: "claimed" }>;
+type EndedSend = Extract<SendExecution, { readonly kind: "ended" }>;
 export interface SendExecutor {
 	/**
 	 * Claims one item and sends it. The signal ends the wait and the claim, never a request. Throws
-	 * the lifecycle's own error while the hub gives no claim permit.
+	 * the lifecycle's own error while the hub gives no claim permit, and SEND_EXECUTOR_STORE if the
+	 * end can't be stored now; the executor goes on trying by itself.
 	 */
 	execute(due: DueSend, signal: AbortSignal): Promise<SendExecution>;
 	/** When the next send with this pacing key may start, for the scheduler's plan. */
 	pacingReleaseMono(key: string): number;
 	/**
-	 * Starts nothing any more and resolves once every running send has ended. Rejects if one still
-	 * runs after HUB_DRAIN_MS; unless it ends by itself, the next start ends it.
+	 * Starts nothing any more and resolves once every send has ended and its end is stored. Rejects
+	 * if that takes longer than HUB_DRAIN_MS; the next start ends what is still open then.
 	 */
 	drain(): Promise<void>;
 }
@@ -133,9 +141,14 @@ interface Shared {
 	readonly since: number;
 	/** The outbox ids in hand. */
 	readonly items: Set<string>;
-	/** The end of each account's last item. */
+	/** Settles once all of the account's items so far have ended. */
 	readonly accounts: Map<string, Promise<void>>;
 	readonly releases: Map<string, number>;
+	/**
+	 * The outbox ids of sends that are over but whose end isn't stored yet, each with its claim's
+	 * permit. Without a permit the attempt's end is stored and only the item has yet to follow.
+	 */
+	readonly late: Map<string, ClaimPermit | undefined>;
 	running: number;
 }
 interface Call {
@@ -186,23 +199,36 @@ const isSending = (db: SqlReader, outboxId: string): boolean =>
  * Sends each claimed item at most once and stores how it ended. Items of one account go one after
  * the other with the pace of scheduler-rules.ts, and accounts go side by side. The ledger's row is
  * the only evidence of what was claimed and how it ended: an attempt that may have reached the
- * provider ends UNKNOWN and one that did not is closed, so neither is ever sent again. Creating
- * it first ends the items that an earlier run left in SENDING, and refuses if one can't end.
+ * provider ends UNKNOWN and one that did not is closed, so neither is ever sent again. A claim
+ * keeps its permit until that is stored. Storing it is tried again before the next claim, every
+ * 15 seconds and during a stop. Creating the executor first ends the items that an earlier run
+ * left in SENDING, and refuses if one can't end.
  */
 export function createSendExecutor(options: SendExecutorOptions): SendExecutor {
 	const { store, lifecycle, attempts, claims, settlement } = options,
 		senders = { ...options.senders },
 		clock = options.clock ?? systemClock,
-		calls = new Map<Call, Promise<void>>();
-	let closed = false;
+		calls = new Map<Call, Promise<void>>(),
+		closing = new AbortController();
+	let retrying = false;
 
-	const since = clock.monotonicMs();
-	if (!isMonoMs(since)) throw new SendExecutorError("SEND_EXECUTOR_CLOCK");
+	/** NaN while the clock gives no usable time. */
+	function mono(): number {
+		try {
+			const now = clock.monotonicMs();
+			return isMonoMs(now) ? now : Number.NaN;
+		} catch {
+			return Number.NaN;
+		}
+	}
+	const since = mono();
+	if (Number.isNaN(since)) throw new SendExecutorError("SEND_EXECUTOR_CLOCK");
 	const shared: Shared = perStore.get(store) ?? {
 		since,
 		items: new Set(),
 		accounts: new Map(),
 		releases: new Map(),
+		late: new Map(),
 		running: 0,
 	};
 	perStore.set(store, shared);
@@ -210,17 +236,21 @@ export function createSendExecutor(options: SendExecutorOptions): SendExecutor {
 	// The sends of an earlier run aren't known here, so the first one waits the longest pace.
 	const pacingReleaseMono = (key: string): number =>
 		shared.releases.get(key) ?? shared.since + PACING_MS.email;
-	function rest({ pacingKey, kind }: DueSend): void {
-		const now = clock.monotonicMs();
+	/** The pause runs from now, or from when the item's turn came if the clock has failed since. */
+	function rest({ pacingKey, kind }: DueSend, turn: number): void {
+		const read = mono(),
+			now = Number.isNaN(read) ? turn : read;
 		for (const [key, at] of shared.releases) if (at <= now) shared.releases.delete(key);
 		shared.releases.set(pacingKey, now + PACING_MS[kind]);
 	}
-	async function pace(key: string, signal: AbortSignal): Promise<void> {
+	/** Resolves with the time once the key may send again. */
+	async function pace(key: string, signal: AbortSignal): Promise<number> {
 		for (;;) {
 			if (signal.aborted) throw new SendExecutorError("SEND_EXECUTOR_STOPPED");
-			const wait = Math.ceil(pacingReleaseMono(key) - clock.monotonicMs());
-			if (!Number.isFinite(wait)) throw new SendExecutorError("SEND_EXECUTOR_CLOCK");
-			if (wait <= 0) return;
+			const now = mono(),
+				wait = Math.ceil(pacingReleaseMono(key) - now);
+			if (Number.isNaN(wait)) throw new SendExecutorError("SEND_EXECUTOR_CLOCK");
+			if (wait <= 0) return now;
 			try {
 				await clock.after(wait, signal);
 			} catch {
@@ -241,24 +271,75 @@ export function createSendExecutor(options: SendExecutorOptions): SendExecutor {
 			state = row && CLOSED[row.state];
 		return row && attemptView(state ? attempts.transition(tx, row, state) : row);
 	}
-	/** Ends whatever is still open, together with the item if the item can follow. */
-	function conclude(outboxId: string): (SendExecution & { readonly kind: "ended" }) | undefined {
-		let attempt: SendAttempt | undefined,
-			settled = true;
+	/**
+	 * The attempt if it and its item have both ended. Unlike a write, this look doesn't check the
+	 * whole audit log.
+	 */
+	function storedEnd(outboxId: string): SendAttempt | undefined {
 		try {
-			attempts.write((tx) => {
-				attempt = close(tx, outboxId);
-				if (attempt) return follow(outboxId, attempt.id, tx);
+			return store.read((db) => {
+				const row = attempts.find(db, "outbox_id", outboxId);
+				return row && !CLOSED[row.state] && !isSending(db, outboxId) ? attemptView(row) : undefined;
 			});
 		} catch {
-			settled = false;
+			return undefined;
+		}
+	}
+	/** Ends whatever is still open, together with the item if the item can follow. */
+	function conclude(outboxId: string): EndedSend | undefined {
+		let attempt = storedEnd(outboxId),
+			settled = true;
+		if (!attempt) {
 			try {
-				attempt = attempts.write((tx) => close(tx, outboxId));
+				attempts.write((tx) => {
+					attempt = close(tx, outboxId);
+					if (attempt) return follow(outboxId, attempt.id, tx);
+				});
 			} catch {
-				throw new SendExecutorError("SEND_EXECUTOR_STORE");
+				settled = false;
+				try {
+					attempt = attempts.write((tx) => close(tx, outboxId));
+				} catch {
+					throw new SendExecutorError("SEND_EXECUTOR_STORE");
+				}
 			}
 		}
 		return attempt && Object.freeze({ kind: "ended", attempt, settled });
+	}
+	/** Ends a send and gives its permit back, or leaves it among the late ones. */
+	function finish(outboxId: string, permit: ClaimPermit | undefined): EndedSend | undefined {
+		shared.late.delete(outboxId);
+		shared.late.set(outboxId, permit);
+		const end = conclude(outboxId);
+		permit?.release();
+		if (end?.settled === false) shared.late.set(outboxId, undefined);
+		else shared.late.delete(outboxId);
+		return end;
+	}
+	/** Tries the late ones again up to the first that still fails, which goes to the back. */
+	function finishLate(): void {
+		try {
+			for (const [outboxId, permit] of [...shared.late])
+				if (finish(outboxId, permit)?.settled === false) return;
+		} catch {
+			// It keeps its permit.
+		}
+	}
+	/** Whether one of them still holds its permit. Without any, nothing may be written. */
+	const isOwing = (): boolean => [...shared.late.values()].some((permit) => permit !== undefined);
+	/** Tries again without another send as well, so that an idle hub gets its permits back. */
+	async function keepTrying(): Promise<void> {
+		if (retrying) return;
+		retrying = true;
+		try {
+			while (isOwing()) {
+				await clock.after(HOLD_RETRY_MS, closing.signal);
+				finishLate();
+			}
+		} catch {
+			// The hub stops, or the clock can't wait. In that case the next send begins this again.
+		}
+		retrying = false;
 	}
 	function alignItems(): void {
 		let after = "";
@@ -309,18 +390,23 @@ export function createSendExecutor(options: SendExecutorOptions): SendExecutor {
 		}
 	}
 	async function run(due: DueSend, sender: ChannelSender, call: Call): Promise<SendExecution> {
-		const { outboxId } = call;
-		await pace(due.pacingKey, call.stop.signal);
+		const { outboxId } = call,
+			turn = await pace(due.pacingKey, call.stop.signal);
 		if (shared.running >= MAX_RUNNING) return BUSY;
 		const permit = lifecycle.beginClaim();
 		shared.running++;
 		try {
+			finishLate();
 			const result = await claim(due.claim, call.stop.signal);
-			if (result && result.kind !== "claimed") {
+			if (result?.kind === "refused" || result?.kind === "busy") {
 				permit.release();
 				return result;
 			}
-			if (result && !call.stop.signal.aborted && isClaimed(due.claim, result.attempt)) {
+			if (
+				result?.kind === "claimed" &&
+				!call.stop.signal.aborted &&
+				isClaimed(due.claim, result.attempt)
+			) {
 				const attemptId = result.attempt.id;
 				try {
 					await sender.send(
@@ -331,15 +417,14 @@ export function createSendExecutor(options: SendExecutorOptions): SendExecutor {
 				} catch {
 					// The stored attempt says how far the request came.
 				}
-				rest(due);
+				rest(due, turn);
 			}
-			const end = conclude(outboxId);
-			// Held until here, and for good if the end could not be stored.
-			permit.release();
+			const end = finish(outboxId, permit);
 			if (!end) throw new SendExecutorError("SEND_EXECUTOR_CLAIM");
 			return end;
 		} finally {
 			shared.running--;
+			void keepTrying();
 		}
 	}
 
@@ -347,20 +432,26 @@ export function createSendExecutor(options: SendExecutorOptions): SendExecutor {
 		const due = capture(raw),
 			{ outboxId, accountId } = due.claim,
 			sender = senders[due.kind];
-		if (closed || signal.aborted) throw new SendExecutorError("SEND_EXECUTOR_STOPPED");
+		if (closing.signal.aborted || signal.aborted)
+			throw new SendExecutorError("SEND_EXECUTOR_STOPPED");
 		if (!sender) throw new SendExecutorError("SEND_EXECUTOR_CHANNEL");
-		if (shared.items.has(outboxId)) return BUSY;
+		if (shared.items.has(outboxId) || shared.late.has(outboxId)) return BUSY;
 		const call: Call = { outboxId, stop: new AbortController(), cut: new AbortController() },
-			caller = addAbortListener(signal, () => call.stop.abort());
-		shared.items.add(outboxId);
-		const work = (shared.accounts.get(accountId) ?? Promise.resolve()).then(() =>
+			caller = addAbortListener(signal, () => call.stop.abort()),
+			before = shared.accounts.get(accountId),
+			work = Promise.race([before, once(call.stop.signal, "abort")]).then(() =>
 				run(due, sender, call),
 			),
 			ended = work.then(
 				() => undefined,
 				() => undefined,
-			);
-		shared.accounts.set(accountId, ended);
+			),
+			// An item that gives up its turn doesn't let the next one past those before it.
+			all: Promise<void> = Promise.all([before, ended]).then(() => {
+				if (shared.accounts.get(accountId) === all) shared.accounts.delete(accountId);
+			});
+		shared.items.add(outboxId);
+		shared.accounts.set(accountId, all);
 		calls.set(call, ended);
 		try {
 			return await work;
@@ -368,30 +459,50 @@ export function createSendExecutor(options: SendExecutorOptions): SendExecutor {
 			caller[Symbol.dispose]();
 			calls.delete(call);
 			shared.items.delete(outboxId);
-			if (shared.accounts.get(accountId) === ended) shared.accounts.delete(accountId);
 		}
 	}
 
-	/** Whether a sender may have started its request. Without a ledger write none can. */
-	function isStarted(outboxId: string): boolean {
+	/** The sends whose ticket is unused. Without a ledger write none of them can start its request. */
+	function unstarted(): Call[] {
 		try {
-			return attempts.read((db) => attempts.find(db, "outbox_id", outboxId)?.state !== "ISSUED");
+			return attempts.read((db) =>
+				[...calls.keys()].filter(
+					({ outboxId }) => attempts.find(db, "outbox_id", outboxId)?.state === "ISSUED",
+				),
+			);
 		} catch {
-			return true;
+			return [];
 		}
 	}
-	const endedWithin = async (ms: number): Promise<boolean> =>
-		calls.size === 0 || (await withDeadline(clock, ms, () => Promise.all(calls.values()))).ok;
-	async function drain(): Promise<void> {
-		closed = true;
-		for (const { stop, cut, outboxId } of calls.keys()) {
-			stop.abort();
-			if (!isStarted(outboxId)) cut.abort();
+	const isDone = (): boolean => calls.size === 0 && !isOwing();
+	async function waitUntil(until: number): Promise<void> {
+		try {
+			await withDeadline(clock, Math.max(0, Math.ceil(until - mono())), async (signal) => {
+				if (isOwing()) finishLate();
+				await Promise.all(calls.values());
+				while (isOwing()) {
+					await clock.after(MIN_RETRY_MS, signal);
+					finishLate();
+				}
+			});
+		} catch {
+			// A clock that can't wait ends the wait, as the limit does.
 		}
-		if (await endedWithin(DRAIN_GRACE_MS)) return;
+	}
+	async function drain(): Promise<void> {
+		const from = mono();
+		closing.abort();
+		if (isDone()) return;
+		for (const { stop } of calls.keys()) stop.abort();
+		for (const { cut } of unstarted()) cut.abort();
+		// Storing an end checks the whole audit log, as this look did. Each one gets twice its time.
+		const storing = 2 * shared.running * (mono() - from),
+			grace = Math.max(MIN_DRAIN_GRACE_MS, Math.min(DRAIN_GRACE_MS, HUB_DRAIN_MS - storing));
+		await waitUntil(from + grace);
 		for (const { cut } of calls.keys()) cut.abort();
-		if (!(await endedWithin(HUB_DRAIN_MS - DRAIN_GRACE_MS)))
-			throw new SendExecutorError("SEND_EXECUTOR_BUSY");
+		await waitUntil(from + HUB_DRAIN_MS);
+		if (!isDone())
+			throw new SendExecutorError(calls.size > 0 ? "SEND_EXECUTOR_BUSY" : "SEND_EXECUTOR_STORE");
 	}
 
 	try {

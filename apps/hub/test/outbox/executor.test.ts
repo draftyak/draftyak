@@ -140,11 +140,22 @@ const ended = (state: SendAttemptState, settled = true) => ({
 const refusal = (code: string) => expect.objectContaining({ code });
 const aborted = (signal: AbortSignal): Promise<void> =>
 	new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+/** Lets every request run until the test answers. */
+function holdRequests(f: Fixture): PromiseWithResolvers<void> {
+	const answer = Promise.withResolvers<void>();
+	f.sender.act = async (send) => {
+		const end = send.start();
+		await answer.promise;
+		end("SENT");
+	};
+	return answer;
+}
 
 describe("one send", () => {
 	it("claims the item, sends it once and ends the attempt together with the item", async () => {
 		const f = await fixture(),
-			due = f.item(f.email);
+			due = f.item(f.email),
+			writes = vi.spyOn(f.hub.attempts, "write");
 		let during: unknown, stored: unknown;
 		f.sender.act = async (send) => {
 			const end = send.start();
@@ -167,6 +178,9 @@ describe("one send", () => {
 		});
 		expect(f.settlement.calls).toEqual([{ attemptId: result.attempt.id, state: "SENT" }]);
 		expect(f.permits).toEqual({ open: 0, given: 1 });
+		// Nothing was left to store after the sender's own write.
+		expect(writes).not.toHaveBeenCalled();
+		expect(f.clock.pending()).toEqual([]);
 		expect(getEventListeners(f.signal, "abort")).toEqual([]);
 		f.hub.store.read((db) => f.hub.audit.verify(db));
 	});
@@ -263,6 +277,8 @@ describe("one send", () => {
 			due = structuredClone(f.item(f.email)) as { claim: Record<string, unknown> } & DueSend,
 			expected = structuredClone(due.claim),
 			sending = f.send(due);
+		Object.assign(due.claim.window as object, { deliverBy: 0 });
+		Object.assign(due.claim.checked as object, { late: 0 });
 		Object.assign(due.claim, { outboxId: newId(), accountId: f.chat.id });
 		await expect(sending).resolves.toEqual(ended("SENT"));
 		expect(f.claims.requests).toEqual([expected]);
@@ -312,7 +328,9 @@ describe("one send", () => {
 	it("refuses an item whose channel has no sender before it is claimed", async () => {
 		const f = await fixture(),
 			due = f.item(f.email),
-			executor = f.create({ senders: { chat: f.sender } });
+			senders: Partial<Record<DueSend["kind"], ChannelSender>> = { chat: f.sender },
+			executor = f.create({ senders });
+		senders.email = f.sender;
 		await expect(executor.execute(due, f.signal)).rejects.toEqual(refusal("SEND_EXECUTOR_CHANNEL"));
 		expect(f.permits.given).toBe(0);
 		expect(itemState(f.hub, due)).toBe("APPROVED");
@@ -403,13 +421,19 @@ describe("claims", () => {
 		expect(f.sender.sends).toEqual([]);
 	});
 
-	it("ends the item of a claim that failed after its commit", async () => {
+	it.each<[string, (claimed: ClaimResult) => unknown]>([
+		["throws", () => Promise.reject(new Error("DYTEST-late"))],
+		["answers nothing", () => undefined],
+		["answers without the attempt", () => ({ kind: "claimed" })],
+		["answers something unknown", (claimed) => ({ ...claimed, kind: "DYTEST" })],
+	])("ends the item of a claim that commits and then %s", async (_, answer) => {
 		const f = await fixture(),
 			due = f.item(f.email);
-		f.claims.after = () => Promise.reject(new Error("DYTEST-late"));
+		f.claims.after = async (claimed) => answer(claimed) as ClaimResult;
 		await expect(f.send(due)).resolves.toEqual(ended("NEEDS_REAPPROVAL"));
 		expect(f.state(due)).toEqual(["NEEDS_REAPPROVAL", "NEEDS_REAPPROVAL"]);
 		expect(f.sender.sends).toEqual([]);
+		expect(f.permits.open).toBe(0);
 	});
 
 	it("tells a slow claim to stop but does not lose what it still claims", async () => {
@@ -545,23 +569,75 @@ describe("pacing", () => {
 		expect(starts).toEqual([0, 2_500, 0, 1_500, 2_000]);
 	});
 
+	it("keeps an item waiting for the one before it, although an earlier one has ended", async () => {
+		const f = await fixture(),
+			answers = Array.from({ length: 3 }, () => Promise.withResolvers<void>());
+		f.sender.act = async (send) => {
+			const answer = answers[f.sender.sends.length - 1],
+				end = send.start();
+			await answer?.promise;
+			end("SENT");
+		};
+		const [first, second] = [f.send(f.item(f.email)), f.send(f.item(f.email))];
+		answers[0]?.resolve();
+		await first;
+		f.clock.advance(PACING_MS.email);
+		await settle();
+		expect(f.sender.sends).toHaveLength(2);
+		const third = f.send(f.item(f.email));
+		f.clock.advance(PACING_MS.email);
+		await settle();
+		expect(f.sender.sends).toHaveLength(2);
+		for (const answer of answers) answer.resolve();
+		await second;
+		await expect(f.drive(third)).resolves.toEqual(ended("SENT"));
+		expect(f.sender.sends).toHaveLength(3);
+	});
+
+	it("lets a caller leave the queue at once, but no later item past the running one", async () => {
+		const f = await fixture(),
+			caller = new AbortController(),
+			answer = holdRequests(f),
+			running = f.send(f.item(f.email)),
+			left = f.executor.execute(f.item(f.email), caller.signal);
+		await settle();
+		caller.abort();
+		await expect(left).rejects.toEqual(refusal("SEND_EXECUTOR_STOPPED"));
+		const next = f.send(f.item(f.email));
+		await settle();
+		expect(f.claims.requests).toHaveLength(1);
+		answer.resolve();
+		await running;
+		await expect(f.drive(next)).resolves.toEqual(ended("SENT"));
+		expect(f.claims.requests).toHaveLength(2);
+	});
+
 	it("waits the longest pace before the first send of a run", async () => {
 		const f = await fixture({ fresh: true }),
 			from = f.clock.mono,
 			due = f.item(f.chat);
 		expect(f.executor.pacingReleaseMono(due.pacingKey)).toBe(from + PACING_MS.email);
-		await expect(f.drive(f.send(due))).resolves.toEqual(ended("SENT"));
+		const sending = f.send(due);
+		await settle();
+		// A timer that fires early changes nothing.
+		f.clock.elapse();
+		await expect(f.drive(sending)).resolves.toEqual(ended("SENT"));
 		expect(f.sender.sends[0]?.startedMono).toBe(from + PACING_MS.email);
 	});
 
 	it("tells the scheduler when an account may send again", async () => {
 		const f = await fixture(),
+			from = f.clock.mono,
 			holds: Pick<HoldClock, "pacingReleaseMono"> = f.executor,
 			[mail, chat] = [f.item(f.email), f.item(f.chat)];
 		await Promise.all([f.send(mail), f.send(chat)]);
 		expect(holds.pacingReleaseMono(mail.pacingKey)).toBe(f.clock.mono + PACING_MS.email);
 		expect(holds.pacingReleaseMono(chat.pacingKey)).toBe(f.clock.mono + PACING_MS.chat);
 		expect(holds.pacingReleaseMono(newId())).toBeLessThanOrEqual(f.clock.mono);
+		// A pause that is over is not kept.
+		f.clock.advance(PACING_MS.email);
+		await f.send(f.item(f.chat));
+		expect(holds.pacingReleaseMono(mail.pacingKey)).toBe(from);
 	});
 
 	it("rests only after a request", async () => {
@@ -570,6 +646,41 @@ describe("pacing", () => {
 			due = f.item(f.email);
 		await executor.execute(due, f.signal);
 		await expect(f.send(due)).resolves.toEqual(ended("SENT"));
+	});
+
+	it("rests after a request whose sender failed, too", async () => {
+		const f = await fixture(),
+			from = f.clock.mono;
+		f.sender.act = async (send) => {
+			send.start();
+			throw new Error("DYTEST-connection");
+		};
+		await f.drive(Promise.all([f.send(f.item(f.email)), f.send(f.item(f.email))]));
+		expect(f.sender.sends.map(({ startedMono }) => startedMono - from)).toEqual([
+			0,
+			PACING_MS.email,
+		]);
+	});
+
+	it.each<[string, () => number]>([
+		["reads NaN", () => Number.NaN],
+		[
+			"throws",
+			() => {
+				throw new Error("DYTEST-clock");
+			},
+		],
+	])("stores the end and keeps the pace when the clock %s after a request", async (_, read) => {
+		const f = await fixture(),
+			from = f.clock.mono;
+		f.sender.act = async (send) => {
+			send.start()("SENT");
+			vi.spyOn(f.clock, "monotonicMs").mockImplementationOnce(read);
+		};
+		await expect(f.send(f.item(f.email))).resolves.toEqual(ended("SENT"));
+		expect(f.permits.open).toBe(0);
+		await expect(f.drive(f.send(f.item(f.email)))).resolves.toEqual(ended("SENT"));
+		expect(f.sender.sends[1]?.startedMono).toBe(from + PACING_MS.email);
 	});
 
 	it("runs eight accounts at once and asks a ninth to come back", async () => {
@@ -624,11 +735,11 @@ describe("stop", () => {
 			);
 		await settle();
 		const drained = f.executor.drain();
-		// The one that waits for its pace gives up at once, the queued one when its turn comes.
-		await refused[1];
+		// The queued one and the one that waits for its pace both give up at once.
+		await Promise.all(refused);
 		await expect(f.send(waiting)).rejects.toEqual(refusal("SEND_EXECUTOR_STOPPED"));
 		answer.resolve();
-		await Promise.all([running, drained, ...refused]);
+		await Promise.all([running, drained]);
 		expect(f.claims.requests).toHaveLength(2);
 		expect(f.sender.sends).toHaveLength(2);
 		expect(itemState(f.hub, waiting)).toBe("APPROVED");
@@ -645,18 +756,33 @@ describe("stop", () => {
 		};
 		const sending = f.send(due);
 		await settle();
-		let drained: unknown;
-		const drain = f.executor.drain().then(() => {
-			drained = f.state(due);
-		});
+		const drained: unknown[] = [],
+			// Whoever asks again waits as well.
+			drains = [f.executor.drain(), f.executor.drain()].map((drain) =>
+				drain.then(() => drained.push(f.state(due))),
+			);
 		f.clock.advance(7_900);
 		await settle();
-		expect(drained).toBeUndefined();
+		expect(drained).toEqual([]);
 		expect(f.sender.sends[0]?.signal.aborted).toBe(false);
 		answer.resolve();
-		await drain;
-		expect(drained).toEqual(["SENT", "SENT"]);
+		await Promise.all(drains);
+		expect(drained).toEqual([
+			["SENT", "SENT"],
+			["SENT", "SENT"],
+		]);
 		await expect(sending).resolves.toEqual(ended("SENT"));
+	});
+
+	it("stops at once when every send has ended", async () => {
+		const f = await fixture();
+		await f.send(f.item(f.email));
+		const waits = f.clock.waits.length,
+			read = vi.spyOn(f.hub.attempts, "read");
+		await f.executor.drain();
+		expect(f.clock.waits).toHaveLength(waits);
+		expect(read).not.toHaveBeenCalled();
+		await expect(f.send(f.item(f.chat))).rejects.toEqual(refusal("SEND_EXECUTOR_STOPPED"));
 	});
 
 	it("ends an item that was claimed while it stopped, without a request", async () => {
@@ -702,6 +828,79 @@ describe("stop", () => {
 		expect(f.clock.mono - from).toBe(8_000);
 		await expect(sending).resolves.toEqual(ended("UNKNOWN"));
 		expect(f.state(due)).toEqual(["UNKNOWN", "UNKNOWN"]);
+	});
+
+	it.each([
+		[1, 600, 8_000],
+		[3, 600, 6_400],
+		[8, 1_000, 5_000],
+	])(
+		"leaves time to store %i ends when a look at the ledger takes %i ms",
+		async (count, slow, cut) => {
+			const f = await fixture(),
+				from = f.clock.mono,
+				cuts: number[] = [],
+				{ attempts } = f.hub,
+				read = attempts.read.bind(attempts) as typeof attempts.read;
+			f.sender.act = async (send) => {
+				const end = send.start();
+				await aborted(send.signal);
+				cuts.push(f.clock.mono - from);
+				end("UNKNOWN");
+			};
+			const accounts = Array.from({ length: count }, () => f.account("chat")),
+				due = accounts.map((owner) => f.item(owner)),
+				sending = due.map(f.send),
+				// Those that only wait for their turn have nothing to store.
+				waiting = accounts.map((owner) =>
+					expect(f.send(f.item(owner))).rejects.toEqual(refusal("SEND_EXECUTOR_STOPPED")),
+				);
+			await settle();
+			const reads = vi.spyOn(attempts, "read").mockImplementation((work) => {
+				f.clock.mono += slow;
+				return read(work);
+			});
+			await f.drive(f.executor.drain());
+			expect(cuts).toEqual(due.map(() => cut));
+			expect(reads).toHaveBeenCalledOnce();
+			await Promise.all([...sending, ...waiting]);
+			reads.mockRestore();
+			expect(due.map(f.state)).toEqual(due.map(() => ["UNKNOWN", "UNKNOWN"]));
+		},
+	);
+
+	it("lets a request run on when it can't read whether it has started", async () => {
+		const f = await fixture(),
+			answer = holdRequests(f),
+			sending = f.send(f.item(f.email));
+		await settle();
+		vi.spyOn(f.hub.attempts, "read").mockImplementationOnce(() => {
+			throw new Error("DYTEST-read");
+		});
+		const drained = f.executor.drain();
+		await settle();
+		expect(f.sender.sends[0]?.signal.aborted).toBe(false);
+		answer.resolve();
+		await drained;
+		await expect(sending).resolves.toEqual(ended("SENT"));
+	});
+
+	it("cuts what still runs when the clock cannot wait", async () => {
+		const f = await fixture();
+		f.sender.act = async (send) => {
+			const end = send.start();
+			await aborted(send.signal);
+			end("UNKNOWN");
+		};
+		const sending = f.send(f.item(f.email));
+		await settle();
+		vi.spyOn(f.clock, "after").mockImplementation(() => {
+			throw new Error("DYTEST-clock");
+		});
+		await expect(f.executor.drain()).rejects.toEqual(refusal("SEND_EXECUTOR_BUSY"));
+		await expect(sending).resolves.toEqual(ended("UNKNOWN"));
+		await f.executor.drain();
+		expect(f.permits.open).toBe(0);
 	});
 
 	it("reports a sender that ignores the cut and still stores its late answer", async () => {
@@ -794,6 +993,37 @@ describe("items that cannot follow", () => {
 		await expect(f.send(due)).resolves.toEqual(ended("UNKNOWN", false));
 		expect(f.state(due)).toEqual(["UNKNOWN", "SENDING"]);
 		expect(f.permits.open).toBe(0);
+		// Without a permit nothing is written while the hub stops.
+		const writes = vi.spyOn(f.hub.attempts, "write");
+		await f.executor.drain();
+		expect(writes).not.toHaveBeenCalled();
+	});
+
+	it("lets them follow before later claims, one that still cannot behind the others", async () => {
+		const f = await fixture(),
+			[stuck, other] = [f.item(f.email), f.item(f.chat)],
+			refuse = (): never => {
+				throw new Error("DYTEST-settle");
+			},
+			claimNext = () => f.send(f.item(f.account("chat")));
+		f.settlement.last = refuse;
+		for (const due of [stuck, other])
+			await expect(f.send(due)).resolves.toEqual(ended("SENT", false));
+		f.settlement.last = (tx) =>
+			tx.get("SELECT 1 FROM outbox WHERE id=? AND state='SENDING'", [stuck.claim.outboxId]) ??
+			refuse();
+		const writes = vi.spyOn(f.hub.attempts, "write");
+		await expect(claimNext()).resolves.toEqual(ended("SENT"));
+		// Every write checks the whole audit log, so a claim tries no further than the first failure.
+		expect(writes).toHaveBeenCalledTimes(2);
+		await claimNext();
+		expect([stuck, other].map(f.state)).toEqual([
+			["SENT", "SENDING"],
+			["SENT", "SENT"],
+		]);
+		f.settlement.last = () => undefined;
+		await claimNext();
+		expect(f.state(stuck)).toEqual(["SENT", "SENT"]);
 	});
 
 	it.each<[string, SendAttemptState, number, (f: Fixture) => void]>([
@@ -829,6 +1059,78 @@ describe("items that cannot follow", () => {
 		const next = await f.restart();
 		next.create();
 		expect([attemptState(next.hub, due), itemState(next.hub, due)]).toEqual([state, state]);
+	});
+});
+
+describe("an end that cannot be stored at first", () => {
+	/** The ledger refuses every change until the wall clock, set back during a request, catches up. */
+	async function setBack(ms: number) {
+		const f = await fixture(),
+			due = f.item(f.email);
+		await f.send(f.item(f.account("chat")));
+		f.sender.act = async (send) => {
+			const end = send.start();
+			f.clock.wall -= ms;
+			end("SENT");
+		};
+		await expect(f.send(due)).rejects.toEqual(refusal("SEND_EXECUTOR_STORE"));
+		expect(f.state(due)).toEqual(["SENDING", "SENDING"]);
+		expect(f.permits.open).toBe(1);
+		f.sender.act = async (send) => send.start()("SENT");
+		return { f, due };
+	}
+
+	it("is stored later without any other send, and the permit goes back", async () => {
+		const { f, due } = await setBack(20_000);
+		await expect(f.send(due)).resolves.toMatchObject({ kind: "busy" });
+		for (const [state, open] of [
+			["SENDING", 1],
+			["UNKNOWN", 0],
+		] as const) {
+			expect(f.clock.pending().map(({ ms }) => ms)).toEqual([15_000]);
+			f.clock.advance(15_000);
+			await settle();
+			expect(f.state(due)).toEqual([state, state]);
+			expect(f.permits.open).toBe(open);
+		}
+		expect(f.clock.pending()).toEqual([]);
+	});
+
+	it("does not hold up other sends and is stored before a later claim", async () => {
+		const { f, due } = await setBack(5_000);
+		await expect(f.send(f.item(f.chat))).resolves.toEqual(ended("SENT"));
+		expect(f.state(due)).toEqual(["SENDING", "SENDING"]);
+		expect(f.permits.open).toBe(1);
+		expect(f.clock.pending()).toHaveLength(1);
+		let before: unknown;
+		f.claims.before = async () => {
+			before = f.state(due);
+		};
+		f.clock.advance(5_000);
+		await expect(f.send(f.item(f.chat))).resolves.toEqual(ended("SENT"));
+		expect(before).toEqual(["UNKNOWN", "UNKNOWN"]);
+		expect(f.permits.open).toBe(0);
+	});
+
+	it("is stored during a stop, which reports it if ten seconds are not enough", async () => {
+		const { f, due } = await setBack(15_000),
+			from = f.clock.mono;
+		await expect(f.drive(f.executor.drain())).rejects.toEqual(refusal("SEND_EXECUTOR_STORE"));
+		expect(f.clock.mono - from).toBe(10_000);
+		expect(f.permits.open).toBe(1);
+		await f.drive(f.executor.drain());
+		expect(f.clock.mono - from).toBe(15_000);
+		expect(f.state(due)).toEqual(["UNKNOWN", "UNKNOWN"]);
+		expect(f.permits.open).toBe(0);
+		expect(f.clock.pending()).toEqual([]);
+	});
+
+	it("is stored at once by a stop that finds nothing in the way", async () => {
+		const { f, due } = await setBack(5_000);
+		f.clock.advance(5_000);
+		await f.executor.drain();
+		expect(f.state(due)).toEqual(["UNKNOWN", "UNKNOWN"]);
+		expect(f.permits.open).toBe(0);
 	});
 });
 
