@@ -1,0 +1,449 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { createElement, StrictMode } from "react";
+import { afterEach, describe, expect, it } from "vitest";
+import { DesktopScreens } from "../../src/desktop/DesktopScreens.tsx";
+import {
+	closeDesktopFixtures,
+	type DesktopFixture,
+	desktopFixture,
+	device,
+	devicePage,
+	digest,
+	id,
+	plugin,
+	pluginList,
+	reply,
+	status,
+	without,
+} from "./desktop-fixtures.ts";
+
+const SCREENS = ["Devices", "Plugins"];
+const pending = device(3, {
+	name: "dytest-new-laptop",
+	capabilities: [],
+	confirmedEpoch: null,
+	keyClass: null,
+});
+
+function open(change: (input: DesktopFixture) => void = () => {}): DesktopFixture {
+	const input = desktopFixture();
+	change(input);
+	render(createElement(DesktopScreens, { controller: input.controller }));
+	return input;
+}
+const button = (name: string): HTMLElement => screen.getByRole("button", { name });
+const disabled = (name: string): string | null => button(name).getAttribute("aria-disabled");
+const region = (): HTMLElement => screen.getByRole("region");
+const statusLine = (): string => region().querySelector('[role="status"]')?.textContent ?? "";
+async function go(label: string, said: RegExp): Promise<void> {
+	fireEvent.click(button(label));
+	await waitFor(() => expect(statusLine()).toMatch(said));
+}
+/** The value beside a term in the list that a heading's row, or the whole screen, shows. */
+function fact(term: string, within_: HTMLElement = region()): string {
+	const terms = [...within_.querySelectorAll("dt")].filter((each) => each.textContent === term);
+	expect(terms).toHaveLength(1);
+	return terms[0]?.nextElementSibling?.textContent ?? "";
+}
+function row(name: string | RegExp): HTMLElement {
+	const item = screen.getByRole("heading", { level: 3, name }).closest("li");
+	if (item === null) throw new Error("DYTEST no row");
+	return item;
+}
+async function refresh(input: DesktopFixture): Promise<void> {
+	await act(() => input.controller.refetch(new AbortController().signal).catch(() => {}));
+}
+
+afterEach(async () => {
+	cleanup();
+	await closeDesktopFixtures();
+});
+
+describe("DesktopScreens", () => {
+	it("opens on the devices and names every screen in one navigation", async () => {
+		const input = open();
+		const nav = screen.getByRole("navigation", { name: "Desktop screens" });
+		expect(
+			within(nav)
+				.getAllByRole("button")
+				.map((each) => each.textContent),
+		).toEqual(SCREENS);
+		expect(statusLine()).toBe("Loading devices.");
+		await screen.findByRole("heading", { level: 3, name: "dytest-desktop-2" });
+		expect(statusLine()).toBe("Page 1. Devices on this page: 2.");
+		expect(screen.getByRole("region", { name: "Devices" })).toBe(region());
+		expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+		expect(screen.queryByRole("navigation", { name: "Pages" })).toBeNull();
+		expect(input.asked()).toEqual(["status", "pageDevices"]);
+	});
+
+	it("switches screens from the keyboard's place and says what loads", async () => {
+		open();
+		for (const [label, loading, ready] of [
+			["Plugins", "Loading plugins.", /reports: 1/],
+			["Devices", "Loading devices.", /Devices on this page: 2/],
+		] as const) {
+			button(label).focus();
+			fireEvent.click(button(label));
+			expect(statusLine()).toBe(loading);
+			await waitFor(() => expect(statusLine()).toMatch(ready));
+			expect(document.activeElement).toBe(button(label));
+			expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(label);
+			const current = screen.getAllByRole("button").filter((each) => each.ariaCurrent === "page");
+			expect(current.map((each) => each.textContent)).toEqual([label]);
+		}
+	});
+
+	it("stops reading when it leaves the page, also when React mounts it twice", async () => {
+		const input = desktopFixture();
+		const view = render(
+			createElement(
+				StrictMode,
+				null,
+				createElement(DesktopScreens, { controller: input.controller }),
+			),
+		);
+		await screen.findByRole("heading", { level: 3, name: "dytest-desktop-2" });
+		view.unmount();
+		expect(input.controller.getSnapshot()).toMatchObject({ status: "hidden", view: null });
+		input.asked();
+		await input.controller.refetch(new AbortController().signal);
+		expect(input.asked()).toEqual([]);
+	});
+
+	it.each([
+		["not confirmed", { ...status, confirmed: false, capabilities: [] }, 200, /not confirmed/],
+		["not allowed", without("read"), 200, /does not let this device/],
+		["not provided", status, 404, /does not provide this information yet/],
+		["malformed", status, { devices: "DYTEST-private" }, /failed its checks/],
+		["unavailable", status, undefined, /not available/],
+	])(
+		"says when it is %s and recovers from the same button",
+		async (_name, access, answer, text) => {
+			const input = open(({ answers }) => {
+				answers.status = access;
+				answers.pageDevices = answer;
+			});
+			const alert = await screen.findByRole("alert");
+			expect(alert.textContent).toMatch(text);
+			expect(document.body.textContent).not.toContain("DYTEST-private");
+			expect(screen.queryByRole("heading", { level: 3 })).toBeNull();
+			const retry = button("Try again");
+			retry.focus();
+			input.answers.status = status;
+			input.answers.pageDevices = devicePage([device(1)]);
+			fireEvent.click(retry);
+			await screen.findByRole("heading", { level: 3 });
+			expect(screen.queryByRole("alert")).toBeNull();
+			expect(document.activeElement).toBe(retry);
+			expect(retry.textContent).toBe("Refresh");
+		},
+	);
+
+	it("keeps the page and the pressed button in place while the next page loads", async () => {
+		const input = open(({ bridge }) => {
+			const answer = bridge.answer;
+			bridge.answer = (call, signal) =>
+				call.operation === "pageDevices"
+					? reply(call.id === null ? devicePage([device(1)], id(1)) : devicePage([device(2)]))
+					: answer(call, signal);
+		});
+		await screen.findByRole("navigation", { name: "Pages" });
+		expect([disabled("Previous page"), disabled("Next page")]).toEqual(["true", "false"]);
+		const release = input.hold("pageDevices");
+		const next = button("Next page");
+		next.focus();
+		fireEvent.click(next);
+		expect(statusLine()).toBe("Loading devices.");
+		expect(row(/dytest-desktop-1/).closest("[aria-busy]")?.ariaBusy).toBe("true");
+		expect(disabled("Next page")).toBe("true");
+		fireEvent.click(next);
+		release();
+		await screen.findByRole("heading", { level: 3, name: "dytest-desktop-2" });
+		expect(statusLine()).toBe("Page 2. Devices on this page: 1.");
+		expect(document.activeElement).toBe(next);
+		expect([disabled("Previous page"), disabled("Next page")]).toEqual(["false", "true"]);
+		expect(input.asked().filter((operation) => operation === "pageDevices")).toHaveLength(2);
+	});
+
+	it.each([
+		["keeps", "heading", () => {}],
+		// The window lost focus to the review window, but the page kept its focused control.
+		["keeps in the background", "heading", (review: HTMLElement) => fireEvent.blur(review)],
+		["left", "body", (review: HTMLElement) => review.blur()],
+	])(
+		"moves focus to the heading when an update removes a control that %s focus",
+		async (_name, to, leave) => {
+			const input = open(({ answers }) => {
+				answers.pageDevices = devicePage([device(1), pending]);
+			});
+			const review = await screen.findByRole("button", { name: "Review dytest-new-laptop" });
+			act(() => review.focus());
+			leave(review);
+			input.answers.pageDevices = devicePage([device(1), device(3, { name: pending.name })]);
+			await refresh(input);
+			expect(review.isConnected).toBe(false);
+			expect(fact("May do now", row("dytest-new-laptop"))).toContain("Approve sends");
+			expect(document.activeElement).toBe(
+				to === "body" ? document.body : screen.getByRole("heading", { level: 2 }),
+			);
+		},
+	);
+
+	it("puts only operation names and ids on the wire", async () => {
+		const hostile = `<a href="https://attacker.example/">dytest</a>`;
+		const input = open(({ answers }) => {
+			answers.pageDevices = devicePage([device(1, { name: hostile }), pending], pending.id);
+			answers.listPlugins = pluginList(
+				plugin({ candidate: { versionId: id(42), version: "1.3.0" } }),
+			);
+		});
+		await screen.findByRole("heading", { level: 3, name: /dytest-new-laptop/ });
+		for (const label of SCREENS) {
+			await go(label, /[.]$|^$/);
+			await waitFor(() => expect(region().querySelector('[aria-busy="false"]')).not.toBeNull());
+			expect(
+				region().querySelectorAll("a, form, input, textarea, iframe, img, [href], [src]"),
+			).toHaveLength(0);
+			for (const control of within(region()).getAllByRole("button")) {
+				if (!control.isConnected) continue;
+				fireEvent.click(control);
+				await waitFor(() => expect(input.controller.getSnapshot().status).toBe("ready"));
+				await waitFor(() =>
+					expect(input.controller.getSnapshot().review?.status).not.toBe("checking"),
+				);
+			}
+		}
+		for (const { call } of input.bridge.calls) {
+			expect(Object.keys(call)).toEqual(["operation", "id", "body"]);
+			expect(call.id === null || /^[0-9A-Z]{26}$/.test(call.id)).toBe(true);
+			expect(call.body).toBeNull();
+		}
+		expect(input.bridge.reviews).toEqual([
+			{ kind: "pair-confirm", ids: [pending.id], preset: "desktop" },
+			{ kind: "plugin.upgrade", ids: [id(40), id(42)] },
+		]);
+	});
+});
+
+describe("devices", () => {
+	it("shows what each device may do, its keys and its state", async () => {
+		open(({ answers }) => {
+			answers.pageDevices = devicePage([
+				device(1),
+				device(2, { capabilities: ["read", "draft"], keyClass: "dev" }),
+				pending,
+				device(4, { capabilities: [], confirmedEpoch: 3 }),
+				device(5, { capabilities: [], revoked: true }),
+			]);
+		});
+		const own = await screen.findByRole("heading", { name: "dytest-desktop-1 (this device)" });
+		expect(screen.getAllByText(/this device/)).toEqual([own]);
+		expect(fact("Private keys", row(/desktop-1/))).toBe("In the system's credential store");
+		expect(fact("May do now", row(/desktop-2/))).toBe("Read conversationsWrite drafts");
+		expect(fact("Private keys", row(/desktop-2/))).toContain("Test keys");
+		expect(fact("Transport key SHA-256", row(/desktop-2/))).toBe(digest(2));
+		expect(fact("Approval key", row(/desktop-2/))).toBe(device(2).approvalKey);
+		expect(fact("Paired", row(/desktop-2/))).toBe(new Date(device(2).pairedAt).toISOString());
+		expect(row("dytest-new-laptop").textContent).toContain("Not confirmed yet.");
+		expect(fact("May do now", row("dytest-new-laptop"))).toBe("Nothing");
+		expect(fact("Private keys", row("dytest-new-laptop"))).toBe("Not reported");
+		expect(row(/desktop-4/).textContent).toContain("confirmed again");
+		expect(row(/desktop-5/).textContent).toContain("Revoked.");
+		expect(
+			screen.getAllByRole("button", { name: /^Review / }).map((each) => each.textContent),
+		).toEqual(["Review dytest-new-laptop", "Review dytest-desktop-4"]);
+	});
+
+	it("makes hidden characters in a name visible and names a blank one", async () => {
+		const [override, space] = [0x202e, 0x200b].map((point) => String.fromCodePoint(point));
+		const joined = `dytest ${String.fromCodePoint(0x1f468, 0x200d, 0x1f4bb, 0xfe0f)}`;
+		open(({ answers }) => {
+			answers.pageDevices = devicePage([
+				device(1, { name: `dytest${override}pot${space}pal` }),
+				device(2, { name: joined }),
+				device(3, { name: " " }),
+			]);
+		});
+		await screen.findByRole("heading", { name: "dytest[U+202E]pot[U+200B]pal (this device)" });
+		const names = screen.getAllByRole("heading", { level: 3 });
+		expect(names.map((each) => each.querySelector("bdi")?.textContent).slice(1)).toEqual([
+			joined,
+			"Unnamed device",
+		]);
+	});
+
+	it("opens a waiting device's review once and says what happened beside it", async () => {
+		const input = open(({ answers }) => {
+			answers.pageDevices = devicePage([device(1), pending]);
+		});
+		const review = await screen.findByRole("button", { name: "Review dytest-new-laptop" });
+		const said = within(row("dytest-new-laptop")).getByRole("status");
+		expect([said.textContent, review.getAttribute("aria-describedby")]).toEqual(["", said.id]);
+		fireEvent.click(review);
+		fireEvent.click(review);
+		expect(said.textContent).toBe("Checking with the hub.");
+		expect(review.getAttribute("aria-disabled")).toBe("true");
+		await waitFor(() => expect(said.textContent).toMatch(/opened in its own window/));
+		expect(input.bridge.reviews).toHaveLength(1);
+		input.answers.pageDevices = devicePage([device(1), device(3, { name: pending.name })]);
+		await refresh(input);
+		expect(within(row("dytest-new-laptop")).queryByRole("status")).toBeNull();
+	});
+
+	it.each([
+		["FORBIDDEN", /does not let this device open/],
+		["NOT_FOUND", /changed after it was shown/],
+		["DYTEST-private", /could not be opened/],
+	])("shows fixed text for the native answer %s", async (answer, text) => {
+		open(({ answers, bridge }) => {
+			answers.pageDevices = devicePage([device(1), pending]);
+			bridge.review = () => answer;
+		});
+		fireEvent.click(await screen.findByRole("button", { name: "Review dytest-new-laptop" }));
+		await waitFor(() =>
+			expect(within(row("dytest-new-laptop")).getByRole("status").textContent).toMatch(text),
+		);
+		expect(document.body.textContent).not.toContain("DYTEST-private");
+	});
+
+	it("says that a chosen device is gone after the list changed", async () => {
+		const input = open(({ answers }) => {
+			answers.pageDevices = devicePage([device(1), pending]);
+		});
+		const review = await screen.findByRole("button", { name: "Review dytest-new-laptop" });
+		review.focus();
+		input.answers.status = { ...status, epoch: 5 };
+		input.answers.pageDevices = {
+			epoch: 5,
+			devices: [device(1, { confirmedEpoch: 5 })],
+			nextId: null,
+		};
+		fireEvent.click(review);
+		await waitFor(() => expect(statusLine()).toMatch(/The entry you chose is no longer here[.]$/));
+		expect(input.bridge.reviews).toEqual([]);
+		expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2 }));
+	});
+
+	it("offers no review to a device that could not grant every right", async () => {
+		open(({ answers }) => {
+			answers.status = without("admin");
+			answers.pageDevices = devicePage([device(1, { capabilities: ["read"] }), pending]);
+		});
+		await screen.findByRole("heading", { name: "dytest-new-laptop" });
+		expect(screen.queryByRole("button", { name: /^Review/ })).toBeNull();
+		expect(row("dytest-new-laptop").textContent).toContain("holds every right");
+	});
+
+	it("handles an empty page", async () => {
+		open(({ answers }) => {
+			answers.pageDevices = devicePage([]);
+		});
+		await screen.findByText("No devices on this page.");
+	});
+});
+
+describe("plugins", () => {
+	async function plugins(change: (input: DesktopFixture) => void): Promise<DesktopFixture> {
+		const input = open(change);
+		await go("Plugins", /reports/);
+		return input;
+	}
+
+	it("shows trust, runtime, isolation, network rules and hashes of a built-in plugin", async () => {
+		await plugins(() => {});
+		const gmail = row("Gmail");
+		expect(gmail.textContent).toContain("Installed, not turned on.");
+		expect(
+			[
+				"Version",
+				"Trust",
+				"Runtime",
+				"Isolation",
+				"Data it handles",
+				"Network profile",
+				"Hosts it may reach",
+				"May do there",
+				"Package",
+				"Manifest SHA-256",
+				"Network rules SHA-256",
+				"Send template SHA-256",
+				"Declared functions SHA-256",
+			].map((term) => fact(term, gmail)),
+		).toEqual([
+			"1.2.3",
+			"First-party, shipped with this app",
+			"Node.js",
+			"Standard: its own process and files, and the network only through the hub",
+			"gmail.metadatagmail.content",
+			"gmail-v1",
+			"gmail.example.testwww.example.test",
+			"Read, Organize, Send",
+			plugin().digests.package,
+			digest(10),
+			digest(11),
+			digest(12),
+			"Not reported",
+		]);
+	});
+
+	it("always lists exactly the five built-in plugins and offers nothing else", async () => {
+		await plugins(({ answers }) => {
+			answers.listPlugins = pluginList();
+		});
+		expect(screen.getAllByRole("heading", { level: 3 }).map((each) => each.textContent)).toEqual([
+			"Gmail",
+			"Slack",
+			"Messages API",
+			"Responses API",
+			"Chat Completions API",
+		]);
+		expect(screen.getAllByText("The hub does not report this plugin.")).toHaveLength(5);
+		expect(
+			within(region())
+				.getAllByRole("button")
+				.map((each) => each.textContent),
+		).toEqual(["Refresh"]);
+	});
+
+	it.each([
+		["available", "1.2.3", "Not installed.", "Review the installation of Gmail"],
+		["staged", "1.2.3", "Installed, not turned on.", "Review the installation of Gmail"],
+		["disabled", "1.2.3", "Turned off.", "Review turning Gmail on again"],
+		["quarantined", "1.2.3", "Blocked by the hub.", "Review turning Gmail on again"],
+		["enabled", "1.3.0", "On.", "Review the update of Gmail to 1.3.0"],
+	] as const)("names the review that an %s plugin offers", async (state, version, text, label) => {
+		const versionId = version === "1.2.3" ? id(41) : id(42);
+		const input = await plugins(({ answers }) => {
+			answers.listPlugins = pluginList(plugin({ state, candidate: { versionId, version } }));
+		});
+		expect(row("Gmail").textContent).toContain(text);
+		fireEvent.click(button(label));
+		await waitFor(() => expect(input.bridge.reviews).toHaveLength(1));
+		expect(input.bridge.reviews[0]?.ids).toEqual([id(40), versionId]);
+	});
+
+	it("shows a provider without fixed hosts and a device without the admin right", async () => {
+		await plugins(({ answers }) => {
+			answers.status = without("admin");
+			answers.listPlugins = pluginList(
+				plugin({
+					pluginId: "ai-messages-api",
+					kind: "ai-provider",
+					state: "available",
+					egress: { profile: "messages-api-v1", hosts: [], access: [] },
+					digests: { ...plugin().digests, send: null, surface: digest(13) },
+					candidate: { versionId: id(41), version: "1.2.3" },
+				}),
+			);
+		});
+		const provider = row("Messages API");
+		expect(fact("Hosts it may reach", provider)).toBe("Only the one its provider connection names");
+		expect(fact("May do there", provider)).toBe("Nothing");
+		expect(fact("Send template SHA-256", provider)).toBe("None: it has no send template");
+		expect(fact("Declared functions SHA-256", provider)).toBe(digest(13));
+		expect(within(provider).queryByRole("button")).toBeNull();
+		expect(provider.textContent).toContain("may change hub settings");
+	});
+});

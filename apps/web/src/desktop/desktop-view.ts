@@ -44,6 +44,11 @@ export function pluginReview({ id, versionId, candidate }: PluginRecord): Deskto
 	};
 }
 
+export function showsRow(view: DesktopView | null, rowId: string): boolean {
+	if (view?.screen === "devices") return view.page.devices.some(({ id }) => id === rowId);
+	return view?.screen === "plugins" && view.list.plugins.some(({ id }) => id === rowId);
+}
+
 /** The review a shown row offers. A row that is not in this view offers none. */
 export function reviewOf(view: DesktopView | null, rowId: string): DesktopReview | null {
 	if (view?.screen === "devices") {
