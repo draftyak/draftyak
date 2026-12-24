@@ -6,6 +6,13 @@ import type { SqliteDatabase } from "./open.ts";
 /** Fixed and content-free: no SQL, path or row is carried. */
 export const SCHEMA_REFUSED = "Database schema is not recognized";
 
+/** Reads as every other refused schema; only its class says that a later version migrated the file. */
+export class LaterSchemaError extends Error {
+	constructor() {
+		super(SCHEMA_REFUSED);
+	}
+}
+
 // From source this module is src/store/schema.ts; built, it is part of dist/index.mjs.
 const fromSource = import.meta.url.endsWith(".ts");
 const root = new URL(fromSource ? "../" : "./", import.meta.url);
@@ -205,16 +212,24 @@ export class StoreSchema {
 			const plans = new Map<string, MigrationPlan>();
 			for (const [namespace, { applied }] of observed.ledgers) {
 				const dir = registered.get(namespace) ?? DELIVERED.get(namespace);
-				if (dir === undefined) refuse();
-				if (applied.length > 0) plans.set(namespace, captureMigrationPlan(dir));
+				if (dir === undefined) throw new LaterSchemaError();
+				if (applied.length === 0) continue;
+				const plan = captureMigrationPlan(dir);
+				if (
+					plan.length > 0 &&
+					applied.length > plan.length &&
+					plan.every(({ name }, index) => name === applied[index])
+				)
+					throw new LaterSchemaError();
+				plans.set(namespace, plan);
 			}
 			const schema = new StoreSchema(binding, registered, observed, plans);
 			if (!same(observed.objects, schema.#expected(observed.ledgers, plans))) refuse();
 			const integrity = db.prepare("PRAGMA main.integrity_check(1)").pluck().all();
 			if (!same(integrity, ["ok"])) refuse();
 			return schema;
-		} catch {
-			throw new Error(SCHEMA_REFUSED);
+		} catch (error) {
+			throw error instanceof LaterSchemaError ? error : new Error(SCHEMA_REFUSED);
 		}
 	}
 

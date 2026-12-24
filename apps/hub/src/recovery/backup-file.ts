@@ -10,9 +10,19 @@ import { RECOVERY_FILE, RECOVERY_FILE_SIZE } from "./recovery-code.ts";
 export class RecoveryCapsuleFileError extends Error {
 	override name: string = "RecoveryCapsuleFileError";
 	readonly code: "RECOVERY_FILE_UNAVAILABLE" = "RECOVERY_FILE_UNAVAILABLE";
-	constructor() {
+	/** The disk had no room for the file. */
+	readonly noSpace: boolean;
+	constructor(noSpace = false) {
 		super("Recovery file unavailable");
+		this.noSpace = noSpace;
 	}
+}
+
+const NO_SPACE: ReadonlySet<unknown> = new Set(["ENOSPC", "EDQUOT", "SQLITE_FULL"]);
+/** Whether a write failed because the disk, or the user's share of it, was full. */
+export function isNoSpace(error: unknown): boolean {
+	if (error instanceof RecoveryCapsuleFileError) return error.noSpace;
+	return NO_SPACE.has((error as NodeJS.ErrnoException | undefined)?.code);
 }
 
 const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
@@ -182,6 +192,7 @@ export class RecoveryCapsuleFileWrite {
 
 	async #write(): Promise<void> {
 		let failed = false;
+		let full = false;
 		try {
 			if (this.#fenced) throw new RecoveryCapsuleFileError();
 			this.#folderInfo = directory(this.#folder);
@@ -213,8 +224,9 @@ export class RecoveryCapsuleFileWrite {
 			this.#check(RECOVERY_FILE_SIZE);
 			flushDirectory(this.#folder);
 			this.#check(RECOVERY_FILE_SIZE);
-		} catch {
+		} catch (error) {
 			failed = true;
+			full = isNoSpace(error);
 		} finally {
 			try {
 				await this.#closeHandle();
@@ -224,7 +236,7 @@ export class RecoveryCapsuleFileWrite {
 				this.#bytes.fill(0);
 			}
 		}
-		if (failed || this.#fenced) throw new RecoveryCapsuleFileError();
+		if (failed || this.#fenced) throw new RecoveryCapsuleFileError(full);
 		try {
 			this.#check(RECOVERY_FILE_SIZE);
 			this.#written = true;
