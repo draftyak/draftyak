@@ -14,6 +14,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
+import { biomeNegations } from "../../../../reserved-tests.ts";
 
 const root = path.resolve(import.meta.dirname, "../../../..");
 const rulePath = "security/no-outbox-timers.grit";
@@ -60,7 +61,8 @@ function productionConfig(scope: Scope): Record<string, unknown> {
 	const config = object(JSON.parse(text(path.join(root, "biome.json"))));
 	const includes = object(config.files).includes;
 	if (!Array.isArray(includes)) return refuse();
-	expect(includes.at(-1)).toBe(outboxGlob);
+	// Only the force-ignores that the gate keeps last come after it.
+	expect(includes.slice(-1 - biomeNegations.length)).toEqual([outboxGlob, ...biomeNegations]);
 	const overrides = config.overrides;
 	if (!Array.isArray(overrides)) return refuse();
 	const target = overrides.filter((entry: unknown) => {

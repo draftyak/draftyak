@@ -6,9 +6,11 @@ import {
 	type HostMethods,
 	HostNotification,
 	jsonCopy,
+	parseHostListener,
 	parseHostParams,
 	parseHostResult,
 } from "@draftyak/protocol/host-channel";
+import type { ListenerAck, ListenerRef } from "@draftyak/protocol/listener-v1";
 
 export class HostError extends Error {
 	readonly code: HostErrorCode;
@@ -20,8 +22,16 @@ export class HostError extends Error {
 export interface HostRequestOptions {
 	readonly signal?: AbortSignal;
 	readonly timeoutMs?: number;
+	/** The listener whose authority the request presents; only the parent can grant it. */
+	readonly listener?: ListenerRef;
+}
+export interface ListenerPort {
+	/** Tells the parent that one of its decisions about a listener has arrived. */
+	acknowledge(listener: ListenerRef, ack: ListenerAck): Promise<void>;
 }
 export interface HostChannel {
+	/** Present when the other side can admit listeners. */
+	readonly listeners?: ListenerPort;
 	request<M extends HostMethod>(
 		method: M,
 		params: HostMethods[M]["params"],
@@ -34,7 +44,11 @@ export type HostHandler = (
 	method: HostMethod,
 	params: unknown,
 	signal: AbortSignal,
+	listener?: ListenerRef,
 ) => unknown | Promise<unknown>;
+export interface MemoryHostOptions {
+	readonly listeners?: ListenerPort;
+}
 export interface MemoryHost extends HostChannel {
 	notify(notification: HostNotification): void;
 }
@@ -60,14 +74,22 @@ function abortReason(signal: AbortSignal): unknown {
 	return new HostError("DENIED");
 }
 
-export function memoryHost(handler: HostHandler): MemoryHost {
+export function memoryHost(handler: HostHandler, options: MemoryHostOptions = {}): MemoryHost {
 	let closed = false;
+	const port = options.listeners;
+	const listeners: ListenerPort | undefined = port && {
+		async acknowledge(listener, ack) {
+			if (closed) throw new HostError("DENIED");
+			await port.acknowledge(jsonCopy(listener), jsonCopy(ack));
+		},
+	};
 	const active = new Set<AbortController>();
 	const subscriptions = new Set<{
 		readonly listener: (notification: HostNotification) => void;
 		readonly onclose: (() => void) | undefined;
 	}>();
 	return {
+		...(listeners ? { listeners } : {}),
 		async request(method, params, options = {}) {
 			if (closed) throw new HostError("DENIED");
 			let requestedSignal: AbortSignal | undefined;
@@ -83,8 +105,10 @@ export function memoryHost(handler: HostHandler): MemoryHost {
 			if (isAborted(requestedSignal)) throw new HostError("DENIED");
 			if (active.size >= HOST_MAX_ACTIVE_REQUESTS) throw new HostError("TOO_LARGE");
 			let parsed: unknown;
+			let listener: ListenerRef | undefined;
 			try {
 				parsed = parseHostParams(method, params);
+				listener = parseHostListener(method, options.listener);
 			} catch {
 				throw new HostError("BAD_REQUEST");
 			}
@@ -113,7 +137,7 @@ export function memoryHost(handler: HostHandler): MemoryHost {
 			let returned = false;
 			const work = Promise.resolve().then(() => {
 				checkCancellation();
-				return handler(method, parsed, controller.signal);
+				return handler(method, parsed, controller.signal, listener);
 			});
 			const settled = (): void => {
 				running = false;

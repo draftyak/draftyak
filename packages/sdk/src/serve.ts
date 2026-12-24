@@ -33,6 +33,7 @@ import { createPluginContext, type PluginContext, type PluginInstance } from "./
 import { dataCopy, fields, freezeJson } from "./definitions.ts";
 import { PluginError, pluginErrorResult } from "./errors.ts";
 import { type HostChannel, HostError } from "./host.ts";
+import { beginListener, followListeners, type ListenerCandidate } from "./listener.ts";
 import { type StdioHost, type StdioHostOptions, stdioHost } from "./stdio.ts";
 
 z.config({ jitless: true });
@@ -141,6 +142,8 @@ function configuredPluginServer(
 		...(instance ? { instance } : {}),
 	};
 	const info = { name: entry.name, version: entry.version };
+	const channel = keys[0] === "io.github.draftyak/channel";
+	if (channel) followListeners(host);
 	return () => {
 		const server = new McpServer(info, {
 			capabilities: {
@@ -162,8 +165,11 @@ function configuredPluginServer(
 					let active = true;
 					const signal = AbortSignal.any([context.mcpReq.signal, controller.signal]);
 					const timer = setTimeout(() => controller.abort(), tool.timeoutMs);
+					let candidate: ListenerCandidate | undefined;
 					try {
 						if (signal.aborted) throw new Error("Plugin call cancelled");
+						if (channel && tool.name === "channel_listen")
+							candidate = await beginListener(host, args, signal);
 						const value = await Promise.race([
 							Promise.resolve().then(() => {
 								if (signal.aborted) throw new Error("Plugin call cancelled");
@@ -209,7 +215,7 @@ function configuredPluginServer(
 								}
 								return tool.handler(
 									args,
-									createPluginContext(identity, host, signal, lookupScope),
+									createPluginContext(identity, host, signal, lookupScope, candidate?.scope),
 									metadata,
 									request,
 								);
@@ -234,8 +240,10 @@ function configuredPluginServer(
 							result: { ...reply, resultType: "complete", _meta: { [SERVER_INFO_META_KEY]: info } },
 						});
 						if (Buffer.byteLength(line) > HOST_MAX_FRAME_BYTES) throw new PluginError("TRANSIENT");
+						candidate?.answer(result);
 						return reply;
 					} catch (error) {
+						candidate?.cancel();
 						return pluginErrorResult(
 							error,
 							keys[0] === "io.github.draftyak/tool" ? "tool" : "structured",
