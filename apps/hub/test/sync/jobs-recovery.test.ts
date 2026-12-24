@@ -6,10 +6,12 @@ requireLoopbackNetworkGuard();
 const [
 	{ MINUTE, NOW, SECOND, SINCE, cleanup, harness, mail, mails, page, restore },
 	{ SYNC_ATTEMPTS, SYNC_PRUNE_ROWS },
+	{ JOB_MAX_ATTEMPTS },
 	{ finishBootstrap },
 ] = await Promise.all([
 	import("./jobs-fixture.ts"),
 	import("../../src/sync/jobs.ts"),
+	import("../../src/jobs/queue.ts"),
 	import("../../src/identity/devices-rows.ts"),
 ]);
 
@@ -37,6 +39,13 @@ async function next(h: Harness, minutes = 20): Promise<boolean> {
 	const { length } = h.calls;
 	for (let n = 0; n < minutes && h.calls.length === length; n++) await h.pass(MINUTE);
 	return h.calls.length > length;
+}
+/** The connection is away for so many attempts. */
+async function away(h: Harness, attempts: number): Promise<void> {
+	for (let n = 1; n <= attempts; n++) {
+		await h.last().fail();
+		if (n < attempts) expect(await next(h)).toBe(true);
+	}
 }
 
 /**
@@ -135,15 +144,7 @@ describe("a listing that breaks off", () => {
 	});
 
 	const breaks: readonly (readonly [string, (h: Harness) => Promise<void>])[] = [
-		[
-			"its attempts are used up",
-			async (h) => {
-				for (let n = 1; n <= SYNC_ATTEMPTS; n++) {
-					await h.last().fail();
-					if (n < SYNC_ATTEMPTS) expect(await next(h)).toBe(true);
-				}
-			},
-		],
+		["its attempts are used up", (h) => away(h, JOB_MAX_ATTEMPTS)],
 		["a page repeats its cursor", (h) => h.last().answer(page("p2", [], true))],
 		[
 			"its cursor expires and the resync fails before a page",
@@ -181,13 +182,55 @@ describe("a listing that breaks off", () => {
 		expect([h.scans().at(-1)?.status, sync.failure(id(h))]).toEqual(["waiting", null]);
 	});
 
+	it("goes on at the same page when the connection is back within half an hour", async () => {
+		const h = await harness();
+		const { sync } = await h.launch();
+		const provider = mailbox(h, PLUGIN);
+		await provider.answer();
+		await provider.answer();
+		const asked = request(h);
+		const from = h.clock.wall;
+		for (let n = 1; n < JOB_MAX_ATTEMPTS; n++) {
+			await h.last().fail();
+			expect(sync.failure(id(h))).toBe(n < SYNC_ATTEMPTS ? null : "SYNC_UNREACHABLE");
+			expect(await next(h)).toBe(true);
+			expect(request(h)).toEqual(asked);
+		}
+		expect(h.clock.wall - from).toBeGreaterThan(30 * MINUTE);
+		await provider.answer();
+		// The provider answers again, which is all that was wrong.
+		expect(sync.failure(id(h))).toBeNull();
+		await provider.answer();
+		expect(h.scans()).toEqual([{ mode: "initial", status: "waiting", resyncs: 0 }]);
+		expect([h.stored(), provider.refused()]).toEqual([mails(1, 2, 3, 4), 0]);
+	});
+
+	it("rests up to an hour if a late page fails every time, unless the owner asks", async () => {
+		const h = await harness();
+		const { sync } = await h.launch();
+		const minutes: number[] = [];
+		for (let n = 0; n < 9; n++) {
+			if (n > 0) expect(await next(h, 60)).toBe(true);
+			expect(request(h)).toEqual({ mode: "initial", since: expect.any(Number) });
+			minutes.push((h.clock.wall - NOW) / MINUTE);
+			await h.last().answer(page("p1", [mail(1)], true));
+			await h.last().answer(PLUGIN);
+		}
+		expect(minutes).toEqual([0, 1, 3, 7, 15, 31, 63, 123, 183]);
+		expect(sync.failure(id(h))).toBe("SYNC_PLUGIN");
+		sync.wake();
+		await h.idle();
+		expect(request(h)).toEqual({ mode: "initial", since: expect.any(Number) });
+	});
+
 	it("is no delta: that one goes on where it stopped", async () => {
 		const h = await harness();
 		await h.launch();
 		await h.last().answer(page("c1"));
 		await h.pass(MINUTE);
 		await h.last().answer(page("d1", [mail(1)], true));
-		await h.last().answer(PLUGIN);
+		await away(h, SYNC_ATTEMPTS);
+		expect(h.scans().at(-1)).toEqual({ mode: "delta", status: "failed", resyncs: 0 });
 		await h.crash();
 		await h.launch();
 		expect(request(h)).toEqual({ mode: "delta", cursor: "DYTEST-d1" });
@@ -288,6 +331,45 @@ describe("a mailbox whose cursors expire every time", () => {
 		expect(request(h)).toEqual({ mode: "delta", cursor: "DYTEST-c3" });
 	});
 
+	it("rests for the listings that ended, not for those that failed before their first page", async () => {
+		const h = await harness();
+		const { sync } = await h.launch();
+		await h.last().answer(page("c1"));
+		await h.pass(MINUTE);
+		for (let n = 0; n < 6; n++) {
+			expect(request(h)).toEqual({ mode: "delta", cursor: "DYTEST-c1" });
+			await h.last().answer(EXPIRED);
+			await h.last().answer(PLUGIN);
+			expect(await next(h)).toBe(true);
+		}
+		await h.last().answer(EXPIRED);
+		await h.last().answer(page("c2", [mail(1)]));
+		// Nobody has tried the new cursor yet.
+		expect(sync.failure(id(h))).toBeNull();
+		await h.pass(MINUTE);
+		expect(request(h)).toEqual({ mode: "delta", cursor: "DYTEST-c2" });
+	});
+
+	it("rests up to an hour as well if every other listing breaks off", async () => {
+		const h = await harness();
+		await h.launch();
+		await h.last().answer(page("c0"));
+		const rests: number[] = [];
+		for (let n = 1; n <= 9; n++) {
+			expect(await next(h, 60)).toBe(true);
+			await h.last().answer(EXPIRED);
+			await h.last().answer(page("p1", [mail(1)], true));
+			await h.last().answer(PLUGIN);
+			const at = h.clock.wall;
+			expect(await next(h, 60)).toBe(true);
+			rests.push((h.clock.wall - at) / MINUTE);
+			expect(request(h).mode).toBe("initial");
+			await h.last().answer(page(`c${n}`));
+		}
+		// The first one that ended counts as a success, since its cursor is new.
+		expect(rests).toEqual([1, 1, 2, 4, 8, 16, 32, 60, 60]);
+	});
+
 	it("rests even if every listing ends at a new cursor or breaks off on its way", async () => {
 		const h = await harness();
 		const { sync } = await h.launch();
@@ -315,19 +397,27 @@ describe("a mailbox whose cursors expire every time", () => {
 });
 
 describe("the wait that a provider asks for", () => {
-	it("holds from the first answer on, also when the account changes", async () => {
+	it.each([
+		["during the call", 0, false],
+		["during the call, which is cut off", 0, true],
+		["later", 5, false],
+	])("holds from the first answer on, also when the account changes %s", async (...row) => {
+		const [, minutes, cut] = row;
 		const h = await harness();
+		h.switches.deaf = cut;
 		const { sync } = await h.launch();
+		if (minutes === 0) h.change({ alias: "dytest-renamed" });
+		if (cut) sync.wake();
+		await h.idle();
+		expect(h.last().signal.aborted).toBe(cut);
 		await h.last().answer({ kind: "temporary", retryAfterMs: 60 * MINUTE });
 		expect(sync.failure(id(h))).toBeNull();
 		await h.pass(5 * MINUTE);
-		h.change({ alias: "dytest-renamed" });
+		if (minutes > 0) h.change({ alias: "dytest-renamed" });
 		sync.wake();
 		await h.pass(55 * MINUTE - 1);
 		expect(h.calls).toHaveLength(1);
-		await h.pass(1);
-		await h.pass(MINUTE);
-		expect(h.calls).toHaveLength(2);
+		expect(await next(h, 5)).toBe(true);
 		expect(h.last().call).toEqual({
 			account: h.f.ref(),
 			request: { mode: "initial", since: expect.any(Number) },
@@ -433,5 +523,10 @@ describe("the rounds clear away what ended scans leave", () => {
 		expect(h.stored()).toEqual(mails(2, 3, 4));
 		expect(h.scans()).toHaveLength(4);
 		expect(h.troubles).toEqual(["SYNC_STORE"]);
+		// A scan that can't be stored is another trouble, and it is told as well.
+		const early = h.f.email({ createdAt: h.clock.wall + 10 * MINUTE });
+		h.f.database.write((scope) => h.f.accounts.create(scope, early));
+		await h.pass(3 * MINUTE);
+		expect(h.troubles).toEqual(["SYNC_STORE", "SYNC_STORE"]);
 	});
 });
