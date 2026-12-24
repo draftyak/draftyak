@@ -11,6 +11,8 @@ export interface AccountRecord {
 	readonly account: Account;
 	readonly generation: number;
 }
+/** Ends the account's unsent messages in the write that takes its right to send. */
+export type EndAccountSends = (tx: SqlTransaction, accountId: string) => void;
 export interface AccountPage {
 	readonly accounts: readonly AccountRecord[];
 	readonly nextId: string | null;
@@ -110,12 +112,22 @@ export class NativeAccounts {
 	readonly #events: EventLog;
 	readonly #audit: AuditChain;
 	readonly #now: () => number;
-	constructor(database: WorkDatabase, events: EventLog, audit: AuditChain, now: () => number) {
-		if (typeof now !== "function" || types.isProxy(now)) throw unavailable();
+	readonly #endSends: EndAccountSends;
+	/** Whoever can restrict or retire an account has to pass `endSends`. A refusal undoes the change. */
+	constructor(
+		database: WorkDatabase,
+		events: EventLog,
+		audit: AuditChain,
+		now: () => number,
+		endSends: EndAccountSends = () => {},
+	) {
+		if ([now, endSends].some((port) => typeof port !== "function" || types.isProxy(port)))
+			throw unavailable();
 		this.#database = database;
 		this.#events = events;
 		this.#audit = audit;
 		this.#now = now;
+		this.#endSends = endSends;
 	}
 	#mutate<T>(scope: WorkScope, work: (sql: SqlTransaction) => T): T {
 		try {
@@ -249,6 +261,13 @@ export class NativeAccounts {
 			)
 				throw unavailable();
 			this.#changed(scope, sql, value, "account.changed");
+			// A pause can be over soon. The other three take the right to send for good.
+			if (
+				value.mode !== "full" ||
+				value.status === "disconnecting" ||
+				value.status === "credential_lost"
+			)
+				this.#endSends(sql, value.id);
 			return Object.freeze({ account: value, generation: next });
 		});
 	}
@@ -332,6 +351,7 @@ export class NativeAccounts {
 			)
 				throw unavailable();
 			this.#changed(scope, sql, value, "account.retired");
+			this.#endSends(sql, value.id);
 		});
 	}
 }
