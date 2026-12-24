@@ -7,7 +7,6 @@ import { Readable, Writable } from "node:stream";
 import { SNAPSHOT_UNICODE_VERSION } from "@draftyak/protocol/snapshot";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-	type NativeDeviceContext,
 	NativeDeviceContextError,
 	type openNativeDeviceApi,
 } from "../../src/api/device/context.ts";
@@ -24,6 +23,7 @@ vi.mock("../../src/api/device/context.ts", async (importOriginal) => ({
 }));
 
 type Open = typeof openNativeDeviceApi;
+type Devices = Awaited<ReturnType<Open>>;
 
 /** A slow CI disk can stretch a start past the one second that waitFor allows by default. */
 const until = (check: () => void): Promise<void> => vi.waitFor(check, { timeout: 15_000 });
@@ -118,11 +118,11 @@ function manualClock() {
 	return { clock, waits };
 }
 
-const devices = (close: () => Promise<void>): NativeDeviceContext =>
+const devices = (close: () => Promise<void>): Devices =>
 	({
 		endpoint: { address: "127.0.0.1", port: READY.l2Port, hid: HID },
 		close,
-	}) as unknown as NativeDeviceContext;
+	}) as unknown as Devices;
 
 function launch(overrides: Partial<DesktopHubOptions> = {}) {
 	const stdin = new Readable({ read() {} });
@@ -195,7 +195,7 @@ describe("start and stop", () => {
 	});
 
 	it("closes a store that was still opening when the stop came and never announces it", async () => {
-		const opening = Promise.withResolvers<NativeDeviceContext>();
+		const opening = Promise.withResolvers<Devices>();
 		const open = vi.fn<Open>(() => opening.promise);
 		const hub = launch({ open });
 		hub.stdin.push(initial());
@@ -504,7 +504,7 @@ describe("an open that failed and couldn't close everything", () => {
 	] as const)(
 		"decides the exit code after a requested stop: the second close %s",
 		async (outcome, code) => {
-			const opening = Promise.withResolvers<NativeDeviceContext>();
+			const opening = Promise.withResolvers<Devices>();
 			const open = vi.fn<Open>(() => opening.promise);
 			if (outcome === "fails too") closeFailed.mockRejectedValue(new Error(CANARY));
 			const hub = launch({ open });
