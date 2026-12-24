@@ -25,6 +25,7 @@ const migrations = [
 	["backupops", ["0001_backup_operations"]],
 	["backupchallenges", ["0001_backup_challenges"]],
 	["ownersettings", ["0001_owner_settings"]],
+	["replysources", ["0001_reply_source"]],
 ];
 const businessTables = [
 	"audit_meta", "audit_events", "hub_meta", "users", "approval_pins", "jobs", "jobs_meta",
@@ -34,7 +35,7 @@ const businessTables = [
 	"outbox", "approval_challenges", "pair_confirm_operations", "approvals",
 	"native_admin_operations", "native_admin_challenges", "native_backup_recovery",
 	"native_backup_operations", "native_backup_challenges",
-	"native_runtime_settings", "owner_settings",
+	"native_runtime_settings", "owner_settings", "native_reply_sources",
 ].sort();
 let phase = "admission";
 
@@ -42,7 +43,7 @@ async function main() {
 	assert.equal(process.permission?.has("net"), false);
 	const [nativeBinding, mode, hub] = process.argv.slice(2);
 	assert.equal(typeof nativeBinding, "string");
-	assert.ok(["positive", "missing-audit", "missing-credentials", "missing-sealed-credentials", "invalid-credentials", "missing-revision-immutability", "missing-devices", "invalid-devices", "missing-gmail-receipts", "missing-accounts", "missing-pluginregistry", "missing-outbox", "missing-challenges", "missing-verifier", "missing-admin", "missing-adminchallenges", "missing-backup", "missing-backupops", "missing-backupchallenges", "missing-ownersettings"].includes(mode));
+	assert.ok(["positive", "missing-audit", "missing-credentials", "missing-sealed-credentials", "invalid-credentials", "missing-revision-immutability", "missing-devices", "invalid-devices", "missing-gmail-receipts", "missing-accounts", "missing-pluginregistry", "missing-outbox", "missing-challenges", "missing-verifier", "missing-admin", "missing-adminchallenges", "missing-backup", "missing-backupops", "missing-backupchallenges", "missing-ownersettings", "missing-replysources"].includes(mode));
 	assert.equal(typeof hub, "string");
 	for (const denied of ["src/store/migrations/audit/0001_chain.sql", "dist/index.mjs"]) {
 		assert.throws(() => readFileSync(path.join(hub, denied)), { code: "ERR_ACCESS_DENIED" });
@@ -83,6 +84,7 @@ async function main() {
 				: mode === "missing-backupops" ? "identity/backup-migrations/0001_backup_operations.sql"
 				: mode === "missing-backupchallenges" ? "identity/backup-challenge-migrations/0001_backup_challenges.sql"
 				: mode === "missing-ownersettings" ? "api/migrations/0001_owner_settings.sql"
+				: mode === "missing-replysources" ? "drafts/reply-source-migrations/0001_reply_source.sql"
 				: mode.endsWith("devices") ? "devices-migrations/0001_devices.sql"
 					: "credentials/migrations/0001_credentials.sql");
 	const heldAsset = path.join(import.meta.dirname, "held-schema.sql");
@@ -283,7 +285,7 @@ async function main() {
 		assert.deepEqual(order.slice(beforeHealthy), [...migrations, ...migrations].map(([namespace]) => namespace));
 		assert.equal(modules, 0);
 		process.stdout.write(`${JSON.stringify({
-			ok: true, mode, schemas: 19, businessTables: businessTables.length, bookkeepingTables: 38, recoveryCapsule,
+			ok: true, mode, schemas: 20, businessTables: businessTables.length, bookkeepingTables: 40, recoveryCapsule,
 			beforeIdentity: true, refused, failedOpenClosed: mode !== "positive",
 			failedKeyErased: mode !== "positive", reopened: true, auditVerified: true, accountsRoundTrip: true, modules,
 		})}\n`);

@@ -95,9 +95,10 @@ const compiledSessionModes = [
 	"missing-backupops",
 	"missing-backupchallenges",
 	"missing-ownersettings",
+	"missing-replysources",
 ] as const;
 it.each(compiledSessionModes)(
-	"opens and reopens a compiled session using all nineteen staged schemas (%s)",
+	"opens and reopens a compiled session using all twenty staged schemas (%s)",
 	(mode) => {
 		const hub = path.resolve(import.meta.dirname, "../.."),
 			workspace = path.resolve(hub, "../..");
@@ -191,6 +192,10 @@ it.each(compiledSessionModes)(
 					"identity/backup-challenge-migrations/0001_backup_challenges.sql",
 				],
 				["api/migrations/0001_owner_settings.sql", "api/migrations/0001_owner_settings.sql"],
+				[
+					"drafts/reply-source-migrations/0001_reply_source.sql",
+					"drafts/reply-source-migrations/0001_reply_source.sql",
+				],
 			] as const) {
 				const built = path.join(hub, "dist", relative);
 				expect(readFileSync(built)).toEqual(readFileSync(path.join(hub, "src", source)));
@@ -225,9 +230,9 @@ it.each(compiledSessionModes)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 19,
-				businessTables: 33,
-				bookkeepingTables: 38,
+				schemas: 20,
+				businessTables: 34,
+				bookkeepingTables: 40,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,
 				refused: mode === "positive" ? null : "STORE_UNAVAILABLE",

@@ -304,6 +304,7 @@ describe("first run", () => {
 				["backupops"],
 				["backupchallenges"],
 				["ownersettings"],
+				["replysources"],
 			]);
 		} finally {
 			spy.mockRestore();
