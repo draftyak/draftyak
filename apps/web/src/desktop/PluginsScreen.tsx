@@ -34,6 +34,18 @@ const ACCESS: Readonly<Record<EgressAccess, string>> = {
 	organize: "Organize",
 	send: "Send",
 };
+/** What an empty host list means for each kind of plugin. */
+const NO_HOSTS: Readonly<Record<PluginRecord["kind"], string>> = {
+	channel: "None",
+	"ai-provider": "Only the one its provider connection names",
+};
+
+/** The access list names only rights over a mailbox or workspace, so a provider's is empty. */
+function allowedThere({ kind, egress }: PluginRecord): string {
+	const allowed = egress.access.map((access) => ACCESS[access]);
+	if (kind === "ai-provider") allowed.unshift("Send conversation text and read the answers");
+	return allowed.join(", ") || "Nothing";
+}
 
 /** No record like the others: the browser build refuses a "node" key as a Node import. */
 function runtimeName(runtime: PluginRecord["runtime"]): string {
@@ -86,15 +98,9 @@ function PluginRow({
 					<code>{egress.profile}</code>
 				</Fact>
 				<Fact term="Hosts it may reach">
-					{egress.hosts.length === 0 ? (
-						"Only the one its provider connection names"
-					) : (
-						<Codes values={egress.hosts} />
-					)}
+					{egress.hosts.length === 0 ? NO_HOSTS[plugin.kind] : <Codes values={egress.hosts} />}
 				</Fact>
-				<Fact term="May do there">
-					{egress.access.map((access) => ACCESS[access]).join(", ") || "Nothing"}
-				</Fact>
+				<Fact term="May do there">{allowedThere(plugin)}</Fact>
 			</dl>
 			<details>
 				<summary>Hashes</summary>

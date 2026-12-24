@@ -267,8 +267,9 @@ describe("devices", () => {
 				device(5, { capabilities: [], revoked: true }),
 			]);
 		});
-		const own = await screen.findByRole("heading", { name: "dytest-desktop-1 (this device)" });
-		expect(screen.getAllByText(/this device/)).toEqual([own]);
+		await screen.findByRole("heading", { name: "dytest-desktop-1" });
+		expect(screen.getAllByText(/device you are using/)).toHaveLength(1);
+		expect(row(/desktop-1/).textContent).toContain("This is the device you are using. Confirmed.");
 		expect(fact("Private keys", row(/desktop-1/))).toBe("In the system's credential store");
 		expect(fact("May do now", row(/desktop-2/))).toBe("Read conversationsWrite drafts");
 		expect(fact("Private keys", row(/desktop-2/))).toContain("Test keys");
@@ -285,6 +286,16 @@ describe("devices", () => {
 		).toEqual(["Review dytest-new-laptop", "Review dytest-desktop-4"]);
 	});
 
+	it("marks this device outside the names, which each device chooses", async () => {
+		const name = "dytest-desktop-1 (this device)";
+		open(({ answers }) => {
+			answers.pageDevices = devicePage([device(1), device(2, { name })]);
+		});
+		await screen.findByRole("heading", { name });
+		expect(row("dytest-desktop-1").textContent).toContain("device you are using");
+		expect(row(name).textContent).not.toContain("device you are using");
+	});
+
 	it("makes hidden characters in a name visible and names a blank one", async () => {
 		const [override, space] = [0x202e, 0x200b].map((point) => String.fromCodePoint(point));
 		const joined = `dytest ${String.fromCodePoint(0x1f468, 0x200d, 0x1f4bb, 0xfe0f)}`;
@@ -293,12 +304,14 @@ describe("devices", () => {
 				device(1, { name: `dytest${override}pot${space}pal` }),
 				device(2, { name: joined }),
 				device(3, { name: " " }),
+				device(4, { name: String.fromCodePoint(0x200d, 0xfe0f, 0x2800) }),
 			]);
 		});
-		await screen.findByRole("heading", { name: "dytest[U+202E]pot[U+200B]pal (this device)" });
+		await screen.findByRole("heading", { name: "dytest[U+202E]pot[U+200B]pal" });
 		const names = screen.getAllByRole("heading", { level: 3 });
 		expect(names.map((each) => each.querySelector("bdi")?.textContent).slice(1)).toEqual([
 			joined,
+			"Unnamed device",
 			"Unnamed device",
 		]);
 	});
@@ -469,11 +482,21 @@ describe("plugins", () => {
 		});
 		const provider = row("Messages API");
 		expect(fact("Hosts it may reach", provider)).toBe("Only the one its provider connection names");
-		expect(fact("May do there", provider)).toBe("Nothing");
+		expect(fact("May do there", provider)).toBe("Send conversation text and read the answers");
 		expect(fact("Send template SHA-256", provider)).toBe("None: it has no send template");
 		expect(fact("Declared functions SHA-256", provider)).toBe(digest(13));
 		expect(within(provider).queryByRole("button")).toBeNull();
 		expect(provider.textContent).toContain("may change hub settings");
+	});
+
+	it("says when a channel may reach no host and do nothing", async () => {
+		await plugins(({ answers }) => {
+			answers.listPlugins = pluginList(
+				plugin({ egress: { profile: "gmail-v1", hosts: [], access: [] } }),
+			);
+		});
+		expect(fact("Hosts it may reach", row("Gmail"))).toBe("None");
+		expect(fact("May do there", row("Gmail"))).toBe("Nothing");
 	});
 });
 
@@ -693,11 +716,13 @@ describe("owner time zone", () => {
 			answers.getOwnerSettings = 404;
 			answers.putOwnerSettings = settings;
 		});
+		expect(statusLine()).toBe("The hub reported no saved time zone.");
 		expect(region().textContent).toContain("No time zone is saved yet.");
 		expect(zone().value).toBe("UTC");
 		fireEvent.change(zone(), { target: { value: settings.zone } });
 		fireEvent.click(button("Save time zone"));
 		await waitFor(() => expect(note()).toBe("Time zone saved."));
+		expect(statusLine()).toBe("The hub reported its time zone.");
 		expect(sent(input)).toMatchObject([{ zone: "America/Chicago" }]);
 	});
 
