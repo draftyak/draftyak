@@ -593,6 +593,36 @@ describe("refreshing", () => {
 		expect(ready(h)).toMatchObject({ save: "saved", refresh: "idle", revision: { rev: 3 } });
 	});
 
+	it("doesn't call somebody else's newer revision the saved one", async () => {
+		const h = await opened();
+		ready(h).editor.type("My text");
+		void press(h);
+		await h.waiting("save").answer({ outcome: "saved", current: current(3, "My text") });
+		void refetch(h);
+		await answerReading(h, { current: current(3, "My text") });
+		expect(ready(h).save).toBe("saved");
+		void refetch(h);
+		await answerReading(h, { current: current(4, "Their text", "agent") });
+		expect(ready(h)).toMatchObject({ save: "idle", revision: { rev: 4 } });
+	});
+
+	it.each([
+		["saved", current(3, "My text"), false],
+		["conflict", current(3, "Third text", "ai"), true],
+	] as const)(
+		"doesn't go back to an older revision for a late %s",
+		async (outcome, late, changed) => {
+			const h = await opened();
+			ready(h).editor.type("My text");
+			void press(h);
+			void refetch(h);
+			await answerReading(h, { current: current(4, "Their text", "agent") });
+			await h.waiting("save").answer({ outcome, current: late });
+			expect(ready(h)).toMatchObject({ save: "idle", changed, revision: { rev: 4 } });
+			expect(editorText(h)).toBe(changed ? "My text" : "Their text");
+		},
+	);
+
 	it("keeps the last state after a failure, with a retry", async () => {
 		const h = await opened();
 		ready(h).editor.type("My text");
