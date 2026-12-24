@@ -1,5 +1,5 @@
 import type { ApiClient, ApiScheduledSend, ApiScheduledSendPage } from "@draftyak/client";
-import type { OutboxState } from "@draftyak/protocol/entities/outbox";
+import type { OutboxState, StateReason } from "@draftyak/protocol/entities/outbox";
 import type { Schedule, ScheduleAt } from "@draftyak/protocol/snapshot";
 import { createPresentationStore } from "./presentation-store.ts";
 
@@ -38,6 +38,10 @@ export type ScheduledActionStatus =
 	| "requesting"
 	| "cancelled"
 	| "approval_requested"
+	/** Another send of the same draft is listed now, so this report no longer describes the draft. */
+	| "scheduled_again"
+	/** The hub can't rule out that the message went out, and the owner hasn't been told yet. */
+	| "may_have_gone_out"
 	| "too_late"
 	| "missing"
 	/** Nobody knows yet whether the send was cancelled, so it may still go out. */
@@ -76,8 +80,10 @@ export interface ScheduledSendsController {
 }
 
 interface Withdrawal {
-	readonly status: "cancelled" | "too_late" | "missing" | "unconfirmed";
+	readonly status: "cancelled" | "may_have_gone_out" | "too_late" | "missing" | "unconfirmed";
 	readonly state: OutboxState | null;
+	/** The send was already cancelled before this request, so its draft may be scheduled again. */
+	readonly earlier: boolean;
 }
 
 const PAGE_LIMIT = 40;
@@ -91,19 +97,39 @@ function isMissing(error: unknown): boolean {
 	}
 }
 
+/** After an older backup or an unfinished look-up nobody knows whether the service took the message. */
+export function mayHaveGoneOut(state: OutboxState, reason: StateReason | null): boolean {
+	return state === "NEEDS_REAPPROVAL" && (reason === "restored" || reason === "not_found");
+}
+
 /** Only the hub's answer settles whether a send can still go out; an error settles nothing. */
 async function withdraw(
 	client: ScheduledSendsPort,
 	outboxId: string,
+	warned: boolean,
 	signal: AbortSignal,
 ): Promise<Withdrawal> {
 	try {
-		const { state } = await client.cancelOutboxItem(outboxId, { signal });
+		const { outcome, state, stateReason } = await client.cancelOutboxItem(outboxId, { signal });
+		const earlier = outcome === "unchanged" && state === "CANCELLED";
+		if (!warned && mayHaveGoneOut(state, stateReason))
+			return { status: "may_have_gone_out", state, earlier };
 		const released = state === "CANCELLED" || state === "NEEDS_REAPPROVAL";
-		return { status: released ? "cancelled" : "too_late", state };
+		return { status: released ? "cancelled" : "too_late", state, earlier };
 	} catch (error) {
-		return { status: isMissing(error) ? "missing" : "unconfirmed", state: null };
+		return { status: isMissing(error) ? "missing" : "unconfirmed", state: null, earlier: false };
 	}
+}
+
+function isScheduledAgain(list: ScheduledSends | null, { item }: ApiScheduledSend): boolean {
+	return (
+		list?.sends.some(
+			({ item: other }) =>
+				other.draftId === item.draftId &&
+				other.id !== item.id &&
+				other.state !== "NEEDS_REAPPROVAL",
+		) ?? false
+	);
 }
 
 async function readSends(client: ScheduledSendsPort, signal: AbortSignal): Promise<ScheduledSends> {
@@ -152,7 +178,7 @@ export function createScheduledSendsController(
 			return reading;
 		}
 		reading = store.track(async (signal) => {
-			let result: Partial<ScheduledSendsSnapshot>;
+			let result: { -readonly [Key in keyof ScheduledSendsSnapshot]?: ScheduledSendsSnapshot[Key] };
 			do {
 				readAgain = false;
 				try {
@@ -162,6 +188,10 @@ export function createScheduledSendsController(
 				}
 			} while (readAgain && !signal.aborted);
 			reading = undefined;
+			const { action } = store.getSnapshot();
+			// A report about an earlier send must not contradict the list below it.
+			if (!acting && action !== null && result.list && isScheduledAgain(result.list, action.send))
+				result.action = Object.freeze({ ...action, status: "scheduled_again" });
 			update(result);
 		});
 		update({ reading: "running" });
@@ -196,8 +226,16 @@ export function createScheduledSendsController(
 		report("cancelling");
 		return store.track(async (signal) => {
 			const { draftId, accountId, rev, id } = send.item;
-			const withdrawn = await withdraw(client, id, signal);
+			// The list shows this warning next to the buttons that ask for a new approval.
+			const warned = schedule !== null && mayHaveGoneOut(send.item.state, send.item.stateReason);
+			const withdrawn = await withdraw(client, id, warned, signal);
 			let status: ScheduledActionStatus = withdrawn.status;
+			if (withdrawn.earlier && !signal.aborted) {
+				await load();
+				const { list, reading: latest } = store.getSnapshot();
+				if (latest !== "current") status = "unconfirmed";
+				else if (isScheduledAgain(list, send)) status = "scheduled_again";
+			}
 			if (status === "cancelled" && schedule !== null && !signal.aborted) {
 				report("requesting");
 				try {

@@ -8,10 +8,11 @@ import { ScheduleSendForm } from "./ScheduleSendForm.tsx";
 import { AvailabilityLine } from "./SchedulingNotice.tsx";
 import { SendTimeText, useDisplayClock } from "./SendTimeText.tsx";
 import { LATENESS_LABELS } from "./schedule-options.ts";
-import type {
-	ScheduledAction,
-	ScheduledSendsController,
-	ScheduledSendsSnapshot,
+import {
+	mayHaveGoneOut,
+	type ScheduledAction,
+	type ScheduledSendsController,
+	type ScheduledSendsSnapshot,
 } from "./scheduled-sends-controller.ts";
 import { relativeTime } from "./send-times.ts";
 import "./desktop-scheduling.css";
@@ -27,9 +28,6 @@ export interface DesktopScheduledViewProps {
 
 type Hold = NonNullable<ApiScheduledSend["hold"]>;
 type Panel = Readonly<{ outboxId: string; kind: "reschedule" | "send_now" }>;
-
-// An older backup or an unfinished look-up can't show whether the service took the message.
-const UNCERTAIN: readonly ApiScheduledSend["item"]["stateReason"][] = ["restored", "not_found"];
 
 const HOLDS: Readonly<Record<Hold["kind"], string>> = {
 	skew: "the clocks of the hub and the mail or chat service differ by more than two minutes",
@@ -65,6 +63,13 @@ function actionText(action: ScheduledAction): readonly [before: string, after: s
 			return action.intent === "send_now"
 				? ["The message to ", " goes out only after you approve it."]
 				: ["The new time for the message to ", " counts only after you approve it."];
+		case "scheduled_again":
+			return ["The message to ", " was approved again. The list below shows its current state."];
+		case "may_have_gone_out":
+			return [
+				"The message to ",
+				" may already have gone out. Check the conversation before you schedule or send it again.",
+			];
 		case "too_late":
 			if (action.state === "SENT") return ["The message to ", " was already sent."];
 			if (action.state === "FAILED")
@@ -88,7 +93,12 @@ function actionText(action: ScheduledAction): readonly [before: string, after: s
 const RUNNING: readonly ScheduledAction["status"][] = ["cancelling", "requesting"];
 const IN_DRAFTS: readonly ScheduledAction["status"][] = ["cancelled", "approval_failed"];
 const REPEATABLE: readonly ScheduledAction["status"][] = ["unconfirmed", "approval_failed"];
-const FINE: readonly ScheduledAction["status"][] = [...RUNNING, "cancelled", "approval_requested"];
+const FINE: readonly ScheduledAction["status"][] = [
+	...RUNNING,
+	"cancelled",
+	"approval_requested",
+	"scheduled_again",
+];
 
 function ActionReport({
 	action,
@@ -174,8 +184,8 @@ function SendRow({
 			</p>
 			{voided && (
 				<p>
-					{UNCERTAIN.includes(item.stateReason)
-						? "It may already have gone out. Check the conversation before you approve it again."
+					{mayHaveGoneOut(item.state, item.stateReason)
+						? "It may already have gone out. Check the conversation before you approve it again. Without your new approval it won't be sent again."
 						: "It wasn't sent, and it won't be without your new approval."}
 				</p>
 			)}
@@ -190,16 +200,20 @@ function SendRow({
 				</p>
 			)}
 			<dl>
-				<dt>Goes out</dt>
+				<dt>{voided ? "Was planned for" : "Goes out"}</dt>
 				<dd>
 					<SendTimeText instant={schedule.notBefore} ownerZone={schedule.zone} now={now} />
 				</dd>
-				<dt>At the latest</dt>
-				<dd>
-					Up to {LATENESS_LABELS.get(schedule.latenessSec)} later,{" "}
-					<SendTimeText instant={summary.deliverBy} ownerZone={schedule.zone} now={now} />
-				</dd>
-				{inConversation && (
+				{!voided && (
+					<>
+						<dt>At the latest</dt>
+						<dd>
+							Up to {LATENESS_LABELS.get(schedule.latenessSec)} later,{" "}
+							<SendTimeText instant={summary.deliverBy} ownerZone={schedule.zone} now={now} />
+						</dd>
+					</>
+				)}
+				{!voided && inConversation && (
 					<>
 						<dt>If a new reply arrives first</dt>
 						<dd>{schedule.holdIfNewInbound ? "It isn't sent" : "It is still sent"}</dd>
