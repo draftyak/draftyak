@@ -20,6 +20,7 @@ const { contentHash } = await import("@draftyak/protocol/snapshot");
 const { newId } = await import("../../src/kernel/ids.ts");
 const { advanceEpochForRestore } = await import("../../src/identity/devices.ts");
 const {
+	readNativeOutboxDueAccounts,
 	readNativeOutboxDueItem,
 	readNativeOutboxDuePage,
 	readNativeOutboxNextDue,
@@ -618,6 +619,16 @@ describe("the reads", () => {
 			refuses(() => page(f, accountId, 1, value as never), "INVALID_INPUT");
 	});
 
+	it("name an account with waiting items once, and none whose items are under way", async () => {
+		const f = await setup(),
+			sending = await approve(f, "now"),
+			item = await approve(f, "at");
+		copies(f, item, item.binding.accountId, 2);
+		claim(f, sending.input);
+		expect(readNativeOutboxDueAccounts(f.target)).toEqual([item.binding.accountId]);
+		expect(page(f, item.binding.accountId, item.notBefore).items).toHaveLength(3);
+	});
+
 	it("take only the original target while it is open, and not inside its write", async () => {
 		const f = await setup(),
 			item = await approve(f, "now"),
@@ -625,6 +636,7 @@ describe("the reads", () => {
 				() => readNativeOutboxDuePage(target, item.binding.accountId, item.notBefore),
 				() => readNativeOutboxDueItem(target, item.id),
 				() => readNativeOutboxNextDue(target, 0),
+				() => readNativeOutboxDueAccounts(target),
 			],
 			none = (target: unknown): void => {
 				for (const work of read(target)) refuses(work, "SCHEDULER_STORE");
@@ -646,6 +658,7 @@ describe("the reads", () => {
 			{ items: [{ outboxId: item.id }] },
 			{ outboxId: item.id },
 			item.notBefore,
+			[item.binding.accountId],
 		]);
 		const closed = f.target;
 		restart(f);
@@ -663,6 +676,7 @@ describe("the reads", () => {
 		page(f, item.binding.accountId, item.notBefore);
 		readNativeOutboxDueItem(f.target, item.id);
 		next(f);
+		readNativeOutboxDueAccounts(f.target);
 		refuses(() => page(f, "", 0), "INVALID_INPUT");
 		const reader = viewNativeOutboxTarget(
 			f.target,

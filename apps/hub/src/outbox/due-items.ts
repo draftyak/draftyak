@@ -1,3 +1,4 @@
+import { Ulid } from "@draftyak/protocol/scalars";
 import type { AccountRecord } from "../accounts/records.ts";
 import { fields, id, integer } from "../jobs/values.ts";
 import {
@@ -149,6 +150,25 @@ function waiting(view: NativeOutboxView, account: AccountRecord): NativeOutboxDu
 		const found = view.item(id(row.id));
 		return found ? [dueItem(found, account)] : [];
 	});
+}
+
+/**
+ * The accounts that can have waiting items. They are only hints: each account's page checks the
+ * account and its items. A malformed id is left out, so that one damaged item can't hold up the
+ * other accounts.
+ */
+export function readNativeOutboxDueAccounts(target: unknown): readonly string[] {
+	return view(
+		target,
+		({ db }) =>
+			Object.freeze(
+				db
+					.all<{ id: unknown }>(WAITING_ACCOUNTS_SQL)
+					.map((row) => row.id)
+					.filter((value): value is string => Ulid.safeParse(value).success),
+			),
+		false,
+	);
 }
 
 /**
