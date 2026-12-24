@@ -79,6 +79,59 @@ describe("recovery over the device API", () => {
 	});
 });
 
+describe("listeners over the device API", () => {
+	const listener = {
+		id: SNAPSHOT_IDS.op,
+		address: "192.168.1.20",
+		port: 8443,
+		state: "listening",
+		reached: false,
+	};
+	it("accepts one canonical text for each address", () => {
+		for (const [address, valid] of [
+			["192.168.1.20", true],
+			["fd00::20", true],
+			["::1", true],
+			["fd00:0::20", false],
+			["FD00::20", false],
+			["::ffff:192.168.1.20", false],
+			["::ffff:c0a8:114", false],
+			["::", false],
+			["0.0.0.0", false],
+			["ff02::1", false],
+			["fd00::20%1", false],
+			["hub.example.test", false],
+		] as const)
+			expect(
+				api.checkRouteResponse("listener-status", { listeners: [{ ...listener, address }] }),
+				address,
+			).toBe(valid);
+	});
+	it("fits eight listeners of the longest form into the answer", () => {
+		const listeners = Array.from({ length: 8 }, (_, index) => ({
+			...listener,
+			id: `${listener.id.slice(0, -1)}${index}`,
+			address: `fdff:ffff:ffff:ffff:ffff:ffff:ffff:fff${index}`,
+			port: 65_535,
+			state: "address-missing",
+		}));
+		expect(api.checkRouteResponseBytes("listener-status", received({ listeners }))).toBe(true);
+		expect(
+			api.checkRouteResponse("listener-status", {
+				listeners: [...listeners, { ...listener, port: 1024 }],
+			}),
+		).toBe(false);
+	});
+	it("removes one listener by its id alone", () => {
+		for (const [value, valid] of [
+			[{ id: listener.id }, true],
+			[{ address: listener.address, port: listener.port }, false],
+			[{ id: listener.id, pin: "123456" }, false],
+		] as const)
+			expect(api.checkRouteRequest("listener-removal", value)).toBe(valid);
+	});
+});
+
 describe("device revocation", () => {
 	const request = { device: SNAPSHOT_IDS.candidate, pin: "123456" };
 	it("refuses a request without its PIN in value and received form", () => {

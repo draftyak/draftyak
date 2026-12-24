@@ -21,6 +21,7 @@ use serde_json::{Map, Value, json};
 
 pub mod admin;
 pub mod ai_credential;
+mod listeners;
 mod recovery;
 mod revocation;
 
@@ -68,6 +69,8 @@ routes! {
     "device-revocation","POST","/device/v1/devices/revoke",Some("approve"),"confirmed","DeviceRevocationRequest",1024,1024,"DeviceRevocation",None,false;
     "recovery-status","GET","/device/v1/recovery",Some("read"),"confirmed","none",0,1024,"RecoveryStatus",None,false;
     "recovery-cancel","POST","/device/v1/recovery/cancel",Some("approve"),"confirmed","RecoveryCancelRequest",1024,1024,"RecoveryCancelled",None,false;
+    "listener-status","GET","/device/v1/listeners",Some("admin"),"confirmed","none",0,4096,"ListenerStatus",None,false;
+    "listener-removal","POST","/device/v1/listeners/remove",Some("admin"),"confirmed","ListenerRemovalRequest",1024,1024,"ListenerRemoved",None,false;
 }
 pub const DEVICE_API_ERRORS: &[(&str, u16)] = &[
     ("INVALID_REQUEST", 400),
@@ -109,6 +112,20 @@ pub const DEVICE_API_ROUTE_ERRORS: &[(&str, &[&str])] = &[
     ),
     (
         "recovery-cancel",
+        &[
+            "INVALID_REQUEST",
+            "FORBIDDEN",
+            "NOT_FOUND",
+            "TOO_LARGE",
+            "UNAVAILABLE",
+        ],
+    ),
+    (
+        "listener-status",
+        &["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "UNAVAILABLE"],
+    ),
+    (
+        "listener-removal",
         &[
             "INVALID_REQUEST",
             "FORBIDDEN",
@@ -514,6 +531,8 @@ pub fn check_schema(name: &str, value: &Value) -> bool {
         "RecoveryStatus" => recovery::status(value),
         "RecoveryCancelRequest" => recovery::cancel_request(value),
         "RecoveryCancelled" => recovery::cancelled(value),
+        "ListenerStatus" => listeners::status(value),
+        "ListenerRemovalRequest" | "ListenerRemoved" => listeners::removal(value),
         _ => false,
     }
 }

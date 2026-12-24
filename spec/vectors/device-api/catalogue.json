@@ -253,6 +253,34 @@
       "response": "RecoveryCancelled",
       "statementType": null,
       "pairConfirmPolicy": false
+    },
+    {
+      "id": "listener-status",
+      "method": "GET",
+      "path": "/device/v1/listeners",
+      "role": "device",
+      "capability": "admin",
+      "confirmation": "confirmed",
+      "request": "none",
+      "requestBytes": 0,
+      "responseBytes": 4096,
+      "response": "ListenerStatus",
+      "statementType": null,
+      "pairConfirmPolicy": false
+    },
+    {
+      "id": "listener-removal",
+      "method": "POST",
+      "path": "/device/v1/listeners/remove",
+      "role": "device",
+      "capability": "admin",
+      "confirmation": "confirmed",
+      "request": "ListenerRemovalRequest",
+      "requestBytes": 1024,
+      "responseBytes": 1024,
+      "response": "ListenerRemoved",
+      "statementType": null,
+      "pairConfirmPolicy": false
     }
   ],
   "errors": {
@@ -292,6 +320,19 @@
       "UNAVAILABLE"
     ],
     "recovery-cancel": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "TOO_LARGE",
+      "UNAVAILABLE"
+    ],
+    "listener-status": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "UNAVAILABLE"
+    ],
+    "listener-removal": [
       "INVALID_REQUEST",
       "FORBIDDEN",
       "NOT_FOUND",

@@ -1,0 +1,1467 @@
+{
+  "format": "draftyak.vectors.device-api.v1",
+  "description": "The addresses an admin added for devices to connect to, whether the hub listens there, and the removal of one.",
+  "cases": [
+    {
+      "id": "listeners-none",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": []
+      },
+      "valid": true
+    },
+    {
+      "id": "listeners-address-1.1.1.1",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "1.1.1.1",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "listeners-address-10.0.0.5",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "10.0.0.5",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "listeners-address-100.64.0.7",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "100.64.0.7",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "listeners-address-127.0.0.1",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "127.0.0.1",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "listeners-address-223.255.255.255",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "223.255.255.255",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "listeners-address-::1",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "::1",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "listeners-address-fd00::",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "fd00::",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "listeners-address-fd12:3456:789a:1:2:3:4:5",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "fd12:3456:789a:1:2:3:4:5",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "listeners-address-2001:db8::1:0:0:1",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "2001:db8::1:0:0:1",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "listeners-address-2001:db8:0:1:1:1:1:1",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "2001:db8:0:1:1:1:1:1",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "listeners-address-2001:0:0:2::",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "2001:0:0:2::",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "listeners-address-2001:0:0:2::3",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "2001:0:0:2::3",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "listeners-address-100::1",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "100::1",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "listeners-address-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "listeners-address-empty",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-name",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "hub.example.test",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-localhost",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "localhost",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-with-port",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20:8443",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-leading-zero",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.020",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-three-octets",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-one-number",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "3232235796",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-hexadecimal",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "0xc0a80114",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-octet-256",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.256",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-every-interface",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "0.0.0.0",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-zero-network",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "0.1.2.3",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-multicast",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "224.0.0.1",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-broadcast",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "255.255.255.255",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-line-end",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20\n",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-space",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": " 192.168.1.20",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-fullwidth",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "１92.168.1.20",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-every-interface-v6",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "::",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-multicast-v6",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "ff02::1",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-brackets",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "[fd00::20]",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-zone",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "fd00::20%1",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-prefix",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "fd00::20/64",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-upper-case",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "FD00::20",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-leading-zeros-v6",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "fd00::0020",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-not-shortened",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "fd00:0:0:0:0:0:0:20",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-shortened-later-run",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "2001:db8:0:0:1::1",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-shortened-single-group",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "2001:db8::1:1:1:1:1",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-nine-groups",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "1:2:3:4:5:6:7:8:9",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-embedded",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "64:ff9b::192.168.1.20",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-mapped",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "::ffff:192.168.1.20",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-mapped-groups",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "::ffff:c0a8:114",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-compatible",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "::192.168.1.20",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-compatible-groups",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "::c0a8:114",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-translated-groups",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "64:ff9b::c0a8:114",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-reserved-highest",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "ff::1",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-reserved-first-group-zero",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "0:1:2:3:4:5:6:7",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-number",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": 3232235796,
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-address-null",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": null,
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-state-denied",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 8443,
+            "state": "denied",
+            "reached": true
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "listeners-state-address-missing",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 8443,
+            "state": "address-missing",
+            "reached": true
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "listeners-state-in-use",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 8443,
+            "state": "in-use",
+            "reached": true
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "listeners-state-failed",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 8443,
+            "state": "failed",
+            "reached": true
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "listeners-state-unknown-closed",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 8443,
+            "state": "closed",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-state-unknown-EADDRINUSE",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 8443,
+            "state": "EADDRINUSE",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-state-unknown-",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 8443,
+            "state": "",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-port-1023",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 1023,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-port-1024",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 1024,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "listeners-port-65535",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 65535,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "listeners-port-65536",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 65536,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-port-text",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": "8443",
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-port-fraction",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 8443.5,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-without-reached",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 8443,
+            "state": "listening"
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-reached-text",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 8443,
+            "state": "listening",
+            "reached": "yes"
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-error-text",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 8443,
+            "state": "listening",
+            "reached": true,
+            "error": "listen EADDRINUSE"
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-same-address-other-port",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RK",
+            "address": "192.168.1.20",
+            "port": 8444,
+            "state": "address-missing",
+            "reached": false
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "listeners-same-address-and-port",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RK",
+            "address": "192.168.1.20",
+            "port": 8443,
+            "state": "address-missing",
+            "reached": false
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-same-id",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "fd00::20",
+            "port": 8443,
+            "state": "address-missing",
+            "reached": false
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-lower-case-id",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01jaz3w3b6q8m2v0g5t9k4x7rj",
+            "address": "192.168.1.20",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-eight",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7R0",
+            "address": "192.168.1.20",
+            "port": 1024,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7R1",
+            "address": "192.168.1.20",
+            "port": 1025,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7R2",
+            "address": "192.168.1.20",
+            "port": 1026,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7R3",
+            "address": "192.168.1.20",
+            "port": 1027,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7R4",
+            "address": "192.168.1.20",
+            "port": 1028,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7R5",
+            "address": "192.168.1.20",
+            "port": 1029,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7R6",
+            "address": "192.168.1.20",
+            "port": 1030,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7R7",
+            "address": "192.168.1.20",
+            "port": 1031,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "listeners-nine",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7R0",
+            "address": "192.168.1.20",
+            "port": 1024,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7R1",
+            "address": "192.168.1.20",
+            "port": 1025,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7R2",
+            "address": "192.168.1.20",
+            "port": 1026,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7R3",
+            "address": "192.168.1.20",
+            "port": 1027,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7R4",
+            "address": "192.168.1.20",
+            "port": 1028,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7R5",
+            "address": "192.168.1.20",
+            "port": 1029,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7R6",
+            "address": "192.168.1.20",
+            "port": 1030,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7R7",
+            "address": "192.168.1.20",
+            "port": 1031,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7R8",
+            "address": "192.168.1.20",
+            "port": 1032,
+            "state": "listening",
+            "reached": true
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listeners-map",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": {
+          "home": {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "listener-removal-without-id",
+      "action": "request",
+      "route": "listener-removal",
+      "value": {},
+      "valid": false
+    },
+    {
+      "id": "listener-removal-two-ids",
+      "action": "request",
+      "route": "listener-removal",
+      "value": {
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RK"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listener-removal-id-list",
+      "action": "request",
+      "route": "listener-removal",
+      "value": {
+        "id": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "listener-removal-lower-case-id",
+      "action": "request",
+      "route": "listener-removal",
+      "value": {
+        "id": "01jaz3w3b6q8m2v0g5t9k4x7rj"
+      },
+      "valid": false
+    },
+    {
+      "id": "listener-removal-address",
+      "action": "request",
+      "route": "listener-removal",
+      "value": {
+        "address": "192.168.1.20",
+        "port": 8443
+      },
+      "valid": false
+    },
+    {
+      "id": "listener-removal-with-pin",
+      "action": "request",
+      "route": "listener-removal",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "pin": "123456"
+      },
+      "valid": false
+    },
+    {
+      "id": "listener-removed-lower-case-id",
+      "action": "response",
+      "route": "listener-removal",
+      "value": {
+        "id": "01jaz3w3b6q8m2v0g5t9k4x7rj"
+      },
+      "valid": false
+    }
+  ]
+}

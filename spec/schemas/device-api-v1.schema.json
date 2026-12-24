@@ -314,6 +314,15 @@
     },
     {
       "$ref": "#/$defs/draftyak.device-api.RecoveryCancelled"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.ListenerStatus"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.ListenerRemovalRequest"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.ListenerRemoved"
     }
   ],
   "title": "DraftYak device API v1",
@@ -3961,6 +3970,98 @@
       },
       "required": [
         "cancelled"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.ListenerStatus": {
+      "type": "object",
+      "properties": {
+        "listeners": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 26,
+                "maxLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "description": "A ULID: 26 upper-case Crockford base32 characters."
+              },
+              "address": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 39,
+                "pattern": "^[0-9a-f.:]+$(?![\\s\\S])",
+                "not": {
+                  "pattern": "\\n"
+                }
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 1024,
+                "maximum": 65535
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "listening",
+                  "denied",
+                  "address-missing",
+                  "in-use",
+                  "failed"
+                ]
+              },
+              "reached": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "address",
+              "port",
+              "state",
+              "reached"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "listeners"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.ListenerRemovalRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.ListenerRemoved": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        }
+      },
+      "required": [
+        "id"
       ],
       "additionalProperties": false
     }

@@ -9,6 +9,7 @@ import type { VectorFile } from "../../vectors.ts";
 import { exampleSnapshot, SNAPSHOT_IAT, SNAPSHOT_IDS, scheduleAt } from "../snapshot.ts";
 import { statementBase } from "../statements/shared.ts";
 import { adminKinds, errors, presets, routes } from "./catalogue.ts";
+import { listenerValues } from "./listeners.ts";
 import { recoveryValues } from "./recovery.ts";
 import { revocationValues } from "./revocation.ts";
 
@@ -371,6 +372,7 @@ export function apiCases(): ApiCase[] {
 		ApiError: { code: "INVALID_REQUEST" },
 		...revocationValues,
 		...recoveryValues,
+		...listenerValues,
 	};
 	for (const [name, value] of Object.entries(fixtures)) {
 		schema(name, value, true);
@@ -964,6 +966,7 @@ export function apiCases(): ApiCase[] {
 		events: fixtures.EventsRequest,
 		"device-revocation": fixtures.DeviceRevocationRequest,
 		"recovery-cancel": fixtures.RecoveryCancelRequest,
+		"listener-removal": fixtures.ListenerRemovalRequest,
 	};
 	const responseValues: Record<string, unknown> = {
 		status: pending,
@@ -978,6 +981,8 @@ export function apiCases(): ApiCase[] {
 		"device-revocation": fixtures.DeviceRevocation,
 		"recovery-status": fixtures.RecoveryStatus,
 		"recovery-cancel": fixtures.RecoveryCancelled,
+		"listener-status": fixtures.ListenerStatus,
+		"listener-removal": fixtures.ListenerRemoved,
 	};
 	for (const route of routes) {
 		if (route.request === "none") {
