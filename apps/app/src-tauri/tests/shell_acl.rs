@@ -38,6 +38,26 @@ fn invoke(
     .map(|response| response.deserialize().unwrap())
 }
 
+// Every Tauri app registers these for itself.
+const PLUGIN_COMMANDS: [&str; 4] = [
+    "plugin:app|version",
+    "plugin:event|listen",
+    "plugin:webview|create_webview_window",
+    "plugin:window|close",
+];
+
+/// The permission layer refuses a call before any command or argument is looked at.
+#[track_caller]
+fn assert_not_permitted(answer: Result<Value, Value>) {
+    let refusal = answer.unwrap_err();
+    assert!(
+        refusal
+            .as_str()
+            .is_some_and(|text| text.contains("not allowed")),
+        "{refusal}"
+    );
+}
+
 fn state(window: &WebviewWindow<MockRuntime>) -> Value {
     invoke(
         window,
@@ -94,15 +114,12 @@ fn remote_request_origin_cannot_use_the_main_capability() {
     let app = app();
     let main = shell::open_main(app.handle()).unwrap();
     for command in ["shell_state", "shell_select_mode"] {
-        assert!(
-            invoke(
-                &main,
-                "https://untrusted.invalid",
-                command,
-                json!({"mode": "hub"})
-            )
-            .is_err()
-        );
+        assert_not_permitted(invoke(
+            &main,
+            "https://untrusted.invalid",
+            command,
+            json!({"mode": "hub"}),
+        ));
     }
     assert_eq!(state(&main), json!({"mode": null}));
 }
@@ -116,15 +133,12 @@ fn local_origin_does_not_grant_an_unlisted_window_a_capability() {
         .build()
         .unwrap();
     for command in ["shell_state", "shell_select_mode"] {
-        assert!(
-            invoke(
-                &other,
-                &window_security::main_origin(),
-                command,
-                json!({"mode": "hub"})
-            )
-            .is_err()
-        );
+        assert_not_permitted(invoke(
+            &other,
+            &window_security::main_origin(),
+            command,
+            json!({"mode": "hub"}),
+        ));
     }
     assert_eq!(state(&main), json!({"mode": null}));
 }
@@ -144,8 +158,11 @@ fn approval_window_has_no_shell_or_native_approval_commands() {
             "approve",
             "confirm",
             "open_trusted",
-        ] {
-            assert!(invoke(&approval, &origin, command, json!({"mode": "hub"})).is_err());
+        ]
+        .into_iter()
+        .chain(PLUGIN_COMMANDS)
+        {
+            assert_not_permitted(invoke(&approval, &origin, command, json!({"mode": "hub"})));
         }
     }
     assert_eq!(state(&main), json!({"mode": null}));
@@ -184,19 +201,31 @@ fn malformed_modes_and_unknown_commands_cannot_mutate_selection() {
         json!({"mode": "Hub"}),
         json!({"mode": "approve"}),
     ] {
+        let refusal = invoke(
+            &main,
+            &window_security::main_origin(),
+            "shell_select_mode",
+            body,
+        )
+        .unwrap_err();
         assert!(
-            invoke(
-                &main,
-                &window_security::main_origin(),
-                "shell_select_mode",
-                body
-            )
-            .is_err()
+            refusal
+                .as_str()
+                .is_some_and(|text| text.starts_with("invalid args `mode`")),
+            "{refusal}"
         );
         assert_eq!(state(&main), json!({"mode": null}));
     }
-    for command in ["unknown", "approve", "confirm", "open_trusted"] {
-        assert!(invoke(&main, &window_security::main_origin(), command, json!({})).is_err());
+    for command in ["unknown", "approve", "confirm", "open_trusted"]
+        .into_iter()
+        .chain(PLUGIN_COMMANDS)
+    {
+        assert_not_permitted(invoke(
+            &main,
+            &window_security::main_origin(),
+            command,
+            json!({}),
+        ));
     }
     assert_eq!(state(&main), json!({"mode": null}));
 }

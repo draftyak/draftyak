@@ -6,7 +6,11 @@
       "outputs": ["dist/**", "desktop/dist/**"]
     },
     "test": {
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/app/src-tauri/tauri.conf.json"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/app/src-tauri/isolation/hook.js",
+        "$TURBO_ROOT$/apps/app/src-tauri/tauri.conf.json"
+      ]
     }
   }
 }
