@@ -69,8 +69,9 @@ function sameSettings(left: OwnerSettings, right: OwnerSettings): boolean {
 		left.zone === right.zone &&
 		leftHours.start === rightHours.start &&
 		leftHours.end === rightHours.end &&
+		// The schema allows a day only once, and its place in the list means nothing.
 		leftHours.days.length === rightHours.days.length &&
-		leftHours.days.every((day, index) => day === rightHours.days[index])
+		leftHours.days.every((day) => rightHours.days.includes(day))
 	);
 }
 
@@ -447,7 +448,9 @@ export function createOwnerSettingsController(client: SettingsClient): OwnerSett
 		if (status === "ready" && sameSettings(value, previous)) {
 			active = undefined;
 			operation.resolveJoined();
-			pumpRefresh();
+			// Another window may have saved other settings since this one loaded these.
+			if (queuedRefresh === undefined) void refetch(new AbortController().signal).catch(() => {});
+			else pumpRefresh();
 			return;
 		}
 		if (!configuredEver) {

@@ -112,6 +112,41 @@ describe("bounded event reconnect scheduler", () => {
 		expect(scheduler.getState()).toEqual({ status: "connecting", attempt: 1, delayMs: null });
 	});
 
+	it("counts attempts again from an opening connection without touching it", async () => {
+		const { scheduler, jobs } = fixture();
+		scheduler.restartCount();
+		expect(scheduler.getState()).toEqual({ status: "idle", attempt: 0, delayMs: null });
+		scheduler.start();
+		for (const delay of backoffs) {
+			jobAt(jobs, jobs.length - 1).resolve();
+			await flush();
+			await vi.advanceTimersByTimeAsync(delay);
+		}
+		const last = jobAt(jobs, 7);
+		expect(scheduler.getState()).toEqual({ status: "connecting", attempt: 8, delayMs: null });
+		await vi.advanceTimersByTimeAsync(4_000);
+		scheduler.restartCount();
+		expect(scheduler.getState()).toEqual({ status: "connecting", attempt: 1, delayMs: null });
+		expect(jobs).toHaveLength(8);
+		expect(last.signal.aborted).toBe(false);
+
+		// The opening deadline still runs from the start of this connection.
+		await vi.advanceTimersByTimeAsync(5_999);
+		expect(last.signal.aborted).toBe(false);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(last.signal.aborted).toBe(true);
+		last.resolve();
+		await flush();
+		expect(scheduler.getState()).toEqual({ status: "waiting", attempt: 1, delayMs: 250 });
+		scheduler.restartCount();
+		expect(scheduler.getState()).toEqual({ status: "waiting", attempt: 1, delayMs: 250 });
+		await vi.advanceTimersByTimeAsync(250);
+		expect(jobs).toHaveLength(9);
+		jobAt(jobs, 8).markReady();
+		scheduler.restartCount();
+		expect(scheduler.getState()).toEqual({ status: "streaming", attempt: 2, delayMs: null });
+	});
+
 	it("lets readiness cancel only the opening deadline while the connection lifetime stays pending", async () => {
 		const { scheduler, jobs } = fixture();
 		scheduler.start();
