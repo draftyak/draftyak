@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { type Schema, Validator } from "@cfworker/json-schema";
 import { describe, expect, it } from "vitest";
 import type * as z from "zod";
@@ -130,6 +131,21 @@ describe("inbox API contract", () => {
 		const validator = new Validator(jsonSchemaOf(contract) as Schema, "2020-12", false);
 		expect(validator.validate(value).valid).toBe(true);
 		expect(validator.validate({ ...value, approved: true }).valid).toBe(false);
+	});
+
+	it("needs nothing from Node, because the browser uses it too", () => {
+		const seen = new Set<string>();
+		const visit = (file: URL): void => {
+			if (seen.has(file.href)) return;
+			seen.add(file.href);
+			const imports = /^(?:import|export) (?!type )[^;]*? from "([^"]+)";$/gmu;
+			for (const [, from = ""] of readFileSync(file, "utf8").matchAll(imports)) {
+				expect(from, file.pathname).not.toMatch(/^node:/u);
+				if (from.startsWith(".")) visit(new URL(from, file));
+			}
+		};
+		visit(new URL("../src/inbox-api.ts", import.meta.url));
+		expect(seen.size).toBeGreaterThan(5);
 	});
 
 	it("exports every contract in one schema file", () => {
