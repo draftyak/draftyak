@@ -522,6 +522,23 @@ export class SendTicketStorage {
 		if (updatedAt < row.updated_at || !allowed[row.state]?.includes(state)) throw unavailable();
 		return this.#save(tx, { ...row, state, updated_at: updatedAt }, false);
 	}
+	/** Ends an uncertain attempt on the provider's own evidence; it never allows another send. */
+	settleUncertain(
+		tx: SqlTransaction,
+		row: StoredAttempt,
+		state: "SENT" | "NEEDS_REAPPROVAL",
+	): StoredAttempt {
+		assertStoreTransaction(this.#store, tx);
+		this.#valid(tx, row);
+		const updatedAt = this.now();
+		if (
+			row.state !== "UNKNOWN" ||
+			(state !== "SENT" && state !== "NEEDS_REAPPROVAL") ||
+			updatedAt < row.updated_at
+		)
+			throw unavailable();
+		return this.#save(tx, { ...row, state, updated_at: updatedAt }, false);
+	}
 	#save(
 		tx: SqlTransaction,
 		row: Omit<StoredAttempt, "mac" | "audit_seq">,

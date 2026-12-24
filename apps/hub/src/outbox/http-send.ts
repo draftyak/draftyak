@@ -65,6 +65,7 @@ interface ActualResponse {
 interface PendingState {
 	readonly response: ActualResponse;
 	readonly finish: () => void;
+	readonly reject: () => SendAttempt;
 	readonly live: () => boolean;
 }
 const observations = new WeakMap<
@@ -99,6 +100,19 @@ export function abandonNativeSendClassification(handle: PendingNativeSendClassif
 	classifications.delete(handle);
 	if (!pending) throw refused();
 	pending.finish();
+}
+/**
+ * Only a 4xx answer proves that the provider refused the request, and a 408 doesn't; the attempt
+ * ends as FAILED.
+ */
+export function rejectNativeSendClassification(
+	handle: PendingNativeSendClassification,
+): SendAttempt {
+	const pending = classifications.get(handle),
+		status = pending?.response.status ?? 0;
+	if (!pending || status < 400 || status > 499 || status === 408) throw refused();
+	classifications.delete(handle);
+	return pending.reject();
 }
 export interface NativeHttpSendTransport {
 	send(redemption: SendRedemption, signal: AbortSignal): Promise<NativeSendObservation>;
@@ -324,6 +338,16 @@ export function createNativeHttpSendTransport(options: {
 			if (observation) observations.delete(observation);
 			cleanup();
 		}
+		function rejectPending(): SendAttempt {
+			if (!pending || settled) throw refused();
+			pending = false;
+			try {
+				return finishOutcome("FAILED");
+			} finally {
+				if (observation) observations.delete(observation);
+				cleanup();
+			}
+		}
 		active.add(context);
 		external = addAbortListener(signal, context.cancel);
 		if (aborted?.call(signal)) controller.abort();
@@ -434,6 +458,7 @@ export function createNativeHttpSendTransport(options: {
 			const state: PendingState = {
 				response,
 				finish: finishPending,
+				reject: rejectPending,
 				live: () => pending && !settled,
 			};
 			observation = Object.freeze(Object.create(null)) as NativeSendObservation;

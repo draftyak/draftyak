@@ -831,6 +831,40 @@ describe("ticket-gated native HTTP send observations", () => {
 		expect(observed.body.byteLength).toBe(MAX_SEND_RESPONSE_BYTES);
 		abandonNativeSendClassification(observed.pending);
 	});
+	it.each([
+		[400, "FAILED"],
+		[429, "FAILED"],
+		[499, "FAILED"],
+		[408, "UNKNOWN"],
+		[200, "UNKNOWN"],
+		[500, "UNKNOWN"],
+	] as const)(
+		"lets only a 4xx answer end an attempt as refused: %i ends as %s",
+		async (status, state) => {
+			const f = await fixture(),
+				issued = f.issue(),
+				upstream = await f.server((_req, res) => {
+					res.statusCode = status;
+					res.end("{}");
+				}),
+				observed = consumeNativeSendObservation(
+					await withNetworkTestHooks(upstream.hooks, () =>
+						f.transport().send(issued.redemption, new AbortController().signal),
+					),
+				);
+			if (observed.kind !== "response") throw new Error("missing response");
+			const reject = () => http.rejectNativeSendClassification(observed.pending),
+				abandon = () => abandonNativeSendClassification(observed.pending);
+			if (state === "FAILED") expect(reject().state).toBe("FAILED");
+			else {
+				expect(reject).toThrow("Send request unavailable");
+				abandon();
+			}
+			expect(f.ledger.getAttempt(issued.input.outboxId)?.state).toBe(state);
+			expect(reject).toThrow("Send request unavailable");
+			expect(abandon).toThrow("Send request unavailable");
+		},
+	);
 	it("refuses a credential copied into approved request bytes before actual request end", async () => {
 		const f = await fixture(),
 			body = Buffer.from(JSON.stringify({ text: f.secret })),

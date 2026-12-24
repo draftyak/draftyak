@@ -95,6 +95,10 @@ const assets = [
 		"channels/gmail/connection/credential-migrations/0001_credentials.sql",
 		"credential-migrations/0001_credentials.sql",
 	],
+	[
+		"channels/gmail/sent-evidence-migrations/0001_gmail_sends.sql",
+		"sent-evidence-migrations/0001_gmail_sends.sql",
+	],
 ] as const;
 
 function checkRuntimeNames(directory: string): void {
@@ -277,7 +281,7 @@ function compiled(mode: "healthy" | "missing-asset" | "invalid-sql" | "refused-s
 			path.join(import.meta.dirname, "fixtures/compiled-native-storage-core2.mjs"),
 			path.join(stage, "fixture.mjs"),
 		);
-		expect(assets).toHaveLength(24);
+		expect(assets).toHaveLength(25);
 		for (const [source, built] of assets) {
 			const file = path.join(hub, "dist", built);
 			const original = path.join(hub, "src", source);
@@ -357,7 +361,7 @@ function compiled(mode: "healthy" | "missing-asset" | "invalid-sql" | "refused-s
 				receipt.mode === mode &&
 				receipt.networkAllowed === false &&
 				receipt.nativeAddonPermission === true &&
-				receipt.schemas === 20,
+				receipt.schemas === 21,
 			"Native fixture success receipt",
 		).toBe(true);
 		// Stderr stays opaque. Allowing native addons does not establish OS isolation.

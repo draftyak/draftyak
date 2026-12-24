@@ -24,6 +24,7 @@ const EXPECTED = [
 	["backupchallenges", ["0001_backup_challenges"]],
 	["ownersettings", ["0001_owner_settings"]],
 	["gmailcredentials", ["0001_credentials"]],
+	["gmailsends", ["0001_gmail_sends"]],
 ] as const;
 const DOMAIN_TABLES = [
 	"accounts",
@@ -49,6 +50,7 @@ const DOMAIN_TABLES = [
 	"native_draft_locks",
 	"native_draft_revisions",
 	"native_drafts",
+	"native_gmail_sends",
 	"native_runtime_settings",
 	"native_send_attempts",
 	"outbox",

@@ -305,6 +305,7 @@ describe("first run", () => {
 				["backupchallenges"],
 				["ownersettings"],
 				["gmailcredentials"],
+				["gmailsends"],
 			]);
 		} finally {
 			spy.mockRestore();
