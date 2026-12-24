@@ -42,7 +42,7 @@ impl NativeHubMasterKey {
 /// Callers retain and revalidate their original exclusive profile owner around
 /// native key work; this store provides no cross-process compare-and-set.
 pub struct NativeHubMasterKeyStore {
-    record: Arc<dyn RecordStore>,
+    pub(super) record: Arc<dyn RecordStore>,
 }
 
 impl fmt::Debug for NativeHubMasterKeyStore {

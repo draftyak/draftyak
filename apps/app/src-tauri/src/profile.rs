@@ -7,6 +7,8 @@ pub(crate) mod selection;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
+use draftyak_transport::key_store::{NativeProfileScope, StoreError};
+
 const DEFAULT_IDENTIFIER: &str = "com.draftyak.client";
 const DEFAULT_DIRECTORY: &str = "draftyak";
 const MAX_PROFILE_NAME_BYTES: usize = 32;
@@ -81,6 +83,14 @@ impl ProfileChoice {
         match self {
             Self::Default => DEFAULT_IDENTIFIER.to_owned(),
             Self::Named(name) => format!("{DEFAULT_IDENTIFIER}.{}", name.as_str()),
+        }
+    }
+
+    /// Names this profile's own records in the operating system's credential store.
+    pub fn store_scope(&self) -> Result<NativeProfileScope, StoreError> {
+        match self {
+            Self::Default => Ok(NativeProfileScope::default_profile()),
+            Self::Named(name) => NativeProfileScope::named_profile(name.as_str()),
         }
     }
 }

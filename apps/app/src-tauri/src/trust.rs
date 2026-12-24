@@ -273,6 +273,19 @@ impl HubTrust {
         .await
     }
 
+    /// The keys of a pairing with the hub that `hub_pin` names that never got to
+    /// [`Self::complete_pairing`]. That hub may know this device by them already.
+    pub async fn unfinished_pairing(
+        &self,
+        hub_pin: [u8; 32],
+    ) -> Result<Option<StoredIdentity>, TrustError> {
+        self.change(move |shared| {
+            shared.require_nobody()?;
+            Ok(shared.store.unfinished(hub_pin)?)
+        })
+        .await
+    }
+
     /// Stores what the hub confirmed for the keys of [`Self::begin_pairing`], and trusts it.
     pub async fn complete_pairing(
         &self,

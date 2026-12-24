@@ -1,0 +1,254 @@
+//! First starts of the real hub in `hub-runtime/`, where `scripts/stage-hub.ts` puts it for a debug
+//! build.
+
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        mpsc,
+    },
+    thread,
+    time::Instant,
+};
+
+use draftyak_native_profile_resource::NativeProfileOwner;
+use draftyak_protocol::jcs;
+
+use super::*;
+use crate::{
+    hub_child::HubLaunch,
+    master_key::{HubStartMaterial, LastRefusal},
+    sidecar::{HubStatus, HubSupervisor, Policy, StopOutcome},
+};
+
+const KEY: &str = "dytest-master-key";
+
+static SEQUENCE: AtomicU32 = AtomicU32::new(0);
+
+/// The app's own limits, except that a busy machine may take its time.
+fn patient() -> Policy {
+    Policy {
+        ready_within: PATIENCE,
+        end_within: PATIENCE,
+        ..Policy::default()
+    }
+}
+
+/// A profile that this process holds, with a credential store of its own.
+struct Profile {
+    root: PathBuf,
+    owner: NativeProfileOwner,
+    records: TestStore,
+}
+impl Profile {
+    fn new() -> Self {
+        let base = match env::var_os("LOCALAPPDATA").filter(|_| cfg!(windows)) {
+            Some(local) => PathBuf::from(local),
+            None => env::home_dir().expect("home folder of the user"),
+        };
+        let base = fs::canonicalize(base).expect("resolve the base folder");
+        let base = base.to_str().expect("a Unicode base folder");
+        let root = Path::new(base.strip_prefix(r"\\?\").unwrap_or(base)).join(format!(
+            "DYTEST-pair-{}-{}",
+            std::process::id(),
+            SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ));
+        let owner = NativeProfileOwner::acquire(&root.join("draftyak"), "com.draftyak.client");
+        Self {
+            owner: owner.expect("hold the profile"),
+            root,
+            records: TestStore::new(),
+        }
+    }
+    async fn launch(&self) -> App {
+        App::launch(&self.records, PROFILE).await
+    }
+    fn start(&self, app: &App) -> Running {
+        let program = env::current_exe().expect("find this test program");
+        let resources = program.ancestors().nth(2).expect("the build folder");
+        let data = self.root.join("draftyak");
+        let launch = HubLaunch::bundled(resources, &data, env::vars_os());
+        let records = self.records.clone();
+        let material = HubStartMaterial::new(
+            move || Some(data.clone()),
+            move || records.open_master_key(KEY),
+            Box::new(|_| Ok(None)),
+            app.secret.clone(),
+        );
+        let last = material.last_refusal();
+        let (changed, statuses) = mpsc::channel();
+        let supervisor = HubSupervisor::start(
+            launch.expect("the staged hub"),
+            material,
+            patient(),
+            move |status| {
+                let _ = changed.send(status);
+            },
+            |_| {},
+        );
+        Running {
+            supervisor: supervisor.expect("start the supervisor"),
+            statuses,
+            last,
+        }
+    }
+    fn record(&self, name: &str) -> Option<Vec<u8>> {
+        let record = self.records.record(name).unwrap();
+        record.map(|bytes| bytes.to_vec())
+    }
+    /// Takes the end of the pairing back, as if the app had crashed right before it.
+    fn lose_completion(&self) {
+        let mut record: Value = serde_json::from_slice(&self.record(PROFILE).unwrap()).unwrap();
+        record["v"] = json!(1);
+        record.as_object_mut().unwrap().remove("pairing").unwrap();
+        let text = jcs::canonicalize(&record).unwrap();
+        self.records
+            .replace_record(PROFILE, text.as_bytes())
+            .unwrap();
+    }
+}
+impl Drop for Profile {
+    fn drop(&mut self) {
+        let _ = self.owner.dispose();
+        let deadline = Instant::now() + PATIENCE;
+        // Windows removes a folder only once the last handle in it is closed.
+        while fs::remove_dir_all(&self.root).is_err() && Instant::now() < deadline {
+            thread::sleep(SOON);
+        }
+    }
+}
+
+struct Running {
+    supervisor: HubSupervisor,
+    statuses: mpsc::Receiver<HubStatus>,
+    last: LastRefusal,
+}
+impl Running {
+    fn next(&self) -> HubStatus {
+        let status = self.statuses.recv_timeout(PATIENCE);
+        status.expect("the status changes")
+    }
+    fn ready(&self) -> HubEndpoint {
+        assert_eq!(self.next(), HubStatus::Starting);
+        match self.next() {
+            HubStatus::Ready(endpoint) => endpoint,
+            other => panic!("the hub should be ready: {other:?} {:?}", self.last),
+        }
+    }
+    fn quit(self) {
+        assert_eq!(self.supervisor.stop(PATIENCE), StopOutcome::Drained);
+    }
+}
+
+/// What the hub itself says about the paired device.
+async fn status(app: &App, hub: HubEndpoint) -> DeviceStatus {
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, hub.port));
+    app.client.set_local_address(Some(address)).unwrap();
+    app.client.status().await.unwrap()
+}
+
+#[tokio::test]
+#[ignore = "needs the staged hub"]
+async fn the_first_start_ends_paired_and_a_restart_keeps_device_hub_and_key() {
+    let profile = Profile::new();
+    let app = profile.launch().await;
+    let running = profile.start(&app);
+    let hub = running.ready();
+    app.ready(hub).await.unwrap();
+    let (device, key) = (app.device(), profile.record(KEY));
+    assert_eq!(key.as_ref().map(Vec::len), Some(32));
+    let known = status(&app, hub).await;
+    assert_eq!(known.device_id, device.0);
+    assert!(!known.confirmed && known.capabilities.is_empty());
+    running.quit();
+
+    // The hub restarts under the same app, and then under the next one.
+    for app in [app, profile.launch().await] {
+        let running = profile.start(&app);
+        let again = running.ready();
+        assert_eq!(again.hid, hub.hid);
+        app.ready(again).await.unwrap();
+        assert!(app.device() == device);
+        assert_eq!(status(&app, again).await, known);
+        running.quit();
+    }
+    assert!(profile.record(KEY) == key, "the key changed");
+}
+
+#[tokio::test]
+#[ignore = "needs the staged hub"]
+async fn a_crash_right_after_the_claim_or_the_reveal_leaves_one_device() {
+    let profile = Profile::new();
+    let app = profile.launch().await;
+    let running = profile.start(&app);
+    let hub = running.ready();
+    let keys = app.client.trust().begin_pairing(hub.hid).await.unwrap();
+    let window = derive_window_secrets(app.secret.bytes()).unwrap();
+    let payload = Payload::for_sidecar(&hub.hid, hub.port, &window, 0).unwrap();
+    let attempt = PairingAttempt::connect(&keys, &payload, 0, DEVICE_NAME, 0).await;
+    drop(attempt.unwrap().claim().await.unwrap());
+    assert_eq!(app.ready(hub).await, Err("PAIR_WINDOW_CLOSED"));
+    running.quit();
+
+    let app = profile.launch().await;
+    let running = profile.start(&app);
+    app.ready(running.ready()).await.unwrap();
+    let device = app.device();
+    running.quit();
+
+    profile.lose_completion();
+    let app = profile.launch().await;
+    assert!(app.is_unpaired());
+    let running = profile.start(&app);
+    app.ready(running.ready()).await.unwrap();
+    assert!(app.device() == device);
+    running.quit();
+}
+
+#[tokio::test]
+#[ignore = "needs the staged hub"]
+async fn a_hub_with_an_owner_takes_no_claim_from_a_computer_that_lost_its_device() {
+    let profile = Profile::new();
+    let app = profile.launch().await;
+    let running = profile.start(&app);
+    let hub = running.ready();
+    app.ready(hub).await.unwrap();
+    assert!(!status(&app, hub).await.confirmed);
+    let pin = DeviceRequest::new("bootstrap", None, Some(br#"{"pin":"602214"}"#));
+    app.client.request(&pin.unwrap()).await.unwrap();
+    assert!(status(&app, hub).await.confirmed);
+    running.quit();
+
+    profile.records.remove_record(PROFILE).unwrap();
+    let app = profile.launch().await;
+    let running = profile.start(&app);
+    assert_eq!(app.ready(running.ready()).await, Err("PAIR_WINDOW_CLOSED"));
+    assert!(app.is_unpaired());
+    running.quit();
+}
+
+#[tokio::test]
+#[ignore = "needs the staged hub"]
+async fn a_hub_without_its_key_stays_off_until_the_key_is_back() {
+    let profile = Profile::new();
+    let app = profile.launch().await;
+    let running = profile.start(&app);
+    let hub = running.ready();
+    running.quit();
+    let key = profile.record(KEY).unwrap();
+
+    profile.records.remove_record(KEY).unwrap();
+    let running = profile.start(&app);
+    assert_eq!(running.next(), HubStatus::Starting);
+    assert!(matches!(running.next(), HubStatus::Failed(_)));
+    assert_eq!(running.last.code(), Some("HUB_MASTER_KEY_MISSING"));
+    assert_eq!(profile.record(KEY), None);
+    drop(running);
+
+    profile.records.replace_record(KEY, &key).unwrap();
+    let running = profile.start(&app);
+    assert_eq!(running.ready().hid, hub.hid);
+    assert_eq!(running.last.code(), None);
+    running.quit();
+}
