@@ -695,7 +695,7 @@ export class GmailSignIn {
 		if (cleanup !== "pending" && cleanup !== "none")
 			this.#audit(sql, row, `cleanup.${cleanup}`, HUB);
 	}
-	/** Revokes what the failed flow was given, unless a connection in use could depend on it. */
+	/** Revokes what a failed new connection was given, unless a connected mailbox can depend on it. */
 	async #settle(flow: Flow): Promise<void> {
 		const { permission, client, address, row } = flow;
 		if (this.#closing.signal.aborted) return;

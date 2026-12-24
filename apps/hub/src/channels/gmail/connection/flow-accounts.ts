@@ -128,8 +128,11 @@ export class FlowAccounts {
 	}
 
 	/**
-	 * Whether a connection may use the permission this flow was given; undefined if it is free to be
-	 * revoked. An unknown mailbox could be any account's.
+	 * What became of the permission a failed flow was given, or undefined if it has to be revoked.
+	 * That happens only to a new connection's, and only if no connected mailbox can depend on it.
+	 * Every mailbox whose client may be of the same Cloud project can, also under another address:
+	 * it can be the same Google account, renamed. `kept` is said only when the mailbox that signed
+	 * in is known, is connected with this client and works.
 	 */
 	sharing(
 		scope: WorkScope,
@@ -138,15 +141,23 @@ export class FlowAccounts {
 		address: string | undefined,
 	): "kept" | "unconfirmed" | undefined {
 		const sql = this.#database.sql(scope);
-		const found = this.#all(scope, row.userId)
-			.filter(
-				({ account }) =>
-					account.channel === "email" &&
-					account.status !== "disconnecting" &&
-					(account.id === row.accountId || address === undefined || account.address === address),
-			)
-			.map(({ account }) => this.#clients.sharing(sql, account.id, clientId));
-		return found.includes("kept") ? "kept" : found.find((each) => each !== undefined);
+		const dependent = this.#all(scope, row.userId)
+			.filter(isEmail)
+			.filter(({ account }) => account.status !== "disconnecting")
+			.map(({ account }) => ({
+				account,
+				client: this.#clients.relation(sql, account.id, clientId),
+			}))
+			.filter(({ client }) => client !== "other-project");
+		const inUse = dependent.some(
+			({ account, client }) =>
+				client === "own" &&
+				account.address === address &&
+				account.status !== "credential_lost" &&
+				this.#clients.hasTokens(sql, account.id),
+		);
+		if (inUse) return "kept";
+		return row.reconnect === 1 || dependent.length > 0 ? "unconfirmed" : undefined;
 	}
 
 	/** What the owner approves. A reconnect shows the account's own alias and history as they are. */

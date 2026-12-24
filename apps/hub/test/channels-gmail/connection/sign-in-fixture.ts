@@ -21,6 +21,8 @@ import {
 } from "../../../src/channels/gmail/connection/sign-in.ts";
 import {
 	type CredentialRefresh,
+	CredentialRefreshError,
+	type CredentialRefreshFailure,
 	type CredentialValue,
 	CredentialVault,
 } from "../../../src/credentials/vault.ts";
@@ -110,6 +112,8 @@ export interface SignInFixture {
 	changeAccount(accountId: string, change: Partial<EmailAccount>): void;
 	/** The tokens as a reader of the mailbox gets them; expired ones need a `refresh`. */
 	tokens(accountId: string, refresh?: CredentialRefresh): Promise<GmailTokens>;
+	/** Lets the tokens expire and their refresh fail: with Google's answer, or with none. */
+	failedRefresh(accountId: string, failure?: CredentialRefreshFailure): Promise<void>;
 	rows<T>(sql: string): readonly T[];
 	/** The second device, now confirmed: as a desktop for all the first may do, or as a phone. */
 	secondDevice(preset?: "desktop" | "mobile"): native.TestDevice;
@@ -288,6 +292,21 @@ export async function signInFixture(): Promise<SignInFixture> {
 					if (value.kind !== "gmail-oauth") throw new Error("Not a Gmail credential");
 					return { ...value };
 				},
+			);
+		},
+		async failedRefresh(accountId: string, failure?: CredentialRefreshFailure): Promise<void> {
+			clock.advance(3_600_000);
+			await settle();
+			const refresh = fixture.tokens(accountId, async () => {
+				throw failure === undefined
+					? new Error("DYTEST lost")
+					: new CredentialRefreshError(failure);
+			});
+			await refresh.then(
+				() => {
+					throw new Error("Refreshed");
+				},
+				() => undefined,
 			);
 		},
 		rows<T>(sql: string): readonly T[] {
