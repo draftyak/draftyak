@@ -64,8 +64,8 @@ function invalid(): never {
 	throw new TypeError(INVALID_INPUT);
 }
 
-function integer(value: unknown): number {
-	if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) invalid();
+function integer(value: unknown, minimum = 0): number {
+	if (typeof value !== "number" || !Number.isSafeInteger(value) || value < minimum) invalid();
 	return value;
 }
 
@@ -87,7 +87,7 @@ function key(value: unknown): Readonly<GmailPollJournalKey> {
 	try {
 		const input = record(value, keyFields);
 		const accountId = id(input.accountId);
-		const generation = integer(input.generation);
+		const generation = integer(input.generation, 1);
 		const pluginInstanceId = id(input.pluginInstanceId);
 		const ownerEpoch = integer(input.ownerEpoch);
 		const mode = input.mode;
