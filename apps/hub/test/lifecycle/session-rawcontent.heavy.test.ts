@@ -27,6 +27,7 @@ const TABLES: Readonly<Record<ContentNamespace, readonly string[]>> = {
 	content: [
 		"content_checkpoints",
 		"content_conversations",
+		"content_message_tokens",
 		"content_messages",
 		"content_pages",
 		"content_parsed_fts",
@@ -40,6 +41,7 @@ const TABLES: Readonly<Record<ContentNamespace, readonly string[]>> = {
 	chatcontent: [
 		"chatcontent_channels",
 		"chatcontent_checkpoints",
+		"chatcontent_message_tokens",
 		"chatcontent_messages",
 		"chatcontent_threads",
 	],

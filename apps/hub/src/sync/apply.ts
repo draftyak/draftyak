@@ -780,8 +780,16 @@ export class NativeMetadataStore {
 				return Object.freeze({ deleted, more: true, lease: next });
 			}
 			deleted += sql.run(
+				`DELETE FROM main.content_message_tokens WHERE (message_id,token) IN
+ (SELECT t.message_id,t.token FROM (SELECT id FROM main.content_messages WHERE account_id=?
+  ORDER BY generation,provider_id LIMIT ?) AS m
+  CROSS JOIN main.content_message_tokens AS t ON t.message_id=m.id LIMIT ?)`,
+				[ref.accountId, CONTENT_PURGE_BATCH, CONTENT_PURGE_BATCH],
+			).changes;
+			deleted += sql.run(
 				`DELETE FROM main.content_messages WHERE rowid IN
- (SELECT rowid FROM main.content_messages WHERE account_id=? ORDER BY generation,provider_id LIMIT ?)`,
+ (SELECT rowid FROM main.content_messages WHERE account_id=? ORDER BY generation,provider_id LIMIT ?)
+ AND NOT EXISTS(SELECT 1 FROM main.content_message_tokens t WHERE t.message_id=content_messages.id)`,
 				[ref.accountId, CONTENT_PURGE_BATCH],
 			).changes;
 			deleted += sql.run(

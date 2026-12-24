@@ -118,9 +118,11 @@ const CONTENT_SCHEMAS: SchemaFiles = Object.freeze([
 	["content", "0005_parsed_search.sql"],
 	["content", "0006_metadata_receipt.sql"],
 	["content", "0007_keep_parsed.sql"],
+	["content", "0008_message_tokens.sql"],
 	["rawcontent", "0001_raw.sql"],
 	["rawcontent", "0002_account_purge.sql"],
 	["chatcontent", "0001_chat.sql"],
+	["chatcontent", "0002_message_tokens.sql"],
 ] as const);
 
 const assertPresent = (namespace: Namespace, file: string): void =>

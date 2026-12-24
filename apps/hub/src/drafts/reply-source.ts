@@ -64,6 +64,10 @@ const OPEN_REPLY_SQL = `SELECT d.id AS draftId,
   AND json_extract(d.payload,'$.draft.accountId')=?
   AND json_extract(d.payload,'$.draft.state')='open'
  ORDER BY json_extract(d.payload,'$.draft.createdAt') DESC,d.id DESC LIMIT 1`;
+// Every copy of the thread: it is stored again under a new id once its account changes.
+const NEWEST_SQL = `SELECT max(m.internal_date) AS newest FROM main.content_conversations c
+ JOIN main.content_messages m ON m.conversation_id=c.id AND m.direction='inbound'
+ WHERE c.account_id=? AND c.provider_id=?`;
 const original = Object.freeze({
 	sql: WorkDatabase.prototype.sql,
 	abort: WorkDatabase.prototype.abort,
@@ -108,6 +112,8 @@ export interface ReplySourceAssociation {
 export interface AnsweredMail {
 	readonly threadId: string;
 	readonly mail: ParsedMail;
+	/** The provider's time, in milliseconds, of the newest mail that others sent to the thread. */
+	readonly newestInbound: number;
 }
 interface Payload {
 	readonly version: 1;
@@ -441,11 +447,21 @@ export class NativeReplySourceStore {
 	mailInTransaction(tx: SqlTransaction, input: DraftBinding): ParsedMail | undefined {
 		return this.#answered(tx, input)?.mail;
 	}
-	/** The same mail with its provider thread, which sending the reply needs; refused without a mail. */
+	/** The same mail with what sending the reply needs of its thread; refused without a mail. */
 	answeredInTransaction(tx: SqlTransaction, input: DraftBinding): AnsweredMail {
-		return this.#answered(tx, input) ?? refuse();
+		const { source, mail } = this.#answered(tx, input) ?? refuse();
+		try {
+			const { threadId } = source;
+			const row = tx.get<{ newest: number }>(NEWEST_SQL, [source.account.accountId, threadId]);
+			return immutableDraftData({ threadId, mail, newestInbound: integer(row?.newest) });
+		} catch {
+			throw new ReplySourceError();
+		}
 	}
-	#answered(tx: SqlTransaction, input: DraftBinding): AnsweredMail | undefined {
+	#answered(
+		tx: SqlTransaction,
+		input: DraftBinding,
+	): { readonly source: EmailReplySourceAnchor; readonly mail: ParsedMail } | undefined {
 		try {
 			this.#live();
 			assertStoreTransaction(this.#store, tx);
@@ -458,7 +474,7 @@ export class NativeReplySourceStore {
 			if (typeof row.json !== "string") refuse();
 			const mail = JSON.parse(row.json) as ParsedMail;
 			if (jcsSha256(mail) !== stored.source.mailSha256) return undefined;
-			return immutableDraftData({ threadId: stored.source.threadId, mail });
+			return immutableDraftData({ source: stored.source, mail });
 		} catch {
 			throw new ReplySourceError();
 		}

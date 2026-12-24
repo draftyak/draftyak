@@ -283,35 +283,14 @@ describe("data of another conversation", () => {
 		expect(chat(newId())).toEqual([CROSS]);
 		expect(chat(thread)).toEqual([]);
 	});
-	it("counts a long message's stored start, and more candidates than it can compare", async () => {
-		await box.receive({ body: `Start 1212343456 ${"word ".repeat(9000)}` });
+	it("looks for every number of a draft in the stored start of a long message", async () => {
+		await box.receive({ body: `Start 1212343456 ${"word ".repeat(9000)} end 6565434321` });
 		const draft = box.create(body(""));
-		expect(asked(draft, "Is it 1212343456?")).toBe(true);
-		expect(asked(draft, "Is it 121234345?")).toBe(false);
-		const many = Array.from({ length: 65 }, (_, index) => String(100_000_000 + index));
-		expect(asked(draft, many.slice(1).join(" "))).toBe(false);
-		expect(asked(draft, many.join(" "))).toBe(true);
+		const many = Array.from({ length: 2000 }, (_, index) => String(100_000_000 + index)).join(" ");
+		expect(asked(draft, many)).toBe(false);
+		expect(asked(draft, `${many} 1212343456`)).toBe(true);
+		expect(asked(draft, `${many} 6565434321`)).toBe(false);
 	});
-	it("counts a message that it can't compare as a match", () => {
-		const thread = storeChatMessage(native.store, owner(native), "Desk 3344556677 is free");
-		const draft = box.create(body(""));
-		expect(asked(draft, "Desk 334455667?")).toBe(false);
-		native.store.write((tx) =>
-			tx.run(
-				"UPDATE main.chatcontent_messages SET payload_json=json_remove(payload_json,'$.body.links') WHERE conversation_id=?",
-				[thread],
-			),
-		);
-		expect(asked(draft, "Desk 334455667?")).toBe(true);
-	});
-	it("stops comparing after 32 near misses and counts them as a match", async () => {
-		const draft = box.create(body(""));
-		for (let index = 0; index < 33; index++) {
-			if (index === 32) expect(asked(draft, "No 7070707")).toBe(false);
-			await box.receive({ body: `Part 1${"7070707"}${index + 10}` });
-		}
-		expect(asked(draft, "No 7070707")).toBe(true);
-	}, 60_000);
 });
 
 describe("a chat draft", () => {
@@ -419,11 +398,11 @@ describe("a send check", () => {
 		expect(next(saved, content)).toEqual([NEW]);
 		expect(checked(saved)).toEqual([NEW, CROSS]);
 	});
-	it("keeps the warning while the other message waits to be parsed again", async () => {
+	it("finds what another message held while that one waits to be parsed again", async () => {
 		const other = await box.receive({ body: "Ticket 1732050807" });
-		const mail = save(emailContent({ body: "Ticket 1732050807" }));
+		const mail = save(emailContent({ body: "First" }));
 		const chat = save(
-			chatContent("Ticket 1732050807"),
+			chatContent("First"),
 			box.create(chatContent(), { conversationId: newId(), accountId: newId() }),
 		);
 		const plain = save(emailContent({ body: "Ticket 2236067977" }));

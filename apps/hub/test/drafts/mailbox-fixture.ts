@@ -25,6 +25,7 @@ const [
 	{ newId },
 	{ createJsonMemberDecoder, writeJsonMember },
 	{ NativeMetadataStore },
+	{ storeMessageTokens },
 	{ NativeParsedStore },
 	{ NativeRawStore },
 ] = await Promise.all([
@@ -40,6 +41,7 @@ const [
 	import("../../src/kernel/ids.ts"),
 	import("../../src/plugins/broker/blob/index.ts"),
 	import("../../src/sync/apply.ts"),
+	import("../../src/sync/message-tokens.ts"),
 	import("../../src/sync/parsed.ts"),
 	import("../../src/sync/raw-store.ts"),
 ]);
@@ -60,6 +62,7 @@ export interface ReceivedMail {
 	readonly threadId?: string;
 	/** An earlier message's, to receive that message once more. */
 	readonly providerId?: string;
+	readonly internalDate?: number;
 }
 export type EmailContent = Extract<DraftContent, { channel: "email" }>;
 
@@ -209,17 +212,23 @@ export function mailbox(
 				body ?? "DYTEST original",
 			].join("\r\n"),
 		);
-	const change = (providerId: string, threadId: string, labelIds: readonly string[]) => ({
+	const change = (
+		providerId: string,
+		threadId: string,
+		labelIds: readonly string[],
+		internalDate = 990_000,
+	) => ({
 		kind: "email.message" as const,
 		providerId,
 		threadId,
-		internalDate: 990_000,
+		internalDate,
 		labelIds: [...labelIds],
 		sizeBytes: 123,
 	});
 	const receive = async (mail: ReceivedMail = {}): Promise<NativeParsedRecord> => {
 		const providerId = mail.providerId ?? `DYTEST-${newId()}`;
-		apply([change(providerId, mail.threadId ?? `DYTEST-thread-${newId()}`, ["INBOX", "UNREAD"])]);
+		const { threadId = `DYTEST-thread-${newId()}`, internalDate } = mail;
+		apply([change(providerId, threadId, ["INBOX", "UNREAD"], internalDate)]);
 		const row = store.read((sql) =>
 			sql.get<{ id: string }>(
 				"SELECT id FROM main.content_messages WHERE account_id=? AND generation=? AND provider_id=?",
@@ -322,12 +331,13 @@ export function bindingOf(current: NativeRevision): DraftBinding {
 /** A chat message of another conversation, stored in the shape that the chat store writes. */
 export function storeChatMessage(store: HubStore, userId: string, text: string): string {
 	const [id, accountId, thread] = [newId(), newId(), newId()];
+	const body = cleanText(text);
 	const payload = JSON.stringify({
 		channelId: "C1",
 		ts: "1.1",
 		sentAt: 1,
 		author: { kind: "user", id: "U1" },
-		body: cleanText(text),
+		body,
 	});
 	store.write((tx) => {
 		tx.run(
@@ -338,6 +348,7 @@ export function storeChatMessage(store: HubStore, userId: string, text: string):
 			"INSERT INTO main.chatcontent_messages(id,account_id,generation,user_id,channel_id,ts,thread_ts,conversation_id,sent_at,deleted,payload_json,payload_sha256) VALUES(?,?,1,?,'C1','1.1','1.1',?,1,0,?,?)",
 			[id, accountId, userId, thread, payload, "0".repeat(64)],
 		);
+		storeMessageTokens(tx, "chat", id, body.text);
 	});
 	return thread;
 }

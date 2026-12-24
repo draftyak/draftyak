@@ -95,9 +95,11 @@ const assets = [
 	["sync/migrations/0005_parsed_search.sql", "sync/migrations/0005_parsed_search.sql"],
 	["sync/migrations/0006_metadata_receipt.sql", "sync/migrations/0006_metadata_receipt.sql"],
 	["sync/migrations/0007_keep_parsed.sql", "sync/migrations/0007_keep_parsed.sql"],
+	["sync/migrations/0008_message_tokens.sql", "sync/migrations/0008_message_tokens.sql"],
 	["sync/raw-migrations/0001_raw.sql", "sync/raw-migrations/0001_raw.sql"],
 	["sync/raw-migrations/0002_account_purge.sql", "sync/raw-migrations/0002_account_purge.sql"],
 	["sync/chat-migrations/0001_chat.sql", "chat-migrations/0001_chat.sql"],
+	["sync/chat-migrations/0002_message_tokens.sql", "chat-migrations/0002_message_tokens.sql"],
 ] as const;
 
 it.each(["cached", "closed-before-use"] as const)(
