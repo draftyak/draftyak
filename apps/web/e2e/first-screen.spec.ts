@@ -109,6 +109,17 @@ const calls = (page: Page): Promise<readonly NativeCall[] | undefined> =>
 	page.evaluate(() => window.firstScreenNativeForTest?.calls);
 const fitsWidth = (page: Page): Promise<boolean> =>
 	page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+// An option that works has the same background as the panel around it.
+const looksSwitchedOff = (page: Page) =>
+	expect.poll(() =>
+		page.evaluate(() => {
+			const background = (selector: string) => {
+				const element = document.querySelector(selector);
+				return element === null ? null : getComputedStyle(element).backgroundColor;
+			};
+			return background(".setup-screen__mode") !== background(".setup-screen__panel");
+		}),
+	);
 const hub = (page: Page) => page.getByRole("radio", { name: /On this computer/ });
 const connect = (page: Page) => page.getByRole("radio", { name: /Connect to my hub/ });
 const save = (page: Page) => page.getByRole("button", { name: "Save choice" });
@@ -120,12 +131,14 @@ test.describe("in a browser", () => {
 		await expect(hub(view)).toBeDisabled();
 		await expect(connect(view)).toBeDisabled();
 		await expect(save(view)).toBeDisabled();
+		await looksSwitchedOff(view).toBe(true);
 		expect(await fitsWidth(view)).toBe(true);
 	});
 });
 
 test("saves a choice only after the native app confirmed it", async ({ view }) => {
 	await expect(hub(view)).toBeEnabled();
+	await looksSwitchedOff(view).toBe(false);
 	await view.getByText("On this computer", { exact: true }).click();
 	await save(view).click();
 	await expect(view.getByRole("button", { name: "Saving…" })).toBeDisabled();

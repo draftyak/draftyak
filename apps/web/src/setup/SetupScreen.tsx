@@ -145,6 +145,8 @@ export function SetupScreen({ shell }: SetupScreenProps): ReactElement {
 								<p>Open the desktop app to save your choice.</p>
 							) : loading ? (
 								<p>Reading your choice…</p>
+							) : state.isError ? (
+								<p>You can’t change this choice yet.</p>
 							) : saved === null ? (
 								<p>You can change this choice.</p>
 							) : (
@@ -191,7 +193,7 @@ export function SetupScreen({ shell }: SetupScreenProps): ReactElement {
 						<rect x="3" y="7" width="10" height="7" rx="2" />
 						<path d="M5 7V5a3 3 0 0 1 6 0v2" />
 					</svg>
-					Your conversations are private. Your decisions stay yours.
+					Your hub keeps your conversations. Your decisions stay yours.
 				</p>
 			</main>
 		</div>

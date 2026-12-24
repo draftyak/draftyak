@@ -180,21 +180,26 @@
 	cursor: pointer;
 	transition:
 		border-color 0.15s,
-		background-color 0.15s;
+		background-color 0.15s,
+		color 0.15s;
 }
 
 .setup-screen__mode:hover {
 	border-color: #a8b89c;
 }
 
+/* Before the checked look, so that a choice stays marked while it is saved. */
+.setup-screen__mode:has(input:disabled) {
+	border-color: #dfe5d9;
+	background: #eef1ea;
+	color: #56634f;
+	cursor: default;
+}
+
 .setup-screen__mode:has(input:checked) {
 	border-color: #55774a;
 	background: #f4f7ee;
 	box-shadow: 0 0 0 1px #55774a;
-}
-
-.setup-screen__mode:has(input:disabled) {
-	cursor: default;
 }
 
 .setup-screen__mode-top {
@@ -219,6 +224,11 @@
 	block-size: 1.55rem;
 }
 
+.setup-screen__mode:has(input:disabled) .setup-screen__icon {
+	background: #e3e8de;
+	color: #7d8b73;
+}
+
 .setup-screen__radio {
 	box-sizing: border-box;
 	inline-size: 1.1rem;
@@ -226,6 +236,10 @@
 	margin-block-start: 0.2rem;
 	border: 0.1rem solid #7d8b73;
 	border-radius: 50%;
+}
+
+.setup-screen__mode:has(input:disabled) .setup-screen__radio {
+	border-color: #b2beaa;
 }
 
 .setup-screen__mode:has(input:checked) .setup-screen__radio {
@@ -338,6 +352,11 @@
 }
 
 @media (forced-colors: active) {
+	.setup-screen__mode:has(input:disabled) {
+		border-color: GrayText;
+		color: GrayText;
+	}
+
 	.setup-screen__mode:has(input:checked) {
 		border-color: Highlight;
 	}
