@@ -556,23 +556,29 @@ describe("text-node colors and separate media branches", () => {
 			).text,
 		).toBe("");
 	});
-	it.each(
-		"ActiveBorder ActiveCaption AppWorkspace Background ButtonHighlight ButtonShadow CaptionText InactiveBorder InactiveCaption InactiveCaptionText InfoBackground InfoText Menu MenuText Scrollbar ThreeDDarkShadow ThreeDFace ThreeDHighlight ThreeDLightShadow ThreeDShadow Window WindowFrame WindowText".split(
-			" ",
-		),
-	)("keeps the required legacy system color %s as an unknown cascade winner", (system) => {
-		expect(cleanHtml(`<span style='color:white;color:${system}'>Visible</span>`).text).toBe(
-			"Visible",
+	// Both engines paint the legacy names of the first two groups alike.
+	it.each([
+		..."ActiveCaption AppWorkspace Background InactiveCaption InfoBackground Menu Scrollbar Window"
+			.split(" ")
+			.map((system) => [system, "ffffff"] as const),
+		..."CaptionText InfoText MenuText WindowText"
+			.split(" ")
+			.map((system) => [system, "000000"] as const),
+		..."ActiveBorder ButtonHighlight ButtonShadow InactiveBorder InactiveCaptionText ThreeDDarkShadow ThreeDFace ThreeDHighlight ThreeDLightShadow ThreeDShadow WindowFrame"
+			.split(" ")
+			.map((system) => [system, undefined] as const),
+	])("applies the required legacy system color %s with the pixels %s", (system, pixels) => {
+		const text = (style: string): string => cleanHtml(`<span style='${style}'>Visible</span>`).text;
+		for (const property of ["color", "-webkit-text-fill-color"]) {
+			const onWhite = `${property}:red;${property}:${system};background:white`;
+			const onBlack = `${property}:red;${property}:${system};background:black`;
+			expect(text(onWhite)).toBe(pixels === "ffffff" ? "" : "Visible");
+			expect(text(onBlack)).toBe(pixels === "000000" ? "" : "Visible");
+			expect(text(`${property}:${system};background:${system}`)).toBe("");
+		}
+		expect(text(`color:black;background:black;background:${system}`)).toBe(
+			pixels === "000000" ? "" : "Visible",
 		);
-		expect(
-			cleanHtml(`<span style='color:black;background:black;background:${system}'>Visible</span>`)
-				.text,
-		).toBe("Visible");
-		expect(
-			cleanHtml(
-				`<span style='-webkit-text-fill-color:white;-webkit-text-fill-color:${system}'>Visible</span>`,
-			).text,
-		).toBe("Visible");
 	});
 	it.each([
 		"color:white;color:WindowText potato",
@@ -582,16 +588,16 @@ describe("text-node colors and separate media branches", () => {
 		expect(cleanHtml(`<span style='${style}'>CANARY</span>Keep`).text).toBe("Keep");
 	});
 	it.each(Object.entries(named.colors))("resolves normative named color %s", (name, hex) => {
-		const opposite = (0xffffff ^ Number.parseInt(hex, 16)).toString(16).padStart(6, "0");
+		const contrast = Number.parseInt(hex.slice(2, 4), 16) < 128 ? "ffffff" : "000000";
 		expect(cleanHtml(`<span style='color:${name};background:#${hex}'>CANARY</span>`).text).toBe("");
 		expect(
-			cleanHtml(`<font color='${name}' style='background:#${opposite}'>Visible</font>`).text,
+			cleanHtml(`<font color='${name}' style='background:#${contrast}'>Visible</font>`).text,
 		).toBe("Visible");
 	});
 	it.each([
 		"color:windowtext",
 		"color:darkgreen",
-		"color:hsl(0 0% 100%);background:white",
+		"color:hsl(0 0% 89%);background:white",
 		"background:url(hero.jpg) center / cover no-repeat",
 		"color:white;background:url(hero.jpg) center / cover no-repeat",
 		"width:calc(100% - 40px)",
