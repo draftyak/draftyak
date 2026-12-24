@@ -29,6 +29,7 @@ export {
 	type AiRequestSnapshot,
 	AiVerificationError,
 	type CapturedAiRequestInputs,
+	type CompatibleMetadataBindingWithoutNetwork,
 	type MessagesMetadataBindingWithoutNetwork,
 	type MessagesMetadataCall,
 	type MessagesMetadataCallBinding,
