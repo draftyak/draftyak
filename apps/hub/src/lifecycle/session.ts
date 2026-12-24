@@ -348,6 +348,7 @@ export function nativeDeviceAuthority(session: unknown): NativeDeviceAuthority {
 			sessionOwner(session, "open");
 			return session as HubSession;
 		},
+		masterKey: owner.config.masterKey,
 		clock: owner.config.clock,
 		approvals: () => {
 			(session as HubSession).accountApprovals();
