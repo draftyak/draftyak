@@ -223,6 +223,7 @@ export function secretCases(): ApiCase[] {
 		["no-scheme", "api.example.test/v1"],
 		["scheme-relative", "//api.example.test/v1"],
 		["scheme-upper-case", "HTTPS://api.example.test/v1"],
+		["scheme-http-upper-case", "HTTP://api.example.test/v1"],
 		["scheme-ftp", "ftp://api.example.test/v1"],
 		["scheme-websocket", "wss://api.example.test/v1"],
 		["one-slash", "https:/api.example.test/v1"],
