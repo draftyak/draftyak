@@ -216,6 +216,12 @@ export class JobRunner {
 		this.#loop.wake();
 	}
 
+	/** A wake that also asks again about the jobs which their own handlers left as they were. */
+	recheck(): void {
+		this.#waits.clear();
+		this.#loop.wake();
+	}
+
 	/**
 	 * Idempotent; aborts every handler's signal and resolves once all of them have ended and their
 	 * results are stored, or the database has refused them. A handler must not wait for it.

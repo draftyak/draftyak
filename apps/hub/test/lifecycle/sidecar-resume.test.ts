@@ -315,6 +315,55 @@ describe("native sidecar resume binding", () => {
 		}
 	});
 
+	it("passes every resume on to a listener, also after one that failed", async () => {
+		const h = await fixture();
+		const listener = vi
+			.fn<() => void>()
+			.mockImplementationOnce(() => {
+				throw new Error(CANARY);
+			})
+			.mockImplementationOnce(() => Promise.reject(new Error(CANARY)));
+		const done = handled(bindSidecarResumes(h.input, listener));
+		try {
+			for (const calls of [1, 2, 3]) {
+				h.source.push(frame(RESUMED));
+				await settle();
+				expect(listener).toHaveBeenCalledTimes(calls);
+			}
+			expect(bindSidecarResumes(h.input, listener)).toBe(done);
+			for (const other of [h.loop, () => {}]) {
+				let error: unknown;
+				try {
+					bindSidecarResumes(h.input, other);
+				} catch (caught) {
+					error = caught;
+				}
+				fixed(error, "BOUND");
+			}
+			h.source.push(frame(SHUTDOWN));
+			await expect(done).resolves.toBeUndefined();
+			expect(listener).toHaveBeenCalledTimes(3);
+			expect(h.ticks.map(({ reason }) => reason)).toEqual(["start"]);
+		} finally {
+			await h.cleanup();
+		}
+	});
+
+	it("refuses a listener that isn't an ordinary function", async () => {
+		const h = await fixture();
+		try {
+			let error: unknown;
+			try {
+				bindSidecarResumes(h.input, new Proxy(() => {}, {}));
+			} catch (caught) {
+				error = caught;
+			}
+			fixed(error, "OPTIONS");
+		} finally {
+			await h.cleanup();
+		}
+	});
+
 	it("does not restart a scheduler stopped separately by its owner", async () => {
 		const h = await fixture();
 		const done = handled(bindSidecarResumes(h.input, h.loop));
