@@ -8,6 +8,8 @@ const internalHop =
 const delivery = `Received: from mail.example.test (mail.example.test. [192.0.2.7])\r\n        by mx.google.com with ESMTPS id dytest2\r\n        for <${owner}>\r\n        (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);\r\n        Thu, 24 Dec 2026 03:00:00 -0800 (PST)`;
 const result = (dmarc: string, envelope = sender) =>
 	`Authentication-Results: mx.google.com;\r\n       spf=pass (google.com: domain of ${envelope} designates 192.0.2.7 as permitted sender) smtp.mailfrom=${envelope};\r\n       ${dmarc}`;
+const greeting = (name: string, dmarc: string) =>
+	`Authentication-Results: mx.google.com;\r\n       spf=none (google.com: postmaster@${name} does not designate permitted sender hosts) smtp.helo=${name};\r\n       ${dmarc}`;
 const pass = result("dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=example.test");
 const fail = result("dmarc=fail (p=NONE sp=NONE dis=NONE) header.from=example.test");
 const verified = { dmarc: "pass", verifiedSender: sender, reason: "verified" };
@@ -71,11 +73,14 @@ describe("sender check of a message that Gmail delivered", () => {
 		["a bracket", '"x(y"@evil.test'],
 		["a single quote mark", 'x"y@evil.test'],
 		["a pass", `"x); ${forgedPass}; y=(z"@evil.test`],
+		["an open bracket", `"x) arc=a (";${forgedPass};y=z@evil.test`],
 	] as const;
 
-	it.each(odd)("reads a failure next to %s in the envelope address", async (_label, envelope) => {
-		const line = result("dmarc=fail (p=NONE sp=NONE dis=NONE) header.from=example.test", envelope);
+	it.each(odd)("reads a failure next to %s in the sender's address", async (_label, address) => {
+		const own = "dmarc=fail (p=NONE sp=NONE dis=NONE) header.from=example.test";
+		const line = result(own, address);
 		expect((await read([delivery, line])).auth).toEqual(failed);
+		expect((await read([delivery, greeting(address, own)])).auth).toEqual(failed);
 		const unreadable = await read([delivery.replace("mail.example.test (", "x y ("), line, pass]);
 		expect(unreadable.auth).toEqual(failed);
 		expect(unreadable.facts).toBeUndefined();
@@ -84,6 +89,17 @@ describe("sender check of a message that Gmail delivered", () => {
 	it.each([
 		["a second line that failed", [pass, fail]],
 		["its result in a quoted envelope address", [result("dkim=none", odd[2][1])]],
+		["its result behind a bracket in the envelope address", [result("dkim=none", odd[3][1])]],
+		["its result behind a bracket in the greeting", [greeting(odd[3][1], "dkim=none")]],
+		[
+			"a forwarder's failure behind a signing domain that looks like one",
+			[
+				result("dkim=none").replace(
+					"spf=",
+					"dkim=pass header.i=x arc=a b (c);d=e@evil.test; arc=pass (i=1 dmarc=fail); spf=",
+				),
+			],
+		],
 		[
 			"its result in a bare envelope address",
 			[result("dkim=none", `x;${forgedPass};y=z@evil.test`)],
