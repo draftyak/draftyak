@@ -36,6 +36,11 @@ const fixtures: readonly Fixture[] = [
 		playwright: "./shipped-app.playwright.config.ts",
 		entry: "/index.html",
 	},
+	{
+		vite: "../vite.first-screen-e2e.config.ts",
+		playwright: "./first-screen.playwright.config.ts",
+		entry: "/index.html",
+	},
 ];
 
 function emittedPaths(result: unknown, entry: Fixture["entry"]): readonly string[] {

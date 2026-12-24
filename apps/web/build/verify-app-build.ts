@@ -61,7 +61,7 @@ const nativePolicy: Readonly<Record<string, readonly string[]>> = {
 	"script-src": ["'self'"],
 	"style-src": ["'self'"],
 	"img-src": ["'self'"],
-	"connect-src": ["ipc:", "http://ipc.localhost"],
+	"connect-src": ["ipc:", "https://ipc.localhost"],
 	"frame-src": ["'none'"],
 	"worker-src": ["'none'"],
 	"object-src": ["'none'"],

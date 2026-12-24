@@ -60,3 +60,18 @@ export interface DesktopBridge {
 	openReview(review: DesktopReview, signal: AbortSignal): Promise<string>;
 	close(): Promise<void>;
 }
+
+/** Where the hub runs: on this computer, or on another one that this app connects to. */
+export type ShellMode = "hub" | "connect";
+
+/** The choice as the native app holds it for this session; null until the first one. */
+export interface ShellState {
+	readonly mode: ShellMode | null;
+}
+
+/** What the native app gives the first screen, before there is a hub to ask. */
+export interface DesktopShell {
+	state(): Promise<ShellState>;
+	/** Resolves only when the native app answers that it now holds this mode. */
+	selectMode(mode: ShellMode): Promise<ShellState>;
+}

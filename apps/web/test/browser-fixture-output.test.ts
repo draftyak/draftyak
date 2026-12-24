@@ -4,7 +4,9 @@ import type { UserConfig } from "vite";
 import { expect, it } from "vitest";
 import scriptedApp from "../vite.app-e2e.config.ts";
 import app from "../vite.config.ts";
+import desktop from "../vite.desktop.config.ts";
 import flags from "../vite.e2e.config.ts";
+import firstScreen from "../vite.first-screen-e2e.config.ts";
 import library from "../vite.flags.config.ts";
 import inbox from "../vite.inbox-workspace-e2e.config.ts";
 import virtualList from "../vite.virtual-list-e2e.config.ts";
@@ -17,6 +19,8 @@ const builds = {
 	"the application": app,
 	"the scripted application": scriptedApp,
 	"the flags library": library,
+	"the desktop app": desktop,
+	"first screen": firstScreen,
 	flags,
 	inbox,
 	"virtual list": virtualList,

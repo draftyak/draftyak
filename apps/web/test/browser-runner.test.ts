@@ -137,6 +137,11 @@ const FIXTURES = [
 		playwright: "e2e/shipped-app.playwright.config.ts",
 		paths: ["/", "/DYTEST.js", "/index.html"],
 	},
+	{
+		vite: "vite.first-screen-e2e.config.ts",
+		playwright: "e2e/first-screen.playwright.config.ts",
+		paths: ["/", "/DYTEST.js", "/index.html"],
+	},
 ];
 function lastParts(path: string | undefined, count: number): string | undefined {
 	return path?.split(/[\\/]/u).slice(-count).join("/");
