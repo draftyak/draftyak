@@ -56,16 +56,19 @@ export type GmailFlowReason = (typeof GMAIL_FLOW_REASONS)[number];
  * What became of a permission Google gave a flow that then failed. `none`: Google gave none.
  * `kept`: revoking would also end a connection in use. `unconfirmed`: it may still exist at Google.
  */
-export type GmailFlowCleanup = "none" | "pending" | "revoked" | "unconfirmed" | "kept";
+export const GMAIL_FLOW_CLEANUPS = ["none", "pending", "revoked", "unconfirmed", "kept"] as const;
+export type GmailFlowCleanup = (typeof GMAIL_FLOW_CLEANUPS)[number];
 
-export type GmailFlowPhase =
-	| "awaiting-client"
-	| "ready"
-	| "awaiting-google"
-	| "exchanging"
-	| "review"
-	| "connected"
-	| "failed";
+export const GMAIL_FLOW_PHASES = [
+	"awaiting-client",
+	"ready",
+	"awaiting-google",
+	"exchanging",
+	"review",
+	"connected",
+	"failed",
+] as const;
+export type GmailFlowPhase = (typeof GMAIL_FLOW_PHASES)[number];
 
 /** What the desktop and the hub API show of a flow. It holds no secret, code or token. */
 export interface GmailFlowStatus {

@@ -1,3 +1,4 @@
+import { GMAIL_FLOW_API_ROUTE_DESCRIPTORS } from "../channels/gmail/connection/flow-routes.ts";
 import { SCHEDULING_OPERATIONS, SCHEDULING_SCHEMA_IDS } from "./scheduling-openapi.ts";
 import { SCHEDULING_BASE } from "./scheduling-paths.ts";
 
@@ -59,6 +60,11 @@ const PAGE_ID = "draftyak.native.AccountPage";
 const ACCOUNT_REF = `#/components/schemas/${ACCOUNT_ID}`;
 const ACCOUNT_PATH = "/api/v1/accounts/{accountId}";
 const PAGE_PATH = "/api/v1/accounts";
+const FLOW_ID = "draftyak.native.GmailFlowStatus";
+const FLOW_SCHEMA_IDS: readonly string[] = [
+	FLOW_ID,
+	...GMAIL_FLOW_API_ROUTE_DESCRIPTORS.flatMap(({ request }) => request.schemaRef ?? []),
+];
 // Only this API's encoded JSON response is capped; the M1 Account contract is unchanged.
 const ACCOUNT_RESPONSE_BYTES = 1_048_576;
 const DIALECT = "https://json-schema.org/draft/2020-12/schema";
@@ -130,6 +136,7 @@ function descriptor(
 	value: unknown,
 	accountsAvailable = false,
 	schedulingAvailable = false,
+	flowAvailable = false,
 ): NativeApiOpenApiDescriptor {
 	const route = record(value);
 	keys(route, ["operationId", "method", "path", "request", "response", "errors", "security"]);
@@ -141,6 +148,12 @@ function descriptor(
 			JSON.stringify(route) !== JSON.stringify(copyJson(known.route))
 		)
 			return refuse();
+		return route as unknown as NativeApiOpenApiDescriptor;
+	}
+	const flow = GMAIL_FLOW_API_ROUTE_DESCRIPTORS.find(({ path }) => path === route.path);
+	if (flow !== undefined) {
+		// A path of the sign-in flow is described exactly as it is served.
+		if (!flowAvailable || JSON.stringify(route) !== JSON.stringify(copyJson(flow))) return refuse();
 		return route as unknown as NativeApiOpenApiDescriptor;
 	}
 	if (
@@ -350,6 +363,25 @@ function takeSchedulingSchemas(
 	);
 }
 
+/** Takes the sign-in flow's schemas out of the input: either every one of them or none. */
+function takeFlowSchemas(
+	input: Record<string, unknown>,
+): Record<string, Record<string, unknown>> | undefined {
+	if (!FLOW_SCHEMA_IDS.some((id) => Object.hasOwn(input, id))) return undefined;
+	return Object.fromEntries(
+		FLOW_SCHEMA_IDS.map((id) => {
+			const document = record(input[id]);
+			delete input[id];
+			if (document.type !== "object" && !Array.isArray(document.oneOf)) return refuse();
+			const root = record(copyJson(document));
+			return [
+				id,
+				record(relocateSchema(document, root, true, `#/components/schemas/${id}`)),
+			] as const;
+		}),
+	);
+}
+
 function media(
 	maxBytes: number,
 	schemaRef = SCHEMA_ID,
@@ -395,9 +427,10 @@ export function buildNativeApiOpenApi(
 	if (!Array.isArray(input) || input.length === 0) return refuse();
 	const additional = record(copyJson(additionalJsonSchemas));
 	const scheduling = takeSchedulingSchemas(additional);
+	const flow = takeFlowSchemas(additional);
 	const accounts = Object.keys(additional).length === 0 ? undefined : accountSchemas(additional);
 	const routes = input.map((value) =>
-		descriptor(value, accounts !== undefined, scheduling !== undefined),
+		descriptor(value, accounts !== undefined, scheduling !== undefined, flow !== undefined),
 	);
 	routes.sort((left, right) => {
 		const a = `${left.path}\0${left.method}\0${left.operationId}`;
@@ -425,7 +458,9 @@ export function buildNativeApiOpenApi(
 						? "Account snapshot"
 						: route.response.schemaRef === PAGE_ID
 							? "Account page"
-							: "Owner settings"),
+							: route.response.schemaRef === FLOW_ID
+								? "Gmail sign-in flow"
+								: "Owner settings"),
 				content: media(route.response.maxBytes, route.response.schemaRef),
 			},
 		};
@@ -437,7 +472,10 @@ export function buildNativeApiOpenApi(
 			responses,
 		};
 		if (route.request.schemaRef !== null) {
-			operation.requestBody = { required: true, content: media(route.request.maxBytes) };
+			operation.requestBody = {
+				required: true,
+				content: media(route.request.maxBytes, route.request.schemaRef),
+			};
 		}
 		const parameter =
 			scheduled?.parameter ??
@@ -466,9 +504,12 @@ export function buildNativeApiOpenApi(
 		paths,
 		components: {
 			schemas: Object.fromEntries(
-				Object.entries({ [SCHEMA_ID]: projected, ...accounts?.schemas, ...scheduling }).sort(
-					([a], [b]) => (a < b ? -1 : a > b ? 1 : 0),
-				),
+				Object.entries({
+					[SCHEMA_ID]: projected,
+					...accounts?.schemas,
+					...scheduling,
+					...flow,
+				}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
 			),
 		},
 	};

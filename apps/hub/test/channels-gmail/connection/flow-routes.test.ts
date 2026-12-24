@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { OAUTH_RELAY_ROUTES } from "@draftyak/protocol/oauth-relay";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NATIVE_API_ROUTE_DESCRIPTORS } from "../../../src/api/router.ts";
 import {
 	dispatchGmailFlow,
 	dispatchGmailRelay,
@@ -122,6 +124,97 @@ describe("start, current and cancel on the hub API", () => {
 	it("answers with a fixed code when the service is unavailable", async () => {
 		await s.signIn.close();
 		expect(call("GET", CURRENT)).toEqual(refusal(503, "UNAVAILABLE"));
+	});
+});
+
+interface ObjectSchema {
+	readonly properties: Readonly<
+		Record<string, { readonly minimum?: number; readonly maximum?: number }>
+	>;
+	readonly required: readonly string[];
+}
+describe("the API's description of start, current and cancel", () => {
+	const API = JSON.parse(readFileSync(new URL("../../../openapi.json", import.meta.url), "utf8"));
+	const schema = <T>(name: string): T => API.components.schemas[`draftyak.native.${name}`];
+
+	it("lists each route with its right, limits and refusals", () => {
+		const route = (operationId: string, method: string, path: string, body: string | null) => ({
+			operationId,
+			method,
+			path,
+			request: { schemaRef: body, maxBytes: body === null ? 0 : 1024 },
+			response: { schemaRef: "draftyak.native.GmailFlowStatus", maxBytes: 4096 },
+			errors: [
+				{ status: 400, code: "INVALID_REQUEST" },
+				{ status: 403, code: "FORBIDDEN" },
+				{ status: 404, code: "NOT_FOUND" },
+				{ status: 503, code: "UNAVAILABLE" },
+			],
+			security: { nativeOnly: true, capability: "admin" },
+		});
+		expect(NATIVE_API_ROUTE_DESCRIPTORS.filter(({ path }) => path.includes("gmail"))).toEqual([
+			route("startGmailFlow", "POST", START, "draftyak.native.GmailFlowStart"),
+			route("getGmailFlow", "GET", CURRENT, null),
+			route("cancelGmailFlow", "POST", CANCEL, "draftyak.native.GmailFlowCancel"),
+		]);
+	});
+
+	it("is in openapi.json with every other route of the list", () => {
+		const documented = Object.entries<Record<string, { operationId: string }>>(API.paths).flatMap(
+			([path, item]) =>
+				Object.entries(item).map(([method, { operationId }]) => [
+					operationId,
+					method.toUpperCase(),
+					path,
+				]),
+		);
+		expect(documented.toSorted()).toEqual(
+			NATIVE_API_ROUTE_DESCRIPTORS.map(({ operationId, method, path }) => [
+				operationId,
+				method,
+				path,
+			]).toSorted(),
+		);
+	});
+
+	it("names the bodies as they are taken and answered", () => {
+		const values: Record<string, unknown> = {
+			mode: "full",
+			disclosureVersion: 2,
+			alias: "work",
+			historyLimitDays: 90,
+			accountId: newId(),
+		};
+		const taken = (body: Record<string, unknown>): boolean => {
+			const { status, value } = call("POST", START, body);
+			if (status === 200) call("POST", CANCEL, { flowId: value.id });
+			return status !== 400;
+		};
+		const forms = schema<{ oneOf: readonly ObjectSchema[] }>("GmailFlowStart").oneOf;
+		expect(forms).toHaveLength(2);
+		for (const { properties, required } of forms) {
+			const names = Object.keys(properties);
+			const body = Object.fromEntries(names.map((name) => [name, values[name]]));
+			expect(taken(body)).toBe(true);
+			for (const name of names) {
+				const { [name]: _, ...rest } = body;
+				expect([name, taken(rest)]).toEqual([name, !required.includes(name)]);
+				const { minimum, maximum } = properties[name] ?? {};
+				if (minimum !== undefined) expect(taken({ ...body, [name]: minimum })).toBe(true);
+				if (minimum !== undefined) expect(taken({ ...body, [name]: minimum - 1 })).toBe(false);
+				if (maximum !== undefined) expect(taken({ ...body, [name]: maximum })).toBe(true);
+				if (maximum !== undefined) expect(taken({ ...body, [name]: maximum + 1 })).toBe(false);
+			}
+			expect(taken(values)).toBe(false);
+		}
+		const { id, ...rest } = call("POST", START, NEW_ACCOUNT).value;
+		const cancel = schema<ObjectSchema>("GmailFlowCancel");
+		expect([Object.keys(cancel.properties), cancel.required]).toEqual([["flowId"], ["flowId"]]);
+		const status = schema<ObjectSchema>("GmailFlowStatus");
+		expect(Object.keys(status.properties).toSorted()).toEqual(
+			Object.keys({ id, ...rest }).toSorted(),
+		);
+		expect(status.required.toSorted()).toEqual(Object.keys(status.properties).toSorted());
 	});
 });
 
