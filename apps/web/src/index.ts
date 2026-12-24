@@ -30,6 +30,7 @@ export {
 	type MailAttachmentsProps,
 } from "./conversation/MailAttachments.tsx";
 export { MessageBody, type MessageBodyProps } from "./conversation/MessageBody.tsx";
+export { DesktopScreens, type DesktopScreensProps } from "./desktop/DesktopScreens.tsx";
 export type {
 	DesktopBridge,
 	DesktopCall,
