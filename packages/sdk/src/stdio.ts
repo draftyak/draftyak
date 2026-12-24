@@ -20,6 +20,13 @@ import {
 import { canonicalize, parseStrict } from "@draftyak/protocol/jcs";
 import type { ListenerRef } from "@draftyak/protocol/listener-v1";
 import { parseJSONRPCMessage, type Transport } from "@modelcontextprotocol/server";
+import {
+	type Deadline,
+	type DraftCall,
+	isStreamedFetch,
+	requestLimit,
+	startDeadline,
+} from "./deadline.ts";
 import { dataCopy } from "./definitions.ts";
 import { type HostChannel, HostError, type HostRequestOptions } from "./host.ts";
 
@@ -52,6 +59,7 @@ interface Pending {
 	readonly reject: (error: unknown) => void;
 	readonly cleanup: () => void;
 	readonly cancel: (code: "DENIED" | "TIMEOUT") => void;
+	readonly deadline: Deadline;
 	streamId?: string;
 	settled: boolean;
 }
@@ -227,6 +235,7 @@ export function stdioHost(options: StdioHostOptions = {}): StdioHost {
 						return;
 					}
 					if (chunk.done || chunk.error) retire(owner[0]);
+					else owner[1].deadline.restart();
 				} else if ((chunk.done || chunk.error) && unresolvedFetches()) {
 					// Past this bound the stream router refuses unresolved fetches; the channel stays open.
 					if (earlyTerminals.size < HOST_MAX_ACTIVE_REQUESTS) earlyTerminals.add(chunk.streamId);
@@ -365,13 +374,17 @@ export function stdioHost(options: StdioHostOptions = {}): StdioHost {
 			if (hasAborted(requestedSignal)) return Promise.reject(new HostError("DENIED"));
 			if (pending.size >= HOST_MAX_ACTIVE_REQUESTS)
 				return Promise.reject(new HostError("TOO_LARGE"));
+			let draft: DraftCall | undefined;
+			let limit: number;
 			let timeout: number;
 			try {
-				timeout = settings.timeoutMs ?? HOST_REQUEST_TIMEOUT_MS;
+				draft = settings.draft;
+				limit = requestLimit(draft);
+				timeout = settings.timeoutMs ?? limit;
 			} catch {
 				return Promise.reject(new HostError("BAD_REQUEST"));
 			}
-			if (!Number.isFinite(timeout) || timeout <= 0 || timeout > HOST_REQUEST_TIMEOUT_MS)
+			if (!Number.isFinite(timeout) || timeout <= 0 || timeout > limit)
 				return Promise.reject(new HostError("BAD_REQUEST"));
 			let parsed: HostMethods[M]["params"];
 			let listener: ListenerRef | undefined;
@@ -381,6 +394,8 @@ export function stdioHost(options: StdioHostOptions = {}): StdioHost {
 			} catch {
 				return Promise.reject(new HostError("BAD_REQUEST"));
 			}
+			if (draft && !isStreamedFetch(method, parsed))
+				return Promise.reject(new HostError("BAD_REQUEST"));
 			if (hasAborted(requestedSignal)) return Promise.reject(new HostError("DENIED"));
 			// Getters above can synchronously close the channel or admit sibling requests.
 			if (closed) return Promise.reject(new HostError("DENIED"));
@@ -411,16 +426,18 @@ export function stdioHost(options: StdioHostOptions = {}): StdioHost {
 						).catch(() => {});
 				};
 				const abort = (): void => cancel("DENIED");
-				const timer = setTimeout(() => cancel("TIMEOUT"), timeout);
+				const expire = (): void => cancel("TIMEOUT");
+				const deadline = draft?.request(expire, timeout) ?? startDeadline(expire, timeout);
 				pending.set(id, {
 					method,
 					settled: false,
 					cancel,
+					deadline,
 					signal: requestedSignal,
 					resolve: resolve as (value: never) => void,
 					reject,
 					cleanup() {
-						clearTimeout(timer);
+						deadline.clear();
 						signal?.removeEventListener("abort", abort);
 					},
 				});
