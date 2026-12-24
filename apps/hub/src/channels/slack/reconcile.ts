@@ -11,7 +11,9 @@ import {
 } from "../../outbox/renderers/slack-postmessage.ts";
 import {
 	type BrokerDateSample,
-	checkClaimWindow,
+	type ClockReading,
+	DIVERGENCE_MS,
+	diverged,
 	MAX_SKEW_MS,
 	secondClock,
 } from "../../outbox/scheduler-rules.ts";
@@ -23,6 +25,8 @@ export const MAX_RECONCILE_PAGE_BYTES = 1_048_576;
 const MAX_CURSOR_UNITS = 2_048;
 /** The longest time from an attempt's fromMs to its untilMs. */
 const MAX_WINDOW_MS = SEND_TICKET_TTL_MS + HOST_REQUEST_TIMEOUT_MS + 2 * MAX_SKEW_MS;
+/** How far a clock that was set may have moved an equal attempt; a wrong time zone fits in. */
+const DAY_MS = 86_400_000;
 
 /** One native GET with the connected owner's user token; it rejects when no answer arrives. */
 export type SlackHistoryReader = (
@@ -47,7 +51,10 @@ export interface SlackReconcileTarget {
 	readonly account: Pick<ChatAccount, "id" | "selfUserId">;
 }
 
-/** Only "found" settles the attempt. The other two need a new approval and never a resend. */
+/**
+ * Only "found" settles the attempt; nothing here allows a resend. "incomplete" can become another
+ * answer, so the caller asks again for a while before it asks the owner for a new approval.
+ */
 export type SlackReconcileResult =
 	| { readonly state: "found"; readonly channelId: string; readonly ts: string }
 	| { readonly state: "not_found" }
@@ -69,7 +76,8 @@ const PLAIN_FIELDS: ReadonlySet<string> = new Set(
 interface Attempt {
 	readonly id: string;
 	readonly accountId: string;
-	readonly issuedAt: number;
+	/** Both of the hub's clocks when the request was allowed. */
+	readonly issued: ClockReading;
 	readonly channelId: string;
 	readonly threadTs: string | undefined;
 	readonly broadcast: boolean;
@@ -97,7 +105,7 @@ const storedForm = (sent: string): string =>
 
 /** What a stored request asked Slack to post; undefined for any other request. */
 function decodeAttempt(storage: SendTicketStorage, row: StoredAttempt): Attempt | undefined {
-	const { accountId, issuedAt, ticket } = storage.payload(row);
+	const { accountId, issuedAt, issuedMonotonic, ticket } = storage.payload(row);
 	if (ticket.url !== SLACK_POST_MESSAGE_URL) return undefined;
 	const body = data(parseStrict(row.body));
 	keys(body, ["channel", "thread_ts", "text", "unfurl_links", "unfurl_media", "reply_broadcast"]);
@@ -105,7 +113,7 @@ function decodeAttempt(storage: SendTicketStorage, row: StoredAttempt): Attempt 
 	return {
 		id: row.id,
 		accountId,
-		issuedAt,
+		issued: { wall: issuedAt, mono: issuedMonotonic },
 		channelId: channelId(body.channel),
 		threadTs: body.thread_ts === undefined ? undefined : slackTimestamp(body.thread_ts),
 		broadcast: body.reply_broadcast === true,
@@ -128,14 +136,18 @@ function loadAttempt(storage: SendTicketStorage, outboxId: string, accountId: st
 	}
 }
 
-/** Whether another attempt could have posted the same message: one message can't settle both. */
-function hasTwin(storage: SendTicketStorage, sent: Attempt): boolean {
+/**
+ * Whether another attempt could have posted the same message: one message can't settle both. The
+ * time between two attempts counts only if the hub's clock wasn't set since the other one.
+ */
+function hasTwin(storage: SendTicketStorage, sent: Attempt, now: ClockReading): boolean {
+	const { wall } = sent.issued;
 	return storage.read((tx) =>
 		tx
 			.all<{ id: string }>(
 				// An attempt's id starts with the time it was issued.
 				"SELECT id FROM main.native_send_attempts WHERE id BETWEEN ? AND ? AND id<>?",
-				[newId(sent.issuedAt - MAX_WINDOW_MS), newId(sent.issuedAt + MAX_WINDOW_MS), sent.id],
+				[newId(wall - DAY_MS), newId(wall + DAY_MS), sent.id],
 			)
 			.some(({ id }) => {
 				const row = storage.find(tx, "id", id) ?? invalid();
@@ -144,18 +156,21 @@ function hasTwin(storage: SendTicketStorage, sent: Attempt): boolean {
 				return (
 					other?.channelId === sent.channelId &&
 					threadKey(other.threadTs) === threadKey(sent.threadTs) &&
-					other.stored === sent.stored
+					other.stored === sent.stored &&
+					(Math.abs(other.issued.wall - wall) <= MAX_WINDOW_MS || diverged(other.issued, now))
 				);
 			}),
 	);
 }
 
-/** Whether the hub's clock is close enough to Slack's for the reading to cover the right minutes. */
-function clocksAgree(clock: TimerClock, date: BrokerDateSample, accountId: string): boolean {
-	const now = { wall: clock.wallMs(), mono: clock.monotonicMs() };
-	// A window that is always open leaves only the comparison of the two clocks.
-	const always = { notBefore: 0, deliverBy: Number.MAX_SAFE_INTEGER };
-	return checkClaimWindow(always, now.wall, secondClock(date, now, accountId)).ok;
+/**
+ * Whether the hub's clock is close enough to Slack's now. The rest of MAX_SKEW_MS is what the clock
+ * may have drifted since the attempt.
+ */
+function clocksAgree(now: ClockReading, date: BrokerDateSample, accountId: string): boolean {
+	const slack = secondClock(date, now, accountId);
+	const most = MAX_SKEW_MS - DIVERGENCE_MS;
+	return slack !== undefined && now.wall - slack.low <= most && slack.high - now.wall <= most;
 }
 
 function pageUrl(sent: Attempt, cursor: string): string {
@@ -237,7 +252,8 @@ async function scan(
 			signal,
 		);
 		signal.throwIfAborted();
-		if (answer.status !== 200 || !clocksAgree(clock, answer.date, accountId)) return INCOMPLETE;
+		const now = { wall: clock.wallMs(), mono: clock.monotonicMs() };
+		if (answer.status !== 200 || !clocksAgree(now, answer.date, accountId)) return INCOMPLETE;
 		const page = decodePage(answer.body);
 		for (const row of page.rows) {
 			const verdict = judge(row, sent, selfUserId);
@@ -246,11 +262,12 @@ async function scan(
 			if (verdict === "exact") ts = slackTimestamp(data(row).ts);
 		}
 		if (page.next === "") {
-			if (same === 1 && ts !== undefined && !hasTwin(storage, sent))
+			if (same === 1 && ts !== undefined && !hasTwin(storage, sent, now))
 				return Object.freeze({ state: "found", channelId: sent.channelId, ts });
 			// Slack can store links, addresses and emoji in another form than the one sent, so
-			// another message of the owner may still be this one.
-			return same === 0 && !own ? NOT_FOUND : INCOMPLETE;
+			// another message of the owner may still be this one. And if the clock was set or the
+			// hub restarted since the attempt, the reading may have covered the wrong minutes.
+			return same === 0 && !own && !diverged(sent.issued, now) ? NOT_FOUND : INCOMPLETE;
 		}
 		if (cursors.has(page.next)) return INCOMPLETE;
 		cursors.add(page.next);

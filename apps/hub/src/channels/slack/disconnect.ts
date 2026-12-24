@@ -28,7 +28,8 @@ type Token = keyof typeof TOKENS;
 
 /** "failed": the token still works as far as the hub can tell. "unknown": nobody can tell. */
 export type SlackRevokeOutcome = "confirmed" | "failed" | "unknown";
-const OUTCOMES: readonly SlackRevokeOutcome[] = ["confirmed", "failed", "unknown"];
+// From the worst to the best: the first one found speaks for several tokens.
+const OUTCOMES: readonly SlackRevokeOutcome[] = ["failed", "unknown", "confirmed"];
 export type SlackDisconnectStep = "account" | "cancel" | "stop" | "revoke" | "forget" | "purge";
 
 export class SlackDisconnectError extends Error {
@@ -50,6 +51,7 @@ export interface SlackDisconnectRequest {
 export interface SlackDisconnectReport {
 	/** False while the tokens are kept for another try. */
 	readonly finished: boolean;
+	/** The worst outcome if several tokens of a kind are stored. */
 	readonly userToken: SlackRevokeOutcome;
 	readonly appToken: SlackRevokeOutcome;
 	/** Messages handed to Slack before the disconnect whose result isn't known; 0 once purged. */
@@ -99,7 +101,8 @@ function answerOutcome(status: number, body: Uint8Array): SlackRevokeOutcome {
 	if (answer.ok === true)
 		return answer.revoked === true ? "confirmed" : answer.revoked === false ? "failed" : "unknown";
 	if (answer.ok !== false || typeof answer.error !== "string") return "unknown";
-	if (answer.error === "token_revoked" || answer.error === "invalid_auth") return "confirmed";
+	// invalid_auth can also mean that Slack doesn't allow the hub's address, so the token may work.
+	if (answer.error === "token_revoked") return "confirmed";
 	return REFUSED.has(answer.error) ? "failed" : "unknown";
 }
 
@@ -189,25 +192,48 @@ const count = (sql: SqlTransaction, query: string, accountId: string): number =>
 const revokeAction = (token: Token, outcome: SlackRevokeOutcome): string =>
 	`slack.revoke.${token}.${outcome}`;
 
-/** The last outcome recorded for this stored token or, once none is stored, for the last one. */
+const storedTokens = (sql: SqlTransaction, accountId: string, token: Token): string[] =>
+	sql
+		.all<{ id: string }>(
+			"SELECT id FROM main.credentials WHERE owner_kind='account' AND owner_id=? AND kind=? AND value IS NOT NULL ORDER BY id",
+			[accountId, TOKENS[token]],
+		)
+		.map((row) => row.id);
+
+interface Entry {
+	readonly seq: number;
+	readonly action: string;
+}
+const lastEntry = (sql: SqlTransaction, credential: string): Entry | undefined =>
+	sql.get<Entry>(
+		"SELECT seq,action FROM main.audit_events WHERE json_extract(refs,'$.credential')=? ORDER BY seq DESC LIMIT 1",
+		[credential],
+	);
+
+/** The last outcome recorded for this stored token or, once none is stored, the worst for any. */
 function recordedOutcome(
 	sql: SqlTransaction,
 	accountId: string,
 	token: Token,
 	credential: string | undefined,
 ): SlackRevokeOutcome | undefined {
-	const actions = OUTCOMES.map((outcome) => revokeAction(token, outcome));
 	const last = credential
 		? // Any later entry about it, such as a replacement, makes the answer one about another token.
-			sql.get<{ action: string }>(
-				"SELECT action FROM main.audit_events WHERE json_extract(refs,'$.credential')=? ORDER BY seq DESC LIMIT 1",
-				[credential],
-			)
-		: sql.get<{ action: string }>(
-				"SELECT action FROM main.audit_events WHERE action IN (?,?,?) AND json_extract(refs,'$.account')=? ORDER BY seq DESC LIMIT 1",
-				[...actions, accountId],
+			[lastEntry(sql, credential)]
+		: sql.all<Entry>(
+				"SELECT seq,action FROM main.audit_events WHERE seq IN (SELECT max(seq) FROM main.audit_events WHERE action IN (?,?,?) AND json_extract(refs,'$.account')=? GROUP BY json_extract(refs,'$.credential'))",
+				[...OUTCOMES.map((outcome) => revokeAction(token, outcome)), accountId],
 			);
-	return OUTCOMES[actions.indexOf(last?.action ?? "")];
+	return OUTCOMES.find((outcome) =>
+		last.some((entry) => entry?.action === revokeAction(token, outcome)),
+	);
+}
+
+interface Revoked {
+	readonly token: Token;
+	readonly answers: ReadonlyMap<string | undefined, SlackRevokeOutcome>;
+	readonly outcome: SlackRevokeOutcome;
+	readonly held: boolean;
 }
 
 const deletionCounts = (value: unknown): Readonly<Record<string, number>> =>
@@ -215,7 +241,10 @@ const deletionCounts = (value: unknown): Readonly<Record<string, number>> =>
 		Object.fromEntries(Object.entries(data(value)).map(([kind, n]) => [kind, integer(n)])),
 	);
 
-/** The outbox, the account status, the audit log and the credentials say where a new run goes on. */
+/**
+ * The outbox, the account status, the audit log and the credentials say where a new run goes on.
+ * Only the caller starts one, also after a crash.
+ */
 export function createSlackDisconnect(parts: SlackDisconnectParts): SlackDisconnect {
 	const { lifecycle, database, accounts, audit, jobs, vault, clock } = parts;
 	const policy = captureEgressPolicy(parts.networkPolicy);
@@ -270,7 +299,11 @@ export function createSlackDisconnect(parts: SlackDisconnectParts): SlackDisconn
 		write((sql, scope) => {
 			const record = slackAccount(sql, scope, userId, accountId);
 			if (record && record.account.status !== "disconnecting")
-				accounts.replace(scope, { ...record.account, status: "disconnecting" }, record.generation);
+				accounts.replace(
+					scope,
+					{ ...record.account, status: "disconnecting", deletionDeadline: null },
+					record.generation,
+				);
 			for (;;) {
 				const rows = sql.all<{ id: string }>(
 					"SELECT id FROM main.jobs WHERE account_id=? AND kind<>'retention' AND state IN ('PENDING','RUNNING') ORDER BY id LIMIT 100",
@@ -286,24 +319,17 @@ export function createSlackDisconnect(parts: SlackDisconnectParts): SlackDisconn
 	async function revoke(
 		accountId: string,
 		token: Token,
-	): Promise<{ readonly outcome: SlackRevokeOutcome; readonly held: boolean }> {
+		credential: string | undefined,
+	): Promise<SlackRevokeOutcome> {
 		const binding = { ownerKind: "account", ownerId: accountId, kind: TOKENS[token] } as const;
-		const { stored, recorded } = write((sql) => {
+		const { recorded, before } = write((sql) => {
 			audit.verify(sql);
-			const tokens = sql.all<{ id: string }>(
-				"SELECT id FROM main.credentials WHERE owner_kind='account' AND owner_id=? AND kind=? AND value IS NOT NULL LIMIT 2",
-				[accountId, binding.kind],
-			);
 			return {
-				stored: tokens.map((row) => row.id),
-				recorded:
-					tokens.length > 1 ? undefined : recordedOutcome(sql, accountId, token, tokens[0]?.id),
+				recorded: recordedOutcome(sql, accountId, token, credential),
+				before: credential && lastEntry(sql, credential)?.seq,
 			};
 		});
-		const held = stored.length > 0;
-		if (recorded === "confirmed" || (recorded && !held)) return { outcome: recorded, held };
-		// The vault never picks one of two tokens of a kind, so then both stay unknown.
-		const credential = stored.length === 1 ? stored[0] : undefined;
+		if (recorded === "confirmed" || (recorded && !credential)) return recorded;
 		let outcome: SlackRevokeOutcome = "unknown";
 		if (credential) {
 			const deadline = timeoutSignal(clock, REVOKE_TIMEOUT_MS);
@@ -325,16 +351,36 @@ export function createSlackDisconnect(parts: SlackDisconnectParts): SlackDisconn
 		}
 		write((sql) => {
 			const at = clock.wallMs();
+			// If the token was changed meanwhile, this isn't an answer about the one stored now.
+			const same = credential && lastEntry(sql, credential)?.seq === before;
 			audit.append(sql, {
 				id: newId(at),
 				at,
 				action: revokeAction(token, outcome),
 				actor: { kind: "hub", id: null },
-				refs: { account: accountId, ...(credential ? { credential } : {}) },
+				refs: { account: accountId, ...(same ? { credential } : {}) },
 			});
 		});
-		return { outcome, held };
+		return outcome;
 	}
+
+	/** Each stored token gets its own request and step, so a stopping hub waits for one answer only. */
+	async function revokeAll(accountId: string, token: Token): Promise<Revoked> {
+		const stored = await step("revoke", () => write((sql) => storedTokens(sql, accountId, token)));
+		const answers = new Map<string | undefined, SlackRevokeOutcome>();
+		for (const credential of stored.length > 0 ? stored : [undefined])
+			answers.set(credential, await step("revoke", () => revoke(accountId, token, credential)));
+		const outcomes = [...answers.values()];
+		const outcome = OUTCOMES.find((it) => outcomes.includes(it)) ?? "unknown";
+		return { token, answers, outcome, held: stored.length > 0 };
+	}
+
+	/** False once a token was stored or changed after Slack's answer, because it can still work. */
+	const allAnswered = (sql: SqlTransaction, accountId: string, revoked: Revoked): boolean =>
+		storedTokens(sql, accountId, revoked.token).every((credential) => {
+			const answer = revoked.answers.get(credential);
+			return answer && answer === recordedOutcome(sql, accountId, revoked.token, credential);
+		});
 
 	async function disconnect(
 		userId: string,
@@ -355,13 +401,16 @@ export function createSlackDisconnect(parts: SlackDisconnectParts): SlackDisconn
 				),
 			);
 		});
-		const user = await step("revoke", () => revoke(accountId, "user"));
-		const app = await step("revoke", () => revoke(accountId, "app"));
+		const user = await revokeAll(accountId, "user");
+		const app = await revokeAll(accountId, "app");
 		const report = { userToken: user.outcome, appToken: app.outcome, unresolvedSends };
 		if (!forgetUnconfirmed && [user, app].some((it) => it.held && it.outcome !== "confirmed"))
 			return Object.freeze({ finished: false, ...report, deletedCredentials: 0, deleted: null });
 		const deletedCredentials = await step("forget", () =>
 			write((sql) => {
+				audit.verify(sql);
+				if (![user, app].every((revoked) => allAnswered(sql, accountId, revoked)))
+					throw new SlackDisconnectError("forget");
 				vault.purgeOwnerInTransaction(sql, { ownerKind: "account", ownerId: accountId });
 				return count(
 					sql,
