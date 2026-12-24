@@ -32,9 +32,9 @@ import {
 import { DeviceRegistry } from "../identity/devices.ts";
 import { HubIdentity } from "../identity/hub-key.ts";
 import {
-	createNativeAccountApprovalsHandle,
+	createNativeApprovalsHandle,
 	type NativeAccountApprovals,
-	type NativeAccountApprovalsHandle,
+	type NativeApprovalsHandle,
 } from "../identity/native-account-approvals.ts";
 import {
 	createNativePairingWindowsHandle,
@@ -200,8 +200,8 @@ interface NativeOwner {
 	rootStat?: BigIntStats;
 	runtimeLifetime?: PluginActivationLifetime;
 	pluginsPromise?: Promise<PluginRegistry>;
-	accountApprovals?: NativeAccountApprovalsHandle;
-	accountApprovalsClosed: boolean;
+	approvals?: NativeApprovalsHandle;
+	approvalsClosed: boolean;
 	deviceAuthority?: NativeDeviceAuthorityHandle;
 	deviceAuthorityClosed: boolean;
 	draftReads?: NativeDraftReadContext;
@@ -339,6 +339,18 @@ export async function nativePairingWindows(
 	}
 }
 
+/** Deep consuming seam; the original Session owns and drains its one set of approval services. */
+export function nativeApprovals(session: unknown): NativeApprovalsHandle {
+	const owner = sessionOwner(session, "open");
+	owner.approvals ??= createNativeApprovalsHandle(
+		session as HubSession,
+		owner.config.masterKey,
+		owner.config.clock,
+		{ pairConfirmSas: nativePairingSas(session as HubSession) },
+	);
+	return owner.approvals;
+}
+
 /** Deep consuming seam; decisions about devices stay outside the public Session shape. */
 export function nativeDeviceAuthority(session: unknown): NativeDeviceAuthority {
 	const owner = sessionOwner(session, "open");
@@ -349,11 +361,6 @@ export function nativeDeviceAuthority(session: unknown): NativeDeviceAuthority {
 		},
 		masterKey: owner.config.masterKey,
 		clock: owner.config.clock,
-		approvals: () => {
-			(session as HubSession).accountApprovals();
-			if (!owner.accountApprovals) throw new HubSessionError("SESSION_UNAVAILABLE");
-			return owner.accountApprovals;
-		},
 		codeOf: nativePairingSas(session as HubSession),
 		capsule: () => nativeBackupRecovery(session).readCapsule(),
 	});
@@ -595,7 +602,7 @@ function session(
 		phase: "open",
 		stopped: false,
 		drained: false,
-		accountApprovalsClosed: false,
+		approvalsClosed: false,
 		deviceAuthorityClosed: false,
 		draftReadsClosed: false,
 		pairingWindowsClosed: false,
@@ -621,7 +628,7 @@ function session(
 				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
 			}
 		}
-		const approvals = owner.accountApprovals;
+		const approvals = owner.approvals;
 		const deviceAuthority = owner.deviceAuthority;
 		const drafts = owner.draftReads;
 		const recovery = owner.recovery;
@@ -670,7 +677,7 @@ function session(
 				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
 			}
 		}
-		if (approvals && !owner.accountApprovalsClosed) {
+		if (approvals && !owner.approvalsClosed) {
 			try {
 				approvals.beginClose();
 			} catch {
@@ -699,11 +706,11 @@ function session(
 				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
 			}
 		}
-		if (approvals && !owner.accountApprovalsClosed) {
+		if (approvals && !owner.approvalsClosed) {
 			try {
 				draining.push(
 					approvals.close().then(() => {
-						owner.accountApprovalsClosed = true;
+						owner.approvalsClosed = true;
 					}),
 				);
 			} catch {
@@ -839,16 +846,7 @@ function session(
 	const accountApprovals = (...arguments_: unknown[]): NativeAccountApprovals => {
 		try {
 			if (arguments_.length !== 0) throw new HubSessionError("SESSION_UNAVAILABLE");
-			sessionOwner(result, "open");
-			owner.accountApprovals ??= createNativeAccountApprovalsHandle(
-				result,
-				masterKey,
-				config.clock,
-				nativePairingSas(result),
-			);
-			const approvals = owner.accountApprovals.get();
-			sessionOwner(result, "open");
-			return approvals;
+			return nativeApprovals(result).get().accounts;
 		} catch {
 			throw new HubSessionError("SESSION_UNAVAILABLE");
 		}

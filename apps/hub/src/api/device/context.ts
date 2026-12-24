@@ -21,7 +21,6 @@ import {
 import { createDeviceRouteGate, type DeviceRouteGate } from "../../identity/device-routes/gate.ts";
 import type { DeviceGrant } from "../../identity/devices.ts";
 import { DevicePairingAuthority } from "../../identity/devices-pairing.ts";
-import { nativePairingSas } from "../../identity/pairing-windows.ts";
 import {
 	createPendingAdminService,
 	type PendingAdminService,
@@ -35,6 +34,7 @@ import {
 	assertHubSessionAdmission,
 	type HubSession,
 	type HubSessionOptions,
+	nativeApprovals,
 	nativeDeviceAuthority,
 	nativePairingWindows,
 	openHubSession,
@@ -481,9 +481,7 @@ async function openContext(
 				nativeDeviceAuthority(session).recovery.resume();
 				owner.outbox = createNativeOutboxReadContext(session, startup.masterKey, owner.runtime);
 				owner.api = createNativeApiRouter(session);
-				owner.admin = createPendingAdminService(session, startup.masterKey, {
-					pairConfirmSas: nativePairingSas(session),
-				});
+				owner.admin = createPendingAdminService(nativeApprovals(session));
 				if (startup.secret && !session.devices.currentState().bootstrapDone) {
 					owner.sidecar = new DevicePairingAuthority(
 						session.devices,

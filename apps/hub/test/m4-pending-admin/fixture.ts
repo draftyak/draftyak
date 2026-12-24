@@ -149,7 +149,7 @@ export async function fixture(): Promise<Fixture> {
 /** The device's own signature over the challenge, or over a changed copy of its statement. */
 export function envelope(
 	challenge: Challenge,
-	device: TestDevice,
+	device: Pick<TestDevice, "privateKey">,
 	pin: string = native.PIN,
 	changes?: Record<string, unknown>,
 ): SignedEnvelope {
