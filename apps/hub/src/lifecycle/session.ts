@@ -63,6 +63,11 @@ import {
 	type NativeBackupRecoveryHandle,
 } from "../recovery/backup-recovery.ts";
 import { HubStore } from "../store/store.ts";
+import {
+	createNativeMailServicesHandle,
+	type NativeMailServices,
+	type NativeMailServicesHandle,
+} from "../sync/native-mail-services.ts";
 import { drainNativePlugins, type NativePluginSessionParts } from "./native-session-context.ts";
 import { StartupRefusal } from "./preflight.ts";
 
@@ -207,6 +212,8 @@ interface NativeOwner {
 	artifactsClosed: boolean;
 	images?: NativeBackupImagesHandle;
 	imagesClosed: boolean;
+	mailServices?: NativeMailServicesHandle;
+	mailServicesClosed: boolean;
 	closePromise?: Promise<void>;
 	stopped: boolean;
 	drained: boolean;
@@ -378,6 +385,25 @@ export function nativeBackupImages(session: unknown): NativeBackupImages {
 	const facade = owner.images.get();
 	assertNativeBackupImagesOwner(session, owner.images);
 	return facade;
+}
+/** Deep consuming seam only; no package-root export or public Session field. */
+export function nativeMailServices(session: unknown): NativeMailServices {
+	try {
+		const owner = sessionOwner(session, "open");
+		const { store, devices, audit } = owner.parts;
+		owner.mailServices ??= createNativeMailServicesHandle(
+			session,
+			store,
+			devices,
+			audit,
+			owner.config.clock,
+		);
+		const services = owner.mailServices.get();
+		sessionOwner(session, "open");
+		return services;
+	} catch {
+		throw new HubSessionError("SESSION_UNAVAILABLE");
+	}
 }
 /** Internal consuming seam only; not exported from the package root. */
 export function nativePluginSession(
@@ -569,6 +595,7 @@ function session(
 		recoveryClosed: false,
 		artifactsClosed: false,
 		imagesClosed: false,
+		mailServicesClosed: false,
 		storeClosed: false,
 	};
 	const close = (): Promise<void> => {
@@ -594,6 +621,7 @@ function session(
 		const pairingWindows = owner.pairingWindows;
 		const images = owner.images;
 		const artifacts = owner.artifacts;
+		const mail = owner.mailServices;
 		if (drafts && !owner.draftReadsClosed) {
 			try {
 				drafts.beginClose();
@@ -611,6 +639,13 @@ function session(
 		if (images && !owner.imagesClosed) {
 			try {
 				images.beginClose();
+			} catch {
+				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
+			}
+		}
+		if (mail && !owner.mailServicesClosed) {
+			try {
+				mail.beginClose();
 			} catch {
 				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
 			}
@@ -707,6 +742,17 @@ function session(
 				draining.push(
 					images.close().then(() => {
 						owner.imagesClosed = true;
+					}),
+				);
+			} catch {
+				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
+			}
+		}
+		if (mail && !owner.mailServicesClosed) {
+			try {
+				draining.push(
+					mail.close().then(() => {
+						owner.mailServicesClosed = true;
 					}),
 				);
 			} catch {
