@@ -31,7 +31,7 @@ export function readOutboxCandidatePage(
 	target: unknown,
 	after: string | null,
 	condition: string,
-	values: readonly number[] = [],
+	values: readonly (number | string)[] = [],
 ): ExpiryCandidatePage {
 	let cursor: string | null;
 	try {
