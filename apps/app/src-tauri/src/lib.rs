@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod hub_child;
 #[cfg(any(feature = "desktop", test))]
 pub mod instance;
 #[cfg(any(feature = "desktop", test))]
@@ -8,6 +9,7 @@ pub mod native_profile;
 pub mod profile;
 #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
 pub mod shell;
+pub mod sidecar;
 #[cfg(any(feature = "desktop", all(test, feature = "desktop-tests")))]
 mod startup;
 #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
