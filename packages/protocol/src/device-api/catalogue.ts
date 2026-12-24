@@ -30,6 +30,13 @@ import {
 	SyncPause,
 } from "./common.ts";
 import { EventFrame, EventsRequest } from "./events.ts";
+import {
+	ExportCancelled,
+	ExportCancelRequest,
+	ExportPart,
+	ExportPartRequest,
+	ExportStatus,
+} from "./export.ts";
 import { ListenerRemovalRequest, ListenerRemoved, ListenerStatus } from "./listeners.ts";
 import {
 	AdminAutoDraftEnableSubject,
@@ -337,6 +344,39 @@ export const DEVICE_API_ROUTES: readonly DeviceApiRoute[] = Object.freeze([
 		1024,
 		"OperationSecretHeld",
 	),
+	entry(
+		"export-status",
+		"GET",
+		"/device/v1/operations/<id>/export",
+		"admin",
+		"confirmed",
+		"none",
+		0,
+		1024,
+		"ExportStatus",
+	),
+	entry(
+		"export-part",
+		"POST",
+		"/device/v1/export/parts",
+		"admin",
+		"confirmed",
+		"ExportPartRequest",
+		1024,
+		1_048_576,
+		"ExportPart",
+	),
+	entry(
+		"export-cancel",
+		"POST",
+		"/device/v1/export/cancel",
+		"admin",
+		"confirmed",
+		"ExportCancelRequest",
+		1024,
+		1024,
+		"ExportCancelled",
+	),
 ]);
 export const DEVICE_API_ERRORS: Readonly<Record<string, number>> = Object.freeze({
 	INVALID_REQUEST: 400,
@@ -400,6 +440,22 @@ export const DEVICE_API_ROUTE_ERRORS: Readonly<Record<string, readonly string[]>
 		"NOT_FOUND",
 		"TOO_LARGE",
 		"STALE",
+		"UNAVAILABLE",
+	]),
+	"export-status": Object.freeze(["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "UNAVAILABLE"]),
+	"export-part": Object.freeze([
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
+		"STALE",
+		"UNAVAILABLE",
+	]),
+	"export-cancel": Object.freeze([
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
 		"UNAVAILABLE",
 	]),
 });
@@ -491,6 +547,11 @@ export const DEVICE_API_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.fr
 	BackupFile,
 	BackupPartRequest,
 	BackupPart,
+	ExportStatus,
+	ExportPartRequest,
+	ExportPart,
+	ExportCancelRequest,
+	ExportCancelled,
 });
 
 function findRoute(routeId: string): DeviceApiRoute | undefined {

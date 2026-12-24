@@ -887,6 +887,141 @@
       "valid": false
     },
     {
+      "id": "ExportStatus-base",
+      "action": "schema",
+      "schema": "ExportStatus",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
+      },
+      "valid": true
+    },
+    {
+      "id": "ExportStatus-unknown-member",
+      "action": "schema",
+      "schema": "ExportStatus",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000,
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "ExportPartRequest-base",
+      "action": "schema",
+      "schema": "ExportPartRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0
+      },
+      "valid": true
+    },
+    {
+      "id": "ExportPartRequest-unknown-member",
+      "action": "schema",
+      "schema": "ExportPartRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0,
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "ExportPart-base",
+      "action": "schema",
+      "schema": "ExportPart",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0,
+        "data": "RFlURVNULWV4cG9ydA"
+      },
+      "valid": true
+    },
+    {
+      "id": "ExportPart-unknown-member",
+      "action": "schema",
+      "schema": "ExportPart",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0,
+        "data": "RFlURVNULWV4cG9ydA",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "ExportCancelRequest-base",
+      "action": "schema",
+      "schema": "ExportCancelRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "valid": true
+    },
+    {
+      "id": "ExportCancelRequest-unknown-member",
+      "action": "schema",
+      "schema": "ExportCancelRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "ExportCancelled-base",
+      "action": "schema",
+      "schema": "ExportCancelled",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "valid": true
+    },
+    {
+      "id": "ExportCancelled-unknown-member",
+      "action": "schema",
+      "schema": "ExportCancelled",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
       "id": "DeviceStatus-pending-testUpstreams-undefined",
       "action": "schema",
       "schema": "DeviceStatus",
@@ -7305,6 +7440,76 @@
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "offset": 0,
         "data": "RFlURVNULWJhY2t1cA",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "ExportStatus-sas-member",
+      "action": "schema",
+      "schema": "ExportStatus",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000,
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "ExportPartRequest-sas-member",
+      "action": "schema",
+      "schema": "ExportPartRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0,
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "ExportPart-sas-member",
+      "action": "schema",
+      "schema": "ExportPart",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0,
+        "data": "RFlURVNULWV4cG9ydA",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "ExportCancelRequest-sas-member",
+      "action": "schema",
+      "schema": "ExportCancelRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "ExportCancelled-sas-member",
+      "action": "schema",
+      "schema": "ExportCancelled",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "sas": "004917"
       },
       "valid": false
@@ -17220,6 +17425,729 @@
       "valid": false
     },
     {
+      "id": "access-export-status-allowed",
+      "action": "access",
+      "route": "export-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-export-status-role",
+      "action": "access",
+      "route": "export-status",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-status-known",
+      "action": "access",
+      "route": "export-status",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-status-revoked",
+      "action": "access",
+      "route": "export-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-status-pending",
+      "action": "access",
+      "route": "export-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-status-old-epoch",
+      "action": "access",
+      "route": "export-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-status-no-capabilities",
+      "action": "access",
+      "route": "export-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-status-capability-alone",
+      "action": "access",
+      "route": "export-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-export-status-other-capabilities",
+      "action": "access",
+      "route": "export-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-export-status-request-0",
+      "action": "cap",
+      "route": "export-status",
+      "direction": "request",
+      "length": 0,
+      "valid": true
+    },
+    {
+      "id": "cap-export-status-request-1",
+      "action": "cap",
+      "route": "export-status",
+      "direction": "request",
+      "length": 1,
+      "valid": false
+    },
+    {
+      "id": "cap-export-status-response-1024",
+      "action": "cap",
+      "route": "export-status",
+      "direction": "response",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-export-status-response-1025",
+      "action": "cap",
+      "route": "export-status",
+      "direction": "response",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "access-export-part-allowed",
+      "action": "access",
+      "route": "export-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-export-part-role",
+      "action": "access",
+      "route": "export-part",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-part-known",
+      "action": "access",
+      "route": "export-part",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-part-revoked",
+      "action": "access",
+      "route": "export-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-part-pending",
+      "action": "access",
+      "route": "export-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-part-old-epoch",
+      "action": "access",
+      "route": "export-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-part-no-capabilities",
+      "action": "access",
+      "route": "export-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-part-capability-alone",
+      "action": "access",
+      "route": "export-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-export-part-other-capabilities",
+      "action": "access",
+      "route": "export-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-export-part-request-1024",
+      "action": "cap",
+      "route": "export-part",
+      "direction": "request",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-export-part-request-1025",
+      "action": "cap",
+      "route": "export-part",
+      "direction": "request",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "cap-export-part-response-1048576",
+      "action": "cap",
+      "route": "export-part",
+      "direction": "response",
+      "length": 1048576,
+      "valid": true
+    },
+    {
+      "id": "cap-export-part-response-1048577",
+      "action": "cap",
+      "route": "export-part",
+      "direction": "response",
+      "length": 1048577,
+      "valid": false
+    },
+    {
+      "id": "access-export-cancel-allowed",
+      "action": "access",
+      "route": "export-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-export-cancel-role",
+      "action": "access",
+      "route": "export-cancel",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-cancel-known",
+      "action": "access",
+      "route": "export-cancel",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-cancel-revoked",
+      "action": "access",
+      "route": "export-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-cancel-pending",
+      "action": "access",
+      "route": "export-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-cancel-old-epoch",
+      "action": "access",
+      "route": "export-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-cancel-no-capabilities",
+      "action": "access",
+      "route": "export-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-cancel-capability-alone",
+      "action": "access",
+      "route": "export-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-export-cancel-other-capabilities",
+      "action": "access",
+      "route": "export-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-export-cancel-request-1024",
+      "action": "cap",
+      "route": "export-cancel",
+      "direction": "request",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-export-cancel-request-1025",
+      "action": "cap",
+      "route": "export-cancel",
+      "direction": "request",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "cap-export-cancel-response-1024",
+      "action": "cap",
+      "route": "export-cancel",
+      "direction": "response",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-export-cancel-response-1025",
+      "action": "cap",
+      "route": "export-cancel",
+      "direction": "response",
+      "length": 1025,
+      "valid": false
+    },
+    {
       "id": "access-status-pending-device",
       "action": "access",
       "route": "status",
@@ -19937,6 +20865,239 @@
       "id": "response-operation-secret-received-1025",
       "action": "response",
       "route": "operation-secret",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "request-export-status-absent",
+      "action": "request",
+      "route": "export-status",
+      "present": false,
+      "valid": true
+    },
+    {
+      "id": "request-export-status-body-null",
+      "action": "request",
+      "route": "export-status",
+      "value": null,
+      "valid": false
+    },
+    {
+      "id": "request-export-status-body-[object Object]",
+      "action": "request",
+      "route": "export-status",
+      "value": {},
+      "valid": false
+    },
+    {
+      "id": "request-export-status-empty-received-body",
+      "action": "request",
+      "route": "export-status",
+      "receivedHex": "",
+      "valid": false
+    },
+    {
+      "id": "response-export-status-base",
+      "action": "response",
+      "route": "export-status",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
+      },
+      "valid": true
+    },
+    {
+      "id": "response-export-status-received-1024",
+      "action": "response",
+      "route": "export-status",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "response-export-status-received-1025",
+      "action": "response",
+      "route": "export-status",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "request-export-part-base",
+      "action": "request",
+      "route": "export-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0
+      },
+      "valid": true
+    },
+    {
+      "id": "request-export-part-received-1024",
+      "action": "request",
+      "route": "export-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "request-export-part-received-1025",
+      "action": "request",
+      "route": "export-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "response-export-part-base",
+      "action": "response",
+      "route": "export-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0,
+        "data": "RFlURVNULWV4cG9ydA"
+      },
+      "valid": true
+    },
+    {
+      "id": "response-export-part-received-1048576",
+      "action": "response",
+      "route": "export-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0,
+        "data": "RFlURVNULWV4cG9ydA"
+      },
+      "padToBytes": 1048576,
+      "valid": true
+    },
+    {
+      "id": "response-export-part-received-1048577",
+      "action": "response",
+      "route": "export-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0,
+        "data": "RFlURVNULWV4cG9ydA"
+      },
+      "padToBytes": 1048577,
+      "valid": false
+    },
+    {
+      "id": "request-export-cancel-base",
+      "action": "request",
+      "route": "export-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "valid": true
+    },
+    {
+      "id": "request-export-cancel-received-1024",
+      "action": "request",
+      "route": "export-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "request-export-cancel-received-1025",
+      "action": "request",
+      "route": "export-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "response-export-cancel-base",
+      "action": "response",
+      "route": "export-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "valid": true
+    },
+    {
+      "id": "response-export-cancel-received-1024",
+      "action": "response",
+      "route": "export-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "response-export-cancel-received-1025",
+      "action": "response",
+      "route": "export-cancel",
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
       },

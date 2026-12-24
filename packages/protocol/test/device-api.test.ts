@@ -699,7 +699,7 @@ describe("agent-session review and challenge extension", () => {
 			api.OperationRequest.safeParse({ kind: "agent-session", ids: [f.review.id] }).success,
 		).toBe(false);
 		expect(api.routeAllows("new-operation", peer, { kind: "agent-session" })).toBe(false);
-		expect(api.DEVICE_API_ROUTES).toHaveLength(23);
+		expect(api.DEVICE_API_ROUTES).toHaveLength(26);
 	});
 });
 

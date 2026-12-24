@@ -10,6 +10,7 @@ import { exampleSnapshot, SNAPSHOT_IAT, SNAPSHOT_IDS, scheduleAt } from "../snap
 import { statementBase } from "../statements/shared.ts";
 import { backupValues } from "./backup.ts";
 import { adminKinds, errors, presets, routes } from "./catalogue.ts";
+import { exportValues } from "./export.ts";
 import { listenerValues } from "./listeners.ts";
 import { recoveryValues } from "./recovery.ts";
 import { revocationValues } from "./revocation.ts";
@@ -394,6 +395,7 @@ export function apiCases(): ApiCase[] {
 		...recoveryValues,
 		...listenerValues,
 		...backupValues,
+		...exportValues,
 	};
 	for (const [name, value] of Object.entries(fixtures)) {
 		schema(name, value, true);
@@ -1014,6 +1016,8 @@ export function apiCases(): ApiCase[] {
 		"recovery-cancel": fixtures.RecoveryCancelRequest,
 		"listener-removal": fixtures.ListenerRemovalRequest,
 		"backup-part": fixtures.BackupPartRequest,
+		"export-part": fixtures.ExportPartRequest,
+		"export-cancel": fixtures.ExportCancelRequest,
 	};
 	const responseValues: Record<string, unknown> = {
 		status: pending,
@@ -1033,6 +1037,9 @@ export function apiCases(): ApiCase[] {
 		"listener-removal": fixtures.ListenerRemoved,
 		"backup-file": fixtures.BackupFile,
 		"backup-part": fixtures.BackupPart,
+		"export-status": fixtures.ExportStatus,
+		"export-part": fixtures.ExportPart,
+		"export-cancel": fixtures.ExportCancelled,
 	};
 	for (const route of routes) {
 		if (route.request === "none") {
