@@ -5,10 +5,11 @@ import {
 	BackupPartRequest,
 	Challenge,
 	ChallengeRequest,
-	checkRouteRequestBytes,
+	checkRouteLength,
 	checkRouteResponseBytes,
 	DEVICE_API_ROUTES,
 	type DeviceApiRoute,
+	decodeDeviceStatement,
 	OperationCreated,
 	OperationRequest,
 	OperationReview,
@@ -113,11 +114,23 @@ export function readAdminDeviceRequest(
 		const id = Ulid.safeParse(target.slice(REVIEW_PREFIX.length, end)).data;
 		return id === undefined || bytes.byteLength > 0 ? undefined : Object.freeze({ route, id });
 	}
-	if (!checkRouteRequestBytes(route, bytes)) return undefined;
-	const body = BODIES[route].safeParse(parseStrict(bytes));
-	return body.success
-		? (Object.freeze({ route, body: Object.freeze(body.data) }) as AdminDeviceRequest)
-		: undefined;
+	const body = BODIES[route].safeParse(parseBody(route, bytes)).data;
+	// A signed statement is read only on the route of its kind.
+	if (
+		!body ||
+		("statement" in body &&
+			!decodeDeviceStatement(STATEMENTS[route as StatementRoute], body.statement))
+	)
+		return undefined;
+	return Object.freeze({ route, body: Object.freeze(body) }) as AdminDeviceRequest;
+}
+/** Parses the bytes in place: checkRouteRequestBytes would leave a copy that nothing can clear. */
+function parseBody(route: AdminDeviceRoute, bytes: Uint8Array): unknown {
+	try {
+		return checkRouteLength(route, "request", bytes.byteLength) ? parseStrict(bytes) : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /** The answer's bytes, only in its contract's shape and about the very thing asked for. */
