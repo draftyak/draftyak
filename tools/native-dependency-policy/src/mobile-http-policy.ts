@@ -12,7 +12,7 @@ type GraphTuple = [TupleValue, TupleValue, Tuple, PackageRow[], EdgeRow[]];
 type AncestorTuple = [TupleValue, TupleValue, IdentityTuple, Tuple, PackageRow[], EdgeRow[]];
 
 const GRAPH = CURRENT_FINITE_GRAPH_TERM.digest;
-const POLICY = "3dfd2b249ce43734a7ec281e10d1353a3bb9ce68a7684fa36639ea98f64791d0";
+const POLICY = "9e87fdb5c95315df562774d62e4c11354b3a761d67bae022a1e24191011c735c";
 const REGISTRY = "registry+https://github.com/rust-lang/crates.io-index";
 const TARGET =
 	'cfg(any(target_os = "android", all(target_vendor = "apple", not(target_os = "macos"))))';
@@ -100,11 +100,11 @@ const identity = (row: unknown, name: string, version: string): boolean =>
 /** Input must be the genuine in-process CargoGraphProjection; this pure check cannot establish origin. */
 export function assertProposedMobileGraph(value: unknown): void {
 	const g = object(value, ["version", "digest", "packageCount", "tuplePayload", "ancestorDigests"]);
-	if (g.version !== 1 || g.digest !== GRAPH || g.packageCount !== 553) fail();
+	if (g.version !== 1 || g.digest !== GRAPH || g.packageCount !== 530) fail();
 	const p: GraphTuple = tuple(g.tuplePayload) as GraphTuple;
 	if (!Array.isArray(p) || p.length !== 5 || p[0] !== "graph" || p[1] !== 1) fail();
 	if (!Array.isArray(p[2]) || p[2].length !== 6 || p[2][0] !== true || p[2][1] !== true) fail();
-	if (!Array.isArray(p[3]) || p[3].length !== 553 || !Array.isArray(p[4])) fail();
+	if (!Array.isArray(p[3]) || p[3].length !== 530 || !Array.isArray(p[4])) fail();
 	if (digest("graph", p) !== GRAPH) fail(); // Never accept a caller's claimed digest alone.
 	let packages: number = 0,
 		parents: number = 0;
@@ -145,7 +145,7 @@ export function assertProposedMobileGraph(value: unknown): void {
 		if (
 			!Number.isSafeInteger(a.packageCount) ||
 			(a.packageCount as number) < 1 ||
-			(a.packageCount as number) > 553 ||
+			(a.packageCount as number) > 530 ||
 			!Array.isArray(p) ||
 			p.length !== 6 ||
 			p[0] !== "ancestor" ||
@@ -172,7 +172,7 @@ export function proposedMobileHttpConfig(graph: unknown, policyBytes: unknown): 
 	)
 		fail();
 	const n: number = Reflect.apply(byteLength, policyBytes, []);
-	if (n !== 10130) fail();
+	if (n !== 9423) fail();
 	const snapshot: Buffer = Buffer.alloc(n);
 	for (let i = 0; i < n; i++) snapshot[i] = policyBytes[i]!;
 	if (sha(snapshot) !== POLICY) fail();
