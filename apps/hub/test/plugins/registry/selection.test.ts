@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -9,7 +9,7 @@ import {
 	type PluginRegistryErrorCode,
 } from "../../../src/plugins/registry/index.ts";
 import { auditActions } from "../../authz/native-fixture.ts";
-import type { Bundle } from "../installer-fixtures.ts";
+import { type Bundle, helperBody, removeUnpacked } from "../installer-fixtures.ts";
 import { bundle, fixture, installerFixture, removeFixtures, restore } from "./helpers.ts";
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
@@ -52,6 +52,7 @@ function refused(work: () => unknown): PluginRegistryErrorCode {
 function stored({ native }: Fixture): unknown {
 	return native.store.read((sql) => ({
 		selections: sql.all("SELECT * FROM main.plugin_generations"),
+		candidates: sql.all("SELECT * FROM main.plugin_candidates"),
 		events: sql.get("SELECT count(*) AS n FROM main.events"),
 		audit: sql.get("SELECT count(*) AS n FROM main.audit_events"),
 	}));
@@ -214,6 +215,56 @@ describe("selecting a candidate", { concurrent: false }, () => {
 		});
 		expect(refused(() => registry.selectCandidate(late as never, candidate))).toBe("unavailable");
 		expect([stored(current), stored(other.current)]).toEqual(before);
+	});
+});
+
+describe("unpacking a reserved candidate again", { concurrent: false }, () => {
+	it("brings back a folder that is gone and leaves one that is there alone", async () => {
+		const { current, registry } = await setup();
+		const candidate = await reserve(registry, first, 0);
+		const { directory } = candidate.installed.bundle;
+		const before = stored(current);
+		removeUnpacked(directory);
+		expect(await registry.unpackCandidate(candidate, first.archive)).toEqual(candidate);
+		expect(readFileSync(path.join(directory, "lib", "helper.mjs"), "utf8")).toBe(helperBody);
+		const { ino } = lstatSync(directory, { bigint: true });
+		expect(await registry.unpackCandidate(candidate, first.archive)).toEqual(candidate);
+		expect(lstatSync(directory, { bigint: true }).ino).toBe(ino);
+		expect(stored(current)).toEqual(before);
+	});
+
+	it("refuses a folder that has changed, and doesn't touch it", async () => {
+		const { registry } = await setup();
+		const candidate = await reserve(registry, first, 0);
+		const file = path.join(candidate.installed.bundle.directory, "lib", "helper.mjs");
+		chmodSync(file, 0o600);
+		appendFileSync(file, "// DYTEST changed\n");
+		await expect(registry.unpackCandidate(candidate, first.archive)).rejects.toMatchObject({
+			code: "install",
+		});
+		expect(readFileSync(file, "utf8")).toBe(`${helperBody}// DYTEST changed\n`);
+	});
+
+	it("takes only the candidate of the current selection and its own package", async () => {
+		const { current, registry } = await setup();
+		const candidate = await reserve(registry, first, 0);
+		const other = await reserve(registry, second, 0);
+		const { directory } = candidate.installed.bundle;
+		removeUnpacked(directory);
+		for (const [changes, archive, code] of [
+			[{}, second.archive, "install"],
+			[{ id: other.id }, first.archive, "conflict"],
+			[{ versionId: other.versionId }, second.archive, "conflict"],
+			[{ expectedGeneration: 1 }, first.archive, "conflict"],
+		] as const)
+			await expect(
+				registry.unpackCandidate({ ...candidate, ...changes }, archive),
+			).rejects.toMatchObject({ code });
+		select(current, registry, other);
+		await expect(registry.unpackCandidate(candidate, first.archive)).rejects.toMatchObject({
+			code: "conflict",
+		});
+		expect(existsSync(directory)).toBe(false);
 	});
 });
 

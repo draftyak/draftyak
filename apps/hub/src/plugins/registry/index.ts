@@ -106,6 +106,14 @@ export interface PluginRegistry {
 	): PluginCandidateRecord | undefined;
 	/** The candidate already reserved for this version from the current selection, if there is one. */
 	findCandidate(id: BundledPluginId, version: string): PluginCandidateRecord | undefined;
+	/**
+	 * Unpacks a reserved candidate again if its folder is gone, and refuses one that has changed. The
+	 * registry keeps what it recorded either way.
+	 */
+	unpackCandidate(
+		candidate: PluginCandidateSelection,
+		archive: Uint8Array,
+	): Promise<PluginCandidateRecord>;
 	/** Selects a reserved candidate at the next generation. That alone never lets it run. */
 	selectCandidate(scope: WorkScope, candidate: PluginCandidateSelection): PluginRecord;
 	/** Refuses a selection from before a restore, and one of a version this app release hasn't got. */
@@ -737,6 +745,41 @@ class Records {
 			if (reserved && id !== undefined) this.#active.delete(id);
 		}
 	}
+	unpackCandidate(
+		candidate: PluginCandidateSelection,
+		archive: Uint8Array,
+	): Promise<PluginCandidateRecord> {
+		return this.#track(this.#unpackCandidate(candidate, archive));
+	}
+	async #unpackCandidate(
+		{ id: candidateId, registryId, versionId, expectedGeneration }: PluginCandidateSelection,
+		archive: Uint8Array,
+	): Promise<PluginCandidateRecord> {
+		let reserved: BundledPluginId | undefined;
+		try {
+			const current = (): PluginCandidateRecord => {
+				const found = this.getCandidate(registryId, versionId);
+				if (found?.id !== candidateId || found.expectedGeneration !== expectedGeneration)
+					refuse("conflict");
+				return found;
+			};
+			const { pluginId: id, version, installed: recorded } = current();
+			if (this.#active.has(id)) refuse("conflict");
+			this.#active.add(id);
+			reserved = id;
+			const installed = await this.#installer.inspect(id, version, archive).catch(() => {
+				current();
+				return this.#installer.install(id, version, archive);
+			});
+			const lock = this.#pins.get(pinKey(id, version)) ?? refuse("data");
+			if (encode(snapshot(installed, id, lock, this.#root)) !== encode(recorded)) refuse("data");
+			return current();
+		} catch (error) {
+			throw error instanceof PluginRegistryError ? error : new PluginRegistryError("install");
+		} finally {
+			if (reserved !== undefined) this.#active.delete(reserved);
+		}
+	}
 	async #stageBundled(
 		rawId: BundledPluginId,
 		version: string,
@@ -917,6 +960,7 @@ async function createPluginRegistry(
 			getCandidate: records.getCandidate.bind(records),
 			getCandidateInTransaction: records.getCandidateInTransaction.bind(records),
 			findCandidate: records.findCandidate.bind(records),
+			unpackCandidate: records.unpackCandidate.bind(records),
 			selectCandidate: records.selectCandidate.bind(records),
 			get: records.get.bind(records),
 			getInTransaction: records.getInTransaction.bind(records),

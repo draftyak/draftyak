@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { OperationRequest } from "@draftyak/protocol/device-api";
 import { jcsSha256 } from "@draftyak/protocol/hash";
 import type { HostMethod, HostMethods } from "@draftyak/protocol/host-channel";
@@ -92,7 +93,10 @@ export interface PluginActivationsOptions {
 	readonly clock?: TimerClock;
 }
 export interface PluginActivations {
-	/** Unpacks a version of the running app release for review. It doesn't select it. */
+	/**
+	 * Unpacks a version of the running app release for review, again if its folder is gone. It doesn't
+	 * select it.
+	 */
 	stage(id: BundledPluginId, version: string): Promise<PluginCandidateRecord>;
 	/**
 	 * Asks to switch a staged version on, with the contract's operation request. One operation per
@@ -208,10 +212,12 @@ class Activations implements PluginActivations {
 		return this.#track(async () => {
 			const { registry, release } = this.#options;
 			const found = registry.findCandidate(id, version);
-			if (found) return found;
+			if (found && existsSync(found.installed.bundle.directory)) return found;
 			const generation = registry.selection(id)?.generation ?? 0;
 			const archive = await release.archive(id, version);
-			return registry.reserveBundledCandidate(id, version, archive, generation);
+			return found
+				? registry.unpackCandidate(found, archive)
+				: registry.reserveBundledCandidate(id, version, archive, generation);
 		});
 	}
 
