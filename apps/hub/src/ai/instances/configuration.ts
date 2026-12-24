@@ -181,6 +181,16 @@ function crossesInPlainText(url: URL): boolean {
 		return destination !== "local";
 	});
 }
+/**
+ * Where an instance's drafts go: a hosted profile's to the cloud, and to an owner's server by its
+ * address. Null for a name, which only a lookup can place. For display; it permits nothing.
+ */
+export function aiInstanceDestination({
+	endpoint,
+	format,
+}: Pick<AiInstanceConfiguration, "endpoint" | "format">): AiInstanceDestination | null {
+	return format === null ? "cloud" : (place(hostOf(new URL(endpoint))) ?? null);
+}
 
 /** The owner's configuration for a profile, or a refusal. `destination` is the registry's answer. */
 export function admitConfiguration(

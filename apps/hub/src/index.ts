@@ -32,9 +32,14 @@ export {
 	type AiInstanceReads,
 	type AiInstanceState,
 	type AiInstances,
+	type DraftingAiInstance,
 	MAX_AI_INSTANCES,
 	type NewAiInstance,
 } from "./ai/instances/store.ts";
+export {
+	createInstanceLookup,
+	type InstanceLookupSource,
+} from "./ai/instances/stored-lookup.ts";
 export {
 	MAX_PROVIDER_STREAM_EVENTS,
 	openBoundedProviderStream,
