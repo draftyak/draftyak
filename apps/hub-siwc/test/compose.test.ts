@@ -37,6 +37,7 @@ import { canonicalize } from "@draftyak/protocol/jcs";
 import { Ulid } from "@draftyak/protocol/scalars";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+	type CredentialKindRegistration,
 	CredentialRefusal,
 	findProfileCredentialKind,
 	readCredentialRefusal,
@@ -70,6 +71,7 @@ import {
 	type SiwcBrokerHub,
 	type SiwcCall,
 	type SiwcDenial,
+	type SiwcPlanBroker,
 } from "../src/broker.ts";
 import * as compose from "../src/compose.ts";
 import {
@@ -2665,14 +2667,20 @@ describe("the composition", () => {
 		const local = (allowLocal: boolean): EgressPolicy =>
 			Object.freeze({ deniedAddresses: [], deniedPorts: [], allowLocal });
 		const captured =
-			(allowLocal: boolean) =>
+			(change: object) =>
 			(list: HubCompositionRuntime): HubCompositionRuntime => ({
 				...list,
-				captureEgressPolicy: (raw) => ({ ...captureEgressPolicy(raw), allowLocal }),
+				captureEgressPolicy: (raw) => {
+					const { deniedAddresses, deniedPorts } = captureEgressPolicy(raw);
+					return { deniedAddresses, deniedPorts, ...change };
+				},
 			});
 		for (const options of [
 			{ policy: local(true) },
-			{ policy: local(false), runtime: captured(true) },
+			...[true, null, 1, "dytest"].map((allowLocal) => ({
+				policy: local(false),
+				runtime: captured({ allowLocal }),
+			})),
 		]) {
 			clearRecorders();
 			const seam = await openComposeSeam(options);
@@ -2683,12 +2691,21 @@ describe("the composition", () => {
 				await seam.close();
 			}
 		}
-		const passing = await openComposeSeam({ policy: local(true), runtime: captured(false) });
-		try {
-			await passing.compose();
-			expect(passing.holder.calls).toEqual(["registerCredentialKind siwc"]);
-		} finally {
-			await passing.close();
+		for (const change of [{ allowLocal: false }, {}]) {
+			const passing = await openComposeSeam({ policy: local(true), runtime: captured(change) });
+			try {
+				const outcome = await passing.compose().then(
+					() => "composed",
+					(error: unknown) => (error instanceof Error ? error.message : "thrown"),
+				);
+				expect({ change, outcome, holder: [...passing.holder.calls] }).toEqual({
+					change,
+					outcome: "composed",
+					holder: ["registerCredentialKind siwc"],
+				});
+			} finally {
+				await passing.close();
+			}
 		}
 		const throwing = (): never => {
 			throw new Error("dytest capture");
@@ -2922,22 +2939,19 @@ describe("the composition", () => {
 				"hooks with lifecycle under another key",
 				wrapped(({ ports, hooks }) => [ports, renamed(hooks, "lifecycle")]),
 			]);
-			variants.push([
-				"adminOps whose registerAdminOp getter throws",
-				() =>
-					hook(
-						"adminOps",
-						value(
-							Object.defineProperty({}, "registerAdminOp", {
-								enumerable: true,
-								configurable: true,
-								get: (): never => {
-									throw new Error("dytest getter");
-								},
-							}),
-						),
-					),
-			]);
+			const thrower = (member: string): PropertyDescriptor =>
+				value(
+					Object.defineProperty({}, member, {
+						enumerable: true,
+						configurable: true,
+						get: (): never => {
+							throw new Error("dytest getter");
+						},
+					}),
+				);
+			for (const [name, member] of hookMembers)
+				variants.push([`${name} whose ${member} getter throws`, () => hook(name, thrower(member))]);
+			variants.push(["a clock whose wallMs getter throws", () => port("clock", thrower("wallMs"))]);
 			const nullPrototype = (of: object): object =>
 				Object.defineProperties(
 					Object.create(null) as object,
@@ -3034,16 +3048,33 @@ describe("the composition", () => {
 					`${name} a function`,
 					() => port(name, value(asFunction(Reflect.get(seam.ports().ports, name) as object))),
 				]);
+			for (const [name] of hookMembers)
+				variants.push([
+					`${name} a function`,
+					() => hook(name, value(asFunction(Reflect.get(seam.ports().hooks, name) as object))),
+				]);
 			const seen: string[] = [];
+			const refusals = new Set<Error>();
 			for (const [label, make] of variants) {
 				const [ports, hooks] = make();
 				seen.push(label);
-				await composeRefused(
-					compose.composeSiwc(ports as compose.SiwcComposePorts, hooks as compose.SiwcComposeHooks),
+				refusals.add(
+					await composeRefused(
+						compose.composeSiwc(
+							ports as compose.SiwcComposePorts,
+							hooks as compose.SiwcComposeHooks,
+						),
+					),
 				);
 			}
-			expect({ seen: seen.length, reads, ...untouched(seam) }).toEqual({
+			expect({
+				seen: seen.length,
+				refusals: refusals.size,
+				reads,
+				...untouched(seam),
+			}).toEqual({
 				seen: variants.length,
+				refusals: variants.length,
 				reads: 0,
 				...UNTOUCHED,
 			});
@@ -3125,9 +3156,16 @@ describe("the composition", () => {
 		}
 		const failing = standInLookup({ throws: true });
 		const throwing = ulid();
+		const asked: string[] = [];
+		const changes = new Map<string, unknown>();
 		const swapped: ComposeSeam = await openComposeSeam({
-			lookup: (instance) =>
-				instance === throwing ? failing.lookup(instance) : swapped.instances.lookup(instance),
+			lookup: (instance) => {
+				asked.push(instance);
+				if (changes.has(instance)) return changes.get(instance);
+				return instance === throwing
+					? failing.lookup(instance)
+					: swapped.instances.lookup(instance);
+			},
 		});
 		try {
 			const { ports, hooks } = swapped.ports();
@@ -3306,6 +3344,40 @@ describe("the composition", () => {
 						sent: [0, 0],
 						decoys: [],
 					});
+					const ask = (instance: string): unknown[] =>
+						[credentialsHeld, signInHeld].map(({ instances }) => {
+							asked.length = 0;
+							let answer: unknown;
+							try {
+								answer = instances.describe(instance);
+							} catch {
+								answer = "thrown";
+							}
+							return { answer, asked: [...asked] };
+						});
+					const both = (instance: string, answer: unknown): unknown[] => [
+						{ answer, asked: [instance] },
+						{ answer, asked: [instance] },
+					];
+					const { apiKey } = swapped.instances;
+					const answers = [known, stranger, apiKey, throwing].map(ask);
+					const renamed = { name: "DYTEST renamed", auth: SIGN_IN_AUTH };
+					changes.set(known, renamed);
+					const changed = ask(known);
+					changes.set(known, undefined);
+					const removed = ask(known);
+					changes.delete(known);
+					expect({ answers, changed, removed, decoys: [...decoys] }).toEqual({
+						answers: [
+							both(known, given.instances.describe(known)),
+							both(stranger, undefined),
+							both(apiKey, undefined),
+							both(throwing, undefined),
+						],
+						changed: both(known, renamed),
+						removed: both(known, undefined),
+						decoys: [],
+					});
 					const early = network();
 					const refusedEarly = await early.run(() =>
 						runOp(
@@ -3420,6 +3492,28 @@ describe("the composition", () => {
 			});
 		} finally {
 			await failing.close();
+		}
+		clearRecorders();
+		const thrown = canary("migrate");
+		const asked: string[] = [];
+		const throwing = await openComposeSeam();
+		try {
+			Object.defineProperty(throwing.store, "migrate", {
+				configurable: true,
+				writable: true,
+				value: (namespace: string): never => {
+					asked.push(namespace);
+					throw new Error(`dytest ${thrown}`);
+				},
+			});
+			const error = await composeRefused(throwing.compose());
+			expect({
+				asked,
+				...untouched(throwing),
+				leaked: leaked(throwing.surfaces(error), [thrown]),
+			}).toEqual({ asked: ["siwc"], ...UNTOUCHED, leaked: [] });
+		} finally {
+			await throwing.close();
 		}
 	});
 
@@ -3536,21 +3630,76 @@ describe("the composition", () => {
 				ops: [...seam.adminOps.calls],
 				credentials: vi.mocked(composeSiwcCredentials).mock.calls.length,
 			};
-			seam.events.length = 0;
-			await composeRefused(seam.adapted.compose(seam.seamContext()));
-			const again = compose.default(seam.runtime);
-			await composeRefused(again.compose(seam.seamContext()));
-			const { ports, hooks } = seam.ports();
-			await composeRefused(compose.composeSiwc(ports, hooks));
-			expect({
-				events: [...seam.events],
-				holder: [...seam.holder.calls],
-				ops: [...seam.adminOps.calls],
-				credentials: vi.mocked(composeSiwcCredentials).mock.calls.length,
-				again: [...(again.credentialKinds as SeamKindRegistry).calls],
-			}).toEqual({ ...before, events: [], again: [] });
+			for (const first of ["open", "closed"] as const) {
+				if (first === "closed") await seam.composition.close();
+				seam.events.length = 0;
+				await composeRefused(seam.adapted.compose(seam.seamContext()));
+				const again = compose.default(seam.runtime);
+				await composeRefused(again.compose(seam.seamContext()));
+				const { ports, hooks } = seam.ports();
+				await composeRefused(compose.composeSiwc(ports, hooks));
+				expect({
+					first,
+					events: [...seam.events],
+					holder: [...seam.holder.calls],
+					ops: [...seam.adminOps.calls],
+					credentials: vi.mocked(composeSiwcCredentials).mock.calls.length,
+					again: [...(again.credentialKinds as SeamKindRegistry).calls],
+				}).toEqual({ first, ...before, events: [], again: [] });
+			}
 		} finally {
 			await seam.close();
+		}
+		for (const at of ["registry", "kind", "connect"] as const) {
+			const fails = (): never => {
+				throw new Error(`dytest ${at}`);
+			};
+			const broken = await openComposeSeam({
+				runtime: (list) => (at === "registry" ? { ...list, createAiProfileRegistry: fails } : list),
+			});
+			try {
+				if (at === "kind") broken.holder.registerCredentialKind = fails;
+				const register = broken.adminOps.registerAdminOp;
+				broken.adminOps.registerAdminOp = function (
+					this: unknown,
+					kind: string,
+					handler: AdminOpHandler,
+				): void {
+					if (at === "connect" && kind === SIWC_CONNECT_KIND) fails();
+					Reflect.apply(register, this, [kind, handler]);
+				};
+				await composeRefused(broken.compose());
+				const migrated = broken.events.includes("migrated siwc");
+				const credentials = vi.mocked(composeSiwcCredentials).mock.calls.length;
+				broken.events.length = 0;
+				const fresh = compose.default(seamRuntime(seamKindRegistry(broken.events)));
+				const ops = hooksRecorder(broken.events);
+				await composeRefused(fresh.compose(broken.seamContext({ adminOps: { value: ops } })));
+				expect({
+					at,
+					migrated,
+					events: [...broken.events],
+					holder: [...(fresh.credentialKinds as SeamKindRegistry).calls],
+					ops: [...ops.calls],
+					credentials: vi.mocked(composeSiwcCredentials).mock.calls.length - credentials,
+				}).toEqual({ at, migrated: true, events: [], holder: [], ops: [], credentials: 0 });
+			} finally {
+				await broken.close();
+			}
+		}
+		const unmarked = await openComposeSeam();
+		try {
+			await composeRefused(unmarked.compose(unmarked.seamContext({ lifecycle: { value: {} } })));
+			const outcome = await unmarked.compose().then(
+				() => "composed",
+				(error: unknown) => (error instanceof Error ? error.message : "thrown"),
+			);
+			expect({ outcome, holder: [...unmarked.holder.calls] }).toEqual({
+				outcome: "composed",
+				holder: ["registerCredentialKind siwc"],
+			});
+		} finally {
+			await unmarked.close();
 		}
 		const { createHook } = await import("node:async_hooks");
 		const { getCallSites } = await import("node:util");
@@ -3834,6 +3983,7 @@ describe("the composition", () => {
 			const secrets = [signed.accessToken, signed.refreshToken ?? signed.accessToken, signed.hint];
 			const front = await seam.authFront();
 			const sent = front.requests.length;
+			const tried: string[] = [];
 			const throwsAt = (kind: string, text: string): SiwcHooksRecorder => {
 				const recorder = hooksRecorder(seam.events);
 				const register = recorder.registerAdminOp;
@@ -3842,6 +3992,7 @@ describe("the composition", () => {
 					name: string,
 					handler: AdminOpHandler,
 				): void {
+					tried.push(name);
 					if (name === kind) throw new Error(text);
 					Reflect.apply(register, this, [name, handler]);
 				};
@@ -3852,35 +4003,82 @@ describe("the composition", () => {
 				code: "DISCONNECT_FAILED",
 				notices: [SIWC_DISCONNECT_LINES.notRun],
 			};
+			const unavailable = ["UNAVAILABLE", 503];
+			const ended = ["credentials close", "credentials settled"];
 			const expected = {
-				k1: { kinds: [], ops: [], token: "unregistered", disconnect: undefined },
-				k2: { kinds: ["siwc"], ops: [], token: ["UNAVAILABLE", 503], disconnect: undefined },
-				k3: { kinds: ["siwc"], ops: [DISCONNECT], token: ["UNAVAILABLE", 503], disconnect: notRun },
+				k1: {
+					fails: "siwc",
+					tried: ["siwc"],
+					made: { credentials: 1, signIns: 0 },
+					closes: ended,
+					kinds: [],
+					ops: [],
+					token: "unregistered",
+					disconnect: undefined,
+				},
+				k2: {
+					fails: DISCONNECT,
+					tried: ["siwc", DISCONNECT],
+					made: { credentials: 1, signIns: 0 },
+					closes: ended,
+					kinds: ["siwc"],
+					ops: [],
+					token: unavailable,
+					disconnect: undefined,
+				},
+				"sign-in": {
+					fails: "the sign-in's factory",
+					tried: ["siwc", DISCONNECT],
+					made: { credentials: 1, signIns: 1 },
+					closes: ended,
+					kinds: ["siwc"],
+					ops: [DISCONNECT],
+					token: unavailable,
+					disconnect: notRun,
+				},
+				k3: {
+					fails: SIWC_CONNECT_KIND,
+					tried: ["siwc", DISCONNECT, SIWC_CONNECT_KIND],
+					made: { credentials: 1, signIns: 1 },
+					closes: ["sign-in close", "credentials close", "sign-in settled", "credentials settled"],
+					kinds: ["siwc"],
+					ops: [DISCONNECT],
+					token: unavailable,
+					disconnect: notRun,
+				},
 				k4: {
+					fails: "the instance hosts siwc",
+					tried: ["siwc", DISCONNECT, SIWC_CONNECT_KIND, "the instance hosts siwc"],
+					made: { credentials: 1, signIns: 1 },
+					closes: ["sign-in close", "credentials close", "sign-in settled", "credentials settled"],
 					kinds: ["siwc"],
 					ops: [DISCONNECT, SIWC_CONNECT_KIND],
-					token: ["UNAVAILABLE", 503],
+					token: unavailable,
 					disconnect: notRun,
 				},
 			};
-			for (const at of ["k1", "k2", "k3", "k4"] as const) {
+			for (const at of ["k1", "k2", "sign-in", "k3", "k4"] as const) {
 				const needle = canary(at);
 				const both = at === "k3" || at === "k4";
-				const ops =
-					at === "k1" || at === "k4"
-						? hooksRecorder(seam.events)
-						: throwsAt(at === "k2" ? DISCONNECT : SIWC_CONNECT_KIND, `dytest ${needle}`);
+				const ops = throwsAt(expected[at].fails, `dytest ${needle}`);
 				await seam.stop();
 				await seam.reopen({ hooks: { adminOps: ops } });
 				const register = seam.holder.registerCredentialKind;
-				if (at === "k1")
-					seam.holder.registerCredentialKind = (): void => {
-						throw new Error(`dytest ${needle}`);
-					};
-				if (at === "k4")
-					seam.lifecycle.registerInstanceHosts = (): never => {
-						throw new Error(`dytest ${needle}`);
-					};
+				seam.holder.registerCredentialKind = function (
+					this: unknown,
+					kind: string,
+					registration: CredentialKindRegistration,
+				): void {
+					tried.push(kind);
+					if (kind === expected[at].fails) throw new Error(`dytest ${needle}`);
+					Reflect.apply(register, this, [kind, registration]);
+				};
+				const registerHosts = seam.lifecycle.registerInstanceHosts;
+				seam.lifecycle.registerInstanceHosts = (kind, hostsFor) => {
+					tried.push(`the instance hosts ${kind}`);
+					if (at === "k4") throw new Error(`dytest ${needle}`);
+					return registerHosts(kind, hostsFor);
+				};
 				const signIns = vi.mocked(createSiwcSignIn).mock.results.length;
 				const credentialCalls = vi.mocked(composeSiwcCredentials).mock.calls.length;
 				const signInSaved = vi.mocked(createSiwcSignIn).getMockImplementation();
@@ -3888,28 +4086,37 @@ describe("the composition", () => {
 				if (signInSaved === undefined || credentialsSaved === undefined)
 					throw new Error("dytest: no recorders");
 				const closes: string[] = [];
-				if (both) {
-					vi.mocked(composeSiwcCredentials).mockImplementationOnce((hooks, deps) => {
-						const made = credentialsSaved(hooks, deps);
-						return Object.freeze({
-							...made,
-							close: async () => {
-								closes.push("credentials close");
-								await made.close();
-							},
-						});
+				vi.mocked(composeSiwcCredentials).mockImplementation((hooks, deps) => {
+					const made = credentialsSaved(hooks, deps);
+					return Object.freeze({
+						...made,
+						close: async () => {
+							closes.push("credentials close");
+							await made.close();
+						},
+						settled: async () => {
+							await made.settled();
+							await new Promise((resolve) => setImmediate(resolve));
+							closes.push("credentials settled");
+						},
 					});
-					vi.mocked(createSiwcSignIn).mockImplementationOnce((deps) => {
-						const made = signInSaved(deps);
-						return Object.freeze({
-							...made,
-							close: () => {
-								closes.push("sign-in close");
-								made.close();
-							},
-						});
+				});
+				vi.mocked(createSiwcSignIn).mockImplementation((deps) => {
+					if (at === "sign-in") throw new Error(`dytest ${needle}`);
+					const made = signInSaved(deps);
+					return Object.freeze({
+						...made,
+						close: () => {
+							closes.push("sign-in close");
+							made.close();
+						},
+						settled: async () => {
+							await made.settled();
+							closes.push("sign-in settled");
+						},
 					});
-				}
+				});
+				tried.length = 0;
 				try {
 					let error: Error;
 					try {
@@ -3917,9 +4124,19 @@ describe("the composition", () => {
 					} finally {
 						seam.holder.registerCredentialKind = register;
 					}
-					expect({ at, closes }).toEqual({
+					expect({
 						at,
-						closes: both ? ["sign-in close", "credentials close"] : [],
+						tried: [...tried],
+						made: {
+							credentials: vi.mocked(composeSiwcCredentials).mock.calls.length - credentialCalls,
+							signIns: vi.mocked(createSiwcSignIn).mock.results.length - signIns,
+						},
+						closes,
+					}).toEqual({
+						at,
+						tried: expected[at].tried,
+						made: expected[at].made,
+						closes: expected[at].closes,
 					});
 					expect({
 						at,
@@ -3998,24 +4215,21 @@ describe("the composition", () => {
 						}).toEqual({ made: 1, started: ["SIGN_IN_FAILED", "closed"] });
 					}
 				} finally {
-					if (both) {
-						if (vi.mocked(composeSiwcCredentials).mock.calls.length === credentialCalls)
-							vi.mocked(composeSiwcCredentials).mockReset();
-						if (vi.mocked(createSiwcSignIn).mock.results.length === signIns)
-							vi.mocked(createSiwcSignIn).mockReset();
-						vi.mocked(composeSiwcCredentials).mockImplementation(credentialsSaved);
-						vi.mocked(createSiwcSignIn).mockImplementation(signInSaved);
-					}
+					vi.mocked(composeSiwcCredentials).mockImplementation(credentialsSaved);
+					vi.mocked(createSiwcSignIn).mockImplementation(signInSaved);
 				}
 			}
 			const needle = canary("start");
 			await seam.stop();
 			await seam.reopen();
 			const counted = Object.getOwnPropertyDescriptor(seam.vault, "hasCredentialInTransaction");
+			const credentialCalls = vi.mocked(composeSiwcCredentials).mock.calls.length;
+			let asked = 0;
 			Object.defineProperty(seam.vault, "hasCredentialInTransaction", {
 				configurable: true,
 				writable: true,
 				value: () => {
+					asked++;
 					throw new Error(`dytest ${needle}`);
 				},
 			});
@@ -4027,12 +4241,22 @@ describe("the composition", () => {
 					Object.defineProperty(seam.vault, "hasCredentialInTransaction", counted);
 			}
 			expect({
+				made: vi.mocked(composeSiwcCredentials).mock.calls.length - credentialCalls,
+				asked,
 				kinds: [...seam.holder.kinds.keys()],
 				ops: [...seam.adminOps.adminOps.keys()],
 				lifecycle: [...seam.lifecycle.calls],
 				registered: seam.events.filter((event) => event.startsWith("register")),
 				leaked: leaked(seam.surfaces(failed), [needle, ...secrets]),
-			}).toEqual({ kinds: [], ops: [], lifecycle: [], registered: [], leaked: [] });
+			}).toEqual({
+				made: 1,
+				asked: 1,
+				kinds: [],
+				ops: [],
+				lifecycle: [],
+				registered: [],
+				leaked: [],
+			});
 		} finally {
 			await seam.close();
 		}
@@ -5627,6 +5851,7 @@ describe("the composition", () => {
 					code: (error as CredentialRefusal).code,
 					status: (error as CredentialRefusal).status,
 					recovery: (error as CredentialRefusal).recovery,
+					fresh: refusal(code, status, recovery) !== error,
 				};
 			});
 			expect(made).toEqual(
@@ -5636,6 +5861,7 @@ describe("the composition", () => {
 					code,
 					status,
 					recovery,
+					fresh: true,
 				})),
 			);
 			const statuses = [401, 403, 503] as const;
@@ -5656,7 +5882,8 @@ describe("the composition", () => {
 			expect({
 				error: failure instanceof CredentialRefreshError,
 				failure: (failure as CredentialRefreshError).failure,
-			}).toEqual({ error: true, failure: "temporary" });
+				fresh: refreshFailure("temporary") !== failure,
+			}).toEqual({ error: true, failure: "temporary", fresh: true });
 			const others = ["invalid_grant", "TEMPORARY", " temporary", "", undefined, null, {}];
 			expect(
 				others.map((other) => {
@@ -5823,6 +6050,115 @@ describe("the composition", () => {
 			});
 		} finally {
 			await seam.close();
+		}
+		// Over stand-ins that note each call: composing, each part and a failed composition do no more to
+		// the caller's things than the services' own work, and close() leaves the store open.
+		const calls: string[] = [];
+		const noted = (name: string, real: object): object =>
+			new Proxy(real, {
+				get: (target, key): unknown => {
+					const held: unknown = Reflect.get(target, key, target);
+					if (typeof held !== "function") return held;
+					return (...args: unknown[]): unknown => {
+						calls.push(`${name} ${String(key)}`);
+						return Reflect.apply(held, target, args);
+					};
+				},
+			});
+		const noting = (of: ComposeSeam): HubCompositionContext => {
+			const lookup = (instance: string): unknown => {
+				calls.push("lookup");
+				return of.instances.lookup(instance);
+			};
+			const change: Record<string, PropertyDescriptor> = { lookup: { value: lookup } };
+			for (const name of ["store", "audit", "clock", "vault", "adminOps", "lifecycle"] as const)
+				change[name] = { value: noted(name, of[name]) };
+			return of.seamContext(change);
+		};
+		const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+		const composing = [
+			"store migrate",
+			"store write",
+			"adminOps registerAdminOp",
+			"adminOps registerAdminOp",
+			"lifecycle registerBeforeRemove",
+			"lifecycle registerInstanceHosts",
+		];
+		const watched = await openComposeSeam({
+			runtime: (list) => ({
+				...list,
+				newId: (now) => {
+					calls.push("newId");
+					return list.newId(now);
+				},
+			}),
+		});
+		try {
+			const composition = await watched.compose(noting(watched));
+			const instance = watched.instances.signIn;
+			const stranger = ulid();
+			const credentials = credentialDeps();
+			const signIn = signInDeps();
+			const signal = new AbortController().signal;
+			const { candidate } = planRequest();
+			const request = (guarded: SiwcPlanBroker, call: SiwcCall) =>
+				guarded.execute(call, candidate, nativeBinding(), REFERENCE, siwcBinding(instance), signal);
+			const steps: [string, string[], () => unknown][] = [
+				["the credentials' describe", ["lookup"], () => credentials.instances.describe(instance)],
+				["the sign-in's describe", ["lookup"], () => signIn.instances.describe(instance)],
+				["a hint", ["store read"], () => signIn.hints.signInHint(instance, signal)],
+				["a connect", ["lookup"], () => runOp(watched.adminOps, SIWC_CONNECT_KIND, stranger)],
+				["a disconnect", ["lookup"], () => runOp(watched.adminOps, DISCONNECT, stranger)],
+				[
+					"a plan call",
+					[],
+					async () => {
+						const guarded = composition.wrap(recordingBroker([], []));
+						const call = composition.beginCall({
+							instance,
+							operation: "ai_draft_generate",
+							signal,
+						});
+						await request(guarded, call);
+						composition.closeCall(call);
+					},
+				],
+				[
+					"a request outside a call",
+					["clock wallMs", "store write", "newId", "audit append", "refused"],
+					() =>
+						request(
+							composition.wrap(recordingBroker([], [])),
+							Object.freeze(Object.create(null)) as SiwcCall,
+						),
+				],
+				["a refusal", [], () => credentials.refusal("UNAVAILABLE", 503, "backoff")],
+				["a refresh failure", [], () => credentials.refreshFailure("temporary")],
+				["settled", [], () => composition.settled()],
+				["close", [], () => composition.close()],
+				["the store after close", [], () => watched.tables()],
+			];
+			const did: [string, string[]][] = [["composing", calls.splice(0)]];
+			for (const [label, , step] of steps) {
+				const net = network();
+				await net.run(async () => step()).catch(() => calls.push("refused"));
+				await turn();
+				const dialed = net.dialed.map(({ address }) => `dial ${address}`);
+				did.push([label, [...calls.splice(0), ...net.resolved, ...dialed]]);
+			}
+			expect(did).toEqual([["composing", composing], ...steps.map(([label, own]) => [label, own])]);
+		} finally {
+			await watched.close();
+		}
+		const failing = await openComposeSeam();
+		try {
+			failing.adminOps.registerAdminOp(SIWC_CONNECT_KIND, unused);
+			calls.length = 0;
+			await composeRefused(failing.compose(noting(failing)));
+			await turn();
+			expect({ failed: calls }).toEqual({ failed: composing.slice(0, 4) });
+		} finally {
+			await failing.close();
 		}
 	});
 
@@ -6517,6 +6853,82 @@ describe("the composition", () => {
 		} finally {
 			await seam.close();
 		}
+		// Asked while close() runs and once it has ended: settled() waits for both services each time,
+		// close() closes them once, and neither gives anything back.
+		const asked: string[] = [];
+		const gate = Promise.withResolvers<void>();
+		const gated = <T extends SiwcCredentials | SiwcSignIn>(name: string, made: T): T => ({
+			...made,
+			close: () => {
+				asked.push(`${name} close`);
+				return made.close();
+			},
+			settled: async () => {
+				asked.push(`${name} settled`);
+				await gate.promise;
+				await made.settled();
+			},
+		});
+		vi.mocked(composeSiwcCredentials).mockImplementationOnce((hooks, deps) =>
+			gated("credentials", credentialsOriginal(hooks, deps)),
+		);
+		vi.mocked(createSiwcSignIn).mockImplementationOnce((deps) =>
+			gated("sign-in", signInOriginal(deps)),
+		);
+		const held = await openComposedHub();
+		try {
+			const { composition } = held;
+			const states: Record<string, string> = {};
+			const ask = (name: string, work: Promise<unknown>): void => {
+				states[name] = "waiting";
+				void work.then(
+					(value) => {
+						states[name] = value === undefined ? "nothing" : "a value";
+					},
+					() => {
+						states[name] = "refused";
+					},
+				);
+			};
+			const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+			ask("close", composition.close());
+			ask("close, meanwhile", composition.close());
+			ask("settled, meanwhile", composition.settled());
+			await turn();
+			const meanwhile = { ...states };
+			gate.resolve();
+			await turn();
+			ask("close, afterwards", composition.close());
+			ask("settled, afterwards", composition.settled());
+			await turn();
+			expect({ meanwhile, states, asked }).toEqual({
+				meanwhile: {
+					close: "waiting",
+					"close, meanwhile": "waiting",
+					"settled, meanwhile": "waiting",
+				},
+				states: {
+					close: "nothing",
+					"close, meanwhile": "nothing",
+					"settled, meanwhile": "nothing",
+					"close, afterwards": "nothing",
+					"settled, afterwards": "nothing",
+				},
+				asked: [
+					"sign-in close",
+					"credentials close",
+					"sign-in settled",
+					"sign-in settled",
+					"credentials settled",
+					"credentials settled",
+					"sign-in settled",
+					"credentials settled",
+				],
+			});
+		} finally {
+			gate.resolve();
+			await held.close();
+		}
 	});
 
 	it("keeps two compositions' holders, vaults and gates apart in one process", async () => {
@@ -6588,6 +7000,28 @@ describe("the composition", () => {
 				disconnectB: { ok: true, ownerAction: false, notices: [SIWC_DISCONNECT_LINES.confirmed] },
 				resolved: [],
 				dialed: 0,
+			});
+			// Each one's close() ends its own sign-in and credentials, and no composition ends another's.
+			const stranger = ulid();
+			const answers = async (seam: ComposeSeam): Promise<unknown[]> => {
+				const codes: unknown[] = [];
+				for (const kind of [SIWC_CONNECT_KIND, DISCONNECT]) {
+					const ran = await net.run(() => runOp(seam.adminOps, kind, stranger));
+					codes.push(ran?.done.ok === false ? ran.done.code : ran);
+				}
+				return codes;
+			};
+			const both = async (): Promise<unknown[]> => [await answers(a), await answers(other)];
+			const composed = await both();
+			await a.composition.close();
+			const closedA = await both();
+			await other.composition.close();
+			const open = ["INSTANCE_UNKNOWN", "NOT_FOUND"];
+			const closed = ["SIGN_IN_FAILED", "DISCONNECT_FAILED"];
+			expect({ composed, closedA, closedB: await both() }).toEqual({
+				composed: [open, open],
+				closedA: [closed, open],
+				closedB: [closed, closed],
 			});
 		} finally {
 			await b?.close();
@@ -6703,6 +7137,10 @@ describe("the composition", () => {
 				const built = vi.mocked(createSiwcBroker).mock.results.at(0)?.value as
 					| SiwcBroker
 					| undefined;
+				expect({
+					begin: composition.beginCall === built?.beginSiwcCall,
+					close: composition.closeCall === built?.closeSiwcCall,
+				}).toEqual({ begin: true, close: true });
 				const body = built?.siwcDraftBody({ model: native.draft.model }, native.draft);
 				const valid = {
 					method: "POST",
@@ -7479,11 +7917,13 @@ describe("the composition", () => {
 		};
 		variants.push(["revoked registrations", () => registered(revoked(list.builtinRegistrations))]);
 		variants.push(["a revoked registration", () => withFirst(revoked)]);
+		const refusals = new Set<unknown>();
 		const outcomes = variants.map(([label, make]) => {
 			try {
 				compose.default(make() as HubCompositionRuntime);
 				return [label, "returned"];
 			} catch (error) {
+				refusals.add(error);
 				const fixed =
 					error instanceof Error &&
 					Object.getPrototypeOf(error) === Error.prototype &&
@@ -7492,9 +7932,17 @@ describe("the composition", () => {
 				return [label, fixed ? "refused" : "thrown"];
 			}
 		});
-		expect({ keys: keys.length, outcomes, reads, made: kinds.made.length, events }).toEqual({
+		expect({
+			keys: keys.length,
+			outcomes,
+			refusals: refusals.size,
+			reads,
+			made: kinds.made.length,
+			events,
+		}).toEqual({
 			keys: 14,
 			outcomes: variants.map(([label]) => [label, "refused"]),
+			refusals: variants.length,
 			reads: 0,
 			made: 0,
 			events: [],
@@ -7553,13 +8001,19 @@ describe("the composition", () => {
 				},
 			});
 			try {
-				for (const name of [
-					"newId",
-					"resolveEgressAnswers",
-					"builtinRegistrations",
-					"CredentialKindRegistry",
-				])
-					Reflect.set(given, name, decoy(name, Reflect.get(given, name) as object));
+				const originals = { ...given };
+				// Records each later read of a member, and each use of what it gives.
+				for (const name of keys) {
+					const later = decoy(name, originals[name] as object);
+					Object.defineProperty(given, name, {
+						enumerable: true,
+						configurable: true,
+						get: () => {
+							decoys.push(`${name} read`);
+							return later;
+						},
+					});
+				}
 				const composition = await seam.compose().then(
 					(made) => made,
 					() => undefined,
@@ -7577,24 +8031,59 @@ describe("the composition", () => {
 				];
 				const hint = await signInDeps().hints.signInHint(instance, new AbortController().signal);
 				const shown = [JSON.stringify(composition), inspect(composition)];
+				const { auth, refusal, refreshFailure } = credentialDeps();
+				const passed = {
+					...auth.network,
+					...vi.mocked(createSiwcBroker).mock.calls.at(-1)?.[0],
+				};
+				const copied = Reflect.get(passed, "builtinRegistrations") as readonly unknown[];
+				const listed = Reflect.get(originals, "builtinRegistrations") as readonly unknown[];
+				const denied = refusal("REAUTH_REQUIRED", 401, "reauth");
+				const failure = refreshFailure("temporary");
 				await composition?.settled();
 				expect({
 					connect: connect?.done,
 					described,
 					hint,
 					shown: shown.map((text) => typeof text),
+					passed: keys.filter((key) => Reflect.get(passed, key) === originals[key]),
+					copied: {
+						frozen: Object.isFrozen(copied),
+						anew: copied !== listed,
+						entries:
+							copied.length === listed.length && listed.every((entry, at) => copied[at] === entry),
+					},
+					classes: [
+						Object.getPrototypeOf(denied) === CredentialRefusal.prototype,
+						Object.getPrototypeOf(failure) === CredentialRefreshError.prototype,
+					],
 					resolved: [...net.resolved],
 					dialed: net.dialed.length,
-					decoys,
+					decoys: [...decoys],
 				}).toEqual({
 					connect: { ok: false, code: "INSTANCE_UNKNOWN", notices: [SIWC_NOT_SIWC_LINE] },
 					described: [seam.instances.lookup(instance), seam.instances.lookup(instance)],
 					hint: null,
 					shown: ["string", "string"],
+					passed: [
+						"captureEgressPolicy",
+						"resolveEgressAnswers",
+						"validateEgressAnswers",
+						"createPinnedHttpsConnection",
+						"createAiProfileRegistry",
+						"refuse",
+						"AiVerificationError",
+						"ProviderHttpError",
+						"responsesSchema",
+					],
+					copied: { frozen: true, anew: true, entries: true },
+					classes: [true, true],
 					resolved: [],
 					dialed: 0,
 					decoys: [],
 				});
+				await composition?.close();
+				expect({ closed: [...decoys] }).toEqual({ closed: [] });
 			} finally {
 				await seam.close();
 			}
@@ -7783,28 +8272,46 @@ describe("the composition", () => {
 				credentialDeps().instances.describe(unknown),
 				signInDeps().instances.describe(unknown),
 			];
+			const replaced = [credentialDeps(), signInDeps()].map((deps) =>
+				(["store", "audit", "clock"] as const).filter((name) => !Object.is(deps[name], held[name])),
+			);
 			const net = network();
 			const connect = await net.run(() => runOp(held.adminOps, SIWC_CONNECT_KIND, unknown));
 			const hint = await signInDeps().hints.signInHint(known, new AbortController().signal);
 			const shown = [JSON.stringify(composition), inspect(composition)];
 			await composition.settled();
+			held.callVault(false);
+			const port = credentialDeps().vault;
+			const before = held.vaultCalls.length;
+			for (const name of VAULT_PORT)
+				Reflect.apply(port[name] as unknown as (...args: unknown[]) => unknown, undefined, [name]);
+			const vault = held.vaultCalls
+				.slice(before)
+				.map(({ method, receiver, args }) => [method, receiver === held.vault, ...args]);
+			held.callVault(true);
 			expect({
 				described,
+				replaced,
 				connect: connect?.done,
 				hint,
 				shown: shown.map((text) => typeof text),
+				vault,
 				resolved: [...net.resolved],
 				dialed: net.dialed.length,
 				decoys,
 			}).toEqual({
 				described: [lookup(known), lookup(known), undefined, undefined],
+				replaced: [[], []],
 				connect: { ok: false, code: "INSTANCE_UNKNOWN", notices: [SIWC_NOT_SIWC_LINE] },
 				hint: null,
 				shown: ["string", "string"],
+				vault: VAULT_PORT.map((name) => [name, true, name]),
 				resolved: [],
 				dialed: 0,
 				decoys: [],
 			});
+			await composition.close();
+			expect({ closed: [...decoys] }).toEqual({ closed: [] });
 		} finally {
 			await held.close();
 		}
@@ -7925,6 +8432,50 @@ describe("the composition", () => {
 			for (const [name, descriptor] of kept)
 				if (descriptor !== undefined) Object.defineProperty(seam.vault, name, descriptor);
 			await seam.close();
+		}
+		const scripted = await openComposeSeam();
+		try {
+			const calls: unknown[] = [];
+			let answer = (): unknown => undefined;
+			const vault: Record<string, unknown> = {};
+			for (const name of members)
+				vault[name] = function (this: unknown, ...args: unknown[]): unknown {
+					calls.push([name, this === vault, ...args]);
+					return answer();
+				};
+			await scripted.compose(scripted.seamContext({ vault: { value: vault } }));
+			const port = credentialDeps().vault;
+			const given = [{ tx: 1 }, REFERENCE, { owner: 1 }, "disconnect", { actor: 1 }, 6];
+			const answers: unknown[] = [];
+			for (const name of members) {
+				const call = (gives: () => unknown): unknown => {
+					answer = gives;
+					return Reflect.apply(
+						port[name] as unknown as (...args: unknown[]) => unknown,
+						undefined,
+						given,
+					);
+				};
+				const rejecting = Promise.reject(new Error("dytest vault later"));
+				rejecting.catch(() => undefined);
+				const same = [{}, {}, rejecting].map((of) => call(() => of) === of);
+				const failure = new Error("dytest vault");
+				let thrown: unknown;
+				try {
+					call(() => {
+						throw failure;
+					});
+				} catch (error) {
+					thrown = error;
+				}
+				answers.push({ name, same, thrown: thrown === failure });
+			}
+			expect({ answers, calls }).toEqual({
+				answers: members.map((name) => ({ name, same: [true, true, true], thrown: true })),
+				calls: members.flatMap((name) => Array.from({ length: 4 }, () => [name, true, ...given])),
+			});
+		} finally {
+			await scripted.close();
 		}
 	});
 
