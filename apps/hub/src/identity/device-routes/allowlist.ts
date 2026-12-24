@@ -42,6 +42,9 @@ const OAUTH_RELAY_STATES: States = { client: "reserved", authorize: "reserved", 
 const PRODUCT_API_STATES: States = {
 	getOwnerSettings: "served",
 	putOwnerSettings: "served",
+	pageConversations: "served",
+	pageMessages: "served",
+	getMessageBody: "served",
 	pageAccounts: "served",
 	getAccount: "served",
 };
@@ -110,8 +113,12 @@ export const DEVICE_ROUTE_ALLOWLIST: readonly DeviceRouteRow[] = Object.freeze(
 	].map((row) => Object.freeze(row)),
 );
 
-// The only route that takes a query string; its handler parses it.
-const QUERY_ROUTE = "pageAccounts";
+// The only routes that take a query string; their handlers parse it.
+const QUERY_ROUTES: ReadonlySet<string> = new Set([
+	"pageConversations",
+	"pageMessages",
+	"pageAccounts",
+]);
 const PARAMETER = /^(?:<[a-z]+>|\{[A-Za-z]+\})$/;
 interface Matcher {
 	readonly row: DeviceRouteRow;
@@ -128,7 +135,7 @@ function rowsAt(target: string): readonly DeviceRouteRow[] {
 	const segments = (mark < 0 ? target : target.slice(0, mark)).split("/");
 	return MATCHERS.filter(
 		(entry) =>
-			(mark < 0 || entry.row.id === QUERY_ROUTE) &&
+			(mark < 0 || QUERY_ROUTES.has(entry.row.id)) &&
 			entry.segments.length === segments.length &&
 			entry.segments.every((expected, index) =>
 				expected === undefined ? segments[index] !== "" : segments[index] === expected,
