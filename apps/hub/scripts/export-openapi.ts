@@ -7,8 +7,8 @@ import { canonicalize, parseStrict } from "@draftyak/protocol/jcs";
 
 const artifact = new URL("../openapi.json", import.meta.url);
 const entities = new URL("../../../spec/schemas/entities-v1.schema.json", import.meta.url);
-const OWNER_SETTINGS = "draftyak.entities.OwnerSettings";
 const inbox = new URL("../../../spec/schemas/inbox-api-v1.schema.json", import.meta.url);
+const OWNER_SETTINGS = "draftyak.entities.OwnerSettings";
 const DEPENDENCIES = [
 	"draftyak.tool-v1.IanaZone",
 	"draftyak.entities.WorkingHours",
@@ -100,6 +100,34 @@ function accountSchemas(): Readonly<Record<string, Readonly<Record<string, unkno
 	};
 }
 
+/** Each schema with every definition that it refers to, however deep. */
+function draftSchemas(
+	ids: readonly string[],
+): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
+	const definitions = object(object(parseStrict(readFileSync(inbox))).$defs);
+	const collect = (value: unknown, found: Map<string, unknown>): Map<string, unknown> => {
+		if (Array.isArray(value)) for (const entry of value) collect(entry, found);
+		else if (value !== null && typeof value === "object")
+			for (const [key, entry] of Object.entries(value)) {
+				if (key !== "$ref") {
+					collect(entry, found);
+					continue;
+				}
+				const id = String(entry).slice("#/$defs/".length);
+				if (found.has(id)) continue;
+				found.set(id, object(definitions[id]));
+				collect(definitions[id], found);
+			}
+		return found;
+	};
+	return Object.fromEntries(
+		ids.map((id) => {
+			const schema = object(definitions[id]);
+			return [id, { ...schema, $defs: Object.fromEntries(collect(schema, new Map())) }];
+		}),
+	);
+}
+
 function formatDocument(document: unknown): Uint8Array {
 	const manifestFile = createRequire(import.meta.url).resolve("@biomejs/biome/package.json");
 	const manifest = object(JSON.parse(readFileSync(manifestFile, "utf8")));
@@ -147,15 +175,16 @@ async function documentBuilder() {
 }
 
 export async function nativeApiOpenApiBytes(): Promise<Uint8Array> {
-	const [{ buildNativeApiOpenApi }, { NATIVE_API_ROUTE_DESCRIPTORS }] = await Promise.all([
-		documentBuilder(),
-		import("../src/api/router.ts"),
-	]);
-	const document = buildNativeApiOpenApi(
-		NATIVE_API_ROUTE_DESCRIPTORS,
-		ownerSettingsSchema(),
-		accountSchemas(),
-	);
+	const [{ buildNativeApiOpenApi }, { NATIVE_API_ROUTE_DESCRIPTORS }, { DRAFT_API_SCHEMA_IDS }] =
+		await Promise.all([
+			documentBuilder(),
+			import("../src/api/router.ts"),
+			import("../src/api/draft-openapi.ts"),
+		]);
+	const document = buildNativeApiOpenApi(NATIVE_API_ROUTE_DESCRIPTORS, ownerSettingsSchema(), {
+		...accountSchemas(),
+		...draftSchemas(DRAFT_API_SCHEMA_IDS),
+	});
 	const sorted = JSON.parse(canonicalize(document));
 	return formatDocument(sorted);
 }

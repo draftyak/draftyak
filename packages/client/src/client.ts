@@ -1,10 +1,19 @@
+import { CurrentDraft } from "@draftyak/protocol/draft-read";
 import { Account } from "@draftyak/protocol/entities/account";
+import { OutboxItem } from "@draftyak/protocol/entities/outbox";
 import { OwnerSettings } from "@draftyak/protocol/entities/settings";
 import {
+	ConversationDrafts,
 	ConversationPage,
+	DRAFT_REQUEST_BYTES,
+	DRAFT_RESPONSE_BYTES,
+	DraftRevisionPage,
+	DraftSaveRequest,
+	DraftSaveResult,
 	INBOX_RESPONSE_BYTES,
 	MessageBody,
 	MessagePage,
+	OutboxPage,
 	PageCursor,
 } from "@draftyak/protocol/inbox-api";
 import { canonicalize } from "@draftyak/protocol/jcs";
@@ -25,6 +34,13 @@ export type ApiMessageBody = MessageBody;
 export type ApiOwnerSettings = components["schemas"]["draftyak.entities.OwnerSettings"];
 export type ApiAccountRecord = components["schemas"]["draftyak.native.AccountRecord"];
 export type ApiAccountPage = components["schemas"]["draftyak.native.AccountPage"];
+export type ApiConversationDrafts = components["schemas"]["draftyak.inbox-api.ConversationDrafts"];
+export type ApiCurrentDraft = components["schemas"]["draftyak.draft-read.CurrentDraft"];
+export type ApiDraftRevisionPage = components["schemas"]["draftyak.inbox-api.DraftRevisionPage"];
+export type ApiDraftSaveResult = components["schemas"]["draftyak.inbox-api.DraftSaveResult"];
+type ApiDraftSaveRequest = components["schemas"]["draftyak.inbox-api.DraftSaveRequest"];
+export type ApiOutboxPage = components["schemas"]["draftyak.inbox-api.OutboxPage"];
+export type ApiOutboxItem = components["schemas"]["draftyak.entities.OutboxItem"];
 
 export type ApiClientErrorCode =
 	| "INVALID_REQUEST"
@@ -72,6 +88,30 @@ export interface ApiClient {
 	putOwnerSettings(value: unknown, options?: ApiCallOptions): Promise<ApiOwnerSettings>;
 	getAccount(accountId: string, options?: ApiCallOptions): Promise<ApiAccountRecord>;
 	pageAccounts(afterId?: string | null, options?: ApiCallOptions): Promise<ApiAccountPage>;
+	listConversationDrafts(
+		conversationId: string,
+		options?: ApiCallOptions,
+	): Promise<ApiConversationDrafts>;
+	getCurrentDraft(draftId: string, options?: ApiCallOptions): Promise<ApiCurrentDraft>;
+	/** The revisions after afterRev, or the first ones. */
+	pageDraftRevisions(
+		draftId: string,
+		afterRev?: number | null,
+		options?: ApiCallOptions,
+	): Promise<ApiDraftRevisionPage>;
+	/** Only "saved" changed anything; the answer always holds what the hub holds now. */
+	saveDraftRevision(
+		draftId: string,
+		value: unknown,
+		options?: ApiCallOptions,
+	): Promise<ApiDraftSaveResult>;
+	/** The newest send proposals of an account, or the ones before an id. */
+	pageOutboxItems(
+		accountId: string,
+		before?: string | null,
+		options?: ApiCallOptions,
+	): Promise<ApiOutboxPage>;
+	getOutboxItem(outboxId: string, options?: ApiCallOptions): Promise<ApiOutboxItem>;
 }
 
 const SETTINGS_BYTES = 4096;
@@ -249,6 +289,39 @@ function accountPage(value: unknown): ApiAccountPage {
 	} catch {
 		return fail("CLIENT_INVALID_RESPONSE");
 	}
+}
+
+/** Accepts what the schema describes, if it also belongs to what was asked for. */
+function matching<T, R>(
+	schema: { parse(value: unknown): T },
+	belongs: (value: T) => boolean,
+): (value: unknown) => R {
+	return (value) => {
+		const parsed = schema.parse(value);
+		// The generated type and the runtime schema describe the same contract.
+		return belongs(parsed) ? (parsed as unknown as R) : fail("CLIENT_INVALID_RESPONSE");
+	};
+}
+
+/** The hub stores a body in NFC with LF line ends, so that is what a save has to answer. */
+function saveRequest(value: unknown): DraftSaveRequest {
+	const { expectedRev, content } = value as { expectedRev?: unknown; content?: unknown };
+	const text = (content as { body?: unknown }).body;
+	const body = typeof text === "string" ? text.replace(/\r\n?/g, "\n").normalize("NFC") : text;
+	return DraftSaveRequest.parse({ expectedRev, content: { ...(content as object), body } });
+}
+
+function savedAs(
+	draftId: string,
+	request: DraftSaveRequest,
+	{ outcome, current: { draft, revision } }: DraftSaveResult,
+): boolean {
+	return (
+		draft.id === draftId &&
+		(outcome !== "saved" ||
+			((revision.rev === request.expectedRev || revision.rev === request.expectedRev + 1) &&
+				canonicalize(revision.content) === canonicalize(request.content)))
+	);
 }
 
 function apiError(value: unknown, status: number, allowNotFound: boolean): ApiClientErrorCode {
@@ -535,6 +608,133 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 					...(signal === undefined ? {} : { signal }),
 					...(id === null ? {} : { params: { query: { afterId: id } } }),
 				}),
+			);
+		},
+		async listConversationDrafts(
+			conversationId: string,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiConversationDrafts> {
+			const id = identifier(conversationId, "CLIENT_INVALID_REQUEST");
+			return request(
+				DRAFT_RESPONSE_BYTES,
+				matching(ConversationDrafts, (list) => list.conversationId === id),
+				false,
+				callOptions,
+				(client, signal) =>
+					client.GET("/api/v1/drafts", {
+						...(signal === undefined ? {} : { signal }),
+						params: { query: { conversationId: id } },
+					}),
+			);
+		},
+		async getCurrentDraft(draftId: string, callOptions?: ApiCallOptions): Promise<ApiCurrentDraft> {
+			const id = identifier(draftId, "CLIENT_INVALID_REQUEST");
+			return request(
+				DRAFT_RESPONSE_BYTES,
+				matching(CurrentDraft, (current) => current.draft.id === id),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.GET("/api/v1/drafts/{draftId}", {
+						...(signal === undefined ? {} : { signal }),
+						params: { path: { draftId: id } },
+					}),
+			);
+		},
+		async pageDraftRevisions(
+			draftId: string,
+			afterRev: number | null = null,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiDraftRevisionPage> {
+			const id = identifier(draftId, "CLIENT_INVALID_REQUEST");
+			if (afterRev !== null && (!Number.isSafeInteger(afterRev) || afterRev < 0))
+				return fail("CLIENT_INVALID_REQUEST");
+			const first = (afterRev ?? 0) + 1;
+			return request(
+				DRAFT_RESPONSE_BYTES,
+				matching(
+					DraftRevisionPage,
+					(page) => page.draftId === id && (page.revisions[0]?.rev ?? first) === first,
+				),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.GET("/api/v1/drafts/{draftId}/revisions", {
+						...(signal === undefined ? {} : { signal }),
+						params: {
+							path: { draftId: id },
+							...(afterRev === null ? {} : { query: { afterRev } }),
+						},
+					}),
+			);
+		},
+		async saveDraftRevision(
+			draftId: string,
+			value: unknown,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiDraftSaveResult> {
+			const id = identifier(draftId, "CLIENT_INVALID_REQUEST");
+			let prepared: DraftSaveRequest;
+			let body: string;
+			try {
+				prepared = saveRequest(value);
+				body = canonicalize(prepared);
+				if (encoder.encode(body).byteLength > DRAFT_REQUEST_BYTES)
+					return fail("CLIENT_INVALID_REQUEST");
+			} catch {
+				return fail("CLIENT_INVALID_REQUEST");
+			}
+			return request(
+				DRAFT_RESPONSE_BYTES,
+				matching(DraftSaveResult, (result) => savedAs(id, prepared, result)),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.POST("/api/v1/drafts/{draftId}/revisions", {
+						...(signal === undefined ? {} : { signal }),
+						params: { path: { draftId: id } },
+						// The runtime schema has checked what only the generated type can say about chat.
+						body: prepared as ApiDraftSaveRequest,
+						bodySerializer: () => body,
+						headers: { "content-type": "application/json" },
+					}),
+			);
+		},
+		async pageOutboxItems(
+			accountId: string,
+			before: string | null = null,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiOutboxPage> {
+			const id = identifier(accountId, "CLIENT_INVALID_REQUEST");
+			const last = before === null ? null : identifier(before, "CLIENT_INVALID_REQUEST");
+			return request(
+				INBOX_RESPONSE_BYTES,
+				matching(
+					OutboxPage,
+					(page) =>
+						page.accountId === id && (last === null || page.items.every((item) => item.id < last)),
+				),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.GET("/api/v1/outbox", {
+						...(signal === undefined ? {} : { signal }),
+						params: { query: { accountId: id, ...(last === null ? {} : { before: last }) } },
+					}),
+			);
+		},
+		async getOutboxItem(outboxId: string, callOptions?: ApiCallOptions): Promise<ApiOutboxItem> {
+			const id = identifier(outboxId, "CLIENT_INVALID_REQUEST");
+			return request(
+				INBOX_RESPONSE_BYTES,
+				matching(OutboxItem, (item) => item.id === id),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.GET("/api/v1/outbox/{outboxId}", {
+						...(signal === undefined ? {} : { signal }),
+						params: { path: { outboxId: id } },
+					}),
 			);
 		},
 	});

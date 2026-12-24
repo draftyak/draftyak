@@ -248,12 +248,71 @@ describe("native HTTP operation DATA", () => {
 	});
 });
 
+describe("draft and outbox operations", () => {
+	const draft = `/api/v1/drafts/${"0".repeat(26)}`;
+	const save = `${draft}/revisions`;
+	const json = (length: number, type = "application/json") => ({
+		"content-length": String(length),
+		"content-type": type,
+	});
+
+	it("takes the two namespaces and nothing that only starts like them", async () => {
+		for (const path of [
+			"/api/v1/drafts",
+			"/api/v1/drafts?conversationId=x",
+			save,
+			"/api/v1/outbox?accountId=x",
+			"/api/v1/outbox/x",
+		]) {
+			const { request } = incoming("GET", path);
+			const pending = readNativeHttpOperation(request);
+			finish(request);
+			expect(await pending).toEqual({ method: "GET", path, body: undefined });
+		}
+		for (const path of [
+			"/api/v1/draft",
+			"/api/v1/drafts-export",
+			"/api/v1/outbox2",
+			"/api/v1/outbox#x",
+		])
+			expect(isNativeHttpPath(path)).toBe(false);
+	});
+	it.each([1, 1_048_576])("reads the %i bytes of a save", async (size) => {
+		const { request } = incoming("POST", save, json(size));
+		const pending = readNativeHttpOperation(request);
+		finish(request, [Buffer.alloc(size, 0x20)]);
+		expect((await pending).body?.byteLength).toBe(size);
+	});
+	it("refuses a larger save and a body on every other request", async () => {
+		const body = json(1);
+		for (const [method, path, headers] of [
+			["POST", save, json(1_048_577)],
+			["POST", save, json(10_000_000)],
+			["POST", save, json(1, "text/plain")],
+			["POST", save, {}],
+			["POST", `${save}?afterRev=1`, body],
+			["POST", draft, body],
+			["PUT", save, body],
+			["POST", "/api/v1/outbox", body],
+			["PUT", "/api/v1/settings", json(4097)],
+		] as const) {
+			const fixture = incoming(method, path, headers);
+			await expect(readNativeHttpOperation(fixture.request)).rejects.toMatchObject({
+				code: "INVALID_REQUEST",
+			});
+			expectReadRetired(fixture);
+		}
+	});
+});
+
 describe("native HTTP response DATA", () => {
 	it.each([
 		["/api/v1/settings", 4096],
 		["/api/v1/accounts", 1_048_576],
 		["/api/v1/conversations?accountId=01ARZ3NDEKTSV4RRFFQ69G5FAV", 1_048_576],
 		["/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV/body", 1_048_576],
+		["/api/v1/outbox", 1_048_576],
+		["/api/v1/drafts", 2_162_688],
 	] as const)("enforces the %s cap and owns the returned copy", (path, limit) => {
 		const bytes = new Uint8Array(limit).fill(0x61);
 		const copied = nativeHttpResponseBytes(operation(path), response(bytes));

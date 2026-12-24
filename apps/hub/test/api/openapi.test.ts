@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+	DRAFT_API_SCHEMA_IDS,
+	NATIVE_DRAFT_API_ROUTE_DESCRIPTORS,
+} from "../../src/api/draft-openapi.ts";
+import {
 	buildNativeApiOpenApi,
 	type NativeApiOpenApiDescriptor,
 	type NativeApiOpenApiDocument,
@@ -868,5 +872,150 @@ describe("invalid account API schema refusal", () => {
 		});
 		expect(() => accountDocument(ACCOUNT_DESCRIPTORS, accessor)).toThrow(INVALID);
 		expect(reads).toBe(0);
+	});
+});
+
+describe("draft and outbox OpenAPI projection", () => {
+	const inbox = object(
+		JSON.parse(
+			readFileSync(
+				new URL("../../../../spec/schemas/inbox-api-v1.schema.json", import.meta.url),
+				"utf8",
+			),
+		).$defs,
+	);
+	function draftSchemas(): Record<string, Record<string, unknown>> {
+		return Object.fromEntries(
+			DRAFT_API_SCHEMA_IDS.map((id) => {
+				const names = new Set<string>();
+				const pending = collectReferences(inbox[id]);
+				for (let reference = pending.pop(); reference !== undefined; reference = pending.pop()) {
+					const name = reference.slice("#/$defs/".length);
+					if (names.has(name)) continue;
+					names.add(name);
+					pending.push(...collectReferences(inbox[name]));
+				}
+				const $defs = Object.fromEntries([...names].map((name) => [name, inbox[name]]));
+				return [id, structuredClone({ ...object(inbox[id]), $defs })];
+			}),
+		);
+	}
+	const rows = (): Record<string, unknown>[] =>
+		structuredClone([...FOUR_ROUTE_DATA, ...NATIVE_DRAFT_API_ROUTE_DESCRIPTORS]) as never;
+	const document = (routes: unknown = rows(), schemas: unknown = draftSchemas()) =>
+		accountDocument(routes as never, { ...accountSchemas(), ...(schemas as object) });
+
+	it("describes the six operations with their parameters, limits, rights and errors", () => {
+		const built = document();
+		const body = (value: Readonly<Record<string, { schema: unknown }>> | undefined): unknown => {
+			const media = value?.["application/json"];
+			return (
+				media && [
+					String(object(media.schema).$ref).split("/").at(-1),
+					object(media)["x-draftyak-max-bytes"],
+				]
+			);
+		};
+		const described = Object.entries(built.paths)
+			.filter(([path]) => /drafts|outbox/.test(path))
+			.flatMap(([path, methods]) =>
+				Object.entries(methods).map(([method, value]) => [
+					`${method} ${path}`,
+					value.operationId,
+					value["x-draftyak-capability"],
+					value.parameters?.map(({ name, required }) => `${name}${required ? "" : "?"}`),
+					body(value.requestBody?.content),
+					body(value.responses["200"]?.content),
+					Object.keys(value.responses).join(" "),
+				]),
+			);
+		const inboxApi = (name: string): string => `draftyak.inbox-api.${name}`;
+		const [read, all] = ["read", "200 400 403 404 503"];
+		const revisions = "/api/v1/drafts/{draftId}/revisions";
+		expect(described).toEqual([
+			[
+				"get /api/v1/drafts",
+				"listConversationDrafts",
+				read,
+				["conversationId"],
+				undefined,
+				[inboxApi("ConversationDrafts"), 2_162_688],
+				"200 400 403 503",
+			],
+			[
+				"get /api/v1/drafts/{draftId}",
+				"getCurrentDraft",
+				read,
+				["draftId"],
+				undefined,
+				["draftyak.draft-read.CurrentDraft", 2_162_688],
+				all,
+			],
+			[
+				`get ${revisions}`,
+				"pageDraftRevisions",
+				read,
+				["draftId", "afterRev?"],
+				undefined,
+				[inboxApi("DraftRevisionPage"), 2_162_688],
+				all,
+			],
+			[
+				`post ${revisions}`,
+				"saveDraftRevision",
+				"draft",
+				["draftId"],
+				[inboxApi("DraftSaveRequest"), 1_048_576],
+				[inboxApi("DraftSaveResult"), 2_162_688],
+				all,
+			],
+			[
+				"get /api/v1/outbox",
+				"pageOutboxItems",
+				read,
+				["accountId", "before?"],
+				undefined,
+				[inboxApi("OutboxPage"), 1_048_576],
+				all,
+			],
+			[
+				"get /api/v1/outbox/{outboxId}",
+				"getOutboxItem",
+				read,
+				["outboxId"],
+				undefined,
+				["draftyak.entities.OutboxItem", 1_048_576],
+				all,
+			],
+		]);
+		for (const reference of collectReferences(built)) resolve(built, reference);
+	});
+	it("refuses an operation that differs from its entry", () => {
+		for (const change of [
+			{ method: "PUT" },
+			{ path: "/api/v1/drafts/{draftId}/send" },
+			{ request: { schemaRef: "draftyak.inbox-api.DraftSaveRequest", maxBytes: 2_000_000 } },
+			{ errors: [{ status: 400, code: "INVALID_REQUEST" }] },
+			{ security: { nativeOnly: true, capability: "read" } },
+		]) {
+			const routes = rows().map((row) =>
+				row.operationId === "saveDraftRevision" ? { ...row, ...change } : row,
+			);
+			expect(() => document(routes)).toThrow(INVALID);
+		}
+	});
+	it("needs all of their schemas, and the account schemas for their ids", () => {
+		for (const id of DRAFT_API_SCHEMA_IDS) {
+			const { [id]: _, ...rest } = draftSchemas();
+			expect(() => document(rows(), rest)).toThrow(INVALID);
+		}
+		expect(() => document(rows(), {})).toThrow(INVALID);
+		expect(() =>
+			buildNativeApiOpenApi(
+				NATIVE_DRAFT_API_ROUTE_DESCRIPTORS,
+				ownerSettingsSchema(),
+				draftSchemas(),
+			),
+		).toThrow(INVALID);
 	});
 });

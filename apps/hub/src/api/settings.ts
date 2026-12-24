@@ -57,7 +57,7 @@ function guard<T>(work: () => T): T {
 }
 
 /** Capture native view slots only; caller properties and shared memory are not request bytes. */
-function requestBytes(value: unknown): Uint8Array {
+export function captureRequestBytes(value: unknown, maxBytes: number): Uint8Array {
 	try {
 		if (!isView(value) || tag?.call(value) !== "Uint8Array") throw new Error();
 		const length = byteLength?.call(value);
@@ -65,7 +65,7 @@ function requestBytes(value: unknown): Uint8Array {
 		if (
 			!Number.isSafeInteger(length) ||
 			length < 1 ||
-			length > OWNER_SETTINGS_MAX_BYTES ||
+			length > maxBytes ||
 			types.isSharedArrayBuffer(storage)
 		)
 			throw new Error();
@@ -143,7 +143,7 @@ export function createOwnerSettings(session: HubSession): OwnerSettingsHandle {
 						live();
 						const grant = requirePeer.call(authorizer, tx, peer, "admin");
 						live();
-						const bytes = requestBytes(payload);
+						const bytes = captureRequestBytes(payload, OWNER_SETTINGS_MAX_BYTES);
 						live();
 						const value = settings(bytes, "INVALID_REQUEST");
 						live();
