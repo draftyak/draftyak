@@ -198,9 +198,12 @@ describe("HTML hygiene", () => {
 		expect(result.removals.hidden).toBeGreaterThanOrEqual(6);
 		expect(result.text).not.toContain("CANARY");
 	});
-	it("retains text whose color or variable styling cannot prove concealment", () => {
+	it("compares a color in any syntax and retains text whose variable styling is unset", () => {
 		expect(
 			cleanHtml("<span style='color:hsl(0 0% 100%);background:white'>CANARY</span>ok").text,
+		).toBe("ok");
+		expect(
+			cleanHtml("<span style='color:hsl(0 0% 100%);background:navy'>CANARY</span>ok").text,
 		).toBe("CANARYok");
 		expect(cleanHtml("<span style='opacity:var(--opacity)'>CANARY</span>ok").text).toBe("CANARYok");
 	});
