@@ -5,6 +5,16 @@ export {
 	NativeAccounts,
 } from "./accounts/records.ts";
 export {
+	type AiInstanceConfiguration,
+	type AiInstanceDestination,
+	AiInstanceError,
+	type AiInstanceErrorCode,
+	type AiInstanceFormat,
+	type AiInstanceSettings,
+	MAX_AI_ENDPOINT_BYTES,
+	MAX_AI_SETTINGS_BYTES,
+} from "./ai/instances/configuration.ts";
+export {
 	type BeforeRemoveHandler,
 	createInstanceLifecycleRegistry,
 	type InstanceDestinationData,
@@ -15,6 +25,16 @@ export {
 	type LifecycleFailure,
 } from "./ai/instances/lifecycle.ts";
 export type { InstanceLookup } from "./ai/instances/lookup.ts";
+export {
+	AI_INSTANCE_MIGRATIONS,
+	type AiInstance,
+	type AiInstanceIdentity,
+	type AiInstanceReads,
+	type AiInstanceState,
+	type AiInstances,
+	MAX_AI_INSTANCES,
+	type NewAiInstance,
+} from "./ai/instances/store.ts";
 export {
 	MAX_PROVIDER_STREAM_EVENTS,
 	openBoundedProviderStream,

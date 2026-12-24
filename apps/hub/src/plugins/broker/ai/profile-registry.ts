@@ -54,7 +54,13 @@ export interface AiProfileRegistration {
 	readonly profile: AiProfile;
 	readonly verify: (input: AiVerifierInput) => void;
 	readonly verifyMetadata?: (input: AiMetadataVerifierInput) => void;
+	/** The one address a hosted profile's drafts go to. Without it no instance can use the profile. */
+	readonly endpoint?: string;
 }
+/** Who names the address of a profile's drafts: the instance's owner or the registration. */
+export type AiProfileDestination =
+	| { readonly kind: "owner" }
+	| { readonly kind: "fixed"; readonly endpoint: string };
 export interface AiMetadataVerifierInput {
 	readonly method: "GET";
 	readonly url: string;
@@ -103,6 +109,24 @@ function profile(value: unknown): AiProfile {
 	return value as AiProfile;
 }
 
+// The one profile whose owner names the server.
+const OWNER_PROFILE: AiProfile = "chat-completions-v1";
+const ownerDestination: AiProfileDestination = Object.freeze({ kind: "owner" });
+function hostedEndpoint(value: unknown): string {
+	const endpoint = text(value, 2048);
+	const url = new URL(endpoint);
+	if (
+		url.href !== endpoint ||
+		url.protocol !== "https:" ||
+		url.username ||
+		url.password ||
+		endpoint.includes("?") ||
+		endpoint.includes("#")
+	)
+		refuse();
+	return endpoint;
+}
+
 /** The registry is internal native configuration, never a plugin-supplied selection table. */
 export function createAiProfileRegistry(
 	registrations: readonly AiProfileRegistration[],
@@ -110,11 +134,19 @@ export function createAiProfileRegistry(
 	try {
 		const table = new Map<AiProfile, AiProfileRegistration>();
 		for (const raw of vector(registrations, AI_HTTP_PROFILES.length)) {
-			const entry = fields(raw, ["profile", "verify", "verifyMetadata"], ["profile", "verify"]);
+			const entry = fields(
+				raw,
+				["profile", "verify", "verifyMetadata", "endpoint"],
+				["profile", "verify"],
+			);
 			const id = profile(entry.profile);
 			if (table.has(id) || typeof entry.verify !== "function") refuse();
 			if (Object.hasOwn(entry, "verifyMetadata") && typeof entry.verifyMetadata !== "function")
 				refuse();
+			if (Object.hasOwn(entry, "endpoint")) {
+				if (id === OWNER_PROFILE) refuse();
+				hostedEndpoint(entry.endpoint);
+			}
 			table.set(id, Object.freeze(entry) as unknown as AiProfileRegistration);
 		}
 		// Every bundled profile is required. A listed profile that no bundled plugin ships may stay
@@ -130,6 +162,27 @@ export function createAiProfileRegistry(
 
 export function createBuiltinAiProfileRegistry(): AiProfileRegistry {
 	return createAiProfileRegistry(builtinRegistrations);
+}
+
+/** Undefined for a profile that is not registered or whose registration names no address. */
+export function aiProfileDestination(
+	registry: AiProfileRegistry,
+	id: unknown,
+): AiProfileDestination | undefined {
+	const table = registries.get(registry);
+	if (!table) refuse();
+	const registration = typeof id === "string" ? table.get(id as AiProfile) : undefined;
+	if (!registration) return undefined;
+	if (registration.profile === OWNER_PROFILE) return ownerDestination;
+	return registration.endpoint === undefined
+		? undefined
+		: Object.freeze({ kind: "fixed", endpoint: registration.endpoint });
+}
+/** The one path a compatible server takes drafts at, straight under its origin. */
+export function compatibleEndpointPath(
+	format: Extract<AiProviderSettings, { readonly kind: "compatible" }>["format"],
+): string {
+	return format === "ollama" ? "/api/chat" : "/v1/chat/completions";
 }
 
 function captureSettings(raw: unknown): AiProviderSettings {
@@ -401,10 +454,11 @@ function routing(
 	)
 		refuse();
 	if (settings.kind !== "compatible" && locality !== "public") refuse();
-	if (settings.kind === "compatible") {
-		const path = settings.format === "ollama" ? "/api/chat" : "/v1/chat/completions";
-		if (endpoint !== `${url.origin}${path}`) refuse();
-	}
+	if (
+		settings.kind === "compatible" &&
+		endpoint !== `${url.origin}${compatibleEndpointPath(settings.format)}`
+	)
+		refuse();
 }
 
 export function verifyCapturedAiRequest(

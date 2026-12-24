@@ -167,6 +167,7 @@ const folders = [
 	["channels/gmail/connection/credential-migrations", "credential-migrations"],
 	["channels/gmail/poll-journal-migrations", "poll-journal-migrations"],
 	["channels/gmail/connection/connection-migrations", "connection-migrations"],
+	["ai/instances/migrations", "ai/instances/migrations"],
 ] as const;
 interface Owned {
 	readonly root: string;
@@ -401,7 +402,7 @@ async function prepare(configured: boolean): Promise<Built> {
 			copyFileSync(path.join(hub, "src", from, name), target);
 			migrations++;
 		}
-	expect(migrations).toBe(46);
+	expect(migrations).toBe(47);
 	const packages = BUNDLED_PLUGIN_IDS.map((id, index) =>
 		bundle(id, { version: index + 1 + ".2.3" }),
 	);
@@ -696,7 +697,7 @@ function execute(base: Built<NativeAppRelease | NativeReleaseV2>, mode: string):
 					ok: true,
 					capture: "configured-signed-node-fixture",
 					mode,
-					schemas: 29,
+					schemas: 30,
 					bundles: 5,
 				});
 		} catch {

@@ -65,6 +65,7 @@ const EXPECTED = [
 	["gmailpoll", ["0001_poll_journal"]],
 	["gmailconnections", ["0001_connections"]],
 	["contacts", ["0001_known_contacts"]],
+	["aiinstances", ["0001_ai_instances"]],
 	[
 		"content",
 		[
@@ -83,6 +84,7 @@ const EXPECTED = [
 const FOLDERS = { ...HUB_NAMESPACES, ...CONTENT_NAMESPACES };
 const DOMAIN_TABLES = [
 	"accounts",
+	"ai_instances",
 	"approval_challenges",
 	"approval_pins",
 	"approvals",
@@ -157,6 +159,7 @@ const UNUSABLE = [
 	["audit", "0001_chain.sql", "empty"],
 	["outbox", "0001_proposals.sql", "missing"],
 	["contacts", "0001_known_contacts.sql", "missing"],
+	["aiinstances", "0001_ai_instances.sql", "missing"],
 	["content", "0005_parsed_search.sql", "missing"],
 	["rawcontent", "0002_account_purge.sql", "denied"],
 	["chatcontent", "0001_chat.sql", "empty"],
@@ -202,6 +205,7 @@ function expectSchemas(store: HubStore): void {
 			sync_paused: 0,
 		});
 		for (const table of [
+			"ai_instances",
 			"credentials",
 			"device_recovery",
 			"devices",

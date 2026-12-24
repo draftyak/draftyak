@@ -123,6 +123,10 @@ const assets = [
 		"channels/gmail/connection/connection-migrations/0001_connections.sql",
 		"connection-migrations/0001_connections.sql",
 	],
+	[
+		"ai/instances/migrations/0001_ai_instances.sql",
+		"ai/instances/migrations/0001_ai_instances.sql",
+	],
 ] as const;
 
 it.each(["cached", "closed-before-use"] as const)(
@@ -184,7 +188,7 @@ it.each(["cached", "closed-before-use"] as const)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 29,
+				schemas: 30,
 				cached: mode === "cached",
 				beforeBootstrap: true,
 				closedRefused: true,

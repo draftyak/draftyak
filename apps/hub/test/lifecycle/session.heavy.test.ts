@@ -100,13 +100,14 @@ const compiledSessionModes = [
 	"missing-ownersettings",
 	"missing-replysources",
 	"missing-contacts",
+	"missing-aiinstances",
 	"missing-content",
 	"invalid-content",
 	"missing-rawcontent",
 	"missing-chatcontent",
 ] as const;
 it.each(compiledSessionModes)(
-	"opens and reopens a compiled session using all twenty-nine staged schemas (%s)",
+	"opens and reopens a compiled session using all thirty staged schemas (%s)",
 	(mode) => {
 		const hub = path.resolve(import.meta.dirname, "../.."),
 			workspace = path.resolve(hub, "../..");
@@ -255,6 +256,10 @@ it.each(compiledSessionModes)(
 					"channels/gmail/connection/connection-migrations/0001_connections.sql",
 					"connection-migrations/0001_connections.sql",
 				],
+				[
+					"ai/instances/migrations/0001_ai_instances.sql",
+					"ai/instances/migrations/0001_ai_instances.sql",
+				],
 			] as const) {
 				const built = path.join(hub, "dist", relative);
 				expect(readFileSync(built)).toEqual(readFileSync(path.join(hub, "src", source)));
@@ -289,9 +294,9 @@ it.each(compiledSessionModes)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 29,
-				businessTables: 66,
-				bookkeepingTables: 58,
+				schemas: 30,
+				businessTables: 67,
+				bookkeepingTables: 60,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,
 				refused: mode === "positive" ? null : "STORE_UNAVAILABLE",

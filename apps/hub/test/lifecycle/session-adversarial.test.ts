@@ -328,6 +328,7 @@ describe("first run", () => {
 				["gmailpoll"],
 				["gmailconnections"],
 				["contacts"],
+				["aiinstances"],
 				["content"],
 				["rawcontent"],
 				["chatcontent"],
