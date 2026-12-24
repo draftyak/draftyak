@@ -5,6 +5,7 @@ import type { AccountsRecord, AccountsSnapshot } from "../inbox/accounts-control
 import { InboxView, type KnownAccounts } from "../inbox/InboxView.tsx";
 import type { InboxWorkspaceAccounts } from "../inbox/InboxWorkspace.tsx";
 import type { ApplicationViewProps } from "./Application.tsx";
+import { useOwnerZone } from "./owner-zone.ts";
 
 // A draft doesn't say which message it answers, and all of them are on the same screen.
 const SOURCE_BODY = <p>The messages are in the open conversation.</p>;
@@ -43,11 +44,12 @@ export function ApplicationInbox({
 	controller,
 	account,
 	chooseAccount,
-	mail: { conversations, conversation, drafts },
+	mail: { conversations, conversation, drafts, sends },
 }: ApplicationViewProps): ReactElement {
 	const { accountDirectory } = controller;
 	const directory = useSyncExternalStore(accountDirectory.subscribe, accountDirectory.getSnapshot);
 	const open = useSyncExternalStore(conversation.subscribe, conversation.getSnapshot).conversation;
+	const ownerZone = useOwnerZone(controller);
 	const accounts = useMemo(() => inboxAccounts(directory, account), [directory, account]);
 	const lastAccounts = useMemo(
 		() => (lastPage === null ? undefined : knownAccounts(lastPage, account)),
@@ -62,6 +64,8 @@ export function ApplicationInbox({
 				accountId={open?.accountId ?? null}
 				conversationId={open?.id ?? null}
 				sourceBody={SOURCE_BODY}
+				sendRequests={sends}
+				ownerZone={ownerZone}
 				renderInbox={(composer) => (
 					<InboxView
 						accounts={accounts}

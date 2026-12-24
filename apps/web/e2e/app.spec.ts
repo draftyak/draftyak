@@ -87,7 +87,7 @@ test("saves the settings once by keyboard and says so where the focus is", async
 	]);
 });
 
-test("reads a conversation, edits its reply and saves it by keyboard", async ({ page }) => {
+test("reads a conversation, saves its reply and asks for a send by keyboard", async ({ page }) => {
 	await open(page);
 	await account(page, /^first/).press("Enter");
 	const row = page
@@ -109,10 +109,12 @@ test("reads a conversation, edits its reply and saves it by keyboard", async ({ 
 	await expect(reply).toHaveValue("Reply 11 from the owner");
 	await page.getByRole("button", { name: "Save draft" }).press("Enter");
 	await expect(page.getByText("Saved as revision 2 (Owner).")).toBeVisible();
+	await page.getByRole("button", { name: "Ask to send now" }).press("Enter");
+	await expect(page.getByText(/^Nothing has been sent\. Revision 2 waits/)).toBeVisible();
 	await accessible(page);
 	await view(page, "Settings").press("Enter");
 	await expect(page.getByLabel("Owner time zone")).toBeVisible();
-	expect((await requests(page)).filter((line) => line.startsWith("POST"))).toHaveLength(1);
+	expect((await requests(page)).filter((line) => line.startsWith("POST"))).toHaveLength(2);
 });
 
 test("asks for a new sign-in after a restore until there is one", async ({ page }) => {

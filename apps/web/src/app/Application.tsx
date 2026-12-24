@@ -12,6 +12,7 @@ import {
 } from "react";
 import type { ReviewController } from "../approvals/review-controller.ts";
 import type { DraftController } from "../composer/draft-controller.ts";
+import type { SendRequests } from "../composer/send-request.ts";
 import type { ConversationController } from "../conversation/conversation-controller.ts";
 import {
 	AccountDirectoryPane,
@@ -38,6 +39,8 @@ export interface MailControllers {
 	readonly conversations: ConversationsController;
 	readonly conversation: ConversationController;
 	readonly drafts: DraftController;
+	/** Asks for a send of a saved reply. The drafts show what became of it. */
+	readonly sends: SendRequests;
 	readonly review: ReviewController;
 }
 
