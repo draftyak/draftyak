@@ -17,6 +17,7 @@ import {
 import { type DraftRunRecord, NativeDraftRuns } from "../../src/ai/runs.ts";
 import { CredentialVault } from "../../src/credentials/vault.ts";
 import { NativeDraftFreeze } from "../../src/drafts/freeze.ts";
+import { NativeReplySourceStore } from "../../src/drafts/reply-source.ts";
 import type { DraftBinding, NativeRevision } from "../../src/drafts/revisions.ts";
 import type { JobLease } from "../../src/jobs/queue.ts";
 import { newId } from "../../src/kernel/ids.ts";
@@ -143,7 +144,7 @@ export interface DraftingFixture {
 	/** Stores parsed messages in the order given. */
 	mail(...messages: readonly MailInput[]): Promise<readonly NativeParsedRecord[]>;
 	lease(refId?: string): JobLease;
-	/** An open reply the owner began, at revision 1. */
+	/** An open reply the owner began to a conversation's last message, at revision 1. */
 	draft(input?: {
 		readonly content?: Partial<DraftContent>;
 		readonly flags?: readonly Flag[];
@@ -175,15 +176,18 @@ export async function draftingFixture(): Promise<DraftingFixture> {
 			content: CONTENT_MIGRATIONS,
 			rawcontent: RAW_CONTENT_MIGRATIONS,
 			credentials: HUB_NAMESPACES.credentials,
+			replysources: HUB_NAMESPACES.replysources,
 			draftruns: HUB_NAMESPACES.draftruns,
 		},
 	});
 	const draftings: NativeDrafting[] = [];
 	let vault: CredentialVault | undefined;
+	let replies: NativeReplySourceStore | undefined;
 	const close = async (): Promise<void> => {
 		// A closed run can be a failed one: every test checks its own.
 		await Promise.allSettled(draftings.map((drafting) => drafting.close()));
 		await vault?.drain();
+		replies?.destroy();
 		await native.close();
 	};
 	try {
@@ -200,6 +204,14 @@ export async function draftingFixture(): Promise<DraftingFixture> {
 		);
 		const raw = new NativeRawStore(database, accounts, registry, nativeClock);
 		const parsed = new NativeParsedStore(database, accounts, registry, queue, metadata, raw);
+		const sources = new NativeReplySourceStore(
+			database,
+			native.store,
+			revisions,
+			parsed,
+			native.key,
+		);
+		replies = sources;
 		const prompts = new NativeDraftPrompts(
 			database,
 			native.authorizer,
@@ -247,6 +259,7 @@ export async function draftingFixture(): Promise<DraftingFixture> {
 				}
 			return database.write((scope) => parsed.commit(scope, source, mail));
 		};
+		const last = new Map<string, string>();
 		const mail = async (
 			...messages: readonly MailInput[]
 		): Promise<readonly NativeParsedRecord[]> => {
@@ -280,7 +293,9 @@ export async function draftingFixture(): Promise<DraftingFixture> {
 			for (const [index, name] of names.entries()) {
 				const id = stored.find((message) => message.providerId === name)?.id;
 				if (id === undefined) throw new Error("DYTEST message was not stored");
-				records.push(await store(id, messages[index] ?? {}));
+				const record = await store(id, messages[index] ?? {});
+				last.set(record.conversationId, record.messageId);
+				records.push(record);
 			}
 			return records;
 		};
@@ -306,29 +321,33 @@ export async function draftingFixture(): Promise<DraftingFixture> {
 					channel: "email",
 				};
 				database.write((scope) =>
-					revisions.createInTransaction(database.sql(scope), {
-						...binding,
-						author: actor,
-						content: {
-							channel: "email",
-							to: ["sender@example.invalid"],
-							cc: ["copy@example.invalid"],
-							bcc: ["blind@example.invalid"],
-							subject: "Re: Room",
-							body: "Owner's first words",
-							attachments: [
-								{
-									blobId: newId(),
-									filename: "plan.txt",
-									contentType: "text/plain",
-									size: 3,
-									sha256: sha256Hex("abc"),
-								},
-							],
-							...content,
-						} as DraftContent,
-						flags,
-					}),
+					sources.create(
+						scope,
+						{
+							...binding,
+							author: actor,
+							content: {
+								channel: "email",
+								to: ["sender@example.invalid"],
+								cc: ["copy@example.invalid"],
+								bcc: ["blind@example.invalid"],
+								subject: "Re: Room",
+								body: "Owner's first words",
+								attachments: [
+									{
+										blobId: newId(),
+										filename: "plan.txt",
+										contentType: "text/plain",
+										size: 3,
+										sha256: sha256Hex("abc"),
+									},
+								],
+								...content,
+							} as DraftContent,
+							flags,
+						},
+						{ account: ref, messageId: last.get(conversationId) ?? "" },
+					),
 				);
 				return binding;
 			},
@@ -409,6 +428,7 @@ export async function draftingFixture(): Promise<DraftingFixture> {
 					prompts,
 					runs,
 					revisions,
+					sources,
 					routing,
 					provider,
 					nativeClock,
