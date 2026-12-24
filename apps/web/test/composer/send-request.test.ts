@@ -39,8 +39,7 @@ const AT = {
 	holdIfNewInbound: true,
 };
 const NOW = { expectedRev: 2, schedule: { kind: "now" } };
-const waits = (rev = 2, notBefore: number | null = null) =>
-	proposal(70, "PENDING_APPROVAL", { rev, notBefore });
+const waits = (rev = 2) => proposal(70, "PENDING_APPROVAL", { rev });
 
 function pane(h: Harness, props: Partial<DraftPaneProps> = {}) {
 	return createElement(DraftPane, {
@@ -103,8 +102,11 @@ const choose = (wall = WALL): void => {
 	fireEvent.keyDown(timeField(), { key: "Enter" });
 };
 
-const WAITING =
-	"Nothing has been sent. Revision 2 waits for your approval in the trusted window of the desktop app. If you change the reply and save it, this request is withdrawn.";
+const waiting = (time: string): string =>
+	`Nothing has been sent. Revision 2 waits for your approval in the trusted window of the desktop app. ${time} If you change the reply and save it, this request is withdrawn.`;
+const WAITING = waiting("If you chose a time for it, the desktop app shows that time.");
+const WAITING_NOW = waiting("It goes out after your approval.");
+const WAITING_AT = waiting(`It's planned for ${TIME}.`);
 const LOST = /^The hub didn't answer, so it isn't clear whether it took your request\./;
 
 afterEach(async () => {
@@ -122,7 +124,7 @@ describe("asking for a send", () => {
 		expect(news()).toBe("Asking the hub. Nothing has been sent.");
 		expect(off(now())).toBe(true);
 		await reply(h, { kind: "waiting", item: waits() });
-		expect(news()).toBe(WAITING);
+		expect(news()).toBe(WAITING_NOW);
 		expect(problem()).toBeUndefined();
 		expect(off(now())).toBe(true);
 		expect(off(later())).toBe(true);
@@ -142,9 +144,16 @@ describe("asking for a send", () => {
 		expect(why(later())).toBe(`Chosen: ${TIME}.`);
 		press(later());
 		expect(sent(h.waiting("send"))).toEqual({ expectedRev: 2, schedule: AT });
-		await reply(h, { kind: "waiting", item: waits(2, INSTANT) });
-		expect(news()).toContain(`It's planned for ${TIME}.`);
+		await reply(h, { kind: "waiting", item: waits() });
+		expect(news()).toBe(WAITING_AT);
 		expect(document.activeElement).toBe(later());
+		event(h);
+		await answered(h, { current: current(2), items: [waits()] });
+		expect(news()).toBe(WAITING_AT);
+		event(h);
+		const another = proposal(71, "PENDING_APPROVAL", { rev: 2 });
+		await answered(h, { current: current(2), items: [another] });
+		expect(news()).toBe(WAITING);
 	});
 
 	it("takes over the lateness and the hold that the owner chose", async () => {
@@ -191,8 +200,8 @@ describe("asking for a send", () => {
 		expect(screen.queryByText("Choose a time")).toBeNull();
 		expect(within(panel()).getByText(/^Your time zone isn't loaded yet/)).toBeDefined();
 		press(now());
-		await reply(h, { kind: "waiting", item: waits(2, INSTANT) });
-		expect(news()).toContain("It's planned for 2027-01-01 16:00:00 UTC.");
+		await reply(h, { kind: "waiting", item: waits() });
+		expect(news()).toBe(WAITING_NOW);
 	});
 
 	it("works with native controls in a sensible order", async () => {
@@ -309,8 +318,8 @@ describe("a request without an answer", () => {
 		expect(second).toBe(first);
 		expect(first).toBe(JSON.stringify([DRAFT, { expectedRev: 2, schedule: AT }]));
 		expect(news()).toBe("Asking the hub. Nothing has been sent.");
-		await reply(h, { kind: "waiting", item: waits(2, INSTANT) });
-		expect(news()).toContain(TIME);
+		await reply(h, { kind: "waiting", item: waits() });
+		expect(news()).toBe(WAITING_AT);
 		expect(problem()).toBeUndefined();
 	});
 
@@ -502,13 +511,13 @@ describe("a refusal", () => {
 		expect(screen.getByText("The hub refused to save this reply again.")).toBeDefined();
 	});
 
-	it("shows the other send that is in the way, with its time", async () => {
+	it("shows the other send that is in the way", async () => {
 		const h = await shown();
 		press(now());
 		await reply(h, { kind: "refused", reason: "DRAFT_LOCKED" });
-		await answered(h, { current: current(2), items: [waits(2, INSTANT)] });
+		await answered(h, { current: current(2), items: [waits()] });
 		expect(problem()).toMatch(REASONS.DRAFT_LOCKED);
-		expect(news()).toContain(`It's planned for ${TIME}.`);
+		expect(news()).toBe(WAITING);
 		expect(off(now())).toBe(true);
 	});
 });
@@ -551,9 +560,53 @@ describe("a send that waits", () => {
 		press(now());
 		await reply(h, { kind: "waiting", item: waits() });
 		await answered(h, { current: current(2) });
-		expect(news()).toBe(WAITING);
+		expect(news()).toBe(WAITING_NOW);
 		await answered(h, { current: current(2), items: [waits()] });
-		expect(news()).toBe(WAITING);
+		expect(news()).toBe(WAITING_NOW);
+	});
+
+	it.each(["APPROVED", "REJECTED"] as const)(
+		"isn't believed when a refresh already showed it as %s",
+		async (state) => {
+			const h = await shown();
+			const moved = { current: current(2), items: [proposal(70, state, { rev: 2 })] };
+			press(now());
+			event(h);
+			await answered(h, moved);
+			await reply(h, { kind: "waiting", item: waits() });
+			expect(news()).not.toContain("waits for your approval");
+			await answered(h, moved);
+			expect(news()).toBe("");
+			expect(ready(h).waiting).toBeNull();
+			expect(off(now())).toBe(state === "APPROVED");
+			expect(h.openCalls()).toEqual([]);
+		},
+	);
+
+	it("needs no second look when a refresh already showed it", async () => {
+		const h = await shown();
+		press(now());
+		event(h);
+		await answered(h, { current: current(2), items: [waits()] });
+		await reply(h, { kind: "waiting", item: waits() });
+		expect(news()).toBe(WAITING_NOW);
+		expect(h.openCalls()).toEqual([]);
+	});
+
+	it("is believed when the second look fails, but not after closing", async () => {
+		for (const closing of [false, true]) {
+			const h = await shown();
+			press(now());
+			event(h);
+			await answered(h, { current: current(2) });
+			await reply(h, { kind: "waiting", item: waits() });
+			expect(news()).toBe("Asking the hub. Nothing has been sent.");
+			if (closing) await h.requests.close();
+			await act(() => h.waiting("list").fail());
+			expect(ready(h).waiting?.id).toBe(closing ? undefined : waits().id);
+			if (!closing) expect(news()).toBe(WAITING_NOW);
+			cleanup();
+		}
 	});
 });
 
