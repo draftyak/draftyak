@@ -35,7 +35,9 @@ vi.mock("../../src/outbox/renderers/index.ts", async (load) => {
 	};
 });
 const { native } = await import("../identity/challenges-fixture.ts");
-const { approvalRows, everything, itemRow, setWall, tamper } = await import("./claim-fixture.ts");
+const { approvalRows, everything, itemRow, resignItem, setWall, tamper } = await import(
+	"./claim-fixture.ts"
+);
 const {
 	allow,
 	approved,
@@ -425,6 +427,19 @@ describe("the claim's window", () => {
 			expect(await refused(p, () => claimItem(p, late))).toEqual(WINDOW);
 		}
 		expectUntouched(p, late);
+	});
+
+	it("follows that clock also for an item whose last change is later", async () => {
+		const p = await shared(),
+			item = await approved(p, "now", "email"),
+			updatedAt = item.deliverBy + 1;
+		resignItem(p.f, item.id, (payload) => Object.assign(payload, { updatedAt }));
+		setWall(p.f, item.notBefore - 1);
+		expect(await refused(p, () => claimItem(p, item))).toEqual(BUSY);
+		setWall(p.f, item.notBefore);
+		expectClaimed(p, item, await claimItem(p, item));
+		expect(attemptOf(p, item.id)).toMatchObject({ issuedAt: item.notBefore });
+		expect(recordOf(p, item.id)).toMatchObject({ updatedAt });
 	});
 
 	it("follows the later clock at the end of a scheduled item and the earlier one at its start", async () => {

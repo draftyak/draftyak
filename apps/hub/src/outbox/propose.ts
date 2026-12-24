@@ -1476,7 +1476,7 @@ export class NativeOutboxProposals {
 				item.state !== "PENDING_APPROVAL" ||
 				approval.approvedAt >= item.expiresAt ||
 				approval.approvedAt > at ||
-				// With an approval from before its last change, no claim could follow.
+				// An approval can't be older than what it approves.
 				at < item.updatedAt ||
 				approval.hub !== this.#identity.hid ||
 				approval.epoch !== authority.epoch ||
@@ -1485,6 +1485,7 @@ export class NativeOutboxProposals {
 				approval.contentHash !== item.contentHash ||
 				approval.flagsHash !== item.flagsHash ||
 				authority.ownerUserId !== item.userId ||
+				!this.#meetsRule(item) ||
 				this.draftLocked(tx, item.draftId)
 			)
 				refused();
@@ -1577,7 +1578,8 @@ export class NativeOutboxProposals {
 				refused();
 			this.#assertCurrentItem(tx, loaded);
 			if (!this.#meetsRule(item)) refused();
-			const at = this.#now();
+			const at = this.#now(),
+				claimedAt = Math.max(at, item.updatedAt);
 			if (at < notBefore || at > deliverBy) refused();
 			spendSealedApprovals(
 				claim,
@@ -1593,7 +1595,7 @@ export class NativeOutboxProposals {
 					flagsHash: item.flagsHash,
 					epoch: item.snapshot.epoch,
 				},
-				at,
+				claimedAt,
 			);
 			const frozen = freeze.consumeInTransaction.call(
 				this.#freeze,
@@ -1608,7 +1610,7 @@ export class NativeOutboxProposals {
 				refused();
 			const saved = this.#save(
 				scope,
-				{ ...item, state: "SENDING", updatedAt: at },
+				{ ...item, state: "SENDING", updatedAt: claimedAt },
 				"outbox.claimed",
 				false,
 				loaded,
@@ -1616,7 +1618,10 @@ export class NativeOutboxProposals {
 			return claimFacts(saved.record, saved.version, input.accountGeneration);
 		});
 	}
-	/** Checks everything a claim promises against the stored state, after the last change to it. */
+	/**
+	 * Checks a claim's item, approvals, account and draft against the stored state again. The draft
+	 * lock's own row was checked when it was consumed. Here the draft only has to name it still.
+	 */
 	assertClaimed(
 		scope: WorkScope,
 		facts: SendClaimFacts,
