@@ -127,6 +127,46 @@ describe("a package's own build output", () => {
 		);
 	}, 120_000);
 
+	it("may hold a package.json that says nothing but its module type", async () => {
+		const TYPE = '{"type":"module"}\n';
+		const own = "packages/s/dist/package.json";
+		const passing = {
+			[own]: TYPE,
+			"packages/s/dist/esm/package.json": '{ "type": "module" }',
+		};
+		expect(await refusals(PACKAGE, { ...BUILD, ...passing })).toEqual([]);
+		const texts = [
+			"{}",
+			'{"imports":{"#x":"../x.mjs"}}',
+			'{"type":"addon"}',
+			'{"type":"commonjs"}',
+			'{"type":"module","postcss":{}}',
+			'{"type":"module"} // {"postcss":{}}',
+			'[{"type":"module"}]',
+		];
+		const other = Object.fromEntries(
+			texts.map((text, index) => [`packages/s/dist/${index}/package.json`, text]),
+		);
+		const beside = { "packages/s/gen/package.json": TYPE };
+		const held = (files: Files): string[] => Object.keys(files).map((rel) => `${rel} (unlisted)`);
+		const all = { ...other, ...beside };
+		expect(await refusals(PACKAGE, all)).toEqual(held(all));
+		const anyFolder = await copyWith(DISCOVERY, "built(rel) && TYPE_ONLY", "TYPE_ONLY");
+		expect(await refusals(PACKAGE, all, anyFolder)).toEqual(held(other));
+		const anyText = await copyWith(
+			DISCOVERY,
+			"built(rel) && TYPE_ONLY.test(input.checkout.readText(rel))",
+			"built(rel)",
+		);
+		expect(await refusals(PACKAGE, all, anyText)).toEqual(held(beside));
+		const last = (repo: TempRepo): void => {
+			repo.ignore("dist");
+			writeFileSync(path.join(repo.outside, "x.json"), TYPE);
+			repo.hardlink(own, path.join("..", "outside", "x.json"));
+		};
+		expect(await refusals(PACKAGE, {}, { last })).toEqual([`${own} (hardlink)`]);
+	}, 240_000);
+
 	it("is held as anywhere where it is a link or a hard link", async () => {
 		const links = (repo: TempRepo): void => {
 			repo.ignore("dist");

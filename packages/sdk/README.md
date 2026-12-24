@@ -56,7 +56,9 @@ version or silently fall back to unbound egress.
 not simulate broker policy. `stdioHost({input, output})` supplies the same API
 over RS-tagged host JSON lines and exposes its untagged MCP `transport`.
 Neither API accepts an IPC handle. Host methods, limits and framing are specified
-in [host-channel-v1](../../spec/host-channel-v1.md).
+in [host-channel-v1](../../spec/host-channel-v1.md). `stdioHost` can always pass on
+the parent's decisions about a listener; `memoryHost(handler, {listeners: {acknowledge}})`
+does when the test supplies the parent's side.
 
 Each `subscribe` registration is independent, even when callbacks are reused,
 and unsubscription is idempotent. Subscribing after `close()` throws
@@ -85,7 +87,8 @@ owner. Before replies identify their streams, a shared mailbox stores at most
 16 stream IDs with 16 chunks and 1 MiB encoded data per ID. A mailbox overflow
 refuses that ID; exhaustion by unknown IDs refuses unresolved fetches while
 established streams continue. Completion, cancellation and closure release the
-leases and their buffers.
+leases and their buffers. Each listener's fetches have a subscription, a mailbox and
+a limit of 16 of their own; `stdioHost` still bounds all requests on it to 16 together.
 WebSocket writes accept an envelope ID only, never arbitrary outbound data.
 The broker remains the policy and credential enforcement point.
 
@@ -106,6 +109,41 @@ unknown members, accessors and proxies are refused at definition. A channel send
 requires a validated `_meta['io.github.draftyak/send-ticket']` and exposes it as
 `context.sendTicket`; no other channel handler receives that field. Pass it
 explicitly to fetch when forwarding the hub-rendered request.
+
+`listen({leaseMs}, context)` holds the provider's event connection beyond its own
+call. Only `context.listener` outlives it; the rest of the context ends when the
+handler returns, so `context.ws.open` refuses in a listen call:
+
+```ts
+async listen({leaseMs}, {listener}) {
+  const sockets = listener.adopted.length > 0 ? listener.adopted : [await listener.ws.open(url)];
+  for (const socket of sockets)
+    socket.subscribe((data) => {
+      listener.changed()
+        .then(() => socket.sendAck(envelopeId(data)))
+        .catch(() => {}); // not acknowledged, so the provider sends it again
+    });
+  return {leaseMs}; // at most the lease asked for
+}
+```
+
+Report the change first and acknowledge the event afterwards. A renewal or the end
+of the lease can come between the two and refuse the second: an event that was
+reported but not acknowledged comes again, one that was acknowledged but not
+reported is lost.
+
+The answer activates nothing. `listener.committed` resolves once the parent has
+admitted the listener and rejects if it never will. Until then a candidate can only
+open and close sockets, and their messages wait. `listener.adopted` holds the sockets
+a renewal takes over: every one the parent still has open for the previous listener,
+including one whose `close()` was refused or whose `open()` timed out here. The renewal
+replaces the previous listener in one step, or leaves it as it was. `listener.signal`
+aborts when the listener ends: at its deadline, on revocation or on replacement. The
+lease counts from the moment the parent sent the call, so setup spends it. A listener
+can't send: its `fetch` takes no `sendTicket`, and the parent refuses one. On a host
+without `listeners` the call fails with `UNSUPPORTED`.
+[Listener v1](../../spec/listener-v1.md) has the full rules, which only the parent's own
+records enforce.
 
 Provider draft results first normalize `contextRefs` against that request's
 required `contextIds`, ignoring case, removing duplicates and unknown IDs, and

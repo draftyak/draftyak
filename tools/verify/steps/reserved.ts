@@ -4,9 +4,8 @@ import { fromExitCode, type Step } from "../lib/registry.ts";
 // With DRAFTYAK_RESERVED_TESTS=1 (the branch sync, the maintainer; CI calls the proof
 // itself), the reserved suites run here, uncached, and reserved-proof.ts proves from their counts
 // that they ran: the unit tier with the typecheck, build and lint of reserved files; under a gate
-// profile, the heavy tier of exactly the selection that profile's heavy step runs
-// (ctx.heavyFilters). Every other step runs without the flag. Every gate
-// profile (profiles/m<N>.ts) selects this step; a test checks each one.
+// profile (one with heavyFilters), the whole heavy tier. Every other step runs without the flag.
+// Every gate profile (profiles/m<N>.ts) selects this step; a test checks each one.
 export const step: Step = {
 	name: "reserved",
 	// Before a gate profile's heavy step (45): a heavy suite can leave files the proof's gate refuses.
@@ -52,13 +51,11 @@ export const step: Step = {
 		// verify leaves the flag out of every child that doesn't set it, so each proof call sets it.
 		const optIn = { [RESERVED_TESTS]: "1" };
 		const codes = [await ctx.node([proof, ...tiers], { env: optIn })];
-		// Under strict skips, like the profile's heavy step, with its own filters. --complete makes a
-		// row of that selection left unchecked a problem, not a partial run.
-		const filters = ctx.heavyFilters ?? [];
-		if (filters.length > 0) {
+		// Under strict skips, like the profile's heavy step, but without its filters: a later
+		// milestone's own selection may hold no reserved file, and --complete wants every row checked.
+		if (gate) {
 			const env = { ...optIn, DRAFTYAK_STRICT_SKIPS: "1" };
-			const args = filters.flatMap((filter) => ["--filter", filter]);
-			codes.push(await ctx.node([proof, "--tier", "heavy", ...args, "--complete"], { env }));
+			codes.push(await ctx.node([proof, "--tier", "heavy", "--complete"], { env }));
 		}
 		return fromExitCode(codes.find((code) => code !== 0) ?? 0);
 	},

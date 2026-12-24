@@ -74,10 +74,10 @@ describe("test tiers", () => {
 		expect(test).toMatchObject({
 			maxWorkers: 2,
 			include: [PLUGIN_MISSING],
-			passWithNoTests: false,
 			testTimeout: 30_000,
 			hookTimeout: 30_000,
 		});
+		expect(test?.passWithNoTests).toBeUndefined();
 		expect(test?.exclude).toEqual(
 			expect.arrayContaining([tierFiles.heavy, tierFiles.live, tierFiles.device]),
 		);

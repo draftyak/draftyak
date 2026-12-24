@@ -14,6 +14,7 @@ import {
 	createMcpHandler,
 	PROTOCOL_VERSION_META_KEY,
 } from "@modelcontextprotocol/server";
+import type { PrepareArguments } from "./listeners.ts";
 import { MockHubError } from "./types.ts";
 
 export const MCP_VERSION = "2026-07-28";
@@ -110,6 +111,8 @@ export function createInMemory(
 		method: string,
 		params?: Record<string, unknown>,
 		signal?: AbortSignal,
+		options?: unknown,
+		prepare?: PrepareArguments,
 	): Promise<Record<string, unknown>>;
 } {
 	let factory: ReturnType<typeof createPluginServer>;
@@ -127,8 +130,9 @@ export function createInMemory(
 	});
 	let sequence = 0;
 	return {
-		async request(method, params = {}, signal) {
-			const request = modernRequest(method, jsonCopy(params), {
+		async request(method, params = {}, signal, _options, prepare) {
+			const sent = prepare ? { ...params, arguments: prepare(params.arguments) } : params;
+			const request = modernRequest(method, jsonCopy(sent), {
 				id: ++sequence,
 				...(signal ? { signal } : {}),
 			});

@@ -221,7 +221,8 @@ const packageSettings =
 // diff gave the files, and for a change to anything they read, which is every file but documents and
 // product code, and in product code a reserved path, a reserved control, a package's settings and
 // each file that tools/verify names, such as one whose reviewed reason a test checks. The gate
-// itself checks every job's checkout either way.
+// itself checks every job's checkout either way, so the one case that reads the whole real tree,
+// product code and all, isn't repeated for any other change.
 export function gateTests(
 	event: string,
 	files: readonly string[] | null,

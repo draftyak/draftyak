@@ -2054,6 +2054,7 @@ describe("the reserved-tripwire.ts module", () => {
 				`apps/hub-${word}/`,
 				`packages/fakes-${word}/`,
 				`packages/protocol-${word}/`,
+				`packages/web-${word}/`,
 				`plugins/ai-responses-${word}/`,
 				`spikes/${spike}/`,
 				`docs/roadmap/m7-${word}.md`,

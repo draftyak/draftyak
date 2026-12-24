@@ -46,7 +46,8 @@ import { anyCase, type Checkout, fold, type Kind } from "./safe-fs.ts";
 // Checkout.walk, which never enters node_modules, .git or a link. A link, junction or redirect a
 // tool would follow there is refused, and so is a file it would pick up that isn't a regular, listed
 // file. Nothing here reads a file but a listed tsconfig or Cargo manifest, for the folders and
-// targets they name. The allowed reserved roots are the maintainer's, and no scan enters them.
+// targets they name, and a package.json in a build's output (TYPE_ONLY). The allowed reserved roots
+// are the maintainer's, and no scan enters them.
 
 export type ScanCheck =
 	| "scan-pnpm"
@@ -550,6 +551,10 @@ const mocked = (rel: string): boolean =>
 		.split("/")
 		.some((part) => anyCase(part) === "__mocks__");
 
+// A package.json whose whole text is "type": "module", as a build writes one beside its scripts. It
+// repeats the type every package here has, and no tool takes a path, a plugin or a setting from it.
+const TYPE_ONLY = /^\s*\{\s*"type"\s*:\s*"module"\s*\}\s*$/;
+
 // The configs Vitest and Vite load where they start (the root, each package folder and every folder
 // between), by the tree rules' name of any extension and in any case, as Windows and macOS answer a
 // name asked for in any case; every file a tier glob matches in a package folder (Vitest's walk
@@ -558,7 +563,8 @@ const mocked = (rel: string): boolean =>
 // every Biome config in or below one, which Biome takes from each folder it scans; and below one,
 // where a listed module may set Vite's root, as a build does: every runner config, which Vite loads
 // from its root, every tsconfig.json or jsconfig.json, from which Vite's transform takes compiler
-// options, every package.json, whose postcss key Vite's PostCSS search reads, every PostCSS, Babel
+// options, every package.json, whose postcss key Vite's PostCSS search reads, but one a build
+// writes in its own output that says nothing but its module type (TYPE_ONLY), every PostCSS, Babel
 // or browserslist config or .env file, which no check here reads (a package folder's own are the
 // tool-configs and package checks'), and every node_modules entry, of any kind and in any case,
 // from which Node and Vite would resolve a package before the install's in the package folder, but a
@@ -578,6 +584,8 @@ function vitestScan(input: ScanInput, run: Scan): void {
 	};
 	for (const start of starts) configs(start);
 	const built = buildOutput({ packages: input.workspace ?? [], text: input.text });
+	const typed = (rel: string): boolean =>
+		built(rel) && TYPE_ONLY.test(input.checkout.readText(rel));
 	for (const dir of input.packages.dirs) {
 		const below = (rel: string): boolean => fold(dirOf(rel)) !== fold(dir);
 		const picker: Picker = {
@@ -590,7 +598,7 @@ function vitestScan(input: ScanInput, run: Scan): void {
 					mocked(rel) ||
 					BIOME_CONFIGS.has(name) ||
 					(below(rel) && RUNNER_CONFIG.test(name)) ||
-					(below(rel) && (TSCONFIGS.has(name) || name === "package.json"))
+					(below(rel) && (TSCONFIGS.has(name) || (name === "package.json" && !typed(rel))))
 				);
 			},
 			refuses: (rel) => {

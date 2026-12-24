@@ -323,10 +323,9 @@ describe("verify:m1b", () => {
 			calls
 				.filter((call) => phase(call) === name)
 				.map(({ args, env }) => [args, env[RESERVED_TESTS], env.DRAFTYAK_STRICT_SKIPS]);
-		const filters = heavyFilters().flatMap((filter) => ["--filter", filter]);
 		expect(opted("proof")).toEqual([
 			[[proof, "--tier", "unit"], "1", "1"],
-			[[proof, "--tier", "heavy", ...filters, "--complete"], "1", "1"],
+			[[proof, "--tier", "heavy", "--complete"], "1", "1"],
 		]);
 		for (const name of ["heavy", "transport-heavy"] as const)
 			expect(opted(name)).toEqual([[expect.any(Array), undefined, "1"]]);
