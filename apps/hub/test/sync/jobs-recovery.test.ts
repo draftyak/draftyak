@@ -45,7 +45,13 @@ async function next(h: Harness, minutes = 20): Promise<boolean> {
  */
 function mailbox(h: Harness, refusal: unknown) {
 	let open: { readonly mode: string; readonly cursor: string } | undefined;
+	let refused = 0;
+	const refuse = (): Promise<void> => {
+		refused++;
+		return h.last().answer(refusal);
+	};
 	return {
+		refused: () => refused,
 		/** The provider forgets the listing under way. */
 		forget: () => {
 			open = undefined;
@@ -53,11 +59,12 @@ function mailbox(h: Harness, refusal: unknown) {
 		answer: async (): Promise<void> => {
 			const { mode, cursor } = request(h);
 			if (mode === "delta") {
-				await h.last().answer(cursor === "DYTEST-end" ? page("end") : refusal);
+				if (cursor === "DYTEST-end") await h.last().answer(page("end"));
+				else await refuse();
 				return;
 			}
 			if (cursor !== undefined && (open?.mode !== mode || open.cursor !== cursor)) {
-				await h.last().answer(refusal);
+				await refuse();
 				return;
 			}
 			const n = cursor === undefined ? 1 : Number(cursor.at(-1)) + 1;
@@ -108,9 +115,24 @@ describe("a listing that breaks off", () => {
 			expect(request(h)).toEqual({ mode: "delta", cursor: "DYTEST-end" });
 			await provider.answer();
 			expect(h.scans().at(-1)).toEqual({ mode: "delta", status: "waiting", resyncs: 0 });
-			expect(sync.failure(id(h))).toBeNull();
+			expect([sync.failure(id(h)), provider.refused()]).toEqual([null, 0]);
 		},
 	);
+
+	it("starts over at once when the plugin lets it expire and then repeats its page cursors", async () => {
+		const h = await harness();
+		const { sync } = await h.launch();
+		const provider = mailbox(h, EXPIRED);
+		await provider.answer();
+		await provider.answer();
+		provider.forget();
+		await provider.answer();
+		expect(request(h)).toEqual({ mode: "resync", since: SINCE });
+		for (let n = 1; n <= 4; n++) await provider.answer();
+		expect(h.scans()).toEqual([{ mode: "resync", status: "waiting", resyncs: 1 }]);
+		expect(h.stored()).toEqual(mails(1, 2, 3, 4));
+		expect([sync.failure(id(h)), provider.refused()]).toEqual([null, 1]);
+	});
 
 	const breaks: readonly (readonly [string, (h: Harness) => Promise<void>])[] = [
 		[

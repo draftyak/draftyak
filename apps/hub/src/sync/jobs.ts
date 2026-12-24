@@ -193,9 +193,10 @@ function accountRef(
 }
 
 /**
- * Keeps the owner's mailboxes up to date. Its rounds store a scan for each active e-mail account:
- * at the start, every minute and when woken. Its handler lets the job runner fetch one page of a
- * scan per job, so other jobs of the account get their turn between two pages.
+ * Keeps the owner's mailboxes up to date. Its rounds store a scan for each active e-mail account
+ * and clear away what ended ones left: at the start, every minute and when woken. Its handler lets
+ * the job runner fetch one page of a scan per job, so other jobs of the account get their turn
+ * between two pages.
  */
 export class SyncJobs {
 	/** For the job runner, which has to give it every job of the kind "sync". */
