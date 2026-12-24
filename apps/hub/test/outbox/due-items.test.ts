@@ -1,6 +1,10 @@
 import type { SendSnapshotV1 } from "@draftyak/protocol/snapshot";
 import { afterEach, describe, expect, it } from "vitest";
-import type { NativeOutboxDueCursor, NativeOutboxDuePage } from "../../src/outbox/due-items.ts";
+import type {
+	NativeOutboxDueCursor,
+	NativeOutboxDueItem,
+	NativeOutboxDuePage,
+} from "../../src/outbox/due-items.ts";
 import type { NativeProposalRecord } from "../../src/outbox/propose.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 
@@ -8,9 +12,8 @@ requireLoopbackNetworkGuard();
 const { fixture, closeFixture, native, proposal } = await import(
 	"../identity/challenges-fixture.ts"
 );
-const { approve, claim, everything, itemRow, resignItem, restart, setWall, tamper } = await import(
-	"./claim-fixture.ts"
-);
+const { approve, claim, everything, itemRow, refusal, resignItem, restart, setWall, tamper } =
+	await import("./claim-fixture.ts");
 const { ChatChannelType } = await import("@draftyak/protocol/entities/common");
 const { canonicalize } = await import("@draftyak/protocol/jcs");
 const { contentHash } = await import("@draftyak/protocol/snapshot");
@@ -27,6 +30,7 @@ const { expireNativeOutboxMissed, NativeOutboxProposals, viewNativeOutboxTarget 
 	"../../src/outbox/propose.ts"
 );
 const { SchedulerError } = await import("../../src/outbox/scheduler-ports.ts");
+const { decidePreclaim } = await import("../../src/outbox/scheduler-rules.ts");
 const { openEncrypted } = await import("../../src/store/open.ts");
 const { nativeBinding } = await import("../store/helpers.ts");
 
@@ -136,6 +140,7 @@ describe.each(["now", "at"] as const)("an approved item (%s)", (kind) => {
 				outboxId: item.id,
 				accountId,
 				accountGeneration: 1,
+				accountMode: "full",
 				version: item.input.version,
 				state: kind === "now" ? "APPROVED" : "SCHEDULED",
 				scheduleKind: kind,
@@ -186,7 +191,7 @@ describe.each(["now", "at"] as const)("an approved item (%s)", (kind) => {
 });
 
 describe("the due items of an account", () => {
-	it("come by start and id, fifty at a time and a hundred at most", async () => {
+	it("come by start and id, fifty at a time, however many are due", async () => {
 		const f = await setup(),
 			scheduled = await approve(f, "at"),
 			immediate = await approve(f, "now"),
@@ -200,41 +205,102 @@ describe("the due items of an account", () => {
 				},
 			);
 		};
-		// Many equal starts, stored in neither order, of both kinds.
-		add(scheduled, 59, (index) => start + 2 - (index % 3));
-		add(immediate, 40, (index) => start + (index % 3));
-		const expected = [...starts]
-			.sort(([a, x], [b, y]) => x - y || (a < b ? -1 : 1))
-			.map(([outboxId, notBefore]) => ({ outboxId, notBefore }));
 		const places = ({ items }: NativeOutboxDuePage) =>
 			items.map(({ outboxId, window: { notBefore } }) => ({ outboxId, notBefore }));
-		const first = page(f, accountId, start + 2);
-		expect(places(first)).toEqual(expected.slice(0, 50));
-		expect(first.nextCursor).toStrictEqual(expected[49]);
+		const inOrder = () =>
+			[...starts]
+				.sort(([a, x], [b, y]) => x - y || (a < b ? -1 : 1))
+				.map(([outboxId, notBefore]) => ({ outboxId, notBefore }));
+		// As many scheduled items as an account can have, and an immediate one on top of them.
+		// Many of them start together, and they are stored in neither order.
+		add(scheduled, 99, (index) => start + 2 - (index % 3));
+		add(immediate, 1, () => start);
+		const pages = (until: number): NativeOutboxDuePage[] => {
+			const found = [page(f, accountId, until)];
+			for (let after = found[0]?.nextCursor; after; after = found.at(-1)?.nextCursor)
+				found.push(page(f, accountId, until, after));
+			return found;
+		};
+		let expected = inOrder();
+		const due = pages(start + 2);
+		expect(due.map(({ items }) => items.length)).toEqual([50, 50, 1]);
+		expect(due.flatMap(places)).toEqual(expected);
+		expect(due.map(({ nextCursor }) => nextCursor)).toStrictEqual([
+			expected[49],
+			expected[99],
+			null,
+		]);
 		expect(expected[49]?.notBefore).toBe(expected[50]?.notBefore);
-		const second = page(f, accountId, start + 2, first.nextCursor);
-		expect(places(second)).toEqual(expected.slice(50));
-		expect(second.nextCursor).toBeNull();
-		const end = expected[99] ?? null;
-		expect(page(f, accountId, start + 2, end)).toStrictEqual(NOTHING);
-		expect(new Set(first.items.map(({ state }) => state))).toEqual(
+		expect(new Set(due.flatMap(({ items }) => items.map(({ state }) => state)))).toEqual(
 			new Set(["APPROVED", "SCHEDULED"]),
 		);
+		expect(page(f, accountId, start + 2, expected[100])).toStrictEqual(NOTHING);
 		expect(page(f, immediate.binding.accountId, immediate.notBefore).items).toHaveLength(1);
 
-		// One more is one too many, wherever the page starts. What isn't due yet doesn't count.
-		add(immediate, 1, () => start + 3);
-		refuses(() => page(f, accountId, start + 3), "SCHEDULE_LIMIT");
-		refuses(() => page(f, accountId, start + 3, end), "SCHEDULE_LIMIT");
-		expect(places(page(f, accountId, start + 2))).toEqual(expected.slice(0, 50));
-		add(immediate, 99, () => start + 4);
-		expect(places(page(f, accountId, start + 2))).toEqual(expected.slice(0, 50));
+		// A full last page doesn't point to an empty one. What isn't due yet stays out.
+		add(immediate, 49, (index) => start + (index % 3));
+		add(immediate, 50, () => start + 3);
+		expected = inOrder();
+		expect(pages(start + 2).map(({ items }) => items.length)).toEqual([50, 50, 50]);
+		expect(pages(start + 3).flatMap(places)).toEqual(expected);
+
+		// Every waiting item has to be read, so their number has a limit, due or not.
 		add(immediate, 1, () => start + 4);
-		refuses(() => page(f, accountId, start + 2), "SCHEDULE_LIMIT");
+		refuses(() => page(f, accountId, start), "SCHEDULE_LIMIT");
 		refuses(() => next(f), "SCHEDULE_LIMIT");
 	}, 120_000);
 
-	it("are none while the account may not send", async () => {
+	it.each(["now", "at"] as const)(
+		"come with the mode of their account, so that they are canceled or held (%s)",
+		async (kind) => {
+			const f = await setup(),
+				item = await approve(f, kind),
+				{ accountId } = item.binding,
+				open = { mode: "full", status: "active", deletionDeadline: null } as const;
+			const verdict = ({ window, accountMode, holdIfNewInbound }: NativeOutboxDueItem) =>
+				decidePreclaim({
+					window,
+					hubNow: f.time.wall,
+					immediate: kind === "now",
+					second: { low: f.time.wall, high: f.time.wall },
+					sampleUsable: true,
+					accountMode,
+					observation: { complete: true, facts: "unchanged", newestInbound: null },
+					holdIfNewInbound,
+					watermark: null,
+				});
+			const cancel = { kind: "cancel", reason: "read_only" },
+				hold = { kind: "hold", hold: "account", scope: "item" };
+			for (const [accountMode, change, expected] of [
+				["read_only", { mode: "read_only" }, cancel],
+				["read_only", { mode: "read_only", status: "paused" }, cancel],
+				["unavailable", { status: "paused" }, hold],
+				[
+					"unavailable",
+					{ status: "credential_lost", deletionDeadline: f.time.wall + 86_400_000 },
+					hold,
+				],
+				["full", {}, { kind: "claim" }],
+			] as const) {
+				const { generation } = f.replaceAccount(accountId, (value) => ({
+						...value,
+						...open,
+						...change,
+					})),
+					one = readNativeOutboxDueItem(f.target, item.id);
+				if (!one) throw new Error("DYTEST due item missing");
+				expect(one).toMatchObject({ accountGeneration: generation, accountMode });
+				expect(page(f, accountId, item.notBefore).items).toStrictEqual([one]);
+				expect([next(f), next(f, item.notBefore)]).toEqual([item.notBefore, item.deliverBy + 1]);
+				expect(verdict(one)).toMatchObject(expected);
+				const { outboxId, version, accountGeneration } = one;
+				if (accountMode === "full") claim(f, { outboxId, version, accountGeneration });
+				else expect(refusal(f, { outboxId, version, accountGeneration })).toBe("STALE");
+			}
+		},
+	);
+
+	it("are none for an account that is being disconnected, gone or not the owner's", async () => {
 		const f = await setup(),
 			item = await approve(f, "at"),
 			other = await approve(f, "now"),
@@ -246,25 +312,6 @@ describe("the due items of an account", () => {
 			expect(next(f)).toBe(other.notBefore);
 			expect(next(f, other.notBefore)).toBe(other.deliverBy + 1);
 		};
-		for (const change of [
-			{ mode: "read_only" },
-			{ status: "paused" },
-			{ status: "credential_lost", deletionDeadline: f.time.wall + 86_400_000 },
-		] as const) {
-			f.replaceAccount(accountId, (value) => ({ ...value, ...change }));
-			none();
-			const { generation } = f.replaceAccount(accountId, (value) => ({
-				...value,
-				mode: "full",
-				status: "active",
-				deletionDeadline: null,
-			}));
-			expect(page(f, accountId, item.notBefore).items).toMatchObject([
-				{ outboxId: item.id, accountGeneration: generation },
-			]);
-			expect(readNativeOutboxDueItem(f.target, item.id)?.accountGeneration).toBe(generation);
-			expect(next(f)).toBe(Math.min(item.notBefore, other.notBefore));
-		}
 		const { generation } = f.replaceAccount(accountId, (value) => ({
 			...value,
 			status: "disconnecting",
@@ -511,22 +558,34 @@ describe("a damaged item", () => {
 
 	it("is looked for in the log from the oldest item on, and by the claim in all of it", async () => {
 		const f = await setup(),
-			first = await approve(f, "at"),
-			second = await approve(f, "now"),
-			start = (item: Item) => page(f, item.binding.accountId, item.notBefore).items.length;
+			oldest = await approve(f, "now"),
+			{ accountId } = oldest.binding,
+			other = await approve(f, "at"),
+			[first = ""] = copies(f, other, accountId, 1),
+			[last = ""] = copies(f, oldest, accountId, 1),
+			due = () => page(f, accountId, other.notBefore).items.length,
+			one = (id: string) => readNativeOutboxDueItem(f.target, id)?.outboxId;
+		// The page doesn't read them by age: the oldest is neither the first nor the last.
+		const read = viewNativeOutboxTarget(
+			f.target,
+			({ db }) => db.all(WAITING_SQL, [accountId]),
+			false,
+		);
+		expect(read).toEqual([first, oldest.id, last].map((id) => ({ id })));
+
 		tamper(f, "audit_events", "SET at=at+1 WHERE seq=1");
-		expect([start(first), start(second)]).toEqual([1, 1]);
-		expect(() => claim(f, second.input)).toThrow();
+		expect(due()).toBe(3);
+		expect(() => claim(f, other.input)).toThrow();
 		tamper(f, "audit_events", "SET at=at-1 WHERE seq=1");
-		tamper(f, "audit_events", `SET at=at+1 WHERE seq=${first.input.version}`);
-		expect(start(second)).toBe(1);
-		refuses(() => start(first), "SCHEDULER_STORE");
-		refuses(() => readNativeOutboxDueItem(f.target, first.id), "SCHEDULER_STORE");
+		tamper(f, "audit_events", `SET at=at+1 WHERE seq=${oldest.input.version}`);
+		refuses(due, "SCHEDULER_STORE");
+		refuses(() => one(oldest.id), "SCHEDULER_STORE");
+		expect([one(first), one(last)]).toEqual([first, last]);
 		// The next due moment only says when to look. Whoever looks is refused, as above.
-		expect(next(f)).toBe(first.notBefore);
-		tamper(f, "audit_events", `SET at=at-1 WHERE seq=${first.input.version}`);
-		claim(f, second.input);
-		expect(start(first)).toBe(1);
+		expect(next(f)).toBe(oldest.notBefore);
+		tamper(f, "audit_events", `SET at=at-1 WHERE seq=${oldest.input.version}`);
+		claim(f, other.input);
+		expect(due()).toBe(3);
 	});
 });
 

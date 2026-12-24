@@ -147,7 +147,7 @@ interface Loaded {
 export interface NativeOutboxView {
 	/** Finds candidates only: what it returns isn't authenticated. */
 	readonly db: SqlReader;
-	/** The owner's account, if it may send now. */
+	/** The owner's account, unless it is being disconnected. It may not be allowed to send now. */
 	account(accountId: string): AccountRecord | undefined;
 	/** The authenticated item, if it still waits for its send under today's owner, hub and epoch. */
 	item(outboxId: string): Loaded | undefined;
@@ -1063,9 +1063,7 @@ export class NativeOutboxProposals {
 								ownerUserId,
 								accountId,
 							]);
-							return found?.account.mode === "full" && found.account.status === "active"
-								? found
-								: undefined;
+							return found?.account.status === "disconnecting" ? undefined : found;
 						},
 						item: (outboxId: string): Loaded | undefined => {
 							const loaded = this.#authenticatedLoad(tx, outboxId);
