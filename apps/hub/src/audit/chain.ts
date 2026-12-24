@@ -44,7 +44,14 @@ export interface AuditExportPage {
 	readonly nextAfterSeq: number | null;
 	readonly head: AuditExportHead;
 }
+export interface AuditPage {
+	/** Newest first. */
+	readonly events: readonly AuditEvent[];
+	/** The last event shown while older ones remain; null once the page reaches the first. */
+	readonly nextId: string | null;
+}
 export const AUDIT_VERIFY_BATCH_SIZE: number = 128;
+export const AUDIT_PAGE_MAX_EVENTS: number = 50;
 export const AUDIT_EXPORT_MAX_EVENTS: number = 1000;
 export const AUDIT_EXPORT_MAX_BYTES: number = 2 * 1024 * 1024;
 const HASH = /^[0-9a-f]{64}$/;
@@ -70,6 +77,8 @@ const ROW_SQL = [
 ].join(" ");
 const BATCH_SQL = `${ROW_SQL} FROM main.audit_events WHERE main.audit_events.seq>? AND main.audit_events.seq<=? ORDER BY main.audit_events.seq LIMIT ?`;
 const ANCHOR_SQL = `${ROW_SQL} FROM main.audit_events WHERE main.audit_events.seq=?`;
+const POSITION_SQL = "SELECT seq FROM main.audit_events WHERE id=?";
+const SURPLUS_SQL = "SELECT 1 FROM main.audit_events WHERE seq<1 OR seq>? LIMIT 1";
 
 class AuditVerificationError extends Error {}
 const chainFailure = (): Error => new AuditVerificationError("Audit chain verification failed");
@@ -235,6 +244,11 @@ export class AuditChain {
 		if (!count || !Number.isSafeInteger(count.events) || count.events !== head.audit_seq)
 			throw headFailure();
 	}
+	/** One row for every place from 1 to the head: as many as the head says, and none elsewhere. */
+	#complete(db: SqlReader, head: Head): void {
+		this.#count(db, head);
+		if (db.get(SURPLUS_SQL, [head.audit_seq]) !== undefined) throw headFailure();
+	}
 	#anchor(db: SqlReader, seq: number, mac: string): void {
 		if (seq === 0) {
 			if (mac !== "") throw chainFailure();
@@ -348,6 +362,44 @@ export class AuditChain {
 		try {
 			if (this.#head(db).audit_seq === 0) this.#whole(db);
 			else this.#segment(db, 1);
+		} catch (error) {
+			throw this.#refusal(db, error);
+		}
+	}
+	/**
+	 * The latest events, or those right before the event beforeId names; undefined when there is no
+	 * such event. Every row shown, its place in the chain and the head are authenticated, and the
+	 * log may have no missing or surplus row. What the other rows say is left to verify.
+	 */
+	page(db: SqlReader, beforeId: string | null): AuditPage | undefined {
+		try {
+			const stamp = readStamp(db),
+				head = this.#head(db);
+			this.#complete(db, head);
+			let end = head.audit_seq,
+				mac = head.audit_head;
+			if (beforeId !== null) {
+				const newer = db.get<{ seq: number }>(POSITION_SQL, [beforeId]);
+				if (!newer) return undefined;
+				mac = this.#first(db, newer.seq).previous;
+				end = newer.seq - 1;
+			}
+			const start = Math.max(0, end - AUDIT_PAGE_MAX_EVENTS),
+				events: AuditEvent[] = [];
+			const page = this.#rows(
+				db,
+				start,
+				end,
+				start === 0 ? "" : this.#first(db, start).mac,
+				(_row, event) => events.unshift(event),
+			);
+			if (page.previous !== mac || !sameHead(head, this.#head(db))) throw headFailure();
+			this.#complete(db, head);
+			if (stamp && !sameReadStamp(stamp, readStamp(db))) throw chainFailure();
+			return Object.freeze({
+				events: Object.freeze(events),
+				nextId: start === 0 ? null : (events.at(-1)?.id ?? null),
+			});
 		} catch (error) {
 			throw this.#refusal(db, error);
 		}
