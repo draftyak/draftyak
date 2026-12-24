@@ -61,6 +61,8 @@ it("lists every route of the device listener with its right, confirmation and st
 		"reveal POST /pair/v1/reveal - unpaired served",
 		"getOwnerSettings GET /api/v1/settings read confirmed served",
 		"putOwnerSettings PUT /api/v1/settings admin confirmed served",
+		"pageDevices GET /api/v1/devices admin confirmed served",
+		"pageAudit GET /api/v1/audit admin confirmed served",
 		"pageConversations GET /api/v1/conversations read confirmed served",
 		"pageMessages GET /api/v1/conversations/{conversationId}/messages read confirmed served",
 		"getMessageBody GET /api/v1/messages/{messageId}/body read confirmed served",
@@ -96,6 +98,8 @@ const NEEDS: Readonly<Record<string, readonly DeviceCapability[]>> = {
 	relay: ["admin"],
 	getOwnerSettings: ["read"],
 	putOwnerSettings: ["admin"],
+	pageDevices: ["admin"],
+	pageAudit: ["admin"],
 	pageConversations: ["read"],
 	pageMessages: ["read"],
 	getMessageBody: ["read"],
@@ -290,6 +294,8 @@ it("lets a query through to the paged lists only", () => {
 		decideDeviceRequest(peer, row.method, `${at(row)}?afterId=${ID}`);
 	const paged = DEVICE_ROUTE_ALLOWLIST.filter((row) => asked(desktop, row) !== "NOT_FOUND");
 	expect(paged.map((row) => row.id)).toEqual([
+		"pageDevices",
+		"pageAudit",
 		"pageConversations",
 		"pageMessages",
 		"pageAccounts",

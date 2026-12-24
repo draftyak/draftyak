@@ -16,10 +16,13 @@ const forbidden = { status: 403, code: "FORBIDDEN" };
 const notFound = { status: 404, code: "NOT_FOUND" };
 const unavailable = { status: 503, code: "UNAVAILABLE" };
 
-interface DescribedOperation {
+export interface DescribedOperation {
 	readonly route: Readonly<Record<string, unknown>>;
 	readonly description: string;
-	readonly parameter?: Readonly<{ name: "outboxId" | "afterId"; in: "path" | "query" }>;
+	readonly parameter?: Readonly<{
+		name: "outboxId" | "afterId" | "beforeId";
+		in: "path" | "query";
+	}>;
 }
 
 function described(

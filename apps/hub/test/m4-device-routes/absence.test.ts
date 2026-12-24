@@ -56,7 +56,8 @@ it("has no browser login, consent, agent, tool, host, mobile, MCP or issuer rout
 		"/api/v1/session",
 		"/api/v1/approvals",
 		"/api/v1/admin",
-		"/api/v1/devices",
+		"/api/v1/devices/revoke",
+		"/api/v1/audit/export",
 		"/api/v1/pairing",
 		"/api/v1/events",
 		"/api/v1/tools",
@@ -117,7 +118,7 @@ it("has no mail route but the two lists and one message's body, and none that ch
 			);
 });
 
-it("publishes only the settings, mail, account and scheduling routes, for devices, in its API description", () => {
+it("publishes only the settings, device, audit, mail, account and scheduling routes, for devices, in its API description", () => {
 	const document = JSON.parse(
 		readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
 	) as {
@@ -134,8 +135,10 @@ it("publishes only the settings, mail, account and scheduling routes, for device
 	expect(published.toSorted()).toEqual([
 		"GET /api/v1/accounts read",
 		"GET /api/v1/accounts/{accountId} read",
+		"GET /api/v1/audit admin",
 		"GET /api/v1/conversations read",
 		"GET /api/v1/conversations/{conversationId}/messages read",
+		"GET /api/v1/devices admin",
 		"GET /api/v1/messages/{messageId}/body read",
 		"GET /api/v1/scheduling/notice read",
 		"GET /api/v1/scheduling/outbox read",

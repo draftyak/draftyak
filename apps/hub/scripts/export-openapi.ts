@@ -112,21 +112,22 @@ const OUTBOX_STATE = "draftyak.entities.OutboxState";
 const STATE_REASON = "draftyak.entities.StateReason";
 const PROPOSED_BY = "draftyak.entities.ProposedBy";
 
+const closed = (properties: Record<string, unknown>) => ({
+	type: "object",
+	properties,
+	required: Object.keys(properties),
+	additionalProperties: false,
+});
+const nullable = (schema: unknown) => ({ anyOf: [schema, { type: "null" }] });
+const use = (name: string) => ({ $ref: `#/$defs/${name}` });
+const definitions = (source: Record<string, unknown>, names: readonly string[]) =>
+	Object.fromEntries(names.map((name) => [name, object(source[name])]));
+
 function schedulingSchemas(): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
 	const entity = object(object(parseStrict(readFileSync(entities))).$defs);
 	const summary = object(object(parseStrict(readFileSync(summaries))).$defs);
 	const id = object(object(object(entity["draftyak.entities.ChatAccount"]).properties).id);
 	const instant = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
-	const closed = (properties: Record<string, unknown>) => ({
-		type: "object",
-		properties,
-		required: Object.keys(properties),
-		additionalProperties: false,
-	});
-	const nullable = (schema: unknown) => ({ anyOf: [schema, { type: "null" }] });
-	const use = (name: string) => ({ $ref: `#/$defs/${name}` });
-	const definitions = (source: Record<string, unknown>, names: readonly string[]) =>
-		Object.fromEntries(names.map((name) => [name, object(source[name])]));
 	return {
 		"draftyak.native.SchedulingNotice": closed({ acknowledgedAt: nullable(instant) }),
 		"draftyak.native.OutboxCancelResult": {
@@ -167,6 +168,56 @@ function schedulingSchemas(): Readonly<Record<string, Readonly<Record<string, un
 				...definitions(entity, [OUTBOX_ITEM, PROPOSED_BY, STATE_REASON]),
 				...definitions(summary, [SCHEDULING_STATUS, SCHEDULED_ITEM, ZONE]),
 			},
+		},
+	};
+}
+
+const DEVICE_CAPABILITY = "draftyak.entities.DeviceCapability";
+const AUDIT_EVENT = "draftyak.entities.AuditEvent";
+
+function listSchemas(): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
+	const entity = object(object(parseStrict(readFileSync(entities))).$defs);
+	const device = object(object(entity["draftyak.entities.Device"]).properties);
+	return {
+		"draftyak.native.DevicePage": {
+			...closed({
+				epoch: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+				devices: {
+					type: "array",
+					maxItems: 50,
+					items: closed({
+						id: device.id,
+						name: device.name,
+						keyClass: nullable(device.keyClass),
+						capabilities: {
+							type: "array",
+							uniqueItems: true,
+							items: use(DEVICE_CAPABILITY),
+							description:
+								"What the device may do now: nothing if it is unconfirmed, revoked or has a test key.",
+						},
+						confirmedEpoch: device.confirmedEpoch,
+						revoked: device.revoked,
+						pairedAt: device.pairedAt,
+						spkiSha256: device.spkiSha256,
+						approvalKey: device.approvalKey,
+					}),
+				},
+				nextId: nullable(device.id),
+			}),
+			$defs: definitions(entity, [
+				DEVICE_CAPABILITY,
+				"draftyak.entities.KeyClass",
+				"draftyak.entities.PublicKeySpki",
+				"draftyak.pairing.DisplayName",
+			]),
+		},
+		"draftyak.native.AuditPage": {
+			...closed({
+				events: { type: "array", maxItems: 50, items: use(AUDIT_EVENT) },
+				nextId: nullable(device.id),
+			}),
+			$defs: definitions(entity, [AUDIT_EVENT, "draftyak.entities.AuditActor"]),
 		},
 	};
 }
@@ -225,6 +276,7 @@ export async function nativeApiOpenApiBytes(): Promise<Uint8Array> {
 	const document = buildNativeApiOpenApi(NATIVE_API_ROUTE_DESCRIPTORS, ownerSettingsSchema(), {
 		...accountSchemas(),
 		...schedulingSchemas(),
+		...listSchemas(),
 	});
 	const sorted = JSON.parse(canonicalize(document));
 	return formatDocument(sorted);

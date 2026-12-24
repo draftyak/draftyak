@@ -81,6 +81,9 @@ describe("native HTTP operation DATA", () => {
 			"/device/v1/events",
 			"/api/v1/account",
 			"/api/v1/accounts-extra",
+			"/api/v1/devices/",
+			"/api/v1/devices-extra",
+			"/api/v1/audit/export?beforeId=01ARZ3NDEKTSV4RRFFQ69G5FAV",
 			"/api/v1/conversations-extra",
 			"/api/v1/conversations/01ARZ3NDEKTSV4RRFFQ69G5FAV/drafts",
 			"/api/v1/message",
@@ -94,6 +97,8 @@ describe("native HTTP operation DATA", () => {
 			["GET", "/api/v1/conversations?accountId=01ARZ3NDEKTSV4RRFFQ69G5FAV"],
 			["GET", "/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV/body"],
 			["PATCH", "/api/v1/settings?zone=UTC"],
+			["GET", "/api/v1/devices?afterId=%2F"],
+			["POST", "/api/v1/audit"],
 		]) {
 			const fixture = incoming(method, path);
 			const pending = readNativeHttpOperation(fixture.request);
@@ -252,6 +257,8 @@ describe("native HTTP response DATA", () => {
 	it.each([
 		["/api/v1/settings", 4096],
 		["/api/v1/accounts", 1_048_576],
+		["/api/v1/devices", 65_536],
+		["/api/v1/audit?beforeId=01ARZ3NDEKTSV4RRFFQ69G5FAV", 262_144],
 		["/api/v1/conversations?accountId=01ARZ3NDEKTSV4RRFFQ69G5FAV", 1_048_576],
 		["/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV/body", 1_048_576],
 	] as const)("enforces the %s cap and owns the returned copy", (path, limit) => {

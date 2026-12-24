@@ -34,6 +34,8 @@ export interface SchedulingFixture {
 	readonly cli: native.TestDevice;
 	/** Pairs a phone: its draft grant is real, but it is never allowed to cancel. */
 	pairPhone(): Promise<native.TestDevice>;
+	/** Pairs another desktop, which has the same rights as the first one. */
+	pairDesktop(): Promise<native.TestDevice>;
 	close(): Promise<void>;
 }
 
@@ -62,10 +64,11 @@ async function confirmCli(f: native.NativeFixture, client: native.TestDevice): P
 	f.store.write((tx) => f.registry.confirmFromCli(tx, id, proof));
 }
 
-async function confirmMobile(
+async function confirmDevice(
 	f: native.NativeFixture,
 	approver: native.TestDevice,
 	client: native.TestDevice,
+	preset: "desktop" | "mobile",
 ): Promise<void> {
 	const nonce = toBase64Url(randomBytes(16));
 	const now = Date.now();
@@ -81,7 +84,7 @@ async function confirmMobile(
 		role: "device",
 		transportSpkiSha256: client.transportSpkiSha256,
 		signingKey: client.signingKey,
-		capabilities: CONFIRMATION_PRESETS.mobile,
+		capabilities: CONFIRMATION_PRESETS[preset],
 	};
 	const proof = await f.pins.verify(native.owner(f), native.PIN, pairConfirmPinScope(nonce));
 	f.store.write((tx) =>
@@ -90,7 +93,7 @@ async function confirmMobile(
 			{
 				approver: native.idOf(approver),
 				candidate: native.idOf(client),
-				preset: "mobile",
+				preset,
 				statement: Buffer.from(canonicalize(body)),
 				signature: signStatement("pair-confirm.v1", body, approver.privateKey),
 			},
@@ -114,8 +117,13 @@ export async function schedulingFixture(): Promise<SchedulingFixture> {
 			cli,
 			async pairPhone() {
 				const phone = await pair(original);
-				await confirmMobile(original.native, original.device, phone);
+				await confirmDevice(original.native, original.device, phone, "mobile");
 				return phone;
+			},
+			async pairDesktop() {
+				const desktop = await pair(original);
+				await confirmDevice(original.native, original.device, desktop, "desktop");
+				return desktop;
 			},
 			close: () => expiry.close(),
 		};

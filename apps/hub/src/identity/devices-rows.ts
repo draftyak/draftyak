@@ -9,10 +9,11 @@ import {
 	type SqlReader,
 	type SqlTransaction,
 } from "../store/store.ts";
-import type { AuthorityState, DeviceFacts } from "./devices.ts";
+import type { AuthorityState, DeviceFacts, DeviceFactsPage } from "./devices.ts";
 
 export type ConfirmedVia = "bootstrap" | "approver" | "cli" | "recovery";
 
+const DEVICE_PAGE_SIZE = 50;
 const MAX = "9007199254740991";
 const text = (column: string, bounds: string, nullable = false): string =>
 	`CASE WHEN ${nullable ? `${column} IS NULL OR ` : ""}(typeof(${column})='text' AND length(CAST(${column} AS BLOB)) ${bounds}) THEN ${column} ELSE '!' END`;
@@ -48,6 +49,7 @@ const AUTHORITY_SQL = `SELECT ${AUTHORITY_COLUMNS} FROM main.device_authority AS
 // One statement, so the device and the authority come from one snapshot.
 const BY_ID_SQL = `SELECT ${AUTHORITY_COLUMNS},${DEVICE_COLUMNS} FROM main.device_authority AS a LEFT JOIN main.devices AS d ON d.id=? WHERE a.singleton=1`;
 const BY_TRANSPORT_SQL = `SELECT ${AUTHORITY_COLUMNS},${DEVICE_COLUMNS} FROM main.device_authority AS a LEFT JOIN main.devices AS d ON d.spki_sha256=? WHERE a.singleton=1`;
+const PAGE_SQL = `SELECT ${AUTHORITY_COLUMNS},${DEVICE_COLUMNS} FROM main.device_authority AS a LEFT JOIN main.devices AS d ON d.user_id=a.owner_user_id AND d.id>? WHERE a.singleton=1 ORDER BY d.id LIMIT ?`;
 
 interface AuthorityColumns {
 	epoch: unknown;
@@ -165,6 +167,7 @@ function device(row: DeviceColumns, state: AuthorityState): DeviceFacts | undefi
 		bootstrapDone: state.bootstrapDone,
 		window,
 		pairedEpoch,
+		pairedAt: row.paired_at,
 		confirmedEpoch: confirmed ? (confirmedEpoch as number) : null,
 		confirmedPreset: preset as ConfirmationPreset | null,
 		keyClass: row.key_class as "keyring" | "dev" | null,
@@ -200,6 +203,22 @@ export function readFacts(
 	const found = row ? device(row, state) : undefined;
 	if (found && (by === "id" ? found.deviceId : found.spkiSha256) !== value) return unavailable();
 	return Object.freeze({ authority: state, facts: found });
+}
+
+/**
+ * The owner's devices in id order, with the authority from the same statement. A first-run claim
+ * made before the hub had an owner belongs to nobody, so no page has it.
+ */
+export function readDevicePage(db: SqlReader, afterId: string | null): DeviceFactsPage {
+	const rows = db.all<DeviceColumns>(PAGE_SQL, [afterId ?? "", DEVICE_PAGE_SIZE + 1]);
+	const state = authority(rows[0]);
+	const devices = rows.flatMap((row) => device(row, state) ?? []);
+	if (devices.some((found) => found.userId !== state.ownerUserId)) return unavailable();
+	return Object.freeze({
+		epoch: state.epoch,
+		devices: Object.freeze(devices.slice(0, DEVICE_PAGE_SIZE)),
+		more: devices.length > DEVICE_PAGE_SIZE,
+	});
 }
 
 export function deviceConflict(

@@ -1,6 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import { types } from "node:util";
 import { INBOX_RESPONSE_BYTES } from "@draftyak/protocol/inbox-api";
+import { listMaxBytes } from "./list-paths.ts";
 import { isMailPath } from "./mail-paths.ts";
 import {
 	isBodylessSchedulingWrite,
@@ -53,7 +54,8 @@ export function isNativeHttpPath(path: string | undefined): path is string {
 			path === "/api/v1/settings" ||
 			path.startsWith("/api/v1/settings?") ||
 			path.startsWith("/api/v1/settings/") ||
-			path.startsWith(SCHEDULING_BASE))
+			path.startsWith(SCHEDULING_BASE) ||
+			listMaxBytes(path) !== undefined)
 	);
 }
 
@@ -150,7 +152,7 @@ export function nativeHttpResponseBytes(
 		? ACCOUNT_BYTES
 		: request.method === "GET" && request.path.startsWith(SCHEDULED_SENDS_PATH)
 			? SCHEDULED_PAGE_MAX_BYTES
-			: SETTINGS_BYTES;
+			: (listMaxBytes(request.path) ?? SETTINGS_BYTES);
 	if (
 		types.isSharedArrayBuffer(buffer) ||
 		resizable?.call(buffer) === true ||
