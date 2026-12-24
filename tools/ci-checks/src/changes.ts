@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { reservedWord } from "../../../reserved-tests.ts";
+import { reservedWord, workspacePackageDirs } from "../../../reserved-tests.ts";
 import { appendSummary, cliArgs, git, revision, runCli, setOutputs } from "./lib.ts";
 import { parseYaml, type Yaml } from "./yaml.ts";
 
@@ -36,8 +36,8 @@ const sharedSpikeFiles = new Set([
 	"vitest.shared.ts",
 	"tools/verify/turbo.ts",
 	// The reserved controls, the input gate and its start check, the pre-install check, the
-	// opted-in proof and the launchers' spawn helpers, which the heavy step of every selected spike
-	// runs through.
+	// opted-in proof and the launchers' spawn helpers, which the heavy steps run through: every
+	// selected spike's, and the reserved heavy job's proof.
 	"reserved-tests.ts",
 	"tools/verify/gate.ts",
 	"tools/verify/lib/gate.ts",
@@ -58,6 +58,7 @@ const sharedSpikeFiles = new Set([
 	"tools/verify/lib/spawn.ts",
 	"tools/verify/lib/tools.ts",
 	"tools/verify/reserved-inventory.json",
+	"tools/verify/unreviewed-folders.json",
 	"tools/ci-checks/src/changes.ts",
 	"tools/ci-checks/src/yaml.ts",
 	".github/workflows/ci.yml",
@@ -72,6 +73,163 @@ const sharedSpikeFiles = new Set([
 const sharedSpikeFolders = ["tools/fetch-node/"];
 const sharedSpikeFile = (file: string): boolean =>
 	sharedSpikeFiles.has(file) || sharedSpikeFolders.some((folder) => file.startsWith(folder));
+
+// The reserved suites must pass (the reserved, reserved-windows and reserved-heavy jobs) on push and
+// dispatch and for a change to a reserved path or to a control they run with: the shared files above
+// but the root package.json, the lockfile and tsconfig.base.json, the reserved step, profile, receipt
+// and inventory check, commit-identity.ts, which that check imports, every vitest.config.ts, the
+// kit's turbo.json and the rest of the kit, and biome.json. The root package.json counts only by its
+// scripts other than a gate profile's verify:m<N> and by its vitest, turbo, Biome and TypeScript pins,
+// read as JSON. A package that a reserved one uses counts too, but for its documents. Any other change
+// runs them as advisory.
+const advisoryShared = new Set(["package.json", "pnpm-lock.yaml", "tsconfig.base.json"]);
+export const reservedControls: readonly string[] = Object.freeze([
+	...[...sharedSpikeFiles].filter((file) => !advisoryShared.has(file)),
+	"tools/verify/steps/reserved.ts",
+	"tools/verify/profiles/reserved.ts",
+	"tools/ci-checks/src/verification-receipt.ts",
+	"tools/ci-checks/src/reserved-inventory.ts",
+	"tools/ci-checks/src/commit-identity.ts",
+	"spikes/kit/turbo.json",
+	"biome.json",
+]);
+const controls = new Set(reservedControls);
+
+export function reservedControl(file: string): boolean {
+	return (
+		controls.has(file) ||
+		path.posix.basename(file) === "vitest.config.ts" ||
+		file.startsWith("spikes/kit/")
+	);
+}
+
+const gateScript = /^verify:m\d+[a-z]?$/;
+const toolPins = ["vitest", "turbo", "@biomejs/biome", "typescript"];
+const dependencyFields = [
+	"dependencies",
+	"devDependencies",
+	"optionalDependencies",
+	"peerDependencies",
+];
+
+// The root package.json's scripts but the gate profiles' and its tool pins, as one comparable
+// string; null for text that isn't a JSON object whose scripts, if any, are one.
+export function reservedManifestFields(text: string | undefined): string | null {
+	let parsed: Yaml | undefined;
+	try {
+		parsed = text === undefined ? undefined : JSON.parse(text);
+	} catch {
+		return null;
+	}
+	const manifest = parsed;
+	if (!object(manifest)) return null;
+	const scripts = manifest.scripts ?? {};
+	if (!object(scripts)) return null;
+	const kept = Object.entries(scripts)
+		.filter(([key]) => !gateScript.test(key))
+		.toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+	const pins = dependencyFields.map((field) => {
+		const group = manifest[field];
+		return object(group) ? toolPins.map((name) => group[name] ?? null) : (group ?? null);
+	});
+	return JSON.stringify({ scripts: kept, pins });
+}
+
+export type ReservedReason =
+	| "event"
+	| "every file"
+	| "reserved path"
+	| "control"
+	| "dependency"
+	| "root manifest";
+
+// The folders of the packages that a reserved package uses, directly or through other packages.
+export function reservedDependencies(packages: readonly WorkspacePackage[]): readonly string[] {
+	const byFolder = new Map(packages.map((pkg) => [pkg.folder, pkg.dependencies]));
+	const used = new Set<string>();
+	const queue = packages.map((pkg) => pkg.folder).filter((folder) => reservedWord.test(folder));
+	for (const folder of queue) {
+		for (const dependency of byFolder.get(folder) ?? []) {
+			if (used.has(dependency)) continue;
+			used.add(dependency);
+			queue.push(dependency);
+		}
+	}
+	return [...used].toSorted();
+}
+
+// Why the reserved suites must pass, or null when they run as advisory. files is null when no diff
+// gave them; manifest reads the root package.json at the two commits that diff compared, packages the
+// workspace's own links.
+export function reservedRequired(input: {
+	readonly event: string;
+	readonly files: readonly string[] | null;
+	readonly manifest: () => readonly [string | undefined, string | undefined];
+	readonly packages: () => readonly WorkspacePackage[];
+}): ReservedReason | null {
+	if (input.event !== "pull_request") return "event";
+	if (input.files === null) return "every file";
+	if (input.files.some((file) => reservedWord.test(file))) return "reserved path";
+	if (input.files.some(reservedControl)) return "control";
+	const code = input.files.filter((file) => !isDocs(file));
+	if (
+		reservedDependencies(input.packages()).some((dir) => code.some((f) => f.startsWith(`${dir}/`)))
+	)
+		return "dependency";
+	if (input.files.includes("package.json")) {
+		const [base, head] = input.manifest().map(reservedManifestFields);
+		if (base === null || head === null || base !== head) return "root manifest";
+	}
+	return null;
+}
+
+const reasons: Readonly<Record<ReservedReason, string>> = {
+	event: "outside pull requests",
+	"every file": "with every file selected",
+	"reserved path": "for a reserved path",
+	control: "for a reserved control",
+	dependency: "for a package that a reserved one uses",
+	"root manifest": "for the root package.json's scripts or tool pins",
+};
+
+export const RESERVED_INVENTORY = "tools/verify/reserved-inventory.json";
+
+export interface ReservedHeavyShard {
+	readonly id: string;
+	readonly package: string;
+}
+
+// The reserved-heavy job's matrix: one shard per workspace package holding a heavy row of the
+// reserved inventory, with a neutral id, or one shard without a package when none does. A row's
+// package is the nearest of `packages`, the package folders pnpm-workspace.yaml lists, as the proof
+// reads it.
+export function reservedHeavyMatrix(
+	inventory: string,
+	packages: readonly string[],
+): { readonly include: readonly ReservedHeavyShard[] } {
+	let value: Yaml | undefined;
+	try {
+		value = JSON.parse(inventory);
+	} catch {
+		// JSON.parse's message quotes the text, which names reserved files.
+		throw new Error("the reserved inventory isn't valid JSON");
+	}
+	const rows = object(value) ? value.files : undefined;
+	if (!Array.isArray(rows)) throw new Error('the reserved inventory has no "files" list');
+	const holding = new Set<string>();
+	for (const row of rows) {
+		if (!object(row) || row.tier !== "heavy") continue;
+		const file = String(row.file);
+		const [nearest] = packages
+			.filter((dir) => file.startsWith(`${dir}/`))
+			.toSorted((a, b) => b.length - a.length);
+		if (nearest !== undefined) holding.add(nearest);
+	}
+	const include = [...holding]
+		.toSorted()
+		.map((dir, index) => ({ id: `package-${String(index + 1).padStart(3, "0")}`, package: dir }));
+	return { include: include.length > 0 ? include : [{ id: "none", package: "" }] };
+}
 
 // Resolved workspace edges only; external dependencies are irrelevant to the reverse graph.
 export interface WorkspacePackage {
@@ -206,14 +364,16 @@ function tracked(root: string): string[] {
 	return git(["ls-files", "-z"], root).split("\0").filter(Boolean);
 }
 
+const lockedPackages = (root: string): readonly WorkspacePackage[] =>
+	workspacePackages(readFileSync(path.join(root, "pnpm-lock.yaml"), "utf8"));
+
 // Rust kept tests and clippy run in their spike's test:heavy, so a Rust workspace selects its spike
 // and a spike selects its workspaces (for the toolchain and cache steps).
 export function classify(
 	files: readonly string[],
 	root: string,
 	allFiles: () => readonly string[] = () => tracked(root),
-	packageMetadata: () => readonly WorkspacePackage[] = () =>
-		workspacePackages(readFileSync(path.join(root, "pnpm-lock.yaml"), "utf8")),
+	packageMetadata: () => readonly WorkspacePackage[] = () => lockedPackages(root),
 	origin: SelectionOrigin = "diff",
 ): Areas {
 	if (origin !== "diff" && origin !== "tracked-fallback")
@@ -353,16 +513,41 @@ export function changedFiles(
 	}
 }
 
+// The root package.json's text at a commit; undefined where git shows none.
+function rootManifest(root: string, commit: string): string | undefined {
+	try {
+		return git(["show", `${commit}:package.json`], root);
+	} catch {
+		return undefined;
+	}
+}
+
 function main(argv: readonly string[]): number {
 	const args = cliArgs(argv, ["base", "head"]);
 	const root = git(["rev-parse", "--show-toplevel"]).trim();
 	const base = args.base ?? process.env.BASE_SHA ?? "";
 	const head = revision(args.head ?? (process.env.HEAD_SHA || "HEAD"), "head");
-	const { files, scope, origin } = changedFiles(root, base, head, process.env.GITHUB_EVENT_NAME);
+	const event = process.env.GITHUB_EVENT_NAME;
+	const { files, scope, origin } = changedFiles(root, base, head, event);
 	const areas = classify(files, root, undefined, undefined, origin);
 	const names = areaNames(areas);
 	console.log(`changes: ${scope}: ${files.length} files: ${names.join(", ") || "no areas"}`);
 	console.log(`changes: ${postponedHeavyDisposition}`);
+	const reason = reservedRequired({
+		event: event ?? "",
+		files: origin === "diff" ? files : null,
+		manifest: () => [rootManifest(root, "HEAD^1"), rootManifest(root, "HEAD")],
+		packages: () => lockedPackages(root),
+	});
+	const reserved =
+		reason === null
+			? "advisory: no reserved path, reserved control, package a reserved one uses, root script or tool pin changed"
+			: `required ${reasons[reason]}`;
+	console.log(`changes: the reserved suites are ${reserved}`);
+	const reservedHeavy = reservedHeavyMatrix(
+		readFileSync(path.join(root, RESERVED_INVENTORY), "utf8"),
+		workspacePackageDirs(root),
+	);
 	const untested = untestedRust(areas);
 	if (untested.length > 0) {
 		console.log(`changes: no spike package's test:heavy runs ${untested.join(", ")}`);
@@ -375,9 +560,11 @@ function main(argv: readonly string[]): number {
 		workflows: String(areas.workflows),
 		rust: areas.rust.join("\n"),
 		spikes: areas.spikes.join("\n"),
+		"reserved-required": String(reason !== null),
+		"reserved-heavy-matrix": JSON.stringify(reservedHeavy),
 	});
 	appendSummary(
-		`### Changed areas\n\n${names.map((name) => `- ${name}`).join("\n") || "none"}\n\n${postponedHeavyDisposition}`,
+		`### Changed areas\n\n${names.map((name) => `- ${name}`).join("\n") || "none"}\n\n${postponedHeavyDisposition}\n\nThe reserved suites are ${reserved}.`,
 	);
 	return 0;
 }

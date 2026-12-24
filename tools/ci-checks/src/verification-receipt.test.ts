@@ -5,11 +5,12 @@ import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { sourceCopies } from "../test/source-copies.ts";
 import { tempRepo } from "../test/temp-repo.ts";
-import { areaNames, classify } from "./changes.ts";
+import { areaNames, classify, reservedRequired } from "./changes.ts";
 import { UsageError } from "./lib.ts";
 import {
 	buildReceipt,
 	jobNames,
+	RESERVED_ADVISORY,
 	type ReceiptInput,
 	renderSummary,
 	type Source,
@@ -29,6 +30,7 @@ const baseRequiredJobNames = [
 	"windows",
 	"reserved",
 	"reserved-windows",
+	"reserved-heavy",
 ] as const;
 interface TestJob {
 	result: string;
@@ -61,6 +63,7 @@ const needs = (docsOnly = false): Needs => ({
 			"ordinary-heavy": "",
 			"spike-matrix": JSON.stringify({ include: [{ id: "spike-empty", spike: "" }] }),
 			"spike-count": "0",
+			"reserved-required": "true",
 		},
 	},
 	cheap: job(),
@@ -71,6 +74,7 @@ const needs = (docsOnly = false): Needs => ({
 	macos: { result: "skipped", outputs: {} },
 	reserved: job(),
 	"reserved-windows": job("win32"),
+	"reserved-heavy": job(),
 });
 const input = (extra: Partial<ReceiptInput> = {}, jobs = needs()): ReceiptInput => ({
 	repository: "example/project",
@@ -128,6 +132,7 @@ describe("CI verification receipts", () => {
 			templateSmoke: false,
 			nativeTransport: false,
 			ordinaryHeavy: [],
+			reservedRequired: true,
 		});
 		expect(Object.keys(receipt).sort()).toEqual(
 			[
@@ -139,6 +144,7 @@ describe("CI verification receipts", () => {
 				"jobResults",
 				"passed",
 				"problems",
+				"advisories",
 			].sort(),
 		);
 		expect(receipt.run).toEqual({
@@ -158,6 +164,7 @@ describe("CI verification receipts", () => {
 			"macos",
 			"reserved",
 			"reserved-windows",
+			"reserved-heavy",
 		]);
 		expect(baseRequiredJobNames.every((name) => receipt.jobResults[name].required)).toBe(true);
 		for (const name of ["spikes", "heavy"] as const) {
@@ -174,14 +181,14 @@ describe("CI verification receipts", () => {
 			label: "draft PR",
 			extra: { draft: true },
 			docs: false,
-			skipped: ["full", "windows", "reserved-windows"],
+			skipped: ["full", "windows", "reserved-windows", "reserved-heavy"],
 			coverage: "draft",
 		},
 		{
 			label: "docs PR",
 			extra: {},
 			docs: true,
-			skipped: ["full", "windows", "reserved", "reserved-windows"],
+			skipped: ["full", "windows", "reserved", "reserved-windows", "reserved-heavy"],
 			coverage: "docs",
 		},
 		{
@@ -195,7 +202,7 @@ describe("CI verification receipts", () => {
 			label: "docs main push",
 			extra: { event: "push", ref: "refs/heads/main" },
 			docs: true,
-			skipped: ["full", "windows", "reserved", "reserved-windows"],
+			skipped: ["full", "windows", "reserved", "reserved-windows", "reserved-heavy"],
 			coverage: "docs",
 		},
 		{
@@ -231,6 +238,121 @@ describe("CI verification receipts", () => {
 			if (omitted) expect(receipt.jobResults[name].source).toBeNull();
 		}
 	});
+
+	const reservedNames = ["reserved", "reserved-windows", "reserved-heavy"] as const;
+	const outside = (more: Partial<ReceiptInput> = {}, change = (_: Needs): void => {}) => {
+		const jobs = needs();
+		jobs.changes.outputs["reserved-required"] = "false";
+		change(jobs);
+		return buildReceipt(input(more, jobs));
+	};
+
+	it("requires the reserved jobs only for a change that reaches a reserved path or control", () => {
+		const receipt = outside();
+		expect(receipt.passed).toBe(true);
+		expect(receipt.selection?.reservedRequired).toBe(false);
+		for (const name of reservedNames) {
+			expect([name, receipt.jobResults[name].required]).toEqual([name, false]);
+		}
+		expect(receipt.jobResults.full.required).toBe(true);
+		expect(renderSummary(receipt)).toContain("| Reserved suites required | no |");
+		expect(renderSummary(buildReceipt(input()))).toContain("| Reserved suites required | yes |");
+	});
+
+	it.each(reservedNames)(
+		"records a failed or cancelled %s outside reserved paths and controls as one advisory line",
+		(name) => {
+			for (const result of ["failure", "cancelled"]) {
+				const receipt = outside({}, (jobs) => {
+					jobs[name] = { result, outputs: {} };
+				});
+				expect([result, receipt.passed, receipt.problems]).toEqual([result, true, []]);
+				expect(receipt.advisories).toEqual([RESERVED_ADVISORY]);
+				expect(renderSummary(receipt).split("\n")).toContain(RESERVED_ADVISORY);
+			}
+			const skipped = outside({}, (jobs) => skip(jobs, name));
+			expect([skipped.passed, skipped.problems, skipped.advisories]).toEqual([true, [], []]);
+		},
+	);
+
+	it("records the advisory line once, and keeps every other problem", () => {
+		const receipt = outside({}, (jobs) => {
+			for (const name of reservedNames) jobs[name] = { result: "failure", outputs: {} };
+			jobs.cheap = { result: "failure", outputs: {} };
+			changeSource(jobs, "reserved", { checkoutSha: headSha });
+		});
+		expect(receipt.advisories).toEqual([RESERVED_ADVISORY]);
+		expect(receipt.passed).toBe(false);
+		expect(receipt.problems).toEqual([
+			"cheap: failure",
+			"reserved: checkout differs from tested SHA",
+		]);
+		expect(buildReceipt(input()).advisories).toEqual([]);
+	});
+
+	it("passes a lockfile-only change whose reserved suites failed, and fails a reserved path's", () => {
+		const word = ["si", "wc"].join("");
+		const failedFor = (files: readonly string[]) => {
+			const jobs = needs();
+			const reason = reservedRequired({
+				event: "pull_request",
+				files,
+				manifest: () => [undefined, undefined],
+				packages: () => [],
+			});
+			jobs.changes.outputs["reserved-required"] = String(reason !== null);
+			for (const name of reservedNames) jobs[name] = { result: "failure", outputs: {} };
+			return buildReceipt(input({}, jobs));
+		};
+		const lockfile = failedFor(["pnpm-lock.yaml"]);
+		expect([lockfile.passed, lockfile.problems, lockfile.advisories]).toEqual([
+			true,
+			[],
+			[RESERVED_ADVISORY],
+		]);
+		const reserved = failedFor([`apps/hub-${word}/src/a.ts`]);
+		expect([reserved.passed, reserved.problems, reserved.advisories]).toEqual([
+			false,
+			["reserved: failure", "reserved-windows: failure", "reserved-heavy: failure"],
+			[],
+		]);
+	});
+
+	it("pins the advisory line", () => {
+		expect(RESERVED_ADVISORY).toBe(
+			"reserved suites failed on a change outside reserved paths and controls; this doesn't block the PR; send the run id to the reserved files' maintainer",
+		);
+	});
+
+	it.each([
+		{ label: "main push", extra: { event: "push", ref: "refs/heads/main" } },
+		{
+			label: "dispatch",
+			extra: { event: "workflow_dispatch", ref: "refs/heads/m1", baseSha: null },
+		},
+	] as const)(
+		"requires the reserved jobs on a $label whatever the changes job says",
+		({ extra }) => {
+			const receipt = outside(extra, (jobs) => {
+				jobs.reserved = { result: "failure", outputs: {} };
+				skip(jobs, "reserved-windows");
+			});
+			expect(receipt.jobResults.reserved.required).toBe(true);
+			expect(receipt.jobResults["reserved-heavy"].required).toBe(true);
+			expect(receipt.problems).toContain("reserved: failure");
+			expect(receipt.advisories).toEqual([]);
+		},
+	);
+
+	it.each([undefined, "", "yes", "TRUE"])(
+		"refuses a successful changes job whose reserved-required output is %j",
+		(value) => {
+			const jobs = needs();
+			if (value === undefined) delete jobs.changes.outputs["reserved-required"];
+			else jobs.changes.outputs["reserved-required"] = value;
+			expect(() => buildReceipt(input({}, jobs))).toThrow("invalid reserved-required output");
+		},
+	);
 
 	it.each(baseRequiredJobNames)(
 		"fails when required %s is skipped, failed or cancelled",
@@ -878,8 +1000,13 @@ describe("verification receipts without each part of the required-job rule", () 
 	});
 
 	it.each([
-		["reserved", "reserved: !docsOnly,", "reserved: false,"],
-		["reserved-windows", '"reserved-windows": windows,', '"reserved-windows": false,'],
+		["reserved", "reserved: !docsOnly && reservedRequired,", "reserved: false,"],
+		[
+			"reserved-windows",
+			'"reserved-windows": windows && reservedRequired,',
+			'"reserved-windows": false,',
+		],
+		["reserved-heavy", '"reserved-heavy": full && reservedRequired,', '"reserved-heavy": false,'],
 	] as const)(
 		"passes a ready PR's receipt with %s skipped once that job is no longer required",
 		async (name, from, to) => {
@@ -914,6 +1041,7 @@ describe("verification receipt selection metadata", () => {
 				templateSmoke: false,
 				nativeTransport: false,
 				ordinaryHeavy: [],
+				reservedRequired: true,
 			});
 		},
 	);
@@ -952,7 +1080,12 @@ describe("verification receipt selection metadata", () => {
 			"template-smoke": "true",
 		});
 		expect(receipt.passed).toBe(true);
-		const expected = { ...selection, nativeTransport: false, ordinaryHeavy: selection.heavy };
+		const expected = {
+			...selection,
+			nativeTransport: false,
+			ordinaryHeavy: selection.heavy,
+			reservedRequired: true,
+		};
 		expect(receipt.selection).toEqual(expected);
 		expect(JSON.parse(JSON.stringify(receipt)).selection).toEqual(expected);
 		const summary = renderSummary(receipt);
@@ -1107,6 +1240,7 @@ describe("verification receipt selection metadata", () => {
 			templateSmoke: false,
 			nativeTransport: false,
 			ordinaryHeavy: ["./packages/protocol", "...{./plugins/calendar}"],
+			reservedRequired: true,
 		});
 	});
 
@@ -1155,6 +1289,7 @@ describe("verification receipt selection metadata", () => {
 			templateSmoke: false,
 			nativeTransport: false,
 			ordinaryHeavy: ["./apps/hub", "...{./apps/android-host}", "./tools/ci-checks"],
+			reservedRequired: true,
 		});
 	});
 
@@ -1201,6 +1336,7 @@ describe("verification receipt selection metadata", () => {
 				templateSmoke,
 				nativeTransport: false,
 				ordinaryHeavy: heavy,
+				reservedRequired: true,
 			});
 			expect(receipt.selection?.areas).toContain("rust:apps/android-host/native");
 		} finally {
@@ -1325,6 +1461,45 @@ describe("verification receipt CLI", () => {
 		}
 	});
 
+	it("passes a failed reserved job outside reserved changes and prints the advisory line once", () => {
+		const repo = tempRepo();
+		try {
+			repo.write(".node-version", `${nodeVersion}\n`);
+			const jobs = needs();
+			jobs.changes.outputs["reserved-required"] = "false";
+			jobs.reserved = { result: "failure", outputs: {} };
+			jobs["reserved-heavy"] = { result: "cancelled", outputs: {} };
+			const summary = path.join(repo.dir, "summary.md");
+			const result = invoke(repo.dir, ["report"], {
+				GITHUB_REPOSITORY: "example/project",
+				GITHUB_EVENT_NAME: "pull_request",
+				GITHUB_REF: "refs/pull/42/merge",
+				GITHUB_SHA: mergeSha,
+				CI_HEAD_SHA: headSha,
+				CI_BASE_SHA: baseSha,
+				CI_PR_DRAFT: "false",
+				GITHUB_RUN_ID: "123",
+				GITHUB_RUN_ATTEMPT: "2",
+				CI_NEEDS: JSON.stringify(jobs),
+				RUNNER_TEMP: repo.dir,
+				GITHUB_STEP_SUMMARY: summary,
+			});
+			expect(result.status, result.stderr).toBe(0);
+			const printed = result.stdout.split(/\r?\n/);
+			expect(printed.filter((line) => line === RESERVED_ADVISORY)).toHaveLength(1);
+			expect(printed[0]).toMatch(/^CI verification: passed /);
+			const receipt = JSON.parse(readFileSync(path.join(repo.dir, "ci-verification.json"), "utf8"));
+			expect([receipt.passed, receipt.problems, receipt.advisories]).toEqual([
+				true,
+				[],
+				[RESERVED_ADVISORY],
+			]);
+			expect(readFileSync(summary, "utf8").split("\n")).toContain(RESERVED_ADVISORY);
+		} finally {
+			repo.remove();
+		}
+	});
+
 	it("captures real committed metadata, writes an aggregate receipt and preserves a failure", () => {
 		const repo = tempRepo();
 		try {
@@ -1384,6 +1559,7 @@ describe("verification receipt CLI", () => {
 				templateSmoke: false,
 				nativeTransport: false,
 				ordinaryHeavy: [],
+				reservedRequired: true,
 			});
 			expect(readFileSync(summary, "utf8")).toContain("CI verification: passed");
 

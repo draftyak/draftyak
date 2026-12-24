@@ -71,6 +71,7 @@ describe("selected Hub store process-crash coverage", () => {
 			"macos",
 			"reserved",
 			"reserved-windows",
+			"reserved-heavy",
 			"required",
 		]);
 		expect(definition("required").needs).toEqual([
@@ -83,6 +84,7 @@ describe("selected Hub store process-crash coverage", () => {
 			"macos",
 			"reserved",
 			"reserved-windows",
+			"reserved-heavy",
 		]);
 		expect(definition("required").if).toBe("always()");
 		expect(definition("windows")["runs-on"]).toBe("windows-2025");
