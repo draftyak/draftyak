@@ -4,6 +4,7 @@ import path from "node:path";
 import { types } from "node:util";
 import { readBoundedRegularFile } from "@draftyak/bounded-files";
 import { flushDirectory } from "../store/durable-file.ts";
+import { captureRecoveryCapsule } from "./backup-capsule.ts";
 import { RECOVERY_FILE, RECOVERY_FILE_SIZE } from "./recovery-code.ts";
 
 /** A fixed DATA-file refusal, carrying no path, capsule or underlying cause. */
@@ -123,6 +124,31 @@ export function readRecoveryCapsuleFile(folder: unknown): Buffer {
 		directory(name, initial);
 		if (!same(before, after)) throw new RecoveryCapsuleFileError();
 		return bytes;
+	} catch {
+		throw new RecoveryCapsuleFileError();
+	}
+}
+
+/** Removes the file a crash left before its capsule was written; a whole capsule always stays. */
+export function removeUnfinishedRecoveryCapsule(folder: unknown): void {
+	try {
+		const name = folderName(folder),
+			initial = directory(name),
+			filename = path.join(name, RECOVERY_FILE);
+		const before = lstatSync(filename, { bigint: true, throwIfNoEntry: false });
+		if (before === undefined) return;
+		regular(before);
+		const bytes = readBoundedRegularFile(filename, { maximum: RECOVERY_FILE_SIZE });
+		try {
+			captureRecoveryCapsule(bytes).fill(0);
+			return;
+		} catch {
+			/* Not a capsule. */
+		}
+		directory(name, initial);
+		if (!same(before, lstatSync(filename, { bigint: true }))) throw new RecoveryCapsuleFileError();
+		unlinkSync(filename);
+		flushDirectory(name);
 	} catch {
 		throw new RecoveryCapsuleFileError();
 	}

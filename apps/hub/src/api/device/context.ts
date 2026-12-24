@@ -56,6 +56,9 @@ import {
 	type NativeProposalProviderSet,
 } from "../../outbox/proposal-providers.ts";
 import type { SchedulerStatus } from "../../outbox/scheduler-loop.ts";
+import { RECOVERY_CAPSULE_V1 } from "../../recovery/backup-capsule.ts";
+import { enrollFirstRecoveryCode } from "../../recovery/first-enrollment.ts";
+import { RecoveryError } from "../../recovery/recovery-code.ts";
 import type { NativeHttpOperation, NativeHttpResponse } from "../native-http.ts";
 import { createNativeApiRouter, type NativeApiRouter } from "../router.ts";
 import { dispatchAdminDeviceRequest, isAdminDeviceRequest } from "./admin-routes.ts";
@@ -109,6 +112,8 @@ export interface NativeDeviceMountedRegistration {
 }
 
 export interface NativeDeviceApiContext extends NativeDeviceContext {
+	/** Whether the hub has an owner and opened without taking the recovery code of this start. */
+	readonly recoveryCodeIgnored: boolean;
 	/** Reports the live listener's selected bindings. Peer access uses requirePeerRoute. */
 	mountedRegistration(): NativeDeviceMountedRegistration;
 	/**
@@ -125,6 +130,7 @@ export type NativeDeviceContextErrorCode =
 	| "CONTEXT_UNAVAILABLE"
 	| "OPEN_REFUSED"
 	| "OPEN_INCOMPLETE"
+	| "RECOVERY_CODE_REFUSED"
 	| "CLOSE_INCOMPLETE";
 
 /** Fixed errors carry no service, socket, path or underlying diagnostic. */
@@ -169,6 +175,7 @@ interface Owner {
 interface NativeApiStartup {
 	readonly masterKey: MasterKey | undefined;
 	readonly secret: Uint8Array | undefined;
+	readonly recoveryCode: Uint8Array | undefined;
 	readonly config: NativeDeviceApiConfig;
 }
 
@@ -177,6 +184,7 @@ const NOT_STARTED: SchedulerStatus = Object.freeze({
 	schedulingAvailable: false,
 	lastTickWall: null,
 });
+const BOOTSTRAP_SECRET_BYTES = 16;
 const failedOpens = new WeakMap<object, Owner>();
 const closeListener = NativeDeviceTls.prototype.close;
 const closeSidecar = DevicePairingAuthority.prototype.close;
@@ -299,13 +307,19 @@ function startupConfig(value: NativeDeviceApiConfig): NativeDeviceApiConfig {
 }
 
 /** Takes the valid original view before any configuration or asynchronous startup can fail. */
-function takeBootstrapSecret(value: Uint8Array | undefined): Uint8Array | undefined {
+function takeSecret(value: Uint8Array | undefined, length: number): Uint8Array | undefined {
 	if (value === undefined) return undefined;
-	if (types.isProxy(value) || !types.isUint8Array(value) || secretByteLength?.call(value) !== 16)
+	if (types.isProxy(value) || !types.isUint8Array(value))
 		throw new NativeDeviceContextError("CONTEXT_OPTIONS");
+	const given = secretByteLength?.call(value);
+	if (given !== length) {
+		// A detached view reads as empty, holds nothing and can't be filled.
+		if (given) fillSecret.call(value, 0);
+		throw new NativeDeviceContextError("CONTEXT_OPTIONS");
+	}
 	let copy: Uint8Array | undefined;
 	try {
-		copy = new Uint8Array(16);
+		copy = new Uint8Array(length);
 		setSecret.call(copy, value);
 		return copy;
 	} catch {
@@ -506,6 +520,7 @@ async function openContext(
 		sessionClosed: false,
 		pending: new Set(),
 	};
+	let recoveryCodeIgnored = false;
 	try {
 		const session = await openHubSession(options);
 		owner.session = session;
@@ -514,6 +529,10 @@ async function openContext(
 		if (startup) {
 			try {
 				if (!startup.masterKey) throw new NativeDeviceContextError("CONTEXT_OPTIONS");
+				if (startup.recoveryCode) {
+					recoveryCodeIgnored = !(await enrollFirstRecoveryCode(session, startup.recoveryCode));
+					fillSecret.call(startup.recoveryCode, 0);
+				}
 				owner.gate = createDeviceRouteGate(session);
 				const events = createNativeEventWebSocket(session);
 				owner.events = events;
@@ -597,6 +616,7 @@ async function openContext(
 			},
 			close: () => closeOwner(owner),
 			...(api && {
+				recoveryCodeIgnored,
 				mountedRegistration(): NativeDeviceMountedRegistration {
 					admitted(owner);
 					return api.registration;
@@ -675,7 +695,9 @@ async function openContext(
 			failedOpens.set(retained, owner);
 			throw retained;
 		}
-		throw new NativeDeviceContextError("OPEN_REFUSED");
+		throw new NativeDeviceContextError(
+			error instanceof RecoveryError ? "RECOVERY_CODE_REFUSED" : "OPEN_REFUSED",
+		);
 	}
 }
 
@@ -689,22 +711,36 @@ export function openNativeDeviceContext(
 	return openContext(options, onPeer);
 }
 
-/** Mounts the bounded native HTTP routes on the original listener's real TLS connections. */
+/**
+ * Mounts the bounded native HTTP routes on the original listener's real TLS connections.
+ * `recoveryCode` is the first start's code, taken and erased like the secret: the hub binds it
+ * before it listens, or doesn't open. Once it has an owner it opens with any code and binds none.
+ */
 export async function openNativeDeviceApi(
 	options: HubSessionOptions,
 	config: NativeDeviceApiConfig,
 	bootstrapSecret?: Uint8Array,
+	recoveryCode?: Uint8Array,
 ): Promise<NativeDeviceApiContext> {
-	const secret = takeBootstrapSecret(bootstrapSecret);
+	let secret: Uint8Array | undefined;
+	let code: Uint8Array | undefined;
 	try {
+		// The bytes of both originals are erased, also of one that is refused.
+		try {
+			secret = takeSecret(bootstrapSecret, BOOTSTRAP_SECRET_BYTES);
+		} finally {
+			code = takeSecret(recoveryCode, RECOVERY_CAPSULE_V1.codeBytes);
+		}
 		const captured = startupConfig(config);
 		const startup = {
 			masterKey: startupMasterKey(options),
 			secret,
+			recoveryCode: code,
 			config: captured,
 		};
 		return await openContext(options, undefined, startup);
 	} finally {
 		if (secret) fillSecret.call(secret, 0);
+		if (code) fillSecret.call(code, 0);
 	}
 }
