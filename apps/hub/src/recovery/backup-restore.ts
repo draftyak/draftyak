@@ -20,7 +20,7 @@ import { fields } from "../jobs/values.ts";
 import { systemClock } from "../kernel/clock.ts";
 import { admitDataFolder, type DataFolder } from "../kernel/data-directory.ts";
 import { MasterKey } from "../kernel/master-key.ts";
-import { HUB_NAMESPACES } from "../kernel/namespaces.ts";
+import { HUB_NAMESPACES, migrateHubSchemas } from "../kernel/namespaces.ts";
 import {
 	expireNativeOutboxPendingForRestoreInTransaction,
 	NativeOutboxProposals,
@@ -463,45 +463,46 @@ function closeOwnedStore(owner: RestoreOwner): boolean {
 		return false;
 	}
 }
-function validateStore(owner: RestoreOwner, header: BackupArtifactHeader): void {
+/** Checks the image. True means that it comes from before an update that added migrations. */
+function validateStore(owner: RestoreOwner, header: BackupArtifactHeader): boolean {
 	const store = owner.store;
 	const key = owner.key;
 	if (!store || !key || owner.storeUncertain) refuse();
 	let auditKey: Buffer | undefined;
 	let audit: AuditChain | undefined;
 	let enrolled: Buffer | undefined;
+	let older = false;
 	try {
 		auditKey = deriveMasterKey.call(key, "audit");
 		audit = new AuditChain(auditKey);
 		auditKey.fill(0);
 		const chain = audit;
 		readStore.call(store, (db: SqlReader) => {
-			// StoreSchema has already checked canonical SQL and index/table integrity. Require
-			// every current native migration, rather than accepting an older recognized prefix.
-			const tables = Object.keys(HUB_NAMESPACES)
-				.flatMap((namespace) => {
-					const names = migrationTables(namespace);
-					return [names.table, names.lock];
-				})
-				.toSorted();
-			const present = db.all<{ name: string }>(
-				"SELECT name FROM main.sqlite_schema WHERE type='table' AND name GLOB '_migrations_*' ORDER BY name",
+			// StoreSchema has already checked canonical SQL and index/table integrity. A hub that
+			// makes backups has run all migrations of its version, so a namespace is either missing
+			// or holds an exact beginning of today's list with at least one file.
+			const present = new Set(
+				db
+					.all<{ name: string }>(
+						"SELECT name FROM main.sqlite_schema WHERE type='table' AND name GLOB '_migrations_*'",
+					)
+					.map((row) => row.name),
 			);
-			if (
-				present.length !== tables.length ||
-				present.some((row, index) => row.name !== tables[index])
-			)
-				refuse();
 			for (const [namespace, directory] of Object.entries(HUB_NAMESPACES)) {
 				const plan = captureMigrationPlan(directory);
-				const table = migrationTables(namespace).table;
+				const { table, lock } = migrationTables(namespace);
+				const recorded = present.delete(table);
+				if (present.delete(lock) !== recorded) refuse();
+				if (!recorded) {
+					older = true;
+					continue;
+				}
 				const applied = db.all<{ name: string }>(`SELECT name FROM main."${table}" ORDER BY name`);
-				if (
-					applied.length !== plan.length ||
-					applied.some((row, index) => row.name !== plan[index]?.name)
-				)
+				if (applied.length === 0 || applied.some((row, index) => row.name !== plan[index]?.name))
 					refuse();
+				if (applied.length < plan.length) older = true;
 			}
+			if (present.size !== 0) refuse();
 			verifyAudit.call(chain, db);
 			const recovery = db.get<{ binding: unknown }>(
 				"SELECT binding FROM main.native_backup_recovery WHERE singleton=1",
@@ -513,6 +514,7 @@ function validateStore(owner: RestoreOwner, header: BackupArtifactHeader): void 
 			)
 				refuse();
 		});
+		return older;
 	} finally {
 		enrolled?.fill(0);
 		auditKey?.fill(0);
@@ -1067,7 +1069,15 @@ async function prepareCaptured(input: CapturedPreparation): Promise<NativeBackup
 		});
 		owner.storeUncertain = false;
 		await assertImage(owner);
-		validateStore(owner, header);
+		if (validateStore(owner, header)) {
+			// Update this private copy as a start of the hub would, and check all of it again.
+			// The backup file stays as it is.
+			await migrateHubSchemas(owner.store);
+			if (validateStore(owner, header)) refuse();
+			checkpointStore.call(owner.store);
+			await assertImage(owner);
+			await imageHandle.sync();
+		}
 		await assertImage(owner);
 		const readyImage = await capturePreparedImage(owner);
 		const token = Object.freeze({}) as NativeBackupPreparation;

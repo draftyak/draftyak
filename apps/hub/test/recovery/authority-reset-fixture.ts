@@ -32,6 +32,17 @@ export const NEW_PIN = "27182818";
 export const FULL_EMAIL_ACCOUNT = "00000000000000000000000010";
 export const FULL_CHAT_ACCOUNT = "00000000000000000000000011";
 export const READ_ONLY_ACCOUNT = "00000000000000000000000012";
+export const EARLIER_PLUGIN: Readonly<{
+	id: string;
+	plugin_id: string;
+	owner_user_id: string;
+	epoch: number;
+}> = Object.freeze({
+	id: "00000000000000000000000020",
+	plugin_id: "dytest-earlier",
+	owner_user_id: OWNER,
+	epoch: 1,
+});
 export const EXPIRED_PENDING_PROPOSAL = "00000000000000000000000040";
 export const FRESH_PENDING_PROPOSAL = "00000000000000000000000041";
 export const APPROVED_PROPOSAL = "00000000000000000000000042";
@@ -62,9 +73,13 @@ const digest = (bytes: Uint8Array): string => createHash("sha256").update(bytes)
 export interface AuthorityArchiveOptions {
 	readonly inFlightProposals?: boolean;
 	readonly invalidLiveApprovalMac?: boolean;
+	/** Makes the backup with the shorter list of migrations that an earlier version had. */
+	readonly beforeUpdate?: boolean;
 }
 
 export interface AuthorityImageState {
+	migrations: readonly string[];
+	pluginIdentities: readonly Record<string, unknown>[];
 	epoch: number;
 	bootstrap: number;
 	owner: string;
@@ -172,6 +187,29 @@ function seedRows(tx: SqlTransaction, binding: Buffer): void {
 		);
 	}
 	tx.run("INSERT INTO main.native_backup_recovery(singleton,binding) VALUES(1,?)", [binding]);
+}
+
+/** One namespace less than today, and one file less in another. */
+async function earlierMigrations(root: string): Promise<Readonly<Record<string, string>>> {
+	const folder = path.join(root, "earlier-registry");
+	const first = "0001_registry.sql";
+	await fs.mkdir(folder);
+	await fs.copyFile(path.join(HUB_NAMESPACES.pluginregistry, first), path.join(folder, first));
+	const namespaces = Object.entries(HUB_NAMESPACES).filter(([name]) => name !== "ownersettings");
+	return { ...Object.fromEntries(namespaces), pluginregistry: folder };
+}
+/** The registry's second migration copies this row into a table of its own. */
+function seedEarlierPlugin(tx: SqlTransaction): void {
+	const { id, plugin_id, owner_user_id, epoch } = EARLIER_PLUGIN;
+	const version = "00000000000000000000000021";
+	tx.run(
+		"INSERT INTO main.plugin_versions(id,plugin_id,version,descriptor,created_at) VALUES(?,?,'1.0.0','{}',?)",
+		[version, plugin_id, AT],
+	);
+	tx.run(
+		"INSERT INTO main.plugin_generations(id,plugin_id,version_id,owner_user_id,epoch,generation,state) VALUES(?,?,?,?,?,1,'disabled')",
+		[id, plugin_id, version, owner_user_id, epoch],
+	);
 }
 
 /** Genuine account producer with synthetic metadata only; no credential or send permission. */
@@ -513,7 +551,20 @@ function snapshot(store: HubStore): AuthorityImageState {
 			"SELECT audit_seq FROM main.audit_meta WHERE singleton=1",
 		);
 		if (!authority || !pin || !identity || !audit) throw new Error("Fixture state unavailable");
+		const tables = db
+			.all<{ name: string }>("SELECT name FROM main.sqlite_schema WHERE type='table' ORDER BY name")
+			.map(({ name }) => name);
 		return {
+			migrations: tables
+				.filter((table) => /^_migrations_[a-z0-9]+$/.test(table))
+				.flatMap((table) =>
+					db
+						.all<{ name: string }>(`SELECT name FROM main."${table}" ORDER BY name`)
+						.map(({ name }) => `${table.slice("_migrations_".length)}/${name}`),
+				),
+			pluginIdentities: tables.includes("plugin_registry_identities")
+				? db.all<Record<string, unknown>>("SELECT * FROM main.plugin_registry_identities")
+				: [],
 			epoch: authority.epoch,
 			bootstrap: authority.bootstrap_done,
 			owner: authority.owner_user_id,
@@ -641,18 +692,21 @@ export class AuthorityResetFixture {
 			throw new Error("Invalid approval archive DATA requires stored approvals");
 		await fs.mkdir(this.destination, { mode: 0o700 });
 		const filename = path.join(this.root, "source.db");
+		const migrations = archive.beforeUpdate ? await earlierMigrations(this.root) : HUB_NAMESPACES;
 		this.#sourceUncertain = true;
 		const store = new HubStore({
 			filename,
 			create: true,
 			nativeBinding: this.nativeBinding,
 			masterKey: this.#key,
-			migrations: HUB_NAMESPACES,
+			migrations,
 		});
 		this.#source = store;
 		this.#sourceUncertain = false;
 		this.#initializationStage = "source-migrations";
-		await migrateHubSchemas(store);
+		if (archive.beforeUpdate)
+			for (const namespace of Object.keys(migrations)) await store.migrate(namespace);
+		else await migrateHubSchemas(store);
 		this.#initializationStage = "source-identity";
 		const identity = await HubIdentity.loadOrCreate(store, this.#key);
 		this.#sourceIdentity = identity;
@@ -674,6 +728,7 @@ export class AuthorityResetFixture {
 		try {
 			this.#initializationStage = "synthetic-row-seed";
 			store.write((tx) => seedRows(tx, binding));
+			if (archive.beforeUpdate) store.write(seedEarlierPlugin);
 			this.#initializationStage = "synthetic-account-producer";
 			seedAccounts(store, audit);
 			if (withProposals) {
