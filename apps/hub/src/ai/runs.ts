@@ -1,11 +1,11 @@
 import { validateDraftOutput } from "@draftyak/protocol/draft-output";
+import type { RoutingDestination } from "@draftyak/protocol/entities/routing";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { captureDraftData } from "../drafts/revisions.ts";
 import { WorkDatabase, type WorkScope } from "../jobs/database.ts";
 import { type JobLease, JobQueue } from "../jobs/queue.ts";
 import { fields, id, integer } from "../jobs/values.ts";
 import { type Clock, systemClock } from "../kernel/clock.ts";
-import type { EndpointClassification } from "../policy/classification.ts";
 import { assertStoreTransaction, type HubStore } from "../store/store.ts";
 import { DraftingError, draftingError } from "./errors.ts";
 import type { DraftProviderFailure } from "./provider.ts";
@@ -14,7 +14,10 @@ declare const runHandle: unique symbol;
 export interface DraftRun {
 	readonly [runHandle]: true;
 }
-export type DraftDestination = EndpointClassification["resolution"]["destination"];
+export type DraftDestination = Extract<
+	RoutingDestination,
+	"local" | "local-network" | "cloud-no-train" | "cloud" | "cloud-consumer-plan"
+>;
 export type DraftRunState = "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
 export type DraftRunFailure =
 	| "INVALID_OUTPUT"
@@ -88,7 +91,13 @@ interface Row {
 const NOTES_BYTES = 16_384;
 const HASH = /^[a-f0-9]{64}$/;
 const MODEL = /^[!-~]{1,256}$/;
-const DESTINATIONS: readonly unknown[] = ["local", "local-network", "cloud"];
+const DESTINATIONS: ReadonlySet<unknown> = new Set<DraftDestination>([
+	"local",
+	"local-network",
+	"cloud-no-train",
+	"cloud",
+	"cloud-consumer-plan",
+]);
 // A corrupt oversized value reads as null, which the checks below refuse.
 const text = (column: string, bytes: number): string =>
 	`CASE WHEN length(CAST(${column} AS BLOB))<=${bytes} THEN ${column} END AS ${column}`;
@@ -143,7 +152,7 @@ function record(row: Row): DraftRunRecord {
 		value === null ? null : check(value);
 	if (
 		(row.attempts !== 1 && row.attempts !== 2) ||
-		(row.destination !== null && !DESTINATIONS.includes(row.destination)) ||
+		(row.destination !== null && !DESTINATIONS.has(row.destination)) ||
 		(row.state === "SUCCEEDED") !== (row.notes !== null)
 	)
 		throw new DraftingError();
