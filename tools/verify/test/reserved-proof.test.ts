@@ -2256,7 +2256,34 @@ describe("verify's reserved step and profile", () => {
 	}
 
 	it("belongs to the reserved profile and the gate profiles only, never default or cheap", () => {
-		expect(reservedStep.profiles).toEqual(["reserved", "m0", "m1"]);
+		expect(reservedStep.profiles).toEqual([
+			"reserved",
+			"m0",
+			"m1",
+			"m1b",
+			"m2",
+			"m2c",
+			"m3",
+			"m4",
+			"m5",
+			"m6",
+			"m6b",
+			"m7",
+			"m7b",
+			"m8",
+			"m8b",
+			"m9",
+			"m10",
+			"m11",
+		]);
+	});
+
+	it("runs under every gate profile that exists", () => {
+		const gates = readdirSync(new URL("../profiles/", import.meta.url)).flatMap(
+			(name) => /^(m\d+[a-z]?)\.ts$/.exec(name)?.[1] ?? [],
+		);
+		expect(gates).toContain("m0");
+		expect(gates.filter((name) => !reservedStep.profiles.includes(name))).toEqual([]);
 	});
 
 	it("without the flag, is incomplete in a gate profile and fails in CI or the reserved profile, running nothing", async () => {
