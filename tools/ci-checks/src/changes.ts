@@ -32,9 +32,18 @@ const communityFiles = new Set(["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES"]);
 const toolchainFiles = new Set(["rust-toolchain.toml", "rust-toolchain"]);
 // These decide how the crates/ dependencies are checked, so a change to one has to run that check.
 const dependencyCheckFiles = new Set([
-	"tools/native-dependency-policy/src/finite-policy-ci.ts",
-	"tools/native-dependency-policy/src/mobile-http-policy.ts",
-	"tools/native-dependency-policy/src/native-audit-source.ts",
+	...[
+		"cargo-graph",
+		"decision",
+		"evidence",
+		"finite-policy-ci",
+		"inputs",
+		"known-advisories",
+		"mobile-http-policy",
+		"native-capture",
+		"strict-json",
+		"tool-provenance",
+	].map((name) => `tools/native-dependency-policy/src/${name}.ts`),
 	"tools/verify/steps/rust.ts",
 	"tools/ci-checks/src/changes.ts",
 ]);

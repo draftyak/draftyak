@@ -44,7 +44,7 @@ import {
 const HOUR = 3_600_000;
 const CLOSE_MS = 15_000;
 const POLICY_BYTES = 65_536;
-const POLICY_SHA = "9e87fdb5c95315df562774d62e4c11354b3a761d67bae022a1e24191011c735c";
+const POLICY_SHA = "e02dcb7969ed06fcda21993c3bb03b6463042ce29da313c103a56aea613453da";
 const DATABASE_URL = "https://github.com/RustSec/advisory-db";
 const CACHE_CHILD = "advisory-db-3157b0e258782691";
 const noFollow = constants.O_NOFOLLOW ?? 0;

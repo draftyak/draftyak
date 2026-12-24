@@ -1575,33 +1575,44 @@ describe("native-store wrapper routing", () => {
 
 describe("files that decide the dependency check", () => {
 	const select = (file: string) => classify([file], m1Root, () => m1Manifests);
+	const policy = "tools/native-dependency-policy/src";
+	// The check's entry and everything it loads.
+	const loaded = new Set([`${policy}/finite-policy-ci.ts`]);
+	for (const file of loaded) {
+		const source = readFileSync(new URL(`../../../${file}`, import.meta.url), "utf8");
+		for (const [, name] of source.matchAll(/^import (?!type )[^;]* from "\.\/([^"]+)";$/gm))
+			loaded.add(`${policy}/${name}`);
+	}
 
-	it.each([
-		"tools/native-dependency-policy/src/finite-policy-ci.ts",
-		"tools/native-dependency-policy/src/mobile-http-policy.ts",
-		"tools/native-dependency-policy/src/native-audit-source.ts",
-		"tools/verify/steps/rust.ts",
-		"tools/ci-checks/src/changes.ts",
-	])("run the crates/ checks for %s", (file) => {
-		const areas = select(file);
-		expect(areas.ts).toBe(true);
-		expect(areas.rust).toContain("crates");
-		expect(untestedRust(areas)).toEqual([]);
-		const bare = path.join(root, "no-crates");
-		mkdirSync(bare, { recursive: true });
-		expect(
-			classify(
-				[file],
-				bare,
-				() => [],
-				() => [],
-			).rust,
-		).toEqual([]);
+	it("include what the check loads", () => {
+		expect(loaded).toContain(`${policy}/known-advisories.ts`);
+		expect(loaded.size).toBe(10);
 	});
+
+	it.each([...loaded, "tools/verify/steps/rust.ts", "tools/ci-checks/src/changes.ts"])(
+		"run the crates/ checks for %s",
+		(file) => {
+			const areas = select(file);
+			expect(areas.ts).toBe(true);
+			expect(areas.rust).toContain("crates");
+			expect(untestedRust(areas)).toEqual([]);
+			const bare = path.join(root, "no-crates");
+			mkdirSync(bare, { recursive: true });
+			expect(
+				classify(
+					[file],
+					bare,
+					() => [],
+					() => [],
+				).rust,
+			).toEqual([]);
+		},
+	);
 
 	it("leave their neighbours alone", () => {
 		for (const file of [
 			"tools/native-dependency-policy/src/finite-policy-ci-extra.ts",
+			"tools/native-dependency-policy/src/native-audit-source.ts",
 			"tools/native-dependency-policy/test/mobile-http-policy.test.ts",
 			"tools/verify/steps/build.ts",
 			"tools/ci-checks/src/lib.ts",

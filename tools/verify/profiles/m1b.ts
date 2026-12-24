@@ -180,9 +180,7 @@ export function m1bProfile(wait: BenchWait = {}): Profile {
 				async run(ctx) {
 					if (!tools)
 						return { status: "failed", reason: "native transport tools were not admitted" };
-					const dependencies = dependencyCheck(ctx, tools.cargo, tools.deny);
-					if (typeof dependencies === "string") return { status: "failed", reason: dependencies };
-					const denied = await dependencies.run();
+					const denied = await dependencyCheck(ctx, tools.cargo, tools.deny).run();
 					if (denied !== 0)
 						return { status: "failed", reason: `transport check failed (exit ${denied})` };
 					const commands = [

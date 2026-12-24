@@ -1,16 +1,23 @@
-# cargo-deny 0.20.2 policy for the crates/ workspace; `pnpm verify` and CI run `cargo-deny --locked check`.
+# cargo-deny 0.20.2 policy for the crates/ workspace, the desktop app included. `pnpm verify` and CI
+# run it through tools/native-dependency-policy/src/finite-policy-ci.ts.
 
 # The checks cover every target and every feature of the workspace members.
 [graph]
 all-features = true
 
 # Every RustSec advisory fails the check, for any crate in the graph, as does a yanked version.
-# There are no advisory exceptions; draftyak-transport/tests/key_store_pins.rs refuses any ignore row.
+# The only exceptions are these two entries, each for one exact version of one crate below the
+# desktop app on Linux. The dependency check in tools/native-dependency-policy refuses them when the
+# locked version differs, when the crate is gone and after 2027-01-31, and
+# draftyak-transport/tests/key_store_pins.rs when anything but the app needs the crate.
 [advisories]
 unmaintained = "all"
 unsound = "all"
 yanked = "deny"
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2024-0429", reason = "glib 0.18.5 has an unsound string iterator that glib 0.20 fixes; reached only through the desktop app's GTK 3 crates, which need glib 0.18" },
+    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error 1.0.4 is unmaintained and has no fix; it runs only at build time, inside the macros of the desktop app's GTK 3 crates" },
+]
 
 # Exactly the licences the locked crates resolve to, dev-dependencies included. A new crate's
 # licence is one more line here, listed in its PR for the owner.

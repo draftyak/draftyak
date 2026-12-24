@@ -35,7 +35,7 @@ import {
 const REGISTRY = "registry+https://github.com/rust-lang/crates.io-index";
 const GRAPH = "680b944db8fdc9dbf22ac7ad590ba686a1b5b085aaa52a883448fa6d96bfdf86";
 const LOCK = "d7b2eb941236880fcdf472edf5e011cc875dfd98829abd50d034c32035a31356";
-const POLICY = "9e87fdb5c95315df562774d62e4c11354b3a761d67bae022a1e24191011c735c";
+const POLICY = "e02dcb7969ed06fcda21993c3bb03b6463042ce29da313c103a56aea613453da";
 const MEMBERS = [
 	["apps/app/src-tauri/Cargo.toml", "draftyak-desktop"],
 	["crates/draftyak-desktop-pairing/Cargo.toml", "draftyak-desktop-pairing"],

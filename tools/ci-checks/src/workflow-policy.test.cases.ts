@@ -2188,16 +2188,6 @@ describe("workflow policy", () => {
 		["Rust checks replacement", "verify.ts --profile rust", "verify.ts --profile default"],
 		["Rust checks online", "          CARGO_NET_OFFLINE: 'true'\n", ""],
 		[
-			"Rust checks without the advisory database",
-			`          DRAFTYAK_NATIVE_POLICY_DATABASE_ROOT: \${{ runner.temp }}/native-policy/advisory-db-3157b0e258782691\n`,
-			"",
-		],
-		[
-			"advisory database replacement",
-			"run: node tools/native-dependency-policy/src/database-materializer-cli.ts",
-			"run: echo node tools/native-dependency-policy/src/database-materializer-cli.ts",
-		],
-		[
 			"unlocked Rust download",
 			"cargo fetch --locked --manifest-path",
 			"cargo fetch --manifest-path",

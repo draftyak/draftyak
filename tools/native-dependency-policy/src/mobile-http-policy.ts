@@ -12,7 +12,7 @@ type GraphTuple = [TupleValue, TupleValue, Tuple, PackageRow[], EdgeRow[]];
 type AncestorTuple = [TupleValue, TupleValue, IdentityTuple, Tuple, PackageRow[], EdgeRow[]];
 
 const GRAPH = CURRENT_FINITE_GRAPH_TERM.digest;
-const POLICY = "9e87fdb5c95315df562774d62e4c11354b3a761d67bae022a1e24191011c735c";
+const POLICY = "e02dcb7969ed06fcda21993c3bb03b6463042ce29da313c103a56aea613453da";
 const REGISTRY = "registry+https://github.com/rust-lang/crates.io-index";
 const TARGET =
 	'cfg(any(target_os = "android", all(target_vendor = "apple", not(target_os = "macos"))))';
@@ -172,7 +172,7 @@ export function proposedMobileHttpConfig(graph: unknown, policyBytes: unknown): 
 	)
 		fail();
 	const n: number = Reflect.apply(byteLength, policyBytes, []);
-	if (n !== 9423) fail();
+	if (n !== 10112) fail();
 	const snapshot: Buffer = Buffer.alloc(n);
 	for (let i = 0; i < n; i++) snapshot[i] = policyBytes[i]!;
 	if (sha(snapshot) !== POLICY) fail();

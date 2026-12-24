@@ -19,7 +19,7 @@ import type {
 // The policy seam never certifies these small graphs as genuine approved530 input.
 // Only the explicit real-guard refusal below calls the actual policy function.
 // Supplied completion metadata is not evidence of a native process or policy basis.
-const FIXTURE_POLICY_SHA = "9e87fdb5c95315df562774d62e4c11354b3a761d67bae022a1e24191011c735c";
+const FIXTURE_POLICY_SHA = "e02dcb7969ed06fcda21993c3bb03b6463042ce29da313c103a56aea613453da";
 const REQWEST_DENY_ROW = '    { name = "reqwest" },\n';
 const control = vi.hoisted(() => ({
 	ids: [] as string[],

@@ -2630,24 +2630,15 @@ const cargoDenyDownload: YamlMap = {
 		"",
 	].join("\n"),
 };
-const advisoryDatabase = `\${{ runner.temp }}/native-policy/advisory-db-3157b0e258782691`;
 const rustChecks: readonly YamlMap[] = [
 	{ if: cratesSelected, run: "cargo fetch --locked --manifest-path crates/Cargo.toml" },
-	{
-		if: cratesSelected,
-		env: { ADVISORY_DATABASE: advisoryDatabase },
-		run: 'node tools/native-dependency-policy/src/database-materializer-cli.ts --database-root "$ADVISORY_DATABASE"',
-	},
 	{
 		if: cratesSelected,
 		run: "sudo apt-get update && sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev",
 	},
 	{
 		if: cratesSelected,
-		env: {
-			CARGO_NET_OFFLINE: "true",
-			DRAFTYAK_NATIVE_POLICY_DATABASE_ROOT: advisoryDatabase,
-		},
+		env: { CARGO_NET_OFFLINE: "true" },
 		run: 'DRAFTYAK_CARGO_DENY="$RUNNER_TEMP/cargo-deny/cargo-deny" node tools/verify/verify.ts --profile rust',
 	},
 ];
