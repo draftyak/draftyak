@@ -1,7 +1,7 @@
 import type { EventFrame as Frame } from "@draftyak/protocol/device-api";
 import { vi } from "vitest";
 import WebSocket from "ws";
-import type { HubSession } from "../../src/lifecycle/session.ts";
+import type { HubSession, HubSessionOptions } from "../../src/lifecycle/session.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { SessionFixture } from "../lifecycle/session-helpers.ts";
 import type { FakeDevice, FakeDeviceIdentity } from "../support/fake-device/client.ts";
@@ -32,6 +32,7 @@ export async function closeRunning(): Promise<void> {
 /** The product listener over a prepared folder, with the session it opened for itself. */
 export async function runHub(
 	fixture: SessionFixture,
+	options: Pick<HubSessionOptions, "bundles"> = {},
 ): Promise<{ readonly port: number; readonly session: HubSession }> {
 	const actual = HubSessions.openHubSession;
 	let session: HubSession | undefined;
@@ -41,7 +42,7 @@ export async function runHub(
 	});
 	try {
 		const context = await openNativeDeviceApi(
-			{ folder: fixture.folder, nativeBinding, masterKey: fixture.key() },
+			{ folder: fixture.folder, nativeBinding, masterKey: fixture.key(), ...options },
 			Object.freeze({ testUpstreams: false, runtimeMode: "service" as const }),
 		);
 		opened.push(() => context.close());

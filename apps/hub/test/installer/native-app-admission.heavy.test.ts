@@ -563,6 +563,7 @@ function execute(base: Built<NativeAppRelease | NativeReleaseV2>, mode: string):
 				...combinedModes,
 				"candidate-installer",
 				"plugin-activation",
+				"plugin-approval",
 			];
 			const markers = [
 				...diagnostic.matchAll(/^DYTEST native application fixture failed \(([a-z-]+)\)\r?$/gm),
@@ -775,4 +776,8 @@ it("captures a signed v2 candidate in the original session's cached installer", 
 
 it("switches a signed release's plugin on, over to its candidate and off", async () => {
 	execute(await prepareV2(), "plugin-activation");
+});
+
+it("takes the owner's approvals for a signed release that names its plugins itself", async () => {
+	execute(await prepareV2(), "plugin-approval");
 });

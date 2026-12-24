@@ -48,6 +48,7 @@ import {
 	nativeApprovals,
 	nativeDeviceAuthority,
 	nativePairingWindows,
+	nativePluginActivations,
 	openHubSession,
 } from "../../lifecycle/session.ts";
 import {
@@ -659,6 +660,8 @@ async function openContext(
 		}
 		owner.endpoint = Object.freeze({ address: "127.0.0.1", port, hid: session.identity.hid });
 		owner.phase = "open";
+		// It reads all of the app's files, so the hub is announced as ready first.
+		if (startup) setImmediate(() => void nativePluginActivations(session).catch(() => undefined));
 		return context;
 	} catch (error) {
 		if (!owner.session) throw error;

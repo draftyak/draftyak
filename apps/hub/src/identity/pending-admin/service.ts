@@ -18,11 +18,14 @@ import {
 } from "../challenges.ts";
 import { dataCopy, failure, guard, refuse } from "../challenges-support.ts";
 import type { NativeApprovalsHandle } from "../native-account-approvals.ts";
+import type { PluginExecutor, PluginOperationRequest } from "./plugins.ts";
 
 export type PendingAdminStatement = "approval.send.v1" | "pair-confirm.v1" | "admin.v1";
 
 /** The device side of every approval: request, review, challenge, signed acceptance. */
 export interface PendingAdminService {
+	/** A plugin's files are read again first, so that request alone is answered with a promise. */
+	open(peer: NativeDevicePeer, request: PluginOperationRequest): Promise<OperationCreated>;
 	open(peer: NativeDevicePeer, request: unknown): OperationCreated;
 	review(peer: NativeDevicePeer, id: string): OperationReview;
 	challenge(peer: NativeDevicePeer, request: unknown): Challenge;
@@ -46,11 +49,13 @@ const requireKind = Authorizer.prototype.requirePeerKind;
 
 /** The device's way to the session's one set of approval services; closing it closes them. */
 export function createPendingAdminService(approvals: NativeApprovalsHandle): PendingAdminService {
-	const { store, authorizer, accountMode, records, challenges, accountChanges } = guard(() =>
-		approvals.get(),
-	);
+	const { store, authorizer, accountMode, records, challenges, accountChanges, pluginChanges } =
+		guard(() => approvals.get());
 	// Every other kind lacks a merged subject or an executor, and refuses with one fixed code.
-	const executors: ReadonlyMap<string, Executor> = new Map<string, Executor>([
+	const executors: ReadonlyMap<string, Executor | PluginExecutor> = new Map<
+		string,
+		Executor | PluginExecutor
+	>([
 		[
 			"account.mode-full",
 			{
@@ -73,8 +78,10 @@ export function createPendingAdminService(approvals: NativeApprovalsHandle): Pen
 			},
 		],
 		...accountChanges,
+		...pluginChanges,
 	]);
-	const executor = (kind: string): Executor => executors.get(kind) ?? refuse("KIND_UNAVAILABLE");
+	const executor = (kind: string): Executor | PluginExecutor =>
+		executors.get(kind) ?? refuse("KIND_UNAVAILABLE");
 	const entry = <T>(work: () => T): T =>
 		guard(() => {
 			approvals.get();
@@ -83,16 +90,31 @@ export function createPendingAdminService(approvals: NativeApprovalsHandle): Pen
 			return result;
 		});
 
+	function open(peer: NativeDevicePeer, raw: PluginOperationRequest): Promise<OperationCreated>;
+	function open(peer: NativeDevicePeer, raw: unknown): OperationCreated;
+	function open(
+		peer: NativeDevicePeer,
+		raw: unknown,
+	): OperationCreated | Promise<OperationCreated> {
+		return entry(() => {
+			const parsed = OperationRequest.safeParse(dataCopy(raw));
+			if (!parsed.success) return refuse("INVALID_REQUEST");
+			const request = parsed.data;
+			const chosen = executor(request.kind);
+			if ("openLater" in chosen)
+				return chosen.openLater(peer, request).then(
+					(id) => entry(() => Object.freeze({ id })),
+					(error) => {
+						throw failure(error);
+					},
+				);
+			const id = records.open(peer, request, () => chosen.open(peer, request));
+			return Object.freeze({ id });
+		});
+	}
+
 	return Object.freeze({
-		open(peer: NativeDevicePeer, raw: unknown): OperationCreated {
-			return entry(() => {
-				const parsed = OperationRequest.safeParse(dataCopy(raw));
-				if (!parsed.success) return refuse("INVALID_REQUEST");
-				const request = parsed.data;
-				const { open } = executor(request.kind);
-				return Object.freeze({ id: records.open(peer, request, () => open(peer, request)) });
-			});
-		},
+		open,
 		review(peer: NativeDevicePeer, id: string): OperationReview {
 			return entry(() => {
 				if (!Ulid.safeParse(id).success) return refuse("INVALID_REQUEST");

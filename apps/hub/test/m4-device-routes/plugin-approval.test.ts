@@ -1,0 +1,218 @@
+import {
+	type Challenge,
+	checkChallenge,
+	DEVICE_API_ROUTES,
+	type OperationReview,
+} from "@draftyak/protocol/device-api";
+import { canonicalize } from "@draftyak/protocol/jcs";
+import { afterEach, expect, it, vi } from "vitest";
+import type { PluginRelease } from "../../src/plugins/activation/release.ts";
+import type { TestDevice } from "../authz/native-fixture.ts";
+import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
+import type { ServiceFixture } from "../m4-pending-admin/service-fixture.ts";
+import { closeRunning, runHub } from "./running.ts";
+import { answer, http, reply } from "./standings.ts";
+
+requireLoopbackNetworkGuard();
+const release = vi.hoisted(() => ({
+	/** Stands in for the signed release that only the packaged app has. */
+	signed: undefined as ((session: unknown) => Promise<PluginRelease>) | undefined,
+}));
+vi.mock("../../src/plugins/activation/release.ts", async (original) => {
+	const actual = await original<typeof import("../../src/plugins/activation/release.ts")>();
+	return {
+		...actual,
+		openNativePluginRelease: (session: unknown) =>
+			(release.signed ?? actual.openNativePluginRelease)(session),
+	};
+});
+const { closeSessionTransport, sessionTransport } = await import("../lifecycle/session-helpers.ts");
+const { envelope } = await import("../m4-pending-admin/fixture.ts");
+const { native, openMailbox, serviceFixture } = await import(
+	"../m4-pending-admin/service-fixture.ts"
+);
+const { plugin, settled, signedRelease } = await import("../plugins/activation/helpers.ts");
+const { isAlive, ulid, until } = await import("../plugins/supervisor-helpers.ts");
+const { systemClock } = await import("../../src/kernel/clock.ts");
+const { newId } = await import("../../src/kernel/ids.ts");
+const { nativeChannelHost, nativePluginActivations } = await import(
+	"../../src/lifecycle/session.ts"
+);
+const { activePluginInstance } = await import("../../src/plugins/activation/index.ts");
+
+const gmail = plugin();
+const bundles = [{ id: gmail.id, package: { ...gmail.bundle.lock } }];
+const cleanups: Array<() => unknown> = [];
+/** Closes what was opened since there were `kept` things to close, newest first. */
+async function closeSince(kept: number): Promise<void> {
+	for (const cleanup of cleanups.splice(kept).reverse()) await cleanup();
+}
+afterEach(async () => {
+	release.signed = undefined;
+	await closeSince(0);
+});
+
+type Hub = Awaited<ReturnType<typeof runHub>>;
+/** The product's own device API over a folder with one confirmed desktop. */
+async function start(
+	options?: Parameters<typeof runHub>[1],
+): Promise<{ readonly f: ServiceFixture; readonly hub: Hub }> {
+	const f = await serviceFixture();
+	cleanups.push(f.close, closeRunning);
+	await f.retire();
+	return { f, hub: await runHub(f.files, options) };
+}
+function bytesFor({ port }: Hub, route: string, body?: unknown, id = ""): string {
+	const found = DEVICE_API_ROUTES.find((row) => row.id === route);
+	if (!found) throw new Error("DYTEST route missing");
+	const text = body === undefined ? "" : canonicalize(body);
+	return http(port, found.method, found.path.replace("<id>", id), [], text);
+}
+type Asked = [route: string, body?: unknown, id?: string];
+/** One request on a connection of its own. */
+async function ask<T>(hub: Hub, device: TestDevice, ...asked: Asked): Promise<T> {
+	const { status, body } = await reply(hub.port, device, bytesFor(hub, ...asked));
+	expect([status, body]).toEqual(["200", expect.any(String)]);
+	return JSON.parse(body) as T;
+}
+const statusOf = (hub: Hub, device: TestDevice, ...asked: Asked): Promise<string> =>
+	answer(hub.port, device, bytesFor(hub, ...asked));
+const installing = (ids: readonly string[]) => ({ kind: "plugin.install", ids });
+/** The owner's way from the request to the switched-on plugin, and a process of it. */
+async function switchOn(hub: Hub, device: TestDevice) {
+	const { session } = hub;
+	const activations = await nativePluginActivations(session);
+	const { registryId, versionId } = await activations.stage(gmail.id, gmail.version);
+	expect(await settled(activations.start(gmail.id))).toEqual({ code: "inactive" });
+
+	const asked = installing([registryId, versionId]);
+	const { id } = await ask<{ id: string }>(hub, device, "new-operation", asked);
+	const review = await ask<OperationReview>(hub, device, "operation-review", undefined, id);
+	expect(review).toMatchObject({
+		kind: "plugin.install",
+		subject: { pluginId: gmail.id, from: null, to: { versionId, version: gmail.version } },
+	});
+	const wanted = { kind: "admin.v1", id } as const;
+	const challenge = await ask<Challenge>(hub, device, "challenge", wanted);
+	const facts = { hub: session.hid, device: native.idOf(device) };
+	expect(checkChallenge(challenge, review, wanted, facts)).toBe(true);
+	const signed = envelope(challenge, device);
+	expect(await ask(hub, device, "admin", signed)).toEqual(wanted);
+	expect(await statusOf(hub, device, "admin", signed)).toBe("409 CHALLENGE_INVALID");
+
+	const activation = await activations.start(gmail.id);
+	const process = activation.instance(ulid());
+	const run = (args: Record<string, unknown>) => process.callTool(gmail.tool, args);
+	const { pid } = (await run({ do: "facts" })) as { pid: number };
+	expect(isAlive(pid)).toBe(true);
+	return { activations, activation, process, run, pid };
+}
+
+it("turns a plugin on with the owner's PIN, and stops its messages when it goes off", async () => {
+	release.signed = (session) => signedRelease(session, gmail);
+	const { f, hub } = await start({ bundles });
+	const { session } = hub;
+	const { activations, activation, process, run, pid } = await switchOn(hub, f.device);
+	const instance = session.store.read((db) => activePluginInstance(db, gmail.id));
+	if (!instance) throw new Error("DYTEST plugin off");
+
+	const kept = cleanups.length;
+	const transport = await sessionTransport(session, f.files.key(), f.files.folder);
+	cleanups.push(() => closeSessionTransport(transport));
+	const device = await native.device(transport, f.device);
+	const mailbox = openMailbox(session, f.files.key(), systemClock, transport, device);
+	cleanups.push(mailbox.release);
+	const { pluginInstanceId } = instance;
+	const accountId = mailbox.createAccount("full", pluginInstanceId);
+	const mine = mailbox.propose([], accountId);
+	const other = mailbox.propose();
+
+	const set = { method: "host/kv.set", params: { key: "cursor", value: "7" } };
+	const get = { method: "host/kv.get", params: { key: "cursor" } };
+	// No channel has said yet which account this process is for.
+	expect(await run({ do: "host", ...set })).toEqual({ answer: { error: "DENIED" } });
+	const changed = vi.fn(async () => undefined);
+	nativeChannelHost(session).processes.add({
+		process,
+		account: {
+			accountId,
+			generation: 1,
+			pluginInstanceId,
+			ownerEpoch: session.devices.currentState().epoch,
+			mode: "full",
+		},
+		profile: "gmail-v1",
+		credential: newId(),
+		changed,
+	});
+	expect(await run({ do: "host", ...set })).toEqual({ answer: { result: null } });
+	expect(await run({ do: "host", ...get })).toEqual({ answer: { result: { value: "7" } } });
+	await run({ do: "host", method: "host/changed", params: {} });
+	expect(changed).toHaveBeenCalledOnce();
+
+	// A send without the owner's approval is misuse, which quarantines the plugin.
+	const send = {
+		method: "POST",
+		url: "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+		headers: [["content-type", "application/json"]],
+		body: { base64: Buffer.from('{"raw":"RFlURVNU"}').toString("base64url") },
+	};
+	await expect(run({ do: "host", method: "host/fetch", params: send })).rejects.toThrow();
+	expect(activation.revoked).toBe(true);
+	expect(session.store.read((db) => activePluginInstance(db, gmail.id))).toBeUndefined();
+	const stateOf = (item: string) => {
+		const { state, stateReason } = mailbox.outbox(item);
+		return [state, stateReason];
+	};
+	expect(stateOf(mine)).toEqual(["NEEDS_REAPPROVAL", "plugin_quarantined"]);
+	expect(stateOf(other)).toEqual(["PENDING_APPROVAL", null]);
+	await until(() => !isAlive(pid));
+	expect(await settled(activations.start(gmail.id))).toEqual({ code: "inactive" });
+
+	// The next start stops what was still waiting then, without being asked for anything.
+	const late = mailbox.propose([], accountId);
+	expect(stateOf(late)).toEqual(["PENDING_APPROVAL", null]);
+	await closeSince(kept);
+	await closeRunning();
+	const { store } = (await runHub(f.files, { bundles })).session;
+	const row = () =>
+		store.read((db) =>
+			db.get<{ state: string }>("SELECT state FROM main.outbox WHERE id=?", [late]),
+		);
+	await until(() => row()?.state === "NEEDS_REAPPROVAL");
+});
+
+it("starts and answers without a signed release, and refuses to switch plugins on", async () => {
+	const { f, hub } = await start();
+	const asked = installing([newId(), newId()]);
+	for (const kind of ["plugin.install", "plugin.upgrade"])
+		expect(await statusOf(hub, f.device, "new-operation", { ...asked, kind })).toBe(
+			"400 INVALID_REQUEST",
+		);
+	const account = { kind: "account.mode-full", ids: [newId()] };
+	expect(await statusOf(hub, f.device, "new-operation", account)).toBe("404 NOT_FOUND");
+	expect((await reply(hub.port, f.device, bytesFor(hub, "status"))).status).toBe("200");
+});
+
+it("opens the plugins at a later request when that failed, and closes them with the hub", async () => {
+	let tries = 0;
+	release.signed = async () => {
+		tries++;
+		throw new Error("DYTEST not signed");
+	};
+	const { f, hub } = await start({ bundles });
+	const asked = installing([newId(), newId()]);
+	await until(() => tries === 1);
+	for (const expected of [2, 3]) {
+		expect(await statusOf(hub, f.device, "new-operation", asked)).toBe("503 UNAVAILABLE");
+		expect(tries).toBe(expected);
+	}
+	expect((await reply(hub.port, f.device, bytesFor(hub, "status"))).status).toBe("200");
+	release.signed = (session) => signedRelease(session, gmail);
+	expect(await statusOf(hub, f.device, "new-operation", asked)).toBe("404 NOT_FOUND");
+
+	const { activation, pid } = await switchOn(hub, f.device);
+	await closeRunning();
+	expect(activation.revoked).toBe(true);
+	await until(() => !isAlive(pid));
+});
