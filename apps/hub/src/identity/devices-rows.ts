@@ -1,7 +1,7 @@
 import { ConfirmationPreset, PublicKeySpki } from "@draftyak/protocol/entities/device";
 import { DisplayName } from "@draftyak/protocol/pairing";
 import { Sha256Hex, Ulid } from "@draftyak/protocol/scalars";
-import { CAPABILITY_BITS, capabilitiesOf } from "../authz/decide.ts";
+import { CAPABILITY_BITS, capabilitiesOf, effectiveCapabilities } from "../authz/decide.ts";
 import { AuthzError } from "../authz/errors.ts";
 import {
 	assertStoreTransaction,
@@ -271,6 +271,13 @@ export function currentApprovers(db: SqlReader, epoch: number): number {
 		[epoch, CAPABILITY_BITS.approve],
 	)?.count;
 	return counter(count) ? count : unavailable();
+}
+
+/** Whether the hub would have no approver left without this device's right to approve. */
+export function isLastApprover(db: SqlReader, facts: DeviceFacts): boolean {
+	return (
+		effectiveCapabilities(facts).includes("approve") && currentApprovers(db, facts.epoch) === 1
+	);
 }
 
 const once = (result: { changes: number }): void => {
