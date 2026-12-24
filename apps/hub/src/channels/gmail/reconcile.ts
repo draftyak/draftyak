@@ -133,7 +133,8 @@ export function createGmailReconciler(options: {
 				: undefined;
 		};
 
-		if (candidate !== null) {
+		// An answer that already proves another send can't be stored for this one.
+		if (candidate !== null && sends.verified(accountId, candidate) === undefined) {
 			const facts = await message(candidate, "metadata"),
 				found = facts && gmailSentReference(facts);
 			if (found) return { kind: "match", reference: found };
@@ -210,7 +211,8 @@ export function createGmailReconciler(options: {
 			if (found && copy) copies.push(found);
 			else if (found && copy === undefined) complete = false;
 		}
-		const [only, ...others] = copies;
+		// Gmail's answer to an equal send belongs to that send, even before it is read back.
+		const [only, ...others] = copies.filter((copy) => !sends.answersAnother(send, copy.providerId));
 		return complete && only !== undefined && others.length === 0
 			? { kind: "match", reference: only }
 			: UNPROVEN;

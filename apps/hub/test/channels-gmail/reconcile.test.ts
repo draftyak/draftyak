@@ -51,6 +51,21 @@ const raw = (mail: Mail = {}): Uint8Array =>
 	);
 const replaceId = (): void =>
 	f.fake.queueSend({ kind: "accept", messageId: "<replaced@mail.example>" });
+/** A send that Gmail took and answered, but that could not be read back. */
+async function unread(): Promise<string> {
+	f.time.advance(f.pacing.waitMs(f.accountId));
+	replaceId();
+	const { attemptId } = await f.issue();
+	f.intercept = (request, _response, socket) => {
+		if (request.method === "POST") return false;
+		socket.destroy();
+		return true;
+	};
+	const sent = await f.online(() => f.sender.send(attemptId, { retryAttempt: 0 }, signal()));
+	f.intercept = undefined;
+	expect(sent.state).toBe("UNKNOWN");
+	return attemptId;
+}
 /** Neither before nor after the search delay is the attempt taken for sent, or sent again. */
 async function provesNothing(attemptId: string): Promise<void> {
 	expect(await reconcile(attemptId)).toMatchObject({ state: "UNKNOWN" });
@@ -116,17 +131,8 @@ describe("an uncertain send found in sent mail", () => {
 	});
 
 	it("is proved by the id Gmail answered with, also after a restart", async () => {
-		replaceId();
-		const { attemptId } = await f.issue();
-		f.intercept = (request, _response, socket) => {
-			if (request.method === "POST") return false;
-			socket.destroy();
-			return true;
-		};
-		const sent = await f.online(() => f.sender.send(attemptId, { retryAttempt: 0 }, signal()));
-		expect(sent.state).toBe("UNKNOWN");
+		const attemptId = await unread();
 		await f.restart();
-		f.intercept = undefined;
 		f.wire.length = 0;
 		expect(await reconcile(attemptId)).toMatchObject({
 			state: "SENT",
@@ -291,6 +297,57 @@ describe("mail that proves nothing", () => {
 			reason: "not_found",
 		});
 		expect(f.sends.verified(f.accountId, "sent_1")?.attemptId).toBe(arrived.attemptId);
+	});
+
+	it("includes Gmail's answer to an equal send", async () => {
+		const lost = await f.uncertain(),
+			answered = await unread();
+		expect(await reconcile(lost.attemptId)).toMatchObject({ state: "UNKNOWN" });
+		f.time.advance(GMAIL_INDEX_DELAY_MS);
+		expect(await reconcile(lost.attemptId)).toEqual({
+			state: "NEEDS_REAPPROVAL",
+			reason: "not_found",
+		});
+		expect(await reconcile(answered)).toMatchObject({
+			state: "SENT",
+			reference: { providerId: "sent_1" },
+		});
+	});
+
+	it("never hides an equal send's own copy", async () => {
+		replaceId();
+		const arrived = await f.uncertain({}, true),
+			answered = await unread();
+		expect(await reconcile(arrived.attemptId)).toMatchObject({
+			state: "SENT",
+			reference: { providerId: "sent_1" },
+		});
+		expect(await reconcile(answered)).toMatchObject({
+			state: "SENT",
+			reference: { providerId: "sent_2" },
+		});
+	});
+
+	it("includes an answer that already proves another send", async () => {
+		const other = await f.uncertain(),
+			answered = await unread(),
+			early = f.sends.openUncertain(other.attemptId);
+		if (!early) throw new Error("DYTEST uncertain attempt required");
+		// As if this check had ended just before the answer arrived.
+		f.sends.settleSent(
+			early.handle,
+			{
+				providerId: "sent_1",
+				threadId: "sent_1",
+				labelIds: ["SENT"],
+				messageId: "<replaced@mail.example>",
+				internalDate: f.time.wall,
+			},
+			"reconcile",
+		);
+		expect(await reconcile(answered)).toMatchObject({ state: "UNKNOWN" });
+		f.time.advance(GMAIL_INDEX_DELAY_MS);
+		expect(await reconcile(answered)).toEqual({ state: "NEEDS_REAPPROVAL", reason: "not_found" });
 	});
 });
 

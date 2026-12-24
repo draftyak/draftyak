@@ -364,6 +364,18 @@ export class GmailSends {
 			}),
 		);
 	}
+	/** Whether Gmail answered another send of the account with this id, proven since or not. */
+	answersAnother({ accountId, attemptId }: GmailSend, providerId: string): boolean {
+		return this.#guard(() =>
+			this.#storage.read((tx) => {
+				const other = tx.get<{ attempt_id: string }>(
+					"SELECT attempt_id FROM main.native_gmail_sends WHERE account_id=? AND attempt_id<>? AND json_extract(payload,'$.candidate')=? LIMIT 1",
+					[accountId, attemptId, providerId],
+				);
+				return other !== undefined && this.#row(tx, "attempt_id", [other.attempt_id]) !== undefined;
+			}),
+		);
+	}
 	/** The stored request exactly as rendered, for the ledger to admit once. */
 	request(attemptId: string): TicketedRequest {
 		return this.#guard(() =>

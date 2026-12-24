@@ -323,6 +323,21 @@ describe("settling an uncertain send", () => {
 		expect(() => f.sends.read(attemptId)).toThrow(expect.objectContaining(refused));
 		expect(() => f.sends.verified(f.accountId, "sent_1")).toThrow(expect.objectContaining(refused));
 	});
+
+	it("knows which send Gmail answered with an id", async () => {
+		const [one, two] = [await unknown(), await unknown()].map((id) => f.sends.read(id));
+		if (!one || !two) throw new Error("DYTEST sends required");
+		expect(f.sends.answersAnother(one, "sent_1")).toBe(false);
+		f.sends.noteCandidate(two.attemptId, "sent_1");
+		expect(f.sends.answersAnother(one, "sent_1")).toBe(true);
+		expect(f.sends.answersAnother(one, "sent_2")).toBe(false);
+		expect(f.sends.answersAnother(two, "sent_1")).toBe(false);
+		expect(f.sends.answersAnother({ ...one, accountId: newId() }, "sent_1")).toBe(false);
+		f.sends.settleUnproven(opened(two.attemptId));
+		expect(f.sends.answersAnother(one, "sent_1")).toBe(true);
+		alter(two.attemptId, "$.candidate", "sent_2");
+		expect(() => f.sends.answersAnother(one, "sent_2")).toThrow(expect.objectContaining(refused));
+	});
 });
 
 describe("the hub's record of sends", () => {
