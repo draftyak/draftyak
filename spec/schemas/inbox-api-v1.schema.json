@@ -24,11 +24,17 @@
       "$ref": "#/$defs/draftyak.inbox-api.DraftSaveResult"
     },
     {
+      "$ref": "#/$defs/draftyak.inbox-api.DraftSendRequest"
+    },
+    {
+      "$ref": "#/$defs/draftyak.inbox-api.DraftSendResult"
+    },
+    {
       "$ref": "#/$defs/draftyak.inbox-api.OutboxPage"
     }
   ],
   "title": "DraftYak inbox API v1",
-  "description": "Pages of conversations, messages, drafts and send proposals, and the answer to a saved draft.",
+  "description": "Pages of conversations, messages, drafts and send proposals, and the answers to a saved draft and to a request to send it.",
   "$defs": {
     "draftyak.inbox-api.ConversationPage": {
       "type": "object",
@@ -1677,45 +1683,181 @@
       "additionalProperties": false,
       "description": "A draft header and its current revision from one read. The draft ids and revision numbers must match; the runtime validator checks that join. This data grants no authority."
     },
-    "draftyak.inbox-api.OutboxPage": {
+    "draftyak.inbox-api.DraftSendRequest": {
       "type": "object",
       "properties": {
-        "accountId": {
-          "type": "string",
-          "minLength": 26,
-          "maxLength": 26,
-          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
-          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        "expectedRev": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
         },
-        "items": {
-          "maxItems": 50,
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/draftyak.entities.OutboxItem"
-          }
-        },
-        "nextBefore": {
-          "anyOf": [
+        "schedule": {
+          "oneOf": [
             {
-              "type": "string",
-              "minLength": 26,
-              "maxLength": 26,
-              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
-              "description": "A ULID: 26 upper-case Crockford base32 characters."
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "now"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "additionalProperties": false
             },
             {
-              "type": "null"
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "at"
+                },
+                "notBefore": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "An instant as UTC milliseconds since the epoch, a safe integer."
+                },
+                "zone": {
+                  "$ref": "#/$defs/draftyak.tool-v1.IanaZone"
+                },
+                "localWallTime": {
+                  "type": "string",
+                  "minLength": 22,
+                  "maxLength": 22,
+                  "pattern": "^(?:(?:[0-9]{2}(?:[2468][048]|[13579][26]|0[48])|(?:[02468][048]|[13579][26])00)-02-29|[0-9]{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|02-(?:0[1-9]|1[0-9]|2[0-8])))T(?:[01][0-9]|2[0-3]):[0-5][0-9][+-](?:[01][0-9]|2[0-3]):[0-5][0-9]$(?![\\s\\S])",
+                  "not": {
+                    "pattern": "-00:00$"
+                  }
+                },
+                "latenessSec": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "const": 900
+                    },
+                    {
+                      "type": "number",
+                      "const": 3600
+                    },
+                    {
+                      "type": "number",
+                      "const": 14400
+                    },
+                    {
+                      "type": "number",
+                      "const": 86400
+                    }
+                  ]
+                },
+                "holdIfNewInbound": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "kind",
+                "notBefore",
+                "zone",
+                "localWallTime",
+                "latenessSec",
+                "holdIfNewInbound"
+              ],
+              "additionalProperties": false
             }
-          ]
+          ],
+          "title": "Schedule",
+          "description": "A frozen send time; zone resolution and DST/instant agreement are checked before approval."
         }
       },
       "required": [
-        "accountId",
-        "items",
-        "nextBefore"
+        "expectedRev",
+        "schedule"
       ],
       "additionalProperties": false,
-      "description": "One account's send proposals in any state, newest first. nextBefore is the last one here when older ones follow. An item's state is data, never an approval."
+      "description": "The saved revision to send, and when. The hub takes the recipients, the text and the flags from that revision and approves nothing."
+    },
+    "draftyak.tool-v1.IanaZone": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[A-Za-z][A-Za-z0-9_+-]*(?:\\/[A-Za-z0-9_+-]+)*$(?![\\s\\S])",
+      "description": "An IANA time zone name, such as America/Chicago; Temporal checks that it exists.",
+      "not": {
+        "pattern": "\\n"
+      }
+    },
+    "draftyak.inbox-api.DraftSendResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "waiting"
+            },
+            "item": {
+              "$ref": "#/$defs/draftyak.entities.OutboxItem"
+            }
+          },
+          "required": [
+            "kind",
+            "item"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "conflict"
+            },
+            "current": {
+              "$ref": "#/$defs/draftyak.draft-read.CurrentDraft"
+            }
+          },
+          "required": [
+            "kind",
+            "current"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "refused"
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "DRAFT_LOCKED",
+                "FLAGS_CHANGED",
+                "MAIL_MISSING",
+                "ACCOUNT_READ_ONLY",
+                "ACCOUNT_INACTIVE",
+                "RECIPIENT_MISSING",
+                "BCC_UNSUPPORTED",
+                "ATTACHMENTS_UNAVAILABLE",
+                "CONTENT_UNSUPPORTED",
+                "SCHEDULE_TIME_INVALID",
+                "LOCAL_TIME_MISMATCH",
+                "SCHEDULE_LIMIT",
+                "SCHEDULING_UNAVAILABLE",
+                "UNAVAILABLE"
+              ],
+              "description": "DRAFT_LOCKED: a send of this draft waits with another time, is approved or is on its way. FLAGS_CHANGED: a warning appeared that the owner hasn't seen; saving the draft again shows it. MAIL_MISSING: the answered message isn't stored. ACCOUNT_READ_ONLY and ACCOUNT_INACTIVE: the account may not send, or is paused or disconnected. RECIPIENT_MISSING: the email names nobody. BCC_UNSUPPORTED: Bcc can't be sent yet. ATTACHMENTS_UNAVAILABLE: a file's bytes aren't stored. CONTENT_UNSUPPORTED: the channel can't carry the text, the subject or an address as it is. SCHEDULE_TIME_INVALID: not a full minute from one minute to 30 days ahead. LOCAL_TIME_MISMATCH: the local time isn't that instant in its zone, or doesn't exist. SCHEDULE_LIMIT: the account has 100 scheduled sends. SCHEDULING_UNAVAILABLE: the hub can't work out times in this zone. UNAVAILABLE: the hub can't establish what would be sent."
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "description": "waiting: item is the send that now waits for the owner's approval, also when the same request is repeated. conflict: the draft isn't what the request named, because another revision came first or it was sent or discarded; current is what the hub holds now. Only waiting changed anything."
     },
     "draftyak.entities.OutboxItem": {
       "oneOf": [
@@ -2004,6 +2146,46 @@
         "not_found"
       ],
       "description": "Why an item needs approval again; the UI labels it from this, as Missed."
+    },
+    "draftyak.inbox-api.OutboxPage": {
+      "type": "object",
+      "properties": {
+        "accountId": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "items": {
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/draftyak.entities.OutboxItem"
+          }
+        },
+        "nextBefore": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "accountId",
+        "items",
+        "nextBefore"
+      ],
+      "additionalProperties": false,
+      "description": "One account's send proposals in any state, newest first. nextBefore is the last one here when older ones follow. An item's state is data, never an approval."
     }
   }
 }

@@ -6,6 +6,7 @@ import { Draft, DraftContent, DraftRevision } from "./entities/draft.ts";
 import { Message } from "./entities/message.ts";
 import { OutboxItem } from "./entities/outbox.ts";
 import { Sha256Hex, Ulid } from "./scalars.ts";
+import { Schedule } from "./snapshot.ts";
 
 export const INBOX_PAGE_ITEMS = 50;
 export const DRAFT_HISTORY_ITEMS = 32;
@@ -251,6 +252,77 @@ export const DraftSaveResult: z.ZodType<DraftSaveResult> = z
 			"the hub holds now.",
 	});
 
+export interface DraftSendRequest {
+	readonly expectedRev: number;
+	readonly schedule: Schedule;
+}
+export const DraftSendRequest: z.ZodType<DraftSendRequest> = z
+	.strictObject({ expectedRev: z.int().min(1), schedule: Schedule })
+	.meta({
+		id: "draftyak.inbox-api.DraftSendRequest",
+		description:
+			"The saved revision to send, and when. The hub takes the recipients, the text and the " +
+			"flags from that revision and approves nothing.",
+	});
+
+const sendRefusals = [
+	"DRAFT_LOCKED",
+	"FLAGS_CHANGED",
+	"MAIL_MISSING",
+	"ACCOUNT_READ_ONLY",
+	"ACCOUNT_INACTIVE",
+	"RECIPIENT_MISSING",
+	"BCC_UNSUPPORTED",
+	"ATTACHMENTS_UNAVAILABLE",
+	"CONTENT_UNSUPPORTED",
+	"SCHEDULE_TIME_INVALID",
+	"LOCAL_TIME_MISMATCH",
+	"SCHEDULE_LIMIT",
+	"SCHEDULING_UNAVAILABLE",
+	"UNAVAILABLE",
+] as const;
+export type SendRefusal = (typeof sendRefusals)[number];
+
+export type DraftSendResult =
+	| { readonly kind: "waiting"; readonly item: OutboxItem }
+	| { readonly kind: "conflict"; readonly current: CurrentDraft }
+	| { readonly kind: "refused"; readonly reason: SendRefusal };
+export const DraftSendResult: z.ZodType<DraftSendResult> = z
+	.discriminatedUnion("kind", [
+		z
+			.strictObject({ kind: z.literal("waiting"), item: OutboxItem })
+			.refine(({ item }) => item.state === "PENDING_APPROVAL", {
+				message: "an item that isn't waiting for approval",
+			}),
+		z.strictObject({ kind: z.literal("conflict"), current: CurrentDraft }),
+		z.strictObject({
+			kind: z.literal("refused"),
+			reason: z.enum(sendRefusals).meta({
+				description:
+					"DRAFT_LOCKED: a send of this draft waits with another time, is approved or is on its " +
+					"way. FLAGS_CHANGED: a warning appeared that the owner hasn't seen; saving the draft " +
+					"again shows it. MAIL_MISSING: the answered message isn't stored. ACCOUNT_READ_ONLY and " +
+					"ACCOUNT_INACTIVE: the account may not send, or is paused or disconnected. " +
+					"RECIPIENT_MISSING: the email names nobody. BCC_UNSUPPORTED: Bcc can't be sent yet. " +
+					"ATTACHMENTS_UNAVAILABLE: a file's bytes aren't stored. CONTENT_UNSUPPORTED: the " +
+					"channel can't carry the text, the subject or an address as it is. " +
+					"SCHEDULE_TIME_INVALID: not a full minute from one minute to 30 days ahead. " +
+					"LOCAL_TIME_MISMATCH: the local time isn't that instant in its zone, or doesn't exist. " +
+					"SCHEDULE_LIMIT: the account has 100 scheduled sends. SCHEDULING_UNAVAILABLE: the hub " +
+					"can't work out times in this zone. UNAVAILABLE: the hub can't establish what would be " +
+					"sent.",
+			}),
+		}),
+	])
+	.meta({
+		id: "draftyak.inbox-api.DraftSendResult",
+		description:
+			"waiting: item is the send that now waits for the owner's approval, also when the same " +
+			"request is repeated. conflict: the draft isn't what the request named, because another " +
+			"revision came first or it was sent or discarded; current is what the hub holds now. " +
+			"Only waiting changed anything.",
+	});
+
 export interface OutboxPage {
 	readonly accountId: string;
 	readonly items: readonly OutboxItem[];
@@ -285,5 +357,7 @@ export const INBOX_API_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.fre
 	DraftRevisionPage,
 	DraftSaveRequest,
 	DraftSaveResult,
+	DraftSendRequest,
+	DraftSendResult,
 	OutboxPage,
 });
