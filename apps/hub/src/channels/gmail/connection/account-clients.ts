@@ -37,6 +37,7 @@ const unavailable = (): CredentialError => new CredentialError();
 const projectNumber = (clientId = ""): string | undefined => /^([1-9][0-9]*)-/.exec(clientId)?.[1];
 
 export type GmailAccountClientOptions = Omit<GmailCredentialOptions, "clientFor">;
+export type ClientRelation = "own" | "same-project" | "other-project" | "unknown";
 
 /** The OAuth client each mailbox signed in with, and the mailbox's credentials built on it. */
 export class GmailAccountClients {
@@ -89,17 +90,25 @@ export class GmailAccountClients {
 	}
 
 	/**
-	 * Whether a permission given to this client may be the one the mailbox's connection uses: `kept`
-	 * for its own client, undefined for a client of another Cloud project, and `unconfirmed` for
-	 * everything else. Google's permissions cover a whole project, and revoking one ends them all.
+	 * How this client relates to the one the mailbox signed in with. Google's permissions cover a
+	 * whole Cloud project, and revoking one ends them all.
 	 */
-	sharing(sql: SqlReader, accountId: string, clientId: string): "kept" | "unconfirmed" | undefined {
+	relation(sql: SqlReader, accountId: string, clientId: string): ClientRelation {
 		const own = sql.get<ClientRow>(SELECT, [id(accountId)])?.clientId;
-		if (own === clientId) return "kept";
+		if (own === clientId) return "own";
 		const [project, other] = [projectNumber(own), projectNumber(clientId)];
-		return project !== undefined && other !== undefined && project !== other
-			? undefined
-			: "unconfirmed";
+		if (project === undefined || other === undefined) return "unknown";
+		return project === other ? "same-project" : "other-project";
+	}
+
+	/** Whether the hub holds tokens for the mailbox that it can use. */
+	hasTokens(sql: SqlReader, accountId: string): boolean {
+		const row = sql.get(
+			`SELECT 1 FROM main.gmail_credentials JOIN main.credentials ON id=credential_ref
+			 WHERE account_id=? AND status='active'`,
+			[id(accountId)],
+		);
+		return row !== undefined;
 	}
 
 	/** Binds the mailbox to the client it just signed in with, in place of an earlier one. */

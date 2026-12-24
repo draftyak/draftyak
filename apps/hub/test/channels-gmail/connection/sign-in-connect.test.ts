@@ -10,6 +10,7 @@ import { deferred } from "../../credentials/helpers.ts";
 import { MAILBOX, REDIRECT } from "./google-fixture.ts";
 import {
 	CLIENT,
+	type EmailAccount,
 	type GmailTokens,
 	granted,
 	NEW_ACCOUNT,
@@ -29,6 +30,18 @@ afterEach(async () => {
 });
 const count = (table: string): number =>
 	s.rows<{ n: number }>(`SELECT count(*) AS n FROM main.${table}`)[0]?.n ?? -1;
+const again = (accountId: string, mode = "full"): Record<string, unknown> => ({
+	mode,
+	disclosureVersion: 3,
+	accountId,
+});
+/** Signs in up to the owner's approval, then cancels instead. */
+async function cancelledAtReview(input: Record<string, unknown>) {
+	const { id: flowId } = await s.signInAs(input);
+	s.signIn.cancel(s.device.peer, { flowId });
+	await settle();
+	return s.now();
+}
 
 describe("an approved new connection", () => {
 	it("creates the account, its sealed tokens and its client in one step", async () => {
@@ -247,9 +260,9 @@ describe("an approved new connection", () => {
 			cleanup: "kept",
 			address: MAILBOX,
 		});
-		// The mailbox isn't known here, so it could be the connected one.
+		// The mailbox isn't known here: it could be the connected one, or one that nothing uses.
 		s.google.exchange.mockResolvedValueOnce(granted("openid email"));
-		expect(await s.signInAs()).toMatchObject({ reason: "scope-refused", cleanup: "kept" });
+		expect(await s.signInAs()).toMatchObject({ reason: "scope-refused", cleanup: "unconfirmed" });
 		expect(s.google.revoke).not.toHaveBeenCalled();
 		expect(s.accounts()).toEqual([account]);
 
@@ -273,7 +286,7 @@ describe("an approved new connection", () => {
 			s.f.store.write((sql) =>
 				sql.run("UPDATE main.gmail_account_clients SET client_id='100000000001-a.example'"),
 			);
-			const again = { mode: "full", disclosureVersion: 3, accountId: account.id };
+			const reconnect = again(account.id);
 			const attempts: readonly [string, Record<string, unknown>, () => unknown][] = [
 				["already-connected", NEW_ACCOUNT, () => {}],
 				// The mailbox stays unknown in these two.
@@ -282,7 +295,9 @@ describe("an approved new connection", () => {
 					NEW_ACCOUNT,
 					() => s.google.exchange.mockResolvedValueOnce(granted("openid email")),
 				],
-				["profile-refused", again, () => s.google.address.mockResolvedValueOnce(undefined)],
+				["cancelled", NEW_ACCOUNT, () => s.google.address.mockResolvedValueOnce(OTHER_MAILBOX)],
+				["profile-refused", reconnect, () => s.google.address.mockResolvedValueOnce(undefined)],
+				["wrong-mailbox", reconnect, () => s.google.address.mockResolvedValueOnce(OTHER_MAILBOX)],
 			];
 			for (const [reason, input, arrange] of attempts) {
 				arrange();
@@ -292,9 +307,15 @@ describe("an approved new connection", () => {
 				const { authorizationUrl } = s.signIn.authorize(s.device.peer, { flowId });
 				s.relay(flowId, new URL(authorizationUrl).searchParams.get("state") as string);
 				await settle();
-				expect(s.now()).toMatchObject({ reason, cleanup });
+				if (s.now().phase === "review") s.signIn.cancel(s.device.peer, { flowId });
+				await settle();
+				// Signing an account in again never revokes, whatever the client.
+				expect(s.now()).toMatchObject({
+					reason,
+					cleanup: input === reconnect ? "unconfirmed" : cleanup,
+				});
 			}
-			expect(s.google.revoke).toHaveBeenCalledTimes(cleanup === "revoked" ? attempts.length : 0);
+			expect(s.google.revoke).toHaveBeenCalledTimes(cleanup === "revoked" ? 3 : 0);
 			expect(s.accounts()).toEqual([account]);
 		},
 	);
@@ -307,17 +328,12 @@ describe("an approved new connection", () => {
 		s.changeAccount(account.id, { alias: "work" });
 		expect(() => s.complete(context)).toThrow("STALE");
 		await settle();
-		expect(s.now()).toMatchObject({ reason: "account-changed", cleanup: "revoked" });
+		expect(s.now()).toMatchObject({ reason: "account-changed", cleanup: "unconfirmed" });
+		expect(s.google.revoke).not.toHaveBeenCalled();
 	});
 });
 
 describe("signing an account in again", () => {
-	const again = (accountId: string, mode = "full"): Record<string, unknown> => ({
-		mode,
-		disclosureVersion: 3,
-		accountId,
-	});
-
 	it("replaces the tokens and client, and ends a lost credential's deadline", async () => {
 		const account = await s.connected();
 		const credentials = count("credentials");
@@ -374,6 +390,7 @@ describe("signing an account in again", () => {
 	it("keeps the live connection and its permission whatever goes wrong", async () => {
 		const account = await s.connected();
 		const tokens = await s.tokens(account.id);
+		// Another address can be the same Google account, and an unknown one any.
 		const failures: readonly [string, () => void][] = [
 			["wrong-mailbox", () => s.google.address.mockResolvedValueOnce(OTHER_MAILBOX)],
 			["profile-refused", () => s.google.address.mockResolvedValueOnce(undefined)],
@@ -385,12 +402,13 @@ describe("signing an account in again", () => {
 		];
 		for (const [reason, arrange] of failures) {
 			arrange();
-			expect(await s.signInAs(again(account.id))).toMatchObject({ reason, cleanup: "kept" });
+			const flow = await s.signInAs(again(account.id));
+			expect(flow).toMatchObject({ reason, cleanup: "unconfirmed" });
 		}
-		const { id: flowId } = await s.signInAs(again(account.id));
-		s.signIn.cancel(s.device.peer, { flowId });
-		await settle();
-		expect(s.now()).toMatchObject({ reason: "cancelled", cleanup: "kept" });
+		expect(await cancelledAtReview(again(account.id))).toMatchObject({
+			reason: "cancelled",
+			cleanup: "kept",
+		});
 		await s.signInAs(again(account.id));
 		s.signIn = s.open();
 		expect(s.now()).toMatchObject({ reason: "interrupted", cleanup: "unconfirmed" });
@@ -398,6 +416,43 @@ describe("signing an account in again", () => {
 		expect(s.google.revoke).not.toHaveBeenCalled();
 		expect(s.account(account.id)).toEqual(account);
 		expect(await s.tokens(account.id)).toEqual(tokens);
+	});
+
+	it.each<[string, (account: EmailAccount) => unknown]>([
+		[
+			"account waits for a new sign-in",
+			({ id }) =>
+				s.changeAccount(id, { status: "credential_lost", deletionDeadline: s.clock.wall + 1_000 }),
+		],
+		["tokens were refused by Google", ({ id }) => s.failedRefresh(id, "invalid_grant")],
+		["tokens were lost in a refresh", ({ id }) => s.failedRefresh(id)],
+	])("calls no permission in use while the connected mailbox's %s", async (_name, lose) => {
+		const account = await s.connected();
+		expect(await cancelledAtReview(again(account.id))).toMatchObject({ cleanup: "kept" });
+		await lose(account);
+		const outcome = { cleanup: "unconfirmed", address: MAILBOX };
+		expect(await cancelledAtReview(again(account.id))).toMatchObject({
+			...outcome,
+			reason: "cancelled",
+		});
+		expect(await s.signInAs()).toMatchObject({ ...outcome, reason: "already-connected" });
+		expect(s.google.revoke).not.toHaveBeenCalled();
+	});
+
+	it("keeps the permission of a mailbox picked by mistake only for its own connection", async () => {
+		const account = await s.connected();
+		const pickOther = () => {
+			s.google.address.mockResolvedValueOnce(OTHER_MAILBOX);
+			return s.signInAs(again(account.id));
+		};
+		const wrong = { reason: "wrong-mailbox", address: OTHER_MAILBOX };
+		expect(await pickOther()).toMatchObject({ ...wrong, cleanup: "unconfirmed" });
+		s.google.address.mockResolvedValueOnce(OTHER_MAILBOX);
+		const other = await s.connected();
+		expect(await pickOther()).toMatchObject({ ...wrong, cleanup: "kept" });
+		s.changeAccount(other.id, { status: "disconnecting" });
+		expect(await pickOther()).toMatchObject({ ...wrong, cleanup: "unconfirmed" });
+		expect(s.google.revoke).not.toHaveBeenCalled();
 	});
 
 	const failure = (): never => {
@@ -509,7 +564,7 @@ describe("signing an account in again", () => {
 		expect(() => s.signIn.start(s.device.peer, again(account.id))).toThrow("NOT_FOUND");
 	});
 
-	it("ends when the account is disconnected meanwhile, and revokes the new permission", async () => {
+	it("ends when the account is disconnected meanwhile, and revokes nothing", async () => {
 		const account = await s.connected();
 		const answer = deferred<TokenAnswer>();
 		s.google.exchange.mockReturnValueOnce(answer.promise);
@@ -517,7 +572,8 @@ describe("signing an account in again", () => {
 		s.changeAccount(account.id, { status: "disconnecting" });
 		answer.resolve(granted());
 		await settle();
-		expect(s.now()).toMatchObject({ reason: "account-changed", cleanup: "revoked" });
+		expect(s.now()).toMatchObject({ reason: "account-changed", cleanup: "unconfirmed" });
+		expect(s.google.revoke).not.toHaveBeenCalled();
 		expect(s.account(account.id)?.status).toBe("disconnecting");
 	});
 

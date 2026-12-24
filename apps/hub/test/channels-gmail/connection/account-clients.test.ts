@@ -172,19 +172,19 @@ describe("a mailbox's own Google client", () => {
 		expect(ids()).toEqual([{ client_id: PUBLIC.clientId }]);
 		expect(secrets()).toBe(0);
 		f.store.read((sql) => {
-			expect(clients.sharing(sql, accountId, PUBLIC.clientId)).toBe("kept");
-			expect(clients.sharing(sql, accountId, FIRST.clientId)).toBe("unconfirmed");
-			expect(clients.sharing(sql, newId(), PUBLIC.clientId)).toBe("unconfirmed");
+			expect(clients.relation(sql, accountId, PUBLIC.clientId)).toBe("own");
+			expect(clients.relation(sql, accountId, FIRST.clientId)).toBe("unknown");
+			expect(clients.relation(sql, newId(), PUBLIC.clientId)).toBe("unknown");
 		});
 	});
 
 	it.each([
-		["a client of another project", "100000000002-a.example", undefined],
-		["another client of its project", "100000000001-b.example", "unconfirmed"],
-		["an ID without a number", "DYTEST-second-client", "unconfirmed"],
-		["a number without a dash", "100000000002.example", "unconfirmed"],
-		["an odd number", "0100000000002-a.example", "unconfirmed"],
-	])("shares its permission by Cloud project with %s", (_name, clientId, sharing) => {
+		["a client of another project", "100000000002-a.example", "other-project"],
+		["another client of its project", "100000000001-b.example", "same-project"],
+		["an ID without a number", "DYTEST-second-client", "unknown"],
+		["a number without a dash", "100000000002.example", "unknown"],
+		["an odd number", "0100000000002-a.example", "unknown"],
+	])("is told apart by its Cloud project from %s", (_name, clientId, relation) => {
 		const accountId = newId();
 		const own = "100000000001-a.example";
 		for (const [bound, given] of [
@@ -192,7 +192,7 @@ describe("a mailbox's own Google client", () => {
 			[clientId, own],
 		] as const) {
 			bind(accountId, { clientId: bound, clientSecret: null });
-			expect(f.store.read((sql) => clients.sharing(sql, accountId, given))).toBe(sharing);
+			expect(f.store.read((sql) => clients.relation(sql, accountId, given))).toBe(relation);
 		}
 	});
 
@@ -215,7 +215,7 @@ describe("a mailbox's own Google client", () => {
 				throw new Error("DYTEST rolled back");
 			}),
 		).toThrow("DYTEST rolled back");
-		expect(f.store.read((sql) => clients.sharing(sql, accountId, FIRST.clientId))).toBe("kept");
+		expect(f.store.read((sql) => clients.relation(sql, accountId, FIRST.clientId))).toBe("own");
 		expect(secrets()).toBe(1);
 	});
 });

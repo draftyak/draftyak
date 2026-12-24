@@ -93,6 +93,30 @@ describe("a sign-in against the Google fakes", () => {
 		expect(google.oauth.accessGrant(accessToken)).toBeDefined();
 	});
 
+	it.each([
+		["new name", "new-name@draftyak.example"],
+		["other spelling", "Owner@draftyak.example"],
+	])(
+		"leaves a connected mailbox working when a new sign-in under its %s ends",
+		async (_name, address) => {
+			const { accountId } = await consented();
+			s.complete(s.approval(s.review()));
+			await settle();
+			const body = JSON.stringify({ emailAddress: address });
+			google.next("/profile", { kind: "reply", status: 200, body });
+			const flow = await consented();
+			expect(flow).toMatchObject({ phase: "review", reconnect: false, address });
+			await google.run(async () => {
+				s.signIn.cancel(s.device.peer, { flowId: flow.id });
+				await expect.poll(() => s.now().cleanup, SOCKET_WAIT).not.toBe("pending");
+			});
+			expect(s.now()).toMatchObject({ reason: "cancelled", cleanup: "unconfirmed" });
+			expect(google.requests.map(({ path }) => path)).not.toContain("/revoke");
+			const { accessToken } = await s.tokens(accountId);
+			expect(google.oauth.accessGrant(accessToken)).toBeDefined();
+		},
+	);
+
 	it("finishes a running refresh when a second sign-in is refused at its last step", async () => {
 		const { accountId } = await consented();
 		s.complete(s.approval(s.review()));
