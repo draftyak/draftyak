@@ -517,6 +517,27 @@ export class NativeMetadataStore {
 			refuse();
 		return Object.freeze({ cursor: cursor(row.cursor), revision: integer(row.revision, 1) });
 	}
+	#announce(
+		scope: WorkScope,
+		userId: string,
+		accountId: string,
+		messages: readonly string[],
+		conversations: readonly string[],
+	): void {
+		for (const [kind, ids] of [
+			["messages.changed", messages],
+			["threads.changed", conversations],
+		] as const) {
+			for (let start = 0; start < ids.length; start += EVENT_PAGE_SIZE)
+				appendEvent.call(this.#events, scope, {
+					userId,
+					accountId,
+					dataClass: "gmail.metadata",
+					kind,
+					ids: ids.slice(start, start + EVENT_PAGE_SIZE),
+				});
+		}
+	}
 	checkpoint(scope: WorkScope, input: MetadataAccountRef): MetadataCheckpoint {
 		return this.#work(scope, (sql) => {
 			const ref = reference(snapshot(input));
@@ -545,6 +566,25 @@ export class NativeMetadataStore {
 			if (!row) return undefined;
 			if (row.valid !== 1) refuse();
 			return Object.freeze({ id: id(row.id), threadId: visible(row.threadId, 256) });
+		});
+	}
+	/** A mail is shown only once its text is stored, so the pages need a second hint by then. */
+	announce(
+		scope: WorkScope,
+		input: MetadataAccountRef,
+		messageId: string,
+		conversationId: string,
+	): void {
+		this.#work(scope, (sql) => {
+			const ref = reference(snapshot(input));
+			const record = this.#account(scope, sql, ref);
+			this.#announce(
+				scope,
+				record.account.userId,
+				ref.accountId,
+				[id(messageId)],
+				[id(conversationId)],
+			);
 		});
 	}
 	messages(
@@ -688,19 +728,7 @@ export class NativeMetadataStore {
 			);
 			// A forged, retired or expired lease aborts every preceding metadata write too.
 			completeJob.call(this.#jobs, scope, lease);
-			for (const [kind, ids] of [
-				["messages.changed", [...changed]],
-				["threads.changed", [...threads]],
-			] as const) {
-				for (let start = 0; start < ids.length; start += EVENT_PAGE_SIZE)
-					appendEvent.call(this.#events, scope, {
-						userId: owner,
-						accountId: value.accountId,
-						dataClass: "gmail.metadata",
-						kind,
-						ids: ids.slice(start, start + EVENT_PAGE_SIZE),
-					});
-			}
+			this.#announce(scope, owner, value.accountId, [...changed], [...threads]);
 			return Object.freeze({
 				cursor: value.cursor,
 				revision,
