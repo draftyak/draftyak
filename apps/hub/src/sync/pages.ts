@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { types } from "node:util";
 import { Cursor, SyncPage } from "@draftyak/protocol/channel-v1";
 import { MAX_CHANGES, ProviderId } from "@draftyak/protocol/normalized-change";
@@ -13,7 +12,12 @@ import {
 	NativeMetadataStore,
 	NativeSyncError,
 } from "./apply.ts";
-import { NativeSyncCursors, type SyncScan, type SyncScanRef } from "./cursors.ts";
+import {
+	continuationDigest,
+	NativeSyncCursors,
+	type SyncScan,
+	type SyncScanRef,
+} from "./cursors.ts";
 
 const sqlFor = WorkDatabase.prototype.sql;
 const abort = WorkDatabase.prototype.abort;
@@ -313,7 +317,7 @@ export class NativeSyncPages {
 					scan.revision,
 					page.more ? 1 : 0,
 					scan.resyncCount,
-					createHash("sha256").update(applied.cursor).digest("hex"),
+					continuationDigest(applied.cursor, page.more),
 				],
 			);
 			for (const [index, change] of changes.entries()) {

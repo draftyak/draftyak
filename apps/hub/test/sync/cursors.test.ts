@@ -88,7 +88,10 @@ function commit(
 				scan.revision,
 				more ? 1 : 0,
 				scan.resyncCount,
-				createHash("sha256").update(cursor).digest("hex"),
+				// The last page of a pass goes on nowhere, and no cursor holds a space.
+				createHash("sha256")
+					.update(more ? cursor : `end ${cursor}`)
+					.digest("hex"),
 			],
 		);
 		if (withObservation) {
@@ -524,6 +527,42 @@ describe("native sync cursor journal", () => {
 		expect(f.database.write((scope) => f.model.checkpoint(scope, f.ref()))).toEqual({
 			cursor: "DYTEST-b",
 			revision: 2,
+		});
+	});
+	it("lets a listing end where the page before got to, but not go on there", async () => {
+		const { f, cursors } = await setup();
+		const first = start(f, cursors);
+		const a = commit(f, cursors, first.scan, first.lease, "DYTEST-a", true);
+		const b = commit(f, cursors, a, claim(f, a), "DYTEST-b", true);
+		expect(() => commit(f, cursors, b, claim(f, b), "DYTEST-b", true)).toThrow();
+		expect(f.database.write((scope) => f.model.checkpoint(scope, f.ref()))).toEqual({
+			cursor: "DYTEST-b",
+			revision: 2,
+		});
+		f.clock.wall += 60_000;
+		f.clock.monotonic += 60_000;
+		expect(commit(f, cursors, b, claim(f, b), "DYTEST-b", false, true)).toMatchObject({
+			status: "waiting",
+			ordinal: 3,
+			cursor: "DYTEST-b",
+		});
+		expect(start(f, cursors).scan).toMatchObject({ requestMode: "delta", cursor: "DYTEST-b" });
+	});
+	it("lets a delta end where the page before got to only if its last page brings no change", async () => {
+		const { f, cursors } = await setup();
+		const seed = start(f, cursors);
+		commit(f, cursors, seed.scan, seed.lease, "DYTEST-a");
+		const next = start(f, cursors);
+		const b = commit(f, cursors, next.scan, next.lease, "DYTEST-b", true, true);
+		expect(() => commit(f, cursors, b, claim(f, b), "DYTEST-b", false, true)).toThrow(
+			NativeSyncCursorError,
+		);
+		f.clock.wall += 60_000;
+		f.clock.monotonic += 60_000;
+		expect(commit(f, cursors, b, claim(f, b), "DYTEST-b")).toMatchObject({
+			status: "waiting",
+			cursor: "DYTEST-b",
+			revision: 3,
 		});
 	});
 	it("allows only one active scan per account and rolls back a caught second enqueue", async () => {
