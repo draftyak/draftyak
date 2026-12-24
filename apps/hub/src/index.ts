@@ -220,6 +220,11 @@ export {
 	withDeadline,
 } from "./kernel/clock.ts";
 export {
+	type ControlChannel,
+	ControlChannelError,
+	type ControlChannelErrorCode,
+} from "./kernel/control.ts";
+export {
 	admitDataFolder,
 	type DataFolder,
 	type DataFolderOptions,
@@ -240,6 +245,7 @@ export {
 	type SidecarStop,
 	type SidecarStopReason,
 } from "./kernel/sidecar-input.ts";
+export { type HubControlOptions, openHubControl } from "./lifecycle/hub-control.ts";
 export {
 	createLifecycleJobRunner,
 	type LifecycleJobRunnerOptions,
