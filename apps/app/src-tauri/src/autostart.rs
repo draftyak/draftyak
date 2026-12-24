@@ -5,6 +5,8 @@
 pub mod entry;
 pub mod file;
 pub mod launch;
+#[cfg(feature = "desktop")]
+pub(crate) mod native;
 #[cfg(windows)]
 pub mod registry;
 

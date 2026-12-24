@@ -973,6 +973,7 @@ version = "0.0.0"
 dependencies = [
  "draftyak-native-profile-resource",
  "draftyak-protocol",
+ "draftyak-sidecar-platform",
  "draftyak-transport",
  "idna",
  "jiff",

@@ -25,6 +25,8 @@ fn malformed_arguments_end_the_start_with_a_fixed_code() {
         &["draftyak://approve#draftyak-pair:v1:RFlURVNU"],
         &[LINK, LINK],
         &[LINK, "--profile", "dytest"],
+        &["--minimized", "--shutdown-hub"],
+        &["--profile", "--minimized"],
     ] {
         let refused = run(arguments);
         assert_eq!(refused.status.code(), Some(1), "{arguments:?}");
@@ -35,6 +37,13 @@ fn malformed_arguments_end_the_start_with_a_fixed_code() {
             "{arguments:?}"
         );
     }
+}
+
+#[test]
+fn a_shutdown_that_cannot_reach_the_running_app_says_so() {
+    let refused = run(&["--shutdown-hub"]);
+    assert_eq!(refused.status.code(), Some(1));
+    assert_eq!(refused.stderr.trim_ascii(), b"SHUTDOWN_FORWARD_UNAVAILABLE");
 }
 
 #[cfg(windows)]
@@ -88,24 +97,30 @@ mod windows {
             self.running.len() - 1
         }
 
-        /// Closes the app's window, as its close button does.
-        fn close(&mut self, index: usize) {
+        /// Runs a command on the app's process and returns whether it printed `True`.
+        fn process(&self, index: usize, member: &str) -> bool {
+            let id = self.running[index].id();
+            let output = Command::new("powershell")
+                .args(["-NoProfile", "-NonInteractive", "-Command"])
+                .arg(format!("(Get-Process -Id {id}).{member}"))
+                .output()
+                .expect("look at the app's process");
+            output.stdout.trim_ascii() == b"True"
+        }
+
+        fn shows_window(&self, index: usize) -> bool {
+            self.process(index, "MainWindowHandle -ne 0")
+        }
+
+        fn runs(&mut self, index: usize) -> bool {
             let child = &mut self.running[index];
-            let close = format!("(Get-Process -Id {}).CloseMainWindow()", child.id());
-            wait_until("the app ends with its window", || {
-                Command::new("powershell")
-                    .args(["-NoProfile", "-NonInteractive", "-Command", &close])
-                    .output()
-                    .expect("ask the window to close");
-                thread::sleep(Duration::from_millis(500));
-                match child.try_wait().expect("ask for the exit status") {
-                    Some(status) => {
-                        assert!(status.success(), "{status}");
-                        true
-                    }
-                    None => false,
-                }
-            });
+            child.try_wait().expect("ask for the exit status").is_none()
+        }
+
+        fn kill(&mut self, index: usize) {
+            let child = &mut self.running[index];
+            child.kill().expect("end the app");
+            child.wait().expect("ask for the exit status");
         }
     }
 
@@ -127,28 +142,33 @@ mod windows {
     }
 
     #[test]
-    #[ignore = "opens the app's window"]
-    fn a_second_start_hands_over_and_a_quit_frees_the_profile() {
+    #[ignore = "opens the app's window and its tray icon"]
+    fn a_further_start_reaches_the_app_until_it_ends() {
         let mut profile = Profile::new();
+        let name = profile.name.clone();
+        let hand_over = |arguments: &[&str]| {
+            let further = run(arguments);
+            assert_eq!(further.status.code(), Some(0), "{further:?}");
+            assert!(further.stderr.is_empty(), "{further:?}");
+        };
         let first = profile.open();
-        for arguments in [
-            &["--profile", profile.name.as_str()][..],
-            &["--profile", profile.name.as_str(), LINK],
-        ] {
-            let second = run(arguments);
-            assert_eq!(second.status.code(), Some(0), "{second:?}");
-            assert!(second.stderr.is_empty(), "{second:?}");
-        }
-        assert!(
-            profile.running[first]
-                .try_wait()
-                .expect("ask for the exit status")
-                .is_none(),
-            "the first app ended"
-        );
-        profile.close(first);
+        wait_until("the first window", || profile.shows_window(first));
+        hand_over(&["--profile", &name, LINK]);
+
+        wait_until("the window closes", || {
+            profile.process(first, "CloseMainWindow()");
+            thread::sleep(Duration::from_millis(500));
+            !profile.shows_window(first)
+        });
+        thread::sleep(Duration::from_secs(1));
+        assert!(profile.runs(first), "the app stays in the tray");
+        hand_over(&["--profile", &name]);
+        wait_until("the window comes back", || profile.shows_window(first));
+
         // It only opens a window once the profile is its own.
+        profile.kill(first);
         let next = profile.open();
-        profile.close(next);
+        wait_until("the next app's window", || profile.shows_window(next));
+        assert!(profile.runs(next));
     }
 }

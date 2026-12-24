@@ -2,6 +2,8 @@
 //! stay awake; this side holds it awake and lets go at that time, when that hub exits and at Quit.
 //! After each wake it reports [`PowerReport::Resumed`], which the app passes on to the hub.
 
+#[cfg(feature = "desktop")]
+pub(crate) mod native;
 pub mod rule;
 
 use std::io;

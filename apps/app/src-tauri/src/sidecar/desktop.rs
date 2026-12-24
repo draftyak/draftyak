@@ -70,8 +70,13 @@ pub fn resumed<R: Runtime>(app: &AppHandle<R>) {
 
 pub(crate) fn on_event<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
     match event {
-        // A restart can't be held back, so its hub drains on the exit below.
-        RunEvent::ExitRequested { code, api, .. } if *code != Some(RESTART_EXIT_CODE) => {
+        // A restart can't be held back, so its hub drains on the exit below. Without a code only the
+        // last window closed, and the hub goes on.
+        RunEvent::ExitRequested {
+            code: Some(code),
+            api,
+            ..
+        } if *code != RESTART_EXIT_CODE => {
             let hub = app.state::<Hub>();
             let mut state = hub.lock();
             match std::mem::replace(&mut *state, State::Draining) {
@@ -80,7 +85,7 @@ pub(crate) fn on_event<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
                 State::On(supervisor) => {
                     api.prevent_exit();
                     drop(state);
-                    drain(app, supervisor, code.unwrap_or(0));
+                    drain(app, supervisor, *code);
                 }
             }
         }
