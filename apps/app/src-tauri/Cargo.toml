@@ -30,6 +30,12 @@ name = "window_security"
 path = "tests/window_security.rs"
 required-features = ["desktop-tests"]
 
+[[test]]
+name = "approval_window"
+path = "tests/approval_window.rs"
+harness = false
+required-features = ["native-engine-tests"]
+
 [features]
 default = []
 native-engine-tests = ["desktop"]
@@ -52,7 +58,7 @@ desktop-tests = ["dep:tauri", "dep:tauri-build", "tauri/test"]
 draftyak-native-profile-resource = { path = "../../../crates/draftyak-native-profile-resource" }
 draftyak-protocol = { path = "../../../crates/draftyak-protocol" }
 draftyak-transport = { path = "../../../crates/draftyak-transport", optional = true, default-features = false }
-idna = "=1.1.0"
+idna = { version = "=1.1.0", default-features = false, features = ["alloc", "compiled_data"] }
 jiff = { version = "=0.2.38", default-features = false, features = ["std", "tzdb-bundle-always", "tz-system"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"

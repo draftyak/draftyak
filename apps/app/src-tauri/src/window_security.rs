@@ -5,13 +5,16 @@ use tauri::{
     utils::config::{Csp, FrontendDist},
 };
 
+use crate::approval::{
+    render::page::{DOCUMENT, Desk, PATHS},
+    time::Clock,
+};
+
 pub const MAIN_LABEL: &str = "main";
 pub const TRUSTED_LABEL: &str = "approval";
 pub const TRUSTED_SCHEME: &str = "approval";
 // The exact style injected by Tauri 2.12.4 to hide its isolation iframe.
 const ISOLATION_STYLE: &str = "'sha256-YEercZJImS+vUX2bz7vkQ0aA4rtBIPLuCEWz+yraQ/g='";
-const REVIEW_HTML: &[u8] = include_bytes!("../approval/index.html");
-const REVIEW_SCRIPT: &[u8] = include_bytes!("../approval/ready.js");
 
 #[derive(Clone)]
 pub struct IsolationOrigin(String);
@@ -29,15 +32,24 @@ impl IsolationOrigin {
         Ok(Self(platform_origin(schema)))
     }
 
-    pub fn csp(&self) -> String {
+    fn policy(&self, images: &str, connections: &str) -> String {
         format!(
             "default-src 'none'; script-src 'self'; style-src 'self' {ISOLATION_STYLE}; \
-             img-src 'self'; connect-src ipc: https://ipc.localhost; \
+             img-src {images}; connect-src {connections}; \
              frame-src {}; child-src {}; worker-src 'none'; object-src 'none'; \
              base-uri 'none'; form-action 'none'; frame-ancestors 'none'; \
              require-trusted-types-for 'script'; trusted-types 'none'",
             self.0, self.0
         )
+    }
+
+    pub fn csp(&self) -> String {
+        self.policy("'self'", "ipc: https://ipc.localhost")
+    }
+
+    /// The approval window has no commands. It loads its data from its own origin only.
+    pub fn trusted_csp(&self) -> String {
+        self.policy("'none'", "'self'")
     }
 }
 
@@ -111,7 +123,7 @@ fn main_document_at(url: &Url, origin: &str) -> bool {
 pub fn may_navigate(label: &str, url: &Url) -> bool {
     match label {
         MAIN_LABEL => main_document_at(url, &main_origin()),
-        TRUSTED_LABEL => document_at(url, &trusted_origin(), &["/index.html"]),
+        TRUSTED_LABEL => document_at(url, &trusted_origin(), &[DOCUMENT]),
         _ => false,
     }
 }
@@ -121,51 +133,38 @@ pub fn trusted_response(
     label: &str,
     request: http::Request<Vec<u8>>,
     isolation: &IsolationOrigin,
+    desk: &Desk,
+    clock: &Clock,
 ) -> http::Response<Cow<'static, [u8]>> {
     use http::{Method, StatusCode, header};
     let url = Url::parse(&request.uri().to_string()).ok();
+    let path = request.uri().path();
     let allowed = label == TRUSTED_LABEL
         && url.as_ref().is_some_and(|url| {
-            document_at(url, &trusted_address(), &["/index.html", "/ready.js"])
-                && url.fragment().is_none()
+            document_at(url, &trusted_address(), &PATHS) && url.fragment().is_none()
         })
         && request.uri().query().is_none()
-        && matches!(request.uri().path(), "/index.html" | "/ready.js")
+        && PATHS.contains(&path)
         && request
             .headers()
             .get_all(header::ORIGIN)
             .iter()
             .all(|value| value.to_str().is_ok_and(|value| value == trusted_origin()));
-    let (status, mime, body): (_, _, Cow<'static, [u8]>) = if !allowed {
-        (
-            StatusCode::FORBIDDEN,
-            "text/plain",
-            Cow::Borrowed(b"FORBIDDEN"),
-        )
+    let refused = |status, body: &'static [u8]| (status, "text/plain", Cow::Borrowed(body));
+    let (status, mime, body) = if !allowed {
+        refused(StatusCode::FORBIDDEN, b"FORBIDDEN")
     } else if request.method() != Method::GET {
-        (
-            StatusCode::METHOD_NOT_ALLOWED,
-            "text/plain",
-            Cow::Borrowed(b"METHOD_NOT_ALLOWED"),
-        )
-    } else if request.uri().path() == "/index.html" {
-        (
-            StatusCode::OK,
-            "text/html; charset=utf-8",
-            Cow::Borrowed(REVIEW_HTML),
-        )
+        refused(StatusCode::METHOD_NOT_ALLOWED, b"METHOD_NOT_ALLOWED")
+    } else if let Some((mime, body)) = desk.page(path, clock) {
+        (StatusCode::OK, mime, body)
     } else {
-        (
-            StatusCode::OK,
-            "text/javascript; charset=utf-8",
-            Cow::Borrowed(REVIEW_SCRIPT),
-        )
+        refused(StatusCode::INTERNAL_SERVER_ERROR, b"UNAVAILABLE")
     };
     http::Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, mime)
         .header(header::CACHE_CONTROL, "no-store")
-        .header(header::CONTENT_SECURITY_POLICY, isolation.csp())
+        .header(header::CONTENT_SECURITY_POLICY, isolation.trusted_csp())
         .header("X-Content-Type-Options", "nosniff")
         .header("Referrer-Policy", "no-referrer")
         .header("Cross-Origin-Resource-Policy", "same-origin")

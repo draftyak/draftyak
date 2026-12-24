@@ -2,12 +2,19 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tauri::{
-    AppHandle, Builder, Manager, Runtime, State, Webview, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
+    AppHandle, Builder, Manager, Runtime, State, Url, Webview, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
     webview::{DownloadEvent, NewWindowResponse},
 };
 
-use crate::window_security::{self, IsolationOrigin, MAIN_LABEL, TRUSTED_LABEL, TRUSTED_SCHEME};
+use crate::{
+    approval::{
+        render::page::{DOCUMENT, Desk},
+        snapshot::{Refusal, Review},
+        time::Clock,
+    },
+    window_security::{self, IsolationOrigin, MAIN_LABEL, TRUSTED_LABEL, TRUSTED_SCHEME},
+};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -64,9 +71,16 @@ fn shell_select_mode<R: Runtime>(
 pub fn configure<R: Runtime>(builder: Builder<R>, isolation: IsolationOrigin) -> Builder<R> {
     builder
         .manage(ShellState::default())
+        .manage(Desk::default())
         .invoke_handler(tauri::generate_handler![shell_state, shell_select_mode])
         .register_uri_scheme_protocol(TRUSTED_SCHEME, move |context, request| {
-            window_security::trusted_response(context.webview_label(), request, &isolation)
+            window_security::trusted_response(
+                context.webview_label(),
+                request,
+                &isolation,
+                &context.app_handle().state::<Desk>(),
+                &Clock::system(),
+            )
         })
 }
 
@@ -96,17 +110,45 @@ pub fn open_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<
         .build()
 }
 
+fn trusted_document() -> Url {
+    format!("{}{DOCUMENT}", window_security::trusted_origin())
+        .parse()
+        .expect("fixed trusted document URL")
+}
+
+/// Shows a checked item, or why it can't be shown, in the approval window. Native code calls this
+/// with what it fetched itself, one item at a time and not from a synchronous command or an event
+/// handler: opening a window there hangs on Windows.
+pub fn show_review<R: Runtime>(
+    app: &AppHandle<R>,
+    review: Result<Review, Refusal>,
+) -> tauri::Result<WebviewWindow<R>> {
+    app.state::<Desk>().show(review, &Clock::system());
+    let Some(window) = app.get_webview_window(TRUSTED_LABEL) else {
+        return open_trusted(app);
+    };
+    window.navigate(trusted_document())?;
+    window.unminimize()?;
+    window.set_focus()?;
+    Ok(window)
+}
+
 /// The separate review window. It has no commands, and only native code can open it.
 pub fn open_trusted<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
-    let url = format!("{}/index.html", window_security::trusted_origin())
-        .parse()
-        .expect("fixed trusted document URL");
+    let url = trusted_document();
     let directory = app.path().app_cache_dir()?.join("webview/approval");
-    confined_window(app, TRUSTED_LABEL, WebviewUrl::External(url))
+    let window = confined_window(app, TRUSTED_LABEL, WebviewUrl::External(url))
         .title("DraftYak review")
         .incognito(true)
         .data_directory(directory)
-        .build()
+        .build()?;
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Destroyed) {
+            handle.state::<Desk>().clear();
+        }
+    });
+    Ok(window)
 }
 
 #[cfg(all(test, windows, feature = "native-engine-tests"))]

@@ -1,7 +1,10 @@
-use draftyak_desktop::{shell, window_security};
+use draftyak_desktop::{
+    approval::{render::page::Desk, snapshot::Refusal},
+    shell, window_security,
+};
 use serde_json::{Value, json};
 use tauri::{
-    App, Context, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    App, Context, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     http::HeaderMap,
     ipc::{CallbackFn, InvokeBody},
     test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder},
@@ -166,6 +169,20 @@ fn approval_window_has_no_shell_or_native_approval_commands() {
         }
     }
     assert_eq!(state(&main), json!({"mode": null}));
+}
+
+#[test]
+fn a_review_opens_the_one_approval_window_and_the_next_one_reuses_it() {
+    let app = app();
+    shell::open_main(app.handle()).unwrap();
+    let desk = app.state::<Desk>();
+    for (round, refusal) in [(1, Refusal::Unavailable), (2, Refusal::ItemMismatch)] {
+        let window = shell::show_review(app.handle(), Err(refusal)).unwrap();
+        assert_eq!(window.label(), window_security::TRUSTED_LABEL);
+        assert_eq!(app.webview_windows().len(), 2);
+        assert!(desk.current().is_none());
+        assert_eq!(desk.clear(), round * 2);
+    }
 }
 
 #[test]

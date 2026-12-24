@@ -12,6 +12,7 @@ const appManifest = "apps/app/src-tauri/Cargo.toml";
 const appTests: Readonly<Record<string, readonly string[]>> = {
 	"desktop-tests": ["--lib", "bundled_hub", "shell_acl", "sidecar", "window_security"],
 	desktop: ["app_start"],
+	"native-engine-tests": ["approval_window"],
 };
 
 function isFile(file: string): boolean {

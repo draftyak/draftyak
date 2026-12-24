@@ -33,8 +33,8 @@ const DOM_SNAPSHOT: &str = r#"(() => {
     connectSaved: status.includes('Connect to a hub') && status.includes('Saved for this session')
   };
 })()"#;
-// The review page's own script sets the mark.
-const REVIEW_SHOWN: &str = "document.documentElement.dataset.ready === 'true' && document.getElementById('status')?.textContent === 'No review is open.'";
+// The review page's own script replaces its first text with this.
+const REVIEW_SHOWN: &str = "document.querySelector('main')?.getAttribute('aria-busy') === 'false' && document.querySelector('main p')?.textContent === 'No review is open.'";
 
 #[derive(Default)]
 struct Loaded {
@@ -142,7 +142,7 @@ fn drive_modes(
             && !flag(v, "connectChecked")
             && !flag(v, "saveEnabled")
     })?;
-    if native_mode(handle)? != None {
+    if native_mode(handle)?.is_some() {
         return Err("NATIVE_INITIAL_MODE");
     }
 

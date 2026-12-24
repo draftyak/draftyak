@@ -272,9 +272,17 @@ fn field(label: &'static str, before: &[String], after: &[String]) -> Option<Fie
     if before == after {
         return None;
     }
+    // Each entry answers for one: a list that loses one of two equal files has lost a file.
     let missing = |from: &[String], other: &[String]| -> Vec<Text> {
+        let mut rest: Vec<&String> = other.iter().collect();
         from.iter()
-            .filter(|item| !other.contains(item))
+            .filter(|item| match rest.iter().position(|left| left == item) {
+                Some(index) => {
+                    rest.swap_remove(index);
+                    false
+                }
+                None => true,
+            })
             .map(|item| Text::line(item))
             .collect()
     };

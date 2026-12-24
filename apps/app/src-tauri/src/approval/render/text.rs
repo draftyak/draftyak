@@ -8,12 +8,16 @@ use serde::{Serialize, Serializer, ser::SerializeMap};
 const MAX_LINE_BREAKS: usize = 8;
 /// The same for the spaces in one line, as in `invoice.pdf`, a long gap and `.exe`.
 const MAX_SPACES: usize = 4;
+/// The same for tabs, no-break spaces and wide spaces in one line of a message. Unlike ordinary
+/// spaces, which end with their line, many of them fill the lines below it.
+const MAX_WIDE_SPACES: usize = 40;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Run {
     Plain(String),
     Marked(char, usize),
     Empty(String),
+    Spaces(String),
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -35,6 +39,11 @@ impl Serialize for Run {
                 map.serialize_entry("emptyLines", &(line_breaks(text) - 1))?;
                 map.end()
             }
+            Self::Spaces(text) => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("spaces", &text.chars().count())?;
+                map.end()
+            }
         }
     }
 }
@@ -45,6 +54,10 @@ pub fn code_point(ch: char) -> String {
 
 fn line_breaks(text: &str) -> usize {
     text.matches('\n').count()
+}
+
+fn wide_spaces(text: &str) -> usize {
+    text.chars().filter(|ch| !matches!(ch, ' ' | '\n')).count()
 }
 
 /// Controls, format characters, default-ignorable code points, line and paragraph separators,
@@ -112,7 +125,7 @@ impl Text {
         let mut source = String::new();
         for run in &self.0 {
             match run {
-                Run::Plain(text) | Run::Empty(text) => source.push_str(text),
+                Run::Plain(text) | Run::Empty(text) | Run::Spaces(text) => source.push_str(text),
                 Run::Marked(ch, times) => source.extend(std::iter::repeat_n(*ch, *times)),
             }
         }
@@ -131,13 +144,22 @@ impl Text {
                 length
             } else {
                 let length = if blank(first) {
-                    end(&|ch| !blank(ch))
+                    let stretch = end(&|ch| !blank(ch));
+                    match rest[..stretch].find('\n') {
+                        // A short stretch goes line by line, each with its own spacing.
+                        Some(line) if line_breaks(&rest[..stretch]) <= MAX_LINE_BREAKS => {
+                            line.max(1)
+                        }
+                        _ => stretch,
+                    }
                 } else {
                     end(&|ch| marked(ch) || blank(ch))
                 };
                 let text = &rest[..length];
                 if multiline && line_breaks(text) > MAX_LINE_BREAKS {
                     runs.push(Run::Empty(text.to_owned()));
+                } else if multiline && blank(first) && wide_spaces(text) > MAX_WIDE_SPACES {
+                    runs.push(Run::Spaces(text.to_owned()));
                 } else if !multiline && blank(first) && length > MAX_SPACES {
                     runs.push(Run::Marked(first, length));
                 } else if let Some(Run::Plain(plain)) = runs.last_mut() {

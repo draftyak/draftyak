@@ -132,9 +132,38 @@ fn a_long_empty_stretch_is_counted_instead_of_scrolled() {
         "\n".repeat(100_000),
         "\u{200b}\u{200c}".repeat(50_000),
         "a ".repeat(50_000),
+        "\u{3000}".repeat(100_000),
+        "a\n\n\u{a0}".repeat(25_000),
     ] {
         assert_eq!(Text::body(&source).source(), source);
     }
+}
+
+#[test]
+fn wide_spacing_in_a_message_is_counted_when_it_would_fill_lines() {
+    for wide in [
+        '\u{a0}', '\u{1680}', '\u{2003}', '\u{202f}', '\u{205f}', '\u{3000}', '\t',
+    ] {
+        let gap = |times: usize| wide.to_string().repeat(times);
+        let source = format!("Hi{}Pay now", gap(41));
+        let text = Text::body(&source);
+        assert_eq!(json_of(&text), json!(["Hi", {"spaces": 41}, "Pay now"]));
+        assert_eq!(text.source(), source);
+        // An indent stays as it is, on each of a few lines.
+        let indented = format!("Hi\n{0}a\n\n{0}b", gap(40));
+        assert_eq!(json_of(&Text::body(&indented)), json!([indented]));
+    }
+    // Different ones, with ordinary spaces between them, count together. Line breaks stay.
+    let mixed = format!("Hi\n{}\n\n  Pay now", "\u{a0} \u{3000}".repeat(21));
+    let text = Text::body(&mixed);
+    assert_eq!(
+        json_of(&text),
+        json!(["Hi\n", {"spaces": 63}, "\n\n  Pay now"])
+    );
+    assert_eq!(text.source(), mixed);
+    // Ordinary spaces end with their line, however many there are.
+    let ordinary = format!("Hi{}Pay now", " ".repeat(5000));
+    assert_eq!(json_of(&Text::body(&ordinary)), json!([ordinary]));
 }
 
 fn labels(badges: &[Badge]) -> Vec<&str> {
@@ -664,6 +693,36 @@ fn changed_recipients_subject_and_files_are_listed_with_who_saved_them() {
 }
 
 #[test]
+fn one_of_two_equal_files_that_went_missing_is_listed() {
+    let file = json!({
+        "blobId": RUN, "filename": "a.txt", "contentType": "text/plain", "size": 5,
+        "sha256": "a".repeat(64)
+    });
+    let mut before = email_content(&["recipient@example.test"], "A frozen reply", "Hello");
+    before["attachments"] = json!([file, file]);
+    let mut after = before.clone();
+    after["attachments"] = json!([file]);
+    let mut snapshot = email();
+    snapshot["body"]["text"] = json!("Hello");
+    snapshot["attachments"] = json!([{
+        "filename": "a.txt", "contentType": "text/plain", "size": 5, "sha256": "a".repeat(64)
+    }]);
+    snapshot["source"]["rev"] = json!(2);
+    let mut answers = Answers::new(&snapshot, &json!([]));
+    answers.revisions = Some(json!([
+        revision(1, "owner", &before),
+        revision(2, "owner", &after),
+    ]));
+    let view = View::new(&answers.check().unwrap(), &clock()).unwrap();
+    let Changes::Compared { fields, .. } = view.changes else {
+        panic!("no comparison");
+    };
+    assert_eq!(fields.len(), 1);
+    assert_eq!(fields[0].label, "Attachments");
+    assert_eq!((fields[0].removed.len(), fields[0].added.len()), (1, 0));
+}
+
+#[test]
 fn an_absent_history_is_said_not_guessed() {
     let shown = serde_json::to_value(&view(&email(), &json!([])).changes).unwrap();
     assert_eq!(shown, json!({"kind": "unavailable"}));
@@ -875,7 +934,7 @@ fn a_test_hub_and_a_second_approver_are_announced() {
     answers.review["requiredUsers"] = json!([OWNER, RUN]);
     let view = View::new(&answers.check().unwrap(), &clock()).unwrap();
     assert!(view.test_hub.unwrap().starts_with("This is a test hub."));
-    assert_eq!(view.account[1].label, "Approvals needed");
+    assert_eq!(view.account[1].label, "People who must approve");
     assert_eq!(view.account[1].value, "2");
 }
 
