@@ -2881,6 +2881,28 @@ describe("the composition", () => {
 						`a clock whose ${name} is ${String(other)}`,
 						() => port("clock", value({ ...seam.clock, [name]: other })),
 					]);
+			// The other methods work, so only a check of the changed one refuses before an effect.
+			const storeWith = (change: object): object => ({
+				migrate: (namespace: string) => seam.store.migrate(namespace),
+				read: seam.store.read.bind(seam.store),
+				write: seam.store.write.bind(seam.store),
+				...change,
+			});
+			for (const other of [undefined, 7]) {
+				for (const name of ["migrate", "read", "write"] as const)
+					variants.push([
+						`a store whose ${name} is ${String(other)}`,
+						() => port("store", value(storeWith({ [name]: other }))),
+					]);
+				variants.push([
+					`an audit chain whose append is ${String(other)}`,
+					() => port("audit", value({ append: other })),
+				]);
+				variants.push([
+					`instances whose describe is ${String(other)}`,
+					() => port("instances", value({ describe: other })),
+				]);
+			}
 			variants.push(["a callback port", () => port("callbackPort", value(1455))]);
 			variants.push(["a symbol member", () => port(Symbol("dytest"), value(1))]);
 			for (const [name, member] of hookMembers) {
@@ -2952,6 +2974,18 @@ describe("the composition", () => {
 			for (const [name, member] of hookMembers)
 				variants.push([`${name} whose ${member} getter throws`, () => hook(name, thrower(member))]);
 			variants.push(["a clock whose wallMs getter throws", () => port("clock", thrower("wallMs"))]);
+			variants.push([
+				"a store whose migrate getter throws",
+				() => port("store", thrower("migrate")),
+			]);
+			variants.push([
+				"an audit chain whose append getter throws",
+				() => port("audit", thrower("append")),
+			]);
+			variants.push([
+				"instances whose describe getter throws",
+				() => port("instances", thrower("describe")),
+			]);
 			const nullPrototype = (of: object): object =>
 				Object.defineProperties(
 					Object.create(null) as object,
@@ -4580,7 +4614,7 @@ describe("the composition", () => {
 			const IMPORTS: readonly string[] = [
 				"import type ../../../packages/protocol-siwc/src/siwc-state.ts {SiwcState>SiwcState:type}",
 				"import type ./auth-host.ts {SiwcAuthBase>SiwcAuthBase:type}",
-				"import type @draftyak/hub {AdminOpHandler>AdminOpHandler:type,AdminOpRegistry>AdminOpRegistry:type,AiProfileRegistration>AiProfileRegistration:type,AiProfileRegistry>AiProfileRegistry:type,AuditChain>AuditChain:type,CredentialVault>CredentialVault:type,HubComposition>HubComposition:type,HubCompositionAdapter>HubCompositionAdapter:type,HubCompositionContext>HubCompositionContext:type,HubCompositionRuntime>HubCompositionRuntime:type,HubStateAsk>HubStateAsk:type,HubStore>HubStore:type,InstanceLifecycleRegistrar>InstanceLifecycleRegistrar:type,ProviderHttpBroker>ProviderHttpBroker:type,TimerClock>TimerClock:type}",
+				"import type @draftyak/hub {AdminOpHandler>AdminOpHandler:type,AdminOpRegistry>AdminOpRegistry:type,AiProfileRegistry>AiProfileRegistry:type,AuditChain>AuditChain:type,CredentialVault>CredentialVault:type,HubComposition>HubComposition:type,HubCompositionAdapter>HubCompositionAdapter:type,HubCompositionContext>HubCompositionContext:type,HubCompositionRuntime>HubCompositionRuntime:type,HubStateAsk>HubStateAsk:type,HubStore>HubStore:type,InstanceLifecycleRegistrar>InstanceLifecycleRegistrar:type,ProviderHttpBroker>ProviderHttpBroker:type,TimerClock>TimerClock:type}",
 				"import value ./broker.ts {SIWC_OUTAGES>SIWC_OUTAGES:value,SiwcAudit>SiwcAudit:type,SiwcBroker>SiwcBroker:type,SiwcBrokerHub>SiwcBrokerHub:type,SiwcPlanBroker>SiwcPlanBroker:type,createSiwcBroker>createSiwcBroker:value}",
 				"import value ./credential.ts {SiwcCredentialDeps>SiwcCredentialDeps:type,SiwcCredentialHooks>SiwcCredentialHooks:type,SiwcCredentials>SiwcCredentials:type,SiwcKindRegistration>SiwcKindRegistration:type,SiwcVaultPort>SiwcVaultPort:type,composeSiwcCredentials>composeSiwcCredentials:value}",
 				"import value ./instance-gate.ts {SiwcInstanceInfo>SiwcInstanceInfo:type,SiwcInstances>SiwcInstances:type,createSiwcInstanceGate>createSiwcInstanceGate:value}",
@@ -7500,6 +7534,12 @@ describe("the composition", () => {
 					"admin.ai.credential_disconnect.completed",
 				],
 			});
+			await seam.composition?.close();
+			expect(await run(DISCONNECT, signIn, PIN)).toEqual([
+				refused("DISCONNECT_FAILED", SIWC_DISCONNECT_LINES.notRun),
+				[],
+				"disconnected",
+			]);
 		} finally {
 			await ops.close();
 			await seam.close();
@@ -8143,6 +8183,20 @@ describe("the composition", () => {
 						}),
 				]);
 			}
+			for (const name of CONTEXT_KEYS)
+				for (const [label, other] of [
+					["null", null],
+					["a string", "dytest"],
+					["an empty object", {}],
+				] as const)
+					variants.push([
+						`${name} is ${label}`,
+						() => seam.seamContext({ [name]: { value: other } }),
+					]);
+			variants.push([
+				"a lookup that is undefined",
+				() => seam.seamContext({ lookup: { value: undefined } }),
+			]);
 			variants.push([
 				"the lookup under another key",
 				() =>
@@ -8191,10 +8245,11 @@ describe("the composition", () => {
 				"a null-prototype context with a callback port",
 				() => nullPrototype(seam.seamContext({ callbackPort: { value: 1455 } })),
 			]);
-			variants.push([
-				"a null-prototype context with its store behind a getter",
-				() => nullPrototype(seam.seamContext({ store: getter(seam.store) })),
-			]);
+			for (const name of ["store", "audit", "clock"] as const)
+				variants.push([
+					`a null-prototype context with its ${name} behind a getter`,
+					() => nullPrototype(seam.seamContext({ [name]: getter(seam[name]) })),
+				]);
 			variants.push([
 				"a null-prototype context without lookup",
 				() => nullPrototype(seam.seamContext({ lookup: undefined })),

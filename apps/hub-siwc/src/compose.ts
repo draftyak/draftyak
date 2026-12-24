@@ -2,7 +2,6 @@ import { isProxy } from "node:util/types";
 import type {
 	AdminOpHandler,
 	AdminOpRegistry,
-	AiProfileRegistration,
 	AiProfileRegistry,
 	AuditChain,
 	CredentialVault,
@@ -157,11 +156,14 @@ function checked(ports: SiwcComposePorts, hooks: SiwcComposeHooks) {
 	const hook = fields(hooks, HOOKS);
 	if (OBJECTS.some((key) => typeof port[key] !== "object" || port[key] === null)) throw refused();
 	if (FUNCTIONS.some((key) => typeof port[key] !== "function")) throw refused();
+	for (const name of ["migrate", "read", "write"] as const) member(port.store, name);
+	member(port.audit, "append");
 	for (const name of ["monotonicMs", "after"] as const) member(port.clock, name);
 	return {
 		...port,
 		...hook,
 		wallMs: member(port.clock, "wallMs"),
+		describe: member(port.instances, "describe"),
 		registerAdminOp: member(hook.adminOps, "registerAdminOp"),
 		registerCredentialKind: member(hook.credentialKinds, "registerCredentialKind"),
 		registerBeforeRemove: member(hook.lifecycle, "registerBeforeRemove"),
@@ -186,7 +188,9 @@ export async function composeSiwc(
 	try {
 		await store.migrate("siwc");
 		const gate = createSiwcInstanceGate();
-		const instances = siwcSignInInstances((instance) => input.instances.describe(instance));
+		const instances = siwcSignInInstances((instance) =>
+			Reflect.apply(input.describe, input.instances, [instance]),
+		);
 		// The row names the instance alone, or nobody when no hub call was running.
 		const denied: SiwcAudit = ({ instance, problems }) => {
 			if (problems.some((problem) => SIWC_OUTAGES.includes(problem))) return;
@@ -319,10 +323,12 @@ function memberType(key: PropertyKey): string | undefined {
 	return key === "verify" || key === "verifyMetadata" ? "function" : undefined;
 }
 
+type Builtins = HubCompositionRuntime["builtinRegistrations"];
+
 // The entries it checked, in a new list: the given one's own iterator could answer others.
-function registrations(value: unknown): readonly AiProfileRegistration[] {
+function registrations(value: unknown): Builtins {
 	if (isProxy(value) || !Array.isArray(value) || !Object.isFrozen(value)) throw refused();
-	const copy: AiProfileRegistration[] = [];
+	const copy: Builtins[number][] = [];
 	for (let at = 0; at < value.length; at++) {
 		const entry = own(value, String(at));
 		if (typeof entry !== "object" || entry === null || isProxy(entry) || !Object.isFrozen(entry))
@@ -330,7 +336,7 @@ function registrations(value: unknown): readonly AiProfileRegistration[] {
 		const keys = Reflect.ownKeys(entry);
 		if (!keys.includes("profile") || !keys.includes("verify")) throw refused();
 		for (const key of keys) if (typeof own(entry, key) !== memberType(key)) throw refused();
-		copy.push(entry as AiProfileRegistration);
+		copy.push(entry as Builtins[number]);
 	}
 	return Object.freeze(copy);
 }
