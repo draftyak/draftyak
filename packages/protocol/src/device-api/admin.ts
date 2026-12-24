@@ -9,6 +9,11 @@ import { Sha256Hex, Ulid, UtcMs } from "../scalars.ts";
 import { type AdminKind, SigningKey } from "../statements.ts";
 import type { AdminAdvertisedAddressesSubject, AdminBindAddressSubject } from "./addresses.ts";
 import type { AdminAiConnectSubject, AdminAiDisconnectSubject } from "./ai-credential.ts";
+import type {
+	AdminAutoDraftEnableSubject,
+	AdminPinChangeSubject,
+	AdminRoutingLoosenSubject,
+} from "./policy.ts";
 import type { AdminSecretSetSubject } from "./secret.ts";
 
 // The admin kinds that have a review subject, in ADMIN_KINDS order. Every other admin kind fails
@@ -19,10 +24,13 @@ const reviewKinds = [
 	"account.connect",
 	"account.disconnect",
 	"account.mode-full",
+	"policy.routing-loosen",
+	"policy.auto-draft-enable",
 	"tool.secret-set",
 	"access.bind-address-add",
 	"access.advertised-addresses-set",
 	"security.device-capabilities",
+	"security.pin-change",
 	"data.export",
 	"data.backup",
 	"ai.credential-connect",
@@ -433,10 +441,13 @@ export type AdminOperationReview =
 	| AdminReview<"account.connect", AdminAccountConnectSubject>
 	| AdminReview<"account.disconnect", AdminAccountSubject>
 	| AdminReview<"account.mode-full", AdminAccountSubject>
+	| AdminReview<"policy.routing-loosen", AdminRoutingLoosenSubject>
+	| AdminReview<"policy.auto-draft-enable", AdminAutoDraftEnableSubject>
 	| AdminReview<"tool.secret-set", AdminSecretSetSubject>
 	| AdminReview<"access.bind-address-add", AdminBindAddressSubject>
 	| AdminReview<"access.advertised-addresses-set", AdminAdvertisedAddressesSubject>
 	| AdminReview<"security.device-capabilities", AdminDeviceCapabilitiesSubject>
+	| AdminReview<"security.pin-change", AdminPinChangeSubject>
 	| AdminReview<"data.export", AdminDataExportSubject>
 	| AdminReview<"data.backup", AdminDataBackupSubject>
 	| AdminReview<"ai.credential-connect", AdminAiConnectSubject>

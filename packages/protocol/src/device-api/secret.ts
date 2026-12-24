@@ -3,7 +3,7 @@ import { patterned } from "../entities/common.ts";
 import type { AiProfile } from "../manifest/ai-http.ts";
 import { DisplayName } from "../pairing.ts";
 import { Ulid } from "../scalars.ts";
-import { isExactAddress } from "./addresses.ts";
+import { ENDPOINT, isEndpoint } from "./endpoint.ts";
 
 export interface OperationSecret {
 	readonly secret: string;
@@ -41,21 +41,6 @@ export const OperationSecretHeld: z.ZodType<OperationSecretHeld> = z
 
 // The AI profiles whose credential is an API key.
 const keyProfiles = ["messages-api-v1", "responses-api-v1", "chat-completions-v1"] as const;
-
-// A scheme, host, optional port and path: user information, a query and a fragment, which could
-// each carry a key, have no place in the form, and nor does an escape.
-const ENDPOINT =
-	/^(https?):\/\/([a-z0-9.-]+|\[[0-9a-f:]+\])(?::([0-9]+))?(\/[A-Za-z0-9._~!$&'()*+,;=:@/-]*)$/;
-function isEndpoint(text: string): boolean {
-	const [, scheme, host, port, path] = ENDPOINT.exec(text) ?? [];
-	const standard = scheme === "https" ? "443" : "80";
-	return (
-		path !== undefined &&
-		port !== standard &&
-		isExactAddress(`${host}:${port ?? standard}`) &&
-		!path.split("/").some((segment) => segment === "." || segment === "..")
-	);
-}
 
 export interface AdminSecretSetSubject {
 	readonly v: 1;

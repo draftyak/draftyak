@@ -2325,7 +2325,7 @@
           "01JAZ3W3B6Q8M2V0G5T9K00099"
         ]
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "OperationRequest-policy.auto-draft-enable",
@@ -2436,7 +2436,7 @@
           "01JAZ3W3B6Q8M2V0G5T9K00099"
         ]
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "OperationRequest-tool.instance-create",
@@ -3768,7 +3768,7 @@
           "01JAZ3W3B6Q8M2V0G5T9K00099"
         ]
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "OperationRequest-security.key-rotate",
@@ -4536,6 +4536,76 @@
       "valid": false
     },
     {
+      "id": "OperationRequest-policy.routing-loosen-count-0",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.routing-loosen",
+        "ids": []
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-policy.routing-loosen-count-1",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.routing-loosen",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-policy.routing-loosen-count-2",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.routing-loosen",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationRequest-policy.auto-draft-enable-count-0",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.auto-draft-enable",
+        "ids": []
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-policy.auto-draft-enable-count-1",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.auto-draft-enable",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-policy.auto-draft-enable-count-2",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.auto-draft-enable",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ]
+      },
+      "valid": true
+    },
+    {
       "id": "OperationRequest-access.bind-address-add-count-0",
       "action": "schema",
       "schema": "OperationRequest",
@@ -4663,6 +4733,41 @@
           "read",
           "draft",
           "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.pin-change-count-0",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.pin-change",
+        "ids": []
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationRequest-security.pin-change-count-1",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.pin-change",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.pin-change-count-2",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.pin-change",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
         ]
       },
       "valid": false
@@ -4901,6 +5006,34 @@
       "valid": false
     },
     {
+      "id": "OperationRequest-policy.routing-loosen-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.routing-loosen",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-policy.auto-draft-enable-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.auto-draft-enable",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
       "id": "OperationRequest-access.advertised-addresses-set-with-address",
       "action": "schema",
       "schema": "OperationRequest",
@@ -4928,6 +5061,17 @@
           "draft",
           "organize"
         ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.pin-change-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.pin-change",
+        "ids": [],
         "address": "192.168.1.20:8443"
       },
       "valid": false
@@ -5108,6 +5252,38 @@
       "valid": false
     },
     {
+      "id": "OperationRequest-policy.routing-loosen-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.routing-loosen",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-policy.auto-draft-enable-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.auto-draft-enable",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
       "id": "OperationRequest-access.bind-address-add-with-addresses",
       "action": "schema",
       "schema": "OperationRequest",
@@ -5135,6 +5311,19 @@
           "draft",
           "organize"
         ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.pin-change-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.pin-change",
+        "ids": [],
         "addresses": [
           "192.168.1.20:8443"
         ]
@@ -5343,6 +5532,42 @@
       "valid": false
     },
     {
+      "id": "OperationRequest-policy.routing-loosen-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.routing-loosen",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-policy.auto-draft-enable-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.auto-draft-enable",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
       "id": "OperationRequest-access.bind-address-add-with-capabilities",
       "action": "schema",
       "schema": "OperationRequest",
@@ -5368,6 +5593,21 @@
         "addresses": [
           "192.168.1.20:8443"
         ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.pin-change-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.pin-change",
+        "ids": [],
         "capabilities": [
           "read",
           "draft",
@@ -5568,6 +5808,34 @@
       "valid": false
     },
     {
+      "id": "OperationRequest-policy.routing-loosen-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.routing-loosen",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-policy.auto-draft-enable-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.auto-draft-enable",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
       "id": "OperationRequest-access.bind-address-add-with-recipient",
       "action": "schema",
       "schema": "OperationRequest",
@@ -5607,6 +5875,17 @@
           "draft",
           "organize"
         ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.pin-change-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.pin-change",
+        "ids": [],
         "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
       },
       "valid": false

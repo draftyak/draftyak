@@ -35,6 +35,11 @@ import {
 } from "./admin.ts";
 import { AdminAiConnectSubject, AdminAiDisconnectSubject } from "./ai-credential.ts";
 import { presetFitsRole } from "./common.ts";
+import {
+	AdminAutoDraftEnableSubject,
+	AdminPinChangeSubject,
+	AdminRoutingLoosenSubject,
+} from "./policy.ts";
 import { AdminSecretSetSubject } from "./secret.ts";
 
 type WantedRequest =
@@ -60,9 +65,15 @@ export const OperationRequest: z.ZodType<OperationRequest> = z
 			kind: AdminKind.exclude(ADMIN_REVIEW_KINDS),
 			ids: uniqueItems(z.array(Ulid).max(100)),
 		}),
-		// Plugin requests name the stable registry and exact candidate version, in that order.
+		// Plugin requests name the stable registry and exact candidate version, and policy requests
+		// the account and the AI provider instance, in that order.
 		z.strictObject({
-			kind: AdminKind.extract(["plugin.install", "plugin.upgrade"]),
+			kind: AdminKind.extract([
+				"plugin.install",
+				"plugin.upgrade",
+				"policy.routing-loosen",
+				"policy.auto-draft-enable",
+			]),
 			ids: uniqueItems(z.array(Ulid).length(2)),
 		}),
 		// A reviewed kind names the account, device or AI instance its subject describes, or nothing
@@ -82,7 +93,10 @@ export const OperationRequest: z.ZodType<OperationRequest> = z
 		AdminAdvertisedAddressesRequest,
 		AdminDeviceCapabilitiesRequest,
 		AdminDataExportRequest,
-		z.strictObject({ kind: z.literal("data.backup"), ids: z.array(Ulid).max(0) }),
+		z.strictObject({
+			kind: AdminKind.extract(["security.pin-change", "data.backup"]),
+			ids: z.array(Ulid).max(0),
+		}),
 		z.strictObject({
 			kind: z.literal("pair-confirm"),
 			ids: z.tuple([Ulid]),
@@ -206,10 +220,13 @@ export const OperationReview: z.ZodType<OperationReview> = z
 		adminReview("account.connect", AdminAccountConnectSubject),
 		adminReview("account.disconnect", AdminAccountSubject),
 		adminReview("account.mode-full", AdminAccountSubject),
+		adminReview("policy.routing-loosen", AdminRoutingLoosenSubject),
+		adminReview("policy.auto-draft-enable", AdminAutoDraftEnableSubject),
 		adminReview("tool.secret-set", AdminSecretSetSubject),
 		adminReview("access.bind-address-add", AdminBindAddressSubject),
 		adminReview("access.advertised-addresses-set", AdminAdvertisedAddressesSubject),
 		adminReview("security.device-capabilities", AdminDeviceCapabilitiesSubject),
+		adminReview("security.pin-change", AdminPinChangeSubject),
 		adminReview("data.export", AdminDataExportSubject),
 		adminReview("data.backup", AdminDataBackupSubject),
 		adminReview("ai.credential-connect", AdminAiConnectSubject),

@@ -23,7 +23,9 @@ mod addresses;
 pub mod admin;
 pub mod ai_credential;
 pub mod backup;
+mod endpoint;
 mod listeners;
+mod policy;
 mod recovery;
 mod revocation;
 mod secret;
@@ -406,9 +408,12 @@ fn operation_review(value: &Value) -> bool {
             "account.disconnect" => admin::account_subject(&value["subject"]),
             "account.mode-full" => admin::account_subject(&value["subject"]),
             "tool.secret-set" => secret::secret_set_subject(&value["subject"]),
+            "policy.routing-loosen" => policy::routing_loosen_subject(&value["subject"]),
+            "policy.auto-draft-enable" => policy::auto_draft_enable_subject(&value["subject"]),
             "access.bind-address-add" => addresses::bind_subject(&value["subject"]),
             "access.advertised-addresses-set" => addresses::advertised_subject(&value["subject"]),
             "security.device-capabilities" => admin::device_capabilities_subject(&value["subject"]),
+            "security.pin-change" => policy::pin_change_subject(&value["subject"]),
             "data.export" => admin::data_export_subject(&value["subject"]),
             "data.backup" => admin::data_backup_subject(&value["subject"]),
             "ai.credential-connect" => ai_credential::connect_subject(&value["subject"]),
@@ -546,9 +551,12 @@ pub fn check_schema(name: &str, value: &Value) -> bool {
         "AdminAccountConnectSubject" => admin::account_connect_subject(value),
         "AdminAccountSubject" => admin::account_subject(value),
         "AdminSecretSetSubject" => secret::secret_set_subject(value),
+        "AdminRoutingLoosenSubject" => policy::routing_loosen_subject(value),
+        "AdminAutoDraftEnableSubject" => policy::auto_draft_enable_subject(value),
         "AdminBindAddressSubject" => addresses::bind_subject(value),
         "AdminAdvertisedAddressesSubject" => addresses::advertised_subject(value),
         "AdminDeviceCapabilitiesSubject" => admin::device_capabilities_subject(value),
+        "AdminPinChangeSubject" => policy::pin_change_subject(value),
         "AdminDataExportSubject" => admin::data_export_subject(value),
         "AdminDataBackupSubject" => admin::data_backup_subject(value),
         "AdminAiConnectSubject" => ai_credential::connect_subject(value),
