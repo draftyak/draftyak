@@ -617,9 +617,10 @@ export function attachNativeDeviceHttp(
 			}
 			if (isAuthorityDeviceRoute(route)) {
 				const limit = authorityDeviceRequestBytes(route);
+				if (limit === 0 && captured.has("content-length")) return refuse("INVALID_REQUEST");
 				const bytes = await receive(
 					request,
-					contentLength(captured, limit, route),
+					limit === 0 ? 0 : contentLength(captured, limit, route),
 					limit,
 					bodyRefusal(route),
 				);

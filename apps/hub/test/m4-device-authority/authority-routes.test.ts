@@ -15,9 +15,16 @@ import type { NativeDevicePeer } from "../../src/authz/native-peer.ts";
 import type { NativeDeviceAuthority } from "../../src/identity/device-confirmation/session-authority.ts";
 import { PinError } from "../../src/identity/pin.ts";
 
-const ROUTES = ["device-revocation"] as const;
+const ROUTES = ["device-revocation", "recovery-status", "recovery-cancel"] as const;
 const DEVICE = "01HZZZZZZZZZZZZZZZZZZZZZZZ";
 const PIN = "738294";
+const RECOVERY = {
+	id: DEVICE,
+	state: "waiting",
+	startedAt: 1_760_000_000_000,
+	remainingMs: 86_400_000,
+	lapsesAt: 1_762_592_000_000,
+} as const;
 
 describe("the routes about the hub's devices", () => {
 	it("are the contract's routes and no others", () => {
@@ -31,6 +38,16 @@ describe("the routes about the hub's devices", () => {
 		}
 		for (const target of ["/device/v1/devices/revoke/", "/device/v1/devices/revoke?a=1"])
 			expect(matchAuthorityDeviceRoute(target)).toBeUndefined();
+	});
+
+	it("read a recovery without a body, and stop it with an empty object", () => {
+		const read = (route: "recovery-status" | "recovery-cancel", text: string) =>
+			readAuthorityDeviceRequest(route, Buffer.from(text));
+		expect(read("recovery-status", "")).toEqual({ route: "recovery-status" });
+		expect(read("recovery-cancel", "{}")).toEqual({ route: "recovery-cancel" });
+		expect(read("recovery-status", "{}")).toBeUndefined();
+		for (const refused of ["", "null", "[]", `{"id":"${DEVICE}"}`, "{} {}"])
+			expect(read("recovery-cancel", refused), refused).toBeUndefined();
 	});
 
 	it("overwrite the bytes of a request with a PIN, also when they refuse it", () => {
@@ -70,6 +87,12 @@ describe("the routes about the hub's devices", () => {
 			{ revoked: true, reapproval: 0, device: DEVICE },
 		])
 			expect(encode(wrong)).toBeUndefined();
+		const recovery = (result: unknown) =>
+			encodeAuthorityDeviceResult("recovery-status", result)?.toString("utf8");
+		expect(recovery({ recovery: null })).toBe('{"recovery":null}');
+		expect(JSON.parse(recovery({ recovery: RECOVERY }) ?? "")).toEqual({ recovery: RECOVERY });
+		for (const wrong of [{}, undefined, { recovery: { ...RECOVERY, by: DEVICE } }])
+			expect(recovery(wrong)).toBeUndefined();
 	});
 
 	it("recheck the open connections after a revocation, and only then", async () => {
