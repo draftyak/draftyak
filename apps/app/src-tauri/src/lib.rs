@@ -4,6 +4,8 @@
 pub mod profile;
 #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
 pub mod shell;
+#[cfg(any(feature = "desktop", all(test, feature = "desktop-tests")))]
+mod startup;
 #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
 pub mod window_security;
 
@@ -15,12 +17,7 @@ pub fn run() -> Result<(), &'static str> {
     profile::context::configure_context(&mut context, &choice)
         .map_err(|_| "DESKTOP_PROFILE_UNAVAILABLE")?;
     let isolation = window_security::prepare_context(&mut context)?;
-    shell::configure(tauri::Builder::default(), isolation)
-        .setup(move |app| {
-            profile::context::validate_app(app.handle(), &choice)?;
-            shell::open_main(app.handle())?;
-            Ok(())
-        })
-        .run(context)
-        .map_err(|_| "DESKTOP_STARTUP_FAILED")
+    let builder = shell::configure(tauri::Builder::default(), isolation);
+    startup::start(builder, context, &choice)?.run(|_, _| {});
+    Ok(())
 }
