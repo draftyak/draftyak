@@ -13,12 +13,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { stringify } from "yaml";
+import { PILOT_PLUGIN_IDS } from "../../bundle-hub/src/pilot-plugins.ts";
 import { guard } from "../src/guard.ts";
 import { hash, inventory, object } from "../src/integrity.ts";
 import { main } from "../src/notices-cli.ts";
 import type { CargoMetadata } from "../src/sbom/collect-cargo.ts";
 import { generate, Refusal } from "../src/sbom/generate.ts";
-import { licensed, licenseTexts, readOverrides } from "../src/sbom/licenses.ts";
+import { licensed, licenseText, licenseTexts, readOverrides } from "../src/sbom/licenses.ts";
 import { render } from "../src/sbom/render.ts";
 
 vi.mock("node:child_process", async (original) => ({
@@ -163,10 +164,11 @@ function release() {
 		[string | null, string | null, Record<string, (string | null)[]>, string?]
 	> = {
 		desktop: [null, null, { linked: [null], engine: [null], derive: [null], linker: ["build"] }],
-		engine: [null, null, { tls: ["dev", null], bench: ["dev"] }],
+		engine: [null, null, { codec: ["dev", null], bench: ["dev"] }],
 		linked: ["MIT / Apache-2.0", cratesIo, { tls: [null], linker: ["build"] }],
 		derive: ["MIT/Apache-2.0", cratesIo, {}],
 		tls: ["MIT", cratesIo, {}],
+		codec: ["MIT", cratesIo, {}],
 		linker: ["MIT", cratesIo, { cc: [null] }],
 		cc: ["MIT", cratesIo, {}],
 		bench: ["MIT", cratesIo, {}],
@@ -284,7 +286,7 @@ const npmRefs = [
 	"pkg:npm/parser@3.0.0",
 	"pkg:npm/tiny@1.0.0",
 ];
-const crateRefs = ["derive", "linked", "tls"].map((name) => `pkg:cargo/${name}@1.0.0`);
+const crateRefs = ["codec", "derive", "linked", "tls"].map((name) => `pkg:cargo/${name}@1.0.0`);
 const fixedRefs = [
 	"pkg:generic/node@26.0.0",
 	"pkg:generic/sqlite3mc@2.4.0",
@@ -346,6 +348,19 @@ describe("what is listed", () => {
 			value.lock.snapshots["tiny@1.0.0"] = { dependencies: { "watch-mac": "1.0.0" } };
 		});
 		expect(refs(result)).toContain("pkg:npm/watch-mac@1.0.0");
+	});
+
+	it("has an optional package that is for any system", () => {
+		const result = run((value) => {
+			Object.assign(object(value.lock.packages["watch-mac@1.0.0"]), { os: ["any"], cpu: ["any"] });
+		});
+		expect(refs(result)).toContain("pkg:npm/watch-mac@1.0.0");
+	});
+
+	it("covers every plugin that a release bundles", () => {
+		const { npm } = JSON.parse(readFileSync(path.join(sources, "desktop.json"), "utf8"));
+		const plugins = npm.filter((folder: string) => folder.startsWith("plugins/"));
+		expect(plugins.toSorted()).toEqual(PILOT_PLUGIN_IDS.map((id) => `plugins/${id}`).toSorted());
 	});
 
 	it("links each component's exact source, and names no other place", () => {
@@ -512,7 +527,7 @@ describe("what is refused", () => {
 			(value) => {
 				value.files[`${http}/LICENSE`] = undefined;
 			},
-			"pkg:npm/%40fake/http@2.0.0: declares MIT but has no license text at its root",
+			"pkg:npm/%40fake/http@2.0.0: declares MIT but has no license file at its root",
 		],
 		[
 			"a package whose only license text is in a subfolder",
@@ -520,7 +535,7 @@ describe("what is refused", () => {
 				value.files[`${http}/LICENSE`] = undefined;
 				value.files[`${http}/src/copied/LICENSE`] = mit("Someone else");
 			},
-			"pkg:npm/%40fake/http@2.0.0: declares MIT but has no license text at its root",
+			"pkg:npm/%40fake/http@2.0.0: declares MIT but has no license file at its root",
 		],
 		[
 			"a license that needs a review, with its own text",
@@ -564,7 +579,7 @@ describe("what is refused", () => {
 			[
 				"apps/web: ships, but is not a workspace package here",
 				"tls@1.0.0: not from crates.io",
-				"pkg:npm/%40fake/http@2.0.0: declares MIT but has no license text at its root",
+				"pkg:npm/%40fake/http@2.0.0: declares MIT but has no license file at its root",
 			].join("\n"),
 		],
 	])("names %s", (_what, change, message) => {
@@ -826,7 +841,7 @@ appear in all copies.`;
 		else expect(judge).toThrow("which needs a review or isn't what its text says");
 	});
 
-	it.each(["SEE LICENSE IN LICENSE", "MIT,ISC", "(MIT", "AND MIT", "MIT WITH"])(
+	it.each(["SEE LICENSE IN LICENSE", "MIT,ISC", "(MIT", "AND MIT", "MIT WITH", "MIT\nOR\nISC"])(
 		"does not guess what %j means",
 		(license) => {
 			expect(() => licensed(component(license, mit("a")), new Map())).toThrow(
@@ -851,6 +866,11 @@ appear in all copies.`;
 			"all advertising materials mentioning",
 		],
 		["The Software shall be used for Good, not Evil.", "shall be used for good not evil"],
+		["Licensed under the GNU Public License, version 2", "gnu public license"],
+		["the GNU Lesser Public License", "gnu lesser public license"],
+		["// SPDX-License-Identifier: LGPL-2.1-or-later", "spdx license identifier lgpl"],
+		["under the GNU General Pub-\n * lic License", "general public license"],
+		["<b>GNU</b> General&nbsp;<i>Public</i> License", "general public license"],
 	])("need a review if one says %j", (line, phrase) => {
 		const judge = () => licensed(component("MIT", `${mit("a")}\n${line}\n`), new Map());
 		expect(judge).toThrow(new Error(`LICENSE-0 says "${phrase}", which needs a review`));
@@ -868,27 +888,57 @@ appear in all copies.`;
 		);
 	});
 
+	it.each([
+		["LICENSE", true],
+		["license-mit.md", true],
+		["LICENCE.txt", true],
+		["UNLICENSE", true],
+		["COPYING", true],
+		["NOTICE", false],
+		["COPYRIGHT-OTHERS.txt", false],
+		["ThirdPartyNotices.txt", false],
+		["LICENSE-3rdparty.txt", false],
+		["index.js.LICENSE.txt", false],
+		["vendor/LICENSE", false],
+	])("back the declared license from %s: %s", (file, backed) => {
+		const texts = [licenseText(file, Buffer.from(mit("a")))];
+		const judge = () => licensed({ ...component("MIT"), texts }, new Map());
+		if (backed) expect(judge().texts).toEqual(texts);
+		else expect(judge).toThrow("declares MIT but has no license file at its root");
+	});
+
 	it("come from every license and notice file, copied code's included", () => {
 		const folder = path.join(base, "texts");
 		const kept = [
+			"3rdpartylicenses.txt",
 			"COPYING",
 			"CopyrightNotice.txt",
+			"GPL-LICENSE.txt",
 			"LICENSE-MIT",
+			"LICENSES/MIT.txt",
 			"NOTICE",
 			"ThirdPartyNotices.txt",
 			"UNLICENSE",
+			"dist/index.js.LICENSE.txt",
 			"dist/node_modules/other/LICENSE",
+			"docs/oss-attribution.txt",
+			"lib/bundle.js.LICENSE",
+			"lib/gplv3.txt",
 			"licence.md",
 			"node_modules/other/LICENSE",
 			"src/vendor/qs/LICENSE.md",
+			"vendor/licenses/jquery/about.txt",
+			"vendor/readline/LICENSE.html",
 		];
 		const left = [
 			"LICENSE-empty",
 			"README.md",
 			"license.js",
 			"licensed.txt",
+			"licenses/index.js",
 			"node_modules/.bin/license-checker",
 			"notices.rs",
+			"src/gplot.txt",
 		];
 		for (const file of [...kept, ...left])
 			put(folder, file, file === "LICENSE-empty" ? "\n" : file);
@@ -906,14 +956,21 @@ appear in all copies.`;
 		expect(notices).not.toContain("\r");
 		// derive and linked share one text, tls has its own.
 		expect(notices.match(/^ {2}Copyright \(c\) 2026 tls$/gm)).toHaveLength(2);
-		expect(notices).toMatch(/^Component: pkg:cargo\/derive@1\.0\.0\n.*\n.*\nTexts: 1 /m);
-		expect(notices).toMatch(/^Component: pkg:cargo\/linked@1\.0\.0\n.*\n.*\nTexts: 1 /m);
+		expect(notices).toMatch(/^Component: pkg:cargo\/derive@1\.0\.0\n.*\n.*\nTexts: 2 /m);
+		expect(notices).toMatch(/^Component: pkg:cargo\/linked@1\.0\.0\n.*\n.*\nTexts: 2 /m);
 	});
 
 	it("must be UTF-8", () => {
 		const folder = path.join(base, "latin1");
 		put(folder, "LICENSE", Buffer.from("Copyright \xa9 2026", "latin1"));
 		expect(() => licenseTexts(folder)).toThrow("LICENSE is not UTF-8 text");
+	});
+
+	it("can't add a component through a file's name", () => {
+		const file = "x\nComponent: pkg:npm/a@1.0.0";
+		expect(() => licenseText(file, Buffer.from("text"))).toThrow(
+			`${JSON.stringify(file)} has a control character`,
+		);
 	});
 });
 
@@ -1005,9 +1062,9 @@ describe("notices:generate", () => {
 
 	it("writes both files, once", () => {
 		const { out, argv } = args(() => {});
-		expect(quietly(argv)).toEqual({ code: 0, output: "notices: listed 13 components" });
+		expect(quietly(argv)).toEqual({ code: 0, output: "notices: listed 14 components" });
 		expect(readdirSync(out).toSorted()).toEqual(["THIRD_PARTY_NOTICES", "bom.cdx.json"]);
-		expect(listed(readFileSync(path.join(out, "bom.cdx.json"), "utf8"))).toHaveLength(13);
+		expect(listed(readFileSync(path.join(out, "bom.cdx.json"), "utf8"))).toHaveLength(14);
 		expect(quietly(argv)).toMatchObject({ code: 2 });
 	});
 

@@ -37,6 +37,7 @@ function fits(entry: Block, { platform, arch }: Target): boolean {
 		const names: unknown = entry.get(field);
 		if (names === undefined || (field === "libc" && platform !== "linux")) return true;
 		if (!Array.isArray(names)) throw new Error(`${lockFile}: ${field} is not a list`);
+		if (names.length === 1 && names[0] === "any") return true;
 		if (names.includes(`!${value}`)) return false;
 		return names.includes(value) || names.every((name) => String(name).startsWith("!"));
 	});
