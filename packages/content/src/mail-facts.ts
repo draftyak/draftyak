@@ -23,9 +23,12 @@ function deliveryBlock(headers: readonly MailHeader[]): readonly MailHeader[] | 
 	return end < 0 ? below : below.slice(0, end);
 }
 
-/** Gmail's result line without its summary of what a forwarder reported. */
+/**
+ * Gmail's result line without its summary of what a forwarder reported. The summary is a clause of
+ * its own, so a ";" follows it.
+ */
 const ownResults = (line: MailHeader | undefined): string =>
-	line?.value.replace(/\sarc=\w+\s*\([^()]*\)/i, "") ?? "";
+	line?.value.replace(/\sarc=\w+\s*\([^()]*\)(?=\s*;)/i, "") ?? "";
 
 function readAuth(headers: readonly MailHeader[], singleFrom: string | undefined): MailAuth {
 	const auth = verifyMailAuth(headers, "gmail", singleFrom);
