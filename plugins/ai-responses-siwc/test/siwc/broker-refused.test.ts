@@ -548,6 +548,24 @@ describe("the provisional error table", () => {
 		},
 	);
 
+	it.each([
+		["http", 404, undefined],
+		["http", 404, "dytest_code"],
+		["http", 404, "model_not_found"],
+		["http", 403, "model_not_found"],
+		["http", 400, "model_not_found"],
+		["event", 200, "model_not_found"],
+	] as const)(
+		"%s %i %s gives INVALID_INPUT: the plan lacks the model",
+		(source, status, apiCode) => {
+			const failure = new SiwcFailure(source, null, {
+				status,
+				...(apiCode === undefined ? {} : { apiCode }),
+			});
+			expect(siwcPluginError(failure).result).toEqual({ code: "INVALID_INPUT" });
+		},
+	);
+
 	it("passes a PluginError through and keeps carried codes", () => {
 		const invalid = new PluginError("INVALID_INPUT");
 		expect(siwcPluginError(invalid)).toBe(invalid);

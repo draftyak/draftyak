@@ -116,8 +116,12 @@ function pluginError(code: Code, retryAfterMs?: number): PluginError {
 	return new PluginError(code, validRetry(retryAfterMs) ? { retryAfterMs } : {});
 }
 
-// normalizeError's mapping, ported from plugins/ai-responses-api/src/shared.ts. With `carried`,
-// only a contract code the value already holds counts.
+/** The API's code for a model it doesn't have, or that the account can't use. */
+const MODEL_NOT_FOUND = "model_not_found";
+
+// normalizeError's mapping, ported from plugins/ai-responses-api/src/shared.ts, with the contract's
+// INVALID_INPUT for a model the plan doesn't offer. With `carried`, only a contract code the value
+// already holds counts.
 function normalized(error: unknown, carried: boolean, now: number): PluginError | undefined {
 	const nested = field(error, "error");
 	const result = field(error, "result");
@@ -131,13 +135,17 @@ function normalized(error: unknown, carried: boolean, now: number): PluginError 
 	const status = field(error, "status") ?? field(error, "statusCode");
 	const code: Code = codes.includes("insufficient_quota")
 		? "QUOTA_EXCEEDED"
-		: status === 401 || codes.includes("invalid_api_key")
-			? "AUTH_REVOKED"
-			: status === 403 || codes.includes("permission_denied")
-				? "PERMISSION_DENIED"
-				: status === 429 || codes.includes("rate_limit_exceeded")
-					? "RATE_LIMITED"
-					: "TRANSIENT";
+		: codes.includes(MODEL_NOT_FOUND)
+			? "INVALID_INPUT"
+			: status === 401 || codes.includes("invalid_api_key")
+				? "AUTH_REVOKED"
+				: status === 403 || codes.includes("permission_denied")
+					? "PERMISSION_DENIED"
+					: status === 429 || codes.includes("rate_limit_exceeded")
+						? "RATE_LIMITED"
+						: status === 404
+							? "INVALID_INPUT"
+							: "TRANSIENT";
 	return pluginError(code, retry);
 }
 
@@ -168,7 +176,7 @@ const HOST: Readonly<Record<string, Code>> = Object.freeze({
 	STREAM_INTERRUPTED: "TRANSIENT",
 });
 
-/** The provisional tool boundary: fixed codes and numeric hints only, never a detail. */
+/** Everything but the plan's documented errors: fixed codes and numeric hints, never a detail. */
 export function siwcPluginError(error: unknown): PluginError {
 	if (error instanceof PluginError) return error;
 	const now = Date.now();
@@ -182,6 +190,8 @@ export function siwcPluginError(error: unknown): PluginError {
 			};
 			return normalized(answer, false, now) ?? pluginError("TRANSIENT");
 		}
+		if (source === "event" && facts.apiCode === MODEL_NOT_FOUND)
+			return pluginError("INVALID_INPUT");
 		const table = source === "broker" ? BROKER : source === "host" ? HOST : undefined;
 		const mapped = table && code !== null && Object.hasOwn(table, code) ? table[code] : undefined;
 		return pluginError(mapped ?? "TRANSIENT");

@@ -3,7 +3,7 @@ import { EFFORTS, ResponsesError, readDraft } from "@draftyak/ai-responses-api";
 import type { AiProviderPluginDefinition } from "@draftyak/sdk/ai-provider";
 import type { PluginContext } from "@draftyak/sdk/context";
 import { hostRefusal } from "./broker-refused.ts";
-import { siwcPluginError } from "./failure.ts";
+import { planError } from "./errors.ts";
 import { parsePlanModels, planModelsResponse, planProbe } from "./models.ts";
 import {
 	checkPlanDraftSize,
@@ -33,7 +33,7 @@ async function guarded<T>(
 		return await run(plan);
 	} catch (error) {
 		const rejected = plan.rejection();
-		throw siwcPluginError(rejected ? hostRefusal(rejected.reason, context.signal) : error);
+		throw planError(rejected ? hostRefusal(rejected.reason, context.signal) : error);
 	}
 }
 

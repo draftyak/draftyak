@@ -25,13 +25,17 @@ export {
 	type SiwcPin,
 } from "../../../../apps/hub-siwc/src/verifier.ts";
 export {
+	RESPONSES_SIWC_ERRORS,
 	RESPONSES_SIWC_FIELDS,
+	type ResponsesSiwcErrorCode,
 	type ResponsesSiwcFake,
 	type ResponsesSiwcStep,
 	withSiwc,
 } from "../../../../packages/fakes-siwc/src/responses-siwc.ts";
 export {
 	createSiwcAuthFake,
+	SIWC_AUTH_PLAN_SCOPE,
+	SIWC_AUTH_SCOPES,
 	type SiwcAuthFake,
 } from "../../../../packages/fakes-siwc/src/siwc-auth.ts";
 export { siwcHostileTable } from "../../../../packages/fakes-siwc/src/siwc-hostile-requests.ts";
