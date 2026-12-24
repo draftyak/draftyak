@@ -10,6 +10,7 @@ import {
 	NativeDraftRevisions,
 	type NativeRevision,
 } from "../drafts/revisions.ts";
+import { EventLog } from "../events/log.ts";
 import { WorkDatabase, type WorkScope } from "../jobs/database.ts";
 import { type Clock, systemClock } from "../kernel/clock.ts";
 import { newId } from "../kernel/ids.ts";
@@ -48,6 +49,7 @@ const HEARTBEAT_MS = 8_000;
 
 const writeDatabase = WorkDatabase.prototype.write;
 const sqlFor = WorkDatabase.prototype.sql;
+const appendEvent = EventLog.prototype.append;
 const currentRevision = NativeDraftRevisions.prototype.currentInTransaction;
 const appendBody = NativeDraftRevisions.prototype.appendModelBodyInTransaction;
 const authorizeRoute = NativeProviderRouting.prototype.authorize;
@@ -133,6 +135,7 @@ export class NativeDrafting {
 	readonly #runs: NativeDraftRuns;
 	readonly #revisions: NativeDraftRevisions;
 	readonly #replies: NativeReplySourceStore;
+	readonly #events: EventLog;
 	readonly #routing: NativeProviderRouting;
 	readonly #provider: DraftProvider;
 	readonly #target: ProviderConsentTarget;
@@ -165,6 +168,7 @@ export class NativeDrafting {
 		this.#runs = runs;
 		this.#revisions = revisions;
 		this.#replies = replies;
+		this.#events = new EventLog(database, () => clock.wallMs());
 		this.#routing = routing;
 		this.#provider = provider;
 		this.#clock = clock;
@@ -454,7 +458,7 @@ export class NativeDrafting {
 		return this.#write(active, (scope): DraftingResult => {
 			const current = this.#current(scope, active),
 				tx = sqlFor.call(this.#database, scope),
-				{ binding, expectedRev } = active.data;
+				{ binding, expectedRev, ownerId } = active.data;
 			let body: string, flags: readonly Flag[];
 			try {
 				body = normalizeDraftBody(output.body);
@@ -478,6 +482,13 @@ export class NativeDrafting {
 				author: { kind: "ai", id: active.runId },
 				body,
 				flags,
+			});
+			appendEvent.call(this.#events, scope, {
+				userId: ownerId,
+				accountId: binding.accountId,
+				dataClass: binding.channel === "email" ? "gmail.content" : "slack.content",
+				kind: "drafts.changed",
+				ids: [binding.draftId],
 			});
 			const { notes } = succeedRun.call(this.#runs, scope, active.run, {
 				model,

@@ -86,6 +86,14 @@ const silent: Step = (_request, { signal }) =>
 	new Promise((_resolve, reject) => {
 		signal.addEventListener("abort", () => reject(new DraftProviderError()), { once: true });
 	});
+/** What the hub announced of the draft itself. */
+const announced = (binding: DraftBinding) =>
+	f.native.store.read((sql) =>
+		sql.all("SELECT user_id,account_id,data_class FROM main.events WHERE kind=? AND ids=?", [
+			"drafts.changed",
+			JSON.stringify([binding.draftId]),
+		]),
+	);
 /** The hub knows no contacts, so each of the owner's recipients is a new one. */
 const RECIPIENTS: readonly Flag[] = ["sender", "copy", "blind"].map((name) => ({
 	code: "NEW_RECIPIENT",
@@ -97,6 +105,7 @@ function untouched(run: ReturnType<typeof begin>, reason: DraftRunFailure): void
 	const { draft, revision } = f.current(run.binding);
 	expect(draft).toMatchObject({ rev: 1, state: "open" });
 	expect(revision).toMatchObject({ author: { kind: "owner" } });
+	expect(announced(run.binding)).toEqual([]);
 	expect(f.run(run.runId)).toMatchObject({
 		state: reason === "CANCELLED" ? "CANCELLED" : "FAILED",
 		reason,
@@ -134,6 +143,9 @@ describe("an answer", () => {
 			content: { ...before.revision.content, body: "See you.\nCaf\u00e9" },
 			flags: RECIPIENTS,
 		});
+		expect(announced(binding)).toEqual([
+			{ user_id: f.ownerId, account_id: binding.accountId, data_class: "gmail.content" },
+		]);
 		expect(run.provider.requests).toHaveLength(1);
 		expect(f.run(run.runId)).toMatchObject({
 			state: "SUCCEEDED",
