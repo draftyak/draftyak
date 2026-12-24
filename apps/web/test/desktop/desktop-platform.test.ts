@@ -20,6 +20,7 @@ import {
 	DesktopPlatformError,
 } from "../../src/desktop/desktop-platform.ts";
 import { createEventSession } from "../../src/platform/event-session.ts";
+import { send, page as sendPage, ulid } from "../desktop-scheduling/sends-fixture.ts";
 import {
 	auditEvent,
 	auditPage,
@@ -42,6 +43,7 @@ import {
 	status,
 } from "./desktop-fixtures.ts";
 
+const SCHEDULED = `${DESKTOP_API_ORIGIN}/api/v1/scheduling/outbox`;
 const signal = (): AbortSignal => new AbortController().signal;
 const api = (platform: DesktopPlatform) =>
 	createApiClient({ transport: platform, baseUrl: new URL(DESKTOP_API_ORIGIN) });
@@ -292,6 +294,54 @@ describe("the typed client over the desktop platform", () => {
 		await platform.close();
 	});
 
+	it("sends its scheduling requests as named operations without a body", async () => {
+		const notice = { acknowledgedAt: 7 };
+		const sends = sendPage([send(4)], { nextId: ulid(4) });
+		const cancelled = { outboxId: ulid(4), outcome: "cancelled", state: "CANCELLED" } as const;
+		const bridge = fakeBridge(({ operation }) =>
+			reply(
+				operation === "pageScheduledSends"
+					? sends
+					: operation === "cancelOutboxItem"
+						? { ...cancelled, stateReason: null }
+						: notice,
+			),
+		);
+		const platform = createDesktopPlatform(bridge);
+		const client = api(platform);
+		await expect(client.getSchedulingNotice()).resolves.toEqual(notice);
+		await expect(client.acknowledgeSchedulingNotice()).resolves.toEqual(notice);
+		await expect(client.pageScheduledSends()).resolves.toEqual(sends);
+		await expect(client.pageScheduledSends(ulid(4))).resolves.toEqual(sends);
+		await expect(client.cancelOutboxItem(ulid(4))).resolves.toMatchObject(cancelled);
+		expect(bridge.calls.map(({ call }) => call)).toEqual([
+			{ operation: "getSchedulingNotice", id: null, before: null, body: null },
+			{ operation: "acknowledgeSchedulingNotice", id: null, before: null, body: null },
+			{ operation: "pageScheduledSends", id: null, before: null, body: null },
+			{ operation: "pageScheduledSends", id: ulid(4), before: null, body: null },
+			{ operation: "cancelOutboxItem", id: ulid(4), before: null, body: null },
+		]);
+		await platform.close();
+	});
+
+	it.each([
+		["getSchedulingNotice", "GET", "/scheduling/notice", 4096],
+		["acknowledgeSchedulingNotice", "PUT", "/scheduling/notice", 4096],
+		["pageScheduledSends", "GET", "/scheduling/outbox", 262_144],
+		["cancelOutboxItem", "POST", `/scheduling/outbox/${id(5)}/cancel`, 4096],
+	])("takes no more than the hub may answer to %s", async (operation, method, path, limit) => {
+		let size = limit;
+		const bridge = fakeBridge(() => ({ status: 200, body: new Uint8Array(size) }));
+		const platform = createDesktopPlatform(bridge);
+		const ask = () =>
+			platform.fetch(new Request(`${DESKTOP_API_ORIGIN}/api/v1${path}`, { method }));
+		expect((await (await ask()).arrayBuffer()).byteLength).toBe(limit);
+		size += 1;
+		expect(await failure(ask())).toBe("INVALID_RESPONSE");
+		expect(bridge.calls.map(({ call }) => call.operation)).toEqual([operation, operation]);
+		await platform.close();
+	});
+
 	it("passes the hub's refusals back to the client", async () => {
 		const bridge = fakeBridge(() => reply({ code: "FORBIDDEN" }, 403));
 		const platform = createDesktopPlatform(bridge);
@@ -301,6 +351,7 @@ describe("the typed client over the desktop platform", () => {
 			() => client.pageConversations(id(7)),
 			() => client.pageMessages(id(20), cursor(31)),
 			() => client.getMessageBody(id(30)),
+			() => client.cancelOutboxItem(id(5)),
 		])
 			await expect(read()).rejects.toMatchObject({ code: "FORBIDDEN" });
 		await platform.close();
@@ -313,10 +364,25 @@ describe("the typed client over the desktop platform", () => {
 		["an encoded path", `${DESKTOP_API_ORIGIN}/api/v1%2Fsettings`, "GET"],
 		["an account that is not an id", `${DESKTOP_API_ORIGIN}/api/v1/accounts/dytest`, "GET"],
 		["an extra query", `${DESKTOP_API_ORIGIN}/api/v1/accounts?afterId=${id(1)}&all=1`, "GET"],
+		["another cursor name", `${DESKTOP_API_ORIGIN}/api/v1/accounts?dytest=${id(1)}`, "GET"],
 		["a query on settings", `${DESKTOP_API_ORIGIN}/api/v1/settings?token=dytest`, "GET"],
 		["a fragment", `${DESKTOP_API_ORIGIN}/api/v1/settings#dytest`, "GET"],
 		["another method", `${DESKTOP_API_ORIGIN}/api/v1/settings`, "DELETE"],
 		["a write to accounts", `${DESKTOP_API_ORIGIN}/api/v1/accounts`, "POST"],
+		["a cursor that is not an id", `${SCHEDULED}?afterId=dytest`, "GET"],
+		["an empty cursor", `${SCHEDULED}?afterId=`, "GET"],
+		["a repeated cursor", `${SCHEDULED}?afterId=${id(1)}&afterId=${id(2)}`, "GET"],
+		["another query on the list", `${SCHEDULED}?limit=1`, "GET"],
+		["another cursor name on the list", `${SCHEDULED}?dytest=${id(1)}`, "GET"],
+		["one scheduled send", `${SCHEDULED}/${id(1)}`, "GET"],
+		["a write to the list", SCHEDULED, "POST"],
+		["a cancellation that is not a POST", `${SCHEDULED}/${id(1)}/cancel`, "GET"],
+		["a cancellation without an id", `${SCHEDULED}//cancel`, "POST"],
+		["a cancellation of two sends", `${SCHEDULED}/${id(1)}/${id(2)}/cancel`, "POST"],
+		["a query on a cancellation", `${SCHEDULED}/${id(1)}/cancel?force=1`, "POST"],
+		["another change to a send", `${SCHEDULED}/${id(1)}/approve`, "POST"],
+		["a query on the notice", `${DESKTOP_API_ORIGIN}/api/v1/scheduling/notice?a=1`, "PUT"],
+		["taking the notice back", `${DESKTOP_API_ORIGIN}/api/v1/scheduling/notice`, "DELETE"],
 	])("refuses %s without a native call", async (_name, url, method) => {
 		const bridge = fakeBridge(() => reply(settings));
 		const platform = createDesktopPlatform(bridge);
@@ -361,6 +427,20 @@ describe("the typed client over the desktop platform", () => {
 			const request = new Request(`${DESKTOP_API_ORIGIN}/api/v1/${path}`, { method });
 			expect(await failure(platform.fetch(request)), `${method} ${path}`).toBe("INVALID_REQUEST");
 		}
+		expect(bridge.calls).toEqual([]);
+		await platform.close();
+	});
+
+	it("refuses a body on the changes that have none without a native call", async () => {
+		const bridge = fakeBridge();
+		const platform = createDesktopPlatform(bridge);
+		for (const [method, url] of [
+			["PUT", `${DESKTOP_API_ORIGIN}/api/v1/scheduling/notice`],
+			["POST", `${SCHEDULED}/${id(1)}/cancel`],
+		] as const)
+			expect(await failure(platform.fetch(new Request(url, { method, body: "{}" })))).toBe(
+				"INVALID_REQUEST",
+			);
 		expect(bridge.calls).toEqual([]);
 		await platform.close();
 	});

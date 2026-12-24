@@ -75,6 +75,10 @@ const REPLY_BYTES: Readonly<Record<DesktopOperation, number>> = Object.freeze({
 	getMessageBody: INBOX_RESPONSE_BYTES,
 	pageAccounts: 1_048_576,
 	getAccount: 1_048_576,
+	getSchedulingNotice: 4096,
+	acknowledgeSchedulingNotice: 4096,
+	pageScheduledSends: 262_144,
+	cancelOutboxItem: 4096,
 });
 const SETTINGS_BYTES = 4096;
 /** The typed client's requests by name: the fixed ones, then those with an id and maybe a cursor. */
@@ -82,6 +86,9 @@ const REQUESTS: ReadonlyMap<string, DesktopOperation> = new Map([
 	["GET /api/v1/settings", "getOwnerSettings"],
 	["PUT /api/v1/settings", "putOwnerSettings"],
 	["GET /api/v1/accounts", "pageAccounts"],
+	["GET /api/v1/scheduling/notice", "getSchedulingNotice"],
+	["PUT /api/v1/scheduling/notice", "acknowledgeSchedulingNotice"],
+	["GET /api/v1/scheduling/outbox", "pageScheduledSends"],
 ]);
 const ID_REQUESTS: ReadonlyMap<RegExp, DesktopOperation> = new Map([
 	[/^GET \/api\/v1\/conversations\?accountId=([^&]+)(?:&before=(.+))?$/, "pageConversations"],
@@ -89,6 +96,8 @@ const ID_REQUESTS: ReadonlyMap<RegExp, DesktopOperation> = new Map([
 	[/^GET \/api\/v1\/messages\/(.+)\/body$/, "getMessageBody"],
 	[/^GET \/api\/v1\/accounts\/(.+)$/, "getAccount"],
 	[/^GET \/api\/v1\/accounts\?afterId=(.+)$/, "pageAccounts"],
+	[/^GET \/api\/v1\/scheduling\/outbox\?afterId=(.+)$/, "pageScheduledSends"],
+	[/^POST \/api\/v1\/scheduling\/outbox\/(.+)\/cancel$/, "cancelOutboxItem"],
 ]);
 const FRAME_LENGTH = 65_536;
 const FAILURES: ReadonlyMap<number, DesktopErrorCode> = new Map([
@@ -240,7 +249,8 @@ export function createDesktopPlatform(bridge: DesktopBridge): DesktopPlatform {
 					body = new Uint8Array(await request.arrayBuffer());
 					if (body.byteLength === 0 || body.byteLength > SETTINGS_BYTES)
 						return refuse("INVALID_REQUEST");
-				}
+				} else if (request.method !== "GET" && (await request.arrayBuffer()).byteLength > 0)
+					return refuse("INVALID_REQUEST");
 				const reply = await invoke(target, body, active);
 				return new Response(reply.body, {
 					status: reply.status,
