@@ -271,11 +271,11 @@ identity, credential storage, disclosure, cleanup enforcement or live acceptance
 
 ## The Slack read fake
 
-`createSlackReadFake({conversations, ownerId?, users?, scopes?, nowMs?, readBudget?})`
-serves synthetic reads at `slack.draftyak.example`, in memory or on its loopback
-listener. It has no authentication exchange, Socket Mode, send, scheduling or
-reconciliation implementation. Its responses establish no native approval,
-credential, freshness, purge or vendor-policy authority.
+`createSlackReadFake({conversations, ownerId?, users?, scopes?, nowMs?, readBudget?,
+cursorMs?, threadedRoots?})` serves synthetic reads at `slack.draftyak.example`,
+in memory or on its loopback listener. It has no authentication exchange, Socket
+Mode, send, scheduling or reconciliation implementation. Its responses establish
+no native approval, credential, freshness, purge or vendor-policy authority.
 
 `ownerId` is an invented Slack user ID, default `UDYTEST01`. Conversation
 `member` means membership of that connected owner. A request cannot select
@@ -299,10 +299,12 @@ are denied. No request makes a provider call.
 
 Lists and message reads use pages of 1–200 rows (100 by default). Cursor tokens
 are opaque, instance/route/filter-bound snapshots; a repeat is stable, a token
-expires after 60,000 injected milliseconds, and moving the clock backwards
-invalidates cursors and rate windows. Provider filters run after each virtual
-page, so an empty page can still have a next cursor. Current owner membership
-and scopes still restrict every list page.
+expires after `cursorMs` injected milliseconds (default 60,000, at most
+3,600,000), and moving the clock backwards invalidates cursors and rate windows.
+Later pages of one listing keep the start time of its first page, so a reader
+that waits out rate limits between pages needs a longer `cursorMs`. Provider
+filters run after each virtual page, so an empty page can still have a next
+cursor. Current owner membership and scopes still restrict every list page.
 
 Membership controls list visibility. Configured fixture info and message routes
 remain addressable under their type scopes after membership changes; this
@@ -314,6 +316,11 @@ They support rename, archive, sharing, membership, growth and new replies.
 `revoke()` makes every supported read return `token_revoked`; it does not
 purge fixture state or call a revoke endpoint. Create a new instance to reset
 state. Constructor values and returned facts are isolated from caller changes.
+
+A conversation's optional `pendingExternal` fact is an external share that is
+offered but not accepted yet (`is_pending_ext_shared`). `threadedRoots: true`
+gives a root its own `thread_ts` from its first reply on, as Slack does; without
+it the field is left out.
 
 Limits are 300 conversations, 1,024 user profiles and 1,024 messages. Message
 text is NFC and at most 4,096 UTF-8 bytes; conversation names and profile display
@@ -331,6 +338,22 @@ are cancelled without cloning or collecting them.
 fixture policy, not a claim about Slack's actual tier or internal-app exemption.
 The shared `faults` script remains available for rate limits, errors, latency
 and drops, and stamps `Date` from the same injected clock.
+
+The Slack fakes still lack:
+
+- edited, deleted, bot and system messages, files, attachments and reactions in
+  history and replies;
+- the reply fields Slack adds next to `reply_count`, such as `latest_reply`; a
+  message without replies says `reply_count: 0`, where Slack leaves it out;
+- budgets of different sizes: `readBudget` counts each method on its own but
+  gives all of them the same size, and nothing is counted per channel;
+- scripted Slack error codes: `faults` scripts only HTTP failures;
+- direct messages in Slack's short form (no name, membership or member count),
+  organization-wide installations and people from another workspace;
+- one account across the three fakes: the read fake checks no token, the send
+  and Socket Mode fakes each have their own token and `revoke`, only the Socket
+  Mode fake answers `auth.test`, and a change made on the read fake sends no
+  Socket Mode event.
 
 ### Synthetic Slack send effects
 

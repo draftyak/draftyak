@@ -11,7 +11,9 @@
         "$TURBO_ROOT$/apps/biome.jsonc",
         "$TURBO_ROOT$/apps/.gitignore",
         "$TURBO_ROOT$/apps/.ignore",
-        "$TURBO_ROOT$/security/no-outbox-timers.grit"
+        "$TURBO_ROOT$/security/no-outbox-timers.grit",
+        "$TURBO_ROOT$/plugins/channel-slack/src/**",
+        "$TURBO_ROOT$/plugins/channel-slack/draftyak.plugin.json"
       ]
     }
   }

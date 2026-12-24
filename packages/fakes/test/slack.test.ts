@@ -370,6 +370,9 @@ describe("synthetic stateful read-only channel upstream", () => {
 			{ readBudget: { calls: 10001, windowMs: 1 } },
 			{ readBudget: { calls: 1, windowMs: 0 } },
 			{ readBudget: { calls: 1, windowMs: 3_600_001 } },
+			{ cursorMs: 0 },
+			{ cursorMs: 3_600_001 },
+			{ threadedRoots: 1 as never },
 		])
 			expect(() => createSlackReadFake({ conversations: [], ...extra })).toThrow();
 		const fake = createSlackReadFake({
@@ -547,6 +550,44 @@ describe("synthetic stateful read-only channel upstream", () => {
 			),
 		).toBe(true);
 	});
+	it("serves 300 conversations to a reader that waits out every rate limit", async () => {
+		const start = 1_790_000_000_000;
+		const fake = createSlackReadFake({
+			conversations: Array.from({ length: MAX_SLACK_CONVERSATIONS }, (_, n) => channel(n + 1)),
+			nowMs: start,
+			readBudget: { calls: 50, windowMs: 60_000 },
+			cursorMs: 600_000,
+		});
+		const limited: (string | null)[][] = [];
+		const patient = async (target: string): Promise<Document> => {
+			const response = await fake.fetch(target);
+			if (response.status !== 429) {
+				expect(response.headers.get("date")).toBe(new Date(fake.clock.now()).toUTCString());
+				return (await response.json()) as Document;
+			}
+			limited.push(["date", "retry-after"].map((name) => response.headers.get(name)));
+			fake.clock.advance(Number(response.headers.get("retry-after")) * 1000);
+			return patient(target);
+		};
+		const seen: string[] = [];
+		let cursor = "";
+		do {
+			const page = await patient(`/api/users.conversations?limit=100${cursor}`);
+			for (const { id } of page.channels) {
+				expect((await patient(info(id))).channel.id).toBe(id);
+				expect((await patient(`/api/conversations.history?channel=${id}`)).messages).toEqual([]);
+				seen.push(id);
+			}
+			const next = page.response_metadata.next_cursor;
+			cursor = next && `&cursor=${next}`;
+		} while (cursor);
+		expect(seen).toEqual(
+			Array.from({ length: MAX_SLACK_CONVERSATIONS }, (_, n) => channel(n + 1).id),
+		);
+		expect(limited).toEqual(
+			[0, 1, 2, 3, 4].map((n) => [new Date(start + n * 60_000).toUTCString(), "60"]),
+		);
+	});
 	it("retains an empty nonfinal filtered virtual page rather than hiding the cursor", async () => {
 		const fake = createSlackReadFake({
 				conversations: [channel(1, { archived: true }), channel(2)],
@@ -601,6 +642,56 @@ describe("synthetic stateful read-only channel upstream", () => {
 		expect(
 			(await json(fake, `/api/conversations.info?channel=${seed.id}`)).channel.num_members,
 		).toBeUndefined();
+	});
+	it("shows an offered external share until it is accepted", async () => {
+		const fake = createSlackReadFake({
+			conversations: [channel(1, { pendingExternal: true }), channel(2)],
+		});
+		const facts = async (n: number) => (await json(fake, info(channel(n).id))).channel;
+		expect(await facts(1)).toMatchObject({ is_pending_ext_shared: true, is_ext_shared: false });
+		expect(await facts(2)).toMatchObject({ is_pending_ext_shared: false, is_ext_shared: false });
+		expect(() =>
+			fake.changeConversation(channel(1).id, { pendingExternal: "no" as never }),
+		).toThrow();
+		fake.changeConversation(channel(1).id, { pendingExternal: false, sharing: "external" });
+		expect(await facts(1)).toMatchObject({ is_pending_ext_shared: false, is_ext_shared: true });
+	});
+	it("gives a root its own thread_ts from its first reply on only when asked to", async () => {
+		const root = "1800000000.000000001",
+			other = "1800000000.000000003";
+		const threads = async (threadedRoots?: boolean) => {
+			const fake = createSlackReadFake({
+				conversations: [channel()],
+				...(threadedRoots === undefined ? {} : { threadedRoots }),
+			});
+			const say = (ts: string, threadTs?: string): void =>
+				fake.addMessage(channel().id, {
+					ts,
+					user: "UDYTEST1",
+					text: "DYTEST",
+					...(threadTs === undefined ? {} : { threadTs }),
+				});
+			const read = async (method: string) =>
+				(
+					(await json(fake, `/api/conversations.${method}`)).messages as { thread_ts?: string }[]
+				).map(({ thread_ts }) => thread_ts);
+			say(root);
+			say(other);
+			const before = await read(`history?channel=${channel().id}`);
+			say("1800000000.000000002", root);
+			return {
+				before,
+				history: await read(`history?channel=${channel().id}`),
+				replies: await read(`replies?channel=${channel().id}&ts=${root}`),
+			};
+		};
+		const none = [undefined, undefined];
+		expect(await threads()).toEqual({ before: none, history: none, replies: [undefined, root] });
+		expect(await threads(true)).toEqual({
+			before: none,
+			history: [undefined, root],
+			replies: [root, root],
+		});
 	});
 	it("models root/reply changes and exact nanosecond inclusive windows with documented ordering", async () => {
 		const fake = createSlackReadFake({ conversations: [channel()] });
@@ -679,6 +770,18 @@ describe("synthetic stateful read-only channel upstream", () => {
 				)
 			).error,
 		).toBe("invalid_cursor");
+	});
+	it("keeps a page cursor for the configured time", async () => {
+		const fake = createSlackReadFake({
+			conversations: [channel(), channel(2)],
+			cursorMs: 180_000,
+		});
+		const first = await json(fake, "/api/users.conversations?limit=1");
+		const target = `/api/users.conversations?limit=1&cursor=${first.response_metadata.next_cursor}`;
+		fake.clock.advance(179_999);
+		expect((await json(fake, target)).channels.map(({ id }) => id)).toEqual([channel(2).id]);
+		fake.clock.advance(1);
+		expect((await json(fake, target)).error).toBe("invalid_cursor");
 	});
 	describe("denied provider scheduling", () => {
 		const targets = [
