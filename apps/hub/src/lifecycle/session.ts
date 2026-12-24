@@ -66,6 +66,8 @@ import {
 	type NativeBackupRecovery,
 	type NativeBackupRecoveryHandle,
 } from "../recovery/backup-recovery.ts";
+import { MigrationError } from "../store/migrator.ts";
+import { SnapshotError } from "../store/snapshots.ts";
 import { HubStore } from "../store/store.ts";
 import {
 	createNativeMailServicesHandle,
@@ -174,6 +176,8 @@ const NEVER_INITIALIZED =
 	"Database was never initialized; remove this unused empty database before creating it again";
 const AUDIT_INCOMPLETE =
 	"Audit storage is missing or incomplete. Restore a valid backup; remove and recreate the database only if it was never used.";
+const DISK_FULL =
+	"Not enough disk space to create or upgrade the database. Free some, then start the hub again; an upgrade needs about as much as the database takes.";
 // Without the database, any of these means a lost database rather than a first run.
 const HUB_STATE =
 	/^(?:draftyak\.db-(?:wal|shm|journal)|snapshots|mk\.recovery|plugins|plugin-data|\.backup-image-.+|ext-.+\.db(?:-wal|-shm|-journal)?)$/;
@@ -561,6 +565,12 @@ function existingDatabase(folder: string, filename: string): "missing" | "empty"
 
 const notADatabase = (error: unknown): boolean =>
 	error instanceof Error && (error as NodeJS.ErrnoException).code === "SQLITE_NOTADB";
+
+/** Whether migrating only lacked disk space, for the copy of the database or for its own changes. */
+const isDiskFull = (error: unknown): boolean =>
+	error instanceof MigrationError
+		? (error.cause as NodeJS.ErrnoException | undefined)?.code === "SQLITE_FULL"
+		: error instanceof SnapshotError && error.code === "space";
 
 /** A first run stores its identity right after its last migration, before anything else. */
 const hasIdentity = (store: HubStore): boolean =>
@@ -956,7 +966,7 @@ function session(
  * Reopening a hub first removes copies older than seven days from `snapshots/`. An upgrade then
  * copies the existing database there once, before its first change; a failed copy refuses. After a
  * killed or failed upgrade the next start goes on with that copy, whose seven days begin when an
- * upgrade is through.
+ * upgrade is through. The refusal's message says so when disk space is all that was missing.
  */
 export async function openHubSession(options: HubSessionOptions): Promise<HubSession> {
 	const offered = offeredKey(options);
@@ -1094,6 +1104,7 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		}
 		erase(masterKey);
 		live.delete(folder);
+		if (isDiskFull(error)) throw new HubSessionError(code, DISK_FULL);
 		throw error instanceof HubSessionError ? error : new HubSessionError(code);
 	}
 }

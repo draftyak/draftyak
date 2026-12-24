@@ -807,7 +807,7 @@ describe("upgrade()", () => {
 		const full = vi.spyOn(fs, "copyFileSync").mockImplementation(() => {
 			throw Object.assign(new Error("no space"), { code: "ENOSPC" });
 		});
-		refused(await upgrade().catch((error: unknown) => error), "copy");
+		refused(await upgrade().catch((error: unknown) => error), "space");
 		expect(listDir(f.snapshots)).toEqual([]);
 		// A version without the two namespaces accepts the file: it has no bookkeeping of them.
 		store.close();
@@ -819,6 +819,41 @@ describe("upgrade()", () => {
 		});
 		onlySnapshot(f);
 	});
+
+	it.each(["ENOSPC", "EDQUOT", "SQLITE_FULL"])(
+		"tells a full disk (%s) apart in each step before the copy is whole",
+		async (code) => {
+			const f = await prepared();
+			addPending(f);
+			const full = (): never => {
+				throw Object.assign(new Error("no space"), { code });
+			};
+			const attempt = async (directory: string, spy: { mockRestore(): void }): Promise<void> => {
+				const store = f.open({ ...f.settings, directory, create: true });
+				refused(await store.migrate("fixture").catch((error: unknown) => error), "space");
+				expect(applied(store)).toEqual(["0001_rows"]);
+				spy.mockRestore();
+				store.close();
+			};
+			const pragma = Database.prototype.pragma;
+			await attempt(
+				f.snapshots,
+				vi.spyOn(Database.prototype, "pragma").mockImplementation(function (
+					this: Database.Database,
+					source,
+					options,
+				) {
+					return source === "wal_checkpoint(TRUNCATE)"
+						? full()
+						: pragma.call(this, source, options);
+				}),
+			);
+			await attempt(path.join(f.dir, "none"), vi.spyOn(fs, "mkdirSync").mockImplementation(full));
+			await attempt(f.snapshots, vi.spyOn(fs, "copyFileSync").mockImplementation(full));
+			await attempt(f.snapshots, vi.spyOn(fs, "fsyncSync").mockImplementation(full));
+			expect(listDir(f.snapshots)).toEqual([]);
+		},
+	);
 
 	it("refuses writes, snapshot removals and another upgrade until it ends", async () => {
 		const f = await prepared();

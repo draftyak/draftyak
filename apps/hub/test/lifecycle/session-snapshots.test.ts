@@ -126,14 +126,16 @@ function contents() {
 	}
 }
 
+const NO_ROOM =
+	"Not enough disk space to create or upgrade the database. Free some, then start the hub again; an upgrade needs about as much as the database takes.";
 /** The upgrade stops before any migration, says nothing else and gives the key and folder back. */
-async function refusedUpgrade(): Promise<void> {
+async function refusedUpgrade(message = "STORE_UNAVAILABLE"): Promise<void> {
 	const before = contents();
 	const key = f.key();
 	const error = await refusal(f.open({ clock, masterKey: key }));
 	expect([error.code, error.message, error.cause]).toEqual([
 		"STORE_UNAVAILABLE",
-		"STORE_UNAVAILABLE",
+		message,
 		undefined,
 	]);
 	expectErased(key);
@@ -318,6 +320,31 @@ describe("an upgrade", () => {
 		},
 	);
 
+	it("that runs out of disk space says so, and goes on once there is some", async () => {
+		await earlierHub();
+		const [file] = readdirSync(FOLDERS.chatcontent).toSorted();
+		const sql = readFileSync(path.join(FOLDERS.chatcontent, file as string), "utf8");
+		const exec = Database.prototype.exec;
+		const full = vi.spyOn(Database.prototype, "exec").mockImplementation(function (
+			this: Database.Database,
+			source: string,
+		) {
+			// SQLite's own refusal: the file may not grow beyond the size it has.
+			if (this.name === f.database && source === sql) this.pragma("max_page_count = 1");
+			return exec.call(this, source);
+		});
+		const error = await refusal(f.open({ clock }));
+		expect([error.code, error.message, error.cause]).toEqual([
+			"STORE_UNAVAILABLE",
+			NO_ROOM,
+			undefined,
+		]);
+		expect(states()).toEqual(["unfinished"]);
+		full.mockRestore();
+		await openAndClose();
+		expect(states()).toEqual([String(T0)]);
+	});
+
 	const kills: [string, string[], (kill: () => never) => void][] = [
 		[
 			"while it writes the copy",
@@ -415,9 +442,15 @@ describe("without an upgrade", () => {
 });
 
 describe("a copy that can't be made", () => {
-	const faults: [string, () => void][] = [
-		["the disk is full", () => vi.spyOn(fs, "copyFileSync").mockImplementation(diskFull)],
-		["the copy can't be flushed", () => vi.spyOn(fs, "fsyncSync").mockImplementation(diskFull)],
+	const faults: [string, () => void, string?][] = [
+		["the disk is full", () => vi.spyOn(fs, "copyFileSync").mockImplementation(diskFull), NO_ROOM],
+		[
+			"the copy can't be flushed",
+			() =>
+				vi.spyOn(fs, "fsyncSync").mockImplementation(() => {
+					throw new Error(`DYTEST-PRIVATE ${f.folder}`);
+				}),
+		],
 		[
 			"the copy differs",
 			() => {
@@ -431,11 +464,11 @@ describe("a copy that can't be made", () => {
 	];
 	it.each(faults)(
 		"stops the upgrade when %s, and the next open repeats it",
-		async (_name, fault) => {
+		async (_name, fault, message) => {
 			await earlierHub();
 			fault();
-			await refusedUpgrade();
-			await refusedUpgrade();
+			await refusedUpgrade(message);
+			await refusedUpgrade(message);
 			vi.restoreAllMocks();
 			expect(copies()).toEqual([]);
 			await openAndClose();

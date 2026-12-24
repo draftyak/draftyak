@@ -25,6 +25,7 @@ export type SnapshotErrorCode =
 	| "directory"
 	| "busy"
 	| "copy"
+	| "space"
 	| "verify"
 	| "flush"
 	| "remove";
@@ -37,6 +38,12 @@ export class SnapshotError extends Error {
 		super(`Database snapshot failed: ${code}`);
 		this.code = code;
 	}
+}
+
+/** Room is all that a full disk lacks, so it never looks like a damaged store. */
+function failure(error: unknown, code: SnapshotErrorCode): SnapshotError {
+	const { code: reason = "" } = error as NodeJS.ErrnoException;
+	return new SnapshotError(["ENOSPC", "EDQUOT", "SQLITE_FULL"].includes(reason) ? "space" : code);
 }
 
 interface Identity {
@@ -148,8 +155,8 @@ function makeDirectory(settings: SnapshotSettings): void {
 		const made = privateDirectory(settings.directory);
 		flushDirectory(path.dirname(settings.directory));
 		settings.identity = made;
-	} catch {
-		throw new SnapshotError("directory");
+	} catch (error) {
+		throw failure(error, "directory");
 	}
 }
 
@@ -245,8 +252,8 @@ export function takePreMigrationSnapshot(
 	try {
 		const [result] = db.pragma("wal_checkpoint(TRUNCATE)") as { busy: number }[];
 		if (result?.busy !== 0) throw new Error();
-	} catch {
-		throw new SnapshotError("busy");
+	} catch (error) {
+		throw failure(error, "busy");
 	}
 	const now = wallTime(settings);
 	if (!exists) makeDirectory(settings);
@@ -302,9 +309,9 @@ export function takePreMigrationSnapshot(
 			settings.resumable = false;
 			removeCreated(target, taken);
 		};
-	} catch {
+	} catch (error) {
 		if (created) removeCreated(target, created);
-		throw new SnapshotError(code);
+		throw failure(error, code);
 	}
 }
 
