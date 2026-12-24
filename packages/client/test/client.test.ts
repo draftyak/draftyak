@@ -228,6 +228,7 @@ test("uses the four actual methods, paths, query and canonical JSON through the 
 	assert.equal(Object.isFrozen(fixture.client), true);
 	assert.deepEqual(Object.keys(fixture.client).sort(), [
 		"acknowledgeSchedulingNotice",
+		"askForDraft",
 		"cancelOutboxItem",
 		"changeAiInstance",
 		"chooseAccountProvider",
@@ -236,6 +237,7 @@ test("uses the four actual methods, paths, query and canonical JSON through the 
 		"getAccount",
 		"getAccountRouting",
 		"getCurrentDraft",
+		"getDraftRun",
 		"getMessageBody",
 		"getOutboxItem",
 		"getOwnerSettings",
@@ -254,6 +256,7 @@ test("uses the four actual methods, paths, query and canonical JSON through the 
 		"saveDraftRevision",
 		"startReplyDraft",
 		"stopAutoDraft",
+		"stopDraftRun",
 		"withdrawProvider",
 	]);
 });
@@ -406,6 +409,9 @@ test("accepts only native status/code pairs documented for each actual operation
 		[(client) => client.createAiInstance(newInstance()), false],
 		[(client) => client.changeAiInstance(id(700), { configurationRevision: 1 }), false],
 		[(client) => client.removeAiInstance(id(700)), false],
+		[(client) => client.askForDraft({ draftId, expectedRev: 1, instruction: "" }), true],
+		[(client) => client.getDraftRun(id(700)), true],
+		[(client) => client.stopDraftRun(id(700)), true],
 	];
 	for (const [operation, permitsNotFound] of operations) {
 		for (const [status, code] of [
@@ -1600,4 +1606,159 @@ test("accepts the documented errors of the draft and outbox operations only", as
 			fixed(permitsNotFound ? "NOT_FOUND" : "CLIENT_INVALID_RESPONSE"),
 		);
 	}
+});
+
+const runId = id(700);
+const running = {
+	id: runId,
+	draftId,
+	accountId,
+	instanceId: id(701),
+	state: "RUNNING",
+	reason: null,
+	destination: null,
+	model: "dytest-model:1",
+	tokens: null,
+	draftRev: null,
+	ownerNotes: null,
+	questions: [],
+	omittedMessages: null,
+	truncatedCharacters: null,
+	retryAt: null,
+	startedAt: 1_800_000_000_000,
+	finishedAt: null,
+};
+const succeeded = {
+	...running,
+	state: "SUCCEEDED",
+	destination: "local",
+	tokens: { input: null, output: 12 },
+	draftRev: 3,
+	ownerNotes: "DYTEST check the date",
+	questions: ["DYTEST which day?"],
+	omittedMessages: 2,
+	truncatedCharacters: 0,
+	finishedAt: 1_800_000_001_000,
+};
+const failed = {
+	...running,
+	state: "FAILED",
+	reason: "RATE_LIMITED",
+	retryAt: 1_800_000_060_000,
+	finishedAt: 1_800_000_001_000,
+};
+const stopped = {
+	...running,
+	state: "CANCELLED",
+	reason: "CANCELLED",
+	finishedAt: 1_800_000_001_000,
+};
+const ask = { draftId, expectedRev: 2, instruction: "DYTEST say yes" };
+
+test("asks for a draft, reads the run and stops it", async () => {
+	const started = { outcome: "started", refusal: null, run: running };
+	const calls: readonly [Operation, unknown, string, string, string | null][] = [
+		[
+			(client) => client.askForDraft(ask),
+			started,
+			"POST",
+			"draft-runs",
+			`{"draftId":"${draftId}","expectedRev":2,"instruction":"DYTEST say yes"}`,
+		],
+		[(client) => client.getDraftRun(runId), succeeded, "GET", `draft-runs/${runId}`, null],
+		[(client) => client.stopDraftRun(runId), stopped, "POST", `draft-runs/${runId}/stop`, null],
+	];
+	for (const [operation, value, method, path, body] of calls) {
+		const { client, requests } = clientWith(() => json(value));
+		assert.deepEqual(await operation(client), value);
+		const request = requests[0] as Request;
+		assert.equal(request.method, method);
+		assert.ok(request.url.endsWith(`/api/v1/${path}`), request.url);
+		assert.equal(request.body === null ? null : await request.text(), body);
+		assert.equal(request.headers.get("content-type"), body === null ? null : "application/json");
+	}
+	for (const value of [running, succeeded, failed, { ...failed, draftId: id(401) }, stopped])
+		assert.deepEqual(await clientWith(() => json(value)).client.getDraftRun(runId), value);
+	for (const value of [
+		{ outcome: "refused", refusal: "CONSENT_MISSING", run: null },
+		{ outcome: "busy", refusal: null, run: running },
+		{ outcome: "busy", refusal: null, run: null },
+		{ outcome: "conflict", refusal: null, run: null },
+		{ outcome: "locked", refusal: null, run: null },
+		{ outcome: "incomplete", refusal: null, run: null },
+		{ outcome: "unreadable", refusal: null, run: null },
+	])
+		assert.deepEqual(await clientWith(() => json(value)).client.askForDraft(ask), value);
+});
+
+test("asks the hub nothing for an ask or a run id that it would refuse", async () => {
+	const { client, requests } = clientWith(() => json(running));
+	for (const value of [
+		null,
+		{ draftId, expectedRev: 2 },
+		{ ...ask, draftId: "draft" },
+		{ ...ask, expectedRev: 0 },
+		{ ...ask, expectedRev: 1.5 },
+		{ ...ask, instruction: null },
+		{ ...ask, instruction: "\ud800" },
+		{ ...ask, instruction: "\u00e9".repeat(4001) },
+		{ ...ask, instruction: "\u0001".repeat(8001) },
+		{ ...ask, model: "DYTEST" },
+	])
+		await assert.rejects(client.askForDraft(value as never), fixed("CLIENT_INVALID_REQUEST"));
+	await assert.rejects(client.getDraftRun("run"), fixed("CLIENT_INVALID_REQUEST"));
+	await assert.rejects(client.stopDraftRun(`${runId}/stop`), fixed("CLIENT_INVALID_REQUEST"));
+	assert.equal(requests.length, 0);
+});
+
+test("refuses a run or an answer to an ask that contradicts itself or the request", async () => {
+	for (const value of [
+		{ ...running, id: id(702) },
+		{ ...running, prompt: "DYTEST" },
+		{ ...running, state: "QUEUED" },
+		{ ...running, reason: "REFUSED" },
+		{ ...running, finishedAt: 1 },
+		{ ...running, draftRev: 2 },
+		{ ...running, ownerNotes: "" },
+		{ ...running, questions: ["DYTEST"] },
+		{ ...running, omittedMessages: 0 },
+		{ ...running, destination: "refused" },
+		{ ...running, model: "DYTEST\nmodel" },
+		{ ...running, instanceId: "instance" },
+		{ ...succeeded, reason: "REFUSED" },
+		{ ...succeeded, draftRev: null },
+		{ ...succeeded, ownerNotes: null },
+		{ ...succeeded, ownerNotes: "a".repeat(1001) },
+		{ ...succeeded, questions: Array.from({ length: 6 }, () => "DYTEST") },
+		{ ...succeeded, questions: ["a".repeat(301)] },
+		{ ...succeeded, omittedMessages: null },
+		{ ...succeeded, truncatedCharacters: -1 },
+		{ ...succeeded, tokens: { input: null, output: null } },
+		{ ...succeeded, tokens: { input: -1, output: 1 } },
+		{ ...succeeded, finishedAt: null },
+		{ ...failed, reason: null },
+		{ ...failed, reason: "CANCELLED" },
+		{ ...failed, retryAt: 1.5 },
+		{ ...stopped, reason: "INTERRUPTED" },
+	]) {
+		const { client } = clientWith(() => json(value));
+		const context = JSON.stringify(value);
+		await assert.rejects(client.getDraftRun(runId), fixed("CLIENT_INVALID_RESPONSE"), context);
+		await assert.rejects(client.stopDraftRun(runId), fixed("CLIENT_INVALID_RESPONSE"), context);
+	}
+	for (const value of [
+		{ outcome: "started", refusal: null, run: null },
+		{ outcome: "started", refusal: null, run: { ...running, draftId: id(401) } },
+		{ outcome: "started", refusal: "DISABLED", run: running },
+		{ outcome: "conflict", refusal: null, run: running },
+		{ outcome: "refused", refusal: null, run: null },
+		{ outcome: "refused", refusal: "DYTEST", run: null },
+		{ outcome: "refused", refusal: "DISABLED", run: running },
+		{ outcome: "queued", refusal: null, run: null },
+	])
+		await assert.rejects(
+			clientWith(() => json(value)).client.askForDraft(ask),
+			fixed("CLIENT_INVALID_RESPONSE"),
+			JSON.stringify(value),
+		);
 });

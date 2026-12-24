@@ -54,6 +54,9 @@ type ApiDraftSaveRequest = components["schemas"]["draftyak.inbox-api.DraftSaveRe
 export type ApiReplyDraftResult = components["schemas"]["draftyak.inbox-api.ReplyDraftResult"];
 export type ApiDraftDiscardResult = components["schemas"]["draftyak.inbox-api.DraftDiscardResult"];
 export type ApiDraftSendResult = components["schemas"]["draftyak.inbox-api.DraftSendResult"];
+export type ApiDraftAsk = components["schemas"]["draftyak.native.DraftAsk"];
+export type ApiDraftAskAnswer = components["schemas"]["draftyak.native.DraftAskAnswer"];
+export type ApiDraftRun = components["schemas"]["draftyak.native.DraftRun"];
 export type ApiOutboxPage = components["schemas"]["draftyak.inbox-api.OutboxPage"];
 export type ApiOutboxItem = components["schemas"]["draftyak.entities.OutboxItem"];
 export type ApiAiInstanceList = components["schemas"]["draftyak.native.AiInstanceList"];
@@ -166,6 +169,11 @@ export interface ApiClient {
 		value: unknown,
 		options?: ApiCallOptions,
 	): Promise<ApiDraftSendResult>;
+	/** Answers once a run has started, or says why none did. The run goes on after the answer. */
+	askForDraft(ask: ApiDraftAsk, options?: ApiCallOptions): Promise<ApiDraftAskAnswer>;
+	getDraftRun(runId: string, options?: ApiCallOptions): Promise<ApiDraftRun>;
+	/** The answer is the run as it ended, which can be before the stop reached it. */
+	stopDraftRun(runId: string, options?: ApiCallOptions): Promise<ApiDraftRun>;
 	/** The newest send proposals of an account, or the ones before an id. */
 	pageOutboxItems(
 		accountId: string,
@@ -222,6 +230,9 @@ const ACCOUNT_ROUTING_BYTES = 32_768;
 const POLICY_BYTES = 4096;
 const AI_INSTANCE_BYTES = 4096;
 const AI_INSTANCE_REMOVAL_BYTES = 65_536;
+const DRAFT_ASK_BYTES = 49_152;
+const DRAFT_INSTRUCTION_BYTES = 8_000;
+const DRAFT_RUN_BYTES = 20_480;
 const PROJECTED_BYTES = 8 * 1024 * 1024;
 const encoder = new TextEncoder();
 function intrinsicUrlHref(): PropertyDescriptor["get"] {
@@ -664,8 +675,6 @@ const ROUTING_REFUSALS: readonly unknown[] = [
 ];
 const LAPSES: readonly unknown[] = ["provider", "account", "device", "other", null];
 const OUTCOMES: readonly unknown[] = ["chosen", "stale", "refused"];
-const whole = (value: unknown): value is number =>
-	Number.isSafeInteger(value) && Number(value) >= 0;
 
 function accountRouting(value: unknown, accountId: string): ApiAccountRouting {
 	const row = fields(value, [
@@ -760,6 +769,139 @@ function aiInstanceBody(value: unknown): string {
 		/* The one refusal below carries no cause. */
 	}
 	return fail("CLIENT_INVALID_REQUEST");
+}
+
+const RUN_FAILURES: readonly unknown[] = [
+	"INVALID_OUTPUT",
+	"REFUSED",
+	"TRUNCATED",
+	"UNEXPECTED",
+	"KEY_REFUSED",
+	"RATE_LIMITED",
+	"QUOTA_EXCEEDED",
+	"TIMED_OUT",
+	"UNAVAILABLE",
+	"ROUTE_REFUSED",
+	"DRAFT_CHANGED",
+	"INTERRUPTED",
+];
+const RUN_DESTINATIONS: readonly unknown[] = [
+	"local",
+	"local-network",
+	"cloud-no-train",
+	"cloud",
+	"cloud-consumer-plan",
+	null,
+];
+const DRAFT_REFUSALS: readonly unknown[] = [
+	"NOT_CHOSEN",
+	"NOT_ALLOWED",
+	"DISABLED",
+	"MODEL_MISSING",
+	"KEY_MISSING",
+	"PLUGIN_OFF",
+	"CONSENT_MISSING",
+	"ACCOUNT_INACTIVE",
+	"UNAVAILABLE",
+];
+const NO_RUN: readonly unknown[] = ["conflict", "locked", "incomplete", "unreadable", "refused"];
+
+function whole(value: unknown, least = 0): value is number {
+	return Number.isSafeInteger(value) && (value as number) >= least;
+}
+function note(value: unknown, max: number): value is string {
+	return typeof value === "string" && value.isWellFormed() && [...value].length <= max;
+}
+
+/** What a run may show follows from its state, so an answer that says both is refused. */
+function draftRun(value: unknown, belongs: { id?: string; draftId?: string }): ApiDraftRun {
+	const run = fields(value, [
+		"id",
+		"draftId",
+		"accountId",
+		"instanceId",
+		"state",
+		"reason",
+		"destination",
+		"model",
+		"tokens",
+		"draftRev",
+		"ownerNotes",
+		"questions",
+		"omittedMessages",
+		"truncatedCharacters",
+		"retryAt",
+		"startedAt",
+		"finishedAt",
+	]);
+	const { state, reason, draftRev, ownerNotes, questions, finishedAt } = run;
+	const id = identifier(run.id, "CLIENT_INVALID_RESPONSE");
+	const draftId = identifier(run.draftId, "CLIENT_INVALID_RESPONSE");
+	const tokens = run.tokens === null ? null : { ...fields(run.tokens, ["input", "output"]) };
+	const written = state === "SUCCEEDED";
+	if (
+		(belongs.id !== undefined && belongs.id !== id) ||
+		(belongs.draftId !== undefined && belongs.draftId !== draftId) ||
+		(state === "FAILED"
+			? !RUN_FAILURES.includes(reason)
+			: state === "CANCELLED"
+				? reason !== "CANCELLED"
+				: (state !== "RUNNING" && !written) || reason !== null) ||
+		!RUN_DESTINATIONS.includes(run.destination) ||
+		(tokens !== null &&
+			!((tokens.input === null || whole(tokens.input)) && whole(tokens.output))) ||
+		(written ? !whole(draftRev, 1) || !note(ownerNotes, 1000) : draftRev !== null) ||
+		(!written && ownerNotes !== null) ||
+		!Array.isArray(questions) ||
+		questions.length > (written ? 5 : 0) ||
+		!questions.every((question) => note(question, 300)) ||
+		![run.omittedMessages, run.truncatedCharacters].every((left) =>
+			written ? whole(left) : left === null,
+		) ||
+		!(run.retryAt === null || whole(run.retryAt)) ||
+		!whole(run.startedAt) ||
+		(state === "RUNNING" ? finishedAt !== null : !whole(finishedAt))
+	)
+		return fail("CLIENT_INVALID_RESPONSE");
+	return {
+		...run,
+		id,
+		draftId,
+		accountId: identifier(run.accountId, "CLIENT_INVALID_RESPONSE"),
+		instanceId: identifier(run.instanceId, "CLIENT_INVALID_RESPONSE"),
+		model: printable(run.model, 256),
+		tokens,
+		questions: [...questions],
+	} as ApiDraftRun;
+}
+
+function draftAskAnswer(value: unknown, draftId: string): ApiDraftAskAnswer {
+	const { outcome, refusal, run } = fields(value, ["outcome", "refusal", "run"]);
+	const shown = run === null ? null : draftRun(run, { draftId });
+	if (
+		(outcome === "refused" ? !DRAFT_REFUSALS.includes(refusal) : refusal !== null) ||
+		(outcome === "started"
+			? shown === null
+			: outcome !== "busy" && (!NO_RUN.includes(outcome) || shown !== null))
+	)
+		return fail("CLIENT_INVALID_RESPONSE");
+	return { outcome, refusal, run: shown } as ApiDraftAskAnswer;
+}
+
+function draftAsk(value: unknown): ApiDraftAsk {
+	const { draftId, expectedRev, instruction } = fields(value, [
+		"draftId",
+		"expectedRev",
+		"instruction",
+	]);
+	if (
+		!whole(expectedRev, 1) ||
+		typeof instruction !== "string" ||
+		!instruction.isWellFormed() ||
+		encoder.encode(instruction).byteLength > DRAFT_INSTRUCTION_BYTES
+	)
+		return fail("CLIENT_INVALID_REQUEST");
+	return { draftId: identifier(draftId, "CLIENT_INVALID_REQUEST"), expectedRev, instruction };
 }
 
 function apiError(value: unknown, status: number, allowNotFound: boolean): ApiClientErrorCode {
@@ -1264,6 +1406,62 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 						body: prepared,
 						bodySerializer: () => body,
 						headers: { "content-type": "application/json" },
+					}),
+			);
+		},
+		async askForDraft(
+			value: ApiDraftAsk,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiDraftAskAnswer> {
+			let ask: ApiDraftAsk;
+			let body: string;
+			try {
+				ask = draftAsk(value);
+				body = canonicalize(ask);
+				if (encoder.encode(body).byteLength > DRAFT_ASK_BYTES)
+					return fail("CLIENT_INVALID_REQUEST");
+			} catch {
+				return fail("CLIENT_INVALID_REQUEST");
+			}
+			return request(
+				DRAFT_RUN_BYTES,
+				(answer) => draftAskAnswer(answer, ask.draftId),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.POST("/api/v1/draft-runs", {
+						...(signal === undefined ? {} : { signal }),
+						body: ask,
+						bodySerializer: () => body,
+						headers: { "content-type": "application/json" },
+					}),
+			);
+		},
+		async getDraftRun(runId: string, callOptions?: ApiCallOptions): Promise<ApiDraftRun> {
+			const id = identifier(runId, "CLIENT_INVALID_REQUEST");
+			return request(
+				DRAFT_RUN_BYTES,
+				(value) => draftRun(value, { id }),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.GET("/api/v1/draft-runs/{runId}", {
+						...(signal === undefined ? {} : { signal }),
+						params: { path: { runId: id } },
+					}),
+			);
+		},
+		async stopDraftRun(runId: string, callOptions?: ApiCallOptions): Promise<ApiDraftRun> {
+			const id = identifier(runId, "CLIENT_INVALID_REQUEST");
+			return request(
+				DRAFT_RUN_BYTES,
+				(value) => draftRun(value, { id }),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.POST("/api/v1/draft-runs/{runId}/stop", {
+						...(signal === undefined ? {} : { signal }),
+						params: { path: { runId: id } },
 					}),
 			);
 		},
