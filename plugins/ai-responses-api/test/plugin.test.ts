@@ -368,7 +368,7 @@ describe("accepted SDK provider mount", () => {
 	});
 
 	it("serves exactly the four accepted tools and describes itself without host I/O", async () => {
-		expect(createPlugin().plugin).toBe("@draftyak/ai-responses-api");
+		expect(createPlugin().plugin).toBe("ai-responses-api");
 		await mountedProvider(
 			() => {
 				throw new Error("Unexpected host request");

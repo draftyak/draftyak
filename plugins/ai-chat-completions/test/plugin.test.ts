@@ -127,7 +127,7 @@ describe("compatible provider SDK tools", () => {
 	it("mounts exactly the provider contract and describes without network activity", async () => {
 		const h = mounted();
 		try {
-			expect(h.plugin.plugin).toBe("@draftyak/ai-chat-completions");
+			expect(h.plugin.plugin).toBe("ai-chat-completions");
 			expect(h.plugin.tools.map(({ name }) => name).sort()).toEqual([
 				"ai_describe",
 				"ai_draft_generate",
