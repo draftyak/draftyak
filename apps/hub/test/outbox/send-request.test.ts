@@ -633,12 +633,10 @@ describe("a request that can't be sent", () => {
 });
 
 describe("a request while mail waits for its parser", () => {
-	const NUMBER = "Someone else's number is 1618033988";
-	const jobs = () =>
-		new JobQueue(box.database, new EventLog(box.database, f.clock.wallMs), f.clock);
+	const headers = ["Message-ID: <a@example.org>"];
 	/** One attempt of a job to parse the mail, which fails. A new job has two of them. */
 	function failParsing(refId: string, jobId = newId()): string {
-		const queue = jobs();
+		const queue = new JobQueue(box.database, new EventLog(box.database, f.clock.wallMs), f.clock);
 		const { id: accountId } = box.account;
 		box.database.write((scope) => {
 			if (queue.get(scope, jobId) === undefined)
@@ -657,91 +655,62 @@ describe("a request while mail waits for its parser", () => {
 		return jobId;
 	}
 
-	it("is refused until the mail is parsed, and then for the warning that it brings", async () => {
+	it("goes through for other mail, in the draft's conversation or outside it", async () => {
+		const threadId = "DYTEST-own";
+		const answered = await box.receive({ threadId, headers });
+		const drafts = [save(box.answer(answered)), mail(), room().reply("DYTEST")];
+		for (const record of [await box.receive({ threadId }), await box.receive()])
+			box.unparse(record);
+		for (const draft of drafts) waiting(ask(draft));
+		waiting(ask(mail(), SOON));
+	});
+	it("is refused for the warning that other mail brings once it's parsed", async () => {
 		const draft = mail({ body: "DYTEST number 1618033988" });
-		const chat = room().reply("DYTEST");
 		const other = await box.receive();
 		box.unparse(other);
+		waiting(ask(draft));
+		await box.reparse(other, { body: "Someone else's number is 1618033988" });
+		refusedAs(draft, "FLAGS_CHANGED");
+	});
+	it("is refused while the answered mail itself waits, and goes through afterwards", async () => {
+		const answered = await box.receive({ headers });
+		const draft = save(box.answer(answered));
+		box.unparse(answered);
 		refusedAs(draft, "MAIL_PROCESSING");
 		refusedAs(draft, "MAIL_PROCESSING", SOON);
-		refusedAs(chat, "MAIL_PROCESSING");
-		await box.reparse(other, { body: NUMBER });
-		refusedAs(draft, "FLAGS_CHANGED");
-		waiting(ask(save(draft), SOON));
-		waiting(ask(chat));
-	});
-	it("goes on when parsing ended without a text", async () => {
-		const drafts = [mail(), mail()] as const;
-		const [refused, failed] = [await box.receive(), await box.receive()];
-		for (const record of [refused, failed]) box.unparse(record);
-		// The parser refuses HTML that is nested this deep, and stores the mail without its text.
-		const deep = ["Content-Type: text/html; charset=UTF-8", "", "<div>".repeat(200)];
-		const { mail: empty } = await box.reparse(refused, { headers: deep });
-		expect(empty).toMatchObject({ bodyRefusal: "STRUCTURE_LIMIT", body: { text: "" } });
-		const job = failParsing(failed.messageId);
-		refusedAs(drafts[0], "MAIL_PROCESSING");
-		failParsing(failed.messageId, job);
-		waiting(ask(drafts[0]));
-		// A new job can still bring the text.
-		failParsing(failed.messageId);
-		refusedAs(drafts[1], "MAIL_PROCESSING");
-		box.remove(failed);
-		waiting(ask(drafts[1]));
-	});
-	it("doesn't wait for another owner's mail", () => {
-		const account = {
-			...box.account,
-			id: newId(),
-			userId: newId(),
-			pluginInstanceId: newId(),
-		};
-		box.database.write((scope) => box.accounts.create(scope, account));
-		const [conversation, message] = [newId(), newId()];
-		const store = (userId: string): void =>
-			f.native.store.write((tx) => {
-				tx.run(
-					"INSERT INTO main.content_conversations(id,user_id,account_id,generation,provider_id) VALUES(?,?,?,1,'DYTEST') ON CONFLICT(id) DO UPDATE SET user_id=excluded.user_id",
-					[conversation, userId, account.id],
-				);
-				tx.run(
-					"INSERT INTO main.content_messages(id,user_id,account_id,generation,provider_id,conversation_id,internal_date,label_json) VALUES(?,?,?,1,'DYTEST',?,1000,'[]') ON CONFLICT(id) DO UPDATE SET user_id=excluded.user_id",
-					[message, userId, account.id, conversation],
-				);
-			});
-		const [first, second] = [mail(), mail()];
-		store(account.userId);
-		waiting(ask(first));
-		store(owner());
-		refusedAs(second, "MAIL_PROCESSING");
-		store(account.userId);
-		waiting(ask(second));
-	});
-	it("doesn't wait for mail from before its account changed, which is stored again", async () => {
-		const other = openMailbox();
-		const draft = mail();
-		other.unparse(await other.receive());
-		refusedAs(draft, "MAIL_PROCESSING");
-		change({ status: "paused" }, other);
+		await box.reparse(answered, { headers });
 		waiting(ask(draft));
+		// The item that waits now can't be approved then either.
+		box.unparse(answered);
+		refusedAs(draft, "MAIL_PROCESSING");
 	});
-	it("doesn't wait for a newer mail of the draft's own conversation", async () => {
-		const threadId = "DYTEST-own";
-		const answered = await box.receive({ threadId, headers: ["Message-ID: <a@example.org>"] });
-		const newer = await box.receive({ threadId });
-		const [reply, other] = [save(box.answer(answered)), mail()];
-		box.unparse(newer);
-		waiting(ask(reply));
-		refusedAs(other, "MAIL_PROCESSING");
-		await box.reparse(newer);
-		waiting(ask(other));
+	it("calls the answered mail missing once its last job failed, or once it's deleted", async () => {
+		const answered = await box.receive({ headers });
+		const draft = save(box.answer(answered));
+		box.unparse(answered);
+		const job = failParsing(answered.messageId);
+		refusedAs(draft, "MAIL_PROCESSING");
+		failParsing(answered.messageId, job);
+		refusedAs(draft, "MAIL_MISSING");
+		// A new job can still bring the text.
+		failParsing(answered.messageId);
+		refusedAs(draft, "MAIL_PROCESSING");
+		box.remove(answered);
+		refusedAs(draft, "MAIL_MISSING");
+		// Other mail that waits doesn't change that.
+		box.unparse(await box.receive());
+		refusedAs(draft, "MAIL_MISSING");
 	});
-	it("still gives the item that waits already", async () => {
-		const [draft, other] = [mail(), await box.receive()];
-		const first = ask(draft, SOON);
-		waiting(first);
-		box.unparse(other);
-		expect(unchanged(() => ask(draft, SOON))).toEqual(first);
-		await box.reparse(other);
+	it("calls it missing in another conversation, and after its account changed", async () => {
+		const [moved, old] = [await box.receive({ headers }), await box.receive({ headers })];
+		const drafts = [save(box.answer(moved)), save(box.answer(old))] as const;
+		box.relabel(moved, ["INBOX"], "DYTEST-elsewhere");
+		refusedAs(drafts[0], "MAIL_MISSING");
+		box.unparse(old);
+		refusedAs(drafts[1], "MAIL_PROCESSING");
+		// The hub stores it again, under a new id.
+		box.resume();
+		refusedAs(drafts[1], "MAIL_MISSING");
 	});
 });
 

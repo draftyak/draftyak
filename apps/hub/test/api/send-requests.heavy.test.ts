@@ -161,13 +161,24 @@ describe("asking for a send", () => {
 		expect((await api.approve(id)).state).toBe("APPROVED");
 		expect(refused(unchanged(() => ask(saved)))).toBe("DRAFT_LOCKED");
 	});
-	it("is refused while the hub still reads stored mail, and for a new warning from it", async () => {
+	it("goes through while the hub still reads other mail, and is refused for a new warning", async () => {
 		const [saved, other] = [mail({ body: "DYTEST 2718281828" }), await api.box.receive()];
 		api.box.unparse(other);
-		expect(refused(unchanged(() => ask(saved)))).toBe("MAIL_PROCESSING");
+		expect(answered(ask(saved)).kind).toBe("waiting");
 		await api.box.reparse(other, { body: "Someone else's number is 2718281828" });
 		expect(refused(unchanged(() => ask(saved)))).toBe("FLAGS_CHANGED");
 		expect(answered(ask(mail())).kind).toBe("waiting");
+	});
+	it("is refused while the hub still reads the answered mail", async () => {
+		const headers = ["Message-ID: <a@example.org>"];
+		const source = await api.box.receive({ headers });
+		const { draft } = api.box.answer(source);
+		expect(api.save(draft.id, 1, emailContent({ body: "DYTEST reply" })).status).toBe(200);
+		const reply = () => ask({ draft }, { expectedRev: 2 });
+		api.box.unparse(source);
+		expect(refused(unchanged(reply))).toBe("MAIL_PROCESSING");
+		await api.box.reparse(source, { headers });
+		expect(answered(reply()).kind).toBe("waiting");
 	});
 	it("refuses every request without a footer policy, and a policy that isn't one", () => {
 		const { session } = api.f;

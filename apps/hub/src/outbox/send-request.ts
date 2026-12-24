@@ -56,6 +56,7 @@ const original = Object.freeze({
 	current: NativeDraftRevisions.prototype.currentInTransaction,
 	account: NativeAccounts.prototype.getInTransaction,
 	mail: NativeReplySourceStore.prototype.mailInTransaction,
+	mailWaits: NativeReplySourceStore.prototype.mailWaitsInTransaction,
 	get: NativeOutboxProposals.prototype.get,
 	assertItem: NativeOutboxProposals.prototype.current,
 	draftLocked: NativeOutboxProposals.prototype.draftLocked,
@@ -65,13 +66,6 @@ const PENDING = "SELECT id FROM main.outbox WHERE draft_id=? AND state='PENDING_
 // Only complete bytes have a digest, so a file that is still arriving doesn't match.
 const STORED = `SELECT 1 FROM main.rawcontent_objects WHERE id=? AND user_id=? AND account_id=?
  AND generation=? AND plugin_instance_id=? AND mode=? AND byte_count=? AND sha256=?`;
-// Mail that still waits for its parser. A mail gets no text any more once its last job failed for
-// good, or once its account changed: then it is stored again under a new id.
-const UNREAD = `SELECT 1 FROM main.content_messages AS m
- JOIN main.accounts AS a ON a.id=m.account_id AND a.generation=m.generation
- WHERE m.user_id=? AND m.conversation_id IS NOT ?
- AND NOT EXISTS (SELECT 1 FROM main.content_parsed_messages AS p WHERE p.message_id=m.id)
- AND m.id NOT IN (SELECT ref_id FROM (SELECT ref_id,state,max(seq) FROM main.jobs WHERE kind='sync' GROUP BY ref_id) WHERE state='FAILED') LIMIT 1`;
 const MINUTE = 60_000;
 const LONGEST_WAIT = 30 * 24 * 60 * MINUTE;
 // Only the proposals themselves find these, and the whole write is undone by then.
@@ -172,22 +166,16 @@ function channelRefusal(snapshot: CurrentSendSnapshotV1): SendRefusal | undefine
 	return carries("-") ? "CONTENT_UNSUPPORTED" : "UNAVAILABLE";
 }
 
-/** True only for a reply whose link is intact, while the message itself isn't stored. */
-function mailMissing({ replies, tx }: SendRequestOperation, bound: DraftBinding): boolean {
-	let missing = false;
-	return (
-		bound.channel === "email" &&
-		bound.conversationId !== null &&
-		accepts(() => {
-			missing = original.mail.call(replies, tx, bound) === undefined;
-		}) &&
-		missing
-	);
+/** Why no facts are known. The answered mail is the cause only if the link to it is intact. */
+function factsRefusal({ replies, tx }: SendRequestOperation, bound: DraftBinding): SendRefusal {
+	if (bound.channel !== "email" || bound.conversationId === null) return "UNAVAILABLE";
+	try {
+		if (original.mail.call(replies, tx, bound) !== undefined) return "UNAVAILABLE";
+		return original.mailWaits.call(replies, tx, bound) ? "MAIL_PROCESSING" : "MAIL_MISSING";
+	} catch {
+		return "UNAVAILABLE";
+	}
 }
-
-/** The flags can miss CROSS_THREAD_DATA until every mail outside this conversation is read. */
-const mailWaits = ({ tx, grant }: SendRequestOperation, conversationId: string | null): boolean =>
-	tx.get(UNREAD, [grant.ownerUserId, conversationId]) !== undefined;
 
 /** The same rule as the proposal's, whose refusal doesn't say that the time is the cause. */
 function timeAllowed(schedule: Schedule, at: number): boolean {
@@ -229,11 +217,7 @@ export function requestSendInTransaction(
 	const early = accountRefusal(record.account) ?? contentRefusal(tx, record, revision.content);
 	if (early !== undefined) return refusal(early);
 	const facts = providers?.facts(tx, bound, current);
-	if (providers === undefined || facts === undefined) {
-		if (!mailMissing(operation, bound)) return refusal("UNAVAILABLE");
-		// The answered mail itself may be the one that waits.
-		return refusal(mailWaits(operation, null) ? "MAIL_PROCESSING" : "MAIL_MISSING");
-	}
+	if (facts === undefined) return refusal(factsRefusal(operation, bound));
 	const snapshot = sendSnapshotFor(facts, current, schedule, {
 		hub,
 		epoch: grant.epoch,
@@ -247,7 +231,6 @@ export function requestSendInTransaction(
 		return { kind: "waiting", record: waiting };
 	}
 	if (!timeAllowed(schedule, at)) return refusal("SCHEDULE_TIME_INVALID");
-	if (mailWaits(operation, bound.conversationId)) return refusal("MAIL_PROCESSING");
 	const { id } = original.propose.call(proposals, scope, peer, {
 		binding: bound,
 		expectedRev,
