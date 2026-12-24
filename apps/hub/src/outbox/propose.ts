@@ -1652,7 +1652,7 @@ export class NativeOutboxProposals {
 			if (actualTx !== tx) refused();
 			const loaded = this.#load(tx, outboxId) ?? refused(),
 				item = loaded.record,
-				ending = sendEnding(readSendAttemptInTransaction(this.#store, tx, item.id), afterRestart);
+				ending = sendEnding(readSendAttemptInTransaction(this.#store, tx, item), afterRestart);
 			if (!ending) {
 				if (item.state !== "SENDING") refused();
 				return { item, changed: false };

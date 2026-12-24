@@ -6,7 +6,7 @@ import type { Sends } from "./settle-fixture.ts";
 
 requireLoopbackNetworkGuard();
 const { closeFixture, proposal } = await import("../identity/challenges-fixture.ts");
-const { approvalRows, approve, claim, everything, refusal, resignItem, restart, version } =
+const { approvalRows, approve, claim, everything, itemRow, refusal, resignItem, restart, version } =
 	await import("./claim-fixture.ts");
 const {
 	advance,
@@ -22,6 +22,7 @@ const {
 	move,
 	openLedger,
 	proposeAgain,
+	putBack,
 	record,
 	requestOf,
 	resignAttempt,
@@ -99,6 +100,9 @@ const endings: readonly Ending[] = [
 ];
 
 const stale = expect.objectContaining({ code: "PROPOSAL_STALE" });
+/** The settling after a restart names the item at which it stops. */
+const stoppedAt = (outboxId: string) =>
+	expect.objectContaining({ code: "PROPOSAL_STALE", outboxId });
 /** The code of a refusal that the caller catches. Nothing of that write may commit, whatever it did. */
 function refused(s: Sends, id: string): unknown {
 	const before = everything(s.f);
@@ -228,6 +232,20 @@ describe.each(endings)("an attempt that ends $attempt", (ending) => {
 			});
 		}
 		resignAttempt(s, item.id, ending.attempt);
+		expect(settle(s, item.id).changed).toBe(false);
+	});
+
+	it("is final: the item's row from before, put back with its old signature, refuses", async () => {
+		const s = await setup(),
+			{ f } = s,
+			item = await send(s, beforeEnding(ending.attempt)),
+			sending = itemRow(f, item.id);
+		finish(s, item.id, ending.attempt);
+		const ended = itemRow(f, item.id);
+		putBack(s, sending);
+		expect(refused(s, item.id)).toBe("PROPOSAL_STALE");
+		expect(() => settleNativeOutboxSends(f.target)).toThrow(stoppedAt(item.id));
+		putBack(s, ended);
 		expect(settle(s, item.id).changed).toBe(false);
 	});
 
@@ -424,7 +442,7 @@ describe("an item that can't be matched with an attempt", () => {
 			) ?? { mac: "" };
 			run(`UPDATE ${table} SET mac=? WHERE ${key}=?`, "0".repeat(64), item.id);
 			expect(refused(s, item.id), table).toBe("PROPOSAL_STALE");
-			expect(() => settleNativeOutboxSends(f.target), table).toThrow(stale);
+			expect(() => settleNativeOutboxSends(f.target), table).toThrow(stoppedAt(item.id));
 			run(`UPDATE ${table} SET mac=? WHERE ${key}=?`, mac, item.id);
 		}
 		run("UPDATE native_send_attempts SET state='SENT' WHERE outbox_id=?", item.id);
@@ -457,8 +475,26 @@ describe("an item that can't be matched with an attempt", () => {
 		);
 		expect(refused(s, item.id)).toBe("PROPOSAL_STALE");
 		const before = everything(f);
-		expect(() => settleNativeOutboxSends(f.target)).toThrow(stale);
+		expect(() => settleNativeOutboxSends(f.target)).toThrow(stoppedAt(item.id));
 		expect(everything(f)).toEqual(before);
+	});
+
+	it("refuses an attempt whose ticket was issued for other facts", async () => {
+		const s = await setup(),
+			{ f } = s;
+		for (const wrong of [
+			{ accountId: newId(f.time.wall) },
+			{ epoch: 999 },
+			{ contentHash: "0".repeat(64) },
+			{ flagsHash: "0".repeat(64) },
+		]) {
+			const [fact] = Object.keys(wrong),
+				item = issueTicket(s, await approve(f, "now", { channel: "chat" }), "slack-token", wrong);
+			advance(s, item.id, "REDEEMED", "SENDING", "SENT");
+			expect(refused(s, item.id), fact).toBe("PROPOSAL_STALE");
+			expect(record(s, item.id).state, fact).toBe("SENDING");
+			expect(draftOf(s, item).lockId, fact).toBe(record(s, item.id).lockId);
+		}
 	});
 
 	it("refuses a foreign target, a foreign write and a hub whose ledger is closed", async () => {
@@ -548,6 +584,65 @@ describe("with the real ticket ledger", () => {
 });
 
 describe("after a restart", () => {
+	it.each([
+		["ISSUED", "NEEDS_REAPPROVAL"],
+		["REDEEMED", "NEEDS_REAPPROVAL"],
+		["SENDING", "UNKNOWN"],
+	] as const)(
+		"refuses while the ledger hasn't ended an attempt that is %s",
+		async (attempt, state) => {
+			const s = await setup(),
+				{ f } = s,
+				item = await send(s, attempt),
+				before = everything(f);
+			expect(() => settleNativeOutboxSends(f.target)).toThrow(stoppedAt(item.id));
+			expect(everything(f)).toEqual(before);
+			openLedger(s).destroy();
+			expect(settleNativeOutboxSends(f.target)).toBe(1);
+			expect(record(s, item.id).state).toBe(state);
+		},
+	);
+
+	it("ends an item although the clock was set back, and doesn't move its time back", async () => {
+		const s = await setup(),
+			{ f } = s;
+		for (const state of ["SENT", "FAILED", "UNKNOWN"] as const) {
+			const item = await send(s, state),
+				{ updatedAt } = record(s, item.id);
+			f.time.wall = updatedAt - 60_000;
+			expect(settleNativeOutboxSends(f.target), state).toBe(1);
+			expect(record(s, item.id), state).toMatchObject({ state, updatedAt });
+			f.time.wall = updatedAt;
+		}
+	});
+
+	it("names an item by its id and by nothing else", async () => {
+		const s = await setup(),
+			{ f } = s,
+			item = await send(s, "SENT"),
+			failure = (): unknown => {
+				try {
+					return settleNativeOutboxSends(f.target);
+				} catch (error) {
+					return error;
+				}
+			};
+		f.native.store.write((tx) => tx.run("UPDATE main.outbox SET mac=?", ["0".repeat(64)]));
+		expect(String(failure())).toBe("SendSettlementError: Native outbox unavailable");
+		expect({ ...(failure() as object) }).toEqual({
+			name: "SendSettlementError",
+			code: "PROPOSAL_STALE",
+			outboxId: item.id,
+		});
+		f.native.store.write((tx) =>
+			tx.run("UPDATE main.outbox SET id=?", ["DYTEST text, but not an id"]),
+		);
+		expect({ ...(failure() as object) }).toEqual({
+			name: "ProposalError",
+			code: "PROPOSAL_STALE",
+		});
+	});
+
 	it("ends every item that was being sent the way its attempt ended", async () => {
 		const s = await setup(),
 			{ f } = s,
@@ -592,7 +687,7 @@ describe("after a restart", () => {
 				),
 			sent = () => ids.filter((id) => record(s, id).state === "SENT");
 		alter("0".repeat(64));
-		expect(() => settleNativeOutboxSends(f.target)).toThrow(stale);
+		expect(() => settleNativeOutboxSends(f.target)).toThrow(stoppedAt(damaged));
 		expect(sent()).toEqual(ids.slice(0, 8));
 		alter(mac);
 		expect(settleNativeOutboxSends(f.target)).toBe(2);
@@ -621,6 +716,11 @@ describe("after a restore", () => {
 		expect(restore(s)).toEqual([5, 3]);
 		for (const { id } of sending)
 			expect(record(s, id)).toMatchObject({ state: "UNKNOWN", stateReason: null });
+		// The attempts that were under way say the same as their items.
+		for (const { id } of sending.slice(0, 3)) {
+			expect(attemptRow(s, id).state).toBe("UNKNOWN");
+			expect(settle(s, id)).toMatchObject({ state: "UNKNOWN", changed: false });
+		}
 		expect(sending.map((item) => draftOf(s, item).lockId)).toEqual(locks);
 		expect(sending.map(({ id }) => approvalRows(f, id))).toEqual(spent);
 		for (const item of sending)

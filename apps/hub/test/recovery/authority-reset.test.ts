@@ -1275,11 +1275,10 @@ describe("prepared native backup authority reset", () => {
 			for (const prior of before.sendAttempts) {
 				const saved = state.sendAttempts.find((row) => row.id === prior.id);
 				if (!saved) throw new Error("Original archived send attempt missing");
-				const expected = prior.state === "SENDING" ? "UNKNOWN" : "NEEDS_REAPPROVAL";
 				if (["ISSUED", "REDEEMED", "SENDING"].includes(String(prior.state))) {
 					expect(saved).toEqual({
 						...prior,
-						state: expected,
+						state: "UNKNOWN",
 						updated_at: saved.updated_at,
 						audit_seq: saved.audit_seq,
 						mac: saved.mac,
@@ -1288,7 +1287,7 @@ describe("prepared native backup authority reset", () => {
 					expect(saved.audit_seq).not.toBe(prior.audit_seq);
 					const event = state.auditEvents.find((row) => row.seq === saved.audit_seq);
 					expect(event).toMatchObject({
-						action: "send." + expected.toLowerCase(),
+						action: "send.unknown",
 						actor_kind: "hub",
 						actor_id: null,
 					});
@@ -1366,8 +1365,8 @@ describe("prepared native backup authority reset", () => {
 				changedInside =
 					JSON.stringify(rows.map((row) => row.state)) ===
 						JSON.stringify([
-							"NEEDS_REAPPROVAL",
-							"NEEDS_REAPPROVAL",
+							"UNKNOWN",
+							"UNKNOWN",
 							"UNKNOWN",
 							"SENT",
 							"FAILED",
@@ -1567,8 +1566,8 @@ describe("prepared native backup authority reset", () => {
 						(id) => proposals.find((row) => row.id === id)?.state === "NEEDS_REAPPROVAL",
 					) &&
 					[
-						["00000000000000000000000070", "NEEDS_REAPPROVAL"],
-						["00000000000000000000000071", "NEEDS_REAPPROVAL"],
+						["00000000000000000000000070", "UNKNOWN"],
+						["00000000000000000000000071", "UNKNOWN"],
 						["00000000000000000000000072", "UNKNOWN"],
 					].every(([id, state]) => tickets.find((row) => row.outbox_id === id)?.state === state)
 				)

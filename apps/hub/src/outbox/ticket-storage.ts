@@ -426,7 +426,8 @@ export class SendTicketStorage {
 				if (!row || row.id !== id) throw unavailable();
 				this.#restoreValid(tx, row);
 				if (row.state === "ISSUED" || row.state === "REDEEMED" || row.state === "SENDING") {
-					this.#restoreReduce(tx, row, row.state === "SENDING" ? "UNKNOWN" : "NEEDS_REAPPROVAL");
+					// The original hub may have sent it after the backup, even if it was only issued then.
+					this.#restoreReduce(tx, row, "UNKNOWN");
 					if (!Number.isSafeInteger(changed + 1)) throw unavailable();
 					changed++;
 				}
@@ -804,24 +805,42 @@ function everIssued(tx: SqlReader, outboxId: string): boolean {
 	);
 }
 
+/** What the ticket of an outbox item repeats of it. */
+export interface TicketedItem {
+	readonly id: string;
+	readonly accountId: string;
+	readonly snapshot: { readonly epoch: number };
+	readonly contentHash: string;
+	readonly flagsHash: string;
+}
 /**
  * The stored attempt of one outbox item, authenticated by the store's own open storage, so that a
  * caller can name an item but never an outcome. Undefined means that no ticket was ever issued for
- * it; an attempt whose row is gone refuses.
+ * it. An attempt whose row is gone refuses, and so does one whose ticket was issued for other facts.
  */
 export function readSendAttemptInTransaction(
 	store: HubStore,
 	tx: SqlTransaction,
-	outboxId: string,
+	item: TicketedItem,
 ): SendAttempt | undefined {
 	try {
 		assertStoreTransaction(store, tx);
 		const [storage] = opened.get(store) ?? [];
 		if (!storage) throw unavailable();
-		const row = restoreApply(restoreOriginal.find, storage, [tx, "outbox_id", outboxId]);
-		if (row) return attemptView(row);
-		if (everIssued(tx, outboxId)) throw unavailable();
-		return undefined;
+		const row = restoreApply(restoreOriginal.find, storage, [tx, "outbox_id", item.id]);
+		if (!row) {
+			if (everIssued(tx, item.id)) throw unavailable();
+			return undefined;
+		}
+		const ticketed = restoreApply(restoreOriginal.payload, storage, [row]);
+		if (
+			ticketed.accountId !== item.accountId ||
+			ticketed.epoch !== item.snapshot.epoch ||
+			ticketed.contentHash !== item.contentHash ||
+			ticketed.flagsHash !== item.flagsHash
+		)
+			throw unavailable();
+		return attemptView(row);
 	} catch {
 		throw unavailable();
 	}
