@@ -40,9 +40,10 @@ export interface RoutingPermission {
 	readonly since: number;
 	/**
 	 * What changed since, if the hub no longer accepts the permission; null while it does. The hub ties
-	 * it to the provider, the account and the approving device exactly as they were.
+	 * it to the provider, the account and the approving device exactly as they were. "other" is any
+	 * other reason, such as a clock behind the time of the permission.
 	 */
-	readonly lapsed: "provider" | "account" | "device" | null;
+	readonly lapsed: "provider" | "account" | "device" | "other" | null;
 }
 
 export interface RoutingAccount {
@@ -80,11 +81,7 @@ const PLACES: Readonly<Partial<Record<RoutingDestination, string>>> = {
 };
 
 /** What the owner can allow here, one account at a time. Any other destination stays refused. */
-const ALLOWABLE: readonly (RoutingDestination | null)[] = [
-	"local-network",
-	"cloud-no-train",
-	"cloud",
-];
+const ALLOWABLE: readonly (RoutingDestination | null)[] = ["cloud-no-train", "cloud"];
 
 const SENT: Readonly<Record<Account["channel"], string>> = {
 	email:
@@ -95,18 +92,30 @@ const SENT: Readonly<Record<Account["channel"], string>> = {
 		"instruction, style notes and signature. Files aren't sent.",
 };
 
-const LAPSED: Readonly<Record<NonNullable<RoutingPermission["lapsed"]>, string>> = {
+type Lapse = NonNullable<RoutingPermission["lapsed"]>;
+
+const LAPSED: Readonly<Record<Lapse, string>> = {
 	provider: "its name, address or settings have changed since",
 	account: "this account has changed since",
 	device: "the device you used can't allow providers any more",
+	other: "the hub doesn't accept that now",
+};
+
+/** The hub keeps every permission until it is withdrawn; these can count again without the PIN. */
+const RETURNS: Readonly<Partial<Record<Lapse, string>>> = {
+	provider:
+		"The hub keeps that permission, and it counts again if the provider goes back to what it was.",
+	other: "The hub keeps that permission, and it can count again.",
 };
 
 /** Why the hub sends this provider nothing, whatever the owner allowed. */
 function refusal({ destination, endpoint, mode, training }: RoutingProvider): string | null {
 	if (training !== "no-train") return "it may train on your content";
 	if (destination === null) return "the hub couldn't check its address";
-	if (destination === "local") return null;
+	if (destination === "local")
+		return mode === "none" ? null : "a provider with an API key works only on the internet";
 	if (mode === "none") return "a provider without an API key works only on this computer";
+	if (destination === "local-network") return "the hub can't use your local network yet";
 	return endpoint.startsWith("https:") ? null : "the connection to its address isn't encrypted";
 }
 
@@ -330,8 +339,11 @@ function ProviderRoute({
 	provider,
 	permission,
 	intents,
+	heading,
 }: RouteProps & {
 	readonly permission: RoutingPermission | undefined;
+	/** The id of the account's heading, because two accounts can have the same alias. */
+	readonly heading: string;
 }): ReactElement {
 	const [opener, setOpener] = useState<HTMLElement | null>(null);
 	const [sent, send, setSent] = useOwnerAction<number>(() =>
@@ -349,6 +361,9 @@ function ProviderRoute({
 	);
 	/** When the owner allowed it, if that still counts. */
 	const since = permission?.lapsed === null ? permission.since : undefined;
+	/** Set if it doesn't count now but can again, so the owner has to be able to stop it. */
+	const returns = permission?.lapsed ? RETURNS[permission.lapsed] : undefined;
+	const held = returns === undefined ? since : permission?.since;
 	const refused = refusal(provider);
 	const allowable =
 		since === undefined &&
@@ -359,12 +374,19 @@ function ProviderRoute({
 	// An open panel, a request or a withdrawal must not outlive the state it was about.
 	if (opener !== null && !allowable) setOpener(null);
 	if (asked !== null && (asked.value !== facts || !allowable)) setAsked(null);
-	if (sent !== null && sent.value !== since) setSent(null);
+	// With the panel closed nobody asked again, so an old success would mislead later.
+	if (asked?.status === "done" && opener === null) setAsked(null);
+	if (sent !== null && sent.value !== held) setSent(null);
 	const close = (): void => {
 		setOpener(null);
 		if (asked?.status !== "pending") setAsked(null);
 	};
 	const name = <bdi>{provider.name}</bdi>;
+	const kept = returns !== undefined && permission !== undefined && (
+		<>
+			. You allowed it on <Time at={permission.since} />. {returns}
+		</>
+	);
 	return (
 		<li>
 			<p>
@@ -379,13 +401,16 @@ function ProviderRoute({
 						{refused !== null && `, but the hub sends it nothing now, because ${refused}`}
 					</>
 				) : refused !== null ? (
-					`Not allowed, because ${refused}`
+					<>
+						Not allowed, because {refused}
+						{kept}
+					</>
 				) : provider.destination === "local" ? (
-					"Allowed by default, because it runs on this computer"
+					<>Allowed by default, because it runs on this computer{kept}</>
 				) : permission?.lapsed ? (
 					<>
 						No longer allowed. You allowed it on <Time at={permission.since} />, but{" "}
-						{LAPSED[permission.lapsed]}.
+						{LAPSED[permission.lapsed]}.{returns !== undefined && ` ${returns}`}
 					</>
 				) : (
 					"Not allowed"
@@ -395,7 +420,8 @@ function ProviderRoute({
 				<button
 					type="button"
 					ref={passFocusOn}
-					aria-disabled={sent?.status === "pending"}
+					aria-describedby={heading}
+					aria-disabled={since !== undefined && sent?.status === "pending"}
 					aria-expanded={allowable ? opener !== null : undefined}
 					onClick={(event) => {
 						if (since !== undefined) void send(since);
@@ -406,16 +432,27 @@ function ProviderRoute({
 					{allowable ? "Allow" : "Stop allowing"} {name} for {account.alias}
 				</button>
 			)}
+			{since === undefined && held !== undefined && (
+				<button
+					type="button"
+					ref={passFocusOn}
+					aria-describedby={heading}
+					aria-disabled={sent?.status === "pending"}
+					onClick={() => void send(held)}
+				>
+					Stop allowing {name} for {account.alias}
+				</button>
+			)}
 			{sent?.status === "refused" && (
 				<p role="alert">
 					The hub refused to withdraw the permission, so {name} may still get content from{" "}
-					{account.alias}. This device may not have the right to change it.
+					{accountTitle(account)}. This device may not have the right to change it.
 				</p>
 			)}
 			{sent?.status === "unanswered" && (
 				<p role="alert">
 					DraftYak couldn't confirm that the permission was withdrawn, so {name} may still get
-					content from {account.alias}. Try again.
+					content from {accountTitle(account)}. Try again.
 				</p>
 			)}
 			{opener !== null ? (
@@ -431,7 +468,7 @@ function ProviderRoute({
 					ask={() => void ask(facts)}
 				/>
 			) : (
-				asked !== null && asked.status !== "done" && <RequestState asked={asked} />
+				asked !== null && <RequestState asked={asked} />
 			)}
 		</li>
 	);
@@ -482,6 +519,7 @@ function AccountRoutes({
 						provider={provider}
 						permission={allowed.find(({ providerId }) => providerId === provider.id)}
 						intents={intents}
+						heading={id}
 					/>
 				))}
 			</ul>
@@ -509,6 +547,7 @@ function AddProvider({
 	const [asked, ask, setAsked] = useOwnerAction<null>(() =>
 		intents.requestProvider({ plugin, mode }),
 	);
+	if (asked?.status === "done" && adding === null) setAsked(null);
 	const leave = (): void => {
 		close();
 		if (asked?.status !== "pending") setAsked(null);
@@ -542,7 +581,7 @@ function AddProvider({
 					<ApprovalStep asked={asked} ask={() => void ask(null)} close={leave} />
 				</Panel>
 			) : (
-				asked !== null && asked.status !== "done" && <RequestState asked={asked} />
+				asked !== null && <RequestState asked={asked} />
 			)}
 		</div>
 	);
@@ -612,8 +651,9 @@ export function AiRoutingScreen({
 			<p>
 				By default your content stays on this computer, the one your DraftYak hub runs on. An AI
 				provider anywhere else gets an account's content only after you allow that provider for that
-				account and confirm with your PIN in the approval window. If the provider or the account
-				changes, you have to allow it again. Stopping needs no PIN.
+				account and confirm with your PIN in the approval window. Once the provider or the account
+				changes, that no longer counts. If the provider goes back to what it was, it counts again,
+				unless you stopped it. Stopping needs no PIN.
 			</p>
 			<Providers providers={providers} intents={intents} />
 			{accounts.map((entry) => (
