@@ -16,8 +16,8 @@ export interface StepContext {
 	readonly env: NodeJS.ProcessEnv;
 	// The parent's DRAFTYAK_RESERVED_TESTS=1, read once: env and every child leave the flag out.
 	readonly reservedTests?: boolean;
-	// A gate profile's heavy-tier turbo filters (Profile.heavyFilters), for the steps that run that
-	// tier's suites: its heavy step, and the reserved step. Unset outside the gate profiles.
+	// A gate profile's heavy-tier turbo filters (Profile.heavyFilters), for its heavy step; the
+	// reserved step reads only whether they are set. Unset outside the gate profiles.
 	readonly heavyFilters?: readonly string[];
 	run(command: string, args: readonly string[], options?: RunOptions): Promise<number>;
 	capture(command: string, args: readonly string[], options?: RunOptions): Promise<Captured>;
