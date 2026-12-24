@@ -305,6 +305,15 @@
     },
     {
       "$ref": "#/$defs/draftyak.device-api.DeviceRevocation"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.RecoveryStatus"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.RecoveryCancelRequest"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.RecoveryCancelled"
     }
   ],
   "title": "DraftYak device API v1",
@@ -3874,6 +3883,84 @@
       "required": [
         "revoked",
         "reapproval"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.RecoveryStatus": {
+      "type": "object",
+      "properties": {
+        "recovery": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 26,
+                  "maxLength": 26,
+                  "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                  "description": "A ULID: 26 upper-case Crockford base32 characters."
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "waiting",
+                    "ready"
+                  ]
+                },
+                "startedAt": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "An instant as UTC milliseconds since the epoch, a safe integer."
+                },
+                "remainingMs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 86400000,
+                  "description": "Hub running time still to pass before the recovery can be completed."
+                },
+                "lapsesAt": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "An instant as UTC milliseconds since the epoch, a safe integer."
+                }
+              },
+              "required": [
+                "id",
+                "state",
+                "startedAt",
+                "remainingMs",
+                "lapsesAt"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "recovery"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.RecoveryCancelRequest": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "draftyak.device-api.RecoveryCancelled": {
+      "type": "object",
+      "properties": {
+        "cancelled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cancelled"
       ],
       "additionalProperties": false
     }

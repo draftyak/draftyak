@@ -225,6 +225,34 @@
       "response": "DeviceRevocation",
       "statementType": null,
       "pairConfirmPolicy": false
+    },
+    {
+      "id": "recovery-status",
+      "method": "GET",
+      "path": "/device/v1/recovery",
+      "role": "device",
+      "capability": "read",
+      "confirmation": "confirmed",
+      "request": "none",
+      "requestBytes": 0,
+      "responseBytes": 1024,
+      "response": "RecoveryStatus",
+      "statementType": null,
+      "pairConfirmPolicy": false
+    },
+    {
+      "id": "recovery-cancel",
+      "method": "POST",
+      "path": "/device/v1/recovery/cancel",
+      "role": "device",
+      "capability": "approve",
+      "confirmation": "confirmed",
+      "request": "RecoveryCancelRequest",
+      "requestBytes": 1024,
+      "responseBytes": 1024,
+      "response": "RecoveryCancelled",
+      "statementType": null,
+      "pairConfirmPolicy": false
     }
   ],
   "errors": {
@@ -255,6 +283,19 @@
       "TOO_LARGE",
       "PIN_INVALID",
       "PIN_LOCKED",
+      "UNAVAILABLE"
+    ],
+    "recovery-status": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "UNAVAILABLE"
+    ],
+    "recovery-cancel": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "TOO_LARGE",
       "UNAVAILABLE"
     ]
   },

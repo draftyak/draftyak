@@ -21,6 +21,7 @@ use serde_json::{Map, Value, json};
 
 pub mod admin;
 pub mod ai_credential;
+mod recovery;
 mod revocation;
 
 pub const STATEMENT_BYTES: usize = 16_384;
@@ -65,6 +66,8 @@ routes! {
     "sync-pause","POST","/device/v1/sync/pause",Some("organize"),"confirmed","SyncPause",1024,1024,"SyncPause",None,false;
     "events","GET","/device/v1/events",Some("read"),"confirmed","EventsRequest",1024,65536,"EventFrame",None,false;
     "device-revocation","POST","/device/v1/devices/revoke",Some("approve"),"confirmed","DeviceRevocationRequest",1024,1024,"DeviceRevocation",None,false;
+    "recovery-status","GET","/device/v1/recovery",Some("read"),"confirmed","none",0,1024,"RecoveryStatus",None,false;
+    "recovery-cancel","POST","/device/v1/recovery/cancel",Some("approve"),"confirmed","RecoveryCancelRequest",1024,1024,"RecoveryCancelled",None,false;
 }
 pub const DEVICE_API_ERRORS: &[(&str, u16)] = &[
     ("INVALID_REQUEST", 400),
@@ -87,18 +90,34 @@ pub const DEVICE_API_ERRORS: &[(&str, u16)] = &[
     ("UNAVAILABLE", 503),
 ];
 /// The codes each device operation can answer. The first fifteen routes have no list of their own.
-pub const DEVICE_API_ROUTE_ERRORS: &[(&str, &[&str])] = &[(
-    "device-revocation",
-    &[
-        "INVALID_REQUEST",
-        "FORBIDDEN",
-        "NOT_FOUND",
-        "TOO_LARGE",
-        "PIN_INVALID",
-        "PIN_LOCKED",
-        "UNAVAILABLE",
-    ],
-)];
+pub const DEVICE_API_ROUTE_ERRORS: &[(&str, &[&str])] = &[
+    (
+        "device-revocation",
+        &[
+            "INVALID_REQUEST",
+            "FORBIDDEN",
+            "NOT_FOUND",
+            "TOO_LARGE",
+            "PIN_INVALID",
+            "PIN_LOCKED",
+            "UNAVAILABLE",
+        ],
+    ),
+    (
+        "recovery-status",
+        &["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "UNAVAILABLE"],
+    ),
+    (
+        "recovery-cancel",
+        &[
+            "INVALID_REQUEST",
+            "FORBIDDEN",
+            "NOT_FOUND",
+            "TOO_LARGE",
+            "UNAVAILABLE",
+        ],
+    ),
+];
 const DEVICE_TYPES: &[&str] = &[
     "approval.send.v1",
     "pair-confirm.v1",
@@ -492,6 +511,9 @@ pub fn check_schema(name: &str, value: &Value) -> bool {
         }
         "DeviceRevocationRequest" => revocation::request(value),
         "DeviceRevocation" => revocation::answer(value),
+        "RecoveryStatus" => recovery::status(value),
+        "RecoveryCancelRequest" => recovery::cancel_request(value),
+        "RecoveryCancelled" => recovery::cancelled(value),
         _ => false,
     }
 }

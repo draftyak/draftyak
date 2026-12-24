@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { jsonSchemaOf } from "../scripts/export-spec.ts";
-import { SNAPSHOT_IDS } from "../scripts/vectors/snapshot.ts";
+import { SNAPSHOT_IAT, SNAPSHOT_IDS } from "../scripts/vectors/snapshot.ts";
 import * as api from "../src/device-api.ts";
 import { jcsSha256 } from "../src/hash.ts";
 
@@ -33,6 +33,49 @@ describe("device operation routes", () => {
 			expect(api.DEVICE_API_ROUTE_ERRORS[id]?.includes("PIN_INVALID"), id).toBe(takesPin);
 			expect(statementType, id).toBeNull();
 		}
+	});
+});
+
+describe("recovery over the device API", () => {
+	const status = {
+		id: SNAPSHOT_IDS.op,
+		state: "waiting",
+		startedAt: SNAPSHOT_IAT,
+		remainingMs: 1,
+		lapsesAt: SNAPSHOT_IAT + 1,
+	};
+	it("offers only its status and its cancellation", () => {
+		expect(
+			api.DEVICE_API_ROUTES.filter((route) => /recover/i.test(JSON.stringify(route))).map(
+				({ method, path }) => `${method} ${path}`,
+			),
+		).toEqual(["GET /device/v1/recovery", "POST /device/v1/recovery/cancel"]);
+	});
+	it("says when none is in progress and never mixes waiting with ready", () => {
+		for (const [recovery, valid] of [
+			[null, true],
+			[status, true],
+			[{ ...status, state: "ready", remainingMs: 0 }, true],
+			[{ ...status, state: "ready" }, false],
+			[{ ...status, remainingMs: 0 }, false],
+			[{ ...status, remainingMs: 86_400_001 }, false],
+			[{ ...status, lapsesAt: status.startedAt }, false],
+			[undefined, false],
+		] as const) {
+			expect(api.checkRouteResponse("recovery-status", { recovery })).toBe(valid);
+			expect(api.checkRouteResponseBytes("recovery-status", received({ recovery }))).toBe(valid);
+		}
+	});
+	it("cancels whatever is in progress, without naming it or a PIN", () => {
+		for (const [value, valid] of [
+			[{}, true],
+			[{ id: status.id }, false],
+			[{ pin: "123456" }, false],
+		] as const) {
+			expect(api.checkRouteRequest("recovery-cancel", value)).toBe(valid);
+			expect(api.checkRouteRequestBytes("recovery-cancel", received(value))).toBe(valid);
+		}
+		expect(api.checkRouteRequest("recovery-cancel", undefined)).toBe(false);
 	});
 });
 

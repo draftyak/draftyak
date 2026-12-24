@@ -27,6 +27,7 @@ import {
 	SyncPause,
 } from "./common.ts";
 import { EventFrame, EventsRequest } from "./events.ts";
+import { RecoveryCancelled, RecoveryCancelRequest, RecoveryStatus } from "./recovery.ts";
 import { OperationRequest, OperationReview, PairConfirmSubject, SendReview } from "./review.ts";
 import { DeviceRevocation, DeviceRevocationRequest } from "./revocation.ts";
 
@@ -249,6 +250,28 @@ export const DEVICE_API_ROUTES: readonly DeviceApiRoute[] = Object.freeze([
 		1024,
 		"DeviceRevocation",
 	),
+	entry(
+		"recovery-status",
+		"GET",
+		"/device/v1/recovery",
+		"read",
+		"confirmed",
+		"none",
+		0,
+		1024,
+		"RecoveryStatus",
+	),
+	entry(
+		"recovery-cancel",
+		"POST",
+		"/device/v1/recovery/cancel",
+		"approve",
+		"confirmed",
+		"RecoveryCancelRequest",
+		1024,
+		1024,
+		"RecoveryCancelled",
+	),
 ]);
 export const DEVICE_API_ERRORS: Readonly<Record<string, number>> = Object.freeze({
 	INVALID_REQUEST: 400,
@@ -279,6 +302,14 @@ export const DEVICE_API_ROUTE_ERRORS: Readonly<Record<string, readonly string[]>
 		"TOO_LARGE",
 		"PIN_INVALID",
 		"PIN_LOCKED",
+		"UNAVAILABLE",
+	]),
+	"recovery-status": Object.freeze(["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "UNAVAILABLE"]),
+	"recovery-cancel": Object.freeze([
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
 		"UNAVAILABLE",
 	]),
 });
@@ -352,6 +383,9 @@ export const DEVICE_API_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.fr
 	ApiError,
 	DeviceRevocationRequest,
 	DeviceRevocation,
+	RecoveryStatus,
+	RecoveryCancelRequest,
+	RecoveryCancelled,
 });
 
 function findRoute(routeId: string): DeviceApiRoute | undefined {
