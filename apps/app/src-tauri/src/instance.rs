@@ -8,6 +8,10 @@ use zeroize::Zeroizing;
 
 use crate::profile::{ProfileChoice, selection::select_native_profile};
 
+#[cfg(feature = "desktop")]
+#[path = "instance/desktop.rs"]
+pub(crate) mod desktop;
+
 const LINK_SCHEME: &str = "draftyak:";
 const LINK_START: &str = "draftyak://pair#";
 const CODE_PREFIX: &str = "draftyak-pair:v1:";

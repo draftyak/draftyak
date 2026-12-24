@@ -23,14 +23,24 @@ fn compiled_context(choice: &ProfileChoice) -> Context<MockRuntime> {
     context
 }
 
+fn start_held(
+    builder: Builder<MockRuntime>,
+    configured: &ProfileChoice,
+    choice: &ProfileChoice,
+    hold: impl FnOnce(&App<MockRuntime>) -> Result<bool, &'static str>,
+) -> Result<Option<App<MockRuntime>>, &'static str> {
+    let mut context = compiled_context(configured);
+    let isolation = prepare_context(&mut context).expect("DYTEST compiled isolation refused");
+    start(shell::configure(builder, isolation), context, choice, hold)
+}
+
 fn start_configured(
     builder: Builder<MockRuntime>,
     configured: &ProfileChoice,
     choice: &ProfileChoice,
 ) -> Result<App<MockRuntime>, &'static str> {
-    let mut context = compiled_context(configured);
-    let isolation = prepare_context(&mut context).expect("DYTEST compiled isolation refused");
-    start(shell::configure(builder, isolation), context, choice)
+    start_held(builder, configured, choice, |_| Ok(true))
+        .map(|app| app.expect("DYTEST held profile without an app"))
 }
 
 /// The folder of a test profile. It is empty before the test and gone after it.
@@ -77,6 +87,20 @@ fn a_started_app_has_opened_its_main_window() {
         [MAIN_LABEL]
     );
     assert!(folder.0.join("webview/main").is_dir());
+}
+
+#[test]
+fn a_profile_that_another_app_has_opens_no_window() {
+    let choice = named("dytest-startup-held");
+    let folder = ProfileFolder::of(&choice);
+    for answer in [Ok(false), Err("DYTEST_IN_USE")] {
+        let started = start_held(mock_builder(), &choice, &choice, |app| {
+            assert!(app.webview_windows().is_empty());
+            answer
+        });
+        assert_eq!(started.map(|app| app.is_some()), answer);
+        assert!(!folder.0.exists());
+    }
 }
 
 #[test]

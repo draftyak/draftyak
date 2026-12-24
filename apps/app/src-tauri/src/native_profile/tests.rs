@@ -13,11 +13,12 @@ const PATIENCE: Duration = Duration::from_secs(20);
 struct Folder(PathBuf);
 
 impl Folder {
-    // Temporary folders are often writable by other accounts, which the profile check refuses.
+    // Temporary folders are often writable by other accounts, which the profile check refuses. The
+    // home folder is also short enough for the path of the socket.
     fn new(name: &str) -> Self {
         let base = match std::env::var_os("LOCALAPPDATA").filter(|_| cfg!(windows)) {
             Some(local) => PathBuf::from(local),
-            None => std::env::current_dir().expect("read the test folder"),
+            None => std::env::home_dir().expect("home folder of the user"),
         };
         let real = fs::canonicalize(base).expect("resolve the base folder");
         let real = real.to_str().expect("a Unicode base folder");
