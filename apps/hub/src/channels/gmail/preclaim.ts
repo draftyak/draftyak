@@ -97,7 +97,7 @@ export function createGmailChannelHooks(options: {
 	readonly signInDeadline: (accountId: string) => GmailCredentialDeadline | null;
 	/** True once the account reached its daily sending limit. */
 	readonly dailyLimitReached: (accountId: string) => boolean;
-}): ChannelHooks {
+}): Required<ChannelHooks> {
 	const { reader, accounts, signInDeadline, dailyLimitReached } = options;
 
 	async function preclaim(

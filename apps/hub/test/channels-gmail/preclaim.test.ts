@@ -51,7 +51,7 @@ const hooks = (
 		signInDeadline: () => null,
 		dailyLimitReached: () => false,
 		...change,
-	}) as Required<ChannelHooks>;
+	});
 const target = (threadId?: string, change: Partial<PreclaimTarget> = {}): PreclaimTarget => ({
 	readId: newId(),
 	outboxId: newId(),
