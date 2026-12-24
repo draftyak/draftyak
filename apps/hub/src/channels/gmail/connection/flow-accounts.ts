@@ -25,7 +25,6 @@ export type FlowChoice = Pick<
 export interface SignedInMailbox {
 	readonly address: string;
 	readonly client: GmailFlowClient;
-	readonly tokens: Extract<CredentialValue, { kind: "gmail-oauth" }>;
 }
 
 type EmailAccount = Extract<Account, { channel: "email" }>;
@@ -176,7 +175,7 @@ export class FlowAccounts {
 		});
 	}
 
-	/** Writes the account, its tokens and its client together, in the approval's transaction. */
+	/** Writes the account and its client in the approval's transaction. `storeTokens` completes it. */
 	connect(
 		scope: WorkScope,
 		row: FlowRow,
@@ -199,7 +198,6 @@ export class FlowAccounts {
 				},
 				generation,
 			);
-			this.#clients.credentials.replaceInTransaction(scope, accountId, mailbox.tokens);
 		} else {
 			this.#accounts.create(scope, {
 				id: accountId,
@@ -215,8 +213,18 @@ export class FlowAccounts {
 				pluginInstanceId: installation.pluginInstanceId,
 				address: mailbox.address,
 			});
-			this.#clients.credentials.createInTransaction(scope, accountId, userId, mailbox.tokens);
 		}
 		this.#clients.bindInTransaction(scope, accountId, mailbox.client, actor);
+	}
+
+	/** Gives the account its tokens. In place of earlier ones, that stops their running refresh. */
+	storeTokens(
+		scope: WorkScope,
+		{ accountId, userId, reconnect }: FlowRow,
+		tokens: Extract<CredentialValue, { kind: "gmail-oauth" }>,
+	): void {
+		const { credentials } = this.#clients;
+		if (reconnect === 1) credentials.replaceInTransaction(scope, accountId, tokens);
+		else credentials.createInTransaction(scope, accountId, userId, tokens);
 	}
 }

@@ -2,11 +2,15 @@ import { jcsSha256 } from "@draftyak/protocol/hash";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GMAIL_FLOW_TTL_MS } from "../../../src/channels/gmail/connection/flow-values.ts";
 import type { TokenAnswer } from "../../../src/channels/gmail/connection/google-oauth.ts";
+import type { GmailConnectReview } from "../../../src/channels/gmail/connection/sign-in.ts";
+import { EventLog } from "../../../src/events/log.ts";
+import type { AdminAcceptContext } from "../../../src/identity/challenges-admin.ts";
 import { newId } from "../../../src/kernel/ids.ts";
 import { deferred } from "../../credentials/helpers.ts";
 import { MAILBOX, REDIRECT } from "./google-fixture.ts";
 import {
 	CLIENT,
+	type GmailTokens,
 	granted,
 	NEW_ACCOUNT,
 	native,
@@ -85,8 +89,8 @@ describe("an approved new connection", () => {
 		expect(native.auditActions(s.f).slice(-4)).toEqual([
 			"account.created",
 			"credential.created",
-			"credential.created",
 			"gmail.connect.connected",
+			"credential.created",
 		]);
 		expect(s.google.revoke).not.toHaveBeenCalled();
 	});
@@ -171,7 +175,7 @@ describe("an approved new connection", () => {
 		expect(s.now()).toMatchObject({ reason: "expired", cleanup: "revoked" });
 	});
 
-	it("rechecks the device, the plugin and the time before anything is written", async () => {
+	it("connects nothing once the time, the plugin or the device is gone", async () => {
 		const second = s.secondDevice();
 		await s.signInAs();
 		const early = s.approval(s.review());
@@ -200,6 +204,22 @@ describe("an approved new connection", () => {
 		]);
 		expect(s.accounts()).toEqual([]);
 		expect(s.signIn.current(second.peer)).toBeNull();
+	});
+
+	it("writes nothing when the time runs out during the writes", async () => {
+		await s.signInAs();
+		const context = s.approval(s.review());
+		s.clock.advance(GMAIL_FLOW_TTL_MS - 1);
+		await settle();
+		const create = s.vault.createInTransaction.bind(s.vault);
+		const late = vi.spyOn(s.vault, "createInTransaction").mockImplementationOnce((...values) => {
+			s.clock.mono += 1;
+			return create(...values);
+		});
+		expect(() => s.complete(context)).toThrow("STALE");
+		expect(late).toHaveBeenCalled();
+		expect(s.accounts()).toEqual([]);
+		expect(count("credentials")).toBe(0);
 	});
 
 	it("ends when the device loses the admin right during the review", async () => {
@@ -378,6 +398,102 @@ describe("signing an account in again", () => {
 		expect(s.google.revoke).not.toHaveBeenCalled();
 		expect(s.account(account.id)).toEqual(account);
 		expect(await s.tokens(account.id)).toEqual(tokens);
+	});
+
+	const failure = (): never => {
+		throw new Error("DYTEST store failure");
+	};
+	it.each<[string, string, (review: GmailConnectReview) => AdminAcceptContext]>([
+		[
+			"whose time is up",
+			"STALE",
+			(review) => {
+				const context = s.approval(review);
+				s.clock.mono += 1;
+				return context;
+			},
+		],
+		[
+			"from another device",
+			"STALE",
+			(review) => s.approval(review, { peer: s.secondDevice().peer }),
+		],
+		[
+			"of a flow that has ended",
+			"STALE",
+			(review) => {
+				s.open();
+				return s.approval(review);
+			},
+		],
+		[
+			"whose time runs out during the writes",
+			"STALE",
+			(review) => {
+				const create = s.vault.createInTransaction.bind(s.vault);
+				vi.spyOn(s.vault, "createInTransaction").mockImplementationOnce((...values) => {
+					s.clock.mono += 1;
+					return create(...values);
+				});
+				return s.approval(review);
+			},
+		],
+		[
+			"whose client can't be stored",
+			"UNAVAILABLE",
+			(review) => {
+				vi.spyOn(s.vault, "createInTransaction").mockImplementationOnce(failure);
+				return s.approval(review);
+			},
+		],
+		[
+			"whose audit entry can't be written",
+			"UNAVAILABLE",
+			(review) => {
+				const append = s.f.audit.append.bind(s.f.audit);
+				vi.spyOn(s.f.audit, "append").mockImplementation((sql, entry) =>
+					entry.action === "gmail.connect.connected" ? failure() : append(sql, entry),
+				);
+				return s.approval(review);
+			},
+		],
+		[
+			"whose new tokens can't be announced",
+			"UNAVAILABLE",
+			(review) => {
+				vi.spyOn(EventLog.prototype, "append").mockImplementationOnce(failure);
+				return s.approval(review);
+			},
+		],
+	])("refuses an approval %s without stopping a token refresh", async (_name, code, approve) => {
+		const account = await s.connected();
+		s.clock.advance(3_600_000);
+		await s.signInAs(again(account.id));
+		const review = s.review();
+		s.clock.advance(GMAIL_FLOW_TTL_MS - 1);
+		await settle();
+		const answer = deferred<GmailTokens>();
+		const refreshing = s.tokens(account.id, () => answer.promise);
+		await settle();
+		expect(s.rows("SELECT status FROM main.credentials WHERE kind='gmail-oauth'")).toEqual([
+			{ status: "refreshing" },
+		]);
+
+		const clients = s.rows("SELECT * FROM main.gmail_account_clients");
+		const context = approve(review);
+		expect(() => s.complete(context)).toThrow(code);
+		vi.restoreAllMocks();
+		const refreshed: GmailTokens = {
+			kind: "gmail-oauth",
+			accessToken: "DYTEST-refreshed",
+			refreshToken: "DYTEST-refresh-kept",
+			expiresAt: s.clock.wall + 3_600_000,
+		};
+		answer.resolve(refreshed);
+		await expect(refreshing).resolves.toEqual(refreshed);
+		expect(await s.tokens(account.id)).toEqual(refreshed);
+		expect(s.account(account.id)).toEqual(account);
+		expect(s.rows("SELECT * FROM main.gmail_account_clients")).toEqual(clients);
 	});
 
 	it("needs an account of this plugin the owner still has, and a disclosure no older", async () => {

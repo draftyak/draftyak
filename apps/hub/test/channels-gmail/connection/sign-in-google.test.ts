@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GmailFlowClient } from "../../../src/channels/gmail/connection/google-oauth.ts";
 import { GoogleSignInRequests } from "../../../src/channels/gmail/connection/google-requests.ts";
 import {
@@ -91,6 +91,30 @@ describe("a sign-in against the Google fakes", () => {
 		expect(await consented()).toMatchObject({ reason: "already-connected", cleanup: "kept" });
 		const { accessToken } = await s.tokens(accountId);
 		expect(google.oauth.accessGrant(accessToken)).toBeDefined();
+	});
+
+	it("finishes a running refresh when a second sign-in is refused at its last step", async () => {
+		const { accountId } = await consented();
+		s.complete(s.approval(s.review()));
+		await settle();
+		s.clock.advance(3_600_000);
+		await consented({ mode: "full", disclosureVersion: 2, accountId });
+		const review = s.review();
+		const answer = Promise.withResolvers<void>();
+		google.next("/token", { kind: "gate", open: answer.promise });
+		const sent = google.requests.length;
+		const tokens = await google.run(async () => {
+			const refreshing = s.tokens(accountId, s.signIn.clients.refresh);
+			await expect.poll(() => google.requests.length, SOCKET_WAIT).toBe(sent + 1);
+			vi.spyOn(s.f.audit, "append").mockImplementationOnce(() => {
+				throw new Error("DYTEST store failure");
+			});
+			expect(() => s.complete(s.approval(review))).toThrow("UNAVAILABLE");
+			answer.resolve();
+			return refreshing;
+		});
+		expect(google.oauth.accessGrant(tokens.accessToken)).toBeDefined();
+		expect(await s.tokens(accountId)).toEqual(tokens);
 	});
 
 	it("connects from the hub's own computer", async () => {

@@ -381,6 +381,8 @@ export class GmailSignIn {
 	/**
 	 * Turns the approved flow into the connection: account, tokens and client in the caller's
 	 * transaction, or none of them. Everything the owner approved is worked out again here.
+	 * This has to be the last step of that transaction: replacing the tokens stops a refresh that
+	 * is running, and a later failure would roll the tokens back but not the refresh.
 	 */
 	complete(scope: WorkScope, context: AdminAcceptContext): void {
 		try {
@@ -408,13 +410,13 @@ export class GmailSignIn {
 			}
 			const subject = this.#accounts.subject(scope, row, installation, address);
 			if (statement.kind !== KIND || statement.digest !== jcsSha256(subject)) refuseFlow("STALE");
-			const actor = Object.freeze({ kind: "device", id: deviceId } as const);
-			this.#accounts.connect(scope, row, installation, { address, client, tokens }, actor);
 			if (!connectFlow(sql, row.id, row.generation)) refuseFlow("STALE");
+			const actor = Object.freeze({ kind: "device", id: deviceId } as const);
+			this.#accounts.connect(scope, row, installation, { address, client }, actor);
 			this.#audit(sql, row, "connected", actor);
-			// The last word before the commit: the approving device's rights, and the time.
-			if (!sameDevice(flow.device, this.#admit(sql, facts.peer)) || this.#remainingMs(flow) === 0)
-				refuseFlow("STALE");
+			this.#checkApprover(sql, flow, facts.peer);
+			// Last, after everything that can refuse the approval.
+			this.#accounts.storeTokens(scope, row, tokens);
 			flow.committing = true;
 			queueMicrotask(() => this.#confirm(flow));
 		} catch (error) {
@@ -459,6 +461,11 @@ export class GmailSignIn {
 	}
 	#admit(sql: SqlReader, peer: NativeDevicePeer): DeviceGrant {
 		return this.#options.authorizer.requirePeerKind(sql, peer, KIND);
+	}
+	/** The rights of the device that approves, and the time. */
+	#checkApprover(sql: SqlReader, flow: Flow, peer: NativeDevicePeer): void {
+		if (!sameDevice(flow.device, this.#admit(sql, peer)) || this.#remainingMs(flow) === 0)
+			refuseFlow("STALE");
 	}
 	/** The asking device's newest flow: the one in memory, or what a restart left of it. */
 	#newest(peer: NativeDevicePeer): Flow | FlowRow | undefined {

@@ -19,7 +19,11 @@ import {
 	GmailSignIn,
 	type GmailSignInOptions,
 } from "../../../src/channels/gmail/connection/sign-in.ts";
-import { type CredentialValue, CredentialVault } from "../../../src/credentials/vault.ts";
+import {
+	type CredentialRefresh,
+	type CredentialValue,
+	CredentialVault,
+} from "../../../src/credentials/vault.ts";
 import { EVENT_MIGRATIONS, EventLog } from "../../../src/events/log.ts";
 import type {
 	AdminAcceptContext,
@@ -34,6 +38,7 @@ import { MAILBOX, PUBLIC_POLICY, REDIRECT } from "./google-fixture.ts";
 
 export { native, settle };
 export type EmailAccount = Extract<Account, { channel: "email" }>;
+export type GmailTokens = Extract<CredentialValue, { kind: "gmail-oauth" }>;
 export const CLIENT: Readonly<{ clientId: string; clientSecret: string }> = Object.freeze({
 	clientId: "DYTEST-google-desktop",
 	clientSecret: "DYTEST-client-secret",
@@ -103,7 +108,8 @@ export interface SignInFixture {
 	account(accountId: string): EmailAccount | undefined;
 	accounts(): readonly EmailAccount[];
 	changeAccount(accountId: string, change: Partial<EmailAccount>): void;
-	tokens(accountId: string): Promise<Extract<CredentialValue, { kind: "gmail-oauth" }>>;
+	/** The tokens as a reader of the mailbox gets them; expired ones need a `refresh`. */
+	tokens(accountId: string, refresh?: CredentialRefresh): Promise<GmailTokens>;
 	rows<T>(sql: string): readonly T[];
 	/** The second device, now confirmed: as a desktop for all the first may do, or as a phone. */
 	secondDevice(preset?: "desktop" | "mobile"): native.TestDevice;
@@ -262,7 +268,7 @@ export async function signInFixture(): Promise<SignInFixture> {
 				);
 			});
 		},
-		async tokens(accountId: string): Promise<Extract<CredentialValue, { kind: "gmail-oauth" }>> {
+		async tokens(accountId: string, refresh?: CredentialRefresh): Promise<GmailTokens> {
 			const row = f.store.read((sql) =>
 				sql.get<{ ref: string }>(
 					"SELECT credential_ref AS ref FROM main.gmail_credentials WHERE account_id=?",
@@ -273,7 +279,11 @@ export async function signInFixture(): Promise<SignInFixture> {
 			return vault.withCredential(
 				row.ref,
 				{ ownerKind: "account", ownerId: accountId, kind: "gmail-oauth" },
-				{ requestClass: "read", signal: new AbortController().signal },
+				{
+					requestClass: "read",
+					signal: new AbortController().signal,
+					...(refresh === undefined ? {} : { refresh }),
+				},
 				(value) => {
 					if (value.kind !== "gmail-oauth") throw new Error("Not a Gmail credential");
 					return { ...value };
