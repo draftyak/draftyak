@@ -151,8 +151,13 @@ describe("verify:m10", () => {
 describe("the M10 table", () => {
 	const suites = cells.filter((cell): cell is Suite => cell.kind !== "by hand");
 
-	it("keeps a cell for each suite and native test of the pilot's backlog items", () => {
-		expect(suites.map(({ row, folder, file }) => `${row} ${folder}/${file}`)).toEqual(
+	const named = (kind: Suite["kind"]): readonly string[] =>
+		suites
+			.filter((suite) => suite.kind === kind)
+			.map(({ row, folder, file }) => `${row} ${folder}/${file}`);
+
+	it("keeps a cell for each heavy suite of the pilot's backlog items", () => {
+		expect(named("heavy")).toEqual(
 			expect.arrayContaining([
 				"M10.2 apps/cli/test/payload-adversarial.heavy.test.ts",
 				"M10.2 apps/cli/test/payload-build.heavy.test.ts",
@@ -161,10 +166,7 @@ describe("the M10 table", () => {
 				"M10.4 tools/bundle-hub/test/cli-payload.heavy.test.ts",
 				"M10.4 tools/bundle-hub/test/native-load.heavy.test.ts",
 				"M10.5 tools/installers/test/upgrade.heavy.test.ts",
-				"M10.5 apps/app/src-tauri/tests/shutdown_hub.rs",
 				"M10.7 apps/cli/test/recovery/restore.heavy.test.ts",
-				"M10.7 apps/app/src-tauri/tests/backup.rs",
-				"M10.7 apps/app/src-tauri/tests/restore.rs",
 				"M10.8 tools/release-guard/test/node-signature.heavy.test.ts",
 				"M10.8 tools/release-guard/test/release-dry-run.heavy.test.ts",
 				"M10.8 tools/release-guard/test/schedule.heavy.test.ts",
@@ -173,6 +175,38 @@ describe("the M10 table", () => {
 				"M10.10 tools/packaging/test/npm.heavy.test.ts",
 				"M10.11 tools/doctor/test/compiled-consumer.heavy.test.ts",
 				"M10.14 tools/release-guard/test/desktop.heavy.test.ts",
+			]),
+		);
+	});
+
+	it("keeps a cell for each unit suite those items name", () => {
+		expect(named("unit")).toEqual(
+			expect.arrayContaining([
+				"M10.2 apps/cli/test/commands/outbox.test.ts",
+				"M10.2 apps/cli/test/doctor/offline.test.ts",
+				"M10.4 tools/bundle-hub/test/pilot-bundle.test.ts",
+				"M10.4 tools/bundle-hub/test/signing.test.ts",
+				"M10.5 tools/installers/test/build.test.ts",
+				"M10.5 tools/installers/test/hooks.test.ts",
+				"M10.5 tools/installers/test/local-network.test.ts",
+				"M10.5 tools/installers/test/overlay.test.ts",
+				"M10.5 tools/installers/test/stage.test.ts",
+				"M10.5 tools/installers/test/translocation.test.ts",
+				"M10.7 apps/cli/test/recovery/restore.test.ts",
+				"M10.7 apps/hub/test/recovery/backup-install.test.ts",
+				"M10.7 apps/web/test/recovery/backup.test.ts",
+				"M10.7 apps/web/test/recovery/restore.test.ts",
+				"M10.8 tools/ci-checks/src/release-workflow.test.ts",
+				"M10.8 tools/ci-checks/src/workflow-policy.test.ts",
+				"M10.8 tools/release-guard/test/desktop-scope.test.ts",
+				"M10.8 tools/release-guard/test/pilot-surfaces.test.ts",
+				"M10.10 tools/packaging/test/launcher-callers.test.ts",
+				"M10.10 tools/packaging/test/launcher-key.test.ts",
+				"M10.10 tools/packaging/test/launcher-renderer.test.ts",
+				"M10.10 tools/packaging/test/launcher.test.ts",
+				"M10.12 tools/verify/test/m10.test.ts",
+				"M10.14 apps/hub/test/authz/dev-key-class.test.ts",
+				"M10.14 tools/release-guard/test/desktop.test.ts",
 			]),
 		);
 	});
@@ -219,11 +253,8 @@ describe("the m10 step", () => {
 		state: "run",
 		...over,
 	});
-	const native = suite("native", {
-		kind: "cargo",
-		folder: "apps/app/src-tauri",
-		file: "tests/shutdown_hub.rs",
-	});
+	const unitSuite = (id: string, over: Partial<Suite> = {}): Suite =>
+		suite(id, { kind: "unit", file: `test/${id}.test.ts`, ...over });
 	const reportFile = ".cache/verify-m10.json";
 
 	// The fields the gate reads of the report Vitest writes.
@@ -362,13 +393,13 @@ describe("the m10 step", () => {
 	});
 
 	it("fails a suite whose tool can't start, and still prints every cell", async () => {
-		const table = [suite("one"), native];
+		const table = [suite("one"), suite("two")];
 		const { ctx } = workspace(table);
 		const turbo = () => Promise.reject(new Error("turbo not found; run pnpm install"));
 		const { result, output } = await runGate(table, { ...ctx, turbo });
-		expect(result).toEqual({ status: "failed", reason: "failed: one, native" });
+		expect(result).toEqual({ status: "failed", reason: "failed: one, two" });
 		expect(printed(output, "one")[3]).toContain("turbo not found; run pnpm install");
-		expect(printed(output, "native")[3]).toContain("cargo not found on PATH");
+		expect(printed(output, "two")[3]).toContain("turbo not found; run pnpm install");
 	});
 
 	it("fails while a suite is pending, names the item it waits for, and runs the others", async () => {
@@ -423,30 +454,71 @@ describe("the m10 step", () => {
 		);
 	});
 
-	it.each<[string, number, string, string, string]>([
-		["passes when they pass", 0, "ok. 2 passed; 0 failed", "passed", "2 tests"],
-		["fails when it has none", 0, "ok. 0 passed; 0 failed", "failed", "no ignored case ran"],
-		["fails when one fails", 101, "FAILED. 1 passed; 1 failed", "failed", "exit code 101"],
-	])("runs a native target's ignored cases and %s", async (_what, code, totals, status, detail) => {
-		const { root, ctx } = workspace([native]);
-		const bin = path.join(root, "bin");
-		write(path.join(bin, `cargo${exe}`));
-		const calls: string[][] = [];
-		const cargo: StepContext["capture"] = async (command, args) => {
-			calls.push([path.parse(command).name, ...args]);
-			const rest = "0 ignored; 0 measured; 3 filtered out; finished in 0.01s";
-			return { code, stdout: `\nrunning tests\n\ntest result: ${totals}; ${rest}\n`, stderr: "" };
-		};
-		const env = { ...ctx.env, PATH: bin };
-		const { result, output } = await runGate([native], { ...ctx, env, capture: cargo });
-		expect(result.status).toBe(status);
-		expect(printed(output, "native")[0]).toBe(status);
-		expect(printed(output, "native")[3]).toBe(
-			`apps/app/src-tauri/tests/shutdown_hub.rs: ${detail}`,
+	it("passes a unit suite whose file exists without starting anything", async () => {
+		const table = [unitSuite("outbox")];
+		const { ctx, calls } = workspace(table);
+		const { result, output } = await runGate(table, ctx);
+		expect(result).toEqual({ status: "passed" });
+		expect(printed(output, "outbox")).toEqual([
+			"passed",
+			"M10.2",
+			"outbox",
+			"apps/cli/test/outbox.test.ts: runs in the test step",
+		]);
+		expect(calls).toEqual([]);
+	});
+
+	it("fails when a unit suite's file is missing", async () => {
+		const table = [suite("one"), unitSuite("outbox")];
+		const { root, ctx } = workspace(table);
+		rmSync(path.join(root, "apps/cli/test/outbox.test.ts"));
+		const { result, output } = await runGate(table, ctx);
+		expect(result).toEqual({ status: "failed", reason: "failed: outbox" });
+		expect(printed(output, "outbox")[0]).toBe("failed");
+		expect(printed(output, "outbox")[3]).toBe(
+			"apps/cli/test/outbox.test.ts: the file doesn't exist",
 		);
-		const locked = ["cargo", "test", "--locked", "--manifest-path", "crates/Cargo.toml"];
-		const target = ["-p", "draftyak-desktop", "--test", "shutdown_hub", "--", "--ignored"];
-		expect(calls).toEqual([[...locked, ...target]]);
+	});
+
+	it("fails while a unit suite is pending, also once its file has landed", async () => {
+		const table = [unitSuite("signing", { row: "M10.4", state: { pending: "M10.4" } })];
+		const { root, ctx } = workspace(table);
+		const file = "apps/cli/test/signing.test.ts";
+		const pending = { status: "failed", reason: "pending: signing (M10.4)" };
+		const waiting = await runGate(table, ctx);
+		expect(waiting.result).toEqual(pending);
+		expect(printed(waiting.output, "signing")).toEqual([
+			"pending",
+			"M10.4",
+			"signing",
+			`${file}: waits for M10.4`,
+		]);
+		write(path.join(root, file));
+		const landed = await runGate(table, ctx);
+		expect(landed.result).toEqual(pending);
+		expect(printed(landed.output, "signing")[3]).toContain("the file is there now: set it to run");
+	});
+
+	it.each(["one.heavy.test.ts", "one.live.test.ts", "one.device.test.ts", "one.ts"])(
+		"refuses %s as a unit suite, since the unit tier doesn't run it",
+		async (name) => {
+			const table = [unitSuite("one", { folder: "tools/verify", file: `test/${name}` })];
+			const { result, output } = await runGate(table, workspace(table).ctx);
+			expect(result).toEqual({ status: "failed", reason: "failed: one" });
+			expect(printed(output, "one")[3]).toBe(
+				`tools/verify/test/${name}: the unit tier doesn't run it`,
+			);
+		},
+	);
+
+	it("names the postponed items, which have no cell", async () => {
+		const postponed = ["M10.3", "M10.6", "M10.9", "M10.13a", "M10.13b", "M10.13c"];
+		expect(cells.filter(({ row }) => postponed.includes(row))).toEqual([]);
+		const table = [suite("one")];
+		const { output } = await runGate(table, workspace(table).ctx);
+		expect(output).toContain(
+			`verify:m10: postponed, not part of this gate: ${postponed.join(", ")}`,
+		);
 	});
 
 	it("reads real Vitest reports from a package that ignores DRAFTYAK_STRICT_SKIPS", async () => {
