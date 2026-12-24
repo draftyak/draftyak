@@ -165,6 +165,13 @@ describe("audit pages", () => {
 		expect(new Set(seen)).toEqual(new Set(Array.from({ length: 52 }, (_, index) => 150 + index)));
 		expect(seen).toHaveLength(52);
 	});
+
+	it("count the whole log once while the store can tell that nothing was written", () => {
+		seed(60);
+		const prepared = vi.spyOn(Database.prototype, "prepare");
+		expect(page()?.events).toHaveLength(50);
+		expect(prepared.mock.calls.filter(([sql]) => sql.includes("COUNT(*)"))).toHaveLength(1);
+	});
 });
 
 describe("audit pages of a changed log", () => {
