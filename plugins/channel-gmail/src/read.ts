@@ -10,7 +10,13 @@ import {
 	MessageBody,
 } from "@draftyak/protocol/normalized-change";
 import { HostError, type HostResponse, type PluginContext, PluginError } from "@draftyak/sdk";
-import { GMAIL_API_BASE, GMAIL_JSON_MAX_CHUNKS, gmailMessageUrl, gmailPathId } from "./boundary.ts";
+import {
+	GMAIL_API_BASE,
+	GMAIL_JSON_MAX_CHUNKS,
+	gmailMessageUrl,
+	gmailPathId,
+	gmailSentUrl,
+} from "./boundary.ts";
 import { decodeGmailMetadata } from "./decode.ts";
 import { copyHistoryData, historyDecimal, historyRecord } from "./history/page.ts";
 import { gmailLimit } from "./limits.ts";
@@ -538,6 +544,33 @@ export function fetchGmailMessagePageData(
 	const url = new URL(`${GMAIL_API_BASE}/messages`);
 	url.searchParams.set("maxResults", String(maxResults));
 	if (pageToken !== undefined) url.searchParams.set("pageToken", pageToken);
+	return messagePage(context, url, maxResults, maximum);
+}
+
+/** One page of the account's sent mail; the fixed search reaches nothing else. */
+export function fetchGmailSentPageData(
+	context: PluginContext,
+	search: string,
+	pageToken?: string,
+): Promise<GmailMessagePageData> {
+	const maxResults = 500;
+	let url: URL;
+	try {
+		url = gmailSentUrl(search);
+		url.searchParams.set("maxResults", String(maxResults));
+		if (pageToken !== undefined) url.searchParams.set("pageToken", messagePageToken(pageToken));
+	} catch {
+		return Promise.reject(new PluginError("INVALID_INPUT"));
+	}
+	return messagePage(context, url, maxResults, MAX_METADATA_BYTES);
+}
+
+function messagePage(
+	context: PluginContext,
+	url: URL,
+	maxResults: number,
+	maximum: number,
+): Promise<GmailMessagePageData> {
 	return operation(context, async (signal) => {
 		const response = await fetchResponse(context, url, signal);
 		await checked(response, signal);
