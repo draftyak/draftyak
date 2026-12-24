@@ -50,7 +50,7 @@ type Api = Pick<
 	"closeNativeBackupPreparation" | "prepareNativeBackup" | "resetNativeBackupAuthority"
 > &
 	Pick<typeof import("../../src/recovery/backup-install.ts"), "installNativeBackup">;
-type Moment = "storeClosed" | "recoveryWritten";
+type Moment = "storeClosed" | "recoveryWritten" | "checked";
 
 const nativeBinding = requiredAuthorityResetBinding();
 const DATABASE = "draftyak.db";
@@ -64,6 +64,9 @@ const once = (moment: Moment): void => {
 	delete hooks[moment];
 	hook?.();
 };
+// The looks at the staged image's name since mk.recovery was written. The second one ends the check
+// that comes right before the commit.
+let looks: number | undefined;
 let api: Api;
 // Every test restores this one backup into its own folder.
 let fixture: AuthorityResetFixture;
@@ -81,9 +84,16 @@ beforeAll(async () => {
 		this: RecoveryCapsuleFileWrite,
 	) {
 		await write.call(this);
+		looks = 0;
 		once("recoveryWritten");
 	});
-	const { open } = fs;
+	const { lstat, open } = fs;
+	vi.spyOn(fs, "lstat").mockImplementation((async (...args: Parameters<typeof lstat>) => {
+		const stat = await lstat(...args);
+		if (looks !== undefined && path.basename(String(args[0])) === "image.db" && ++looks === 2)
+			once("checked");
+		return stat;
+	}) as typeof lstat);
 	vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof open>) => {
 		const handle = await open(...args);
 		if (path.basename(String(args[0])) === "image.db") images.push(handle);
@@ -95,6 +105,7 @@ beforeAll(async () => {
 	fixture = await AuthorityResetFixture.create(nativeBinding, fixtures);
 });
 afterEach(async () => {
+	looks = undefined;
 	for (const moment of Object.keys(hooks) as Moment[]) delete hooks[moment];
 	for (const token of tokens.splice(0)) await api.closeNativeBackupPreparation(token);
 	expect(images.splice(0).every((image) => image.fd === -1)).toBe(true);
@@ -328,18 +339,20 @@ describe("installing a reset backup image", () => {
 		expect(listing(destination)).toEqual(["run"]);
 	});
 
-	it.each<Moment>(["storeClosed", "recoveryWritten"])(
+	it.each<Moment>(["storeClosed", "recoveryWritten", "checked"])(
 		"refuses an image that changes in place once %s",
 		async (moment) => {
 			const { destination, token, filename } = await staged();
 			hooks[moment] = () => appendFileSync(filename, "changed");
 			await refused(api.installNativeBackup(token));
+			expect(hooks).toEqual({});
+			if (moment === "checked") expect(looks).toBe(2);
 			await api.closeNativeBackupPreparation(token);
 			expect(listing(destination)).toEqual(["run"]);
 		},
 	);
 
-	it.each<Moment>(["storeClosed", "recoveryWritten"])(
+	it.each<Moment>(["storeClosed", "recoveryWritten", "checked"])(
 		"refuses an image that is replaced once %s, and removes neither",
 		async (moment) => {
 			const { destination, token, filename, outside } = await staged();
@@ -358,16 +371,19 @@ describe("installing a reset backup image", () => {
 		},
 	);
 
-	it("refuses an image that gets a second name", async () => {
-		const { destination, token, filename, outside } = await staged();
-		hooks.recoveryWritten = () => linkSync(filename, outside);
-		await refused(api.installNativeBackup(token));
-		await refused(api.closeNativeBackupPreparation(token));
-		expect(existsSync(path.join(destination, DATABASE))).toBe(false);
-		rmSync(outside);
-		await api.closeNativeBackupPreparation(token);
-		expect(listing(destination)).toEqual(["run"]);
-	});
+	it.each<Moment>(["recoveryWritten", "checked"])(
+		"refuses an image that gets a second name once %s",
+		async (moment) => {
+			const { destination, token, filename, outside } = await staged();
+			hooks[moment] = () => linkSync(filename, outside);
+			await refused(api.installNativeBackup(token));
+			await refused(api.closeNativeBackupPreparation(token));
+			expect(existsSync(path.join(destination, DATABASE))).toBe(false);
+			rmSync(outside);
+			await api.closeNativeBackupPreparation(token);
+			expect(listing(destination)).toEqual(["run"]);
+		},
+	);
 
 	it.each<Moment>(["storeClosed", "recoveryWritten"])(
 		"refuses when a step reports a failure, once %s, and still cleans up",
@@ -415,12 +431,17 @@ describe("installing a reset backup image", () => {
 		expect(openInstalled(destination)).toEqual(EXPECTED);
 	});
 
-	it.each(["replaced", "linked"])(
-		"refuses a %s stage and leaves it alone",
+	it.each<[string, Moment]>([
+		["replaced", "recoveryWritten"],
+		["linked", "recoveryWritten"],
+		["replaced", "checked"],
+		["linked", "checked"],
+	])(
+		"refuses a stage that is %s once %s and leaves it alone",
 		{ tags: ["requires:posix"] },
-		async (kind) => {
+		async (kind, moment) => {
 			const { destination, token, stage, outside } = await staged();
-			hooks.recoveryWritten = () => {
+			hooks[moment] = () => {
 				renameSync(stage, outside);
 				if (kind === "linked") symlinkSync(outside, stage);
 				else copyTree(outside, stage);
@@ -453,36 +474,57 @@ describe("installing a reset backup image", () => {
 		expect(listing(destination)).toEqual(INSTALLED);
 	});
 
-	it("refuses once its data folder is replaced", { tags: ["requires:posix"] }, async () => {
-		const { destination, token, outside } = await staged();
-		hooks.recoveryWritten = () => {
-			renameSync(destination, outside);
-			copyTree(outside, destination);
-		};
-		await refused(api.installNativeBackup(token));
-		await refused(api.closeNativeBackupPreparation(token));
-		for (const folder of [destination, outside])
-			expect(existsSync(path.join(folder, DATABASE))).toBe(false);
-		rmSync(destination, { recursive: true });
-		renameSync(outside, destination);
-		await api.closeNativeBackupPreparation(token);
-		expect(listing(destination)).toEqual(["run"]);
-	});
+	it.each<[string, Moment]>([
+		["copied", "recoveryWritten"],
+		["moved", "recoveryWritten"],
+		["moved", "checked"],
+	])(
+		"refuses once its data folder is another, with everything %s into it, from %s",
+		{ tags: ["requires:posix"] },
+		async (kind, moment) => {
+			const { destination, token, outside } = await staged();
+			const moveAll = (from: string, to: string): void => {
+				for (const name of readdirSync(from))
+					renameSync(path.join(from, name), path.join(to, name));
+			};
+			hooks[moment] = () => {
+				renameSync(destination, outside);
+				if (kind === "copied") copyTree(outside, destination);
+				else {
+					mkdirSync(destination, { mode: 0o700 });
+					moveAll(outside, destination);
+				}
+			};
+			await refused(api.installNativeBackup(token));
+			await refused(api.closeNativeBackupPreparation(token));
+			for (const folder of [destination, outside])
+				expect(existsSync(path.join(folder, DATABASE))).toBe(false);
+			if (kind === "moved") moveAll(destination, outside);
+			rmSync(destination, { recursive: true });
+			renameSync(outside, destination);
+			await api.closeNativeBackupPreparation(token);
+			expect(listing(destination)).toEqual(["run"]);
+		},
+	);
 
-	it("refuses once the folder's lock file is replaced", { tags: ["requires:posix"] }, async () => {
-		const { destination, token, outside } = await staged();
-		const lock = path.join(destination, "run", "hub.lock");
-		hooks.recoveryWritten = () => {
-			renameSync(lock, outside);
-			writeFileSync(lock, "", { mode: 0o600 });
-		};
-		await refused(api.installNativeBackup(token));
-		await refused(api.closeNativeBackupPreparation(token));
-		expect(existsSync(path.join(destination, DATABASE))).toBe(false);
-		renameSync(outside, lock);
-		await api.closeNativeBackupPreparation(token);
-		expect(listing(destination)).toEqual(["run"]);
-	});
+	it.each<Moment>(["recoveryWritten", "checked"])(
+		"refuses once the folder's lock file is replaced after %s",
+		{ tags: ["requires:posix"] },
+		async (moment) => {
+			const { destination, token, outside } = await staged();
+			const lock = path.join(destination, "run", "hub.lock");
+			hooks[moment] = () => {
+				renameSync(lock, outside);
+				writeFileSync(lock, "", { mode: 0o600 });
+			};
+			await refused(api.installNativeBackup(token));
+			await refused(api.closeNativeBackupPreparation(token));
+			expect(existsSync(path.join(destination, DATABASE))).toBe(false);
+			renameSync(outside, lock);
+			await api.closeNativeBackupPreparation(token);
+			expect(listing(destination)).toEqual(["run"]);
+		},
+	);
 });
 
 describe("closing during an install", () => {
