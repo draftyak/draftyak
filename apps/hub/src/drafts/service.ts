@@ -277,19 +277,20 @@ export class NativeDraftService {
 			const { replies, parsed } = this.#stores;
 			const { accountId } = account;
 			const open = original.openReply.call(replies, tx, { accountId, providerId });
-			const existing = open && ({ outcome: "existing", current: shown(open) } as const);
+			const existing = open && ({ outcome: "existing", messageId, current: shown(open) } as const);
 			if (open !== undefined && !untouched(open)) return existing;
 			const mail = original.readParsed.call(parsed, scope, account, messageId)?.mail;
 			if (mail === undefined) return existing;
 			const chosen = selectEmailReplyTargets(mail, mode, ownAddresses(mail, ownAddress));
-			if (chosen.status === "refused") return { outcome: "refused", reason: chosen.code };
+			if (chosen.status === "refused")
+				return { outcome: "refused", messageId, reason: chosen.code };
 			const content = replyContent(mail.subject, chosen);
 			if (open !== undefined) {
 				if (this.#fits(tx, open, conversationId, content)) return existing;
 				this.#discard(scope, tx, owner, bindingOf(open), open.draft.rev);
 			}
 			const created = this.#create(scope, tx, owner, found, mail, content);
-			return { outcome: "created", current: shown(created) };
+			return { outcome: "created", messageId, current: shown(created) };
 		});
 	}
 	#owned(tx: SqlTransaction, owner: Owner, draftId: string): OwnedDraft | undefined {

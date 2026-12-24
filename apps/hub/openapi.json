@@ -4428,7 +4428,7 @@
             "type": "string"
           }
         },
-        "description": "created: current is a new, empty reply. An open one that didn't fit the request was discarded for it, if nobody had written in it. existing: an open draft answers this message already, so nothing changed. Its recipients may not fit the mode asked for, so show them, and it can be in a conversation that the message was in before. refused: the message doesn't say clearly whom to answer, and reason says why.",
+        "description": "messageId is the message that the request named. created: current is a new, empty reply. An open one that didn't fit the request was discarded for it, if nobody had written in it. existing: an open draft answers this message already, so nothing changed. It keeps its recipients whatever mode was asked for, so show them, and it can be in a conversation that the message was in before. refused: nothing changed, because the message doesn't say clearly whom to answer or names nobody or too many, and reason says which.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -4436,17 +4436,31 @@
               "current": {
                 "$ref": "#/components/schemas/draftyak.inbox-api.ReplyDraftResult/$defs/draftyak.draft-read.CurrentDraft"
               },
+              "messageId": {
+                "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                "maxLength": 26,
+                "minLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "type": "string"
+              },
               "outcome": {
                 "enum": ["created", "existing"],
                 "type": "string"
               }
             },
-            "required": ["outcome", "current"],
+            "required": ["outcome", "messageId", "current"],
             "type": "object"
           },
           {
             "additionalProperties": false,
             "properties": {
+              "messageId": {
+                "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                "maxLength": 26,
+                "minLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "type": "string"
+              },
               "outcome": {
                 "const": "refused",
                 "type": "string"
@@ -4462,7 +4476,7 @@
                 "type": "string"
               }
             },
-            "required": ["outcome", "reason"],
+            "required": ["outcome", "messageId", "reason"],
             "type": "object"
           }
         ]

@@ -59,12 +59,17 @@ const UNAVAILABLE = error(503, "UNAVAILABLE");
 const bytes = (value: unknown): Buffer => Buffer.from(JSON.stringify(value));
 const startPath = (messageId: string): string => `/api/v1/messages/${messageId}/drafts`;
 const discardPath = (draftId: string): string => `/api/v1/drafts/${draftId}/discard`;
-const start = (
+function start(
 	messageId: string,
 	mode = "reply",
 	on = api,
 	peer: TestDevice["peer"] = on.client.peer,
-): Answer => on.post(startPath(messageId), bytes({ mode }), peer);
+): Answer {
+	const answer = on.post(startPath(messageId), bytes({ mode }), peer);
+	// Whatever the outcome is, it names the message that was asked for.
+	if (answer.status === 200) expect(answer.value).toMatchObject({ messageId });
+	return answer;
+}
 const discard = (
 	draftId: string,
 	expectedRev = 1,
@@ -207,7 +212,7 @@ describe("starting a reply", () => {
 		const { messageId } = await api.box.receive({ from: "dytest-owner@example.invalid" });
 		expect(unchanged(() => start(messageId))).toMatchObject({
 			status: 200,
-			value: { outcome: "refused", reason: "NO_RECIPIENTS" },
+			value: { outcome: "refused", messageId, reason: "NO_RECIPIENTS" },
 		});
 	});
 	it("answers alike for every message that it doesn't have", async () => {
