@@ -4,7 +4,7 @@ import { EventLog } from "../events/log.ts";
 import type { Clock } from "../kernel/clock.ts";
 import type { SqlTransaction } from "../store/store.ts";
 import type { WorkDatabase, WorkScope } from "./database.ts";
-import { fields, id, integer, WorkError } from "./values.ts";
+import { fields, id, integer, list, WorkError } from "./values.ts";
 
 export const JOB_MIGRATIONS: string = fileURLToPath(new URL("./jobs-migrations/", import.meta.url));
 export const JOB_LEASE_MS = 30_000;
@@ -12,7 +12,9 @@ export const JOB_MAX_ATTEMPTS = 20;
 export const JOB_MAX_RETRY_MS = 86_400_000;
 export const JOB_RECOVERY_BATCH = 100;
 export const JOB_MAX_HANDLES = 256;
-export type JobKind = "sync" | "draft" | "retention" | "reconcile";
+export const JOB_KINDS = ["sync", "draft", "retention", "reconcile"] as const;
+Object.freeze(JOB_KINDS);
+export type JobKind = (typeof JOB_KINDS)[number];
 export type JobState = "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
 export interface JobInput {
 	readonly id: string;
@@ -38,6 +40,19 @@ export interface Job {
 export interface JobLease {
 	readonly job: Job;
 }
+/** Jobs a caller can't start now. due() passes over them, so they never hide a later job. */
+export interface JobSkip {
+	readonly kinds?: readonly JobKind[];
+	readonly ids?: readonly string[];
+}
+export interface DueJobs {
+	/** The wall time of this read. */
+	readonly at: number;
+	/** At most one job of each account, the one due longest first. */
+	readonly jobs: readonly Job[];
+	/** The next due time or the end of the first lease, which may have passed; null without either. */
+	readonly nextAt: number | null;
+}
 export type JobClock = Clock;
 interface Row extends Job {
 	readonly token: string | null;
@@ -52,7 +67,7 @@ interface LeaseState {
 }
 const leases = new WeakMap<object, LeaseState>();
 const appendEvent = EventLog.prototype.append;
-const KINDS = new Set<string>(["sync", "draft", "retention", "reconcile"]);
+const KINDS = new Set<string>(JOB_KINDS);
 const STATES = new Set<string>(["PENDING", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED"]);
 const TOKEN = /^[0-9a-f]{64}$/;
 
@@ -73,6 +88,13 @@ const ROW = `SELECT
  CASE WHEN typeof(lease_until)='integer' AND lease_until BETWEEN 0 AND 9007199254740991 THEN lease_until END AS leaseUntil,
  CASE WHEN typeof(token)='text' AND length(CAST(token AS BLOB))=64 THEN token END AS token
  FROM main.jobs`;
+
+// claim()'s own conditions, for every account at once. Both read only pending rows by index.
+const OPEN =
+	"state='PENDING' AND attempts<max_attempts AND kind NOT IN (SELECT value FROM json_each(?)) AND id NOT IN (SELECT value FROM json_each(?))";
+const DUE = `${ROW} WHERE seq IN (SELECT min(seq) FROM main.jobs AS due WHERE ${OPEN} AND next_at<=? AND NOT EXISTS(SELECT 1 FROM main.jobs AS running WHERE running.account_id=due.account_id AND running.state='RUNNING') GROUP BY account_id) ORDER BY next_at,seq LIMIT ?`;
+const LATER = `${ROW} WHERE ${OPEN} AND next_at>? ORDER BY next_at,seq LIMIT 1`;
+const LEASED = `${ROW} WHERE state='RUNNING' ORDER BY lease_until,seq`;
 
 function row(raw: Row): Row {
 	try {
@@ -100,6 +122,10 @@ function row(raw: Row): Row {
 function snapshot(raw: Row): Job {
 	const { token: _token, valid: _valid, ...job } = row(raw);
 	return Object.freeze(job);
+}
+function kind(value: unknown): string {
+	if (typeof value !== "string" || !KINDS.has(value)) throw new WorkError("input");
+	return value;
 }
 function read(sql: SqlTransaction, jobId: string): Row | undefined {
 	const value = sql.get<Row>(`${ROW} WHERE id=?`, [jobId]);
@@ -210,7 +236,7 @@ export class JobQueue {
 				accountId = id(value.accountId),
 				ownerId = id(value.ownerId),
 				refId = id(value.refId);
-			if (typeof value.kind !== "string" || !KINDS.has(value.kind)) throw new WorkError("input");
+			const jobKind = kind(value.kind);
 			const maxAttempts = Object.hasOwn(value, "maxAttempts")
 				? integer(value.maxAttempts, 1, JOB_MAX_ATTEMPTS)
 				: 5;
@@ -218,7 +244,7 @@ export class JobQueue {
 				{ wall } = this.#time();
 			sql.run(
 				"INSERT INTO main.jobs(id,account_id,owner_id,kind,ref_id,state,attempts,max_attempts,created_at,next_at) VALUES(?,?,?,?,?,'PENDING',0,?,?,?)",
-				[jobId, accountId, ownerId, value.kind, refId, maxAttempts, wall, wall],
+				[jobId, accountId, ownerId, jobKind, refId, maxAttempts, wall, wall],
 			);
 			const inserted = read(sql, jobId);
 			if (!inserted) throw new WorkError("data");
@@ -230,6 +256,26 @@ export class JobQueue {
 	get(scope: WorkScope, jobId: string): Job | undefined {
 		const value = read(this.#database.sql(scope), id(jobId));
 		return value === undefined ? undefined : snapshot(value);
+	}
+	/**
+	 * For up to `limit` accounts the job that claim() would take now, and when to look again. This
+	 * takes no lease, and an ended lease still counts as running until recover() takes it back.
+	 */
+	due(scope: WorkScope, limit: number, skip: JobSkip = {}): DueJobs {
+		const count = integer(limit, 1, JOB_MAX_HANDLES);
+		const { kinds = [], ids = [] } = fields(skip, [], ["kinds", "ids"]);
+		const skipped = [JSON.stringify(list(kinds, kind)), JSON.stringify(list(ids, id))];
+		const sql = this.#database.sql(scope),
+			{ wall } = this.#time();
+		const jobs = sql.all<Row>(DUE, [...skipped, wall, count]).map(snapshot);
+		const [first] = sql.all<Row>(LEASED).map(row);
+		const [later] = sql.all<Row>(LATER, [...skipped, wall]).map(row);
+		const times = [first?.leaseUntil, later?.nextAt].filter((time) => typeof time === "number");
+		return Object.freeze({
+			at: wall,
+			jobs: Object.freeze(jobs),
+			nextAt: times.length === 0 ? null : Math.min(...times),
+		});
 	}
 	#recover(scope: WorkScope, wall: number, accountId: string | null): number {
 		const sql = this.#database.sql(scope);
@@ -314,6 +360,25 @@ export class JobQueue {
 			)
 				throw new WorkError("lease");
 			this.#event(scope, { ...value, state, nextAt, leaseUntil: null });
+		});
+	}
+	/**
+	 * Puts an interrupted job back as it was before the claim, so the attempt doesn't count. fail()
+	 * would end its last attempt as FAILED although nothing went wrong.
+	 */
+	release(scope: WorkScope, lease: JobLease): void {
+		this.#mutate(scope, () => {
+			const { sql, value, wall } = this.#consume(scope, lease);
+			const attempts = value.attempts - 1;
+			const nextAt = Math.min(value.nextAt, wall);
+			if (
+				sql.run(
+					"UPDATE main.jobs SET state='PENDING',attempts=?,next_at=?,token=NULL,lease_until=NULL WHERE id=? AND state='RUNNING' AND token=?",
+					[attempts, nextAt, value.id, value.token],
+				).changes !== 1
+			)
+				throw new WorkError("lease");
+			this.#event(scope, { ...value, state: "PENDING", attempts, nextAt, leaseUntil: null });
 		});
 	}
 	renew(scope: WorkScope, lease: JobLease): JobLease {

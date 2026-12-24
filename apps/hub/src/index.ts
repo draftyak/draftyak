@@ -113,6 +113,8 @@ export {
 } from "./identity/pin.ts";
 export { WorkDatabase, type WorkScope } from "./jobs/database.ts";
 export {
+	type DueJobs,
+	JOB_KINDS,
 	JOB_LEASE_MS,
 	JOB_MAX_ATTEMPTS,
 	JOB_MAX_HANDLES,
@@ -125,8 +127,23 @@ export {
 	type JobKind,
 	type JobLease,
 	JobQueue,
+	type JobSkip,
 	type JobState,
 } from "./jobs/queue.ts";
+export {
+	JOB_RECOVERY_MS,
+	JOB_RENEW_MS,
+	JOB_RUNNER_ACCOUNTS,
+	type JobAnswer,
+	type JobHandlers,
+	type JobReference,
+	JobRunner,
+	type JobRunnerError,
+	type JobRunnerOptions,
+	type JobRunnerStatus,
+	type LeasedJobHandler,
+	type SelfClaimingJobHandler,
+} from "./jobs/runner.ts";
 export { WorkError } from "./jobs/values.ts";
 export {
 	type Clock,
