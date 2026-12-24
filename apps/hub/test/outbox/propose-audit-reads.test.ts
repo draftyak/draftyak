@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { newId } from "../../src/kernel/ids.ts";
-import { ProposalError } from "../../src/outbox/propose.ts";
+import { expireNativeOutboxPending, ProposalError } from "../../src/outbox/propose.ts";
 import { openEncrypted } from "../../src/store/open.ts";
 import type { SqlTransaction } from "../../src/store/store.ts";
 import { appendForgedRow, watchChainReads } from "../audit/segment-fixture.ts";
@@ -121,6 +121,17 @@ it("reads each audit row that a re-proposal appends only once", async () => {
 		...p.input,
 		snapshot: { ...p.input.snapshot, outbox: newId(f.time.wall) },
 	});
+	expect(reads.length).toBeGreaterThan(rows.length);
+	expect(reads).toEqual(auditRows(f).slice(0, reads.length));
+});
+
+it("reads each audit row that the end of a proposal appends only once", async () => {
+	const f = await setup(),
+		p = f.proposal(),
+		rows = auditRows(f),
+		reads = watchChainReads();
+	f.time.wall = p.record.expiresAt;
+	expect(expireNativeOutboxPending(f.target, p.id)).toBe(true);
 	expect(reads.length).toBeGreaterThan(rows.length);
 	expect(reads).toEqual(auditRows(f).slice(0, reads.length));
 });

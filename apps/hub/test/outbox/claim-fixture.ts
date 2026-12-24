@@ -6,11 +6,12 @@ import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { Fixture } from "../identity/challenges-fixture.ts";
 
 requireLoopbackNetworkGuard();
-const { envelope, proposal } = await import("../identity/challenges-fixture.ts");
+const { envelope, issue, native, proposal } = await import("../identity/challenges-fixture.ts");
 const { claimApprovedSend, readSendClaim, SendApprovalVerifier } = await import(
 	"../../src/outbox/verifier.ts"
 );
 const { ChallengeService } = await import("../../src/identity/challenges.ts");
+const { newId } = await import("../../src/kernel/ids.ts");
 const { openEncrypted } = await import("../../src/store/open.ts");
 const { nativeBinding } = await import("../store/helpers.ts");
 const { renderLocalWallTime } = await import("@draftyak/protocol/schedule");
@@ -142,6 +143,56 @@ export async function approve(...args: Parameters<typeof approveEarly>): Promise
 	setWall(args[0], item.notBefore);
 	return item;
 }
+/** Gives one approval with the device's PIN. */
+export async function approveOnce(f: Fixture, id: string): Promise<void> {
+	const challenge = issue(f, id);
+	await f.challenges.accept(f.device.peer, challenge.kind, envelope(f, challenge));
+}
+/** Proposes many sends of one account in one write. They differ only in their draft. */
+export function manySends(
+	f: Fixture,
+	count: number,
+	options: Parameters<Propose>[1] = {},
+): { accountId: string; ids: string[] } {
+	const { providers } = f,
+		first = f.candidate(options);
+	if (!providers) throw new Error("DYTEST providers missing");
+	const target = f.replaceTarget({
+			facts: (tx, _binding, current) => providers.facts(tx, first.binding, current),
+			flags: providers.flags,
+		}),
+		drafts = f.native.store.write((tx) =>
+			Array.from({ length: count }, () => {
+				const binding = { ...first.binding, draftId: newId(f.time.wall) };
+				return {
+					binding,
+					draft: f.revisions.createInTransaction(tx, {
+						...binding,
+						content: first.current.revision.content,
+						flags: [],
+						author: { kind: "owner", id: native.owner(f.native) },
+					}),
+				};
+			}),
+		);
+	return {
+		accountId: first.binding.accountId,
+		ids: target.write((_tx, scope) =>
+			drafts.map(
+				({ binding, draft }) =>
+					target.proposeInTransaction(scope, f.device.peer, {
+						...first.input,
+						binding,
+						snapshot: {
+							...first.input.snapshot,
+							outbox: newId(f.time.wall),
+							source: { draft: binding.draftId, rev: draft.revision.rev, authors: draft.authors },
+						},
+					}).id,
+			),
+		),
+	};
+}
 export function version(f: Fixture, id: string): number {
 	return Number(itemRow(f, id).audit_seq);
 }
@@ -156,6 +207,38 @@ export function approvalRows(f: Fixture, id: string): readonly Row[] {
 	return f.native.store.read((db) =>
 		db.all<Row>("SELECT * FROM main.approvals WHERE outbox_id=? ORDER BY id", [id]),
 	);
+}
+export const heads = (f: Fixture): { readonly audit: number; readonly events: number } =>
+	f.native.store.read((db) => ({
+		audit: db.get<{ n: number }>("SELECT audit_seq AS n FROM main.audit_meta")?.n ?? 0,
+		events: db.get<{ n: number }>("SELECT last_seq AS n FROM main.event_meta")?.n ?? 0,
+	}));
+/** One item with everything that belongs to it, and what the log and the events gained. */
+export function look(
+	f: Fixture,
+	tx: SqlTransaction,
+	item: Pick<ApprovedItem, "id" | "binding">,
+	from: ReturnType<typeof heads>,
+): Record<string, unknown> {
+	const { draft, lockId } = f.revisions.currentInTransaction(tx, item.binding);
+	return {
+		item: f.target.get(tx, item.id),
+		draft: { state: draft.state, lockId },
+		lock: tx.get<{ status: string }>(
+			"SELECT json_extract(payload,'$.status') AS status FROM main.native_draft_locks WHERE outbox_id=?",
+			[item.id],
+		)?.status,
+		approvals: tx.all(
+			"SELECT consumed_at,voided_at,void_reason FROM main.approvals WHERE outbox_id=? ORDER BY id",
+			[item.id],
+		),
+		audit: tx.all("SELECT action,at,actor_kind FROM main.audit_events WHERE seq>? ORDER BY seq", [
+			from.audit,
+		]),
+		events: tx.all("SELECT account_id,kind,ids FROM main.events WHERE seq>? ORDER BY seq", [
+			from.events,
+		]),
+	};
 }
 /** Every table of the hub, so that a refusal has to leave all of them as they were. */
 export function everything(f: Fixture): Record<string, unknown> {
