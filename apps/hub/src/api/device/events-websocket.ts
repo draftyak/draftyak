@@ -233,16 +233,17 @@ export function createNativeEventWebSocket(session: HubSession): NativeEventWebS
 		!connection.socket.destroyed &&
 		!connection.socket.readableEnded &&
 		!connection.socket.writableEnded;
-	const withinOutputBudget = (connection: Connection, length: number): boolean => {
-		if (!active(connection)) return false;
+	const hasRoom = (connection: Connection, length: number): boolean => {
 		const queued = Math.max(connection.webSocket.bufferedAmount, connection.socket.writableLength);
 		if (!Number.isSafeInteger(queued) || queued < 0) throw unavailable();
 		// Retain room for the library's frame envelope and an empty-reason close control frame.
-		if (queued + length + OUTPUT_HEADROOM > OUTPUT_BYTES) {
-			stop(connection, 1013);
-			return false;
-		}
-		return true;
+		return queued + length + OUTPUT_HEADROOM <= OUTPUT_BYTES;
+	};
+	const withinOutputBudget = (connection: Connection, length: number): boolean => {
+		if (!active(connection)) return false;
+		if (hasRoom(connection, length)) return true;
+		stop(connection, 1013);
+		return false;
 	};
 	const send = (connection: Connection, bytes: Buffer): boolean => {
 		if (!withinOutputBudget(connection, bytes.byteLength)) return false;
@@ -253,6 +254,7 @@ export function createNativeEventWebSocket(session: HubSession): NativeEventWebS
 	};
 	const deliver = (connection: Connection, page: NativeEventPage, initial: boolean): void => {
 		let ready = false;
+		let progressed = false;
 		for (let index = 0; index < page.frames.length; index++) {
 			const value = page.frames[index];
 			if (value === undefined) throw unavailable();
@@ -267,7 +269,13 @@ export function createNativeEventWebSocket(session: HubSession): NativeEventWebS
 				ready = true;
 				if (!initial) continue;
 			} else if (!ready) throw unavailable();
+			// What doesn't fit waits for the next poll. A client that took nothing by then is too slow.
+			if (progressed && !hasRoom(connection, frame.bytes.byteLength)) return;
 			if (!send(connection, frame.bytes)) return;
+			if (value.type === "event") {
+				connection.cursor = value.cursor;
+				progressed = true;
+			}
 		}
 		if (!ready || typeof page.nextCursor !== "string") throw unavailable();
 		connection.cursor = page.nextCursor;
