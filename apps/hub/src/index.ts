@@ -87,6 +87,7 @@ export {
 	type GmailCredentialDeadline,
 	type GmailCredentialOptions,
 	GmailCredentials,
+	type GmailRevocation,
 	type GoogleDesktopClient,
 } from "./channels/gmail/connection/google-credentials.ts";
 export {

@@ -55,6 +55,8 @@ export interface GmailCredentialOptions {
 	readonly deletionDelayMs?: number;
 	readonly timeoutMs?: number;
 }
+/** "unavailable": no token left here can end the grant or confirm its end. "failed": ask again. */
+export type GmailRevocation = "revoked" | "unavailable" | "failed";
 export interface GmailCredentialDeadline {
 	readonly invalidAt: number;
 	readonly deleteAt: number;
@@ -110,6 +112,7 @@ const isRefusal = ({ status, body }: ExchangeAnswer): boolean =>
 
 /** Fixed native token exchange: DNS pinning, TLS, cancellation, bounded body and no redirects. */
 async function exchange(
+	path: "/token" | "/revoke",
 	form: Buffer,
 	policy: EgressPolicy,
 	signal: AbortSignal,
@@ -134,7 +137,7 @@ async function exchange(
 		const req = request({
 			...connection.options,
 			method: "POST",
-			path: "/token",
+			path,
 			headers: {
 				...connection.options.headers,
 				"content-type": "application/x-www-form-urlencoded",
@@ -283,6 +286,48 @@ export class GmailCredentials {
 			deleteAt: integer(row.delete_at as number),
 		});
 	}
+	/**
+	 * Ends the whole grant at Google, for an account whose disconnect is already on record. Google
+	 * answers a repeated request the same way, so after a lost reply the caller simply asks again.
+	 */
+	async revoke(accountId: string, signal: AbortSignal): Promise<GmailRevocation> {
+		try {
+			const row = this.#options.store.read((db) =>
+				db.get<Binding>("SELECT * FROM main.gmail_credentials WHERE account_id=?", [id(accountId)]),
+			);
+			if (!row) return "unavailable";
+			// Google already refused this grant.
+			if (row.invalid_at !== null) return "revoked";
+			const stop = AbortSignal.any([signal, AbortSignal.timeout(this.#timeout)]);
+			return await this.#options.vault.withRevocableCredential(
+				row.credential_ref,
+				{ ownerKind: "account", ownerId: accountId, kind: "gmail-oauth" },
+				{ signal: stop },
+				async (held, state, closing): Promise<GmailRevocation> => {
+					if (held === null) return "unavailable";
+					const value = held as CredentialValue;
+					if (value.kind !== "gmail-oauth") throw unavailable();
+					const body = Buffer.from(
+						new URLSearchParams({ token: text(value.refreshToken) }).toString(),
+					);
+					try {
+						const signals = AbortSignal.any([closing, stop]),
+							response = await exchange("/revoke", body, this.#policy, signals);
+						if (response.status === 200) return "revoked";
+						if (response.status !== 400 || member(response.body, "error") !== "invalid_token")
+							return "failed";
+						// A refresh that was cut off may have replaced this token, so Google not knowing
+						// it says nothing about the grant.
+						return state === "active" ? "revoked" : "unavailable";
+					} finally {
+						body.fill(0);
+					}
+				},
+			);
+		} catch {
+			return "failed";
+		}
+	}
 	/** Records Google's refusal, if the sign-in that it refused is still the stored one. */
 	#end(context: CredentialUse, row: Binding): void {
 		const { database, vault } = this.#options;
@@ -346,7 +391,7 @@ export class GmailCredentials {
 				}).toString(),
 			);
 			const signal = AbortSignal.any([context.signal, AbortSignal.timeout(this.#timeout)]);
-			const answer = await exchange(form, this.#policy, signal);
+			const answer = await exchange("/token", form, this.#policy, signal);
 			signal.throwIfAborted();
 			waitMs = parseGmailRetryAfter(answer.retryAfter, this.#now) ?? 0;
 			if (!isRefusal(answer)) return this.#tokens(answer, value.refreshToken);
