@@ -58,16 +58,20 @@ export const PLUGIN_REGISTRY_MIGRATIONS: string = fileURLToPath(
 	),
 );
 export type PluginRecordState = "staged" | "disabled" | "quarantined";
-/** Inert installed data only. No record is a reviewed or runnable generation. */
-export interface PluginRecord {
+/** What is selected, even if the running app release has no such version or a restore came since. */
+export interface PluginSelection {
 	readonly id: string;
 	readonly versionId: string;
 	readonly pluginId: BundledPluginId;
 	readonly version: string;
 	readonly ownerUserId: string;
+	/** The one it was decided in. A restore begins a new one, in which nothing earlier is approved. */
 	readonly epoch: number;
 	readonly generation: number;
 	readonly state: PluginRecordState;
+}
+/** Inert installed data only. No record is a reviewed or runnable generation. */
+export interface PluginRecord extends PluginSelection {
 	readonly installed: InstalledPlugin;
 }
 export interface PluginRegistryOptions {
@@ -104,10 +108,13 @@ export interface PluginRegistry {
 	findCandidate(id: BundledPluginId, version: string): PluginCandidateRecord | undefined;
 	/** Selects a reserved candidate at the next generation. That alone never lets it run. */
 	selectCandidate(scope: WorkScope, candidate: PluginCandidateSelection): PluginRecord;
+	/** Refuses a selection from before a restore, and one of a version this app release hasn't got. */
 	get(id: BundledPluginId): PluginRecord | undefined;
 	getInTransaction(scope: WorkScope, id: BundledPluginId): PluginRecord | undefined;
-	disable(scope: WorkScope, id: BundledPluginId, expectedGeneration: number): PluginRecord;
-	quarantine(scope: WorkScope, id: BundledPluginId, expectedGeneration: number): PluginRecord;
+	/** Such a selection too: it can be switched off, or replaced by a version of this release. */
+	selection(id: BundledPluginId): PluginSelection | undefined;
+	disable(scope: WorkScope, id: BundledPluginId, expectedGeneration: number): PluginSelection;
+	quarantine(scope: WorkScope, id: BundledPluginId, expectedGeneration: number): PluginSelection;
 	/** Supported admin authority is unavailable until its owning verifier is merged. */
 	install(): never;
 	upgrade(): never;
@@ -271,7 +278,14 @@ const CANDIDATE_ROW = `SELECT ${text("id", 26)} AS id,
  CASE WHEN from_state IS NULL THEN NULL ELSE ${text("from_state", 16)} END AS from_state
  FROM main.plugin_candidates`;
 
-function sameSelection(left: PluginRecord | undefined, right: PluginRecord | undefined): boolean {
+/** Whether an epoch is this one or one that a restore has ended. */
+function endedOrCurrent(epoch: unknown, owner: Owner): epoch is number {
+	return typeof epoch === "number" && epoch <= owner.epoch;
+}
+function sameSelection(
+	left: PluginSelection | undefined,
+	right: PluginSelection | undefined,
+): boolean {
 	if (!left || !right) return left === right;
 	return (
 		left.id === right.id &&
@@ -320,37 +334,53 @@ class Records {
 		if (!current.bootstrapDone || current.ownerUserId === null) refuse("unavailable");
 		return { id: ulid(current.ownerUserId), epoch: integer(current.epoch) };
 	}
-	#record(sql: SqlReader, id: BundledPluginId, owner: Owner): PluginRecord | undefined {
+	#selected(
+		sql: SqlReader,
+		id: BundledPluginId,
+		owner: Owner,
+	): { readonly selection: PluginSelection; readonly descriptor: unknown } | undefined {
 		const row = sql.get<Row>(`${ROW} WHERE g.plugin_id=?`, [id]);
 		if (!row) return undefined;
-		const pin =
-			typeof row.version === "string" ? this.#pins.get(pinKey(id, row.version)) : undefined;
 		if (
-			!pin ||
+			typeof row.version !== "string" ||
 			row.plugin_id !== id ||
 			row.version_plugin_id !== id ||
 			row.owner_user_id !== owner.id ||
-			row.epoch !== owner.epoch ||
+			!endedOrCurrent(row.epoch, owner) ||
 			!["staged", "disabled", "quarantined"].includes(String(row.state))
 		)
 			refuse("data");
-		return Object.freeze({
+		const selection: PluginSelection = Object.freeze({
 			id: ulid(row.id),
 			versionId: ulid(row.version_id),
 			pluginId: id,
-			version: pin.version,
+			version: row.version,
 			ownerUserId: owner.id,
-			epoch: owner.epoch,
+			epoch: row.epoch,
 			generation: integer(row.generation, 1),
 			state: row.state as PluginRecordState,
-			installed: decode(row.descriptor, id, pin, this.#root),
+		});
+		return { selection, descriptor: row.descriptor };
+	}
+	#selection(sql: SqlReader, id: BundledPluginId, owner: Owner): PluginSelection | undefined {
+		return this.#selected(sql, id, owner)?.selection;
+	}
+	#record(sql: SqlReader, id: BundledPluginId, owner: Owner): PluginRecord | undefined {
+		const found = this.#selected(sql, id, owner);
+		if (!found) return undefined;
+		const { selection, descriptor } = found,
+			pin = this.#pins.get(pinKey(id, selection.version));
+		if (!pin || selection.epoch !== owner.epoch) refuse("data");
+		return Object.freeze({
+			...selection,
+			installed: decode(descriptor, id, pin, this.#root),
 		});
 	}
 	#identity(
 		sql: SqlTransaction,
 		id: BundledPluginId,
 		owner: Owner,
-		selected: PluginRecord | undefined,
+		selected: PluginSelection | undefined,
 		at: number,
 	): string {
 		const previous = sql.get<IdentityRow>(`${IDENTITY_ROW} WHERE plugin_id=?`, [id]);
@@ -359,7 +389,7 @@ class Records {
 			if (
 				previous.plugin_id !== id ||
 				previous.owner_user_id !== owner.id ||
-				previous.epoch !== owner.epoch ||
+				!endedOrCurrent(previous.epoch, owner) ||
 				(selected && selected.id !== registryId)
 			)
 				refuse("data");
@@ -404,8 +434,9 @@ class Records {
 		const identity = sql.get<IdentityRow>(`${IDENTITY_ROW} WHERE id=?`, [registryId]);
 		if (!identity) return undefined;
 		const id = pluginId(identity.plugin_id);
-		if (identity.owner_user_id !== owner.id || identity.epoch !== owner.epoch) refuse("data");
-		const selected = this.#record(sql, id, owner);
+		if (identity.owner_user_id !== owner.id || !endedOrCurrent(identity.epoch, owner))
+			refuse("data");
+		const selected = this.#selection(sql, id, owner);
 		if (selected && selected.id !== registryId) refuse("data");
 		const expectedGeneration = selected?.generation ?? 0;
 		const row = sql.get<CandidateRow>(
@@ -473,6 +504,16 @@ class Records {
 	getInTransaction(scope: WorkScope, raw: BundledPluginId): PluginRecord | undefined {
 		return this.#scope(scope, (sql, owner) => this.#record(sql, pluginId(raw), owner));
 	}
+	selection(raw: BundledPluginId): PluginSelection | undefined {
+		try {
+			const id = pluginId(raw);
+			return storeRead.call(this.#options.store, (sql: SqlReader) =>
+				this.#selection(sql, id, this.#owner(sql)),
+			) as PluginSelection | undefined;
+		} catch (error) {
+			throw error instanceof PluginRegistryError ? error : new PluginRegistryError("data");
+		}
+	}
 	getCandidate(registryId: string, versionId: string): PluginCandidateRecord | undefined {
 		try {
 			return storeRead.call(this.#options.store, (sql: SqlReader) =>
@@ -524,8 +565,8 @@ class Records {
 							[registryId, plugin, versionId, owner.id, owner.epoch, generation],
 						)
 					: sql.run(
-							"UPDATE main.plugin_generations SET version_id=?,generation=?,state='staged' WHERE plugin_id=? AND generation=?",
-							[versionId, generation, plugin, expectedGeneration],
+							"UPDATE main.plugin_generations SET version_id=?,epoch=?,generation=?,state='staged' WHERE plugin_id=? AND generation=?",
+							[versionId, owner.epoch, generation, plugin, expectedGeneration],
 						);
 			if (changes !== 1) refuse("conflict");
 			const selected = this.#record(sql, plugin, owner);
@@ -545,7 +586,7 @@ class Records {
 		scope: WorkScope,
 		sql: SqlTransaction,
 		owner: Owner,
-		record: PluginRecord,
+		record: PluginSelection,
 		action: string,
 	): void {
 		const at = integer((this.#options.clock ?? systemClock).wallMs(), 0, 0xffffffffffff);
@@ -612,14 +653,14 @@ class Records {
 			const lock = this.#pins.get(pinKey(id, version));
 			if (!lock) refuse("input");
 			if (this.#active.has(id)) refuse("conflict");
-			const preflight = (): { owner: Owner; selected: PluginRecord | undefined } =>
+			const preflight = (): { owner: Owner; selected: PluginSelection | undefined } =>
 				workWrite.call(this.#options.database, (scope: WorkScope) =>
 					this.#scope(scope, (sql, owner) => {
-						const selected = this.#record(sql, selectedId, owner);
+						const selected = this.#selection(sql, selectedId, owner);
 						if ((selected?.generation ?? 0) !== expected) refuse("conflict");
 						return { owner, selected };
 					}),
-				) as { owner: Owner; selected: PluginRecord | undefined };
+				) as { owner: Owner; selected: PluginSelection | undefined };
 			const before = preflight();
 			this.#active.add(id);
 			reserved = true;
@@ -641,7 +682,7 @@ class Records {
 			if (this.#closed) refuse("unavailable");
 			return workWrite.call(this.#options.database, (scope: WorkScope) =>
 				this.#scope(scope, (sql, owner) => {
-					const selected = this.#record(sql, selectedId, owner);
+					const selected = this.#selection(sql, selectedId, owner);
 					if (
 						owner.id !== before.owner.id ||
 						owner.epoch !== before.owner.epoch ||
@@ -716,7 +757,7 @@ class Records {
 			const preflight = (): Owner =>
 				workWrite.call(this.#options.database, (scope: WorkScope) =>
 					this.#scope(scope, (sql, current) => {
-						const previous = this.#record(sql, id as BundledPluginId, current);
+						const previous = this.#selection(sql, id as BundledPluginId, current);
 						if (
 							(previous?.generation ?? 0) !== expected ||
 							sql.get(
@@ -747,7 +788,7 @@ class Records {
 			const record = workWrite.call(this.#options.database, (scope: WorkScope) =>
 				this.#scope(scope, (sql, current) => {
 					if (current.id !== owner.id || current.epoch !== owner.epoch) refuse("conflict");
-					const previous = this.#record(sql, selected, current);
+					const previous = this.#selection(sql, selected, current);
 					if ((previous?.generation ?? 0) !== expected) refuse("conflict");
 					const at = integer((this.#options.clock ?? systemClock).wallMs(), 0, 0xffffffffffff);
 					const versionId = this.#newVersion(sql, selected, version, descriptor, at),
@@ -755,8 +796,8 @@ class Records {
 					if (previous) {
 						if (
 							sql.run(
-								"UPDATE main.plugin_generations SET version_id=?,generation=?,state='staged' WHERE plugin_id=? AND generation=?",
-								[versionId, expected + 1, selected, expected],
+								"UPDATE main.plugin_generations SET version_id=?,epoch=?,generation=?,state='staged' WHERE plugin_id=? AND generation=?",
+								[versionId, current.epoch, expected + 1, selected, expected],
 							).changes !== 1
 						)
 							refuse("conflict");
@@ -783,31 +824,31 @@ class Records {
 		raw: BundledPluginId,
 		expected: number,
 		state: "disabled" | "quarantined",
-	): PluginRecord {
+	): PluginSelection {
 		return this.#scope(scope, (sql, owner) => {
 			const id = pluginId(raw),
-				previous = this.#record(sql, id, owner);
+				previous = this.#selection(sql, id, owner);
 			if (!previous || previous.generation !== integer(expected, 1, Number.MAX_SAFE_INTEGER - 1))
 				refuse("conflict");
 			if (previous.state === state) return previous;
 			if (previous.state === "quarantined") refuse("conflict");
 			if (
 				sql.run(
-					"UPDATE main.plugin_generations SET state=?,generation=generation+1 WHERE plugin_id=? AND generation=?",
-					[state, id, expected],
+					"UPDATE main.plugin_generations SET state=?,epoch=?,generation=generation+1 WHERE plugin_id=? AND generation=?",
+					[state, owner.epoch, id, expected],
 				).changes !== 1
 			)
 				refuse("conflict");
-			const updated = this.#record(sql, id, owner);
+			const updated = this.#selection(sql, id, owner);
 			if (!updated) refuse("data");
 			this.#notice(scope, sql, owner, updated, `plugin.${state}`);
 			return updated;
 		});
 	}
-	disable(scope: WorkScope, id: BundledPluginId, expected: number): PluginRecord {
+	disable(scope: WorkScope, id: BundledPluginId, expected: number): PluginSelection {
 		return this.#tighten(scope, id, expected, "disabled");
 	}
-	quarantine(scope: WorkScope, id: BundledPluginId, expected: number): PluginRecord {
+	quarantine(scope: WorkScope, id: BundledPluginId, expected: number): PluginSelection {
 		return this.#tighten(scope, id, expected, "quarantined");
 	}
 	install(): never {
@@ -879,6 +920,7 @@ async function createPluginRegistry(
 			selectCandidate: records.selectCandidate.bind(records),
 			get: records.get.bind(records),
 			getInTransaction: records.getInTransaction.bind(records),
+			selection: records.selection.bind(records),
 			disable: records.disable.bind(records),
 			quarantine: records.quarantine.bind(records),
 			install: records.install.bind(records),

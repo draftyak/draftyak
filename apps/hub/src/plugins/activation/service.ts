@@ -24,6 +24,7 @@ import {
 	type PluginRecord,
 	type PluginRegistry,
 	PluginRegistryError,
+	type PluginSelection,
 } from "../registry/index.ts";
 import { encode } from "../registry/values.ts";
 import { deepFreeze } from "../supervisor/generation.ts";
@@ -106,8 +107,8 @@ export interface PluginActivations {
 	write<T>(work: (scope: WorkScope, sql: SqlTransaction) => T): T;
 	/** Spends the approval and switches the reviewed version on, or does neither. */
 	apply(scope: WorkScope, context: AdminAcceptContext): void;
-	disable(scope: WorkScope, id: BundledPluginId, expectedGeneration: number): PluginRecord;
-	quarantine(scope: WorkScope, id: BundledPluginId, expectedGeneration: number): PluginRecord;
+	disable(scope: WorkScope, id: BundledPluginId, expectedGeneration: number): PluginSelection;
+	quarantine(scope: WorkScope, id: BundledPluginId, expectedGeneration: number): PluginSelection;
 	/** Lets the plugin's approved generation run. A process starts with its first call. */
 	start(id: BundledPluginId): Promise<PluginActivation>;
 }
@@ -208,7 +209,7 @@ class Activations implements PluginActivations {
 			const { registry, release } = this.#options;
 			const found = registry.findCandidate(id, version);
 			if (found) return found;
-			const generation = registry.get(id)?.generation ?? 0;
+			const generation = registry.selection(id)?.generation ?? 0;
 			const archive = await release.archive(id, version);
 			return registry.reserveBundledCandidate(id, version, archive, generation);
 		});
@@ -368,14 +369,14 @@ class Activations implements PluginActivations {
 		});
 	}
 
-	disable(scope: WorkScope, id: BundledPluginId, expectedGeneration: number): PluginRecord {
+	disable(scope: WorkScope, id: BundledPluginId, expectedGeneration: number): PluginSelection {
 		return this.#change(scope, (_sql, changes) => {
 			const plugin = this.#plugin(id);
 			changes.set(plugin, "disable");
 			return this.#options.registry.disable(scope, plugin.id, expectedGeneration);
 		});
 	}
-	quarantine(scope: WorkScope, id: BundledPluginId, expectedGeneration: number): PluginRecord {
+	quarantine(scope: WorkScope, id: BundledPluginId, expectedGeneration: number): PluginSelection {
 		return this.#change(scope, (_sql, changes) => {
 			const plugin = this.#plugin(id);
 			changes.set(plugin, "quarantine");

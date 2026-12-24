@@ -201,6 +201,68 @@ describe("switching a reviewed plugin on", { concurrent: false }, () => {
 	});
 });
 
+describe("a plugin that this hub can't run any more", { concurrent: false }, () => {
+	it("can be switched off after a restore, and on again with a new approval", async () => {
+		const world = await open();
+		await world.switchOn(gmail);
+		const instance = world.active(gmail);
+		await world.restore();
+		expect(await settled(world.service.start(gmail.id))).toEqual({ code: "inactive" });
+		world.switchOff("disable", gmail, 1);
+		expect(world.told).toEqual([
+			{
+				pluginId: gmail.id,
+				pluginInstanceId: instance?.pluginInstanceId,
+				state: "disabled",
+			},
+		]);
+		const { subject } = await world.switchOn(gmail);
+		expect(subject).toMatchObject({
+			epoch: 1,
+			intent: "re-enable",
+			from: { registryGeneration: 2, state: "disabled" },
+			to: { registryGeneration: 3 },
+		});
+		expect(world.active(gmail)).toEqual({ ...instance, generation: 3 });
+		expect((await world.service.start(gmail.id)).generation).toBe("3");
+	});
+
+	it("can be approved again right after a restore, and isn't on before that", async () => {
+		const world = await open();
+		await world.switchOn(gmail);
+		const instance = world.active(gmail);
+		await world.restore();
+		const review = await world.review(gmail);
+		expect(review.subject).toMatchObject({ epoch: 1, intent: "install" });
+		expect(world.active(gmail)).toBeUndefined();
+		await world.service.prepare(world.owner.peer, review.id);
+		world.apply(world.approval(review));
+		expect(world.active(gmail)).toEqual({ ...instance, generation: 2 });
+	});
+
+	it.each(["switched off", "replaced"] as const)(
+		"can be %s when an app update left its version out",
+		async (how) => {
+			const world = await open([gmail]);
+			await world.switchOn(gmail);
+			const instance = world.active(gmail);
+			await world.restart([newer]);
+			expect(await settled(world.service.start(gmail.id))).toEqual({ code: "unavailable" });
+			if (how === "switched off") {
+				world.switchOff("disable", gmail, 1);
+				expect(world.active(gmail)).toBeUndefined();
+				expect(world.told).toMatchObject([{ pluginId: gmail.id, state: "disabled" }]);
+				return;
+			}
+			const { subject } = await world.switchOn(newer, "plugin.upgrade");
+			expect(subject.from).toMatchObject({ version: "1.0.0", registryGeneration: 1 });
+			expect(world.active(newer)).toEqual({ ...instance, generation: 2 });
+			const activation = await world.service.start(newer.id);
+			expect(await ask(activation, newer, { value: 7 })).toEqual({ echo: 7 });
+		},
+	);
+});
+
 describe("asking to switch a plugin on", { concurrent: false }, () => {
 	it("refuses everything but the contract's request for a staged version", async () => {
 		const world = await open();
