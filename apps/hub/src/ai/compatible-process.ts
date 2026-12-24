@@ -1,17 +1,12 @@
 import { Buffer } from "node:buffer";
 import { ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { DraftOutcome, DraftRequest } from "@draftyak/protocol/ai-provider-v1";
-import {
-	HOST_DRAFT_IDLE_TIMEOUT_MS,
-	HOST_DRAFT_TOTAL_TIMEOUT_MS,
-	HOST_MAX_FRAME_BYTES,
-	HostFetchParams,
-} from "@draftyak/protocol/host-channel";
+import { HOST_MAX_FRAME_BYTES } from "@draftyak/protocol/host-channel";
 import { PluginManifestV1 } from "@draftyak/protocol/manifest";
 import { HostError } from "@draftyak/sdk/host";
-import { type CredentialBinding, CredentialVault } from "../credentials/vault.ts";
+import type { CredentialVault } from "../credentials/vault.ts";
 import { captureDraftData } from "../drafts/revisions.ts";
-import { WorkDatabase, type WorkScope } from "../jobs/database.ts";
+import type { WorkDatabase, WorkScope } from "../jobs/database.ts";
 import { fields } from "../jobs/values.ts";
 import {
 	type AiProviderSettings,
@@ -38,6 +33,7 @@ import {
 	DraftProviderError,
 	readDraftResult,
 } from "./provider.ts";
+import { draftCandidate, draftTimeIsUp, RequestCredential } from "./provider-request.ts";
 
 export interface CompatibleDraftSettings {
 	readonly model: string;
@@ -53,11 +49,6 @@ export interface CompatibleDraftProcessOptions {
 	readonly manifest: PluginManifestV1;
 	/** The instance's stored key. Without one, only a server on this computer is asked. */
 	readonly key?: { readonly vault: CredentialVault; readonly reference: string };
-}
-interface Key {
-	readonly vault: CredentialVault;
-	readonly reference: string;
-	readonly binding: CredentialBinding;
 }
 interface Call {
 	readonly id: number;
@@ -77,11 +68,7 @@ interface Call {
 	/** The hub ended the call, or the child broke it off. */
 	stopped: boolean;
 }
-/** The child's own timers can end a call this much before the hub's do. */
-const TIMER_SKEW_MS = 1_000;
-const sqlFor = WorkDatabase.prototype.sql;
 const killChild = ChildProcess.prototype.kill;
-const describeCredential = CredentialVault.prototype.describeInTransaction;
 
 /**
  * The compatible plugin in a child process of its own. The caller has launched the child with the
@@ -94,7 +81,7 @@ export class NativeCompatibleDraftProcess implements DraftProvider {
 	readonly #child: ChildProcessWithoutNullStreams;
 	readonly #database: WorkDatabase;
 	readonly #broker: ProviderHttpBroker;
-	readonly #key: Key | undefined;
+	readonly #key: RequestCredential | undefined;
 	readonly #settings: CompatibleDraftSettings;
 	readonly #manifest: PluginManifestV1;
 	readonly #closed: Promise<void>;
@@ -103,7 +90,6 @@ export class NativeCompatibleDraftProcess implements DraftProvider {
 	readonly #hostControllers = new Map<string, AbortController>();
 	#writes: Promise<void> = Promise.resolve();
 	#call: Call | undefined;
-	#keyGeneration: number | undefined;
 	#sequence = 0;
 	#bootstrapped = false;
 	#closing = false;
@@ -159,19 +145,13 @@ export class NativeCompatibleDraftProcess implements DraftProvider {
 		)
 			throw new DraftProviderError();
 		this.#manifest = declared;
-		if (key) {
-			if (!key.vault || typeof key.reference !== "string" || key.reference.length > 256)
-				throw new DraftProviderError();
-			this.#key = Object.freeze({
-				vault: key.vault,
-				reference: key.reference,
-				binding: Object.freeze({
-					ownerKind: "provider",
-					ownerId: this.target.instanceId,
-					kind: "provider-key",
-				}),
-			});
-		}
+		if (key)
+			this.#key = new RequestCredential(
+				key.vault,
+				key.reference,
+				this.target.instanceId,
+				"provider-key",
+			);
 		this.#broker = createProviderHttpBroker({
 			registry: createBuiltinAiProfileRegistry(),
 			...(this.#key === undefined ? {} : { vault: this.#key.vault }),
@@ -208,20 +188,7 @@ export class NativeCompatibleDraftProcess implements DraftProvider {
 	/** The process still runs and the key is the one the last request went out with. */
 	revalidate(scope: WorkScope): void {
 		if (this.#over()) throw new DraftProviderError();
-		if (!this.#key) return;
-		let generation: number;
-		try {
-			({ generation } = describeCredential.call(
-				this.#key.vault,
-				sqlFor.call(this.#database, scope),
-				this.#key.reference,
-				this.#key.binding,
-			));
-		} catch {
-			throw new DraftProviderError("KEY_REFUSED");
-		}
-		this.#keyGeneration ??= generation;
-		if (this.#keyGeneration !== generation) throw new DraftProviderError("KEY_REFUSED");
+		this.#key?.assertCurrent(this.#database, scope);
 	}
 	#retain<T>(work: Promise<T>): Promise<T> {
 		this.#work.add(work);
@@ -310,18 +277,7 @@ export class NativeCompatibleDraftProcess implements DraftProvider {
 				const call = this.#call;
 				if (!call || request.method !== "host/fetch" || call.fetched) throw new HostError("DENIED");
 				call.fetched = true;
-				const params = HostFetchParams.parse(request.params);
-				if (
-					params.method !== "POST" ||
-					params.url !== this.target.endpoint ||
-					params.stream !== true ||
-					params.saveAs !== undefined ||
-					params.sendTicket !== undefined ||
-					params.lookupPermit !== undefined ||
-					!params.body ||
-					!("base64" in params.body)
-				)
-					throw new HostError("DENIED");
+				const candidate = draftCandidate(request.params, this.target.endpoint);
 				const { destination } = await this.#current(call);
 				const signal = AbortSignal.any([controller.signal, call.controller.signal]);
 				signal.throwIfAborted();
@@ -336,12 +292,7 @@ export class NativeCompatibleDraftProcess implements DraftProvider {
 				};
 				const stream = this.#broker.stream(
 					"chat-completions-v1",
-					{
-						method: params.method,
-						url: params.url,
-						headers: params.headers,
-						body: Buffer.from(params.body.base64, "base64url"),
-					},
+					candidate,
 					{
 						draft: call.request,
 						settings,
@@ -450,7 +401,7 @@ export class NativeCompatibleDraftProcess implements DraftProvider {
 			stopped: false,
 		};
 		this.#call = call;
-		this.#keyGeneration = undefined;
+		this.#key?.renew();
 		let askedAt = Number.POSITIVE_INFINITY;
 		void terminal.catch(() => {});
 		const onAbort = () => {
@@ -538,11 +489,7 @@ export class NativeCompatibleDraftProcess implements DraftProvider {
 		} catch (error) {
 			const failure = error instanceof DraftProviderError ? error : new DraftProviderError();
 			// The plugin reports the end of its time like any other failure.
-			const now = performance.now() + TIMER_SKEW_MS;
-			const late =
-				!call.stopped &&
-				(now - askedAt >= HOST_DRAFT_TOTAL_TIMEOUT_MS ||
-					now - call.progressAt >= HOST_DRAFT_IDLE_TIMEOUT_MS);
+			const late = !call.stopped && draftTimeIsUp(askedAt, call.progressAt);
 			for (const stream of call.streams) stream.cancel();
 			// The plugin can take another request after it reported an error, but not after a cut call.
 			if (!call.answered) {
