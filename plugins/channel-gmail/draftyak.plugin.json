@@ -1,0 +1,35 @@
+{
+  "id": "channel-gmail",
+  "version": "0.0.0",
+  "kind": "channel",
+  "contract": { "extension": "io.github.draftyak/channel", "version": 1 },
+  "sdk": "1.0.0",
+  "runtime": "node",
+  "isolation": "standard",
+  "auth": {
+    "kind": "oauth2-pkce-loopback",
+    "endpoints": {
+      "authorization": "https://accounts.google.com/o/oauth2/v2/auth",
+      "token": "https://oauth2.googleapis.com/token",
+      "revocation": "https://oauth2.googleapis.com/revoke"
+    },
+    "scopes": ["openid", "email", "https://www.googleapis.com/auth/gmail.modify"],
+    "requiredGrantedScopes": ["openid", "email", "https://www.googleapis.com/auth/gmail.modify"],
+    "modes": {
+      "read_only": {
+        "scopes": ["openid", "email", "https://www.googleapis.com/auth/gmail.readonly"],
+        "requiredGrantedScopes": [
+          "openid",
+          "email",
+          "https://www.googleapis.com/auth/gmail.readonly"
+        ]
+      }
+    }
+  },
+  "credentials": { "mode": "brokered", "urlSecrets": [] },
+  "permissions": {},
+  "dataClasses": ["gmail.metadata", "gmail.content"],
+  "egress": { "profile": "gmail-v1" },
+  "send": { "render": "gmail-rfc5322" },
+  "license": "Apache-2.0"
+}

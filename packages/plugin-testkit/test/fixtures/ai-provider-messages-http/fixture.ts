@@ -50,7 +50,7 @@ export function createMessagesContractFixture(options: {
 	const row = (id: string) => ({ id, type: "model", display_name: "DYTEST Messages model", lifecycle: "active", max_input_tokens: 12345 });
 	const fake = createFake({
 		async fetch(candidate) {
-			const text = await candidate.text();
+			const text = await candidate.clone().text();
 			calls.push({ method: candidate.method, url: candidate.url, headers: Object.fromEntries(candidate.headers), body: text });
 			const url = new URL(candidate.url);
 			if (candidate.method === "GET" && url.pathname === "/v1/models") {

@@ -155,6 +155,12 @@ export function stdioFixture(
 			current = { method, id: ++nextId, started: timing.now() };
 			if (closed)
 				return Promise.reject(new Error(`Stdio fixture request failed: ${diagnostics("eof")}`));
+			const frame = JSON.stringify({
+				jsonrpc: "2.0",
+				id: current.id,
+				method,
+				params: { ...params, _meta: metadata },
+			});
 			const reply = Promise.withResolvers<Reply>();
 			pending = {
 				...current,
@@ -162,9 +168,7 @@ export function stdioFixture(
 				reject: reply.reject,
 				cancel: timing.schedule(() => fail(eof ? "eof" : "timeout"), 3000),
 			};
-			child.stdin.write(
-				`${JSON.stringify({ jsonrpc: "2.0", id: current.id, method, params: { ...params, _meta: metadata } })}\n`,
-			);
+			child.stdin.write(`${frame}\n`);
 			return reply.promise;
 		},
 		async close(): Promise<void> {

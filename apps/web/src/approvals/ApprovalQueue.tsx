@@ -1,11 +1,25 @@
 import type { SendReview } from "@draftyak/protocol/device-api";
 import { OutboxItem, type StateReason } from "@draftyak/protocol/entities/outbox";
-import { type ReactElement, useId } from "react";
+import type { Schedule } from "@draftyak/protocol/snapshot";
+import { type ReactElement, type ReactNode, useId } from "react";
 import { FlagList } from "../composer/FlagList.tsx";
+import { ScheduledTimestamp } from "../scheduling/ScheduledView.tsx";
+import { displayTime } from "../scheduling/scheduled-view-model.ts";
+import { proposalGroup, reviewMatches } from "./proposals.ts";
+
+export type MissingReview = "loading" | "failed" | "unchecked";
 
 export interface ApprovalQueueProps {
 	readonly items: readonly OutboxItem[];
 	readonly reviews?: readonly SendReview[];
+	/** Why a proposal has no review, by the proposal's id. */
+	readonly missing?: Readonly<Record<string, MissingReview>>;
+	readonly onRetryReview?: (outboxId: string) => void;
+	readonly ownerZone?: string;
+	/** Older proposals aren't loaded, so an empty queue isn't known to be empty. */
+	readonly newestOnly?: boolean;
+	/** Follows a proposal's element while it is on the page, and returns how to stop. */
+	readonly watch?: (outboxId: string, element: Element) => () => void;
 }
 
 interface DisplayAttachment {
@@ -15,9 +29,13 @@ interface DisplayAttachment {
 	readonly size: number;
 }
 
+/** Null goes out as soon as it is approved. */
+type DisplaySchedule = { readonly notBefore: number; readonly deliverBy: number } | null;
+
 type DisplaySnapshot = {
 	readonly body: { readonly text: string; readonly footer: string };
 	readonly attachments: readonly DisplayAttachment[];
+	readonly schedule: DisplaySchedule;
 } & (
 	| {
 			readonly kind: "email";
@@ -75,11 +93,25 @@ function displayStrings(input: unknown): readonly string[] | undefined {
 	return result;
 }
 
+function displaySchedule(schedule: Schedule): DisplaySchedule | undefined {
+	if (schedule.kind === "now") return null;
+	const { kind, notBefore, latenessSec } = schedule;
+	if (kind !== "at" || !Number.isSafeInteger(notBefore) || !Number.isSafeInteger(latenessSec))
+		return undefined;
+	return { notBefore, deliverBy: notBefore + latenessSec * 1000 };
+}
+
 function captureDisplay(review: SendReview): ReviewDisplay | undefined {
 	const snapshot = review.snapshot;
 	const { text, footer } = snapshot.body;
 	const rawAttachments = snapshot.attachments;
-	if (typeof text !== "string" || typeof footer !== "string" || !Array.isArray(rawAttachments))
+	const schedule = displaySchedule(snapshot.schedule);
+	if (
+		typeof text !== "string" ||
+		typeof footer !== "string" ||
+		!Array.isArray(rawAttachments) ||
+		schedule === undefined
+	)
 		return undefined;
 	const attachments: DisplayAttachment[] = [];
 	const occurrences = new Map<string, number>();
@@ -98,7 +130,7 @@ function captureDisplay(review: SendReview): ReviewDisplay | undefined {
 		occurrences.set(identity, occurrence + 1);
 		attachments.push({ key: `${identity}:${occurrence}`, filename, contentType, size });
 	}
-	const common = { body: { text, footer }, attachments };
+	const common = { body: { text, footer }, attachments, schedule };
 	if (snapshot.kind === "email") {
 		const email = snapshot.email;
 		const { from, subject } = email;
@@ -136,34 +168,84 @@ function matchingReview(
 		const matches = reviews.filter((review) => review.id === item.id);
 		if (matches.length !== 1) return undefined;
 		const review = matches[0];
-		if (
-			!review ||
-			review.state !== item.state ||
-			review.stateReason !== item.stateReason ||
-			review.contentHash !== item.contentHash ||
-			review.flagsHash !== item.flagsHash ||
-			review.snapshot.outbox !== item.id ||
-			review.snapshot.account !== item.accountId ||
-			review.snapshot.source.draft !== item.draftId ||
-			review.snapshot.source.rev !== item.rev
-		)
-			return undefined;
-		return captureDisplay(review);
+		return review && reviewMatches(item, review) ? captureDisplay(review) : undefined;
 	} catch {
 		return undefined;
 	}
 }
 
+function ScheduleRows({
+	schedule,
+	ownerZone,
+}: {
+	readonly schedule: DisplaySchedule;
+	readonly ownerZone: string;
+}): ReactElement {
+	if (schedule === null)
+		return (
+			<>
+				<dt>Send time</dt>
+				<dd>As soon as you approve it</dd>
+			</>
+		);
+	return (
+		<>
+			<dt>Not before</dt>
+			<dd>
+				<ScheduledTimestamp value={displayTime(schedule.notBefore, ownerZone).value} />
+			</dd>
+			<dt>Deliver by</dt>
+			<dd>
+				<ScheduledTimestamp value={displayTime(schedule.deliverBy, ownerZone).value} />
+			</dd>
+		</>
+	);
+}
+
+const MISSING: Readonly<Record<MissingReview, string>> = {
+	loading: "Loading the details.",
+	failed: "The details couldn't be loaded.",
+	unchecked: "The hub's answer doesn't fit this proposal, so it can't be checked here.",
+};
+
+function MissingDetails({
+	missing,
+	headingId,
+	onRetry,
+}: {
+	readonly missing: MissingReview | undefined;
+	readonly headingId: string;
+	readonly onRetry: (() => void) | undefined;
+}): ReactElement {
+	return (
+		<>
+			<p>{missing === undefined ? "Proposal details unavailable" : MISSING[missing]}</p>
+			{(missing === "failed" || missing === "unchecked") && onRetry !== undefined && (
+				<button type="button" aria-describedby={headingId} onClick={onRetry}>
+					Try again
+				</button>
+			)}
+		</>
+	);
+}
+
 function Proposal({
 	item,
 	review,
+	missing,
+	ownerZone,
+	onRetryReview,
 }: {
 	readonly item: OutboxItem;
 	readonly review: ReviewDisplay | undefined;
+	readonly missing: MissingReview | undefined;
+	readonly ownerZone: string;
+	readonly onRetryReview: ApprovalQueueProps["onRetryReview"];
 }): ReactElement {
+	const headingId = useId();
 	return (
 		<article>
-			<h3>Draft revision {item.rev}</h3>
+			<h3 id={headingId}>Draft revision {item.rev}</h3>
 			<dl>
 				<dt>Proposal</dt>
 				<dd>
@@ -181,14 +263,22 @@ function Proposal({
 				<dd>{item.state === "NEEDS_REAPPROVAL" ? "Needs approval again" : "Pending approval"}</dd>
 				<dt>Required approvals</dt>
 				<dd>{item.requiredApprovals}</dd>
-				<dt>Not before (UTC milliseconds)</dt>
-				<dd>{item.notBefore ?? "Not scheduled"}</dd>
-				<dt>Deliver by (UTC milliseconds)</dt>
-				<dd>{item.deliverBy ?? "Not supplied"}</dd>
+				{review !== undefined && (
+					<ScheduleRows schedule={review.snapshot.schedule} ownerZone={ownerZone} />
+				)}
 			</dl>
-			{item.state === "NEEDS_REAPPROVAL" && <p>{REASONS[item.stateReason]}</p>}
+			{item.state === "NEEDS_REAPPROVAL" && (
+				<>
+					<p>{REASONS[item.stateReason]}</p>
+					<p>It needs a new approval before it can go out.</p>
+				</>
+			)}
 			{review === undefined ? (
-				<p>Proposal details unavailable</p>
+				<MissingDetails
+					missing={missing}
+					headingId={headingId}
+					onRetry={onRetryReview && (() => onRetryReview(item.id))}
+				/>
 			) : (
 				<section aria-label="Frozen proposal snapshot">
 					<p>This is the proposal snapshot. Editing the draft does not change this content.</p>
@@ -225,7 +315,8 @@ function Proposal({
 						<ul aria-label="Proposal attachments">
 							{review.snapshot.attachments.map((file) => (
 								<li key={file.key}>
-									{file.filename}, {file.contentType}, {file.size} bytes
+									{file.filename}, {file.contentType}, {file.size}{" "}
+									{file.size === 1 ? "byte" : "bytes"}
 								</li>
 							))}
 						</ul>
@@ -237,27 +328,64 @@ function Proposal({
 	);
 }
 
-export function ApprovalQueue({ items: input, reviews = [] }: ApprovalQueueProps): ReactElement {
+function QueueEntry({
+	outboxId,
+	watch,
+	children,
+}: {
+	readonly outboxId: string;
+	readonly watch: ApprovalQueueProps["watch"];
+	readonly children: ReactNode;
+}): ReactElement {
+	return (
+		<li ref={(element) => (element === null ? undefined : watch?.(outboxId, element))}>
+			{children}
+		</li>
+	);
+}
+
+export function ApprovalQueue({
+	items: input,
+	reviews = [],
+	missing = {},
+	onRetryReview,
+	ownerZone = "UTC",
+	newestOnly = false,
+	watch,
+}: ApprovalQueueProps): ReactElement {
 	const heading = useId();
 	const items = readItems(input);
 	if (items === undefined) return <p role="alert">Approval queue unavailable</p>;
-	const pending = items.filter(
-		(item) => item.state === "PENDING_APPROVAL" || item.state === "NEEDS_REAPPROVAL",
-	);
+	const pending = items.filter((item) => proposalGroup(item) === "waiting");
 	return (
 		<section className="approval-queue" aria-labelledby={heading}>
 			<h2 id={heading}>Pending approval queue</h2>
-			<p>Approval is unavailable in this browser. Use the trusted approval window.</p>
 			{pending.length === 0 ? (
-				<p>No proposals awaiting approval</p>
+				<p>
+					{newestOnly
+						? "None of the newest proposals awaits approval"
+						: "No proposals awaiting approval"}
+				</p>
 			) : (
-				<ul>
-					{pending.map((item) => (
-						<li key={item.id}>
-							<Proposal item={item} review={matchingReview(item, reviews)} />
-						</li>
-					))}
-				</ul>
+				<>
+					<p>
+						You approve a proposal in the trusted window of the desktop app. This page can't approve
+						or send anything.
+					</p>
+					<ul>
+						{pending.map((item) => (
+							<QueueEntry key={item.id} outboxId={item.id} watch={watch}>
+								<Proposal
+									item={item}
+									review={matchingReview(item, reviews)}
+									missing={Object.hasOwn(missing, item.id) ? missing[item.id] : undefined}
+									ownerZone={ownerZone}
+									onRetryReview={onRetryReview}
+								/>
+							</QueueEntry>
+						))}
+					</ul>
+				</>
 			)}
 		</section>
 	);

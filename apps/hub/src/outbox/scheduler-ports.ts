@@ -119,7 +119,11 @@ export type ClaimResult =
 	| { readonly kind: "refused"; readonly reason: "state" | "window" | "voided" | "fenced" }
 	| { readonly kind: "busy"; readonly retryInMs: number };
 
-/** SendPolicy outside any transaction, then one synchronous BEGIN IMMEDIATE; no request inside. */
+/**
+ * SendPolicy outside any transaction, then one synchronous BEGIN IMMEDIATE; no request inside. A
+ * claim is busy while its credential is being refreshed or ends within a ticket's lifetime. It never
+ * refreshes one itself: the executor does that first.
+ */
 export interface ClaimPort {
 	claim(request: ClaimRequest, signal: AbortSignal): Promise<ClaimResult>;
 }

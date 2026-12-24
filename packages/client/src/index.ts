@@ -5,7 +5,14 @@ export type {
 	ApiClient,
 	ApiClientErrorCode,
 	ApiClientOptions,
+	ApiConversationPage,
+	ApiMessageBody,
+	ApiMessagePage,
+	ApiOutboxCancelResult,
 	ApiOwnerSettings,
+	ApiScheduledSend,
+	ApiScheduledSendPage,
+	ApiSchedulingNotice,
 	ApiTransport,
 } from "./client.ts";
 export { ApiClientError, createApiClient } from "./client.ts";

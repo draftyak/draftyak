@@ -13,9 +13,21 @@ interface Difference {
 	readonly suffix: string;
 }
 
+const graphemeSegmenter =
+	typeof Intl.Segmenter === "function"
+		? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+		: undefined;
+
+function graphemes(text: string): string[] {
+	return graphemeSegmenter === undefined
+		? [...text]
+		: Array.from(graphemeSegmenter.segment(text), ({ segment }) => segment);
+}
+
 function difference(before: string, after: string): Difference {
-	const left = [...before];
-	const right = [...after];
+	if (before === after) return { prefix: before, removed: "", added: "", suffix: "" };
+	const left = graphemes(before);
+	const right = graphemes(after);
 	let start = 0;
 	while (start < left.length && start < right.length && left[start] === right[start]) start++;
 	let end = 0;

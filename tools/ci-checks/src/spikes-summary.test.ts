@@ -25,9 +25,13 @@ const rateCases = [
 	["macos-15", 10],
 ] as const;
 const roundingSeconds = [0, 1, 59, 60, 61, 120, 121] as const;
-const inputs = [
+const timedInputs = [
 	...rateCases.map(([runner, rate]) => ({ seconds: 60, runner, rate })),
 	...roundingSeconds.map((seconds) => ({ seconds, runner: "macos-15", rate: 10 })),
+];
+const inputs = [
+	...timedInputs.map((input) => ({ ...input, started: "1000" })),
+	{ seconds: 0, runner: "ubuntu-24.04", rate: 1, started: "" },
 ];
 
 interface Rendered {
@@ -55,14 +59,14 @@ function renderBatch(): readonly Rendered[] {
 	const dir = mkdtempSync(path.join(tmpdir(), "draftyak-spike-summary-"));
 	dirs.push(dir);
 	const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
-	const cases = inputs.map(({ seconds, runner, rate }, index) => {
+	const cases = inputs.map(({ seconds, runner, rate, started }, index) => {
 		const stdout = path.join(dir, `${index}.stdout`).replaceAll("\\", "/");
 		const summary = path.join(dir, `${index}.md`).replaceAll("\\", "/");
 		return {
 			stdout,
 			summary,
 			script: [
-				`export STARTED=1000 NOW=${1000 + seconds} RUNNER=${quote(runner)} RATE=${rate} GITHUB_STEP_SUMMARY=${quote(summary)}`,
+				`export STARTED=${quote(started)} NOW=${1000 + seconds} RUNNER=${quote(runner)} RATE=${rate} GITHUB_STEP_SUMMARY=${quote(summary)}`,
 				`exec > ${quote(stdout)}`,
 				String(step?.run),
 			].join("\n"),
@@ -134,4 +138,12 @@ describe("spike job elapsed-time summary", () => {
 			expect(result.summary).toBe(`### Elapsed runner time\n\n${result.stdout}`);
 		},
 	);
+
+	it("reports unavailable when the first step did not record its start time", () => {
+		const result = render(timedInputs.length);
+		expect(result.stdout).toBe(
+			"Elapsed runner time unavailable on ubuntu-24.04: the first step did not record a start time\n",
+		);
+		expect(result.summary).toBe(`### Elapsed runner time\n\n${result.stdout}`);
+	});
 });

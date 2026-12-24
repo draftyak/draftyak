@@ -1061,7 +1061,9 @@ describe("reusable Gmail fake", () => {
 				)
 			).status,
 		).toBe(400);
-		expect((await call(fake, "/messages?pageToken=DYTEST-invalid")).status).toBe(400);
+		for (const pageToken of ["", "DYTEST-invalid"]) {
+			expect((await call(fake, `/messages?pageToken=${pageToken}`)).status).toBe(400);
+		}
 	});
 
 	it("keeps metadata lazy and raw MIME byte exact, including non-UTF8 body octets", async () => {

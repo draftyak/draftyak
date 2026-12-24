@@ -54,6 +54,10 @@
 	outline-offset: 0.2rem;
 }
 
+.inbox-panel .inbox-panel__conversation:focus-visible {
+	outline-offset: -0.5rem;
+}
+
 .inbox-panel__gap {
 	line-height: 0;
 }

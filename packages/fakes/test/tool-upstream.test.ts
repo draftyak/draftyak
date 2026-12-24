@@ -59,7 +59,7 @@ describe("tool upstream", () => {
 		const first = await upstream.fetch("/feed.ics");
 		const etag = first.headers.get("etag") ?? "";
 		const lastModified = first.headers.get("last-modified") ?? "";
-		for (const ifNoneMatch of [etag, `W/${etag}`, `"other", ${etag}`, "*"]) {
+		for (const ifNoneMatch of [etag, `W/${etag}`, `"other", ${etag}`, `"a,b", , W/${etag}`, "*"]) {
 			const cached = await upstream.fetch("/feed.ics", {
 				headers: { "If-None-Match": ifNoneMatch },
 			});
@@ -71,8 +71,12 @@ describe("tool upstream", () => {
 			headers: { "If-Modified-Since": lastModified },
 		});
 		expect(since.status).toBe(304);
-		const stale = await upstream.fetch("/feed.ics", { headers: { "If-None-Match": '"other"' } });
-		expect(stale.status).toBe(200);
+		for (const ifNoneMatch of ['"other"', '"a,*,b"', '*, "other"']) {
+			const stale = await upstream.fetch("/feed.ics", {
+				headers: { "If-None-Match": ifNoneMatch },
+			});
+			expect(stale.status, ifNoneMatch).toBe(200);
+		}
 		// RFC 9110 §13.1.3: with If-None-Match present, If-Modified-Since is ignored.
 		const both = await upstream.fetch("/feed.ics", {
 			headers: { "If-None-Match": '"other"', "If-Modified-Since": lastModified },
@@ -89,6 +93,17 @@ describe("tool upstream", () => {
 			headers: { "If-Modified-Since": lastModified },
 		});
 		expect(modified.status).toBe(200);
+	});
+
+	it("serves an empty feed as given, and refuses one that isn't a string", async () => {
+		const upstream = createToolUpstream({ feed: "" });
+		expect(await (await upstream.fetch("/feed.ics")).text()).toBe("");
+		upstream.setFeed(TOOL_FEED);
+		for (const feed of [undefined, null, 0, new Uint8Array()] as unknown[] as string[]) {
+			expect(() => upstream.setFeed(feed), String(feed)).toThrow(TypeError);
+		}
+		expect(await (await upstream.fetch("/feed.ics")).text()).toBe(TOOL_FEED);
+		expect(() => createToolUpstream({ feed: null as unknown as string })).toThrow(TypeError);
 	});
 
 	it("answers HEAD with the feed's headers and no body", async () => {

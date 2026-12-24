@@ -80,6 +80,7 @@ function checkSecretPath(secretPath: string, app: Hono): void {
 /** A read-only feed host for tool plugins: validators, 304s, a 3xx, oversize, slow, secret. */
 export function createToolUpstream(options: ToolUpstreamOptions = {}): ToolUpstream {
 	const {
+		feed: initialFeed = TOOL_FEED,
 		secretPath = TOOL_SECRET_PATH,
 		slowMs = 30_000,
 		oversizeBytes = 32 * 1024 ** 2 + 1,
@@ -89,7 +90,7 @@ export function createToolUpstream(options: ToolUpstreamOptions = {}): ToolUpstr
 		throw new RangeError(`oversizeBytes must be a whole number of bytes: ${oversizeBytes}`);
 	}
 	const faults = createFaults({ clock: options.clock });
-	let feed = makeFeed(options.feed ?? TOOL_FEED, faults.clock.now());
+	let feed = makeFeed(initialFeed, faults.clock.now());
 	const app = toolUpstreamApp({ feed: () => feed, secretPath, slowMs, oversizeBytes });
 	checkSecretPath(secretPath, app);
 	const fake = createFake(app, { host: TOOL_UPSTREAM_HOST, faults, recorder: options.recorder });

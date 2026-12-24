@@ -16,17 +16,21 @@ import fs, {
 	rmSync,
 	statSync,
 	symlinkSync,
+	unlinkSync,
 	writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AuditEvent } from "@draftyak/protocol/entities/audit";
+import Database from "better-sqlite3-multiple-ciphers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuditChain } from "../../src/audit/chain.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
 import { flushDirectory } from "../../src/store/durable-file.ts";
+import { MigrationError } from "../../src/store/migrator.ts";
 import { openEncrypted, type SqliteDatabase } from "../../src/store/open.ts";
+import { SCHEMA_REFUSED } from "../../src/store/schema.ts";
 import {
 	SNAPSHOT_RETENTION_MS,
 	SnapshotError,
@@ -105,7 +109,12 @@ interface Prepared {
 	readonly chain: AuditChain;
 	readonly clock: { now: number; wallMs(): number };
 	readonly settings: SnapshotOptions;
-	open(snapshots: SnapshotOptions | undefined, filename?: string, create?: boolean): HubStore;
+	open(
+		snapshots: SnapshotOptions | undefined,
+		filename?: string,
+		create?: boolean,
+		added?: Record<string, string>,
+	): HubStore;
 	connect(): SqliteDatabase;
 }
 
@@ -144,13 +153,14 @@ async function prepared(): Promise<Prepared> {
 		options: SnapshotOptions | undefined,
 		file = filename,
 		create = false,
+		added: Record<string, string> = {},
 	): HubStore => {
 		const store = new HubStore({
 			filename: file,
 			nativeBinding,
 			masterKey: key,
 			create,
-			migrations: { audit: path.join(migrations, "audit"), fixture: sql },
+			migrations: { audit: path.join(migrations, "audit"), fixture: sql, ...added },
 			snapshots: options,
 		});
 		stores.push(store);
@@ -354,13 +364,18 @@ describe("pre-migration snapshots", () => {
 		expect(listDir(f.snapshots)).toEqual([]);
 	});
 
-	it("gives the snapshot exactly mode 0600", { tags: ["requires:posix"] }, async () => {
-		const f = await prepared();
-		const store = f.open(f.settings);
-		addPending(f);
-		await store.migrate("fixture");
-		expect(statSync(onlySnapshot(f)).mode & 0o777).toBe(0o600);
-	});
+	it.each(["0600", "0640", "0644", "0755"])(
+		"gives the snapshot of a database with mode %s exactly mode 0600",
+		{ tags: ["requires:posix"] },
+		async (mode) => {
+			const f = await prepared();
+			chmodSync(f.filename, Number.parseInt(mode, 8));
+			const store = f.open(f.settings);
+			addPending(f);
+			expect(await store.migrate("fixture")).toEqual(["0002_more"]);
+			expect(statSync(onlySnapshot(f)).mode & 0o777).toBe(0o600);
+		},
+	);
 });
 
 describe("a snapshot failure stops migrate() before any migration SQL", () => {
@@ -461,6 +476,388 @@ describe("a snapshot failure stops migrate() before any migration SQL", () => {
 		corrupt.mockRestore();
 		expect(await store.migrate("fixture")).toEqual(["0002_more"]);
 		onlySnapshot(f);
+	});
+});
+
+/** The pending fixture file commits a table that no plan has, and then fails. */
+function strayCommit(f: Prepared): void {
+	const exec = Database.prototype.exec;
+	vi.spyOn(Database.prototype, "exec").mockImplementation(function (
+		this: Database.Database,
+		sql: string,
+	) {
+		if (this.name !== f.filename || !sql.includes("more_rows")) return exec.call(this, sql);
+		exec.call(this, "CREATE TABLE stray_rows(id TEXT); COMMIT; BEGIN;");
+		throw new Error("failed after a stray commit");
+	});
+}
+
+describe("a run that applies none of its files", () => {
+	it("removes its copy again, so the retries of a failing file leave none", async () => {
+		const f = await prepared();
+		const store = f.open(f.settings);
+		writeFileSync(
+			path.join(f.sql, "0002_more.sql"),
+			"CREATE TABLE more_rows(id TEXT PRIMARY KEY) STRICT; SELECT * FROM missing_rows;",
+		);
+		const copies = vi.spyOn(fs, "copyFileSync");
+		for (const attempt of [1, 2]) {
+			await expect(store.migrate("fixture")).rejects.toThrow(MigrationError);
+			expect(copies).toHaveBeenCalledTimes(attempt);
+			expect(listDir(f.snapshots)).toEqual([]);
+			expect(applied(store)).toEqual(["0001_rows"]);
+			expect(hasTable(store, "more_rows")).toBe(false);
+		}
+		addPending(f);
+		expect(await store.migrate("fixture")).toEqual(["0002_more"]);
+		onlySnapshot(f);
+	});
+
+	it("removes its copy when the commit fails", async () => {
+		const f = await prepared();
+		const store = f.open(f.settings);
+		addPending(f);
+		const copies = vi.spyOn(fs, "copyFileSync");
+		const prepare = Database.prototype.prepare;
+		const commits = vi.spyOn(Database.prototype, "prepare").mockImplementation(function (
+			this: Database.Database,
+			sql,
+		) {
+			if (sql === "commit" && this.name === f.filename) throw new Error("commit failed");
+			return prepare.call(this, sql);
+		});
+		await expect(store.migrate("fixture")).rejects.toThrow(MigrationError);
+		commits.mockRestore();
+		expect(copies).toHaveBeenCalledTimes(1);
+		expect(applied(store)).toEqual(["0001_rows"]);
+		expect(listDir(f.snapshots)).toEqual([]);
+	});
+
+	it("keeps its copy when the file may have changed", async () => {
+		const f = await prepared();
+		const store = f.open(f.settings);
+		addPending(f);
+		strayCommit(f);
+		await expect(store.migrate("fixture")).rejects.toThrow(SCHEMA_REFUSED);
+		onlySnapshot(f);
+	});
+});
+
+/** Folders of namespaces that a former version doesn't know, each with this one file. */
+function addedNamespaces(f: Prepared, files: Record<string, string>): Record<string, string> {
+	return Object.fromEntries(
+		Object.entries(files).map(([namespace, sql]) => {
+			const dir = path.join(f.dir, namespace);
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(path.join(dir, `0001_${namespace}.sql`), sql);
+			return [namespace, dir];
+		}),
+	);
+}
+const table = (name: string): string => `CREATE TABLE ${name}(id TEXT PRIMARY KEY) STRICT;`;
+const FAULT = "SELECT * FROM missing_rows;";
+
+/** Opens the only snapshot, moved to a new name, as a version without the added namespaces. */
+function formerVersion(f: Prepared): HubStore {
+	const filename = path.join(f.dir, "former.db");
+	copyFileSync(onlySnapshot(f), filename);
+	return f.open(undefined, filename);
+}
+
+describe("a new namespace whose first file fails", () => {
+	it("keeps the first copy, which a version without that namespace still opens", async () => {
+		const f = await prepared();
+		const added = addedNamespaces(f, { later: `${table("later_rows")} ${FAULT}` });
+		const store = f.open(f.settings, f.filename, false, added);
+		await expect(store.migrate("later")).rejects.toThrow(MigrationError);
+		expect(hasTable(store, "later_rows")).toBe(false);
+		const kept = onlySnapshot(f);
+		for (let retry = 0; retry < 2; retry++) {
+			await expect(store.migrate("later")).rejects.toThrow(MigrationError);
+			expect(onlySnapshot(f)).toBe(kept);
+		}
+		store.close();
+		// The failed run left the namespace's empty bookkeeping tables in the database.
+		expect(() => f.open(undefined)).toThrow(SCHEMA_REFUSED);
+		const former = formerVersion(f);
+		expect(applied(former)).toEqual(["0001_rows"]);
+		expect(former.read((db) => db.get("SELECT n FROM test_rows"))).toEqual({ n: 1 });
+	});
+});
+
+describe("upgrade()", () => {
+	it("takes one snapshot, before the first change of several namespaces", async () => {
+		const f = await prepared();
+		const added = addedNamespaces(f, { later: table("later_rows"), last: table("last_rows") });
+		const store = f.open(f.settings, f.filename, false, added);
+		const copies = vi.spyOn(fs, "copyFileSync");
+		const results: string[][] = [];
+		await store.upgrade(async (upgraded) => {
+			expect(upgraded).toBe(store);
+			for (const namespace of ["audit", "fixture", "later", "last"])
+				results.push(await upgraded.migrate(namespace));
+		});
+		expect(results).toEqual([[], [], ["0001_later"], ["0001_last"]]);
+		expect(copies).toHaveBeenCalledTimes(1);
+		expect(path.basename(onlySnapshot(f))).toMatch(/^pre-migration-later-/);
+		copies.mockRestore();
+		expect(applied(formerVersion(f))).toEqual(["0001_rows"]);
+		// Rows can be written after it, so a later migration has a snapshot of its own.
+		addPending(f);
+		expect(await store.migrate("fixture")).toEqual(["0002_more"]);
+		expect(listDir(f.snapshots)).toHaveLength(2);
+	});
+
+	it("keeps that snapshot when a later namespace fails", async () => {
+		const f = await prepared();
+		const added = addedNamespaces(f, { later: table("later_rows"), last: FAULT });
+		const store = f.open(f.settings, f.filename, false, added);
+		const upgrade = (): Promise<void> =>
+			store.upgrade(async (upgraded) => {
+				for (const namespace of ["later", "last"]) await upgraded.migrate(namespace);
+			});
+		await expect(upgrade()).rejects.toThrow(MigrationError);
+		expect(hasTable(store, "later_rows")).toBe(true);
+		const kept = onlySnapshot(f);
+		await expect(upgrade()).rejects.toThrow(MigrationError);
+		expect(onlySnapshot(f)).toBe(kept);
+		expect(applied(formerVersion(f))).toEqual(["0001_rows"]);
+	});
+
+	it("removes its snapshot when nothing changed, and takes none without pending files", async () => {
+		const f = await prepared();
+		const store = f.open(f.settings);
+		const copies = vi.spyOn(fs, "copyFileSync");
+		const upgrade = (): Promise<void> =>
+			store.upgrade(async (upgraded) => {
+				await upgraded.migrate("audit");
+				await upgraded.migrate("fixture");
+			});
+		await upgrade();
+		expect(copies).not.toHaveBeenCalled();
+		writeFileSync(path.join(f.sql, "0002_more.sql"), FAULT);
+		await expect(upgrade()).rejects.toThrow(MigrationError);
+		expect(copies).toHaveBeenCalledTimes(1);
+		expect(listDir(f.snapshots)).toEqual([]);
+	});
+
+	it("keeps its snapshot when the file may have changed", async () => {
+		const f = await prepared();
+		const store = f.open(f.settings);
+		addPending(f);
+		strayCommit(f);
+		await expect(
+			store.upgrade(async (upgraded) => {
+				await upgraded.migrate("fixture");
+			}),
+		).rejects.toThrow(SCHEMA_REFUSED);
+		onlySnapshot(f);
+	});
+
+	it("changes nothing when its snapshot can't be taken", async () => {
+		const f = await prepared();
+		const added = addedNamespaces(f, { later: table("later_rows"), last: table("last_rows") });
+		const store = f.open(f.settings, f.filename, false, added);
+		const upgrade = (): Promise<void> =>
+			store.upgrade(async (upgraded) => {
+				for (const namespace of ["later", "last"]) await upgraded.migrate(namespace);
+			});
+		const full = vi.spyOn(fs, "copyFileSync").mockImplementation(() => {
+			throw Object.assign(new Error("no space"), { code: "ENOSPC" });
+		});
+		refused(await upgrade().catch((error: unknown) => error), "copy");
+		expect(listDir(f.snapshots)).toEqual([]);
+		// A version without the two namespaces accepts the file: it has no bookkeeping of them.
+		store.close();
+		f.open(undefined).close();
+		full.mockRestore();
+		const next = f.open(f.settings, f.filename, false, added);
+		await next.upgrade(async (upgraded) => {
+			for (const namespace of ["later", "last"]) await upgraded.migrate(namespace);
+		});
+		onlySnapshot(f);
+	});
+
+	it("refuses writes, snapshot removals and another upgrade until it ends", async () => {
+		const f = await prepared();
+		const store = f.open(f.settings);
+		addPending(f);
+		const unavailable = "Database is unavailable or already in use";
+		const row = (id: string): void => {
+			store.write((tx) => tx.run("INSERT INTO test_rows VALUES (?, 2)", [id]));
+		};
+		await store.upgrade(async (upgraded) => {
+			await upgraded.migrate("fixture");
+			expect(() => row("between")).toThrow(unavailable);
+			expect(() => store.expireSnapshots()).toThrow(unavailable);
+			expect(() => store.removeSnapshots()).toThrow(unavailable);
+			await expect(store.upgrade(async () => {})).rejects.toThrow(unavailable);
+			expect(applied(store)).toEqual(["0001_rows", "0002_more"]);
+		});
+		row("after");
+		expect(store.removeSnapshots()).toBe(1);
+		store.close();
+		await expect(store.upgrade(async () => {})).rejects.toThrow(unavailable);
+	});
+});
+
+describe("a snapshot directory that may be missing", () => {
+	async function withoutDirectory(): Promise<Prepared> {
+		const f = await prepared();
+		rmdirSync(f.snapshots);
+		return { ...f, settings: { ...f.settings, create: true } };
+	}
+
+	it("is made, and flushed in its parent, only for the first snapshot", async () => {
+		const f = await withoutDirectory();
+		const store = f.open(f.settings);
+		expect(await store.migrate("fixture")).toEqual([]);
+		expect(store.expireSnapshots()).toBe(0);
+		expect(store.removeSnapshots()).toBe(0);
+		expect(existsSync(f.snapshots)).toBe(false);
+		const flushes = vi.mocked(flushDirectory).mock;
+		expect(flushes.calls).toEqual([]);
+		addPending(f);
+		expect(await store.migrate("fixture")).toEqual(["0002_more"]);
+		onlySnapshot(f);
+		expect(flushes.calls).toEqual([[f.dir], [f.snapshots]]);
+		addPending(f, "0003_last.sql", "last_rows");
+		expect(await store.migrate("fixture")).toEqual(["0003_last"]);
+		expect(listDir(f.snapshots)).toHaveLength(2);
+		expect(flushes.calls).toEqual([[f.dir], [f.snapshots], [f.snapshots]]);
+		expect(store.removeSnapshots()).toBe(2);
+		expect(listDir(f.snapshots)).toEqual([]);
+	});
+
+	it("is made with exactly mode 0700", { tags: ["requires:posix"] }, async () => {
+		const f = await withoutDirectory();
+		const store = f.open(f.settings);
+		addPending(f);
+		await store.migrate("fixture");
+		expect(statSync(f.snapshots).mode & 0o777).toBe(0o700);
+		expect(statSync(onlySnapshot(f)).mode & 0o777).toBe(0o600);
+	});
+
+	it("refuses whatever takes its name before the first snapshot", async () => {
+		const f = await withoutDirectory();
+		const outside = path.join(f.dir, "outside");
+		mkdirSync(outside, { mode: 0o700 });
+		const store = f.open(f.settings);
+		addPending(f);
+		for (const [take, give] of [
+			[() => mkdirSync(f.snapshots, { mode: 0o700 }), () => rmdirSync(f.snapshots)],
+			[() => writeFileSync(f.snapshots, ""), () => unlinkSync(f.snapshots)],
+			[() => symlinkSync(outside, f.snapshots, "junction"), () => unlinkSync(f.snapshots)],
+		] as const) {
+			take();
+			await refusedMigration(f, store, "directory");
+			refused(
+				thrown(() => store.expireSnapshots()),
+				"directory",
+			);
+			refused(
+				thrown(() => store.removeSnapshots()),
+				"directory",
+			);
+			give();
+		}
+		expect(listDir(outside)).toEqual([]);
+		expect(await store.migrate("fixture")).toEqual(["0002_more"]);
+		onlySnapshot(f);
+	});
+
+	it("is refused by each use, not by the open, when it exists and can't be used", async () => {
+		const f = await withoutDirectory();
+		const outside = path.join(f.dir, "outside");
+		mkdirSync(outside, { mode: 0o700 });
+		for (const take of [
+			() => writeFileSync(f.snapshots, ""),
+			() => symlinkSync(outside, f.snapshots, "junction"),
+		]) {
+			take();
+			const store = f.open(f.settings);
+			expect(await store.migrate("fixture")).toEqual([]);
+			addPending(f);
+			await refusedMigration(f, store, "directory");
+			refused(
+				thrown(() => store.expireSnapshots()),
+				"directory",
+			);
+			refused(
+				thrown(() => store.removeSnapshots()),
+				"directory",
+			);
+			store.close();
+			unlinkSync(f.snapshots);
+			unlinkSync(path.join(f.sql, "0002_more.sql"));
+		}
+		expect(listDir(outside)).toEqual([]);
+	});
+
+	it("refuses a directory made between the check and its own", async () => {
+		const f = await withoutDirectory();
+		// migrate() reads the clock between the two.
+		const clock = {
+			wallMs: () => {
+				mkdirSync(f.snapshots, { mode: 0o700 });
+				return T0;
+			},
+		};
+		const store = f.open({ ...f.settings, clock });
+		addPending(f);
+		await refusedMigration(f, store, "directory");
+	});
+
+	it("is refused until the next open when its parent can't be flushed", async () => {
+		const f = await withoutDirectory();
+		const store = f.open(f.settings);
+		addPending(f);
+		vi.mocked(flushDirectory).mockImplementationOnce(() => {
+			throw new Error("flush failed");
+		});
+		await refusedMigration(f, store, "directory");
+		await refusedMigration(f, store, "directory");
+		store.close();
+		expect(await f.open(f.settings).migrate("fixture")).toEqual(["0002_more"]);
+		onlySnapshot(f);
+	});
+});
+
+describe("enableSnapshots", () => {
+	it("sets the option once on an open store", async () => {
+		const f = await prepared();
+		const store = f.open(undefined);
+		refused(
+			thrown(() =>
+				store.enableSnapshots({ ...f.settings, directory: path.join(f.dir, "missing") }),
+			),
+			"options",
+		);
+		store.enableSnapshots(f.settings);
+		refused(
+			thrown(() => store.enableSnapshots(f.settings)),
+			"options",
+		);
+		addPending(f);
+		expect(await store.migrate("fixture")).toEqual(["0002_more"]);
+		onlySnapshot(f);
+		expect(store.removeSnapshots()).toBe(1);
+		store.close();
+		refused(
+			thrown(() => f.open(f.settings).enableSnapshots(f.settings)),
+			"options",
+		);
+	});
+
+	it("refuses while the store is busy or closed", async () => {
+		const f = await prepared();
+		const store = f.open(undefined);
+		const unavailable = "Database is unavailable or already in use";
+		store.read(() => {
+			expect(() => store.enableSnapshots(f.settings)).toThrow(unavailable);
+		});
+		store.close();
+		expect(() => store.enableSnapshots(f.settings)).toThrow(unavailable);
 	});
 });
 
@@ -621,6 +1018,13 @@ describe("snapshot options", () => {
 			{ directory: file, clock },
 			{ directory: link, clock },
 			{ directory: path.join(link, "inner"), clock },
+			{ directory: path.join(dir, "missing"), create: "true", clock },
+			{ directory: `${path.join(dir, "missing")}${path.sep}`, create: true, clock },
+			{ directory: `${dir}${path.sep}.${path.sep}missing`, create: true, clock },
+			{ directory: path.join(dir, "missing", "snapshots"), create: true, clock },
+			{ directory: path.join(file, "missing"), create: true, clock },
+			{ directory: path.join(link, "missing"), create: true, clock },
+			{ directory: path.join(link, "inner"), create: true, clock },
 			{ directory: 7, clock },
 			{ directory, clock: new Proxy(clock, {}) },
 			{ directory, clock: { wallMs: new Proxy(() => T0, {}) } },
@@ -628,7 +1032,11 @@ describe("snapshot options", () => {
 			{ directory, clock: () => T0 },
 			{ directory, clock: null },
 		];
-		if (process.platform === "win32") cases.push({ directory: directory.toUpperCase(), clock });
+		if (process.platform === "win32")
+			cases.push(
+				{ directory: directory.toUpperCase(), clock },
+				{ directory: path.join(dir.toUpperCase(), "missing"), create: true, clock },
+			);
 		for (const snapshots of cases) {
 			refused(
 				thrown(() => open(snapshots)),
@@ -636,6 +1044,7 @@ describe("snapshot options", () => {
 			);
 			expect(existsSync(filename)).toBe(false);
 		}
+		expect(existsSync(path.join(dir, "missing"))).toBe(false);
 		open({ directory, clock }).close();
 		expect(existsSync(filename)).toBe(true);
 	});
@@ -681,5 +1090,15 @@ describe("snapshot options", () => {
 		addPending(f);
 		chmodSync(f.snapshots, 0o770);
 		await refusedMigration(f, store, "directory");
+	});
+
+	it("refuses another user's directory", { tags: ["requires:posix"] }, async () => {
+		const f = await prepared();
+		const other = (process.geteuid?.() ?? 0) + 1;
+		vi.spyOn(process, "geteuid").mockReturnValue(other);
+		refused(
+			thrown(() => f.open(f.settings)),
+			"options",
+		);
 	});
 });

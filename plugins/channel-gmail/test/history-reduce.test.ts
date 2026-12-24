@@ -242,7 +242,7 @@ describe("Gmail history page DATA reduction", () => {
 		);
 	});
 
-	it.each(["id", "threadId", "internalDate", "labelIds"])(
+	it.each(["id", "threadId", "internalDate"])(
 		"refuses metadata missing %s instead of fabricating a fact",
 		(field) => {
 			const metadata: Record<string, unknown> = message();
@@ -251,9 +251,12 @@ describe("Gmail history page DATA reduction", () => {
 		},
 	);
 
-	it("requires full metadata even when a label delta is present", () => {
+	it("takes missing labels as none, as Google leaves out an empty list", () => {
 		const metadata = { id: "m1", threadId: "t1", internalDate: String(DATE) };
-		expect(refused(() => reduce(page([labels()]), [metadata]))).toBe(true);
+		expect(reduce(page([labels()]), [metadata]).changes).toEqual([
+			{ kind: "email.labels", providerId: "m1", threadId: "t1", labelIds: [] },
+		]);
+		expect(refused(() => reduce(page([labels()]), [{ ...metadata, labelIds: null }]))).toBe(true);
 	});
 
 	it("accepts newer metadata history but refuses metadata older than the event", () => {

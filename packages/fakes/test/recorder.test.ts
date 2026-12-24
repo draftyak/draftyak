@@ -209,6 +209,26 @@ describe("recorder", () => {
 		}
 	});
 
+	it("keeps selected header values when their names match object properties", async () => {
+		const recorder = createRecorder({ headerValues: ["__PROTO__", "Constructor"] });
+		await recorder.record(
+			new Request(`https://${HOST}/headers`, {
+				headers: [
+					["__proto__", "DYTEST prototype header"],
+					["constructor", "DYTEST constructor header"],
+					["x-unselected", "DYTEST value to omit"],
+				],
+			}),
+		);
+
+		const [recorded] = recorder.takeRequests();
+		expect(recorded?.headerNames).toEqual(["__proto__", "constructor", "x-unselected"]);
+		expect(Object.entries(recorded?.headers ?? {})).toEqual([
+			["__proto__", "DYTEST prototype header"],
+			["constructor", "DYTEST constructor header"],
+		]);
+	});
+
 	it("keeps the raw path and query, percent-encoding as it arrived", async () => {
 		const recorder = createRecorder();
 		const fake = createFake(bodyApp().app, { host: HOST, recorder });
@@ -236,6 +256,16 @@ describe("recorder", () => {
 			["/a", ""],
 			["/a", "q"],
 			["/a", ""],
+		]);
+	});
+
+	it("finds the target of a URL string padded in front, as fetch does", async () => {
+		const recorder = createRecorder();
+		const fake = createFake(bodyApp().app, { host: HOST, recorder });
+		const answer = await fake.fetch(` \t\n\x1fhttps://${HOST}/a/%2e%2e/b?q=%40`);
+		expect(answer.status).toBe(204);
+		expect(recorder.takeRequests()).toMatchObject([
+			{ target: "/a/%2e%2e/b?q=%40", path: "/a/%2e%2e/b", query: "q=%40" },
 		]);
 	});
 

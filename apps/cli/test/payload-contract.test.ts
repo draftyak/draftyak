@@ -39,7 +39,7 @@ it("returns unknown MCP failure without sharing diagnostics with stdout", async 
 	const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 	const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
 	expect(await main(["mcp", "DYTEST-PRIVATE-ARG"])).toBe(2);
-	expect(stderr).toHaveBeenCalledExactlyOnceWith("Command refused.\n");
+	expect(stderr).toHaveBeenCalledExactlyOnceWith("Command refused.\n", expect.any(Function));
 	expect(stdout).not.toHaveBeenCalled();
 });
 
