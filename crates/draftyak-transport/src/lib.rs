@@ -112,6 +112,8 @@ mod codec {
             })
     }
 }
+pub mod device_events;
+pub mod device_request;
 pub mod key_store;
 pub mod pairing;
 pub mod payload;

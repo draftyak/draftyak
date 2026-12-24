@@ -5,8 +5,8 @@ use draftyak_transport::{
     tls::{Identity, PinnedConnection},
     websocket::{
         MAX_CONTROL_BYTES, MAX_FRAME_BYTES, MAX_HANDSHAKE_BYTES, MAX_MESSAGE_BYTES,
-        MAX_SUBPROTOCOL_BYTES, MAX_TARGET_BYTES, Timeouts, WebSocketConnection, WebSocketError,
-        WebSocketMessage,
+        MAX_SUBPROTOCOL_BYTES, MAX_TARGET_BYTES, Reception, Timeouts, WebSocketConnection,
+        WebSocketError, WebSocketMessage,
     },
 };
 use peer::Peer;
@@ -451,6 +451,50 @@ async fn silent_upgrade_and_read_have_operation_deadlines_and_drop_stream() {
         ws.send_text("after-timeout").await,
         Err(WebSocketError::Closed)
     );
+    peer.event("socket-closed");
+    peer.stop();
+}
+
+#[tokio::test]
+async fn a_quiet_wait_keeps_the_stream_for_a_probe_and_every_other_end_is_terminal() {
+    let quiet = Duration::from_millis(150);
+    let mut peer = Peer::start(json!({}));
+    let mut ws = upgrade(&peer).await;
+    for invalid in [Duration::ZERO, Duration::from_secs(301)] {
+        assert_eq!(
+            ws.receive_within(invalid).await,
+            Err(WebSocketError::InvalidInput)
+        );
+    }
+    let started = Instant::now();
+    assert_eq!(ws.receive_within(quiet).await, Ok(Reception::Quiet));
+    assert!(started.elapsed() < Duration::from_secs(1), "bounded wait");
+    ws.ping(b"probe").await.unwrap();
+    assert_eq!(
+        ws.receive_within(Duration::from_secs(3)).await,
+        Ok(Reception::Message(WebSocketMessage::Pong(
+            b"probe".to_vec()
+        )))
+    );
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(50),
+            ws.receive_within(Duration::from_secs(3))
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(ws.receive_within(quiet).await, Err(WebSocketError::Closed));
+    peer.event("socket-closed");
+    peer.stop();
+
+    let mut peer = Peer::start(json!({"frames":[{"opcode":8,"length":0}]}));
+    let mut ws = upgrade(&peer).await;
+    assert_eq!(
+        ws.receive_within(Duration::from_secs(3)).await,
+        Ok(Reception::Closed)
+    );
+    assert_eq!(ws.receive_within(quiet).await, Err(WebSocketError::Closed));
     peer.event("socket-closed");
     peer.stop();
 }
