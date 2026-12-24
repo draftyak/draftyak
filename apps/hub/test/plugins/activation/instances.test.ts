@@ -7,6 +7,7 @@ import {
 	activePluginInstance,
 	approvedInstance,
 	type InstanceApproval,
+	isPluginInstanceOn,
 	recordInstance,
 } from "../../../src/plugins/activation/instances.ts";
 import type { BundledPluginId } from "../../../src/plugins/installer/index.ts";
@@ -33,8 +34,17 @@ afterEach(async () => {
 	await removeFixtures();
 });
 
-const active = ({ native }: Fixture, id: BundledPluginId = "channel-gmail") =>
-	native.store.read((sql) => activePluginInstance(sql, id));
+/** Whoever asks by the instance's own id, as a claim does, hears the same. */
+const active = ({ native }: Fixture, plugin: BundledPluginId = "channel-gmail") =>
+	native.store.read((sql) => {
+		const found = activePluginInstance(sql, plugin);
+		for (const { id } of sql.all<{ id: string }>(
+			"SELECT id FROM main.plugin_instances WHERE plugin_id=?",
+			[plugin],
+		))
+			expect(isPluginInstanceOn(sql, id)).toBe(id === found?.pluginInstanceId);
+		return found;
+	});
 
 function approval(
 	selected: PluginRecord,
@@ -187,6 +197,15 @@ describe("the active instance of a plugin", { concurrent: false }, () => {
 			}),
 		).toThrow("DYTEST undone");
 		expect(active(current)).toBeUndefined();
+	});
+
+	it("is on for no other id than its own", async () => {
+		const { current, registry } = await setup();
+		const { id, selected } = await approve(current, registry, first);
+		const on = (instance: string) =>
+			current.native.store.read((sql) => isPluginInstanceOn(sql, instance));
+		expect([id, selected.id, newId()].map(on)).toEqual([true, false, false]);
+		for (const bad of ["", first.id, `${id}0`, null, 1]) expect(() => on(bad as string)).toThrow();
 	});
 
 	it("exists for the bundled plugins only", async () => {

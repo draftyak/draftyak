@@ -352,6 +352,32 @@ describe("a claim that is refused", () => {
 		expect(attemptOf(p, item.id)).toMatchObject(stored);
 	});
 
+	it("needs the account's plugin to be on, from the first look to the write", async () => {
+		const p = await setup(),
+			item = await approved(p, "at", "email"),
+			plugin = p.f.readAccount(item.binding.accountId)?.account.pluginInstanceId,
+			asked: string[] = [];
+		let on: unknown;
+		const port = createSendClaims({
+			...p.options,
+			isPluginOn: (tx, pluginInstanceId) => {
+				tx.get("SELECT 1");
+				asked.push(pluginInstanceId);
+				return on as boolean;
+			},
+		});
+		for (on of [false, undefined, "true"])
+			expect(await refused(p, () => claimItem(p, item, {}, port))).toEqual(STATE);
+		on = true;
+		const off = () => {
+			on = false;
+		};
+		expect(await claimDuring(p, item, off, port)).toEqual(STATE);
+		on = true;
+		expect(await claimItem(p, item, {}, port)).toMatchObject({ kind: "claimed" });
+		expect(new Set(asked)).toEqual(new Set([plugin]));
+	});
+
 	it("reports the winner's attempt if another claim finished while it waited", async () => {
 		const p = await shared(),
 			item = await approved(p, "at", "email"),
@@ -903,7 +929,7 @@ describe("the claim port", () => {
 		expect(p.asked).toEqual([]);
 	});
 
-	it("only connects parts of one store, and no issuer that works later", async () => {
+	it("only connects parts of one store, and no issuer or plugin check that works later", async () => {
 		const p = await setup(),
 			q = await setup();
 		for (const change of [
@@ -913,7 +939,9 @@ describe("the claim port", () => {
 			{ attempts: q.options.attempts },
 			{ store: q.f.native.store },
 			{ issuers: { chat: async () => undefined } },
-		])
+			{ isPluginOn: async () => true },
+			{ isPluginOn: undefined },
+		] as unknown as Partial<typeof p.options>[])
 			expect(await code(() => createSendClaims({ ...p.options, ...change }))).toBe(
 				"SCHEDULER_CONFIG",
 			);

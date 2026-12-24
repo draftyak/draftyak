@@ -32,14 +32,14 @@ export interface InstanceApproval extends Omit<ApprovedInstance, "pluginInstance
 }
 
 const HASH = /^[0-9a-f]{64}$/;
-const ACTIVE = `SELECT i.id AS pluginInstanceId,i.generation AS generation,i.version_id AS versionId,
- i.epoch AS epoch,i.artifact_digest AS artifactDigest,i.surface_digest AS surfaceDigest
- FROM main.plugin_instances AS i
+const SWITCHED_ON = `FROM main.plugin_instances AS i
  JOIN main.plugin_generations AS g ON g.id=i.registry_id AND g.plugin_id=i.plugin_id
   AND g.version_id=i.version_id AND g.generation=i.generation AND g.epoch=i.epoch AND g.state='staged'
  JOIN main.device_authority AS a ON a.singleton=1 AND a.bootstrap_done=1 AND a.epoch=i.epoch
-  AND a.owner_user_id=g.owner_user_id
- WHERE i.plugin_id=?`;
+  AND a.owner_user_id=g.owner_user_id`;
+const ACTIVE = `SELECT i.id AS pluginInstanceId,i.generation AS generation,i.version_id AS versionId,
+ i.epoch AS epoch,i.artifact_digest AS artifactDigest,i.surface_digest AS surfaceDigest
+ ${SWITCHED_ON} WHERE i.plugin_id=?`;
 const SWITCHED_OFF = `SELECT i.id AS pluginInstanceId,g.state AS state FROM main.plugin_instances AS i
  JOIN main.plugin_generations AS g ON g.id=i.registry_id AND g.plugin_id=i.plugin_id
  WHERE i.plugin_id=? AND g.state IN ('disabled','quarantined')`;
@@ -81,6 +81,11 @@ export function activePluginInstance(
 	return (
 		row && Object.freeze({ pluginInstanceId: row.pluginInstanceId, generation: row.generation })
 	);
+}
+
+/** The same question for the instance that an account belongs to. A claim asks it in its write. */
+export function isPluginInstanceOn(sql: SqlReader, pluginInstanceId: string): boolean {
+	return sql.get(`SELECT 1 ${SWITCHED_ON} WHERE i.id=?`, [ulid(pluginInstanceId)]) !== undefined;
 }
 
 /** None for a plugin that is on, and none for one that the owner has never approved. */
