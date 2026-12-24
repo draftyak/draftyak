@@ -34,6 +34,7 @@ import { ListenerRemovalRequest, ListenerRemoved, ListenerStatus } from "./liste
 import { RecoveryCancelled, RecoveryCancelRequest, RecoveryStatus } from "./recovery.ts";
 import { OperationRequest, OperationReview, PairConfirmSubject, SendReview } from "./review.ts";
 import { DeviceRevocation, DeviceRevocationRequest } from "./revocation.ts";
+import { AdminSecretSetSubject, OperationSecret, OperationSecretHeld } from "./secret.ts";
 
 export interface DeviceApiRoute {
 	readonly id: string;
@@ -320,6 +321,17 @@ export const DEVICE_API_ROUTES: readonly DeviceApiRoute[] = Object.freeze([
 		1_048_576,
 		"BackupPart",
 	),
+	entry(
+		"operation-secret",
+		"POST",
+		"/device/v1/operations/<id>/secret",
+		"admin",
+		"confirmed",
+		"OperationSecret",
+		32_768,
+		1024,
+		"OperationSecretHeld",
+	),
 ]);
 export const DEVICE_API_ERRORS: Readonly<Record<string, number>> = Object.freeze({
 	INVALID_REQUEST: 400,
@@ -377,6 +389,14 @@ export const DEVICE_API_ROUTE_ERRORS: Readonly<Record<string, readonly string[]>
 		"STALE",
 		"UNAVAILABLE",
 	]),
+	"operation-secret": Object.freeze([
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
+		"STALE",
+		"UNAVAILABLE",
+	]),
 });
 export const DEVICE_API_CAPABILITIES: Readonly<Record<string, "approve" | "admin">> = Object.freeze(
 	{
@@ -426,6 +446,8 @@ export const DEVICE_API_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.fr
 	PairingWindow,
 	OperationRequest,
 	OperationCreated,
+	OperationSecret,
+	OperationSecretHeld,
 	SyncPause,
 	Accepted,
 	SendReview,
@@ -434,6 +456,7 @@ export const DEVICE_API_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.fr
 	AgentSessionReviewSubject,
 	AdminAccountConnectSubject,
 	AdminAccountSubject,
+	AdminSecretSetSubject,
 	AdminBindAddressSubject,
 	AdminAdvertisedAddressesSubject,
 	AdminDeviceCapabilitiesSubject,

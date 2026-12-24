@@ -24,6 +24,12 @@
       "$ref": "#/$defs/draftyak.device-api.OperationCreated"
     },
     {
+      "$ref": "#/$defs/draftyak.device-api.OperationSecret"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.OperationSecretHeld"
+    },
+    {
       "$ref": "#/$defs/draftyak.device-api.SyncPause"
     },
     {
@@ -265,6 +271,9 @@
       "$ref": "#/$defs/draftyak.device-api.AdminAccountSubject"
     },
     {
+      "$ref": "#/$defs/draftyak.device-api.AdminSecretSetSubject"
+    },
+    {
       "$ref": "#/$defs/draftyak.device-api.AdminBindAddressSubject"
     },
     {
@@ -502,7 +511,6 @@
                 "policy.routing-loosen",
                 "policy.auto-draft-enable",
                 "tool.instance-create",
-                "tool.secret-set",
                 "tool.enable",
                 "tool.posture-no-train",
                 "access.token-mint",
@@ -571,6 +579,7 @@
                 "account.connect",
                 "account.disconnect",
                 "account.mode-full",
+                "tool.secret-set",
                 "ai.credential-connect",
                 "ai.credential-disconnect"
               ]
@@ -837,6 +846,42 @@
         "id"
       ],
       "additionalProperties": false
+    },
+    "draftyak.device-api.OperationSecret": {
+      "description": "The one secret a pending operation takes, sent once by the device that created it. The operation's own record says what the secret is for.",
+      "type": "object",
+      "properties": {
+        "secret": {
+          "type": "string",
+          "maxLength": 8192,
+          "pattern": "^[!-~]+$(?![\\s\\S])",
+          "not": {
+            "pattern": "\\n"
+          },
+          "description": "What the owner typed or pasted: visible ASCII, refused rather than trimmed."
+        }
+      },
+      "required": [
+        "secret"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.OperationSecretHeld": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "description": "The operation that now holds its secret. Nothing describes the secret itself."
     },
     "draftyak.device-api.SyncPause": {
       "type": "object",
@@ -2510,6 +2555,52 @@
             },
             "kind": {
               "type": "string",
+              "const": "tool.secret-set"
+            },
+            "digest": {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64,
+              "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+              "description": "A SHA-256 digest as 64 lower-case hex characters."
+            },
+            "subject": {
+              "$ref": "#/$defs/draftyak.device-api.AdminSecretSetSubject"
+            },
+            "expiresAt": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "An instant as UTC milliseconds since the epoch, a safe integer."
+            },
+            "remainingMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 120000
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "digest",
+            "subject",
+            "expiresAt",
+            "remainingMs"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "kind": {
+              "type": "string",
               "const": "access.bind-address-add"
             },
             "digest": {
@@ -3598,6 +3689,74 @@
         }
       ],
       "description": "The account an account.disconnect or account.mode-full operation acts on: the owner's alias for it, the identity only its provider sets (the mailbox address, or the workspace and user ids) and when it was connected."
+    },
+    "draftyak.device-api.AdminSecretSetSubject": {
+      "type": "object",
+      "properties": {
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "intent": {
+          "type": "string",
+          "enum": [
+            "set",
+            "replace"
+          ]
+        },
+        "instanceId": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "configurationRevision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "pluginId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^(?:@[a-z0-9][a-z0-9._-]*\\/)?[a-z0-9][a-z0-9._-]*$(?![\\s\\S])",
+          "not": {
+            "pattern": "\\n"
+          }
+        },
+        "providerName": {
+          "$ref": "#/$defs/draftyak.pairing.DisplayName"
+        },
+        "endpoint": {
+          "type": "string",
+          "maxLength": 2048,
+          "pattern": "^(https?):\\/\\/([a-z0-9.-]+|\\[[0-9a-f:]+\\])(?::([0-9]+))?(\\/[A-Za-z0-9._~!$&'()*+,;=:@/-]*)$(?![\\s\\S])",
+          "not": {
+            "pattern": "\\n"
+          },
+          "description": "Where the profile's draft requests go with the key: http or https, a host as pairing codes write it, IPv6 as RFC 5952 has it, a port unless it is the scheme's own, and a path without a dot segment. JSON Schema can't state every rule."
+        },
+        "profile": {
+          "type": "string",
+          "enum": [
+            "messages-api-v1",
+            "responses-api-v1",
+            "chat-completions-v1"
+          ]
+        }
+      },
+      "required": [
+        "v",
+        "intent",
+        "instanceId",
+        "configurationRevision",
+        "pluginId",
+        "providerName",
+        "endpoint",
+        "profile"
+      ],
+      "additionalProperties": false,
+      "description": "The AI provider instance a tool.secret-set operation enters or replaces an API key for: its id, settings revision, plugin, shown name, endpoint and profile. The key itself is never part of the record."
     },
     "draftyak.device-api.AdminBindAddressSubject": {
       "type": "object",

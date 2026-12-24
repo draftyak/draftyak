@@ -174,6 +174,44 @@
       "valid": false
     },
     {
+      "id": "OperationSecret-base",
+      "action": "schema",
+      "schema": "OperationSecret",
+      "value": {
+        "secret": "DYTEST-operation-secret"
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationSecret-unknown-member",
+      "action": "schema",
+      "schema": "OperationSecret",
+      "value": {
+        "secret": "DYTEST-operation-secret",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationSecretHeld-base",
+      "action": "schema",
+      "schema": "OperationSecretHeld",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationSecretHeld-unknown-member",
+      "action": "schema",
+      "schema": "OperationSecretHeld",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
       "id": "SyncPause-base",
       "action": "schema",
       "schema": "SyncPause",
@@ -2620,7 +2658,7 @@
           "01JAZ3W3B6Q8M2V0G5T9K00099"
         ]
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "OperationRequest-tool.enable",
@@ -4463,6 +4501,41 @@
       "valid": false
     },
     {
+      "id": "OperationRequest-tool.secret-set-count-0",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "tool.secret-set",
+        "ids": []
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-tool.secret-set-count-1",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "tool.secret-set",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationRequest-tool.secret-set-count-2",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "tool.secret-set",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ]
+      },
+      "valid": false
+    },
+    {
       "id": "OperationRequest-access.bind-address-add-count-0",
       "action": "schema",
       "schema": "OperationRequest",
@@ -4815,6 +4888,19 @@
       "valid": false
     },
     {
+      "id": "OperationRequest-tool.secret-set-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "tool.secret-set",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
       "id": "OperationRequest-access.advertised-addresses-set-with-address",
       "action": "schema",
       "schema": "OperationRequest",
@@ -4997,6 +5083,21 @@
       "schema": "OperationRequest",
       "value": {
         "kind": "account.mode-full",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-tool.secret-set-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "tool.secret-set",
         "ids": [
           "01JAZ3W3B6Q8M2V0G5T9K00000"
         ],
@@ -5225,6 +5326,23 @@
       "valid": false
     },
     {
+      "id": "OperationRequest-tool.secret-set-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "tool.secret-set",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
       "id": "OperationRequest-access.bind-address-add-with-capabilities",
       "action": "schema",
       "schema": "OperationRequest",
@@ -5429,6 +5547,19 @@
       "schema": "OperationRequest",
       "value": {
         "kind": "account.mode-full",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-tool.secret-set-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "tool.secret-set",
         "ids": [
           "01JAZ3W3B6Q8M2V0G5T9K00000"
         ],
@@ -6547,6 +6678,26 @@
       "id": "OperationCreated-sas-member",
       "action": "schema",
       "schema": "OperationCreated",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationSecret-sas-member",
+      "action": "schema",
+      "schema": "OperationSecret",
+      "value": {
+        "secret": "DYTEST-operation-secret",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationSecretHeld-sas-member",
+      "action": "schema",
+      "schema": "OperationSecretHeld",
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "sas": "004917"
@@ -16549,6 +16700,247 @@
       "valid": false
     },
     {
+      "id": "access-operation-secret-allowed",
+      "action": "access",
+      "route": "operation-secret",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-operation-secret-role",
+      "action": "access",
+      "route": "operation-secret",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-operation-secret-known",
+      "action": "access",
+      "route": "operation-secret",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-operation-secret-revoked",
+      "action": "access",
+      "route": "operation-secret",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-operation-secret-pending",
+      "action": "access",
+      "route": "operation-secret",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-operation-secret-old-epoch",
+      "action": "access",
+      "route": "operation-secret",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-operation-secret-no-capabilities",
+      "action": "access",
+      "route": "operation-secret",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-operation-secret-capability-alone",
+      "action": "access",
+      "route": "operation-secret",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-operation-secret-other-capabilities",
+      "action": "access",
+      "route": "operation-secret",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-operation-secret-request-32768",
+      "action": "cap",
+      "route": "operation-secret",
+      "direction": "request",
+      "length": 32768,
+      "valid": true
+    },
+    {
+      "id": "cap-operation-secret-request-32769",
+      "action": "cap",
+      "route": "operation-secret",
+      "direction": "request",
+      "length": 32769,
+      "valid": false
+    },
+    {
+      "id": "cap-operation-secret-response-1024",
+      "action": "cap",
+      "route": "operation-secret",
+      "direction": "response",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-operation-secret-response-1025",
+      "action": "cap",
+      "route": "operation-secret",
+      "direction": "response",
+      "length": 1025,
+      "valid": false
+    },
+    {
       "id": "access-status-pending-device",
       "action": "access",
       "route": "status",
@@ -19212,6 +19604,64 @@
         "data": "RFlURVNULWJhY2t1cA"
       },
       "padToBytes": 1048577,
+      "valid": false
+    },
+    {
+      "id": "request-operation-secret-base",
+      "action": "request",
+      "route": "operation-secret",
+      "value": {
+        "secret": "DYTEST-operation-secret"
+      },
+      "valid": true
+    },
+    {
+      "id": "request-operation-secret-received-32768",
+      "action": "request",
+      "route": "operation-secret",
+      "value": {
+        "secret": "DYTEST-operation-secret"
+      },
+      "padToBytes": 32768,
+      "valid": true
+    },
+    {
+      "id": "request-operation-secret-received-32769",
+      "action": "request",
+      "route": "operation-secret",
+      "value": {
+        "secret": "DYTEST-operation-secret"
+      },
+      "padToBytes": 32769,
+      "valid": false
+    },
+    {
+      "id": "response-operation-secret-base",
+      "action": "response",
+      "route": "operation-secret",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "valid": true
+    },
+    {
+      "id": "response-operation-secret-received-1024",
+      "action": "response",
+      "route": "operation-secret",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "response-operation-secret-received-1025",
+      "action": "response",
+      "route": "operation-secret",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "padToBytes": 1025,
       "valid": false
     },
     {

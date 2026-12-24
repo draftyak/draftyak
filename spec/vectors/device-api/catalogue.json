@@ -309,6 +309,20 @@
       "response": "BackupPart",
       "statementType": null,
       "pairConfirmPolicy": false
+    },
+    {
+      "id": "operation-secret",
+      "method": "POST",
+      "path": "/device/v1/operations/<id>/secret",
+      "role": "device",
+      "capability": "admin",
+      "confirmation": "confirmed",
+      "request": "OperationSecret",
+      "requestBytes": 32768,
+      "responseBytes": 1024,
+      "response": "OperationSecretHeld",
+      "statementType": null,
+      "pairConfirmPolicy": false
     }
   ],
   "errors": {
@@ -374,6 +388,14 @@
       "UNAVAILABLE"
     ],
     "backup-part": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "TOO_LARGE",
+      "STALE",
+      "UNAVAILABLE"
+    ],
+    "operation-secret": [
       "INVALID_REQUEST",
       "FORBIDDEN",
       "NOT_FOUND",

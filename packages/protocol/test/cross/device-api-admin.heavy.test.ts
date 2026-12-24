@@ -81,23 +81,29 @@ describe("cross-language admin reviews and challenges", () => {
 									? channel === "email"
 										? { ...adminSubject("email"), alias, address, createdAt: time }
 										: { ...adminSubject("chat"), alias, teamId, createdAt: time }
-									: kind === "security.device-capabilities"
+									: kind === "tool.secret-set"
 										? {
-												...adminSubject("device"),
-												name: label,
-												transportSpkiSha256: Buffer.from(pin).toString("hex"),
-												pairedAt: time,
-												current: sets[0],
-												capabilities: sets[1],
+												...adminSubject("secret-set"),
+												providerName: label,
+												configurationRevision: epoch + 1,
 											}
-										: kind === "data.export"
+										: kind === "security.device-capabilities"
 											? {
-													...adminSubject("export"),
-													alias,
-													address,
-													recipient: `age1${Buffer.from(pin).toString("hex").replace(/[1b]/g, "q").slice(0, 58)}`,
+													...adminSubject("device"),
+													name: label,
+													transportSpkiSha256: Buffer.from(pin).toString("hex"),
+													pairedAt: time,
+													current: sets[0],
+													capabilities: sets[1],
 												}
-											: adminSubject(subjectFor(kind));
+											: kind === "data.export"
+												? {
+														...adminSubject("export"),
+														alias,
+														address,
+														recipient: `age1${Buffer.from(pin).toString("hex").replace(/[1b]/g, "q").slice(0, 58)}`,
+													}
+												: adminSubject(subjectFor(kind));
 					const fixture = adminFixture(kind, subject);
 					const review = member(fixture, "review"),
 						challenge = member(fixture, "challenge");
