@@ -530,12 +530,19 @@ export function start(options = {}) {
 		}
 	};
 
+	// Alive, but its stdin is never read: "unread" leaves it open, "closed" shuts it at once.
+	if (options.startup === "unread" || options.startup === "closed") {
+		if (options.startup === "closed") fs.closeSync(0);
+		setInterval(() => {}, 1 << 30);
+		return;
+	}
 	let buffer = Buffer.alloc(0);
 	process.stdin.on("data", (chunk) => {
 		buffer = Buffer.concat([buffer, chunk]);
 		for (let index = buffer.indexOf(10); index !== -1; index = buffer.indexOf(10)) {
 			const line = buffer.subarray(0, index);
 			buffer = buffer.subarray(index + 1);
+			state.received.first ??= line.toString("utf8");
 			if (line[0] === 0x1e) onHost(JSON.parse(line.subarray(1).toString("utf8")));
 			else onMessage(JSON.parse(line.toString("utf8")));
 		}
