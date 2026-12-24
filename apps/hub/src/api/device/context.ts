@@ -21,6 +21,10 @@ import {
 import { createDeviceRouteGate, type DeviceRouteGate } from "../../identity/device-routes/gate.ts";
 import type { DeviceGrant } from "../../identity/devices.ts";
 import { DevicePairingAuthority } from "../../identity/devices-pairing.ts";
+import {
+	createPendingAdminService,
+	type PendingAdminService,
+} from "../../identity/pending-admin/service.ts";
 import { MasterKey } from "../../kernel/master-key.ts";
 import {
 	createNativeRuntimeState,
@@ -36,6 +40,7 @@ import {
 } from "../../lifecycle/session.ts";
 import type { NativeHttpOperation, NativeHttpResponse } from "../native-http.ts";
 import { createNativeApiRouter, type NativeApiRouter } from "../router.ts";
+import { dispatchAdminDeviceRequest, isAdminDeviceRequest } from "./admin-routes.ts";
 import { createNativeEventWebSocket, type NativeEventWebSocket } from "./events-websocket.ts";
 import {
 	captureNativeOutboxFooterPolicy,
@@ -120,6 +125,7 @@ interface Owner {
 	endpoint?: NativeDeviceEndpoint;
 	sidecar?: DevicePairingAuthority;
 	outbox?: NativeOutboxReadContext;
+	admin?: PendingAdminService;
 	runtime?: NativeRuntimeState;
 	api?: NativeApiRouter;
 	events?: NativeEventWebSocket;
@@ -174,6 +180,7 @@ function closeOwner(owner: Owner): Promise<void> {
 		}
 		if (owner.sidecar) closeSidecar.call(owner.sidecar);
 		owner.outbox?.close();
+		await owner.admin?.close();
 		if (owner.runtime) await owner.runtime.close();
 		await owner.pairingListeners?.close();
 		if (owner.listener && !owner.listenerClosed) {
@@ -332,6 +339,11 @@ function dispatch(
 			admitted(owner);
 			return result;
 		}
+		if (isAdminDeviceRequest(request)) {
+			const result = await dispatchAdminDeviceRequest(owner.admin ?? unavailable(), peer, request);
+			admitted(owner);
+			return result;
+		}
 		if (request.route === "scheduling-outbox") {
 			const result = (owner.outbox ?? unavailable()).summary(peer);
 			admitted(owner);
@@ -467,6 +479,7 @@ async function openContext(
 				nativeDeviceAuthority(session).recovery.resume();
 				owner.outbox = createNativeOutboxReadContext(session, startup.masterKey, owner.runtime);
 				owner.api = createNativeApiRouter(session);
+				owner.admin = createPendingAdminService(session, startup.masterKey);
 				if (startup.secret && !session.devices.currentState().bootstrapDone) {
 					owner.sidecar = new DevicePairingAuthority(
 						session.devices,
