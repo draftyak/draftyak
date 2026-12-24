@@ -1,12 +1,14 @@
 import type { TLSSocket } from "node:tls";
+import { INBOX_PAGE_ITEMS, MessagePage } from "@draftyak/protocol/inbox-api";
 import { afterEach, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import type { HubSession } from "../../src/lifecycle/session.ts";
+import type { TestDevice } from "../authz/native-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { SessionFixture } from "../lifecycle/session-helpers.ts";
 import type { FakeDevice, FakeDeviceIdentity } from "../support/fake-device/client.ts";
 import { closeRunning, dial, openStream, runHub } from "./running.ts";
-import { answer, http, prepareStandings, upgrade } from "./standings.ts";
+import { answer, http, prepareStandings, reply, upgrade } from "./standings.ts";
 
 requireLoopbackNetworkGuard();
 const [
@@ -14,15 +16,19 @@ const [
 	{ revokePinScope },
 	{ advanceEpochForRestore },
 	{ createDeviceConnections, RECHECK_MS },
+	{ createNativeApiRouter },
 	{ exchange, pairingRequest, request, socketClosed },
-	{ PIN },
-	{ sessionFixture },
+	{ mailSource, parsedMail },
+	{ device, PIN },
+	{ closeSessionTransport, sessionFixture, sessionTransport },
 ] = await Promise.all([
 	import("../../src/index.ts"),
 	import("../../src/authz/scopes.ts"),
 	import("../../src/identity/devices.ts"),
 	import("../../src/identity/device-events/connections.ts"),
+	import("../../src/api/router.ts"),
 	import("../api/device/route-helpers.ts"),
+	import("../api/mail-fixture.ts"),
 	import("../authz/native-fixture.ts"),
 	import("../lifecycle/session-helpers.ts"),
 ]);
@@ -99,6 +105,94 @@ it("ends a revoked device's connections and leaves every other device alone", as
 	const status = http(port, "GET", "/device/v1/status");
 	expect(await answer(port, identities.desktop, status)).toBe("403 FORBIDDEN");
 	expect(await answer(port, identities.desktop, upgrade(port))).toBe("403 FORBIDDEN");
+});
+
+it("gives a device the mail that the hub's own API gives it", async () => {
+	const fixture = folder();
+	const { identities } = await prepareStandings(fixture);
+	const { port, session } = await runHub(fixture);
+	const mailbox = await mailSource(session).mailbox();
+	const text = "DYTEST \u{1F9A9} ".repeat(2000);
+	const [first] = mailbox.seed(
+		Array.from({ length: INBOX_PAGE_ITEMS + 1 }, (_, at) => ({
+			thread: "DYTEST-thread",
+			at,
+			mail: at === 0 ? { body: { ...parsedMail().body, text } } : {},
+		})),
+	);
+	const native = await sessionTransport(session, fixture.key(), fixture.folder);
+	try {
+		const { peer } = await device(native, identities.mobile as TestDevice);
+		const hub = createNativeApiRouter(session);
+		/** The device's answer, once it equals the hub's own byte for byte. */
+		const read = async (path: string): Promise<{ status: string; body: string }> => {
+			const over = await reply(port, identities.mobile, http(port, "GET", path));
+			const own = hub.dispatch(peer, "GET", path, undefined);
+			const body = Buffer.from(over.body, "latin1");
+			expect([over.status, body.equals(own.body)], path).toEqual([String(own.status), true]);
+			expect(over.body).not.toContain("DYTEST-secret");
+			return { status: over.status, body: body.toString("utf8") };
+		};
+		const list = `/api/v1/conversations?accountId=${mailbox.id}`;
+		const { conversations } = JSON.parse((await read(list)).body);
+		expect(conversations).toHaveLength(1);
+		const thread = `/api/v1/conversations/${conversations[0].id}/messages`;
+		const page = MessagePage.parse(JSON.parse((await read(thread)).body));
+		expect(page.messages).toHaveLength(INBOX_PAGE_ITEMS);
+		const older = `${thread}?before=${page.nextBefore}`;
+		const last = MessagePage.parse(JSON.parse((await read(older)).body));
+		expect([last.messages.map(({ id }) => id), last.nextBefore]).toEqual([[first], null]);
+		const body = await read(`/api/v1/messages/${first}/body`);
+		expect(JSON.parse(body.body)).toMatchObject({ messageId: first, body: { text } });
+		for (const [path, status, code] of [
+			[`${list}&accountId=${mailbox.id}`, "400", "INVALID_REQUEST"],
+			[`${list}&limit=1000`, "400", "INVALID_REQUEST"],
+			[`${older}&before=${page.nextBefore}`, "400", "INVALID_REQUEST"],
+			[`${thread}?afterId=${first}`, "400", "INVALID_REQUEST"],
+			[`/api/v1/conversations?accountId=${first}`, "404", "NOT_FOUND"],
+			[`/api/v1/conversations/${first}/messages`, "404", "NOT_FOUND"],
+			[`/api/v1/messages/${mailbox.id}/body`, "404", "NOT_FOUND"],
+		] as const)
+			expect(await read(path), path).toEqual({ status, body: `{"code":"${code}"}` });
+	} finally {
+		await closeSessionTransport(native);
+	}
+});
+
+it("stops a device's mail with its revocation, also between two pages", async () => {
+	const fixture = folder();
+	const { hid, identities, ids } = await prepareStandings(fixture);
+	const { port, session } = await runHub(fixture);
+	const mailbox = await mailSource(session).mailbox();
+	const [first] = mailbox.seed(
+		Array.from({ length: INBOX_PAGE_ITEMS + 1 }, (_, at) => ({ thread: "DYTEST-thread", at })),
+	);
+	const get = (path: string): string => http(port, "GET", path);
+	const list = `/api/v1/conversations?accountId=${mailbox.id}`;
+	const revoke = await revocation(session, ids.desktop, ids.desktop);
+	const { conversations } = JSON.parse((await reply(port, identities.desktop, get(list))).body);
+	const thread = `/api/v1/conversations/${conversations[0].id}/messages`;
+	const page = MessagePage.parse(
+		JSON.parse((await reply(port, identities.desktop, get(thread))).body),
+	);
+	const older = `${thread}?before=${page.nextBefore}`;
+	const body = `/api/v1/messages/${first}/body`;
+	const open = await dial(port, hid, identities.desktop);
+	const late: Buffer[] = [];
+	open.socket.on("data", (chunk: Buffer) => late.push(chunk));
+	open.socket.on("error", () => {});
+	revoke();
+	open.socket.write(request(port, "GET", older));
+	await within(RECHECK_MS * 3, socketClosed(open.socket));
+	// Refused, unless the hub ended the connection before it read the request.
+	expect(Buffer.concat(late).toString("latin1")).toMatch(
+		/^(?:HTTP\/1\.1 403 [^{]*\{"code":"FORBIDDEN"\})?$/,
+	);
+	for (const path of [older, body, thread, list]) {
+		expect(await answer(port, identities.desktop, get(path)), path).toBe("403 FORBIDDEN");
+		expect(await answer(port, identities.pending, get(path)), path).toBe("403 FORBIDDEN");
+		expect(await answer(port, identities.mobile, get(path)), path).toBe("200");
+	}
 });
 
 it("ends every confirmed connection when a restore moves the epoch", async () => {
