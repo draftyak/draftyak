@@ -1,18 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { expectAccessible, fixtureTest } from "./fixture-page.ts";
+import type { Mode, Stats } from "./virtual-list-fixture.tsx";
 
-type Mode = "ready" | "reverse" | "empty" | "loading" | "error" | "large" | "duplicate" | "hostile";
-interface Stats {
-	readonly selections: number;
-	readonly lastId: string | null;
-	readonly retries: number;
-}
-declare global {
-	interface Window {
-		setVirtualListModeForTest?: (mode: Mode) => void;
-		virtualListStatsForTest?: () => Stats;
-	}
-}
 const id = (value: number): string => String(value).padStart(26, "0");
 const button = (page: Page, value: number) =>
 	page.getByRole("button", { name: new RegExp(`^DYTEST Conversation ${value} Email `) });
@@ -33,6 +22,21 @@ async function stats(page: Page): Promise<Stats> {
 		if (read === undefined) throw new Error("DYTEST fixture unavailable");
 		return read();
 	});
+}
+/** The rows on screen in the first frame after the change, and where each of them starts. */
+async function rowsAfter(page: Page, value: Mode): Promise<[string, number][]> {
+	return page.evaluate(async (value) => {
+		window.setVirtualListModeForTest?.(value);
+		await new Promise(requestAnimationFrame);
+		const viewport = document.querySelector(".inbox-panel__viewport");
+		if (viewport === null) throw new Error("DYTEST missing list");
+		const list = viewport.getBoundingClientRect();
+		return [...viewport.querySelectorAll("li:has(button)")].flatMap((row): [string, number][] => {
+			const { top, bottom } = row.getBoundingClientRect();
+			const name = row.querySelector("strong")?.textContent ?? "";
+			return bottom > list.top && top < list.bottom ? [[name, Math.round(top - list.top)]] : [];
+		});
+	}, value);
 }
 
 test("real CSS and virtualizer render a bounded changing window with canonical selection", async ({
@@ -124,6 +128,35 @@ test("keyboard focus follows reordered rows and falls back locally when rows dis
 	await expect(page.getByText("No conversations", { exact: true })).toBeVisible();
 	await expect(page.getByRole("region", { name: "Inbox", exact: true })).toBeFocused();
 	expect((await stats(page)).selections).toBe(0);
+});
+
+test("the rows on screen stay in place when others go away near the end", async ({ page }) => {
+	const scrollUpFromEnd = async (by: number): Promise<void> => {
+		await page.locator(".inbox-panel__viewport").evaluate((element, by) => {
+			element.scrollTop = element.scrollHeight - element.clientHeight - by;
+		}, by);
+		await expect(button(page, 1000 - Math.floor(by / 320))).toBeInViewport();
+	};
+	for (const [by, gone] of [
+		[0, "above-gone"],
+		[160, "above-gone"],
+		[1000, "above-gone"],
+		[1000, "last-gone"],
+		[1000, "both-gone"],
+	] as const) {
+		await mode(page, "ready");
+		await scrollUpFromEnd(by);
+		const before = await rowsAfter(page, "ready");
+		expect(before.length).toBeGreaterThan(1);
+		expect(await rowsAfter(page, gone), `${by} pixels above the end, ${gone}`).toEqual(before);
+		expect(await rowsAfter(page, "ready"), `${by} pixels above the end, back`).toEqual(before);
+	}
+	// Nothing that was on screen is left, so the new end takes its place without a gap.
+	await scrollUpFromEnd(0);
+	const end = await rowsAfter(page, "ready");
+	const newEnd = await rowsAfter(page, "last-gone");
+	expect(newEnd.at(-1)?.[0]).toBe("DYTEST Conversation 998");
+	expect(newEnd.map(([, top]) => top)).toEqual(end.map(([, top]) => top));
 });
 
 test("loading refusal bounds and untrusted labels stay honest and inert", async ({ page }) => {
