@@ -35,6 +35,7 @@ import { ScheduledSummary } from "@draftyak/protocol/scheduled-summary";
 import { deviceApiError } from "../../authz/errors.ts";
 import { ChallengeError } from "../../identity/challenges-support.ts";
 import { DevicePairingRefusal } from "../../identity/devices-pairing.ts";
+import type { ModuleAnswer } from "../../identity/pending-admin/registered.ts";
 import {
 	isNativeHttpPath,
 	type NativeHttpDispatch,
@@ -52,6 +53,12 @@ import {
 	matchAdminDeviceRoute,
 	readAdminDeviceRequest,
 } from "./admin-routes.ts";
+import {
+	encodeOperationAuthorization,
+	OPERATION_AUTHORIZATION_ROUTE,
+	type OperationAuthorizationRequest,
+	operationAuthorizationId,
+} from "./authorization-route.ts";
 
 export type NativeDeviceRequest =
 	| { readonly route: "status" }
@@ -64,6 +71,7 @@ export type NativeDeviceRequest =
 	// The listener owns these bytes and clears them once dispatch settles.
 	| { readonly route: "pairing-claim"; readonly body: Uint8Array }
 	| { readonly route: "pairing-reveal"; readonly body: Uint8Array }
+	| OperationAuthorizationRequest
 	| AdminDeviceRequest;
 export type NativeDeviceRouteResult =
 	| DeviceStatus
@@ -73,6 +81,7 @@ export type NativeDeviceRouteResult =
 	| SyncPause
 	| PairingWindow
 	| PairingResult
+	| ModuleAnswer
 	| AdminDeviceResult
 	| undefined;
 
@@ -208,6 +217,12 @@ function match(request: IncomingMessage): Route {
 	if (target === "/pair/v1/reveal") {
 		if (request.method !== "POST") return refuse("INVALID_REQUEST");
 		return "pairing-reveal";
+	}
+	const authorized = operationAuthorizationId(target);
+	if (authorized !== undefined) {
+		if (request.method !== OPERATION_AUTHORIZATION_ROUTE.method || authorized === null)
+			return refuse("INVALID_REQUEST");
+		return OPERATION_AUTHORIZATION_ROUTE.id;
 	}
 	const admin = matchAdminDeviceRoute(target);
 	if (admin !== undefined) {
@@ -597,6 +612,16 @@ export function attachNativeDeviceHttp(
 				const result = await dispatch(asked);
 				if (closed || ending || socket.destroyed) return;
 				return send(response, 200, encodeAdminDeviceResult(asked, result) ?? refuse("UNAVAILABLE"));
+			}
+			if (route === "operation-authorization") {
+				if (captured.has("content-length")) return refuse("INVALID_REQUEST");
+				await receive(request, 0, 0, "TOO_LARGE");
+				const id = operationAuthorizationId(target ?? "") ?? refuse("INVALID_REQUEST");
+				if (closed || ending || socket.destroyed) return;
+				const answer = (await dispatch(Object.freeze({ route, id }))) as ModuleAnswer;
+				if (closed || ending || socket.destroyed) return;
+				const body = encodeOperationAuthorization(answer) ?? refuse("UNAVAILABLE");
+				return send(response, answer.status, body);
 			}
 			let parsed: NativeDeviceRequest;
 			if (

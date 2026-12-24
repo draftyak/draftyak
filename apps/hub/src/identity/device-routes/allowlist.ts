@@ -2,6 +2,7 @@ import { DEVICE_API_ROUTES } from "@draftyak/protocol/device-api";
 import type { DeviceCapability } from "@draftyak/protocol/entities/device";
 import { HUB_RUNTIME_ROUTES } from "@draftyak/protocol/hub-runtime";
 import { OAUTH_RELAY_ROUTES } from "@draftyak/protocol/oauth-relay";
+import { OPERATION_AUTHORIZATION_ROUTE } from "../../api/device/authorization-route.ts";
 import { NATIVE_API_ROUTE_DESCRIPTORS } from "../../api/router.ts";
 import { decideCapability, decideRoute, type PeerFacts } from "../../authz/decide.ts";
 import { AuthzError, type AuthzErrorCode, deviceApiError } from "../../authz/errors.ts";
@@ -9,7 +10,14 @@ import { AuthzError, type AuthzErrorCode, deviceApiError } from "../../authz/err
 /** Reserved routes have a contract but no handler yet; postponed ones are outside the pilot. */
 export type DeviceRouteState = "served" | "reserved" | "postponed";
 export interface DeviceRouteRow {
-	readonly contract: "device-api" | "hub-runtime" | "oauth-relay" | "pairing" | "product-api";
+	readonly contract:
+		| "device-api"
+		| "hub-runtime"
+		| "oauth-relay"
+		| "pairing"
+		| "product-api"
+		/** What a composed module answers; without one the route knows no operation. */
+		| "composition";
 	readonly id: string;
 	readonly method: string;
 	readonly path: string;
@@ -107,6 +115,11 @@ export const DEVICE_ROUTE_ALLOWLIST: readonly DeviceRouteRow[] = Object.freeze(
 				state: stateOf(PRODUCT_API_STATES, operationId),
 			}),
 		),
+		{
+			contract: "composition" as const,
+			...OPERATION_AUTHORIZATION_ROUTE,
+			state: "served" as const,
+		},
 	].map((row) => Object.freeze(row)),
 );
 

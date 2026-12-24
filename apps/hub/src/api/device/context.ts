@@ -346,6 +346,11 @@ function dispatch(
 			admitted(owner);
 			return result;
 		}
+		if (request.route === "operation-authorization") {
+			const result = (owner.admin ?? unavailable()).authorization(peer, request.id);
+			admitted(owner);
+			return result;
+		}
 		if (request.route === "scheduling-outbox") {
 			const result = (owner.outbox ?? unavailable()).summary(peer);
 			admitted(owner);

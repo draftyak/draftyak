@@ -70,6 +70,7 @@ it("lists every route of the device listener with its right, confirmation and st
 		"acknowledgeSchedulingNotice PUT /api/v1/scheduling/notice admin confirmed reserved",
 		"pageScheduledSends GET /api/v1/scheduling/outbox read confirmed reserved",
 		"cancelOutboxItem POST /api/v1/scheduling/outbox/{outboxId}/cancel draft confirmed reserved",
+		"operation-authorization GET /device/v1/ai/<id>/authorization admin confirmed served",
 	]);
 	expect([DEVICE_ROUTE_ALLOWLIST, ...DEVICE_ROUTE_ALLOWLIST].every(Object.isFrozen)).toBe(true);
 });
@@ -105,6 +106,7 @@ const NEEDS: Readonly<Record<string, readonly DeviceCapability[]>> = {
 	acknowledgeSchedulingNotice: ["admin"],
 	pageScheduledSends: ["read"],
 	cancelOutboxItem: ["draft"],
+	"operation-authorization": ["admin"],
 };
 /** The rule in words, kept apart from the tables it checks. */
 function rule(row: DeviceRouteRow, peer: PeerFacts): "FORBIDDEN" | "STALE" | undefined {
