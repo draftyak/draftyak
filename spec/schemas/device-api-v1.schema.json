@@ -299,6 +299,12 @@
     },
     {
       "$ref": "#/$defs/draftyak.device-api.ApiError"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.DeviceRevocationRequest"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.DeviceRevocation"
     }
   ],
   "title": "DraftYak device API v1",
@@ -3823,6 +3829,51 @@
       },
       "required": [
         "code"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.DeviceRevocationRequest": {
+      "type": "object",
+      "properties": {
+        "device": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "pin": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 64,
+          "pattern": "^[0-9]+$(?![\\s\\S])",
+          "not": {
+            "pattern": "[\\r\\n\\u2028\\u2029]"
+          }
+        }
+      },
+      "required": [
+        "device",
+        "pin"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.DeviceRevocation": {
+      "type": "object",
+      "properties": {
+        "revoked": {
+          "type": "boolean"
+        },
+        "reapproval": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Approved, scheduled or retrying messages that need approval again."
+        }
+      },
+      "required": [
+        "revoked",
+        "reapproval"
       ],
       "additionalProperties": false
     }

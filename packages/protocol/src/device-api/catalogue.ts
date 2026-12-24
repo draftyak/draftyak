@@ -28,6 +28,7 @@ import {
 } from "./common.ts";
 import { EventFrame, EventsRequest } from "./events.ts";
 import { OperationRequest, OperationReview, PairConfirmSubject, SendReview } from "./review.ts";
+import { DeviceRevocation, DeviceRevocationRequest } from "./revocation.ts";
 
 export interface DeviceApiRoute {
 	readonly id: string;
@@ -237,6 +238,17 @@ export const DEVICE_API_ROUTES: readonly DeviceApiRoute[] = Object.freeze([
 		65_536,
 		"EventFrame",
 	),
+	entry(
+		"device-revocation",
+		"POST",
+		"/device/v1/devices/revoke",
+		"approve",
+		"confirmed",
+		"DeviceRevocationRequest",
+		1024,
+		1024,
+		"DeviceRevocation",
+	),
 ]);
 export const DEVICE_API_ERRORS: Readonly<Record<string, number>> = Object.freeze({
 	INVALID_REQUEST: 400,
@@ -257,6 +269,18 @@ export const DEVICE_API_ERRORS: Readonly<Record<string, number>> = Object.freeze
 	SCHEDULE_LIMIT: 409,
 	SCHEDULING_UNAVAILABLE: 503,
 	UNAVAILABLE: 503,
+});
+/** The codes each device operation can answer. The first fifteen routes have no list of their own. */
+export const DEVICE_API_ROUTE_ERRORS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+	"device-revocation": Object.freeze([
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
+		"PIN_INVALID",
+		"PIN_LOCKED",
+		"UNAVAILABLE",
+	]),
 });
 export const DEVICE_API_CAPABILITIES: Readonly<Record<string, "approve" | "admin">> = Object.freeze(
 	{
@@ -326,6 +350,8 @@ export const DEVICE_API_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.fr
 	EventsRequest,
 	EventFrame,
 	ApiError,
+	DeviceRevocationRequest,
+	DeviceRevocation,
 });
 
 function findRoute(routeId: string): DeviceApiRoute | undefined {

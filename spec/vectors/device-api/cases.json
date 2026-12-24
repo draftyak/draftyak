@@ -581,6 +581,48 @@
       "valid": false
     },
     {
+      "id": "DeviceRevocationRequest-base",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "123456"
+      },
+      "valid": true
+    },
+    {
+      "id": "DeviceRevocationRequest-unknown-member",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "123456",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "DeviceRevocation-base",
+      "action": "schema",
+      "schema": "DeviceRevocation",
+      "value": {
+        "revoked": true,
+        "reapproval": 3
+      },
+      "valid": true
+    },
+    {
+      "id": "DeviceRevocation-unknown-member",
+      "action": "schema",
+      "schema": "DeviceRevocation",
+      "value": {
+        "revoked": true,
+        "reapproval": 3,
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
       "id": "DeviceStatus-pending-testUpstreams-undefined",
       "action": "schema",
       "schema": "DeviceStatus",
@@ -1114,6 +1156,106 @@
       "value": {
         "statement": "eyJjb250ZW50SGFzaCI6IjVjZDM2ZGYxNGMyOTkyYWU5NzViZTI5NjJmYWU3NjVhNzk1NGRlOGQyNmI2MzYwZWMxYmQ3N2I3ZDY3ODEwZWEiLCJkZWxpdmVyQnkiOjE3OTIzNDM3MDAwMDAsImRldmljZSI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JIIiwiZXBvY2giOjEsImV4cCI6MTc5MjM0MjkyMDAwMCwiZmxhZ3NBY2tlZCI6WyJFWFRFUk5BTF9MSU5LIiwiTkVXX1JFQ0lQSUVOVCJdLCJmbGFnc0hhc2giOiI5ODQ3OTYyM2U1ZjM5ZDdhNjE1YWExNmFlMGNjNmNiY2U5NzYyMTliZjEwNjZhMDFmNWZmNjhjN2YwNWY0OTBlIiwiaHViIjoiYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsImlhdCI6MTc5MjM0MjgwMDAwMCwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwibm90QmVmb3JlIjpudWxsLCJvdXRib3giOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSQyIsInYiOjF9",
         "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "pin": "123456 "
+      },
+      "valid": false
+    },
+    {
+      "id": "DeviceRevocationRequest-pin-5",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "11111"
+      },
+      "valid": false
+    },
+    {
+      "id": "DeviceRevocationRequest-pin-6",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "111111"
+      },
+      "valid": true
+    },
+    {
+      "id": "DeviceRevocationRequest-pin-64",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "valid": true
+    },
+    {
+      "id": "DeviceRevocationRequest-pin-65",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "11111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "valid": false
+    },
+    {
+      "id": "DeviceRevocationRequest-pin-invalid-\"１２３４５６\"",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "１２３４５６"
+      },
+      "valid": false
+    },
+    {
+      "id": "DeviceRevocationRequest-pin-invalid-\"12345x\"",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "12345x"
+      },
+      "valid": false
+    },
+    {
+      "id": "DeviceRevocationRequest-pin-invalid-\"123456\\r\"",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "123456\r"
+      },
+      "valid": false
+    },
+    {
+      "id": "DeviceRevocationRequest-pin-invalid-\"123456\\n\"",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "123456\n"
+      },
+      "valid": false
+    },
+    {
+      "id": "DeviceRevocationRequest-pin-invalid-\"123456 \"",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "123456 "
+      },
+      "valid": false
+    },
+    {
+      "id": "DeviceRevocationRequest-pin-invalid-\"123456 \"",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
         "pin": "123456 "
       },
       "valid": false
@@ -5428,6 +5570,28 @@
       "schema": "ApiError",
       "value": {
         "code": "INVALID_REQUEST",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "DeviceRevocationRequest-sas-member",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "123456",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "DeviceRevocation-sas-member",
+      "action": "schema",
+      "schema": "DeviceRevocation",
+      "value": {
+        "revoked": true,
+        "reapproval": 3,
         "sas": "004917"
       },
       "valid": false
@@ -13415,6 +13579,247 @@
       "valid": false
     },
     {
+      "id": "access-device-revocation-allowed",
+      "action": "access",
+      "route": "device-revocation",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-device-revocation-role",
+      "action": "access",
+      "route": "device-revocation",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-device-revocation-known",
+      "action": "access",
+      "route": "device-revocation",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-device-revocation-revoked",
+      "action": "access",
+      "route": "device-revocation",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-device-revocation-pending",
+      "action": "access",
+      "route": "device-revocation",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-device-revocation-old-epoch",
+      "action": "access",
+      "route": "device-revocation",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-device-revocation-no-capabilities",
+      "action": "access",
+      "route": "device-revocation",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-device-revocation-capability-alone",
+      "action": "access",
+      "route": "device-revocation",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-device-revocation-other-capabilities",
+      "action": "access",
+      "route": "device-revocation",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-device-revocation-request-1024",
+      "action": "cap",
+      "route": "device-revocation",
+      "direction": "request",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-device-revocation-request-1025",
+      "action": "cap",
+      "route": "device-revocation",
+      "direction": "request",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "cap-device-revocation-response-1024",
+      "action": "cap",
+      "route": "device-revocation",
+      "direction": "response",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-device-revocation-response-1025",
+      "action": "cap",
+      "route": "device-revocation",
+      "direction": "response",
+      "length": 1025,
+      "valid": false
+    },
+    {
       "id": "access-status-pending-device",
       "action": "access",
       "route": "status",
@@ -15588,6 +15993,70 @@
         "cursor": ""
       },
       "padToBytes": 65537,
+      "valid": false
+    },
+    {
+      "id": "request-device-revocation-base",
+      "action": "request",
+      "route": "device-revocation",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "123456"
+      },
+      "valid": true
+    },
+    {
+      "id": "request-device-revocation-received-1024",
+      "action": "request",
+      "route": "device-revocation",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "123456"
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "request-device-revocation-received-1025",
+      "action": "request",
+      "route": "device-revocation",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "123456"
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "response-device-revocation-base",
+      "action": "response",
+      "route": "device-revocation",
+      "value": {
+        "revoked": true,
+        "reapproval": 3
+      },
+      "valid": true
+    },
+    {
+      "id": "response-device-revocation-received-1024",
+      "action": "response",
+      "route": "device-revocation",
+      "value": {
+        "revoked": true,
+        "reapproval": 3
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "response-device-revocation-received-1025",
+      "action": "response",
+      "route": "device-revocation",
+      "value": {
+        "revoked": true,
+        "reapproval": 3
+      },
+      "padToBytes": 1025,
       "valid": false
     },
     {

@@ -16,6 +16,7 @@ import {
 	checkStatementLength,
 	DEVICE_API_CAPABILITIES,
 	DEVICE_API_ERRORS,
+	DEVICE_API_ROUTE_ERRORS,
 	DEVICE_API_ROUTES,
 	DEVICE_API_SCHEMAS,
 	requiredCapability,
@@ -107,6 +108,7 @@ describe("shared device API vectors", () => {
 		const vector = read("catalogue.json");
 		expect(DEVICE_API_ROUTES).toEqual(vector.routes);
 		expect(DEVICE_API_ERRORS).toEqual(vector.errors);
+		expect(DEVICE_API_ROUTE_ERRORS).toEqual(vector.routeErrors);
 		expect(DEVICE_API_CAPABILITIES).toEqual(vector.capabilities);
 		for (const [kind, capability] of Object.entries(vector.capabilities as Record<string, string>))
 			expect(requiredCapability(kind), kind).toBe(capability);

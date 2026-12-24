@@ -21,6 +21,7 @@ use serde_json::{Map, Value, json};
 
 pub mod admin;
 pub mod ai_credential;
+mod revocation;
 
 pub const STATEMENT_BYTES: usize = 16_384;
 pub const FRAME_BYTES: usize = 65_536;
@@ -63,6 +64,7 @@ routes! {
     "admin","POST","/device/v1/admin",Some("admin"),"confirmed","SignedEnvelope",32768,1024,"Accepted",Some("admin.v1"),false;
     "sync-pause","POST","/device/v1/sync/pause",Some("organize"),"confirmed","SyncPause",1024,1024,"SyncPause",None,false;
     "events","GET","/device/v1/events",Some("read"),"confirmed","EventsRequest",1024,65536,"EventFrame",None,false;
+    "device-revocation","POST","/device/v1/devices/revoke",Some("approve"),"confirmed","DeviceRevocationRequest",1024,1024,"DeviceRevocation",None,false;
 }
 pub const DEVICE_API_ERRORS: &[(&str, u16)] = &[
     ("INVALID_REQUEST", 400),
@@ -84,6 +86,19 @@ pub const DEVICE_API_ERRORS: &[(&str, u16)] = &[
     ("SCHEDULING_UNAVAILABLE", 503),
     ("UNAVAILABLE", 503),
 ];
+/// The codes each device operation can answer. The first fifteen routes have no list of their own.
+pub const DEVICE_API_ROUTE_ERRORS: &[(&str, &[&str])] = &[(
+    "device-revocation",
+    &[
+        "INVALID_REQUEST",
+        "FORBIDDEN",
+        "NOT_FOUND",
+        "TOO_LARGE",
+        "PIN_INVALID",
+        "PIN_LOCKED",
+        "UNAVAILABLE",
+    ],
+)];
 const DEVICE_TYPES: &[&str] = &[
     "approval.send.v1",
     "pair-confirm.v1",
@@ -108,13 +123,17 @@ pub fn catalogue() -> Value {
         .iter()
         .map(|(code, status)| ((*code).into(), json!(status)))
         .collect();
+    let route_errors: Map<String, Value> = DEVICE_API_ROUTE_ERRORS
+        .iter()
+        .map(|(route, codes)| ((*route).into(), json!(codes)))
+        .collect();
     let capabilities: Map<String, Value> = DEVICE_TYPES
         .iter()
         .chain(["pair-confirm", "login", "consent", "agent-session"].iter())
         .chain(ADMIN_KINDS)
         .map(|kind| ((*kind).into(), json!(required_capability(kind))))
         .collect();
-    json!({"routes":DEVICE_API_ROUTES,"errors":errors,"capabilities":capabilities,"presets":{
+    json!({"routes":DEVICE_API_ROUTES,"errors":errors,"routeErrors":route_errors,"capabilities":capabilities,"presets":{
         "desktop":ConfirmationPreset::Desktop.capabilities(),"mobile":ConfirmationPreset::Mobile.capabilities(),"cli":ConfirmationPreset::Cli.capabilities()
     }})
 }
@@ -471,6 +490,8 @@ pub fn check_schema(name: &str, value: &Value) -> bool {
                     .iter()
                     .any(|(code, _)| value["code"] == *code)
         }
+        "DeviceRevocationRequest" => revocation::request(value),
+        "DeviceRevocation" => revocation::answer(value),
         _ => false,
     }
 }

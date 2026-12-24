@@ -9,6 +9,7 @@ import type { VectorFile } from "../../vectors.ts";
 import { exampleSnapshot, SNAPSHOT_IAT, SNAPSHOT_IDS, scheduleAt } from "../snapshot.ts";
 import { statementBase } from "../statements/shared.ts";
 import { adminKinds, errors, presets, routes } from "./catalogue.ts";
+import { revocationValues } from "./revocation.ts";
 
 export interface ApiCase extends Record<string, unknown> {
 	id: string;
@@ -367,6 +368,7 @@ export function apiCases(): ApiCase[] {
 		EventsRequest: { after: null },
 		EventFrame: { type: "ready", cursor: "" },
 		ApiError: { code: "INVALID_REQUEST" },
+		...revocationValues,
 	};
 	for (const [name, value] of Object.entries(fixtures)) {
 		schema(name, value, true);
@@ -406,7 +408,12 @@ export function apiCases(): ApiCase[] {
 		["extra", { ...confirmed, statement: sendChallenge.statement }],
 	] as const)
 		schema("BootstrapStatus", value, false, label);
-	for (const schemaName of ["BootstrapRequest", "PairingWindowRequest", "SignedEnvelope"]) {
+	for (const schemaName of [
+		"BootstrapRequest",
+		"PairingWindowRequest",
+		"SignedEnvelope",
+		"DeviceRevocationRequest",
+	]) {
 		for (const length of [5, 6, 64, 65])
 			schema(
 				schemaName,
@@ -873,6 +880,17 @@ export function apiCases(): ApiCase[] {
 					operation,
 				});
 		}
+		if (routes.indexOf(route) >= 15) {
+			const alone = { ...peer, capabilities: [route.capability] };
+			add(`access-${route.id}-capability-alone`, "access", { route: route.id, peer: alone }, true);
+			add(`access-${route.id}-other-capabilities`, "access", {
+				route: route.id,
+				peer: {
+					...peer,
+					capabilities: presets.desktop.filter((held) => held !== route.capability),
+				},
+			});
+		}
 		for (const direction of ["request", "response"] as const) {
 			const cap = direction === "request" ? route.requestBytes : route.responseBytes;
 			add(
@@ -942,6 +960,7 @@ export function apiCases(): ApiCase[] {
 		admin: adminEnvelope,
 		"sync-pause": fixtures.SyncPause,
 		events: fixtures.EventsRequest,
+		"device-revocation": fixtures.DeviceRevocationRequest,
 	};
 	const responseValues: Record<string, unknown> = {
 		status: pending,
@@ -953,6 +972,7 @@ export function apiCases(): ApiCase[] {
 		challenge: send.challenge,
 		"sync-pause": fixtures.SyncPause,
 		events: fixtures.EventFrame,
+		"device-revocation": fixtures.DeviceRevocation,
 	};
 	for (const route of routes) {
 		if (route.request === "none") {

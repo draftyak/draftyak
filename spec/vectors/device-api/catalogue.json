@@ -211,6 +211,20 @@
       "response": "EventFrame",
       "statementType": null,
       "pairConfirmPolicy": false
+    },
+    {
+      "id": "device-revocation",
+      "method": "POST",
+      "path": "/device/v1/devices/revoke",
+      "role": "device",
+      "capability": "approve",
+      "confirmation": "confirmed",
+      "request": "DeviceRevocationRequest",
+      "requestBytes": 1024,
+      "responseBytes": 1024,
+      "response": "DeviceRevocation",
+      "statementType": null,
+      "pairConfirmPolicy": false
     }
   ],
   "errors": {
@@ -232,6 +246,17 @@
     "SCHEDULE_LIMIT": 409,
     "SCHEDULING_UNAVAILABLE": 503,
     "UNAVAILABLE": 503
+  },
+  "routeErrors": {
+    "device-revocation": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "TOO_LARGE",
+      "PIN_INVALID",
+      "PIN_LOCKED",
+      "UNAVAILABLE"
+    ]
   },
   "capabilities": {
     "approval.send.v1": "approve",
