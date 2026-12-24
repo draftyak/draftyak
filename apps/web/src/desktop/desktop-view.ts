@@ -31,7 +31,7 @@ export function sameAccess(left: DeviceStatus, right: DeviceStatus): boolean {
 }
 
 export function deviceReview(device: DeviceRecord): DesktopReview | null {
-	return device.revoked || device.capabilities.length > 0
+	return device.revoked || device.keyClass === "dev" || device.capabilities.length > 0
 		? null
 		: { kind: "pair-confirm", ids: [device.id], preset: "desktop" };
 }
