@@ -510,13 +510,14 @@ describe("OFF_NOTICE", () => {
 });
 
 describe("the allowed reserved set", () => {
-	it("holds exactly the five allowed roots and the two documents", () => {
+	it("holds exactly the six allowed roots and the two documents", () => {
 		const spike = `${spikeNumber}-${word}`;
 		same(Object.keys(allowed).toSorted(), ["ALLOWED_DOCS", "ALLOWED_ROOTS"]);
 		same(allowed.ALLOWED_ROOTS, [
 			`apps/hub-${word}/`,
 			`packages/fakes-${word}/`,
 			`packages/protocol-${word}/`,
+			`packages/web-${word}/`,
 			`plugins/ai-responses-${word}/`,
 			`spikes/${spike}/`,
 		]);
