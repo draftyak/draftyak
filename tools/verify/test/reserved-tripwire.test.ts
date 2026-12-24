@@ -2051,6 +2051,10 @@ describe("the reserved-tripwire.ts module", () => {
 		same(
 			[...ALLOWED_ROOTS, ...ALLOWED_DOCS],
 			[
+				`apps/hub-${word}/`,
+				`packages/fakes-${word}/`,
+				`packages/protocol-${word}/`,
+				`plugins/ai-responses-${word}/`,
 				`spikes/${spike}/`,
 				`docs/roadmap/m7-${word}.md`,
 				`docs/adr/0009-${spike}-sign-in-with-chatgpt.md`,

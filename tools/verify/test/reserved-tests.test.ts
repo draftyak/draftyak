@@ -510,10 +510,16 @@ describe("OFF_NOTICE", () => {
 });
 
 describe("the allowed reserved set", () => {
-	it("holds exactly the allowed root and the two documents", () => {
+	it("holds exactly the five allowed roots and the two documents", () => {
 		const spike = `${spikeNumber}-${word}`;
 		same(Object.keys(allowed).toSorted(), ["ALLOWED_DOCS", "ALLOWED_ROOTS"]);
-		same(allowed.ALLOWED_ROOTS, [`spikes/${spike}/`]);
+		same(allowed.ALLOWED_ROOTS, [
+			`apps/hub-${word}/`,
+			`packages/fakes-${word}/`,
+			`packages/protocol-${word}/`,
+			`plugins/ai-responses-${word}/`,
+			`spikes/${spike}/`,
+		]);
 		same(allowed.ALLOWED_DOCS, [
 			`docs/roadmap/m7-${word}.md`,
 			`docs/adr/0009-${spike}-sign-in-with-chatgpt.md`,
