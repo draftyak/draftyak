@@ -198,7 +198,7 @@ describe("scheduled sends snapshot", () => {
 	] as const)("hides saved rows while the view is %s", (status, message) => {
 		const inspect = vi.fn();
 		render(createElement(ScheduledView, props({ status, onInspect: inspect })));
-		expect(screen.getByText(message)).toBeTruthy();
+		expect(screen.getByText(message).closest('[aria-busy="true"]')).toBeNull();
 		expect(screen.queryByRole("table")).toBeNull();
 		expect(screen.queryByRole("button")).toBeNull();
 		expect(inspect).not.toHaveBeenCalled();
@@ -233,6 +233,16 @@ describe("scheduled sends snapshot", () => {
 		expect(
 			screen.getByText(/changing a scheduled time requires fresh owner approval/i),
 		).toBeTruthy();
+	});
+
+	it("keeps the rows and says so while the hub's scheduling status isn't known", () => {
+		render(createElement(ScheduledView, props({ scheduling: null })));
+		expect(
+			screen.getByText("The hub's scheduling status isn't known, so these may not go out on time."),
+		).toBeTruthy();
+		expect(rowFor(id(1))).toBeTruthy();
+		expect(screen.queryByText(/mode (?:still )?requires/i)).toBeNull();
+		expect(screen.queryByText(/sync is paused/i)).toBeNull();
 	});
 
 	it("explains that Pause sync does not pause scheduled sends and reports scheduler failure", () => {

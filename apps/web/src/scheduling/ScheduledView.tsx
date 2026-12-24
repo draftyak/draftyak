@@ -11,7 +11,8 @@ import {
 export interface ScheduledViewProps {
 	readonly items: readonly OutboxItem[];
 	readonly ownerZone: string;
-	readonly scheduling: SchedulingStatus;
+	/** Null while the hub's status isn't known. */
+	readonly scheduling: SchedulingStatus | null;
 	readonly accountId?: string;
 	readonly accountLabels?: Readonly<Record<string, string>>;
 	readonly status?: "ready" | "loading" | "unavailable";
@@ -19,7 +20,7 @@ export interface ScheduledViewProps {
 	readonly onInspect?: (selection: ScheduledSelection) => void;
 }
 
-function ScheduledTimestamp({ value }: { readonly value: ScheduledTime }): ReactElement {
+export function ScheduledTimestamp({ value }: { readonly value: ScheduledTime }): ReactElement {
 	return value.dateTime === undefined ? (
 		<span>{value.text}</span>
 	) : (
@@ -126,7 +127,6 @@ export function ScheduledView({
 		<section
 			aria-labelledby={headingId}
 			aria-describedby={descriptions.join(" ")}
-			aria-busy={status === "loading"}
 			className="scheduled-view"
 		>
 			<h2 id={headingId}>Scheduled sends</h2>

@@ -196,7 +196,7 @@ describe("ReviewWorkspace composition", () => {
 		const { container } = render(createElement(ReviewWorkspace, props()));
 		expect(
 			within(queue()).getByText(
-				"Approval is unavailable in this browser. Use the trusted approval window.",
+				"You approve a proposal in the trusted window of the desktop app. This page can't approve or send anything.",
 			),
 		).toBeTruthy();
 		expect(screen.queryAllByRole("button")).toHaveLength(0);
@@ -712,6 +712,14 @@ describe("ReviewWorkspace feed states and intent controls", () => {
 		expect(screen.getByLabelText("Proposal body")).toBeTruthy();
 	});
 
+	it("accepts a scheduling status that isn't known yet", () => {
+		const input = props();
+		input.scheduled = { ...input.scheduled, scheduling: null };
+		render(createElement(ReviewWorkspace, input));
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(scheduledRow(id(11))).toBeTruthy();
+	});
+
 	it("refuses a malformed retry callback instead of rendering a broken action", () => {
 		const invalid = {
 			accountId: ACCOUNT_A,
@@ -741,6 +749,53 @@ describe("ReviewWorkspace feed states and intent controls", () => {
 		expect(screen.queryByRole("button", { name: "Inspect scheduled send" })).toBeNull();
 		expect(screen.getByLabelText("Proposal body")).toBeTruthy();
 		expect(inspect).not.toHaveBeenCalled();
+	});
+});
+
+describe("ReviewWorkspace parts from the caller", () => {
+	const part = (name: string) => createElement("section", { "aria-label": name }, name);
+
+	it("replaces the scheduled part and doesn't need its data then", () => {
+		const renderScheduled = vi.fn((selected: Account) => part(`Schedule of ${selected.alias}`));
+		const input = props({ renderScheduled });
+		input.scheduled = { ...input.scheduled, accountId: ACCOUNT_B };
+		render(createElement(ReviewWorkspace, input));
+		expect(screen.getByRole("region", { name: "Schedule of dytest-work" })).toBeTruthy();
+		expect(renderScheduled.mock.calls).toEqual([[account()]]);
+		expect(screen.queryByRole("region", { name: "Scheduled sends" })).toBeNull();
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(screen.getByLabelText("Proposal body")).toBeTruthy();
+	});
+
+	it("shows a notice before the panels and further panels after them", () => {
+		render(createElement(ReviewWorkspace, props({ notice: part("Notice") }), part("More")));
+		expect(
+			screen.getAllByRole("region").flatMap((region) => {
+				const label = region.getAttribute("aria-label");
+				const heading = region.getAttribute("aria-labelledby");
+				const name = label ?? document.getElementById(heading ?? "")?.textContent;
+				return ["Notice", "Pending approval queue", "Scheduled sends", "More"].includes(name ?? "")
+					? [name]
+					: [];
+			}),
+		).toEqual(["Notice", "Pending approval queue", "Scheduled sends", "More"]);
+	});
+
+	it.each([
+		["no account", null],
+		["a malformed account", { ...account(), id: "not-an-id" } as Account],
+	])("shows none of them for %s", (_name, selected) => {
+		const renderScheduled = vi.fn(() => part("Schedule"));
+		render(
+			createElement(
+				ReviewWorkspace,
+				props({ account: selected, renderScheduled, notice: part("Notice") }),
+				part("More"),
+			),
+		);
+		expect(renderScheduled).not.toHaveBeenCalled();
+		for (const name of ["Schedule", "Notice", "More"])
+			expect(screen.queryByRole("region", { name })).toBeNull();
 	});
 });
 
