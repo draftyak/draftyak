@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { tar } from "../../fetch-node/test/archives.ts";
 import { guard } from "../src/guard.ts";
 import { inventory } from "../src/integrity.ts";
@@ -66,25 +66,31 @@ it("names a missing file without its local path", () => {
 	expect(JSON.stringify(findings)).not.toContain(path.basename(base));
 });
 
-it.each([
-	["package/package.json", [{ name: "package/package.json", data: malformed }]],
-	[
+describe.each([
+	["malformed", malformed, "invalid JSON"],
+	["a list", `["${marker}"]`, "expected a JSON object"],
+])("packed metadata that is %s", (_name, data, reason) => {
+	it.each([
+		"package/package.json",
+		"package/package.inventory.json",
+		"package/bundle.json",
 		"package/node_modules/example/package.json",
-		[
-			{ name: "package/package.json", data: '{"name":"@draftyak/sdk","version":"0.1.0"}' },
-			{ name: "package/node_modules/example/package.json", data: malformed },
-		],
-	],
-])("names malformed packed metadata at %s without quoting it", (file, entries) => {
-	const { stage, repo } = fixture({ "sdk.tgz": gzipSync(tar(entries)) });
-	const { findings } = guard(
-		{
-			schemaVersion: 1,
-			version: "0.1.0",
-			artifacts: inventory(stage),
-			npm: [{ path: "sdk.tgz", workspace: "packages/sdk" }],
-		},
-		{ root: stage, repo, scope: "artifacts" },
-	);
-	expect(findings).toEqual([{ check: "npm:sdk.tgz", reason: `invalid JSON: ${file}` }]);
+	])("is named at %s without quoting it", (file) => {
+		const metadata = {
+			name: "package/package.json",
+			data: '{"name":"draftyak","version":"0.1.0"}',
+		};
+		const entries = [...(file === metadata.name ? [] : [metadata]), { name: file, data }];
+		const { stage, repo } = fixture({ "cli.tgz": gzipSync(tar(entries)) });
+		const { findings } = guard(
+			{
+				schemaVersion: 1,
+				version: "0.1.0",
+				artifacts: inventory(stage),
+				npm: [{ path: "cli.tgz", workspace: "apps/cli" }],
+			},
+			{ root: stage, repo, scope: "artifacts" },
+		);
+		expect(findings).toEqual([{ check: "npm:cli.tgz", reason: `${reason}: ${file}` }]);
+	});
 });

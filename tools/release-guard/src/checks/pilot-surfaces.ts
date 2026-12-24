@@ -1,15 +1,18 @@
 import { createHash } from "node:crypto";
 import { validateManifest } from "@draftyak/protocol/manifest";
-import { HUB_MIGRATION_FILES } from "../../../bundle-hub/src/hub-migrations.ts";
-import { jsonValue } from "../../../bundle-hub/src/inventory.ts";
-import {
-	type NativeAppReleaseManifest,
-	parseNativeAppRelease,
-} from "../../../native-app-release/src/manifest.ts";
-import { MANIFEST_FILE, SIGNATURE_FILE } from "../../../native-app-release/src/paths.ts";
 import type { Finding } from "../guard.ts";
-import { type FileRecord, object } from "../integrity.ts";
+import { type FileRecord, object, strictJson } from "../integrity.ts";
+import { nativeProblems, PREBUILDS } from "../native-build.ts";
+import {
+	RELEASE_INVENTORY,
+	RELEASE_MANIFEST,
+	RELEASE_SIGNATURE,
+	type SignedRelease,
+	signedInventory,
+	signedRelease,
+} from "../signed-release.ts";
 import { unpack } from "../tar.ts";
+import type { NodeSource } from "../trusted-node.ts";
 
 /** The installer and the only native build each pilot target ships. */
 export const pilotTargets: Readonly<
@@ -31,10 +34,23 @@ export const pilotPlugins: Readonly<
 	"ai-chat-completions": { kind: "ai-provider", profiles: ["chat-completions-v1"] },
 };
 
-// The hub stages its own registry migration under plugins/, beside the bundled plugins.
-const hubMigrations: ReadonlySet<string> = new Set(
-	HUB_MIGRATION_FILES.map((file) => `hub/${file}`),
-);
+/** The hub's own registry migrations, the only other files it keeps under plugins/. */
+export const registryMigrations: readonly string[] = [
+	"hub/plugins/registry/migrations/0001_registry.sql",
+	"hub/plugins/registry/migrations/0002_candidates.sql",
+];
+
+/** The release that the rest of the guard judges, which the signed one has to be. */
+export interface JudgedRelease {
+	readonly version: string;
+	/** Undefined unless exactly one Node is recorded; its absence is a finding elsewhere. */
+	readonly node:
+		| { readonly path: string; readonly source: Pick<NodeSource, "platform" | "arch"> }
+		| undefined;
+	/** The files that lie beside the signed tree: what ships it, and the notices with their SBOM. */
+	readonly installers: readonly string[];
+	readonly notices: readonly string[];
+}
 
 interface Surface {
 	readonly name: string;
@@ -84,6 +100,11 @@ const refused: readonly Surface[] = [
 ];
 
 const archiveName = /\.(?:7z|rar|tar(?:\.\w+)?|t(?:bz2?|gz|xz|zst)|zip)$/i;
+const nativeAddon = /\.node(?:\.\d+)*$/i;
+const sharedLibrary = /\.(?:dll|dylib|so)(?:\.\d+)*$/i;
+const programName = /\.(?:deb|dmg|exe)$|(?:^|\/)(?:node|draftyak-node-[^/]+)$/i;
+// Windows (MZ), Linux (ELF) and macOS (Mach-O, thin or universal) programs, whatever their name.
+const programStart = /^(?:4d5a|7f454c46|feedfac[ef]|c[ef]faedfe|cafebabe|bebafeca)/;
 
 type Read = (file: string) => Buffer;
 type Refuse = (surface: string, reason: string, file: string) => void;
@@ -104,50 +125,95 @@ interface SignedPlugins {
 }
 
 function metadata(read: Read, file: string): Record<string, unknown> {
-	return object(jsonValue(read(file).toString("utf8")));
+	return strictJson(read(file), file);
 }
 
-function selectedNative(read: Read): string | undefined {
+/** The result, or undefined if anything it reads is missing or malformed. */
+function attempt<T>(action: () => T): T | undefined {
 	try {
-		const { platform, arch } = object(metadata(read, "bundle.json").target);
-		return typeof platform === "string" && typeof arch === "string"
-			? pilotTargets[`${platform}-${arch}`]?.native
-			: undefined;
+		return action();
 	} catch {
 		return undefined;
 	}
 }
 
-function signedRelease(read: Read): NativeAppReleaseManifest | undefined {
-	try {
-		return parseNativeAppRelease(read(MANIFEST_FILE));
-	} catch {
-		return undefined;
-	}
+const same = (a: FileRecord | undefined, b: FileRecord): boolean =>
+	a !== undefined && a.sha256 === b.sha256 && a.bytes === b.bytes;
+
+/** The signed release has to be the judged one, and to start the Node that the guard authenticates. */
+function compareIdentity(release: SignedRelease, { version, node }: JudgedRelease, refuse: Refuse) {
+	const differs = {
+		version: release.version !== version,
+		...(node && {
+			platform:
+				release.platform !== (node.source.platform === "win" ? "win32" : node.source.platform),
+			arch: release.arch !== node.source.arch,
+			executable: release.executable !== node.path,
+		}),
+	};
+	for (const [name, wrong] of Object.entries(differs))
+		if (wrong)
+			refuse("release", `signed ${name} differs from the judged release`, RELEASE_MANIFEST);
 }
 
-/** Match the tree to its signed release and unpack the five plugin archives that release names. */
+/** The hub admits a tree only if it holds the listed files, the manifest, the signature and no more. */
+function compareTree(
+	release: SignedRelease,
+	{ installers, notices }: JudgedRelease,
+	staged: ReadonlyMap<string, FileRecord>,
+	refuse: Refuse,
+): ReadonlySet<string> {
+	const known = new Set([RELEASE_MANIFEST, RELEASE_SIGNATURE, ...installers, ...notices]);
+	const changed = new Set<string>();
+	for (const file of release.files) {
+		known.add(file.path);
+		if (installers.includes(file.path))
+			refuse("release", "the signed release lists its own installer", file.path);
+		if (same(staged.get(file.path), file)) continue;
+		changed.add(file.path);
+		refuse("release", "file is missing or differs from the signed release", file.path);
+	}
+	for (const file of staged.keys())
+		if (!known.has(file)) refuse("release", "file is not in the signed release", file);
+	return changed;
+}
+
+/** inventory.json describes every signed file except itself. */
+function compareInventory(release: SignedRelease, read: Read, refuse: Refuse): void {
+	const rows = attempt(() => signedInventory(read(RELEASE_INVENTORY)));
+	if (!rows) {
+		refuse("release", "inventory is missing or unreadable", RELEASE_INVENTORY);
+		return;
+	}
+	const described = new Map(rows.map((file) => [file.path, file]));
+	for (const file of release.files) {
+		if (file.path !== RELEASE_INVENTORY && !same(described.get(file.path), file))
+			refuse("release", "inventory does not describe the signed file", file.path);
+		described.delete(file.path);
+	}
+	for (const file of described.keys())
+		refuse("release", "inventory describes an unsigned file", file);
+}
+
+/** Match the tree to its signed release and unpack the plugin archives that release names. */
 function signedPlugins(
 	staged: ReadonlyMap<string, FileRecord>,
+	judged: JudgedRelease,
 	read: Read,
 	refuse: Refuse,
 ): SignedPlugins {
 	const signed: SignedPlugins = { archives: new Set(), files: new Map(), copies: [] };
 	// Presence only: the guard has no release key to verify the signature with.
-	if (staged.get(SIGNATURE_FILE)?.bytes !== 64)
-		refuse("release", "release signature is missing or not 64 bytes", SIGNATURE_FILE);
-	const release = signedRelease(read);
+	if (staged.get(RELEASE_SIGNATURE)?.bytes !== 64)
+		refuse("release", "release signature is missing or not 64 bytes", RELEASE_SIGNATURE);
+	const release = attempt(() => signedRelease(read(RELEASE_MANIFEST), Object.keys(pilotPlugins)));
 	if (!release) {
-		refuse("release", "release manifest is missing or unreadable", MANIFEST_FILE);
+		refuse("release", "release manifest is missing or unreadable", RELEASE_MANIFEST);
 		return signed;
 	}
-	const changed = new Set<string>();
-	for (const file of release.files) {
-		const found = staged.get(file.path);
-		if (found && found.sha256 === file.sha256 && found.bytes === file.bytes) continue;
-		changed.add(file.path);
-		refuse("release", "file is missing or differs from the signed release", file.path);
-	}
+	compareIdentity(release, judged, refuse);
+	const changed = compareTree(release, judged, staged, refuse);
+	compareInventory(release, read, refuse);
 	for (const { id, archive, package: pin } of release.bundles) {
 		signed.archives.add(archive);
 		if (changed.has(archive)) continue;
@@ -165,6 +231,14 @@ function signedPlugins(
 		}
 	}
 	return signed;
+}
+
+function isPackedProgram(file: string, content: Buffer | undefined): boolean {
+	return (
+		content !== undefined &&
+		(programName.test(file) ||
+			(programStart.test(content.toString("hex", 0, 4)) && !nativeAddon.test(file)))
+	);
 }
 
 /** The hub's install policy for one bundled plugin. */
@@ -205,13 +279,17 @@ function pluginProblem(read: Read, { id, version }: PluginCopy, file: string): s
  * release from which its hub installs the bundled plugins.
  * This sees file names and metadata, not code compiled into a bundle or an installer.
  */
-export function pilotSurfaces(files: readonly FileRecord[], read: Read): Finding[] {
+export function pilotSurfaces(
+	files: readonly FileRecord[],
+	read: Read,
+	judged: JudgedRelease,
+): Finding[] {
 	const findings: Finding[] = [];
 	const refuse: Refuse = (surface, reason, file) => {
 		findings.push({ check: `pilot-surfaces:${surface}`, reason: `${reason}: ${file}` });
 	};
 	const staged = new Map(files.map((file) => [file.path, file]));
-	const signed = signedPlugins(staged, read, refuse);
+	const signed = signedPlugins(staged, judged, read, refuse);
 	const present = new Set([...staged.keys(), ...signed.files.keys()]);
 	const open: Read = (file) => signed.files.get(file) ?? read(file);
 
@@ -231,8 +309,12 @@ export function pilotSurfaces(files: readonly FileRecord[], read: Read): Finding
 				surface.file.test(file) || (typeof name === "string" && surface.module?.test(name)),
 		);
 		for (const surface of postponed) refuse(surface.name, surface.reason, file);
-		if (!postponed.length && archiveName.test(file) && !signed.archives.has(file))
-			refuse("archives", "only the five signed plugin archives are staged", file);
+		if (postponed.length) continue;
+		if (archiveName.test(file) && !signed.archives.has(file))
+			refuse("archives", "only the signed plugin archives are staged", file);
+		else if (sharedLibrary.test(file)) refuse("native", "shared libraries are not released", file);
+		else if (isPackedProgram(file, signed.files.get(file)))
+			refuse("programs", "a plugin archive holds no programs", file);
 	}
 
 	const copies: readonly PluginCopy[] = [
@@ -242,7 +324,7 @@ export function pilotSurfaces(files: readonly FileRecord[], read: Read): Finding
 	const manifests = new Set(copies.map(({ folder }) => `${folder}/draftyak.plugin.json`));
 	const strangers = new Set<string>();
 	for (const file of present) {
-		if (hubMigrations.has(file)) continue;
+		if (registryMigrations.includes(file)) continue;
 		const [hub = "", folder = "", id = "", ...rest] = file.split("/");
 		if (
 			`${hub}/${folder}`.toLowerCase() === "hub/plugins" &&
@@ -271,16 +353,21 @@ export function pilotSurfaces(files: readonly FileRecord[], read: Read): Finding
 			refuse("plugins", "plugin version differs from the signed release", packageFile);
 	}
 
-	const native = selectedNative(read);
+	const bundle = attempt(() => metadata(read, "bundle.json"));
+	const { platform, arch } = attempt(() => object(bundle?.target)) ?? {};
+	const native =
+		typeof platform === "string" && typeof arch === "string"
+			? pilotTargets[`${platform}-${arch}`]?.native
+			: undefined;
 	if (!native) {
 		refuse("native", "no pilot target can be read", "bundle.json");
 		return findings;
 	}
-	const selected = `native/prebuilds/${native}.node`;
-	if (!staged.has(selected)) refuse("native", "the target's native build is missing", selected);
+	const problems = nativeProblems(bundle?.native, native, { files: [...staged.keys()], read });
+	for (const { reason, file } of problems) refuse("native", reason, file);
 	for (const file of present) {
 		// LICENSE.node is the license text of the staged Node.
-		if (/\.node$/i.test(file) && file !== "LICENSE.node" && file !== selected)
+		if (nativeAddon.test(file) && file !== "LICENSE.node" && !file.startsWith(PREBUILDS))
 			refuse("native", "native build other than the selected one", file);
 	}
 	return findings;

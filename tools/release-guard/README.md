@@ -14,7 +14,7 @@ The root `guard:release` script forwards the same arguments. A leading `--` is a
 
 ## Desktop scope
 
-`desktop` judges a release that ships only installers. One manifest covers one target, because the Node probe and the schedule comparison run only on the matching host; run it once on each system. The staged root holds the tree that ships, with the installer, notices and SBOM beside it: the output of `tools/bundle-hub`, the five plugin archives, and the `release.manifest.json` and `release.signature` that `tools/native-app-release` makes for them.
+`desktop` judges a release that ships only installers. One manifest covers one target, because the Node probe and the schedule comparison run only on the matching host; run it once on each system. The staged root holds the tree that ships, with the installer, notices and SBOM beside it: the output of `tools/bundle-hub`, the five plugin archives, and the `release.manifest.json` and `release.signature` that `tools/native-app-release` makes for them. The manifest lists every shipped file except itself and the signature. `inventory.json` describes the same files, except itself.
 
 | Target | Installer | Native build |
 | --- | --- | --- |
@@ -30,13 +30,22 @@ It requires:
 - a root `bundle.json` with the release version and the same target, and no `desktop-snapshot` profile;
 - the release version in `apps/cli`, `apps/hub`, `apps/app` and the Tauri configuration, and notices with their SBOM.
 
-`src/checks/pilot-surfaces.ts` compares the tree with its signed release. Every file that `release.manifest.json` lists must be staged with that size and digest. The five plugin archives it names are the only archives allowed, and the files packed in them are judged like staged ones.
+`src/checks/pilot-surfaces.ts` compares the tree with its signed release:
 
-Each of the five first-party plugins is staged twice: as a folder in `hub/plugins`, and as the signed archive the hub installs it from. `hub/plugins` holds nothing else except the hub's own registry migration. Both copies need a `package.json` that names `@draftyak/<id>` and a `draftyak.plugin.json` that is valid and within the hub's install policy: the plugin's own kind and network profile, no template send and no secret URL. An archive must also match its signed integrity, version and entry file, and its manifest must use the unscoped id.
+- the release must be signed for the version, platform and architecture that the guard judges, and must start the recorded Node;
+- every file it lists must be staged with that size and digest;
+- a staged file it does not list is refused. Only the installer, the notices and the SBOM may lie beside the tree, at the paths the guard's own manifest names. The hub refuses an installed tree with any other file;
+- `inventory.json` must describe the signed files exactly.
 
-The check also refuses what the pilot postponed: tool plugins, other runtimes, Python files, ical.js, MCP bundles, passive views, mobile packages, other installer types, updater files and every native build except the target's.
+`src/signed-release.ts` reads the release manifest by the rules of the hub's admission code, in both of its formats. A test gives the same manifests to the hub. The guard loads no code from the tools that make a release.
 
-It reads file names, plugin manifests and `package.json` files. It cannot see code compiled into the hub or packed inside the installer. It holds no release key, so it checks only that a signature is there. It does not report a staged file that `release.manifest.json` leaves out, because the installer, notices and SBOM are such files. The hub refuses more when it installs an archive, such as install scripts, dependencies and native libraries.
+The plugin archives that the release names are the only archives allowed, and the files packed in them are judged like staged ones. A packed program is refused too, by its name or by its first bytes.
+
+Each of the five first-party plugins is staged twice: as a folder in `hub/plugins`, and as the signed archive the hub installs it from. The archives may lie in `hub/plugins` as well. That folder holds nothing else except the hub's own registry migrations. Both copies need a `package.json` that names `@draftyak/<id>` and a `draftyak.plugin.json` that is valid and within the hub's install policy: the plugin's own kind and network profile, no template send and no secret URL. An archive must also match its signed integrity, version and entry file, and its manifest must use the unscoped id.
+
+The check also refuses what the pilot postponed: tool plugins, other runtimes, Python files, ical.js, MCP bundles, passive views, mobile packages, other installer types and updater files. Shared libraries and every native build except the target's are refused as well. The target's build and its `native/` package must meet the same rules as in the npm archive of `draftyak`: the reviewed package and version, a nonempty build and entry file, no install script and N-API 10.
+
+Apart from that it reads file names, plugin manifests and `package.json` files. It cannot see code compiled into the hub or packed inside the installer. It holds no release key, so it checks only that a signature is there. The hub refuses more when it installs an archive, such as install scripts and dependencies.
 
 The unfinished inspectors below, except the Docker one, are reported as failures here too, so this scope cannot pass yet. When it does, a pass is still not approval to publish.
 
@@ -84,7 +93,7 @@ Run against owner-controlled, quiescent directories. The guard is not an OS sand
 
 ## Inspections implemented
 
-- **npm:** Each `npm` entry is `{ "path": "draftyak-0.1.0.tgz", "workspace": "apps/cli" }`. The guard decompresses the actual archive, validates ustar headers, checks entry paths and types, and reads `package/package.json`. It compares the name and version to the allowed source workspace. Private packages, unknown names, duplicated publications, mismatched workspaces and unlisted `.tgz` files fail; desktop scope judges `.tgz` files by the signed release instead. Link, device, PAX and GNU-extension entries fail rather than being partially understood. Package-root and bundled-dependency `binding.gyp` and all install lifecycle hooks (`preinstall`, `install`, `postinstall`, `prepublish`, `preprepare`, `prepare`, `postprepare`) are refused. No archive is extracted or executed.
+- **npm:** Each `npm` entry is `{ "path": "draftyak-0.1.0.tgz", "workspace": "apps/cli" }`. The guard decompresses the actual archive, validates ustar headers, checks entry paths and types, and reads `package/package.json`. It compares the name and version to the allowed source workspace. Private packages, unknown names, duplicated publications, mismatched workspaces and unlisted `.tgz` files fail; desktop scope judges `.tgz` files by the signed release instead. Link, device, PAX and GNU-extension entries fail rather than being partially understood. A finding about a packed file names it by its path in the archive. Package-root and bundled-dependency `binding.gyp` and all install lifecycle hooks (`preinstall`, `install`, `postinstall`, `prepublish`, `preprepare`, `prepare`, `postprepare`) are refused. No archive is extracted or executed.
 - **Versions:** Existing CLI, hub and app package versions must equal `version`. The Tauri configuration version is checked where present. Desktop and full scope require all of them. Docker image version inspection remains a full-scope failure.
 - **Node:** The Node record must refer to an inventoried file and declare the repository's `tools/fetch-node/versions.json` bundled pin. A matching manifest hash alone always leaves a runtime failure. Optional `nodeSource` supplies the local cache version directory and exact `platform` (`win`, `linux`, `darwin`) and `arch` (`x64`, `arm64`). The guard verifies `SHASUMS256.txt.sig` against the repository's official Node keys using the existing `fetch-node` verifier, derives the archive checksum from those authenticated sums, checks the local archive and reads its Node binary. The staged candidate must match those authenticated bytes, its digest and its length. Only then does a byte-identical authenticated copy run with fixed `--disable-sigusr1` arguments in a private empty directory and a clean environment. The probe checks its actual version, Temporal and the retained flag, with a 10-second timeout. Cross-target runtime probes require a matching host. No externally asserted signer, verification boolean or probe-result JSON is accepted as proof.
 - **Python:** Postponed, with no manifest field. A `runtime` field, a Python workspace, a wheel or a `runtime-python` path is refused, and so is an npm archive that contains or depends on the Python runtime.

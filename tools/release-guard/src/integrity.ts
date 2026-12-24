@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
+import { assertPortableFileTree } from "@draftyak/bounded-files";
+import { parseStrict } from "@draftyak/protocol/jcs";
 import {
 	artifactPath,
 	type FileRecord,
@@ -75,6 +77,14 @@ export function records(value: unknown): FileRecord[] {
 	return fileRecords(value, RELEASE_FILE_POLICY);
 }
 
+/** A list of empty folders, sorted. */
+export function directoryRecords(value: unknown = []): string[] {
+	if (!Array.isArray(value)) throw new Error("expected a list of empty directories");
+	const directories = value.map((directory) => relative(directory));
+	assertPortableFileTree(directories);
+	return directories.sort();
+}
+
 // lstat every ancestor before reading a directory or file; reject parent junctions.
 export function directory(root: string): string {
 	const base = localPath(root);
@@ -129,6 +139,24 @@ export function parseJson(bytes: Buffer, file: string): unknown {
 	} catch {
 		throw new Error(`invalid JSON: ${file}`);
 	}
+}
+
+/** One JSON object. Unlike `parseJson` it refuses what two readers may take differently, such as
+ * a repeated name. */
+export function strictJson(bytes: Buffer, file: string): Record<string, unknown> {
+	let value: unknown;
+	try {
+		value = parseStrict(bytes);
+	} catch {
+		throw new Error(`invalid JSON: ${file}`);
+	}
+	return jsonObject(value, file);
+}
+
+export function jsonObject(value: unknown, file: string): Record<string, unknown> {
+	if (value === null || typeof value !== "object" || Array.isArray(value))
+		throw new Error(`expected a JSON object: ${file}`);
+	return value as Record<string, unknown>;
 }
 
 export function json(root: string, file: string): unknown {

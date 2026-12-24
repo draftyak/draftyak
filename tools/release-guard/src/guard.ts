@@ -1,24 +1,28 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { emptyDirectoryRecords, jsonValue } from "../../bundle-hub/src/inventory.ts";
 import { pilotSurfaces, pilotTargets } from "./checks/pilot-surfaces.ts";
+import { noInstallScripts } from "./install-scripts.ts";
 import {
 	compare,
+	directoryRecords,
 	type FileRecord,
 	fields,
 	hash,
 	inventory,
 	json,
+	jsonObject,
 	localPath,
 	object,
 	parseJson,
 	read,
 	records,
 	relative,
+	strictJson,
 	text,
 } from "./integrity.ts";
+import { nativeProblems, PREBUILDS } from "./native-build.ts";
 import { inspectScheduleEquivalence } from "./schedule.ts";
-import { unpackTree } from "./tar.ts";
+import { type ArchiveTree, unpackTree } from "./tar.ts";
 import {
 	authenticatedNodeProbe,
 	authenticateNodeBytes,
@@ -134,7 +138,7 @@ function pythonRuntimePath(file: string): boolean {
 	return /(?:^|\/)(?:runtime-python|python-runtime)(?:\/|\.|$)|\.whl$/i.test(file);
 }
 
-function noPythonRuntimeMetadata(row: Record<string, unknown>): void {
+function noPythonRuntimeMetadata(row: Record<string, unknown>, file: string): void {
 	const runtime = "@draftyak/runtime-python";
 	const runtimeName = (value: unknown): boolean =>
 		typeof value === "string" && value.toLowerCase() === runtime;
@@ -159,7 +163,7 @@ function noPythonRuntimeMetadata(row: Record<string, unknown>): void {
 						Object.entries(value).some(([name, spec]) => runtimeName(name) || runtimeAlias(spec));
 		})
 	)
-		throw new Error(pythonUnavailable);
+		throw new Error(`${pythonUnavailable}: ${file}`);
 }
 
 export function manifest(value: unknown): Manifest {
@@ -246,33 +250,14 @@ export function manifest(value: unknown): Manifest {
 	};
 }
 
-const lifecycle = [
-	"preinstall",
-	"install",
-	"postinstall",
-	"prepublish",
-	"preprepare",
-	"prepare",
-	"postprepare",
-];
-
-function noInstallScripts(row: Record<string, unknown>, name: string): void {
-	if (row.scripts === undefined) return;
-	const scripts = object(row.scripts);
-	for (const script of lifecycle) {
-		if (Object.hasOwn(scripts, script))
-			throw new Error(`install lifecycle script ${script}: ${name}`);
-	}
-}
-
 function packageIdentity(value: unknown): { name: string; version: string } {
 	const row = object(value);
 	return { name: text(row.name), version: version(row.version) };
 }
 
-function packageMetadata(value: unknown): { name: string; version: string } {
-	const row = object(value);
-	noPythonRuntimeMetadata(row);
+function packageMetadata(bytes: Buffer, file: string): { name: string; version: string } {
+	const row = jsonObject(parseJson(bytes, file), file);
+	noPythonRuntimeMetadata(row, file);
 	const identity = packageIdentity(row);
 	const { name } = identity;
 	if (!Object.hasOwn(npmPackages, name))
@@ -283,14 +268,12 @@ function packageMetadata(value: unknown): { name: string; version: string } {
 	return identity;
 }
 
-function selectedNativeContents(
-	files: ReadonlyMap<string, Buffer>,
-	emptyDirectories: readonly string[],
-	expectedVersion: string,
-): void {
-	const bytes = files.get("package/bundle.json");
+/** The native build of a packed `draftyak`, by the same rules as the staged tree's. */
+function selectedNativeContents(tree: ArchiveTree, expectedVersion: string): void {
+	const file = "package/bundle.json";
+	const bytes = tree.files.get(file);
 	if (!bytes) return;
-	const bundle = object(jsonValue(bytes.toString("utf8")));
+	const bundle = strictJson(bytes, file);
 	fields(bundle, [
 		"schemaVersion",
 		"format",
@@ -304,8 +287,8 @@ function selectedNativeContents(
 		"provenance",
 	]);
 	if (bundle.schemaVersion !== 1 || bundle.format !== "npm" || bundle.version !== expectedVersion)
-		throw new Error("invalid npm bundle metadata identity");
-	const target = object(bundle.target);
+		throw new Error(`invalid npm bundle metadata identity: ${file}`);
+	const target = jsonObject(bundle.target, file);
 	fields(target, ["platform", "arch"]);
 	if (
 		typeof target.platform !== "string" ||
@@ -313,49 +296,19 @@ function selectedNativeContents(
 		!["win", "linux", "darwin"].includes(target.platform) ||
 		!["x64", "arm64"].includes(target.arch)
 	)
-		throw new Error("unsupported native bundle target");
+		throw new Error(`unsupported native bundle target: ${file}`);
 	const selected = `${target.platform === "win" ? "win32" : target.platform}-${target.arch}`;
-	const native = object(bundle.native);
-	fields(native, ["name", "version", "integrity", "main", "bindings"]);
-	if (
-		native.name !== "better-sqlite3-multiple-ciphers" ||
-		native.version !== "13.0.3" ||
-		native.main !== "native/lib/index.js" ||
-		typeof native.integrity !== "string" ||
-		!/^sha512-[A-Za-z0-9+/]{86}==$/.test(native.integrity)
-	)
-		throw new Error("invalid native package provenance");
-	const bindings = object(native.bindings);
-	fields(bindings, [selected]);
-	const selectedPath = `native/prebuilds/${selected}.node`;
-	if (bindings[selected] !== selectedPath || Object.keys(bindings).length !== 1)
-		throw new Error("native binding must match the selected target");
-	const prebuilds = [...files.keys()].filter((file) =>
-		file.startsWith("package/native/prebuilds/"),
-	);
-	if (
-		prebuilds.length !== 1 ||
-		prebuilds[0] !== `package/${selectedPath}` ||
-		emptyDirectories.some(
-			(directory) =>
-				directory === "package/native/prebuilds" ||
-				directory.startsWith("package/native/prebuilds/"),
-		)
-	)
-		throw new Error("native prebuild inventory must contain only the selected target");
-	const required = (file: string): Buffer => {
-		const value = files.get(`package/${file}`);
-		if (!value?.length) throw new Error("native payload is missing a required file");
-		return value;
-	};
-	required(selectedPath);
-	required("native/lib/index.js");
-	const pkg = object(jsonValue(required("native/package.json").toString("utf8")));
-	if (pkg.name !== native.name || pkg.version !== native.version || pkg.main !== "lib/index.js")
-		throw new Error("native package identity differs from bundle metadata");
-	noInstallScripts(pkg, "native/package.json");
-	if (!/\bNAPI_VERSION=10\b/.test(required("native/binding.gyp").toString("utf8")))
-		throw new Error("native payload requires N-API 10");
+	const [problem] = nativeProblems(bundle.native, selected, {
+		files: [...tree.files.keys()].map((name) => name.slice("package/".length)),
+		read: (name) => {
+			const content = tree.files.get(`package/${name}`);
+			if (!content) throw new Error(`missing file: package/${name}`);
+			return content;
+		},
+	});
+	if (problem) throw new Error(`${problem.reason}: package/${problem.file}`);
+	const empty = tree.emptyDirectories.find((name) => `${name}/`.startsWith(`package/${PREBUILDS}`));
+	if (empty) throw new Error(`native build folder holds an empty folder: ${empty}`);
 }
 
 export function checkNodeIntegrity(root: string, node: NonNullable<Manifest["node"]>): void {
@@ -404,12 +357,16 @@ function checkNotices(root: string, config: NonNullable<Manifest["notices"]>): v
 	if (markers.length !== refs.size) throw new Error("notice component not found in SBOM");
 }
 
-// One desktop manifest covers one target: its installer, its Node and the tree both came from.
-function checkInstaller(files: readonly FileRecord[], nodes: readonly NodeArtifact[]): void {
+function installerFiles(
+	files: readonly FileRecord[],
+	nodes: readonly NodeArtifact[],
+): readonly FileRecord[] {
 	const recorded = new Set(nodes.map((node) => node.path));
-	const installers = files.filter(
-		(file) => /\.(?:deb|dmg|exe)$/i.test(file.path) && !recorded.has(file.path),
-	);
+	return files.filter((file) => /\.(?:deb|dmg|exe)$/i.test(file.path) && !recorded.has(file.path));
+}
+
+// One desktop manifest covers one target: its installer, its Node and the tree both came from.
+function checkInstaller(installers: readonly FileRecord[], nodes: readonly NodeArtifact[]): void {
 	const [installer] = installers;
 	if (!installer || installers.length > 1)
 		throw new Error(
@@ -512,17 +469,18 @@ export function guard(input: unknown, options: GuardOptions): Result {
 			npmPaths.add(pkg.path);
 			const tree = unpackTree(read(options.root, pkg.path));
 			const files = tree.files;
-			if ([...files.keys(), ...tree.emptyDirectories].some((file) => pythonRuntimePath(file)))
-				throw new Error(pythonUnavailable);
-			const packageInventory = files.get("package/package.inventory.json");
+			const python = [...files.keys(), ...tree.emptyDirectories].find(pythonRuntimePath);
+			if (python) throw new Error(`${pythonUnavailable}: ${python}`);
+			const inventoryFile = "package/package.inventory.json";
+			const packageInventory = files.get(inventoryFile);
 			if (packageInventory) {
-				const declared = object(jsonValue(packageInventory.toString("utf8")));
+				const declared = strictJson(packageInventory, inventoryFile);
 				fields(declared, ["schemaVersion", "files", "emptyDirectories"]);
 				if (declared.schemaVersion !== 1)
 					throw new Error("package inventory schemaVersion must be 1");
 				const expected = records(declared.files);
 				const actual = [...files]
-					.filter(([file]) => file !== "package/package.inventory.json")
+					.filter(([file]) => file !== inventoryFile)
 					.map(([file, bytes]) => ({
 						path: file.slice("package/".length),
 						bytes: bytes.length,
@@ -530,7 +488,7 @@ export function guard(input: unknown, options: GuardOptions): Result {
 					}))
 					.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 				compare(expected, actual);
-				const directories = emptyDirectoryRecords(declared.emptyDirectories).map(
+				const directories = directoryRecords(declared.emptyDirectories).map(
 					(directory) => `package/${directory}`,
 				);
 				if (JSON.stringify(directories) !== JSON.stringify(tree.emptyDirectories))
@@ -539,17 +497,16 @@ export function guard(input: unknown, options: GuardOptions): Result {
 				throw new Error("empty directories require an exact package inventory");
 			const metadata = files.get("package/package.json");
 			if (!metadata) throw new Error("npm artifact has no package/package.json");
-			const packed = packageMetadata(parseJson(metadata, "package/package.json"));
-			if (packed.name === "draftyak")
-				selectedNativeContents(files, tree.emptyDirectories, packed.version);
+			const packed = packageMetadata(metadata, "package/package.json");
+			if (packed.name === "draftyak") selectedNativeContents(tree, packed.version);
 			if (npmPackages[packed.name] !== pkg.workspace)
 				throw new Error("workspace does not match package allowlist");
 			if (files.has("package/binding.gyp"))
 				throw new Error("binding.gyp implies an install lifecycle action");
 			for (const [file, bytes] of files) {
 				if (file.startsWith("package/node_modules/") && file.endsWith("/package.json")) {
-					const dependency = object(parseJson(bytes, file));
-					noPythonRuntimeMetadata(dependency);
+					const dependency = jsonObject(parseJson(bytes, file), file);
+					noPythonRuntimeMetadata(dependency, file);
 					noInstallScripts(dependency, file);
 				}
 				if (file.startsWith("package/node_modules/") && file.endsWith("/binding.gyp")) {
@@ -634,12 +591,19 @@ export function guard(input: unknown, options: GuardOptions): Result {
 			findings.push({ check: "publish-set", reason: "a desktop release has no npm artifacts" });
 		if (nodes.length > 1)
 			findings.push({ check: "node", reason: "a desktop release has exactly one Node record" });
-		check("installer", () => checkInstaller(release.artifacts, nodes));
+		const installers = installerFiles(release.artifacts, nodes);
+		check("installer", () => checkInstaller(installers, nodes));
 		check("staged-bundle", () => {
 			requireArtifact("bundle.json");
 			checkStagedBundle(options.root, release, nodes);
 		});
-		const surfaces = pilotSurfaces(release.artifacts, (file) => read(options.root, file));
+		const [node, ...others] = nodes;
+		const surfaces = pilotSurfaces(release.artifacts, (file) => read(options.root, file), {
+			version: release.version,
+			node: others.length === 0 ? node : undefined,
+			installers: installers.map((file) => file.path),
+			notices: release.notices ? [release.notices.path, release.notices.sbom] : [],
+		});
 		if (surfaces.length === 0) checks.push("pilot-surfaces");
 		findings.push(...surfaces);
 	}
