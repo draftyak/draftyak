@@ -2,15 +2,15 @@ import { existsSync, globSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { cacheDir } from "../../../spikes/kit/repo.ts";
 import type { Step, StepContext } from "../lib/registry.ts";
-import { findOnPath } from "./rust.ts";
 
-// A suite the gate runs, under the backlog item (row) that owns it. heavy: one file of the
-// package's test:heavy script. cargo: the #[ignore]d cases of one of the desktop crate's test
-// targets. A pending suite names the item it waits for; the change that lands it sets it to run.
+// A suite under the backlog item (row) that owns it. heavy: one file of the package's test:heavy
+// script, which the gate runs. unit: one file of its unit tier, which the test step runs, so the
+// gate only checks that it exists. A pending suite names the item it waits for; the change that
+// lands it sets it to run.
 export interface Suite {
 	readonly id: string;
 	readonly row: string;
-	readonly kind: "heavy" | "cargo";
+	readonly kind: "heavy" | "unit";
 	readonly folder: string;
 	readonly file: string;
 	readonly state: "run" | { readonly pending: string };
@@ -38,14 +38,13 @@ const heavy = (
 	state: State = "run",
 ): Suite => ({ id, row, kind: "heavy", folder, file: `test/${name}.heavy.test.ts`, state });
 
-const cargo = (id: string, row: string, target: string, state: State = "run"): Suite => ({
-	id,
-	row,
-	kind: "cargo",
-	folder: "apps/app/src-tauri",
-	file: `tests/${target}.rs`,
-	state,
-});
+const unit = (
+	id: string,
+	row: string,
+	folder: string,
+	file: string,
+	state: State = "run",
+): Suite => ({ id, row, kind: "unit", folder, file, state });
 
 const byHand = (id: string, row: string, check: string): HandCheck => ({
 	id,
@@ -55,27 +54,97 @@ const byHand = (id: string, row: string, check: string): HandCheck => ({
 	state: "real machine",
 });
 
-// What the desktop pilot keeps of M10. Postponed items have no cell, and neither do unit tests,
-// which the test step runs.
+// What the desktop pilot keeps of M10. The desktop crate's ignored cases have no cell of their own:
+// the backlog has the upgrade and restore suites run them, under a test identity.
 export const cells: readonly Cell[] = Object.freeze([
+	unit("cli-outbox", "M10.2", "apps/cli", "test/commands/outbox.test.ts", pending("M10.2")),
+	unit("cli-doctor-offline", "M10.2", "apps/cli", "test/doctor/offline.test.ts"),
 	heavy("cli-payload-adversarial", "M10.2", "apps/cli", "payload-adversarial"),
 	heavy("cli-payload-build", "M10.2", "apps/cli", "payload-build"),
 	heavy("cli-runtime-loaders", "M10.2", "apps/cli", "runtime-loaders"),
 	heavy("cli-runtime-parent-loader", "M10.2", "apps/cli", "runtime-parent-loader"),
+	unit("bundle-pilot", "M10.4", "tools/bundle-hub", "test/pilot-bundle.test.ts", pending("M10.4")),
+	unit("bundle-signing", "M10.4", "tools/bundle-hub", "test/signing.test.ts", pending("M10.4")),
 	heavy("bundle-cli-payload", "M10.4", "tools/bundle-hub", "cli-payload"),
 	heavy("bundle-native-load", "M10.4", "tools/bundle-hub", "native-load"),
+	unit("installer-overlay", "M10.5", "tools/installers", "test/overlay.test.ts", pending("M10.5")),
+	unit("installer-stage", "M10.5", "tools/installers", "test/stage.test.ts", pending("M10.5")),
+	unit("installer-hooks", "M10.5", "tools/installers", "test/hooks.test.ts", pending("M10.5")),
+	unit("installer-build", "M10.5", "tools/installers", "test/build.test.ts", pending("M10.5")),
+	unit(
+		"translocation",
+		"M10.5",
+		"tools/installers",
+		"test/translocation.test.ts",
+		pending("M10.5"),
+	),
+	unit(
+		"local-network",
+		"M10.5",
+		"tools/installers",
+		"test/local-network.test.ts",
+		pending("M10.5"),
+	),
 	heavy("installer-upgrade", "M10.5", "tools/installers", "upgrade", pending("M10.5")),
-	cargo("native-shutdown", "M10.5", "shutdown_hub", pending("M10.5")),
+	unit(
+		"hub-restore",
+		"M10.7",
+		"apps/hub",
+		"test/recovery/backup-install.test.ts",
+		pending("M10.7"),
+	),
+	unit("cli-restore-unit", "M10.7", "apps/cli", "test/recovery/restore.test.ts", pending("M10.7")),
 	heavy("cli-restore", "M10.7", "apps/cli", "recovery/restore", pending("M10.7")),
-	cargo("native-backup", "M10.7", "backup", pending("M10.7")),
-	cargo("native-restore", "M10.7", "restore", pending("M10.7")),
+	unit("web-backup", "M10.7", "apps/web", "test/recovery/backup.test.ts", pending("M10.7")),
+	unit("web-restore", "M10.7", "apps/web", "test/recovery/restore.test.ts", pending("M10.7")),
+	unit("workflow-policy", "M10.8", "tools/ci-checks", "src/workflow-policy.test.ts"),
+	unit(
+		"release-workflow",
+		"M10.8",
+		"tools/ci-checks",
+		"src/release-workflow.test.ts",
+		pending("M10.8"),
+	),
+	unit(
+		"guard-pilot-surfaces",
+		"M10.8",
+		"tools/release-guard",
+		"test/pilot-surfaces.test.ts",
+		pending("M10.8"),
+	),
+	unit(
+		"guard-desktop-scope",
+		"M10.8",
+		"tools/release-guard",
+		"test/desktop-scope.test.ts",
+		pending("M10.8"),
+	),
 	heavy("guard-node-signature", "M10.8", "tools/release-guard", "node-signature"),
 	heavy("guard-schedule", "M10.8", "tools/release-guard", "schedule"),
 	heavy("guard-trusted-node", "M10.8", "tools/release-guard", "trusted-node"),
 	heavy("release-dry-run", "M10.8", "tools/release-guard", "release-dry-run", pending("M10.8")),
+	unit("launcher", "M10.10", "tools/packaging", "test/launcher.test.ts"),
+	unit("launcher-callers", "M10.10", "tools/packaging", "test/launcher-callers.test.ts"),
+	unit("launcher-key", "M10.10", "tools/packaging", "test/launcher-key.test.ts"),
+	unit("launcher-renderer", "M10.10", "tools/packaging", "test/launcher-renderer.test.ts"),
 	heavy("npm-launcher", "M10.10", "tools/packaging", "npm"),
 	heavy("installed-cli-argv", "M10.10", "tools/packaging", "installed-cli-argv", pending("M10.10")),
 	heavy("compiled-doctor", "M10.11", "tools/doctor", "compiled-consumer", pending("M10.11")),
+	unit("verify-m10", "M10.12", "tools/verify", "test/m10.test.ts"),
+	unit(
+		"hub-dev-key-class",
+		"M10.14",
+		"apps/hub",
+		"test/authz/dev-key-class.test.ts",
+		pending("M10.14"),
+	),
+	unit(
+		"desktop-assertions-unit",
+		"M10.14",
+		"tools/release-guard",
+		"test/desktop.test.ts",
+		pending("M10.14"),
+	),
 	heavy("desktop-assertions", "M10.14", "tools/release-guard", "desktop", pending("M10.14")),
 	byHand("windows-install", "M10.5", "Windows: install, upgrade while running, key store"),
 	byHand("macos-install", "M10.5", "Apple silicon: install, upgrade while running, key store"),
@@ -85,6 +154,9 @@ export const cells: readonly Cell[] = Object.freeze([
 	byHand("ubuntu-restore", "M10.7", "Ubuntu 24.04: restore a backup on a second machine"),
 	byHand("cross-system-restore", "M10.7", "restore a backup on a machine with another system"),
 ]);
+
+// The items the backlog postpones for the desktop pilot.
+const postponed = ["M10.3", "M10.6", "M10.9", "M10.13a", "M10.13b", "M10.13c"];
 
 // All heavy suites of these packages belong to the gate, so one that no cell names fails it.
 const packages = [
@@ -171,24 +243,16 @@ async function runHeavy(ctx: StepContext, { folder, file }: Suite): Promise<Verd
 	return tests.length > 0 ? passed(tests.length) : failed("no tests");
 }
 
-// cargo exits with 0 when a target has no ignored case, so its totals must show some that passed.
-async function runCargo(ctx: StepContext, { file }: Suite): Promise<Verdict> {
-	const command = findOnPath("cargo", ctx.env);
-	if (command === undefined) return failed("cargo not found on PATH");
-	const target = path.basename(file, ".rs");
-	const selected = ["--manifest-path", "crates/Cargo.toml", "-p", "draftyak-desktop"];
-	const args = ["test", "--locked", ...selected, "--test", target, "--", "--ignored"];
-	const { code, stdout, stderr } = await ctx.capture(command, args, { env: suiteEnv(ctx) });
-	console.log(`${stderr}${stdout}`.trimEnd());
-	if (code !== 0) return failed(`exit code ${code}`);
-	const totals = /^test result: ok\. (\d+) passed; 0 failed; 0 ignored;/m.exec(stdout);
-	const tests = Number(totals?.[1] ?? 0);
-	return tests > 0 ? passed(tests) : failed("no ignored case ran");
-}
+// As in vitest.shared.ts: the unit tier leaves out the files of the other tiers.
+const inUnitTier = (file: string): boolean =>
+	file.endsWith(".test.ts") && !/\.(?:heavy|live|device)\.test\.ts$/.test(file);
 
 async function settle(ctx: StepContext, cell: Cell): Promise<Verdict> {
 	if (cell.kind === "by hand") return { status: "real machine", detail: cell.check };
 	const file = `${cell.folder}/${cell.file}`;
+	if (cell.kind === "unit" && !inUnitTier(file)) {
+		return failed(`${file}: the unit tier doesn't run it`);
+	}
 	const exists = existsSync(path.join(ctx.root, file));
 	if (cell.state !== "run") {
 		const detail = exists
@@ -196,11 +260,12 @@ async function settle(ctx: StepContext, cell: Cell): Promise<Verdict> {
 			: `waits for ${cell.state.pending}`;
 		return { status: "pending", detail: `${file}: ${detail}` };
 	}
+	if (!exists) return failed(`${file}: the file doesn't exist`);
+	if (cell.kind === "unit") return { status: "passed", detail: `${file}: runs in the test step` };
 	console.log(`\n${label}: ${cell.id}`);
 	let verdict: Verdict;
 	try {
-		if (!exists) verdict = failed("the file doesn't exist");
-		else verdict = await (cell.kind === "heavy" ? runHeavy : runCargo)(ctx, cell);
+		verdict = await runHeavy(ctx, cell);
 	} catch (error) {
 		verdict = failed(error instanceof Error ? error.message : String(error));
 	}
@@ -247,6 +312,7 @@ export function gateStep(table: readonly Cell[] = cells): Step {
 			const counts = `${count("passed")} passed, ${count("failed")} failed, ${count("pending")} pending`;
 			const open = `${count("real machine")} open for a person on a real machine before the release candidate`;
 			console.log(`${label}: ${counts}, ${open}`);
+			console.log(`${label}: postponed, not part of this gate: ${postponed.join(", ")}`);
 
 			const failures = results
 				.filter(({ status }) => status === "failed")
