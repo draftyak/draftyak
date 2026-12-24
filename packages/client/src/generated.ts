@@ -31,6 +31,22 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/ai/instances/{instanceId}/state": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get: operations["getAiInstanceState"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/conversations": {
 		parameters: {
 			query?: never;
@@ -883,6 +899,10 @@ export interface components {
 			account: components["schemas"]["__draftyak_defs_000036"];
 			generation: number;
 		};
+		/** @description What the owner may see of one AI instance, without a secret. The module of its provider defines the members. */
+		"draftyak.native.AiInstanceState": {
+			[key: string]: unknown;
+		};
 		"draftyak.native.OutboxCancelResult": {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
 			outboxId: string;
@@ -1011,6 +1031,96 @@ export interface operations {
 				};
 				content: {
 					"application/json": components["schemas"]["draftyak.native.AccountRecord"];
+				};
+			};
+			/** @description Invalid request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "INVALID_REQUEST"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "INVALID_REQUEST";
+					};
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "FORBIDDEN"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "FORBIDDEN";
+					};
+				};
+			};
+			/** @description Not found */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "NOT_FOUND"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "NOT_FOUND";
+					};
+				};
+			};
+			/** @description Unavailable */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "UNAVAILABLE"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "UNAVAILABLE";
+					};
+				};
+			};
+		};
+	};
+	getAiInstanceState: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				instanceId: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description AI instance state */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["draftyak.native.AiInstanceState"];
 				};
 			};
 			/** @description Invalid request */

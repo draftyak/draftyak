@@ -52,6 +52,7 @@ const PRODUCT_API_STATES: States = {
 	putOwnerSettings: "served",
 	pageAccounts: "served",
 	getAccount: "served",
+	getAiInstanceState: "served",
 };
 // A contract row without a state here stays closed.
 const stateOf = (states: States, id: string): DeviceRouteState =>
