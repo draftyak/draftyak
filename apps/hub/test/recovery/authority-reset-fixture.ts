@@ -77,6 +77,8 @@ export interface AuthorityArchiveOptions {
 	readonly inFlightProposals?: boolean;
 	readonly invalidLiveApprovalMac?: boolean;
 	readonly sentGmailReceipt?: boolean;
+	/** The epoch the backup was made at: 0 in a hub that was never restored, 1 by default. */
+	readonly epoch?: 0 | 1;
 }
 
 export interface AuthorityImageState {
@@ -162,11 +164,11 @@ export function requiredAuthorityResetBinding(): string {
 	}
 }
 
-function seedRows(tx: SqlTransaction, binding: Buffer): void {
+function seedRows(tx: SqlTransaction, binding: Buffer, epoch: number): void {
 	tx.run("INSERT INTO main.users(id,created_at) VALUES(?,?)", [OWNER, AT]);
 	tx.run(
-		"UPDATE main.device_authority SET epoch=1,bootstrap_done=0,owner_user_id=? WHERE singleton=1",
-		[OWNER],
+		"UPDATE main.device_authority SET epoch=?,bootstrap_done=0,owner_user_id=? WHERE singleton=1",
+		[epoch, OWNER],
 	);
 	tx.run("UPDATE main.device_authority SET bootstrap_done=1 WHERE singleton=1");
 	for (const [index, revoked] of [false, true].entries()) {
@@ -175,14 +177,16 @@ function seedRows(tx: SqlTransaction, binding: Buffer): void {
 		const id = `0000000000000000000000000${index + 2}`;
 		// These are invented persisted ROW DATA, never an accepted peer, grant or Session.
 		tx.run(
-			"INSERT INTO main.devices(id,user_id,role,name,spki_sha256,approval_key,key_class,claim_window,paired_epoch,paired_at,capabilities,confirmed_epoch,confirmed_via,confirmed_preset,confirmed_by,confirmed_at,revoked_at) VALUES(?,?,'device',?,?,?,'dev','sidecar',1,?,31,1,'bootstrap','desktop',NULL,?,?)",
+			"INSERT INTO main.devices(id,user_id,role,name,spki_sha256,approval_key,key_class,claim_window,paired_epoch,paired_at,capabilities,confirmed_epoch,confirmed_via,confirmed_preset,confirmed_by,confirmed_at,revoked_at) VALUES(?,?,'device',?,?,?,'dev','sidecar',?,?,31,?,'bootstrap','desktop',NULL,?,?)",
 			[
 				id,
 				OWNER,
 				`fixture-${index}`,
 				digest(Buffer.from(spki, "base64url")),
 				spki,
+				epoch,
 				AT,
+				epoch,
 				AT,
 				revoked ? AT + 1 : null,
 			],
@@ -724,7 +728,7 @@ export class AuthorityResetFixture {
 		let header: Buffer | undefined;
 		try {
 			this.#initializationStage = "synthetic-row-seed";
-			store.write((tx) => seedRows(tx, binding));
+			store.write((tx) => seedRows(tx, binding, archive.epoch ?? 1));
 			this.#initializationStage = "synthetic-account-producer";
 			seedAccounts(store, audit);
 			if (withProposals) {
