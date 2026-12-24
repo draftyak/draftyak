@@ -191,6 +191,10 @@ it.each(compiledSessionModes)(
 					"channels/gmail/connection/credential-migrations/0001_credentials.sql",
 					"credential-migrations/0001_credentials.sql",
 				],
+				[
+					"channels/gmail/sent-evidence-migrations/0001_gmail_sends.sql",
+					"sent-evidence-migrations/0001_gmail_sends.sql",
+				],
 			] as const) {
 				const built = path.join(hub, "dist", relative);
 				expect(readFileSync(built)).toEqual(readFileSync(path.join(hub, "src", source)));
@@ -225,9 +229,9 @@ it.each(compiledSessionModes)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 20,
-				businessTables: 33,
-				bookkeepingTables: 40,
+				schemas: 21,
+				businessTables: 34,
+				bookkeepingTables: 42,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,
 				refused: mode === "positive" ? null : "STORE_UNAVAILABLE",

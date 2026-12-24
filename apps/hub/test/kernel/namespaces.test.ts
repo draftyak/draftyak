@@ -43,6 +43,7 @@ const expectedFolders = [
 	["backupchallenges", "identity/backup-challenge-migrations"],
 	["ownersettings", "api/migrations"],
 	["gmailcredentials", "channels/gmail/connection/credential-migrations"],
+	["gmailsends", "channels/gmail/sent-evidence-migrations"],
 ] as const;
 const namespaces = expectedFolders.map(([namespace]) => namespace);
 const requiredAssets = [
@@ -70,6 +71,7 @@ const requiredAssets = [
 	"identity/backup-challenge-migrations/0001_backup_challenges.sql",
 	"api/migrations/0001_owner_settings.sql",
 	"channels/gmail/connection/credential-migrations/0001_credentials.sql",
+	"channels/gmail/sent-evidence-migrations/0001_gmail_sends.sql",
 ].map((file) => path.join(source, file));
 const approvalAssets = [
 	["outbox", "outbox/propose-migrations/0001_proposals.sql"],
@@ -120,7 +122,7 @@ it("checks all twenty-four required assets and migrates all twenty namespaces ex
 	expect(access).toHaveBeenCalledWith(requiredBackupAsset, constants.R_OK);
 	expect(access).toHaveBeenCalledWith(requiredOwnerSettingsAsset, constants.R_OK);
 	expect(calls).toEqual(namespaces);
-	expect(new Set(calls).size).toBe(20);
+	expect(new Set(calls).size).toBe(21);
 });
 
 it("refuses a missing revision immutability asset before later namespaces can migrate", async () => {

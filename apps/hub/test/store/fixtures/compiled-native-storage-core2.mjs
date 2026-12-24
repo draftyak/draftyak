@@ -29,9 +29,10 @@ const migrations = {
 	backupchallenges: ["0001_backup_challenges"],
 	ownersettings: ["0001_owner_settings"],
 	gmailcredentials: ["0001_credentials"],
+	gmailsends: ["0001_gmail_sends"],
 };
 const namespaces = Object.keys(migrations);
-const business = "accounts,approval_challenges,approval_pins,approvals,audit_events,audit_meta,credentials,device_authority,devices,event_meta,events,gmail_credentials,hub_meta,jobs,jobs_meta,native_admin_challenges,native_admin_operations,native_backup_challenges,native_backup_operations,native_backup_recovery,native_draft_locks,native_draft_revisions,native_drafts,native_runtime_settings,native_send_attempts,outbox,owner_settings,pair_confirm_operations,plugin_candidates,plugin_generations,plugin_registry_identities,plugin_versions,users".split(",");
+const business = "accounts,approval_challenges,approval_pins,approvals,audit_events,audit_meta,credentials,device_authority,devices,event_meta,events,gmail_credentials,hub_meta,jobs,jobs_meta,native_admin_challenges,native_admin_operations,native_backup_challenges,native_backup_operations,native_backup_recovery,native_draft_locks,native_draft_revisions,native_drafts,native_gmail_sends,native_runtime_settings,native_send_attempts,outbox,owner_settings,pair_confirm_operations,plugin_candidates,plugin_generations,plugin_registry_identities,plugin_versions,users".split(",");
 const bookkeeping = namespaces.flatMap(name => [`_migrations_${name}`, `_migrations_${name}_lock`]);
 const expectedTables = [...business, ...bookkeeping].sort();
 const coreAsset = path.join(stage, "store/migrations/core/0002_native_runtime_state.sql");
@@ -176,7 +177,7 @@ try {
 	let opened = await native(filename);
 	assert.deepEqual(calls, namespaces);
 	const schemas = inspect(opened.store, 0);
-	assert.equal(schemas, 20);
+	assert.equal(schemas, 21);
 	checkpoint = 6;
 	const sameKey = newKey(); opened.store.assertMasterKey(sameKey); sameKey.destroy();
 	const differentSeed = Buffer.from(seed); differentSeed[0] ^= 1;

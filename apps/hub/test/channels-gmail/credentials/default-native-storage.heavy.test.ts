@@ -69,6 +69,7 @@ const namespaces = [
 	"backupchallenges",
 	"ownersettings",
 	"gmailcredentials",
+	"gmailsends",
 ] as const;
 const sqlAssets = [
 	"store/migrations/audit/0001_chain.sql",
@@ -95,6 +96,7 @@ const sqlAssets = [
 	"identity/backup-challenge-migrations/0001_backup_challenges.sql",
 	"api/migrations/0001_owner_settings.sql",
 	"credential-migrations/0001_credentials.sql",
+	"sent-evidence-migrations/0001_gmail_sends.sql",
 ] as const;
 let built: BuiltCopy | undefined;
 let copyLocation: { directory: string; parent: string } | undefined;
@@ -248,8 +250,8 @@ function inspect(f: Fixture, store: Store) {
 			);
 			return [namespace, count] as const;
 		});
-		expect(migrations).toHaveLength(20);
-		expect(migrations.reduce((sum, [, n]) => sum + (n ?? 0), 0)).toBe(24);
+		expect(migrations).toHaveLength(21);
+		expect(migrations.reduce((sum, [, n]) => sum + (n ?? 0), 0)).toBe(25);
 		expect(sql.get("SELECT count(*) AS n FROM gmail_credentials")).toEqual({ n: 0 });
 		expect(sql.get("SELECT count(*) AS n FROM credentials")).toEqual({ n: 0 });
 		expect(sql.get("SELECT count(*) AS n FROM accounts")).toEqual({ n: 0 });
