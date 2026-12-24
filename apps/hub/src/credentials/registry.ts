@@ -81,10 +81,14 @@ export interface CredentialKindRegistration {
 	readonly profiles: readonly AiProfile[];
 	/**
 	 * Checks a value on write and on read and returns what the vault keeps; throws to refuse it. The
-	 * vault keeps the answer as JSON, so parse must also accept what JSON.parse makes of it.
+	 * vault keeps the answer as JSON and refuses one that JSON does not give back whole, such as one
+	 * with a Date, NaN or an undefined member. parse must also accept what JSON.parse makes of it.
 	 */
 	parse(value: unknown): unknown;
-	/** UTC milliseconds from which the value needs a refresh, or null for never. */
+	/**
+	 * UTC milliseconds at which the value expires, or null for never. From then on a use needs a
+	 * refresh first or is refused. To refresh earlier, a read passes refreshAheadMs.
+	 */
 	refreshDueAt(value: unknown): number | null;
 	token<T>(
 		reference: string,
