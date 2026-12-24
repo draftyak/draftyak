@@ -7,6 +7,7 @@ import type { AuditChain } from "../../audit/chain.ts";
 import type { Authorizer } from "../../authz/authorizer.ts";
 import { AuthzError } from "../../authz/errors.ts";
 import type { NativeDevicePeer } from "../../authz/native-peer.ts";
+import { isThenable } from "../../extensions/values.ts";
 import type { AdminAcceptContext, AdminAcceptedFacts } from "../../identity/challenges-admin.ts";
 import { dataCopy } from "../../identity/challenges-support.ts";
 import type { DeviceGrant } from "../../identity/devices.ts";
@@ -87,7 +88,8 @@ export interface PluginActivationsOptions {
 	 * Stops what the plugin's accounts still have waiting, such as unsent messages. Called after the
 	 * commit of each switch-off, before anything else can run, and again when the service opens while
 	 * the plugin is off. It can't undo the switch-off: if it throws, the plugin stays off, and can't be
-	 * switched on again until a later call succeeds.
+	 * switched on again until a later call succeeds. Nothing waits for a promise, so returning one
+	 * counts as a failure too.
 	 */
 	readonly switchedOff: (instance: SwitchedOffInstance) => void;
 	readonly clock?: TimerClock;
@@ -443,8 +445,7 @@ class Activations implements PluginActivations {
 		const { store, switchedOff } = this.#options;
 		try {
 			const instance = store.read((sql) => switchedOffInstance(sql, plugin.id));
-			if (instance) switchedOff(instance);
-			plugin.told = true;
+			plugin.told = !instance || !isThenable(switchedOff(instance));
 		} catch {
 			/* The plugin is off all the same, and `open` asks again. */
 		}
