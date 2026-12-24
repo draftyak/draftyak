@@ -2,7 +2,12 @@ fn main() {
     #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
     {
         let attributes = tauri_build::Attributes::new().app_manifest(
-            tauri_build::AppManifest::new().commands(&["shell_state", "shell_select_mode"]),
+            tauri_build::AppManifest::new().commands(&[
+                "shell_retry",
+                "shell_select_mode",
+                "shell_state",
+                "shell_watch",
+            ]),
         );
         // The manifest linked below goes into the app as well, which can hold only one.
         #[cfg(feature = "native-engine-tests")]

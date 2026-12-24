@@ -1,6 +1,6 @@
 {
   "identifier": "main",
-  "description": "The bundled main document may read and select the local shell mode.",
+  "description": "The bundled main document may read the shell's state, take the first choice of its mode and retry.",
   "local": true,
   "windows": ["main"],
   "permissions": ["shell-mode"]

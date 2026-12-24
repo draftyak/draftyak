@@ -1,4 +1,9 @@
 [[permission]]
 identifier = "shell-mode"
-description = "Read and select a process-local shell mode without starting any service."
-commands.allow = ["shell_state", "shell_select_mode"]
+description = "Take the first choice of the shell's mode, read its state and try again what failed."
+commands.allow = [
+  "shell_retry",
+  "shell_select_mode",
+  "shell_state",
+  "shell_watch",
+]
