@@ -45,6 +45,7 @@ export interface NativeParsedRecord {
 	readonly providerId: string;
 	readonly threadId: string;
 	readonly conversationId: string;
+	readonly internalDate: number;
 	readonly provenance: Readonly<Provenance> | null;
 	readonly raw: BlobRef;
 	readonly rawSha256: string;
@@ -751,6 +752,7 @@ export class NativeParsedStore {
 					providerId: state.message.providerId,
 					threadId: state.message.threadId,
 					conversationId: state.message.conversationId,
+					internalDate: state.message.internalDate,
 					provenance: readMetadataReceipt(state.message, state.ref.pluginInstanceId),
 					raw: { ref: state.raw.ref },
 					rawSha256: state.rawSha256,
@@ -818,6 +820,7 @@ export class NativeParsedStore {
 			providerId: row.providerId,
 			threadId: row.threadId,
 			conversationId: message.conversationId,
+			internalDate: message.internalDate,
 			provenance: readMetadataReceipt(message, input.pluginInstanceId),
 			raw,
 			rawSha256: sha(row.rawSha256),
