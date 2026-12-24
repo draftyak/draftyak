@@ -16,6 +16,11 @@ const view = (page: Page, name: string) =>
 		.getByRole("navigation", { name: "Primary views" })
 		.getByRole("button", { name, exact: true });
 const requests = (page: Page) => page.evaluate(() => window.hubForTest.requests);
+/** Moves to the next control. On macOS, WebKit only stops at buttons while Option is held. */
+const pressTab = (page: Page) => {
+	const webkit = page.context().browser()?.browserType().name() === "webkit";
+	return page.keyboard.press(webkit && process.platform === "darwin" ? "Alt+Tab" : "Tab");
+};
 
 async function open(page: Page, path = "/"): Promise<void> {
 	const response = await page.goto(path);
@@ -38,14 +43,14 @@ test("moves through the three views by keyboard", async ({ page }) => {
 	await expect(page.getByText("The inbox isn't available yet.")).toBeVisible();
 	await accessible(page);
 	await view(page, "Inbox").focus();
-	await page.keyboard.press("Tab");
+	await pressTab(page);
 	await expect(view(page, "Review")).toBeFocused();
 	await page.keyboard.press("Enter");
 	await expect(page.getByText("Reviewing replies isn't available yet.")).toBeVisible();
 	await expect(view(page, "Review")).toHaveAttribute("aria-current", "page");
 	await expect(view(page, "Review")).toBeFocused();
 	await expect(page).toHaveURL(/\/#\/review$/u);
-	await page.keyboard.press("Tab");
+	await pressTab(page);
 	await expect(view(page, "Settings")).toBeFocused();
 	await page.keyboard.press("Space");
 	await expect(page.getByRole("group", { name: "Working days" })).toBeVisible();
