@@ -5,6 +5,7 @@ import {
 	checkedParsedMail,
 	MAX_CONTENT_WORKERS,
 	MAX_MAIL_BYTES,
+	type ParsedMail,
 	parseMailInWorker,
 } from "@draftyak/content";
 import type { BlobRef } from "@draftyak/protocol/normalized-change";
@@ -143,21 +144,20 @@ export class NativeMailIngestor {
 			live(signal);
 			// Account addresses are metadata, not proof of a provider or an actual send.
 			// Do not accept plugin headers, labels, or From as authenticated evidence.
-			const mail = checkedParsedMail(
+			const parsed = checkedParsedMail(
 				await parseMailInWorker(
 					bytes,
-					{ provider: "generic", ownerAddresses: [address] },
+					{ provider: "gmail", ownerAddresses: [address] },
 					{ ...(signal === undefined ? {} : { signal }) },
 				),
 			);
 			live(signal);
-			if (
-				mail.rawSha256 !== expectedHash ||
-				mail.direction !== "inbound" ||
-				mail.auth.dmarc !== "none" ||
-				mail.auth.verifiedSender !== undefined
-			)
-				refuse();
+			if (parsed.rawSha256 !== expectedHash || parsed.direction !== "inbound") refuse();
+			// Without Gmail's own delivery line, the sender may have written the passing result.
+			const mail: ParsedMail =
+				parsed.auth.dmarc === "pass" && parsed.facts === undefined
+					? { ...parsed, auth: { dmarc: "none", reason: "untrusted-authserv" } }
+					: parsed;
 			// Re-read after the worker await. Per-chunk hashes alone do not bind the
 			// current bytes to the earlier whole-message digest or parsed result.
 			bytes.fill(0);

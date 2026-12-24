@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { classifyMailAuthenticationFlags } from "@draftyak/content/mail-auth-flags";
 import type { BlobRef } from "@draftyak/protocol/normalized-change";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { JobLease } from "../../src/jobs/queue.ts";
@@ -123,13 +124,14 @@ describe("native account-fenced mail ingestion", () => {
 		expect(record.mail).toMatchObject({
 			rawSha256: digest(bytes),
 			direction: "inbound",
-			auth: { dmarc: "none", reason: "unsupported-provider" },
+			auth: { dmarc: "none", reason: "untrusted-authserv" },
 			subject: "DYTEST parsed ingestion",
 			messageId: "<dytest-message@example.invalid>",
 			inReplyTo: "<dytest-parent@example.invalid>",
 			body: { text: "DYTEST visible body" },
 		});
 		expect(record.mail.auth.verifiedSender).toBeUndefined();
+		expect(record.mail.facts).toBeUndefined();
 		expect(parser.calls).toBe(1);
 		expect(parser.rawInputs[0]?.every((byte) => byte === 0)).toBe(true);
 		const retainedRaw = f.database.write((scope) => f.raw.read(scope, f.ref, blob));
@@ -143,6 +145,54 @@ describe("native account-fenced mail ingestion", () => {
 		expect(f.database.write((scope) => f.parsed.read(scope, f.ref, f.message.id))).toEqual(record);
 		await expect(start(f, lease, blob)).rejects.toBeInstanceOf(NativeMailIngestError);
 		expect(parser.calls).toBe(1);
+	});
+
+	it.each([
+		["fail", { dmarc: "fail", reason: "dmarc-fail" }, [{ code: "DMARC_FAIL", severity: "ack" }]],
+		["pass", { dmarc: "pass", reason: "verified", verifiedSender: "sender@example.test" }, []],
+	] as const)(
+		"stores Gmail's own %s result and warns only about a failure",
+		async (dmarc, auth, flags) => {
+			const f = current();
+			const blob = await f.project(
+				new TextEncoder().encode(
+					[
+						"Received: from mail.example.test (mail.example.test. [192.0.2.7])",
+						" by mx.google.com with ESMTPS id dytest1; Thu, 24 Dec 2026 03:00:00 -0800 (PST)",
+						`Authentication-Results: mx.google.com; dmarc=${dmarc} header.from=example.test`,
+						"From: sender@example.test",
+						`To: ${f.account.address}`,
+						"List-Id: DYTEST <list.example.test>",
+						"Subject: DYTEST delivered mail",
+						"",
+						"DYTEST body",
+					].join("\r\n"),
+				),
+			);
+			await start(f, f.lease(f.message.id), blob);
+			const stored = f.database.write((scope) => f.parsed.read(scope, f.ref, f.message.id));
+			if (!stored) throw new Error("Synthetic stored mail missing");
+			expect(stored.mail.auth).toEqual(auth);
+			expect(stored.mail.facts).toEqual({
+				listMail: true,
+				bulkOrAutomatic: false,
+				noReplySender: false,
+				addressedToOwner: true,
+			});
+			expect(classifyMailAuthenticationFlags(stored.mail.auth)).toEqual({
+				status: "classified",
+				flags,
+			});
+		},
+	);
+
+	it("keeps a failed result without Gmail's delivery line", async () => {
+		const f = current();
+		const failed = new TextDecoder().decode(mail()).replace("dmarc=pass", "dmarc=fail");
+		const blob = await f.project(new TextEncoder().encode(failed));
+		const record = await start(f, f.lease(f.message.id), blob);
+		expect(record.mail.auth).toEqual({ dmarc: "fail", reason: "dmarc-fail" });
+		expect(record.mail.facts).toBeUndefined();
 	});
 
 	it("assembles independent bounded slices without truncating the raw parse", async () => {
