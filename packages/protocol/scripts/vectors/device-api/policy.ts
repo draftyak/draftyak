@@ -29,12 +29,13 @@ export const channels = ["email", "chat"] as const;
 type Loosened = "local-network" | "cloud-no-train" | "cloud" | "cloud-consumer-plan";
 type Automatic = "local" | "cloud-no-train";
 // Each destination that a kind takes, with an endpoint and what an email account's owner confirms
-// for it, transcribed apart from the schemas. A chat account's owner always confirms both.
-const loosened: Readonly<Record<Loosened, readonly [string, readonly string[]]>> = {
+// for it, transcribed apart from the schemas. A chat account's owner always confirms both. The
+// consumer plan has the profile of a provider that the owner signs in to.
+const loosened: Readonly<Record<Loosened, readonly [string, readonly string[], string?]>> = {
 	"local-network": ["http://192.168.1.20:8000/v1/messages", []],
 	"cloud-no-train": [`${https}/v1/messages`, []],
 	cloud: [`${https}/v1/chat/completions`, []],
-	"cloud-consumer-plan": [`${https}/v1/messages`, ["training-off"]],
+	"cloud-consumer-plan": [`${https}/v1/responses`, ["training-off"], "responses-plan-v1"],
 };
 const automatic: Readonly<Record<Automatic, string>> = {
 	local: "http://127.0.0.1:11434/v1/messages",
@@ -44,10 +45,11 @@ export function loosenSubject(
 	channel: (typeof channels)[number] = "email",
 	destination: Loosened = "cloud-no-train",
 ): ObjectValue {
-	const [endpoint, needed] = loosened[destination];
+	const [endpoint, needed, profile = instance.profile] = loosened[destination];
 	return {
 		...adminSubject(channel),
 		...instance,
+		profile,
 		endpoint,
 		destination,
 		training: "no-train",
@@ -250,13 +252,13 @@ export function policyCases(): ApiCase[] {
 		for (const member of ["pin", "secret", "apiKey", "token", "credential", "model", "ownerUserId"])
 			form(`${name}-extra-${member}`, kind, { ...base, [member]: "DYTEST-key" }, false);
 		form(`${name}-positional`, kind, Object.values(base), false);
-		// Automatic drafting never uses a provider that the owner signs in to.
+		// Neither kind takes a provider that the owner signs in to as a cloud that doesn't train.
 		for (const profile of AI_HTTP_PROFILES)
 			form(
 				`${name}-profile-${profile}`,
 				kind,
 				{ ...base, profile },
-				kind === LOOSEN || profile !== "responses-plan-v1",
+				profile !== "responses-plan-v1",
 			);
 		for (const [label, change] of [
 			["name-64", { providerName: "x".repeat(64) }],
@@ -355,6 +357,20 @@ export function policyCases(): ApiCase[] {
 					{ ...base, acknowledgements },
 					acknowledgements.join() === needed,
 				);
+		}
+	// A provider that the owner signs in to is always a consumer plan. A consumer plan may have
+	// another profile, because that destination only asks for more.
+	for (const channel of channels)
+		for (const destination of Object.keys(loosened) as Loosened[]) {
+			const isPlan = destination === "cloud-consumer-plan";
+			for (const profile of AI_HTTP_PROFILES)
+				if ((profile === "responses-plan-v1") !== isPlan)
+					subject(
+						`loosen-${channel}-${destination}-profile-${profile}`,
+						LOOSEN,
+						{ ...loosenSubject(channel, destination), profile },
+						isPlan,
+					);
 		}
 	const plan = loosenSubject("chat", "cloud-consumer-plan");
 	for (const [label, change] of [

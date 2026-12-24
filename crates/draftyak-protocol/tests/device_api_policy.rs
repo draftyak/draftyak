@@ -17,6 +17,12 @@ const DESTINATIONS: [&str; 8] = [
     "cloud-tool",
     "Local",
 ];
+const PROFILES: [&str; 4] = [
+    "messages-api-v1",
+    "responses-api-v1",
+    "chat-completions-v1",
+    "responses-plan-v1",
+];
 
 fn asks(request: Value) -> bool {
     api::check_schema("OperationRequest", &request)
@@ -202,16 +208,33 @@ fn drafting_by_itself_goes_only_to_loopback_or_a_cloud_that_does_not_train() {
 }
 
 #[test]
+fn a_consent_takes_a_provider_the_owner_signs_in_to_only_as_a_consumer_plan() {
+    for channel in ["email", "chat"] {
+        for destination in [
+            "local-network",
+            "cloud-no-train",
+            "cloud",
+            "cloud-consumer-plan",
+        ] {
+            let mut subject = with(&loosen(channel), "destination", json!(destination));
+            if channel == "email" && destination == "cloud-consumer-plan" {
+                subject["acknowledgements"] = json!(["training-off"]);
+            }
+            for profile in PROFILES {
+                assert_eq!(
+                    reviewed(LOOSEN, &with(&subject, "profile", json!(profile))),
+                    profile != "responses-plan-v1" || destination == "cloud-consumer-plan",
+                    "{channel} {destination} {profile}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn drafting_by_itself_never_uses_a_provider_the_owner_signs_in_to() {
     for channel in ["email", "chat"] {
-        for profile in [
-            "messages-api-v1",
-            "responses-api-v1",
-            "chat-completions-v1",
-            "responses-plan-v1",
-        ] {
-            let consent = with(&loosen(channel), "profile", json!(profile));
-            assert!(reviewed(LOOSEN, &consent), "{channel} {profile}");
+        for profile in PROFILES {
             for destination in ["local", "cloud-no-train"] {
                 let subject = with(&account(channel), "destination", json!(destination));
                 assert_eq!(
