@@ -30,6 +30,21 @@ export {
 	type MailAttachmentsProps,
 } from "./conversation/MailAttachments.tsx";
 export { MessageBody, type MessageBodyProps } from "./conversation/MessageBody.tsx";
+export type {
+	DesktopBridge,
+	DesktopCall,
+	DesktopOperation,
+	DesktopReply,
+	DesktopReview,
+} from "./desktop/desktop-bridge.ts";
+export {
+	createDesktopPlatform,
+	DESKTOP_API_ORIGIN,
+	type DesktopHub,
+	type DesktopPlatform,
+	DesktopPlatformError,
+	type DesktopReviewResult,
+} from "./desktop/desktop-platform.ts";
 export {
 	DesktopScheduledView,
 	type DesktopScheduledViewProps,
