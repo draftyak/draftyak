@@ -22,7 +22,7 @@ import {
 	type StoredAttempt,
 } from "../../src/outbox/ticket-storage.ts";
 import { type SendDispatch, SendTicketLedger } from "../../src/outbox/tickets.ts";
-import { HubStore } from "../../src/store/store.ts";
+import { HubStore, type SqlTransaction } from "../../src/store/store.ts";
 import { migrations, nativeBinding } from "../store/helpers.ts";
 
 const channelId = "C0CHAN001",
@@ -46,7 +46,12 @@ afterEach(() => {
 });
 
 async function fixture(
-	options: { kind?: "slack-token" | "gmail-oauth"; approved?: unknown; fault?: string } = {},
+	options: {
+		kind?: "slack-token" | "gmail-oauth";
+		approved?: unknown;
+		fault?: string;
+		within?: (tx: SqlTransaction) => void;
+	} = {},
 ) {
 	const { kind = "slack-token", approved = { channel: channelId, text: "DYTEST approved" } } =
 		options;
@@ -144,15 +149,18 @@ async function fixture(
 	// Internal DML setup proves persistence semantics, not approval, account or native IO authority.
 	const ticket = current.store.write((tx) => current.storage.insertInTransaction(tx, input)),
 		{ dispatch } = current.ledger.beginDispatch(
-			current.ledger.redeem({
-				ticket,
-				instanceId: input.instanceId,
-				method: input.method,
-				url: input.url,
-				contentType: input.contentType,
-				headers,
-				body,
-			}),
+			current.ledger.redeem(
+				{
+					ticket,
+					instanceId: input.instanceId,
+					method: input.method,
+					url: input.url,
+					contentType: input.contentType,
+					headers,
+					body,
+				},
+				options.within,
+			),
 		);
 	const row = () =>
 		current.storage.read((tx) =>
@@ -236,6 +244,40 @@ describe("atomic native Slack receipt persistence", () => {
 		expect(ledger.getSlackSend(newId())).toBeUndefined();
 		expect(() => ledger.getSlackSend("DYTEST-not-an-id")).toThrow(unavailable);
 		store.read((tx) => f.audit.verify(tx));
+	});
+
+	it.each([true, false])(
+		"keeps SENT and its receipt whether or not the step that joins them succeeds: %s",
+		async (succeeds) => {
+			const f = await fixture({
+				within: (tx) => {
+					expect(tx.get("SELECT attempt_id FROM native_slack_send_receipts")).toBeDefined();
+					tx.run("INSERT INTO receipt_parent(id) VALUES(1)");
+					if (!succeeds) throw new Error("DYTEST-step");
+				},
+			});
+			f.prepare();
+			const { attempt, result } = f.ledger.completeSlackSend(f.dispatch, posted);
+			expect(result).toEqual({ state: "SENT", ...receipt });
+			expect(f.ledger.getSlackSend(f.input.outboxId)).toStrictEqual({ attempt, receipt });
+			expect(f.store.read((db) => db.all("SELECT id FROM receipt_parent"))).toEqual(
+				succeeds ? [{ id: 1 }] : [],
+			);
+			f.store.read((db) => f.audit.verify(db));
+		},
+	);
+
+	it.each([
+		["FAILED", answer({ ok: false, error: "not_in_channel" })],
+		["UNKNOWN", answer({ ok: true, channel: "C0CHAN002", ts })],
+	] as const)("lets the step join the write that ends the attempt %s", async (state, given) => {
+		const seen: unknown[] = [],
+			f = await fixture({
+				within: (tx) => void seen.push(tx.get("SELECT state FROM native_send_attempts")),
+			});
+		f.prepare();
+		expect(f.ledger.completeSlackSend(f.dispatch, given).attempt.state).toBe(state);
+		expect(seen).toEqual([{ state }]);
 	});
 
 	it("reports the attempt state while no receipt is stored, also after recovery", async () => {

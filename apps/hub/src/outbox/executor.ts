@@ -10,8 +10,8 @@ import {
 	type SqlTransaction,
 } from "../store/store.ts";
 import {
-	abandonNativeSendClassification,
 	completeNativeGmailSendClassification,
+	completeNativeSlackSendClassification,
 	consumeNativeSendObservation,
 	type NativeHttpSendTransport,
 } from "./http-send.ts";
@@ -569,8 +569,7 @@ export function createNativeSender(options: {
 			);
 			if (seen.kind === "transport") return;
 			if (kind === "gmail-oauth") await completeNativeGmailSendClassification(seen.pending);
-			// Nothing here can prove what another provider's answer means.
-			else abandonNativeSendClassification(seen.pending);
+			else completeNativeSlackSendClassification(seen.pending);
 		},
 	});
 }
