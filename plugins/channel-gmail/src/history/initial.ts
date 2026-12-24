@@ -1,10 +1,10 @@
 import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import { Cursor, channelV1, type SyncPage, SyncRequest } from "@draftyak/protocol/channel-v1";
-import { HOST_MAX_FRAME_BYTES } from "@draftyak/protocol/host-channel";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { type EmailMessageChange, MAX_CHANGES } from "@draftyak/protocol/normalized-change";
 import { type PluginContext, PluginError } from "@draftyak/sdk";
+import { MAX_RESULT_BYTES } from "../boundary.ts";
 import {
 	fetchGmailMessagePageData,
 	fetchGmailMetadata,
@@ -42,9 +42,6 @@ const PREFIX = "gi1.c.";
 const MAX_BYTES = 4 * 1024 * 1024;
 const MAX_PAGES = 64;
 const MAX_TOKEN_BYTES = 2_048;
-// The first-party SDK adds the JSON-RPC id, server info and fixed tool-result wrapper.
-// Measure the entire SyncPage, including its actual cursor, before that final frame check.
-const MAX_PAGE_BYTES = HOST_MAX_FRAME_BYTES - 4_096;
 const keys = ["v", "mode", "since", "historyId", "pageToken", "seen"] as const;
 // Integrity bookkeeping for untrusted DATA, not authentication or scan authority.
 const digest = (value: string): string =>
@@ -255,7 +252,7 @@ export async function syncGmailInitial(
 		}
 		cursor ??= providerSuccessor();
 		let selected = changes.slice(offset);
-		if (Buffer.byteLength(canonicalize({ changes: selected, cursor, more })) > MAX_PAGE_BYTES) {
+		if (Buffer.byteLength(canonicalize({ changes: selected, cursor, more })) > MAX_RESULT_BYTES) {
 			const slice = {
 				v: 2,
 				mode: input.mode,
@@ -273,7 +270,7 @@ export async function syncGmailInitial(
 			let end = offset;
 			for (const change of selected.slice(0, -1)) {
 				const nextBytes = Buffer.byteLength(canonicalize(change)) + (end > offset ? 1 : 0);
-				if (bytes + nextBytes > MAX_PAGE_BYTES) break;
+				if (bytes + nextBytes > MAX_RESULT_BYTES) break;
 				bytes += nextBytes;
 				end++;
 			}

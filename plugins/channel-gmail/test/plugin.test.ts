@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { createFake, GMAIL_HOST } from "@draftyak/fakes";
 import { channelContract, createMockHub } from "@draftyak/plugin-testkit";
 import type { AccountMode } from "@draftyak/protocol/entities/common";
 import { validateManifest } from "@draftyak/protocol/manifest";
@@ -11,6 +12,7 @@ import {
 	gmailMailbox,
 	gmailPlugin,
 	NOW,
+	reply,
 	THREAD,
 } from "./fixtures.ts";
 import { readOnlyContract } from "./read-only.ts";
@@ -121,4 +123,53 @@ describe("Gmail plugin against a mailbox", () => {
 		backend.faults.add({ kind: "rate-limit", retryAfter: 7_200 });
 		expect(await delta()).toEqual({ code: "RATE_LIMITED", retryAfterMs: 7_200_000 });
 	});
+});
+
+describe("Gmail plugin answers and the SDK frame", () => {
+	it.each([
+		[15, true],
+		[16, false],
+	])(
+		"finds the oldest of %i sent messages with as many labels as allowed",
+		async (count, complete) => {
+			const labels = Array.from({ length: 255 }, (_, at) => `Label_${at}_`.padEnd(256, "x"));
+			const ids = Array.from({ length: count }, (_, at) => `m${at}`);
+			const upstream = createFake(
+				{
+					async fetch(request) {
+						const { pathname, searchParams } = new URL(request.url);
+						if (searchParams.has("q"))
+							return Response.json({
+								messages: ids.toReversed().map((id) => ({ id, threadId: THREAD })),
+							});
+						const id = pathname.split("/").at(-1) ?? "";
+						if (searchParams.get("format") === "raw")
+							return Response.json({ id, raw: Buffer.from(reply).toString("base64url") });
+						return Response.json({
+							id,
+							threadId: THREAD,
+							labelIds: ["SENT", ...labels],
+							internalDate: String(NOW + Number(id.slice(1))),
+						});
+					},
+				},
+				{ host: GMAIL_HOST },
+			);
+			const hub = createMockHub({
+				mode: "in-memory",
+				plugin: gmailPlugin("full"),
+				upstreams: [upstream],
+				account: { id: ACCOUNT, mode: "full" },
+			});
+			onTestFinished(() => hub.close());
+			const result = await hub.call("channel_send_reconcile", {
+				attemptAt: NOW,
+				target: { kind: "email", threadId: THREAD },
+			});
+			expect(result.structuredContent).toMatchObject({
+				candidates: ids.slice(0, 15).map((providerId) => ({ providerId })),
+				complete,
+			});
+		},
+	);
 });
