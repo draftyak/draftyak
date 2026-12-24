@@ -38,6 +38,11 @@ export type {
 	DesktopReview,
 } from "./desktop/desktop-bridge.ts";
 export {
+	createDesktopController,
+	type DesktopController,
+	type DesktopControllerOptions,
+} from "./desktop/desktop-controller.ts";
+export {
 	createDesktopPlatform,
 	DESKTOP_API_ORIGIN,
 	type DesktopHub,
