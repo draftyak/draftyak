@@ -35,6 +35,29 @@ describe("the addresses in a text", () => {
 		expect(whole("o'mine@example.invalid?")).not.toContain("mine@example.invalid");
 		expect(whole('"kim doe"@example.invalid')).toContain('"kim doe"@example.invalid');
 	});
+	it.each([
+		"\u5bc4\u7ed9@\uff0c\u8c22\u8c22",
+		"\u5bc4\u7ed9@\u8c22\u8c22",
+		"\u8bf7\u8054\u7cfb@\u3002\u8c22\u8c22",
+		"\u043f\u0438\u0448\u0438\u0442\u0435 \u043d\u0430@\u0441\u0435\u0439\u0447\u0430\u0441",
+		"Ask @.Thanks",
+		"Ask @.Thanks.Then call",
+		"Ask @.2 people do",
+		"The @-address",
+	])("are found without the text that is written right onto them in %s", (form) => {
+		expect(plain(form.replaceAll("@", ADDRESS))).toContain(ADDRESS);
+	});
+	it.each([
+		"KIM.DOE@EXAMPLE.COM",
+		"kim@Example.Com",
+		"kim@my-company.example",
+		"J\u00f6rg@b\u00fccher.example",
+		"kim@xn--bcher-kva.xn--p1ai",
+		"\u043a\u0438\u043c@\u043f\u043e\u0447\u0442\u0430.\u0440\u0444",
+		"kim@1.example.org",
+	])("are whole in %s", (address) => {
+		expect(plain(`Ask ${address}, please`)).toEqual([address]);
+	});
 	it("are all found, and nothing else is one", () => {
 		expect(plain("a@b.example, c@d.example")).toEqual(["a@b.example", "c@d.example"]);
 		expect(plain("J\u00f6rg@b\u00fccher.example!")).toEqual(["J\u00f6rg@b\u00fccher.example"]);
