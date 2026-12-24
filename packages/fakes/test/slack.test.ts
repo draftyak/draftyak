@@ -483,9 +483,23 @@ describe("synthetic stateful read-only channel upstream", () => {
 		expect((await json(b, info())).ok).toBe(true);
 	});
 	it("projects all four conversation types from fixture facts, not identifier prefixes", async () => {
-		const kinds = ["public_channel", "private_channel", "im", "mpim"] as const;
+		const cases = [
+			[
+				"public_channel",
+				{ is_channel: true, is_group: false, is_im: false, is_mpim: false, is_private: false },
+			],
+			[
+				"private_channel",
+				{ is_channel: true, is_group: false, is_im: false, is_mpim: false, is_private: true },
+			],
+			["im", { is_channel: false, is_group: false, is_im: true, is_mpim: false, is_private: true }],
+			[
+				"mpim",
+				{ is_channel: false, is_group: true, is_im: false, is_mpim: true, is_private: true },
+			],
+		] as const;
 		const fake = createSlackReadFake({
-			conversations: kinds.map((kind, n) => channel(n, { kind })),
+			conversations: cases.map(([kind], n) => channel(n, { kind })),
 		});
 		const result = await json(
 			fake,
@@ -493,11 +507,9 @@ describe("synthetic stateful read-only channel upstream", () => {
 		);
 		expect(result.channels).toHaveLength(4);
 		expect(result.response_metadata.next_cursor).toBe("");
-		for (const [n, kind] of kinds.entries()) {
+		for (const [n, [, expected]] of cases.entries()) {
 			const current = (await json(fake, info(channel(n).id))).channel;
-			expect(current.is_im).toBe(kind === "im");
-			expect(current.is_mpim).toBe(kind === "mpim");
-			expect(current.is_private).toBe(kind === "private_channel" || kind === "mpim");
+			expect(current).toMatchObject(expected);
 		}
 	});
 	it("paginates 300 conversations over real loopback with opaque stable cursors", async () => {
@@ -1085,6 +1097,40 @@ describe("synthetic Slack send effects", () => {
 		expect(result.ok).toBe(true);
 		return result;
 	};
+	it.each(["chat.scheduleMessage", "chat.deleteScheduledMessage", "chat.scheduledMessages.list"])(
+		"refuses provider scheduling %s without changing send state or using native fetch",
+		async (method) => {
+			const { reader, sender } = setup();
+			const control = setup();
+			for (const state of [reader, control.reader])
+				state.addMessage(channel().id, { ts: "1.0", user: state.ownerId, text: "DYTEST prior" });
+			const before = await history(reader);
+			const facts = reader.conversation(channel().id);
+			const now = reader.clock.now();
+			const native = vi
+				.spyOn(globalThis, "fetch")
+				.mockRejectedValue(new Error("Native network forbidden"));
+			const target = `/api/${method}`;
+			const post = await send(sender, wire(), target);
+			expect(post.status).toBe(400);
+			expect(await post.json()).toEqual({ ok: false, error: "invalid_arguments" });
+			const get = await sender.fetch(target, {
+				headers: { authorization: `Bearer ${credential}` },
+			});
+			expect(get.status).toBe(405);
+			expect(await get.json()).toEqual({ ok: false, error: "unknown_method" });
+			expect(reader.conversation(channel().id)).toEqual(facts);
+			expect(reader.clock.now()).toBe(now);
+			expect(await history(reader)).toEqual(before);
+			const accepted = await send(sender);
+			const expected = await send(control.sender);
+			expect(accepted.status).toBe(200);
+			expect(expected.status).toBe(200);
+			expect(await accepted.json()).toEqual(await expected.json());
+			expect(await history(reader)).toEqual(await history(control.reader));
+			expect(native).not.toHaveBeenCalled();
+		},
+	);
 	it("stores exact opaque text and detached identity for top-level and threaded read-back", async () => {
 		const { reader, sender } = setup();
 		const response = await send(sender);
