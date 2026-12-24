@@ -146,6 +146,28 @@ describe("native HTTP operation DATA", () => {
 		expectReadRetired(fixture);
 	});
 
+	it("reads a body of at most 1024 bytes for the two Gmail sign-in requests that send one", async () => {
+		const read = async (method: string, path: string, size: number) => {
+			const fixture = incoming(method, `/api/v1/accounts/gmail/flow/${path}`, {
+				"content-length": String(size),
+				"content-type": "application/json",
+			});
+			const pending = readNativeHttpOperation(fixture.request);
+			finish(fixture.request, [Buffer.alloc(size, 0x20)]);
+			return (await pending).body?.byteLength;
+		};
+		expect(await read("POST", "start", 1024)).toBe(1024);
+		expect(await read("POST", "cancel", 40)).toBe(40);
+		for (const [method, path, size] of [
+			["POST", "start", 1025],
+			["POST", "current", 1],
+			["GET", "current", 1],
+			["PUT", "start", 1],
+			["POST", "start/", 1],
+		] as const)
+			await expect(read(method, path, size)).rejects.toBeInstanceOf(NativeHttpRequestError);
+	});
+
 	it("refuses malformed or over-limit declared lengths before attaching body readers", async () => {
 		for (const length of [undefined, "0", "01", "+1", "-1", " 1", "1.0", "1e3", "4097", 1]) {
 			const fixture = incoming("PUT", "/api/v1/settings", {

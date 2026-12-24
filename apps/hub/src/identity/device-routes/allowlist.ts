@@ -38,7 +38,7 @@ const DEVICE_API_STATES: States = {
 	events: "served",
 };
 const HUB_RUNTIME_STATES: States = { scheduling: "served", "scheduling-outbox": "served" };
-const OAUTH_RELAY_STATES: States = { client: "reserved", authorize: "reserved", relay: "reserved" };
+const OAUTH_RELAY_STATES: States = { client: "served", authorize: "served", relay: "served" };
 const PRODUCT_API_STATES: States = {
 	getOwnerSettings: "served",
 	putOwnerSettings: "served",

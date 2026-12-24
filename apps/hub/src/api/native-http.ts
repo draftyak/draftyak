@@ -1,6 +1,10 @@
 import type { IncomingMessage } from "node:http";
 import { types } from "node:util";
 import { INBOX_RESPONSE_BYTES } from "@draftyak/protocol/inbox-api";
+import {
+	GMAIL_FLOW_REQUEST_BYTES,
+	hasGmailFlowBody,
+} from "../channels/gmail/connection/flow-routes.ts";
 import { isMailPath } from "./mail-paths.ts";
 import {
 	isBodylessSchedulingWrite,
@@ -65,14 +69,15 @@ export async function readNativeHttpOperation(
 	const path = request.url;
 	if (typeof method !== "string" || !isNativeHttpPath(path) || request.aborted || request.destroyed)
 		throw new NativeHttpRequestError();
-	const put = method === "PUT" && path === "/api/v1/settings";
+	const flow = hasGmailFlowBody(method, path);
+	const sent = flow || (method === "PUT" && path === "/api/v1/settings");
 	const length = request.headers["content-length"];
 	let expected = 0;
-	if (put) {
+	if (sent) {
 		if (
 			typeof length !== "string" ||
 			!/^[1-9][0-9]{0,3}$/.test(length) ||
-			Number(length) > SETTINGS_BYTES ||
+			Number(length) > (flow ? GMAIL_FLOW_REQUEST_BYTES : SETTINGS_BYTES) ||
 			!/^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers["content-type"] ?? "")
 		)
 			throw new NativeHttpRequestError();
@@ -126,7 +131,7 @@ export async function readNativeHttpOperation(
 		request.once("error", fail);
 		request.once("close", fail);
 	});
-	return Object.freeze({ method, path, body: put ? body : undefined });
+	return Object.freeze({ method, path, body: sent ? body : undefined });
 }
 
 /** Bounds the genuine router result before the attachment copies it for framing. */
