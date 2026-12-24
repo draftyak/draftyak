@@ -971,15 +971,27 @@ dependencies = [
 name = "draftyak-desktop"
 version = "0.0.0"
 dependencies = [
+ "draftyak-native-profile-resource",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
+ "zeroize",
 ]
 
 [[package]]
 name = "draftyak-desktop-pairing"
 version = "0.0.0"
+
+[[package]]
+name = "draftyak-native-profile-resource"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "rustix",
+ "windows-sys 0.61.2",
+ "zeroize",
+]
 
 [[package]]
 name = "draftyak-protocol"

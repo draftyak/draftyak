@@ -1,6 +1,10 @@
 #![forbid(unsafe_code)]
 
 #[cfg(any(feature = "desktop", test))]
+pub mod instance;
+#[cfg(any(feature = "desktop", test))]
+pub mod native_profile;
+#[cfg(any(feature = "desktop", test))]
 pub mod profile;
 #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
 pub mod shell;
