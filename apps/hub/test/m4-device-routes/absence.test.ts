@@ -224,3 +224,27 @@ it("refuses postponed routes and kinds with fixed codes", () => {
 		),
 	).toEqual(["NOT_FOUND", "NOT_FOUND", "INVALID_REQUEST", "INVALID_REQUEST"]);
 });
+
+it("has no scheduling route that could approve, reschedule or send", () => {
+	const item = "/api/v1/scheduling/outbox/01JAZ3W3B6Q8M2V0G5T9K4X7RH";
+	for (const target of [
+		"/api/v1/scheduling",
+		"/api/v1/scheduling/",
+		"/api/v1/scheduling/notice/",
+		"/api/v1/scheduling/outbox/",
+		"/api/v1/scheduling/outbox//cancel",
+		item,
+		`${item}/`,
+		`${item}/approve`,
+		`${item}/reschedule`,
+		`${item}/send`,
+		`${item}/cancel/`,
+		`${item}/cancel/now`,
+		`${item}/cancel?force=1`,
+		"/api/v1/outbox",
+	])
+		for (const method of METHODS)
+			expect(decideDeviceRequest(strongest, method, target), `${method} ${target}`).toBe(
+				"NOT_FOUND",
+			);
+});

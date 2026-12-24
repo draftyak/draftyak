@@ -66,10 +66,10 @@ it("lists every route of the device listener with its right, confirmation and st
 		"getMessageBody GET /api/v1/messages/{messageId}/body read confirmed served",
 		"pageAccounts GET /api/v1/accounts read confirmed served",
 		"getAccount GET /api/v1/accounts/{accountId} read confirmed served",
-		"getSchedulingNotice GET /api/v1/scheduling/notice read confirmed reserved",
-		"acknowledgeSchedulingNotice PUT /api/v1/scheduling/notice admin confirmed reserved",
-		"pageScheduledSends GET /api/v1/scheduling/outbox read confirmed reserved",
-		"cancelOutboxItem POST /api/v1/scheduling/outbox/{outboxId}/cancel draft confirmed reserved",
+		"getSchedulingNotice GET /api/v1/scheduling/notice read confirmed served",
+		"acknowledgeSchedulingNotice PUT /api/v1/scheduling/notice admin confirmed served",
+		"pageScheduledSends GET /api/v1/scheduling/outbox read confirmed served",
+		"cancelOutboxItem POST /api/v1/scheduling/outbox/{outboxId}/cancel draft confirmed served",
 	]);
 	expect([DEVICE_ROUTE_ALLOWLIST, ...DEVICE_ROUTE_ALLOWLIST].every(Object.isFrozen)).toBe(true);
 });
@@ -289,7 +289,12 @@ it("lets a query through to the paged lists only", () => {
 	const asked = (peer: PeerFacts, row: DeviceRouteRow) =>
 		decideDeviceRequest(peer, row.method, `${at(row)}?afterId=${ID}`);
 	const paged = DEVICE_ROUTE_ALLOWLIST.filter((row) => asked(desktop, row) !== "NOT_FOUND");
-	expect(paged.map((row) => row.id)).toEqual(["pageConversations", "pageMessages", "pageAccounts"]);
+	expect(paged.map((row) => row.id)).toEqual([
+		"pageConversations",
+		"pageMessages",
+		"pageAccounts",
+		"pageScheduledSends",
+	]);
 	for (const row of paged) {
 		expect(asked(desktop, row), row.id).toBeUndefined();
 		expect(asked(desktop, { ...row, method: "POST" }), row.id).toBe("INVALID_REQUEST");

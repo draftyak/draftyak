@@ -480,7 +480,10 @@ async function openContext(
 					owner.runtime = createNativeRuntimeState(session, startup.config.runtimeMode);
 				nativeDeviceAuthority(session).recovery.resume();
 				owner.outbox = createNativeOutboxReadContext(session, startup.masterKey, owner.runtime);
-				owner.api = createNativeApiRouter(session);
+				owner.api = createNativeApiRouter(
+					session,
+					owner.runtime && { outbox: owner.outbox, runtime: owner.runtime },
+				);
 				owner.admin = createPendingAdminService(nativeApprovals(session));
 				if (startup.secret && !session.devices.currentState().bootstrapDone) {
 					owner.sidecar = new DevicePairingAuthority(

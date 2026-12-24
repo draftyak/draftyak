@@ -173,6 +173,18 @@ describe("the built hub as the desktop app runs it", () => {
 		// The first pairing window loads modules that the build inlines from a lazy import.
 		const open = pairingRequest(port, Buffer.from(JSON.stringify({ role: "device", pin: PIN })));
 		expect((await exchange(await connect(announced, app), open, true)).status).toBe(200);
+		// The scheduled list needs the hub's running mode, which only this entry can tell it.
+		const list = request(port, "GET", "/api/v1/scheduling/outbox");
+		const { status, body } = await exchange(await connect(announced, app), list);
+		expect([status, JSON.parse(body.toString("utf8"))]).toEqual([
+			200,
+			{
+				scheduling: { mode: "sidecar", scheduler: "unavailable", syncPaused: false },
+				holdsKnown: false,
+				sends: [],
+				nextId: null,
+			},
+		]);
 		first.send(shutdown());
 		await first.stopped(0);
 
