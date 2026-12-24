@@ -499,6 +499,31 @@ importers:
         specifier: 0.23.1
         version: 0.23.1(typescript@7.0.2)
 
+  plugins/ai-responses-siwc:
+    dependencies:
+      '@draftyak/ai-responses-api':
+        specifier: workspace:*
+        version: link:../ai-responses-api
+      '@draftyak/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@draftyak/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+      openai:
+        specifier: 7.36.0
+        version: 7.36.0(undici@8.12.4)(ws@8.22.0)(zod@4.6.7)
+    devDependencies:
+      '@draftyak/fakes':
+        specifier: workspace:*
+        version: link:../../packages/fakes
+      '@draftyak/hub':
+        specifier: workspace:*
+        version: link:../../apps/hub
+      fast-check:
+        specifier: 4.10.2
+        version: 4.10.2
+
   plugins/channel-gmail:
     dependencies:
       '@draftyak/gmail-mutations':
