@@ -46,6 +46,10 @@ interface OutboxRestoreChangedInput {
 	readonly dataClass: DataClass;
 	readonly outboxId: string;
 }
+interface DevicesChangedInput {
+	readonly userId: string;
+	readonly deviceId: string;
+}
 export interface EventRecord extends EventInput {
 	readonly seq: number;
 	readonly at: number;
@@ -251,6 +255,22 @@ export class EventLog {
 		return this.#appendCaptured(sql, data, at);
 	}
 
+	/** Fixed invalidation inside the native write that changed this device's authority. */
+	appendDevicesChangedInTransaction(sql: SqlTransaction, raw: DevicesChangedInput): EventRecord {
+		invokeOriginal(assertNativeTransaction, this.#database, [sql]);
+		const captured = fields(raw, ["userId", "deviceId"]);
+		const data = input({
+			userId: captured.userId,
+			accountId: null,
+			dataClass: "hub.state",
+			kind: "devices.changed",
+			ids: [captured.deviceId],
+		});
+		const at = integer(this.#now());
+		invokeOriginal(assertNativeTransaction, this.#database, [sql]);
+		return this.#appendCaptured(sql, data, at);
+	}
+
 	page(scope: WorkScope, raw: EventPageInput): EventPage {
 		const values = fields(raw, ["userId", "afterSeq"], ["limit"]);
 		const userId = id(values.userId);
@@ -329,6 +349,7 @@ export class EventLog {
 
 const originalAccountRestoreAppend = EventLog.prototype.appendAccountRestoreChangedInTransaction;
 const originalOutboxRestoreAppend = EventLog.prototype.appendOutboxRestoreChangedInTransaction;
+const originalDevicesAppend = EventLog.prototype.appendDevicesChangedInTransaction;
 
 /** Deep native DATA entry only; the fixed offline receiver owns its transaction. */
 export function appendAccountRestoreChangedInTransaction(
@@ -353,6 +374,20 @@ export function appendOutboxRestoreChangedInTransaction(
 	try {
 		if (typeof log !== "object" || log === null || types.isProxy(log)) throw new WorkError("scope");
 		return invokeOriginal(originalOutboxRestoreAppend, log, [tx, raw]);
+	} catch {
+		throw new WorkError("scope");
+	}
+}
+
+/** Device invalidation DATA only; the native caller owns the transaction and the authority. */
+export function appendDevicesChangedInTransaction(
+	log: unknown,
+	tx: SqlTransaction,
+	raw: DevicesChangedInput,
+): EventRecord {
+	try {
+		if (typeof log !== "object" || log === null || types.isProxy(log)) throw new WorkError("scope");
+		return invokeOriginal(originalDevicesAppend, log, [tx, raw]);
 	} catch {
 		throw new WorkError("scope");
 	}

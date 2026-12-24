@@ -976,10 +976,26 @@ export class ChallengeService {
 }
 
 const originalChallengeMethods = Object.freeze({
+	openPair: ChallengeService.prototype.openPairConfirmation,
+	reviewPair: ChallengeService.prototype.reviewPairConfirmation,
 	issue: ChallengeService.prototype.issue,
 	accept: ChallengeService.prototype.accept,
 	lock: ChallengeService.prototype.lock,
 });
+export function openNativePairConfirmation(
+	service: ChallengeService,
+	peer: NativeDevicePeer,
+	raw: unknown,
+): { id: string } {
+	return originalChallengeMethods.openPair.call(service, peer, raw);
+}
+export function reviewNativePairConfirmation(
+	service: ChallengeService,
+	peer: NativeDevicePeer,
+	id: string,
+): OperationReview {
+	return originalChallengeMethods.reviewPair.call(service, peer, id);
+}
 export function issueNativeChallenge(
 	service: ChallengeService,
 	peer: NativeDevicePeer,

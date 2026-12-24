@@ -10,6 +10,8 @@ import type { PairConfirmStatement } from "@draftyak/protocol/statements/pair-co
 import { AuditChain } from "../audit/chain.ts";
 import { Authorizer } from "../authz/authorizer.ts";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
+import { appendDevicesChangedInTransaction, EventLog } from "../events/log.ts";
+import { WorkDatabase } from "../jobs/database.ts";
 import type { Clock } from "../kernel/clock.ts";
 import { newId } from "../kernel/ids.ts";
 import { HubStore, type SqlReader, type SqlTransaction } from "../store/store.ts";
@@ -54,6 +56,7 @@ export class PairConfirmOperations {
 	readonly authorizer: Authorizer;
 	readonly clock: Clock;
 	readonly #sas: ((candidateId: string) => string | undefined) | undefined;
+	readonly #events: EventLog;
 	constructor(
 		store: HubStore,
 		audit: AuditChain,
@@ -69,6 +72,7 @@ export class PairConfirmOperations {
 		this.clock = clock;
 		this.#entries = new Map();
 		this.#sas = sas;
+		this.#events = new EventLog(new WorkDatabase(store), () => sample(clock).wall);
 	}
 	#subject(db: SqlReader, operation: Operation) {
 		let sas: string | undefined;
@@ -202,7 +206,12 @@ export class PairConfirmOperations {
 						expiresAt: op.expires,
 						remainingMs: Math.max(
 							0,
-							Math.min(op.expires - now.wall, PAIR_CONFIRM_OPERATION_TTL_MS - (now.mono - op.mono)),
+							Math.floor(
+								Math.min(
+									op.expires - now.wall,
+									PAIR_CONFIRM_OPERATION_TTL_MS - (now.mono - op.mono),
+								),
+							),
 						),
 					});
 					if (!checkRouteResponse("operation-review", result)) refuse("UNAVAILABLE");
@@ -245,7 +254,7 @@ export class PairConfirmOperations {
 	): void {
 		const op = this.#load(tx, peer, id, now);
 		if (statement.candidate !== op.candidate) refuse("STALE");
-		confirm.call(
+		const grant = confirm.call(
 			this.registry,
 			tx,
 			{
@@ -270,6 +279,10 @@ export class PairConfirmOperations {
 			action: "pair_confirm.accepted",
 			actor: { kind: "device", id: op.approver },
 			refs: { operation: id, candidate: op.candidate },
+		});
+		appendDevicesChangedInTransaction(this.#events, tx, {
+			userId: grant.ownerUserId,
+			deviceId: grant.deviceId,
 		});
 		this.#checkTime(op, sample(this.clock));
 	}
