@@ -28,6 +28,18 @@ export const suites: readonly Suite[] = [
 		entry: "/inbox-workspace.html",
 	},
 	{
+		name: "message-content",
+		vite: "../vite.message-content-e2e.config.ts",
+		playwright: "./message-content.playwright.config.ts",
+		entry: "/message-content.html",
+	},
+	{
+		name: "review",
+		vite: "../vite.review-e2e.config.ts",
+		playwright: "./review.playwright.config.ts",
+		entry: "/review.html",
+	},
+	{
 		name: "app",
 		vite: "../vite.app-e2e.config.ts",
 		playwright: "./app.playwright.config.ts",
