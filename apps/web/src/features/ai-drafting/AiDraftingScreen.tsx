@@ -2,8 +2,8 @@ import type { Account } from "@draftyak/protocol/entities/account";
 import type { Conversation } from "@draftyak/protocol/entities/conversation";
 import { type FormEvent, type ReactElement, useId, useLayoutEffect, useRef, useState } from "react";
 import { conversationTitle, readConversation } from "../../inbox/presentation.ts";
+import { billingSlotOf } from "../ai-modes.ts";
 import { ReliabilityNotice } from "../ai-reliability/ReliabilityNotice.tsx";
-import { billingSlots } from "./billing-slots.tsx";
 import { automaticRefusalText, draftFailureText } from "./drafting-text.ts";
 import "./ai-drafting.css";
 
@@ -106,7 +106,7 @@ function ProviderFacts({ provider }: { readonly provider: DraftProvider }): Reac
 	return (
 		<>
 			<bdi>{provider.name}</bdi>, model <bdi>{provider.model}</bdi>, billing mode{" "}
-			<bdi>{provider.mode === "api-key" ? "API key" : provider.mode}</bdi>
+			<bdi>{billingSlotOf(provider.mode)?.label ?? provider.mode}</bdi>
 		</>
 	);
 }
@@ -118,6 +118,7 @@ function LastAttempt({
 	readonly attempt: DraftAttempt;
 	readonly intents: AiDraftingIntents;
 }): ReactElement {
+	const Failure = billingSlotOf(provider.mode)?.failure;
 	return (
 		<>
 			<p>
@@ -140,6 +141,7 @@ function LastAttempt({
 							</blockquote>
 						</>
 					)}
+					{Failure !== undefined && <Failure instanceId={provider.id} reason={result.reason} />}
 					<p>DraftYak didn't try another provider. Ask again, or choose one yourself.</p>
 				</>
 			)}
@@ -176,7 +178,7 @@ function ThreadDrafting({
 	const chosen = providers.find(
 		(provider) => provider.id === choice?.id && provider.mode === choice.mode,
 	);
-	const Billing = billingSlots.find((slot) => slot.mode === chosen?.mode)?.component;
+	const Billing = billingSlotOf(chosen?.mode)?.component;
 	const requesting = sent?.status === "pending";
 	const drafting = lastAttempt?.result.status === "drafting";
 	const submit = (event: FormEvent): void => {

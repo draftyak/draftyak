@@ -13,6 +13,7 @@ import {
 	useState,
 } from "react";
 import { displayTime } from "../../inbox/presentation.ts";
+import { providerSlotOf } from "../ai-modes.ts";
 import { ReliabilityNotice } from "../ai-reliability/ReliabilityNotice.tsx";
 import {
 	type AddProviderRequest,
@@ -21,7 +22,6 @@ import {
 	PROVIDER_CHOICES,
 	type ProviderChoice,
 } from "./add-provider.ts";
-import { providerSlots } from "./provider-slots.tsx";
 import "./ai-routing.css";
 
 /** One AI provider instance as the hub describes it. */
@@ -611,7 +611,7 @@ function Providers({
 			)}
 			<ul>
 				{providers.map((provider) => {
-					const Slot = providerSlots.find((slot) => slot.mode === provider.mode)?.component;
+					const Slot = providerSlotOf(provider.mode)?.component;
 					return (
 						<li key={provider.id}>
 							<p>
