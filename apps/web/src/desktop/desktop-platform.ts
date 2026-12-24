@@ -251,6 +251,8 @@ export function createDesktopPlatform(bridge: DesktopBridge): DesktopPlatform {
 						return refuse("INVALID_REQUEST");
 				} else if (request.method !== "GET" && (await request.arrayBuffer()).byteLength > 0)
 					return refuse("INVALID_REQUEST");
+				// Reading the body takes a moment, in which the caller can give up.
+				if (active.aborted) return refuse("UNAVAILABLE");
 				const reply = await invoke(target, body, active);
 				return new Response(reply.body, {
 					status: reply.status,

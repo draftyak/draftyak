@@ -445,6 +445,25 @@ describe("the typed client over the desktop platform", () => {
 		await platform.close();
 	});
 
+	it.each([
+		["a cancellation", `${SCHEDULED}/${id(1)}/cancel`, "POST", null],
+		["the notice", `${DESKTOP_API_ORIGIN}/api/v1/scheduling/notice`, "PUT", null],
+		["the settings", `${DESKTOP_API_ORIGIN}/api/v1/settings`, "PUT", JSON.stringify(settings)],
+	])("makes no native call for %s that is given up at once", async (_name, url, method, body) => {
+		const bridge = fakeBridge(() => reply(settings));
+		const platform = createDesktopPlatform(bridge);
+		const caller = new AbortController();
+		const ask = (signal: AbortSignal | null) =>
+			failure(platform.fetch(new Request(url, { method, body, signal })));
+		const asked = ask(caller.signal);
+		caller.abort();
+		expect(await asked).toBe("UNAVAILABLE");
+		const last = ask(null);
+		await platform.close();
+		expect(await last).toBe("UNAVAILABLE");
+		expect(bridge.calls).toEqual([]);
+	});
+
 	it("refuses an empty or oversized settings body without a native call", async () => {
 		const bridge = fakeBridge(() => reply(settings));
 		const platform = createDesktopPlatform(bridge);
