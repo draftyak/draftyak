@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -41,6 +41,23 @@ describe("run.ts", () => {
 			rmSync(bare, { recursive: true, force: true });
 		}
 	});
+
+	it.each([{ args: ["--help"] }, { args: ["-h"] }, { args: ["--", "--help"] }])(
+		"prints wrapper help from an unconfigured directory for $args",
+		async ({ args }) => {
+			const bare = mkdtempSync(path.join(tmpdir(), "draftyak-kit-help-"));
+			try {
+				const result = await run(bare, ...args);
+				expect(result.code).toBe(0);
+				expect(result.stdout).toMatch(/^usage: node \.\.\/kit\/run\.ts/);
+				expect(result.stdout).toContain("--typecheck");
+				expect(result.stdout).toContain("-h | --help");
+				expect(result.stderr).toBe("");
+			} finally {
+				rmdirSync(bare);
+			}
+		},
+	);
 
 	it("runs vitest.mjs with process.execPath, never a .cmd shim", () => {
 		const vitest = resolveVitest();

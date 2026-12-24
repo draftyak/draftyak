@@ -51,8 +51,16 @@ export interface StoreOptions extends OpenOptions {
 	 * it applied, unless that namespace is one of the hub's delivered schemas.
 	 */
 	readonly migrations?: Readonly<Record<string, string>>;
-	/** migrate() copies the file here before a namespace's pending files run on an existing schema. */
+	/**
+	 * migrate() copies the file here before a namespace's pending files run on an existing schema,
+	 * and upgrade() once for all its namespaces. A run that changes nothing removes its copy again.
+	 */
 	readonly snapshots?: SnapshotOptions;
+}
+interface Upgrade {
+	changed: boolean;
+	/** Removes the upgrade's snapshot; unset until one is taken. */
+	remove: (() => void) | undefined;
 }
 const promiseThen = Promise.prototype.then;
 const isThenable = (value: unknown): boolean => {
@@ -98,7 +106,8 @@ export class HubStore {
 	readonly #genesisTag: string;
 	readonly #readOwner: object = Object.freeze(Object.create(null));
 	readonly #migrations: ReadonlyMap<string, string>;
-	readonly #snapshots: SnapshotSettings | undefined;
+	#snapshots: SnapshotSettings | undefined;
+	#upgrade: Upgrade | undefined;
 	#revision = 0;
 	#newAuditStorage = false;
 	#busy = false;
@@ -132,9 +141,9 @@ export class HubStore {
 		}
 	}
 	// A schema refusal after construction leaves only close() usable.
-	#checked(check: () => void): void {
+	#checked<T>(check: () => T): T {
 		try {
-			check();
+			return check();
 		} catch {
 			this.#closed = true;
 			destroyEncryptedKeyIdentity(this.#keyIdentity);
@@ -142,7 +151,8 @@ export class HubStore {
 		}
 	}
 	#scope<T>(write: boolean, work: (db: SqlTransaction) => T): T {
-		if (this.#closed || this.#busy) throw new Error("Database is unavailable or already in use");
+		if (this.#closed || this.#busy || (write && this.#upgrade))
+			throw new Error("Database is unavailable or already in use");
 		noAsync(work);
 		let active = true;
 		const statement = (sql: string, mutation = false) => {
@@ -216,15 +226,36 @@ export class HubStore {
 	write<T>(work: (tx: SqlTransaction) => T): T {
 		return this.#scope(true, work);
 	}
+	/**
+	 * Runs several migrate() calls as one upgrade. The first with files to apply takes the only
+	 * snapshot, before any change; it is removed again if the whole upgrade changed nothing. Until
+	 * the end, write() and the snapshot methods refuse.
+	 */
+	async upgrade(work: (store: HubStore) => Promise<void>): Promise<void> {
+		if (this.#closed || this.#busy || this.#upgrade)
+			throw new Error("Database is unavailable or already in use");
+		const upgrade: Upgrade = { changed: false, remove: undefined };
+		this.#upgrade = upgrade;
+		try {
+			await work(this);
+		} finally {
+			this.#upgrade = undefined;
+			// A schema refusal closed the store: the file may have changed, so the snapshot stays.
+			if (!upgrade.changed && !this.#closed) upgrade.remove?.();
+		}
+	}
 	async migrate(namespace: string): Promise<string[]> {
 		if (this.#closed || this.#busy) throw new Error("Database is unavailable or already in use");
 		const dir = this.#migrations.get(namespace);
 		if (dir === undefined) throw new Error("Migration namespace is not registered");
 		const snapshots = this.#snapshots;
+		const upgrade: Upgrade = this.#upgrade ?? { changed: false, remove: undefined };
 		const snapshot =
 			snapshots === undefined
 				? undefined
-				: () => takePreMigrationSnapshot(this.#db, namespace, snapshots);
+				: () => {
+						upgrade.remove ??= takePreMigrationSnapshot(this.#db, namespace, snapshots);
+					};
 		this.#busy = true;
 		this.#revision++;
 		let initializing = false,
@@ -274,7 +305,11 @@ export class HubStore {
 		} finally {
 			try {
 				const plan = started;
-				if (plan) this.#checked(() => this.#schema.afterMigration(this.#db, namespace, plan));
+				if (plan && this.#checked(() => this.#schema.afterMigration(this.#db, namespace, plan)))
+					upgrade.changed = true;
+				// A file commits with its ledger row or not at all, so this copy repeats the unchanged
+				// database. Kept, every retry of a failing upgrade would add another.
+				if (!this.#upgrade && !upgrade.changed) upgrade.remove?.();
 			} finally {
 				this.#busy = false;
 			}
@@ -285,6 +320,12 @@ export class HubStore {
 		const [result] = this.#db.pragma("wal_checkpoint(TRUNCATE)") as { busy: number }[];
 		if (result?.busy !== 0) throw new Error("Database checkpoint is busy");
 	}
+	/** Sets the `snapshots` option once after opening, for a caller that has to read the file first. */
+	enableSnapshots(options: SnapshotOptions): void {
+		if (this.#closed || this.#busy) throw new Error("Database is unavailable or already in use");
+		if (this.#snapshots !== undefined) throw new SnapshotError("options");
+		this.#snapshots = snapshotSettings(options);
+	}
 	/** Removes pre-migration snapshots older than the retention period; returns the count. */
 	expireSnapshots(): number {
 		return this.#snapshotFiles(expirePreMigrationSnapshots);
@@ -294,7 +335,8 @@ export class HubStore {
 		return this.#snapshotFiles(removePreMigrationSnapshots);
 	}
 	#snapshotFiles(remove: (settings: SnapshotSettings) => number): number {
-		if (this.#closed || this.#busy) throw new Error("Database is unavailable or already in use");
+		if (this.#closed || this.#busy || this.#upgrade)
+			throw new Error("Database is unavailable or already in use");
 		const snapshots = this.#snapshots;
 		if (snapshots === undefined) throw new SnapshotError("options");
 		this.#busy = true;

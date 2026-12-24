@@ -170,6 +170,7 @@ const actionIn = (actions: readonly string[]): string =>
 const AUDIT_LINK_COLUMNS =
 	"seq,CASE WHEN typeof(mac)='text' AND length(CAST(mac AS BLOB))=64 THEN mac ELSE NULL END AS mac";
 export const HEADER_LINK_SQL: string = `SELECT ${AUDIT_LINK_COLUMNS} FROM main.audit_events NOT INDEXED WHERE refs=? AND ${actionIn(DRAFT_HEADER_ACTIONS)} ORDER BY seq DESC LIMIT 1`;
+export const CREATED_LINK_SQL: string = `SELECT ${AUDIT_LINK_COLUMNS} FROM main.audit_events NOT INDEXED WHERE refs=? AND action='draft.created' ORDER BY seq DESC LIMIT 1`;
 export const LOCK_LINK_SQL: string = `SELECT ${AUDIT_LINK_COLUMNS} FROM main.audit_events NOT INDEXED WHERE refs=? AND ${actionIn(DRAFT_LOCK_ACTIONS)} ORDER BY seq DESC LIMIT 1`;
 export const DRAFT_USED_SQL: string = `SELECT 1 FROM main.audit_events NOT INDEXED WHERE ${actionIn([...DRAFT_HEADER_ACTIONS, ...DRAFT_LOCK_ACTIONS])} AND json_extract(refs,'$.draft')=? LIMIT 1`;
 export const OUTBOX_USED_SQL: string = `SELECT 1 FROM main.audit_events NOT INDEXED WHERE ${actionIn(DRAFT_LOCK_ACTIONS)} AND json_extract(refs,'$.outbox')=? LIMIT 1`;
@@ -716,13 +717,14 @@ export class NativeDraftRevisions {
 			throw revisionUnavailable();
 		}
 	}
+	/** Inserts without a previous row; otherwise replaces only the exact row the caller read. */
 	#saveHeader(
 		tx: SqlTransaction,
+		bound: DraftBinding,
 		header: Omit<Header, "auditEventMac">,
 		action: DraftHeaderAction,
-		insert: boolean,
-		previous?: HeaderRow,
-	): HeaderRow {
+		previous: HeaderRow | null,
+	): Header {
 		if (Buffer.byteLength(canonicalize({ ...header, auditEventMac: "0".repeat(64) })) > 8192)
 			throw revisionUnavailable();
 		const receipt = this.#auditInTransaction(tx, action, { draft: header.draft.id }),
@@ -734,32 +736,25 @@ export class NativeDraftRevisions {
 			},
 			mac = this.#sign("header", row);
 		if (Buffer.byteLength(row.payload) > 8192) throw revisionUnavailable();
-		if (insert)
+		if (previous === null)
 			tx.run("INSERT INTO main.native_drafts(id,payload,audit_seq,mac) VALUES(?,?,?,?)", [
 				row.id,
 				row.payload,
 				audit_seq,
 				mac,
 			]);
-		else if (previous !== undefined) {
-			if (
-				previous.id !== row.id ||
-				tx.run(
-					"UPDATE main.native_drafts SET payload=?,audit_seq=?,mac=? WHERE id=? AND payload=? AND audit_seq=? AND mac=?",
-					[row.payload, audit_seq, mac, row.id, previous.payload, previous.audit_seq, previous.mac],
-				).changes !== 1
-			)
-				throw revisionUnavailable();
-		} else if (
-			tx.run("UPDATE main.native_drafts SET payload=?,audit_seq=?,mac=? WHERE id=?", [
-				row.payload,
-				audit_seq,
-				mac,
-				row.id,
-			]).changes !== 1
+		else if (
+			previous.id !== row.id ||
+			tx.run(
+				"UPDATE main.native_drafts SET payload=?,audit_seq=?,mac=? WHERE id=? AND payload=? AND audit_seq=? AND mac=?",
+				[row.payload, audit_seq, mac, row.id, previous.payload, previous.audit_seq, previous.mac],
+			).changes !== 1
 		)
 			throw revisionUnavailable();
-		return { ...row, mac };
+		// A row count does not establish the value left by triggers.
+		const stored = this.#loadedHeader(tx, bound);
+		if (stored.identity !== canonicalize({ ...row, mac })) throw revisionUnavailable();
+		return stored.header;
 	}
 	#prepareRevision(
 		tx: SqlTransaction,
@@ -821,9 +816,10 @@ export class NativeDraftRevisions {
 			const prepared = this.#prepareRevision(tx, bound, revision);
 			this.#saveHeader(
 				tx,
+				bound,
 				{ draft, channel: bound.channel, lockId: null, latestRevisionMac: prepared.mac },
 				"draft.created",
-				true,
+				null,
 			);
 			this.#saveRevision(tx, prepared);
 			return this.#facts(tx, bound);
@@ -845,7 +841,8 @@ export class NativeDraftRevisions {
 					"flags",
 				]),
 				bound = asBinding(data),
-				current = this.#facts(tx, bound);
+				loaded = this.#loadedHeader(tx, bound),
+				current = this.#facts(tx, bound, loaded.header);
 			if (
 				current.draft.rev !== data.expectedRev ||
 				current.draft.state !== "open" ||
@@ -875,13 +872,14 @@ export class NativeDraftRevisions {
 				this.#auditInTransaction(tx, "draft.clock_skew", { clockSkewDraft: bound.draftId });
 			const prepared = this.#prepareRevision(tx, bound, revision);
 			this.#saveRevision(tx, prepared);
-			this.#saveHeader(
+			const stored = this.#saveHeader(
 				tx,
+				bound,
 				{ draft, channel: bound.channel, lockId: null, latestRevisionMac: prepared.mac },
 				"draft.appended",
-				false,
+				loaded.row,
 			);
-			return this.#facts(tx, bound);
+			return this.#facts(tx, bound, stored);
 		} catch {
 			throw revisionUnavailable();
 		}
@@ -1015,8 +1013,9 @@ export class NativeDraftRevisions {
 					{ clockSkewDraft: saved.binding.draftId },
 					saved.observedAt,
 				);
-			this.#saveHeader(
+			const stored = this.#saveHeader(
 				tx,
+				saved.binding,
 				{
 					draft: { ...current.draft, updatedAt: saved.at },
 					channel: current.channel,
@@ -1024,9 +1023,9 @@ export class NativeDraftRevisions {
 					latestRevisionMac: loaded.header.latestRevisionMac,
 				},
 				saved.lockId === null ? "draft.unlocked" : "draft.locked",
-				false,
+				loaded.row,
 			);
-			return this.#facts(tx, saved.binding);
+			return this.#facts(tx, saved.binding, stored);
 		} catch {
 			throw revisionUnavailable();
 		}
@@ -1089,8 +1088,9 @@ export class NativeDraftRevisions {
 				});
 			if (observedAt < at)
 				this.#auditInTransaction(tx, "draft.clock_skew", { clockSkewDraft: bound.draftId });
-			const expected = this.#saveHeader(
+			const stored = this.#saveHeader(
 				tx,
+				bound,
 				{
 					draft,
 					channel: current.channel,
@@ -1098,15 +1098,12 @@ export class NativeDraftRevisions {
 					latestRevisionMac: loaded.header.latestRevisionMac,
 				},
 				data.outcome === "sent" ? "draft.sent" : "draft.returned",
-				false,
 				loaded.row,
 			);
-			const stored = this.#loadedHeader(tx, bound),
-				retained = this.#lock(tx, bound.draftId, consumed.row.id),
-				verified = this.#facts(tx, bound, stored.header);
+			const retained = this.#lock(tx, bound.draftId, consumed.row.id),
+				verified = this.#facts(tx, bound, stored);
 			// Neither triggers nor a row count may change the consumed evidence or result.
 			if (
-				stored.identity !== canonicalize(expected) ||
 				canonicalize(retained.row) !== canonicalize(consumed.row) ||
 				canonicalize(verified) !== canonicalize({ ...current, draft, lockId: null })
 			)

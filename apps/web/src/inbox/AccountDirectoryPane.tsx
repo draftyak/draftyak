@@ -1,4 +1,4 @@
-import { type ReactElement, useCallback, useSyncExternalStore } from "react";
+import { type ReactElement, useCallback, useRef, useSyncExternalStore } from "react";
 import type {
 	AccountsController,
 	AccountsRecord,
@@ -16,23 +16,13 @@ export interface AccountDirectoryPaneProps {
 	) => void | Promise<void>;
 }
 
-function action(
-	controller: AccountDirectoryPaneProps["controller"],
-	snapshot: AccountsSnapshot,
-	invoke: () => void,
-): void {
-	try {
-		if (controller.getSnapshot() !== snapshot) return;
-		invoke();
-	} catch {
-		// The controller owns fixed error presentation; raw intent errors are never displayed.
-	}
-}
+type PageAction = (button: HTMLButtonElement, invoke: () => void) => void;
 
 function readyPage(
 	controller: AccountDirectoryPaneProps["controller"],
 	snapshot: ReadyAccountsSnapshot,
 	onSelectAccount: AccountDirectoryPaneProps["onSelectAccount"],
+	runPageAction: PageAction,
 ): ReactElement {
 	const occurrences = new Map<string, number>();
 	return (
@@ -80,20 +70,23 @@ function readyPage(
 				})}
 			</ul>
 			<nav aria-label="Account pages">
-				<button type="button" onClick={() => action(controller, snapshot, snapshot.loadFirst)}>
+				<button
+					type="button"
+					onClick={(event) => runPageAction(event.currentTarget, snapshot.loadFirst)}
+				>
 					First page
 				</button>
 				<button
 					type="button"
 					disabled={!snapshot.canPrevious}
-					onClick={() => action(controller, snapshot, snapshot.loadPrevious)}
+					onClick={(event) => runPageAction(event.currentTarget, snapshot.loadPrevious)}
 				>
 					Previous page
 				</button>
 				<button
 					type="button"
 					disabled={!snapshot.canNext}
-					onClick={() => action(controller, snapshot, snapshot.loadNext)}
+					onClick={(event) => runPageAction(event.currentTarget, snapshot.loadNext)}
 				>
 					Next page
 				</button>
@@ -115,13 +108,30 @@ export function AccountDirectoryPane({
 	const subscribe = useCallback((notify: () => void) => controller.subscribe(notify), [controller]);
 	const getSnapshot = useCallback(() => controller.getSnapshot(), [controller]);
 	const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+	const heading = useRef<HTMLHeadingElement>(null);
+	const runPageAction: PageAction = (button, invoke) => {
+		try {
+			if (getSnapshot() !== snapshot) return;
+			const wasFocused = button.ownerDocument.activeElement === button;
+			invoke();
+			// The loading state removes the initiating button. Keep focus inside the directory.
+			if (wasFocused && getSnapshot() !== snapshot) heading.current?.focus();
+		} catch {
+			// The controller owns fixed error presentation; raw intent errors are never displayed.
+		}
+	};
 	return (
 		<section aria-label="Account directory">
-			<h2>Accounts</h2>
+			<h2 ref={heading} tabIndex={-1}>
+				Accounts
+			</h2>
 			{snapshot.status === "idle" ? (
 				<>
 					<p role="status">Accounts are not loaded.</p>
-					<button type="button" onClick={() => action(controller, snapshot, snapshot.loadFirst)}>
+					<button
+						type="button"
+						onClick={(event) => runPageAction(event.currentTarget, snapshot.loadFirst)}
+					>
 						Load accounts
 					</button>
 				</>
@@ -130,12 +140,15 @@ export function AccountDirectoryPane({
 			) : snapshot.status === "error" ? (
 				<>
 					<p role="alert">Accounts unavailable</p>
-					<button type="button" onClick={() => action(controller, snapshot, snapshot.retry)}>
+					<button
+						type="button"
+						onClick={(event) => runPageAction(event.currentTarget, snapshot.retry)}
+					>
 						Retry accounts
 					</button>
 				</>
 			) : snapshot.status === "ready" ? (
-				readyPage(controller, snapshot, onSelectAccount)
+				readyPage(controller, snapshot, onSelectAccount, runPageAction)
 			) : (
 				<p role="status">Account directory closed</p>
 			)}

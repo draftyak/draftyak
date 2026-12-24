@@ -537,6 +537,45 @@ describe("account directory controller", () => {
 		expect(h.controller.getSnapshot().status).toBe("closed");
 	});
 
+	it("keeps registrations of the same observer independently subscribed", async () => {
+		const h = harness();
+		const notify = vi.fn(() => h.controller.getSnapshot().status);
+		const unsubscribeFirst = h.controller.subscribe(notify);
+		h.controller.subscribe(notify);
+
+		h.controller.getSnapshot().loadFirst();
+		expect(notify).toHaveBeenCalledTimes(2);
+
+		unsubscribeFirst();
+		unsubscribeFirst();
+		await complete(h, page());
+		await h.controller.close();
+		expect(notify.mock.results.map(({ value }) => value)).toEqual([
+			"loading",
+			"loading",
+			"ready",
+			"closed",
+		]);
+	});
+
+	it("skips a removed observer and defers its replacement to the next publication", async () => {
+		const h = harness();
+		const notify = vi.fn(() => h.controller.getSnapshot().status);
+		const unsubscribeFirst = h.controller.subscribe(() => {
+			unsubscribeFirst();
+			unsubscribeOriginal();
+			h.controller.subscribe(notify);
+		});
+		const unsubscribeOriginal = h.controller.subscribe(notify);
+
+		h.controller.getSnapshot().loadFirst();
+		expect(notify).not.toHaveBeenCalled();
+
+		await complete(h, page());
+		expect(notify).toHaveBeenCalledTimes(1);
+		expect(notify).toHaveReturnedWith("ready");
+	});
+
 	it("contains async subscriber rejections through loading, ready and closed publication", async () => {
 		const h = harness();
 		const rejection = new Error("ACCOUNT_SUBSCRIBER_REJECTION");

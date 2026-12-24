@@ -40,8 +40,8 @@ export function observeStdioFixture(child: ChildProcessWithoutNullStreams): Stdi
 		stdoutEOF = false,
 		frames = 0,
 		stderr = "",
-		partial = "",
-		failure = "";
+		partial = "";
+	let failure: string | undefined;
 	let readyAt: number | undefined;
 	let exited = child.exitCode !== null || child.signalCode !== null;
 	const changed = () => {
@@ -76,6 +76,8 @@ export function observeStdioFixture(child: ChildProcessWithoutNullStreams): Stdi
 	};
 	child.on("error", recordFailure);
 	child.stdin.on("error", recordFailure);
+	child.stdout.on("error", recordFailure);
+	child.stderr.on("error", recordFailure);
 	child.once("close", () => {
 		closed = true;
 		stopped.resolve();
@@ -87,7 +89,7 @@ export function observeStdioFixture(child: ChildProcessWithoutNullStreams): Stdi
 	});
 	const unavailable = () =>
 		Boolean(
-			failure ||
+			failure !== undefined ||
 				closed ||
 				stdoutEOF ||
 				exited ||
@@ -99,7 +101,7 @@ export function observeStdioFixture(child: ChildProcessWithoutNullStreams): Stdi
 		`method=${method}; id=${String(id).slice(0, 128)}; elapsedMs=${Math.max(0, performance.now() - started)}; ready=${ready}; frames=${frames}; stdoutEOF=${stdoutEOF}; closed=${closed}; exit=${child.exitCode}; signal=${child.signalCode}; stderr=${stderrText()}`;
 	const error = (reason: string, method: string, id: unknown) =>
 		new Error(
-			`Fixture ${reason}; ${describe(method, id)}${failure ? `; childError=${failure}` : ""}`,
+			`Fixture ${reason}; ${describe(method, id)}${failure !== undefined ? `; childError=${failure}` : ""}`,
 		);
 	return {
 		stopped: stopped.promise,
@@ -144,7 +146,7 @@ export function observeStdioFixture(child: ChildProcessWithoutNullStreams): Stdi
 			try {
 				const childFailure = new Promise<never>((_, reject) => {
 					failed = () => {
-						if (failure) reject(error("child error", method, id));
+						if (failure !== undefined) reject(error("child error", method, id));
 					};
 					changes.add(failed);
 					failed();
@@ -159,7 +161,7 @@ export function observeStdioFixture(child: ChildProcessWithoutNullStreams): Stdi
 						);
 					}),
 				]);
-				if (failure) throw error("child error", method, id);
+				if (failure !== undefined) throw error("child error", method, id);
 				if (performance.now() >= monotonicDeadline) throw error("response timeout", method, id);
 				if (line.done) throw error("stdout EOF", method, id);
 				return line.value;
