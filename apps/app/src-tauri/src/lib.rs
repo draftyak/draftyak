@@ -17,12 +17,15 @@ pub mod hub_child;
 pub mod hub_host;
 #[cfg(any(feature = "desktop", test))]
 pub mod instance;
+pub mod link_registration;
 #[cfg(any(feature = "desktop", test))]
 pub mod master_key;
 #[cfg(any(feature = "desktop", test))]
 pub mod native_profile;
 #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
 pub mod onboarding;
+#[cfg(any(feature = "desktop", test))]
+pub mod pairing;
 pub mod power;
 #[cfg(any(feature = "desktop", test))]
 pub mod profile;

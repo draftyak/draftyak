@@ -155,6 +155,14 @@ impl PendingLink {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(link);
     }
 
+    /// Keeps a link that couldn't be shown for the next time somebody asks, unless a newer one came.
+    pub fn put_back(&self, link: PairingLink) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert(link);
+    }
+
     pub fn take(&self) -> Option<PairingLink> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
     }

@@ -83,10 +83,20 @@ pub(crate) fn resident<R: Runtime>(app: &AppHandle<R>) -> Option<Arc<Resident>> 
 /// Opens the main window beside the event loop, whose handlers must neither wait nor build a window.
 /// Answers whether that began.
 pub(crate) fn open_main<R: Runtime>(app: &AppHandle<R>) -> bool {
+    open_main_then(app, |_| ())
+}
+
+/// Like [`open_main`]. `then` runs after it on the same thread, so a window that it opens ends up
+/// in front.
+pub(crate) fn open_main_then<R: Runtime>(
+    app: &AppHandle<R>,
+    then: impl FnOnce(&AppHandle<R>) + Send + 'static,
+) -> bool {
     let app = app.clone();
-    let spawned = thread::Builder::new()
-        .name("window".into())
-        .spawn(move || open_main_now(&app));
+    let spawned = thread::Builder::new().name("window".into()).spawn(move || {
+        open_main_now(&app);
+        then(&app);
+    });
     if spawned.is_err() {
         log(WORK_UNAVAILABLE);
     }

@@ -40,6 +40,7 @@ required-features = ["native-engine-tests"]
 default = []
 native-engine-tests = ["desktop"]
 desktop = [
+  "dep:draftyak-desktop-pairing",
   "dep:draftyak-sidecar-platform",
   "dep:draftyak-transport",
   "draftyak-transport/native-store",
@@ -57,6 +58,7 @@ desktop = [
 desktop-tests = ["dep:draftyak-transport", "dep:tauri", "dep:tauri-build", "dep:tokio", "tauri/test"]
 
 [dependencies]
+draftyak-desktop-pairing = { path = "../../../crates/draftyak-desktop-pairing", optional = true }
 draftyak-native-profile-resource = { path = "../../../crates/draftyak-native-profile-resource" }
 draftyak-protocol = { path = "../../../crates/draftyak-protocol" }
 draftyak-sidecar-platform = { path = "../../../crates/draftyak-sidecar-platform", optional = true }
@@ -80,6 +82,7 @@ winreg = "=0.56.0"
 tauri-build = { version = "=2.7.3", optional = true, features = ["isolation"] }
 
 [dev-dependencies]
+draftyak-desktop-pairing = { path = "../../../crates/draftyak-desktop-pairing" }
 draftyak-transport = { path = "../../../crates/draftyak-transport", default-features = false, features = ["mock-store"] }
 rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "ring", "pem"] }
 tokio = { version = "=1.53.3", default-features = false, features = ["macros", "rt", "sync", "time"] }

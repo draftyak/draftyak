@@ -136,6 +136,7 @@ const COMMANDS: &[&str] = &[
     "hub_events_stop",
     "hub_request",
     "review_open",
+    "shell_open_pairing",
     "shell_open_setup",
     "shell_retry",
     "shell_select_mode",
@@ -719,6 +720,22 @@ fn a_review_that_cannot_be_read_says_why_in_the_window() {
     assert_eq!(review(&main, ITEM), Err(json!("REVIEW_NOT_PERMITTED")));
     let (_, form) = app.state::<Desk>().shown().unwrap();
     assert_eq!(form.title, "This message can't be shown");
+}
+
+#[test]
+fn the_main_window_asks_for_the_pairing_and_learns_only_the_shells_state() {
+    let app = app();
+    let main = shell::open_main(app.handle()).unwrap();
+    let open = || ask(&main, "shell_open_pairing", json!({}));
+    assert_eq!(open(), Err(json!("PAIR_UNAVAILABLE")));
+
+    let answers = Mutex::new(vec![Err("PAIR_HUB_MODE"), Ok(())]);
+    let open_it = move || answers.lock().unwrap().pop().unwrap();
+    app.manage(shell::PairingDoor::new(open_it, || true));
+    let mut waiting = untouched();
+    waiting["device"] = json!("unconfirmed");
+    assert_eq!(open(), Ok(waiting));
+    assert_eq!(open(), Err(json!("PAIR_HUB_MODE")));
 }
 
 #[test]

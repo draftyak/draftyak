@@ -182,6 +182,12 @@ fn the_newest_link_wins_and_is_taken_once() {
     for code in ["draftyak-pair:v1:Zmlyc3Q", CODE] {
         pending.put(PairingLink::from_code(code).expect("a valid code"));
     }
-    assert_eq!(pending.take().expect("the link").code(), CODE);
+    let link = pending.take().expect("the link");
+    assert_eq!(link.code(), CODE);
     assert!(pending.take().is_none());
+
+    pending.put_back(link);
+    let earlier = PairingLink::from_code("draftyak-pair:v1:Zmlyc3Q").expect("a valid code");
+    pending.put_back(earlier);
+    assert_eq!(pending.take().expect("the link").code(), CODE);
 }

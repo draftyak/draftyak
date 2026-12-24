@@ -17,10 +17,12 @@ use crate::{
     window_security::{self, IsolationOrigin, MAIN_LABEL, TRUSTED_SCHEME},
 };
 
+mod pairing;
 mod panels;
 mod review;
 mod setup;
 
+pub use pairing::PairingDoor;
 pub use panels::{open_panel, open_trusted};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -91,9 +93,14 @@ pub(crate) fn require_main<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), 
 }
 
 fn snapshot<R: Runtime>(app: &AppHandle<R>) -> Result<ShellSnapshot, &'static str> {
-    app.try_state::<Arc<HubHost>>()
-        .map(|host| ShellSnapshot::of(&host))
-        .ok_or("SHELL_UNAVAILABLE")
+    let host = app.try_state::<Arc<HubHost>>().ok_or("SHELL_UNAVAILABLE")?;
+    let mut snapshot = ShellSnapshot::of(&host);
+    let door = app.try_state::<PairingDoor>();
+    // The trust takes a device only once its hub has confirmed it.
+    if snapshot.device == Device::None && door.is_some_and(|door| door.is_waiting()) {
+        snapshot.device = Device::Unconfirmed;
+    }
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -153,6 +160,7 @@ pub fn configure<R: Runtime>(builder: Builder<R>, isolation: IsolationOrigin) ->
             hub_api::hub_events,
             hub_api::hub_events_stop,
             hub_api::hub_request,
+            pairing::shell_open_pairing,
             panels::panel_close,
             panels::panel_press,
             review::review_open,

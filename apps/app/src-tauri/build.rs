@@ -9,6 +9,7 @@ fn main() {
                 "panel_close",
                 "panel_press",
                 "review_open",
+                "shell_open_pairing",
                 "shell_open_setup",
                 "shell_retry",
                 "shell_select_mode",
