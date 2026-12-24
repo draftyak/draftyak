@@ -35,6 +35,7 @@ const expectedFolders = [
 	["tickets", "outbox/migrations"],
 	["accounts", "accounts/migrations"],
 	["pluginregistry", "plugins/registry/migrations"],
+	["pluginactivation", "plugins/activation/migrations"],
 	["outbox", "outbox/propose-migrations"],
 	["challenges", "identity/challenges-migrations"],
 	["verifier", "outbox/verifier-migrations"],
@@ -61,6 +62,7 @@ const requiredAssets = [
 	"accounts/migrations/0001_accounts.sql",
 	"plugins/registry/migrations/0001_registry.sql",
 	"plugins/registry/migrations/0002_candidates.sql",
+	"plugins/activation/migrations/0001_instances.sql",
 	"outbox/propose-migrations/0001_proposals.sql",
 	"identity/challenges-migrations/0001_challenges.sql",
 	"outbox/verifier-migrations/0001_approvals.sql",
@@ -99,7 +101,7 @@ function recorder(): { store: HubStore; calls: string[] } {
 	return { store, calls };
 }
 
-it("checks all twenty-three required assets and migrates all eighteen namespaces exactly once", async () => {
+it("checks all twenty-four required assets and migrates all nineteen namespaces exactly once", async () => {
 	const { store, calls } = recorder();
 	await migrateHubSchemas(store);
 	expect(Object.keys(HUB_NAMESPACES)).toEqual(namespaces);
@@ -122,7 +124,7 @@ it("checks all twenty-three required assets and migrates all eighteen namespaces
 	expect(access).toHaveBeenCalledWith(requiredRegistryAsset, constants.R_OK);
 	expect(access).toHaveBeenCalledWith(requiredBackupAsset, constants.R_OK);
 	expect(calls).toEqual(namespaces);
-	expect(new Set(calls).size).toBe(18);
+	expect(new Set(calls).size).toBe(19);
 });
 
 it("checks the same required assets before a store exists", () => {

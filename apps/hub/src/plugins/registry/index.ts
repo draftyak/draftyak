@@ -29,7 +29,11 @@ import {
 	type PluginInstaller,
 	type PluginInstallerOptions,
 } from "../installer/index.ts";
-import type { PluginCandidatePrior, PluginCandidateRecord } from "./candidates.ts";
+import type {
+	PluginCandidatePrior,
+	PluginCandidateRecord,
+	PluginCandidateSelection,
+} from "./candidates.ts";
 import {
 	decode,
 	encode,
@@ -41,7 +45,11 @@ import {
 	snapshot,
 } from "./values.ts";
 
-export type { PluginCandidatePrior, PluginCandidateRecord } from "./candidates.ts";
+export type {
+	PluginCandidatePrior,
+	PluginCandidateRecord,
+	PluginCandidateSelection,
+} from "./candidates.ts";
 export { PluginRegistryError, type PluginRegistryErrorCode } from "./values.ts";
 export const PLUGIN_REGISTRY_MIGRATIONS: string = fileURLToPath(
 	new URL(
@@ -92,6 +100,10 @@ export interface PluginRegistry {
 		registryId: string,
 		versionId: string,
 	): PluginCandidateRecord | undefined;
+	/** The candidate already reserved for this version from the current selection, if there is one. */
+	findCandidate(id: BundledPluginId, version: string): PluginCandidateRecord | undefined;
+	/** Selects a reserved candidate at the next generation. That alone never lets it run. */
+	selectCandidate(scope: WorkScope, candidate: PluginCandidateSelection): PluginRecord;
 	get(id: BundledPluginId): PluginRecord | undefined;
 	getInTransaction(scope: WorkScope, id: BundledPluginId): PluginRecord | undefined;
 	disable(scope: WorkScope, id: BundledPluginId, expectedGeneration: number): PluginRecord;
@@ -477,6 +489,58 @@ class Records {
 	): PluginCandidateRecord | undefined {
 		return this.#scope(scope, (sql, owner) => this.#candidate(sql, registryId, versionId, owner));
 	}
+	findCandidate(rawId: BundledPluginId, version: string): PluginCandidateRecord | undefined {
+		try {
+			const id = pluginId(rawId);
+			if (typeof version !== "string" || !this.#pins.has(pinKey(id, version))) refuse("input");
+			return storeRead.call(this.#options.store, (sql: SqlReader) => {
+				const owner = this.#owner(sql),
+					identity = sql.get<IdentityRow>(`${IDENTITY_ROW} WHERE plugin_id=?`, [id]),
+					target = sql.get<VersionRow>(`${VERSION_ROW} WHERE plugin_id=? AND version=?`, [
+						id,
+						version,
+					]);
+				return identity && target
+					? this.#candidate(sql, ulid(identity.id), ulid(target.id), owner)
+					: undefined;
+			}) as PluginCandidateRecord | undefined;
+		} catch (error) {
+			throw error instanceof PluginRegistryError ? error : new PluginRegistryError("data");
+		}
+	}
+	selectCandidate(scope: WorkScope, selection: PluginCandidateSelection): PluginRecord {
+		return this.#scope(scope, (sql, owner) => {
+			const { id, registryId, versionId, expectedGeneration } = selection,
+				candidate = this.#candidate(sql, registryId, versionId, owner);
+			if (candidate?.id !== id || candidate.expectedGeneration !== expectedGeneration)
+				refuse("conflict");
+			// The candidate holds only for the current selection, so this one is still at its generation.
+			const { pluginId: plugin, from, installed } = candidate,
+				generation = expectedGeneration + 1;
+			const { changes } =
+				from === null
+					? sql.run(
+							"INSERT INTO main.plugin_generations(id,plugin_id,version_id,owner_user_id,epoch,generation,state) VALUES(?,?,?,?,?,?,'staged')",
+							[registryId, plugin, versionId, owner.id, owner.epoch, generation],
+						)
+					: sql.run(
+							"UPDATE main.plugin_generations SET version_id=?,generation=?,state='staged' WHERE plugin_id=? AND generation=?",
+							[versionId, generation, plugin, expectedGeneration],
+						);
+			if (changes !== 1) refuse("conflict");
+			const selected = this.#record(sql, plugin, owner);
+			if (
+				selected?.id !== registryId ||
+				selected.versionId !== versionId ||
+				selected.generation !== generation ||
+				selected.state !== "staged" ||
+				encode(selected.installed) !== encode(installed)
+			)
+				refuse("data");
+			this.#notice(scope, sql, owner, selected, "plugin.selected");
+			return selected;
+		});
+	}
 	#notice(
 		scope: WorkScope,
 		sql: SqlTransaction,
@@ -811,6 +875,8 @@ async function createPluginRegistry(
 			reserveBundledCandidate: records.reserveBundledCandidate.bind(records),
 			getCandidate: records.getCandidate.bind(records),
 			getCandidateInTransaction: records.getCandidateInTransaction.bind(records),
+			findCandidate: records.findCandidate.bind(records),
+			selectCandidate: records.selectCandidate.bind(records),
 			get: records.get.bind(records),
 			getInTransaction: records.getInTransaction.bind(records),
 			disable: records.disable.bind(records),

@@ -15,6 +15,7 @@ const config: UserConfig = defineConfig({
 		{ from: "src/credentials/migrations/*.sql", to: "dist/credentials/migrations" },
 		{ from: "src/outbox/migrations/*.sql", to: "dist/outbox/migrations" },
 		{ from: "src/plugins/registry/migrations/*.sql", to: "dist/plugins/registry/migrations" },
+		{ from: "src/plugins/activation/migrations/*.sql", to: "dist/plugins/activation/migrations" },
 		{ from: "src/accounts/migrations/*.sql", to: "dist/accounts/migrations" },
 		{ from: "src/identity/challenges-migrations/*.sql", to: "dist/identity/challenges-migrations" },
 		{ from: "src/outbox/verifier-migrations/*.sql", to: "dist/outbox/verifier-migrations" },

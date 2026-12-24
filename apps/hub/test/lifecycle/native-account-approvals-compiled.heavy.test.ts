@@ -44,6 +44,10 @@ const assets = [
 		"plugins/registry/migrations/0002_candidates.sql",
 		"plugins/registry/migrations/0002_candidates.sql",
 	],
+	[
+		"plugins/activation/migrations/0001_instances.sql",
+		"plugins/activation/migrations/0001_instances.sql",
+	],
 	["outbox/propose-migrations/0001_proposals.sql", "outbox/propose-migrations/0001_proposals.sql"],
 	[
 		"identity/challenges-migrations/0001_challenges.sql",
@@ -134,7 +138,7 @@ it.each(["cached", "closed-before-use"] as const)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 18,
+				schemas: 19,
 				cached: mode === "cached",
 				beforeBootstrap: true,
 				closedRefused: true,

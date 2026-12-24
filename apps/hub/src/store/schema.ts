@@ -26,6 +26,7 @@ const DELIVERED: ReadonlyMap<string, string> = new Map([
 	["tickets", delivered("outbox/migrations", "outbox/migrations")],
 	["accounts", delivered("accounts/migrations", "accounts/migrations")],
 	["pluginregistry", delivered("plugins/registry/migrations", "plugins/registry/migrations")],
+	["pluginactivation", delivered("plugins/activation/migrations", "plugins/activation/migrations")],
 	["outbox", delivered("outbox/propose-migrations", "outbox/propose-migrations")],
 	["challenges", delivered("identity/challenges-migrations", "identity/challenges-migrations")],
 	["verifier", delivered("outbox/verifier-migrations", "outbox/verifier-migrations")],

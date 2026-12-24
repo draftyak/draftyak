@@ -25,6 +25,7 @@ export { bundle, removeFixtures };
 export async function fixture(
 	bootstrapped = true,
 	bundles: readonly Bundle[] = [bundle()],
+	extraMigrations: Readonly<Record<string, string>> = {},
 ): Promise<{
 	native: Awaited<ReturnType<typeof nativeFixture>>;
 	files: ReturnType<typeof installerFixture>;
@@ -40,6 +41,7 @@ export async function fixture(
 		jobs: JOB_MIGRATIONS,
 		events: EVENT_MIGRATIONS,
 		pluginregistry: PLUGIN_REGISTRY_MIGRATIONS,
+		...extraMigrations,
 	};
 	const native = await nativeFixture(migrations),
 		files = installerFixture(),

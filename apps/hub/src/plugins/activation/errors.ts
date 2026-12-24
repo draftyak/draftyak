@@ -1,1 +1,5 @@
-export { PluginActivationError, refuseActivation } from "../../kernel/plugin-runtime-errors.ts";
+export {
+	PluginActivationError,
+	type PluginActivationErrorCode,
+	refuseActivation,
+} from "../../kernel/plugin-runtime-errors.ts";
