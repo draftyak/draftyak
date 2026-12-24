@@ -386,6 +386,21 @@ describe("saving a draft", () => {
 			),
 		).toEqual(shown(now));
 	});
+	it("keeps the flags of what an MCP client brought in until the owner takes it out", async () => {
+		const to = ["added@example.invalid"];
+		const { draft } = api.box.create(mail("DYTEST by a client", { to }), {
+			author: { kind: "agent", id: newId() },
+		});
+		const edited = saved(api.save(draft.id, 1, mail("DYTEST by the owner", { to })));
+		expect(codes(edited.revision.flags)).toEqual([
+			"NEW_RECIPIENT",
+			"AGENT_AUTHORED",
+			"RECIPIENT_ADDED_BY_AGENT",
+		]);
+		const without = saved(api.save(draft.id, 2, mail("DYTEST by the owner")));
+		expect(codes(without.revision.flags)).toEqual(["NEW_RECIPIENT", "AGENT_AUTHORED"]);
+		expect((await api.approve(api.propose(without).id)).state).toBe("APPROVED");
+	});
 	it("withdraws a pending proposal and leaves an approved one alone", async () => {
 		const { draft } = api.box.create(emailContent());
 		const content = mail("DYTEST to be sent");

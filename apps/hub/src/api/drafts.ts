@@ -186,7 +186,7 @@ export function createNativeDrafts(session: HubSession): NativeDrafts {
 		content: DraftContent,
 	): readonly Flag[] | undefined {
 		try {
-			return computeDraftFlags(tx, stores.replies, current, { content });
+			return computeDraftFlags(tx, stores.replies, current, { content }, stores.revisions);
 		} catch (error) {
 			if (error instanceof DraftFlagsError && error.code === "CONTENT_REFUSED") return undefined;
 			throw new AuthzError("UNAVAILABLE");

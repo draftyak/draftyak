@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
+import type { DraftRevision } from "@draftyak/protocol/entities/draft";
 import { flagsHash } from "@draftyak/protocol/flags";
 import { jcsSha256 } from "@draftyak/protocol/hash";
 import { canonicalize } from "@draftyak/protocol/jcs";
@@ -213,6 +214,46 @@ describe("native revision history in original transactions", () => {
 				f.store.write((tx) => f.revisions.historyInTransaction(tx, bound, afterRev, 1)),
 			).toThrow("Draft revision unavailable");
 		expect(() => f.revisions.history(bound, 1, 1)).toThrow("Draft revision unavailable");
+	});
+	it("shows a visitor every revision in order, and refuses when any of them isn't authentic", async () => {
+		const f = await fixture(),
+			input = f.make(),
+			bound = f.bind(input);
+		f.create(input);
+		for (let rev = 1; rev <= 40; rev++)
+			f.store.write((tx) => f.revisions.appendInTransaction(tx, { ...input, expectedRev: rev }));
+		const visited = () => {
+			const seen: DraftRevision[] = [];
+			f.store.write((tx) =>
+				f.revisions.visitInTransaction(tx, bound, (revision) => seen.push(revision)),
+			);
+			return seen;
+		};
+		const seen = visited();
+		expect(seen.slice(0, 32)).toEqual(f.revisions.history(bound));
+		expect(seen.map(({ rev }) => rev)).toEqual(Array.from({ length: 41 }, (_, at) => at + 1));
+		expect(Object.isFrozen(seen[0]?.content)).toBe(true);
+		const refused = "Draft revision unavailable";
+		expect(() =>
+			f.store.write((tx) =>
+				f.revisions.visitInTransaction(tx, { ...bound, draftId: newId() }, () => {}),
+			),
+		).toThrow(refused);
+		expect(() =>
+			f.store.write((tx) =>
+				f.revisions.visitInTransaction(tx, bound, () => {
+					throw new Error("DYTEST visitor");
+				}),
+			),
+		).toThrow(refused);
+		corruptRevisionStorage(f, (database) => {
+			expect(
+				database
+					.prepare("UPDATE native_draft_revisions SET mac=? WHERE draft_id=? AND rev=20")
+					.run("0".repeat(64), input.draftId).changes,
+			).toBe(1);
+		});
+		expect(visited).toThrow(refused);
 	});
 });
 describe("encrypted immutable native revision storage", () => {

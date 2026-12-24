@@ -13,12 +13,18 @@ import { classifyEmailReplyRedirectFlags } from "@draftyak/content/mail-flags";
 import { classifySlackMassMentionTokenFlags } from "@draftyak/content/mass-mention-flags";
 import { classifyEmailNewRecipientFlags } from "@draftyak/content/recipient-flags";
 import { classifySecretPatternFlags } from "@draftyak/content/secret-pattern-flags";
-import type { Draft, DraftContent, DraftRevision } from "@draftyak/protocol/entities/draft";
+import type {
+	Draft,
+	DraftAuthorKind,
+	DraftContent,
+	DraftRevision,
+} from "@draftyak/protocol/entities/draft";
 import { type Flag, type FlagCode, Flags } from "@draftyak/protocol/flags";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import type { SqlTransaction } from "../store/store.ts";
+import { agentFlags } from "./agent-flags.ts";
 import { NativeReplySourceStore } from "./reply-source.ts";
-import { immutableDraftData, type NativeRevision } from "./revisions.ts";
+import { immutableDraftData, type NativeDraftRevisions, type NativeRevision } from "./revisions.ts";
 
 export type DraftFlagsErrorCode = "CONTENT_REFUSED" | "UNAVAILABLE";
 
@@ -37,17 +43,15 @@ export interface DraftFlagChange {
 	readonly content: DraftContent;
 	/** What the drafting model reported about the thread, for a revision that it wrote. */
 	readonly suspectedInstructions?: boolean;
+	/** Who writes the revision; the owner when left out. */
+	readonly author?: DraftAuthorKind;
 }
 
 // More candidates than this count as a match, so a search stays short.
 const SEARCH_TOKENS = 64;
 const SEARCH_ROWS = 32;
-// An agent's or a lookup's part in a draft isn't stored, so nothing can compute these flags again.
+// A lookup's part in a draft isn't stored, so nothing can compute these flags again.
 const UNSTORED: ReadonlySet<FlagCode> = new Set<FlagCode>([
-	"RECIPIENT_ADDED_BY_AGENT",
-	"AGENT_AUTHORED",
-	"AGENT_INSERTED_CONTACT",
-	"ATTACHMENT_ADDED_BY_AGENT",
 	"TOOL_DATA_IN_BODY",
 	"TOOL_CONTEXT_USED",
 	"TOOL_INSTRUCTIONS",
@@ -155,6 +159,8 @@ interface Classifiable {
 	readonly saved?: DraftRevision;
 	/** What the message that an e-mail answers says about it. */
 	readonly answered: (content: EmailContent) => readonly Flag[];
+	/** What an agent brought into the draft. */
+	readonly agent?: () => readonly Flag[];
 	readonly suspectedInstructions: boolean;
 }
 
@@ -209,7 +215,7 @@ function savedSourceFlags({ revision }: NativeRevision, content: EmailContent): 
 }
 
 function classify(tx: SqlTransaction, revision: Classifiable): readonly Flag[] {
-	const { draft, content, answered, suspectedInstructions } = revision;
+	const { draft, content, answered, agent, suspectedInstructions } = revision;
 	const flags: Flag[] = [
 		...taken(classifyBodyLinkAndInvisibleFlags(content), "CONTENT_REFUSED"),
 		...taken(classifySecretPatternFlags(content), "CONTENT_REFUSED"),
@@ -225,6 +231,7 @@ function classify(tx: SqlTransaction, revision: Classifiable): readonly Flag[] {
 			...answered(content),
 		);
 	} else flags.push(...taken(classifySlackMassMentionTokenFlags(content), "CONTENT_REFUSED"));
+	if (agent !== undefined) flags.push(...agent());
 	flags.push(...taken(classifyInstructionSignalFlags({ suspectedInstructions }), "UNAVAILABLE"));
 	return immutableDraftData(Flags.parse(flags));
 }
@@ -234,25 +241,27 @@ function compute(
 	replies: NativeReplySourceStore,
 	current: NativeRevision,
 	change: DraftFlagChange,
+	revisions: NativeDraftRevisions | undefined,
 ): readonly Flag[] {
 	const { draft, revision, channel, authors } = current;
-	const { content } = change;
+	const { content, author = "owner" } = change;
+	const kinds = new Set<DraftAuthorKind>([author, ...authors.map(({ kind }) => kind)]);
 	if (
 		content.channel !== channel ||
-		authors.some(({ kind }) => kind !== "owner" && kind !== "ai") ||
+		// No flag tells the owner what a plugin wrote.
+		kinds.has("plugin") ||
 		revision.flags.some(({ code }) => UNSTORED.has(code))
 	)
 		throw new DraftFlagsError("UNAVAILABLE");
+	const bound = {
+		draftId: draft.id,
+		accountId: draft.accountId,
+		conversationId: draft.conversationId,
+		channel,
+	};
 	// Only an e-mail that starts a conversation answers nothing. Chat has no stored reply source.
 	const answers = channel === "email" && draft.conversationId !== null;
-	const mail = answers
-		? mailInTransaction.call(replies, tx, {
-				draftId: draft.id,
-				accountId: draft.accountId,
-				conversationId: draft.conversationId,
-				channel,
-			})
-		: undefined;
+	const mail = answers ? mailInTransaction.call(replies, tx, bound) : undefined;
 	return classify(tx, {
 		draft,
 		content,
@@ -260,6 +269,11 @@ function compute(
 		answered: (email) => {
 			if (!answers) return [];
 			return mail === undefined ? savedSourceFlags(current, email) : sourceFlags(mail, email);
+		},
+		agent: () => {
+			if (!kinds.has("agent")) return [];
+			if (revisions === undefined) throw new DraftFlagsError("UNAVAILABLE");
+			return agentFlags(tx, revisions, bound, { author, content });
 		},
 		// What was once suspected about the thread stays with the draft, whoever edits it.
 		suspectedInstructions:
@@ -287,19 +301,21 @@ export function addsDraftFlags(saved: readonly Flag[], fresh: readonly Flag[]): 
  * The complete flags of a draft, from what the hub has stored. `current` is the authenticated
  * revision read in this same transaction. Without a change this is a send check: it gets the saved
  * list back, unless the mailbox has since given the text a flag that the owner hasn't seen. A flag
- * that can't be computed throws, except CROSS_THREAD_DATA for text that is new in the draft: a mail
- * of another conversation isn't searched before it is parsed, so a first save can miss the flag and
- * a later check adds it.
+ * that can't be computed throws, as does an agent's part in the draft without `revisions`, whose
+ * history says what the agent added. The exception is CROSS_THREAD_DATA for text that is new in the
+ * draft: a mail of another conversation isn't searched before it is parsed, so a first save can miss
+ * the flag and a later check adds it.
  */
 export function computeDraftFlags(
 	tx: SqlTransaction,
 	replies: NativeReplySourceStore,
 	current: NativeRevision,
 	change?: DraftFlagChange,
+	revisions?: NativeDraftRevisions,
 ): readonly Flag[] {
 	return classified(() => {
 		const { content, flags: saved } = current.revision;
-		const fresh = compute(tx, replies, current, change ?? { content });
+		const fresh = compute(tx, replies, current, change ?? { content }, revisions);
 		return change === undefined && !addsDraftFlags(saved, fresh) ? saved : fresh;
 	});
 }

@@ -118,7 +118,8 @@ export async function openDraftApi(mailTables = true): Promise<DraftApi> {
 		{},
 		{
 			facts: (_tx, binding: DraftBinding) => facts.get(binding.draftId),
-			flags: (tx, _binding, current: NativeRevision) => computeDraftFlags(tx, box.replies, current),
+			flags: (tx, _binding, current: NativeRevision) =>
+				computeDraftFlags(tx, box.replies, current, undefined, box.revisions),
 		},
 	);
 	const verifier = new SendApprovalVerifier(store, audit, devices, native.authorizer, {
