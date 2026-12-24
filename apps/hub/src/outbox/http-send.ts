@@ -22,10 +22,12 @@ import {
 	type NativeGmailSendReceiptData,
 } from "./gmail-receipt.ts";
 import { decodeGmailSendCandidate, decodeGmailSendReceipt } from "./gmail-send-data.ts";
+import { AMBIGUOUS_SLACK_SEND } from "./slack-send-data.ts";
 import type { SendAttempt } from "./ticket-storage.ts";
 import {
 	type NativeDispatchRequest,
 	type NativeGmailSendCompletion,
+	type NativeSlackSendCompletion,
 	type SendDispatch,
 	type SendRedemption,
 	SendTicketLedger,
@@ -73,6 +75,7 @@ interface PendingState {
 	readonly finish: () => SendAttempt | undefined;
 	readonly live: () => boolean;
 	readonly completeGmail?: () => Promise<NativeGmailSendCompletion>;
+	readonly completeSlack?: () => NativeSlackSendCompletion;
 }
 const observations = new WeakMap<
 	NativeSendObservation,
@@ -130,6 +133,23 @@ export function completeNativeGmailSendClassification(
 		return Promise.reject(refused());
 	}
 }
+/**
+ * End the original operation as Slack's own answer proves it. Slack returns the channel and
+ * timestamp at once, so no readback follows. A proven no-effect is reported and never sent again here.
+ */
+export function completeNativeSlackSendClassification(
+	handle: PendingNativeSendClassification,
+): NativeSlackSendCompletion {
+	const pending = classifications.get(handle);
+	classifications.delete(handle);
+	try {
+		if (!pending?.live() || !pending.completeSlack) throw refused();
+		return pending.completeSlack();
+	} catch {
+		pending?.finish();
+		throw refused();
+	}
+}
 export interface NativeHttpSendTransport {
 	/** Whether send() would take a request now. Otherwise it refuses before the attempt begins. */
 	hasRoom(): boolean;
@@ -162,7 +182,8 @@ const beginDispatch = SendTicketLedger.prototype.beginDispatch,
 	prepareWrite = SendTicketLedger.prototype.prepareDispatchWrite,
 	assertWriteCurrent = SendTicketLedger.prototype.assertDispatchWriteCurrent,
 	recordOutcome = SendTicketLedger.prototype.recordOutcome,
-	completeGmailSend = SendTicketLedger.prototype.completeGmailSend;
+	completeGmailSend = SendTicketLedger.prototype.completeGmailSend,
+	completeSlackSend = SendTicketLedger.prototype.completeSlackSend;
 const apply = Reflect.apply;
 const signalPrototype = Object.getPrototypeOf(new AbortController().signal),
 	aborted = Object.getOwnPropertyDescriptor(signalPrototype, "aborted")?.get;
@@ -648,6 +669,25 @@ export function createNativeHttpSendTransport(options: {
 					cleanup();
 				}
 			};
+			const completeSlack = (): NativeSlackSendCompletion => {
+				if (!pending || settled || !dispatch || !response) throw refused();
+				if (classificationExpired()) {
+					const attempt = finishPending();
+					if (!attempt) throw refused();
+					return Object.freeze({ attempt, result: AMBIGUOUS_SLACK_SEND });
+				}
+				pending = false;
+				settled = true;
+				try {
+					return apply(completeSlackSend, ledger, [dispatch, response]);
+				} catch {
+					finalizationFailed = true;
+					throw refused();
+				} finally {
+					if (observation) observations.delete(observation);
+					cleanup();
+				}
+			};
 			const state: PendingState = {
 				response,
 				finish: finishPending,
@@ -659,6 +699,7 @@ export function createNativeHttpSendTransport(options: {
 							},
 						}
 					: {}),
+				...(rendered.credential.binding.kind === "slack-token" ? { completeSlack } : {}),
 			};
 			observation = Object.freeze(Object.create(null)) as NativeSendObservation;
 			observations.set(observation, { pending: state });

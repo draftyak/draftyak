@@ -14,8 +14,12 @@ import { type CredentialBinding, CredentialVault } from "../../src/credentials/v
 import { systemClock, type TimerClock } from "../../src/kernel/clock.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
-import type { NativeHttpSendTransport } from "../../src/outbox/http-send.ts";
+import type {
+	NativeHttpSendTransport,
+	PendingNativeSendClassification,
+} from "../../src/outbox/http-send.ts";
 import { renderGmailRequest } from "../../src/outbox/renderers/gmail-rfc5322.ts";
+import { renderSlackRequest } from "../../src/outbox/renderers/slack-postmessage.ts";
 import { type SendTicketInsert, SendTicketStorage } from "../../src/outbox/ticket-storage.ts";
 import { SendTicketLedger } from "../../src/outbox/tickets.ts";
 import {
@@ -1230,4 +1234,225 @@ describe("owned native HTTP transport drain", () => {
 			expect(dials).toBe(0);
 		},
 	);
+});
+
+describe("native Slack send completion", () => {
+	const channel = "C0CHAN001",
+		ts = "1760000001.000100",
+		canary = "DYTEST-private-answer",
+		posted = { ok: true, channel, ts, message: { text: canary } };
+	type Answer = (res: ServerResponse) => void;
+	const json =
+		(body: unknown, status = 200, headers: Record<string, string> = {}): Answer =>
+		(res) =>
+			res.writeHead(status, headers).end(JSON.stringify(body));
+	async function sent(answer: Answer, options: { clock?: TimerClock } = {}) {
+		const f = await fixture(),
+			approved = renderSlackRequest({
+				channelId: channel,
+				broadcast: false,
+				text: "DYTEST approved message",
+				footer: "",
+				authors: ["owner"],
+			}),
+			issued = f.issue({
+				body: Buffer.from(approved.body),
+				approvedBodySha256: approved.bodySha256,
+			}),
+			upstream = await f.server((_req, res) => answer(res)),
+			transport = f.transport(options),
+			observed = consumeNativeSendObservation(
+				await withNetworkTestHooks(upstream.hooks, () =>
+					transport.send(issued.redemption, new AbortController().signal),
+				),
+			);
+		return { ...f, outboxId: issued.input.outboxId, upstream, transport, observed };
+	}
+	async function answered(answer: Answer, options: { clock?: TimerClock } = {}) {
+		const f = await sent(answer, options);
+		if (f.observed.kind !== "response") throw new Error("missing response");
+		return { ...f, pending: f.observed.pending };
+	}
+	const complete = (pending: PendingNativeSendClassification) =>
+		http.completeNativeSlackSendClassification(pending);
+	const auditLog = (store: HubStore): string =>
+		JSON.stringify(store.read((db) => db.all("SELECT * FROM main.audit_events")));
+
+	it("ends as SENT with the posted channel and timestamp, and reads them back later", async () => {
+		const f = await answered(json(posted)),
+			completed = complete(f.pending);
+		expect(completed).toStrictEqual({
+			attempt: f.ledger.getAttempt(f.outboxId),
+			result: { state: "SENT", channelId: channel, ts },
+		});
+		expect(completed.attempt.state).toBe("SENT");
+		for (const value of [completed, completed.attempt, completed.result])
+			expect(Object.isFrozen(value)).toBe(true);
+		expect(f.ledger.getSlackSend(f.outboxId)).toStrictEqual({
+			attempt: completed.attempt,
+			receipt: { channelId: channel, ts },
+		});
+		expect(JSON.stringify(completed) + auditLog(f.store)).not.toContain(canary);
+		expect(() => complete(f.pending)).toThrow("Send request unavailable");
+		expect(f.ledger.getAttempt(f.outboxId)).toEqual(completed.attempt);
+		expect(f.upstream.requests()).toBe(1);
+	});
+	const refusal = (error: string) => ({ ok: false, error, detail: canary });
+	const rateLimited = (seconds: number) => ({
+		state: "RETRY_WAIT",
+		notBefore: 1_800_000_000_000 + seconds * 1000,
+		reason: "rate_limited",
+	});
+	const ambiguous = { state: "UNKNOWN", reason: "ambiguous" };
+	it.each<[string, Answer, "FAILED" | "UNKNOWN", object]>([
+		[
+			"a listed refusal",
+			json(refusal("not_in_channel")),
+			"FAILED",
+			{ state: "FAILED", reason: "rejected" },
+		],
+		[
+			"a listed refusal with status 403",
+			json(refusal("ekm_access_denied"), 403),
+			"FAILED",
+			{ state: "FAILED", reason: "rejected" },
+		],
+		[
+			"HTTP 429 with a wait",
+			json(refusal("other"), 429, { "retry-after": "30" }),
+			"FAILED",
+			rateLimited(30),
+		],
+		["Slack's own rate limit", json(refusal("ratelimited")), "FAILED", rateLimited(60)],
+		[
+			"a wait to the last moment of the approved window",
+			json(refusal("ratelimited"), 429, { "retry-after": "120" }),
+			"FAILED",
+			rateLimited(120),
+		],
+		[
+			"a wait past the approved window",
+			json(refusal("ratelimited"), 429, { "retry-after": "121" }),
+			"FAILED",
+			{ state: "NEEDS_REAPPROVAL", reason: "missed" },
+		],
+		["a server error", json(posted, 500), "UNKNOWN", ambiguous],
+		["an overloaded server", json(refusal("ratelimited"), 503), "UNKNOWN", ambiguous],
+		["a request timeout", json(refusal("not_in_channel"), 408), "UNKNOWN", ambiguous],
+		["an unknown error", json(refusal(canary)), "UNKNOWN", ambiguous],
+		["another channel", json({ ...posted, channel: "C0OTHER01" }), "UNKNOWN", ambiguous],
+		["no timestamp", json({ ...posted, ts: undefined }), "UNKNOWN", ambiguous],
+		["success with status 400", json(posted, 400), "UNKNOWN", ambiguous],
+		["a broken body", (res) => res.end(`{"ok":true,"${canary}`), "UNKNOWN", ambiguous],
+		["an empty body", (res) => res.end(), "UNKNOWN", ambiguous],
+		[
+			"a body that says both",
+			(res) => res.end(`{"ok":false,"error":"not_in_channel","ok":true}`),
+			"UNKNOWN",
+			ambiguous,
+		],
+	])("judges %s without a receipt or another request", async (_, answer, state, result) => {
+		const f = await answered(answer),
+			completed = complete(f.pending);
+		expect(completed).toStrictEqual({ attempt: f.ledger.getAttempt(f.outboxId), result });
+		expect(completed.attempt.state).toBe(state);
+		expect(Object.isFrozen(completed.result)).toBe(true);
+		expect(f.ledger.getSlackSend(f.outboxId)).toStrictEqual({ attempt: completed.attempt });
+		expect(JSON.stringify(completed) + auditLog(f.store)).not.toContain(canary);
+		expect(f.upstream.requests()).toBe(1);
+	});
+	it("leaves nothing to judge when the connection is cut inside the answer", async () => {
+		const f = await sent((res) => {
+			const body = JSON.stringify(posted);
+			res.writeHead(200, { "content-length": body.length });
+			res.write(body.slice(0, -1), () => res.destroy());
+		});
+		expect(f.observed).toMatchObject({
+			kind: "transport",
+			written: "maybe",
+			attempt: { state: "UNKNOWN" },
+		});
+		expect(JSON.stringify(f.observed)).not.toContain(canary);
+		expect(f.ledger.getSlackSend(f.outboxId)?.receipt).toBeUndefined();
+	});
+	it("keeps Slack's answer after the ticket expired and the credential was revoked", async () => {
+		const f = await answered(json(posted));
+		f.time.wall += 121_000;
+		f.time.mono += 121_000;
+		f.store.write((tx) => f.vault.invalidateInTransaction(tx, f.reference, f.owner, "revoke"));
+		expect(complete(f.pending).attempt.state).toBe("SENT");
+	});
+	it("ends as UNKNOWN once the classification deadline passed, even before its timer fires", async () => {
+		const time = { wall: Date.now(), mono: 10_000 },
+			clock: TimerClock = {
+				wallMs: () => time.wall,
+				monotonicMs: () => time.mono,
+				after: (_ms, signal) =>
+					new Promise<void>((_resolve, reject) =>
+						signal?.addEventListener("abort", () => reject(new Error("DYTEST stopped timer")), {
+							once: true,
+						}),
+					),
+			},
+			f = await answered(json(posted), { clock });
+		time.wall += 15_000;
+		time.mono += 15_000;
+		const completed = complete(f.pending);
+		expect(completed.attempt.state).toBe("UNKNOWN");
+		expect(completed.result).toEqual(ambiguous);
+		expect(f.ledger.getSlackSend(f.outboxId)).toStrictEqual({ attempt: completed.attempt });
+	});
+	it.each(["abandon", "close"] as const)("refuses to judge after %s", async (end) => {
+		const f = await answered(json(posted));
+		if (end === "abandon") abandonNativeSendClassification(f.pending);
+		else f.transport.close();
+		expect(() => complete(f.pending)).toThrow(http.NativeSendHttpError);
+		expect(f.ledger.getSlackSend(f.outboxId)).toMatchObject({ attempt: { state: "UNKNOWN" } });
+	});
+	it("refuses a made-up handle and ends a pending attempt of the other provider as UNKNOWN", async () => {
+		expect(() => complete({} as PendingNativeSendClassification)).toThrow(http.NativeSendHttpError);
+		const slack = await answered(json(posted));
+		await expect(http.completeNativeGmailSendClassification(slack.pending)).rejects.toThrow(
+			http.NativeSendHttpError,
+		);
+		expect(slack.ledger.getAttempt(slack.outboxId)?.state).toBe("UNKNOWN");
+		const gmail = await fixture("gmail-oauth"),
+			issued = gmail.issue(),
+			upstream = await gmail.server((_req, res) => json(posted)(res)),
+			observed = consumeNativeSendObservation(
+				await withNetworkTestHooks(upstream.hooks, () =>
+					gmail.transport().send(issued.redemption, new AbortController().signal),
+				),
+			);
+		if (observed.kind !== "response") throw new Error("missing response");
+		expect(() => complete(observed.pending)).toThrow(http.NativeSendHttpError);
+		expect(gmail.ledger.getAttempt(issued.input.outboxId)?.state).toBe("UNKNOWN");
+		expect(upstream.requests()).toBe(1);
+	});
+	it("keeps the attempt open for recovery when its outcome can't be stored", async () => {
+		const f = await answered(json(posted));
+		f.store.write((tx) =>
+			tx.run("UPDATE main.native_send_attempts SET mac=? WHERE outbox_id=?", [
+				"0".repeat(64),
+				f.outboxId,
+			]),
+		);
+		expectedDrainFailures.add(f.transport);
+		let failure: unknown;
+		try {
+			complete(f.pending);
+		} catch (error) {
+			failure = error;
+		}
+		expect(failure).toStrictEqual(new http.NativeSendHttpError());
+		await expect(f.transport.drain()).rejects.toThrow("Send request unavailable");
+		expect(
+			f.store.read((db) => ({
+				attempt: db.get("SELECT state FROM main.native_send_attempts WHERE outbox_id=?", [
+					f.outboxId,
+				]),
+				receipts: db.get("SELECT count(*) AS n FROM main.native_slack_send_receipts"),
+			})),
+		).toEqual({ attempt: { state: "SENDING" }, receipts: { n: 0 } });
+	});
 });
