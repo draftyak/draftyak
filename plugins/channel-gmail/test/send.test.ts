@@ -212,6 +212,8 @@ describe("Gmail exact send transport", () => {
 		["another user", url.replace("/users/me/", "/users/DYTEST-other/")],
 		["another upload type", url.replace("multipart", "resumable")],
 		["an extra parameter", `${url}&alt=json`],
+		["a method override", `${url}&%24httpMethod=DELETE`],
+		["a media request", `${url}&alt=media`],
 		["another host", url.replace("gmail.googleapis.com", "mail.draftyak.example")],
 	])("refuses %s URL before spending the ticket", async (_label, other) => {
 		const f = fixture();
