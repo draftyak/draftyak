@@ -6,7 +6,8 @@ import path from "node:path";
 const namespaces = [
 	"audit", "core", "devices", "jobs", "events", "revisions", "credentials", "tickets",
 	"accounts", "pluginregistry", "outbox", "challenges", "verifier", "admin", "adminchallenges", "pendingadmin", "backup",
-	"backupops", "backupchallenges", "ownersettings",
+	"backupops", "backupchallenges", "ownersettings", "replysources",
+	"content", "rawcontent", "chatcontent",
 ].sort();
 const approvalTables = [
 	"outbox", "approval_challenges", "pair_confirm_operations", "approvals",

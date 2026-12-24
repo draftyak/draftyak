@@ -96,9 +96,14 @@ const compiledSessionModes = [
 	"missing-backupops",
 	"missing-backupchallenges",
 	"missing-ownersettings",
+	"missing-replysources",
+	"missing-content",
+	"invalid-content",
+	"missing-rawcontent",
+	"missing-chatcontent",
 ] as const;
 it.each(compiledSessionModes)(
-	"opens and reopens a compiled session using all twenty staged schemas (%s)",
+	"opens and reopens a compiled session using all twenty-four staged schemas (%s)",
 	(mode) => {
 		const hub = path.resolve(import.meta.dirname, "../.."),
 			workspace = path.resolve(hub, "../..");
@@ -156,6 +161,10 @@ it.each(compiledSessionModes)(
 					"credentials/migrations/0002_sealed_credentials.sql",
 					"credentials/migrations/0002_sealed_credentials.sql",
 				],
+				[
+					"credentials/migrations/0003_open_credential_kinds.sql",
+					"credentials/migrations/0003_open_credential_kinds.sql",
+				],
 				["outbox/migrations/0001_send_attempts.sql", "outbox/migrations/0001_send_attempts.sql"],
 				["outbox/migrations/0002_gmail_receipts.sql", "outbox/migrations/0002_gmail_receipts.sql"],
 				["accounts/migrations/0001_accounts.sql", "accounts/migrations/0001_accounts.sql"],
@@ -204,6 +213,22 @@ it.each(compiledSessionModes)(
 					"identity/backup-challenge-migrations/0001_backup_challenges.sql",
 				],
 				["api/migrations/0001_owner_settings.sql", "api/migrations/0001_owner_settings.sql"],
+				[
+					"drafts/reply-source-migrations/0001_reply_source.sql",
+					"drafts/reply-source-migrations/0001_reply_source.sql",
+				],
+				["sync/migrations/0001_content.sql", "sync/migrations/0001_content.sql"],
+				["sync/migrations/0002_parsed.sql", "sync/migrations/0002_parsed.sql"],
+				["sync/migrations/0003_sync.sql", "sync/migrations/0003_sync.sql"],
+				["sync/migrations/0004_sync_anchors.sql", "sync/migrations/0004_sync_anchors.sql"],
+				["sync/migrations/0005_parsed_search.sql", "sync/migrations/0005_parsed_search.sql"],
+				["sync/migrations/0006_metadata_receipt.sql", "sync/migrations/0006_metadata_receipt.sql"],
+				["sync/raw-migrations/0001_raw.sql", "sync/raw-migrations/0001_raw.sql"],
+				[
+					"sync/raw-migrations/0002_account_purge.sql",
+					"sync/raw-migrations/0002_account_purge.sql",
+				],
+				["sync/chat-migrations/0001_chat.sql", "chat-migrations/0001_chat.sql"],
 				["api/migrations/0002_scheduling_notice.sql", "api/migrations/0002_scheduling_notice.sql"],
 			] as const) {
 				const built = path.join(hub, "dist", relative);
@@ -239,9 +264,9 @@ it.each(compiledSessionModes)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 20,
-				businessTables: 38,
-				bookkeepingTables: 40,
+				schemas: 24,
+				businessTables: 59,
+				bookkeepingTables: 48,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,
 				refused: mode === "positive" ? null : "STORE_UNAVAILABLE",

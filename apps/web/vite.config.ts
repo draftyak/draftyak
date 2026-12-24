@@ -1,32 +1,19 @@
 import { fileURLToPath } from "node:url";
 import type { UserConfig } from "vite";
+import { verifyAppBuild } from "./build/verify-app-build.ts";
 import { reactPlugins } from "./config/react-plugins.mjs";
-import { verifyBrowserBundle } from "./scripts/verify-build.ts";
 
 const config: UserConfig = {
+	root: fileURLToPath(new URL(".", import.meta.url)),
+	base: "./",
 	envDir: false,
-	plugins: [
-		...reactPlugins(),
-		{
-			name: "verify-browser-bundle",
-			generateBundle(_options, bundle) {
-				for (const output of Object.values(bundle)) {
-					if (output.type === "chunk") {
-						verifyBrowserBundle(output.code, output.imports, output.dynamicImports);
-					}
-				}
-			},
-		},
-	],
+	publicDir: false,
+	plugins: [...reactPlugins(), verifyAppBuild()],
 	build: {
-		lib: {
-			entry: fileURLToPath(new URL("./src/index.ts", import.meta.url)),
-			formats: ["es"],
-			fileName: "flags",
-		},
-		rolldownOptions: {
-			external: [/^react(?:\/.*)?$/],
-		},
+		outDir: "dist",
+		emptyOutDir: true,
+		// The polyfill fetches chunks itself, which the page's policy forbids.
+		modulePreload: { polyfill: false },
 	},
 };
 

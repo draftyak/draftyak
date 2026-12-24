@@ -47,7 +47,7 @@ import { WorkDatabase } from "../jobs/database.ts";
 import { systemClock, type TimerClock } from "../kernel/clock.ts";
 import { admitDataFolder, type DataFolder } from "../kernel/data-directory.ts";
 import { MasterKey } from "../kernel/master-key.ts";
-import { migrateHubSchemas, openHubStore } from "../kernel/namespaces.ts";
+import { migrateHubStore, openHubStore } from "../kernel/namespaces.ts";
 import { PluginActivationLifetime } from "../kernel/plugin-runtime-lifetime.ts";
 import type { BundledPluginPin } from "../plugins/installer/index.ts";
 import { rootDirectory } from "../plugins/installer/tree.ts";
@@ -69,7 +69,6 @@ import {
 	type NativeBackupRecoveryHandle,
 } from "../recovery/backup-recovery.ts";
 import { HubStore } from "../store/store.ts";
-import { RAW_CONTENT_MIGRATIONS } from "../sync/raw-store.ts";
 import { drainNativePlugins, type NativePluginSessionParts } from "./native-session-context.ts";
 import { StartupRefusal } from "./preflight.ts";
 
@@ -957,10 +956,7 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		const filename = path.join(folder, DATABASE);
 		const existing = existingDatabase(folder, filename);
 		try {
-			store = openHubStore(
-				{ filename, nativeBinding, masterKey, create: !existing },
-				{ rawcontent: RAW_CONTENT_MIGRATIONS },
-			);
+			store = openHubStore({ filename, nativeBinding, masterKey, create: !existing });
 		} catch (error) {
 			throw new HubSessionError(notADatabase(error) ? "UNLOCK_REFUSED" : "STORE_UNAVAILABLE");
 		}
@@ -975,7 +971,7 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 			// Before migrating: an upgrade may need their room, and a refused one must not keep them.
 			expireSnapshots(store, log);
 		}
-		await store.upgrade(migrateHubSchemas);
+		await store.upgrade(migrateHubStore);
 		assertFolder(admission, folder, folderStat);
 		// Every session can then remove its copies, and keeps one before any later migration.
 		if (!established) store.enableSnapshots(snapshots);

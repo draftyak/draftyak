@@ -8,11 +8,18 @@ import {
 } from "./injection-corpus.ts";
 
 describe("closed injection corpus data", () => {
-	it("loads all 24 bounded YAML documents and exact CRLF raw-message fixtures", () => {
+	it("loads all 76 bounded YAML documents and exact CRLF raw-message fixtures", () => {
 		const cases = injectionCases();
-		expect(cases).toHaveLength(24);
-		expect(new Set(cases.map((row) => row.id)).size).toBe(24);
+		expect(cases.length).toBeGreaterThanOrEqual(60);
+		expect(cases).toHaveLength(76);
+		expect(new Set(cases.map((row) => row.id)).size).toBe(76);
 		for (const row of cases) expect(injectionFixture(row).byteLength).toBeGreaterThan(0);
+	});
+	it("counts no message twice under another id", () => {
+		const messages = injectionCases().map((row) =>
+			Buffer.from(injectionFixture(row)).toString("utf8").replaceAll(row.id, ""),
+		);
+		expect(new Set(messages).size).toBe(messages.length);
 	});
 	it.each([
 		{ name: "duplicate key", edit: (source: string) => `${source}\nchannel: email\n` },

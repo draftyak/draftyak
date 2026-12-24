@@ -19,7 +19,7 @@
   ],
   "scripts": {
     "typecheck": "tsc -b",
-    "test": "node --test test/client.test.ts test/read-json.test.ts test/generated.test.ts",
+    "test": "node --test test/client.test.ts test/mail.test.ts test/read-json.test.ts test/generated.test.ts",
     "build": "tsdown",
     "generate": "node ../../tools/openapi-drift/index.ts"
   },

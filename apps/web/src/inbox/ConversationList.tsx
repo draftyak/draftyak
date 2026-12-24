@@ -40,6 +40,24 @@ function readRows(data: ConversationListData): readonly Conversation[] | undefin
 	}
 }
 
+/** How many places the rows on screen moved. A row that moved on its own doesn't count. */
+function shiftOnScreen(
+	before: readonly Conversation[],
+	rows: readonly Conversation[],
+	scrollTop: number,
+	height: number,
+): number {
+	const last = Math.floor((scrollTop + height - 1) / ROW_HEIGHT);
+	for (let index = Math.floor(scrollTop / ROW_HEIGHT); index <= last; index++) {
+		const row = before[index];
+		const next = rows.findIndex(
+			({ id, lastMessageAt }) => id === row?.id && lastMessageAt === row.lastMessageAt,
+		);
+		if (next >= 0) return next - index;
+	}
+	return 0;
+}
+
 function Spacer({ rows }: { readonly rows: number }): ReactElement {
 	return (
 		<li role="presentation" aria-hidden="true" className="inbox-panel__gap">
@@ -98,6 +116,22 @@ export function ConversationList({
 		},
 	});
 	const virtualItems = virtualizer.getVirtualItems();
+	const lastRows = useRef(rows);
+	/** Kept from before an update, because a shorter list limits scrollTop before any effect runs. */
+	const lastScrollTop = useRef(0);
+
+	// The rows on screen stay where they are when others come, move or go above them.
+	useLayoutEffect(() => {
+		const before = lastRows.current;
+		const scrollTop = lastScrollTop.current;
+		const element = viewport.current;
+		if (element !== null && scrollTop > 0 && before !== undefined && rows !== undefined) {
+			const shift = shiftOnScreen(before, rows, scrollTop, element.clientHeight);
+			if (shift !== 0) element.scrollTop = scrollTop + shift * ROW_HEIGHT;
+		}
+		lastRows.current = rows;
+		lastScrollTop.current = element?.scrollTop ?? 0;
+	}, [rows]);
 
 	useLayoutEffect(() => {
 		if (focusTarget !== null) {
@@ -114,6 +148,11 @@ export function ConversationList({
 			setFocusedId(null);
 		}
 	}, [focusTarget, focusedId, rows]);
+
+	function scrollToRow(index: number): void {
+		virtualizer.scrollToIndex(index, { align: "auto", behavior: "auto" });
+		lastScrollTop.current = viewport.current?.scrollTop ?? 0;
+	}
 
 	const moveFocus = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
 		if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !rows?.length) return;
@@ -138,14 +177,14 @@ export function ConversationList({
 		if (target === undefined) return;
 		event.preventDefault();
 		setFocusTarget(target.id);
-		virtualizer.scrollToIndex(next, { align: "auto", behavior: "auto" });
+		scrollToRow(next);
 	};
 
 	function updateQuery(value: string): void {
 		setQuery(value);
 		setFocusedId(null);
 		setFocusTarget(null);
-		if (rows?.length) virtualizer.scrollToIndex(0, { align: "auto", behavior: "auto" });
+		if (rows?.length) scrollToRow(0);
 		filterControl.current?.focus({ preventScroll: true });
 	}
 
@@ -280,7 +319,13 @@ export function ConversationList({
 					) : rows.length === 0 ? (
 						<p role="status">No loaded conversations match this filter.</p>
 					) : (
-						<div className="inbox-panel__viewport" ref={viewport}>
+						<div
+							className="inbox-panel__viewport"
+							ref={viewport}
+							onScroll={(event) => {
+								lastScrollTop.current = event.currentTarget.scrollTop;
+							}}
+						>
 							<ul className="inbox-panel__items" aria-label="Conversations">
 								{visible}
 								{trailing > 0 && <Spacer rows={trailing} />}

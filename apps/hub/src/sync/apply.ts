@@ -397,7 +397,7 @@ function purgeRawAccount(
  * Native metadata persistence, not a channel-admission or content-verification issuer.
  * The native caller must already have admitted the source before invoking it. Expected
  * fields are stale-work fences, never grants. No wire handler or parsed/outbound view is
- * installed here. Register CONTENT_MIGRATIONS explicitly in the owning composition.
+ * installed here. Every hub creates the CONTENT_MIGRATIONS tables when it opens.
  */
 export class NativeMetadataStore {
 	readonly #database: WorkDatabase;

@@ -1,6 +1,6 @@
 import { Account } from "@draftyak/protocol/entities/account";
 import { OutboxItem } from "@draftyak/protocol/entities/outbox";
-import { type ReactElement, useId } from "react";
+import { type ReactElement, type ReactNode, useId } from "react";
 import { ScheduledView, type ScheduledViewProps } from "../scheduling/ScheduledView.tsx";
 import { ApprovalQueue, type ApprovalQueueProps } from "./ApprovalQueue.tsx";
 import "./review-workspace.css";
@@ -18,6 +18,12 @@ export interface ReviewWorkspaceProps {
 	readonly account: Account | null;
 	readonly queue: ReviewQueueState;
 	readonly scheduled: ScheduledViewProps & { readonly accountId: string };
+	/** Replaces the scheduled part and its data. */
+	readonly renderScheduled?: (account: Account) => ReactNode;
+	/** Shown between the account and the panels. */
+	readonly notice?: ReactNode;
+	/** Further panels of the selected account. */
+	readonly children?: ReactNode;
 }
 
 function readAccount(input: Account): Account | undefined {
@@ -55,20 +61,28 @@ function validQueue(queue: ReviewQueueState, accountId: string): boolean {
 	}
 }
 
+function validScheduling(scheduling: ScheduledViewProps["scheduling"]): boolean {
+	if (scheduling === null) return true;
+	const { mode, scheduler, syncPaused } = scheduling;
+	return (
+		(mode === "sidecar" || mode === "service") &&
+		(scheduler === "running" || scheduler === "unavailable") &&
+		typeof syncPaused === "boolean"
+	);
+}
+
 function validScheduled(scheduled: ReviewWorkspaceProps["scheduled"], accountId: string): boolean {
 	try {
-		const { mode, scheduler, syncPaused } = scheduled.scheduling;
 		return (
 			scheduled.accountId === accountId &&
 			typeof scheduled.ownerZone === "string" &&
-			(mode === "sidecar" || mode === "service") &&
-			(scheduler === "running" || scheduler === "unavailable") &&
-			typeof syncPaused === "boolean" &&
+			validScheduling(scheduled.scheduling) &&
 			(scheduled.status === undefined ||
 				scheduled.status === "ready" ||
 				scheduled.status === "loading" ||
 				scheduled.status === "unavailable") &&
 			(scheduled.stale === undefined || typeof scheduled.stale === "boolean") &&
+			(scheduled.newestOnly === undefined || typeof scheduled.newestOnly === "boolean") &&
 			(scheduled.onInspect === undefined || typeof scheduled.onInspect === "function") &&
 			validItems(scheduled.items, accountId)
 		);
@@ -86,13 +100,7 @@ function QueuePanel({
 	readonly available: boolean;
 	readonly headingId: string;
 }): ReactElement {
-	if (available && queue.status === "ready")
-		return (
-			<ApprovalQueue
-				items={queue.items}
-				{...(queue.reviews === undefined ? {} : { reviews: queue.reviews })}
-			/>
-		);
+	if (available && queue.status === "ready") return <ApprovalQueue {...queue} />;
 	return (
 		<section aria-labelledby={headingId}>
 			<h2 id={headingId}>Pending approval queue</h2>
@@ -113,7 +121,14 @@ function QueuePanel({
 }
 
 /** Controlled display composition; account binding never supplies approval authority. */
-export function ReviewWorkspace({ account, queue, scheduled }: ReviewWorkspaceProps): ReactElement {
+export function ReviewWorkspace({
+	account,
+	queue,
+	scheduled,
+	renderScheduled,
+	notice,
+	children,
+}: ReviewWorkspaceProps): ReactElement {
 	const id = useId();
 	const headingId = `${id}-heading`;
 	const accountId = `${id}-account`;
@@ -138,6 +153,7 @@ export function ReviewWorkspace({ account, queue, scheduled }: ReviewWorkspacePr
 							Account ID: <code>{selected.id}</code>
 						</p>
 					</div>
+					{notice}
 					<div className="review-workspace-panels" aria-describedby={accountId}>
 						<div className="review-workspace-panel">
 							<QueuePanel
@@ -147,7 +163,9 @@ export function ReviewWorkspace({ account, queue, scheduled }: ReviewWorkspacePr
 							/>
 						</div>
 						<div className="review-workspace-panel">
-							{validScheduled(scheduled, selected.id) ? (
+							{renderScheduled !== undefined ? (
+								renderScheduled(selected)
+							) : validScheduled(scheduled, selected.id) ? (
 								<ScheduledView
 									{...scheduled}
 									accountId={selected.id}
@@ -160,6 +178,7 @@ export function ReviewWorkspace({ account, queue, scheduled }: ReviewWorkspacePr
 								</section>
 							)}
 						</div>
+						{children}
 					</div>
 				</>
 			)}

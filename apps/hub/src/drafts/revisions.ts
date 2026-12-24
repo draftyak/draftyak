@@ -412,7 +412,13 @@ export class NativeDraftRevisions {
 			| "outbox.superseded"
 			| "outbox.approved"
 			| "outbox.missed"
-			| "outbox.cancelled",
+			| "outbox.cancelled"
+			| "outbox.claimed"
+			| "outbox.sent"
+			| "outbox.failed"
+			| "outbox.refused"
+			| "outbox.unknown"
+			| "outbox.voided",
 		outboxId: string,
 	): DraftAuditReceipt {
 		if (
@@ -422,6 +428,12 @@ export class NativeDraftRevisions {
 				"outbox.approved",
 				"outbox.missed",
 				"outbox.cancelled",
+				"outbox.claimed",
+				"outbox.sent",
+				"outbox.failed",
+				"outbox.refused",
+				"outbox.unknown",
+				"outbox.voided",
 			].includes(action) ||
 			!Ulid.safeParse(outboxId).success
 		)

@@ -12,7 +12,7 @@ const migrations = [
 	["jobs", ["0001_jobs"]],
 	["events", ["0001_events"]],
 	["revisions", ["0001_native_revisions", "0002_immutable_revisions"]],
-	["credentials", ["0001_credentials", "0002_sealed_credentials"]],
+	["credentials", ["0001_credentials", "0002_sealed_credentials", "0003_open_credential_kinds"]],
 	["tickets", ["0001_send_attempts", "0002_gmail_receipts"]],
 	["accounts", ["0001_accounts"]],
 	["pluginregistry", ["0001_registry", "0002_candidates"]],
@@ -26,6 +26,10 @@ const migrations = [
 	["backupops", ["0001_backup_operations"]],
 	["backupchallenges", ["0001_backup_challenges"]],
 	["ownersettings", ["0001_owner_settings", "0002_scheduling_notice"]],
+	["replysources", ["0001_reply_source"]],
+	["content", ["0001_content", "0002_parsed", "0003_sync", "0004_sync_anchors", "0005_parsed_search", "0006_metadata_receipt"]],
+	["rawcontent", ["0001_raw", "0002_account_purge"]],
+	["chatcontent", ["0001_chat"]],
 ];
 const businessTables = [
 	"audit_meta", "audit_events", "hub_meta", "users", "approval_pins", "jobs", "jobs_meta",
@@ -35,7 +39,12 @@ const businessTables = [
 	"outbox", "approval_challenges", "pair_confirm_operations", "approvals",
 	"native_admin_operations", "native_admin_challenges", "pending_admin_operations", "native_backup_recovery",
 	"native_backup_operations", "native_backup_challenges",
-	"native_runtime_settings", "owner_settings", "scheduling_notices", "device_listener_binds", "device_listener_advertised",
+	"native_runtime_settings", "owner_settings", "native_reply_sources", "scheduling_notices", "device_listener_binds", "device_listener_advertised",
+	"content_checkpoints", "content_conversations", "content_messages", "content_pages", "content_parsed_messages",
+	"content_parsed_fts", "content_parsed_fts_config", "content_parsed_fts_data", "content_parsed_fts_docsize",
+	"content_parsed_fts_idx", "sync_scans", "sync_scan_pages", "sync_page_observations", "sync_scan_anchors",
+	"rawcontent_objects", "rawcontent_chunks",
+	"chatcontent_checkpoints", "chatcontent_channels", "chatcontent_threads", "chatcontent_messages",
 ].sort();
 let phase = "admission";
 
@@ -43,7 +52,7 @@ async function main() {
 	assert.equal(process.permission?.has("net"), false);
 	const [nativeBinding, mode, hub] = process.argv.slice(2);
 	assert.equal(typeof nativeBinding, "string");
-	assert.ok(["positive", "missing-audit", "missing-credentials", "missing-sealed-credentials", "invalid-credentials", "missing-revision-immutability", "missing-devices", "invalid-devices", "missing-gmail-receipts", "missing-accounts", "missing-pluginregistry", "missing-outbox", "missing-challenges", "missing-verifier", "missing-admin", "missing-adminchallenges", "missing-pendingadmin", "missing-backup", "missing-backupops", "missing-backupchallenges", "missing-ownersettings"].includes(mode));
+	assert.ok(["positive", "missing-audit", "missing-credentials", "missing-sealed-credentials", "invalid-credentials", "missing-revision-immutability", "missing-devices", "invalid-devices", "missing-gmail-receipts", "missing-accounts", "missing-pluginregistry", "missing-outbox", "missing-challenges", "missing-verifier", "missing-admin", "missing-adminchallenges", "missing-pendingadmin", "missing-backup", "missing-backupops", "missing-backupchallenges", "missing-ownersettings", "missing-replysources", "missing-content", "invalid-content", "missing-rawcontent", "missing-chatcontent"].includes(mode));
 	assert.equal(typeof hub, "string");
 	for (const denied of ["src/store/migrations/audit/0001_chain.sql", "dist/index.mjs"]) {
 		assert.throws(() => readFileSync(path.join(hub, denied)), { code: "ERR_ACCESS_DENIED" });
@@ -85,6 +94,11 @@ async function main() {
 				: mode === "missing-backupops" ? "identity/backup-migrations/0001_backup_operations.sql"
 				: mode === "missing-backupchallenges" ? "identity/backup-challenge-migrations/0001_backup_challenges.sql"
 				: mode === "missing-ownersettings" ? "api/migrations/0001_owner_settings.sql"
+				: mode === "missing-replysources" ? "drafts/reply-source-migrations/0001_reply_source.sql"
+				: mode === "missing-content" ? "sync/migrations/0005_parsed_search.sql"
+				: mode === "invalid-content" ? "sync/migrations/0006_metadata_receipt.sql"
+				: mode === "missing-rawcontent" ? "sync/raw-migrations/0002_account_purge.sql"
+				: mode === "missing-chatcontent" ? "chat-migrations/0001_chat.sql"
 				: mode.endsWith("devices") ? "devices-migrations/0001_devices.sql"
 					: "credentials/migrations/0001_credentials.sql");
 	const heldAsset = path.join(import.meta.dirname, "held-schema.sql");
@@ -285,7 +299,7 @@ async function main() {
 		assert.deepEqual(order.slice(beforeHealthy), [...migrations, ...migrations].map(([namespace]) => namespace));
 		assert.equal(modules, 0);
 		process.stdout.write(`${JSON.stringify({
-			ok: true, mode, schemas: 20, businessTables: businessTables.length, bookkeepingTables: 40, recoveryCapsule,
+			ok: true, mode, schemas: 24, businessTables: businessTables.length, bookkeepingTables: 48, recoveryCapsule,
 			beforeIdentity: true, refused, failedOpenClosed: mode !== "positive",
 			failedKeyErased: mode !== "positive", reopened: true, auditVerified: true, accountsRoundTrip: true, modules,
 		})}\n`);
