@@ -8,11 +8,11 @@ import {
 	writeFileSync,
 } from "node:fs";
 import fs from "node:fs/promises";
-import { syncBuiltinESMExports } from "node:module";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import Database from "better-sqlite3-multiple-ciphers";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { admitDataFolder } from "../../src/kernel/data-directory.ts";
+import { admitDataFolder, type DataFolder } from "../../src/kernel/data-directory.ts";
 import { installNativeBackup } from "../../src/recovery/backup-install.ts";
 import {
 	closeNativeBackupPreparation,
@@ -27,9 +27,12 @@ import {
 	NEW_PIN,
 	requiredAuthorityResetBinding,
 } from "./authority-reset-fixture.ts";
-import { laterBackup } from "./restore-files.ts";
+import { EARLIER, flipped, laterBackup, rehashed, rewrittenBackup } from "./restore-files.ts";
 
 const nativeBinding = requiredAuthorityResetBinding();
+const addon = createRequire(import.meta.url)(nativeBinding) as {
+	Database: { prototype: { readonly name: string; close(): unknown } };
+};
 const fixtures: AuthorityResetFixture[] = [];
 let fixture: AuthorityResetFixture;
 let names = 0;
@@ -134,6 +137,90 @@ describe("the reason of a refused backup file", () => {
 		expect(listing(folder)).toEqual(["run"]);
 		admitDataFolder(folder, { nativeBinding }).release();
 	});
+
+	const rewritten = (change: string) => (): string => {
+		const file = free("rewritten.dyk");
+		rewrittenBackup(fixture.artifactFile, fixture.recoveryCode, nativeBinding, file, change);
+		return file;
+	};
+	it.each<[string, NativeBackupRefusal, () => string]>([
+		["a changed first page", "backup", () => changed((bytes) => rehashed(flipped(bytes, 1_000)))],
+		["a changed last page", "backup", () => changed((bytes) => rehashed(flipped(bytes, -100)))],
+		["no database", "backup", () => changed((bytes) => rehashed(bytes.fill("text", 208)))],
+		["a table no version makes", "backup", rewritten("CREATE TABLE extra(x);")],
+		[
+			"a gap in its migrations",
+			"backup",
+			rewritten("DELETE FROM _migrations_revisions WHERE name='0001_native_revisions';"),
+		],
+		[
+			"migrations that no backup holds",
+			"backup",
+			rewritten(
+				'CREATE TABLE "_migrations_content" ("name" varchar(255) not null primary key, "timestamp" varchar(255) not null);',
+			),
+		],
+		...EARLIER.map(
+			([lacks, change]) =>
+				[`${lacks} less`, "earlier", rewritten(change)] as [
+					string,
+					NativeBackupRefusal,
+					() => string,
+				],
+		),
+	])("is right for a body with %s, and nothing stays staged", async (_, refusal, file) => {
+		const folder = emptyFolder();
+		await refused(prepare(folder, file()), refusal);
+		expect(listing(folder)).toEqual(["run"]);
+		await closeNativeBackupPreparation(await prepare(folder));
+	});
+
+	it("is other, and the copy stays, while the store can't close its connection to it", async () => {
+		// Such a restore blocks every later one in its process, so this one gets modules of its own.
+		vi.resetModules();
+		let held: DataFolder | undefined;
+		vi.doMock("../../src/kernel/data-directory.ts", async (importOriginal) => {
+			const original = await importOriginal<typeof import("../../src/kernel/data-directory.ts")>();
+			return {
+				...original,
+				admitDataFolder(...args: Parameters<typeof admitDataFolder>) {
+					held = original.admitDataFolder(...args);
+					return held;
+				},
+			};
+		});
+		const own = await import("../../src/recovery/backup-restore.ts");
+		vi.doUnmock("../../src/kernel/data-directory.ts");
+		const { close } = addon.Database.prototype;
+		let connection: object | undefined;
+		const closing = vi.spyOn(addon.Database.prototype, "close").mockImplementation(function (
+			this: typeof addon.Database.prototype,
+		) {
+			// The folder's lock is held through a connection as well.
+			if (path.basename(this.name) !== "image.db") return close.call(this);
+			connection = this;
+			throw new Error("DYTEST close");
+		});
+		const unlink = vi.spyOn(fs, "unlink");
+		const folder = emptyFolder();
+		const artifactFile = changed((bytes) => rehashed(flipped(bytes, 1_000)));
+		const { recoveryCode } = fixture;
+		try {
+			await refused(
+				own.prepareNativeBackup({ artifactFile, destination: folder, recoveryCode, nativeBinding }),
+				"other",
+			);
+			expect(unlink).not.toHaveBeenCalled();
+			expect(readdirSync(folder, { recursive: true, encoding: "utf8" })).toContainEqual(
+				expect.stringMatching(/image\.db$/),
+			);
+		} finally {
+			unlink.mockRestore();
+			closing.mockRestore();
+			if (connection) Reflect.apply(close, connection, []);
+			held?.release();
+		}
+	});
 });
 
 describe("the reason of a refused folder", () => {
@@ -175,6 +262,25 @@ async function withoutSpace(name: string, code: string, work: () => Promise<void
 	}
 }
 
+/** While `work` runs, the store's use of this pragma ends with this code. */
+async function withFailing(pragma: string, code: string, work: () => Promise<void>): Promise<void> {
+	const original = Database.prototype.pragma;
+	const spy = vi.spyOn(Database.prototype, "pragma").mockImplementation(function (
+		this: Database.Database,
+		...args
+	) {
+		if (String(args[0]).startsWith(pragma))
+			throw Object.assign(new Error("DYTEST store"), { code });
+		return Reflect.apply(original, this, args);
+	});
+	try {
+		await work();
+		expect(spy).toHaveBeenCalled();
+	} finally {
+		spy.mockRestore();
+	}
+}
+
 describe("the reason of a full disk", () => {
 	it.each(["ENOSPC", "EDQUOT"])("is space when the copy ends with %s", async (code) => {
 		const folder = emptyFolder();
@@ -185,23 +291,16 @@ describe("the reason of a full disk", () => {
 	it.each<[string, string, NativeBackupRefusal]>([
 		["the database is full", "SQLITE_FULL", "space"],
 		["the database fails otherwise", "SQLITE_IOERR", "other"],
-	])("is right when %s during the reset", async (_, code, refusal) => {
+	])("is right when %s as the copy is opened or reset", async (_, code, refusal) => {
 		const folder = emptyFolder();
+		await withFailing("journal_mode = WAL", code, () => refused(prepare(folder), refusal));
+		expect(listing(folder)).toEqual(["run"]);
 		const token = await prepare(folder);
-		const { pragma } = Database.prototype;
-		const spy = vi.spyOn(Database.prototype, "pragma").mockImplementation(function (
-			this: Database.Database,
-			...args
-		) {
-			if (String(args[0]).startsWith("wal_checkpoint"))
-				throw Object.assign(new Error("DYTEST store"), { code });
-			return Reflect.apply(pragma, this, args);
-		});
 		try {
-			await refused(resetNativeBackupAuthority(token, NEW_PIN), refusal);
-			expect(spy).toHaveBeenCalled();
+			await withFailing("wal_checkpoint", code, () =>
+				refused(resetNativeBackupAuthority(token, NEW_PIN), refusal),
+			);
 		} finally {
-			spy.mockRestore();
 			await closeNativeBackupPreparation(token);
 		}
 		expect(listing(folder)).toEqual(["run"]);

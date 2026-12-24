@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
 	linkSync,
 	mkdirSync,
@@ -8,17 +8,23 @@ import {
 	realpathSync,
 	rmSync,
 	symlinkSync,
+	truncateSync,
 	writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
 	closeNativeBackupPreparation,
 	installNativeBackup,
 	prepareNativeBackup,
 	resetNativeBackupAuthority,
 } from "../../src/index.ts";
+import {
+	BACKUP_ARTIFACT_HEADER_SIZE,
+	decodeBackupArtifactHeader,
+	encodeBackupArtifactHeader,
+} from "../../src/recovery/backup-artifact.ts";
 import { generateRecoveryCode, RECOVERY_FILE } from "../../src/recovery/recovery-code.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import {
@@ -33,7 +39,14 @@ import {
 	type RestoreArtifactFacts,
 	selectedRestoreArtifact,
 } from "../recovery/restore-artifact-fixture.ts";
-import { backupKey, laterBackup } from "../recovery/restore-files.ts";
+import {
+	backupKey,
+	EARLIER,
+	flipped,
+	laterBackup,
+	rehashed,
+	rewrittenBackup,
+} from "../recovery/restore-files.ts";
 import type { FakeDevice, FakeDeviceIdentity } from "../support/fake-device/client.ts";
 import {
 	frame,
@@ -124,9 +137,27 @@ const restoring = (backup: Backup, secret: Uint8Array = randomBytes(16)): Buffer
 function changed(at: number, change: (byte: number) => number): Backup {
 	const bytes = readFileSync(marked.file);
 	bytes[at] = change(bytes[at] ?? 0);
+	return written(bytes);
+}
+function written(bytes: Buffer): Backup {
 	const file = free("changed.dyk");
 	writeFileSync(file, bytes, { mode: 0o600 });
 	return { ...marked, file };
+}
+/** A copy with one byte of its database changed and the digest computed again. */
+const damaged = (at: number): Backup => written(rehashed(flipped(readFileSync(marked.file), at)));
+/** Right in its header, with a body of zeros that takes seconds to copy. */
+function large(): Backup {
+	const zeros = Buffer.alloc(2 ** 20);
+	const hash = createHash("sha256");
+	for (let count = 0; count < 64; count++) hash.update(zeros);
+	const size = 64 * zeros.length;
+	const { capsule, binding } = decodeBackupArtifactHeader(
+		readFileSync(marked.file).subarray(0, BACKUP_ARTIFACT_HEADER_SIZE),
+	);
+	const backup = written(encodeBackupArtifactHeader(capsule, binding, size, hash.digest("hex")));
+	truncateSync(backup.file, BACKUP_ARTIFACT_HEADER_SIZE + size);
+	return backup;
 }
 
 async function ask(
@@ -220,10 +251,37 @@ describe("the built hub started from a backup file", () => {
 	});
 });
 
+/** Makes a new hub, which no trace of another may be in the way of. */
+async function usualStart(folder: string): Promise<void> {
+	const hub = start({ folder });
+	hub.send(initial());
+	await hub.ready();
+	hub.end();
+	await hub.stopped(0);
+}
+
+describe("a stop during a start from a backup file", () => {
+	it("ends the copy at once, as any other stop, and leaves nothing", async () => {
+		const folder = emptyFolder();
+		const hub = start({ folder });
+		hub.send(restoring(large()));
+		await vi.waitUntil(() => tree(folder).some((name) => path.basename(name) === "image.db"), {
+			timeout: 60_000,
+			interval: 5,
+		});
+		hub.send(shutdown());
+		await hub.stopped(0);
+		expect(tree(folder).filter((name) => !name.startsWith("run"))).toEqual([]);
+		await usualStart(folder);
+	});
+});
+
 describe("a refused start from a backup file", () => {
 	it.each<[string, string, () => Backup]>([
 		["a wrong code", "RESTORE_BACKUP_REFUSED", () => ({ ...marked, code: real.code })],
 		["a damaged file", "RESTORE_BACKUP_REFUSED", () => changed(9_000, (byte) => byte ^ 1)],
+		["a damaged first page", "RESTORE_BACKUP_REFUSED", () => damaged(1_000)],
+		["a damaged last page", "RESTORE_BACKUP_REFUSED", () => damaged(-100)],
 		["another kind of file", "RESTORE_BACKUP_REFUSED", () => ({ ...marked, file: CHILD })],
 		["a folder as the file", "RESTORE_BACKUP_REFUSED", () => ({ ...marked, file: root })],
 		[
@@ -250,6 +308,18 @@ describe("a refused start from a backup file", () => {
 				return { ...marked, file };
 			},
 		],
+		...EARLIER.map(
+			([lacks, change]) =>
+				[
+					`an earlier version's data, without ${lacks},`,
+					"RESTORE_BACKUP_OLDER",
+					() => {
+						const file = free("earlier.dyk");
+						rewrittenBackup(marked.file, marked.code, nativeBinding, file, change);
+						return { ...marked, file };
+					},
+				] as [string, string, () => Backup],
+		),
 		["another hub's key", "RESTORE_FAILED", () => ({ ...marked, key: real.key })],
 		["a missing file", "RESTORE_FAILED", () => ({ ...marked, file: free("missing.dyk") })],
 	])("names %s by one code and leaves the folder empty", async (_, code, backup) => {
@@ -258,12 +328,7 @@ describe("a refused start from a backup file", () => {
 		hub.send(restoring(backup()));
 		await hub.refused(code);
 		expect(tree(folder).filter((name) => !name.startsWith("run"))).toEqual([]);
-		// The refused start is in nobody's way: the same folder can become a new hub.
-		const next = start({ folder });
-		next.send(initial());
-		await next.ready();
-		next.end();
-		await next.stopped(0);
+		await usualStart(folder);
 	});
 
 	it("names a folder with a foreign file in it", async () => {

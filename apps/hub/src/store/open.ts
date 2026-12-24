@@ -21,7 +21,18 @@ const closeDatabase = Database.prototype.close;
 let initialization: SqliteDatabase | undefined;
 // Connections this opener returned, which a refusing store may hand back once.
 const issued = new WeakSet<SqliteDatabase>();
-const initializationFailure = (): Error => new Error("Database initialization cleanup unavailable");
+/** An opening that couldn't close its connection again. It's closed after every other error. */
+export class DatabaseCleanupError extends Error {
+	constructor() {
+		super("Database initialization cleanup unavailable");
+	}
+}
+/** Whether SQLite found that the file is damaged, or no database under this key. */
+export function isDamagedDatabase(error: unknown): boolean {
+	const { code } = (error ?? {}) as { readonly code?: unknown };
+	return typeof code === "string" && /^SQLITE_(?:CORRUPT|NOTADB)/.test(code);
+}
+const initializationFailure = (): Error => new DatabaseCleanupError();
 const isDatabaseClosed = (database: SqliteDatabase): boolean => database.open === false;
 function closeInitialization(): void {
 	const current = initialization;

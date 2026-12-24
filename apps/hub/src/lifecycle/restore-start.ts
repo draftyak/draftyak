@@ -18,6 +18,8 @@ import { HubLifecycleError } from "./state.ts";
 export type RestoreStartErrorCode =
 	/** A wrong recovery code, or not a whole backup in a plain file on this computer: never which. */
 	| "RESTORE_BACKUP_REFUSED"
+	/** An earlier version made the backup: it lacks migrations that this version needs. */
+	| "RESTORE_BACKUP_OLDER"
 	/** A later version made the backup. */
 	| "RESTORE_BACKUP_NEWER"
 	/** The data folder holds a hub or anything else that isn't an interrupted restore. */
@@ -35,8 +37,9 @@ export class RestoreStartError extends Error {
 	}
 }
 
-const CODES: Readonly<Record<NativeBackupRefusal, RestoreStartErrorCode>> = {
+const CODES: Readonly<Record<Exclude<NativeBackupRefusal, "stopped">, RestoreStartErrorCode>> = {
 	backup: "RESTORE_BACKUP_REFUSED",
+	earlier: "RESTORE_BACKUP_OLDER",
 	later: "RESTORE_BACKUP_NEWER",
 	destination: "RESTORE_FOLDER_NOT_EMPTY",
 	space: "RESTORE_NO_SPACE",
@@ -85,7 +88,7 @@ export interface RestoreStart {
 	readonly masterKey: MasterKey;
 	/** Erased here in every case. */
 	readonly restore: RestoreMaterial;
-	/** Whether the hub was told to stop, asked before each step that changes more. */
+	/** Whether the hub was told to stop: asked before each piece of the file and each later step. */
 	readonly stopping: () => boolean;
 }
 
@@ -108,6 +111,7 @@ export async function restoreFromBackup(start: RestoreStart): Promise<void> {
 			destination: folder,
 			recoveryCode,
 			nativeBinding,
+			stopping: start.stopping,
 		});
 		recoveryCode.fill(0);
 		const { header } = preparation(prepared);
@@ -121,8 +125,10 @@ export async function restoreFromBackup(start: RestoreStart): Promise<void> {
 		carryOn();
 		await installNativeBackup(prepared);
 	} catch (error) {
-		if (error instanceof NativeBackupRestoreError)
+		if (error instanceof NativeBackupRestoreError) {
+			if (error.refusal === "stopped") throw new HubLifecycleError("HUB_STOPPING");
 			throw new RestoreStartError(CODES[error.refusal]);
+		}
 		throw error instanceof RestoreStartError || error instanceof HubLifecycleError
 			? error
 			: new RestoreStartError("RESTORE_FAILED");
