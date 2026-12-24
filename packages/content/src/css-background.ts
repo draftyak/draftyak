@@ -1,6 +1,5 @@
 import { tokenTypes } from "css-tree";
 import {
-	apart,
 	type Color,
 	type ColorScope,
 	colorOf,
@@ -9,6 +8,7 @@ import {
 	interpolation,
 	mixture,
 	type Part,
+	pixelDifference,
 	pixelOver,
 	stripped,
 } from "./css-color.ts";
@@ -27,6 +27,8 @@ export type BackgroundScope = ColorScope & {
 };
 
 const MAX_PIXELS = 64;
+// No opaque text comes near two pixels that differ by more.
+const FAR = 12;
 
 function words(node: Match | undefined): string {
 	return node?.match?.map(words).join(" ") ?? node?.token ?? "";
@@ -86,12 +88,29 @@ function imageColors(image: Part, scope: ColorScope): Color[] | undefined {
 }
 
 // Two pixels far apart stand for any number, since opaque text comes near only
-// one of them.
-function fewer(pixels: readonly string[]): string[] {
-	const [first = ""] = pixels;
-	const far = pixels.find((pixel) => apart(first, pixel));
-	if (far === undefined) throw new ContentError("STRUCTURE_LIMIT");
-	return [first, far];
+// one of them. A layer above them brings them closer, so take the two that lie
+// farthest from each other, as nearly as two passes find them.
+function fewer(pixels: readonly string[], spend: (count: number) => void): string[] {
+	const farthest = (from: string): string => {
+		let [found, most] = [from, 0];
+		for (const pixel of pixels) {
+			spend(10);
+			const difference = pixelDifference(from, pixel);
+			if (difference > most) [found, most] = [pixel, difference];
+		}
+		return found;
+	};
+	const one = farthest(pixels.find((pixel) => pixel.startsWith("#")) ?? "");
+	const other = farthest(one);
+	if (pixelDifference(one, other) <= FAR) throw new ContentError("STRUCTURE_LIMIT");
+	return [one, other];
+}
+
+// What may lie behind a box that lies on one backdrop or on the other.
+export function either(one: Backdrop, other: Backdrop, spend: (count: number) => void): Backdrop {
+	if (!one || !other) return undefined;
+	const pixels = [...new Set([...one, ...other])];
+	return pixels.length > MAX_PIXELS ? fewer(pixels, spend) : pixels;
 }
 
 // Puts each possible colour of a layer on each possible pixel beneath it.
@@ -109,7 +128,7 @@ function layered(
 			spend(4);
 			const pixel = pixelOver(color, under);
 			if (pixel === undefined) return undefined;
-			if (pixels.add(pixel).size > MAX_PIXELS) return fewer([...pixels]);
+			if (pixels.add(pixel).size > MAX_PIXELS) return fewer([...pixels], spend);
 		}
 	return [...pixels];
 }

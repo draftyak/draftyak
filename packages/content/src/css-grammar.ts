@@ -3,9 +3,9 @@ import { ContentError } from "./limits.ts";
 
 const LAYER =
 	"<bg-image> || <bg-position> [ / <bg-size> ]? || <repeat-style> || <attachment> || <visual-box> || <bg-clip>";
-// The pinned grammar for values whose colours are resolved, with the image forms
-// that both engines take and without those that both drop. Only one engine takes
-// a form whose type starts with "one-engine".
+// The pinned grammar for values whose colours are resolved, with the image and
+// display forms that both engines take and without those that both drop. Only one
+// engine takes a form whose type starts with "one-engine".
 export const lexer: Lexer = fork({
 	types: {
 		color: "<hex-color> | <system-color> | inactivecaptiontext | currentcolor",
@@ -30,6 +30,9 @@ export const lexer: Lexer = fork({
 		"bg-clip": "<visual-box> | border-area | text | <one-engine-clip>",
 		"one-engine-clip": "-webkit-text",
 		"one-engine-box": "border | padding | content | <one-engine-clip>",
+		"display-outside": "block | inline",
+		"-non-standard-display":
+			"-webkit-box | -webkit-inline-box | -webkit-flex | -webkit-inline-flex",
 	},
 	properties: {
 		"-webkit-background-clip": "[ <visual-box> | text | <one-engine-box> ]#",
