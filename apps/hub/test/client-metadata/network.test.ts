@@ -389,7 +389,8 @@ it.each(["cancel", "timeout", "close"] as const)(
 		shape.hold = true;
 		if (reason === "timeout") {
 			fetcher.close();
-			fetcher = new ClientMetadataFetcher({ ...options, timeoutMs: 10 });
+			// Long enough that the request always goes out first, or the wait below never ends.
+			fetcher = new ClientMetadataFetcher({ ...options, timeoutMs: 1000 });
 		}
 		const controller = new AbortController(),
 			pending = fetcher.fetch(CLIENT, "cimd", controller.signal);
