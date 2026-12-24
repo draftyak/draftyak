@@ -46,8 +46,17 @@ interface RefreshRequest {
 	readonly resolve: () => void;
 	readonly reject: (error: SettingsRefetchError) => void;
 	readonly onAbort: () => void;
+	/** The owner waits for this one, so the page shows it. */
+	asked: boolean;
 	canceled: boolean;
 	settled: boolean;
+}
+
+interface Attempt {
+	readonly value: OwnerSettings;
+	/** What was in force, or proposed, when the owner wanted this. */
+	readonly over: OwnerSettings;
+	readonly key: object;
 }
 
 interface Subscription {
@@ -109,8 +118,9 @@ export function createOwnerSettingsController(client: SettingsClient): OwnerSett
 	let lastSavedValue: OwnerSettings | undefined;
 	let setupValue: OwnerSettings | undefined;
 	/** What the owner last wanted to save, until it arrives or the owner drops it. */
-	let attempt: OwnerSettings | undefined;
-	let attemptKey: object | undefined;
+	let attempt: Attempt | undefined;
+	/** The attempt goes out as soon as a check has found nothing else in force. */
+	let waiting = false;
 	let recoveredKey: object | undefined;
 	let configuredEver = false;
 	let savedHere = false;
@@ -165,7 +175,9 @@ export function createOwnerSettingsController(client: SettingsClient): OwnerSett
 				? { recoveredAttempt: true as const, recoveryKey: recoveredKey }
 				: {}),
 			...(status === "ready" && savedHere ? { saved: true as const } : {}),
-			...(status === "ready" && attempt !== undefined ? { unsaved: attempt } : {}),
+			...(status === "ready" && attempt !== undefined
+				? { unsaved: attempt.value, unsavedOver: attempt.over }
+				: {}),
 			submission: pending ? "pending" : "idle",
 			submissionVersion,
 			...(refresh === undefined
@@ -177,26 +189,19 @@ export function createOwnerSettingsController(client: SettingsClient): OwnerSett
 								: Object.freeze({
 										status: "failed" as const,
 										retry(): Promise<void> {
-											return closed || snapshot !== next
-												? idle
-												: refetch(new AbortController().signal);
+											return closed || snapshot !== next ? idle : check();
 										},
 									}),
 					}),
 			editor: Object.freeze({
 				value,
-				disabled: pending || refresh !== undefined,
+				disabled: pending,
 				onEdit(edit: OwnerSettingsEdit): void {
-					if (
-						closed ||
-						pending ||
-						refresh !== undefined ||
-						active !== undefined ||
-						queuedRefresh !== undefined ||
-						snapshot !== next
-					)
-						return;
-					startPut(value, edit, status);
+					if (closed || pending || snapshot !== next) return;
+					if (active === undefined && queuedRefresh === undefined && refresh === undefined)
+						startPut(value, edit, status);
+					else if (active === undefined || active.refresh !== undefined)
+						putAfterCheck(value, edit, status);
 				},
 			}),
 		});
@@ -204,9 +209,9 @@ export function createOwnerSettingsController(client: SettingsClient): OwnerSett
 	}
 
 	function cached(refresh: "pending" | "failed"): EditableSettings | undefined {
-		if (lastSavedValue !== undefined) return editable(lastSavedValue, "ready", false, refresh);
+		if (lastSavedValue !== undefined) return editable(lastSavedValue, "ready", waiting, refresh);
 		if (!configuredEver && setupValue !== undefined)
-			return editable(setupValue, "setup", false, refresh);
+			return editable(setupValue, "setup", waiting, refresh);
 		return undefined;
 	}
 
@@ -261,11 +266,13 @@ export function createOwnerSettingsController(client: SettingsClient): OwnerSett
 					if (current(operation)) {
 						// A save whose answer was lost can still have arrived.
 						const arrived =
-							operation.put || (attempt !== undefined && sameSettings(captured, attempt));
+							operation.put || (attempt !== undefined && sameSettings(captured, attempt.value));
 						if (arrived) {
 							submissionVersion += 1;
 							attempt = undefined;
 						}
+						// Only the owner replaces what another window saved, and hears of it first.
+						waiting &&= attempt !== undefined && sameSettings(captured, attempt.over);
 						// The hub reports a save here too, so finding the same settings changes nothing.
 						savedHere =
 							arrived ||
@@ -282,10 +289,10 @@ export function createOwnerSettingsController(client: SettingsClient): OwnerSett
 				}
 			} else if (absent && !operation.put && !configuredEver && current(operation)) {
 				try {
-					const candidate = attempt ?? setupValue ?? initialCandidate();
+					const candidate = attempt?.value ?? setupValue ?? initialCandidate();
 					if (current(operation)) {
 						setupValue = candidate;
-						if (attempt !== undefined) recoveredKey = attemptKey;
+						if (attempt !== undefined) recoveredKey = attempt.key;
 						next = editable(candidate, "setup");
 						// A new current GET can observe absence; a local candidate is never saved data.
 						refreshed = true;
@@ -296,6 +303,7 @@ export function createOwnerSettingsController(client: SettingsClient): OwnerSett
 			}
 			if (next === undefined) {
 				savedHere = false;
+				waiting = false;
 				next = operation.refresh === undefined ? undefined : cached("failed");
 				if (next === undefined) {
 					// Ambiguity removes editing eligibility, never the configured-history fence.
@@ -309,8 +317,10 @@ export function createOwnerSettingsController(client: SettingsClient): OwnerSett
 		// The actual I/O has settled before any final notification can start another operation.
 		operation.resolveJoined();
 		if (operation.refresh !== undefined) finishRefresh(operation.refresh, refreshed);
-		if (!closed && queuedRefresh !== undefined) {
-			pumpRefresh();
+		if (closed || pumpRefresh(next) !== undefined) return;
+		if (waiting && attempt !== undefined) {
+			waiting = false;
+			startPut(attempt.over, attempt.value, lastSavedValue === undefined ? "setup" : "ready");
 		} else if (next !== undefined) publish(next);
 	}
 
@@ -371,7 +381,8 @@ export function createOwnerSettingsController(client: SettingsClient): OwnerSett
 		}
 	}
 
-	function pumpRefresh(): Promise<void> | undefined {
+	/** `left` is what the operation before this one has to show. */
+	function pumpRefresh(left?: OwnerSettingsState): Promise<void> | undefined {
 		if (closed || active !== undefined || queuedRefresh === undefined) return;
 		const request = queuedRefresh;
 		queuedRefresh = undefined;
@@ -386,7 +397,10 @@ export function createOwnerSettingsController(client: SettingsClient): OwnerSett
 			return;
 		}
 		const operation = reserve(request);
-		publish(cached("pending") ?? loading);
+		const checking = cached("pending");
+		if (checking === undefined) publish(loading);
+		else if (request.asked || waiting) publish(checking);
+		else if (left !== undefined) publish(left);
 		run(operation, (signal) => {
 			if (get === undefined) throw new Error("Settings unavailable");
 			return Reflect.apply(get, client, [{ signal }]) as Promise<unknown>;
@@ -394,7 +408,7 @@ export function createOwnerSettingsController(client: SettingsClient): OwnerSett
 		return operation.joined;
 	}
 
-	function refetch(signal: AbortSignal): Promise<void> {
+	function refetch(signal: AbortSignal, asked = false): Promise<void> {
 		if (closed || queuedRefresh !== undefined) return Promise.reject(new SettingsRefetchError());
 		try {
 			if (signal.aborted) return Promise.reject(new SettingsRefetchError());
@@ -413,6 +427,7 @@ export function createOwnerSettingsController(client: SettingsClient): OwnerSett
 			resolve,
 			reject,
 			onAbort: () => cancelRefresh(request),
+			asked,
 			canceled: false,
 			settled: false,
 		};
@@ -426,6 +441,18 @@ export function createOwnerSettingsController(client: SettingsClient): OwnerSett
 		}
 		pumpRefresh();
 		return joined;
+	}
+
+	/** Asks what is in force and shows that the owner waits. A check that runs already will do. */
+	function check(): Promise<void> {
+		if (active !== undefined) {
+			const { joined } = active;
+			publish(cached("pending") ?? loading);
+			return joined;
+		}
+		if (queuedRefresh === undefined) return refetch(new AbortController().signal, true);
+		queuedRefresh.asked = true;
+		return pumpRefresh() ?? idle;
 	}
 
 	function load(): Promise<void> {
@@ -464,19 +491,29 @@ export function createOwnerSettingsController(client: SettingsClient): OwnerSett
 			attempt = undefined;
 			operation.resolveJoined();
 			// Another window may have saved other settings since this one loaded these.
-			if (queuedRefresh === undefined) void refetch(new AbortController().signal).catch(() => {});
-			else pumpRefresh();
+			void check().catch(() => {});
 			return;
 		}
 		// The fields still hold what was typed, so only a failure brings this attempt to them.
 		const pending = editable(previous, status, true);
-		attempt = value;
-		attemptKey = Object.freeze({});
+		attempt = { value, over: previous, key: Object.freeze({}) };
 		publish(pending);
 		run(operation, (signal) => {
 			if (put === undefined) throw new Error("Settings unavailable");
 			return Reflect.apply(put, client, [value, { signal }]) as Promise<unknown>;
 		});
+	}
+
+	/** During a check, or after one that failed, other settings may already be in force. */
+	function putAfterCheck(
+		over: OwnerSettings,
+		edit: OwnerSettingsEdit,
+		status: "ready" | "setup",
+	): void {
+		const value = canonicalSettings(edit);
+		waiting = status === "setup" || !sameSettings(value, over);
+		attempt = waiting ? { value, over, key: Object.freeze({}) } : undefined;
+		void check().catch(() => {});
 	}
 
 	function subscribe(notify: () => void): () => void {

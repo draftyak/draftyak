@@ -11,11 +11,19 @@ export interface SettingsViewProps {
 	readonly controller: Pick<ApplicationController, "getSnapshot" | "subscribe" | "retry">;
 }
 
-function progress(settings: EditableSettings, seenSave: number | undefined): string {
+function progress(
+	settings: EditableSettings,
+	seenSave: number | undefined,
+	overtaken: boolean,
+): string {
 	if (settings.submission === "pending") return "Saving settings.";
 	if (settings.refresh?.status === "pending") return "Checking the saved settings.";
+	const notes: string[] = [];
 	if (settings.status === "setup" ? settings.recoveredAttempt : settings.unsaved)
-		return "Your last settings weren't saved. Check them and use them again.";
+		notes.push("Your last settings weren't saved. Check them and use them again.");
+	if (overtaken)
+		notes.push("Other settings were saved in the meantime. Using these replaces them.");
+	if (notes.length > 0) return notes.join(" ");
 	if (settings.status === "setup") return "No settings are saved yet. Check these and use them.";
 	return settings.saved && settings.submissionVersion !== seenSave ? "Settings saved." : "";
 }
@@ -56,6 +64,13 @@ function Unavailable({
 	);
 }
 
+interface Base {
+	readonly version: number | undefined;
+	readonly shown: OwnerSettings;
+	/** What was in force when the owner began, so that a later save elsewhere is noticed. */
+	readonly inForce: OwnerSettings;
+}
+
 function Editor({
 	settings,
 	seenSave,
@@ -70,19 +85,18 @@ function Editor({
 	const interrupted = useRef<HTMLElement | null>(null);
 	const { value, disabled, onEdit } = settings.editor;
 	const { submissionVersion: version } = settings;
-	const newest = (settings.status === "ready" ? settings.unsaved : undefined) ?? value;
-	/** The settings that the owner types over. Another window's save must not take that text away. */
-	const [typing, setTyping] = useState<{
-		readonly version: number | undefined;
-		readonly over: OwnerSettings;
-	}>();
-	const over = typing?.version === version ? typing?.over : undefined;
-	const shown = over ?? newest;
-	const overtaken = over !== undefined && !sameSettings(over, newest);
+	const { unsaved, unsavedOver } = settings.status === "ready" ? settings : {};
+	/** What the owner types over. Another window's save must not take that text away. */
+	const [typing, setTyping] = useState<Base>();
+	const base =
+		typing !== undefined && typing.version === version
+			? typing
+			: { version, shown: unsaved ?? value, inForce: unsavedOver ?? value };
+	const overtaken = settings.status === "ready" && !sameSettings(base.inForce, value);
 	useLayoutEffect(() => {
 		const { activeElement } = document;
 		if (!disabled) {
-			// A check leaves the fields as they were, so typing goes on. A save replaces them.
+			// A save that arrived replaced the fields. Without one, typing goes on where it stopped.
 			if (interrupted.current?.isConnected && activeElement === status.current)
 				interrupted.current.focus();
 			interrupted.current = null;
@@ -95,10 +109,7 @@ function Editor({
 	return (
 		<>
 			<p ref={status} role="status" tabIndex={-1}>
-				{progress(settings, seenSave) ||
-					(overtaken
-						? "Other settings were saved while you typed. Using these replaces them."
-						: "")}
+				{progress(settings, seenSave, overtaken)}
 			</p>
 			{settings.refresh?.status === "failed" && (
 				<>
@@ -110,12 +121,12 @@ function Editor({
 				ref={editor}
 				onChange={() => {
 					onTyping();
-					if (over === undefined) setTyping({ version, over: shown });
+					setTyping(base);
 				}}
 			>
 				<OwnerSettingsField
 					key={version}
-					value={shown}
+					value={base.shown}
 					disabled={disabled}
 					onEdit={(edit) => {
 						// Nothing typed is left to save then, so the fields follow the hub again.
