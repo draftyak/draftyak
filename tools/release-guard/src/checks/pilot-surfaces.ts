@@ -40,6 +40,9 @@ export const registryMigrations: readonly string[] = [
 	"hub/plugins/registry/migrations/0002_candidates.sql",
 ];
 
+/** The only file that the installed app starts in the bundled Node. */
+const HUB_ENTRY = "hub/hub.mjs";
+
 /** The release that the rest of the guard judges, which the signed one has to be. */
 export interface JudgedRelease {
 	readonly version: string;
@@ -104,7 +107,7 @@ const nativeAddon = /\.node(?:\.\d+)*$/i;
 const sharedLibrary = /\.(?:dll|dylib|so)(?:\.\d+)*$/i;
 const programName = /\.(?:deb|dmg|exe)$|(?:^|\/)(?:node|draftyak-node-[^/]+)$/i;
 // Windows (MZ), Linux (ELF) and macOS (Mach-O, thin or universal) programs, whatever their name.
-const programStart = /^(?:4d5a|7f454c46|feedfac[ef]|c[ef]faedfe|cafebabe|bebafeca)/;
+const programStart = /^(?:4d5a|7f454c46|feedfac[ef]|c[ef]faedfe|cafebab[ef]|b[ef]bafeca)/;
 
 type Read = (file: string) => Buffer;
 type Refuse = (surface: string, reason: string, file: string) => void;
@@ -140,10 +143,11 @@ function attempt<T>(action: () => T): T | undefined {
 const same = (a: FileRecord | undefined, b: FileRecord): boolean =>
 	a !== undefined && a.sha256 === b.sha256 && a.bytes === b.bytes;
 
-/** The signed release has to be the judged one, and to start the Node that the guard authenticates. */
+/** The signed release has to be the judged one, and to start the hub in the authenticated Node. */
 function compareIdentity(release: SignedRelease, { version, node }: JudgedRelease, refuse: Refuse) {
 	const differs = {
 		version: release.version !== version,
+		entry: release.entry !== HUB_ENTRY,
 		...(node && {
 			platform:
 				release.platform !== (node.source.platform === "win" ? "win32" : node.source.platform),
@@ -187,12 +191,12 @@ function compareInventory(release: SignedRelease, read: Read, refuse: Refuse): v
 	}
 	const described = new Map(rows.map((file) => [file.path, file]));
 	for (const file of release.files) {
-		if (file.path !== RELEASE_INVENTORY && !same(described.get(file.path), file))
+		if (file.path === RELEASE_INVENTORY) continue;
+		if (!same(described.get(file.path), file))
 			refuse("release", "inventory does not describe the signed file", file.path);
 		described.delete(file.path);
 	}
-	for (const file of described.keys())
-		refuse("release", "inventory describes an unsigned file", file);
+	for (const file of described.keys()) refuse("release", "inventory describes an extra file", file);
 }
 
 /** Match the tree to its signed release and unpack the plugin archives that release names. */
@@ -367,8 +371,10 @@ export function pilotSurfaces(
 	for (const { reason, file } of problems) refuse("native", reason, file);
 	for (const file of present) {
 		// LICENSE.node is the license text of the staged Node.
-		if (nativeAddon.test(file) && file !== "LICENSE.node" && !file.startsWith(PREBUILDS))
-			refuse("native", "native build other than the selected one", file);
+		if (!nativeAddon.test(file) || file === "LICENSE.node") continue;
+		// The rules above judge the staged builds, but no file packed under such a name.
+		if (staged.has(file) && file.startsWith(PREBUILDS)) continue;
+		refuse("native", "native build other than the selected one", file);
 	}
 	return findings;
 }
