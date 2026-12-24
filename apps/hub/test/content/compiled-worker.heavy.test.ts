@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { type MailEvidence, type ParsedMail, parseMail } from "@draftyak/content";
@@ -92,6 +92,8 @@ function parseIn(stage: string, ...deadlines: readonly number[]): readonly unkno
 
 describe("the mail parser's worker file in the hub's build", () => {
 	it("cleans a mail as its source does, with no package in reach", async () => {
+		// The build stops for a package that the file imports, but not for one that it requires.
+		expect(readFileSync(SHIPPED, "utf8").includes("createRequire")).toBe(false);
 		const stage = folder();
 		copyFileSync(SHIPPED, path.join(stage, WORKER));
 		const [mail] = parseIn(stage, DEADLINE_MS) as [ParsedMail];

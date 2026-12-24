@@ -1,8 +1,9 @@
 import { text } from "node:stream/consumers";
 import { parseMailInWorker } from "@draftyak/content";
 
-// Takes the hub's place: the test bundles it with the settings of the hub's own files, so the
-// parser looks for worker-entry.mjs beside it. It parses one mail once per deadline, in turn.
+// Takes the place of a hub bundle that contains the parser, so the parser starts the
+// worker-entry.mjs beside it. hub.mjs doesn't do that yet: it loads the parser from node_modules.
+// Parses one mail once per deadline, in turn.
 const { raw, evidence, deadlines } = JSON.parse(await text(process.stdin));
 const outcomes = [];
 for (const timeoutMs of deadlines) {
