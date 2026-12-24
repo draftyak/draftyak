@@ -1,0 +1,15 @@
+import { runDesktopHub } from "./lifecycle/desktop-hub.ts";
+
+await runDesktopHub({
+	stdin: process.stdin,
+	stdout: process.stdout,
+	stderr: process.stderr,
+	argv: process.argv.slice(2),
+	execArgv: process.execArgv,
+	unicodeVersion: process.versions.unicode,
+	temporal: Reflect.get(globalThis, "Temporal"),
+	env: process.env,
+	entryFolder: import.meta.dirname,
+	events: process,
+	exit: (code) => process.exit(code),
+});
