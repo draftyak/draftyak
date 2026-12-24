@@ -73,6 +73,7 @@ afterEach(async () => {
 });
 
 const start = () => screen.getByLabelText<HTMLInputElement>("Working hours start");
+const zone = () => screen.getByLabelText<HTMLInputElement>("Owner time zone");
 const save = () => screen.getByRole("button", { name: "Use these settings" });
 const status = (text: string) => screen.getByText(text);
 const from = (time: string) => ({
@@ -81,6 +82,7 @@ const from = (time: string) => ({
 });
 const NOT_SAVED = "Your last settings weren't saved. Check them and use them again.";
 const UNCONFIRMED = "Your settings may not have been saved. What you typed is kept.";
+const OVERTAKEN = "Other settings were saved while you typed. Using these replaces them.";
 const type = (value: string) => fireEvent.change(start(), { target: { value } });
 async function press(button: HTMLElement): Promise<void> {
 	button.focus();
@@ -206,6 +208,61 @@ describe("settings view", () => {
 		status("Settings saved.");
 		type("07:00");
 		expect(screen.queryByText("Settings saved.")).toBeNull();
+	});
+
+	it.each([
+		["the settings that were loaded", defaults, 200],
+		["the first proposal", { code: "NOT_FOUND" }, 404],
+	] as const)(
+		"keeps what is typed over %s when another window saves",
+		async (_name, loaded, code) => {
+			await last("GET").answer(loaded, code);
+			type("08:30");
+			refetch();
+			await settle();
+			await last("GET").answer({ ...from("10:00"), zone: "Asia/Tokyo" });
+			expect(start().value).toBe("08:30");
+			expect(zone().value).toBe("UTC");
+			expect(status(OVERTAKEN).getAttribute("role")).toBe("status");
+			refetch();
+			await settle();
+			await last("GET").answer({ ...from("10:00"), zone: "Asia/Tokyo" });
+			expect(start().value).toBe("08:30");
+			await press(save());
+			expect(start().value).toBe("08:30");
+			await last("PUT").answer(from("08:30"));
+			status("Settings saved.");
+			expect(screen.queryByText(OVERTAKEN)).toBeNull();
+			expect(start().value).toBe("08:30");
+		},
+	);
+
+	it("follows other windows again once nothing typed is left to save", async () => {
+		await last("GET").answer(defaults);
+		type("10:00");
+		refetch();
+		await settle();
+		await last("GET").answer(from("10:00"));
+		status(OVERTAKEN);
+		await press(save());
+		await last("GET").answer(from("10:00"));
+		expect(screen.queryByText(OVERTAKEN)).toBeNull();
+		refetch();
+		await settle();
+		await last("GET").answer(from("11:00"));
+		expect(start().value).toBe("11:00");
+		expect(exchanges.map(({ method }) => method)).not.toContain("PUT");
+	});
+
+	it("says nothing about a save with the same settings", async () => {
+		await last("GET").answer(defaults);
+		type("08:30");
+		refetch();
+		await settle();
+		const days = defaults.workingHours.days.toReversed();
+		await last("GET").answer({ ...defaults, workingHours: { ...defaults.workingHours, days } });
+		expect(start().value).toBe("08:30");
+		expect(screen.queryByText(OVERTAKEN)).toBeNull();
 	});
 
 	it("doesn't call what another window saved its own save", async () => {

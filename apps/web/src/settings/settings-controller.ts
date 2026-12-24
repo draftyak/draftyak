@@ -62,7 +62,7 @@ function canonicalSettings(value: unknown): OwnerSettings {
 	return Object.freeze(parsed);
 }
 
-function sameSettings(left: OwnerSettings, right: OwnerSettings): boolean {
+export function sameSettings(left: OwnerSettingsEdit, right: OwnerSettingsEdit): boolean {
 	const leftHours = left.workingHours;
 	const rightHours = right.workingHours;
 	return (

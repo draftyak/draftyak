@@ -2,7 +2,7 @@ import type { OwnerSettings } from "@draftyak/protocol/entities/settings";
 import type { OwnerSettingsFieldProps } from "./OwnerSettingsField.tsx";
 
 interface SettingsEditorData {
-	readonly editor: OwnerSettingsFieldProps;
+	readonly editor: OwnerSettingsFieldProps & { readonly value: OwnerSettings };
 	readonly submission: "idle" | "pending" | "failed";
 	/** Local presentation reset after a save that arrived, not a server revision. */
 	readonly submissionVersion?: number;

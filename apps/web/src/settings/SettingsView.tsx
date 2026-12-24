@@ -1,6 +1,8 @@
+import type { OwnerSettings } from "@draftyak/protocol/entities/settings";
 import { type ReactElement, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ApplicationController } from "../app/application-controller.ts";
 import { OwnerSettingsField } from "./OwnerSettingsField.tsx";
+import { sameSettings } from "./settings-controller.ts";
 import type { OwnerSettingsState } from "./settings-state.ts";
 
 type EditableSettings = Extract<OwnerSettingsState, { status: "ready" | "setup" }>;
@@ -66,8 +68,17 @@ function Editor({
 	const status = useRef<HTMLParagraphElement>(null);
 	const editor = useRef<HTMLDivElement>(null);
 	const interrupted = useRef<HTMLElement | null>(null);
-	const { value, disabled } = settings.editor;
-	const unsaved = settings.status === "ready" ? settings.unsaved : undefined;
+	const { value, disabled, onEdit } = settings.editor;
+	const { submissionVersion: version } = settings;
+	const newest = (settings.status === "ready" ? settings.unsaved : undefined) ?? value;
+	/** The settings that the owner types over. Another window's save must not take that text away. */
+	const [typing, setTyping] = useState<{
+		readonly version: number | undefined;
+		readonly over: OwnerSettings;
+	}>();
+	const over = typing?.version === version ? typing?.over : undefined;
+	const shown = over ?? newest;
+	const overtaken = over !== undefined && !sameSettings(over, newest);
 	useLayoutEffect(() => {
 		const { activeElement } = document;
 		if (!disabled) {
@@ -84,7 +95,10 @@ function Editor({
 	return (
 		<>
 			<p ref={status} role="status" tabIndex={-1}>
-				{progress(settings, seenSave)}
+				{progress(settings, seenSave) ||
+					(overtaken
+						? "Other settings were saved while you typed. Using these replaces them."
+						: "")}
 			</p>
 			{settings.refresh?.status === "failed" && (
 				<>
@@ -92,11 +106,22 @@ function Editor({
 					<RetryButton retry={settings.refresh.retry}>Check again</RetryButton>
 				</>
 			)}
-			<div ref={editor} onChange={onTyping}>
+			<div
+				ref={editor}
+				onChange={() => {
+					onTyping();
+					if (over === undefined) setTyping({ version, over: shown });
+				}}
+			>
 				<OwnerSettingsField
-					key={settings.submissionVersion}
-					{...settings.editor}
-					value={unsaved ?? value}
+					key={version}
+					value={shown}
+					disabled={disabled}
+					onEdit={(edit) => {
+						// Nothing typed is left to save then, so the fields follow the hub again.
+						if (sameSettings(edit, value)) setTyping(undefined);
+						onEdit(edit);
+					}}
 				/>
 			</div>
 		</>
