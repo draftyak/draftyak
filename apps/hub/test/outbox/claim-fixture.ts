@@ -96,9 +96,12 @@ export async function approveEarly(
 	kind: Kind,
 	options: Parameters<Propose>[1] = {},
 	challenges: Fixture["challenges"] = f.challenges,
+	propose: (
+		...args: Parameters<Propose>
+	) => ReturnType<Propose> | Promise<ReturnType<Propose>> = proposal,
 ): Promise<ApprovedItem> {
 	const minute = Math.ceil((f.time.wall + 120_000) / 60_000) * 60_000,
-		p = proposal(f, {
+		p = await propose(f, {
 			...options,
 			schedule:
 				kind === "now"
