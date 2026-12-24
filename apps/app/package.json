@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "desktop:build": "tauri build --debug --no-bundle --features desktop",
+    "desktop:build": "pnpm --filter @draftyak/web --fail-if-no-match run build && tauri build --debug --no-bundle --features desktop",
     "desktop:check": "cargo clippy --manifest-path src-tauri/Cargo.toml --locked --no-default-features --features desktop -- -D warnings"
   },
   "devDependencies": {
