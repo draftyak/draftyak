@@ -51,9 +51,28 @@ function rfc2231(value: string): string {
 	return new TextDecoder(match[1] || "utf-8").decode(bytes);
 }
 
+function splitParameters(value: string): string[] {
+	const items: string[] = [];
+	let start = 0;
+	let quoted = false;
+	for (let at = 0; at < value.length; at++) {
+		const character = value[at];
+		if (quoted && character === "\\") {
+			at++;
+		} else if (character === '"') {
+			quoted = !quoted;
+		} else if (!quoted && character === ";") {
+			items.push(value.slice(start, at));
+			start = at + 1;
+		}
+	}
+	items.push(value.slice(start));
+	return items;
+}
+
 // type/subtype; name=value; name="quoted"; name*0*=charset''pct%20encoded; ...
 export function parseParams(value: string): { type: string; params: Record<string, string> } {
-	const [type = "", ...rest] = value.split(";");
+	const [type = "", ...rest] = splitParameters(value);
 	const params: Record<string, string> = {};
 	const continued: Record<string, string[]> = {};
 	for (const item of rest) {

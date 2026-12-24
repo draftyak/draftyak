@@ -1,8 +1,10 @@
 import { parseStrict } from "@draftyak/protocol/jcs";
 import { MAX_INLINE_BYTES, ProviderId } from "@draftyak/protocol/normalized-change";
 import { type ChannelPluginDefinition, PluginError } from "@draftyak/sdk";
+import { GMAIL_SEND_URL } from "./boundary.ts";
+import { type GmailLimitAnswer, gmailLimit } from "./limits.ts";
 
-async function sentId(response: Response, signal: AbortSignal): Promise<string> {
+async function jsonAnswer(response: Response, signal: AbortSignal): Promise<unknown> {
 	const reader = response.body?.getReader();
 	if (!reader) throw new PluginError("SEND_UNCERTAIN");
 	let complete = false;
@@ -36,12 +38,7 @@ async function sentId(response: Response, signal: AbortSignal): Promise<string> 
 			bytes.set(chunk, offset);
 			offset += chunk.byteLength;
 		}
-		const value: unknown = parseStrict(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-		if (value === null || typeof value !== "object" || Array.isArray(value))
-			throw new PluginError("SEND_UNCERTAIN");
-		const id = ProviderId.safeParse(Object.getOwnPropertyDescriptor(value, "id")?.value);
-		if (!id.success || signal.aborted) throw new PluginError("SEND_UNCERTAIN");
-		return id.data;
+		return parseStrict(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 	} finally {
 		signal.removeEventListener("abort", abort);
 		if (!complete) await cancel();
@@ -50,8 +47,18 @@ async function sentId(response: Response, signal: AbortSignal): Promise<string> 
 	}
 }
 
+function sentId(value: unknown): string {
+	if (value === null || typeof value !== "object" || Array.isArray(value))
+		throw new PluginError("SEND_UNCERTAIN");
+	const id = ProviderId.safeParse(Object.getOwnPropertyDescriptor(value, "id")?.value);
+	if (!id.success) throw new PluginError("SEND_UNCERTAIN");
+	return id.data;
+}
+
 /** Forwards an already rendered request; the host enforces the supplied send ticket. */
 export const gmailSend: ChannelPluginDefinition["send"] = async (args, context) => {
+	if (args.method !== "POST" || args.url !== GMAIL_SEND_URL) throw new PluginError("INVALID_INPUT");
+	let limit: GmailLimitAnswer | undefined;
 	try {
 		if (context.signal.aborted) throw new PluginError("SEND_UNCERTAIN");
 		const response = await context.fetch(args.url, {
@@ -61,14 +68,27 @@ export const gmailSend: ChannelPluginDefinition["send"] = async (args, context) 
 			sendTicket: context.sendTicket,
 			signal: context.signal,
 		});
-		if (!response.ok) {
-			await response.body?.cancel().catch(() => {});
-			throw new PluginError("SEND_UNCERTAIN");
+		if (response.ok) {
+			const providerId = sentId(await jsonAnswer(response, context.signal));
+			return Object.freeze({ message: Object.freeze({ kind: "email" as const, providerId }) });
 		}
-		const providerId = await sentId(response, context.signal);
-		return Object.freeze({ message: Object.freeze({ kind: "email" as const, providerId }) });
-	} catch {
-		// A failed reply does not establish whether the one attempted send took effect.
-		throw new PluginError("SEND_UNCERTAIN");
-	}
+		if (response.status === 403 || response.status === 429)
+			limit = gmailLimit(
+				response.status,
+				response.headers.get("retry-after"),
+				await jsonAnswer(response, context.signal).catch(() => undefined),
+			);
+		else await response.body?.cancel().catch(() => {});
+	} catch {}
+	// A failed reply does not establish whether the one attempted send took effect, even when it
+	// names a limit. The kind and the wait only inform the host, which alone decides on a retry.
+	throw new PluginError(
+		"SEND_UNCERTAIN",
+		limit === undefined
+			? {}
+			: {
+					detail: limit.limit,
+					...(limit.retryAfterMs === undefined ? {} : { retryAfterMs: limit.retryAfterMs }),
+				},
+	);
 };

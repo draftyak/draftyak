@@ -75,6 +75,8 @@ describe("faults", () => {
 			{ kind: "server-error", status: 429 },
 			{ kind: "drop", times: 0 },
 			{ kind: "drop", times: 1.5 },
+			{ kind: "drop", times: Number.MAX_SAFE_INTEGER + 1 },
+			{ kind: "drop", times: Number.MAX_SAFE_INTEGER + 5 },
 			{ kind: "rate-limit", retryAfter: Number.NaN },
 			{ kind: "rate-limit", retryAfter: -1 },
 			{ kind: "rate-limit", retryAfter: Infinity },
@@ -88,6 +90,14 @@ describe("faults", () => {
 			expect(() => faults.add({ kind: "drop" }, fault), JSON.stringify(fault)).toThrow(RangeError);
 		}
 		expect(faults.pending()).toEqual([]);
+	});
+
+	it("decrements the largest supported finite use count", async () => {
+		const { fake } = setup({ kind: "server-error", times: Number.MAX_SAFE_INTEGER });
+		expect((await fake.fetch("/send")).status).toBe(503);
+		expect(fake.faults.pending()).toEqual([
+			{ kind: "server-error", times: Number.MAX_SAFE_INTEGER - 1 },
+		]);
 	});
 
 	it("adds latency before the app answers, and an abort ends the wait as fetch would", async () => {

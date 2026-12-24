@@ -208,13 +208,35 @@ test("native End Home and arrows move focus and scroll without activation", asyn
 	expect((await stats(page)).lastId).toBe(id(2));
 });
 
-test("canonical focus survives reordering and falls back locally when rows disappear", async ({
+test("focus outline stays inside a selected row and clear of its border", async ({ page }) => {
+	await page.locator(".inbox-panel__viewport").evaluate((element) => {
+		element.scrollTop = 498 * 320;
+	});
+	await button(page, 499).focus();
+	await page.keyboard.press("ArrowDown");
+	await expect(button(page, 500)).toBeFocused();
+	await expect(button(page, 500)).toHaveAttribute("aria-current", "true");
+	const { border, inset } = await button(page, 500).evaluate((element) => {
+		const style = getComputedStyle(element);
+		return {
+			border: Number.parseFloat(style.borderTopWidth),
+			inset: -Number.parseFloat(style.outlineOffset) - Number.parseFloat(style.outlineWidth),
+		};
+	});
+	expect(inset).toBeGreaterThan(border);
+});
+
+test("keyboard focus follows reordered rows and falls back locally when rows disappear", async ({
 	page,
 }) => {
 	await button(page, 1).focus();
 	await mode(page, "reverse");
 	await expect(button(page, 1)).toBeFocused();
 	await expect(button(page, 1).locator("..")).toHaveAttribute("aria-posinset", "1000");
+	await page.keyboard.press("ArrowUp");
+	await expect(button(page, 2)).toBeFocused();
+	await expect(button(page, 2).locator("..")).toHaveAttribute("aria-posinset", "999");
+	await expect(button(page, 2)).not.toHaveAttribute("aria-current", "true");
 	await mode(page, "empty");
 	await expect(page.getByText("No conversations", { exact: true })).toBeVisible();
 	await expect(page.getByRole("region", { name: "Inbox", exact: true })).toBeFocused();

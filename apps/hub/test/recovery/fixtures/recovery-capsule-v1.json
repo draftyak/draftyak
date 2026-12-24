@@ -1,0 +1,18 @@
+{
+  "format": "draftyak.vectors.recovery-capsule.v1",
+  "description": "One recovery code, the mk.recovery capsule it opens and the header of a backup that carries the same capsule. The code's 32 base32 symbols are 20 bytes. The wrap key is 32 bytes of HKDF-SHA256 over the code, with the salt and info. The capsule is its header, the salt, the nonce and the master key sealed with AES-256-GCM, tag last, with that header as additional data. It starts at byte 45 of the backup's 208-byte header. The inputs are made up: each starts the SHA-256 of 'DYTEST recovery-capsule <name>', for code, salt, nonce, master key and image.",
+  "testOnly": true,
+  "recoveryCode": "3JVW-XM75-D67F-NW4P-2AP6-YQ75-NEPW-TTDU",
+  "codeHex": "da6b6bb3fd1fbe56db8fd01fec43fd691f69cc74",
+  "info": "draftyak/v1/recovery",
+  "capsuleHeaderHex": "647261667479616b2d7265636f7665727901",
+  "saltHex": "4c36265cd1779ceb765b5ff097431973",
+  "nonceHex": "d118b2bd2d673baf0c01bb18",
+  "wrapKeyHex": "337bbaeb695fd0d80b64660df9daba59fa23c82a4a38ad9cd31613b4f918590d",
+  "masterKeyHex": "72298aa2795ae4353c098f82d397f4dddd6a95853fcae90c736da9ef073d1f3a",
+  "capsuleHex": "647261667479616b2d7265636f76657279014c36265cd1779ceb765b5ff097431973d118b2bd2d673baf0c01bb183d712482670f936c2e03877ea24219aae12cade7c2dfffdd393493dc6a2f2892efa5cccd788e3233a58daa2275166215",
+  "bindingHex": "4459524201813d338ebee01cbedbcc658e0767d9af4610bfc9725c7d57d7c1793d60da469b569ae32c446cc9d92063df5c2c7cbff9446cad892ac0f7546faa8be85a0731ff",
+  "imageBytes": 4096,
+  "imageSha256": "0626d64ddf5d19305914de4dfc3aa9d2ee310a17fc37efb2d90e370b92ba13b8",
+  "backupHeaderHex": "445942410100000000000010000626d64ddf5d19305914de4dfc3aa9d2ee310a17fc37efb2d90e370b92ba13b8647261667479616b2d7265636f76657279014c36265cd1779ceb765b5ff097431973d118b2bd2d673baf0c01bb183d712482670f936c2e03877ea24219aae12cade7c2dfffdd393493dc6a2f2892efa5cccd788e3233a58daa22751662154459524201813d338ebee01cbedbcc658e0767d9af4610bfc9725c7d57d7c1793d60da469b569ae32c446cc9d92063df5c2c7cbff9446cad892ac0f7546faa8be85a0731ff"
+}

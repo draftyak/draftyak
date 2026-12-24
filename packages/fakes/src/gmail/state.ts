@@ -184,7 +184,7 @@ export class GmailState {
 			snapshot = rows,
 			revision = String(this.sequence);
 		let current: Cursor | undefined;
-		if (token) {
+		if (token !== null) {
 			const cursor = this.cursors.get(token);
 			check(cursor && cursor.key === key);
 			current = cursor;

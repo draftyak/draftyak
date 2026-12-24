@@ -166,6 +166,28 @@ describe("conversation view", () => {
 		expect(selectMessage).not.toHaveBeenCalled();
 	});
 
+	it("uses the singular byte label only for one-byte attachments", () => {
+		const item = email({
+			attachments: [0, 1, 7].map((size) => ({
+				filename: text(`DYTEST-size-${size}.txt`),
+				contentType: "text/plain",
+				size,
+			})),
+		});
+		render(view({ messages: { status: "ready", items: [item] } }));
+		fireEvent.click(messageDetails().summary);
+		const attachments = screen.getByRole("list", { name: "Attachment metadata" });
+		expect(
+			within(attachments)
+				.getAllByRole("listitem")
+				.map((row) => row.textContent),
+		).toEqual([
+			"DYTEST-size-0.txt (0 bytes)",
+			"DYTEST-size-1.txt (1 byte)",
+			"DYTEST-size-7.txt (7 bytes)",
+		]);
+	});
+
 	it("starts with collapsed details when the selected message changes", () => {
 		const nextMessage = email({
 			id: id(31),
@@ -303,6 +325,23 @@ describe("conversation view", () => {
 		expect(screen.queryByText("DYTEST metadata must never become the body")).toBeNull();
 	});
 
+	it("keeps known message times machine-readable and shows unavailable ones as plain text", () => {
+		const result = render(view());
+		const instants = () =>
+			Array.from(result.container.querySelectorAll("time"), (time) =>
+				time.getAttribute("datetime"),
+			);
+		expect(instants()).toEqual(["1970-01-01T00:00:00.000Z", "1970-01-01T00:00:00.000Z"]);
+		result.rerender(
+			view({ messages: { status: "ready", items: [email({ sentAt: Number.MAX_SAFE_INTEGER })] } }),
+		);
+		expect(instants()).toEqual([]);
+		expect(screen.getAllByText("Time unavailable").map((element) => element.localName)).toEqual([
+			"span",
+			"span",
+		]);
+	});
+
 	it("renders hostile metadata as text and only schema-declared truncation disclosures", () => {
 		const hostile = '<img src=x onerror="alert(1)"><a href="https://example.invalid">open</a>';
 		const item = email({
@@ -376,9 +415,13 @@ describe("conversation view", () => {
 			last = controls[1];
 		if (!first || !last) throw new Error("DYTEST missing message controls");
 		first.focus();
-		fireEvent.keyDown(first, { key: "ArrowDown" });
+		expect(fireEvent.keyDown(first, { key: "ArrowDown", shiftKey: true })).toBe(true);
+		expect(document.activeElement).toBe(first);
+		expect(fireEvent.keyDown(first, { key: "ArrowDown" })).toBe(false);
 		expect(document.activeElement).toBe(last);
-		fireEvent.keyDown(last, { key: "Home" });
+		expect(fireEvent.keyDown(last, { key: "Home", shiftKey: true })).toBe(true);
+		expect(document.activeElement).toBe(last);
+		expect(fireEvent.keyDown(last, { key: "Home" })).toBe(false);
 		expect(document.activeElement).toBe(first);
 		expect(selectMessage).not.toHaveBeenCalled();
 		fireEvent.click(first, { detail: 0 });

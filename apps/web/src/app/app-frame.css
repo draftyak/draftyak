@@ -74,8 +74,17 @@
 }
 
 .app-frame__nav-button[aria-current="page"] {
-	border-width: 0.2rem;
+	position: relative;
 	background: #e7f1ff;
+}
+
+.app-frame__nav-button[aria-current="page"]::after {
+	position: absolute;
+	inset: 0;
+	border: 0.125rem solid currentColor;
+	border-radius: calc(0.25rem - 1px);
+	content: "";
+	pointer-events: none;
 }
 
 .app-frame__skip-link:focus-visible,
@@ -103,7 +112,8 @@
 }
 
 @media (forced-colors: active) {
-	.app-frame__nav-button[aria-current="page"] {
+	.app-frame__nav-button[aria-current="page"],
+	.app-frame__nav-button[aria-current="page"]::after {
 		border-color: Highlight;
 	}
 }

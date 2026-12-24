@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { types } from "node:util";
 import { parseStrict } from "@draftyak/protocol/jcs";
 import {
+	MAX_CLAIM_BYTES,
 	type PairingClaim,
 	type PairingRefusalCode,
 	type PairingResult,
@@ -96,6 +97,21 @@ function copyBytes(value: unknown, max: number): Uint8Array {
 	}
 }
 
+/** Whether a refused claim still names this window: only an unambiguous bounded PID counts. */
+export function claimNamesWindow(body: unknown, pid: string): boolean {
+	try {
+		const value = parseStrict(copyBytes(body, MAX_CLAIM_BYTES));
+		return (
+			typeof value === "object" &&
+			value !== null &&
+			!Array.isArray(value) &&
+			Object.getOwnPropertyDescriptor(value, "pid")?.value === pid
+		);
+	} catch {
+		return false;
+	}
+}
+
 /** Only DeviceRegistry consumes this one-use, same-transaction native proof. */
 export function takeCandidate(
 	registry: DeviceRegistry,
@@ -170,15 +186,7 @@ export class DevicePairingAuthority {
 		if (this.#attempts >= 3) this.close();
 	}
 	#chargeInvalidClaim(tx: SqlTransaction, body: Uint8Array | undefined): void {
-		if (!body) return;
-		const value = parseStrict(body);
-		if (
-			typeof value !== "object" ||
-			value === null ||
-			Array.isArray(value) ||
-			Object.getOwnPropertyDescriptor(value, "pid")?.value !== this.#window.pid
-		)
-			return;
+		if (!claimNamesWindow(body, this.#window.pid)) return;
 		const current = state.call(this.#registry, tx);
 		const elapsed = performance.now() - this.#started;
 		if (
@@ -196,11 +204,10 @@ export class DevicePairingAuthority {
 		let snapshot: Uint8Array | undefined;
 		let claim: ReturnType<typeof readPairingClaim>;
 		try {
-			snapshot = copyBytes(body, 4096);
+			snapshot = copyBytes(body, MAX_CLAIM_BYTES);
 			claim = readPairingClaim(snapshot);
 		} catch {
 			try {
-				// Only an unambiguous bounded PID can charge a live window.
 				this.#chargeInvalidClaim(tx, snapshot);
 			} catch {}
 			return pairingRefuse("PAIR_CLAIM_INVALID");

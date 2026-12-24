@@ -6,6 +6,7 @@ import { findPackageDir, kitDir } from "./repo.ts";
 const usage = [
 	"usage: node ../kit/run.ts [--heavy | --live | --device] [--strict] [--] [vitest args]",
 	"       node ../kit/run.ts --typecheck   (tsc -b, with no other argument)",
+	"       node ../kit/run.ts -h | --help   (this text, with no other argument)",
 ].join("\n");
 
 export interface RunPlan {
@@ -82,23 +83,32 @@ export function assertTsconfig(dir: string = process.cwd()): void {
 	}
 }
 
+function main(argv: readonly string[]): void {
+	const args = argv[0] === "--" ? argv.slice(1) : argv;
+	if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
+		console.log(usage);
+		return;
+	}
+	const plan = parseRunArgs(argv);
+	if (plan.typecheck) assertTsconfig();
+	else assertVitestConfig();
+	const env = plan.strict ? { ...process.env, DRAFTYAK_STRICT_SKIPS: "1" } : process.env;
+	const bin = plan.typecheck ? resolveTsc() : resolveVitest();
+	// Vitest and tsc get Ctrl+C from the console themselves; stay alive until they have shut down.
+	process.on("SIGINT", () => {});
+	spawn(process.execPath, [bin, ...plan.args], { env, stdio: "inherit" })
+		.once("error", (error) => {
+			console.error(`run: ${error.message}`);
+			process.exitCode = 2;
+		})
+		.once("close", (code) => {
+			process.exitCode ??= code ?? 1;
+		});
+}
+
 if (import.meta.main) {
 	try {
-		const plan = parseRunArgs(process.argv.slice(2));
-		if (plan.typecheck) assertTsconfig();
-		else assertVitestConfig();
-		const env = plan.strict ? { ...process.env, DRAFTYAK_STRICT_SKIPS: "1" } : process.env;
-		const bin = plan.typecheck ? resolveTsc() : resolveVitest();
-		// Vitest and tsc get Ctrl+C from the console themselves; stay alive until they have shut down.
-		process.on("SIGINT", () => {});
-		spawn(process.execPath, [bin, ...plan.args], { env, stdio: "inherit" })
-			.once("error", (error) => {
-				console.error(`run: ${error.message}`);
-				process.exitCode = 2;
-			})
-			.once("close", (code) => {
-				process.exitCode ??= code ?? 1;
-			});
+		main(process.argv.slice(2));
 	} catch (error) {
 		console.error(`run: ${error instanceof Error ? error.message : String(error)}`);
 		process.exitCode = 2;

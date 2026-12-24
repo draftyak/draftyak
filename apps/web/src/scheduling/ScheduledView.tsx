@@ -55,9 +55,9 @@ function AccountSchedules({
 					</tr>
 				</thead>
 				<tbody>
-					{group.rows.map((row) => (
+					{group.rows.map((row, index) => (
 						<tr key={row.outboxId}>
-							<th scope="row">
+							<th id={`${headingId}-outbox-${index}`} scope="row">
 								<code>{row.outboxId}</code>
 							</th>
 							<td>
@@ -77,6 +77,7 @@ function AccountSchedules({
 								<td>
 									<button
 										type="button"
+										aria-describedby={`${headingId}-outbox-${index}`}
 										onClick={() =>
 											onInspect({
 												outboxId: row.selection.outboxId,

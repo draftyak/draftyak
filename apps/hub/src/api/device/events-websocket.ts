@@ -4,15 +4,20 @@ import { checkFrameLength, EventFrame } from "@draftyak/protocol/device-api";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import WebSocket, { type RawData, WebSocketServer } from "ws";
 import type { NativeDevicePeer } from "../../authz/native-peer.ts";
+import { createResumePositions } from "../../identity/device-events/resume.ts";
+import { createDeviceRouteGate } from "../../identity/device-routes/gate.ts";
 import { assertHubSessionAdmission, type HubSession } from "../../lifecycle/session.ts";
 import {
 	createNativeEventPageReader,
 	type NativeEventPage,
 	NativeEventPageError,
 } from "../events.ts";
+import { namesDeviceListener } from "./pairing-gate.ts";
 
 export interface NativeEventWebSocket {
 	upgrade(peer: NativeDevicePeer, request: IncomingMessage, socket: TLSSocket, head: Buffer): void;
+	/** Ends the stream on this socket with a close code; false when the socket carries none. */
+	end(socket: TLSSocket, code: 1008 | 1011): boolean;
 	close(): Promise<void>;
 }
 
@@ -68,6 +73,8 @@ function requestHeaders(request: IncomingMessage): Map<string, string> | undefin
 }
 
 function upgradeRefusal(
+	session: HubSession,
+	peer: NativeDevicePeer,
 	request: IncomingMessage,
 	socket: TLSSocket,
 	head: Buffer,
@@ -86,6 +93,8 @@ function upgradeRefusal(
 	for (const name of headers.keys()) {
 		if (
 			name === "origin" ||
+			name === "authorization" ||
+			name === "cookie" ||
 			name === "forwarded" ||
 			name === "via" ||
 			name === "x-real-ip" ||
@@ -96,9 +105,11 @@ function upgradeRefusal(
 		if (["content-length", "transfer-encoding", "expect", "trailer", "te"].includes(name))
 			return 400;
 	}
-	const port = socket.localPort;
-	if (!Number.isSafeInteger(port) || port === undefined || port <= 0 || port > 65535) return 503;
-	if (headers.get("host") !== `127.0.0.1:${port}`) return 403;
+	try {
+		if (!namesDeviceListener(session, peer, headers.get("host"))) return 403;
+	} catch {
+		return 403;
+	}
 	const connection = headers
 		.get("connection")
 		?.toLowerCase()
@@ -152,7 +163,9 @@ function encodedFrame(value: EventFrame): {
 /** Native peer authorization remains inside the original session's current page reader. */
 export function createNativeEventWebSocket(session: HubSession): NativeEventWebSocket {
 	assertHubSessionAdmission(session);
+	const gate = createDeviceRouteGate(session);
 	const reader = createNativeEventPageReader(session);
+	const resumed = createResumePositions();
 	let server: WebSocketServer;
 	try {
 		server = new WebSocketServer({
@@ -358,7 +371,7 @@ export function createNativeEventWebSocket(session: HubSession): NativeEventWebS
 			try {
 				admit();
 				// The reader validates the received bytes before any canonicalization or cursor use.
-				deliver(connection, reader.read(peer, raw), true);
+				deliver(connection, reader.read(peer, raw, resumed), true);
 				if (active(connection)) connection.pollTimer = setTimeout(() => poll(connection), POLL_MS);
 			} catch (error) {
 				stop(connection, applicationCloseCode(error));
@@ -414,13 +427,18 @@ export function createNativeEventWebSocket(session: HubSession): NativeEventWebS
 				rejectUpgrade(socket, 503);
 				return;
 			}
-			const status = upgradeRefusal(request, socket, head);
+			const status = upgradeRefusal(session, peer, request, socket, head);
 			if (status !== undefined) {
 				rejectUpgrade(socket, status);
 				return;
 			}
 			try {
 				admit();
+				const refused = gate(peer, request.method, request.url);
+				if (refused !== undefined) {
+					rejectUpgrade(socket, refused === "UNAVAILABLE" ? 503 : 403);
+					return;
+				}
 				// Authorize the genuine peer before upgrading, without exposing this preflight cursor.
 				reader.read(peer, INITIAL_REQUEST);
 				admit();
@@ -431,6 +449,14 @@ export function createNativeEventWebSocket(session: HubSession): NativeEventWebS
 					error instanceof NativeEventPageError && error.code === "FORBIDDEN" ? 403 : 503,
 				);
 			}
+		},
+		end(socket: TLSSocket, code: 1008 | 1011): boolean {
+			for (const connection of connections) {
+				if (connection.socket !== socket) continue;
+				stop(connection, code);
+				return true;
+			}
+			return false;
 		},
 		close(): Promise<void> {
 			if (closeAttempt) return closeAttempt;

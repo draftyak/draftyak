@@ -352,6 +352,55 @@ it("does not exempt a synced home itself or a known synced ancestor above it", (
 	expect(readdirSync(data)).toEqual([]);
 });
 
+/** An account whose home folder is a link, so its spelled and its real name can differ. */
+function linkedHome(account: string, target: string): void {
+	const spelled = path.join(folder("accounts"), account);
+	symlinkSync(target, spelled, "junction");
+	home(spelled);
+}
+
+it("admits a folder below a linked home that keeps the account's own name", () => {
+	linkedHome("Box", folder("profiles", "Box"));
+	const data = folder("profiles", "Box", "hub");
+	expect(admit(data).path).toBe(data);
+});
+
+it.each([
+	["owner", ["Dropbox"]],
+	["Box", ["Dropbox"]],
+	["Box", ["OneDrive", "Box"]],
+])("refuses a folder below the home of %s when it is linked into %j", (account, target) => {
+	linkedHome(account, folder(...target));
+	const data = folder(...target, "hub");
+	refused(data, "DATA_DIR_SYNCED");
+	expect(readdirSync(data)).toEqual([]);
+});
+
+it.each(["Box", "Dropbox"])("refuses a %s folder outside a home named Box", (name) => {
+	home(folder("accounts", "Box"));
+	const data = folder(name, "hub");
+	refused(data, "DATA_DIR_SYNCED");
+	expect(readdirSync(data)).toEqual([]);
+});
+
+for (const system of ["windows", "macos"])
+	it(`admits a folder below a linked home in another letter case on ${system}`, {
+		tags: [`requires:${system}`],
+	}, () => {
+		linkedHome("BOX", folder("Box"));
+		const data = folder("Box", "hub");
+		expect(admit(data).path).toBe(data);
+	});
+
+it("refuses a folder below a linked home in another letter case on linux", {
+	tags: ["requires:linux"],
+}, () => {
+	linkedHome("BOX", folder("Box"));
+	const data = folder("Box", "hub");
+	refused(data, "DATA_DIR_SYNCED");
+	expect(readdirSync(data)).toEqual([]);
+});
+
 it("fails closed when the authenticated home cannot be resolved", () => {
 	home(path.join(root, "missing-home"));
 	const data = folder("Box", "data");

@@ -204,7 +204,7 @@ export async function* writeMbox(
 			if (size > maxOutputBytes - outputBytes) throw new MboxError("OUTPUT_TOO_LARGE");
 			outputBytes += size;
 			checkAbort(signal);
-			let buffer = new Uint8Array(MBOX_CHUNK_BYTES);
+			let buffer = new Uint8Array(Math.min(MBOX_CHUNK_BYTES, size));
 			buffer.set(prefix);
 			let used = prefix.byteLength;
 			for (let start = 0; start < raw.length; ) {

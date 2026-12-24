@@ -11,12 +11,14 @@ import {
 const [
 	{ AuthzError },
 	{ DevicePairingRefusal },
+	{ PinError },
 	{ nativePairingWindows },
 	{ connectFakeDevice },
 	nativeFixture,
 ] = await Promise.all([
 	import("../../src/authz/errors.ts"),
 	import("../../src/identity/devices-pairing.ts"),
+	import("../../src/identity/pin.ts"),
 	import("../../src/lifecycle/session.ts"),
 	import("../support/fake-device/harness.ts"),
 	import("../authz/native-fixture.ts"),
@@ -47,14 +49,20 @@ function fixedCode(error: unknown, prototype: object, code: string): boolean {
 	);
 }
 
-async function unavailable(operation: () => Promise<unknown>): Promise<boolean> {
+async function refuses(
+	operation: () => Promise<unknown>,
+	prototype: object,
+	code: string,
+): Promise<boolean> {
 	try {
 		await operation();
 		return false;
 	} catch (error) {
-		return fixedCode(error, AuthzError.prototype, "UNAVAILABLE");
+		return fixedCode(error, prototype, code);
 	}
 }
+const unavailable = (operation: () => Promise<unknown>): Promise<boolean> =>
+	refuses(operation, AuthzError.prototype, "UNAVAILABLE");
 
 function pairingRefuses(operation: () => unknown, code: string): boolean {
 	try {
@@ -111,7 +119,11 @@ describe("native pairing windows", { concurrent: false }, () => {
 			});
 			const badPin = `${nativeFixture.PIN[0] === "0" ? "1" : "0"}${nativeFixture.PIN.slice(1)}`;
 			expect(
-				await unavailable(() => windows.open(f.owner.device.peer, { role: "device", pin: badPin })),
+				await refuses(
+					() => windows.open(f.owner.device.peer, { role: "device", pin: badPin }),
+					PinError.prototype,
+					"PIN_INVALID",
+				),
 			).toBe(true);
 
 			const reader = await connectFakeDevice(f.native);
