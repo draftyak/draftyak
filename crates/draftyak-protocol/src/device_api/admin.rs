@@ -21,18 +21,22 @@ pub const ADMIN_REVIEW_KINDS: &[&str] = &[
     "account.mode-full",
     "security.device-capabilities",
     "data.backup",
+    "ai.credential-connect",
+    "ai.credential-disconnect",
 ];
 
 /// The fewest and most ids an operation request of `kind` names. A reviewed kind names the
-/// registry and candidate version, the account or device its subject describes, or nothing to
-/// back up; every other admin kind keeps up to 100 until its contract adds a subject.
+/// registry and candidate version, the account, device or AI instance its subject describes, or
+/// nothing to back up; every other admin kind keeps up to 100 until its contract adds a subject.
 pub(super) fn request_ids(kind: &str) -> (usize, usize) {
     match kind {
         "plugin.install" | "plugin.upgrade" => (2, 2),
         "account.connect"
         | "account.disconnect"
         | "account.mode-full"
-        | "security.device-capabilities" => (1, 1),
+        | "security.device-capabilities"
+        | "ai.credential-connect"
+        | "ai.credential-disconnect" => (1, 1),
         "data.backup" => (0, 0),
         _ => (0, 100),
     }

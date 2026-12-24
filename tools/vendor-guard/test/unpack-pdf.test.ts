@@ -8,15 +8,19 @@ import {
 	ascii85,
 	asciiHex,
 	drawn,
+	gzipOver,
 	noise,
 	pdf,
 	pdfPage,
 	pngRows,
 	reportlab,
 	tar,
+	tarEntry,
+	textPdf,
 	tiffRows,
 	zip,
 	zlibStored,
+	zstdOver,
 } from "./archives.ts";
 import { removeTemp, sample, tempDir, write } from "./helpers.ts";
 
@@ -261,11 +265,41 @@ describe("PDF streams", () => {
 		expect(read(header("/Length", "/Title (1 0 obj << ) /Length"))).toEqual({ found: [], problem });
 	});
 
+	it("fail where a dictionary nests over 64 levels deep, however deep", () => {
+		// The stream's dictionary, with `levels - 1` more nested in it.
+		const nested = (levels: number): Buffer =>
+			pdfPage(
+				`/Filter /FlateDecode /A ${"<< /A ".repeat(levels - 1)}${">> ".repeat(levels - 1)}`,
+				packed,
+			);
+		expect(read(nested(64))).toEqual(inStream);
+		const problem = refused("the PDF", "a stream it can't parse");
+		expect(read(nested(65))).toEqual({ found: [], problem });
+		expect(read(nested(100_000))).toEqual({ found: [], problem });
+	});
+
 	it("are found wherever the header is, or without one, in any binary file", () => {
 		expect(read(Buffer.concat([noise(3000), pdf(MARK)]), "scan.bin")).toEqual(inStream);
 		expect(read(pdfPage("/Filter /FlateDecode", packed, { header: "" }), "scan.bin")).toEqual(
 			inStream,
 		);
+	});
+
+	it("are found in an archive, if it is named a PDF, or a binary file that doesn't start as one", () => {
+		const page = textPdf(MARK);
+		const close = Buffer.alloc(1024);
+		const late = Buffer.concat([Buffer.alloc(512), tarEntry("a.txt", page), close]);
+		const cases: [string, Buffer][] = [
+			["a tar", tar([{ name: "a.txt", data: page }])],
+			["a tar after a zero block", late],
+			["a zip", zip([{ name: "a.txt", data: page, method: 0 }])],
+			["a gzip stream", gzipOver(Buffer.concat([Buffer.alloc(12), Buffer.from(page)]))],
+			["a zstd stream", zstdOver(Buffer.concat([Buffer.alloc(8), Buffer.from(page)]))],
+		];
+		for (const [name, bytes] of cases) expect(read(bytes), name).toEqual(inStream);
+		expect(read(gzipSync(page, { level: 0 }), "scan.bin")).toEqual({ found: [] });
+		const binary = Buffer.concat([late.subarray(0, -1024), tarEntry("b.bin", noise(64)), close]);
+		expect(read(binary, "scan.bin")).toEqual(inStream);
 	});
 
 	it("are read without their checksum, but fail cut off", () => {
@@ -282,6 +316,9 @@ describe("PDF streams", () => {
 		expect(read(locked("/Encrypt"))).toEqual({ found: [], problem });
 		const plain = Buffer.from("%PDF-1.4\ntrailer << /Root 1 0 R /Encrypt 2 0 R >>\n%%EOF\n");
 		expect(read(plain, "plain.pdf")).toEqual({ found: [], problem });
+		// A binary file, not named a PDF, with a PDF header and no stream.
+		const marked = plain.toString("latin1").replace("\n", "\n%\xe2\xe3\xcf\xd3\n");
+		expect(read(Buffer.from(marked, "latin1"), "scan.bin")).toEqual({ found: [], problem });
 		expect(read(locked("/Encr#79pt"))).toEqual({ found: [], problem });
 		expect(read(locked("/#45#6e#63rypt"), "scan.bin")).toEqual({ found: [], problem });
 		const tail = "\nendobj\ntrailer << /Root 1 0 R /Encrypt 5 0 R >>\n%%EOF\n";
