@@ -415,15 +415,17 @@ export class NativeReplySourceStore {
 	}
 	/**
 	 * The mail this draft answers, as its flags need it. The link authenticates the mail's digest, so
-	 * unlike read() this outlives a later label, checkpoint or account change.
+	 * unlike read() this outlives a later label, checkpoint or account change. Undefined while the
+	 * message has no parsed row: it was deleted or waits to be parsed again.
 	 */
-	mailInTransaction(tx: SqlTransaction, input: DraftBinding): ParsedMail {
+	mailInTransaction(tx: SqlTransaction, input: DraftBinding): ParsedMail | undefined {
 		try {
 			this.#live();
 			assertStoreTransaction(this.#store, tx);
 			const { stored } = this.#linked(tx, emailBinding(input));
 			const row = tx.get<{ json: string | null }>(MAIL_SQL, [stored.source.messageId]);
-			if (typeof row?.json !== "string") refuse();
+			if (row === undefined) return undefined;
+			if (typeof row.json !== "string") refuse();
 			const mail = JSON.parse(row.json) as ParsedMail;
 			if (jcsSha256(mail) !== stored.source.mailSha256) refuse();
 			return immutableDraftData(mail);
