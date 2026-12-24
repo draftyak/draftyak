@@ -37,15 +37,16 @@ export function tierFromMode(mode: string): Tier {
 export function vitestConfig(env: ConfigEnv): ViteUserConfig {
 	const tier = tierFromMode(env.mode);
 	const otherTiers = [tierFiles.heavy, tierFiles.live, tierFiles.device];
+	const windowsCi = tier === "unit" && process.platform === "win32" && process.env.CI === "true";
 	// Slow Windows CI disks can push SQLite unit transactions past the usual 30 seconds.
-	const timeout =
-		tier === "unit" && process.platform === "win32" && process.env.CI === "true" ? 90_000 : 30_000;
+	const timeout = windowsCi ? 90_000 : 30_000;
 	return {
 		// No .env loading: live secrets reach tests only through the spike kit.
 		envDir: false,
 		test: {
-			// Bound per-package forks when workspace tasks share the same machine.
-			maxWorkers: 2,
+			// Bound per-package forks when workspace tasks share the same machine. The Windows CI jobs
+			// run one package at a time on four cores.
+			maxWorkers: windowsCi ? 3 : 2,
 			include: [tierFiles[tier]],
 			exclude: tier === "unit" ? [...defaultExclude, ...otherTiers] : defaultExclude,
 			passWithNoTests: tier !== "unit",
