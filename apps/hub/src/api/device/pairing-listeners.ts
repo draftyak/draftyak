@@ -1,4 +1,3 @@
-import { networkInterfaces } from "node:os";
 import type { TLSSocket } from "node:tls";
 import {
 	type NativeDevicePeer,
@@ -9,8 +8,8 @@ import {
 import type { DeviceBind } from "../../identity/device-pairing/addresses.ts";
 import { followDeviceListeners } from "../../identity/device-pairing/listener-changes.ts";
 import { deviceListeners } from "../../identity/device-pairing/listener-record.ts";
+import { onThisComputer } from "../../identity/device-pairing/this-computer.ts";
 import type { HubSession } from "../../lifecycle/session.ts";
-import { addressFacts } from "../../plugins/broker/network/address-facts.ts";
 
 export interface PairingListenerStatus {
 	readonly id: string;
@@ -36,18 +35,6 @@ interface Listener {
 
 const RETRY_MS = 30_000;
 
-function onThisMachine(address: string): boolean {
-	if (addressFacts(address).locality === "loopback") return true;
-	try {
-		return Object.values(networkInterfaces()).some((entries) =>
-			entries?.some((entry) => entry.address === address),
-		);
-	} catch {
-		// Then opening the listener decides.
-		return true;
-	}
-}
-
 /**
  * Keeps a device listener open at each address an admin recorded, beside the hub's loopback one and
  * under the same TLS and device checks. It tries again what it can't open, and never listens at
@@ -70,7 +57,7 @@ export function openPairingListeners(
 		let tls: NativeDeviceTls | undefined,
 			state: Listener["state"] = "address-missing",
 			reached = false;
-		if (onThisMachine(bind.address))
+		if (onThisComputer(bind.address))
 			try {
 				tls = new NativeDeviceTls(session.devices, session.identity, (peer, socket) => {
 					if (closed || !recorded().some(({ id }) => id === bind.id)) return void socket.destroy();
@@ -98,7 +85,7 @@ export function openPairingListeners(
 		const stale = [...held.values()].filter(
 			({ bind, state }) =>
 				!binds.some(({ id }) => id === bind.id) ||
-				(state === "listening" && !onThisMachine(bind.address)),
+				(state === "listening" && !onThisComputer(bind.address)),
 		);
 		for (const { bind } of stale) held.delete(bind.id);
 		await Promise.all(stale.map(({ tls }) => tls?.close()));
