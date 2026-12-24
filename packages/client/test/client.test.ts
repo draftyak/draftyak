@@ -147,6 +147,7 @@ test("uses the four actual methods, paths, query and canonical JSON through the 
 		"pageMessages",
 		"pageOutboxItems",
 		"putOwnerSettings",
+		"requestDraftSend",
 		"saveDraftRevision",
 		"startReplyDraft",
 	]);
@@ -622,6 +623,15 @@ const newReply = (part: { draft?: object; revision?: object; content?: object } 
 		revision: { ...revision, content, ...part.revision },
 	};
 };
+const at = {
+	kind: "at",
+	notBefore: 1_798_819_200_000,
+	zone: "Etc/UTC",
+	localWallTime: "2027-01-01T16:00+00:00",
+	latenessSec: 900,
+	holdIfNewInbound: true,
+};
+const send = { expectedRev: 2, schedule: at };
 
 test("asks for drafts and proposals with the documented methods, paths and queries", async () => {
 	const list = { conversationId, drafts: [header()] };
@@ -630,7 +640,7 @@ test("asks for drafts and proposals with the documented methods, paths and queri
 	const page = { accountId, items: [item(601), item(600)], nextBefore: outboxId };
 	const older = { accountId, items: [item(599)], nextBefore: null };
 	const stored = { outcome: "saved", current: current() };
-	const calls: readonly [Operation, unknown, string, string][] = [
+	const calls: readonly [Operation, unknown, string, string, unknown?][] = [
 		[
 			(client) => client.listConversationDrafts(conversationId),
 			list,
@@ -650,6 +660,14 @@ test("asks for drafts and proposals with the documented methods, paths and queri
 			stored,
 			"POST",
 			`drafts/${draftId}/revisions`,
+			save,
+		],
+		[
+			(client) => client.requestDraftSend(draftId, send),
+			{ kind: "waiting", item: item() },
+			"POST",
+			`drafts/${draftId}/send-requests`,
+			send,
 		],
 		[(client) => client.pageOutboxItems(accountId), page, "GET", `outbox?accountId=${accountId}`],
 		[
@@ -660,7 +678,7 @@ test("asks for drafts and proposals with the documented methods, paths and queri
 		],
 		[(client) => client.getOutboxItem(outboxId), item(), "GET", `outbox/${outboxId}`],
 	];
-	for (const [operation, value, method, target] of calls) {
+	for (const [operation, value, method, target, body] of calls) {
 		const fixture = clientWith(() => json(value));
 		assert.deepEqual(await operation(fixture.client), value);
 		const [request] = fixture.requests;
@@ -671,7 +689,7 @@ test("asks for drafts and proposals with the documented methods, paths and queri
 			request?.headers.get("content-type"),
 			method === "POST" ? "application/json" : null,
 		);
-		if (method === "POST") assert.deepEqual(await request?.json(), save);
+		if (method === "POST") assert.deepEqual(await request?.json(), body);
 	}
 });
 
@@ -744,6 +762,21 @@ test("takes an answer only if it belongs to what was asked", async () => {
 		[(client) => client.saveDraftRevision(draftId, save), saved(current(2, "DYTEST other"))],
 		[(client) => client.saveDraftRevision(draftId, save), saved(current(3))],
 		[(client) => client.saveDraftRevision(draftId, save), saved(current(), "sent")],
+		...[
+			{ kind: "waiting", item: { ...item(), draftId: id(401) } },
+			{ kind: "waiting", item: { ...item(), rev: 1 } },
+			{ kind: "waiting", item: { ...item(), state: "REJECTED" } },
+			{ kind: "conflict", current: current(3, undefined, id(401)) },
+			{ kind: "refused" },
+			{ kind: "refused", reason: null },
+			{ kind: "refused", reason: "" },
+			{ kind: "refused", reason: "Not a code" },
+			{ kind: "refused", reason: "X".repeat(65) },
+			{ kind: "refused", reason: "UNAVAILABLE", item: item() },
+		].map((value): [Operation, unknown] => [
+			(client) => client.requestDraftSend(draftId, send),
+			value,
+		]),
 		[
 			(client) => client.startReplyDraft(messageId, reply),
 			started(inState("discarded"), "existing"),
@@ -859,6 +892,25 @@ test("reports each outcome of a save with the draft that the hub holds", async (
 	assert.equal(written.content.body, "Cafe\u0301\r\nnext\rlast");
 });
 
+test("reports each answer to a send request", async () => {
+	for (const value of [
+		{ kind: "waiting", item: item() },
+		{ kind: "conflict", current: current(3) },
+		{ kind: "conflict", current: { ...current(), draft: { ...header(), state: "sent" } } },
+		{ kind: "refused", reason: "SCHEDULE_LIMIT" },
+		// From a newer hub: it stays a refusal, not an answer that nobody can read.
+		{ kind: "refused", reason: "DYTEST_LATER" },
+	])
+		assert.deepEqual(
+			await clientWith(() => json(value)).client.requestDraftSend(draftId, send),
+			value,
+		);
+	const fixture = clientWith(() => json({ kind: "waiting", item: item() }));
+	const now = { expectedRev: 2, schedule: { kind: "now" } };
+	await fixture.client.requestDraftSend(draftId, now);
+	assert.deepEqual(await fixture.requests[0]?.json(), now);
+});
+
 test("refuses a draft or proposal request that the hub would refuse, before sending it", async () => {
 	const fixture = clientWith(() => {
 		throw new Error("DYTEST should not fetch");
@@ -873,6 +925,7 @@ test("refuses a draft or proposal request that the hub would refuse, before send
 			() => client.saveDraftRevision(invalid, save),
 			() => client.startReplyDraft(invalid, reply),
 			() => client.discardDraft(invalid, discard),
+			() => client.requestDraftSend(invalid, send),
 			() => client.pageOutboxItems(invalid),
 			() => client.pageOutboxItems(accountId, invalid),
 			() => client.getOutboxItem(invalid),
@@ -895,6 +948,16 @@ test("refuses a draft or proposal request that the hub would refuse, before send
 		operations.push(() => client.startReplyDraft(messageId, value));
 	for (const value of [undefined, {}, { expectedRev: 0 }, { expectedRev: "2" }, save])
 		operations.push(() => client.discardDraft(draftId, value));
+	for (const value of [
+		undefined,
+		{ expectedRev: 2 },
+		{ ...send, expectedRev: 0 },
+		{ ...send, to: ["dytest-other@example.invalid"] },
+		{ ...send, schedule: "now" },
+		{ ...send, schedule: { kind: "now", notBefore: 1 } },
+		{ ...send, schedule: { ...at, latenessSec: 1 } },
+	])
+		operations.push(() => client.requestDraftSend(draftId, value));
 	for (const [index, operation] of operations.entries())
 		await assert.rejects(operation(client), fixed("CLIENT_INVALID_REQUEST"), String(index));
 	assert.equal(fixture.requests.length, 0);
@@ -908,6 +971,7 @@ test("accepts the documented errors of the draft and outbox operations only", as
 		[(client) => client.saveDraftRevision(draftId, save), true],
 		[(client) => client.startReplyDraft(messageId, reply), true],
 		[(client) => client.discardDraft(draftId, discard), true],
+		[(client) => client.requestDraftSend(draftId, send), true],
 		[(client) => client.pageOutboxItems(accountId), true],
 		[(client) => client.getOutboxItem(outboxId), true],
 	];
