@@ -24,6 +24,7 @@ pub mod admin;
 pub mod ai_credential;
 pub mod backup;
 mod endpoint;
+pub mod export;
 mod listeners;
 mod policy;
 mod recovery;
@@ -79,6 +80,9 @@ routes! {
     "backup-file","GET","/device/v1/operations/<id>/backup",Some("admin"),"confirmed","none",0,1024,"BackupFile",None,false;
     "backup-part","POST","/device/v1/backup/parts",Some("admin"),"confirmed","BackupPartRequest",1024,1048576,"BackupPart",None,false;
     "operation-secret","POST","/device/v1/operations/<id>/secret",Some("admin"),"confirmed","OperationSecret",32768,1024,"OperationSecretHeld",None,false;
+    "export-status","GET","/device/v1/operations/<id>/export",Some("admin"),"confirmed","none",0,1024,"ExportStatus",None,false;
+    "export-part","POST","/device/v1/export/parts",Some("admin"),"confirmed","ExportPartRequest",1024,1048576,"ExportPart",None,false;
+    "export-cancel","POST","/device/v1/export/cancel",Some("admin"),"confirmed","ExportCancelRequest",1024,1024,"ExportCancelled",None,false;
 }
 pub const DEVICE_API_ERRORS: &[(&str, u16)] = &[
     ("INVALID_REQUEST", 400),
@@ -165,6 +169,31 @@ pub const DEVICE_API_ROUTE_ERRORS: &[(&str, &[&str])] = &[
             "NOT_FOUND",
             "TOO_LARGE",
             "STALE",
+            "UNAVAILABLE",
+        ],
+    ),
+    (
+        "export-status",
+        &["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "UNAVAILABLE"],
+    ),
+    (
+        "export-part",
+        &[
+            "INVALID_REQUEST",
+            "FORBIDDEN",
+            "NOT_FOUND",
+            "TOO_LARGE",
+            "STALE",
+            "UNAVAILABLE",
+        ],
+    ),
+    (
+        "export-cancel",
+        &[
+            "INVALID_REQUEST",
+            "FORBIDDEN",
+            "NOT_FOUND",
+            "TOO_LARGE",
             "UNAVAILABLE",
         ],
     ),
@@ -585,6 +614,10 @@ pub fn check_schema(name: &str, value: &Value) -> bool {
         "BackupFile" => backup::file(value),
         "BackupPartRequest" => backup::part_request(value),
         "BackupPart" => backup::part(value),
+        "ExportStatus" => export::status(value),
+        "ExportPartRequest" => export::part_request(value),
+        "ExportPart" => export::part(value),
+        "ExportCancelRequest" | "ExportCancelled" => export::cancellation(value),
         _ => false,
     }
 }

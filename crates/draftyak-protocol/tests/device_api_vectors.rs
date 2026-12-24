@@ -83,6 +83,10 @@ fn run(case: &Value) -> bool {
         "backup-part" => {
             api::backup::check_backup_part(&case["part"], &case["request"], &case["file"])
         }
+        "export-status" => api::export::check_export_status(&case["status"], &case["context"]),
+        "export-part" => {
+            api::export::check_export_part(&case["part"], &case["request"], &case["status"])
+        }
         "error" if case.get("receivedHex").is_some() || case.get("padToBytes").is_some() => {
             let Some(bytes) = received(case) else {
                 return false;
@@ -414,5 +418,5 @@ fn agent_session_access_has_no_device_creation_or_future_subject_expansion() {
     let mut extra = json!({"kind":"agent-session.v1","id":SESSION_ID});
     extra["flagsAcked"] = json!([]);
     assert!(!api::check_schema("ChallengeRequest", &extra));
-    assert_eq!(api::DEVICE_API_ROUTES.len(), 23);
+    assert_eq!(api::DEVICE_API_ROUTES.len(), 26);
 }

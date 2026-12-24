@@ -359,6 +359,21 @@
     },
     {
       "$ref": "#/$defs/draftyak.device-api.BackupPart"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.ExportStatus"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.ExportPartRequest"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.ExportPart"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.ExportCancelRequest"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.ExportCancelled"
     }
   ],
   "title": "DraftYak device API v1",
@@ -5349,6 +5364,289 @@
         "id",
         "offset",
         "data"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.ExportStatus": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "preparing"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "device": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "messages": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "Messages the hub has read so far."
+            },
+            "bodies": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "Those of them that it has the body of."
+            }
+          },
+          "required": [
+            "state",
+            "id",
+            "device",
+            "messages",
+            "bodies"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "ready"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "device": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "files": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "file": {
+                      "type": "string",
+                      "const": "mbox"
+                    },
+                    "byteLength": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1074790400
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "minLength": 64,
+                      "maxLength": 64,
+                      "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+                      "description": "A SHA-256 digest as 64 lower-case hex characters."
+                    }
+                  },
+                  "required": [
+                    "file",
+                    "byteLength",
+                    "sha256"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "file": {
+                      "type": "string",
+                      "const": "metadata"
+                    },
+                    "byteLength": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1074790400
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "minLength": 64,
+                      "maxLength": 64,
+                      "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+                      "description": "A SHA-256 digest as 64 lower-case hex characters."
+                    }
+                  },
+                  "required": [
+                    "file",
+                    "byteLength",
+                    "sha256"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "remainingMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600000,
+              "description": "How long the hub still keeps both files if no other part is fetched."
+            }
+          },
+          "required": [
+            "state",
+            "id",
+            "device",
+            "files",
+            "remainingMs"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "failed"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "device": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "recipient",
+                "limit",
+                "cancelled",
+                "unavailable"
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "id",
+            "device",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "draftyak.device-api.ExportPartRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "file": {
+          "type": "string",
+          "enum": [
+            "mbox",
+            "metadata"
+          ]
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "id",
+        "file",
+        "offset"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.ExportPart": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "file": {
+          "type": "string",
+          "enum": [
+            "mbox",
+            "metadata"
+          ]
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "data": {
+          "type": "string",
+          "maxLength": 699051,
+          "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$(?![\\s\\S])"
+        }
+      },
+      "required": [
+        "id",
+        "file",
+        "offset",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.ExportCancelRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.ExportCancelled": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        }
+      },
+      "required": [
+        "id"
       ],
       "additionalProperties": false
     }

@@ -1,5 +1,5 @@
 use draftyak_protocol::{
-    device_api::{self as api, backup},
+    device_api::{self as api, backup, export},
     hash::jcs_sha256,
     sign::{base64url_decode, base64url_encode},
 };
@@ -85,5 +85,81 @@ fn a_backup_file_of_any_size_is_rebuilt_from_exactly_its_parts() {
         // The device compares the whole file before its last request lets the hub delete it.
         assert_eq!(saved, bytes);
         assert!(ask(length).is_empty());
+    }
+}
+
+#[test]
+fn both_files_of_an_export_are_rebuilt_from_exactly_their_parts() {
+    const ID: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const DEVICE: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+    let part_bytes = usize::try_from(export::EXPORT_PART_BYTES).unwrap();
+    for (mail, lines) in [
+        (1, 1),
+        (part_bytes - 1, 2 * part_bytes),
+        (part_bytes, part_bytes),
+        (part_bytes + 1, part_bytes - 1),
+        (2 * part_bytes + 77, part_bytes + 5),
+    ] {
+        let bytes = |length: usize, step: usize| -> Vec<u8> {
+            (0..length).map(|i| (i % step) as u8).collect()
+        };
+        let files = [("mbox", bytes(mail, 251)), ("metadata", bytes(lines, 241))];
+        let status = json!({"state":"ready","id":ID,"device":DEVICE,"remainingMs":1000,
+            "files":files.iter().map(|(file, bytes)| json!({"file":file,
+                "byteLength":bytes.len(),"sha256":"a".repeat(64)})).collect::<Vec<_>>()});
+        assert!(export::check_export_status(
+            &status,
+            &json!({"operation":ID,"device":DEVICE})
+        ));
+        assert!(!export::check_export_status(
+            &status,
+            &json!({"operation":ID,"device":ID})
+        ));
+        let ask = |file: &str, bytes: &[u8], offset: usize| {
+            let request = json!({"id":ID,"file":file,"offset":offset});
+            assert!(api::check_route_request("export-part", Some(&request)));
+            let end = bytes.len().min(offset + part_bytes);
+            let part = json!({"id":ID,"file":file,"offset":offset,
+                "data":base64url_encode(&bytes[offset..end])});
+            assert!(api::check_route_response_bytes(
+                "export-part",
+                &serde_json::to_vec(&part).unwrap()
+            ));
+            export::check_export_part(&part, &request, &status)
+                .then(|| base64url_decode(part["data"].as_str().unwrap()).unwrap())
+        };
+        for (file, bytes) in &files {
+            let mut saved = Vec::new();
+            while saved.len() < bytes.len() {
+                saved.extend(ask(file, bytes, saved.len()).unwrap());
+            }
+            assert_eq!(&saved, bytes);
+            // Both files are compared before the last request, at the end of the last file.
+            let end = ask(file, bytes, bytes.len());
+            assert_eq!(end, (*file == "metadata").then(Vec::new));
+        }
+    }
+}
+
+#[test]
+fn an_export_lists_the_mail_and_then_the_metadata_up_to_the_largest_size() {
+    let file =
+        |file: &str, length: u64| json!({"file":file,"byteLength":length,"sha256":"a".repeat(64)});
+    let largest = export::EXPORT_FILE_MAX_BYTES;
+    for (files, valid) in [
+        (vec![file("mbox", largest), file("metadata", largest)], true),
+        (vec![file("mbox", largest + 1), file("metadata", 1)], false),
+        (vec![file("mbox", 1), file("metadata", largest + 1)], false),
+        (vec![file("metadata", 1), file("mbox", 1)], false),
+        (vec![file("mbox", 1), file("mbox", 1)], false),
+        (vec![file("mbox", 1)], false),
+    ] {
+        let status = json!({"state":"ready","id":"01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "device":"01ARZ3NDEKTSV4RRFFQ69G5FAW","files":files,"remainingMs":1000});
+        assert_eq!(
+            api::check_route_response("export-status", &status),
+            valid,
+            "{status}"
+        );
     }
 }

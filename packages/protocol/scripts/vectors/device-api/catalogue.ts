@@ -191,6 +191,27 @@ export const routes: readonly RouteVector[] = [
 		1024,
 		"OperationSecretHeld",
 	),
+	route("export-status", "GET", "operations/<id>/export", "admin", "none", 0, 1024, "ExportStatus"),
+	route(
+		"export-part",
+		"POST",
+		"export/parts",
+		"admin",
+		"ExportPartRequest",
+		1024,
+		1048576,
+		"ExportPart",
+	),
+	route(
+		"export-cancel",
+		"POST",
+		"export/cancel",
+		"admin",
+		"ExportCancelRequest",
+		1024,
+		1024,
+		"ExportCancelled",
+	),
 ];
 export const errors: Readonly<Record<string, number>> = {
 	INVALID_REQUEST: 400,
@@ -236,6 +257,9 @@ export const routeErrors: Readonly<Record<string, readonly string[]>> = {
 		"STALE",
 		"UNAVAILABLE",
 	],
+	"export-status": ["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "UNAVAILABLE"],
+	"export-part": ["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "TOO_LARGE", "STALE", "UNAVAILABLE"],
+	"export-cancel": ["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "TOO_LARGE", "UNAVAILABLE"],
 };
 export const adminKinds = [
 	"plugin.install",

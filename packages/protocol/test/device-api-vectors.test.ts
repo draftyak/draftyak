@@ -10,6 +10,8 @@ import {
 	checkBackupPart,
 	checkChallenge,
 	checkEventStream,
+	checkExportPart,
+	checkExportStatus,
 	checkFrameLength,
 	checkRouteLength,
 	checkRouteRequest,
@@ -74,6 +76,13 @@ function evaluate(vector: ApiCase): boolean {
 			return checkBackupFile(vector.file, vector.context as { operation: string; device: string });
 		case "backup-part":
 			return checkBackupPart(vector.part, vector.request, vector.file);
+		case "export-status":
+			return checkExportStatus(
+				vector.status,
+				vector.context as { operation: string; device: string },
+			);
+		case "export-part":
+			return checkExportPart(vector.part, vector.request, vector.status);
 		case "stream":
 			return checkEventStream(vector.frames as unknown[]);
 		case "length":

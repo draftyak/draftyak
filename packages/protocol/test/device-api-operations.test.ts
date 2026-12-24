@@ -224,6 +224,205 @@ describe("backup delivery over the device API", () => {
 	});
 });
 
+describe("export delivery over the device API", () => {
+	const PART = api.EXPORT_PART_BYTES;
+	const LARGEST = api.EXPORT_FILE_MAX_BYTES;
+	const owner = { operation: SNAPSHOT_IDS.op, device: SNAPSHOT_IDS.device };
+	const binding = { id: owner.operation, device: owner.device };
+	const preparing: api.ExportStatus = {
+		state: "preparing",
+		...binding,
+		messages: 1_200,
+		bodies: 300,
+	};
+	const failed = (reason: string) => ({ state: "failed", ...binding, reason });
+	const fileOf = <Kind extends api.ExportFileKind>(
+		file: Kind,
+		bytes: Buffer,
+	): api.ExportFile<Kind> => ({
+		file,
+		byteLength: bytes.byteLength,
+		sha256: createHash("sha256").update(bytes).digest("hex"),
+	});
+	const statusOf = (mbox: Buffer, metadata: Buffer) => ({
+		state: "ready" as const,
+		...binding,
+		files: [fileOf("mbox", mbox), fileOf("metadata", metadata)] as const,
+		remainingMs: 1_000,
+	});
+	const partAt = (file: api.ExportFileKind, bytes: Buffer, offset: number): api.ExportPart => ({
+		id: owner.operation,
+		file,
+		offset,
+		data: bytes.subarray(offset, offset + PART).toString("base64url"),
+	});
+	it("binds every state to the operation and to the device that signed it", () => {
+		for (const status of [
+			preparing,
+			statusOf(randomBytes(10), randomBytes(20)),
+			...["recipient", "limit", "cancelled", "unavailable"].map(failed),
+		]) {
+			expect(api.checkRouteResponseBytes("export-status", received(status))).toBe(true);
+			expect(api.checkExportStatus(status, owner)).toBe(true);
+			for (const change of [
+				{ device: SNAPSHOT_IDS.candidate },
+				{ operation: SNAPSHOT_IDS.candidate },
+			])
+				expect(api.checkExportStatus(status, { ...owner, ...change })).toBe(false);
+			const { device: _, ...unbound } = status;
+			expect(api.checkRouteResponse("export-status", unbound)).toBe(false);
+			expect(api.checkExportStatus(unbound, owner)).toBe(false);
+		}
+		expect(api.checkRouteResponse("export-status", failed("folder"))).toBe(false);
+	});
+	it("rebuilds both files of any size from exactly the parts it asked for, one after the other", () => {
+		for (const [mail, lines] of [
+			[1, 1],
+			[PART - 1, 2 * PART],
+			[PART, PART],
+			[PART + 1, PART - 1],
+			[2 * PART + 77, PART + 5],
+		] as const) {
+			const bytes = { mbox: randomBytes(mail), metadata: randomBytes(lines) },
+				status = statusOf(bytes.mbox, bytes.metadata);
+			const ask = (file: api.ExportFileKind, offset: number): Buffer => {
+				const request = { id: status.id, file, offset };
+				expect(api.checkRouteRequest("export-part", request)).toBe(true);
+				const answer = received(partAt(file, bytes[file], offset));
+				expect(api.checkRouteResponseBytes("export-part", answer)).toBe(true);
+				const part = JSON.parse(answer.toString("utf8")) as api.ExportPart;
+				expect(api.checkExportPart(part, request, status)).toBe(true);
+				return Buffer.from(part.data, "base64url");
+			};
+			for (const { file, byteLength, sha256 } of status.files) {
+				const saved: Buffer[] = [];
+				for (let offset = 0; offset < byteLength; offset += PART) {
+					saved.push(ask(file, offset));
+					// The answer was lost, so the device asks for the same part again.
+					expect(ask(file, offset)).toEqual(saved.at(-1));
+				}
+				expect(createHash("sha256").update(Buffer.concat(saved)).digest("hex")).toBe(sha256);
+			}
+			// The device compares both files before its last request lets the hub delete them.
+			expect(ask("metadata", lines)).toHaveLength(0);
+			const early = { id: status.id, file: "mbox", offset: mail };
+			expect(api.checkExportPart({ ...early, data: "" }, early, status)).toBe(false);
+		}
+	});
+	it("lists the mail and then the metadata, once each and up to the largest size", () => {
+		const { files, ...status } = statusOf(randomBytes(1), randomBytes(1)),
+			[mbox, metadata] = files;
+		for (const [list, valid] of [
+			[[mbox, metadata], true],
+			[[metadata, mbox], false],
+			[[mbox, mbox], false],
+			[[mbox], false],
+			[[mbox, metadata, metadata], false],
+			[
+				[
+					{ ...mbox, byteLength: LARGEST },
+					{ ...metadata, byteLength: LARGEST },
+				],
+				true,
+			],
+			[[{ ...mbox, byteLength: LARGEST + 1 }, metadata], false],
+			[[mbox, { ...metadata, byteLength: LARGEST + 1 }], false],
+		] as const)
+			expect(
+				api.checkRouteResponseBytes("export-status", received({ ...status, files: list })),
+				JSON.stringify(list),
+			).toBe(valid);
+	});
+	it("leaves room for what age adds to the largest export", () => {
+		// The header and nonce of one X25519 recipient, and a tag for each 64 KiB.
+		const plain = 1_073_741_824,
+			encrypted = 184 + plain + 16 * (plain / 65_536);
+		expect(encrypted).toBeLessThanOrEqual(LARGEST);
+	});
+	it("refuses a part that is oversized, cut short, moved or from the other file", () => {
+		// Both files hold the same bytes, so that only a part's own members tell them apart.
+		const bytes = randomBytes(2 * PART),
+			status = statusOf(bytes, bytes),
+			request = { id: status.id, file: "mbox", offset: PART },
+			part = partAt("mbox", bytes, PART);
+		expect(api.checkExportPart(part, request, status)).toBe(true);
+		for (const wrong of [
+			{ ...part, data: bytes.subarray(PART, 2 * PART - 1).toString("base64url") },
+			{ ...part, data: "" },
+			partAt("mbox", bytes, 0),
+			partAt("metadata", bytes, PART),
+			{ ...part, id: SNAPSHOT_IDS.login },
+			{ ...part, last: true },
+		])
+			expect(api.checkExportPart(wrong, request, status)).toBe(false);
+		const oversized = { ...part, data: bytes.subarray(0, PART + 1).toString("base64url") };
+		expect(api.checkRouteResponseBytes("export-part", received(oversized))).toBe(false);
+		expect(received(oversized).byteLength).toBeLessThan(1_048_576);
+		for (const other of [{ ...status, id: SNAPSHOT_IDS.login }, preparing, failed("cancelled")])
+			expect(api.checkExportPart(part, request, other)).toBe(false);
+		for (const change of [{ offset: 0 }, { file: "metadata" }])
+			expect(api.checkExportPart(part, { ...request, ...change }, status)).toBe(false);
+	});
+	it("cancels one export by its operation alone", () => {
+		for (const [value, valid] of [
+			[{ id: owner.operation }, true],
+			[{}, false],
+			[binding, false],
+			[{ id: owner.operation, pin: "123456" }, false],
+		] as const) {
+			expect(api.checkRouteRequestBytes("export-cancel", received(value))).toBe(valid);
+			expect(api.checkRouteResponseBytes("export-cancel", received(value))).toBe(valid);
+		}
+	});
+	it("has no member for a folder, a file name or an address", () => {
+		const names = new Set<string>();
+		const collect = (value: unknown): void => {
+			if (value === null || typeof value !== "object") return;
+			for (const [name, inner] of Object.entries(value)) {
+				if (name === "properties") for (const member of Object.keys(inner)) names.add(member);
+				collect(inner);
+			}
+		};
+		const routes = operations.filter(({ id }) => id.startsWith("export-"));
+		expect(routes).toHaveLength(3);
+		for (const { request, response } of routes)
+			for (const schema of [api.DEVICE_API_SCHEMAS[request], api.DEVICE_API_SCHEMAS[response]])
+				if (schema) collect(jsonSchemaOf(schema));
+		expect([...names].toSorted()).toEqual([
+			"bodies",
+			"byteLength",
+			"data",
+			"device",
+			"file",
+			"files",
+			"id",
+			"messages",
+			"offset",
+			"reason",
+			"remainingMs",
+			"sha256",
+			"state",
+		]);
+	});
+	it("answers false for hostile objects instead of running or throwing them", () => {
+		const status = statusOf(randomBytes(4), randomBytes(4)),
+			request = { id: status.id, file: "mbox", offset: 0 },
+			throwing = new Proxy(
+				{},
+				{
+					get: () => {
+						throw new Error("read");
+					},
+				},
+			);
+		expect(api.checkExportStatus(throwing, owner)).toBe(false);
+		expect(api.checkExportStatus(status, throwing as typeof owner)).toBe(false);
+		expect(api.checkExportPart(throwing, request, status)).toBe(false);
+		expect(api.checkExportPart(partAt("mbox", randomBytes(4), 0), throwing, status)).toBe(false);
+		expect(api.checkExportPart(partAt("mbox", randomBytes(4), 0), request, throwing)).toBe(false);
+	});
+});
+
 describe("device revocation", () => {
 	const request = { device: SNAPSHOT_IDS.candidate, pin: "123456" };
 	it("refuses a request without its PIN in value and received form", () => {

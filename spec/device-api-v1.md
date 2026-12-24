@@ -414,9 +414,9 @@ of this doesn't hold, the hub answers `STALE`.
 holds `admin` and every capability of the new set; the hub checks it at operation
 creation, challenge and acceptance, and the trusted window checks it before asking
 for the PIN. No device changes its own capabilities. The hub carries out an
-accepted operation from its stored record alone and delivers a backup only to the
-device that signed. Every other admin kind stays closed until a contract adds its
-subject.
+accepted operation from its stored record alone and delivers a backup or an
+export only to the device that signed. Every other admin kind stays closed until a
+contract adds its subject.
 
 SignedEnvelope is only `{statement,signature,pin}`. Its statement is unchanged
 from the challenge and must parse as the signed route's type. Signature is
@@ -444,6 +444,9 @@ serve the route yet.
 | backup-file | `GET /device/v1/operations/<id>/backup` | confirmed admin, and the device that signed the operation | none | BackupFile / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, UNAVAILABLE |
 | backup-part | `POST /device/v1/backup/parts` | confirmed admin, and the device that signed the operation | BackupPartRequest / 1 KiB | BackupPart / 1 MiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, STALE, UNAVAILABLE |
 | operation-secret | `POST /device/v1/operations/<id>/secret` | confirmed admin, and the device that created the operation | OperationSecret / 32 KiB | OperationSecretHeld / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, STALE, UNAVAILABLE |
+| export-status | `GET /device/v1/operations/<id>/export` | confirmed admin, and the device that signed the operation | none | ExportStatus / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, UNAVAILABLE |
+| export-part | `POST /device/v1/export/parts` | confirmed admin, and the device that signed the operation | ExportPartRequest / 1 KiB | ExportPart / 1 MiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, STALE, UNAVAILABLE |
+| export-cancel | `POST /device/v1/export/cancel` | confirmed admin, and the device that signed the operation | ExportCancelRequest / 1 KiB | ExportCancelled / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
 
 **Revocation.** DeviceRevocationRequest is `{device,pin}`: the device to revoke,
 which may be the asking one, and the PIN of the approver who asks. A device the
@@ -521,6 +524,68 @@ answer or `NOT_FOUND` to this last request changes nothing for the device.
 that has no file, and a file that was fetched, could not be made or ran out of
 time. The hub checks the device itself on every request, so a confirmation that
 ended after the approval refuses the rest of the file with `FORBIDDEN`.
+
+**Export delivery.** An accepted `data.export` operation makes two files, both
+encrypted to the record's `recipient`, for the device that signed it and no
+other: `mbox` holds the messages whose bodies the hub has stored, and `metadata`
+describes every message the hub knows of the account. The `<id>` and every `id`
+here is that operation's. ExportStatus is one of:
+
+- `{state:'preparing',id,device,messages,bodies}` while the hub works: how many
+  messages it has read so far, and how many of them it has the body of.
+- `{state:'ready',id,device,files,remainingMs}`. `files` is
+  `[{file:'mbox',byteLength,sha256},{file:'metadata',byteLength,sha256}]`, always
+  both and in this order: the size and SHA-256 of each whole file. A file has at
+  most 1,074,790,400 bytes: 1 GiB before encryption, and 1 MiB for what
+  encryption adds. `remainingMs` is how long the hub still keeps both if no other
+  part is fetched.
+- `{state:'failed',id,device,reason}`, with nothing left of either file. `reason`
+  is `recipient` when the key is not a valid age key, `limit` when the mailbox is
+  larger than an export may be, `cancelled` when the device cancelled it or the
+  hub was locked or paused while it worked, and otherwise `unavailable`.
+
+`device` is the device that signed. No event tells it of a new state, so it asks
+again. Before it asks for a part, a device requires
+`checkExportStatus(status,{operation,device})`: the operation it signed and its
+own id.
+
+ExportPartRequest is `{id,file,offset}` and ExportPart `{id,file,offset,data}`,
+with that file's bytes from that offset in unpadded canonical base64url. The parts
+go in order, first all of `mbox` and then all of `metadata`, each from offset 0.
+Each holds exactly 524,288 bytes, the last one of a file the rest. The hub answers
+the next part, or the one before again, however often its answer is lost; any
+other part, or an export that isn't ready, is `STALE`.
+`checkExportPart(part,request,status)` holds only for exactly the part asked.
+
+The hub keeps both ready files for an hour, and each part that it answers starts
+the hour again, so that a large mailbox also arrives over a slow line. At the
+latest 24 hours after the operation was accepted the files are gone. They can wait
+that long because they are encrypted. `remainingMs`, 1 to 3,600,000, always tells
+the time to the nearer of these two ends. The answer `failed` stays for an hour.
+
+After the last part of a file the device compares the SHA-256 of its parts with
+`sha256`. It deletes what it saved of both files when a check fails or the
+download stops before the end. Once both match, the device has its export, and
+only then does it ask for `metadata` at an offset equal to its `byteLength`:
+`data` is empty, and the hub deletes both files. A lost answer or `NOT_FOUND` to
+this last request changes nothing for the device.
+
+ExportCancelRequest is `{id}`, and ExportCancelled `{id}` repeats it. The hub
+stops an export that is still running and deletes what it made of it, finished
+files too, before it answers. The state is then `failed` with `cancelled`; an
+export that had failed before keeps its reason. Cancelling takes no PIN, because
+it only takes something back.
+
+`NOT_FOUND` is the one answer for an operation the asking device didn't sign, one
+that has no export, and an export that was fetched, ran out of time or ended with
+a restart of the hub. The hub checks the device itself on every request, so a
+confirmation that ended after the approval refuses the rest of the files with
+`FORBIDDEN`.
+
+No member names a folder, a file name or an address: the app chooses where the
+files go and what they are called. Mail stands in no answer except as the
+encrypted bytes of a part. These forms grant nothing by themselves, and a hub that
+doesn't serve the routes yet answers `NOT_FOUND`.
 
 ## Events and failures
 

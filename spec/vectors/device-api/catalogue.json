@@ -323,6 +323,48 @@
       "response": "OperationSecretHeld",
       "statementType": null,
       "pairConfirmPolicy": false
+    },
+    {
+      "id": "export-status",
+      "method": "GET",
+      "path": "/device/v1/operations/<id>/export",
+      "role": "device",
+      "capability": "admin",
+      "confirmation": "confirmed",
+      "request": "none",
+      "requestBytes": 0,
+      "responseBytes": 1024,
+      "response": "ExportStatus",
+      "statementType": null,
+      "pairConfirmPolicy": false
+    },
+    {
+      "id": "export-part",
+      "method": "POST",
+      "path": "/device/v1/export/parts",
+      "role": "device",
+      "capability": "admin",
+      "confirmation": "confirmed",
+      "request": "ExportPartRequest",
+      "requestBytes": 1024,
+      "responseBytes": 1048576,
+      "response": "ExportPart",
+      "statementType": null,
+      "pairConfirmPolicy": false
+    },
+    {
+      "id": "export-cancel",
+      "method": "POST",
+      "path": "/device/v1/export/cancel",
+      "role": "device",
+      "capability": "admin",
+      "confirmation": "confirmed",
+      "request": "ExportCancelRequest",
+      "requestBytes": 1024,
+      "responseBytes": 1024,
+      "response": "ExportCancelled",
+      "statementType": null,
+      "pairConfirmPolicy": false
     }
   ],
   "errors": {
@@ -401,6 +443,27 @@
       "NOT_FOUND",
       "TOO_LARGE",
       "STALE",
+      "UNAVAILABLE"
+    ],
+    "export-status": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "UNAVAILABLE"
+    ],
+    "export-part": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "TOO_LARGE",
+      "STALE",
+      "UNAVAILABLE"
+    ],
+    "export-cancel": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "TOO_LARGE",
       "UNAVAILABLE"
     ]
   },
