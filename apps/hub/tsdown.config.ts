@@ -11,6 +11,7 @@ const config: UserConfig = defineConfig({
 	copy: [
 		{ from: "src/api/migrations/*.sql", to: "dist/api/migrations" },
 		{ from: "src/drafts/migrations/*.sql", to: "dist/drafts/migrations" },
+		{ from: "src/drafts/reply-source-migrations/*.sql", to: "dist/drafts/reply-source-migrations" },
 		{ from: "src/identity/devices-migrations/*.sql", to: "dist/devices-migrations" },
 		{ from: "src/jobs/jobs-migrations/*.sql", to: "dist/jobs-migrations" },
 		{ from: "src/events/events-migrations/*.sql", to: "dist/events-migrations" },
@@ -30,6 +31,10 @@ const config: UserConfig = defineConfig({
 			from: "src/identity/admin-challenge-migrations/*.sql",
 			to: "dist/identity/admin-challenge-migrations",
 		},
+		{
+			from: "src/identity/pending-admin/migrations/*.sql",
+			to: "dist/identity/pending-admin/migrations",
+		},
 		{ from: "src/sync/raw-migrations/*.sql", to: "dist/sync/raw-migrations" },
 		{ from: "src/sync/chat-migrations/*.sql", to: "dist/chat-migrations" },
 		{ from: "src/recovery/backup-migrations/*.sql", to: "dist/recovery/backup-migrations" },
@@ -41,6 +46,10 @@ const config: UserConfig = defineConfig({
 		{
 			from: "src/channels/gmail/connection/credential-migrations/*.sql",
 			to: "dist/credential-migrations",
+		},
+		{
+			from: "src/channels/gmail/poll-journal-migrations/*.sql",
+			to: "dist/poll-journal-migrations",
 		},
 	],
 });

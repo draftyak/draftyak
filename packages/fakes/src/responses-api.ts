@@ -125,7 +125,8 @@ function prepare(step: ResponsesApiStep, available: number): Prepared {
 				const { event, data } = entry;
 				if (!/^[A-Za-z0-9_.-]{1,128}$/.test(event)) throw new TypeError("Invalid SSE event name");
 				const frame = `event: ${event}\ndata: ${json(data)}\n\n`;
-				length += encoded(frame, cap - length).byteLength;
+				length += Buffer.byteLength(frame);
+				if (length > cap) throw new RangeError("Scripted response exceeds its byte budget");
 				frames.push(frame);
 			}
 			body = frames.join("");

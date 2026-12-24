@@ -141,7 +141,8 @@ function prepare(step: MessagesApiStep, available: number): Prepared {
 				throw new TypeError("Messages fake SSE event name is invalid");
 			}
 			const frame = `event: ${event}\ndata: ${json(data)}\n\n`;
-			length += encoded(frame, limit - length).byteLength;
+			length += Buffer.byteLength(frame);
+			if (length > limit) throw new RangeError("Messages fake byte limit");
 			frames.push(frame);
 		}
 		text = frames.join("");

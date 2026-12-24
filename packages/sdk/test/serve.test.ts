@@ -521,6 +521,7 @@ describe("plugin MCP serving", () => {
 	it("serves a tsdown fixture with string code generation disabled", async () => {
 		const directory = await mkdtemp(path.join(os.tmpdir(), "draftyak-sdk-serve-"));
 		let child: ReturnType<typeof spawn> | undefined;
+		let closed: ReturnType<typeof once> | undefined;
 		try {
 			await build({
 				entry: [fileURLToPath(new URL("./fixtures/serve-plugin.ts", import.meta.url))],
@@ -542,7 +543,7 @@ describe("plugin MCP serving", () => {
 				["--disallow-code-generation-from-strings", path.join(directory, outputs[0] ?? "")],
 				{ stdio: ["pipe", "pipe", "pipe"], windowsHide: true, cwd: directory },
 			);
-			const stopped = once(child, "exit");
+			closed = once(child, "close");
 			const errors: Buffer[] = [];
 			child.stderr?.on("data", (chunk: Buffer) => errors.push(chunk));
 			if (!child.stdin || !child.stdout) throw new Error("Fixture pipes missing");
@@ -558,7 +559,7 @@ describe("plugin MCP serving", () => {
 				expect(reply.error).toBeUndefined();
 				expect(reply.result?.structuredContent).toEqual({ count: 9 });
 				child.stdin.end();
-				const [code, signal] = await stopped;
+				const [code, signal] = await closed;
 				expect({ code, signal, stderr: Buffer.concat(errors).toString() }).toEqual({
 					code: 0,
 					signal: null,
@@ -570,8 +571,8 @@ describe("plugin MCP serving", () => {
 		} finally {
 			if (child && child.exitCode === null && child.signalCode === null) {
 				child.kill();
-				await once(child, "exit");
 			}
+			await closed?.catch(() => {});
 			await rm(directory, { recursive: true, force: true });
 		}
 	});

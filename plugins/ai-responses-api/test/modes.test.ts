@@ -27,7 +27,7 @@ function context(
 ): AiProviderContext {
 	return {
 		...createPluginContext(
-			{ plugin: "@draftyak/ai-responses-api" },
+			{ plugin: "ai-responses-api" },
 			memoryHost(() => {
 				throw new Error("Unexpected host request");
 			}),

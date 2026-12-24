@@ -1,6 +1,7 @@
 import { rmSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	CREATED_LINK_SQL,
 	DRAFT_USED_SQL,
 	HEADER_LINK_SQL,
 	LOCK_LINK_SQL,
@@ -257,7 +258,13 @@ describe("draft audit linkage", () => {
 				(raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all("{}") as { detail: string }[])
 					.map((step) => step.detail)
 					.join("\n");
-			for (const sql of [HEADER_LINK_SQL, LOCK_LINK_SQL, DRAFT_USED_SQL, OUTBOX_USED_SQL]) {
+			for (const sql of [
+				HEADER_LINK_SQL,
+				CREATED_LINK_SQL,
+				LOCK_LINK_SQL,
+				DRAFT_USED_SQL,
+				OUTBOX_USED_SQL,
+			]) {
 				expect(plan(sql)).not.toMatch(/INDEX/);
 				expect(plan(sql.replace(" NOT INDEXED", ""))).toMatch(/INDEX/);
 			}

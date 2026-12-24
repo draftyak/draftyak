@@ -12,6 +12,13 @@ const actions = [
 	"outbox.superseded",
 	"outbox.approved",
 	"outbox.missed",
+	"outbox.claimed",
+	"outbox.sent",
+	"outbox.failed",
+	"outbox.refused",
+	"outbox.unknown",
+	"outbox.voided",
+	"outbox.cancelled",
 ] as const;
 const fixtures: {
 	fixture: RevisionFixture;
@@ -107,7 +114,7 @@ it("refuses runtime actions and invalid outbox IDs without changing audit rows o
 			"draft.appended",
 			"draft.freeze",
 			"draft.frozen",
-			"outbox.sent",
+			"outbox.restored",
 			"outbox.approved.extra",
 			"",
 		],

@@ -1,0 +1,424 @@
+// @vitest-environment node
+import { createApiClient } from "@draftyak/client";
+import type { EventFrame } from "@draftyak/protocol/device-api";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { DesktopReply, DesktopReview } from "../../src/desktop/desktop-bridge.ts";
+import {
+	createDesktopPlatform,
+	DESKTOP_API_ORIGIN,
+	type DesktopHub,
+	type DesktopPlatform,
+	DesktopPlatformError,
+} from "../../src/desktop/desktop-platform.ts";
+import { createEventSession } from "../../src/platform/event-session.ts";
+import {
+	auditEvent,
+	auditPage,
+	device,
+	devicePage,
+	type FakeBridge,
+	fakeBridge,
+	id,
+	type NativeStream,
+	plugin,
+	pluginList,
+	reply,
+	scheduling,
+	settings,
+	status,
+} from "./desktop-fixtures.ts";
+
+const signal = (): AbortSignal => new AbortController().signal;
+const api = (platform: DesktopPlatform) =>
+	createApiClient({ transport: platform, baseUrl: new URL(DESKTOP_API_ORIGIN) });
+const account = {
+	account: {
+		id: id(7),
+		userId: id(8),
+		alias: "dytest",
+		channel: "email",
+		mode: "full",
+		status: "active",
+		deletionDeadline: null,
+		historyLimitDays: 30,
+		disclosureVersion: 1,
+		createdAt: 1,
+		pluginInstanceId: id(9),
+		address: "dytest-owner@example.invalid",
+	},
+	generation: 1,
+};
+async function failure(work: Promise<unknown>): Promise<unknown> {
+	return work.then(
+		() => "resolved",
+		(error: unknown) =>
+			error instanceof DesktopPlatformError && error.message === "Desktop request failed"
+				? error.code
+				: error,
+	);
+}
+function streamAt(bridge: FakeBridge, index: number): NativeStream {
+	const stream = bridge.streams[index];
+	if (stream === undefined) throw new Error("DYTEST expected an open stream");
+	return stream;
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("desktop platform reads", () => {
+	const reads: readonly [
+		string,
+		string | null,
+		(hub: DesktopHub, at: AbortSignal) => Promise<unknown>,
+		unknown,
+	][] = [
+		["status", null, (hub, at) => hub.status(at), status],
+		["scheduling", null, (hub, at) => hub.scheduling(at), scheduling],
+		["pageDevices", id(3), (hub, at) => hub.pageDevices(id(3), at), devicePage([device(4)])],
+		["listPlugins", null, (hub, at) => hub.listPlugins(at), pluginList(plugin())],
+		["pageAudit", id(9), (hub, at) => hub.pageAudit(id(9), at), auditPage([auditEvent(8)])],
+	];
+
+	it.each(reads)("asks for %s by name and id only", async (operation, asked, read, value) => {
+		const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("DYTEST network"));
+		const bridge = fakeBridge(() => reply(value));
+		const platform = createDesktopPlatform(bridge);
+		await expect(read(platform, signal())).resolves.toEqual(value);
+		expect(bridge.calls.map(({ call }) => call)).toEqual([{ operation, id: asked, body: null }]);
+		expect(fetch).not.toHaveBeenCalled();
+		await platform.close();
+	});
+
+	it.each(reads)("refuses an answer to %s that breaks its contract", async (_name, _id, read) => {
+		const bridge = fakeBridge(() => reply({ ...status, statement: "DYTEST-statement" }));
+		const platform = createDesktopPlatform(bridge);
+		expect(await failure(read(platform, signal()))).toBe("INVALID_RESPONSE");
+		await platform.close();
+	});
+
+	it("refuses a position that is not an id before the native side sees it", async () => {
+		const bridge = fakeBridge();
+		const platform = createDesktopPlatform(bridge);
+		for (const position of ["", "../status", `${id(1)}\n`, "https://dytest.example.invalid"]) {
+			expect(await failure(platform.pageDevices(position, signal()))).toBe("INVALID_REQUEST");
+			expect(await failure(platform.pageAudit(position, signal()))).toBe("INVALID_REQUEST");
+		}
+		expect(bridge.calls).toEqual([]);
+		await platform.close();
+	});
+
+	const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
+	const text = JSON.stringify(status);
+	it.each<[string, () => unknown]>([
+		["too large", () => ({ status: 200, body: bytes(text.padEnd(1025)) })],
+		["empty", () => ({ status: 200, body: new Uint8Array() })],
+		["not JSON", () => ({ status: 200, body: bytes("<html>") })],
+		["not UTF-8", () => ({ status: 200, body: Uint8Array.of(0x22, 0xff, 0x22) })],
+		["repeating a key", () => ({ status: 200, body: bytes(text.replace("{", '{"epoch":9,')) })],
+		["a bodyless status", () => ({ status: 200 })],
+		["text instead of bytes", () => ({ status: 200, body: text })],
+		["an unknown status", () => ({ status: 200.5, body: bytes(text) })],
+		["a redirect", () => ({ status: 302, body: bytes('{"code":"FOUND"}') })],
+		["a mismatched code", () => ({ status: 403, body: bytes('{"code":"NOT_FOUND"}') })],
+		["a detailed failure", () => ({ status: 503, body: bytes('{"code":"UNAVAILABLE","at":1}') })],
+		["nothing", () => undefined],
+		[
+			"a throwing getter",
+			() => ({
+				get status(): number {
+					throw new Error("DYTEST-private");
+				},
+			}),
+		],
+	])("refuses a reply that is %s", async (_name, make) => {
+		const bridge = fakeBridge(() => make() as DesktopReply);
+		const platform = createDesktopPlatform(bridge);
+		expect(await failure(platform.status(signal()))).toBe("INVALID_RESPONSE");
+		await platform.close();
+	});
+
+	it("reads the reply once and keeps its own copy", async () => {
+		const body = bytes(text);
+		let reads = 0;
+		const bridge = fakeBridge(
+			() =>
+				({
+					status: 200,
+					get body() {
+						reads += 1;
+						return reads === 1 ? body : bytes("null");
+					},
+				}) as DesktopReply,
+		);
+		const platform = createDesktopPlatform(bridge);
+		const answer = platform.status(signal());
+		await expect(answer).resolves.toEqual(status);
+		body.fill(0);
+		await expect(answer).resolves.toEqual(status);
+		expect(reads).toBe(1);
+		await platform.close();
+	});
+
+	it.each([
+		[400, "INVALID_REQUEST"],
+		[403, "FORBIDDEN"],
+		[404, "NOT_FOUND"],
+		[503, "UNAVAILABLE"],
+	])("reports a %i answer as %s", async (code, name) => {
+		const bridge = fakeBridge(() => reply({ code: name }, code));
+		const platform = createDesktopPlatform(bridge);
+		expect(await failure(platform.listPlugins(signal()))).toBe(name);
+		await platform.close();
+	});
+
+	it("hides native errors behind one fixed failure", async () => {
+		const bridge = fakeBridge(() => {
+			throw new Error("DYTEST-private-native-path");
+		});
+		const platform = createDesktopPlatform(bridge);
+		expect(await failure(platform.status(signal()))).toBe("UNAVAILABLE");
+		await platform.close();
+	});
+
+	it("drops an answer that arrives after its caller stopped, once the call has ended", async () => {
+		const answered = Promise.withResolvers<DesktopReply>();
+		const bridge = fakeBridge(() => answered.promise);
+		const platform = createDesktopPlatform(bridge);
+		const caller = new AbortController();
+		let outcome: unknown;
+		const work = failure(platform.status(caller.signal)).then((value) => {
+			outcome = value;
+		});
+		caller.abort();
+		await Promise.resolve();
+		expect(bridge.calls[0]?.signal.aborted).toBe(true);
+		expect(outcome).toBeUndefined();
+		answered.resolve(reply(status));
+		await work;
+		expect(outcome).toBe("UNAVAILABLE");
+		expect(await failure(platform.status(caller.signal))).toBe("UNAVAILABLE");
+		expect(bridge.calls).toHaveLength(1);
+		await platform.close();
+	});
+});
+
+describe("the typed client over the desktop platform", () => {
+	it("sends its four requests as named operations", async () => {
+		const page = { accounts: [account], nextId: null };
+		const bridge = fakeBridge(({ operation }) =>
+			reply(operation === "pageAccounts" ? page : operation === "getAccount" ? account : settings),
+		);
+		const platform = createDesktopPlatform(bridge);
+		const client = api(platform);
+		await expect(client.getOwnerSettings()).resolves.toEqual(settings);
+		await expect(client.putOwnerSettings(settings)).resolves.toEqual(settings);
+		await expect(client.pageAccounts()).resolves.toEqual(page);
+		await expect(client.pageAccounts(id(6))).resolves.toEqual(page);
+		await expect(client.getAccount(id(7))).resolves.toEqual(account);
+		const calls = bridge.calls.map(({ call }) => call);
+		expect(calls.map(({ operation, id: asked }) => [operation, asked])).toEqual([
+			["getOwnerSettings", null],
+			["putOwnerSettings", null],
+			["pageAccounts", null],
+			["pageAccounts", id(6)],
+			["getAccount", id(7)],
+		]);
+		const saved = calls[1]?.body;
+		expect(saved && JSON.parse(new TextDecoder().decode(saved))).toEqual(settings);
+		expect(calls.filter(({ body }) => body !== null)).toHaveLength(1);
+		await platform.close();
+	});
+
+	it("passes the hub's refusals back to the client", async () => {
+		const bridge = fakeBridge(() => reply({ code: "FORBIDDEN" }, 403));
+		const platform = createDesktopPlatform(bridge);
+		await expect(api(platform).getOwnerSettings()).rejects.toMatchObject({ code: "FORBIDDEN" });
+		await platform.close();
+	});
+
+	it.each([
+		["another origin", "https://dytest.example.invalid/api/v1/settings", "GET"],
+		["a device route", `${DESKTOP_API_ORIGIN}/device/v1/admin`, "GET"],
+		["a path that climbs", `${DESKTOP_API_ORIGIN}/api/v1/accounts/../../device/v1/admin`, "GET"],
+		["an encoded path", `${DESKTOP_API_ORIGIN}/api/v1%2Fsettings`, "GET"],
+		["an account that is not an id", `${DESKTOP_API_ORIGIN}/api/v1/accounts/dytest`, "GET"],
+		["an extra query", `${DESKTOP_API_ORIGIN}/api/v1/accounts?afterId=${id(1)}&all=1`, "GET"],
+		["a query on settings", `${DESKTOP_API_ORIGIN}/api/v1/settings?token=dytest`, "GET"],
+		["a fragment", `${DESKTOP_API_ORIGIN}/api/v1/settings#dytest`, "GET"],
+		["another method", `${DESKTOP_API_ORIGIN}/api/v1/settings`, "DELETE"],
+		["a write to accounts", `${DESKTOP_API_ORIGIN}/api/v1/accounts`, "POST"],
+	])("refuses %s without a native call", async (_name, url, method) => {
+		const bridge = fakeBridge(() => reply(settings));
+		const platform = createDesktopPlatform(bridge);
+		expect(await failure(platform.fetch(new Request(url, { method })))).toBe("INVALID_REQUEST");
+		expect(bridge.calls).toEqual([]);
+		await platform.close();
+	});
+
+	it("refuses an empty or oversized settings body without a native call", async () => {
+		const bridge = fakeBridge(() => reply(settings));
+		const platform = createDesktopPlatform(bridge);
+		for (const body of ["", "s".repeat(4097)])
+			expect(
+				await failure(
+					platform.fetch(
+						new Request(`${DESKTOP_API_ORIGIN}/api/v1/settings`, { method: "PUT", body }),
+					),
+				),
+			).toBe("INVALID_REQUEST");
+		expect(bridge.calls).toEqual([]);
+		await platform.close();
+	});
+});
+
+describe("opening a review in the trusted window", () => {
+	const review: DesktopReview = { kind: "plugin.upgrade", ids: [id(40), id(42)] };
+
+	it("passes on the kind and the ids", async () => {
+		const bridge = fakeBridge();
+		const platform = createDesktopPlatform(bridge);
+		const confirm: DesktopReview = { kind: "pair-confirm", ids: [id(2)], preset: "desktop" };
+		await expect(platform.openReview(review, signal())).resolves.toBe("opened");
+		await expect(platform.openReview(confirm, signal())).resolves.toBe("opened");
+		expect(bridge.reviews).toEqual([review, confirm]);
+		expect(bridge.calls).toEqual([]);
+		await platform.close();
+	});
+
+	it.each([
+		["a statement", { ...review, statement: "DYTEST-statement" }],
+		["a PIN", { ...review, pin: "000000" }],
+		["a URL", { ...review, ids: ["https://dytest.example.invalid", id(42)] }],
+		["one id twice", { ...review, ids: [id(40), id(40)] }],
+		["another admin operation", { kind: "security.key-rotate", ids: [] }],
+		["nothing", null],
+	])("refuses %s", async (_name, value) => {
+		const bridge = fakeBridge();
+		const platform = createDesktopPlatform(bridge);
+		expect(await failure(platform.openReview(value as DesktopReview, signal()))).toBe(
+			"INVALID_REQUEST",
+		);
+		expect(bridge.reviews).toEqual([]);
+		await platform.close();
+	});
+
+	it.each([
+		["FORBIDDEN", "FORBIDDEN"],
+		["POLICY_DENIED", "FORBIDDEN"],
+		["STALE", "STALE"],
+		["NOT_FOUND", "STALE"],
+		["WINDOW_UNAVAILABLE", "UNAVAILABLE"],
+		["constructor", "UNAVAILABLE"],
+		["DYTEST-private", "UNAVAILABLE"],
+	])("turns a native %s into %s", async (native, expected) => {
+		const bridge = fakeBridge();
+		bridge.review = () => native;
+		const platform = createDesktopPlatform(bridge);
+		await expect(platform.openReview(review, signal())).resolves.toBe(expected);
+		await platform.close();
+	});
+});
+
+describe("desktop event frames", () => {
+	function open(after: string | null = null) {
+		const bridge = fakeBridge();
+		const platform = createDesktopPlatform(bridge);
+		const caller = new AbortController();
+		const frames: EventFrame[] = [];
+		const done = failure(platform.events({ after }, caller.signal, (frame) => frames.push(frame)));
+		return { bridge, platform, caller, frames, done };
+	}
+	const ready = { type: "ready", cursor: "1" };
+	const event = { type: "event", cursor: "2", kind: "devices.changed", ids: [id(2)] };
+
+	it("passes on checked frames in order and stops after a reset", async () => {
+		const run = open("0");
+		const stream = streamAt(run.bridge, 0);
+		expect(stream.after).toBe("0");
+		const reset = { type: "reset", reason: "epoch_changed" };
+		for (const frame of [ready, event, reset, event]) stream.send(frame);
+		expect(run.frames).toEqual([ready, event, reset]);
+		expect(stream.signal.aborted).toBe(true);
+		expect(await run.done).toBe("resolved");
+		await run.platform.close();
+	});
+
+	it.each([
+		["an event before the stream is ready", event],
+		["an unknown field", { ...ready, token: "DYTEST-token" }],
+		["text that is not JSON", "ready"],
+		["a repeated key", '{"type":"ready","cursor":"1","cursor":"2"}'],
+		["an oversized frame", JSON.stringify(ready).padEnd(65_537)],
+	])("ends the stream on %s", async (_name, frame) => {
+		const run = open();
+		const stream = streamAt(run.bridge, 0);
+		stream.send(frame);
+		stream.send(ready);
+		expect(run.frames).toEqual([]);
+		expect(stream.signal.aborted).toBe(true);
+		expect(await run.done).toBe("INVALID_RESPONSE");
+		await run.platform.close();
+	});
+
+	it("refuses a position the contract does not allow", async () => {
+		const run = open("c".repeat(513));
+		expect(await run.done).toBe("INVALID_REQUEST");
+		expect(run.bridge.streams).toEqual([]);
+		await run.platform.close();
+	});
+
+	it("reconnects through the event session from the last refreshed position", async () => {
+		vi.useFakeTimers();
+		try {
+			const bridge = fakeBridge();
+			const platform = createDesktopPlatform(bridge);
+			const refetch = vi.fn(async () => {});
+			const session = createEventSession({ platform, refetch });
+			session.start();
+			streamAt(bridge, 0).send(ready);
+			await vi.advanceTimersByTimeAsync(0);
+			streamAt(bridge, 0).end();
+			await vi.advanceTimersByTimeAsync(250);
+			expect(streamAt(bridge, 1).after).toBe("1");
+			streamAt(bridge, 1).send({ type: "ready", cursor: "3" });
+			await vi.advanceTimersByTimeAsync(0);
+			expect(refetch).toHaveBeenCalledTimes(2);
+			await session.close();
+			await platform.close();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
+
+describe("closing the desktop platform", () => {
+	it("ends and joins every call and stream before it closes the native side", async () => {
+		const answered = Promise.withResolvers<DesktopReply>();
+		const bridge = fakeBridge(() => answered.promise);
+		const platform = createDesktopPlatform(bridge);
+		const read = failure(platform.status(signal()));
+		const stream = failure(platform.events({ after: null }, signal(), () => {}));
+		const closing = platform.close();
+		expect(platform.close()).toBe(closing);
+		await stream;
+		expect(bridge.calls[0]?.signal.aborted).toBe(true);
+		expect(bridge.closes).toBe(0);
+		answered.resolve(reply(status));
+		await closing;
+		expect(await read).toBe("UNAVAILABLE");
+		expect(bridge.closes).toBe(1);
+		expect(await failure(platform.status(signal()))).toBe("UNAVAILABLE");
+		expect(
+			await failure(platform.openReview({ kind: "plugin.install", ids: [id(1), id(2)] }, signal())),
+		).toBe("UNAVAILABLE");
+		expect(bridge.calls).toHaveLength(1);
+		expect(bridge.reviews).toEqual([]);
+	});
+
+	it("reports a native close failure with its fixed error", async () => {
+		const bridge = fakeBridge();
+		bridge.close = () => Promise.reject(new Error("DYTEST-private"));
+		const platform = createDesktopPlatform(bridge);
+		expect(await failure(platform.close())).toBe("UNAVAILABLE");
+	});
+});

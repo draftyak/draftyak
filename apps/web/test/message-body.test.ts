@@ -26,6 +26,7 @@ describe("MessageBody", () => {
 		parsed.body.links = [{ index: 1, host: '<iframe src="https://example.invalid/"></iframe>' }];
 		const { container } = render(createElement(MessageBody, { content: parsed }));
 		expect(screen.getByText(hostile).tagName).toBe("PRE");
+		expect(screen.getByText("Link annotations (1)").closest("details")?.open).toBe(false);
 		expect(screen.getByText('[1] <iframe src="https://example.invalid/"></iframe>')).toBeDefined();
 		expect(
 			container.querySelector("img,script,iframe,a,object,embed,form,style,link,base"),
@@ -67,6 +68,7 @@ describe("MessageBody", () => {
 		parsed.body.removals = { hidden: 1, invisible: 2, quoted: 3, truncated: 4, uris: 5 };
 		parsed.body.suspectedInstructions = true;
 		render(createElement(MessageBody, { content: parsed }));
+		expect(screen.getByText("Removed content (5 categories)").closest("details")?.open).toBe(false);
 		expect(screen.getByLabelText("Content warning")).toBeDefined();
 		for (const label of [
 			"Hidden content",
@@ -87,11 +89,34 @@ describe("MessageBody", () => {
 		expect(screen.getByText("DYTEST visible body")).toBeDefined();
 	});
 
+	it("counts a single removal category in the singular", () => {
+		const parsed = content("DYTEST visible body");
+		parsed.body.removals = { hidden: 0, invisible: 0, quoted: 3, truncated: 0, uris: 0 };
+		render(createElement(MessageBody, { content: parsed }));
+		expect(screen.getByText("Removed content (1 category)")).toBeDefined();
+	});
+
 	it("shows an explicit empty body without claiming that content was removed", () => {
 		render(createElement(MessageBody, { content: content("") }));
 		expect(screen.getByText("This message has no displayable body.")).toBeDefined();
-		expect(screen.queryByText("Removed content")).toBeNull();
+		expect(screen.queryByText(/^Removed content/)).toBeNull();
+		expect(screen.queryByText(/^Link annotations/)).toBeNull();
 		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("keeps automatic direction and exact body text when message direction changes", () => {
+		const rtlFirst = "مرحبا\nTicket DYTEST-42";
+		const ltrFirst = "Ticket DYTEST-43\nשלום";
+		const view = render(createElement(MessageBody, { content: content(rtlFirst) }));
+		const body = () => screen.getByLabelText("Message body").querySelector("pre");
+
+		expect(body()?.getAttribute("dir")).toBe("auto");
+		expect(body()?.textContent).toBe(rtlFirst);
+
+		view.rerender(createElement(MessageBody, { content: content(ltrFirst) }));
+
+		expect(body()?.getAttribute("dir")).toBe("auto");
+		expect(body()?.textContent).toBe(ltrFirst);
 	});
 
 	it("clears the previous body and annotations when the selected content becomes refused", () => {

@@ -28,6 +28,7 @@ const codes = [
 	"LAST_APPROVER",
 	"APPROVER_EXISTS",
 	"PEER_REFUSED",
+	"WINDOW_UNAVAILABLE",
 ] as const;
 export type AuthzErrorCode = (typeof codes)[number];
 export const AUTHZ_ERROR_CODES: readonly AuthzErrorCode[] = Object.freeze([...codes]);
@@ -67,6 +68,7 @@ const AUTHZ_STATUS: Readonly<Record<AuthzErrorCode, keyof typeof DEVICE_API_ERRO
 		LAST_APPROVER: "FORBIDDEN",
 		APPROVER_EXISTS: "FORBIDDEN",
 		PEER_REFUSED: "FORBIDDEN",
+		WINDOW_UNAVAILABLE: "WINDOW_UNAVAILABLE",
 	});
 const PIN_STATUS: Readonly<Record<string, keyof typeof DEVICE_API_ERRORS>> = Object.freeze({
 	PIN_INVALID: "PIN_INVALID",

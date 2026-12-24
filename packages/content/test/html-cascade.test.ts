@@ -441,6 +441,106 @@ const cases: { label: string; css?: string; parent?: string; child?: string; hid
 		child: "transform:scale(1,0)",
 		hidden: true,
 	},
+	{
+		label: "later shorthand resets a zero line height",
+		css: ".child{line-height:0}.child{font:14px serif}",
+		hidden: false,
+	},
+	{
+		label: "later line height hides under a shorthand",
+		css: ".child{font:14px serif}.child{line-height:0}",
+		hidden: true,
+	},
+	{
+		label: "less specific shorthand leaves a zero line height",
+		css: ".child{line-height:0}a{font:14px serif}",
+		hidden: true,
+	},
+	{
+		label: "important shorthand resets an inline zero line height",
+		css: ".child{font:14px serif!important}",
+		child: "line-height:0",
+		hidden: false,
+	},
+	{
+		label: "important inline zero line height beats an important shorthand",
+		css: ".child{font:14px serif!important}",
+		child: "line-height:0!important",
+		hidden: true,
+	},
+	{
+		label: "unlayered shorthand resets a layered zero line height",
+		css: "@layer a{.child{line-height:0}}.child{font:14px serif}",
+		hidden: false,
+	},
+	{
+		label: "important layered zero line height beats an unlayered shorthand",
+		css: "@layer a{.child{line-height:0!important}}.child{font:14px serif!important}",
+		hidden: true,
+	},
+	{
+		label: "shorthand layer rollback restores a zero line height",
+		css: "@layer a{.child{line-height:0}}.child{line-height:1;font:revert-layer}",
+		hidden: true,
+	},
+	{
+		label: "shorthand origin rollback discards a zero line height",
+		css: "@layer a{.child{line-height:0}}.child{font:revert}",
+		hidden: false,
+	},
+	{
+		label: "shorthand rule rollback restores a zero line height",
+		css: ".child{line-height:0}.child{font:var(--missing,revert-rule)}",
+		hidden: true,
+	},
+	{
+		label: "rule rollback after a shorthand restores a zero line height",
+		css: ".child{line-height:0}.child{font:14px serif;font:revert-rule}",
+		hidden: true,
+	},
+	{
+		label: "line height rule rollback restores a zero line height",
+		css: ".child{line-height:0}.child{font:14px serif;line-height:revert-rule}",
+		hidden: true,
+	},
+	{
+		label: "substituted rule rollback after a shorthand restores a zero line height",
+		css: ".child{line-height:0}.child{font:14px serif;font:var(--missing,revert-rule)}",
+		hidden: true,
+	},
+	{
+		label: "rule rollback before a font size restores a zero line height",
+		css: ".child{line-height:0}.child{font:var(--missing,revert-rule);font-size:14px}",
+		hidden: true,
+	},
+	{
+		label: "rule rollback of all properties restores a zero line height",
+		css: ".child{line-height:0}.child{font:14px serif;all:revert-rule}",
+		hidden: true,
+	},
+	{
+		label: "inline rule rollback restores a zero line height",
+		css: ".child{line-height:0}",
+		child: "font:14px serif;font:revert-rule",
+		hidden: true,
+	},
+	{
+		label: "inline layer rollback retains an unlayered zero line height",
+		css: ".child{line-height:0}",
+		child: "font:revert-layer",
+		hidden: true,
+	},
+	{
+		label: "registered initial size retains a zero line height",
+		css: '@property --size{syntax:"<length>";inherits:false;initial-value:0px}.child{line-height:0;font:var(--size) serif}',
+		hidden: true,
+	},
+	...["font-size:math", "font:math serif"].map((child) => ({
+		label: `zero parent ${child}`,
+		parent: "font-size:0",
+		child,
+		hidden: true,
+	})),
 ];
 
 it.each(cases)(

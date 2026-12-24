@@ -41,6 +41,8 @@ export interface NativeAccountApprovals {
 /** Internal session lifetime seam; it is not a second public construction entry. */
 export interface NativeAccountApprovalsHandle {
 	get(): NativeAccountApprovals;
+	/** The session's one challenge service, for the other approvals that share it. */
+	challenges(): ChallengeService;
 	beginClose(): void;
 	close(): Promise<void>;
 }
@@ -76,6 +78,7 @@ export function createNativeAccountApprovalsHandle(
 	session: unknown,
 	masterKey: MasterKey,
 	clock: TimerClock,
+	pairConfirmSas?: (candidateId: string) => string | undefined,
 ): NativeAccountApprovalsHandle {
 	const resources: Resources = {};
 	const pending = new Set<Promise<Accepted>>();
@@ -223,7 +226,7 @@ export function createNativeAccountApprovalsHandle(
 				current.pins,
 				current.devices,
 				authorizer,
-				{ identity: current.identity, clock, send: verifier, admin: operations },
+				{ identity: current.identity, clock, send: verifier, admin: operations, pairConfirmSas },
 			);
 			resources.challenges = challenges;
 			constructing();
@@ -274,5 +277,9 @@ export function createNativeAccountApprovalsHandle(
 			ready.resolve();
 		}
 	};
-	return Object.freeze({ get, beginClose, close });
+	const shared = (): ChallengeService => {
+		get();
+		return resources.challenges ?? unavailable();
+	};
+	return Object.freeze({ get, challenges: shared, beginClose, close });
 }

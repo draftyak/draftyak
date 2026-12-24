@@ -36,8 +36,9 @@ function nativeConfig() {
 					"script-src": ["'self'"],
 					"style-src": ["'self'"],
 					"img-src": ["'self'"],
-					"connect-src": ["ipc:", "https://ipc.localhost"],
-					"frame-src": ["'self'"],
+					"connect-src": ["ipc:", "http://ipc.localhost"],
+					"frame-src": ["'none'"],
+					"worker-src": ["'none'"],
 					"object-src": ["'none'"],
 					"base-uri": ["'none'"],
 					"form-action": ["'none'"],
@@ -208,7 +209,21 @@ describe("native header-policy output guard", () => {
 			[
 				"reordered source tokens",
 				(config) => {
-					config.app.security.csp["connect-src"] = ["https://ipc.localhost", "ipc:"];
+					config.app.security.csp["connect-src"] = ["http://ipc.localhost", "ipc:"];
+					return config;
+				},
+			],
+			[
+				"frames",
+				(config) => {
+					config.app.security.csp["frame-src"] = ["'self'"];
+					return config;
+				},
+			],
+			[
+				"missing worker-src",
+				(config) => {
+					delete config.app.security.csp["worker-src"];
 					return config;
 				},
 			],

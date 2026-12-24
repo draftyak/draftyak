@@ -1,30 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { TimerClock } from "../../src/kernel/clock.ts";
 import {
 	createHubLifecycle,
 	HUB_DRAIN_MS,
 	type HubLifecycleSession,
 	type HubStopReport,
 } from "../../src/lifecycle/state.ts";
-
-function manualClock(): TimerClock & {
-	readonly waits: { ms: number; signal: AbortSignal | undefined; fire(): void }[];
-} {
-	const waits: { ms: number; signal: AbortSignal | undefined; fire(): void }[] = [];
-	return {
-		waits,
-		wallMs: () => 0,
-		monotonicMs: () => 0,
-		after: (ms, signal) => {
-			const { promise, resolve, reject } = Promise.withResolvers<void>();
-			waits.push({ ms, signal, fire: resolve });
-			signal?.addEventListener("abort", () => reject(new Error("DYTEST-TIMER-ABORTED")), {
-				once: true,
-			});
-			return promise;
-		},
-	};
-}
+import { manualClock } from "./state-helpers.ts";
 
 describe("lifecycle operation order", () => {
 	it("marks opening before the opener runs and refuses a synchronous nested unlock", async () => {
