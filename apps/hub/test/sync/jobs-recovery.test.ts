@@ -1,0 +1,393 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
+import type { Harness } from "./jobs-fixture.ts";
+
+requireLoopbackNetworkGuard();
+const [
+	{ MINUTE, NOW, SECOND, SINCE, cleanup, harness, mail, mails, page, restore },
+	{ SYNC_ATTEMPTS, SYNC_PRUNE_ROWS },
+	{ finishBootstrap },
+] = await Promise.all([
+	import("./jobs-fixture.ts"),
+	import("../../src/sync/jobs.ts"),
+	import("../../src/identity/devices-rows.ts"),
+]);
+
+afterEach(cleanup);
+
+const EXPIRED = { kind: "expired" };
+const PLUGIN = { kind: "permanent", reason: "plugin" };
+const TABLES = [
+	"jobs",
+	"sync_scans",
+	"sync_scan_anchors",
+	"sync_scan_pages",
+	"sync_page_observations",
+	"content_pages",
+];
+
+const id = (h: Harness): string => h.f.account.id;
+const request = (h: Harness) => h.last().call.request;
+const messages = (h: Harness) =>
+	h.all<{ id: string }>("SELECT id,provider_id FROM main.content_messages ORDER BY provider_id");
+const rows = (h: Harness): number[] =>
+	TABLES.map((table) => h.all<{ n: number }>(`SELECT count(*) AS n FROM main.${table}`)[0]?.n ?? 0);
+/** Until the next page is asked for; false when that takes longer than `minutes`. */
+async function next(h: Harness, minutes = 20): Promise<boolean> {
+	const { length } = h.calls;
+	for (let n = 0; n < minutes && h.calls.length === length; n++) await h.pass(MINUTE);
+	return h.calls.length > length;
+}
+
+/**
+ * Four messages, listed one to a page. Every listing hands out the same page cursors, but each is
+ * good only for the listing that it came from, and none of them for a delta.
+ */
+function mailbox(h: Harness, refusal: unknown) {
+	let open: { readonly mode: string; readonly cursor: string } | undefined;
+	return {
+		/** The provider forgets the listing under way. */
+		forget: () => {
+			open = undefined;
+		},
+		answer: async (): Promise<void> => {
+			const { mode, cursor } = request(h);
+			if (mode === "delta") {
+				await h.last().answer(cursor === "DYTEST-end" ? page("end") : refusal);
+				return;
+			}
+			if (cursor !== undefined && (open?.mode !== mode || open.cursor !== cursor)) {
+				await h.last().answer(refusal);
+				return;
+			}
+			const n = cursor === undefined ? 1 : Number(cursor.at(-1)) + 1;
+			open = { mode, cursor: `DYTEST-p${n}` };
+			await h.last().answer(n < 4 ? page(`p${n}`, [mail(n)], true) : page("end", [mail(4)]));
+		},
+	};
+}
+
+describe("a listing that breaks off", () => {
+	const refusals: readonly (readonly [string, unknown])[] = [
+		["lets its old page cursors expire", EXPIRED],
+		["refuses its old page cursors for good", PLUGIN],
+	];
+	const listings = refusals.flatMap(([name, refusal]) =>
+		["initial", "resync"].map((mode) => [mode, name, refusal] as const),
+	);
+
+	it.each(listings)(
+		"starts over after a restart and gets every message once: %s, and the plugin %s",
+		async (mode, _name, refusal) => {
+			const h = await harness();
+			await h.launch();
+			const provider = mailbox(h, refusal);
+			if (mode === "resync") {
+				await h.last().answer(page("p2", [mail(2)]));
+				await h.pass(MINUTE);
+				await h.last().answer(EXPIRED);
+			}
+			expect(request(h).mode).toBe(mode);
+			await provider.answer();
+			await provider.answer();
+			expect(request(h)).toMatchObject({ mode, cursor: "DYTEST-p2" });
+			const stored = messages(h);
+			expect(h.stored()).toEqual(mails(1, 2));
+			await h.last().answer(PLUGIN);
+			provider.forget();
+			await h.crash();
+			const { sync } = await h.launch();
+			expect(request(h)).toEqual({ mode: "initial", since: expect.any(Number) });
+			for (let n = 1; n <= 4; n++) {
+				expect(messages(h).slice(0, 2)).toEqual(stored);
+				await provider.answer();
+			}
+			expect(h.stored()).toEqual(mails(1, 2, 3, 4));
+			expect(messages(h).slice(0, 2)).toEqual(stored);
+			await h.pass(MINUTE);
+			expect(request(h)).toEqual({ mode: "delta", cursor: "DYTEST-end" });
+			await provider.answer();
+			expect(h.scans().at(-1)).toEqual({ mode: "delta", status: "waiting", resyncs: 0 });
+			expect(sync.failure(id(h))).toBeNull();
+		},
+	);
+
+	const breaks: readonly (readonly [string, (h: Harness) => Promise<void>])[] = [
+		[
+			"its attempts are used up",
+			async (h) => {
+				for (let n = 1; n <= SYNC_ATTEMPTS; n++) {
+					await h.last().fail();
+					if (n < SYNC_ATTEMPTS) expect(await next(h)).toBe(true);
+				}
+			},
+		],
+		["a page repeats its cursor", (h) => h.last().answer(page("p2", [], true))],
+		[
+			"its cursor expires and the resync fails before a page",
+			async (h) => {
+				await h.last().answer(EXPIRED);
+				expect(request(h)).toEqual({ mode: "resync", since: SINCE });
+				await h.last().answer(PLUGIN);
+			},
+		],
+		[
+			"the owner's epoch changes",
+			async (h) => {
+				const epoch = restore(h);
+				h.f.store.write((tx) => finishBootstrap(h.f.store, tx, epoch));
+				await h.last().answer(page("p3", [mail(3)], true));
+			},
+		],
+	];
+	it.each(breaks)("starts over without a restart when %s", async (_name, breakOff) => {
+		const h = await harness();
+		const { sync } = await h.launch();
+		const provider = mailbox(h, PLUGIN);
+		await provider.answer();
+		await provider.answer();
+		await breakOff(h);
+		expect(h.stored()).toEqual(mails(1, 2));
+		expect(await next(h)).toBe(true);
+		expect(request(h)).toEqual({ mode: "initial", since: expect.any(Number) });
+		// Breaking off again before its first page changes nothing.
+		await h.last().answer(PLUGIN);
+		expect(await next(h)).toBe(true);
+		expect(request(h)).toEqual({ mode: "initial", since: expect.any(Number) });
+		for (let n = 1; n <= 4; n++) await provider.answer();
+		expect(h.stored()).toEqual(mails(1, 2, 3, 4));
+		expect([h.scans().at(-1)?.status, sync.failure(id(h))]).toEqual(["waiting", null]);
+	});
+
+	it("is no delta: that one goes on where it stopped", async () => {
+		const h = await harness();
+		await h.launch();
+		await h.last().answer(page("c1"));
+		await h.pass(MINUTE);
+		await h.last().answer(page("d1", [mail(1)], true));
+		await h.last().answer(PLUGIN);
+		await h.crash();
+		await h.launch();
+		expect(request(h)).toEqual({ mode: "delta", cursor: "DYTEST-d1" });
+		await h.last().answer(page("c2", [mail(2)]));
+		expect(h.stored()).toEqual(mails(1, 2));
+	});
+});
+
+describe("a scan of several pages", () => {
+	it("may end where it began when nothing changed", async () => {
+		const h = await harness();
+		const { sync } = await h.launch();
+		await h.last().answer(page("c1", [mail(1)]));
+		for (const status of ["waiting", "waiting", "failed"]) {
+			await h.pass(MINUTE);
+			expect(request(h)).toEqual({ mode: "delta", cursor: "DYTEST-c1" });
+			const news = status === "failed" ? [mail(2)] : [];
+			await h.last().answer(page("d1", [], true));
+			await h.last().answer(page("d2", news, true));
+			await h.last().answer(page("c1"));
+			expect(h.scans().at(-1)).toEqual({ mode: "delta", status, resyncs: 0 });
+		}
+		// With a change that would bring the same change again and again.
+		expect(sync.failure(id(h))).toBe("SYNC_PAGE");
+	});
+
+	it("may end where it began when it is a resync", async () => {
+		const h = await harness();
+		await h.launch();
+		await h.last().answer(page("c1", [mail(1)]));
+		await h.pass(MINUTE);
+		await h.last().answer(EXPIRED);
+		await h.last().answer(page("c1", [mail(1)], true));
+		expect(request(h)).toMatchObject({ mode: "resync", cursor: "DYTEST-c1" });
+		await h.last().answer(page("p2", [mail(2)], true));
+		await h.last().answer(page("c2", [mail(3)]));
+		await h.pass(MINUTE);
+		await h.last().answer(EXPIRED);
+		await h.last().answer(page("p2", [mail(1), mail(2)], true));
+		await h.last().answer(page("c2", [mail(3), mail(4)]));
+		expect(h.scans().at(-1)).toEqual({ mode: "resync", status: "waiting", resyncs: 1 });
+		expect(h.stored()).toEqual(mails(1, 2, 3, 4));
+	});
+});
+
+describe("a mailbox whose cursors expire every time", () => {
+	it("is listed again after a rest that grows to an hour, until a delta gets through", async () => {
+		const h = await harness();
+		const { sync } = await h.launch();
+		const list = () => h.last().answer(page("c1", [mail(1)]));
+		await list();
+		expect(sync.failure(id(h))).toBeNull();
+		const minutes: number[] = [];
+		for (let n = 0; n < 9; n++) {
+			expect(await next(h, 60)).toBe(true);
+			expect(request(h)).toEqual({ mode: "delta", cursor: "DYTEST-c1" });
+			minutes.push((h.clock.wall - NOW) / MINUTE);
+			await h.last().answer(EXPIRED);
+			expect(request(h).mode).toBe("resync");
+			await list();
+			expect(sync.failure(id(h))).toBe("SYNC_CURSOR");
+		}
+		expect(minutes).toEqual([1, 2, 4, 8, 16, 32, 64, 124, 184]);
+		// The owner may ask at any time.
+		sync.wake();
+		await h.idle();
+		expect(request(h)).toEqual({ mode: "delta", cursor: "DYTEST-c1" });
+		await h.last().answer(page("d1", [], true));
+		await h.last().answer(page("c2"));
+		expect(sync.failure(id(h))).toBeNull();
+		await h.pass(MINUTE);
+		await h.last().answer(EXPIRED);
+		await h.last().answer(page("c3"));
+		expect(sync.failure(id(h))).toBeNull();
+		await h.pass(MINUTE);
+		expect(request(h)).toEqual({ mode: "delta", cursor: "DYTEST-c3" });
+	});
+
+	it("rests even if every listing ends at a new cursor or breaks off on its way", async () => {
+		const h = await harness();
+		const { sync } = await h.launch();
+		await h.last().answer(page("c1"));
+		await h.pass(MINUTE);
+		await h.last().answer(EXPIRED);
+		await h.last().answer(page("c2"));
+		// One expired cursor is nothing unusual.
+		expect(sync.failure(id(h))).toBeNull();
+		await h.pass(MINUTE);
+		await h.last().answer(EXPIRED);
+		await h.last().answer(page("p1", [mail(1)], true));
+		await h.last().answer(PLUGIN);
+		expect(sync.failure(id(h))).toBe("SYNC_PLUGIN");
+		await h.pass(MINUTE);
+		expect(request(h).mode).toBe("initial");
+		await h.last().answer(page("c3", [mail(1)]));
+		expect(sync.failure(id(h))).toBe("SYNC_CURSOR");
+		const { length } = h.calls;
+		await h.pass(2 * MINUTE - 1);
+		expect(h.calls).toHaveLength(length);
+		await h.pass(1);
+		expect(request(h)).toEqual({ mode: "delta", cursor: "DYTEST-c3" });
+	});
+});
+
+describe("the wait that a provider asks for", () => {
+	it("holds from the first answer on, also when the account changes", async () => {
+		const h = await harness();
+		const { sync } = await h.launch();
+		await h.last().answer({ kind: "temporary", retryAfterMs: 60 * MINUTE });
+		expect(sync.failure(id(h))).toBeNull();
+		await h.pass(5 * MINUTE);
+		h.change({ alias: "dytest-renamed" });
+		sync.wake();
+		await h.pass(55 * MINUTE - 1);
+		expect(h.calls).toHaveLength(1);
+		await h.pass(1);
+		await h.pass(MINUTE);
+		expect(h.calls).toHaveLength(2);
+		expect(h.last().call).toEqual({
+			account: h.f.ref(),
+			request: { mode: "initial", since: expect.any(Number) },
+		});
+		await h.last().answer(page("c1", [mail(1)]));
+		expect([h.stored(), h.troubles]).toEqual([mails(1), []]);
+	});
+
+	it("says nothing about how the last scan failed", async () => {
+		const h = await harness();
+		const { sync } = await h.launch();
+		await h.last().answer(PLUGIN);
+		await h.pass(MINUTE);
+		await h.last().answer({ kind: "temporary", retryAfterMs: 10 * SECOND });
+		expect(sync.failure(id(h))).toBe("SYNC_PLUGIN");
+		await h.pass(10 * SECOND);
+		await h.last().answer(PLUGIN);
+		const { length } = h.calls;
+		// The second failure in a row, so the rest is two minutes.
+		await h.pass(2 * MINUTE - 1);
+		expect(h.calls).toHaveLength(length);
+		await h.pass(MINUTE);
+		expect(h.calls).toHaveLength(length + 1);
+	});
+
+	it("is none when the hub chose the time itself", async () => {
+		const h = await harness();
+		await h.launch();
+		await h.last().answer({ kind: "temporary", retryAfterMs: null });
+		h.change({ alias: "dytest-renamed" });
+		await h.pass(MINUTE);
+		expect(h.calls).toHaveLength(2);
+		expect(h.last().call.account).toEqual(h.f.ref());
+	});
+});
+
+describe("the rounds clear away what ended scans leave", () => {
+	it("so the rows don't grow with the rounds, whatever happens to a scan", async () => {
+		const h = await harness();
+		const { sync } = await h.launch();
+		await h.last().answer(page("c0", [mail(0)]));
+		const quiet = async (from: number): Promise<number[]> => {
+			for (let n = from; n < from + 3; n++) {
+				expect(await next(h)).toBe(true);
+				await h.last().answer(page(`c${n}`, [mail(n)]));
+			}
+			return rows(h);
+		};
+		// The scan that has just ended and the one before it, each with one of everything.
+		expect(await quiet(1)).toEqual([2, 2, 2, 2, 2, 2]);
+		await next(h);
+		await h.last().answer(EXPIRED);
+		await h.last().answer(page("p1", [mail(1)], true));
+		await h.last().answer(page("c10", [mail(2)]));
+		expect(await quiet(11)).toEqual([2, 2, 2, 2, 2, 2]);
+		await next(h);
+		await h.last().answer(page("d1", [mail(5)], true));
+		await h.last().answer(PLUGIN);
+		await next(h);
+		await h.last().answer(PLUGIN);
+		h.change({ alias: "dytest-renamed" });
+		expect(await quiet(21)).toEqual([2, 2, 2, 2, 2, 2]);
+		expect([sync.failure(id(h)), h.troubles]).toEqual([null, []]);
+	});
+
+	it("a bounded number at a time, also while the account rests", async () => {
+		const h = await harness();
+		await h.launch();
+		const many = Array.from({ length: 400 }, (_, n) => mail(n));
+		await h.last().answer(page("p1", many, true));
+		await h.last().answer(page("p2", many, true));
+		await h.last().answer(page("p3", many));
+		const total = () => rows(h).reduce((sum, n) => sum + n, 0);
+		await h.pass(MINUTE);
+		await h.last().answer(page("c1"));
+		const before = total();
+		expect(before).toBeGreaterThan(2 * SYNC_PRUNE_ROWS);
+		await h.pass(MINUTE);
+		// The round has also stored the next scan with its anchor and its job.
+		expect(total()).toBe(before - SYNC_PRUNE_ROWS + 3);
+		await h.last().answer({ kind: "temporary", retryAfterMs: 10 * MINUTE });
+		const { length } = h.calls;
+		await h.pass(MINUTE);
+		expect(total()).toBe(before - 2 * SYNC_PRUNE_ROWS + 3);
+		await h.pass(MINUTE);
+		expect(rows(h)).toEqual([2, 2, 2, 1, 0, 1]);
+		expect(h.calls).toHaveLength(length);
+	});
+
+	it("and tell once when that fails, but go on with the scans", async () => {
+		const h = await harness();
+		await h.launch();
+		await h.last().answer(page("c1"));
+		const job = h.add({ kind: "sync" });
+		// No ULID, so the clean-up refuses the whole step.
+		h.f.store.write((tx) =>
+			tx.run("UPDATE main.jobs SET state='CANCELLED',id=? WHERE id=?", ["U".repeat(26), job]),
+		);
+		for (let n = 2; n < 5; n++) {
+			await h.pass(MINUTE);
+			await h.last().answer(page(`c${n}`, [mail(n)]));
+		}
+		expect(h.stored()).toEqual(mails(2, 3, 4));
+		expect(h.scans()).toHaveLength(4);
+		expect(h.troubles).toEqual(["SYNC_STORE"]);
+	});
+});

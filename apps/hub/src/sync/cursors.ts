@@ -6,7 +6,7 @@ import { WorkDatabase, type WorkScope } from "../jobs/database.ts";
 import { type Job, JobQueue } from "../jobs/queue.ts";
 import { fields, id, integer } from "../jobs/values.ts";
 import type { Clock } from "../kernel/clock.ts";
-import type { SqlTransaction } from "../store/store.ts";
+import type { SqlTransaction, SqlValue } from "../store/store.ts";
 import { type MetadataAccountRef, type MetadataCheckpoint, NativeMetadataStore } from "./apply.ts";
 
 export const SYNC_MAX_PAGES = 4096;
@@ -53,6 +53,7 @@ const checkpoint = NativeMetadataStore.prototype.checkpoint;
 const registryState = DeviceRegistry.prototype.state;
 const getJob = JobQueue.prototype.get;
 const cancelJob = JobQueue.prototype.cancel;
+const forgetJobs = JobQueue.prototype.forget;
 const getAccount = NativeAccounts.prototype.get;
 const DAY_MS = 86_400_000;
 const REF = ["accountId", "generation", "pluginInstanceId", "ownerEpoch", "mode"];
@@ -130,6 +131,8 @@ const ROW = `SELECT CASE WHEN data_class='gmail.metadata'
 		text("a.anchor_job_id", "anchorJobId", 26),
 		number("a.job_created_at", "anchorJobCreatedAt"),
  ].join(",")} FROM main.sync_scans LEFT JOIN main.sync_scan_anchors a ON a.scan_id=sync_scans.id`;
+/** Of an account's scans the one whose last page wrote the checkpoint. */
+const WRITER = "generation=? AND revision=? AND ordinal>0";
 function stored(raw: ScanRow): StoredScan {
 	if (
 		raw.valid !== 1 ||
@@ -344,6 +347,77 @@ export class NativeSyncCursors {
 			refuse();
 		return true;
 	}
+	/**
+	 * A listing that broke off leaves one of its own page cursors as the checkpoint. No delta may
+	 * start from that, so the next scan lists everything again.
+	 */
+	#nextMode(
+		sql: SqlTransaction,
+		ref: MetadataAccountRef,
+		current: { readonly ownerId: string; readonly checkpoint: MetadataCheckpoint },
+	): "initial" | "delta" {
+		if (current.checkpoint.cursor === null) return "initial";
+		const brokenOff = sql.get(
+			`SELECT 1 FROM main.sync_scans WHERE account_id=? AND user_id=? AND ${WRITER}
+ AND request_mode<>'delta' AND status<>'waiting' LIMIT 1`,
+			[ref.accountId, current.ownerId, ref.generation, current.checkpoint.revision],
+		);
+		return brokenOff === undefined ? "delta" : "initial";
+	}
+	/**
+	 * Removes up to `limit` rows of an ended scan, children first. Its job goes before everything
+	 * else: check() then refuses whatever is left of the scan.
+	 */
+	#remove(
+		scope: WorkScope,
+		sql: SqlTransaction,
+		accountId: string,
+		scan: { readonly scanId: string; readonly generation: number; readonly jobId: string },
+		limit: number,
+	): number {
+		let left = limit;
+		const remove = (statement: string, ...bindings: SqlValue[]): void => {
+			left -= sql.run(statement, bindings).changes;
+		};
+		const forget = (jobIds: readonly string[]): void => {
+			left -= forgetJobs.call(this.#jobs, scope, accountId, "sync", jobIds);
+		};
+		forget([scan.jobId]);
+		remove(
+			`DELETE FROM main.sync_page_observations WHERE rowid IN
+ (SELECT rowid FROM main.sync_page_observations WHERE scan_id=? LIMIT ?)`,
+			scan.scanId,
+			left,
+		);
+		// A page leaves together with its receipt and its job.
+		const pages = sql
+			.all<{ jobId: unknown }>(
+				"SELECT job_id AS jobId FROM main.sync_scan_pages WHERE scan_id=? ORDER BY ordinal LIMIT ?",
+				[scan.scanId, Math.floor(left / 3)],
+			)
+			.map(({ jobId }) => id(jobId));
+		const jobIds = JSON.stringify(pages);
+		remove(
+			"DELETE FROM main.sync_scan_pages WHERE scan_id=? AND job_id IN (SELECT value FROM json_each(?))",
+			scan.scanId,
+			jobIds,
+		);
+		remove(
+			"DELETE FROM main.content_pages WHERE account_id=? AND generation=? AND job_id IN (SELECT value FROM json_each(?))",
+			accountId,
+			scan.generation,
+			jobIds,
+		);
+		forget(pages);
+		if (
+			left >= 2 &&
+			!sql.get("SELECT 1 FROM main.sync_scan_pages WHERE scan_id=? LIMIT 1", [scan.scanId])
+		) {
+			remove("DELETE FROM main.sync_scan_anchors WHERE scan_id=?", scan.scanId);
+			remove("DELETE FROM main.sync_scans WHERE id=?", scan.scanId);
+		}
+		return limit - left;
+	}
 	#checked(
 		scope: WorkScope,
 		sql: SqlTransaction,
@@ -378,6 +452,13 @@ export class NativeSyncCursors {
 			return this.#retireUnanchored(scope, sql, ref, current.ownerId);
 		});
 	}
+	/** The only mode in which create() starts a scan now. */
+	nextMode(scope: WorkScope, input: MetadataAccountRef): "initial" | "delta" {
+		return this.#work(scope, (sql) => {
+			const ref = reference(input);
+			return this.#nextMode(sql, ref, this.#current(scope, sql, ref));
+		});
+	}
 	create(
 		scope: WorkScope,
 		input: MetadataAccountRef,
@@ -394,7 +475,7 @@ export class NativeSyncCursors {
 			const since = Math.max(boundary.since, requestedSince);
 			if (since > boundary.at) refuse();
 			this.#retireUnanchored(scope, sql, ref, current.ownerId);
-			const mode = current.checkpoint.cursor === null ? "initial" : "delta";
+			const mode = this.#nextMode(sql, ref, current);
 			if (value.requestMode !== mode) refuse();
 			const active = sql.get<{ id: string }>(
 				"SELECT CASE WHEN length(CAST(id AS BLOB))=26 THEN id END AS id FROM main.sync_scans WHERE account_id=? AND status='active' LIMIT 1",
@@ -606,28 +687,15 @@ export class NativeSyncCursors {
 				page.digest !== digest(nextCursor)
 			)
 				refuse();
-			const observationCount = sql.get<{ count: number }>(
-				"SELECT count(*) AS count FROM main.sync_page_observations WHERE scan_id=? AND page_ordinal=? AND account_id=? AND generation=?",
-				[row.scanId, row.ordinal, row.accountId, row.generation],
-			)?.count;
-			integer(observationCount, 0, 500);
-			const stationary =
-				row.ordinal === 0 &&
-				row.requestMode === "delta" &&
-				observationCount === 0 &&
-				!value.reportedMore &&
-				nextCursor === row.cursor;
-			const firstTerminalAtResyncOrigin =
-				row.requestMode === "resync" &&
-				row.resyncCount === 1 &&
-				row.revision === row.originRevision &&
-				!value.reportedMore &&
-				nextCursor === row.cursor &&
-				nextCursor === row.originCursor;
+			// A delta may end where it began only without any change. The cursors of a listing are
+			// compared with those of its own pass alone: its origin belongs to an earlier one.
 			if (
-				!stationary &&
-				!firstTerminalAtResyncOrigin &&
-				(nextCursor === row.cursor || nextCursor === row.originCursor)
+				row.requestMode === "delta" &&
+				nextCursor === row.originCursor &&
+				(value.reportedMore ||
+					sql.get("SELECT 1 FROM main.sync_page_observations WHERE scan_id=? LIMIT 1", [
+						row.scanId,
+					]))
 			)
 				refuse();
 			if (
@@ -744,6 +812,50 @@ export class NativeSyncCursors {
 			)
 				refuse();
 			return view(this.#required(sql, row.scanId));
+		});
+	}
+	/**
+	 * One step of the clean-up behind an account's ended scans: removes up to `limit` rows, the
+	 * oldest scans first, and says how many. The scan that wrote the checkpoint stays, because the
+	 * next one depends on how it ended. A page of any other scan can't be applied any more: its job
+	 * is gone and the checkpoint has moved on.
+	 */
+	prune(scope: WorkScope, input: MetadataAccountRef, limit: number): number {
+		return this.#work(scope, (sql) => {
+			const ref = reference(input);
+			const most = integer(limit, 3, 1_000);
+			const { ownerId, checkpoint } = this.#current(scope, sql, ref);
+			let left = most;
+			const ended = sql.all<Record<"scanId" | "generation" | "jobId", unknown>>(
+				`SELECT id AS scanId,generation,job_id AS jobId FROM main.sync_scans
+ WHERE account_id=? AND user_id=? AND status<>'active' AND NOT(${WRITER}) ORDER BY generation,id LIMIT ?`,
+				[ref.accountId, ownerId, ref.generation, checkpoint.revision, most],
+			);
+			for (const row of ended) {
+				if (left === 0) break;
+				const scan = {
+					scanId: id(row.scanId),
+					generation: integer(row.generation, 1),
+					jobId: id(row.jobId),
+				};
+				left -= this.#remove(scope, sql, ref.accountId, scan, left);
+			}
+			// A resync gives its scan another job, so nothing leads to the old one. A message's job
+			// stays: without it the message could be claimed again.
+			const lost = sql.all<{ jobId: unknown }>(
+				`SELECT id AS jobId FROM main.jobs WHERE account_id=? AND state IN ('CANCELLED','FAILED') AND kind='sync'
+ AND NOT EXISTS(SELECT 1 FROM main.sync_scans s WHERE s.id=jobs.ref_id)
+ AND NOT EXISTS(SELECT 1 FROM main.content_messages m WHERE m.id=jobs.ref_id) LIMIT ?`,
+				[ref.accountId, left],
+			);
+			left -= forgetJobs.call(
+				this.#jobs,
+				scope,
+				ref.accountId,
+				"sync",
+				lost.map(({ jobId }) => id(jobId)),
+			);
+			return most - left;
 		});
 	}
 }

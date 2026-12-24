@@ -1,238 +1,27 @@
-import type { NormalizedChange } from "@draftyak/protocol/normalized-change";
 import { afterEach, describe, expect, it } from "vitest";
-import type { JobInput } from "../../src/jobs/queue.ts";
-import type { ChannelPageCall, SyncJobsOptions } from "../../src/sync/jobs.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
-import type { NativeApplyFixture } from "./apply-fixture.ts";
+import type { Harness } from "./jobs-fixture.ts";
 
 requireLoopbackNetworkGuard();
 const [
-	{ emailMessage, fixture },
-	{ FakeClock, settle },
-	{ SYNC_ATTEMPTS, SYNC_CALL_MS, SYNC_END_MS, SYNC_INTERVAL_MS, SyncJobs },
-	{ NativeSyncCursors },
-	{ NativeSyncEngine },
-	{ NativeSyncPages },
-	{ JOB_RENEW_MS, JobRunner },
+	{ CANARY, MINUTE, NOW, SECOND, SINCE, cleanup, harness, mail, mails, page, restore },
+	{ SYNC_ATTEMPTS, SYNC_CALL_MS, SYNC_END_MS, SYNC_INTERVAL_MS },
+	{ JOB_RENEW_MS },
 	{ JOB_LEASE_MS },
 	{ SchedulerError },
-	{ advanceEpochForRestore },
 	{ finishBootstrap },
 	{ newId },
 ] = await Promise.all([
-	import("./apply-fixture.ts"),
-	import("../kernel/fake-clock.ts"),
+	import("./jobs-fixture.ts"),
 	import("../../src/sync/jobs.ts"),
-	import("../../src/sync/cursors.ts"),
-	import("../../src/sync/engine.ts"),
-	import("../../src/sync/pages.ts"),
 	import("../../src/jobs/runner.ts"),
 	import("../../src/jobs/queue.ts"),
 	import("../../src/outbox/scheduler-ports.ts"),
-	import("../../src/identity/devices.ts"),
 	import("../../src/identity/devices-rows.ts"),
 	import("../../src/kernel/ids.ts"),
 ]);
 
-const NOW = 1_700_000_000_000;
-const SECOND = 1_000;
-const MINUTE = 60_000;
-const DAY = 86_400_000;
-const SINCE = NOW - 30 * DAY;
-const CANARY = "DYTEST-PRIVATE-MAIL";
-const cleanups: (() => unknown)[] = [];
-afterEach(async () => {
-	for (const cleanup of cleanups.splice(0).toReversed()) await cleanup();
-});
-
-interface Call {
-	readonly call: ChannelPageCall;
-	readonly signal: AbortSignal;
-	open: boolean;
-	readonly answer: (raw: unknown) => Promise<void>;
-	readonly fail: () => Promise<void>;
-}
-
-const page = (cursor: string, changes: readonly NormalizedChange[] = [], more = false) => ({
-	kind: "page",
-	page: { cursor: `DYTEST-${cursor}`, changes, more },
-});
-const mail = (n: number, internalDate: number = NOW - DAY) =>
-	emailMessage(`DYTEST-message-${n}`, { internalDate });
-const mails = (...numbers: number[]) => numbers.map((n) => `DYTEST-message-${n}`);
-
-/** The real store, queue, runner and journal; only the clock and the channel are made up. */
-async function harness() {
-	const f = await fixture();
-	cleanups.push(() => f.cleanup());
-	const clock = new FakeClock(NOW, 50_000);
-	Object.defineProperties(f.clock, {
-		wall: { get: () => clock.wall },
-		monotonic: { get: () => clock.mono },
-	});
-	const switches = { paused: false, open: true, deaf: false };
-	const troubles: string[] = [];
-	const calls: Call[] = [];
-	/** How many pages had been asked for when each draft job ran. */
-	const drafts: number[] = [];
-	/** Lets everything go on that needs no time. */
-	const idle = async (): Promise<void> => {
-		await settle(4);
-		for (let turns = 0; clock.pending().some(({ dueMono }) => dueMono <= clock.mono); turns++) {
-			if (turns > 20) throw new Error("The rounds spin");
-			clock.advance(0);
-			await settle(4);
-		}
-	};
-	const request = (call: ChannelPageCall, signal: AbortSignal): Promise<never> => {
-		const { accountId } = call.account;
-		if (calls.some((other) => other.open && other.call.account.accountId === accountId))
-			throw new Error("Two pages of one account at a time");
-		// Refused while another transaction is open.
-		f.store.write(() => undefined);
-		const { promise, resolve, reject } = Promise.withResolvers<never>();
-		const end = async (settleCall: () => void): Promise<void> => {
-			entry.open = false;
-			settleCall();
-			await idle();
-		};
-		const entry: Call = {
-			call,
-			signal,
-			open: true,
-			answer: (raw) => end(() => resolve(raw as never)),
-			fail: () => end(() => reject(new Error(CANARY))),
-		};
-		signal.addEventListener("abort", () => {
-			if (!switches.deaf) void entry.fail();
-		});
-		calls.push(entry);
-		return promise;
-	};
-	const launch = async (more: Partial<SyncJobsOptions> = {}) => {
-		const gate = { state: () => (switches.open ? ("running" as const) : ("paused" as const)) };
-		const onError = (code: string): void => void troubles.push(code);
-		const { database, accounts, devices, jobs, model } = f;
-		const cursors = new NativeSyncCursors(database, model, devices, jobs, accounts, clock);
-		const sync = new SyncJobs({
-			clock,
-			gate,
-			database,
-			accounts,
-			devices,
-			jobs,
-			cursors,
-			engine: new NativeSyncEngine(database, accounts, jobs, cursors, clock),
-			pages: new NativeSyncPages(database, model, cursors, jobs),
-			channel: { page: request, body: () => Promise.reject(new Error(CANARY)) },
-			paused: () => switches.paused,
-			wake: () => runner.wake(),
-			onError,
-			...more,
-		});
-		const draft = () => {
-			drafts.push(calls.length);
-			return "done" as const;
-		};
-		const runner = new JobRunner({
-			clock,
-			gate,
-			database,
-			queue: jobs,
-			handlers: { sync: sync.handler, draft: { lease: "runner", run: draft } },
-			onError,
-		});
-		const stop = async (): Promise<void> => {
-			await sync.stop();
-			await runner.stop();
-		};
-		cleanups.push(async () => {
-			const stopping = stop();
-			await Promise.all(calls.map(({ fail }) => fail()));
-			await stopping;
-		});
-		runner.start();
-		sync.start();
-		await idle();
-		return { sync, runner, stop };
-	};
-	/** Leaves everything as it is and opens the store anew, so the old services can't write. */
-	const crash = async (): Promise<void> => {
-		await f.reopen();
-		for (const call of calls) call.open = false;
-	};
-	/** Stops at the end of every wait, so rounds that spin never get through. */
-	const pass = async (ms: number): Promise<void> => {
-		const end = clock.mono + ms;
-		await idle();
-		for (let turns = 0; clock.mono < end; turns++) {
-			if (turns > 20 + ms / 500) throw new Error("The rounds spin");
-			const next = Math.min(end, ...clock.pending().map(({ dueMono }) => dueMono));
-			clock.advance(next - clock.mono);
-			await idle();
-		}
-	};
-	const last = (): Call => {
-		const call = calls.at(-1);
-		if (call === undefined) throw new Error("No page was asked for");
-		return call;
-	};
-	const all = <T>(sql: string): readonly T[] => f.store.read((tx) => tx.all<T>(sql));
-	const add = (more: Partial<JobInput> = {}): string => {
-		const { id: accountId, userId: ownerId } = f.account;
-		const job = {
-			id: newId(),
-			accountId,
-			ownerId,
-			kind: "draft",
-			refId: newId(),
-			...more,
-		} as const;
-		return f.database.write((scope) => f.jobs.enqueue(scope, job)).id;
-	};
-	const change = (more: Partial<NativeApplyFixture["account"]>): void => {
-		f.account = { ...f.account, ...more };
-		const replaced = f.database.write((scope) =>
-			f.accounts.replace(scope, f.account, f.generation),
-		);
-		f.generation = replaced.generation;
-	};
-	return {
-		f,
-		clock,
-		switches,
-		troubles,
-		calls,
-		drafts,
-		launch,
-		crash,
-		idle,
-		pass,
-		last,
-		all,
-		add,
-		change,
-		requests: () => calls.map(({ call }) => call.request),
-		state: (id: string) => f.database.write((scope) => f.jobs.get(scope, id))?.state,
-		jobs: () =>
-			all<{ state: string; attempts: number }>(
-				"SELECT state,attempts FROM main.jobs WHERE kind='sync' ORDER BY seq",
-			),
-		scans: () =>
-			all<{ mode: string; status: string; resyncs: number }>(
-				"SELECT request_mode AS mode,status,resync_count AS resyncs FROM main.sync_scans ORDER BY rowid",
-			),
-		pages: () => all<{ n: number }>("SELECT count(*) AS n FROM main.sync_scan_pages")[0]?.n,
-		stored: () =>
-			all<{ id: string }>(
-				"SELECT provider_id AS id FROM main.content_messages ORDER BY provider_id",
-			).map(({ id }) => id),
-	};
-}
-type Harness = Awaited<ReturnType<typeof harness>>;
-
-const restore = ({ f }: Harness): number =>
-	f.store.write((tx) => advanceEpochForRestore(f.devices, tx));
+afterEach(cleanup);
 
 describe("the rounds", () => {
 	it("store a scan at the start, every minute and when woken", async () => {
@@ -253,8 +42,8 @@ describe("the rounds", () => {
 		sync.wake();
 		await h.idle();
 		expect(h.calls).toHaveLength(3);
+		// The round has cleared the first scan away.
 		expect(h.scans()).toEqual([
-			{ mode: "initial", status: "waiting", resyncs: 0 },
 			{ mode: "delta", status: "waiting", resyncs: 0 },
 			{ mode: "delta", status: "active", resyncs: 0 },
 		]);

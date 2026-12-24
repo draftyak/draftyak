@@ -155,7 +155,7 @@ describe("native metadata request preparation", () => {
 		expect(next.request).toEqual({ mode: "resync", since: requestedSince });
 		releasePrepared(s, next);
 	});
-	it("retires one unanchored active journal and resumes from the preserved native checkpoint", async () => {
+	it("retires one unanchored active journal and lists again over the preserved native checkpoint", async () => {
 		const s = await setup();
 		const old = start(s);
 		const first = claim(s, old.ref, old.scan);
@@ -176,12 +176,13 @@ describe("native metadata request preparation", () => {
 		const current = start(s);
 		expect(job(s, partial.jobId)?.state).toBe("CANCELLED");
 		expect(() => s.engine.renew(old.ref, partial.version, held.lease)).toThrow(NativeSyncError);
-		expect(current.scan.requestMode).toBe("delta");
+		// The checkpoint is a page cursor of the retired listing, so nothing may start from it.
+		expect(current.scan.requestMode).toBe("initial");
 		expect(current.scan.cursor).toBe("DYTEST-legacy-checkpoint");
 		expect(current.scan.revision).toBe(1);
 		const latest = claim(s, current.ref, current.scan);
 		const prepared = s.engine.preparePage(current.ref, current.scan.version, latest.lease);
-		expect(prepared.request).toEqual({ mode: "delta", cursor: "DYTEST-legacy-checkpoint" });
+		expect(prepared.request).toEqual({ mode: "initial", since: NOW - 30 * DAY_MS });
 		expect(s.f.database.write((scope) => s.f.model.checkpoint(scope, s.f.ref()))).toEqual({
 			cursor: "DYTEST-legacy-checkpoint",
 			revision: 1,
