@@ -6,6 +6,7 @@ import {
 	parseHostParams,
 } from "@draftyak/protocol/host-channel";
 import { canonicalize, parseStrict } from "@draftyak/protocol/jcs";
+import type { ListenerRef } from "@draftyak/protocol/listener-v1";
 import type { ViolationKind } from "./policy.ts";
 
 export type RpcId = string | number;
@@ -13,6 +14,7 @@ export type RpcId = string | number;
 export interface HostFrame {
 	readonly channel: "host";
 	readonly id: string;
+	readonly listener?: ListenerRef;
 	readonly method: HostMethod;
 	readonly params: unknown;
 }
@@ -127,6 +129,7 @@ export function decodeLine(line: Uint8Array): Frame | ViolationKind {
 		return {
 			channel: "host",
 			id: message.id,
+			...(message.listener ? { listener: message.listener } : {}),
 			method: message.method,
 			params: parseHostParams(message.method, message.params),
 		};
