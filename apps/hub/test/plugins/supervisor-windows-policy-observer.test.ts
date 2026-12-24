@@ -970,16 +970,17 @@ describe("explicit Windows profile configuration, data only", () => {
 		expect(config.test?.include).toEqual(["test/plugins/supervisor-windows-policy.native.ts"]);
 		expect(config.test?.include).toEqual([WINDOWS_POLICY_ENTRY]);
 		expect(config.test?.passWithNoTests).toBe(false);
+		const shared = vitestConfig({ command: "serve", mode: "heavy" }).test?.exclude ?? [];
+		expect(shared).toEqual(expect.arrayContaining(defaultExclude));
 		expect(config.test?.exclude).toEqual([
-			...defaultExclude,
+			...shared,
 			"**/*siwc*/**",
 			"**/*siwc*",
 			"**/*dynamic-agent*",
 			"**/*dynamic_agent*",
 		]);
-		expect(config.test?.fsModuleCachePath).toBe(
-			path.join(process.cwd(), "node_modules", ".vitest-cache"),
-		);
+		expect(config.test?.fsModuleCache).toBe(false);
+		expect(config.test?.fsModuleCachePath).toBeUndefined();
 		expect(config.test?.execArgv).toEqual([
 			"--require",
 			fileURLToPath(new URL("../helpers/loopback-preload.cjs", import.meta.url)),
