@@ -117,6 +117,8 @@ const later = <Value,>(value: Value): Promise<Value> =>
 
 /** What the page asked for. */
 export const asked: string[] = [];
+/** The send that waits for the approval. Every later reading finds it at the hub. */
+let sends: OutboxItem[] = [];
 const hub: ConversationsClient & ConversationClient & DraftsClient & SendRequestsClient = {
 	pageConversations: (accountId) =>
 		later({ accountId, conversations: [conversation], nextBefore: null }),
@@ -145,28 +147,27 @@ const hub: ConversationsClient & ConversationClient & DraftsClient & SendRequest
 	},
 	pageDraftRevisions: (draftId) => later({ draftId, revisions: [], nextAfterRev: null }),
 	saveDraftRevision: () => Promise.reject(new Error("DYTEST nothing is saved")),
-	pageOutboxItems: (accountId) => later({ accountId, items: [], nextBefore: null }),
+	pageOutboxItems: (accountId) => later({ accountId, items: sends, nextBefore: null }),
 	requestDraftSend(draftId, request) {
 		asked.push(JSON.stringify({ draftId, ...request }));
-		return later({
-			kind: "waiting",
-			item: OutboxItem.parse({
-				id: id(60),
-				accountId: ACCOUNT,
-				draftId,
-				rev: request.expectedRev,
-				proposedBy: { kind: "owner", id: id(90) },
-				contentHash: "a".repeat(64),
-				flagsHash: "b".repeat(64),
-				notBefore: null,
-				deliverBy: null,
-				requiredApprovals: 1,
-				createdAt: 100,
-				updatedAt: 100,
-				state: "PENDING_APPROVAL",
-				stateReason: null,
-			}),
+		const item = OutboxItem.parse({
+			id: id(60),
+			accountId: ACCOUNT,
+			draftId,
+			rev: request.expectedRev,
+			proposedBy: { kind: "owner", id: id(90) },
+			contentHash: "a".repeat(64),
+			flagsHash: "b".repeat(64),
+			notBefore: null,
+			deliverBy: null,
+			requiredApprovals: 1,
+			createdAt: 100,
+			updatedAt: 100,
+			state: "PENDING_APPROVAL",
+			stateReason: null,
 		});
+		sends = [item];
+		return later({ kind: "waiting", item });
 	},
 };
 const conversations = createConversationsController(hub);
@@ -179,6 +180,9 @@ export function beginReply(): void {
 	replies = [reply(41, "DYTEST newer reply"), ...replies];
 	drafts.retry();
 }
+
+/** The page reads the open reply and its sends again. */
+export const readReplyAgain = (): Promise<void> => drafts.refetch(new AbortController().signal);
 
 /** The inbox with its reply editor, joined as an application joins them. */
 export function ReplyScreen(): ReactElement {

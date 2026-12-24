@@ -6,7 +6,7 @@ import type { SchedulingStatus } from "@draftyak/protocol/hub-runtime";
 import { createRoot } from "react-dom/client";
 import { ReviewView } from "../src/approvals/ReviewView.tsx";
 import { createReviewController } from "../src/approvals/review-controller.ts";
-import { asked, ReplyScreen } from "./reply-screen.tsx";
+import { asked, ReplyScreen, readReplyAgain } from "./reply-screen.tsx";
 import "./fixture.css";
 
 /** What the hub knows about the one send that the owner approved for a chosen time. */
@@ -19,9 +19,9 @@ export interface HubForTest {
 export interface SchedulingFixture {
 	/** Goes from the reply, which the page opens with, to the review. */
 	showReview(): void;
-	/** Something changes at the hub, and the page hears of it. */
+	/** Something changes at the hub, or nothing does, and the page reads everything again. */
 	change(hub: Partial<HubForTest>): Promise<void>;
-	/** Every send that the page asked for, and everything that the review read or passed on. */
+	/** Every send that the page asked for, and every scheduled one that the owner inspected. */
 	readonly asked: readonly string[];
 }
 declare global {
@@ -109,16 +109,13 @@ function reviewOf(item: OutboxItem): SendReview {
 const review = createReviewController({
 	client: {
 		async pageOutboxItems(accountId) {
-			asked.push("proposals");
 			return { accountId, items: [approvedSend()], nextBefore: null };
 		},
 	},
-	async readReview(outboxId) {
-		asked.push(`review ${outboxId}`);
+	async readReview() {
 		return reviewOf(approvedSend());
 	},
 	async readScheduling() {
-		asked.push("scheduling");
 		if (hub.scheduling === null) throw new Error("DYTEST unknown status");
 		return hub.scheduling;
 	},
@@ -154,9 +151,9 @@ const fixture: SchedulingFixture = {
 				/>
 			</>,
 		),
-	change(next) {
+	async change(next) {
 		hub = { ...hub, ...next };
-		return review.refetch(new AbortController().signal);
+		await Promise.all([readReplyAgain(), review.refetch(new AbortController().signal)]);
 	},
 	asked,
 };
