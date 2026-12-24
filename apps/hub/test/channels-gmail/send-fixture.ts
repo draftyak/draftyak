@@ -124,8 +124,11 @@ export interface GmailFixture extends GmailServices {
 		change?: SnapshotChange,
 		claim?: Partial<GmailSendClaim>,
 	): Promise<{ attemptId: string; outboxId: string; snapshot: CurrentSendSnapshotV1 }>;
-	/** Leaves one attempt uncertain, as a lost connection does. */
-	uncertain(change?: SnapshotChange): Promise<{ attemptId: string; outboxId: string }>;
+	/** Leaves one attempt uncertain; `arrived` tells whether Gmail took the message first. */
+	uncertain(
+		change?: SnapshotChange,
+		arrived?: boolean,
+	): Promise<{ attemptId: string; outboxId: string }>;
 	close(): Promise<void>;
 }
 export interface SnapshotChange {
@@ -202,6 +205,17 @@ export async function gmailFixture(
 		}),
 		wire: WireRequest[] = [],
 		state: { intercept: Intercept | undefined } = { intercept: undefined };
+	const deliver = (request: WireRequest): Promise<Response> =>
+		fake.fetch(
+			new Request(`https://gmail.googleapis.com${request.path}`, {
+				method: request.method,
+				headers: {
+					authorization: request.authorization ?? "",
+					...(request.contentType ? { "content-type": request.contentType } : {}),
+				},
+				...(request.body.length > 0 ? { body: new Uint8Array(request.body) } : {}),
+			}),
+		);
 	const server: Server = createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
 		void (async () => {
 			const chunks: Buffer[] = [];
@@ -216,16 +230,7 @@ export async function gmailFixture(
 			wire.push(request);
 			res.setHeader("date", new Date(time.wall).toUTCString());
 			if (await state.intercept?.(request, res, req.socket)) return;
-			const answer = await fake.fetch(
-				new Request(`https://gmail.googleapis.com${request.path}`, {
-					method: request.method,
-					headers: {
-						authorization: request.authorization ?? "",
-						...(request.contentType ? { "content-type": request.contentType } : {}),
-					},
-					...(request.body.length > 0 ? { body: new Uint8Array(request.body) } : {}),
-				}),
-			);
+			const answer = await deliver(request);
 			res.statusCode = answer.status;
 			for (const [name, value] of answer.headers)
 				if (name === "content-type" || name === "retry-after") res.setHeader(name, value);
@@ -361,10 +366,12 @@ export async function gmailFixture(
 		addAccount,
 		snapshot,
 		issue,
-		async uncertain(change = {}) {
+		async uncertain(change = {}, arrived = false) {
+			time.advance(fixture.pacing.waitMs(change.accountId ?? fixture.accountId));
 			const issued = await issue(change),
 				before = state.intercept;
-			state.intercept = (_request, _response, socket) => {
+			state.intercept = async (request, _response, socket) => {
+				if (arrived && !(await deliver(request)).ok) throw new Error("DYTEST mail not taken");
 				socket.destroy();
 				return true;
 			};

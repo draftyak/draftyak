@@ -63,10 +63,15 @@ export const gmailAddressesSha256 = (addresses: readonly string[]): string =>
 	sha256Hex(canonicalize(normalizeAddresses(addresses)));
 export const gmailSubjectSha256 = (subject: string): string => sha256Hex(normalizeSubject(subject));
 
+/** True for a Message-ID that some claim of a hub made up. */
+export const isHubMessageId = (value: string): boolean =>
+	/^<[0-9a-f]{40}@draftyak\.invalid>$/.test(value);
+
 /** Random identifiers and a whole-second Date for one claim; none comes from the message. */
 export function createGmailClaimStamp(nowMs: number): ClaimStamp {
 	return snapshotClaimStamp({
-		messageId: `<${randomBytes(24).toString("hex")}@draftyak.invalid>`,
+		// Short enough that the header is never folded.
+		messageId: `<${randomBytes(20).toString("hex")}@draftyak.invalid>`,
 		dateMs: Math.floor(nowMs / 1_000) * 1_000,
 		mimeBoundary: randomBytes(24).toString("hex"),
 		// The prefix is not a hex digit, so the two boundaries can never be equal.

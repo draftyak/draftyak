@@ -49,7 +49,7 @@ describe("evidence stored with the claim", () => {
 			send = f.sends.read(attemptId),
 			row = f.store.read((db) => f.storage.find(db, "id", attemptId));
 		if (!send || !row) throw new Error("DYTEST send required");
-		const body = Buffer.from(row.body).toString("latin1").replaceAll("\r\n ", " "),
+		const body = Buffer.from(row.body).toString("latin1"),
 			{ evidence } = send;
 		expect(send).toMatchObject({ outboxId, state: "ISSUED", candidate: null, sent: null });
 		expect(evidence.dateMs).toBe(f.time.wall);
