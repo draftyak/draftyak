@@ -2321,7 +2321,7 @@ function appearance(
 			const compared = size === undefined ? undefined : comparisonValue(size);
 			if (size !== undefined && compared !== undefined && !/^(?:inherit|unset)$/.test(compared))
 				fontZero =
-					(inherited.fontZero && /^(?:larger|smaller)$/.test(compared)) ||
+					(inherited.fontZero && /^(?:larger|smaller|math)$/.test(compared)) ||
 					nonPositive(size, inherited.fontZero ? FONT_OF_ZERO : LENGTH);
 			else if (size === undefined) fontZero = false;
 			fontLeast = followed(value) ? leastSize(size ?? value, inherited.fontLeast) : 0;

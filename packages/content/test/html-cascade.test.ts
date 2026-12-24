@@ -535,6 +535,12 @@ const cases: { label: string; css?: string; parent?: string; child?: string; hid
 		css: '@property --size{syntax:"<length>";inherits:false;initial-value:0px}.child{line-height:0;font:var(--size) serif}',
 		hidden: true,
 	},
+	...["font-size:math", "font:math serif"].map((child) => ({
+		label: `zero parent ${child}`,
+		parent: "font-size:0",
+		child,
+		hidden: true,
+	})),
 ];
 
 it.each(cases)(
