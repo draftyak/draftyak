@@ -776,6 +776,79 @@
       "valid": false
     },
     {
+      "id": "BackupFile-base",
+      "action": "schema",
+      "schema": "BackupFile",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "valid": true
+    },
+    {
+      "id": "BackupFile-unknown-member",
+      "action": "schema",
+      "schema": "BackupFile",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000,
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "BackupPartRequest-base",
+      "action": "schema",
+      "schema": "BackupPartRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "valid": true
+    },
+    {
+      "id": "BackupPartRequest-unknown-member",
+      "action": "schema",
+      "schema": "BackupPartRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "BackupPart-base",
+      "action": "schema",
+      "schema": "BackupPart",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "data": "RFlURVNULWJhY2t1cA"
+      },
+      "valid": true
+    },
+    {
+      "id": "BackupPart-unknown-member",
+      "action": "schema",
+      "schema": "BackupPart",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "data": "RFlURVNULWJhY2t1cA",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
       "id": "DeviceStatus-pending-testUpstreams-undefined",
       "action": "schema",
       "schema": "DeviceStatus",
@@ -5825,6 +5898,44 @@
       "schema": "ListenerRemoved",
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "BackupFile-sas-member",
+      "action": "schema",
+      "schema": "BackupFile",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000,
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "BackupPartRequest-sas-member",
+      "action": "schema",
+      "schema": "BackupPartRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "BackupPart-sas-member",
+      "action": "schema",
+      "schema": "BackupPart",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "data": "RFlURVNULWJhY2t1cA",
         "sas": "004917"
       },
       "valid": false
@@ -15017,6 +15128,488 @@
       "valid": false
     },
     {
+      "id": "access-backup-file-allowed",
+      "action": "access",
+      "route": "backup-file",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-backup-file-role",
+      "action": "access",
+      "route": "backup-file",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-file-known",
+      "action": "access",
+      "route": "backup-file",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-file-revoked",
+      "action": "access",
+      "route": "backup-file",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-file-pending",
+      "action": "access",
+      "route": "backup-file",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-file-old-epoch",
+      "action": "access",
+      "route": "backup-file",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-file-no-capabilities",
+      "action": "access",
+      "route": "backup-file",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-file-capability-alone",
+      "action": "access",
+      "route": "backup-file",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-backup-file-other-capabilities",
+      "action": "access",
+      "route": "backup-file",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-backup-file-request-0",
+      "action": "cap",
+      "route": "backup-file",
+      "direction": "request",
+      "length": 0,
+      "valid": true
+    },
+    {
+      "id": "cap-backup-file-request-1",
+      "action": "cap",
+      "route": "backup-file",
+      "direction": "request",
+      "length": 1,
+      "valid": false
+    },
+    {
+      "id": "cap-backup-file-response-1024",
+      "action": "cap",
+      "route": "backup-file",
+      "direction": "response",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-backup-file-response-1025",
+      "action": "cap",
+      "route": "backup-file",
+      "direction": "response",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "access-backup-part-allowed",
+      "action": "access",
+      "route": "backup-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-backup-part-role",
+      "action": "access",
+      "route": "backup-part",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-part-known",
+      "action": "access",
+      "route": "backup-part",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-part-revoked",
+      "action": "access",
+      "route": "backup-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-part-pending",
+      "action": "access",
+      "route": "backup-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-part-old-epoch",
+      "action": "access",
+      "route": "backup-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-part-no-capabilities",
+      "action": "access",
+      "route": "backup-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-part-capability-alone",
+      "action": "access",
+      "route": "backup-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-backup-part-other-capabilities",
+      "action": "access",
+      "route": "backup-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-backup-part-request-1024",
+      "action": "cap",
+      "route": "backup-part",
+      "direction": "request",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-backup-part-request-1025",
+      "action": "cap",
+      "route": "backup-part",
+      "direction": "request",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "cap-backup-part-response-1048576",
+      "action": "cap",
+      "route": "backup-part",
+      "direction": "response",
+      "length": 1048576,
+      "valid": true
+    },
+    {
+      "id": "cap-backup-part-response-1048577",
+      "action": "cap",
+      "route": "backup-part",
+      "direction": "response",
+      "length": 1048577,
+      "valid": false
+    },
+    {
       "id": "access-status-pending-device",
       "action": "access",
       "route": "status",
@@ -17541,6 +18134,145 @@
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
       },
       "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "request-backup-file-absent",
+      "action": "request",
+      "route": "backup-file",
+      "present": false,
+      "valid": true
+    },
+    {
+      "id": "request-backup-file-body-null",
+      "action": "request",
+      "route": "backup-file",
+      "value": null,
+      "valid": false
+    },
+    {
+      "id": "request-backup-file-body-[object Object]",
+      "action": "request",
+      "route": "backup-file",
+      "value": {},
+      "valid": false
+    },
+    {
+      "id": "request-backup-file-empty-received-body",
+      "action": "request",
+      "route": "backup-file",
+      "receivedHex": "",
+      "valid": false
+    },
+    {
+      "id": "response-backup-file-base",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "valid": true
+    },
+    {
+      "id": "response-backup-file-received-1024",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "response-backup-file-received-1025",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "request-backup-part-base",
+      "action": "request",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "valid": true
+    },
+    {
+      "id": "request-backup-part-received-1024",
+      "action": "request",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "request-backup-part-received-1025",
+      "action": "request",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "response-backup-part-base",
+      "action": "response",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "data": "RFlURVNULWJhY2t1cA"
+      },
+      "valid": true
+    },
+    {
+      "id": "response-backup-part-received-1048576",
+      "action": "response",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "data": "RFlURVNULWJhY2t1cA"
+      },
+      "padToBytes": 1048576,
+      "valid": true
+    },
+    {
+      "id": "response-backup-part-received-1048577",
+      "action": "response",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "data": "RFlURVNULWJhY2t1cA"
+      },
+      "padToBytes": 1048577,
       "valid": false
     },
     {

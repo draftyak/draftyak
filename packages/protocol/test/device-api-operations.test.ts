@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { jsonSchemaOf } from "../scripts/export-spec.ts";
 import { SNAPSHOT_IAT, SNAPSHOT_IDS } from "../scripts/vectors/snapshot.ts";
@@ -129,6 +130,97 @@ describe("listeners over the device API", () => {
 			[{ id: listener.id, pin: "123456" }, false],
 		] as const)
 			expect(api.checkRouteRequest("listener-removal", value)).toBe(valid);
+	});
+});
+
+describe("backup delivery over the device API", () => {
+	const PART = api.BACKUP_PART_BYTES;
+	const owner = { operation: SNAPSHOT_IDS.op, device: SNAPSHOT_IDS.device };
+	const fileOf = (bytes: Buffer): api.BackupFile => ({
+		state: "ready",
+		id: owner.operation,
+		device: owner.device,
+		byteLength: bytes.byteLength,
+		sha256: createHash("sha256").update(bytes).digest("hex"),
+		remainingMs: 1_000,
+	});
+	const partAt = (bytes: Buffer, offset: number): api.BackupPart => ({
+		id: owner.operation,
+		offset,
+		data: bytes.subarray(offset, offset + PART).toString("base64url"),
+	});
+	it("binds the file to the operation and to the device that signed it", () => {
+		const file = fileOf(randomBytes(10));
+		for (const value of [file, { state: "preparing", id: file.id, device: file.device }]) {
+			expect(api.checkRouteResponse("backup-file", value)).toBe(true);
+			expect(api.checkBackupFile(value, owner)).toBe(true);
+			for (const change of [
+				{ device: SNAPSHOT_IDS.candidate },
+				{ operation: SNAPSHOT_IDS.candidate },
+			])
+				expect(api.checkBackupFile(value, { ...owner, ...change })).toBe(false);
+			const { device: _, ...unbound } = value;
+			expect(api.checkRouteResponse("backup-file", unbound)).toBe(false);
+			expect(api.checkBackupFile(unbound, owner)).toBe(false);
+		}
+	});
+	it("rebuilds a file of any size from exactly the parts it asked for", () => {
+		for (const length of [1, PART - 1, PART, PART + 1, 2 * PART + 77]) {
+			const bytes = randomBytes(length),
+				file = fileOf(bytes),
+				saved: Buffer[] = [];
+			const ask = (offset: number): Buffer => {
+				const request = { id: file.id, offset };
+				expect(api.checkRouteRequest("backup-part", request)).toBe(true);
+				const answer = received(partAt(bytes, offset));
+				expect(api.checkRouteResponseBytes("backup-part", answer)).toBe(true);
+				const part = JSON.parse(answer.toString("utf8")) as api.BackupPart;
+				expect(api.checkBackupPart(part, request, file)).toBe(true);
+				return Buffer.from(part.data, "base64url");
+			};
+			for (let offset = 0; offset < length; offset += PART) saved.push(ask(offset));
+			// The device compares the whole file before its last request lets the hub delete it.
+			expect(file).toMatchObject({
+				byteLength: Buffer.concat(saved).byteLength,
+				sha256: createHash("sha256").update(Buffer.concat(saved)).digest("hex"),
+			});
+			expect(ask(length)).toHaveLength(0);
+		}
+	});
+	it("refuses a part that is oversized, cut short, moved or from another file", () => {
+		const bytes = randomBytes(2 * PART),
+			file = fileOf(bytes),
+			request = { id: file.id, offset: PART },
+			part = partAt(bytes, PART);
+		expect(api.checkBackupPart(part, request, file)).toBe(true);
+		for (const wrong of [
+			{ ...part, data: bytes.subarray(PART, 2 * PART - 1).toString("base64url") },
+			{ ...part, data: "" },
+			partAt(bytes, 0),
+			{ ...part, id: SNAPSHOT_IDS.login },
+			{ ...part, last: true },
+		])
+			expect(api.checkBackupPart(wrong, request, file)).toBe(false);
+		const oversized = { ...part, data: bytes.subarray(0, PART + 1).toString("base64url") };
+		expect(api.checkRouteResponse("backup-part", oversized)).toBe(false);
+		expect(api.checkRouteResponseBytes("backup-part", received(oversized))).toBe(false);
+		expect(received(oversized).byteLength).toBeLessThan(1_048_576);
+		expect(api.checkBackupPart(part, request, { ...file, id: SNAPSHOT_IDS.login })).toBe(false);
+		expect(api.checkBackupPart(partAt(bytes, PART), { ...request, offset: 0 }, file)).toBe(false);
+	});
+	it("answers false for hostile objects instead of running or throwing them", () => {
+		const file = fileOf(randomBytes(4)),
+			throwing = new Proxy(
+				{},
+				{
+					get: () => {
+						throw new Error("read");
+					},
+				},
+			);
+		expect(api.checkBackupFile(throwing, owner)).toBe(false);
+		expect(api.checkBackupFile(file, throwing as typeof owner)).toBe(false);
+		expect(api.checkBackupPart(throwing, { id: file.id, offset: 0 }, file)).toBe(false);
 	});
 });
 

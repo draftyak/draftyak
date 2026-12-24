@@ -12,6 +12,7 @@ import {
 	AdminPluginUpgradeSubject,
 } from "./admin.ts";
 import { AdminAiConnectSubject, AdminAiDisconnectSubject } from "./ai-credential.ts";
+import { BackupFile, BackupPart, BackupPartRequest } from "./backup.ts";
 import { copyByteView } from "./bytes.ts";
 import { Challenge, ChallengeRequest } from "./challenge.ts";
 import {
@@ -295,6 +296,28 @@ export const DEVICE_API_ROUTES: readonly DeviceApiRoute[] = Object.freeze([
 		1024,
 		"ListenerRemoved",
 	),
+	entry(
+		"backup-file",
+		"GET",
+		"/device/v1/operations/<id>/backup",
+		"admin",
+		"confirmed",
+		"none",
+		0,
+		1024,
+		"BackupFile",
+	),
+	entry(
+		"backup-part",
+		"POST",
+		"/device/v1/backup/parts",
+		"admin",
+		"confirmed",
+		"BackupPartRequest",
+		1024,
+		1_048_576,
+		"BackupPart",
+	),
 ]);
 export const DEVICE_API_ERRORS: Readonly<Record<string, number>> = Object.freeze({
 	INVALID_REQUEST: 400,
@@ -341,6 +364,15 @@ export const DEVICE_API_ROUTE_ERRORS: Readonly<Record<string, readonly string[]>
 		"FORBIDDEN",
 		"NOT_FOUND",
 		"TOO_LARGE",
+		"UNAVAILABLE",
+	]),
+	"backup-file": Object.freeze(["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "UNAVAILABLE"]),
+	"backup-part": Object.freeze([
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
+		"STALE",
 		"UNAVAILABLE",
 	]),
 });
@@ -420,6 +452,9 @@ export const DEVICE_API_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.fr
 	ListenerStatus,
 	ListenerRemovalRequest,
 	ListenerRemoved,
+	BackupFile,
+	BackupPartRequest,
+	BackupPart,
 });
 
 function findRoute(routeId: string): DeviceApiRoute | undefined {

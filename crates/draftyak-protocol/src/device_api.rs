@@ -21,6 +21,7 @@ use serde_json::{Map, Value, json};
 
 pub mod admin;
 pub mod ai_credential;
+pub mod backup;
 mod listeners;
 mod recovery;
 mod revocation;
@@ -71,6 +72,8 @@ routes! {
     "recovery-cancel","POST","/device/v1/recovery/cancel",Some("approve"),"confirmed","RecoveryCancelRequest",1024,1024,"RecoveryCancelled",None,false;
     "listener-status","GET","/device/v1/listeners",Some("admin"),"confirmed","none",0,4096,"ListenerStatus",None,false;
     "listener-removal","POST","/device/v1/listeners/remove",Some("admin"),"confirmed","ListenerRemovalRequest",1024,1024,"ListenerRemoved",None,false;
+    "backup-file","GET","/device/v1/operations/<id>/backup",Some("admin"),"confirmed","none",0,1024,"BackupFile",None,false;
+    "backup-part","POST","/device/v1/backup/parts",Some("admin"),"confirmed","BackupPartRequest",1024,1048576,"BackupPart",None,false;
 }
 pub const DEVICE_API_ERRORS: &[(&str, u16)] = &[
     ("INVALID_REQUEST", 400),
@@ -131,6 +134,21 @@ pub const DEVICE_API_ROUTE_ERRORS: &[(&str, &[&str])] = &[
             "FORBIDDEN",
             "NOT_FOUND",
             "TOO_LARGE",
+            "UNAVAILABLE",
+        ],
+    ),
+    (
+        "backup-file",
+        &["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "UNAVAILABLE"],
+    ),
+    (
+        "backup-part",
+        &[
+            "INVALID_REQUEST",
+            "FORBIDDEN",
+            "NOT_FOUND",
+            "TOO_LARGE",
+            "STALE",
             "UNAVAILABLE",
         ],
     ),
@@ -533,6 +551,9 @@ pub fn check_schema(name: &str, value: &Value) -> bool {
         "RecoveryCancelled" => recovery::cancelled(value),
         "ListenerStatus" => listeners::status(value),
         "ListenerRemovalRequest" | "ListenerRemoved" => listeners::removal(value),
+        "BackupFile" => backup::file(value),
+        "BackupPartRequest" => backup::part_request(value),
+        "BackupPart" => backup::part(value),
         _ => false,
     }
 }

@@ -267,6 +267,8 @@ serve the route yet.
 | recovery-cancel | `POST /device/v1/recovery/cancel` | confirmed approve | RecoveryCancelRequest / 1 KiB | RecoveryCancelled / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
 | listener-status | `GET /device/v1/listeners` | confirmed admin | none | ListenerStatus / 4 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, UNAVAILABLE |
 | listener-removal | `POST /device/v1/listeners/remove` | confirmed admin | ListenerRemovalRequest / 1 KiB | ListenerRemoved / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
+| backup-file | `GET /device/v1/operations/<id>/backup` | confirmed admin, and the device that signed the operation | none | BackupFile / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, UNAVAILABLE |
+| backup-part | `POST /device/v1/backup/parts` | confirmed admin, and the device that signed the operation | BackupPartRequest / 1 KiB | BackupPart / 1 MiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, STALE, UNAVAILABLE |
 
 **Revocation.** DeviceRevocationRequest is `{device,pin}`: the device to revoke,
 which may be the asking one, and the PIN of the approver who asks. A device the
@@ -310,6 +312,33 @@ firewall that drops connections leaves no other trace. ListenerRemovalRequest is
 the connections made there, so a device that used that address can lose the
 answer; it reads the status over another one. Adding an address remains a signed
 `admin.v1` operation.
+
+**Backup delivery.** An accepted `data.backup` operation makes one encrypted
+file, for the device that signed it and no other. The `<id>` and every `id` here
+is that operation's. BackupFile is `{state:'preparing',id,device}` while the hub
+makes the file, then `{state:'ready',id,device,byteLength,sha256,remainingMs}`:
+the size and SHA-256 of the whole file, and how long the hub still keeps it, 1 to
+3,600,000 ms. `device` is the device that signed. Before it asks for a part, a
+device requires `checkBackupFile(file,{operation,device})`: the operation it
+signed and its own id.
+
+BackupPartRequest is `{id,offset}` and BackupPart `{id,offset,data}`, with the
+file's bytes from that offset in unpadded canonical base64url. The parts go in
+order from offset 0. Each holds exactly 524,288 bytes, the last one the rest. The
+hub answers the next part, or the one before again, however often its answer is
+lost; any other offset, or a file still in preparation, is `STALE`.
+`checkBackupPart(part,request,file)` holds only for exactly the part asked.
+
+After the last part the device compares the SHA-256 of all parts with `sha256`. It
+deletes what it saved when a check fails or the download stops before that. Once
+the two match, the device has its backup, and only then does it ask at an offset
+equal to `byteLength`: `data` is empty, and the hub deletes its own copy. A lost
+answer or `NOT_FOUND` to this last request changes nothing for the device.
+
+`NOT_FOUND` is the one answer for an operation the asking device didn't sign, one
+that has no file, and a file that was fetched, could not be made or ran out of
+time. The hub checks the device itself on every request, so a confirmation that
+ended after the approval refuses the rest of the file with `FORBIDDEN`.
 
 ## Events and failures
 

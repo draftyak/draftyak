@@ -8,6 +8,7 @@ import { requiredAckCodes } from "../../../src/statements.ts";
 import type { VectorFile } from "../../vectors.ts";
 import { exampleSnapshot, SNAPSHOT_IAT, SNAPSHOT_IDS, scheduleAt } from "../snapshot.ts";
 import { statementBase } from "../statements/shared.ts";
+import { backupValues } from "./backup.ts";
 import { adminKinds, errors, presets, routes } from "./catalogue.ts";
 import { listenerValues } from "./listeners.ts";
 import { recoveryValues } from "./recovery.ts";
@@ -373,6 +374,7 @@ export function apiCases(): ApiCase[] {
 		...revocationValues,
 		...recoveryValues,
 		...listenerValues,
+		...backupValues,
 	};
 	for (const [name, value] of Object.entries(fixtures)) {
 		schema(name, value, true);
@@ -967,6 +969,7 @@ export function apiCases(): ApiCase[] {
 		"device-revocation": fixtures.DeviceRevocationRequest,
 		"recovery-cancel": fixtures.RecoveryCancelRequest,
 		"listener-removal": fixtures.ListenerRemovalRequest,
+		"backup-part": fixtures.BackupPartRequest,
 	};
 	const responseValues: Record<string, unknown> = {
 		status: pending,
@@ -983,6 +986,8 @@ export function apiCases(): ApiCase[] {
 		"recovery-cancel": fixtures.RecoveryCancelled,
 		"listener-status": fixtures.ListenerStatus,
 		"listener-removal": fixtures.ListenerRemoved,
+		"backup-file": fixtures.BackupFile,
+		"backup-part": fixtures.BackupPart,
 	};
 	for (const route of routes) {
 		if (route.request === "none") {
