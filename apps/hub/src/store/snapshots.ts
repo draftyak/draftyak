@@ -7,7 +7,8 @@ import { newId } from "../kernel/ids.ts";
 import { flushDirectory, flushFile } from "./durable-file.ts";
 import type { SqliteDatabase } from "./open.ts";
 
-export const SNAPSHOT_RETENTION_MS: number = 7 * 24 * 60 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
+export const SNAPSHOT_RETENTION_MS: number = 7 * DAY_MS;
 
 export interface SnapshotOptions {
 	/** An existing directory: absolute, canonical, not a link and, on POSIX, owner-only. */
@@ -65,11 +66,12 @@ export interface SnapshotSettings {
 
 const NAMESPACE = /^[a-z][a-z0-9]*$/;
 // The middle of a copy's name is its state: `partial` until the copy is proved whole, `unfinished`
-// until its upgrade is through, and from then on the time at which its seven days began.
+// until its upgrade is through, and from then on the time of the last look at it, followed by the
+// age that it had then. The first look has no age: it is the end of the upgrade.
 const PARTIAL = "partial";
 const UNFINISHED = "unfinished";
 const NAME =
-	/^pre-migration-([a-z][a-z0-9]*)-(partial|unfinished|0|[1-9][0-9]{0,14})-([0-7][0-9A-HJKMNP-TV-Z]{25})\.db$/;
+	/^pre-migration-([a-z][a-z0-9]*)-(partial|unfinished|(?:0|[1-9][0-9]{0,14})(?:-[1-9][0-9]{0,14})?)-([0-7][0-9A-HJKMNP-TV-Z]{25})\.db$/;
 const nameOf = (namespace: string, state: string, id: string): string =>
 	`pre-migration-${namespace}-${state}-${id}.db`;
 const MAX_TIME = 0xffffffffffff;
@@ -338,7 +340,7 @@ function changeSnapshots(
 	let failed = false;
 	for (const name of names) {
 		const [, namespace = "", state = "", id = ""] = NAME.exec(name) ?? [];
-		if (id === "" || Number(state) > MAX_TIME) continue;
+		if (id === "" || Number(state.split("-")[0]) > MAX_TIME) continue;
 		const wanted = next(state);
 		if (wanted === state) continue;
 		try {
@@ -374,15 +376,24 @@ export function finishPreMigrationSnapshots(settings: SnapshotSettings): void {
 }
 
 /**
- * Removes snapshots whose time plus SNAPSHOT_RETENTION_MS is earlier than the clock's time, and
- * what a process killed while copying left. The copy of an unfinished upgrade has no time yet.
+ * One look at the copies; the hub takes one at each start and about once a day. It removes those
+ * older than SNAPSHOT_RETENTION_MS and what a process killed while copying left. The copy of an
+ * unfinished upgrade has no age yet.
+ *
+ * The clock can be wrong, so an age is not the time since the upgrade: each look adds the time since
+ * the last one, a day at most and nothing if the clock went back. A clock that was wrong for a while
+ * then changes a copy's seven days by one at most, and a longer break between two looks counts as
+ * one day.
  */
 export function expirePreMigrationSnapshots(settings: SnapshotSettings): number {
 	const now = wallTime(settings);
 	return changeSnapshots(settings, (state) => {
 		if (state === PARTIAL) return undefined;
 		if (state === UNFINISHED) return settings.resumable ? state : `${now}`;
-		return Number(state) + SNAPSHOT_RETENTION_MS < now ? undefined : state;
+		const [seen = now, before = 0] = state.split("-").map(Number);
+		const age = before + Math.min(Math.max(now - seen, 0), DAY_MS);
+		if (age > SNAPSHOT_RETENTION_MS) return undefined;
+		return age === 0 ? `${now}` : `${now}-${age}`;
 	});
 }
 

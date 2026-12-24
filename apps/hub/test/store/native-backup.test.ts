@@ -80,8 +80,8 @@ function tempDir(): string {
 }
 const listDir = (dir: string): string[] => readdirSync(dir).toSorted();
 const identity = (info: { dev: bigint; ino: bigint }): string => `${info.dev}:${info.ino}`;
-const snapshotName = (namespace: string, time: number): string =>
-	`pre-migration-${namespace}-${time}-${newId(time)}.db`;
+const snapshotName = (namespace: string, state: number | string): string =>
+	`pre-migration-${namespace}-${state}-${newId(T0)}.db`;
 const thrown = (action: () => unknown): unknown => {
 	try {
 		action();
@@ -196,9 +196,18 @@ const hasTable = (store: HubStore, table: string): boolean =>
 		(db) => db.get("SELECT 1 AS found FROM sqlite_schema WHERE name = ?", [table]) !== undefined,
 	);
 
-/** What each copy's name says of it: `partial`, `unfinished` or when its upgrade ended. */
+/** What each copy's name says of it: `partial`, `unfinished`, or the last look and its age then. */
 const states = (f: Prepared): string[] =>
-	listDir(f.snapshots).map((name) => name.split("-")[3] as string);
+	listDir(f.snapshots).map((name) => name.split("-").slice(3, -1).join("-"));
+/** One look on each of the next `days` days; returns how many copies they removed. */
+function lookDaily(f: Prepared, store: HubStore, days: number): number {
+	let removed = 0;
+	for (let day = 0; day < days; day++) {
+		f.clock.now += DAY;
+		removed += store.expireSnapshots();
+	}
+	return removed;
+}
 
 function onlySnapshot(f: Prepared): string {
 	const names = listDir(f.snapshots);
@@ -363,8 +372,8 @@ describe("pre-migration snapshots", () => {
 			expect(events).toEqual(count > 0 ? posix : []);
 			expect(directoryFlushes.calls).toEqual(count > 0 ? [[f.snapshots]] : []);
 		};
-		f.clock.now = T0 + SNAPSHOT_RETENTION_MS;
 		removals(() => store.expireSnapshots(), 0);
+		expect(lookDaily(f, store, 7)).toBe(0);
 		f.clock.now += 1;
 		removals(() => store.expireSnapshots(), 1);
 		addPending(f, "0003_last.sql", "last_rows");
@@ -667,8 +676,7 @@ describe("upgrade()", () => {
 		expect(onlySnapshot(f)).toBe(kept.replace("unfinished", `${f.clock.now}`));
 		expect(readFileSync(onlySnapshot(f)).equals(bytes)).toBe(true);
 		expect(applied(formerVersion(f))).toEqual(["0001_rows"]);
-		f.clock.now += SNAPSHOT_RETENTION_MS;
-		expect(store.expireSnapshots()).toBe(0);
+		expect(lookDaily(f, store, 7)).toBe(0);
 		f.clock.now += 1;
 		expect(store.expireSnapshots()).toBe(1);
 	});
@@ -692,7 +700,7 @@ describe("upgrade()", () => {
 		const f = await prepared();
 		const store = f.open(f.settings);
 		addPending(f);
-		const half = snapshotName("fixture", T0).replace(`-${T0}-`, "-partial-");
+		const half = snapshotName("fixture", "partial");
 		writeFileSync(path.join(f.snapshots, half), readFileSync(f.filename).subarray(0, 4096));
 		await store.migrate("fixture");
 		expect(states(f).toSorted()).toEqual([`${T0}`, "partial"]);
@@ -705,7 +713,7 @@ describe("upgrade()", () => {
 		const f = await prepared();
 		const store = f.open(f.settings);
 		addPending(f);
-		const named = (): string => snapshotName("fixture", T0).replace(`-${T0}-`, "-unfinished-");
+		const named = (): string => snapshotName("fixture", "unfinished");
 		const [linked, folder] = [path.join(f.snapshots, named()), path.join(f.snapshots, named())];
 		writeFileSync(path.join(f.dir, "outside.db"), "outside");
 		linkSync(path.join(f.dir, "outside.db"), linked);
@@ -1054,23 +1062,68 @@ describe("expireSnapshots and removeSnapshots", () => {
 		const store = f.open(f.settings);
 		addPending(f);
 		await store.migrate("fixture");
-		const snapshot = path.basename(onlySnapshot(f));
-		const future = snapshotName("fixture", T0 + 30 * DAY);
-		writeFileSync(path.join(f.snapshots, future), "future");
-		f.clock.now = T0 + SNAPSHOT_RETENTION_MS;
-		expect(store.expireSnapshots()).toBe(0);
-		expect(listDir(f.snapshots)).toEqual([future, snapshot].toSorted());
-		f.clock.now = T0 + SNAPSHOT_RETENTION_MS + 1;
+		for (let day = 1; day <= 7; day++) {
+			f.clock.now = T0 + day * DAY;
+			expect(store.expireSnapshots()).toBe(0);
+			expect(states(f)).toEqual([`${f.clock.now}-${day * DAY}`]);
+		}
+		expect(applied(formerVersion(f))).toEqual(["0001_rows"]);
+		f.clock.now += 1;
 		expect(store.expireSnapshots()).toBe(1);
-		expect(listDir(f.snapshots)).toEqual([future]);
+		expect(listDir(f.snapshots)).toEqual([]);
 		expect(SNAPSHOT_RETENTION_MS).toBe(7 * DAY);
+	});
+
+	it.each([
+		["right", 0, 8],
+		["400 days ahead", 400 * DAY, 9],
+		["400 days behind", -400 * DAY, 8],
+	])("removes the copy of an upgrade that ended while the clock was %s", async (_, wrong, last) => {
+		const f = await prepared();
+		const store = f.open(f.settings);
+		addPending(f);
+		f.clock.now = T0 + wrong;
+		await store.migrate("fixture");
+		f.clock.now = T0;
+		expect(lookDaily(f, store, last - 1)).toBe(0);
+		expect(lookDaily(f, store, 1)).toBe(1);
+	});
+
+	it.each([
+		["ahead", 400 * DAY],
+		["behind", -400 * DAY],
+	])(
+		"takes at most a day from a copy's seven when the clock was %s in between",
+		async (_, wrong) => {
+			const f = await prepared();
+			const store = f.open(f.settings);
+			addPending(f);
+			await store.migrate("fixture");
+			for (const look of [T0 + 1, T0 + wrong, T0 + wrong + 1, T0 + 2]) {
+				f.clock.now = look;
+				expect(store.expireSnapshots()).toBe(0);
+			}
+			expect(lookDaily(f, store, 5)).toBe(0);
+			expect(lookDaily(f, store, 2)).toBe(1);
+		},
+	);
+
+	it("counts a longer break between two looks as one day", async () => {
+		const f = await prepared();
+		const store = f.open(f.settings);
+		addPending(f);
+		await store.migrate("fixture");
+		f.clock.now = T0 + 60 * DAY;
+		expect(store.expireSnapshots()).toBe(0);
+		expect(states(f)).toEqual([`${T0 + 60 * DAY}-${DAY}`]);
 	});
 
 	it("never touches other names, directories, links or files with a second name", async () => {
 		const f = await prepared();
 		const store = f.open(f.settings);
-		const old = T0 - 30 * DAY;
-		const id = newId(old);
+		// Seven days old at the last look, a day ago.
+		const old = `${T0 - DAY}-${SNAPSHOT_RETENTION_MS}`;
+		const id = newId(T0 - DAY);
 		const others = [
 			`pre-migration-fixture-${old}-${id}.db-wal`,
 			`pre-migration-fixture-${old}-${id}.db.tmp`,
@@ -1080,7 +1133,10 @@ describe("expireSnapshots and removeSnapshots", () => {
 			`pre-migration-fixture-${old}-8${id.slice(1)}.db`,
 			`pre-migration-fixture-${old}-${id.slice(0, -1)}U.db`,
 			`pre-migration-fixture-0${old}-${id}.db`,
+			`pre-migration-fixture-${T0 - DAY}-0${SNAPSHOT_RETENTION_MS}-${id}.db`,
+			`pre-migration-fixture-${old}-1-${id}.db`,
 			`pre-migration-fixture-${2 ** 48}-${id}.db`,
+			`pre-migration-fixture-${2 ** 48}-${SNAPSHOT_RETENTION_MS}-${id}.db`,
 			`pre-migration-Fixture-${old}-${id}.db`,
 			`pre-migration--${old}-${id}.db`,
 			`pre-migration-fixture-${old}.db`,
