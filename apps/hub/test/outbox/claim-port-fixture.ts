@@ -87,6 +87,7 @@ export async function portFixture(): Promise<PortFixture> {
 					return decision;
 				},
 			},
+			isPluginOn: () => true,
 			clock: f.clock,
 		},
 		p: PortFixture = {

@@ -78,6 +78,8 @@ export interface SendClaimOptions {
 	readonly raw: NativeRawStore;
 	readonly database: WorkDatabase;
 	readonly policy: Pick<ExtensionHost, "evaluateSendPolicy">;
+	/** Whether the plugin instance of the item's account is switched on. */
+	readonly isPluginOn: (tx: SqlTransaction, pluginInstanceId: string) => boolean;
 	/** For a channel that stores more than the ticket. */
 	readonly issuers?: Readonly<Partial<Record<CurrentSendSnapshotV1["kind"], SendIssuer>>>;
 	readonly clock?: Clock;
@@ -175,6 +177,7 @@ function isStored(
 export function createSendClaims(options: SendClaimOptions): ClaimPort {
 	const { store, target, verifier, revisions, accounts, vault, attempts, raw, database, policy } =
 			options,
+		{ isPluginOn } = options,
 		issuers = { ...options.issuers },
 		clock = options.clock ?? systemClock;
 	try {
@@ -182,7 +185,10 @@ export function createSendClaims(options: SendClaimOptions): ClaimPort {
 		assertSendApprovalVerifier(verifier, store);
 		apply(original.assertDrafts, revisions, [store]);
 		apply(original.write, attempts, [(tx) => assertStoreTransaction(store, tx)]);
-		if (Object.values(issuers).some((issuer) => types.isAsyncFunction(issuer)))
+		if (
+			typeof isPluginOn !== "function" ||
+			[isPluginOn, ...Object.values(issuers)].some((port) => types.isAsyncFunction(port))
+		)
 			throw new ProposalError();
 	} catch {
 		throw new SchedulerError("SCHEDULER_CONFIG");
@@ -211,7 +217,8 @@ export function createSendClaims(options: SendClaimOptions): ClaimPort {
 		if (hasNewReply(record, reported)) return refusal("voided");
 		const item = apply(original.current, target, [tx, outboxId]),
 			current = apply(original.account, accounts, [tx, record.userId, accountId]);
-		if (!item || !current) return refusal("state");
+		if (!item || !current || isPluginOn(tx, current.account.pluginInstanceId) !== true)
+			return refusal("state");
 		// Sync can store a reply after the caller has asked the provider.
 		if (hasNewReply(record, item.inboundWatermark)) return refusal("voided");
 		const owner: CredentialBinding = {

@@ -2,6 +2,7 @@ export { PluginActivationError, type PluginActivationErrorCode } from "./errors.
 export {
 	type ActivePluginInstance,
 	activePluginInstance,
+	isPluginInstanceOn,
 	type SwitchedOffInstance,
 } from "./instances.ts";
 export type { PluginReview } from "./review.ts";
