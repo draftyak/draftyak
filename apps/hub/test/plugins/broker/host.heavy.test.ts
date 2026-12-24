@@ -4,30 +4,21 @@ import { createServer } from "node:https";
 import type { AddressInfo, Socket } from "node:net";
 import path from "node:path";
 import { headersSha256, sha256Hex } from "@draftyak/protocol/hash";
-import type { HostFetchParams, HostNotification } from "@draftyak/protocol/host-channel";
+import type { HostFetchParams } from "@draftyak/protocol/host-channel";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { AuditChain } from "../../../src/audit/chain.ts";
-import { type CredentialBinding, CredentialVault } from "../../../src/credentials/vault.ts";
+import { CredentialVault } from "../../../src/credentials/vault.ts";
 import { systemClock } from "../../../src/kernel/clock.ts";
 import { newId } from "../../../src/kernel/ids.ts";
 import { MasterKey } from "../../../src/kernel/master-key.ts";
 import { SendTicketStorage } from "../../../src/outbox/ticket-storage.ts";
 import { SendTicketLedger } from "../../../src/outbox/tickets.ts";
 import {
-	beginMessagesMetadataCall,
-	createBuiltinAiProfileRegistry,
-} from "../../../src/plugins/broker/ai/index.ts";
-import {
 	createPluginHostHandler,
 	type PluginHostHandlerOptions,
-	type ProviderHostCall,
 } from "../../../src/plugins/broker/host.ts";
 import { createChannelHostFetch } from "../../../src/plugins/broker/host-fetch.ts";
 import { withNetworkTestHooks } from "../../../src/plugins/broker/network/test-context.ts";
-import {
-	createProviderHttpBroker,
-	type ProviderHttpStream,
-} from "../../../src/plugins/broker/provider-http.ts";
 import {
 	type CallToolOptions,
 	createPluginSupervisor,
@@ -44,7 +35,6 @@ import {
 	makeRoots,
 	type Roots,
 	ulid,
-	until,
 } from "../supervisor-helpers.ts";
 import { createTlsFixture } from "./tls-fixture.ts";
 
@@ -133,7 +123,7 @@ async function openStore() {
 async function startPlugin(
 	roots: Roots,
 	kind: PluginKind,
-	ports: Pick<PluginHostHandlerOptions, "channelFetch" | "provider" | "providerCallFor">,
+	ports: Pick<PluginHostHandlerOptions, "channelFetch" | "providerFetch">,
 ) {
 	const handles = new Map<string, SupervisedProcess>();
 	const supervisor = await createPluginSupervisor({
@@ -173,174 +163,9 @@ function unreached(): never {
 	throw new Error("DYTEST unreached");
 }
 
-/** An AI plugin behind the hub's real provider broker, with one key in the vault. */
-async function aiFixture(reply: (response: ServerResponse, path: string) => void) {
-	const { roots, store, vault, secret } = await openStore();
-	const credential: CredentialBinding = {
-		ownerKind: "provider",
-		ownerId: newId(),
-		kind: "provider-key",
-	};
-	const reference = store.write((tx) =>
-		vault.createInTransaction(tx, credential, { kind: "provider-key", key: secret }),
-	);
-	const { requests, hooks } = await localProvider(reply);
-	const registry = createBuiltinAiProfileRegistry();
-	const broker = createProviderHttpBroker({ vault, registry, networkPolicy });
-	cleanups.push(() => broker.close());
-	const streams: ProviderHttpStream[] = [];
-	const { handle, fetch } = await startPlugin(roots, "ai-provider", {
-		channelFetch: unreached,
-		provider: {
-			execute: (...args) => withNetworkTestHooks(hooks, () => broker.execute(...args)),
-			stream(...args) {
-				const stream = withNetworkTestHooks(hooks, () => broker.stream(...args));
-				streams.push(stream);
-				return stream;
-			},
-		},
-		// Each test makes its AI call the invocation of the plugin call.
-		providerCallFor: ({ invocation }) => ({
-			...(invocation as ProviderHostCall),
-			reference,
-			credential,
-		}),
-	});
-	const revokeKey = () =>
-		store.write((tx) => vault.invalidateInTransaction(tx, reference, credential, "revoke"));
-	return { handle, fetch, requests, revokeKey, secret, streams };
-}
-
 const base64 = (text: string): string => Buffer.from(text).toString("base64url");
 
 describe("a supervised plugin behind the host handler", () => {
-	it("gives an AI plugin its answer whole or as a stream, never the key, and stops with it", async () => {
-		const answer = JSON.stringify({ text: `DYTEST-${"x".repeat(500)}` });
-		const f = await aiFixture((response) => {
-			response.writeHead(200, { "content-type": "application/json", "x-dytest": "not passed on" });
-			response.end(answer);
-		});
-		const draft = {
-			model: "model-2026-01",
-			system: "DYTEST-system",
-			prompt: "DYTEST-prompt",
-			contextIds: ["c1"],
-		};
-		const endpoint = "https://guard.example/v1/chat/completions";
-		const invocation: ProviderHostCall = {
-			profile: "chat-completions-v1",
-			binding: {
-				draft,
-				endpoint,
-				settings: { kind: "compatible", format: "json_object", allowPlaintextLan: false },
-			},
-		};
-		const request: HostFetchParams = {
-			method: "POST",
-			url: endpoint,
-			headers: [["content-type", "application/json"]],
-			body: {
-				base64: base64(
-					JSON.stringify({
-						model: draft.model,
-						messages: [
-							{ role: "system", content: draft.system },
-							{ role: "user", content: draft.prompt },
-						],
-						response_format: { type: "json_object" },
-						stream: false,
-					}),
-				),
-			},
-		};
-		const headers = [["content-type", "application/json"]];
-
-		const whole = await f.fetch(request, { invocation });
-		expect(whole).toEqual([{ result: { status: 200, headers, body: { base64: base64(answer) } } }]);
-
-		const [opened, ...chunks] = await f.fetch({ ...request, stream: true }, { invocation }, 2);
-		const streamId = expect.any(String);
-		expect(opened).toEqual({ result: { status: 200, headers, streamId } });
-		const params = (chunks as HostNotification[]).map((chunk) => chunk.params);
-		expect(params).toMatchObject([
-			{ sequence: 0, done: false },
-			{ sequence: 1, done: true },
-		]);
-		const parts = params.map((chunk) => ("base64" in chunk ? chunk.base64 : ""));
-		expect(Buffer.concat(parts.map((part) => Buffer.from(part, "base64url"))).toString()).toBe(
-			answer,
-		);
-		await expect(f.streams[0]?.completion).resolves.toBeUndefined();
-
-		expect(f.requests.map((seen) => seen.headers.authorization)).toEqual([
-			`Bearer ${f.secret}`,
-			`Bearer ${f.secret}`,
-		]);
-		const facts = await f.handle.callTool("run", { do: "facts" });
-		expect(JSON.stringify([whole, opened, chunks, facts])).not.toContain(f.secret);
-
-		// Another endpoint than the hub's own call, then a revoked key: no byte leaves for either.
-		const elsewhere = { ...request, url: "https://guard.example/v1/other" };
-		expect(await f.fetch(elsewhere, { invocation })).toEqual([{ error: "DENIED" }]);
-		f.revokeKey();
-		expect(await f.fetch(request, { invocation })).toEqual([{ error: "DENIED" }]);
-		expect(f.requests).toHaveLength(2);
-	});
-
-	it("follows a model list page by page and drops a hanging page when its own call ends", async () => {
-		const model = { id: "DYTEST-model", display_name: "DYTEST", lifecycle: "active" };
-		const first = {
-			data: [{ ...model, max_input_tokens: null }],
-			has_more: true,
-			last_id: model.id,
-		};
-		const f = await aiFixture((response, target) => {
-			if (!target.includes("after_id")) response.end(JSON.stringify(first));
-		});
-		const list = new AbortController();
-		const binding = {
-			operation: "ai_models_list",
-			call: beginMessagesMetadataCall(
-				{
-					operation: "ai_models_list",
-					configuration: { profile: "messages-api-v1", endpoint: "https://api.anthropic.com" },
-					input: {},
-				},
-				list.signal,
-			),
-		};
-		const invocation: ProviderHostCall = {
-			profile: "messages-api-v1",
-			binding,
-			metadataSignal: list.signal,
-		};
-		const page = (query: string): HostFetchParams => ({
-			method: "GET",
-			url: `https://api.anthropic.com/v1/models?limit=100${query}`,
-			headers: [
-				["accept", "application/json"],
-				["anthropic-version", "2023-06-01"],
-				["user-agent", "Anthropic/JS 0.135.0"],
-				["x-api-key", "brokered"],
-				["x-stainless-retry-count", "0"],
-				["x-stainless-timeout", "600"],
-			],
-		});
-		expect(await f.fetch(page(""), { invocation })).toMatchObject([{ result: { status: 200 } }]);
-
-		const caller = new AbortController();
-		const hanging = expect(
-			f.fetch(page("&after_id=DYTEST-model"), { invocation, signal: caller.signal }),
-		).rejects.toMatchObject({ code: "CALL_CANCELLED" });
-		await until(() => f.requests.length === 2);
-		expect(f.requests[1]).toMatchObject({ headers: { "x-api-key": f.secret }, closed: false });
-		caller.abort();
-		await hanging;
-		// Well under the broker's own 30 s limit, and although the list's signal never fired.
-		await until(() => f.requests[1]?.closed === true, 10_000);
-		expect(list.signal.aborted).toBe(false);
-	});
-
 	it("lets a channel plugin read its own account and send only what was approved, once", async () => {
 		const { roots, store, audit, vault, masterKey, secret } = await openStore();
 		const accountId = newId();
@@ -377,8 +202,7 @@ describe("a supervised plugin behind the host handler", () => {
 		});
 		const { handle, fetch } = await startPlugin(roots, "channel", {
 			channelFetch: (...args) => withNetworkTestHooks(hooks, () => channelFetch(...args)),
-			provider: { execute: unreached, stream: unreached },
-			providerCallFor: unreached,
+			providerFetch: unreached,
 		});
 		const read = await fetch({
 			method: "GET",

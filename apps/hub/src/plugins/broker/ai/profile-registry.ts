@@ -185,7 +185,8 @@ export function compatibleEndpointPath(
 	return format === "ollama" ? "/api/chat" : "/v1/chat/completions";
 }
 
-function captureSettings(raw: unknown): AiProviderSettings {
+/** An instance's settings, as every draft request under them is checked. */
+export function captureAiProviderSettings(raw: unknown): AiProviderSettings {
 	const kind = fields(
 		raw,
 		["kind", "effort", "maxTokens", "stream", "fallback", "format", "allowPlaintextLan"],
@@ -285,7 +286,7 @@ export function captureAiRequestInputs(
 			{ jitless: true },
 		);
 		if (!parsed.success) refuse();
-		const settings = captureSettings(source.settings);
+		const settings = captureAiProviderSettings(source.settings);
 		if (
 			authentication === "none" &&
 			(settings.kind !== "compatible" || expectedDestination !== "local")

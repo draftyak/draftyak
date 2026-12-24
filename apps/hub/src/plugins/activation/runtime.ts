@@ -17,7 +17,6 @@ import { endNativeAccountSends, endNativePluginSends } from "../../outbox/void-t
 import { createPluginHostHandler } from "../broker/host.ts";
 import { createChannelHostFetch } from "../broker/host-fetch.ts";
 import type { EgressPolicy } from "../broker/network/index.ts";
-import { createProductionProviderBroker } from "../broker/provider-production.ts";
 import {
 	type PluginHostHandler,
 	PluginHostRefusal,
@@ -136,10 +135,8 @@ export function createNativePluginRuntime(
 			throw error;
 		}
 		if (tickets.damaged) say("plugins.attempt_damaged");
-		const provider = createProductionProviderBroker({ vault, networkPolicy: NETWORK });
 		lifetime.retainSupervisor({
 			async close() {
-				provider.close();
 				await vault.drain();
 				tickets.destroy();
 				return { cleanupFailures: 0 };
@@ -158,9 +155,8 @@ export function createNativePluginRuntime(
 		const host = createPluginHostHandler({
 			processFor: processes.processFor,
 			channelFetch,
-			provider,
-			// No AI call of the hub is behind any request yet.
-			providerCallFor: () => undefined,
+			// The switch gives it the channels' requests only.
+			providerFetch: () => Promise.reject(new PluginHostRefusal("DENIED")),
 			onChanged: processes.changed,
 			clock,
 		});

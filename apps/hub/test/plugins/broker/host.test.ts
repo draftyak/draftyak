@@ -1,15 +1,10 @@
 import path from "node:path";
-import type {
-	HostFetchResult,
-	HostMethod,
-	HostNotification,
-} from "@draftyak/protocol/host-channel";
+import type { HostFetchResult, HostMethod } from "@draftyak/protocol/host-channel";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as kvMemory from "../../../src/plugins/broker/channel/native-kv-memory.ts";
 import {
 	createPluginHostHandler,
 	type PluginHostHandlerOptions,
-	type ProviderHostCall,
 } from "../../../src/plugins/broker/host.ts";
 import type { ChannelHostFetch } from "../../../src/plugins/broker/host-fetch.ts";
 import * as supervision from "../../../src/plugins/supervisor/index.ts";
@@ -24,7 +19,6 @@ import {
 	ulid,
 } from "../supervisor-helpers.ts";
 
-type Provider = PluginHostHandlerOptions["provider"];
 type Step = readonly [method: HostMethod, params: unknown] | "notification";
 
 const READ = {
@@ -36,12 +30,6 @@ const REPLY: HostFetchResult = {
 	status: 200,
 	headers: [["content-type", "application/json"]],
 	body: { base64: "e30" },
-};
-const CALL: ProviderHostCall = {
-	profile: "chat-completions-v1",
-	binding: Object.freeze({ draft: "DYTEST-draft" }),
-	reference: "DYTEST-reference",
-	credential: { ownerKind: "provider", ownerId: ulid(), kind: "provider-key" },
 };
 /** The hub's pause between two syncs of one instance. */
 const PAUSE_MS = 2_000;
@@ -71,6 +59,9 @@ afterEach(async () => {
 	}
 });
 
+function refused(): never {
+	throw new supervision.PluginHostRefusal("DENIED");
+}
 function unreached(): never {
 	throw new Error("DYTEST unreached");
 }
@@ -85,8 +76,7 @@ async function setup(
 	const handler = createPluginHostHandler({
 		processFor: (context) => handles.get(context.instanceId),
 		channelFetch: unreached,
-		provider: { execute: unreached, stream: unreached },
-		providerCallFor: unreached,
+		providerFetch: unreached,
 		onChanged: unreached,
 		clock,
 		...ports,
@@ -333,217 +323,29 @@ describe("host requests of a channel plugin", () => {
 });
 
 describe("host requests of an AI plugin", () => {
-	const POST = { ...READ, method: "POST", body: { base64: "e30" } } as const;
-
-	it("reach the provider with the hub's own call data, and only during that call", async () => {
-		const execute = vi.fn<Provider["execute"]>(async () => REPLY);
+	it("pass its fetch on to the provider that made the call, and nothing else", async () => {
+		const providerFetch = vi.fn<PluginHostHandlerOptions["providerFetch"]>(async (params) =>
+			params.method === "GET" ? REPLY : refused(),
+		);
 		const invocation = Object.freeze({ call: "DYTEST" });
-		const own = new AbortController().signal;
-		const { handle } = await setup("ai-provider", {
-			provider: { execute, stream: unreached },
-			providerCallFor: (context) =>
-				context.invocation === invocation ? { ...CALL, metadataSignal: own } : undefined,
-		});
-		expect(await run(handle, [["host/fetch", POST]])).toEqual([DENIED]);
-		expect(await run(handle, [["host/fetch", POST]], { invocation })).toEqual([{ result: REPLY }]);
-		expect(execute.mock.calls).toEqual([
-			[
-				CALL.profile,
-				{ method: "POST", url: POST.url, headers: POST.headers, body: Buffer.from("{}") },
-				CALL.binding,
-				CALL.reference,
-				CALL.credential,
-				own,
-				expect.any(Function),
-			],
-		]);
-		// The broker compares both by identity.
-		expect(execute.mock.calls[0]?.[2]).toBe(CALL.binding);
-		expect(execute.mock.calls[0]?.[5]).toBe(own);
-	});
-
-	it("are refused for tickets, saved bodies, blobs and account changes", async () => {
-		const { handle } = await setup("ai-provider", {
-			provider: { execute: async () => REPLY, stream: unreached },
-			providerCallFor: () => CALL,
-			onChanged: async () => {},
-		});
+		const { handle } = await setup("ai-provider", { providerFetch, onChanged: async () => {} });
 		expect(
-			await run(handle, [
-				["host/fetch", { ...POST, sendTicket: "DYTEST-ticket" }],
-				["host/fetch", { ...READ, saveAs: "blob" }],
-				["host/fetch", { ...READ, saveAs: { kind: "base64url-json-member", member: "raw" } }],
-				["host/fetch", { ...POST, body: { ref: ulid() } }],
-				["host/changed", {}],
-				["host/fetch", POST],
-			]),
-		).toEqual([DENIED, DENIED, DENIED, DENIED, { error: "UNSUPPORTED" }, { result: REPLY }]);
-	});
-
-	it("have four provider requests open at most and leave the rest to other plugins", async () => {
-		const open: PromiseWithResolvers<HostFetchResult>[] = [];
-		const execute = vi.fn<Provider["execute"]>(() => {
-			const reply = Promise.withResolvers<HostFetchResult>();
-			open.push(reply);
-			return reply.promise;
-		});
-		const { activation, adopt, handle } = await setup("ai-provider", {
-			provider: { execute, stream: unreached },
-			providerCallFor: () => CALL,
-		});
-		const many = async (caller: supervision.SupervisedProcess, count: number) => {
-			const requests = Array.from({ length: count }, () => ({
-				method: "host/fetch",
-				params: POST,
-			}));
-			const reply = await caller.callTool("run", { do: "host-many", requests });
-			return (reply as { answers: unknown[] }).answers;
-		};
-		const reached = (count: number) =>
-			vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(count), 10_000);
-		const first = many(handle, 5);
-		await reached(4);
-		const other = many(adopt(activation), 1);
-		await reached(5);
-		for (const reply of open.splice(0)) reply.resolve(REPLY);
-		const answered = { result: REPLY };
-		expect(await first).toEqual([answered, answered, answered, answered, { error: "TOO_LARGE" }]);
-		expect(await other).toEqual([answered]);
-		const again = many(handle, 4);
-		await reached(9);
-		for (const reply of open.splice(0)) reply.resolve(REPLY);
-		expect(await again).toEqual([answered, answered, answered, answered]);
-	});
-
-	it("stop the provider's request when the call ends", async () => {
-		const reached = Promise.withResolvers<void>();
-		const execute = vi.fn<Provider["execute"]>(() => {
-			reached.resolve();
-			return new Promise(() => {});
-		});
-		const { handle } = await setup("ai-provider", {
-			provider: { execute, stream: unreached },
-			providerCallFor: () => CALL,
-		});
-		const caller = new AbortController();
-		const call = expect(
-			run(handle, [["host/fetch", POST]], { signal: caller.signal }),
-		).rejects.toMatchObject({ code: "CALL_CANCELLED" });
-		await reached.promise;
-		const [, , , , , signal, fence] = execute.mock.calls[0] ?? unreached();
-		expect(signal.aborted).toBe(false);
-		expect(fence?.()).toBeUndefined();
-		caller.abort();
-		await call;
-		expect(signal.aborted).toBe(true);
-		expect(fence).toThrow(supervision.PluginHostRefusal);
-	});
-
-	const chunk = (sequence: number, done: boolean): HostNotification => ({
-		jsonrpc: "2.0",
-		method: "host/stream.chunk",
-		params: { streamId: "s1", sequence, base64: "e30", done },
-	});
-
-	/** A provider stream that sends `chunks` once it is started, and what became of it. */
-	function streamed(chunks: readonly HostNotification[]) {
-		const seen: { signal?: AbortSignal; startedAfterReply?: boolean } = {};
-		const context = Promise.withResolvers<supervision.PluginHostRequestContext>();
-		const started = Promise.withResolvers<void>();
-		const sent = Promise.withResolvers<void>();
-		const progress = vi.fn();
-		let replied = false;
-		const ports = {
-			providerCallFor: (from: supervision.PluginHostRequestContext) => {
-				context.resolve(from);
-				from.replyWritten.then(
-					() => {
-						replied = true;
-					},
-					() => {},
-				);
-				return CALL;
-			},
-			provider: {
-				execute: unreached,
-				stream: vi.fn<Provider["stream"]>(
-					(_profile, _candidate, _call, _ref, _key, signal, sink) => {
-						seen.signal = signal;
-						return {
-							response: Promise.resolve({ status: 200, headers: [], streamId: "s1" }),
-							completion: started.promise.then(async () => {
-								for (const next of chunks) await sink(next, signal);
-								sent.resolve();
-							}),
-							start() {
-								seen.startedAfterReply = replied;
-								started.resolve();
-							},
-							progress,
-							cancel() {},
-						};
-					},
-				),
-			},
-		};
-		return { ports, seen, progress, context: context.promise, sent: sent.promise };
-	}
-
-	it("get a stream only after its reply, and its last chunk is no cut-off", async () => {
-		const { ports, seen, context } = streamed([chunk(0, false), chunk(1, true)]);
-		const { handle } = await setup("ai-provider", ports);
-		expect(
-			await run(handle, [
-				["host/fetch", { ...POST, stream: true }],
-				"notification",
-				"notification",
-			]),
-		).toEqual([
-			{ result: { status: 200, headers: [], streamId: "s1" } },
-			chunk(0, false),
-			chunk(1, true),
-		]);
-		expect(seen.startedAfterReply).toBe(true);
-		expect((await context).signal.aborted).toBe(true);
-		expect(seen.signal?.aborted).toBe(false);
-	});
-
-	it("hear of every report of their draft", async () => {
-		const { ports, progress, context } = streamed([]);
-		const { handle } = await setup("ai-provider", ports);
-		const fetch = { ...POST, stream: true };
-		const call = handle.callTool("ai_draft_generate", { do: "draft", fetch });
-		const live = await context;
-		await live.replyWritten;
-		const say = (data: string): Promise<void> =>
-			live.notify({
-				jsonrpc: "2.0",
-				method: "host/ws.message",
-				params: { socketId: "test", data },
-			});
-		for (const [count, report] of ["{}", "host/progress"].entries()) {
-			await say(report);
-			await vi.waitFor(() => expect(progress).toHaveBeenCalledTimes(count + 1));
-		}
-		await say("answer");
-		await call;
-		expect(progress).toHaveBeenCalledTimes(2);
-	});
-
-	it("cut a running stream off when the call ends", async () => {
-		const { ports, seen, sent } = streamed([chunk(0, false)]);
-		const { handle } = await setup("ai-provider", ports);
-		const caller = new AbortController();
-		const call = expect(
-			run(handle, [["host/fetch", { ...POST, stream: true }], "notification", "notification"], {
-				signal: caller.signal,
-			}),
-		).rejects.toMatchObject({ code: "CALL_CANCELLED" });
-		await sent;
-		expect(seen.signal?.aborted).toBe(false);
-		caller.abort();
-		await call;
-		expect(seen.signal?.aborted).toBe(true);
+			await run(
+				handle,
+				[
+					["host/fetch", READ],
+					["host/fetch", { ...READ, method: "POST" }],
+					["host/changed", {}],
+				],
+				{ invocation },
+			),
+		).toEqual([{ result: REPLY }, DENIED, { error: "UNSUPPORTED" }]);
+		expect(providerFetch).toHaveBeenCalledTimes(2);
+		const [params, context] = providerFetch.mock.calls[0] ?? unreached();
+		expect(params).toMatchObject(READ);
+		expect(context).toMatchObject({ kind: "ai-provider", instanceId: handle.instanceId });
+		// The provider knows its own call by identity.
+		expect(context.invocation).toBe(invocation);
 	});
 });
 
@@ -553,8 +355,7 @@ it("answers no other kind of plugin", async () => {
 	const handler = createPluginHostHandler({
 		processFor: () => ({ signal }) as supervision.SupervisedProcess,
 		channelFetch: async () => REPLY,
-		provider: { execute: async () => REPLY, stream: unreached },
-		providerCallFor: () => CALL,
+		providerFetch: async () => REPLY,
 		onChanged: async () => {},
 		clock: new FakeClock(),
 	});

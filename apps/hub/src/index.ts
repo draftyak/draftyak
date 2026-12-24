@@ -38,6 +38,21 @@ export {
 	type NewAiInstance,
 } from "./ai/instances/store.ts";
 export {
+	type DraftProvider,
+	type DraftProviderCall,
+	DraftProviderError,
+	type DraftProviderFailure,
+} from "./ai/provider.ts";
+export type { ProviderCallOrigin } from "./ai/providers/on-demand.ts";
+export {
+	answerProviderFetch,
+	openPluginDraftProvider,
+	type PluginDraftProvider,
+	type PluginDraftProviderOptions,
+	type ProviderCallBroker,
+	type ProviderMetadataCall,
+} from "./ai/providers/plugin-draft.ts";
+export {
 	MAX_PROVIDER_STREAM_EVENTS,
 	openBoundedProviderStream,
 	type ProviderStreamArguments,
@@ -430,6 +445,7 @@ export {
 	type AiMetadataVerifierInput,
 	type AiProfileRegistration,
 	type AiProfileRegistry,
+	type AiProviderSettings,
 	type AiRequestBinding,
 	type AiRequestBindingWithoutNetwork,
 	type AiVerifierInput,
