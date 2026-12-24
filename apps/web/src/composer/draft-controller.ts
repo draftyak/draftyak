@@ -8,6 +8,7 @@ import {
 	DraftRevisionPage,
 	type DraftSaveRequest,
 	DraftSaveResult,
+	type DraftSendResult,
 	OutboxPage,
 } from "@draftyak/protocol/inbox-api";
 import type { DraftBodyEditIntent } from "./DraftComposer.tsx";
@@ -68,6 +69,8 @@ export interface ReadyDraft {
 	readonly older: "none" | "available" | "loading" | "failed";
 	/** The live send proposals, which lock the draft. */
 	readonly locks: readonly OutboxItem[];
+	/** The send of this very revision that waits for the owner's approval. */
+	readonly waiting: OutboxItem | null;
 	/** After a failure it stays failed or retrying until a reading succeeds. */
 	readonly refresh: "idle" | "pending" | "failed" | "retrying";
 	/** checking: no answer came and the draft is read back. unknown: that failed as well. */
@@ -100,6 +103,10 @@ export interface DraftController {
 	loadOlder(): void;
 	openOtherDraft(): Promise<void>;
 	save(intent: DraftBodyEditIntent): Promise<void>;
+	/** Saves the unchanged text once more, which shows warnings that came up since. */
+	saveAgain(): Promise<void>;
+	/** Takes over what the hub answered to a request for a send of this draft. */
+	takeSend(draftId: string, answer: SendAnswer): void;
 	/** Saves the owner's text on top of the newer revision. */
 	keepMine(): Promise<void>;
 	/** Drops the owner's text and shows the newer revision. */
@@ -113,6 +120,8 @@ export interface DraftController {
 	leave(): void;
 	close(): Promise<void>;
 }
+
+export type SendAnswer = Exclude<DraftSendResult, { readonly kind: "refused" }>;
 
 export class DraftRefreshError extends Error {
 	readonly code = "DRAFT_REFRESH_FAILED";
@@ -131,6 +140,7 @@ interface Scope {
 interface Found {
 	readonly current: CurrentDraft;
 	readonly locks: readonly OutboxItem[];
+	readonly pending: readonly OutboxItem[];
 	readonly otherDraft: boolean;
 }
 
@@ -156,15 +166,19 @@ interface Reading {
 	done: Promise<boolean>;
 }
 
-// After these the hub has saved nothing. Every other failure leaves that open.
-const NOTHING_SAVED: ReadonlySet<ApiClientErrorCode> = new Set([
+const NOTHING_CHANGED: ReadonlySet<ApiClientErrorCode> = new Set([
 	"INVALID_REQUEST",
 	"FORBIDDEN",
 	"NOT_FOUND",
 	"CLIENT_INVALID_REQUEST",
 ]);
 
-function frozen<T>(value: T): T {
+/** True when the hub has surely changed nothing. Every other failure leaves that open. */
+export function changedNothing(error: unknown): boolean {
+	return error instanceof ApiClientError && NOTHING_CHANGED.has(error.code);
+}
+
+export function frozen<T>(value: T): T {
 	if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
 		Object.freeze(value);
 		for (const child of Object.values(value)) frozen(child);
@@ -226,7 +240,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 			if (lastRead === "done") return { ...common, status: "none" };
 			return { ...common, status: reading === undefined ? "error" : "loading" };
 		}
-		const { current, history, locks, otherDraft, editor } = shown;
+		const { current, history, locks, pending, otherDraft, editor } = shown;
 		const { draft, revision } = current;
 		const typed = texts.get(draft.id);
 		const attempt = attempts.get(draft.id);
@@ -245,6 +259,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 							? "failed"
 							: "available",
 			locks,
+			waiting: pending.find(({ rev }) => rev === revision.rev) ?? null,
 			refresh: refreshState(),
 			save:
 				attempt === undefined
@@ -405,8 +420,12 @@ export function createDraftController(client: DraftsClient): DraftController {
 		);
 	}
 
-	async function readLocks(draft: Draft, signal: AbortSignal): Promise<readonly OutboxItem[]> {
+	async function readSends(
+		draft: Draft,
+		signal: AbortSignal,
+	): Promise<Pick<Found, "locks" | "pending">> {
 		const locks: OutboxItem[] = [];
+		const pending: OutboxItem[] = [];
 		let before: string | null = null;
 		for (;;) {
 			const cursor: string | null = before;
@@ -418,9 +437,13 @@ export function createDraftController(client: DraftsClient): DraftController {
 				(cursor !== null && items.some(({ id }) => id >= cursor))
 			)
 				throw new DraftRefreshError();
-			locks.push(...items.filter((item) => item.draftId === draft.id && locksDraft(item)));
+			for (const item of items) {
+				if (item.draftId !== draft.id) continue;
+				if (locksDraft(item)) locks.push(item);
+				else if (item.state === "PENDING_APPROVAL") pending.push(item);
+			}
 			if (nextBefore === null || items.some(({ createdAt }) => createdAt < draft.createdAt))
-				return locks;
+				return { locks, pending };
 			before = nextBefore;
 		}
 	}
@@ -440,17 +463,21 @@ export function createDraftController(client: DraftsClient): DraftController {
 		const draft = choose(list.drafts, open);
 		if (draft === undefined) return null;
 		// The draft comes last: it is never older than a proposal that was made from it.
-		const locks = await readLocks(draft, signal);
+		const sends = await readSends(draft, signal);
 		const current = CurrentDraft.parse(
 			await call(signal, (options) => client.getCurrentDraft(draft.id, options)),
 		);
 		if (
 			current.draft.id !== draft.id ||
 			!belongs(current.draft) ||
-			locks.some(({ rev }) => rev > current.draft.rev)
+			[...sends.locks, ...sends.pending].some(({ rev }) => rev > current.draft.rev)
 		)
 			throw new DraftRefreshError();
-		return frozen({ current, locks, otherDraft: open[0] !== undefined && open[0].id !== draft.id });
+		return frozen({
+			current,
+			...sends,
+			otherDraft: open[0] !== undefined && open[0].id !== draft.id,
+		});
 	}
 
 	async function follow(own: Reading, from: Scope): Promise<boolean> {
@@ -584,7 +611,17 @@ export function createDraftController(client: DraftsClient): DraftController {
 		return newest;
 	}
 
-	async function submit(content: DraftContent): Promise<void> {
+	function takeSend(draftId: string, answer: SendAnswer): void {
+		if (closing !== undefined) return;
+		// A reading that began before this moment may not know the answer.
+		changes += 1;
+		if (shown?.current.draft.id !== draftId) return;
+		if (answer.kind === "conflict") take(answer.current);
+		else shown = { ...shown, pending: Object.freeze([answer.item]) };
+		publish();
+	}
+
+	async function submit(content: DraftContent, again = false): Promise<void> {
 		if (closing !== undefined || shown === undefined || !writable(shown)) return;
 		const { draft, revision } = shown.current;
 		const parsed = DraftContent.safeParse(content);
@@ -592,13 +629,13 @@ export function createDraftController(client: DraftsClient): DraftController {
 			attempts.has(draft.id) ||
 			!parsed.success ||
 			parsed.data.channel !== revision.content.channel ||
-			sameContent(parsed.data, revision.content)
+			sameContent(parsed.data, revision.content) !== again
 		)
 			return;
 		const request = frozen({ expectedRev: revision.rev, content: parsed.data });
 		const attempt: Attempt = { request, lost: false };
 		attempts.set(draft.id, attempt);
-		texts.set(draft.id, { body: request.content.body, baseRev: revision.rev });
+		if (!again) texts.set(draft.id, { body: request.content.body, baseRev: revision.rev });
 		outcome = "idle";
 		publish();
 		let result: DraftSaveResult | undefined;
@@ -615,7 +652,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 			)
 				result = frozen(value);
 		} catch (error) {
-			refused = error instanceof ApiClientError && NOTHING_SAVED.has(error.code);
+			refused = changedNothing(error);
 		}
 		if (closing !== undefined) return;
 		// A reading that began before this moment may not know how the save ended.
@@ -628,7 +665,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 		if (result !== undefined) outcome = take(result.current) ? result.outcome : "idle";
 		else if (refused) {
 			dropSame(shown.current);
-			outcome = texts.has(draft.id) ? "refused" : "idle";
+			outcome = again || texts.has(draft.id) ? "refused" : "idle";
 		}
 		publish();
 		// Reading back is the only way to learn about a lost save, a lock or a refusal.
@@ -639,6 +676,10 @@ export function createDraftController(client: DraftsClient): DraftController {
 		const current = shown?.current;
 		if (intent.draftId === current?.draft.id && intent.expectedRev === current.revision.rev)
 			await submit(intent.content);
+	}
+
+	async function saveAgain(): Promise<void> {
+		if (shown !== undefined && !hasText()) await submit(shown.current.revision.content, true);
 	}
 
 	async function keepMine(): Promise<void> {
@@ -714,6 +755,8 @@ export function createDraftController(client: DraftsClient): DraftController {
 		loadOlder,
 		openOtherDraft,
 		save,
+		saveAgain,
+		takeSend,
 		keepMine,
 		takeNewer,
 		confirmLeave,
