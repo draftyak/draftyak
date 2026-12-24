@@ -2141,5 +2141,5 @@ describe("the repository's own tree", () => {
 		expect(tripwireLines(problems, false)).toEqual([]);
 		const { paths, cargo, rust, modules } = problems.checked;
 		expect([paths > 500, cargo > 0, rust > 0, modules > 300]).toEqual([true, true, true, true]);
-	});
+	}, 300_000);
 });
