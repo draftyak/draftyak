@@ -364,6 +364,10 @@ export class SiwcFixtureVault {
 		if (this.#vault === undefined) throw new Error("DYTEST: no vault opened");
 		return this.#vault;
 	}
+	/** The vault itself, for the hub's own provider broker. */
+	get own(): CredentialVault {
+		return this.#opened;
+	}
 	#count(method: string): void {
 		this.calls.set(method, (this.calls.get(method) ?? 0) + 1);
 		this.#events.push(method);

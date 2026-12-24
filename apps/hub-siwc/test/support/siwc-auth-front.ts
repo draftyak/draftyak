@@ -20,11 +20,13 @@ import {
 	type SiwcAuthAccount,
 	type SiwcAuthFake,
 } from "../../../../packages/fakes-siwc/src/siwc-auth.ts";
+import { SIWC_API_HOST } from "../../../../packages/protocol-siwc/src/siwc-l2.ts";
 import { withNetworkTestHooks } from "../../../hub/src/plugins/broker/network/test-context.ts";
 import { createTlsFixture } from "../../../hub/test/plugins/broker/tls-fixture.ts";
 
 // The hub's real pinned path in front of the in-memory auth fake: a TLS server on loopback that
-// answers for the auth host, and the network test hooks that send the pinned dial to it.
+// answers for the auth host, and for the API host once a case serves it, and the network test hooks
+// that send the pinned dial to it.
 
 export {
 	createSiwcAuthFake,
@@ -83,6 +85,8 @@ export interface SiwcAuthFront {
 	/** The connections still open. */
 	open(): number;
 	answerNext(...answers: readonly SiwcAuthFrontAnswer[]): void;
+	/** Answers for the API host from now on; until then that host has no address. */
+	serveApi(fetch: (url: string, init: RequestInit) => Promise<Response>): void;
 	nextRequest(): Promise<SiwcAuthFrontRequest>;
 	net<T>(work: () => T, answers?: SiwcAuthFrontAnswers): T;
 	reset(): void;
@@ -144,7 +148,7 @@ export async function startSiwcAuthFront(
 	options: { readonly fake?: SiwcAuthFake; readonly certificateNames?: readonly string[] } = {},
 ): Promise<SiwcAuthFront> {
 	const fake = options.fake ?? createSiwcAuthFake();
-	const tls = await createTlsFixture(options.certificateNames ?? [SIWC_AUTH_HOST]);
+	const tls = await createTlsFixture(options.certificateNames ?? [SIWC_AUTH_HOST, SIWC_API_HOST]);
 	const requests: SiwcAuthFrontRequest[] = [];
 	const sni: string[] = [];
 	const resolved: string[] = [];
@@ -156,7 +160,10 @@ export async function startSiwcAuthFront(
 	let handshakes = 0;
 	let connections = 0;
 	let handed = 0;
+	let api: Parameters<SiwcAuthFront["serveApi"]>[0] | undefined;
 	let closing: Promise<void> | undefined;
+	const served = (host: string | undefined): boolean =>
+		host === SIWC_AUTH_HOST || (host === SIWC_API_HOST && api !== undefined);
 
 	const serve = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
 		const body = await received(req);
@@ -173,7 +180,7 @@ export async function startSiwcAuthFront(
 			handed = requests.length;
 			waiter(entry);
 		}
-		if (body === undefined || entry.host !== SIWC_AUTH_HOST) {
+		if (body === undefined || !served(entry.host)) {
 			res.writeHead(body === undefined ? 413 : 421, ["content-length", "0"]).end();
 			return;
 		}
@@ -186,13 +193,17 @@ export async function startSiwcAuthFront(
 			if (NOT_FORWARDED.has(name) || value === undefined) continue;
 			for (const item of typeof value === "string" ? [value] : value) headers.append(name, item);
 		}
-		const response = await fake.fetch(entry.target, {
+		const init = {
 			method: entry.method,
 			headers,
 			body: entry.method === "GET" ? undefined : new Uint8Array(body),
 			redirect: "manual",
 			signal: left.signal,
-		});
+		} as const;
+		const response =
+			entry.host === SIWC_API_HOST && api !== undefined
+				? await api(`https://${SIWC_API_HOST}${entry.target}`, init)
+				: await fake.fetch(entry.target, init);
 		const bytes = new Uint8Array(await response.arrayBuffer());
 		const raw: string[] = [];
 		response.headers.forEach((value, name) => {
@@ -246,6 +257,9 @@ export async function startSiwcAuthFront(
 		answerNext(...answers) {
 			queue.push(...answers);
 		},
+		serveApi(fetch) {
+			api = fetch;
+		},
 		nextRequest() {
 			const ready = requests[handed];
 			if (ready === undefined) return new Promise((resolve) => waiters.push(resolve));
@@ -258,8 +272,7 @@ export async function startSiwcAuthFront(
 					ca: tls.ca,
 					resolve: async (host, signal) => {
 						resolved.push(host);
-						if (host !== SIWC_AUTH_HOST)
-							throw new Error("The front answers for the auth host only");
+						if (!served(host)) throw new Error(`The front doesn't answer for ${host}`);
 						if (answers instanceof Error) throw answers;
 						return typeof answers === "function" ? answers(host, signal) : answers;
 					},
