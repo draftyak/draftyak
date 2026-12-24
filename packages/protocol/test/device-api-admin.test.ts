@@ -9,6 +9,7 @@ import {
 	refusedKinds,
 	type SubjectName,
 } from "../scripts/vectors/device-api/admin.ts";
+import { aiSubjectNames } from "../scripts/vectors/device-api/ai-credential.ts";
 import { encoded } from "../scripts/vectors/device-api/cases.ts";
 import { SNAPSHOT_IDS } from "../scripts/vectors/snapshot.ts";
 import * as api from "../src/device-api.ts";
@@ -41,6 +42,7 @@ const names: readonly SubjectName[] = [
 	"backup",
 	"plugin-install",
 	"plugin-upgrade",
+	...aiSubjectNames,
 ];
 const fixture = (kind: string, subject?: unknown, statementKind?: string): Fixture =>
 	adminFixture(kind, subject, statementKind) as unknown as Fixture;
@@ -140,6 +142,8 @@ describe("admin subjects", () => {
 			backup: api.AdminDataBackupSubject,
 			"plugin-install": api.AdminPluginInstallSubject,
 			"plugin-upgrade": api.AdminPluginUpgradeSubject,
+			"ai-connect": api.AdminAiConnectSubject,
+			"ai-disconnect": api.AdminAiDisconnectSubject,
 		};
 		for (const name of names) {
 			const subject = adminSubject(name);
