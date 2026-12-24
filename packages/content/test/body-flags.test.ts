@@ -11,6 +11,7 @@ type Body = Pick<DraftContent, "channel" | "body">;
 
 const invisible: Flag = { code: "INVISIBLE_CHARS", severity: "ack" };
 const link = (detail: string): Flag => ({ code: "EXTERNAL_LINK", severity: "ack", detail });
+const unreadable: Flag = { code: "EXTERNAL_LINK", severity: "ack" };
 const body = (text: string, channel: Body["channel"] = "email"): Body => ({
 	channel,
 	body: text,
@@ -126,6 +127,10 @@ describe("draft body acknowledgement flags", () => {
 		["http://[::1]", "[::1]"],
 		["https://[2001:db8::1]:8443/path).", "[2001:db8::1]"],
 		["http://[2001:DB8::1]]", "[2001:db8::1]"],
+		["http://[::1]**", "[::1]"],
+		["https://example.invalid\u2026", "example.invalid"],
+		["**https://example.invalid**", "example.invalid"],
+		["\u201chttps://example.invalid\u201d", "example.invalid"],
 	])("uses canonical hosts while trimming prose punctuation in %s", (text, host) => {
 		expectFlags(body(text), [link(host)]);
 	});
@@ -158,15 +163,55 @@ describe("draft body acknowledgement flags", () => {
 		"http:",
 		"https:",
 		"https://!",
-		"https://[invalid]",
-		"http://%zz.invalid",
-		"https://example.invalid:99999/path",
-		"ftp://example.invalid/path",
+		"https://|here",
+		"www. www... awww.example.invalid name@www.example.invalid",
+		"ftp://example.invalid/path ftp://www.example.invalid/path",
+		"example.invalid/path",
 		"mailto:owner@example.invalid",
 		"//example.invalid/path",
 		"File: notes data: see appendix javascript: notes",
-	])("does not invent a link flag for non-HTTP or malformed token %s", (text) => {
+	])("does not invent a link flag for non-HTTP or empty token %s", (text) => {
 		expectFlags(body(text), []);
+	});
+
+	it.each([
+		"https://[invalid]",
+		"http://%zz.invalid https://%zz.invalid/two",
+		"https://example.invalid:99999/path",
+		"https://example.invalid%",
+		"https:|example.invalid",
+	])("flags an address without a readable host, but gives no detail: %s", (text) => {
+		expectFlags(body(text), [unreadable]);
+	});
+
+	it.each([
+		["<https://example.invalid|here>", ["example.invalid"]],
+		["<https://example.invalid^here>", ["example.invalid"]],
+		["<https://example.invalid:8443|here>", ["example.invalid"]],
+		["<https://example.invalid/path|Bar | and more>", ["example.invalid"]],
+		["|https://example.invalid|(https://other.invalid)|", ["example.invalid", "other.invalid"]],
+		["https://example.invalid/a|https://other.invalid/b", ["example.invalid", "other.invalid"]],
+		["https://[::1]|here", ["[::1]"]],
+		["https://shown.invalid|name@example.invalid/", ["example.invalid", "shown.invalid"]],
+	] as const)("ends an address at a bar, unless it is part of it: %s", (text, hosts) => {
+		for (const channel of ["email", "chat"] as const)
+			expectFlags(body(text, channel), hosts.map(link));
+	});
+
+	it.each([
+		["www.example.invalid", ["www.example.invalid"]],
+		["(WWW.Example.invalid/path).", ["www.example.invalid"]],
+		["www.b\u00fccher.invalid", ["www.xn--bcher-kva.invalid"]],
+		["|www.example.invalid|www.other.invalid|", ["www.example.invalid", "www.other.invalid"]],
+	] as const)("takes an address that starts with www. for a link: %s", (text, hosts) => {
+		expectFlags(body(text), hosts.map(link));
+	});
+
+	it("reports a readable address and one that isn't", () => {
+		expectFlags(body("https://example.invalid|https://%zz.invalid|x"), [
+			link("example.invalid"),
+			unreadable,
+		]);
 	});
 
 	it.each(["email", "chat"] as const)(
