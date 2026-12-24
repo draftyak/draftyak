@@ -260,7 +260,7 @@ export class AuditChain {
 		const { mac: actual, ...body } = row;
 		if (!equalMac(actual, this.#mac(body))) throw chainFailure();
 	}
-	#first(db: SqlReader, seq: number): { previous: string; mac: string } {
+	#first(db: SqlReader, seq: number): Pick<AuditRow, "id" | "previous" | "mac"> {
 		const row = db.get<AuditRow>(ANCHOR_SQL, [seq]);
 		if (
 			!row ||
@@ -273,7 +273,7 @@ export class AuditChain {
 		this.#event(row);
 		const { mac, ...body } = row;
 		if (!equalMac(mac, this.#mac(body))) throw chainFailure();
-		return { previous: row.previous, mac };
+		return { id: row.id, previous: row.previous, mac };
 	}
 	#verifyPages(db: SqlReader, accept?: (row: AuditRow, event: AuditEvent) => void): Head {
 		const head = this.#head(db);
@@ -381,7 +381,10 @@ export class AuditChain {
 			if (beforeId !== null) {
 				const newer = db.get<{ seq: number }>(POSITION_SQL, [beforeId]);
 				if (!newer) return undefined;
-				mac = this.#first(db, newer.seq).previous;
+				const { id, previous } = this.#first(db, newer.seq);
+				// An index named the place; only the row itself says which event is there.
+				if (id !== beforeId) throw chainFailure();
+				mac = previous;
 				end = newer.seq - 1;
 			}
 			const start = Math.max(0, end - AUDIT_PAGE_MAX_EVENTS),
