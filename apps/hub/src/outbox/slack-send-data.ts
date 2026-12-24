@@ -30,9 +30,11 @@ export function decodeSlackSendAnswer(
 	now: number,
 	deliverBy: number,
 ): SlackSendResult {
-	const { status, headers, body } = answer;
-	// A 408 doesn't prove that Slack posted nothing, so it leads to a check instead of another try.
-	if (status === 408) return AMBIGUOUS_SLACK_SEND;
+	const { status, headers } = answer,
+		body = json(answer.body) as { readonly ok?: unknown } | null | undefined;
+	// Neither a 408 nor a 429 that confirms the post proves that Slack posted nothing, so both lead to
+	// a check instead of another try.
+	if (status === 408 || (status === 429 && body?.ok === true)) return AMBIGUOUS_SLACK_SEND;
 	try {
 		return Object.freeze(
 			classifySlackSend({
@@ -43,7 +45,7 @@ export function decodeSlackSendAnswer(
 				observation: {
 					kind: "response",
 					status,
-					body: json(body),
+					body,
 					retryAfter: headers.find(([name]) => name === "retry-after")?.[1],
 				},
 			}),
