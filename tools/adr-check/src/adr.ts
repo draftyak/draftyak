@@ -58,7 +58,8 @@ type Lookup = (file: string) => "file" | "folder" | undefined;
 
 // "- **Name:** value" or "**Name**: value".
 const fieldLine = /^\s*(?:[-*+]\s+)?\*\*([A-Za-z][A-Za-z ]*?)(?::\*\*|\*\*:)\s*(.*?)\s*$/;
-const fence = /^\s*(?:```|~~~)/;
+// A fence closes at its own mark, as long or longer, with only blanks after it (CommonMark 4.5).
+const fence = /^\s*(`{3,}|~{3,})(.*)$/s;
 
 function parseField(text: string, line: number): Field | undefined {
 	const match = fieldLine.exec(text);
@@ -72,12 +73,14 @@ export const backticked = (text: string): string[] =>
 // stay as they are and are marked, so they never count as headings or fields.
 export function markdownLines(text: string): Line[] {
 	const lines: Line[] = [];
-	let inFence = false;
+	let openFence: string | undefined;
 	let inComment = false;
 	for (const [index, raw] of text.split(/\r?\n/).entries()) {
 		const line = index + 1;
-		if (!inComment && (inFence || fence.test(raw))) {
-			if (fence.test(raw)) inFence = !inFence;
+		const [, marks, info = ""] = (inComment ? null : fence.exec(raw)) ?? [];
+		if (openFence !== undefined || marks !== undefined) {
+			if (openFence === undefined) openFence = marks;
+			else if (marks?.startsWith(openFence) && /^[ \t]*$/.test(info)) openFence = undefined;
 			lines.push({ text: raw, line, code: true });
 			continue;
 		}

@@ -42,7 +42,9 @@ import {
 	readAuthority,
 	readFacts,
 	readSetup,
+	renewCandidate,
 	revokeDevice,
+	waitingDevice,
 } from "./devices-rows.ts";
 import { HubIdentity } from "./hub-key.ts";
 import type { PinProof, PinService } from "./pin.ts";
@@ -280,6 +282,13 @@ export class DeviceRegistry {
 				: undefined;
 		});
 	}
+	/** The id a device keeps when it pairs again with the same keys before anyone confirmed it. */
+	waiting(db: SqlReader, spkiSha256: string, approvalKey: string): string | undefined {
+		return guard(() => {
+			this.#reader(db);
+			return waitingDevice(db, spkiSha256, approvalKey);
+		});
+	}
 	recordCandidate(tx: SqlTransaction, evidence: VerifiedCandidate): CandidateRecord {
 		const context = this.#context;
 		return guard(() => {
@@ -301,18 +310,21 @@ export class DeviceRegistry {
 				return refuse("CANDIDATE_INVALID");
 			const authority = readAuthority(tx);
 			if (window === "sidecar" && authority.bootstrapDone) return refuse("BOOTSTRAP_DONE");
-			if (deviceConflict(tx, deviceId, spki, key)) return refuse("CANDIDATE_CONFLICT");
+			const again = window === "pairing" && waitingDevice(tx, spki, key) === deviceId;
+			if (!again && deviceConflict(tx, deviceId, spki, key)) return refuse("CANDIDATE_CONFLICT");
 			const at = now(context);
-			insertCandidate(context.store, tx, {
-				id: deviceId,
-				userId: authority.ownerUserId,
-				name,
-				spkiSha256: spki,
-				approvalKey: key,
-				window,
-				epoch: authority.epoch,
-				at,
-			});
+			if (again) renewCandidate(context.store, tx, deviceId, name);
+			else
+				insertCandidate(context.store, tx, {
+					id: deviceId,
+					userId: authority.ownerUserId,
+					name,
+					spkiSha256: spki,
+					approvalKey: key,
+					window,
+					epoch: authority.epoch,
+					at,
+				});
 			appendEvent(
 				context,
 				tx,

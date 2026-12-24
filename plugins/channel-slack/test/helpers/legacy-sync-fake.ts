@@ -90,6 +90,7 @@ export function createLegacySyncFixture(
 	let closed = false;
 	let closing: Promise<void> | undefined;
 	const gate = (queue: OwnedGate[]): LegacySyncGate => {
+		if (closed) throw new Error("DYTEST legacy fixture closed");
 		const entered = Promise.withResolvers<void>();
 		const waiting = Promise.withResolvers<void>();
 		const owned: OwnedGate = Object.freeze({
@@ -230,7 +231,7 @@ export function createLegacySyncFixture(
 				return Reflect.apply(originalRequest, this, [method, params, requestOptions]);
 			};
 			const original = createPluginContext(
-				{ plugin: "@draftyak/channel-slack", account: "dytest-legacy-account" },
+				{ plugin: "channel-slack", account: "dytest-legacy-account" },
 				host,
 				shared.signal,
 			);

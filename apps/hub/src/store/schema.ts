@@ -36,6 +36,10 @@ const DELIVERED: ReadonlyMap<string, string> = new Map([
 		"adminchallenges",
 		delivered("identity/admin-challenge-migrations", "identity/admin-challenge-migrations"),
 	],
+	[
+		"pendingadmin",
+		delivered("identity/pending-admin/migrations", "identity/pending-admin/migrations"),
+	],
 	["rawcontent", delivered("sync/raw-migrations", "sync/raw-migrations")],
 	["chatcontent", delivered("sync/chat-migrations", "chat-migrations")],
 	["backup", delivered("recovery/backup-migrations", "recovery/backup-migrations")],
@@ -45,10 +49,12 @@ const DELIVERED: ReadonlyMap<string, string> = new Map([
 		delivered("identity/backup-challenge-migrations", "identity/backup-challenge-migrations"),
 	],
 	["ownersettings", delivered("api/migrations", "api/migrations")],
+	["replysources", delivered("drafts/reply-source-migrations", "drafts/reply-source-migrations")],
 	[
 		"gmailcredentials",
 		delivered("channels/gmail/connection/credential-migrations", "credential-migrations"),
 	],
+	["gmailpoll", delivered("channels/gmail/poll-journal-migrations", "poll-journal-migrations")],
 ]);
 
 const CATALOG = "SELECT type, name, tbl_name, sql FROM main.sqlite_schema";
@@ -240,8 +246,12 @@ export class StoreSchema {
 		}
 	}
 
-	/** After a migration attempt: only that namespace may have advanced, as its captured plan says. */
-	afterMigration(db: SqliteDatabase, namespace: string, plan: MigrationPlan): void {
+	/**
+	 * After a migration attempt: only that namespace may have advanced, as its captured plan says.
+	 * Returns whether its ledger changed. New bookkeeping tables alone count: a version without that
+	 * namespace refuses them.
+	 */
+	afterMigration(db: SqliteDatabase, namespace: string, plan: MigrationPlan): boolean {
 		try {
 			if (db.inTransaction) refuse();
 			const observed = observe(db);
@@ -263,13 +273,12 @@ export class StoreSchema {
 				refuse();
 			const plans = new Map(this.#plans);
 			if ((after?.applied.length ?? 0) > 0) plans.set(namespace, plan);
-			const expected =
-				(after?.applied.length ?? 0) === count
-					? this.#observed.objects
-					: this.#expected(observed.ledgers, plans);
+			const advanced = (after?.applied.length ?? 0) !== count;
+			const expected = advanced ? this.#expected(observed.ledgers, plans) : this.#observed.objects;
 			if (!same(observed.objects, expected)) refuse();
 			this.#observed = observed;
 			this.#plans = plans;
+			return !sameLedger(before, after);
 		} catch {
 			throw new Error(SCHEMA_REFUSED);
 		}

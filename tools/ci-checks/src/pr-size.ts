@@ -3,6 +3,7 @@ import { cliArgs, git, revision, runCli } from "./lib.ts";
 
 export interface FileStat {
 	readonly file: string;
+	readonly previousFile?: string;
 	readonly added: number;
 	readonly deleted: number;
 }
@@ -63,11 +64,18 @@ export function parseNumstat(output: string): FileStat[] {
 		const match = /^(-|\d+)\t(-|\d+)\t([\s\S]*)$/.exec(fields[at] ?? "");
 		if (!match) continue;
 		let file = match[3] ?? "";
+		let previousFile: string | undefined;
 		if (file === "") {
+			previousFile = fields[at + 1];
 			file = fields[at + 2] ?? "";
 			at += 2;
 		}
-		stats.push({ file, added: Number(match[1]) || 0, deleted: Number(match[2]) || 0 });
+		stats.push({
+			file,
+			...(previousFile === undefined ? {} : { previousFile }),
+			added: Number(match[1]) || 0,
+			deleted: Number(match[2]) || 0,
+		});
 	}
 	return stats;
 }
@@ -91,7 +99,10 @@ export function measure(stats: readonly FileStat[]): Size {
 		generated: 0,
 		evidence: 0,
 	};
-	for (const stat of stats) byCategory[category(stat.file)] += stat.added + stat.deleted;
+	for (const { file, previousFile = file, added, deleted } of stats) {
+		byCategory[category(file)] += added;
+		byCategory[category(previousFile)] += deleted;
+	}
 	const raw = Object.values(byCategory).reduce((sum, lines) => sum + lines, 0);
 	return { raw, counted: byCategory.code, byCategory, files: stats.length };
 }

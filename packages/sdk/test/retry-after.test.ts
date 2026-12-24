@@ -193,12 +193,16 @@ describe("fixed Retry-After caller policies", () => {
 			return `${weekday}, ${day}-${month}-${String(date.getUTCFullYear()).slice(-2)} ${time} GMT`;
 		}
 		const near = new Date(Date.UTC(2076, 9, 15, 12));
+		const cutoff = new Date(Date.UTC(2076, 9, 17, 12));
+		const rolledBack = new Date(Date.UTC(1976, 9, 17, 12));
 		const past = new Date(Date.UTC(1976, 9, 19, 12));
-		for (const [date, delay] of [
-			[near, near.getTime() - now],
-			[past, 0],
+		for (const [date, observedAt, delay] of [
+			[near, now, near.getTime() - now],
+			[cutoff, now, cutoff.getTime() - now],
+			[rolledBack, now - 1, 0],
+			[past, now, 0],
 		] as const) {
-			const readNow = vi.fn(() => now);
+			const readNow = vi.fn(() => observedAt);
 			expect(parseGmailRetryAfter(rfc850(date), readNow)).toBe(delay);
 			expect(readNow).toHaveBeenCalledTimes(1);
 		}

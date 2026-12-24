@@ -91,6 +91,30 @@ it("keeps buffered order when a subscriber synchronously causes another message"
 	await socket.close();
 });
 
+it("contains an asynchronous subscriber rejection without stopping delivery", async () => {
+	const sample = fixture();
+	const socket = await createPluginContext(identity, sample.host).ws.open(URL);
+	const unhandled: unknown[] = [];
+	const listener = (reason: unknown): void => {
+		unhandled.push(reason);
+	};
+	process.on("unhandledRejection", listener);
+	releases.push(() => process.off("unhandledRejection", listener));
+	const messages: string[] = [];
+	// Not a spy: one would handle the rejection itself.
+	socket.subscribe(async () => {
+		throw new Error("DYTEST-subscriber-rejection");
+	});
+	socket.subscribe((data) => messages.push(data));
+	for (const data of ["DYTEST-one", "DYTEST-two"]) {
+		notify(sample.host, socket.id, data);
+		await new Promise<void>((resolve) => setImmediate(resolve));
+	}
+	expect(messages).toEqual(["DYTEST-one", "DYTEST-two"]);
+	expect(unhandled).toEqual([]);
+	await socket.close();
+});
+
 it("drains early data once rather than replaying it to a later subscriber", async () => {
 	const sample = fixture();
 	const socket = await createPluginContext(identity, sample.host).ws.open(URL);

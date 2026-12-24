@@ -174,12 +174,46 @@ const readers = [
 	},
 ];
 
-afterEach(async () => {
-	try {
-		for (const owned of fixtures) await owned.dispose();
-	} finally {
-		fixtures.length = 0;
+async function disposeFixtures(owned: readonly Pick<Fixture, "dispose">[]): Promise<void> {
+	let firstFailure: { reason: unknown } | undefined;
+	for (const fixture of owned) {
+		try {
+			await fixture.dispose();
+		} catch (reason) {
+			firstFailure ??= { reason };
+		}
 	}
+	if (firstFailure !== undefined) throw firstFailure.reason;
+}
+
+afterEach(() => disposeFixtures(fixtures.splice(0)));
+
+it("disposes remaining fixtures before reporting the first failure", async () => {
+	const failure = new Error("DYTEST first disposal failed");
+	const disposed: string[] = [];
+	await expect(
+		disposeFixtures([
+			{
+				async dispose() {
+					disposed.push("first");
+					throw failure;
+				},
+			},
+			{
+				async dispose() {
+					await turn();
+					disposed.push("second");
+				},
+			},
+			{
+				async dispose() {
+					disposed.push("third");
+					throw new Error("DYTEST later disposal failed");
+				},
+			},
+		]),
+	).rejects.toBe(failure);
+	expect(disposed).toEqual(["first", "second", "third"]);
 });
 
 async function expectExpired(pending: Promise<unknown>): Promise<void> {

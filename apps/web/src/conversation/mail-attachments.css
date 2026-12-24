@@ -2,3 +2,20 @@
 	min-inline-size: 0;
 	overflow-wrap: anywhere;
 }
+
+.mail-attachments :is(button, select) {
+	box-sizing: border-box;
+	min-block-size: 2.75rem;
+	max-inline-size: 100%;
+	font: inherit;
+}
+
+.mail-attachments button {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.mail-attachments :is(button, select):focus-visible {
+	outline: 0.2rem solid currentColor;
+	outline-offset: 0.2rem;
+}

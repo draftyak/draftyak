@@ -8,6 +8,7 @@ import {
 	approverRefusal,
 	candidateRefusal,
 	capabilitiesOf,
+	isDevKey,
 	maskOf,
 	parsePreset,
 	peerOf,
@@ -164,6 +165,7 @@ function bootstrapTarget(
 	if (
 		!facts ||
 		facts.revoked ||
+		isDevKey(facts) ||
 		facts.window !== "sidecar" ||
 		facts.pairedEpoch !== authority.epoch ||
 		facts.confirmedEpoch === authority.epoch

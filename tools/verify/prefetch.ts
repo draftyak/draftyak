@@ -240,7 +240,7 @@ if (import.meta.main) {
 	// pnpm passes a leading `--` through from bash and cmd; PowerShell's pnpm.ps1 drops it.
 	const args = process.argv.slice(2).filter((arg, index) => index > 0 || arg !== "--");
 	const usage =
-		"usage: pnpm m0:prefetch   (both Nodes, pinned images, then each spike's prefetch.ts)";
+		"usage: pnpm m0:prefetch [-h | --help]   (both Nodes, pinned images, then each spike's prefetch.ts)";
 	const unknown = args.find((arg) => arg !== "--help" && arg !== "-h");
 	if (unknown !== undefined) {
 		console.error(`m0:prefetch: unknown argument ${unknown}\n${usage}`);

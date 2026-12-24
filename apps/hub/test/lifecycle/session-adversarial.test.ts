@@ -300,11 +300,17 @@ describe("first run", () => {
 				["verifier"],
 				["admin"],
 				["adminchallenges"],
+				["pendingadmin"],
 				["backup"],
 				["backupops"],
 				["backupchallenges"],
 				["ownersettings"],
+				["replysources"],
+				["content"],
+				["rawcontent"],
+				["chatcontent"],
 				["gmailcredentials"],
+				["gmailpoll"],
 			]);
 		} finally {
 			spy.mockRestore();

@@ -1,0 +1,50 @@
+.inbox-view {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 1rem;
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	overflow-wrap: anywhere;
+}
+
+.inbox-view__note {
+	margin: 0;
+}
+
+.inbox-view__pages {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem 1rem;
+	min-block-size: 2.75rem;
+	margin-block: 0.5rem;
+}
+
+.inbox-view__pages p {
+	margin: 0;
+}
+
+.inbox-view__pages button {
+	min-block-size: 2.75rem;
+	padding: 0.5rem 0.75rem;
+	border: 1px solid currentColor;
+	border-radius: 0.25rem;
+	font: inherit;
+}
+
+.inbox-view__pages button[aria-disabled="true"] {
+	border-style: dashed;
+	cursor: default;
+}
+
+/* A quick refresh after an event shouldn't flash. */
+.inbox-view__updating {
+	visibility: hidden;
+	animation: inbox-view-updating 0s 0.4s forwards;
+}
+
+@keyframes inbox-view-updating {
+	to {
+		visibility: visible;
+	}
+}

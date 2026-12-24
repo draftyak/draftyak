@@ -29,6 +29,14 @@ test("is byte-idempotent for the literal canonical TypeScript fixture", {
 	assert.equal(await formatClientTypes(FORMATTED), FORMATTED);
 });
 
+test("preserves well-formed Unicode in formatted TypeScript", {
+	timeout: 20_000,
+}, async () => {
+	const label = "DYTEST caf\u00e9 \u{1f98a} \ufffd";
+	const raw = `export const label="${label}"\n`;
+	assert.equal(await formatClientTypes(raw), `export const label = "${label}";\n`);
+});
+
 test("refuses input beyond the root byte ceiling with a fixed content-free error", async () => {
 	const tooManyCharacters = `// DYTEST-${"D".repeat(1024 * 1024)}\n`;
 	await assert.rejects(formatClientTypes(tooManyCharacters), fixed);

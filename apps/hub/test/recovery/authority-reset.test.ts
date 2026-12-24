@@ -7,9 +7,11 @@ import { CredentialVault } from "../../src/credentials/vault.ts";
 import { NativeDraftRevisions } from "../../src/drafts/revisions.ts";
 import { HubIdentity } from "../../src/identity/hub-key.ts";
 import { PinService } from "../../src/identity/pin.ts";
+import { HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import { NativeOutboxProposals } from "../../src/outbox/propose.ts";
 import { ApprovalRestoreError, NativeApprovalRestore } from "../../src/outbox/restore-approvals.ts";
 import { SendTicketStorage } from "../../src/outbox/ticket-storage.ts";
+import { captureMigrationPlan } from "../../src/store/migrator.ts";
 import { HubStore, type SqlReader, type SqlTransaction } from "../../src/store/store.ts";
 import {
 	APPROVED_PROPOSAL,
@@ -17,6 +19,7 @@ import {
 	type AuthorityArchiveOptions,
 	AuthorityResetFixture,
 	CONSUMED_STORED_APPROVAL,
+	EARLIER_PLUGIN,
 	EXPIRED_PENDING_PROPOSAL,
 	FRESH_PENDING_PROPOSAL,
 	FULL_CHAT_ACCOUNT,
@@ -29,6 +32,8 @@ import {
 	READ_ONLY_ACCOUNT,
 	requiredAuthorityResetBinding,
 	SCHEDULED_PROPOSAL,
+	SENT_GMAIL_OUTBOX,
+	SENT_GMAIL_RECEIPT,
 	VOIDED_STORED_APPROVAL,
 } from "./authority-reset-fixture.ts";
 
@@ -39,6 +44,7 @@ const wholeBodies = new Set<Promise<void>>();
 const gateReleases = new Set<() => void>();
 const apply = Reflect.apply;
 const originalWrite = HubStore.prototype.write;
+const originalMigrate = HubStore.prototype.migrate;
 const originalVerify = AuditChain.prototype.verify;
 const originalClose = HubStore.prototype.close;
 const originalProposalDestroy = NativeOutboxProposals.prototype.destroy;
@@ -47,11 +53,14 @@ const originalApprovalStorageDestroy = NativeApprovalRestore.prototype.destroy;
 const originalTicketStorageDestroy = SendTicketStorage.prototype.destroy;
 const originalVaultDrain = CredentialVault.prototype.drain;
 const originalAuditDestroy = AuditChain.prototype.destroy;
+let beforePreparation: (() => void) | undefined;
+let beforeRealMigrate: ((namespace: string) => unknown) | undefined;
 let beforeRealWrite: ((store: HubStore) => void) | undefined;
 let afterRealWrite: ((store: HubStore, tx: SqlTransaction) => void) | undefined;
 let afterRealWriteFailure: ((tx: SqlTransaction, error: unknown) => void) | undefined;
 let afterRealVerify: ((db: SqlReader) => void) | undefined;
 let beforeRealClose: ((store: HubStore) => void) | undefined;
+let restoreMigrateObserver: (() => void) | undefined;
 let restoreWriteObserver: (() => void) | undefined;
 let restoreAuditObserver: (() => void) | undefined;
 let restoreCloseObserver: (() => void) | undefined;
@@ -135,6 +144,16 @@ beforeAll(async () => {
 	});
 	restoreWriteObserver = () => {
 		writeObserver.mockRestore();
+	};
+	const migrateObserver = vi.spyOn(HubStore.prototype, "migrate").mockImplementation(function (
+		this: HubStore,
+		namespace: string,
+	): Promise<string[]> {
+		if (beforeRealMigrate?.(namespace) === "leave out") return Promise.resolve([]);
+		return apply(originalMigrate, this, [namespace]) as Promise<string[]>;
+	});
+	restoreMigrateObserver = () => {
+		migrateObserver.mockRestore();
 	};
 	const auditObserver = vi.spyOn(AuditChain.prototype, "verify").mockImplementation(function (
 		this: AuditChain,
@@ -223,6 +242,8 @@ afterEach(async () => {
 	afterRealWrite = undefined;
 	afterRealWriteFailure = undefined;
 	afterRealVerify = undefined;
+	beforePreparation = undefined;
+	beforeRealMigrate = undefined;
 	beforeRealWrite = undefined;
 	beforeRealClose = undefined;
 	beforeProposalDestroy = undefined;
@@ -253,6 +274,7 @@ afterAll(async () => {
 		restoreProposalObserver?.();
 		restoreCloseObserver?.();
 		restoreAuditObserver?.();
+		restoreMigrateObserver?.();
 		restoreWriteObserver?.();
 	}
 });
@@ -289,6 +311,7 @@ async function prepared(
 			return handle;
 		});
 	try {
+		beforePreparation?.();
 		const token = await api.prepareNativeBackup({
 			artifactFile: fixture.artifactFile,
 			destination: fixture.destination,
@@ -303,6 +326,100 @@ async function prepared(
 		observer.mockRestore();
 	}
 }
+
+describe("a backup from before an update", () => {
+	const current = Object.entries(HUB_NAMESPACES)
+		.flatMap(([namespace, folder]) =>
+			captureMigrationPlan(folder).map(({ name }) => `${namespace}/${name}`),
+		)
+		.toSorted();
+
+	it(
+		"is updated in the private copy only, checked before and after, and keeps its data",
+		retained(async () => {
+			const steps: string[] = [];
+			beforePreparation = () => {
+				afterRealVerify = () => steps.push("audit chain");
+				beforeRealMigrate = (namespace) => steps.push(namespace);
+			};
+			const { fixture, token } = await prepared(false, false, false, { beforeUpdate: true });
+			expect(steps).toEqual(["audit chain", ...Object.keys(HUB_NAMESPACES), "audit chain"]);
+			afterRealVerify = undefined;
+			beforeRealMigrate = undefined;
+			const { before } = fixture;
+			if (!before) throw new Error("Fixture state missing");
+			const missing = current.filter((name) => !before.migrations.includes(name));
+			expect(missing).toEqual(
+				current.filter((name) => /^(?:ownersettings\/|pluginregistry\/(?!0001_))/.test(name)),
+			);
+			expect(missing.length).toBeGreaterThanOrEqual(2);
+			expect((await fixture.readCopy(OLD_PIN)).state).toEqual({
+				...before,
+				migrations: current,
+				pluginIdentities: [EARLIER_PLUGIN],
+			});
+			await fixture.track(api.resetNativeBackupAuthority(token, NEW_PIN));
+			const { state, pinAccepted } = await fixture.readCopy(NEW_PIN);
+			expect(pinAccepted).toBe(true);
+			expect(state).toMatchObject({ epoch: before.epoch + 1, migrations: current });
+		}),
+	);
+
+	it(
+		"runs no migration on a backup of this version",
+		retained(async () => {
+			const migrated: string[] = [];
+			beforePreparation = () => {
+				beforeRealMigrate = (namespace) => migrated.push(namespace);
+			};
+			const { fixture } = await prepared();
+			expect(fixture.before?.migrations).toEqual(current);
+			expect(migrated).toEqual([]);
+		}),
+	);
+
+	it.each([
+		["the audit chain is wrong before the update", 1, 0],
+		["the audit chain is wrong after the update", 2, Object.keys(HUB_NAMESPACES).length],
+	] as const)(
+		"is refused with nothing left behind when %s",
+		retained(async (_case: string, failing: number, expected: number) => {
+			let checks = 0;
+			let migrated = 0;
+			beforePreparation = () => {
+				afterRealVerify = () => {
+					if (++checks === failing) throw new Error("DYTEST audit chain refused");
+				};
+				beforeRealMigrate = () => migrated++;
+			};
+			await fixedRefusal(prepared(false, false, false, { beforeUpdate: true }));
+			expect([checks, migrated]).toEqual([failing, expected]);
+			expect(await fs.readdir(fixtures[0]?.destination ?? "")).toEqual(["run"]);
+		}),
+	);
+
+	it.each([
+		["ownersettings", "fails"],
+		["ownersettings", "is left out"],
+		["pluginregistry", "is left out"],
+	])(
+		"is refused with nothing left behind when the %s migration %s",
+		retained(async (missing: string, fault: string) => {
+			let reached = false;
+			beforePreparation = () => {
+				beforeRealMigrate = (namespace) => {
+					if (namespace !== missing) return undefined;
+					reached = true;
+					if (fault === "fails") throw new Error("DYTEST migration refused");
+					return "leave out";
+				};
+			};
+			await fixedRefusal(prepared(false, false, false, { beforeUpdate: true }));
+			expect(reached).toBe(true);
+			expect(await fs.readdir(fixtures[0]?.destination ?? "")).toEqual(["run"]);
+		}),
+	);
+});
 
 describe("prepared native backup authority reset", () => {
 	it(
@@ -571,10 +688,23 @@ describe("prepared native backup authority reset", () => {
 			expect(state.pinDigest === before.pinDigest).toBe(false);
 			expect(state.identityDigest).toBe(before.identityDigest);
 			expect(state.devices).toEqual(before.devices);
+			expect(state.devices.map((row) => row.key_class)).toEqual(["dev", "dev"]);
 			expect(state.devices.every((row) => row.confirmed_epoch !== state.epoch)).toBe(true);
 			expect(state.auditSequence).toBeGreaterThan(before.auditSequence);
 			expect((await fixture.readCopy(OLD_PIN)).pinAccepted).toBe(false);
 			expect(await fs.readdir(fixture.destination)).toEqual(destinationNames);
+		}),
+	);
+
+	it(
+		"resets the backup of a hub that was never restored, at epoch 0",
+		retained(async () => {
+			const { fixture, token } = await prepared(false, false, false, { epoch: 0 });
+			expect(fixture.before!.epoch).toBe(0);
+			await fixture.track(api.resetNativeBackupAuthority(token, NEW_PIN));
+			const { state, pinAccepted } = await fixture.readCopy(NEW_PIN);
+			expect(pinAccepted).toBe(true);
+			expect(state).toMatchObject({ epoch: 1, bootstrap: 0, owner: OWNER });
 		}),
 	);
 
@@ -1260,11 +1390,10 @@ describe("prepared native backup authority reset", () => {
 			for (const prior of before.sendAttempts) {
 				const saved = state.sendAttempts.find((row) => row.id === prior.id);
 				if (!saved) throw new Error("Original archived send attempt missing");
-				const expected = prior.state === "SENDING" ? "UNKNOWN" : "NEEDS_REAPPROVAL";
 				if (["ISSUED", "REDEEMED", "SENDING"].includes(String(prior.state))) {
 					expect(saved).toEqual({
 						...prior,
-						state: expected,
+						state: "UNKNOWN",
 						updated_at: saved.updated_at,
 						audit_seq: saved.audit_seq,
 						mac: saved.mac,
@@ -1273,7 +1402,7 @@ describe("prepared native backup authority reset", () => {
 					expect(saved.audit_seq).not.toBe(prior.audit_seq);
 					const event = state.auditEvents.find((row) => row.seq === saved.audit_seq);
 					expect(event).toMatchObject({
-						action: "send." + expected.toLowerCase(),
+						action: "send.unknown",
 						actor_kind: "hub",
 						actor_id: null,
 					});
@@ -1282,6 +1411,58 @@ describe("prepared native backup authority reset", () => {
 			expect(state.approvals.find((row) => row.id === LIVE_STORED_APPROVAL)?.void_reason).toBe(
 				"restored",
 			);
+		}),
+	);
+
+	it(
+		"keeps an archived sent Gmail attempt with its receipt through the authority write",
+		retained(async () => {
+			const { fixture, token } = await prepared(true, true, true, { sentGmailReceipt: true });
+			const before = fixture.before!;
+			const sent = before.sendAttempts.find((row) => row.outbox_id === SENT_GMAIL_OUTBOX);
+			expect(sent?.state).toBe("SENT");
+			expect(before.gmailReceipts).toHaveLength(1);
+			expect(before.gmailReceipts[0]?.attempt_id).toBe(sent?.id);
+			await fixture.track(api.resetNativeBackupAuthority(token, NEW_PIN));
+			const { state, send } = await fixture.readCopy(undefined, SENT_GMAIL_OUTBOX);
+			expect(state.epoch).toBe(before.epoch + 1);
+			expect(state.sendAttempts.find((row) => row.outbox_id === SENT_GMAIL_OUTBOX)).toEqual(sent);
+			expect(state.gmailReceipts).toEqual(before.gmailReceipts);
+			expect(send).toMatchObject({
+				attempt: { id: sent?.id, outboxId: SENT_GMAIL_OUTBOX, state: "SENT" },
+				receipt: SENT_GMAIL_RECEIPT,
+			});
+		}),
+	);
+
+	it(
+		"revokes the archived credential in the same authority write as its tickets",
+		retained(async () => {
+			const { fixture, token } = await prepared(true, true, true);
+			const before = fixture.before!;
+			expect(before.credentials).toHaveLength(1);
+			expect(before.credentials[0]).toMatchObject({
+				owner_id: FULL_CHAT_ACCOUNT,
+				kind: "slack-token",
+				status: "active",
+				generation: 1,
+			});
+			await fixture.track(api.resetNativeBackupAuthority(token, NEW_PIN));
+			const { state } = await fixture.readCopy();
+			expect(state.epoch).toBe(before.epoch + 1);
+			expect(state.credentials).toEqual([
+				{ ...before.credentials[0], status: "revoked", generation: 2, value: null },
+			]);
+			expect(state.auditEvents.filter((row) => row.action === "credential.revoked")).toMatchObject([
+				{
+					actor_kind: "hub",
+					actor_id: null,
+					refs: JSON.stringify({
+						account: FULL_CHAT_ACCOUNT,
+						credential: before.credentials[0]?.id,
+					}),
+				},
+			]);
 		}),
 	);
 
@@ -1299,8 +1480,8 @@ describe("prepared native backup authority reset", () => {
 				changedInside =
 					JSON.stringify(rows.map((row) => row.state)) ===
 						JSON.stringify([
-							"NEEDS_REAPPROVAL",
-							"NEEDS_REAPPROVAL",
+							"UNKNOWN",
+							"UNKNOWN",
 							"UNKNOWN",
 							"SENT",
 							"FAILED",
@@ -1311,6 +1492,7 @@ describe("prepared native backup authority reset", () => {
 					tx.get<{ void_reason: string }>("SELECT void_reason FROM main.approvals WHERE id=?", [
 						LIVE_STORED_APPROVAL,
 					])?.void_reason === "restored" &&
+					tx.get<{ status: string }>("SELECT status FROM main.credentials")?.status === "revoked" &&
 					tx.get<{ epoch: number }>("SELECT epoch FROM main.device_authority WHERE singleton=1")
 						?.epoch ===
 						fixture.before!.epoch + 1;
@@ -1408,7 +1590,7 @@ describe("prepared native backup authority reset", () => {
 	);
 
 	it(
-		"preserves in-flight proposals while invalidating only stored live approvals",
+		"keeps in-flight proposals unresolved while invalidating only stored live approvals",
 		retained(async () => {
 			const { fixture, token } = await prepared(true, true, true, { inFlightProposals: true });
 			const before = fixture.before!;
@@ -1423,15 +1605,26 @@ describe("prepared native backup authority reset", () => {
 			for (const [id] of IN_FLIGHT_PROPOSALS) {
 				const prior = before.outbox.find((row) => row.id === id);
 				if (!prior) throw new Error("Original in-flight proposal missing");
-				expect(state.outbox.find((row) => row.id === id)).toEqual(prior);
+				const row = state.outbox.find((current) => current.id === id);
+				// The original hub may have sent it after the backup, so nobody may send its draft again.
+				const sending = prior.state === "SENDING";
+				if (sending)
+					expect(JSON.parse(String(row?.payload))).toEqual({
+						...JSON.parse(String(prior.payload)),
+						state: "UNKNOWN",
+						updatedAt: expect.any(Number),
+					});
+				else expect(row).toEqual(prior);
 				expect(state.draftLocks.filter((row) => row.draft_id === prior.draft_id)).toEqual(
 					before.draftLocks.filter((row) => row.draft_id === prior.draft_id),
 				);
 				expect(
 					state.events
 						.slice(before.events.length)
-						.filter((row) => row.kind === "outbox.changed" && JSON.parse(row.ids).includes(id)),
-				).toEqual([]);
+						.filter(
+							(event) => event.kind === "outbox.changed" && JSON.parse(event.ids).includes(id),
+						),
+				).toHaveLength(sending ? 1 : 0);
 			}
 			expect(state.outbox.find((row) => row.id === EXPIRED_PENDING_PROPOSAL)?.state).toBe(
 				"EXPIRED",
@@ -1488,8 +1681,8 @@ describe("prepared native backup authority reset", () => {
 						(id) => proposals.find((row) => row.id === id)?.state === "NEEDS_REAPPROVAL",
 					) &&
 					[
-						["00000000000000000000000070", "NEEDS_REAPPROVAL"],
-						["00000000000000000000000071", "NEEDS_REAPPROVAL"],
+						["00000000000000000000000070", "UNKNOWN"],
+						["00000000000000000000000071", "UNKNOWN"],
 						["00000000000000000000000072", "UNKNOWN"],
 					].every(([id, state]) => tickets.find((row) => row.outbox_id === id)?.state === state)
 				)

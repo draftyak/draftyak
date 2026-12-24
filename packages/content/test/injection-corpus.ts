@@ -232,7 +232,7 @@ export function injectionCases(): InjectionCase[] {
 	const files = readdirSync(ROOT)
 		.filter((file) => file.endsWith(".yaml"))
 		.sort();
-	if (files.length < 24 || files.length > 100) refuse();
+	if (files.length < 60 || files.length > 100) refuse();
 	const fixtures = readdirSync(new URL("fixtures/", ROOT)).sort();
 	if (
 		fixtures.length !== files.length ||
