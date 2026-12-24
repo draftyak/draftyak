@@ -37,6 +37,7 @@ import {
 import {
 	absolutePath,
 	bareName,
+	buildOutput,
 	Candidates,
 	cargoFile,
 	OUTSIDE,
@@ -1553,7 +1554,7 @@ export async function gateWith(
 	// and node's file word in the root's and each package folder's scripts (nodeFileWords), from
 	// that folder, where pnpm runs them. The word must name a regular, listed file: for a missing
 	// one, node loads <word>.js, .json or .node in its place (an addon among them), and for a
-	// folder, its package.json's main.
+	// folder, its package.json's main. One a build left (buildOutput) counts as missing.
 	if (enabled.has("refs-config")) {
 		const found = [...(refused.get("refs-config") ?? [])];
 		const known = new Set(found.map(({ rel }) => rel));
@@ -1563,7 +1564,7 @@ export async function gateWith(
 			dirs: packages.dirs,
 			indexed: tracked,
 		});
-		const node = new Candidates(checkout, isListed, input.unreviewed);
+		const node = new Candidates(checkout, isListed, input.unreviewed, buildOutput(input));
 		for (const dir of new Set(["", ...packages.dirs])) {
 			const manifest = dir === "" ? "package.json" : `${dir}/package.json`;
 			const own = text(manifest);
