@@ -176,13 +176,24 @@ describe("a stored text", () => {
 	it.each<[string, (change: EmailMessageChange) => EmailMessageChange, boolean]>([
 		["date", (change) => ({ ...change, internalDate: change.internalDate + 1 }), true],
 		["size, like the way to its bytes", (change) => ({ ...change, sizeBytes: 124 }), false],
-		["unknown size, like the way to its bytes", ({ sizeBytes: _, ...change }) => change, false],
 	])("goes with another %s", async (_name, other, bytesStay) => {
 		const mail = await store(f);
 		f.apply([other(mail.change)]);
 		expect(reads(f, mail, mail.change.threadId)).toEqual(GONE);
 		expect(indexed(f, mail.word)).toBe(0);
 		expect(storedRaw(f, mail.messageId)).toEqual(bytesStay ? mail.raw : undefined);
+	});
+
+	it("stays with its known size when a page reports the mail without one", async () => {
+		const mail = await store(f);
+		const { sizeBytes, ...unsized } = mail.change;
+		f.apply([{ ...unsized, labelIds: ["INBOX"] }]);
+		expect(reads(f, mail, mail.change.threadId)).toEqual(kept(mail.record));
+		expect(storedRaw(f, mail.messageId)).toEqual(mail.raw);
+		const stored = f.database
+			.write((scope) => f.metadata.messages(scope, f.ref()))
+			.find(({ id }) => id === mail.messageId);
+		expect(stored).toMatchObject({ sizeBytes, labelIds: ["INBOX"] });
 	});
 
 	it("goes with its deleted mail, together with the way to its bytes", async () => {
@@ -212,7 +223,9 @@ describe("a stored text", () => {
 				"SELECT sql FROM main.sqlite_schema WHERE name='content_parsed_invalidate_update'",
 			)?.sql,
 		}));
-		const decided = (name: string) => trigger?.includes(`NEW.${name} IS NOT OLD.${name}`);
+		// Its body names the size again, which would hide a size that no longer decides.
+		const [condition] = trigger?.split("\nBEGIN\n") ?? [];
+		const decided = (name: string) => condition?.includes(`NEW.${name} IS NOT OLD.${name}`);
 		expect(Object.keys(row ?? {}).filter((name) => !decided(name))).toEqual([
 			"label_json",
 			"raw_ref",

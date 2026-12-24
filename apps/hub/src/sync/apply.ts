@@ -637,8 +637,11 @@ export class NativeMetadataStore {
 							? change.internalDate
 							: (before?.internalDate ?? refuse()),
 					labelIds: change.labelIds,
+					// Not every page reports the size, and another size would drop the stored text.
 					sizeBytes:
-						change.kind === "email.message" ? change.sizeBytes : (before?.sizeBytes ?? null),
+						(change.kind === "email.message" ? change.sizeBytes : null) ??
+						before?.sizeBytes ??
+						null,
 					state: "unparsed",
 					direction: "inbound",
 				});
