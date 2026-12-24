@@ -244,7 +244,10 @@ export class AuditChain {
 		if (!count || !Number.isSafeInteger(count.events) || count.events !== head.audit_seq)
 			throw headFailure();
 	}
-	/** One row for every place from 1 to the head: as many as the head says, and none elsewhere. */
+	/**
+	 * One row for every place from 1 to the head: as many as the head says, and none elsewhere.
+	 * SQLite counts the entries of the id index: a missing row whose entry stayed isn't seen here.
+	 */
 	#complete(db: SqlReader, head: Head): void {
 		this.#count(db, head);
 		if (db.get(SURPLUS_SQL, [head.audit_seq]) !== undefined) throw headFailure();
@@ -368,8 +371,9 @@ export class AuditChain {
 	}
 	/**
 	 * The latest events, or those right before the event beforeId names; undefined when there is no
-	 * such event. Every row shown, its place in the chain and the head are authenticated, and the
-	 * log may have no missing or surplus row. What the other rows say is left to verify.
+	 * such event. Every row shown, its place in the chain and the head are authenticated. A surplus
+	 * row anywhere is an error, and so is a missing one while the id index is intact. What the other
+	 * rows say is left to verify.
 	 */
 	page(db: SqlReader, beforeId: string | null): AuditPage | undefined {
 		try {
