@@ -36,7 +36,7 @@ function nativeConfig() {
 					"script-src": ["'self'"],
 					"style-src": ["'self'"],
 					"img-src": ["'self'"],
-					"connect-src": ["ipc:", "http://ipc.localhost"],
+					"connect-src": ["ipc:", "https://ipc.localhost"],
 					"frame-src": ["'none'"],
 					"worker-src": ["'none'"],
 					"object-src": ["'none'"],
@@ -209,7 +209,7 @@ describe("native header-policy output guard", () => {
 			[
 				"reordered source tokens",
 				(config) => {
-					config.app.security.csp["connect-src"] = ["http://ipc.localhost", "ipc:"];
+					config.app.security.csp["connect-src"] = ["https://ipc.localhost", "ipc:"];
 					return config;
 				},
 			],

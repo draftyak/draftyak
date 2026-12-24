@@ -1,0 +1,12 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/app/src-tauri/tauri.conf.json"],
+      "outputs": ["dist/**", "desktop/dist/**"]
+    },
+    "test": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/app/src-tauri/tauri.conf.json"]
+    }
+  }
+}

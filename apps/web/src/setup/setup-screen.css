@@ -1,0 +1,348 @@
+.setup-screen {
+	box-sizing: border-box;
+	min-block-size: 100vh;
+	min-inline-size: 20rem;
+	background: #f5f6f2 radial-gradient(ellipse at 50% 0%, #e7eee4 0%, transparent 52%);
+	color: #203f36;
+	font-family: ui-sans-serif, system-ui, sans-serif;
+	font-size: 0.875rem;
+	line-height: 1.7;
+	overflow-wrap: anywhere;
+}
+
+.setup-screen :is(h1, h2, p) {
+	margin: 0;
+}
+
+.setup-screen button {
+	font: inherit;
+	cursor: pointer;
+}
+
+.setup-screen :focus-visible,
+.setup-screen__mode:has(input:focus-visible) {
+	outline: 0.2rem solid #9a6b17;
+	outline-offset: 0.25rem;
+}
+
+.setup-screen__hidden {
+	position: absolute;
+	inline-size: 1px;
+	block-size: 1px;
+	margin: -1px;
+	padding: 0;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+.setup-screen__header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
+	max-inline-size: 70rem;
+	margin-inline: auto;
+	padding: 1.8rem 2.6rem;
+}
+
+.setup-screen__brand {
+	display: flex;
+	align-items: center;
+	gap: 0.6rem;
+	font-size: 1.3rem;
+	font-weight: 750;
+	letter-spacing: -0.04em;
+}
+
+.setup-screen__mark {
+	display: inline-grid;
+	place-content: center;
+	inline-size: 1.95rem;
+	block-size: 1.95rem;
+	border-radius: 0.55rem;
+	background: #285741;
+	color: #f8f8ef;
+	font-size: 1.7rem;
+	font-weight: 800;
+	line-height: 1;
+}
+
+.setup-screen__caption,
+.setup-screen__eyebrow,
+.setup-screen__step,
+.setup-screen__badge,
+.setup-screen__note,
+.setup-screen__status,
+.setup-screen__privacy {
+	color: #56634f;
+	font-size: 0.75rem;
+}
+
+.setup-screen__main {
+	max-inline-size: 47.5rem;
+	margin-inline: auto;
+	padding: 2.5rem 1.9rem 2.8rem;
+}
+
+.setup-screen__welcome {
+	margin-block-end: 2rem;
+	text-align: center;
+}
+
+.setup-screen__eyebrow {
+	font-weight: 600;
+	letter-spacing: 0.075em;
+}
+
+.setup-screen__eyebrow::before {
+	content: "";
+	display: inline-block;
+	inline-size: 0.35rem;
+	block-size: 0.35rem;
+	margin-inline-end: 0.5rem;
+	border-radius: 50%;
+	background: #7c986b;
+	vertical-align: middle;
+}
+
+.setup-screen h1 {
+	margin-block: 1.2rem;
+	font-size: clamp(2.2rem, 5.5vw, 3.25rem);
+	font-weight: 600;
+	letter-spacing: -0.04em;
+	line-height: 1.1;
+}
+
+.setup-screen h1 em {
+	color: #4f6e43;
+	font-family: Georgia, serif;
+	font-weight: 400;
+}
+
+.setup-screen__panel {
+	padding: 1.7rem 1.75rem 1.4rem;
+	border: 1px solid #e1e6db;
+	border-radius: 1rem;
+	background: #fffefb;
+	box-shadow: 0 0.75rem 2.4rem #2b4b3c12;
+}
+
+.setup-screen__question,
+.setup-screen__footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
+}
+
+.setup-screen__question {
+	margin-block-end: 1.4rem;
+}
+
+.setup-screen__step {
+	font-weight: 700;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+
+.setup-screen h2 {
+	font-size: 1.1rem;
+	font-weight: 650;
+	letter-spacing: -0.02em;
+}
+
+.setup-screen__badge {
+	padding: 0.25rem 0.65rem;
+	border: 1px solid #e5e8df;
+	border-radius: 1.25rem;
+	white-space: nowrap;
+}
+
+.setup-screen__modes {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 0.9rem;
+	min-inline-size: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.setup-screen__mode {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	padding: 1.25rem;
+	border: 1px solid #dfe5d9;
+	border-radius: 0.7rem;
+	background: #fffefb;
+	cursor: pointer;
+	transition:
+		border-color 0.15s,
+		background-color 0.15s;
+}
+
+.setup-screen__mode:hover {
+	border-color: #a8b89c;
+}
+
+.setup-screen__mode:has(input:checked) {
+	border-color: #55774a;
+	background: #f4f7ee;
+	box-shadow: 0 0 0 1px #55774a;
+}
+
+.setup-screen__mode:has(input:disabled) {
+	cursor: default;
+}
+
+.setup-screen__mode-top {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	margin-block-end: 1.25rem;
+}
+
+.setup-screen__icon {
+	display: grid;
+	place-items: center;
+	inline-size: 2.45rem;
+	block-size: 2.45rem;
+	border-radius: 0.65rem;
+	background: #edf1e6;
+	color: #55774a;
+}
+
+.setup-screen__icon svg {
+	inline-size: 1.55rem;
+	block-size: 1.55rem;
+}
+
+.setup-screen__radio {
+	box-sizing: border-box;
+	inline-size: 1.1rem;
+	block-size: 1.1rem;
+	margin-block-start: 0.2rem;
+	border: 0.1rem solid #7d8b73;
+	border-radius: 50%;
+}
+
+.setup-screen__mode:has(input:checked) .setup-screen__radio {
+	border: 0.35rem solid #55774a;
+	background: #fff;
+}
+
+.setup-screen__description {
+	margin-block-start: 0.4rem;
+	color: #56634f;
+}
+
+.setup-screen__note {
+	margin-block-start: 1.25rem;
+	padding-block-start: 0.8rem;
+	border-block-start: 1px solid #e7ebdf;
+}
+
+.setup-screen__footer {
+	padding-block-start: 1.45rem;
+}
+
+.setup-screen__status small {
+	display: block;
+	font-size: inherit;
+}
+
+.setup-screen__save {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 1.5rem;
+	min-inline-size: 9rem;
+	min-block-size: 2.75rem;
+	padding: 0.6rem 1rem;
+	border: 1px solid #355b3e;
+	border-radius: 0.45rem;
+	background: #355b3e;
+	color: #fffef6;
+	font-weight: 600;
+}
+
+.setup-screen__save:hover:not(:disabled) {
+	background: #294a31;
+}
+
+.setup-screen__save:disabled {
+	border-color: #b2beaa;
+	background: #e3e8de;
+	color: #56634f;
+	cursor: default;
+}
+
+.setup-screen__alert {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.6rem;
+	margin-block-start: 1rem;
+	color: #9b4c36;
+}
+
+.setup-screen__alert button {
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	text-decoration: underline;
+}
+
+.setup-screen__privacy {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.45rem;
+	margin-block-start: 1.45rem;
+}
+
+.setup-screen__privacy svg {
+	flex: none;
+	inline-size: 0.75rem;
+	block-size: 0.75rem;
+}
+
+@media (max-width: 36.25rem) {
+	.setup-screen__header {
+		padding: 1.4rem;
+	}
+
+	.setup-screen__caption {
+		display: none;
+	}
+
+	.setup-screen__main {
+		padding: 1.6rem 1.2rem 2.2rem;
+	}
+
+	.setup-screen__panel {
+		padding: 1.4rem 1.2rem;
+	}
+
+	.setup-screen__modes {
+		grid-template-columns: 1fr;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.setup-screen__mode {
+		transition: none;
+	}
+}
+
+@media (forced-colors: active) {
+	.setup-screen__mode:has(input:checked) {
+		border-color: Highlight;
+	}
+
+	.setup-screen__mode:has(input:checked) .setup-screen__radio {
+		border-color: Highlight;
+	}
+}
