@@ -644,6 +644,7 @@ fn review_kinds_are_exactly_the_admin_kinds_with_a_review_member() {
         "email",
         "chat",
         "device",
+        "export",
         "backup",
         "ai-connect",
         "ai-disconnect",
@@ -729,6 +730,7 @@ fn admin_statement_binds_op_kind_digest_and_identity_for_every_reviewable_kind()
             "plugin.upgrade" => "plugin-upgrade",
             "account.connect" => "connect-email",
             "security.device-capabilities" => "device",
+            "data.export" => "export",
             "data.backup" => "backup",
             "ai.credential-connect" => "ai-connect",
             "ai.credential-disconnect" => "ai-disconnect",
@@ -787,6 +789,51 @@ fn admin_statement_binds_op_kind_digest_and_identity_for_every_reviewable_kind()
         !matches(&own),
         "a device never changes its own capabilities"
     );
+}
+
+#[test]
+fn export_reviews_name_one_mailbox_and_only_an_age_public_key() {
+    let subject = case(&vectors(), "admin-subject-export")["value"].clone();
+    let recipient = subject["recipient"].as_str().unwrap().to_owned();
+    assert!(admin::age_recipient(&recipient));
+    assert!(api::check_schema(
+        "OperationReview",
+        &review("data.export", &subject)
+    ));
+    let secret = format!(
+        "{}{}",
+        ["AGE", "SECRET", "KEY", "1"].join("-"),
+        "Q".repeat(58)
+    );
+    for refused in [
+        json!(secret),
+        json!(secret.to_lowercase()),
+        json!(recipient.to_uppercase()),
+        json!(recipient[..61]),
+        json!(format!("{recipient}q")),
+        json!(format!("{recipient}\n")),
+        json!(format!("age1pq1{}", "q".repeat(1952))),
+        json!("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA"),
+        json!([recipient]),
+        Value::Null,
+    ] {
+        let mut changed = subject.clone();
+        changed["recipient"] = refused.clone();
+        assert!(
+            !api::check_schema("AdminDataExportSubject", &changed),
+            "{refused}"
+        );
+        assert!(!api::check_schema(
+            "OperationReview",
+            &review("data.export", &changed)
+        ));
+    }
+    for kind in ["data.backup", "account.disconnect", "account.connect"] {
+        assert!(!api::check_schema(
+            "OperationReview",
+            &review(kind, &subject)
+        ));
+    }
 }
 
 #[test]

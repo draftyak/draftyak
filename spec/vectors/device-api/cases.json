@@ -3952,7 +3952,7 @@
           "01JAZ3W3B6Q8M2V0G5T9K00099"
         ]
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "OperationRequest-data.backup",
@@ -4498,6 +4498,41 @@
       "valid": false
     },
     {
+      "id": "OperationRequest-data.export-count-0",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": []
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-data.export-count-1",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationRequest-data.export-count-2",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ]
+      },
+      "valid": false
+    },
+    {
       "id": "OperationRequest-data.backup-count-0",
       "action": "schema",
       "schema": "OperationRequest",
@@ -4607,7 +4642,7 @@
       "action": "schema",
       "schema": "OperationRequest",
       "value": {
-        "kind": "data.export",
+        "kind": "tool.enable",
         "ids": []
       },
       "valid": true
@@ -4665,7 +4700,7 @@
       "action": "schema",
       "schema": "OperationRequest",
       "value": {
-        "kind": "data.export",
+        "kind": "tool.enable",
         "ids": [
           "01JAZ3W3B6Q8M2V0G5T9K00000",
           "01JAZ3W3B6Q8M2V0G5T9K00001",
@@ -4777,7 +4812,7 @@
       "action": "schema",
       "schema": "OperationRequest",
       "value": {
-        "kind": "data.export",
+        "kind": "tool.enable",
         "ids": [
           "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
           "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
@@ -4815,7 +4850,7 @@
       "action": "schema",
       "schema": "OperationRequest",
       "value": {
-        "kind": "data.export",
+        "kind": "tool.enable",
         "ids": [
           "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
         ],

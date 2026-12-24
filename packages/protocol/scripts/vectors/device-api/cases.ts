@@ -304,6 +304,7 @@ const requestIds: Readonly<Record<string, number>> = {
 	"account.disconnect": 1,
 	"account.mode-full": 1,
 	"security.device-capabilities": 1,
+	"data.export": 1,
 	"data.backup": 0,
 	"ai.credential-connect": 1,
 	"ai.credential-disconnect": 1,
@@ -487,14 +488,14 @@ export function apiCases(): ApiCase[] {
 				length === count,
 				`${kind}-count-${length}`,
 			);
-	schema("OperationRequest", { kind: "data.export", ids: [] }, true, "empty-admin-ids");
+	schema("OperationRequest", { kind: "tool.enable", ids: [] }, true, "empty-admin-ids");
 	for (const kind of ["login", "consent", "agent-session", "unknown"])
 		schema("OperationRequest", { kind, ids: [id.op] }, false, `kind-${kind}`);
 	for (const [label, list] of [
 		["101", ids],
 		["duplicate", [id.op, id.op]],
 	] as const)
-		schema("OperationRequest", { kind: "data.export", ids: list }, false, label);
+		schema("OperationRequest", { kind: "tool.enable", ids: list }, false, label);
 	for (const list of [[], [id.candidate, id.op]])
 		schema(
 			"OperationRequest",
@@ -504,7 +505,7 @@ export function apiCases(): ApiCase[] {
 		);
 	schema(
 		"OperationRequest",
-		{ kind: "data.export", ids: [id.op], preset: "desktop" },
+		{ kind: "tool.enable", ids: [id.op], preset: "desktop" },
 		false,
 		"preset-wrong-kind",
 	);

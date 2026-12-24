@@ -90,7 +90,9 @@ describe("cross-language admin reviews and challenges", () => {
 												current: sets[0],
 												capabilities: sets[1],
 											}
-										: adminSubject(subjectFor(kind));
+										: kind === "data.export"
+											? { ...adminSubject("export"), alias, address }
+											: adminSubject(subjectFor(kind));
 					const fixture = adminFixture(kind, subject);
 					const review = member(fixture, "review"),
 						challenge = member(fixture, "challenge");

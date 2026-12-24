@@ -18,6 +18,7 @@ const reviewKinds = [
 	"account.disconnect",
 	"account.mode-full",
 	"security.device-capabilities",
+	"data.export",
 	"data.backup",
 	"ai.credential-connect",
 	"ai.credential-disconnect",
@@ -189,6 +190,37 @@ export function canGrant(
 	}
 }
 
+// The key's written form only: the operation's executor checks its Bech32 checksum.
+export const AgeRecipient: z.ZodString = z
+	.string()
+	.length(62)
+	.regex(/^age1[ac-hj-np-z02-9]{58}$/)
+	.meta({ description: "An age X25519 public key: age1 and 58 lower-case Bech32 characters." });
+export interface AdminDataExportSubject {
+	readonly scope: "export";
+	readonly channel: "email";
+	readonly account: string;
+	readonly alias: string;
+	readonly address: string;
+	readonly recipient: string;
+}
+export const AdminDataExportSubject: z.ZodType<AdminDataExportSubject> = z
+	.strictObject({
+		scope: z.literal("export"),
+		channel: z.literal("email"),
+		account: accountFields.id,
+		alias: accountFields.alias,
+		address: EmailAccount.shape.address,
+		recipient: AgeRecipient,
+	})
+	.meta({
+		id: "draftyak.device-api.AdminDataExportSubject",
+		description:
+			"A data.export operation: the mailbox it copies and the age public key its files are " +
+			"encrypted to. Whoever holds the matching secret key can read the whole mailbox, so the " +
+			"key is part of the record. The folder is chosen natively and isn't.",
+	});
+
 export interface AdminDataBackupSubject {
 	readonly scope: "backup";
 }
@@ -354,6 +386,7 @@ export type AdminOperationReview =
 	| AdminReview<"account.disconnect", AdminAccountSubject>
 	| AdminReview<"account.mode-full", AdminAccountSubject>
 	| AdminReview<"security.device-capabilities", AdminDeviceCapabilitiesSubject>
+	| AdminReview<"data.export", AdminDataExportSubject>
 	| AdminReview<"data.backup", AdminDataBackupSubject>
 	| AdminReview<"ai.credential-connect", AdminAiConnectSubject>
 	| AdminReview<"ai.credential-disconnect", AdminAiDisconnectSubject>;
