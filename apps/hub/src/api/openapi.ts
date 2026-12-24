@@ -1,6 +1,9 @@
+import { SCHEDULING_OPERATIONS, SCHEDULING_SCHEMA_IDS } from "./scheduling-openapi.ts";
+import { SCHEDULING_BASE } from "./scheduling-paths.ts";
+
 export interface NativeApiOpenApiDescriptor {
 	readonly operationId: string;
-	readonly method: "GET" | "PUT";
+	readonly method: "GET" | "PUT" | "POST";
 	readonly path: string;
 	readonly request: Readonly<{ schemaRef: string | null; maxBytes: number }>;
 	readonly response: Readonly<{ schemaRef: string; maxBytes: number }>;
@@ -10,7 +13,7 @@ export interface NativeApiOpenApiDescriptor {
 			code: "INVALID_REQUEST" | "FORBIDDEN" | "NOT_FOUND" | "UNAVAILABLE";
 		}>
 	>;
-	readonly security: Readonly<{ nativeOnly: true; capability: "read" | "admin" }>;
+	readonly security: Readonly<{ nativeOnly: true; capability: "read" | "draft" | "admin" }>;
 }
 
 export interface NativeApiOpenApiMediaType {
@@ -25,9 +28,9 @@ export interface NativeApiOpenApiResponse {
 export interface NativeApiOpenApiOperation {
 	operationId: string;
 	"x-draftyak-native-only": true;
-	"x-draftyak-capability": "read" | "admin";
+	"x-draftyak-capability": "read" | "draft" | "admin";
 	parameters?: ReadonlyArray<{
-		name: "accountId" | "afterId";
+		name: "accountId" | "afterId" | "outboxId";
 		in: "path" | "query";
 		required: boolean;
 		schema: Record<string, unknown>;
@@ -70,7 +73,7 @@ function refuse(): never {
 	throw new Error("Invalid native API description");
 }
 
-function record(value: unknown): Record<string, unknown> {
+export function record(value: unknown): Record<string, unknown> {
 	if (value === null || typeof value !== "object" || Array.isArray(value)) return refuse();
 	const prototype = Object.getPrototypeOf(value);
 	if (prototype !== Object.prototype && prototype !== null) return refuse();
@@ -78,7 +81,7 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 /** Capture JSON DATA without invoking an accessor or retaining caller-owned objects. */
-function copyJson(value: unknown, active = new Set<object>()): unknown {
+export function copyJson(value: unknown, active: Set<object> = new Set()): unknown {
 	if (value === null || typeof value === "string" || typeof value === "boolean") return value;
 	if (typeof value === "number") return Number.isFinite(value) ? value : refuse();
 	if (typeof value !== "object" || active.has(value)) return refuse();
@@ -123,9 +126,23 @@ function bound(value: unknown): void {
 	if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) refuse();
 }
 
-function descriptor(value: unknown, accountsAvailable = false): NativeApiOpenApiDescriptor {
+function descriptor(
+	value: unknown,
+	accountsAvailable = false,
+	schedulingAvailable = false,
+): NativeApiOpenApiDescriptor {
 	const route = record(value);
 	keys(route, ["operationId", "method", "path", "request", "response", "errors", "security"]);
+	if (typeof route.path === "string" && route.path.startsWith(SCHEDULING_BASE)) {
+		const known = SCHEDULING_OPERATIONS.get(String(route.operationId));
+		if (
+			!schedulingAvailable ||
+			known === undefined ||
+			JSON.stringify(route) !== JSON.stringify(copyJson(known.route))
+		)
+			return refuse();
+		return route as unknown as NativeApiOpenApiDescriptor;
+	}
 	if (
 		typeof route.operationId !== "string" ||
 		!/^[A-Za-z_][A-Za-z0-9_]*$/.test(route.operationId) ||
@@ -218,11 +235,11 @@ function resolveReference(root: Record<string, unknown>, reference: string): unk
 	return target;
 }
 
-function relocateSchema(
+export function relocateSchema(
 	value: unknown,
 	root: Record<string, unknown>,
 	top = false,
-	componentRef = COMPONENT_REF,
+	componentRef: string = COMPONENT_REF,
 ): unknown {
 	if (typeof value === "boolean") return value;
 	const schema = record(value);
@@ -314,6 +331,25 @@ function accountSchemas(input: Record<string, unknown>): {
 	};
 }
 
+/** Removes the scheduling schemas from the input: either every one of them or none. */
+function takeSchedulingSchemas(
+	input: Record<string, unknown>,
+): Record<string, Record<string, unknown>> | undefined {
+	if (!SCHEDULING_SCHEMA_IDS.some((id) => Object.hasOwn(input, id))) return undefined;
+	return Object.fromEntries(
+		SCHEDULING_SCHEMA_IDS.map((id) => {
+			const document = record(input[id]);
+			delete input[id];
+			if (document.type !== "object") return refuse();
+			const root = record(copyJson(document));
+			return [
+				id,
+				record(relocateSchema(document, root, true, `#/components/schemas/${id}`)),
+			] as const;
+		}),
+	);
+}
+
 function media(
 	maxBytes: number,
 	schemaRef = SCHEMA_ID,
@@ -326,6 +362,29 @@ function media(
 	};
 }
 
+export function errorResponses(
+	errors: NativeApiOpenApiDescriptor["errors"],
+): NativeApiOpenApiOperation["responses"] {
+	const responses: NativeApiOpenApiOperation["responses"] = {};
+	for (const error of [...errors].sort((left, right) => left.status - right.status)) {
+		responses[String(error.status)] = {
+			description: ERRORS[error.code].description,
+			content: {
+				"application/json": {
+					schema: {
+						type: "object",
+						properties: { code: { type: "string", enum: [error.code] } },
+						required: ["code"],
+						additionalProperties: false,
+					},
+					example: { code: error.code },
+				},
+			},
+		};
+	}
+	return responses;
+}
+
 /** Describe actual handlers; metadata never authenticates a peer or grants a capability. */
 export function buildNativeApiOpenApi(
 	actualDescriptors: readonly NativeApiOpenApiDescriptor[],
@@ -335,8 +394,11 @@ export function buildNativeApiOpenApi(
 	const input = copyJson(actualDescriptors);
 	if (!Array.isArray(input) || input.length === 0) return refuse();
 	const additional = record(copyJson(additionalJsonSchemas));
+	const scheduling = takeSchedulingSchemas(additional);
 	const accounts = Object.keys(additional).length === 0 ? undefined : accountSchemas(additional);
-	const routes = input.map((value) => descriptor(value, accounts !== undefined));
+	const routes = input.map((value) =>
+		descriptor(value, accounts !== undefined, scheduling !== undefined),
+	);
 	routes.sort((left, right) => {
 		const a = `${left.path}\0${left.method}\0${left.operationId}`;
 		const b = `${right.path}\0${right.method}\0${right.operationId}`;
@@ -354,33 +416,20 @@ export function buildNativeApiOpenApi(
 		const path: Record<string, NativeApiOpenApiOperation> = paths[route.path] ?? {};
 		if (Object.hasOwn(path, method) || operationIds.has(route.operationId)) return refuse();
 		operationIds.add(route.operationId);
+		const scheduled = SCHEDULING_OPERATIONS.get(route.operationId);
 		const responses: NativeApiOpenApiOperation["responses"] = {
 			"200": {
 				description:
-					route.response.schemaRef === RECORD_ID
+					scheduled?.description ??
+					(route.response.schemaRef === RECORD_ID
 						? "Account snapshot"
 						: route.response.schemaRef === PAGE_ID
 							? "Account page"
-							: "Owner settings",
+							: "Owner settings"),
 				content: media(route.response.maxBytes, route.response.schemaRef),
 			},
 		};
-		for (const error of [...route.errors].sort((left, right) => left.status - right.status)) {
-			responses[String(error.status)] = {
-				description: ERRORS[error.code].description,
-				content: {
-					"application/json": {
-						schema: {
-							type: "object",
-							properties: { code: { type: "string", enum: [error.code] } },
-							required: ["code"],
-							additionalProperties: false,
-						},
-						example: { code: error.code },
-					},
-				},
-			};
-		}
+		Object.assign(responses, errorResponses(route.errors));
 		const operation: NativeApiOpenApiOperation = {
 			operationId: route.operationId,
 			"x-draftyak-native-only": true,
@@ -390,14 +439,19 @@ export function buildNativeApiOpenApi(
 		if (route.request.schemaRef !== null) {
 			operation.requestBody = { required: true, content: media(route.request.maxBytes) };
 		}
-		if (route.response.schemaRef === RECORD_ID || route.response.schemaRef === PAGE_ID) {
+		const parameter =
+			scheduled?.parameter ??
+			(route.response.schemaRef === RECORD_ID
+				? ({ name: "accountId", in: "path" } as const)
+				: route.response.schemaRef === PAGE_ID
+					? ({ name: "afterId", in: "query" } as const)
+					: undefined);
+		if (parameter !== undefined) {
 			if (accounts === undefined) return refuse();
-			const point = route.response.schemaRef === RECORD_ID;
 			operation.parameters = [
 				{
-					name: point ? "accountId" : "afterId",
-					in: point ? "path" : "query",
-					required: point,
+					...parameter,
+					required: parameter.in === "path",
 					schema: record(copyJson(accounts.idSchema)),
 				},
 			];
@@ -412,8 +466,8 @@ export function buildNativeApiOpenApi(
 		paths,
 		components: {
 			schemas: Object.fromEntries(
-				Object.entries({ [SCHEMA_ID]: projected, ...accounts?.schemas }).sort(([a], [b]) =>
-					a < b ? -1 : a > b ? 1 : 0,
+				Object.entries({ [SCHEMA_ID]: projected, ...accounts?.schemas, ...scheduling }).sort(
+					([a], [b]) => (a < b ? -1 : a > b ? 1 : 0),
 				),
 			),
 		},

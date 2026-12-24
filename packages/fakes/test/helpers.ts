@@ -40,6 +40,7 @@ export function getWithHost(
 					body += chunk;
 				});
 				incoming.on("end", () => resolve({ status: incoming.statusCode ?? 0, body }));
+				incoming.on("error", reject);
 			},
 		);
 		outgoing.on("error", reject);

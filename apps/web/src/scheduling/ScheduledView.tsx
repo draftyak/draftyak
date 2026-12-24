@@ -11,15 +11,18 @@ import {
 export interface ScheduledViewProps {
 	readonly items: readonly OutboxItem[];
 	readonly ownerZone: string;
-	readonly scheduling: SchedulingStatus;
+	/** Null while the hub's status isn't known. */
+	readonly scheduling: SchedulingStatus | null;
 	readonly accountId?: string;
 	readonly accountLabels?: Readonly<Record<string, string>>;
 	readonly status?: "ready" | "loading" | "unavailable";
+	/** Older proposals aren't loaded, so these needn't be all scheduled sends. */
+	readonly newestOnly?: boolean;
 	readonly stale?: boolean;
 	readonly onInspect?: (selection: ScheduledSelection) => void;
 }
 
-function ScheduledTimestamp({ value }: { readonly value: ScheduledTime }): ReactElement {
+export function ScheduledTimestamp({ value }: { readonly value: ScheduledTime }): ReactElement {
 	return value.dateTime === undefined ? (
 		<span>{value.text}</span>
 	) : (
@@ -55,9 +58,9 @@ function AccountSchedules({
 					</tr>
 				</thead>
 				<tbody>
-					{group.rows.map((row) => (
+					{group.rows.map((row, index) => (
 						<tr key={row.outboxId}>
-							<th scope="row">
+							<th id={`${headingId}-outbox-${index}`} scope="row">
 								<code>{row.outboxId}</code>
 							</th>
 							<td>
@@ -77,6 +80,7 @@ function AccountSchedules({
 								<td>
 									<button
 										type="button"
+										aria-describedby={`${headingId}-outbox-${index}`}
 										onClick={() =>
 											onInspect({
 												outboxId: row.selection.outboxId,
@@ -104,6 +108,7 @@ export function ScheduledView({
 	accountId,
 	accountLabels,
 	status = "ready",
+	newestOnly = false,
 	stale = false,
 	onInspect,
 }: ScheduledViewProps): ReactElement {
@@ -125,7 +130,6 @@ export function ScheduledView({
 		<section
 			aria-labelledby={headingId}
 			aria-describedby={descriptions.join(" ")}
-			aria-busy={status === "loading"}
 			className="scheduled-view"
 		>
 			<h2 id={headingId}>Scheduled sends</h2>
@@ -161,12 +165,17 @@ export function ScheduledView({
 				<p role="status">Scheduled sends are unavailable.</p>
 			) : model.visibleCount === 0 ? (
 				<p>
-					{accountId === undefined ? "No scheduled sends." : "No scheduled sends for this account."}
+					{newestOnly
+						? "None of the newest proposals is scheduled."
+						: accountId === undefined
+							? "No scheduled sends."
+							: "No scheduled sends for this account."}
 				</p>
 			) : (
 				<>
 					<p>
-						{model.visibleCount} of {model.scheduledCount} scheduled sends shown.
+						{model.visibleCount} of {model.scheduledCount} scheduled sends shown
+						{newestOnly ? ", from the newest proposals only." : "."}
 					</p>
 					{model.groups.map((group, index) => (
 						<AccountSchedules

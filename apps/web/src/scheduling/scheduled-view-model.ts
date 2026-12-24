@@ -1,6 +1,10 @@
 import type { OutboxItem, OutboxState, StateReason } from "@draftyak/protocol/entities/outbox";
 import type { SchedulingStatus } from "@draftyak/protocol/hub-runtime";
-import { renderLocalWallTime, ScheduleError } from "@draftyak/protocol/schedule";
+import {
+	MAX_SCHEDULE_UTC_MS,
+	renderLocalWallTime,
+	ScheduleError,
+} from "@draftyak/protocol/schedule";
 
 export interface ScheduledSelection {
 	readonly outboxId: string;
@@ -38,7 +42,7 @@ export interface ScheduledViewModel {
 	readonly warnings: readonly string[];
 }
 
-const STATE_LABELS: Readonly<Record<OutboxState, string>> = {
+export const STATE_LABELS: Readonly<Record<OutboxState, string>> = {
 	PENDING_APPROVAL: "Pending approval",
 	APPROVED: "Approved",
 	SCHEDULED: "Scheduled",
@@ -66,13 +70,14 @@ const REASON_LABELS: Readonly<Record<StateReason, string>> = {
 	not_found: "Original message not found",
 };
 
-interface RenderedTime {
+export interface RenderedTime {
 	readonly value: ScheduledTime;
 	readonly utcFallback: boolean;
 	readonly invalid: boolean;
 }
 
-function displayTime(instant: number | null, ownerZone: string): RenderedTime {
+/** One instant in the owner's zone, or in UTC in a browser without the time API. */
+export function displayTime(instant: number | null, ownerZone: string): RenderedTime {
 	if (instant === null) {
 		return {
 			value: Object.freeze({ kind: "unavailable", text: "No delivery deadline" }),
@@ -119,11 +124,23 @@ function accountLabel(accountId: string, labels?: Readonly<Record<string, string
 		: accountId;
 }
 
+function scheduleSortTime(instant: number | null): number {
+	if (
+		instant === null ||
+		!Number.isSafeInteger(instant) ||
+		instant < 0 ||
+		instant > MAX_SCHEDULE_UTC_MS
+	) {
+		return MAX_SCHEDULE_UTC_MS + 1;
+	}
+	return instant;
+}
+
 /** Project persisted proposal state. Account selection changes the display, never authorization. */
 export function buildScheduledViewModel(
 	items: readonly OutboxItem[],
 	ownerZone: string,
-	scheduling: SchedulingStatus,
+	scheduling: SchedulingStatus | null,
 	accountId?: string,
 	accountLabels?: Readonly<Record<string, string>>,
 ): ScheduledViewModel {
@@ -131,7 +148,7 @@ export function buildScheduledViewModel(
 	const visible = scheduled
 		.filter((item) => accountId === undefined || item.accountId === accountId)
 		.sort((left, right) => {
-			const timeOrder = (left.notBefore ?? 0) - (right.notBefore ?? 0);
+			const timeOrder = scheduleSortTime(left.notBefore) - scheduleSortTime(right.notBefore);
 			return timeOrder || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
 		});
 	const groups = new Map<string, ScheduledRow[]>();
@@ -160,16 +177,18 @@ export function buildScheduledViewModel(
 	const warnings = [
 		"Scheduled sends require the computer to be awake and the hub to be running.",
 		"Changing a scheduled time requires fresh owner approval.",
-		scheduling.mode === "sidecar"
-			? "Sidecar mode requires the app to remain open."
-			: "Service mode still requires the hub service to be running.",
+		scheduling === null
+			? "The hub's scheduling status isn't known, so these may not go out on time."
+			: scheduling.mode === "sidecar"
+				? "Sidecar mode requires the app to remain open."
+				: "Service mode still requires the hub service to be running.",
 	];
-	if (scheduling.scheduler === "unavailable") {
+	if (scheduling?.scheduler === "unavailable") {
 		warnings.push(
 			"Scheduling is unavailable; scheduled messages cannot be sent until the scheduler is running.",
 		);
 	}
-	if (scheduling.syncPaused) warnings.push("Sync is paused. This does not pause scheduled sends.");
+	if (scheduling?.syncPaused) warnings.push("Sync is paused. This does not pause scheduled sends.");
 	if (utcFallback) {
 		warnings.push("Local time display is unavailable; valid times are shown in UTC.");
 	}

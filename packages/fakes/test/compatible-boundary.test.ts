@@ -2,6 +2,7 @@ import { getEventListeners } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
 import type { TimerOptions } from "node:timers";
 import timerPromises, { setImmediate } from "node:timers/promises";
+import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { createScript, streamed } from "../src/compatible/script.ts";
 import {
@@ -203,6 +204,20 @@ describe("compatible wire formats", () => {
 		expect((await fake.fetch(MODELS, { method: "HEAD" })).status).toBe(405);
 	});
 
+	it.each([204, 205, 304] as const)("serves bodyless scripted status %i", async (status) => {
+		const empty = { kind: "empty", status, headers: { "x-dytest": "empty" } } as const;
+		const fake = createCompatibleFake({ listing: empty, steps: [empty, reply({ order: 2 })] });
+		for (const response of [await fake.fetch(MODELS), await fake.fetch(CHAT, post())]) {
+			expect(response.status).toBe(status);
+			expect(response.body).toBeNull();
+			expect(response.headers.get("content-type")).toBeNull();
+			expect(response.headers.get("x-dytest")).toBe("empty");
+			expect(await response.text()).toBe("");
+		}
+		expect(fake.pending()).toBe(1);
+		expect(await json(fake.fetch(CHAT, post()))).toEqual({ order: 2 });
+	});
+
 	it.each([
 		[
 			"an invalid listing step",
@@ -349,6 +364,18 @@ describe("compatible wire formats", () => {
 		for (const [path, body] of profiles)
 			expect(await (await fake.fetch(path, post())).text()).toBe(JSON.stringify(body));
 		expect(fake.pending()).toBe(0);
+	});
+
+	it("snapshots raw bytes created in another realm", async () => {
+		const bytes = runInNewContext("new Uint8Array([0x7b, 0xff, 0x7d])") as Uint8Array;
+		expect(bytes).not.toBeInstanceOf(Uint8Array);
+		const fake = createCompatibleFake({ steps: [{ kind: "raw", body: bytes }] });
+		bytes.fill(0x21);
+
+		const response = await fake.fetch(CHAT, post());
+		expect(new Uint8Array(await response.arrayBuffer())).toEqual(
+			new Uint8Array([0x7b, 0xff, 0x7d]),
+		);
 	});
 
 	it("sends malformed bytes and wrong media types exactly as scripted", async () => {
@@ -640,6 +667,11 @@ describe("script admission", () => {
 		["status 204", { kind: "json", body: {}, status: 204 }, "allows a body"],
 		["status 205", { kind: "json", body: {}, status: 205 }, "allows a body"],
 		["status 304", { kind: "json", body: {}, status: 304 }, "allows a body"],
+		[
+			"empty status 200",
+			{ kind: "empty", status: 200 } as unknown as CompatibleStep,
+			"needs status 204, 205 or 304",
+		],
 		["status 199", { kind: "json", body: {}, status: 199 }, "allows a body"],
 		["status 600", { kind: "json", body: {}, status: 600 }, "allows a body"],
 		["status 200.5", { kind: "json", body: {}, status: 200.5 }, "allows a body"],
@@ -1281,7 +1313,9 @@ describe("slow and cancellable responses", () => {
 		if (!waiting || !late) throw new Error("DYTEST expected two steps");
 		const controller = new AbortController();
 		const reason = new Error("DYTEST body aborted");
-		const reader = streamed(waiting, controller.signal).getReader();
+		const body = streamed(waiting, controller.signal);
+		if (body === null) throw new Error("DYTEST expected a body");
+		const reader = body.getReader();
 		try {
 			expect(await reader.read()).toEqual({ done: false, value: encoder.encode("a") });
 			let outcome: unknown = "pending";
@@ -1297,7 +1331,7 @@ describe("slow and cancellable responses", () => {
 			controller.abort(reason);
 			await settle(() => outcome !== "pending");
 			expect(outcome).toBe(reason);
-			await expect(streamed(late, controller.signal).getReader().read()).rejects.toBe(reason);
+			await expect(streamed(late, controller.signal)?.getReader().read()).rejects.toBe(reason);
 		} finally {
 			await reader.cancel().catch(() => {});
 		}
@@ -1737,6 +1771,33 @@ describe("loopback listener", () => {
 			await open.closeAll();
 		}
 	});
+
+	it.each([204, 205, 304] as const)(
+		"sends an empty %i step as the in-memory fetch does",
+		async (status) => {
+			const open = listeners();
+			const step: CompatibleStep = { kind: "empty", status, headers: { "x-dytest": "empty" } };
+			const fake = createCompatibleFake({ steps: [step, step] });
+			const seen = async (answer: Promise<Response>) => {
+				const response = await answer;
+				return [
+					response.status,
+					response.body,
+					response.headers.get("content-type"),
+					response.headers.get("x-dytest"),
+				];
+			};
+			try {
+				const { origin } = open.keep(await fake.listen());
+				const expected = [status, null, null, "empty"];
+				expect(await seen(fake.fetch(CHAT, post()))).toEqual(expected);
+				expect(await seen(fetch(`${origin}${CHAT}`, post()))).toEqual(expected);
+				expect(fake.pending()).toBe(0);
+			} finally {
+				await open.closeAll();
+			}
+		},
+	);
 
 	it("refuses at enqueue a header value the listener can't send, so neither mode serves it", async () => {
 		const open = listeners();

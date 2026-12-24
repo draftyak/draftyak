@@ -40,18 +40,26 @@ export function ownerOnly(
 	return stat.uid === euid && (run ? mode === 0o700 : (mode & 0o022) === 0);
 }
 
+const homeName = (home: string): string => {
+	const name = path.basename(home);
+	return process.platform === "win32" || process.platform === "darwin" ? name.toLowerCase() : name;
+};
+
 // An account named like a sync client (Box) can't rename its home folder, so that one name is not
-// classified when the data folder is inside it; the folders above and below it still are.
+// classified when the data folder is inside it; the folders above and below it still are. A home
+// that resolves to another name is a link, perhaps into a client's folder, so it is not exempt.
 function synced(canonical: string): boolean {
 	if (!isKnownSyncedPath(canonical)) return false;
-	let home: string;
+	let spelled: string, home: string;
 	try {
-		home = realpathSync.native(os.userInfo().homedir);
+		spelled = os.userInfo().homedir;
+		home = realpathSync.native(spelled);
 	} catch {
 		return true;
 	}
 	const below = path.relative(home, canonical);
 	if (
+		homeName(spelled) !== homeName(home) ||
 		home === path.dirname(home) ||
 		below === "" ||
 		below === ".." ||

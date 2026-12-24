@@ -1,10 +1,6 @@
--- SOURCE PROPOSAL ONLY. No migration number or production adoption is assigned.
--- Known preimage: original 0002 cfe6232fdd4d393ca46e6792acba371dc53ecf91.
--- Actual post-0004 namespace/columns/triggers/purge joins must be bound by its owner.
--- Keep original 0002, 0003_sync and 0004_sync_anchors unchanged; Raw 0002 is separate.
--- This proposal handles the known body projection, not full ParsedMail/digest validation.
--- Target SQLite/SQLCipher, trusted_schema=OFF, migration runner and full cascades
--- still require qualification. No engine/runtime/performance acceptance is asserted.
+-- Adds full-text search over the cleaned body of parsed messages. It rebuilds the table of 0002
+-- with a row number, a search scope and the body text, and copies the existing rows unchanged.
+-- A row whose stored JSON or body text isn't valid stops the migration; none is skipped.
 
 CREATE TEMP TABLE dyparsed_search_reject(reason TEXT NOT NULL) STRICT;
 CREATE TEMP TRIGGER dyparsed_search_reject_insert

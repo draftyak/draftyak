@@ -3,6 +3,7 @@ import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import {
 	type KeyboardEvent,
 	type ReactElement,
+	useCallback,
 	useId,
 	useLayoutEffect,
 	useRef,
@@ -39,6 +40,24 @@ function readRows(data: ConversationListData): readonly Conversation[] | undefin
 	}
 }
 
+/** How many places the rows on screen moved. A row that moved on its own doesn't count. */
+function shiftOnScreen(
+	before: readonly Conversation[],
+	rows: readonly Conversation[],
+	scrollTop: number,
+	height: number,
+): number {
+	const last = Math.floor((scrollTop + height - 1) / ROW_HEIGHT);
+	for (let index = Math.floor(scrollTop / ROW_HEIGHT); index <= last; index++) {
+		const row = before[index];
+		const next = rows.findIndex(
+			({ id, lastMessageAt }) => id === row?.id && lastMessageAt === row.lastMessageAt,
+		);
+		if (next >= 0) return next - index;
+	}
+	return 0;
+}
+
 function Spacer({ rows }: { readonly rows: number }): ReactElement {
 	return (
 		<li role="presentation" aria-hidden="true" className="inbox-panel__gap">
@@ -53,13 +72,32 @@ export function ConversationList({
 	intents,
 }: ConversationListProps): ReactElement {
 	const headingId = useId();
+	const filterId = useId();
+	const filterHelpId = `${filterId}-help`;
 	const section = useRef<HTMLElement | null>(null);
+	const filterControl = useRef<HTMLInputElement | null>(null);
+	const filterControls = useRef<HTMLDivElement | null>(null);
 	const viewport = useRef<HTMLDivElement | null>(null);
 	const controls = useRef(new Map<string, HTMLButtonElement>());
 	const focusInside = useRef(false);
 	const [focusedId, setFocusedId] = useState<string | null>(null);
 	const [focusTarget, setFocusTarget] = useState<string | null>(null);
-	const rows = readRows(data);
+	const [query, setQuery] = useState("");
+	const registerFilterControls = useCallback((element: HTMLDivElement | null): void => {
+		const previous = filterControls.current;
+		if (element === null && previous?.contains(previous.ownerDocument.activeElement)) {
+			section.current?.focus({ preventScroll: true });
+		}
+		filterControls.current = element;
+	}, []);
+	const loadedRows = readRows(data);
+	const normalizedQuery = query.trim().toLowerCase();
+	const rows = normalizedQuery
+		? loadedRows?.filter((conversation) => {
+				const title = conversation.channel === "email" ? conversation.subject : conversation.name;
+				return title?.text.toLowerCase().includes(normalizedQuery) ?? false;
+			})
+		: loadedRows;
 	const virtualizer = useVirtualizer<HTMLDivElement, HTMLLIElement>({
 		count: rows?.length ?? 0,
 		getScrollElement: () => viewport.current,
@@ -78,6 +116,22 @@ export function ConversationList({
 		},
 	});
 	const virtualItems = virtualizer.getVirtualItems();
+	const lastRows = useRef(rows);
+	/** Kept from before an update, because a shorter list limits scrollTop before any effect runs. */
+	const lastScrollTop = useRef(0);
+
+	// The rows on screen stay where they are when others come, move or go above them.
+	useLayoutEffect(() => {
+		const before = lastRows.current;
+		const scrollTop = lastScrollTop.current;
+		const element = viewport.current;
+		if (element !== null && scrollTop > 0 && before !== undefined && rows !== undefined) {
+			const shift = shiftOnScreen(before, rows, scrollTop, element.clientHeight);
+			if (shift !== 0) element.scrollTop = scrollTop + shift * ROW_HEIGHT;
+		}
+		lastRows.current = rows;
+		lastScrollTop.current = element?.scrollTop ?? 0;
+	}, [rows]);
 
 	useLayoutEffect(() => {
 		if (focusTarget !== null) {
@@ -95,8 +149,13 @@ export function ConversationList({
 		}
 	}, [focusTarget, focusedId, rows]);
 
+	function scrollToRow(index: number): void {
+		virtualizer.scrollToIndex(index, { align: "auto", behavior: "auto" });
+		lastScrollTop.current = viewport.current?.scrollTop ?? 0;
+	}
+
 	const moveFocus = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
-		if (event.altKey || event.ctrlKey || event.metaKey || !rows?.length) return;
+		if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !rows?.length) return;
 		let next: number;
 		switch (event.key) {
 			case "ArrowDown":
@@ -118,8 +177,16 @@ export function ConversationList({
 		if (target === undefined) return;
 		event.preventDefault();
 		setFocusTarget(target.id);
-		virtualizer.scrollToIndex(next, { align: "auto", behavior: "auto" });
+		scrollToRow(next);
 	};
+
+	function updateQuery(value: string): void {
+		setQuery(value);
+		setFocusedId(null);
+		setFocusTarget(null);
+		if (rows?.length) scrollToRow(0);
+		filterControl.current?.focus({ preventScroll: true });
+	}
 
 	let previous = -1;
 	const visible = virtualItems.flatMap((item) => {
@@ -164,7 +231,11 @@ export function ConversationList({
 					{conversation.channel === "chat" && conversation.shared && <span>Shared channel</span>}
 					{conversation.channel === "chat" && !conversation.member && <span>Not a member</span>}
 					{title.truncated && <span>Title truncated</span>}
-					<time dateTime={time.dateTime ?? undefined}>{time.text}</time>
+					{time.dateTime === null ? (
+						<span>{time.text}</span>
+					) : (
+						<time dateTime={time.dateTime}>{time.text}</time>
+					)}
 				</button>
 			</li>,
 		];
@@ -197,15 +268,71 @@ export function ConversationList({
 						Retry conversations
 					</button>
 				</div>
-			) : rows.length === 0 ? (
-				<p>No conversations</p>
 			) : (
-				<div className="inbox-panel__viewport" ref={viewport}>
-					<ul className="inbox-panel__items" aria-label="Conversations">
-						{visible}
-						{trailing > 0 && <Spacer rows={trailing} />}
-					</ul>
-				</div>
+				<>
+					<div ref={registerFilterControls}>
+						<label htmlFor={filterId}>Filter loaded conversations</label>
+						<p id={filterHelpId}>Filter by subject or conversation name</p>
+						<input
+							id={filterId}
+							ref={filterControl}
+							type="search"
+							value={query}
+							aria-describedby={filterHelpId}
+							onFocus={() => {
+								setFocusedId(null);
+								setFocusTarget(null);
+							}}
+							onChange={(event) => updateQuery(event.currentTarget.value)}
+							onKeyDown={(event) => {
+								if (
+									event.defaultPrevented ||
+									event.key !== "Escape" ||
+									event.altKey ||
+									event.ctrlKey ||
+									event.metaKey ||
+									event.shiftKey ||
+									event.nativeEvent.isComposing ||
+									query === ""
+								)
+									return;
+								event.preventDefault();
+								event.stopPropagation();
+								updateQuery("");
+							}}
+						/>
+						{query !== "" && (
+							<button
+								type="button"
+								onFocus={() => {
+									setFocusedId(null);
+									setFocusTarget(null);
+								}}
+								onClick={() => updateQuery("")}
+							>
+								Clear filter
+							</button>
+						)}
+					</div>
+					{loadedRows?.length === 0 ? (
+						<p>No conversations</p>
+					) : rows.length === 0 ? (
+						<p role="status">No loaded conversations match this filter.</p>
+					) : (
+						<div
+							className="inbox-panel__viewport"
+							ref={viewport}
+							onScroll={(event) => {
+								lastScrollTop.current = event.currentTarget.scrollTop;
+							}}
+						>
+							<ul className="inbox-panel__items" aria-label="Conversations">
+								{visible}
+								{trailing > 0 && <Spacer rows={trailing} />}
+							</ul>
+						</div>
+					)}
+				</>
 			)}
 		</section>
 	);

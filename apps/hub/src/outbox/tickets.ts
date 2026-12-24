@@ -10,7 +10,8 @@ import type { AuditChain } from "../audit/chain.ts";
 import { type CredentialBinding, CredentialVault } from "../credentials/vault.ts";
 import { type Clock, systemClock } from "../kernel/clock.ts";
 import type { MasterKey } from "../kernel/master-key.ts";
-import type { HubStore, SqlTransaction } from "../store/store.ts";
+import type { HubStore, SqlReader, SqlTransaction } from "../store/store.ts";
+import type { NativeGmailSendReceiptData } from "./gmail-receipt.ts";
 import {
 	attemptView,
 	copyBody,
@@ -68,6 +69,22 @@ interface Coordinator {
 }
 const coordinators = new WeakMap<HubStore, Coordinator>();
 const stateFromStorage = SendTicketStorage.prototype.find;
+const receiptApply = Reflect.apply;
+const receiptStorage = Object.freeze({
+	read: SendTicketStorage.prototype.read,
+	write: SendTicketStorage.prototype.write,
+	find: SendTicketStorage.prototype.find,
+	payload: SendTicketStorage.prototype.payload,
+	receipt: SendTicketStorage.prototype.gmailReceipt,
+	complete: SendTicketStorage.prototype.completeGmailSendInTransaction,
+});
+export interface NativeGmailSendCompletion {
+	readonly attempt: SendAttempt;
+	readonly receipt?: NativeGmailSendReceiptData;
+}
+export interface CompletedNativeGmailSend extends NativeGmailSendCompletion {
+	readonly receipt: NativeGmailSendReceiptData;
+}
 function presented(input: unknown): { id?: string; ticket?: unknown; request?: TicketedRequest } {
 	// Obtain only a plain own data id before inspecting hostile fields, so a found ticket is
 	// durably burned even when another field cannot be captured. No caller getter is invoked.
@@ -384,7 +401,12 @@ export class SendTicketLedger {
 	recordOutcome(dispatch: SendDispatch, outcome: "SENT" | "FAILED" | "UNKNOWN"): SendAttempt {
 		const lease = this.#coordinator.dispatches.get(dispatch);
 		this.#coordinator.dispatches.delete(dispatch);
-		if (!lease || !["SENT", "FAILED", "UNKNOWN"].includes(outcome)) throw unavailable();
+		if (
+			!lease ||
+			!["SENT", "FAILED", "UNKNOWN"].includes(outcome) ||
+			(outcome === "SENT" && lease.credential.binding.kind === "gmail-oauth")
+		)
+			throw unavailable();
 		try {
 			return this.#storage.write((tx) => {
 				const row = this.#storage.find(tx, "id", lease.id);
@@ -397,12 +419,63 @@ export class SendTicketLedger {
 			throw unavailable();
 		}
 	}
+	/** Internal native completion; the genuine IO lease selects the account and durable attempt. */
+	completeGmailSend(
+		dispatch: SendDispatch,
+		receipt: NativeGmailSendReceiptData,
+	): CompletedNativeGmailSend {
+		const lease = this.#coordinator.dispatches.get(dispatch);
+		this.#coordinator.dispatches.delete(dispatch);
+		if (
+			!lease ||
+			lease.credential.binding.kind !== "gmail-oauth" ||
+			!this.#coordinator.writes.has(dispatch)
+		)
+			throw unavailable();
+		try {
+			return receiptApply(receiptStorage.write, this.#storage, [
+				(tx: SqlTransaction) => {
+					const row = receiptApply(receiptStorage.find, this.#storage, [tx, "id", lease.id]);
+					if (row?.state !== "SENDING") throw unavailable();
+					const payload = receiptApply(receiptStorage.payload, this.#storage, [row]);
+					if (
+						payload.accountId !== lease.credential.binding.ownerId ||
+						payload.credentialKind !== "gmail-oauth" ||
+						payload.credentialReference !== lease.credential.reference ||
+						payload.credentialGeneration !== lease.credential.generation
+					)
+						throw unavailable();
+					const actual = receiptApply(receiptStorage.complete, this.#storage, [tx, row, receipt]);
+					const saved = receiptApply(receiptStorage.receipt, this.#storage, [tx, actual]);
+					if (!saved) throw unavailable();
+					return Object.freeze({ attempt: attemptView(actual), receipt: saved });
+				},
+			]);
+		} catch {
+			throw unavailable();
+		}
+	}
 	getAttempt(outboxId: string): SendAttempt | undefined {
 		try {
 			return this.#storage.read((tx) => {
 				const row = this.#storage.find(tx, "outbox_id", outboxId);
 				return row ? attemptView(row) : undefined;
 			});
+		} catch {
+			throw unavailable();
+		}
+	}
+	/** Stored outcome after the original completion is gone; a missing receipt never means unsent. */
+	getGmailSend(outboxId: string): NativeGmailSendCompletion | undefined {
+		try {
+			return receiptApply(receiptStorage.read, this.#storage, [
+				(tx: SqlReader) => {
+					const row = receiptApply(receiptStorage.find, this.#storage, [tx, "outbox_id", outboxId]);
+					if (!row) return undefined;
+					const receipt = receiptApply(receiptStorage.receipt, this.#storage, [tx, row]);
+					return Object.freeze({ attempt: attemptView(row), ...(receipt ? { receipt } : {}) });
+				},
+			]);
 		} catch {
 			throw unavailable();
 		}

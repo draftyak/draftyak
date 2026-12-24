@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { assertSpawnable, type Invocation } from "./spawn.ts";
@@ -19,6 +19,14 @@ function entry(file: string): Invocation {
 		: { command: file, args: [] };
 }
 
+function isFile(file: string): boolean {
+	try {
+		return statSync(file).isFile();
+	} catch {
+		return false;
+	}
+}
+
 // pnpm sets npm_execpath to its own entry script; without it (plain `node verify.ts`), the pnpm
 // package installed beside a pnpm found on PATH is used, or a native pnpm executable.
 export function resolvePnpm(env: NodeJS.ProcessEnv = process.env): Invocation {
@@ -31,10 +39,10 @@ export function resolvePnpm(env: NodeJS.ProcessEnv = process.env): Invocation {
 		if (dir === "") continue;
 		for (const script of ["pnpm.mjs", "pnpm.cjs"]) {
 			const beside = path.join(dir, "node_modules", "pnpm", "bin", script);
-			if (existsSync(beside)) return entry(beside);
+			if (isFile(beside)) return entry(beside);
 		}
 		const bin = path.join(dir, `pnpm${exe}`);
-		if (existsSync(bin)) return entry(realpathSync(bin));
+		if (isFile(bin)) return entry(realpathSync(bin));
 	}
 	throw new Error("pnpm not found: run through pnpm (pnpm verify) or put pnpm on PATH");
 }

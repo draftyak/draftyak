@@ -23,7 +23,7 @@ const OWNED_PINS: &[(&str, &str)] = &[
     ("keyring-core", "1.0.1"),
     ("windows-native-keyring-store", "1.1.0"),
     ("apple-native-keyring-store", "1.0.2"),
-    ("zbus-secret-service-keyring-store", "1.0.1"),
+    ("zbus-secret-service-keyring-store", "2.0.0"),
     ("jiff", "0.2.38"),
     ("jiff-tzdb", "0.1.9"),
     ("ring", "0.17.14"),
@@ -65,11 +65,7 @@ const DUPLICATES: &[(&str, &[&str])] = &[
     ("syn", &["2.0.119", "3.0.9"]),
     ("windows-sys", &["0.52.0", "0.61.2"]),
 ];
-const SKIPS: &[(&str, &str)] = &[
-    ("getrandom", "0.2.17"),
-    ("windows-sys", "0.52.0"),
-    ("syn", "2.0.119"),
-];
+const SKIPS: &[(&str, &str)] = &[("getrandom", "0.2.17"), ("windows-sys", "0.52.0")];
 const P256: &str =
     "p256 = { version = \"=0.14.0\", default-features = false, features = [\"ecdsa\", \"pkcs8\"] }";
 const BANNED: &[&str] = &[
@@ -355,16 +351,21 @@ fn policy_skips_are_only_exact_reasoned_inventory_entries_and_isc_is_scoped() {
         exact_skips(policy),
         "skip must name the exact version and explain its parents"
     );
-    let syn = "    { name = \"syn\", version = \"=2.0.119\"";
+    let last = "    { name = \"windows-sys\", version = \"=0.52.0\"";
     for invalid in [
-        policy.replacen(syn, &format!("    \"syn\",\n{syn}"), 1),
-        policy.replacen(syn, &format!("    \"zvariant@5.15.1\",\n{syn}"), 1),
-        policy.replacen(syn, "    { name = \"syn\", version = \"2.0.119\"", 1),
+        policy.replacen(last, &format!("    \"syn\",\n{last}"), 1),
+        policy.replacen(last, &format!("    \"zvariant@5.15.1\",\n{last}"), 1),
+        policy.replacen(
+            "]\ndeny = [\n",
+            "    { name = \"syn\", version = \"=2.0.119\", reason = \"DYTEST unlisted second syn\" },\n]\ndeny = [\n",
+            1,
+        ),
+        policy.replacen(last, "    { name = \"windows-sys\", version = \"0.52.0\"", 1),
     ] {
         assert_ne!(invalid, policy);
         assert!(
             !exact_skips(&invalid),
-            "a skip row that is not an exact reasoned version is refused"
+            "a skip row that is not a recorded, exact and reasoned version is refused"
         );
     }
     assert!(exact_denies(policy), "the deny list changed");

@@ -424,6 +424,40 @@ describe("refresh failures and limits", () => {
 			expect(time.waits.size).toBe(0);
 		},
 	);
+	it("does not call the adapter when the clock jumps past the time limit as the exchange starts", async () => {
+		const time = fakeClock();
+		let armed = false,
+			wallReads = 0;
+		// After arming, the due check and the refresh-start audit read the wall clock, then the time
+		// limit reads it as the exchange starts and once more before it waits: that read jumps.
+		const clock: TimerClock = {
+			wallMs: () => {
+				if (armed && ++wallReads === 4) time.state.wall += CREDENTIAL_REFRESH_TIMEOUT_MS;
+				return time.state.wall;
+			},
+			monotonicMs: time.clock.monotonicMs,
+			after: time.clock.after,
+		};
+		const f = await vaultFixture({ clock }),
+			owner = gmail(),
+			current = token(time.state.wall),
+			reference = f.create(owner, current),
+			adapter = counting(() => token(time.state.wall + 60 * MINUTE));
+		armed = true;
+		const failure = await f.vault
+			.withCredential(
+				reference,
+				owner,
+				{ requestClass: "read", refresh: adapter.refresh },
+				() => "unsafe",
+			)
+			.catch((error: unknown) => error);
+		armed = false;
+		expect(failure).toBeInstanceOf(CredentialError);
+		expect(adapter.calls).toBe(0);
+		expect(f.row(reference)).toMatchObject({ status: "refreshing", generation: 2 });
+		expect(keptValue(f, reference, owner)).toEqual(current);
+	});
 	it("fails every caller queued behind a failing refresh and runs the adapter once", async () => {
 		const f = await vaultFixture(),
 			owner = gmail(),

@@ -1,0 +1,245 @@
+import { createHash } from "node:crypto";
+import type { ParsedMail } from "@draftyak/content";
+import type { Account } from "@draftyak/protocol/entities/account";
+import type { BlobRef } from "@draftyak/protocol/normalized-change";
+import { NativeAccounts } from "../../src/accounts/records.ts";
+import { EventLog } from "../../src/events/log.ts";
+import { WorkDatabase } from "../../src/jobs/database.ts";
+import { type JobLease, JobQueue } from "../../src/jobs/queue.ts";
+import { newId } from "../../src/kernel/ids.ts";
+import { HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
+import { createJsonMemberDecoder, writeJsonMember } from "../../src/plugins/broker/blob/index.ts";
+import { HubStore } from "../../src/store/store.ts";
+import {
+	CONTENT_MIGRATIONS,
+	type MetadataAccountRef,
+	NativeMetadataStore,
+} from "../../src/sync/apply.ts";
+import { NativeParsedStore } from "../../src/sync/parsed.ts";
+import { NativeRawStore, RAW_CONTENT_MIGRATIONS } from "../../src/sync/raw-store.ts";
+import { owner } from "../authz/native-fixture.ts";
+import {
+	nativeBinding,
+	type SessionFixture,
+	sessionFixture,
+} from "../lifecycle/session-helpers.ts";
+import { type NativeApiFixture, openNativeApi } from "./native-api-fixture.ts";
+
+/** Marks what no answer may contain. */
+export const HTML = "<p>DYTEST-secret-html</p>";
+export const CURSOR = "DYTEST-secret-cursor";
+const RAW = new TextEncoder().encode("Subject: DYTEST-secret-raw\r\n\r\nDYTEST");
+const rawSha256 = createHash("sha256").update(RAW).digest("hex");
+
+export interface MailSeed {
+	readonly thread: string;
+	readonly at: number;
+	readonly labels?: readonly string[];
+	/** False leaves the message without a parsed copy. */
+	readonly mail?: Partial<ParsedMail> | false;
+}
+export interface Mailbox {
+	readonly id: string;
+	/** The plugin instance that delivers its mail. */
+	readonly plugin: string;
+	readonly rawRef: string;
+	/** Stores messages the way a sync does and returns their ids in the given order. */
+	seed(messages: readonly MailSeed[]): string[];
+	/** Hands the account and its stored mail to another user. */
+	give(userId: string): void;
+}
+export interface MailFixture extends NativeApiFixture {
+	mailbox(): Promise<Mailbox>;
+	chat(): string;
+}
+
+export function parsedMail(changes: Partial<ParsedMail> = {}): ParsedMail {
+	return {
+		rawSha256,
+		direction: "inbound",
+		auth: { dmarc: "none", reason: "unsupported-provider" },
+		from: [{ address: "sender@example.invalid", name: "DYTEST Sender" }],
+		to: [{ address: "owner@example.invalid" }],
+		cc: [],
+		bcc: [],
+		replyTo: [],
+		subject: "DYTEST subject",
+		body: {
+			text: "DYTEST body",
+			removals: { hidden: 0, invisible: 0, quoted: 0, truncated: 0, uris: 0 },
+			links: [],
+			suspectedInstructions: false,
+		},
+		...(changes.bodyRefusal === undefined && { untrustedHtml: HTML }),
+		attachments: [],
+		...changes,
+	};
+}
+
+/** The hub file as a first sync leaves it: the session's own schemas and the stored mail. */
+async function createMailSchemas(storage: SessionFixture): Promise<void> {
+	const migrations = {
+		...HUB_NAMESPACES,
+		content: CONTENT_MIGRATIONS,
+		rawcontent: RAW_CONTENT_MIGRATIONS,
+	};
+	const store = new HubStore({
+		filename: storage.database,
+		nativeBinding,
+		masterKey: storage.key(),
+		create: true,
+		migrations,
+	});
+	for (const namespace of Object.keys(migrations)) await store.migrate(namespace);
+	store.close();
+}
+
+export async function openMailApi(): Promise<MailFixture> {
+	const storage = sessionFixture("draftyak-mail-api-");
+	await createMailSchemas(storage);
+	const f = await openNativeApi(storage);
+	const { store, audit, devices } = f.session;
+	const clock = { wallMs: Date.now, monotonicMs: () => performance.now() };
+	const database = new WorkDatabase(store);
+	const events = new EventLog(database, Date.now);
+	const accounts = new NativeAccounts(database, events, audit, Date.now);
+	const jobs = new JobQueue(database, events, clock);
+	const metadata = new NativeMetadataStore(database, accounts, devices, jobs, events, clock);
+	const raw = new NativeRawStore(database, accounts, devices, clock);
+	const parsed = new NativeParsedStore(database, accounts, devices, jobs, metadata, raw);
+	let count = 0;
+
+	function create(channel: object): Account {
+		const account = {
+			id: newId(),
+			userId: owner(f.native),
+			alias: `mail-${count++}`,
+			mode: "full",
+			status: "active",
+			deletionDeadline: null,
+			historyLimitDays: 30,
+			disclosureVersion: 1,
+			createdAt: Date.now(),
+			pluginInstanceId: newId(),
+			...channel,
+		} as Account;
+		database.write((scope) => accounts.create(scope, account));
+		return account;
+	}
+
+	return {
+		...f,
+		chat() {
+			return create({ channel: "chat", teamId: "DYTEST-team", selfUserId: "DYTEST-user" }).id;
+		},
+		async mailbox(): Promise<Mailbox> {
+			const account = create({ channel: "email", address: `dytest-${count}@example.invalid` });
+			const ref: MetadataAccountRef = {
+				accountId: account.id,
+				generation: 1,
+				pluginInstanceId: account.pluginInstanceId,
+				ownerEpoch: store.read((sql) => devices.state(sql).epoch),
+				mode: account.mode,
+			};
+			const lease = (refId: string): JobLease =>
+				database.write((scope) => {
+					const id = newId();
+					jobs.enqueue(scope, {
+						id,
+						accountId: account.id,
+						ownerId: account.userId,
+						kind: "sync",
+						refId,
+					});
+					const claimed = jobs.claim(scope, account.id, id);
+					if (!claimed) throw new Error("Synthetic mail job was not claimed");
+					return claimed;
+				});
+			const decoder = createJsonMemberDecoder("raw");
+			const document = Buffer.from(JSON.stringify({ raw: Buffer.from(RAW).toString("base64url") }));
+			async function* entity(): AsyncGenerator<Uint8Array> {
+				decoder.countCompressed(document.length);
+				yield document;
+			}
+			const blob: BlobRef = await writeJsonMember(
+				decoder,
+				entity(),
+				database.write((scope) => raw.begin(scope, ref)),
+				new AbortController().signal,
+			);
+			const parse = (messageId: string, mail: ParsedMail): void => {
+				const handle = lease(messageId);
+				const source = database.write((scope) =>
+					parsed.capture(scope, handle, ref, messageId, blob),
+				);
+				for (let pass = 0; pass < 2; pass++)
+					database.write((scope) => parsed.readSource(scope, source, 0, 65_536));
+				database.write((scope) => parsed.commit(scope, source, mail));
+			};
+			return {
+				id: account.id,
+				plugin: account.pluginInstanceId,
+				rawRef: blob.ref,
+				give(userId) {
+					store.write((tx) => {
+						const rows = tx.all<Record<string, string | number>>(
+							"SELECT * FROM main.content_parsed_messages WHERE account_id=?",
+							[account.id],
+						);
+						tx.run(
+							"UPDATE main.accounts SET user_id=?,account_json=json_set(account_json,'$.userId',?) WHERE id=?",
+							[userId, userId, account.id],
+						);
+						for (const table of ["content_conversations", "content_messages"])
+							tx.run(`UPDATE main.${table} SET user_id=? WHERE account_id=?`, [userId, account.id]);
+						// The update of a message removes its parsed copy.
+						const hex = (value: string): string => Buffer.from(value).toString("hex");
+						for (const { seq: _, ...row } of rows) {
+							const scope_token = String(row.scope_token).replace(hex(account.userId), hex(userId));
+							const values = Object.values({ ...row, user_id: userId, scope_token });
+							tx.run(
+								`INSERT INTO main.content_parsed_messages(${Object.keys(row).join()}) VALUES(${values.map(() => "?").join()})`,
+								values,
+							);
+						}
+					});
+				},
+				seed(messages) {
+					const seeds = messages.map((seed) => ({
+						...seed,
+						providerId: `DYTEST-message-${count++}`,
+					}));
+					const current = database.write((scope) => metadata.checkpoint(scope, ref));
+					const page = lease(newId());
+					database.write((scope) =>
+						metadata.applyPage(scope, page, {
+							...ref,
+							expectedCursor: current.cursor,
+							expectedRevision: current.revision,
+							cursor: `${CURSOR}-${current.revision + 1}`,
+							changes: seeds.map(({ providerId, thread, at, labels }) => ({
+								kind: "email.message",
+								providerId,
+								threadId: thread,
+								internalDate: at,
+								labelIds: [...(labels ?? ["INBOX"])],
+								sizeBytes: 123,
+							})),
+						}),
+					);
+					return seeds.map(({ providerId, mail }) => {
+						const row = store.read((sql) =>
+							sql.get<{ id: string }>(
+								"SELECT id FROM main.content_messages WHERE account_id=? AND provider_id=?",
+								[account.id, providerId],
+							),
+						);
+						if (!row) throw new Error("Synthetic mail was not stored");
+						if (mail !== false) parse(row.id, parsedMail(mail));
+						return row.id;
+					});
+				},
+			};
+		},
+	};
+}

@@ -24,6 +24,11 @@ import {
 	startExtensions,
 } from "../extensions/registry.ts";
 import { dataMember, inertRecord, isPlainFunction } from "../extensions/values.ts";
+import {
+	createNativeDeviceAuthorityHandle,
+	type NativeDeviceAuthority,
+	type NativeDeviceAuthorityHandle,
+} from "../identity/device-confirmation/session-authority.ts";
 import { DeviceRegistry } from "../identity/devices.ts";
 import { HubIdentity } from "../identity/hub-key.ts";
 import {
@@ -35,13 +40,14 @@ import {
 	createNativePairingWindowsHandle,
 	type NativePairingWindows,
 	type NativePairingWindowsHandle,
+	nativePairingSas,
 } from "../identity/pairing-windows.ts";
 import { PinService } from "../identity/pin.ts";
 import { WorkDatabase } from "../jobs/database.ts";
 import { systemClock, type TimerClock } from "../kernel/clock.ts";
 import { admitDataFolder, type DataFolder } from "../kernel/data-directory.ts";
 import { MasterKey } from "../kernel/master-key.ts";
-import { HUB_NAMESPACES, migrateHubSchemas } from "../kernel/namespaces.ts";
+import { migrateHubStore, openHubStore } from "../kernel/namespaces.ts";
 import { PluginActivationLifetime } from "../kernel/plugin-runtime-lifetime.ts";
 import type { BundledPluginPin } from "../plugins/installer/index.ts";
 import { rootDirectory } from "../plugins/installer/tree.ts";
@@ -63,7 +69,6 @@ import {
 	type NativeBackupRecoveryHandle,
 } from "../recovery/backup-recovery.ts";
 import { HubStore } from "../store/store.ts";
-import { RAW_CONTENT_MIGRATIONS } from "../sync/raw-store.ts";
 import { drainNativePlugins, type NativePluginSessionParts } from "./native-session-context.ts";
 import { StartupRefusal } from "./preflight.ts";
 
@@ -100,6 +105,7 @@ export interface HubSessionOptions {
 	/** Owned by the session from this call on: a failed open erases it, and so does close(). */
 	readonly masterKey: MasterKey;
 	readonly clock?: TimerClock;
+	/** Gets the extensions' entries, and the hub's own under the module name `hub`. */
 	readonly log?: (entry: ExtensionLogEntry) => void;
 	/** Immutable native startup pins; no request or archive supplies this catalog. */
 	readonly bundles?: readonly BundledPluginPin[];
@@ -151,15 +157,20 @@ interface Parts {
 }
 
 const DATABASE = "draftyak.db";
+const SNAPSHOTS = "snapshots";
 const NEVER_INITIALIZED =
 	"Database was never initialized; remove this unused empty database before creating it again";
 const AUDIT_INCOMPLETE =
 	"Audit storage is missing or incomplete. Restore a valid backup; remove and recreate the database only if it was never used.";
 // Without the database, any of these means a lost database rather than a first run.
 const HUB_STATE =
-	/^(?:draftyak\.db-(?:wal|shm|journal)|mk\.recovery|plugins|\.backup-image-.+|ext-.+\.db(?:-wal|-shm|-journal)?)$/;
+	/^(?:draftyak\.db-(?:wal|shm|journal)|snapshots|mk\.recovery|plugins|\.backup-image-.+|ext-.+\.db(?:-wal|-shm|-journal)?)$/;
 const AUDIT_TABLE =
 	"SELECT 1 AS found FROM main.sqlite_schema WHERE type='table' AND name='audit_meta'";
+const IDENTITY_TABLE =
+	"SELECT 1 AS found FROM main.sqlite_schema WHERE type='table' AND name='hub_meta'";
+const IDENTITY =
+	"SELECT 1 AS found FROM main.hub_meta WHERE identity_wrapped IS NOT NULL OR statement_wrapped IS NOT NULL OR identity_cert IS NOT NULL";
 const deriveKey = MasterKey.prototype.derive;
 const destroyKey = MasterKey.prototype.destroy;
 const closeStore = HubStore.prototype.close;
@@ -191,6 +202,8 @@ interface NativeOwner {
 	pluginsPromise?: Promise<PluginRegistry>;
 	accountApprovals?: NativeAccountApprovalsHandle;
 	accountApprovalsClosed: boolean;
+	deviceAuthority?: NativeDeviceAuthorityHandle;
+	deviceAuthorityClosed: boolean;
 	draftReads?: NativeDraftReadContext;
 	draftReadFacade?: NativeDraftReads;
 	draftReadsClosed: boolean;
@@ -324,6 +337,30 @@ export async function nativePairingWindows(
 	} catch {
 		throw new HubSessionError("SESSION_UNAVAILABLE");
 	}
+}
+
+/** Deep consuming seam; decisions about devices stay outside the public Session shape. */
+export function nativeDeviceAuthority(session: unknown): NativeDeviceAuthority {
+	const owner = sessionOwner(session, "open");
+	owner.deviceAuthority ??= createNativeDeviceAuthorityHandle({
+		admitted: () => {
+			sessionOwner(session, "open");
+			return session as HubSession;
+		},
+		masterKey: owner.config.masterKey,
+		clock: owner.config.clock,
+		approvals: () => {
+			(session as HubSession).accountApprovals();
+			if (!owner.accountApprovals) throw new HubSessionError("SESSION_UNAVAILABLE");
+			return owner.accountApprovals;
+		},
+		codeOf: nativePairingSas(session as HubSession),
+		capsule: () => nativeBackupRecovery(session).readCapsule(),
+	});
+	const facade = owner.deviceAuthority.get();
+	if (sessionOwner(session, "open") !== owner || owner.deviceAuthorityClosed)
+		throw new HubSessionError("SESSION_UNAVAILABLE");
+	return facade;
 }
 
 /** Private association proof only; the cache comparison precedes key or Store work. */
@@ -504,6 +541,30 @@ function existingDatabase(folder: string, filename: string): boolean {
 const notADatabase = (error: unknown): boolean =>
 	error instanceof Error && (error as NodeJS.ErrnoException).code === "SQLITE_NOTADB";
 
+/** A first run stores its identity right after its last migration, before anything else. */
+const hasIdentity = (store: HubStore): boolean =>
+	store.read((db) => db.get(IDENTITY_TABLE) && db.get(IDENTITY)) !== undefined;
+
+/** Removes old pre-upgrade copies. A failure is only logged, without content: the hub still opens. */
+function expireSnapshots(store: HubStore, log: Settings["log"]): void {
+	try {
+		store.expireSnapshots();
+	} catch {
+		try {
+			log?.(
+				Object.freeze({
+					module: "hub",
+					level: "warn",
+					action: "snapshots.expiry_failed",
+					refs: Object.freeze({}),
+				}),
+			);
+		} catch {
+			/* A failing sink never stops the hub either. */
+		}
+	}
+}
+
 /** The handoff order before the store closes: extensions, devices, PIN service, identity, audit key. */
 function stop(parts: Partial<Parts>): boolean {
 	let clean = true;
@@ -535,6 +596,7 @@ function session(
 		stopped: false,
 		drained: false,
 		accountApprovalsClosed: false,
+		deviceAuthorityClosed: false,
 		draftReadsClosed: false,
 		pairingWindowsClosed: false,
 		recoveryClosed: false,
@@ -560,6 +622,7 @@ function session(
 			}
 		}
 		const approvals = owner.accountApprovals;
+		const deviceAuthority = owner.deviceAuthority;
 		const drafts = owner.draftReads;
 		const recovery = owner.recovery;
 		const pairingWindows = owner.pairingWindows;
@@ -582,6 +645,13 @@ function session(
 		if (images && !owner.imagesClosed) {
 			try {
 				images.beginClose();
+			} catch {
+				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
+			}
+		}
+		if (deviceAuthority && !owner.deviceAuthorityClosed) {
+			try {
+				deviceAuthority.beginClose();
 			} catch {
 				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
 			}
@@ -634,6 +704,17 @@ function session(
 				draining.push(
 					approvals.close().then(() => {
 						owner.accountApprovalsClosed = true;
+					}),
+				);
+			} catch {
+				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
+			}
+		}
+		if (deviceAuthority && !owner.deviceAuthorityClosed) {
+			try {
+				draining.push(
+					deviceAuthority.close().then(() => {
+						owner.deviceAuthorityClosed = true;
 					}),
 				);
 			} catch {
@@ -763,6 +844,7 @@ function session(
 				result,
 				masterKey,
 				config.clock,
+				nativePairingSas(result),
 			);
 			const approvals = owner.accountApprovals.get();
 			sessionOwner(result, "open");
@@ -818,9 +900,11 @@ function session(
 
 /**
  * Opens the hub in its data folder and owns the master key from the call on. A missing database is
- * created only in a folder without other hub state, and an existing one is never created again. An
- * interrupted first run or a wrong key refuses before any migration, deletes nothing and creates
- * no identity.
+ * created only in a folder without other hub state, and an existing one is never created again. A
+ * missing or unreadable schema file refuses before a database is created or opened. An interrupted
+ * first run or a wrong key refuses before any migration, deletes nothing and creates no identity.
+ * Reopening a hub first removes copies older than seven days from `snapshots/`. An upgrade then
+ * copies the existing database there once, before its first change; a failed copy refuses.
  */
 export async function openHubSession(options: HubSessionOptions): Promise<HubSession> {
 	const offered = offeredKey(options);
@@ -872,21 +956,25 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		const filename = path.join(folder, DATABASE);
 		const existing = existingDatabase(folder, filename);
 		try {
-			store = new HubStore({
-				filename,
-				nativeBinding,
-				masterKey,
-				create: !existing,
-				migrations: { ...HUB_NAMESPACES, rawcontent: RAW_CONTENT_MIGRATIONS },
-			});
+			store = openHubStore({ filename, nativeBinding, masterKey, create: !existing });
 		} catch (error) {
 			throw new HubSessionError(notADatabase(error) ? "UNLOCK_REFUSED" : "STORE_UNAVAILABLE");
 		}
 		// Checked before migrating: the refused migration would still write its bookkeeping tables.
 		if (existing && !store.read((db) => db.get(AUDIT_TABLE)))
 			throw new HubSessionError("FIRST_RUN_INTERRUPTED", AUDIT_INCOMPLETE);
-		await migrateHubSchemas(store);
+		const snapshots = { directory: path.join(folder, SNAPSHOTS), create: true, clock };
+		// An interrupted first run has no identity yet, and nothing worth a copy.
+		const established = existing && hasIdentity(store);
+		if (established) {
+			store.enableSnapshots(snapshots);
+			// Before migrating: an upgrade may need their room, and a refused one must not keep them.
+			expireSnapshots(store, log);
+		}
+		await store.upgrade(migrateHubStore);
 		assertFolder(admission, folder, folderStat);
+		// Every session can then remove its copies, and keeps one before any later migration.
+		if (!established) store.enableSnapshots(snapshots);
 		const auditKey = deriveKey.call(masterKey, "audit");
 		try {
 			audit = new AuditChain(auditKey);

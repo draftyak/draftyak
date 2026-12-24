@@ -220,6 +220,17 @@ describe("Google OAuth control snapshots", () => {
 		expect((await exchange(fake, await code(fake))).status).toBe(200);
 		expect(reads).toBe(1);
 	});
+	it("snapshots the configured refresh lifetime before validating and issuing tokens", async () => {
+		let reads = 0;
+		const fake = createGoogleOAuthFake({
+			get refreshTtlSeconds() {
+				return ++reads === 1 ? 30 : Number.NaN;
+			},
+		});
+		const tokens = await json<Tokens>(exchange(fake, await code(fake)));
+		expect(tokens.refresh_token_expires_in).toBe(30);
+		expect(reads).toBe(1);
+	});
 	it("snapshots consent kind once while preserving valid getters", async () => {
 		const fake = createGoogleOAuthFake();
 		let reads = 0;
