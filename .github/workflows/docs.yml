@@ -1,0 +1,47 @@
+name: docs
+
+# Builds and checks the site. It has no permission, secret or step to publish it.
+on:
+  pull_request:
+    # A change to Markdown alone skips the other builds, and it can break a link.
+    paths:
+      - '**/*.md'
+      - '.github/workflows/docs.yml'
+      - 'apps/docs/**'
+      - 'pnpm-lock.yaml'
+      - 'tools/launch-checks/**'
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DO_NOT_TRACK: '1'
+  TURBO_TELEMETRY_DISABLED: '1'
+
+jobs:
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @draftyak/docs --fail-if-no-match run typecheck
+      - run: pnpm --filter @draftyak/docs --fail-if-no-match run test
+      # Directly, not through Turbo, so that no cached result can stand in for the build.
+      - run: pnpm --filter @draftyak/docs --fail-if-no-match run build
+      - run: pnpm --filter @draftyak/launch-checks --fail-if-no-match run docs
