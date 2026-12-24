@@ -82,10 +82,14 @@ export const refusal = (
 
 /** The body tool's answer for a message Gmail still has, saved through the call's own writer. */
 export const body =
-	(overrides: Partial<EmailMessageChange> = {}, raw = "DYTEST raw", units = 80) =>
+	(
+		overrides: Partial<EmailMessageChange> = {},
+		raw: Uint8Array = Buffer.from("DYTEST raw"),
+		units = 80,
+	) =>
 	async (call: GmailBodyCall): Promise<GmailChannelReply> => {
 		const writer = call.openRaw();
-		await writer.write(Buffer.from(raw), call.signal);
+		await writer.write(raw, call.signal);
 		const { providerId } = call.message;
 		const saved = await writer.commit(call.signal);
 		const message = { ...emailMessage(providerId), internalDate: NOW, ...overrides, raw: saved };

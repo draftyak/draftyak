@@ -1,0 +1,401 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { GmailBodies, GmailBodyEviction } from "../../src/channels/gmail/body.ts";
+import { GmailSync } from "../../src/channels/gmail/sync.ts";
+import type { GmailBodyCall, GmailChannelReply } from "../../src/channels/gmail/sync-binding.ts";
+import { NativeMailIngestor } from "../../src/content/ingest.ts";
+import { newId } from "../../src/kernel/ids.ts";
+import { COMMITTED_BODY_EVICTION_JOURNAL_SQL } from "../../src/sync/committed-body-eviction.ts";
+import { NativeParsedStore } from "../../src/sync/parsed.ts";
+import { NativeRawStore, RAW_CONTENT_MIGRATIONS } from "../../src/sync/raw-store.ts";
+import { settle } from "../kernel/fake-clock.ts";
+import type { NativeApplyFixture } from "../sync/apply-fixture.ts";
+import { rawMail } from "./plugin-port.ts";
+import { body, DAY_MS, held, mail, mailbox, page, refusal, reply } from "./sync-fixture.ts";
+
+const opened: NativeApplyFixture[] = [];
+afterEach(async () => {
+	for (const f of opened.splice(0)) await f.cleanup();
+});
+
+async function setup(options: { keepDays?: number; changes?: ReturnType<typeof mail>[] } = {}) {
+	const box = await mailbox(opened, { rawMigrations: RAW_CONTENT_MIGRATIONS });
+	const stop = new AbortController();
+	const woken: string[] = [];
+	let bodies: GmailBodies;
+	let eviction: GmailBodyEviction;
+	const build = () => {
+		const { clock, f, services } = box;
+		const raw = new NativeRawStore(f.database, f.accounts, f.devices, clock);
+		const parsed = new NativeParsedStore(f.database, f.accounts, f.devices, f.jobs, f.model, raw);
+		bodies = new GmailBodies({
+			services,
+			raw,
+			parsed,
+			ingestor: new NativeMailIngestor(f.database, parsed),
+			wake: (accountId) => woken.push(accountId),
+			...(options.keepDays === undefined ? {} : { keepDays: options.keepDays }),
+		});
+		eviction = new GmailBodyEviction(services, bodies);
+	};
+	build();
+	const sync = () => new GmailSync(box.services).step(box.ref(), stop.signal);
+	box.answers.push(reply(page("gh1.p.100", options.changes ?? [mail(1), mail(2), mail(3)])));
+	await sync();
+	const id = (provider: number) => {
+		const found = box.messages().find(({ providerId }) => providerId === `DYTEST-m${provider}`);
+		if (!found) throw new Error("DYTEST message is missing");
+		return found.id;
+	};
+	const step = (ref = box.ref()) => bodies.step(ref, stop.signal);
+	/** Opens a message and lets the worker serve it. */
+	const open = async (messageId: string) => {
+		const result = bodies.open(box.ref(), messageId);
+		await step();
+		return result;
+	};
+	const sweep = async () => {
+		for (let steps = 0; steps < 50; steps++)
+			if (!(await eviction.step(box.ref())).worked) return steps;
+		throw new Error("The eviction did not end");
+	};
+	const count = (table: string) =>
+		box.rows<{ n: number }>(`SELECT count(*) AS n FROM ${table}`)[0]?.n;
+	return {
+		box,
+		stop,
+		woken,
+		sync,
+		id,
+		step,
+		open,
+		sweep,
+		count,
+		get bodies() {
+			return bodies;
+		},
+		async restart() {
+			await box.restart();
+			build();
+		},
+	};
+}
+
+const answer = (provider: number, text = `DYTEST text ${provider}`) =>
+	body(mail(provider), rawMail(`m${provider}`, text));
+
+describe("opening a message", () => {
+	it("fetches its body once and then serves it without asking Gmail", async () => {
+		const t = await setup();
+		t.box.bodyAnswers.push(answer(1));
+		const first = await t.open(t.id(1));
+		if (first.kind !== "ready") throw new Error("DYTEST body is missing");
+		expect(first.body.providerId).toBe("DYTEST-m1");
+		expect(first.body.mail.subject).toBe("m1");
+		expect(JSON.stringify(first.body.mail)).toContain("DYTEST text 1");
+		expect(t.woken).toEqual([t.box.f.account.id]);
+		expect(await t.bodies.open(t.box.ref(), t.id(1))).toEqual(first);
+		expect(t.box.bodyCalls).toHaveLength(1);
+		expect(t.box.bodyCalls[0]?.message).toEqual({ kind: "email", providerId: "DYTEST-m1" });
+		expect(t.box.rows("SELECT id FROM jobs WHERE state IN ('PENDING','RUNNING')")).toHaveLength(0);
+	});
+
+	it("shares one fetch between everybody waiting for the same message", async () => {
+		const t = await setup();
+		const call = held();
+		t.box.bodyAnswers.push(call.answer);
+		const waiting = [t.bodies.open(t.box.ref(), t.id(1)), t.bodies.open(t.box.ref(), t.id(1))];
+		const running = t.step();
+		await settle();
+		waiting.push(t.bodies.open(t.box.ref(), t.id(1)));
+		const [asked] = t.box.bodyCalls;
+		if (!asked) throw new Error("DYTEST call is missing");
+		call.end(await answer(1)(asked));
+		await running;
+		const results = await Promise.all(waiting);
+		expect(results.map(({ kind }) => kind)).toEqual(["ready", "ready", "ready"]);
+		expect(t.box.bodyCalls).toHaveLength(1);
+	});
+
+	it("keeps no more than thirty-two bodies waiting, and none for longer than a minute", async () => {
+		const t = await setup({ changes: Array.from({ length: 33 }, (_, n) => mail(n + 1)) });
+		const waiting = Array.from({ length: 32 }, (_, n) => t.bodies.open(t.box.ref(), t.id(n + 1)));
+		expect(await t.bodies.open(t.box.ref(), t.id(33))).toEqual({
+			kind: "unavailable",
+			reason: "busy",
+		});
+		for (let turn = 0; turn < 4; turn++) {
+			await settle();
+			t.box.clock.advance(15_000);
+		}
+		const results = await Promise.all(waiting);
+		expect(new Set(results.map((result) => JSON.stringify(result)))).toEqual(
+			new Set([JSON.stringify({ kind: "unavailable", reason: "late" })]),
+		);
+		expect(await t.step()).toMatchObject({ worked: false });
+		expect(t.box.bodyCalls).toEqual([]);
+	});
+
+	it("reads the stored bytes again after a label change", async () => {
+		const t = await setup();
+		t.box.bodyAnswers.push(answer(1));
+		await t.open(t.id(1));
+		t.box.answers.push(reply(page("gh1.p.110", [{ ...mail(1), labelIds: ["INBOX", "STARRED"] }])));
+		await t.sync();
+		expect(t.count("content_parsed_messages")).toBe(0);
+		expect((await t.open(t.id(1))).kind).toBe("ready");
+		expect(t.box.bodyCalls).toHaveLength(1);
+		expect(t.count("content_parsed_messages")).toBe(1);
+	});
+
+	it("finishes from the saved bytes when the process ended before they were read", async () => {
+		const t = await setup();
+		const call = held();
+		t.box.bodyAnswers.push(call.answer);
+		void t.bodies.open(t.box.ref(), t.id(1));
+		const lost = t.step();
+		await settle();
+		const [asked] = t.box.bodyCalls;
+		if (!asked) throw new Error("DYTEST call is missing");
+		await answer(1)(asked);
+		await t.restart();
+		call.end(refusal("TRANSIENT"));
+		await lost;
+		expect(t.count("content_parsed_messages")).toBe(0);
+		t.box.clock.advance(30_000);
+		const again = t.bodies.open(t.box.ref(), t.id(1));
+		await t.step();
+		t.box.clock.advance(1_000);
+		await t.step();
+		expect((await again).kind).toBe("ready");
+		expect(t.box.bodyCalls).toHaveLength(1);
+	});
+
+	it("never fetches mail that is too large, too old or unknown", async () => {
+		const t = await setup({
+			changes: [{ ...mail(1), sizeBytes: 33_554_433 }, mail(2)],
+		});
+		expect(await t.open(t.id(1))).toEqual({ kind: "unavailable", reason: "too_large" });
+		expect(await t.open(newId())).toEqual({ kind: "unavailable", reason: "missing" });
+		t.box.clock.advance(31 * DAY_MS);
+		expect(await t.open(t.id(2))).toEqual({ kind: "unavailable", reason: "outside" });
+		expect(t.box.bodyCalls).toEqual([]);
+	});
+
+	it("removes a message that Gmail no longer has", async () => {
+		const t = await setup();
+		t.box.bodyAnswers.push(refusal("NOT_FOUND"));
+		const messageId = t.id(1);
+		expect(await t.open(messageId)).toEqual({ kind: "unavailable", reason: "missing" });
+		expect(t.box.messages()).toHaveLength(2);
+		expect(t.box.checkpoint().cursor).toBe("gh1.p.100");
+		expect(await t.bodies.open(t.box.ref(), messageId)).toEqual({
+			kind: "unavailable",
+			reason: "missing",
+		});
+	});
+
+	it("tries a failed fetch three times, and refused access only once", async () => {
+		const t = await setup();
+		t.box.bodyAnswers.push(refusal("TRANSIENT"), refusal("TRANSIENT"), answer(1));
+		const result = t.bodies.open(t.box.ref(), t.id(1));
+		await t.step();
+		expect(await t.step()).toEqual({ worked: false, waitMs: 2_000 });
+		t.box.clock.advance(2_000);
+		await t.step();
+		t.box.clock.advance(4_000);
+		await t.step();
+		expect((await result).kind).toBe("ready");
+		t.box.bodyAnswers.push(refusal("AUTH_EXPIRED"));
+		expect(await t.open(t.id(2))).toEqual({
+			kind: "unavailable",
+			reason: "failed",
+			error: { code: "AUTH_EXPIRED" },
+		});
+		expect(t.box.bodyCalls).toHaveLength(4);
+	});
+
+	it("waits for the read budget and goes on by itself", async () => {
+		const t = await setup();
+		t.box.services.budget.reserve(t.box.f.account.id, "claim", 2_650);
+		t.box.bodyAnswers.push(answer(1));
+		const result = t.bodies.open(t.box.ref(), t.id(1));
+		const { waitMs, worked } = await t.step();
+		expect(worked).toBe(false);
+		expect(t.box.bodyCalls).toEqual([]);
+		t.box.clock.advance(waitMs);
+		await t.step();
+		expect((await result).kind).toBe("ready");
+	});
+});
+
+describe("a fetch that may not be used", () => {
+	const saved = async (call: GmailBodyCall): Promise<string> => {
+		const done = await answer(1)(call);
+		if (done.kind !== "result") throw new Error("DYTEST answer");
+		return (done.value as { message: { raw: { ref: string } } }).message.raw.ref;
+	};
+
+	it.each([
+		["bytes another call saved", async () => ({ raw: { ref: newId() } })],
+		["bytes sent inline", async () => ({ raw: { base64: "REVURVNU" } })],
+		["another message", async () => ({ providerId: "DYTEST-m2" })],
+	])("refuses %s", async (_name, change) => {
+		const t = await setup();
+		const wrong = async (call: GmailBodyCall): Promise<GmailChannelReply> =>
+			reply({ message: { ...mail(1), raw: { ref: await saved(call) }, ...(await change()) } });
+		t.box.bodyAnswers.push(wrong);
+		void t.bodies.open(t.box.ref(), t.id(1));
+		await t.step();
+		expect(t.count("content_parsed_messages")).toBe(0);
+	});
+
+	it("cannot save a second message with the same call", async () => {
+		const t = await setup();
+		let second: unknown;
+		t.box.bodyAnswers.push(async (call) => {
+			const done = await answer(1)(call);
+			try {
+				call.openRaw();
+			} catch (error) {
+				second = error;
+			}
+			return done;
+		});
+		expect((await t.open(t.id(1))).kind).toBe("ready");
+		expect(second).toBeInstanceOf(Error);
+		expect(t.count("rawcontent_objects")).toBe(1);
+	});
+
+	it.each(["replaced", "removed"])("stores nothing once the account is %s", async (how) => {
+		const t = await setup();
+		const { f } = t.box;
+		const call = held();
+		t.box.bodyAnswers.push(call.answer);
+		const before = t.box.ref();
+		const result = t.bodies.open(before, t.id(1));
+		const running = t.step();
+		await settle();
+		const [asked] = t.box.bodyCalls;
+		if (!asked) throw new Error("DYTEST call is missing");
+		f.database.write((scope) =>
+			f.accounts.replace(
+				scope,
+				how === "replaced"
+					? { ...f.account, alias: "dytest-new" }
+					: { ...f.account, status: "disconnecting" },
+				f.generation,
+			),
+		);
+		await expect(answer(1)(asked)).rejects.toThrow();
+		call.end(refusal("TRANSIENT"));
+		await running;
+		t.box.clock.advance(1_000);
+		expect((await t.step(before)).worked).toBe(true);
+		expect(await result).toEqual({ kind: "unavailable", reason: "stale" });
+		expect(t.count("content_parsed_messages")).toBe(0);
+		expect(t.count("rawcontent_objects")).toBe(0);
+	});
+
+	it("reports bytes that are no mail, after three tries", async () => {
+		const t = await setup();
+		t.box.bodyAnswers.push(body(mail(1), new Uint8Array()));
+		const result = t.bodies.open(t.box.ref(), t.id(1));
+		for (const ms of [2_000, 4_000, 8_000]) {
+			await t.step();
+			t.box.clock.advance(ms);
+		}
+		expect(await result).toEqual({ kind: "unavailable", reason: "unreadable" });
+		expect(t.box.bodyCalls).toHaveLength(1);
+	});
+});
+
+describe("eviction", () => {
+	it("creates the shared eviction journal exactly as its owner defines it", () => {
+		const file = path.resolve(
+			import.meta.dirname,
+			"../../src/channels/gmail/sync-migrations/0003_bodies.sql",
+		);
+		expect(readFileSync(file, "utf8")).toContain(COMMITTED_BODY_EVICTION_JOURNAL_SQL);
+	});
+
+	it("drops a body ninety days after it was last opened, and fetches it again on demand", async () => {
+		const t = await setup();
+		t.box.bodyAnswers.push(answer(1), answer(2));
+		await t.open(t.id(1));
+		await t.open(t.id(2));
+		t.box.clock.advance(89 * DAY_MS);
+		expect(await t.sweep()).toBe(0);
+		expect((await t.bodies.open(t.box.ref(), t.id(2))).kind).toBe("ready");
+		t.box.clock.advance(DAY_MS);
+		expect(await t.sweep()).toBe(1);
+		const ref = t.box.rows<{ id: string }>("SELECT message_id AS id FROM gmail_bodies");
+		expect(ref).toEqual([{ id: t.id(2) }]);
+		for (const table of ["content_parsed_messages", "rawcontent_objects", "rawcontent_chunks"])
+			expect([table, t.count(table)]).toEqual([table, 1]);
+		expect(t.count("committed_body_evictions")).toBe(0);
+		expect(
+			t.box.rows("SELECT rowid FROM content_parsed_fts WHERE content_parsed_fts MATCH ?", [
+				'"text 1"',
+			]),
+		).toEqual([]);
+		expect(t.box.messages()).toHaveLength(3);
+	});
+
+	it("keeps bodies for as long as it is configured to, and fetches them again after that", async () => {
+		const t = await setup({ keepDays: 7 });
+		t.box.bodyAnswers.push(answer(1), answer(1, "DYTEST fresh"));
+		await t.open(t.id(1));
+		t.box.clock.advance(7 * DAY_MS);
+		expect(await t.sweep()).toBe(1);
+		expect(t.count("content_parsed_messages")).toBe(0);
+		const again = await t.open(t.id(1));
+		expect(JSON.stringify(again)).toContain("DYTEST fresh");
+		expect(t.box.bodyCalls).toHaveLength(2);
+	});
+
+	it("takes a large body away in bounded steps that a restart and an opening both survive", async () => {
+		const t = await setup({ keepDays: 7 });
+		const large = rawMail("m1", "DYTEST large\r\n".repeat(700_000));
+		t.box.bodyAnswers.push(body(mail(1), large), answer(1, "DYTEST again"));
+		expect((await t.open(t.id(1))).kind).toBe("ready");
+		const chunks = t.count("rawcontent_chunks") ?? 0;
+		expect(chunks).toBeGreaterThan(128);
+		t.box.clock.advance(7 * DAY_MS);
+		expect(t.bodies.evict(t.box.ref())).toBe(true);
+		expect(t.count("content_parsed_messages")).toBe(0);
+		expect(t.count("rawcontent_chunks")).toBe(chunks - 64);
+		await t.restart();
+		expect((await t.open(t.id(1))).kind).toBe("ready");
+		expect(t.box.bodyCalls).toHaveLength(2);
+		expect(t.count("rawcontent_objects")).toBe(1);
+		expect(t.count("rawcontent_chunks")).toBe(1);
+	});
+
+	it("clears the bytes of messages that are gone", async () => {
+		const t = await setup();
+		t.box.bodyAnswers.push(answer(1));
+		await t.open(t.id(1));
+		t.box.answers.push(
+			reply(page("gh1.p.110", [{ kind: "email.deleted", providerId: "DYTEST-m1" }])),
+		);
+		await t.sync();
+		expect(t.count("rawcontent_objects")).toBe(1);
+		await t.sweep();
+		for (const table of ["gmail_bodies", "rawcontent_objects", "rawcontent_chunks"])
+			expect([table, t.count(table)]).toEqual([table, 0]);
+	});
+
+	it("looks for idle bodies once an hour", async () => {
+		const t = await setup({ keepDays: 1 });
+		t.box.bodyAnswers.push(answer(1));
+		await t.open(t.id(1));
+		t.box.clock.advance(DAY_MS - 1_800_000);
+		expect(await t.sweep()).toBe(0);
+		t.box.clock.advance(1_800_000);
+		expect(await t.sweep()).toBe(0);
+		t.box.clock.advance(1_800_000);
+		expect(await t.sweep()).toBe(1);
+	});
+});

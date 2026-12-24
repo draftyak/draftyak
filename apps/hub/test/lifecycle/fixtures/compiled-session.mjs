@@ -39,7 +39,7 @@ const migrations = [
 	["content", ["0001_content", "0002_parsed", "0003_sync", "0004_sync_anchors", "0005_parsed_search", "0006_metadata_receipt", "0007_keep_parsed", "0008_message_tokens", "0009_search_headers", "0010_removed_texts", "0013_own_mail"]],
 	["rawcontent", ["0001_raw", "0002_account_purge", "0003_sent_id"]],
 	["chatcontent", ["0001_chat", "0002_message_tokens"]],
-	["gmailsync", ["0001_sync_state", "0002_rescans"]],
+	["gmailsync", ["0001_sync_state", "0002_rescans", "0003_bodies"]],
 ];
 const businessTables = [
 	"audit_meta", "audit_events", "hub_meta", "hub_identity_rotations", "users", "approval_pins", "jobs", "jobs_meta",
@@ -57,7 +57,7 @@ const businessTables = [
 	"rawcontent_objects", "rawcontent_chunks",
 	"chatcontent_checkpoints", "chatcontent_channels", "chatcontent_threads", "chatcontent_messages",
 	"chatcontent_message_tokens",
-	"gmail_credentials", "gmail_poll_journal", "gmail_connection_flows", "gmail_account_clients", "gmail_sync_state", "gmail_rescans", "native_gmail_sends",
+	"gmail_credentials", "gmail_poll_journal", "gmail_connection_flows", "gmail_account_clients", "gmail_sync_state", "gmail_rescans", "gmail_bodies", "committed_body_evictions", "native_gmail_sends",
 ].sort();
 let phase = "admission";
 

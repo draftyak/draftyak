@@ -298,6 +298,7 @@ it.each(compiledSessionModes)(
 					"channels/gmail/sync-migrations/0002_rescans.sql",
 					"gmail-sync-migrations/0002_rescans.sql",
 				],
+				["channels/gmail/sync-migrations/0003_bodies.sql", "gmail-sync-migrations/0003_bodies.sql"],
 			] as const) {
 				const built = path.join(hub, "dist", relative);
 				expect(readFileSync(built)).toEqual(readFileSync(path.join(hub, "src", source)));
@@ -334,7 +335,7 @@ it.each(compiledSessionModes)(
 				ok: true,
 				mode,
 				schemas: folders.size,
-				businessTables: 78,
+				businessTables: 80,
 				bookkeepingTables: 6 * folders.size,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,

@@ -25,7 +25,7 @@ import {
 } from "./polling.ts";
 import { planGmailPollRetry } from "./retry.ts";
 import { GmailSync } from "./sync.ts";
-import { type GmailSyncServices, transact } from "./sync-binding.ts";
+import { type GmailSyncServices, sameGmailAccount, transact } from "./sync-binding.ts";
 
 export interface GmailTaskStep {
 	/** Something was done, so more may be ready now. */
@@ -199,14 +199,6 @@ interface Worker {
 	readonly loop: SchedulerLoop;
 }
 
-const same = (left: MetadataAccountRef, right: MetadataAccountRef | undefined): boolean =>
-	right !== undefined &&
-	left.accountId === right.accountId &&
-	left.generation === right.generation &&
-	left.pluginInstanceId === right.pluginInstanceId &&
-	left.ownerEpoch === right.ownerEpoch &&
-	left.mode === right.mode;
-
 /** Runs exactly one worker for every connected Gmail account, and none for any other. */
 export class GmailSyncWorkers {
 	readonly #options: GmailSyncWorkersOptions;
@@ -279,7 +271,7 @@ export class GmailSyncWorkers {
 		// A changed account gets its new worker only after the old one's last step has ended.
 		await Promise.all(
 			[...this.#workers].map(async ([accountId, { account, loop }]) => {
-				if (same(account, wanted.get(accountId))) return;
+				if (sameGmailAccount(account, wanted.get(accountId))) return;
 				await loop.stop();
 				this.#workers.delete(accountId);
 			}),

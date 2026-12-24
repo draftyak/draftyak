@@ -100,6 +100,20 @@ export function transact<T>(
 	return write.call(database, (scope) => work(scope, sqlFor.call(database, scope))) as T;
 }
 
+export function sameGmailAccount(
+	left: MetadataAccountRef,
+	right: MetadataAccountRef | undefined,
+): boolean {
+	return (
+		right !== undefined &&
+		left.accountId === right.accountId &&
+		left.generation === right.generation &&
+		left.pluginInstanceId === right.pluginInstanceId &&
+		left.ownerEpoch === right.ownerEpoch &&
+		left.mode === right.mode
+	);
+}
+
 export type GmailCallOutcome =
 	| GmailChannelReply
 	/** The job, the account or the scan is no longer the one the call was made for. */

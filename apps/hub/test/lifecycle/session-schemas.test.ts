@@ -87,7 +87,7 @@ const EXPECTED = [
 	],
 	["rawcontent", ["0001_raw", "0002_account_purge", "0003_sent_id"]],
 	["chatcontent", ["0001_chat", "0002_message_tokens"]],
-	["gmailsync", ["0001_sync_state", "0002_rescans"]],
+	["gmailsync", ["0001_sync_state", "0002_rescans", "0003_bodies"]],
 ] as const;
 const FOLDERS = { ...HUB_NAMESPACES, ...CONTENT_NAMESPACES };
 const DOMAIN_TABLES = [
@@ -102,6 +102,7 @@ const DOMAIN_TABLES = [
 	"chatcontent_message_tokens",
 	"chatcontent_messages",
 	"chatcontent_threads",
+	"committed_body_evictions",
 	"content_checkpoints",
 	"content_conversations",
 	"content_message_tokens",
@@ -125,6 +126,7 @@ const DOMAIN_TABLES = [
 	"event_meta",
 	"events",
 	"gmail_account_clients",
+	"gmail_bodies",
 	"gmail_connection_flows",
 	"gmail_credentials",
 	"gmail_poll_journal",

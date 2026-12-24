@@ -25,6 +25,8 @@ export const CONTENT_ROW_TABLES = [
 	"chatcontent_message_tokens",
 	"gmail_sync_state",
 	"gmail_rescans",
+	"gmail_bodies",
+	"committed_body_evictions",
 ] as const;
 
 const DIGEST = "a".repeat(64);
@@ -231,6 +233,31 @@ export function insertSyncedContent(sql: SqlTransaction, marker: string): void {
 		next_at: 3000,
 		removed: 0,
 		kept: 0,
+	});
+	put("gmail_bodies", {
+		message_id: message,
+		...account,
+		raw_ref: raw,
+		fetched_at: 1000,
+		accessed_at: 2000,
+		eviction_id: thread,
+	});
+	put("committed_body_evictions", {
+		eviction_id: thread,
+		message_id: message,
+		raw_ref: raw,
+		...account,
+		...user,
+		...plugin,
+		owner_epoch: 1,
+		raw_sha256: DIGEST,
+		raw_bytes: marker.length,
+		chunk_count: 1,
+		raw_created_at: 1000,
+		raw_expires_at: 2000,
+		raw_max_bytes: 65_536,
+		phase: "discarding",
+		refetch_state: "pending",
 	});
 }
 

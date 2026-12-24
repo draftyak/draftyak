@@ -58,7 +58,6 @@ const current = NativeSyncCursors.prototype.current;
 const claimMessage = NativeSyncEngine.prototype.claimMessage;
 const applyPage = NativeMetadataStore.prototype.applyPage;
 const renewJob = JobQueue.prototype.renew;
-const failJob = JobQueue.prototype.fail;
 const cancelJob = JobQueue.prototype.cancel;
 
 const DAY_MS = 86_400_000;
@@ -110,12 +109,12 @@ function target(
 	});
 }
 
-/** Gives a read's job up without storing anything. */
+/** Ends a read's job without storing anything, also when a refused write has used its lease up. */
 export function releaseGmailRead(services: GmailSyncServices, lease: JobLease): void {
 	try {
-		transact(services.database, (scope) => failJob.call(services.jobs, scope, lease, 0));
+		transact(services.database, (scope) => cancelJob.call(services.jobs, scope, lease.job.id));
 	} catch {
-		// The job is no longer this read's, or recovers once its lease has run out.
+		// The database is closed; the job recovers once its lease has run out.
 	}
 }
 

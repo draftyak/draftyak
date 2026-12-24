@@ -155,6 +155,7 @@ const assets = [
 		"gmail-sync-migrations/0001_sync_state.sql",
 	],
 	["channels/gmail/sync-migrations/0002_rescans.sql", "gmail-sync-migrations/0002_rescans.sql"],
+	["channels/gmail/sync-migrations/0003_bodies.sql", "gmail-sync-migrations/0003_bodies.sql"],
 ] as const;
 
 it.each(["cached", "closed-before-use"] as const)(

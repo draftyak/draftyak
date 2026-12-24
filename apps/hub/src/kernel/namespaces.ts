@@ -181,6 +181,7 @@ const CONTENT_SCHEMAS: SchemaFiles = Object.freeze([
 	["chatcontent", "0002_message_tokens.sql"],
 	["gmailsync", "0001_sync_state.sql"],
 	["gmailsync", "0002_rescans.sql"],
+	["gmailsync", "0003_bodies.sql"],
 ] as const);
 
 const assertPresent = (namespace: Namespace, file: string): void =>

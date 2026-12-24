@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { GmailBodies } from "../../src/channels/gmail/body.ts";
 import { GmailSync } from "../../src/channels/gmail/sync.ts";
+import { NativeMailIngestor } from "../../src/content/ingest.ts";
 import { GmailRescanCheck } from "../../src/sync/gmail-rescan.ts";
+import { NativeParsedStore } from "../../src/sync/parsed.ts";
+import { NativeRawStore, RAW_CONTENT_MIGRATIONS } from "../../src/sync/raw-store.ts";
 import { settle } from "../kernel/fake-clock.ts";
 import type { NativeApplyFixture } from "../sync/apply-fixture.ts";
 import { PluginChannel, rawMail } from "./plugin-port.ts";
@@ -12,7 +16,7 @@ afterEach(async () => {
 });
 
 async function setup(providerNow?: number) {
-	const box = await mailbox(opened);
+	const box = await mailbox(opened, { rawMigrations: RAW_CONTENT_MIGRATIONS });
 	const channel = new PluginChannel(() => providerNow ?? box.clock.wallMs());
 	const { fake } = channel;
 	const stop = new AbortController();
@@ -127,6 +131,36 @@ describe("a mailbox behind the real plugin", () => {
 			"TRASH",
 		]);
 		expect(box.rows("SELECT id FROM jobs WHERE state='RUNNING'")).toEqual([]);
+	});
+
+	it("opens a message through the plugin and keeps its body", async () => {
+		const { box, channel, fake, add, pass } = await setup();
+		add("opened", DAY_MS);
+		add("deleted", DAY_MS);
+		await pass();
+		const { clock, f } = box;
+		const services = { ...box.services, channel };
+		const raw = new NativeRawStore(f.database, f.accounts, f.devices, clock);
+		const parsed = new NativeParsedStore(f.database, f.accounts, f.devices, f.jobs, f.model, raw);
+		const ingestor = new NativeMailIngestor(f.database, parsed);
+		const bodies = new GmailBodies({ services, raw, parsed, ingestor });
+		const open = async (providerId: string) => {
+			const message = box.messages().find((found) => found.providerId === providerId);
+			const result = bodies.open(box.ref(), message?.id ?? "");
+			await bodies.step(box.ref(), new AbortController().signal);
+			return result;
+		};
+		channel.reads.length = 0;
+		const first = await open("opened");
+		if (first.kind !== "ready") throw new Error("DYTEST body is missing");
+		expect(first.body.mail.subject).toBe("opened");
+		expect(first.body.rawBytes).toBe(rawMail("opened").byteLength);
+		expect(channel.reads).toEqual(["messages/opened", "messages/opened"]);
+		expect(await open("opened")).toEqual(first);
+		expect(channel.reads).toHaveLength(2);
+		fake.deleteMessage("deleted");
+		expect(await open("deleted")).toEqual({ kind: "unavailable", reason: "missing" });
+		expect(box.messages().map(({ providerId }) => providerId)).toEqual(["opened"]);
 	});
 
 	it("reports revoked access and leaves the mailbox where it was", async () => {
