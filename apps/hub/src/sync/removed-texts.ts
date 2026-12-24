@@ -19,7 +19,8 @@ export function clearRemovedTexts(
 ): { readonly count: number; readonly more: boolean } {
 	const after = (seq: number): RemovedText | undefined =>
 		sql.get(
-			`SELECT seq,length(cleaned_body) AS characters FROM main.content_parsed_removed
+			`SELECT seq,length(subject)+length(addresses)+length(cleaned_body) AS characters
+ FROM main.content_parsed_removed
  WHERE seq>? AND account_id=coalesce(?,account_id) ORDER BY seq LIMIT 1`,
 			[seq, accountId],
 		);

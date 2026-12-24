@@ -224,7 +224,8 @@ it.each(compiledSessionModes)(
 				["sync/migrations/0006_metadata_receipt.sql", "sync/migrations/0006_metadata_receipt.sql"],
 				["sync/migrations/0007_keep_parsed.sql", "sync/migrations/0007_keep_parsed.sql"],
 				["sync/migrations/0008_message_tokens.sql", "sync/migrations/0008_message_tokens.sql"],
-				["sync/migrations/0009_removed_texts.sql", "sync/migrations/0009_removed_texts.sql"],
+				["sync/migrations/0009_search_headers.sql", "sync/migrations/0009_search_headers.sql"],
+				["sync/migrations/0010_removed_texts.sql", "sync/migrations/0010_removed_texts.sql"],
 				["sync/raw-migrations/0001_raw.sql", "sync/raw-migrations/0001_raw.sql"],
 				[
 					"sync/raw-migrations/0002_account_purge.sql",

@@ -106,7 +106,7 @@ const oldJobs = (count: number): void =>
 /** Texts of 40,000 characters that wait for their way out of the search index. */
 const removedTexts = (count: number): void =>
 	outside((db) => {
-		const insert = db.prepare("INSERT INTO content_parsed_removed VALUES(?,?,'DYTEST',?)");
+		const insert = db.prepare("INSERT INTO content_parsed_removed VALUES(?,?,'DYTEST','','',?)");
 		for (let seq = 1; seq <= count; seq++) insert.run(seq, newId(), "word ".repeat(8000));
 		db.exec("INSERT INTO content_parsed_fts(content_parsed_fts) VALUES('rebuild')");
 	});

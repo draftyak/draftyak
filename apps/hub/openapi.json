@@ -5382,7 +5382,7 @@
                 "x-draftyak-max-bytes": 1048576
               }
             },
-            "description": "Conversation page, the newest message first"
+            "description": "Conversation page, the newest message first, without trash and spam"
           },
           "400": {
             "content": {
@@ -5510,7 +5510,7 @@
                 "x-draftyak-max-bytes": 1048576
               }
             },
-            "description": "Message page, the newest first"
+            "description": "Message page, the newest first, without trash and spam"
           },
           "400": {
             "content": {

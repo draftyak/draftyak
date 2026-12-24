@@ -57,12 +57,14 @@ export class NativeThreadReader {
 		this.#parsed = parsed;
 	}
 
+	/** Leaves out mail in the trash or marked as spam, except for the message that is being answered. */
 	read(
 		scope: WorkScope,
 		input: MetadataAccountRef,
 		thread: string,
 		afterId: string | null = null,
 		limit: number = MAX_THREAD_PROJECTION_ROWS,
+		answeredId: string | null = null,
 	): NativeThreadProjection {
 		try {
 			sqlFor.call(this.#database, scope);
@@ -79,6 +81,7 @@ export class NativeThreadReader {
 			const threadId = thread;
 			const maximum = integer(limit, 1, MAX_THREAD_PROJECTION_ROWS);
 			let cursor = afterId === null ? null : id(afterId);
+			const answered = answeredId === null ? null : id(answeredId);
 			const before = checkpointFor.call(this.#metadata, scope, account);
 			const coverage: NativeThreadProjection["coverage"] = Object.freeze({
 				state: "unknown",
@@ -104,7 +107,15 @@ export class NativeThreadReader {
 			while (messages.length < maximum && scanned < MAX_THREAD_PROJECTION_SCANS) {
 				// Decode one bounded stored record at a time. A page does not first
 				// materialize an arbitrarily large collection of parsed bodies.
-				const page = parsedForThread.call(this.#parsed, scope, account, threadId, cursor, 1);
+				const page = parsedForThread.call(
+					this.#parsed,
+					scope,
+					account,
+					threadId,
+					cursor,
+					1,
+					answered,
+				);
 				if (page.scanned === 0) {
 					if (page.records.length !== 0 || page.nextAfterId !== null) throw new NativeThreadError();
 					break;
