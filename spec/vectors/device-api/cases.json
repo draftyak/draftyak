@@ -3806,7 +3806,7 @@
           "01JAZ3W3B6Q8M2V0G5T9K00099"
         ]
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "OperationRequest-ai.credential-disconnect",
@@ -3917,7 +3917,7 @@
           "01JAZ3W3B6Q8M2V0G5T9K00099"
         ]
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "OperationRequest-plugin.install-count-0",
@@ -4157,6 +4157,76 @@
       "schema": "OperationRequest",
       "value": {
         "kind": "data.backup",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-ai.credential-connect-count-0",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "ai.credential-connect",
+        "ids": []
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-ai.credential-connect-count-1",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "ai.credential-connect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationRequest-ai.credential-connect-count-2",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "ai.credential-connect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-ai.credential-disconnect-count-0",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "ai.credential-disconnect",
+        "ids": []
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-ai.credential-disconnect-count-1",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "ai.credential-disconnect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationRequest-ai.credential-disconnect-count-2",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "ai.credential-disconnect",
         "ids": [
           "01JAZ3W3B6Q8M2V0G5T9K00000",
           "01JAZ3W3B6Q8M2V0G5T9K00001"
