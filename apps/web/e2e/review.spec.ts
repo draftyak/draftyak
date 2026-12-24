@@ -88,6 +88,36 @@ test("a reply with unsaved text is left only after a question", async ({ page })
 	await expectNewerReply(page);
 });
 
+test("a press asks again before the page hears that Escape closed the question", async ({
+	page,
+}) => {
+	await openReply(page);
+	await draftBody(page).fill("Mine.");
+	await page.evaluate(() => window.review.beginReply());
+	await otherReply(page).press("Enter");
+	const question = page.getByRole("dialog");
+	const stay = question.getByRole("button", { name: /^stay/i });
+	await expect(stay).toBeFocused();
+	const seen = await page.evaluateHandle(() => {
+		const closed: boolean[] = [];
+		const press = ({ target }: Event): void => {
+			closed.push(target instanceof HTMLDialogElement && !target.open);
+			for (const button of document.querySelectorAll("button"))
+				if (button.textContent === "Open the other draft") button.click();
+		};
+		// This comes before the dialog's own listeners.
+		document.addEventListener("close", press, { capture: true, once: true });
+		return closed;
+	});
+	await page.keyboard.press("Escape");
+	await expect.poll(() => seen.jsonValue()).toEqual([true]);
+	await expect(stay).toBeFocused();
+	await expect(draftBody(page)).toHaveValue("Mine.");
+	await page.keyboard.press("Escape");
+	await expect(question).toHaveCount(0);
+	await expect(otherReply(page)).toBeFocused();
+});
+
 test("a send is asked for once, and still nothing on the page approves it", async ({ page }) => {
 	await openReply(page);
 	const ask = page.getByRole("button", { name: "Ask to send now" });

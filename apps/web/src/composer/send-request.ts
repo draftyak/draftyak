@@ -233,7 +233,7 @@ export function createSendRequests(
 		// The answer to an open request comes first, and then this looks again.
 		if (before?.status === "asking") return;
 		const lost = before?.status === "lost" ? before.request : undefined;
-		const over =
+		const ended =
 			live === null
 				? sends.find(
 						(item) =>
@@ -241,6 +241,8 @@ export function createSendRequests(
 							(item.id === followed.get(draft.id) || (lost !== undefined && cameFrom(lost, item))),
 					)
 				: undefined;
+		// Another request for the same revision can have taken its place, and then that one tells more.
+		const over = ended && sends.find((item) => isOver(item) && item.rev === ended.rev);
 		if (over !== undefined) {
 			followed.delete(draft.id);
 			put(draft.id, { status: "over", item: over, rev: revision.rev });
