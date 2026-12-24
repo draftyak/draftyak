@@ -7102,7 +7102,8 @@ function library(): boolean {
 	const text = readFileSync(path.join(ownRepo, "tools", "verify", "test", "temp-repo.ts"), "utf8");
 	return [
 		'const texts = new Map(files.map((rel) => [rel, readFileSync(path.join(ownRepo, rel), "utf8")]));',
-		'const dir = mkdtempSync(path.join(base, "library-"));',
+		"const dir = path.join(base, randomUUID());",
+		"mkdirSync(dir);",
 		'return (rel) => pathToFileURL(path.join(dir, ...rel.split("/"))).href;',
 	].every((statement) => text.split(statement).length === 2);
 }
