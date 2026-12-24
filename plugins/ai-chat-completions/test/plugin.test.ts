@@ -110,7 +110,7 @@ function mounted(format: CompatibleFormat = "json_schema", transport?: HostFetch
 describe("compatible provider SDK tools", () => {
 	it("declares Gmail and Slack metadata and content in both manifest copies", () => {
 		expect(validateManifest(manifestFile).ok).toBe(true);
-		expect(manifestFile.id).toBe("@draftyak/ai-chat-completions");
+		expect(manifestFile.id).toBe("ai-chat-completions");
 		expect(manifestFile.auth).toEqual({ kind: "none", scopes: [], requiredGrantedScopes: [] });
 		expect(manifestFile.credentials).toEqual({ mode: "brokered", urlSecrets: [] });
 		expect(manifestFile.egress).toEqual({ profile: "chat-completions-v1" });
