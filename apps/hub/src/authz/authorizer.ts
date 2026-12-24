@@ -30,7 +30,7 @@ import {
 	readPrincipal,
 } from "./decide.ts";
 import { AuthzError, type AuthzErrorCode } from "./errors.ts";
-import { type NativeDevicePeer, nativePeerSpki } from "./native-peer.ts";
+import { type NativeDevicePeer, nativeDraftingPeerSpki, nativePeerSpki } from "./native-peer.ts";
 
 export interface RouteGrant {
 	readonly deviceId: string;
@@ -126,7 +126,9 @@ export class Authorizer {
 		peer: NativeDevicePeer,
 		capability: DeviceCapability,
 	): DeviceGrant {
-		return this.#bindPeer(this.requireDevice(db, this.#peerDevice(db, peer), capability), peer);
+		const keyOf = capability === "draft" ? nativeDraftingPeerSpki : nativePeerSpki;
+		const deviceId = this.#peerDevice(db, peer, keyOf);
+		return this.#bindPeer(this.requireDevice(db, deviceId, capability), peer);
 	}
 	requirePeerKind(db: SqlReader, peer: NativeDevicePeer, kind: string): DeviceGrant {
 		return this.#bindPeer(this.requireKind(db, this.#peerDevice(db, peer), kind), peer);
@@ -139,8 +141,8 @@ export class Authorizer {
 	): RouteGrant {
 		return this.requireRoute(db, this.#peerDevice(db, peer), route, operation);
 	}
-	#peerDevice(db: SqlReader, peer: NativeDevicePeer): string {
-		const spki = nativePeerSpki(this.#registry, peer);
+	#peerDevice(db: SqlReader, peer: NativeDevicePeer, keyOf = nativePeerSpki): string {
+		const spki = keyOf(this.#registry, peer);
 		const facts = registryTransport.call(this.#registry, db, spki);
 		if (!facts) return refuse("DEVICE_UNKNOWN");
 		if (facts.revoked) return refuse("DEVICE_REVOKED");
@@ -161,7 +163,8 @@ export class Authorizer {
 		)
 			throw new AuthzError("UNAVAILABLE");
 		registryState.call(this.#registry, db);
-		if (bound.peer) nativePeerSpki(this.#registry, bound.peer);
+		// A held peer only ever got a grant to draft.
+		if (bound.peer) nativeDraftingPeerSpki(this.#registry, bound.peer);
 	}
 	assertStore(store: HubStore): void {
 		registryStore.call(this.#registry, store);
