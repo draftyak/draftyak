@@ -75,6 +75,11 @@ export {
 export { AuthzError, type AuthzErrorCode, deviceApiError } from "./authz/errors.ts";
 export { type NativeDevicePeer, NativeDeviceTls } from "./authz/native-peer.ts";
 export { cliConfirmPinScope, pairConfirmPinScope, revokePinScope } from "./authz/scopes.ts";
+export type {
+	GmailBodyIndex,
+	GmailMailbox,
+	StoredGmailBody,
+} from "./channels/gmail/body-index.ts";
 export {
 	GMAIL_CREDENTIAL_MIGRATIONS,
 	GMAIL_DELETION_DELAY_MS,
@@ -83,6 +88,15 @@ export {
 	GmailCredentials,
 	type GoogleDesktopClient,
 } from "./channels/gmail/connection/google-credentials.ts";
+export {
+	GmailExportError,
+	type GmailExportErrorCode,
+	type GmailExportGrant,
+	type GmailExportLimits,
+	type GmailExportOptions,
+	type GmailExportResult,
+	GmailMailboxExport,
+} from "./channels/gmail/export/index.ts";
 export { NativeContacts, NativeContactsError } from "./contacts/service.ts";
 export * from "./content/ingest.ts";
 export {
