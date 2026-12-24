@@ -161,6 +161,9 @@ pub enum DialError {
     InvalidKey,
     /// Something answered, but not with the pinned hub's key.
     WrongHub,
+    /// The system has no way to that host. macOS also says so while the user hasn't allowed the
+    /// app on the local network.
+    NoRoute,
     Unreachable,
     TimedOut,
 }
@@ -170,6 +173,7 @@ impl fmt::Display for DialError {
             Self::InvalidInput => "invalid hub address",
             Self::InvalidKey => "invalid transport key",
             Self::WrongHub => "address does not hold the pinned hub key",
+            Self::NoRoute => "no route to the hub",
             Self::Unreachable => "hub not reachable",
             Self::TimedOut => "hub connection deadline exceeded",
         })
@@ -177,6 +181,12 @@ impl fmt::Display for DialError {
 }
 impl std::error::Error for DialError {}
 impl DialError {
+    fn connect(error: &std::io::Error) -> Self {
+        match error.kind() {
+            std::io::ErrorKind::HostUnreachable => Self::NoRoute,
+            _ => Self::Unreachable,
+        }
+    }
     fn handshake(error: &std::io::Error) -> Self {
         match error
             .get_ref()
@@ -192,7 +202,9 @@ impl From<DialError> for Error {
         match error {
             DialError::InvalidInput => Self::InvalidInput,
             DialError::InvalidKey => Self::InvalidKey,
-            DialError::WrongHub | DialError::Unreachable => Self::ConnectionFailed,
+            DialError::WrongHub | DialError::NoRoute | DialError::Unreachable => {
+                Self::ConnectionFailed
+            }
             DialError::TimedOut => Self::TimedOut,
         }
     }
@@ -253,7 +265,7 @@ impl PinnedConnection {
         let connect = async {
             let tcp = TcpStream::connect(address)
                 .await
-                .map_err(|_| DialError::Unreachable)?;
+                .map_err(|error| DialError::connect(&error))?;
             tcp.set_nodelay(true).map_err(|_| DialError::Unreachable)?;
             let stream = tokio_rustls::TlsConnector::from(Arc::new(config))
                 .connect(name, tcp)
@@ -384,5 +396,25 @@ impl Drop for Driver {
         if let Some(task) = &self.0 {
             task.abort();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DialError, Error};
+    use std::io;
+
+    #[test]
+    fn only_a_missing_route_is_told_apart_from_a_hub_that_does_not_answer() {
+        for (kind, expected) in [
+            (io::ErrorKind::HostUnreachable, DialError::NoRoute),
+            (io::ErrorKind::NetworkUnreachable, DialError::Unreachable),
+            (io::ErrorKind::ConnectionRefused, DialError::Unreachable),
+            (io::ErrorKind::TimedOut, DialError::Unreachable),
+            (io::ErrorKind::Other, DialError::Unreachable),
+        ] {
+            assert_eq!(DialError::connect(&io::Error::from(kind)), expected);
+        }
+        assert_eq!(Error::from(DialError::NoRoute), Error::ConnectionFailed);
     }
 }

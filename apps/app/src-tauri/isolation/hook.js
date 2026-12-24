@@ -40,6 +40,7 @@
 			matches(body.operation, /^[A-Za-z-]{1,64}$/),
 		review_open: (body) =>
 			has(body, "id", "kind") && body.kind === "send" && matches(body.id, ID),
+		shell_open_pairing: (body) => has(body),
 		shell_open_setup: (body) => has(body),
 		shell_retry: (body) => has(body),
 		shell_select_mode: (body) =>

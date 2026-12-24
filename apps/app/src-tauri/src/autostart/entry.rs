@@ -85,7 +85,7 @@ pub fn desktop_entry(target: &Target) -> Result<String, Blocked> {
 
 /// One quoted argument of `Exec`: escaped once inside its quotes, `%` doubled, and every backslash
 /// doubled again because the value itself is an escaped string.
-fn exec_argument(argument: &str) -> String {
+pub(crate) fn exec_argument(argument: &str) -> String {
     let mut quoted = String::from("\"");
     for c in argument.chars() {
         match c {

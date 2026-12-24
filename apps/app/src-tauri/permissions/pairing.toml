@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "pairing"
+description = "Open the pairing with a hub in the approval window. The page learns only the shell's state."
+commands.allow = ["shell_open_pairing"]

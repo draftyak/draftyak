@@ -8,8 +8,9 @@ use tauri::{AppHandle, Manager, RunEvent, Runtime};
 #[cfg(target_os = "macos")]
 use super::PairingLink;
 use super::{LaunchRequest, PendingLink};
+use crate::pairing::native::take_link;
 use crate::shutdown::DRAIN;
-use crate::tray::native::{open_main, resident};
+use crate::tray::native::{open_main, open_main_then, resident};
 
 struct Listener(Mutex<Option<InstanceListener>>);
 
@@ -53,7 +54,7 @@ fn serve<R: Runtime>(app: &AppHandle<R>, request: LaunchRequest) -> bool {
         LaunchRequest::Show => open_main(app),
         LaunchRequest::Pair(link) => {
             app.state::<PendingLink>().put(link);
-            open_main(app)
+            open_main_then(app, take_link)
         }
         LaunchRequest::Quiet => true,
         LaunchRequest::Close => resident(app)

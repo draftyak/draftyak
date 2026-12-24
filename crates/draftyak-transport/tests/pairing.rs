@@ -113,6 +113,7 @@ mod stored_identity {
         Error, RefusalCode,
         key_store::{StoredIdentity, testing::TestStore},
         pairing::PairingAttempt,
+        tls::DialError,
     };
     use pairing_peer::{NOW_MS, ReplyMode};
     use std::time::{Duration, Instant};
@@ -379,6 +380,49 @@ mod stored_identity {
         drop(connection);
         peer.wait_for_socket_close();
         assert_stopped(&mut peer, 0, 1, 1);
+        backend
+            .remove_record(PROFILE)
+            .expect("remove only the test-only identity");
+    }
+
+    #[tokio::test]
+    async fn an_attempt_tells_another_hubs_key_from_an_address_where_nothing_listens() {
+        let mut peer = Peer::start();
+        // The code names another hub than the one that answers at its address.
+        peer.pin[0] ^= 1;
+        let (backend, identity) = reloaded_identity(&peer);
+        let payload = peer.payload();
+        assert!(
+            matches!(
+                PairingAttempt::dial(&identity, &payload, 0, "Stored pairing device", NOW_MS).await,
+                Err(DialError::WrongHub)
+            ),
+            "the attempt names the hub that answered with another key"
+        );
+        assert!(
+            matches!(
+                PairingAttempt::connect(&identity, &payload, 0, "Stored pairing device", NOW_MS)
+                    .await,
+                Err(Error::ConnectionFailed)
+            ),
+            "the shorter answer stays as it was"
+        );
+        assert!(
+            matches!(
+                PairingAttempt::dial(&identity, &payload, 1, "Stored pairing device", NOW_MS).await,
+                Err(DialError::InvalidInput)
+            ),
+            "an index outside the decoded payload is refused"
+        );
+        let summary = peer.stop();
+        assert!(summary.requests == 0, "nothing was claimed");
+        assert!(
+            matches!(
+                PairingAttempt::dial(&identity, &payload, 0, "Stored pairing device", NOW_MS).await,
+                Err(DialError::Unreachable)
+            ),
+            "a stopped hub is only unreachable"
+        );
         backend
             .remove_record(PROFILE)
             .expect("remove only the test-only identity");

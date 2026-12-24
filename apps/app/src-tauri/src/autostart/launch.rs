@@ -19,7 +19,11 @@ pub enum How {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LaunchError;
 
+/// How every link that the app takes begins.
+const LINK: &[u8] = b"draftyak:";
+
 /// Splits the arguments after the program's name. Each flag may stand once, and only one of them.
+/// A link comes from outside, and a quote in it can end it early, so nothing after it is a flag.
 pub fn split(
     arguments: impl IntoIterator<Item = OsString>,
 ) -> Result<(How, Vec<OsString>), LaunchError> {
@@ -34,7 +38,10 @@ pub fn split(
             rest.push(argument);
             continue;
         };
-        if how != How::Normally {
+        let after_link = rest
+            .last()
+            .is_some_and(|last: &OsString| last.as_encoded_bytes().starts_with(LINK));
+        if after_link || how != How::Normally {
             return Err(LaunchError);
         }
         how = flag;

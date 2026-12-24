@@ -14,7 +14,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     codec,
-    tls::{Identity, PinnedConnection},
+    tls::{DialError, Identity, PinnedConnection},
 };
 
 #[cfg(test)]
@@ -109,6 +109,12 @@ impl StoredIdentity {
     }
     pub async fn connect(&self, address: SocketAddr) -> Result<PinnedConnection, crate::Error> {
         PinnedConnection::connect(address, &self.transport, self.hid).await
+    }
+
+    /// Opens one connection that only this identity's hub can complete, or says why not. For a
+    /// pairing attempt and for the device that waits for its confirmation.
+    pub async fn dial(&self, address: &str) -> Result<PinnedConnection, DialError> {
+        PinnedConnection::dial(address, &self.transport, self.hid).await
     }
 
     /// Connects this stored identity to its decoded native pairing window.

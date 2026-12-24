@@ -19,7 +19,10 @@ use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
-    Error, RefusalCode, codec, key_store::StoredIdentity, payload::Payload, tls::PinnedConnection,
+    Error, RefusalCode, codec,
+    key_store::StoredIdentity,
+    payload::Payload,
+    tls::{DialError, PinnedConnection},
 };
 
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
@@ -323,13 +326,27 @@ impl PairingAttempt {
         name: &str,
         now_ms: u64,
     ) -> Result<Self, Error> {
+        Ok(Self::dial(identity, payload, address_index, name, now_ms).await?)
+    }
+
+    /// As [`Self::connect`], and says why there is no connection, so that the caller can go on to
+    /// the next address or name the hub that answered with another key.
+    pub async fn dial(
+        identity: &StoredIdentity,
+        payload: &Payload,
+        address_index: usize,
+        name: &str,
+        now_ms: u64,
+    ) -> Result<Self, DialError> {
+        let Some(address) = payload.native_addresses().get(address_index) else {
+            return Err(DialError::InvalidInput);
+        };
         if now_ms > MAX_SAFE_INTEGER
             || payload.expires_at_ms() < now_ms
             || payload.hub_pin() != identity.hub_pin()
-            || payload.native_addresses().get(address_index).is_none()
             || !codec::display_name(name)
         {
-            return Err(Error::InvalidInput);
+            return Err(DialError::InvalidInput);
         }
         let started = Instant::now();
         let window_remaining = Duration::from_millis(payload.expires_at_ms() - now_ms);
@@ -340,9 +357,9 @@ impl PairingAttempt {
         rustls::crypto::ring::default_provider()
             .secure_random
             .fill(&mut *nd)
-            .map_err(|_| Error::ConnectionFailed)?;
-        let connection = identity.connect_for_pairing(payload, address_index).await?;
-        let ekm = connection.pairing_ekm(&pid)?;
+            .map_err(|_| DialError::Unreachable)?;
+        let connection = identity.dial(address).await?;
+        let ekm = connection.pairing_ekm(&pid).map_err(unopened)?;
         let body = make_claim(
             &pid,
             &sec,
@@ -351,8 +368,9 @@ impl PairingAttempt {
             &identity.signing_public_key(),
             &ekm,
             &nd,
-        )?;
-        let channel = Channel::open(connection).await?;
+        )
+        .map_err(unopened)?;
+        let channel = Channel::open(connection).await.map_err(unopened)?;
         Ok(Self {
             channel,
             pid: Zeroizing::new(sign::base64url_encode(&pid)),
@@ -408,6 +426,16 @@ impl PairingAttempt {
             started: self.started,
             window_remaining: self.window_remaining,
         })
+    }
+}
+
+/// A failure on an open connection before anything was sent.
+fn unopened(error: Error) -> DialError {
+    match error {
+        Error::InvalidInput => DialError::InvalidInput,
+        Error::InvalidKey => DialError::InvalidKey,
+        Error::TimedOut => DialError::TimedOut,
+        _ => DialError::Unreachable,
     }
 }
 

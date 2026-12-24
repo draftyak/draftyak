@@ -144,6 +144,12 @@ it("passes on the request for the next setup step", () => {
 	expect(hook(message)).toBe(message);
 });
 
+it("passes on the main window's request for the pairing, which says nothing else", () => {
+	const message = call("shell_open_pairing", {});
+	expect(hook(message)).toBe(message);
+	expect(() => hook(call("shell_open_pairing", { code: "DYTEST" }))).toThrow("SHELL_IPC_FORBIDDEN");
+});
+
 it.each([
 	call("plugin:app|version", {}),
 	call("plugin:event|listen", { event: "DYTEST", target: { kind: "Any" }, handler: 3 }),

@@ -203,7 +203,7 @@ fn private_folder(path: &Path) -> io::Result<()> {
 }
 
 /// Replaces a small file in one step, so a crash leaves the old one or the new one.
-fn replace(path: &Path, content: &str) -> io::Result<()> {
+pub(crate) fn replace(path: &Path, content: &str) -> io::Result<()> {
     let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(folder)?;
     let draft = path.with_extension("draftyak-new");

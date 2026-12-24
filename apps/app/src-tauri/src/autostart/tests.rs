@@ -443,7 +443,15 @@ fn the_apps_own_flags_are_taken_out_and_the_rest_is_the_profiles() {
         split(&["--Minimized", "--minimized=1"]),
         Ok((How::Normally, rest(&["--Minimized", "--minimized=1"])))
     );
+    // Whoever writes a link can end it with a quote and add more arguments.
+    let link = "draftyak://pair#draftyak-pair:v1:RFlURVNU";
+    assert_eq!(
+        split(&["--minimized", link]),
+        Ok((How::Minimized, rest(&[link])))
+    );
     for refused in [
+        [link, "--shutdown-hub"],
+        ["draftyak:", "--minimized"],
         ["--minimized", "--minimized"],
         ["--minimized", "--shutdown-hub"],
         ["--shutdown-hub", "--shutdown-hub"],
