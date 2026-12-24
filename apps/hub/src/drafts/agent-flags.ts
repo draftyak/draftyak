@@ -1,21 +1,32 @@
-import { crossThreadTokens } from "@draftyak/content/cross-thread-flags";
 import { normalizeAddress } from "@draftyak/content/mail-parser";
 import type { DraftAuthorKind, DraftContent } from "@draftyak/protocol/entities/draft";
 import type { Flag } from "@draftyak/protocol/flags";
 import type { SqlTransaction } from "../store/store.ts";
+import { addressesIn } from "./addresses.ts";
 import { type DraftBinding, NativeDraftRevisions } from "./revisions.ts";
 
 const visitInTransaction = NativeDraftRevisions.prototype.visitInTransaction;
 // Seven or more digits with at most three separators between them, once calendar dates are gone.
-const PHONE = /\p{Nd}(?:[\p{Zs}\t()./·\p{Pd}]{0,3}\p{Nd}){6,}/gu;
-const DATE =
-	/(?<!\p{Nd})(?:(?:19|20)\d\d([-./])\d\d?\1\d\d?|\d\d?([-./])\d\d?\2(?:19|20)\d\d)(?!\p{Nd})/gu;
+const PHONE = /\p{Nd}(?:[\p{Zs}\t()./·_\u2212\p{Pd}]{0,3}\p{Nd}){6,}/gu;
+const [YEAR, MONTH, DAY] = ["(?:19|20)\\d\\d", "(?:0?[1-9]|1[0-2])", "(?:0?[1-9]|[12]\\d|3[01])"];
+const DATE = new RegExp(
+	`(?<!\\p{Nd})(?:${YEAR}([-./_])${MONTH}\\1${DAY}|(?:${DAY}([-./_])${MONTH}\\2|${MONTH}([-./_])${DAY}\\3)${YEAR})(?!\\p{Nd})`,
+	"gu",
+);
 
+const normalized = (address: string): string => normalizeAddress(address) ?? address;
+
+/**
+ * An address counts in both its forms: the plain one stays when only the punctuation around it
+ * changes, and the whole one tells it from an address of the owner's that ends the same.
+ */
 function contacts(body: string): string[] {
-	const addresses = [...crossThreadTokens(body)].filter((token) => token.includes("@"));
 	const phones = body.replace(DATE, "|").match(PHONE) ?? [];
 	return [
-		...addresses.map((address) => normalizeAddress(address) ?? address),
+		...addressesIn(body).flatMap(({ whole, plain }) => [
+			`whole ${normalized(whole)}`,
+			`plain ${normalized(plain)}`,
+		]),
 		...phones.map((phone) => phone.replace(/\P{Nd}/gu, "")),
 	];
 }
@@ -24,14 +35,20 @@ function contacts(body: string): string[] {
 function parts(content: DraftContent): Map<string, Flag> {
 	const found = new Map<string, Flag>();
 	if (content.channel === "email") {
-		for (const address of [...content.to, ...content.cc, ...content.bcc]) {
-			const detail = normalizeAddress(address) ?? address;
-			found.set(`recipient ${detail}`, {
-				code: "RECIPIENT_ADDED_BY_AGENT",
-				severity: "ack",
-				detail,
-			});
-		}
+		const recipients = (part: string, addresses: readonly string[]): void => {
+			for (const address of addresses) {
+				const detail = normalized(address);
+				found.set(`${part} ${detail}`, {
+					code: "RECIPIENT_ADDED_BY_AGENT",
+					severity: "ack",
+					detail,
+				});
+			}
+		};
+		const visible = [...content.to, ...content.cc];
+		recipients("recipient", [...visible, ...content.bcc]);
+		// Showing a hidden recipient to the others adds that person for them.
+		recipients("visible", visible);
 		for (const { filename: detail, sha256 } of content.attachments)
 			found.set(`file ${sha256} ${detail}`, {
 				code: "ATTACHMENT_ADDED_BY_AGENT",

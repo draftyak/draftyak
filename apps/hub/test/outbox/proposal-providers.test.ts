@@ -1,20 +1,25 @@
 import type { Account } from "@draftyak/protocol/entities/account";
 import { type Flag, flagsHash } from "@draftyak/protocol/flags";
 import type { ChatConversationChange } from "@draftyak/protocol/normalized-change";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { DraftBinding, NativeRevision } from "../../src/drafts/revisions.ts";
 import type { NativeProposalProviderSet } from "../../src/outbox/proposal-providers.ts";
+import type { NativeParsedRecord } from "../../src/sync/parsed.ts";
 import type { Mailbox, MailboxParts } from "../drafts/mailbox-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 
 requireLoopbackNetworkGuard();
+const { MasterKey } = await import("../../src/kernel/master-key.ts");
+const { derive: deriveKey } = MasterKey.prototype;
+// Before the hub's modules load, as they keep the method that they find.
+const derive = vi.spyOn(MasterKey.prototype, "derive");
 const [
 	{ computeDraftFlags },
 	{ newId },
 	{ CONTENT_NAMESPACES, HUB_NAMESPACES },
 	{ createNativeProposalProviders },
 	{ bootstrap, closeFixture, fixture, owner },
-	{ bindingOf, chatContent, emailContent, mailbox },
+	{ bindingOf, chatContent, emailContent, mailbox, storeChatMessage },
 	{ channelChange, chatRoom, messageChange },
 ] = await Promise.all([
 	import("../../src/drafts/draft-flags.ts"),
@@ -61,6 +66,12 @@ function openMailbox(): Mailbox {
 	boxes.push(box);
 	return box;
 }
+/** The stored text is gone until the message is parsed again. */
+const unparse = ({ messageId }: NativeParsedRecord): void => {
+	native.store.write((tx) =>
+		tx.run("DELETE FROM main.content_parsed_messages WHERE message_id=?", [messageId]),
+	);
+};
 const facts = (current: NativeRevision, bound: DraftBinding = bindingOf(current), from = set) =>
 	native.store.write((tx) => from.providers.facts(tx, bound, current));
 const flags = (current: NativeRevision, bound: DraftBinding = bindingOf(current), from = set) =>
@@ -164,7 +175,7 @@ describe("an e-mail's facts", () => {
 			"<a@example.org>",
 		]);
 		box.remove(deleted);
-		box.relabel(changed);
+		unparse(changed);
 		await box.reparse(changed, { headers, body: "DYTEST something else" });
 		expect(drafts.map((draft) => facts(draft))).toEqual([undefined, undefined]);
 	});
@@ -175,7 +186,7 @@ describe("an e-mail's facts", () => {
 		const draft = box.answer(mail);
 		const before = facts(draft);
 		expect(before).toBeDefined();
-		box.relabel(mail);
+		unparse(mail);
 		expect(facts(draft)).toBeUndefined();
 		await box.reparse(mail, original);
 		expect(facts(draft)).toEqual(before);
@@ -385,6 +396,36 @@ describe("a draft's flags", () => {
 		await box.receive({ body: "Your invoice is 2718281828" });
 		expect(flags(draft)).toEqual([{ code: "CROSS_THREAD_DATA", severity: "ack" }]);
 	});
+	it("don't come from a deleted chat message", async () => {
+		const other = await fixture({ ...own, chatcontent: CHAT_CONTENT_MIGRATIONS });
+		let otherSet: NativeProposalProviderSet | undefined;
+		let box: Mailbox | undefined;
+		try {
+			await bootstrap(other);
+			otherSet = createNativeProposalProviders(partsOf(other), other.key, { footer: FOOTER });
+			box = mailbox(partsOf(other));
+			const { providers } = otherSet;
+			// A text with more numbers than the hub searches for is flagged for any other message.
+			const many = Array.from({ length: 65 }, (_, index) => String(100_000_000 + index));
+			const draft = box.create(emailContent({ to: [], body: many.join(" ") }));
+			const found = () =>
+				other.store.write((tx) => providers.flags(tx, bindingOf(draft), draft, {} as never));
+			expect(found()).toEqual([]);
+			const thread = storeChatMessage(other.store, owner(other), "DYTEST");
+			expect(found()).toEqual([{ code: "CROSS_THREAD_DATA", severity: "ack" }]);
+			other.store.write((tx) =>
+				tx.run(
+					"UPDATE main.chatcontent_messages SET deleted=1,payload_json=NULL,payload_sha256=NULL WHERE conversation_id=?",
+					[thread],
+				),
+			);
+			expect(found()).toEqual([]);
+		} finally {
+			box?.destroy();
+			otherSet?.close();
+			await closeFixture(other);
+		}
+	});
 	it("stay as saved when the reason for one goes away", async () => {
 		const box = openMailbox();
 		const other = await box.receive({ body: "Your invoice is 1414213562" });
@@ -416,7 +457,7 @@ describe("a draft's flags", () => {
 			"REPLY_TO_REDIRECT",
 		]);
 		expect(facts(saved)).toBeDefined();
-		box.relabel(mail);
+		unparse(mail);
 		expect(flags(saved)).toEqual(saved.revision.flags);
 		expect(facts(saved)).toBeUndefined();
 	});
@@ -453,6 +494,32 @@ describe("the providers", () => {
 		expect(facts(draft, bindingOf(draft), closing)).toBeUndefined();
 		expect(flags(draft, bindingOf(draft), closing)).toBeUndefined();
 		expect(facts(draft)).toBeDefined();
+	});
+	it("erase their keys when they are closed and when they can't be opened", () => {
+		const open = () =>
+			createNativeProposalProviders(partsOf(native), native.key, { footer: FOOTER });
+		const erased = (): boolean[] =>
+			derive.mock.results
+				.filter((_result, index) => derive.mock.calls[index]?.[0] === "drafts")
+				.map(({ value }) => (value as Buffer).every((byte) => byte === 0));
+		derive.mockClear();
+		const closing = open();
+		expect(erased()).toEqual([false, false]);
+		closing.close();
+		expect(erased()).toEqual([true, true]);
+		derive.mockClear();
+		let drafts = 0;
+		derive.mockImplementation(function (this: InstanceType<typeof MasterKey>, purpose) {
+			const key = deriveKey.call(this, purpose);
+			// The second store that needs a key refuses this shorter one.
+			return purpose === "drafts" && ++drafts === 2 ? key.subarray(1) : key;
+		});
+		try {
+			expect(open).toThrow();
+			expect(erased()).toEqual([true, true]);
+		} finally {
+			derive.mockImplementation(deriveKey);
+		}
 	});
 	it("refuse another store's transaction", async () => {
 		const draft = openMailbox().create(emailContent());
