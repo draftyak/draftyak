@@ -121,6 +121,12 @@ export const AdminRoutingLoosenSubject: z.ZodType<AdminRoutingLoosenSubject> = w
 })
 	.refine(twoIds, { message: "an instance id other than the account's" })
 	.refine(cloudUsesTls, { message: "https for a cloud destination" })
+	// Any other destination would let a consumer plan pass without training-off.
+	.refine(
+		({ profile, destination }) =>
+			profile !== "responses-plan-v1" || destination === "cloud-consumer-plan",
+		{ message: "cloud-consumer-plan for a provider that the owner signs in to" },
+	)
 	.refine(
 		({ channel, destination, acknowledgements: listed }) =>
 			listed.join() === neededAcknowledgements(channel, destination).join(),
@@ -133,9 +139,10 @@ export const AdminRoutingLoosenSubject: z.ZodType<AdminRoutingLoosenSubject> = w
 			"provider instance, that instance as the hub knows it, where its endpoint leads, the " +
 			"owner's declaration that it doesn't train on what it gets, and what the owner confirms by " +
 			"signing. A chat account needs training-off and provider-named, and an email account needs " +
-			"training-off for cloud-consumer-plan; no other acknowledgement is listed. A cloud " +
-			"destination needs https, and the account and the instance have different ids. JSON Schema " +
-			"can't state these rules.",
+			"training-off for cloud-consumer-plan; no other acknowledgement is listed. The profile " +
+			"responses-plan-v1, whose provider the owner signs in to, goes only with " +
+			"cloud-consumer-plan. A cloud destination needs https, and the account and the instance " +
+			"have different ids. JSON Schema can't state these rules.",
 	});
 
 export type AdminAutoDraftEnableSubject = AdminAccountSubject &

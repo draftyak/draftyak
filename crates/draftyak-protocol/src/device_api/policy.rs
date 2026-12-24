@@ -6,7 +6,10 @@ use super::{
     endpoint::endpoint,
     is_text, shape, text,
 };
-use crate::statements::common::{MAX_SAFE, id};
+use crate::{
+    jcs::bounded_value,
+    statements::common::{MAX_SAFE, id},
+};
 use serde_json::{Map, Value, json};
 
 pub(super) fn pin_change_subject(value: &Value) -> bool {
@@ -35,11 +38,10 @@ const PROVIDER: [&str; 6] = [
 // An account exactly as `account_subject` takes it, with one provider instance and the members
 // that only `more` names beside it.
 fn account_and_provider(value: &Value, more: &[&str], destinations: &[&str]) -> bool {
-    let Some(members) = value.as_object() else {
+    let Ok(Value::Object(members)) = bounded_value(value) else {
         return false;
     };
     let (own, account): (Map<_, _>, Map<_, _>) = members
-        .clone()
         .into_iter()
         .partition(|(name, _)| PROVIDER.contains(&&**name) || more.contains(&&**name));
     let destination = text(value, "destination");
@@ -76,6 +78,9 @@ pub(super) fn routing_loosen_subject(value: &Value) -> bool {
             "cloud-consumer-plan",
         ],
     ) && value["training"] == "no-train"
+        // Any other destination would let a consumer plan pass without `training-off`.
+        && (value["profile"] != "responses-plan-v1"
+            || value["destination"] == "cloud-consumer-plan")
         && value["acknowledgements"] == json!(needed)
 }
 

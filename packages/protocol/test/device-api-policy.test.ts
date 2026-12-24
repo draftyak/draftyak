@@ -140,16 +140,34 @@ describe("policy subjects", () => {
 			]),
 		);
 	});
+	it("take a provider that the owner signs in to only as a consumer plan, with training off", () => {
+		const taken: string[] = [];
+		for (const { channel, destination, endpoint } of forms)
+			for (const acknowledgements of lists) {
+				const subject = { ...loosenSubject(channel), destination, endpoint, acknowledgements };
+				if (loosens({ ...subject, profile: "responses-plan-v1" }))
+					taken.push(`${channel} ${destination} ${acknowledgements.join("+")}`);
+			}
+		expect(taken).toEqual([
+			"email cloud-consumer-plan training-off",
+			"chat cloud-consumer-plan training-off+provider-named",
+		]);
+		for (const channel of channels)
+			for (const profile of AI_HTTP_PROFILES)
+				for (const destination of ["local-network", "cloud", "cloud-consumer-plan"] as const)
+					expect(
+						loosens({ ...loosenSubject(channel, destination), profile }),
+						`${channel} ${destination} ${profile}`,
+					).toBe(profile !== "responses-plan-v1" || destination === "cloud-consumer-plan");
+	});
 	it("never let drafting by itself use a provider that the owner signs in to", () => {
 		for (const channel of channels)
-			for (const profile of AI_HTTP_PROFILES) {
-				expect(loosens({ ...loosenSubject(channel), profile }), profile).toBe(true);
+			for (const profile of AI_HTTP_PROFILES)
 				for (const destination of ["local", "cloud-no-train"] as const)
 					expect(
 						enables({ ...autoDraftSubject(channel, destination), profile }),
 						`${channel} ${destination} ${profile}`,
 					).toBe(profile !== "responses-plan-v1");
-			}
 	});
 	it("never give the account's own id as the instance", () => {
 		for (const channel of channels) {
@@ -241,7 +259,9 @@ describe("policy subjects", () => {
 		}
 		expect(looser.length).toBeGreaterThan(0);
 		expect(
-			looser.filter((id) => !/endpoint-|-acknowledged-|-name-|without-tls|-as-/.test(id)),
+			looser.filter(
+				(id) => !/endpoint-|-acknowledged-|-name-|without-tls|-as-|loosen-.*-plan-v1/.test(id),
+			),
 		).toEqual([]);
 	});
 });

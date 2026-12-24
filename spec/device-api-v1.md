@@ -99,8 +99,8 @@ review answers until then, and names the facts it may show.
   that already holds its secret: the first secret stays.
 - Until an operation that takes a secret holds it, its challenge is `STALE`.
 - Until the signed statement is accepted, the hub holds the secret in memory
-  only. The transaction that accepts it stores the secret, encrypted, for what
-  the review named and nothing else.
+  only. The transaction that accepts it stores the secret encrypted, or of a new
+  PIN only its Argon2 hash, for what the review named and nothing else.
 - An operation ends when its statement is accepted, when it expires, and when
   the hub locks or restarts, the epoch changes or the device is revoked. The hub
   then drops its copy in memory but keeps the operation's record for at least a
@@ -286,22 +286,33 @@ answers `STALE`.
   profile,endpoint,destination,training:'no-train',disclosureVersion,
   acknowledgements}`: one account's mail or messages may also go to this one AI
   provider instance. `destination` is `local-network`, `cloud-no-train`, `cloud`
-  or `cloud-consumer-plan`, as the hub itself classifies the endpoint: `cloud` is
-  a public address that only the owner's own settings name. `training` is the
-  owner's declaration that the provider doesn't train on what it gets; one that
-  may train is refused. `acknowledgements` lists what the owner confirms by
-  signing, in this order and only what is needed: `training-off` for a chat
-  account and for `cloud-consumer-plan`, that training on this content is turned
-  off, and `provider-named` for a chat account, that the window named the
-  provider. `local` is the default and needs no consent, so it is refused, as are
-  `mcp-client` and `cloud-tool`, which need their own subjects.
+  or `cloud-consumer-plan`, as the hub itself classifies the instance.
+  `responses-plan-v1`, a provider that the owner signs in to, is taken only with
+  `cloud-consumer-plan`. Outside a consumer plan, `cloud-no-train` is only a
+  provider's own fixed address that the hub knows for the profile, together with
+  the owner's declaration in `training`; every other public address is `cloud`,
+  whatever the owner declared. `training` is the owner's declaration that the
+  provider doesn't train on what it gets; one that may train is refused.
+  `acknowledgements` lists what the owner confirms by signing, in this order and
+  only what is needed: `training-off` for a chat account and for
+  `cloud-consumer-plan`, that training on this content is turned off, and
+  `provider-named` for a chat account, that the window named the provider. For a
+  mail account outside a consumer plan, the signed `training:'no-train'` is the
+  training confirmation that the hub stores. It isn't listed among the
+  acknowledgements, so that each record has one form. `local` is the default and
+  needs no consent, so it is refused, as are `mcp-client` and `cloud-tool`, which
+  need their own subjects.
 - `policy.auto-draft-enable`: that account subject with `{instance,providerName,
   profile,endpoint,destination,disclosureVersion}`: what is new in the account
   gets a suggested draft without the owner asking each time, so its content goes
   to this provider by itself. It never sends anything. `destination` is only
   `local` or `cloud-no-train`, and `profile` is never `responses-plan-v1`, because
-  automatic drafting doesn't use a provider that the owner signs in to. Another
-  provider for the same account needs a new operation.
+  automatic drafting doesn't use a provider that the owner signs in to. With
+  `cloud-no-train` the owner's routing consent for the same account and instance
+  must be in force as well, when the operation is created, at the challenge and at
+  acceptance, or the hub answers `STALE`. Taking that consent back ends automatic
+  drafts there. Another provider for the same account needs a new operation and
+  takes the place of the one before.
 - Both policy kinds name two different IDs, the account and then the instance; a
   subject whose `instance` is its `account` is refused too. `providerName` is a
   [display name](pairing-v1.md#2-the-payload), `profile` is a profile of the
@@ -342,8 +353,9 @@ answers `STALE`.
   change replaces, so the record is of no use after another change. The new PIN,
   6–64 ASCII digits, travels as the operation's secret and never stands in a
   request, a subject, a digest or a statement. The hub stores only its Argon2
-  hash. The statement is signed with the PIN that is still in force. A forgotten
-  PIN isn't changed this way: that is recovery.
+  hash. A new PIN of another form is `INVALID_REQUEST`, and the operation still
+  waits for its secret. The statement is signed with the PIN that is still in
+  force. A forgotten PIN isn't changed this way: that is recovery.
 - `data.export`: `{scope:'export',channel:'email',account,alias,address,
   recipient}`: one mailbox, and the age public key its files are encrypted to.
   `recipient` is `age1` and 58 lower-case Bech32 characters. Whoever holds the
@@ -380,10 +392,11 @@ that describes the account or device (for a device: name, keys, pairing time and
 current set), the address kinds' `current` and the PIN's version must still match
 the hub's records. For the policy kinds so must the instance's name, profile and
 endpoint, its destination as the hub classifies it at that moment, and the
-declared training posture. For the AI kinds the instance must still exist, and
-its `name` and `account` must still match. The target device must be confirmed in
-the current epoch and not revoked, and `account.mode-full` needs a read-only
-account. If any of this doesn't hold, the hub answers `STALE`.
+declared training posture. Automatic drafts with `cloud-no-train` still need their
+routing consent. For the AI kinds the instance must still exist, and its `name`
+and `account` must still match. The target device must be confirmed in the current
+epoch and not revoked, and `account.mode-full` needs a read-only account. If any
+of this doesn't hold, the hub answers `STALE`.
 `canGrant(capabilities,subject)`, in TypeScript and Rust, holds when the signer
 holds `admin` and every capability of the new set; the hub checks it at operation
 creation, challenge and acceptance, and the trusted window checks it before asking
