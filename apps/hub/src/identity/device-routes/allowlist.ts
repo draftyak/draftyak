@@ -47,6 +47,10 @@ const PRODUCT_API_STATES: States = {
 	getMessageBody: "served",
 	pageAccounts: "served",
 	getAccount: "served",
+	getSchedulingNotice: "served",
+	acknowledgeSchedulingNotice: "served",
+	pageScheduledSends: "served",
+	cancelOutboxItem: "served",
 };
 // A contract row without a state here stays closed.
 const stateOf = (states: States, id: string): DeviceRouteState =>
@@ -118,6 +122,7 @@ const QUERY_ROUTES: ReadonlySet<string> = new Set([
 	"pageConversations",
 	"pageMessages",
 	"pageAccounts",
+	"pageScheduledSends",
 ]);
 const PARAMETER = /^(?:<[a-z]+>|\{[A-Za-z]+\})$/;
 interface Matcher {

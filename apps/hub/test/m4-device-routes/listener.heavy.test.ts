@@ -97,10 +97,16 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	getMessageBody: forRead("404 NOT_FOUND"),
 	pageAccounts: forRead("200"),
 	getAccount: forRead("400 INVALID_REQUEST"),
-	getSchedulingNotice: absent,
-	acknowledgeSchedulingNotice: absent,
-	pageScheduledSends: absent,
-	cancelOutboxItem: absent,
+	getSchedulingNotice: forRead("200"),
+	acknowledgeSchedulingNotice: forDesktop("200"),
+	pageScheduledSends: forRead("200"),
+	// A phone may write drafts but never cancel; the others learn that the hub has no such send.
+	cancelOutboxItem: [
+		...Array(4).fill("403 FORBIDDEN"),
+		"404 NOT_FOUND",
+		"403 FORBIDDEN",
+		"404 NOT_FOUND",
+	],
 };
 
 it("answers every route by the caller's role, capability, confirmation and epoch over mTLS", async () => {
@@ -222,6 +228,8 @@ it("refuses a request before any of its body arrives", async () => {
 		["cli", "/device/v1/operations", "403 FORBIDDEN"],
 		["mobile", "/device/v1/admin", "403 FORBIDDEN"],
 		["desktop", "/device/v1/login", "404 NOT_FOUND"],
+		["pending", `/api/v1/scheduling/outbox/${ID}/cancel`, "403 FORBIDDEN"],
+		["desktop", `/api/v1/scheduling/outbox/${ID}/cancel`, "400 INVALID_REQUEST"],
 	] as const)
 		expect(await answer(port, identities[standing], announced(target)), target).toBe(expected);
 });
