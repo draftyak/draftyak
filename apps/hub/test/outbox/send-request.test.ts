@@ -26,6 +26,7 @@ const [
 	{ advanceEpochForRestore },
 	{ JobQueue },
 	{ newId },
+	{ hasNewReply },
 	{ createNativeProposalProviders },
 	{ answerSendRequest, requestSendInTransaction },
 	{ sendSnapshotFor },
@@ -43,6 +44,7 @@ const [
 	import("../../src/identity/devices.ts"),
 	import("../../src/jobs/queue.ts"),
 	import("../../src/kernel/ids.ts"),
+	import("../../src/outbox/claim.ts"),
 	import("../../src/outbox/proposal-providers.ts"),
 	import("../../src/outbox/send-request.ts"),
 	import("../../src/outbox/send-snapshot.ts"),
@@ -72,6 +74,7 @@ const at = (notBefore: number, more: Partial<ScheduleAt> = {}): ScheduleAt => ({
 	...more,
 });
 const SOON = at(START + 60 * MINUTE);
+const LATER = at(START + 90 * MINUTE);
 const TABLES = [
 	"accounts",
 	"native_drafts",
@@ -439,6 +442,7 @@ describe("the same request again", () => {
 		expect(counted.flags).toHaveBeenCalledTimes(2);
 		await box.receive({ body: "Someone else's number is 1414213562" });
 		refusedAs(draft, "FLAGS_CHANGED");
+		refusedAs(draft, "FLAGS_CHANGED", SOON);
 		expect(items(draft)).toHaveLength(1);
 	});
 	it("still gives it when a new request would come too late for the time", () => {
@@ -461,16 +465,65 @@ describe("the same request again", () => {
 		]);
 		expect(lockOf(draft)).toBe(next.lockId);
 	});
-	it("replaces an item that says something else than the hub would send now", () => {
-		const draft = mail();
-		const old = waiting(ask(draft));
-		set = start("DYTEST other footer");
-		const next = waiting(ask(draft));
-		expect(next.snapshot.body.footer).toBe("DYTEST other footer");
+	it.each([
+		["the same time", SOON],
+		["another time", LATER],
+	])(
+		"replaces an item that says something else than the hub would send now (%s)",
+		(_name, time) => {
+			const chat = room({ memberCount: 7 });
+			const [draft, reply] = [mail(), chat.reply("DYTEST")];
+			const old = [draft, reply].map((each) => waiting(ask(each, SOON)));
+			set = start("DYTEST other footer");
+			const next = waiting(ask(draft, time));
+			expect(next.snapshot).toMatchObject({
+				schedule: time,
+				body: { footer: "DYTEST other footer" },
+			});
+			set = start(FOOTER);
+			chat.apply(channelChange({ channelId: "C0DYTEST", memberCount: 8 }));
+			const other = waiting(ask(reply, time));
+			expect(other.snapshot).toMatchObject({ schedule: time, chat: { memberCount: 8 } });
+			expect([...items(draft), ...items(reply)]).toEqual([
+				[old[0]?.id, "SUPERSEDED"],
+				[next.id, "PENDING_APPROVAL"],
+				[old[1]?.id, "SUPERSEDED"],
+				[other.id, "PENDING_APPROVAL"],
+			]);
+		},
+	);
+	it.each([
+		["the same time", SOON],
+		["another time", LATER],
+	])("replaces a send that waits for replies once one came (%s)", async (_name, time) => {
+		const threadId = "DYTEST-replies";
+		const headers = ["Message-ID: <a@example.org>"];
+		const draft = save(box.answer(await box.receive({ threadId, headers, internalDate: 990_000 })));
+		const old = waiting(ask(draft, SOON));
+		// It is older than the answered mail, so it is no new reply.
+		await box.receive({ threadId, internalDate: 989_000 });
+		expect(unchanged(() => ask(draft, SOON))).toEqual({ kind: "waiting", record: old });
+		await box.receive({ threadId, internalDate: 991_000 });
+		const next = waiting(ask(draft, time));
+		expect(next.snapshot).toEqual({ ...old.snapshot, outbox: next.id, schedule: time });
+		const { inboundWatermark: newest } = next;
+		expect([old, next].map((record) => hasNewReply(record, newest))).toEqual([true, false]);
 		expect(items(draft)).toEqual([
 			[old.id, "SUPERSEDED"],
 			[next.id, "PENDING_APPROVAL"],
 		]);
+	});
+	it.each([
+		["now", NOW],
+		["at a time", at(SOON.notBefore, { holdIfNewInbound: false })],
+	])("keeps a send that doesn't wait for replies when one came (%s)", async (_name, schedule) => {
+		const threadId = "DYTEST-replies";
+		const headers = ["Message-ID: <a@example.org>"];
+		const draft = save(box.answer(await box.receive({ threadId, headers })));
+		const first = ask(draft, schedule);
+		await box.receive({ threadId, internalDate: 991_000 });
+		expect(unchanged(() => ask(draft, schedule))).toEqual(first);
+		refusedAs(draft, "DRAFT_LOCKED", LATER);
 	});
 });
 
@@ -538,9 +591,11 @@ describe("a request that can't be sent", () => {
 			{ status: "credential_lost", deletionDeadline: START + DAY },
 		],
 	])("is refused for an account that %s", (_name, reason, next) => {
-		const draft = mail();
+		const [draft, asked] = [mail(), mail()];
+		waiting(ask(asked));
 		change(next);
 		refusedAs(draft, reason);
+		for (const schedule of [NOW, SOON]) refusedAs(asked, reason, schedule);
 	});
 	it("is refused without a recipient, and with a hidden one", () => {
 		refusedAs(mail({ to: [] }), "RECIPIENT_MISSING");

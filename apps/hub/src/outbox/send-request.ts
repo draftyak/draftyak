@@ -185,8 +185,14 @@ function timeAllowed(schedule: Schedule, at: number): boolean {
 }
 
 const sameSchedule = (a: Schedule, b: Schedule): boolean => canonicalize(a) === canonicalize(b);
+/** Whether two sends say the same, whatever their time is. */
 const sameSend = (a: CurrentSendSnapshotV1, b: CurrentSendSnapshotV1): boolean =>
-	canonicalize({ ...a, outbox: b.outbox }) === canonicalize(b);
+	canonicalize({ ...a, outbox: b.outbox, schedule: b.schedule }) === canonicalize(b);
+/** A send that waits for replies is withdrawn for any that came after its mark. */
+const sameReplies = (
+	{ snapshot: { schedule }, inboundWatermark }: NativeProposalRecord,
+	newest: number | null,
+): boolean => schedule.kind === "now" || !schedule.holdIfNewInbound || inboundWatermark === newest;
 
 /**
  * Makes one item that waits for the owner's approval, from the saved draft and the hub's own
@@ -207,13 +213,9 @@ export function requestSendInTransaction(
 	const { draft, revision } = current;
 	if (draft.state !== "open" || revision.rev !== expectedRev)
 		return { kind: "conflict", current: { draft, revision } };
+	if (original.draftLocked.call(proposals, tx, draft.id)) return refusal("DRAFT_LOCKED");
 	const at = clock.wallMs();
 	const waiting = waitingItem(operation, draft.id, at);
-	if (
-		(waiting !== undefined && !sameSchedule(waiting.snapshot.schedule, schedule)) ||
-		original.draftLocked.call(proposals, tx, draft.id)
-	)
-		return refusal("DRAFT_LOCKED");
 	const early = accountRefusal(record.account) ?? contentRefusal(tx, record, revision.content);
 	if (early !== undefined) return refusal(early);
 	const facts = providers?.facts(tx, bound, current);
@@ -225,10 +227,17 @@ export function requestSendInTransaction(
 	});
 	const unsupported = channelRefusal(snapshot);
 	if (unsupported !== undefined) return refusal(unsupported);
-	// The answer to this request was lost. The item still says what a new one would say.
-	if (waiting !== undefined && sameSend(waiting.snapshot, snapshot)) {
+	// The owner can still approve it, and it does what a new one would do. Any other is replaced.
+	if (
+		waiting !== undefined &&
+		sameSend(waiting.snapshot, snapshot) &&
+		sameReplies(waiting, facts.inboundWatermark)
+	) {
 		original.assertItem.call(proposals, tx, waiting.id);
-		return { kind: "waiting", record: waiting };
+		// With the same time, the answer to an earlier request was lost.
+		return sameSchedule(waiting.snapshot.schedule, schedule)
+			? { kind: "waiting", record: waiting }
+			: refusal("DRAFT_LOCKED");
 	}
 	if (!timeAllowed(schedule, at)) return refusal("SCHEDULE_TIME_INVALID");
 	const { id } = original.propose.call(proposals, scope, peer, {
