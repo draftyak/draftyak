@@ -4,10 +4,13 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { unstageSidecar } from "../tauri-app/scripts/stage-sidecar.ts";
+import vitestConfig from "../vitest.config.ts";
 
 const spikeDir = path.resolve(import.meta.dirname, "..");
 const tauriDir = path.join(spikeDir, "tauri-app", "src-tauri");
@@ -108,8 +111,8 @@ async function hub(
 		await sleep(20);
 	}
 	child.stdin.end(input);
-	const [code] = (await exited) as [number | null];
-	return { code, stdout, stderr: stderr.join("") };
+	const [exitCode] = (await exited) as [number | null];
+	return { code: exitCode, stdout, stderr: stderr.join("") };
 }
 
 describe("stub hub framing before an unlock", () => {
@@ -155,5 +158,153 @@ describe("stub hub framing before an unlock", () => {
 			expect(run.stderr).toContain(written);
 		}
 		expect(run.stderr).toMatch(/^hub: stopping \(stdin closed\)$/m);
+	});
+});
+
+// What stage-sidecar writes, below src-tauri, in a list of this file's own, so a location the code
+// leaves out fails its row; and files beside them that a removal must leave, among them names that
+// only start like a staged folder's.
+const STAGED = ["binaries", "resources/prebuilds", "resources/sqlite3mc", "../ui/vendor"];
+const BESIDE = [
+	"Cargo.toml",
+	"resources/hub.mjs",
+	"resources/prebuilds.txt",
+	"../ui/index.html",
+	"../ui/vendor.txt",
+];
+const at = (dir: string, rel: string): string => path.join(dir, ...rel.split("/"));
+const left = (dir: string, rels: readonly string[]): string[] =>
+	rels.filter((rel) => fs.existsSync(at(dir, rel)));
+
+// A temporary tauri-app folder with a file in each of `folders` and each file beside them: `use`
+// gets its src-tauri folder, and the folder goes afterwards.
+async function inStaged(
+	use: (dir: string) => void | Promise<void>,
+	folders: readonly string[] = STAGED,
+): Promise<void> {
+	const app = fs.mkdtempSync(path.join(os.tmpdir(), "draftyak-s05-staged-"));
+	const dir = path.join(app, "src-tauri");
+	try {
+		for (const rel of [...folders.map((folder) => `${folder}/lib/index.js`), ...BESIDE]) {
+			fs.mkdirSync(path.dirname(at(dir, rel)), { recursive: true });
+			fs.writeFileSync(at(dir, rel), "x\n");
+		}
+		await use(dir);
+	} finally {
+		fs.rmSync(app, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+	}
+}
+
+describe("unstageSidecar", () => {
+	const copies = fs.mkdtempSync(path.join(os.tmpdir(), "draftyak-s05-copies-"));
+	afterAll(() => fs.rmSync(copies, { recursive: true, force: true, maxRetries: 5 }));
+
+	it.each(STAGED)(
+		"removes every folder the stage writes, and nothing beside them: %s",
+		async (rel) => {
+			await inStaged((dir) => {
+				unstageSidecar(dir);
+				expect([left(dir, [rel]), left(dir, BESIDE)]).toEqual([[], BESIDE]);
+			});
+		},
+	);
+
+	// Before a heavy run on a fresh checkout nothing is staged yet.
+	it("leaves a checkout with nothing staged as it is", async () => {
+		await inStaged((dir) => {
+			unstageSidecar(dir);
+			expect(left(dir, BESIDE)).toEqual(BESIDE);
+		}, []);
+	});
+
+	// A copy of stage-sidecar.ts whose list leaves `rel` out, loading the kit by its file.
+	async function without(
+		rel: string,
+	): Promise<typeof import("../tauri-app/scripts/stage-sidecar.ts")> {
+		const kit = pathToFileURL(require.resolve("@draftyak/spike-kit")).href;
+		const changes = [
+			[`\t"${rel}",\n`, ""],
+			['from "@draftyak/spike-kit"', `from ${JSON.stringify(kit)}`],
+		] as const;
+		const source = read(path.join(spikeDir, "tauri-app", "scripts", "stage-sidecar.ts"));
+		const changed = changes.reduce(
+			(text, [from, to]) => {
+				const parts = text.split(from);
+				if (parts.length !== 2) throw new Error(`stage-sidecar.ts must hold ${from} once`);
+				return parts.join(to);
+			},
+			source.replaceAll("\r\n", "\n"),
+		);
+		const copy = path.join(fs.mkdtempSync(path.join(copies, "copy-")), "stage-sidecar.ts");
+		fs.writeFileSync(copy, changed);
+		return import(pathToFileURL(copy).href);
+	}
+
+	it.each(STAGED)(
+		"leaves a staged folder behind once it is left out of the list: %s",
+		async (rel) => {
+			const copy = await without(rel);
+			await inStaged((dir) => {
+				copy.unstageSidecar(dir);
+				expect(left(dir, STAGED)).toEqual([rel]);
+			});
+		},
+	);
+
+	it("gives the heavy tier a global setup that unstages, and the default tier none", async () => {
+		const setups = ["heavy", "test"].map(
+			(mode) => vitestConfig({ command: "serve", mode }).test?.globalSetup,
+		);
+		expect(setups).toEqual([["./test/unstage.ts"], undefined]);
+		// The heavy tier's file, ./test/unstage.ts from the spike's folder, with unstageSidecar
+		// recorded through stage-sidecar's live binding; a removal that fails throws through both.
+		const calls: unknown[][] = [];
+		let failing = false;
+		const stage = await import("../tauri-app/scripts/stage-sidecar.ts");
+		const spied = vi.spyOn(stage, "unstageSidecar").mockImplementation((...args: unknown[]) => {
+			calls.push(args);
+			if (failing) throw new Error("still held");
+		});
+		try {
+			const { setup, teardown } = await import("./unstage.ts");
+			setup();
+			teardown();
+			expect(calls).toEqual([[], []]);
+			failing = true;
+			expect(() => setup()).toThrow("still held");
+			expect(() => teardown()).toThrow("still held");
+		} finally {
+			spied.mockRestore();
+		}
+	});
+
+	// Windows can't remove an addon a running process has loaded; Linux and macOS remove it at once.
+	it("removes a staged addon once its hub has exited, retrying on Windows", {
+		timeout: 60_000,
+	}, async () => {
+		await inStaged(async (dir) => {
+			const name = `${process.platform}-${process.arch}.node`;
+			const pkg = path.dirname(require.resolve("better-sqlite3-multiple-ciphers/package.json"));
+			const addon = at(dir, `resources/prebuilds/${name}`);
+			fs.copyFileSync(path.join(pkg, "prebuilds", name), addon);
+			// The hub: it loads the addon, says so, and exits a second later.
+			const code = `process.dlopen({ exports: {} }, ${JSON.stringify(addon)}); console.log("loaded"); setTimeout(() => {}, 1000);`;
+			const hub = spawn(process.execPath, ["-e", code], { windowsHide: true });
+			const exited = once(hub, "exit");
+			const loaded = await new Promise<boolean>((resolve) => {
+				hub.stdout.once("data", () => resolve(true));
+				hub.once("exit", () => resolve(false));
+			});
+			expect(loaded).toBe(true);
+			let held = false;
+			try {
+				fs.rmSync(addon);
+			} catch {
+				held = true;
+			}
+			unstageSidecar(dir);
+			expect([held, left(dir, STAGED)]).toEqual([process.platform === "win32", []]);
+			expect((await exited)[0]).toBe(0);
+		});
 	});
 });

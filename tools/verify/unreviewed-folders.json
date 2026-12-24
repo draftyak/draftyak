@@ -1,0 +1,20 @@
+[
+  "apps",
+  "docker",
+  "packages",
+  "plugins",
+  "tools/bundle-hub",
+  "tools/calendar-goldens",
+  "tools/doctor",
+  "tools/egress-recorder",
+  "tools/installers",
+  "tools/launch-checks",
+  "tools/mcp-conformance",
+  "tools/mcpb",
+  "tools/native-app-release",
+  "tools/native-dependency-policy",
+  "tools/openapi-drift",
+  "tools/packaging",
+  "tools/release-guard",
+  "tools/transport-tests"
+]
