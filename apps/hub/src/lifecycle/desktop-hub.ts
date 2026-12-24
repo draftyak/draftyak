@@ -155,7 +155,7 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 		const { masterKey, bootstrapSecret } = input.takeInitial();
 		try {
 			const opening = open(
-				{ folder, nativeBinding: binding, masterKey, clock },
+				{ folder, nativeBinding: binding, masterKey, clock, lifecycle },
 				DEVICE_API,
 				bootstrapSecret,
 			);

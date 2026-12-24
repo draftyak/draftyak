@@ -187,6 +187,8 @@ describe("start and stop", () => {
 		const [options, config, bootstrapSecret] = hub.open.mock.calls[0] ?? expect.unreachable();
 		expect(options.folder).toBe(folder);
 		expect(options.nativeBinding).toBe(path.join(entry, "native", BINDING));
+		// The session's daily maintenance follows this state.
+		expect(options.lifecycle?.state).toBe("ready");
 		expect(options.masterKey.derive("db")).toEqual(new MasterKey(key).derive("db"));
 		expect(bootstrapSecret).toEqual(secret);
 		expect(config).toEqual({ testUpstreams: false, runtimeMode: "sidecar" });

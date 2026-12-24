@@ -325,6 +325,17 @@ export class HubStore {
 		const [result] = this.#db.pragma("wal_checkpoint(TRUNCATE)") as { busy: number }[];
 		if (result?.busy !== 0) throw new Error("Database checkpoint is busy");
 	}
+	/** Gives up to `limit` unused pages of the file back to the disk; returns how many. */
+	releaseFreePages(limit: number): number {
+		if (this.#closed || this.#busy || this.#upgrade)
+			throw new Error("Database is unavailable or already in use");
+		if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("Invalid page limit");
+		const unused = () => this.#db.pragma("main.freelist_count", { simple: true }) as number;
+		const before = unused();
+		this.#revision++;
+		this.#db.pragma(`main.incremental_vacuum(${limit})`);
+		return before - unused();
+	}
 	/** Sets the `snapshots` option once after opening, for a caller that has to read the file first. */
 	enableSnapshots(options: SnapshotOptions): void {
 		if (this.#closed || this.#busy) throw new Error("Database is unavailable or already in use");
