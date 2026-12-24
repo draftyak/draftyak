@@ -160,6 +160,16 @@ export class FlowAccounts {
 		return row.reconnect === 1 || dependent.length > 0 ? "unconfirmed" : undefined;
 	}
 
+	/**
+	 * What becomes of the permission the account had before this flow. After a sign-in with a client
+	 * of another Cloud project it isn't used any more, but Google keeps it until the owner removes it.
+	 */
+	earlier(scope: WorkScope, row: FlowRow, clientId: string): "none" | "unconfirmed" {
+		if (row.reconnect === 0) return "none";
+		const client = this.#clients.relation(this.#database.sql(scope), row.accountId, clientId);
+		return client === "own" || client === "same-project" ? "none" : "unconfirmed";
+	}
+
 	/** What the owner approves. A reconnect shows the account's own alias and history as they are. */
 	subject(
 		scope: WorkScope,

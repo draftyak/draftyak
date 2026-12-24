@@ -301,13 +301,8 @@ describe("an approved new connection", () => {
 			];
 			for (const [reason, input, arrange] of attempts) {
 				arrange();
-				const { id: flowId } = s.signIn.start(s.device.peer, input);
-				const client = { clientId, clientSecret: null };
-				s.signIn.bindClient(s.device.peer, { flowId, client, redirectUri: REDIRECT });
-				const { authorizationUrl } = s.signIn.authorize(s.device.peer, { flowId });
-				s.relay(flowId, new URL(authorizationUrl).searchParams.get("state") as string);
-				await settle();
-				if (s.now().phase === "review") s.signIn.cancel(s.device.peer, { flowId });
+				const flow = await s.signInAs(input, { clientId, clientSecret: null });
+				if (flow.phase === "review") s.signIn.cancel(s.device.peer, { flowId: flow.id });
 				await settle();
 				// Signing an account in again never revokes, whatever the client.
 				expect(s.now()).toMatchObject({
@@ -374,6 +369,28 @@ describe("signing an account in again", () => {
 			{ client_id: "DYTEST-public-client", secret_ref: null },
 		]);
 		expect(count("credentials")).toBe(credentials - 1);
+	});
+
+	it.each([
+		["the same client", "100000000001-a.example", "none"],
+		["another client of its Cloud project", "100000000001-b.example", "none"],
+		["a client of another Cloud project", "100000000002-a.example", "unconfirmed"],
+		["a client of no known Cloud project", "DYTEST-second-client", "unconfirmed"],
+	])("says what became of the earlier permission after %s", async (_name, clientId, cleanup) => {
+		const account = await s.connected();
+		s.f.store.write((sql) =>
+			sql.run("UPDATE main.gmail_account_clients SET client_id='100000000001-a.example'"),
+		);
+		await s.signInAs(again(account.id), { clientId, clientSecret: null });
+		s.complete(s.approval(s.review()));
+		await settle();
+		const connected = { phase: "connected", reason: null, cleanup };
+		expect(s.now()).toMatchObject(connected);
+		s.signIn = s.open();
+		expect(s.now()).toMatchObject(connected);
+		const cleanups = native.auditActions(s.f).filter((action) => action.includes(".cleanup."));
+		expect(cleanups).toEqual(cleanup === "none" ? [] : ["gmail.connect.cleanup.unconfirmed"]);
+		expect(s.google.revoke).not.toHaveBeenCalled();
 	});
 
 	it("switches the mode with a grant of its own and leaves a paused account paused", async () => {

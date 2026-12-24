@@ -28,7 +28,7 @@ import {
 	connectFlow,
 	type FlowRow,
 	failFlow,
-	flowPhase,
+	flowOutcome,
 	insertFlow,
 	interruptFlows,
 	latestFlow,
@@ -410,10 +410,12 @@ export class GmailSignIn {
 			}
 			const subject = this.#accounts.subject(scope, row, installation, address);
 			if (statement.kind !== KIND || statement.digest !== jcsSha256(subject)) refuseFlow("STALE");
-			if (!connectFlow(sql, row.id, row.generation)) refuseFlow("STALE");
+			const cleanup = this.#accounts.earlier(scope, row, client.clientId);
+			if (!connectFlow(sql, row.id, row.generation, cleanup)) refuseFlow("STALE");
 			const actor = Object.freeze({ kind: "device", id: deviceId } as const);
 			this.#accounts.connect(scope, row, installation, { address, client }, actor);
 			this.#audit(sql, row, "connected", actor);
+			if (cleanup !== "none") this.#audit(sql, row, `cleanup.${cleanup}`, HUB);
 			this.#checkApprover(sql, flow, facts.peer);
 			// Last, after everything that can refuse the approval.
 			this.#accounts.storeTokens(scope, row, tokens);
@@ -725,17 +727,19 @@ export class GmailSignIn {
 	#confirm(flow: Flow): void {
 		if (!flow.committing) return;
 		flow.committing = false;
-		let phase: FlowRow["phase"] | undefined;
+		let outcome: Pick<FlowRow, "phase" | "cleanup"> | undefined;
 		try {
-			phase = this.#options.store.read((sql) => flowPhase(sql, flow.row.id));
+			outcome = this.#options.store.read((sql) => flowOutcome(sql, flow.row.id));
 		} catch {
 			/* Handled as unknown below. */
 		}
-		if (phase === "review") return;
+		if (outcome?.phase === "review") return;
 		// Never revoked from here on: these tokens are, or may be, the connection's.
 		flow.permission = undefined;
-		if (phase === "connected") flow.phase = "connected";
-		else {
+		if (outcome?.phase === "connected") {
+			flow.phase = "connected";
+			flow.cleanup = outcome.cleanup;
+		} else {
 			flow.phase = "failed";
 			flow.reason = "store-failed";
 			flow.cleanup = "unconfirmed";

@@ -223,7 +223,7 @@ function gmailFlowSchemas(
 				cleanup: {
 					...oneOf(values.GMAIL_FLOW_CLEANUPS),
 					description:
-						"What became of a permission Google gave a flow that failed. kept: a connection in use needs it. unconfirmed: it may still exist at Google.",
+						"What became of a permission from Google: the one a failed flow was given, or the one of the client that a connected flow replaced. kept: the mailbox that signed in is connected here and works with it. unconfirmed: it may still exist at Google.",
 				},
 				clientId: nullable(clientId),
 				createdAt,
