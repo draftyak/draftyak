@@ -552,6 +552,67 @@ describe("native parsed extraction storage", () => {
 	);
 });
 
+describe("parsed sender check DATA", () => {
+	const facts = {
+		listMail: false,
+		bulkOrAutomatic: true,
+		noReplySender: false,
+		addressedToOwner: true,
+	};
+	const pass = { dmarc: "pass", reason: "verified", verifiedSender: "sender@example.invalid" };
+	const fail = { dmarc: "fail", reason: "dmarc-fail" };
+	const sender = { address: "sender@example.invalid" };
+
+	it("reads a row from before the sender check as unknown after a restart", async () => {
+		const { f, source, mail, messageId } = await prepared();
+		passes(f, source);
+		const old = f.database.write((scope) => f.model.commit(scope, source, mail));
+		expect(JSON.parse(String(savedCacheRow(f, messageId).parsed_json))).not.toHaveProperty("facts");
+		const reopened = await f.restart();
+		const stored = reopened.database.write((scope) =>
+			reopened.model.read(scope, f.ref(), messageId),
+		);
+		expect(stored).toEqual(old);
+		expect(stored?.mail.auth).toEqual({ dmarc: "none", reason: "unsupported-provider" });
+		expect(stored?.mail.facts).toBeUndefined();
+	});
+
+	it.each([
+		["a pass", { auth: pass, facts }],
+		["a failure", { auth: fail, facts }],
+		["a failure without the facts", { auth: fail }],
+		["an unknown result", { auth: { dmarc: "none", reason: "unaligned-from" }, facts }],
+	] as const)("keeps %s across commit and read", async (_label, change) => {
+		const { f, source, mail, messageId } = await prepared();
+		passes(f, source);
+		const input = { ...mail, ...change } as ParsedMail;
+		f.database.write((scope) => f.model.commit(scope, source, input));
+		const stored = f.database.write((scope) => f.model.read(scope, f.ref(), messageId));
+		expect(stored?.mail).toEqual(input);
+	});
+
+	it.each([
+		["a pass without the facts", { auth: pass }],
+		["a pass for someone else", { auth: { ...pass, verifiedSender: "x@example.invalid" }, facts }],
+		["a pass without its sender", { auth: { dmarc: "pass", reason: "verified" }, facts }],
+		["a pass with two senders", { auth: pass, facts, from: [sender, sender] }],
+		["a pass with the reason of a failure", { auth: { ...pass, reason: "dmarc-fail" }, facts }],
+		["a failure that names a sender", { auth: { ...pass, ...fail }, facts }],
+		["an unknown reason", { auth: { dmarc: "none", reason: "trusted" } }],
+		["a missing fact", { facts: { listMail: true } }],
+		["an extra fact", { facts: { ...facts, trusted: true } }],
+		["a fact that isn't true or false", { facts: { ...facts, listMail: "false" } }],
+	] as const)("refuses %s", async (_label, change) => {
+		const { f, source, mail } = await prepared();
+		passes(f, source);
+		const input: unknown = { ...mail, ...change };
+		expect(() =>
+			f.database.write((scope) => f.model.commit(scope, source, input as ParsedMail)),
+		).toThrow(NativeParsedError);
+		expect(rowCount(f)).toBe(0);
+	});
+});
+
 describe("parsed Reply-To header count DATA", () => {
 	it.each([
 		["zero", "", 0],

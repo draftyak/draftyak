@@ -1,7 +1,12 @@
 import { Buffer } from "node:buffer";
 import { createHash, type Hash } from "node:crypto";
 import { types } from "node:util";
-import { checkedParsedMail, contentErrorCode, type ParsedMail } from "@draftyak/content";
+import {
+	checkedParsedMail,
+	contentErrorCode,
+	type MailAuth,
+	type ParsedMail,
+} from "@draftyak/content";
 import { EmailAddress, type Provenance } from "@draftyak/protocol/entities/common";
 import type { BlobRef } from "@draftyak/protocol/normalized-change";
 import { NativeAccounts } from "../accounts/records.ts";
@@ -140,6 +145,20 @@ function blob(value: BlobRef): BlobRef {
 	return Object.freeze({ ref: id(fields(value, ["ref"]).ref) });
 }
 
+const AUTH_RESULTS: ReadonlyMap<unknown, unknown> = new Map(
+	Object.entries({
+		verified: "pass",
+		"dmarc-fail": "fail",
+		"unsupported-provider": "none",
+		"ambiguous-from": "none",
+		"missing-results": "none",
+		"untrusted-authserv": "none",
+		"invalid-results": "none",
+		"no-dmarc-pass": "none",
+		"unaligned-from": "none",
+	} satisfies Record<MailAuth["reason"], MailAuth["dmarc"]>),
+);
+
 /** Materialize bounded inert JSON before shared checks or serialization can observe it. */
 function snapshot(value: unknown): unknown {
 	let nodes = 0,
@@ -258,22 +277,31 @@ function parsed(value: unknown): ParsedMail {
 			"bodyRefusal",
 			"replyToHeaderCount",
 			"untrustedHtml",
+			"facts",
 		],
 	);
 	sha(m.rawSha256);
 	if (m.direction !== "inbound") refuse();
-	const auth = fields(m.auth, ["dmarc", "reason"]);
-	if (
-		auth.dmarc !== "none" ||
-		!["unsupported-provider", "ambiguous-from"].includes(String(auth.reason))
-	)
-		refuse();
 	for (const name of ["from", "to", "cc", "bcc", "replyTo"])
 		for (const item of array(m[name], 500)) {
 			const b = fields(item, ["address"], ["name"]);
 			if (!EmailAddress.safeParse(b.address).success) refuse();
 			if (b.name !== undefined) text(b.name, 65_536);
 		}
+	if (m.facts !== undefined)
+		for (const fact of Object.values(
+			fields(m.facts, ["listMail", "bulkOrAutomatic", "noReplySender", "addressedToOwner"]),
+		))
+			if (typeof fact !== "boolean") refuse();
+	const auth = fields(m.auth, ["dmarc", "reason"], ["verifiedSender"]);
+	if (AUTH_RESULTS.get(auth.reason) !== auth.dmarc) refuse();
+	const from = m.from as ParsedMail["from"];
+	if (
+		auth.dmarc === "pass"
+			? from.length !== 1 || auth.verifiedSender !== from[0]?.address || m.facts === undefined
+			: auth.verifiedSender !== undefined
+	)
+		refuse();
 	text(m.subject, 65_536);
 	for (const name of ["messageId", "inReplyTo", "references", "date"])
 		if (m[name] !== undefined) text(m[name], 65_536);
