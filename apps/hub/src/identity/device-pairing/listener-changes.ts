@@ -31,6 +31,10 @@ interface Authority {
 }
 
 const followers = new WeakMap<HubSession, () => unknown>();
+const generations = new WeakMap<HubSession, number>();
+/** Another number after every change in this session, also after one that a later one undid. */
+export const deviceListenerGeneration = (session: HubSession): number =>
+	generations.get(session) ?? 0;
 
 function guarded<T>(session: HubSession, tx: SqlTransaction, work: () => T): T {
 	try {
@@ -102,6 +106,7 @@ function finish(
 	at: number,
 ): void {
 	session.audit.append(tx, { id: newId(at), at, action, actor: by.actor, refs });
+	generations.set(session, deviceListenerGeneration(session) + 1);
 	// The caller's transaction is synchronous, so it has ended, either way, when this runs.
 	queueMicrotask(() => followers.get(session)?.());
 }

@@ -93,6 +93,7 @@ export function createPendingAdminService(approvals: NativeApprovalsHandle): Pen
 		accountChanges,
 		pluginChanges,
 		deviceChanges,
+		addressChanges,
 	} = guard(() => approvals.get());
 	// Every other kind lacks a merged subject or an executor, and refuses with one fixed code.
 	const executors: ReadonlyMap<string, Executor | PluginExecutor> = new Map<
@@ -151,6 +152,7 @@ export function createPendingAdminService(approvals: NativeApprovalsHandle): Pen
 			},
 		]),
 		...deviceChanges,
+		...addressChanges,
 	]);
 	const executor = (kind: string): Executor | PluginExecutor =>
 		executors.get(kind) ?? refuse("KIND_UNAVAILABLE");

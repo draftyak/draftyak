@@ -171,6 +171,13 @@ function describes(review: OperationReview, request: OperationRequest): boolean 
 			review.subject.device === request.ids[0] &&
 			canonicalize(review.subject.capabilities) === canonicalize(request.capabilities)
 		);
+	if (review.kind === "access.bind-address-add")
+		return request.kind === review.kind && review.subject.address === request.address;
+	if (review.kind === "access.advertised-addresses-set")
+		return (
+			request.kind === review.kind &&
+			canonicalize(review.subject.addresses) === canonicalize(request.addresses)
+		);
 	return (
 		(review.kind === "account.connect" ||
 			review.kind === "account.disconnect" ||

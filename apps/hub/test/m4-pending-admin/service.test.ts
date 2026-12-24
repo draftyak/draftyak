@@ -241,6 +241,8 @@ describe("what the device channel refuses", () => {
 			"data.backup",
 			"security.device-capabilities",
 			"security.pin-change",
+			"access.bind-address-add",
+			"access.advertised-addresses-set",
 		];
 		const kinds = ADMIN_KINDS.filter((kind) => !executed.includes(kind));
 		expect(kinds).toEqual(expect.arrayContaining(["plugin.install", "data.export"]));
@@ -258,8 +260,6 @@ describe("what the device channel refuses", () => {
 			"ai.credential-disconnect": 1,
 		};
 		const wanted: Readonly<Record<string, object>> = {
-			"access.bind-address-add": { address: "127.0.0.2:8443" },
-			"access.advertised-addresses-set": { addresses: ["hub.example.invalid:8443"] },
 			"data.export": { recipient: `age1${"q".repeat(58)}` },
 		};
 		for (const kind of kinds)
