@@ -608,6 +608,7 @@ export function attachNativeDeviceHttp(
 					limit,
 					bodyRefusal(route),
 				);
+				held = bytes;
 				const asked =
 					readAdminDeviceRequest(route, target ?? "", bytes) ?? refuse("INVALID_REQUEST");
 				if (closed || ending || socket.destroyed) return;

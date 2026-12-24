@@ -1028,6 +1028,30 @@ it.each<[string, number, number, (port: number) => Buffer]>([
 		(port) => post(port, "/device/v1/bootstrap", Buffer.from(JSON.stringify({ pin: PIN }))),
 	],
 	[
+		"an unreadable approval",
+		400,
+		2,
+		(port) =>
+			post(
+				port,
+				"/device/v1/admin",
+				Buffer.from(JSON.stringify({ statement: "", signature: "", pin: PIN })),
+				["Content-Type: application/json"],
+			),
+	],
+	[
+		"the revocation of an unknown device",
+		404,
+		2,
+		(port) =>
+			post(
+				port,
+				"/device/v1/devices/revoke",
+				Buffer.from(JSON.stringify({ device: "01ARZ3NDEKTSV4RRFFQ69G5FAV", pin: PIN })),
+				["Content-Type: application/json"],
+			),
+	],
+	[
 		"an oversized body",
 		413,
 		1,
