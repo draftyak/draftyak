@@ -26,7 +26,12 @@ import { createHubLifecycle, type HubLifecycle, HubLifecycleError } from "./stat
 /** How long an exit waits for the last line on stderr, which a pipe may take a moment to accept. */
 const STDERR_FLUSH_MS = 500;
 
-const DEVICE_API = Object.freeze({ testUpstreams: false, runtimeMode: "sidecar" } as const);
+const DEVICE_API = Object.freeze({
+	testUpstreams: false,
+	runtimeMode: "sidecar",
+	// The desktop app adds nothing below what the owner wrote.
+	footerPolicy: Object.freeze({ footer: "" }),
+} as const);
 const CODED_ERRORS = [
 	StartupRefusal,
 	SidecarInputError,
