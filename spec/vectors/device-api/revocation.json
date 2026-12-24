@@ -1,0 +1,196 @@
+{
+  "format": "draftyak.vectors.device-api.v1",
+  "description": "Revoking one device: the request with its PIN and the answer with the number of messages that need approval again.",
+  "cases": [
+    {
+      "id": "revocation-request-without-pin",
+      "action": "request",
+      "route": "device-revocation",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+      },
+      "valid": false
+    },
+    {
+      "id": "revocation-request-null-pin",
+      "action": "request",
+      "route": "device-revocation",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": null
+      },
+      "valid": false
+    },
+    {
+      "id": "revocation-request-number-pin",
+      "action": "request",
+      "route": "device-revocation",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": 123456
+      },
+      "valid": false
+    },
+    {
+      "id": "revocation-request-empty-pin",
+      "action": "request",
+      "route": "device-revocation",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": ""
+      },
+      "valid": false
+    },
+    {
+      "id": "revocation-request-without-device",
+      "action": "request",
+      "route": "device-revocation",
+      "value": {
+        "pin": "123456"
+      },
+      "valid": false
+    },
+    {
+      "id": "revocation-request-lower-case-device",
+      "action": "request",
+      "route": "device-revocation",
+      "value": {
+        "device": "01jaz3w3b6q8m2v0g5t9k4x7rm",
+        "pin": "123456"
+      },
+      "valid": false
+    },
+    {
+      "id": "revocation-request-device-list",
+      "action": "request",
+      "route": "device-revocation",
+      "value": {
+        "device": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        ],
+        "pin": "123456"
+      },
+      "valid": false
+    },
+    {
+      "id": "revocation-request-two-devices",
+      "action": "request",
+      "route": "device-revocation",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "123456",
+        "devices": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "revocation-request-signature",
+      "action": "request",
+      "route": "device-revocation",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "123456",
+        "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "valid": false
+    },
+    {
+      "id": "revocation-request-duplicate-device",
+      "action": "request",
+      "route": "device-revocation",
+      "receivedHex": "7b22646576696365223a2230314a415a335733423651384d325630473554394b3458375248222c22646576696365223a2230314a415a335733423651384d325630473554394b345837524d222c2270696e223a22313233343536227d",
+      "valid": false
+    },
+    {
+      "id": "revocation-answer-no-messages",
+      "action": "response",
+      "route": "device-revocation",
+      "value": {
+        "revoked": true,
+        "reapproval": 0
+      },
+      "valid": true
+    },
+    {
+      "id": "revocation-answer-revoked-before",
+      "action": "response",
+      "route": "device-revocation",
+      "value": {
+        "revoked": false,
+        "reapproval": 0
+      },
+      "valid": true
+    },
+    {
+      "id": "revocation-answer-revoked-before-with-messages",
+      "action": "response",
+      "route": "device-revocation",
+      "value": {
+        "revoked": false,
+        "reapproval": 1
+      },
+      "valid": false
+    },
+    {
+      "id": "revocation-answer-negative-count",
+      "action": "response",
+      "route": "device-revocation",
+      "value": {
+        "revoked": true,
+        "reapproval": -1
+      },
+      "valid": false
+    },
+    {
+      "id": "revocation-answer-fraction",
+      "action": "response",
+      "route": "device-revocation",
+      "value": {
+        "revoked": true,
+        "reapproval": 1.5
+      },
+      "valid": false
+    },
+    {
+      "id": "revocation-answer-largest-count",
+      "action": "response",
+      "route": "device-revocation",
+      "value": {
+        "revoked": true,
+        "reapproval": 9007199254740991
+      },
+      "valid": true
+    },
+    {
+      "id": "revocation-answer-unsafe-count",
+      "action": "response",
+      "route": "device-revocation",
+      "value": {
+        "revoked": true,
+        "reapproval": 9007199254740992
+      },
+      "valid": false
+    },
+    {
+      "id": "revocation-answer-without-count",
+      "action": "response",
+      "route": "device-revocation",
+      "value": {
+        "revoked": true
+      },
+      "valid": false
+    },
+    {
+      "id": "revocation-answer-text-flag",
+      "action": "response",
+      "route": "device-revocation",
+      "value": {
+        "revoked": "true",
+        "reapproval": 3
+      },
+      "valid": false
+    }
+  ]
+}

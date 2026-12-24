@@ -138,6 +138,16 @@ export const routes: readonly RouteVector[] = [
 	route("admin", "POST", "admin", "admin", "SignedEnvelope", 32768, 1024, "Accepted", "admin.v1"),
 	route("sync-pause", "POST", "sync/pause", "organize", "SyncPause", 1024, 1024, "SyncPause"),
 	route("events", "GET", "events", "read", "EventsRequest", 1024, 65536, "EventFrame"),
+	route(
+		"device-revocation",
+		"POST",
+		"devices/revoke",
+		"approve",
+		"DeviceRevocationRequest",
+		1024,
+		1024,
+		"DeviceRevocation",
+	),
 ];
 export const errors: Readonly<Record<string, number>> = {
 	INVALID_REQUEST: 400,
@@ -158,6 +168,17 @@ export const errors: Readonly<Record<string, number>> = {
 	SCHEDULE_LIMIT: 409,
 	SCHEDULING_UNAVAILABLE: 503,
 	UNAVAILABLE: 503,
+};
+export const routeErrors: Readonly<Record<string, readonly string[]>> = {
+	"device-revocation": [
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
+		"PIN_INVALID",
+		"PIN_LOCKED",
+		"UNAVAILABLE",
+	],
 };
 export const adminKinds = [
 	"plugin.install",
@@ -212,6 +233,7 @@ export const generate = (): VectorFile[] => [
 			description: "Closed route, error, required-capability and confirmation-preset catalogues.",
 			routes,
 			errors,
+			routeErrors,
 			capabilities,
 			presets,
 		},

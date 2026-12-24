@@ -1,9 +1,9 @@
 # Device API v1
 
 This is the L2 contract consumed by the desktop's native code. It covers the
-catalogue, pending/confirmed device status, reviews, challenges, signed envelopes
-and ID-only events. It does not replace the hub's current authorization, PIN
-locking, challenge consumption or trusted-window checks.
+catalogue, pending/confirmed device status, reviews, challenges, signed envelopes,
+device operations and ID-only events. It does not replace the hub's current
+authorization, PIN locking, challenge consumption or trusted-window checks.
 
 JSON request/response objects reject unknown members. ULIDs, hashes, instants,
 canonical JSON, statement signatures and base64url follow [Encodings](README.md).
@@ -20,9 +20,10 @@ JSON length as a convenience when received bytes are unavailable.
 
 ## Route catalogue
 
-`DEVICE_API_ROUTES` gives the same table in TypeScript and Rust. `known` means
-known and non-revoked with role `device`; confirmation means confirmed in the
-current hub epoch and non-revoked. A pending device holds no effective capability.
+`DEVICE_API_ROUTES` gives the same table in TypeScript and Rust, followed by the
+device operations below. `known` means known and non-revoked with role `device`;
+confirmation means confirmed in the current hub epoch and non-revoked. A pending
+device holds no effective capability.
 `requiredCapability(kind)` is `admin` for `admin.v1` and its admin kinds, otherwise
 `approve` for the listed device statement/record kinds; unknown kinds are refused.
 
@@ -247,6 +248,32 @@ SignedEnvelope is only `{statement,signature,pin}`. Its statement is unchanged
 from the challenge and must parse as the signed route's type. Signature is
 canonical unpadded base64url of exactly 64 bytes; signature verification and
 single-use/current-authority checks remain with the consuming native/hub flow.
+
+## Device operations
+
+These routes continue the catalogue: `DEVICE_API_ROUTES` holds them after
+`events`, in this order. Each needs a peer with role `device`, confirmed in the
+current epoch and not revoked, that holds the capability shown. None takes a
+signed statement, and only DeviceRevocationRequest holds a PIN.
+`DEVICE_API_ROUTE_ERRORS` lists the codes each can answer once the hub knows the
+route. Too many or too long headers are `TOO_LARGE` on each of them, because the
+hub checks headers first. `NOT_FOUND` is also the answer of a hub that doesn't
+serve the route yet.
+
+| ID | Method/path | Authority | Request/cap | Answer/cap | Errors |
+|---|---|---|---|---|---|
+| device-revocation | `POST /device/v1/devices/revoke` | confirmed approve and the PIN | DeviceRevocationRequest / 1 KiB | DeviceRevocation / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, PIN_INVALID, PIN_LOCKED, UNAVAILABLE |
+
+**Revocation.** DeviceRevocationRequest is `{device,pin}`: the device to revoke,
+which may be the asking one, and the PIN of the approver who asks. A device the
+hub has no record of is `NOT_FOUND`. The last approver can revoke itself only
+while a recovery is in progress; otherwise the answer is `FORBIDDEN`.
+DeviceRevocation is `{revoked,reapproval}`. `revoked` is false when the device
+had been revoked before, and `reapproval` is then 0; otherwise it counts the
+approved, scheduled or retrying messages that need approval again. The hub closes
+the revoked device's connections either way; a device that revokes itself gets its
+answer first. A new revocation sends the other devices a `devices.changed` event
+with the revoked device's id.
 
 ## Events and failures
 

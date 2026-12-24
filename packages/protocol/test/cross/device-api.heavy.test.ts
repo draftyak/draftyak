@@ -33,10 +33,11 @@ describe("cross-language device API", () => {
 		tags: ["requires:cargo"],
 	}, async () => {
 		const catalogue = read("catalogue.json");
-		const { routes, errors, capabilities, presets } = catalogue;
+		const { routes, errors, routeErrors, capabilities, presets } = catalogue;
 		expect(await checker.run("device-api", { action: "catalogue" })).toEqual({
 			routes,
 			errors,
+			routeErrors,
 			capabilities,
 			presets,
 		});

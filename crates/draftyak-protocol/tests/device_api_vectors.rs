@@ -100,11 +100,12 @@ fn all_shared_device_api_vectors() {
         let document: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         if path.file_name().unwrap() == "catalogue.json" {
             assert_eq!(document["format"], "draftyak.vectors.device-api.v1");
-            assert_eq!(document.as_object().unwrap().len(), 6);
+            assert_eq!(document.as_object().unwrap().len(), 7);
             assert_eq!(
                 api::catalogue(),
                 json!({
                     "routes":document["routes"],"errors":document["errors"],
+                    "routeErrors":document["routeErrors"],
                     "capabilities":document["capabilities"],"presets":document["presets"]
                 }),
                 "catalogue must match every field"
@@ -395,5 +396,5 @@ fn agent_session_access_has_no_device_creation_or_future_subject_expansion() {
     let mut extra = json!({"kind":"agent-session.v1","id":SESSION_ID});
     extra["flagsAcked"] = json!([]);
     assert!(!api::check_schema("ChallengeRequest", &extra));
-    assert_eq!(api::DEVICE_API_ROUTES.len(), 15);
+    assert_eq!(api::DEVICE_API_ROUTES.len(), 16);
 }
