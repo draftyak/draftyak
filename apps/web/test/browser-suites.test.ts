@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -34,17 +34,31 @@ async function listTests(config: string, ...more: string[]): Promise<string> {
 interface Listed {
 	readonly suites?: readonly Listed[];
 	readonly specs?: readonly {
+		readonly file: string;
 		readonly tests: readonly { readonly projectName: string; readonly expectedStatus: string }[];
 	}[];
 }
-/** The browser of every test that has to run and pass. */
-const browsers = ({ suites = [], specs = [] }: Listed): string[] => [
-	...suites.flatMap(browsers),
-	...specs
-		.flatMap(({ tests }) => tests)
-		.filter(({ expectedStatus }) => expectedStatus === "passed")
-		.map(({ projectName }) => projectName),
+interface ListedTest {
+	readonly file: string;
+	readonly browser: string;
+	readonly expected: string;
+}
+const flat = ({ suites = [], specs = [] }: Listed): ListedTest[] => [
+	...suites.flatMap(flat),
+	...specs.flatMap(({ file, tests }) =>
+		tests.map(({ projectName, expectedStatus }) => ({
+			file,
+			browser: projectName,
+			expected: expectedStatus,
+		})),
+	),
 ];
+const lists = new Map<string, Promise<ListedTest[]>>();
+function listed(config: string): Promise<ListedTest[]> {
+	const known = lists.get(config) ?? listTests(config).then((text) => flat(JSON.parse(text)));
+	lists.set(config, known);
+	return known;
+}
 
 it("every suite has a name and configs of its own", () => {
 	for (const field of ["name", "vite", "playwright"] as const)
@@ -61,8 +75,32 @@ it.each(suites)("$name builds a page that starts its own script", async ({ vite,
 });
 
 it.each(suites)("$name has tests in both browsers", async ({ playwright }) => {
-	const found = browsers(JSON.parse(await listTests(playwright)));
-	expect(new Set(found)).toEqual(new Set(["chromium", "webkit"]));
+	const tests = await listed(playwright);
+	const passing = tests.filter(({ expected }) => expected === "passed");
+	expect(new Set(passing.map(({ browser }) => browser))).toEqual(new Set(["chromium", "webkit"]));
+});
+
+it("every test file of the folder runs in some suite, in both browsers", async () => {
+	const files = (await readdir(folder)).filter((name) =>
+		/\.(?:spec|test)\.[cm]?[jt]sx?$/.test(name),
+	);
+	expect(files).toContain("fixture-page.spec.ts");
+	const run = new Set<string>();
+	for (const { playwright } of suites)
+		for (const { file, browser, expected } of await listed(playwright))
+			if (expected !== "skipped") run.add(`${file} in ${browser}`);
+	const all = files.flatMap((file) => [`${file} in chromium`, `${file} in webkit`]);
+	expect([...run].toSorted()).toEqual(all.toSorted());
+});
+
+it("only the guard's own tests reach the list of what a page did", async () => {
+	const users: string[] = [];
+	for (const name of await readdir(folder))
+		if (/\.tsx?$/.test(name)) {
+			const text = await readFile(new URL(name, folder), "utf8");
+			if (text.includes("problemsForGuardTests")) users.push(name);
+		}
+	expect(users.toSorted()).toEqual(["fixture-page.spec.ts", "fixture-page.ts"]);
 });
 
 it("a suite without tests fails", async () => {

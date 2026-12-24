@@ -40,9 +40,12 @@ const ACTIVE =
 	"[style],[src],[srcdoc],[href],[action],[formaction]";
 
 export type FixtureTest = TestType<
-	PlaywrightTestArgs & PlaywrightTestOptions & { problems: string[] },
+	PlaywrightTestArgs & PlaywrightTestOptions & { guarded: undefined },
 	PlaywrightWorkerArgs & PlaywrightWorkerOptions
 >;
+
+/** What each page did wrong. Only the guard's own tests use this: emptying it turns the guard off. */
+export const problemsForGuardTests: WeakMap<Page, string[]> = new WeakMap();
 
 /** The active elements that the screens put on the page. There should never be one. */
 export function activeElements(page: Page): Promise<string[]> {
@@ -61,13 +64,26 @@ export function activeElements(page: Page): Promise<string[]> {
 		);
 }
 
+/** Lets the page draw and run what the last step of a test has started, before a guard judges it. */
+export async function settled(page: Page): Promise<void> {
+	await page
+		.evaluate(
+			() =>
+				new Promise<void>((done) => {
+					requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)));
+				}),
+		)
+		// A page that goes away has nothing to wait for, and that it went is on the list.
+		.catch(() => {});
+}
+
 /**
  * A test on one fixture page, which is open when the test starts. Whatever the test checks, it
  * fails if the page did anything in `problems` or shows an active element.
  */
 export function fixtureTest(entry: `/${string}.html`): FixtureTest {
-	return base.extend<{ problems: string[] }>({
-		problems: [
+	return base.extend<{ guarded: undefined }>({
+		guarded: [
 			async ({ page, context, baseURL }, use) => {
 				const address = new URL(entry, baseURL);
 				const assets: unknown = JSON.parse(process.env.DRAFTYAK_E2E_ALLOWED_PATHS ?? "null");
@@ -80,6 +96,7 @@ export function fixtureTest(entry: `/${string}.html`): FixtureTest {
 				)
 					throw new Error("Start browser tests with the fixture runner");
 				const problems: string[] = [];
+				problemsForGuardTests.set(page, problems);
 				let ready = false;
 				page.on("pageerror", ({ name, message }) => problems.push(`error ${name}: ${message}`));
 				page.on("console", (message) => {
@@ -138,7 +155,8 @@ export function fixtureTest(entry: `/${string}.html`): FixtureTest {
 						throw new Error(`The page did not open: ${problems.join("; ")}`, { cause });
 					});
 				ready = true;
-				await use(problems);
+				await use(undefined);
+				await settled(page);
 				expect(page.url()).toBe(address.href);
 				const active = await activeElements(page);
 				expect([...problems, ...active]).toEqual([]);

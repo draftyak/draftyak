@@ -18,6 +18,8 @@ const view = (page: Page, name: string) =>
 		.getByRole("button", { name, exact: true });
 const account = (page: Page, name: RegExp) =>
 	page.getByRole("list", { name: "Accounts" }).getByRole("button", { name });
+const conversation = (page: Page, name: RegExp) =>
+	page.getByRole("list", { name: "Conversations" }).getByRole("button", { name });
 const requests = (page: Page) => page.evaluate(() => window.hubForTest.requests);
 /** Moves to the next control. On macOS, WebKit only stops at buttons while Option is held. */
 const pressTab = (page: Page) => {
@@ -142,6 +144,46 @@ test("asks before the browser's back button drops a reply", async ({ page }) => 
 	await question.getByRole("button", { name: "Leave and drop my text" }).press("Enter");
 	await expect(page.getByLabel("Owner time zone")).toBeVisible();
 	await expect(page).toHaveURL(/\/#\/settings$/u);
+});
+
+test("keeps an unsaved reply in reach when its account goes away", async ({ page }) => {
+	await open(page);
+	await expect(page.getByText("Live updates current.")).toBeVisible();
+	await account(page, /^first/).press("Enter");
+	await conversation(page, /^Subject 11/).press("Enter");
+	await page.getByLabel("Draft body").fill("Not saved yet");
+	await page.evaluate(() => window.hubForTest.loseAccount(1));
+	const text = page.getByLabel("Your unsaved text for Re: Subject 11");
+	await expect(text).toBeFocused();
+	await expect(text).toHaveValue("Not saved yet");
+	await expect(page.getByRole("alert")).toContainText("The account of this reply is gone");
+	await accessible(page);
+	await view(page, "Settings").press("Enter");
+	await expect(page.getByLabel("Owner time zone")).toBeVisible();
+	await expect(text).toHaveValue("Not saved yet");
+	await accessible(page);
+	await text.focus();
+	await pressTab(page);
+	await expect(page.getByRole("button", { name: "Drop this text" })).toBeFocused();
+	await page.keyboard.press("Enter");
+	await expect(text).toBeHidden();
+	await expect(page.locator(".application")).toBeFocused();
+});
+
+test("comes back to the place in the list where the inbox was left", async ({ page }) => {
+	await open(page);
+	await account(page, /^first/).press("Enter");
+	await expect(conversation(page, /^Subject 12/)).toBeVisible();
+	const list = page.locator(".inbox-panel__viewport");
+	await list.evaluate((element) => {
+		element.scrollTop = 120;
+		return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+	});
+	await view(page, "Settings").press("Enter");
+	await expect(page.getByLabel("Owner time zone")).toBeVisible();
+	await view(page, "Inbox").press("Enter");
+	await expect(conversation(page, /^Subject 12/)).toBeVisible();
+	expect(await list.evaluate((element) => element.scrollTop)).toBe(120);
 });
 
 test("reloads once for one event and keeps the chosen account", async ({ page }) => {
