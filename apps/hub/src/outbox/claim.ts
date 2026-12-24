@@ -3,11 +3,13 @@ import type { SendPolicyInput } from "@draftyak/extensions";
 import type { ClaimStamp } from "@draftyak/mime";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { Ulid } from "@draftyak/protocol/scalars";
+import { SEND_TICKET_TTL_MS } from "@draftyak/protocol/send-ticket";
 import type { CurrentSendSnapshotV1 } from "@draftyak/protocol/snapshot";
 import { NativeAccounts } from "../accounts/records.ts";
-import { CredentialVault } from "../credentials/vault.ts";
+import { type CredentialBinding, CredentialVault } from "../credentials/vault.ts";
 import { NativeDraftRevisions } from "../drafts/revisions.ts";
 import type { ExtensionHost } from "../extensions/registry.ts";
+import { isThenable } from "../extensions/values.ts";
 import type { WorkDatabase, WorkScope } from "../jobs/database.ts";
 import { type Clock, systemClock } from "../kernel/clock.ts";
 import { assertStoreTransaction, type HubStore, type SqlTransaction } from "../store/store.ts";
@@ -19,7 +21,6 @@ import {
 	assertNativeOutboxTarget,
 	NativeOutboxProposals,
 	type NativeProposalRecord,
-	readNativeOutboxTarget,
 	writeNativeOutboxTarget,
 } from "./propose.ts";
 import { ProposalError } from "./propose-errors.ts";
@@ -41,6 +42,7 @@ import {
 	snapshot as captured,
 	checkClaimWindow,
 	diverged,
+	HOLD_RETRY_MS,
 	isBrokerDateSample,
 	isWallMs,
 	MIN_RETRY_MS,
@@ -102,13 +104,16 @@ const busy = (retryInMs: number = MIN_RETRY_MS): ClaimResult =>
 const apply = Reflect.apply;
 const original = Object.freeze({
 	item: NativeOutboxProposals.prototype.get,
+	current: NativeOutboxProposals.prototype.current,
 	assertDrafts: NativeDraftRevisions.prototype.assertStore,
 	draft: NativeDraftRevisions.prototype.currentInTransaction,
 	account: NativeAccounts.prototype.getInTransaction,
 	credential: CredentialVault.prototype.describeBindingInTransaction,
+	refreshState: CredentialVault.prototype.refreshStateInTransaction,
 	write: SendTicketStorage.prototype.write,
 	read: SendTicketStorage.prototype.read,
 	attempt: SendTicketStorage.prototype.find,
+	payload: SendTicketStorage.prototype.payload,
 	insert: SendTicketStorage.prototype.insertInTransaction,
 });
 
@@ -134,16 +139,31 @@ function capture(raw: ClaimRequest): ClaimRequest {
 		throw new SchedulerError("INVALID_INPUT");
 	return Object.freeze({ ...request, window, checked }) as unknown as ClaimRequest;
 }
-/** Whether an item that waits for replies has got one. An unreadable time counts as a new reply. */
+/** Whether an item that waits for replies has got one. A time that nobody can read counts as one. */
 export function hasNewReply(
-	record: Pick<NativeProposalRecord, "snapshot"> & { readonly inboundWatermark?: number | null },
-	newest: string | null,
+	record: Pick<NativeProposalRecord, "snapshot" | "inboundWatermark">,
+	newest: number | null | undefined,
 ): boolean {
-	const { schedule, kind } = record.snapshot;
+	const { schedule } = record.snapshot,
+		seen = record.inboundWatermark;
 	if (newest === null || schedule.kind !== "at" || !schedule.holdIfNewInbound) return false;
-	const seen = record.inboundWatermark ?? null,
-		at = watermarkMicros(kind, newest);
-	return seen === null || at === undefined || at > seen;
+	return seen === null || newest === undefined || newest > seen;
+}
+/** Whether a stored ticket has every value of the one that was handed out. The hash covers the body. */
+function isStored(
+	stored: ReturnType<SendTicketStorage["payload"]>,
+	{ body: _, ...handed }: SendTicketInsert,
+): boolean {
+	const { ticket } = stored,
+		actual: Record<string, unknown> = {
+			...stored,
+			...ticket,
+			approvedHeadersSha256: ticket.headersSha256,
+			approvedBodySha256: ticket.bodySha256,
+		};
+	return Object.entries(handed).every(
+		([name, value]) => canonicalize(actual[name]) === canonicalize(value),
+	);
 }
 
 /**
@@ -180,26 +200,32 @@ export function createSendClaims(options: SendClaimOptions): ClaimPort {
 		}
 	}
 	function read(tx: SqlTransaction, request: ClaimRequest): Due | ClaimResult {
-		const { outboxId, accountId, from, window } = request,
+		const { outboxId, accountId, from, window, newestInbound } = request,
 			record = apply(original.item, target, [tx, outboxId]);
 		if (!record || record.accountId !== accountId || record.state !== from || from === "RETRY_WAIT")
 			return refusal("state");
 		if (record.notBefore !== window.notBefore || record.deliverBy !== window.deliverBy)
 			return refusal("window");
-		if (hasNewReply(record, request.newestInbound)) return refusal("voided");
-		const item = readNativeOutboxTarget(target, tx, outboxId),
+		const { kind, epoch } = record.snapshot,
+			reported = newestInbound === null ? null : watermarkMicros(kind, newestInbound);
+		if (hasNewReply(record, reported)) return refusal("voided");
+		const item = apply(original.current, target, [tx, outboxId]),
 			current = apply(original.account, accounts, [tx, record.userId, accountId]);
 		if (!item || !current) return refusal("state");
-		const { kind, epoch } = record.snapshot,
-			{ credentialKind } = CHANNELS[kind],
-			{ reference, generation } = apply(original.credential, vault, [
-				tx,
-				{ ownerKind: "account", ownerId: accountId, kind: credentialKind },
-			]),
+		// Sync can store a reply after the caller has asked the provider.
+		if (hasNewReply(record, item.inboundWatermark)) return refusal("voided");
+		const owner: CredentialBinding = {
+				ownerKind: "account",
+				ownerId: accountId,
+				kind: CHANNELS[kind].credentialKind,
+			},
+			refresh = apply(original.refreshState, vault, [tx, owner, SEND_TICKET_TTL_MS]);
+		if (refresh !== "none") return busy(refresh === "due" ? HOLD_RETRY_MS : MIN_RETRY_MS);
+		const { reference, generation } = apply(original.credential, vault, [tx, owner]),
 			{ content } = apply(original.draft, revisions, [tx, record.binding]).revision;
 		return {
 			record,
-			version: item.targetVersion,
+			version: item.version,
 			account: {
 				accountId,
 				generation: current.generation,
@@ -276,7 +302,7 @@ export function createSendClaims(options: SendClaimOptions): ClaimPort {
 			}),
 			{ item, notBefore, deliverBy } = readSendClaim(verifier, tx, scope, claim),
 			{ snapshot, contentHash, flagsHash } = item,
-			ticket: SendTicketInsert = {
+			ticket: SendTicketInsert = Object.freeze({
 				...request,
 				...credential,
 				credentialKind: CHANNELS[snapshot.kind].credentialKind,
@@ -290,10 +316,22 @@ export function createSendClaims(options: SendClaimOptions): ClaimPort {
 				deliverBy,
 				approvedHeadersSha256: render.headersSha256,
 				approvedBodySha256: render.bodySha256,
-			};
-		(issuers[snapshot.kind] ?? insert)(tx, { ticket, snapshot, stamp });
-		const attempt = apply(original.attempt, attempts, [tx, "outbox_id", item.id]);
-		if (attempt?.state !== "ISSUED") throw new ProposalError();
+			});
+		// What an async issuer stores after its first wait would be lost.
+		if (isThenable((issuers[snapshot.kind] ?? insert)(tx, { ticket, snapshot, stamp })))
+			throw new ProposalError();
+		const attempt = apply(original.attempt, attempts, [tx, "outbox_id", item.id]),
+			// Every ticket adds an entry to the log, whichever item it is for.
+			issued = tx.all(
+				"SELECT seq FROM main.audit_events WHERE seq>? AND action LIKE 'send.%' LIMIT 2",
+				[item.targetVersion],
+			);
+		if (
+			attempt?.state !== "ISSUED" ||
+			issued.length !== 1 ||
+			!isStored(apply(original.payload, attempts, [attempt]), ticket)
+		)
+			throw new ProposalError();
 		return Object.freeze({ kind: "claimed", attempt: attemptView(attempt) });
 	}
 	async function claim(request: ClaimRequest, signal: AbortSignal): Promise<ClaimResult> {

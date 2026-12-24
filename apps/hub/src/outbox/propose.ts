@@ -838,6 +838,18 @@ export class NativeOutboxProposals {
 			return projection(loaded.record, loaded.version);
 		});
 	}
+	/** An unchanged item's version, and the watermark that the hub's own data gives it now. */
+	current(
+		db: SqlReader,
+		outboxId: string,
+	): { readonly version: number; readonly inboundWatermark: number | null } | undefined {
+		return this.#reading(db, () => {
+			const loaded = this.#load(db, outboxId);
+			if (!loaded) return undefined;
+			const inboundWatermark = this.#assertCurrentItem(this.#reader(db), loaded);
+			return { version: loaded.version, inboundWatermark };
+		});
+	}
 	#frozenRevision(tx: SqlTransaction, item: NativeProposalRecord): NativeRevision {
 		const current = revision.currentInTransaction.call(this.#revisions, tx, item.binding),
 			authority = registry.state.call(this.#registry, tx);
@@ -853,10 +865,18 @@ export class NativeOutboxProposals {
 			refused();
 		return current;
 	}
-	#assertCurrentItem(tx: SqlTransaction, loaded: Loaded): void {
+	/** Refuses unless the item is still what was proposed. Returns today's watermark. */
+	#assertCurrentItem(tx: SqlTransaction, loaded: Loaded): number | null {
 		const item = loaded.record,
-			current = this.#frozenRevision(tx, item);
-		this.#nativeData(tx, item.userId, item.binding, current, item.snapshot, item.dataClass);
+			current = this.#frozenRevision(tx, item),
+			inboundWatermark = this.#nativeData(
+				tx,
+				item.userId,
+				item.binding,
+				current,
+				item.snapshot,
+				item.dataClass,
+			);
 		freeze.proofInTransaction.call(this.#freeze, tx, item.binding, item.id);
 		const after = this.#load(tx, item.id),
 			authorityAfter = registry.state.call(this.#registry, tx);
@@ -869,6 +889,7 @@ export class NativeOutboxProposals {
 		)
 			refused();
 		this.#account(tx, item.userId, item.binding, item.snapshot);
+		return inboundWatermark;
 	}
 	write<T>(work: (tx: SqlTransaction, scope: WorkScope) => T): T {
 		this.#active();

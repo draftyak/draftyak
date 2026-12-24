@@ -1,7 +1,9 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import type { CredentialValue } from "../../src/credentials/vault.ts";
 import type { SendIssue } from "../../src/outbox/claim.ts";
 import type { NativeBuiltinSendInput } from "../../src/outbox/renderers/index.ts";
 import type { ClaimRequest } from "../../src/outbox/scheduler-ports.ts";
+import type { SqlTransaction } from "../../src/store/store.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 
 requireLoopbackNetworkGuard();
@@ -34,8 +36,9 @@ vi.mock("../../src/outbox/renderers/index.ts", async (load) => {
 		},
 	};
 });
+const { sha256Hex } = await import("@draftyak/protocol/hash");
 const { native } = await import("../identity/challenges-fixture.ts");
-const { approvalRows, everything, itemRow, resignItem, setWall, tamper } = await import(
+const { approvalRows, everything, itemRow, resignItem, restart, setWall, tamper } = await import(
 	"./claim-fixture.ts"
 );
 const {
@@ -109,6 +112,9 @@ const actions = ({ f }: Port, after: number): string[] =>
 			]),
 		)
 		.map(({ action }) => action);
+/** The time of a message that arrives right now, as its provider writes it. */
+const arriving = ({ f }: Port, channel: "email" | "chat"): string =>
+	channel === "email" ? String(f.time.wall) : (f.time.wall / 1_000).toFixed(6);
 const expectClaimed = (p: Port, item: Item, result: unknown): void => {
 	const attempt = attemptOf(p, item.id);
 	expect(attempt?.state).toBe("ISSUED");
@@ -529,9 +535,9 @@ describe("a reply that arrived since the approval", () => {
 		async (channel) => {
 			const p = await shared(),
 				waits = await approved(p, "at", channel),
-				ignores = await approved(p, "at", channel, { holdIfNewInbound: false }),
-				newest = channel === "email" ? "1800000000000" : "1800000000.000100";
+				ignores = await approved(p, "at", channel, { holdIfNewInbound: false });
 			setWall(p.f, Math.max(waits.notBefore, ignores.notBefore));
+			const newest = arriving(p, channel);
 			for (const newestInbound of [newest, "DYTEST no time"])
 				expect(await refused(p, () => claimItem(p, waits, { newestInbound }))).toEqual(VOIDED);
 			expect(p.asked).toEqual([]);
@@ -544,21 +550,55 @@ describe("a reply that arrived since the approval", () => {
 	it("does not hold back an immediate item", async () => {
 		const p = await shared(),
 			item = await approved(p, "now", "email");
-		expectClaimed(p, item, await claimItem(p, item, { newestInbound: "1800000000000" }));
+		expectClaimed(p, item, await claimItem(p, item, { newestInbound: arriving(p, "email") }));
 	});
+
+	it.each(["was stored before the claim", "is stored while the claim asks the send policy"])(
+		"counts as well if only the hub's own data shows it and it %s",
+		async (when) => {
+			const p = await setup(),
+				{ providers } = p.f;
+			if (!providers) throw new Error("DYTEST providers missing");
+			let newest: number | undefined;
+			const { verifier, challenges } = restart(p.f, {
+					...providers,
+					facts: (...args) => {
+						const facts = providers.facts(...args);
+						return facts && newest ? { ...facts, inboundWatermark: newest } : facts;
+					},
+				}),
+				port = createSendClaims({ ...p.options, target: p.f.target, verifier });
+			Object.assign(p.f, { challenges });
+			const waits = await approved(p, "at", "chat"),
+				ignores = await approved(p, "at", "chat", { holdIfNewInbound: false }),
+				seen = recordOf(p, waits.id).inboundWatermark ?? 0,
+				arrives = () => {
+					newest = seen + 1;
+				};
+			setWall(p.f, Math.max(waits.notBefore, ignores.notBefore));
+			if (when === "was stored before the claim") {
+				arrives();
+				expect(await refused(p, () => claimItem(p, waits, {}, port))).toEqual(VOIDED);
+				expect(p.asked).toEqual([]);
+			} else expect(await claimDuring(p, waits, arrives, port)).toEqual(VOIDED);
+			expectUntouched(p, waits);
+			expectClaimed(p, ignores, await claimItem(p, ignores, {}, port));
+			newest = seen;
+			expectClaimed(p, waits, await claimItem(p, waits, {}, port));
+		},
+	);
 
 	it("is one that is newer than what the approval had seen", async () => {
 		const p = await shared(),
 			{ snapshot } = recordOf(p, (await approved(p, "at", "email")).id),
-			seen = 1_800_000_000_000,
-			record = { snapshot, inboundWatermark: seen * 1_000 };
-		expect(hasNewReply(record, String(seen + 1))).toBe(true);
-		expect(hasNewReply(record, String(seen))).toBe(false);
-		expect(hasNewReply(record, String(seen - 1))).toBe(false);
+			seen = 1_000,
+			record = { snapshot, inboundWatermark: seen };
+		expect(hasNewReply(record, seen + 1)).toBe(true);
+		expect(hasNewReply(record, seen)).toBe(false);
+		expect(hasNewReply(record, seen - 1)).toBe(false);
 		expect(hasNewReply(record, null)).toBe(false);
-		expect(hasNewReply(record, "DYTEST no time")).toBe(true);
-		expect(hasNewReply({ snapshot, inboundWatermark: null }, "1")).toBe(true);
-		expect(hasNewReply({ snapshot }, "1")).toBe(true);
+		expect(hasNewReply(record, undefined)).toBe(true);
+		expect(hasNewReply({ snapshot, inboundWatermark: null }, 1)).toBe(true);
 	});
 });
 
@@ -660,6 +700,78 @@ describe("the request that a claim builds", () => {
 	});
 });
 
+describe("a credential that a send can't use yet", () => {
+	/** Stores a new token for the item's account, which ends this long from now. */
+	function renew({ f, options: { vault } }: Port, item: Item, lifetimeMs: number): string {
+		const owner = credentialOf(item),
+			value: CredentialValue = {
+				kind: "gmail-oauth",
+				accessToken: "DYTEST-token",
+				refreshToken: "DYTEST-refresh",
+				expiresAt: Date.now() + lifetimeMs,
+			};
+		return f.native.store.write((tx) => {
+			const { reference } = vault.describeBindingInTransaction(tx, owner);
+			vault.replaceInTransaction(tx, reference, owner, value);
+			return reference;
+		});
+	}
+	/** Starts a refresh that waits until the test ends it. */
+	async function refresh(p: Port, item: Item) {
+		const reference = renew(p, item, 120_000),
+			started = Promise.withResolvers<void>(),
+			answer = Promise.withResolvers<CredentialValue>(),
+			request = {
+				requestClass: "read" as const,
+				refreshAheadMs: 300_000,
+				refresh: () => {
+					started.resolve();
+					return answer.promise;
+				},
+			},
+			over = p.options.vault
+				.withCredential(reference, credentialOf(item), request, () => undefined)
+				.catch(() => undefined);
+		await started.promise;
+		return { answer, over };
+	}
+
+	it("makes a claim wait while it is being refreshed", async () => {
+		const p = await shared(),
+			item = await approved(p, "now", "email"),
+			{ answer, over } = await refresh(p, item);
+		expect(await refused(p, () => claimItem(p, item))).toEqual(BUSY);
+		answer.resolve(credential("email", "DYTEST-next"));
+		await over;
+		expectClaimed(p, item, await claimItem(p, item));
+	});
+
+	it("refuses a claim after a refresh that was cut off", async () => {
+		const p = await shared(),
+			item = await approved(p, "now", "email"),
+			{ answer, over } = await refresh(p, item);
+		answer.reject(new Error("DYTEST cut off"));
+		await over;
+		expect(await refused(p, () => claimItem(p, item))).toEqual(STATE);
+		expectUntouched(p, item);
+	});
+
+	it("makes a claim wait if the token ends before the ticket does", async () => {
+		const p = await shared(),
+			item = await approved(p, "now", "email");
+		for (const lifetimeMs of [-1_000, 30_000]) {
+			renew(p, item, lifetimeMs);
+			expect(await refused(p, () => claimItem(p, item))).toEqual({
+				kind: "busy",
+				retryInMs: 15_000,
+			});
+		}
+		expectUntouched(p, item);
+		renew(p, item, 3_600_000);
+		expectClaimed(p, item, await claimItem(p, item));
+	});
+});
+
 describe("a channel's own way to store a ticket", () => {
 	it("is used for that channel only", async () => {
 		const p = await shared(),
@@ -698,12 +810,67 @@ describe("a channel's own way to store a ticket", () => {
 				const row = p.options.attempts.find(tx, "outbox_id", ticket.outboxId);
 				if (row) p.options.attempts.transition(tx, row, "EXPIRED");
 			},
+			// A bound function doesn't show that it is async.
+			(async (tx: SqlTransaction, { ticket }: SendIssue) => {
+				p.options.attempts.insertInTransaction(tx, ticket);
+				await Promise.resolve();
+				tx.run("UPDATE main.approval_pins SET failures=0");
+			}).bind(undefined),
 		] satisfies NonNullable<typeof p.options.issuers>["email"][]) {
 			const port = createSendClaims({ ...p.options, issuers: { email: issuer } });
 			expect(await refused(p, () => claimItem(p, item, {}, port))).toEqual(STATE);
 		}
 		expectUntouched(p, item);
 		expectClaimed(p, item, await claimItem(p, item));
+	});
+
+	it("has to store exactly the ticket that it was given, and no second one", async () => {
+		const p = await shared(),
+			{ attempts } = p.options,
+			item = await approved(p, "now", "email"),
+			other = await approved(p, "now", "email"),
+			body = Buffer.from("DYTEST something else"),
+			changes: ((ticket: SendIssue["ticket"]) => Partial<SendIssue["ticket"]>)[] = [
+				({ deliverBy }) => ({ deliverBy: deliverBy + 1 }),
+				({ notBefore }) => ({ notBefore: (notBefore ?? 0) - 1 }),
+				() => ({ body, approvedBodySha256: sha256Hex(body) }),
+				({ url }) => ({ url: `${url}?dytest=1` }),
+				() => ({ contentHash: "0".repeat(64) }),
+			];
+		setWall(p.f, Math.max(item.notBefore, other.notBefore));
+		let stored = 0;
+		const claimWith = (...tickets: typeof changes) =>
+			claimItem(
+				p,
+				item,
+				{},
+				createSendClaims({
+					...p.options,
+					issuers: {
+						email: (tx, { ticket }) => {
+							for (const change of tickets) {
+								attempts.insertInTransaction(tx, { ...ticket, ...change(ticket) });
+								stored++;
+							}
+						},
+					},
+				}),
+			);
+		for (const change of changes)
+			expect(await refused(p, () => claimWith(change)), String(change)).toEqual(STATE);
+		expect(
+			await refused(p, () =>
+				claimWith(
+					() => ({}),
+					() => ({ outboxId: other.id }),
+				),
+			),
+		).toEqual(STATE);
+		expect(stored).toBe(changes.length + 2);
+		for (const left of [item, other]) {
+			expectUntouched(p, left);
+			expectClaimed(p, left, await claimItem(p, left));
+		}
 	});
 });
 
