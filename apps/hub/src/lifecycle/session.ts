@@ -10,6 +10,7 @@ import {
 import path from "node:path";
 import { inspect, types } from "node:util";
 import type { IdentityProvider } from "@draftyak/extensions";
+import { type InstanceLookup, noInstances } from "../ai/instances/lookup.ts";
 import {
 	createNativeDraftReadContext,
 	type NativeDraftReadContext,
@@ -45,6 +46,11 @@ import {
 import { PinService } from "../identity/pin.ts";
 import { WorkDatabase } from "../jobs/database.ts";
 import { systemClock, type TimerClock } from "../kernel/clock.ts";
+import {
+	captureHubComposition,
+	entryMigrations,
+	type HubComposition,
+} from "../kernel/composition.ts";
 import { admitDataFolder, type DataFolder } from "../kernel/data-directory.ts";
 import { MasterKey } from "../kernel/master-key.ts";
 import { migrateHubStore, openHubStore } from "../kernel/namespaces.ts";
@@ -71,6 +77,11 @@ import {
 import { HubStore } from "../store/store.ts";
 import { drainNativePlugins, type NativePluginSessionParts } from "./native-session-context.ts";
 import { StartupRefusal } from "./preflight.ts";
+import {
+	type ComposedModule,
+	composeModule,
+	type HubSessionComposition,
+} from "./session-composition.ts";
 
 export type HubSessionErrorCode =
 	| "SESSION_OPTIONS"
@@ -85,6 +96,7 @@ export type HubSessionErrorCode =
 	| "IDENTITY_PROVIDER_UNAVAILABLE"
 	| "EXTENSIONS_UNAVAILABLE"
 	| "PLUGINS_UNAVAILABLE"
+	| "COMPOSITION_UNAVAILABLE"
 	| "CLOSE_INCOMPLETE";
 
 /** Fixed and content-free: no path, key material or cause is carried. */
@@ -109,6 +121,10 @@ export interface HubSessionOptions {
 	readonly log?: (entry: ExtensionLogEntry) => void;
 	/** Immutable native startup pins; no request or archive supplies this catalog. */
 	readonly bundles?: readonly BundledPluginPin[];
+	/** One optional module, made for this session alone. */
+	readonly composition?: HubComposition;
+	/** Where the module finds AI instances; without it there are none. */
+	readonly instanceLookup?: InstanceLookup;
 }
 
 /** The unlocked hub's services. JSON and inspection show none of them. */
@@ -125,6 +141,8 @@ export interface HubSession {
 	/** The captured configured provider, or the native single-owner default; never grants rights. */
 	readonly identityProvider: IdentityProvider;
 	readonly extensions: ExtensionHost;
+	/** Only on a session opened with a composition. */
+	readonly composition?: HubSessionComposition;
 	/** The configured native registry, after genuine bootstrap. Accepts no configuration arguments. */
 	plugins(): Promise<PluginRegistry>;
 	/** Account approvals bound to this original session. Accepts no configuration arguments. */
@@ -134,6 +152,7 @@ export interface HubSession {
 	/**
 	 * Closes the extensions, locks device authority, the PIN service and identity, destroys the audit key, closes
 	 * the store and erases the master key. Idempotent; a store close that fails is retried next call.
+	 * A composed module closes before the audit key is destroyed, whether or not its close succeeds.
 	 */
 	close(): Promise<void>;
 }
@@ -145,6 +164,8 @@ interface Settings {
 	readonly clock: TimerClock;
 	readonly log: HubSessionOptions["log"];
 	readonly bundles: readonly BundledPluginPin[] | undefined;
+	readonly composition: HubComposition | undefined;
+	readonly instanceLookup: InstanceLookup;
 }
 interface Parts {
 	readonly store: HubStore;
@@ -215,6 +236,8 @@ interface NativeOwner {
 	artifactsClosed: boolean;
 	images?: NativeBackupImagesHandle;
 	imagesClosed: boolean;
+	readonly composed: ComposedModule | undefined;
+	composedClosed: boolean;
 	closePromise?: Promise<void>;
 	stopped: boolean;
 	drained: boolean;
@@ -468,6 +491,19 @@ function tryClose(store: HubStore): boolean {
 	}
 }
 
+/** A refused module can leave its migration running: tries the close for five more seconds. */
+async function closeLater(store: HubStore, clock: TimerClock): Promise<boolean> {
+	try {
+		for (let wait = 0; wait < 50; wait++) {
+			await clock.after(100);
+			if (tryClose(store)) return true;
+		}
+	} catch {
+		/* Without a timer the next open retries. */
+	}
+	return false;
+}
+
 /** The PIN service calls wallMs; the extension deadlines call monotonicMs and after. */
 const usableClock = (clock: object): boolean =>
 	["wallMs", "monotonicMs", "after"].every((name) =>
@@ -488,10 +524,12 @@ function settings(options: unknown): Settings {
 		clock = systemClock,
 		log,
 		bundles,
+		composition,
+		instanceLookup = noInstances,
 	} = inertRecord(
 		options,
 		["folder", "nativeBinding", "masterKey"],
-		["clock", "log", "bundles"],
+		["clock", "log", "bundles", "composition", "instanceLookup"],
 		"config",
 	);
 	if (
@@ -509,7 +547,8 @@ function settings(options: unknown): Settings {
 		clock === null ||
 		types.isProxy(clock) ||
 		!usableClock(clock) ||
-		(log !== undefined && (typeof log !== "function" || types.isProxy(log)))
+		(log !== undefined && (typeof log !== "function" || types.isProxy(log))) ||
+		!isPlainFunction(instanceLookup)
 	)
 		throw new HubSessionError("SESSION_OPTIONS");
 	return {
@@ -519,6 +558,8 @@ function settings(options: unknown): Settings {
 		clock: clock as TimerClock,
 		log: log as Settings["log"],
 		bundles: bundles === undefined ? undefined : snapshotPins(bundles),
+		composition: composition === undefined ? undefined : captureHubComposition(composition),
+		instanceLookup: instanceLookup as InstanceLookup,
 	};
 }
 
@@ -585,6 +626,7 @@ function session(
 	admission: DataFolder,
 	folderStat: BigIntStats,
 	parts: Parts,
+	composed: ComposedModule | undefined,
 ): HubSession {
 	const { folder, masterKey } = config;
 	const owner: NativeOwner = {
@@ -602,6 +644,8 @@ function session(
 		recoveryClosed: false,
 		artifactsClosed: false,
 		imagesClosed: false,
+		composed,
+		composedClosed: false,
 		storeClosed: false,
 	};
 	const close = (): Promise<void> => {
@@ -769,10 +813,19 @@ function session(
 		if (!owner.stopped) {
 			owner.stopped = true;
 			try {
-				clean = stop(parts);
+				// A composed module still writes audited changes while it closes.
+				clean = stop(composed ? { ...parts, audit: undefined } : parts);
 			} catch {
 				clean = false;
 			}
+		}
+		if (composed && !owner.composedClosed) {
+			draining.push(
+				composed.close().then(() => {
+					destroyAudit.call(parts.audit);
+					owner.composedClosed = true;
+				}),
+			);
 		}
 		const finish = (): void => {
 			if (!owner.storeClosed) {
@@ -887,6 +940,7 @@ function session(
 		hubId: identity.hubId,
 		hid: identity.hid,
 		...parts,
+		...(composed ? { composition: composed.services } : {}),
 		plugins,
 		accountApprovals,
 		draftReads,
@@ -903,8 +957,10 @@ function session(
  * created only in a folder without other hub state, and an existing one is never created again. A
  * missing or unreadable schema file refuses before a database is created or opened. An interrupted
  * first run or a wrong key refuses before any migration, deletes nothing and creates no identity.
- * Reopening a hub first removes copies older than seven days from `snapshots/`. An upgrade then
- * copies the existing database there once, before its first change; a failed copy refuses.
+ * Reopening a hub first removes copies older than seven days from `snapshots/`. An upgrade, also one
+ * of a composition's own schema, then copies the existing database there once, before its first
+ * change; a failed copy refuses. A composition is composed last, under the folder's lock; if it
+ * fails or takes longer than ten seconds, so does the open.
  */
 export async function openHubSession(options: HubSessionOptions): Promise<HubSession> {
 	const offered = offeredKey(options);
@@ -915,7 +971,7 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		erase(offered);
 		throw new HubSessionError("SESSION_OPTIONS");
 	}
-	const { folder, nativeBinding, masterKey, clock, log } = config;
+	const { folder, nativeBinding, masterKey, clock, log, composition } = config;
 	for (const pending of unclosed)
 		if (!pending.store || tryClose(pending.store)) {
 			try {
@@ -937,6 +993,7 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		pins: PinService | undefined,
 		devices: DeviceRegistry | undefined,
 		extensions: ExtensionHost | undefined,
+		composed: ComposedModule | undefined,
 		admission: DataFolder | undefined;
 	try {
 		// Authenticate the offered native key before admission creates any filesystem state.
@@ -956,7 +1013,10 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		const filename = path.join(folder, DATABASE);
 		const existing = existingDatabase(folder, filename);
 		try {
-			store = openHubStore({ filename, nativeBinding, masterKey, create: !existing });
+			store = openHubStore(
+				{ filename, nativeBinding, masterKey, create: !existing },
+				entryMigrations(composition?.entry),
+			);
 		} catch (error) {
 			throw new HubSessionError(notADatabase(error) ? "UNLOCK_REFUSED" : "STORE_UNAVAILABLE");
 		}
@@ -971,7 +1031,14 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 			// Before migrating: an upgrade may need their room, and a refused one must not keep them.
 			expireSnapshots(store, log);
 		}
-		await store.upgrade(migrateHubStore);
+		await store.upgrade(async (upgrading) => {
+			await migrateHubStore(upgrading);
+			if (!composition) return;
+			// Here and not in compose(), so that one copy covers the module's own files too.
+			code = "COMPOSITION_UNAVAILABLE";
+			await upgrading.migrate(composition.entry.namespace);
+			code = "STORE_UNAVAILABLE";
+		});
 		assertFolder(admission, folder, folderStat);
 		// Every session can then remove its copies, and keeps one before any later migration.
 		if (!established) store.enableSnapshots(snapshots);
@@ -996,19 +1063,36 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		});
 		code = "IDENTITY_PROVIDER_UNAVAILABLE";
 		const identityProvider = extensions.providers("identity")[0] ?? singleOwnerIdentity(devices);
+		if (composition) {
+			code = "COMPOSITION_UNAVAILABLE";
+			// The extensions can have taken a while to start.
+			assertFolder(admission, folder, folderStat);
+			composed = await composeModule(composition, {
+				store,
+				audit,
+				devices,
+				pins,
+				masterKey,
+				clock,
+				lookup: config.instanceLookup,
+			});
+		}
 		assertFolder(admission, folder, folderStat);
-		return session(config, admission, folderStat, {
-			store,
-			audit,
-			identity,
-			pins,
-			devices,
-			identityProvider,
-			extensions,
-		});
+		return session(
+			config,
+			admission,
+			folderStat,
+			{ store, audit, identity, pins, devices, identityProvider, extensions },
+			composed,
+		);
 	} catch (error) {
-		stop({ extensions, devices, pins, identity, audit });
-		if (store && !tryClose(store) && admission) unclosed.add({ store, admission });
+		stop({ extensions, devices, pins, identity });
+		if (composed) await composed.close();
+		stop({ audit });
+		let closed = !store || tryClose(store);
+		erase(masterKey);
+		if (store && !closed && composition) closed = await closeLater(store, clock);
+		if (!closed && admission) unclosed.add({ store, admission });
 		else if (admission) {
 			try {
 				admission.release();
@@ -1016,7 +1100,6 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 				unclosed.add({ store, admission });
 			}
 		}
-		erase(masterKey);
 		live.delete(folder);
 		throw error instanceof HubSessionError ? error : new HubSessionError(code);
 	}

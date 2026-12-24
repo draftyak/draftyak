@@ -42,7 +42,7 @@ export interface HubCompositionEntry {
 
 /** Everything one session lends its module, from after the hub's migrations until close() ends. */
 export interface HubCompositionContext {
-	/** Opened with the module's entry; the module migrates its own namespace. */
+	/** Opened with the module's entry, whose migrations have run after the hub's own. */
 	readonly store: HubStore;
 	readonly audit: AuditChain;
 	readonly clock: TimerClock;
@@ -115,6 +115,7 @@ export interface HubComposed {
 /** One optional module for one session; a second session needs a second composition. */
 export interface HubComposition {
 	readonly entry: HubCompositionEntry;
+	/** Takes the module's kinds until compose ends; those it holds then keep answering. */
 	readonly credentialKinds: CredentialKindRegistry;
 	/**
 	 * No answer within ten seconds counts as a failure, and a failure ends the hub's open. A later

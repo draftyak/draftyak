@@ -13,6 +13,7 @@ import {
 } from "../../src/lifecycle/session.ts";
 import { HubStore } from "../../src/store/store.ts";
 import { blockNativeClose } from "../extensions/helpers.ts";
+import { noteModule } from "./composition-helpers.ts";
 import {
 	configureModule,
 	digest,
@@ -105,6 +106,19 @@ describe("options", () => {
 		],
 		["a log that is not a function", (o) => Object.assign(o, { log: "log" })],
 		["a proxied log", (o) => Object.assign(o, { log: new Proxy(() => {}, {}) })],
+		[
+			"a composition that is not frozen",
+			(o, f) => Object.assign(o, { composition: { ...noteModule(f).composition } }),
+		],
+		[
+			"a composition with the hub's own namespace",
+			(o, f) => {
+				const { composition } = noteModule(f);
+				const entry = { ...composition.entry, namespace: "audit" };
+				Object.assign(o, { composition: Object.freeze({ ...composition, entry }) });
+			},
+		],
+		["an instance lookup that is not a function", (o) => Object.assign(o, { instanceLookup: {} })],
 		["an unknown option", (o) => Object.assign(o, { create: true })],
 		[
 			"an accessor option",
