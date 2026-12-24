@@ -52,6 +52,7 @@ it.each([
 	{ kind: "kb.lookup", budget: 5000 },
 	{ kind: "contact.notes", budget: 5000 },
 	{ kind: "calendar.freebusy", budget: 15_000 },
+	{ kind: "tool_probe", budget: 15_000 },
 ] as const)("keeps $kind admission on its literal monotonic boundary", async ({ kind, budget }) => {
 	for (const elapsed of [budget - 1, budget]) {
 		const bridge = setup();

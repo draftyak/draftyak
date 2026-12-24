@@ -53,9 +53,10 @@ The host:
   fragment syntax is denied. URL-secret entry normalization follows that
   validator and is independent of request substitution.
 - By default, issues a fresh 32-byte OS-random permit for each declared canonical kind
-  lookup before dispatch and places its canonical base64url value in MCP call
-  metadata. The SDK must capture and echo it on `host/fetch`. Missing, unknown,
-  foreign and retired permits are denied, with no ambient-context fallback.
+  lookup and each `tool_probe` call before dispatch and places its canonical
+  base64url value in MCP call metadata. The SDK must capture and echo it on
+  `host/fetch`. `tool_describe` gets none, so its fetches are denied. Missing,
+  unknown, foreign and retired permits are denied, with no ambient-context fallback.
   Each parsed request selects its grant once. Only GET/HEAD are available, at
   most four attempts per lookup; policy refusals consume attempts too.
   Concurrent grants retain separate counters, elapsed deadlines and audit ids.
@@ -73,7 +74,8 @@ The host:
   before publishing results, even before a timer callback gets its turn. The
   completed lookup receives the same deadline check. Declared `kb.lookup` and
   `contact.notes` calls have a 5,000 ms budget; `calendar.freebusy` has 15,000 ms,
-  taken from the canonical kind definition. Plugin handler timeouts and request
+  taken from the canonical kind definition. A `tool_probe` call has 15,000 ms
+  whatever the kinds. Plugin handler timeouts and request
   metadata cannot widen these budgets. Tool result acceptance
   applies the manifest's output ceiling.
 - Issues a listener for each `hub.call("channel_listen", { leaseMs })` and replaces
@@ -116,12 +118,12 @@ subpath. Its optional second argument can inject entropy for deterministic trust
 fixtures; `createMockHub` uses the OS-random default. This test control is not a
 plugin metadata option, native authorization or security isolation boundary.
 
-Only `calendar.freebusy`, `contact.notes` and `kb.lookup` get kind permits.
-`tool_probe`, setup and re-probe have no fabricated permit or unbound network
-fallback here; their network admission is unresolved. The accepted generic
-fixtures do not establish native ready/canonical-surface/consent admission.
-Process activation remains held for the native producer's reviewed admission,
-finite active/retiring capacity, current-account policy and probe integration.
+A `tool_probe` call stands for the check the owner runs on an instance's setup
+screen; [tool v1](../../spec/extensions/tool-v1.md#setup-check) says how it differs
+from a lookup. The accepted generic fixtures do not establish native
+ready/canonical-surface/consent admission. Process activation remains held for the
+native producer's reviewed admission, finite active/retiring capacity,
+current-account policy and probe integration.
 
 `saveAs: 'blob'` stores the original response bytes. Unknown storage modes are
 refused; decoded JSON-member storage is a separate SDK/native integration.
