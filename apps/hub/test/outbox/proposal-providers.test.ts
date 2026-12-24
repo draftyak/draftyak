@@ -406,6 +406,27 @@ describe("a chat draft's facts", () => {
 		expect(newest()).toBe(1_700_000_004_000_500);
 		expect(facts(other)?.inboundWatermark).toBe(1_700_000_002_000_300);
 	});
+	it("tell the channel's newest message outside threads for a post to the channel", () => {
+		const chat = room();
+		const post = chat.draft(null);
+		const newest = () => facts(post)?.inboundWatermark;
+		expect(newest()).toBe(1_700_000_002_000_300);
+		chat.apply(
+			messageChange("1700000003.000100", { threadTs: ROOT }),
+			messageChange("1700000004.000100", {
+				author: { kind: "user", id: chat.account.selfUserId },
+			}),
+			messageChange("1700000005.000100", { channelId: "C-DYTEST-OTHER" }),
+		);
+		expect(newest()).toBe(1_700_000_002_000_300);
+		const ts = "1700000006.000100";
+		chat.apply(messageChange(ts, { threadTs: ROOT, subtype: "thread_broadcast" }));
+		expect(newest()).toBe(1_700_000_006_000_100);
+		chat.apply({ kind: "chat.deleted", channelId: "C-DYTEST", ts });
+		expect(newest()).toBe(1_700_000_002_000_300);
+		chat.apply(messageChange("1700000007.000100"));
+		expect(newest()).toBe(1_700_000_007_000_100);
+	});
 	it("tell no newest message in a thread of the owner's own", () => {
 		const chat = room();
 		const ts = "1700000009.000100";

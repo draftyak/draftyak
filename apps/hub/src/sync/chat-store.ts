@@ -84,7 +84,7 @@ export interface NativeChatConversation {
 	readonly rootStored: boolean;
 	/** What the provider last said about the channel; null when no page has brought it. */
 	readonly channel: Readonly<ChatConversationChange> | null;
-	/** The newest message in the thread that isn't the owner's own; null without one. */
+	/** The newest message there that isn't the owner's own; null without one. */
 	readonly newestInboundTs: string | null;
 }
 export class NativeChatError extends Error {
@@ -111,6 +111,16 @@ const COVERAGE: NativeChatThread["coverage"] = Object.freeze({
 	state: "unknown",
 	reason: "provider-history-unproven",
 });
+const newestSql = (place: string, order: string): string =>
+	`SELECT ts FROM main.chatcontent_messages WHERE account_id=? AND generation=? AND user_id=? AND deleted=0 AND ${place}
+ AND NOT (json_extract(payload_json,'$.author.kind')='user' AND json_extract(payload_json,'$.author.id')=?)
+ ORDER BY ${order} LIMIT 1`;
+const NEWEST_IN_THREAD = newestSql("conversation_id=?", "sent_at DESC,ts DESC");
+/** Outside threads, where a reply shows as well when it was also sent to the channel. */
+const NEWEST_IN_CHANNEL = newestSql(
+	"channel_id=? AND (thread_ts=ts OR json_extract(payload_json,'$.subtype')='thread_broadcast')",
+	"ts DESC",
+);
 interface MessageData {
 	readonly channelId: string;
 	readonly ts: string;
@@ -632,11 +642,15 @@ export class NativeChatStore {
 			});
 		});
 	}
-	/** A stored conversation's place at the provider, read in the caller's own transaction. */
+	/**
+	 * A stored conversation's place at the provider, read in the caller's own transaction, with the
+	 * newest message of its thread, or of the channel itself for a post outside the thread.
+	 */
 	conversationInTransaction(
 		sql: SqlTransaction,
 		input: MetadataAccountRef,
 		conversationId: string,
+		inThread = true,
 	): NativeChatConversation | undefined {
 		try {
 			if (this.#retired) refuse();
@@ -662,12 +676,13 @@ export class NativeChatStore {
 			);
 			const channel = row ? ChatConversationChange.parse(JSON.parse(row.json)) : null;
 			if (channel !== null && channel.channelId !== channelId) refuse();
-			const newest = sql.get<{ ts: string }>(
-				`SELECT ts FROM main.chatcontent_messages WHERE account_id=? AND generation=? AND user_id=? AND conversation_id=? AND deleted=0
- AND NOT (json_extract(payload_json,'$.author.kind')='user' AND json_extract(payload_json,'$.author.id')=?)
- ORDER BY sent_at DESC,ts DESC LIMIT 1`,
-				[ref.accountId, ref.generation, ownerId, thread.id, account.selfUserId],
-			);
+			const newest = sql.get<{ ts: string }>(inThread ? NEWEST_IN_THREAD : NEWEST_IN_CHANNEL, [
+				ref.accountId,
+				ref.generation,
+				ownerId,
+				inThread ? thread.id : channelId,
+				account.selfUserId,
+			]);
 			return freeze({
 				conversationId: id(thread.id),
 				channelId,
