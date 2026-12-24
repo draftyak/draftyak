@@ -9,6 +9,8 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/tools/bundle-hub/src/**",
+        "$TURBO_ROOT$/tools/native-app-release/src/**",
+        "$TURBO_ROOT$/tools/native-app-release/test/fixture.ts",
         "$TURBO_ROOT$/tools/release-guard/src/**",
         "$TURBO_ROOT$/tools/fetch-node/fetch-node.mjs",
         "$TURBO_ROOT$/tools/fetch-node/test/archives.ts",
@@ -16,6 +18,9 @@
         "$TURBO_ROOT$/tools/vendor-guard/rules/secrets.ts",
         "$TURBO_ROOT$/tools/verify/lib/spawn.ts",
         "$TURBO_ROOT$/apps/cli/src/payload-contract.ts",
+        "$TURBO_ROOT$/apps/hub/src/artifacts/**",
+        "$TURBO_ROOT$/apps/hub/src/kernel/integrity.ts",
+        "$TURBO_ROOT$/apps/hub/src/plugins/installer/policy.ts",
         "$TURBO_ROOT$/packages/bounded-files/src/**"
       ]
     },

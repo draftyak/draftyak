@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
@@ -12,18 +12,19 @@ import {
 import { HUB_MIGRATION_FILES } from "../../../bundle-hub/src/hub-migrations.ts";
 import { digest, inventoryOf } from "../../../bundle-hub/src/inventory.ts";
 import { tar, zip } from "../../../fetch-node/test/archives.ts";
+import {
+	attachReleaseSignature,
+	requestReleaseSignature,
+} from "../../../native-app-release/src/handover.ts";
+import { IDS, integrityOf, pluginArchive } from "../../../native-app-release/test/fixture.ts";
 import type { InstallerTarget } from "../../src/targets.ts";
 
 export type Json = Record<string, unknown>;
 
-// The desktop pilot's plugins. A stage has the two files that describe each.
-const PLUGINS = [
-	"channel-gmail",
-	"channel-slack",
-	"ai-messages-api",
-	"ai-responses-api",
-	"ai-chat-completions",
-];
+/** The command lines work for the system they run on, and only these have an installer. */
+export const hostHasInstaller: boolean = ["win32-x64", "darwin-arm64", "linux-x64"].includes(
+	`${process.platform}-${process.arch}`,
+);
 
 export function put(root: string, file: string, data: string | Uint8Array): void {
 	const destination = path.join(root, file);
@@ -39,7 +40,7 @@ export const readJson = (root: string, file: string): Json =>
 export const scratchFolder = (): string =>
 	realpathSync.native(mkdtempSync(path.join(import.meta.dirname, "..", ".tmp-installers-")));
 
-function payload(root: string, files: Readonly<Record<string, string>>) {
+function payload(root: string, files: Readonly<Record<string, string | Uint8Array>>) {
 	const rows = Object.entries(files).map(([file, data]) => {
 		put(root, file, data);
 		return { path: file, sha256: digest(Buffer.from(data)), bytes: Buffer.byteLength(data) };
@@ -83,10 +84,12 @@ export async function makeStage(parent: string, target: InstallerTarget): Promis
 			target: { platform, arch },
 			hub: payload(path.join(inputs, "hub"), {
 				"hub.mjs": "export const hub = 'fixture-only';\n",
+				// The two files that describe each plugin of the desktop pilot, and its archive.
 				...Object.fromEntries(
-					PLUGINS.flatMap((id) => [
+					IDS.flatMap((id): [string, string | Uint8Array][] => [
 						[`plugins/${id}/draftyak.plugin.json`, JSON.stringify({ id })],
 						[`plugins/${id}/package.json`, JSON.stringify({ name: `@draftyak/${id}` })],
+						[`archives/${id}.tgz`, pluginArchive(id, "0.1.0")],
 					]),
 				),
 				"spa/index.html": "<!doctype html><title>Fixture</title>\n",
@@ -107,7 +110,7 @@ export async function makeStage(parent: string, target: InstallerTarget): Promis
 	const output = path.join(parent, `made-${platform}`);
 	await bundle(spec, output, {
 		signature: async () => "synthetic-test-signer",
-		nativeIntegrity: `sha512-${createHash("sha512").update(packed).digest("base64")}`,
+		nativeIntegrity: integrityOf(packed),
 	});
 	rmSync(inputs, { recursive: true });
 	return output;
@@ -116,5 +119,28 @@ export async function makeStage(parent: string, target: InstallerTarget): Promis
 /** Gives a changed stage a matching inventory, so that only the change itself can be refused. */
 export function reseal(root: string, emptyDirectories: readonly string[] = []): void {
 	rmSync(path.join(root, "inventory.json"), { force: true });
-	put(root, "inventory.json", JSON.stringify(inventoryOf(root, emptyDirectories)));
+	const inventory = inventoryOf(root, emptyDirectories);
+	put(root, "inventory.json", `${JSON.stringify(inventory, null, 2)}\n`);
+}
+
+/** Made for this test run. The key that signs releases is the owner's, and no test has it. */
+export const testKey = generateKeyPairSync("ed25519");
+
+const pluginList = (stage: string) =>
+	IDS.map((id) => {
+		const archive = `hub/archives/${id}.tgz`;
+		const integrity = integrityOf(readFileSync(path.join(stage, archive)));
+		const name = `@draftyak/${id}`;
+		return {
+			id,
+			archive,
+			package: { name, version: "0.1.0", integrity, entry: "dist/index.mjs" },
+		};
+	});
+
+/** Does what the owner does between installers:prepare and installers:build. */
+export async function signStage(stage: string, key = testKey): Promise<void> {
+	const { bytes } = await requestReleaseSignature(stage, pluginList(stage));
+	const signature = sign(null, bytes, key.privateKey);
+	await attachReleaseSignature(stage, Buffer.from(bytes), signature, key.publicKey);
 }
