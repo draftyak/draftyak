@@ -520,6 +520,11 @@ export class GmailBodies implements GmailAccountTask {
 				[accountId, generation],
 			);
 			if (orphan) {
+				// The message of an earlier connection is still stored, so nothing else removes its text.
+				sql.run("DELETE FROM main.content_parsed_messages WHERE message_id=? AND account_id=?", [
+					orphan.messageId,
+					accountId,
+				]);
 				sql.run(
 					"UPDATE main.rawcontent_objects SET state='discarding',sha256='' WHERE id=? AND account_id=? AND state='committed'",
 					[orphan.rawRef, accountId],

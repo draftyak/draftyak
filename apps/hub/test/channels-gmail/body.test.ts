@@ -63,6 +63,10 @@ async function setup(options: { keepDays?: number; changes?: ReturnType<typeof m
 	};
 	const count = (table: string) =>
 		box.rows<{ n: number }>(`SELECT count(*) AS n FROM ${table}`)[0]?.n;
+	const search = (text: string) =>
+		box.rows("SELECT rowid FROM content_parsed_fts WHERE content_parsed_fts MATCH ?", [
+			`"${text}"`,
+		]);
 	return {
 		box,
 		stop,
@@ -73,6 +77,7 @@ async function setup(options: { keepDays?: number; changes?: ReturnType<typeof m
 		open,
 		sweep,
 		count,
+		search,
 		get bodies() {
 			return bodies;
 		},
@@ -336,11 +341,8 @@ describe("eviction", () => {
 		for (const table of ["content_parsed_messages", "rawcontent_objects", "rawcontent_chunks"])
 			expect([table, t.count(table)]).toEqual([table, 1]);
 		expect(t.count("committed_body_evictions")).toBe(0);
-		expect(
-			t.box.rows("SELECT rowid FROM content_parsed_fts WHERE content_parsed_fts MATCH ?", [
-				'"text 1"',
-			]),
-		).toEqual([]);
+		expect(t.search("text 1")).toEqual([]);
+		expect(t.search("text 2")).toHaveLength(1);
 		expect(t.box.messages()).toHaveLength(3);
 	});
 
@@ -430,6 +432,27 @@ describe("eviction", () => {
 		await t.sweep();
 		for (const table of ["gmail_bodies", "rawcontent_objects", "rawcontent_chunks"])
 			expect([table, t.count(table)]).toEqual([table, 0]);
+	});
+
+	it("clears the text and bytes that an earlier connection of the account left", async () => {
+		const t = await setup();
+		t.box.bodyAnswers.push(answer(1));
+		await t.open(t.id(1));
+		expect(t.search("text 1")).toHaveLength(1);
+		const { f } = t.box;
+		f.generation = f.database.write((scope) =>
+			f.accounts.replace(scope, f.account, f.generation),
+		).generation;
+		await t.sweep();
+		for (const table of [
+			"gmail_bodies",
+			"content_parsed_messages",
+			"rawcontent_objects",
+			"rawcontent_chunks",
+		])
+			expect([table, t.count(table)]).toEqual([table, 0]);
+		expect(t.search("text 1")).toEqual([]);
+		expect(t.count("content_messages")).toBe(3);
 	});
 
 	it("looks for idle bodies once an hour", async () => {
