@@ -291,8 +291,8 @@ const ids = Array.from(
 	{ length: 101 },
 	(_, n) => `01JAZ3W3B6Q8M2V0G5T9K${n.toString().padStart(5, "0")}`,
 );
-// The IDs a request of each admin kind with a review subject names: the account or device the
-// subject describes, or none for Back up now. Every other admin kind takes up to 100.
+// The IDs a request of each admin kind with a review subject names: the account, device or AI
+// instance the subject describes, or none for Back up now. Every other admin kind takes up to 100.
 const requestIds: Readonly<Record<string, number>> = {
 	"plugin.install": 2,
 	"plugin.upgrade": 2,
@@ -301,6 +301,8 @@ const requestIds: Readonly<Record<string, number>> = {
 	"account.mode-full": 1,
 	"security.device-capabilities": 1,
 	"data.backup": 0,
+	"ai.credential-connect": 1,
+	"ai.credential-disconnect": 1,
 };
 export function apiCases(): ApiCase[] {
 	const cases: ApiCase[] = [];

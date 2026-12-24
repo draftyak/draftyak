@@ -32,7 +32,7 @@ Plan changes: V1–V12 (Plan deviations table); item branches `mN-<nn>-<slug>`; 
 - **Vitest 5.0.5:** it reads no parent folder's config, so each package has a `vitest.config.ts` returning `vitestConfig(env)` from `vitest.shared.ts`; `vite` 8.3.4 is pinned at the root as its peer.
 - **turbo 2.11.8** (V10) in strict env mode, with `cacheDir` `.turbo/cache` inside each worktree.
 - **Biome 2.5.15:** `preset: "recommended"`, width 100, VCS ignore, JSON indented with 2 spaces; folder-form negations for `fixtures`, `vendor`, `evidence`, `vectors`, `*.lock.json` and `spikes/sched-clock/grit-check`, which keeps its own root `biome.json` and is linted from its own folder (Biome 2.5.15 rejects a nested root config given with `--config-path`).
-- **Rust 1.95.0** with rustfmt and clippy (`rust-toolchain.toml`, V9); **uv 0.13.1**; **zizmor 1.31.1**.
+- **Rust 1.95.0** with rustfmt and clippy (`rust-toolchain.toml`, V9); **uv 0.13.1**; **zizmor 1.31.1**. The input gate's Cargo key schema and its list of Rust's file-reading forms (`tools/verify/lib/references.ts`, `lib/rust-source.ts`) are read for this Rust; a bump reviews both, and a test holds `rust-toolchain.toml`'s channel to the schema's.
 - `.gitattributes`: `* text=auto eol=lf`; `*.eml`, `**/vectors/**`, `security/**` and `spikes/**/fixtures/**` `-text`; `*.bat` and `*.cmd` `eol=crlf`; binary types. `.gitignore` adds `.env*` with `!.env*.example`, and `*.tsbuildinfo`, to the backlog's list.
 
 ### Telemetry and the dev box
