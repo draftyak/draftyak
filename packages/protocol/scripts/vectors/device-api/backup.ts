@@ -23,10 +23,10 @@ export const backupValues: Readonly<Record<string, unknown>> = {
 };
 
 /** A case with `dataBytes` stands for a part whose data is that many zero bytes. */
-export function withBackupData(vector: ApiCase): ApiCase {
+export function withPartData(vector: ApiCase): ApiCase {
 	const { dataBytes, ...fields } = vector;
 	if (typeof dataBytes !== "number") return vector;
-	const member = vector.action === "backup-part" ? "part" : "value";
+	const member = "part" in vector ? "part" : "value";
 	const data = Buffer.alloc(dataBytes).toString("base64url");
 	return { ...fields, [member]: { ...(vector[member] as object), data } };
 }

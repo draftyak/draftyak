@@ -43,20 +43,33 @@ pub(super) fn part_request(value: &Value) -> bool {
     shape(value, &["id", "offset"]) && is_text(value, "id", id) && safe(&value["offset"])
 }
 
+/// The decoded data of a part, at most `BACKUP_PART_BYTES`.
+pub(super) fn part_data(value: &Value) -> Option<Vec<u8>> {
+    let data = value["data"].as_str()?;
+    (data.len() <= DATA_CHARACTERS).then(|| base64url_decode(data))?
+}
+
+/// Whether `data` is exactly the part at `offset` of a file this long. At its end that is no bytes.
+pub(super) fn is_part(data: &[u8], offset: u64, length: u64) -> bool {
+    length.checked_sub(offset).is_some_and(|left| {
+        (left == 0 || offset.is_multiple_of(BACKUP_PART_BYTES))
+            && data.len() as u64 == left.min(BACKUP_PART_BYTES)
+    })
+}
+
 /// The decoded data of a strict part.
-fn part_data(value: &Value) -> Option<Vec<u8>> {
+fn backup_part(value: &Value) -> Option<Vec<u8>> {
     if !shape(value, &["id", "offset", "data"])
         || !is_text(value, "id", id)
         || !safe(&value["offset"])
     {
         return None;
     }
-    let data = value["data"].as_str()?;
-    (data.len() <= DATA_CHARACTERS).then(|| base64url_decode(data))?
+    part_data(value)
 }
 
 pub(super) fn part(value: &Value) -> bool {
-    part_data(value).is_some()
+    backup_part(value).is_some()
 }
 
 /// Whether `file` is the one of this operation, made for this device.
@@ -69,7 +82,7 @@ pub fn check_backup_file(file: &Value, context: &Value) -> bool {
 
 /// Whether `part` is exactly what `request` asked of the ready `file`, which was checked before.
 pub fn check_backup_part(part: &Value, request: &Value, file: &Value) -> bool {
-    let Some(data) = part_data(part) else {
+    let Some(data) = backup_part(part) else {
         return false;
     };
     if !part_request(request) || !self::file(file) || file["state"] != "ready" {
@@ -79,12 +92,8 @@ pub fn check_backup_part(part: &Value, request: &Value, file: &Value) -> bool {
     else {
         return false;
     };
-    let Some(left) = length.checked_sub(offset) else {
-        return false;
-    };
     file["id"] == request["id"]
         && part["id"] == request["id"]
         && part["offset"] == request["offset"]
-        && (left == 0 || offset.is_multiple_of(BACKUP_PART_BYTES))
-        && data.len() as u64 == left.min(BACKUP_PART_BYTES)
+        && is_part(&data, offset, length)
 }

@@ -19,10 +19,10 @@ fn received(case: &Value) -> Option<Vec<u8>> {
     None
 }
 /// A case with `dataBytes` stands for a part whose data is that many zero bytes.
-fn with_backup_data(case: &Value) -> Value {
+fn with_part_data(case: &Value) -> Value {
     let mut case = case.clone();
     if let Some(length) = case["dataBytes"].as_u64() {
-        let member = if case["action"] == "backup-part" {
+        let member = if case.get("part").is_some() {
             "part"
         } else {
             "value"
@@ -32,7 +32,7 @@ fn with_backup_data(case: &Value) -> Value {
     case
 }
 fn run(case: &Value) -> bool {
-    let case = &with_backup_data(case);
+    let case = &with_part_data(case);
     let route = case["route"].as_str().unwrap_or("");
     match case["action"].as_str().unwrap() {
         "schema" => api::check_schema(case["schema"].as_str().unwrap(), &case["value"]),

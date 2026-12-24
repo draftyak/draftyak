@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { withBackupData } from "../../scripts/vectors/device-api/backup.ts";
+import { withPartData } from "../../scripts/vectors/device-api/backup.ts";
 import {
 	type ApiCase,
 	agentSessionFixture,
@@ -45,7 +45,7 @@ describe("cross-language device API", () => {
 		const vectors = readdirSync(directory)
 			.filter((name) => name.endsWith(".json"))
 			.flatMap((name) => (read(name).cases ?? []) as ApiCase[])
-			.map(withBackupData);
+			.map(withPartData);
 		for (const vector of vectors) {
 			const fields = { ...vector };
 			if (typeof fields.padToBytes === "number") {

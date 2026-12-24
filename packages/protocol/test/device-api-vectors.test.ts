@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { withBackupData } from "../scripts/vectors/device-api/backup.ts";
+import { withPartData } from "../scripts/vectors/device-api/backup.ts";
 import type { ApiCase } from "../scripts/vectors/device-api/cases.ts";
 import {
 	checkApiError,
@@ -33,7 +33,7 @@ const read = (name: string): Record<string, unknown> =>
 const vectors = readdirSync(directory)
 	.filter((name) => name.endsWith(".json"))
 	.flatMap((name) => (read(name).cases ?? []) as ApiCase[])
-	.map(withBackupData);
+	.map(withPartData);
 function evaluate(vector: ApiCase): boolean {
 	const route = vector.route as string;
 	const value = vector.present === false ? undefined : vector.value;
