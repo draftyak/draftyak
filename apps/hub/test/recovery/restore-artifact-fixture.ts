@@ -45,10 +45,14 @@ export interface RestoreArtifactFacts {
 	}>;
 }
 
-/** The original signed artifact setup, shared by preparation and complete-restore tests. */
+/**
+ * The original signed artifact setup, shared by preparation and complete-restore tests. `seed` can
+ * add rows to the source hub before it is backed up.
+ */
 export function selectedRestoreArtifact(
 	artifact: string,
 	code: Buffer,
+	seed: (source: NativeBackupFixture) => void = () => {},
 ): {
 	readonly ready: Promise<RestoreArtifactFacts>;
 	close(): Promise<void>;
@@ -88,6 +92,7 @@ export function selectedRestoreArtifact(
 			const f = await opening;
 			fixture = f;
 			await openNativeBackupRecovery(f.session).enroll(code);
+			seed(f);
 			const state = f.session.devices.currentState();
 			const oldId = f.owner.device.id;
 			if (state.ownerUserId === null || !oldId)

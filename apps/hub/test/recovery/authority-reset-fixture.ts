@@ -376,6 +376,7 @@ function seedProposals(
 					lockId: locked.lockId,
 					notBefore: pending ? null : scheduled ? AT + 120_000 : AT,
 					deliverBy: pending ? null : (scheduled ? AT + 120_000 : AT) + 900_000,
+					inboundWatermark: null,
 					createdAt: 1_000,
 					updatedAt: 1_000,
 				};

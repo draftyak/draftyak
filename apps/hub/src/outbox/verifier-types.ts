@@ -53,6 +53,35 @@ export interface ConsumedSendApproval {
 	readonly approval: VerifiedSendApprovalFacts;
 	readonly stored: readonly StoredSendApproval[];
 }
+/** What the caller checked before it claims. The claim compares all of it with the stored state. */
+export interface SendClaimInput {
+	readonly outboxId: string;
+	readonly version: number;
+	readonly accountGeneration: number;
+}
+/** The approvals that were counted when the item was approved, and what each of them signed. */
+export interface SealedSendApprovals
+	extends Pick<
+		VerifiedSendApprovalFacts,
+		"outboxId" | "contentHash" | "flagsHash" | "epoch" | "targetVersion"
+	> {
+	readonly accountId: string;
+	readonly dataClass: string;
+	readonly approvalIds: readonly string[];
+}
+declare const sendClaimBrand: unique symbol;
+/** One claimed item, readable only by the verifier that claimed it and inside the same write. */
+export interface SendClaim {
+	readonly [sendClaimBrand]: true;
+}
+export interface SendClaimFacts {
+	/** The item in state SENDING, with the version that the claim gave it. */
+	readonly item: SendTargetRecord;
+	readonly accountGeneration: number;
+	readonly claimedAt: number;
+	readonly notBefore: number;
+	readonly deliverBy: number;
+}
 export interface SendApprovalTarget {
 	write<T>(work: (tx: SqlTransaction, scope: SendTargetScope) => T): T;
 	item(db: SqlReader, outboxId: string): SendTargetRecord | undefined;

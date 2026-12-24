@@ -2,7 +2,7 @@
 import { fileURLToPath } from "node:url";
 import { build, mergeConfig } from "vite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import webConfig from "../../vite.config.ts";
+import webConfig from "../../vite.flags.config.ts";
 
 beforeEach(() => vi.stubEnv("NODE_ENV", "production"));
 afterEach(() => vi.unstubAllEnvs());

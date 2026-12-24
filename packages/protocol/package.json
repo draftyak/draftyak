@@ -47,6 +47,7 @@
     "./hash": "./src/hash.ts",
     "./host-channel": "./src/host-channel.ts",
     "./hub-runtime": "./src/hub-runtime.ts",
+    "./inbox-api": "./src/inbox-api.ts",
     "./index": "./src/index.ts",
     "./jcs": "./src/jcs.ts",
     "./json-template": "./src/json-template.ts",
@@ -275,6 +276,10 @@
       "./hub-runtime": {
         "types": "./dist/hub-runtime.d.mts",
         "default": "./dist/hub-runtime.mjs"
+      },
+      "./inbox-api": {
+        "types": "./dist/inbox-api.d.mts",
+        "default": "./dist/inbox-api.mjs"
       },
       "./index": {
         "types": "./dist/index.d.mts",

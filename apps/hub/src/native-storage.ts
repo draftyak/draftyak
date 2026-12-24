@@ -1,4 +1,4 @@
-import { migrateHubSchemas, openHubStore } from "./kernel/namespaces.ts";
+import { migrateHubStore, openHubStore } from "./kernel/namespaces.ts";
 import type { HubStore, StoreOptions } from "./store/store.ts";
 
 export type NativeStorageOptions = Omit<StoreOptions, "migrations" | "snapshots">;
@@ -12,7 +12,7 @@ export async function openNativeStorage(options: NativeStorageOptions): Promise<
 		create: options.create === true,
 	});
 	try {
-		await migrateHubSchemas(store);
+		await migrateHubStore(store);
 		return store;
 	} catch (error) {
 		store.close();
