@@ -1,0 +1,349 @@
+import { setImmediate as yieldTurn } from "node:timers/promises";
+import {
+	BACKUP_PART_BYTES,
+	type BackupFile,
+	type BackupPart,
+	BackupPartRequest,
+	checkBackupFile,
+} from "@draftyak/protocol/device-api";
+import { Ulid } from "@draftyak/protocol/scalars";
+import { AuditChain } from "../../audit/chain.ts";
+import { Authorizer } from "../../authz/authorizer.ts";
+import type { NativeDevicePeer } from "../../authz/native-peer.ts";
+import { nextTick, type TimerClock } from "../../kernel/clock.ts";
+import { newId } from "../../kernel/ids.ts";
+import { type HubSession, nativeBackupFolder } from "../../lifecycle/session.ts";
+import {
+	type NativeBackupArtifact,
+	openNativeBackupArtifacts,
+} from "../../recovery/backup-artifact-native.ts";
+import {
+	type BackupDeliveryFile,
+	writeBackupDeliveryFile,
+} from "../../recovery/backup-delivery-file.ts";
+import { openNativeBackupRecovery } from "../../recovery/backup-recovery.ts";
+import { HubStore, type SqlReader, type SqlTransaction } from "../../store/store.ts";
+import {
+	consumeNativeBackupLease,
+	type NativeBackupExecution,
+	type NativeBackupOperations,
+	ownsNativeBackupOperation,
+	retireNativeBackupExecution,
+	takeNativeBackupLease,
+} from "../backup-operations.ts";
+import {
+	type ClockSample,
+	dataCopy,
+	failure,
+	guard,
+	refuse,
+	sample,
+} from "../challenges-support.ts";
+import type { DeviceGrant } from "../devices.ts";
+
+/** Counted from the start of the making, so no copy outlives its approval by more than this. */
+export const BACKUP_FILE_TTL_MS = 3_600_000;
+
+/** The one backup of the hub: made after its signed approval, for the device that signed. */
+export interface BackupDeliveries {
+	/** Refuses, before anyone is asked to sign, what this hub can't back up now. */
+	check(peer: NativeDevicePeer): void;
+	/** Refuses an approval while another backup is being made or waits for its device. */
+	admit(device: string): void;
+	/** Starts the file of a backup whose approval just committed; any other id is ignored. */
+	start(peer: NativeDevicePeer, id: string): void;
+	file(peer: NativeDevicePeer, id: string): BackupFile;
+	/** `sent` tells when the answer has left, so that only one part is ever held. */
+	part(
+		peer: NativeDevicePeer,
+		request: unknown,
+		sent?: () => Promise<unknown>,
+	): Promise<BackupPart>;
+	/** Stops the making and deletes the file. It never fails: a rest goes at the next start. */
+	close(): Promise<void>;
+}
+export interface BackupDeliveriesOptions {
+	readonly session: HubSession;
+	readonly operations: NativeBackupOperations;
+	readonly authorizer: Authorizer;
+	readonly clock: TimerClock;
+}
+
+type Signer = Pick<DeviceGrant, "deviceId" | "userId" | "epoch" | "approvalKey">;
+interface Delivery {
+	readonly id: string;
+	readonly signer: Signer;
+	readonly since: ClockSample;
+	readonly stop: AbortController;
+	file?: BackupDeliveryFile;
+	/** Where the next part starts. */
+	next: number;
+	/** The part given last, until it was asked for once more. */
+	again?: number | undefined;
+	/** Every byte was handed out, whether or not the device says so. */
+	fetched: boolean;
+	/** Ends when the part given last has left the hub. */
+	turn: Promise<void>;
+}
+
+const read = HubStore.prototype.read,
+	write = HubStore.prototype.write;
+const append = AuditChain.prototype.append;
+const requireKind = Authorizer.prototype.requireKind,
+	requirePeerKind = Authorizer.prototype.requirePeerKind;
+const same = (left: Signer, right: Signer): boolean =>
+	left.deviceId === right.deviceId &&
+	left.userId === right.userId &&
+	left.epoch === right.epoch &&
+	left.approvalKey === right.approvalKey;
+
+export function createBackupDeliveries(options: BackupDeliveriesOptions): BackupDeliveries {
+	const { session, operations, authorizer, clock } = options;
+	const { store, audit } = session;
+	let current: Delivery | undefined;
+	let making: Promise<void> = Promise.resolve();
+	let closed = false;
+	let closing: Promise<void> | undefined;
+
+	const rights = (peer: NativeDevicePeer): Signer =>
+		read.call(store, (db: SqlReader) => {
+			const grant = requirePeerKind.call(authorizer, db, peer, "data.backup");
+			const { deviceId, userId, epoch, approvalKey } = grant;
+			return Object.freeze({ deviceId, userId, epoch, approvalKey });
+		}) as Signer;
+	const left = ({ since }: Delivery): number => {
+		const now = sample(clock);
+		return Math.floor(BACKUP_FILE_TTL_MS - Math.max(now.mono - since.mono, now.wall - since.wall));
+	};
+	/** Time is left, and the signing device still has the rights it signed with. */
+	const wanted = (delivery: Delivery): boolean => {
+		try {
+			return (
+				left(delivery) > 0 &&
+				(read.call(store, (db: SqlReader) =>
+					same(
+						requireKind.call(authorizer, db, delivery.signer.deviceId, "data.backup"),
+						delivery.signer,
+					),
+				) as boolean)
+			);
+		} catch {
+			return false;
+		}
+	};
+	/** Ids only. The device acts when it has fetched everything; the rest is the hub's own work. */
+	const record = (what: "made" | "fetched" | "expired" | "failed", id: string, device?: string) => {
+		const at = sample(clock).wall;
+		write.call(store, (tx: SqlTransaction) =>
+			append.call(audit, tx, {
+				id: newId(at),
+				at,
+				action: `admin.data_backup.${what}`,
+				actor: device === undefined ? { kind: "hub", id: null } : { kind: "device", id: device },
+				refs: { operation: id },
+			}),
+		);
+	};
+	const note = (what: "expired" | "failed", id: string): void => {
+		try {
+			record(what, id);
+		} catch {
+			/* The file is gone in any case. */
+		}
+	};
+	const drop = async (delivery: Delivery, why: "expired" | "failed"): Promise<void> => {
+		if (current !== delivery) return;
+		current = undefined;
+		delivery.stop.abort();
+		await delivery.file?.remove();
+		if (!delivery.fetched) note(why, delivery.id);
+	};
+	/** Ends a file nobody may fetch any more, also when no request comes. */
+	const watch = async (delivery: Delivery): Promise<void> => {
+		while (current === delivery) {
+			try {
+				await clock.after(nextTick(0, left(delivery)), delivery.stop.signal);
+				if (wanted(delivery)) continue;
+			} catch {
+				/* Without a clock nothing would end the file later. */
+			}
+			await drop(delivery, "expired");
+		}
+	};
+	const make = async (
+		delivery: Delivery,
+		execution: NativeBackupExecution,
+		peer: NativeDevicePeer,
+	): Promise<void> => {
+		let artifact: NativeBackupArtifact | undefined;
+		let file: BackupDeliveryFile | undefined;
+		try {
+			// The answer to the approval leaves first.
+			await yieldTurn();
+			artifact = await openNativeBackupArtifacts(session).create(execution, peer);
+			file = await writeBackupDeliveryFile(
+				nativeBackupFolder(session),
+				artifact.bytes(peer),
+				artifact,
+			);
+			if (closed || !wanted(delivery)) refuse("UNAVAILABLE");
+			record("made", delivery.id);
+			delivery.file = file;
+			void watch(delivery);
+		} catch {
+			if (current === delivery) current = undefined;
+			await file?.remove();
+			note("failed", delivery.id);
+		} finally {
+			await artifact?.close().catch(() => {});
+			retireNativeBackupExecution(execution, session);
+		}
+	};
+	const admit = (device: string): void => {
+		if (closed || (current && (!current.file || current.signer.deviceId !== device)))
+			refuse("UNAVAILABLE");
+	};
+	/** The caller's own file. Whatever else is asked for reads as an unknown id. */
+	const find = (peer: NativeDevicePeer, id: string): Delivery => {
+		if (closed) refuse("UNAVAILABLE");
+		const asking = rights(peer);
+		const delivery = current;
+		if (!delivery || delivery.id !== id || !same(asking, delivery.signer))
+			return refuse("NOT_FOUND");
+		if (left(delivery) > 0) return delivery;
+		void drop(delivery, "expired");
+		return refuse("NOT_FOUND");
+	};
+	const next = async (
+		delivery: Delivery,
+		peer: NativeDevicePeer,
+		{ id, offset }: BackupPartRequest,
+	): Promise<Buffer> => {
+		// Asked again after every wait: the file or the right to it may have ended meanwhile.
+		const assertOwn = (): void => {
+			if (find(peer, id) !== delivery) refuse("NOT_FOUND");
+		};
+		assertOwn();
+		const { file } = delivery;
+		if (!file || (offset !== delivery.next && offset !== delivery.again)) return refuse("STALE");
+		if (offset === file.byteLength) {
+			await drop(delivery, "expired");
+			return Buffer.alloc(0);
+		}
+		let part: Buffer;
+		try {
+			part = await file.read(offset, Math.min(BACKUP_PART_BYTES, file.byteLength - offset));
+		} catch {
+			await drop(delivery, "failed");
+			return refuse("UNAVAILABLE");
+		}
+		assertOwn();
+		if (offset === delivery.again) {
+			delivery.again = undefined;
+			return part;
+		}
+		if (offset + part.byteLength === file.byteLength) {
+			record("fetched", id, delivery.signer.deviceId);
+			delivery.fetched = true;
+		}
+		delivery.again = offset;
+		delivery.next = offset + part.byteLength;
+		return part;
+	};
+
+	return Object.freeze({
+		check(peer: NativeDevicePeer): void {
+			if (!openNativeBackupRecovery(session).enrolled()) refuse("RECOVERY_CODE_MISSING");
+			admit(rights(peer).deviceId);
+		},
+		admit,
+		start(peer: NativeDevicePeer, id: string): void {
+			let execution: NativeBackupExecution | undefined;
+			try {
+				if (!ownsNativeBackupOperation(operations, id)) return;
+				const signer = rights(peer);
+				// Spent while the connection that signed is still open; from here on it is the device's.
+				const spent = consumeNativeBackupLease(
+					takeNativeBackupLease(operations, peer, id),
+					session,
+				);
+				execution = spent;
+				admit(signer.deviceId);
+				const replaced = current ? drop(current, "expired") : undefined;
+				const delivery: Delivery = {
+					id,
+					signer,
+					since: sample(clock),
+					stop: new AbortController(),
+					next: 0,
+					fetched: false,
+					turn: Promise.resolve(),
+				};
+				current = delivery;
+				making = (async () => {
+					await replaced;
+					await make(delivery, spent, peer);
+				})();
+			} catch {
+				if (execution) retireNativeBackupExecution(execution, session);
+				note("failed", id);
+			}
+		},
+		file(peer: NativeDevicePeer, id: string): BackupFile {
+			return guard(() => {
+				if (!Ulid.safeParse(id).success) refuse("INVALID_REQUEST");
+				const delivery = find(peer, id),
+					{ file } = delivery,
+					device = delivery.signer.deviceId;
+				const answer: BackupFile = file
+					? {
+							state: "ready",
+							id,
+							device,
+							byteLength: file.byteLength,
+							sha256: file.sha256,
+							remainingMs: left(delivery),
+						}
+					: { state: "preparing", id, device };
+				if (!checkBackupFile(answer, { operation: id, device })) refuse("UNAVAILABLE");
+				return Object.freeze(answer);
+			});
+		},
+		async part(
+			peer: NativeDevicePeer,
+			raw: unknown,
+			sent?: () => Promise<unknown>,
+		): Promise<BackupPart> {
+			try {
+				const parsed = BackupPartRequest.safeParse(dataCopy(raw));
+				if (!parsed.success) return refuse("INVALID_REQUEST");
+				const { id, offset } = parsed.data;
+				const delivery = find(peer, id),
+					before = delivery.turn,
+					turn = Promise.withResolvers<void>();
+				delivery.turn = turn.promise;
+				let given = false;
+				try {
+					await before;
+					const part = await next(delivery, peer, parsed.data);
+					given = true;
+					return Object.freeze({ id, offset, data: part.toString("base64url") });
+				} finally {
+					const done = (): void => turn.resolve();
+					if (given && sent) void sent().then(done, done);
+					else done();
+				}
+			} catch (error) {
+				throw failure(error);
+			}
+		},
+		close(): Promise<void> {
+			closed = true;
+			closing ??= (async () => {
+				if (current?.file) await drop(current, "expired");
+				await making;
+			})();
+			return closing;
+		},
+	});
+}

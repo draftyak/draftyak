@@ -1,5 +1,7 @@
 import {
 	type Accepted,
+	type BackupFile,
+	type BackupPart,
 	type Challenge,
 	ChallengeRequest,
 	type OperationCreated,
@@ -11,6 +13,7 @@ import { Authorizer } from "../../authz/authorizer.ts";
 import type { NativeDevicePeer } from "../../authz/native-peer.ts";
 import { HubStore, type SqlReader } from "../../store/store.ts";
 import { openNativeAdminOperation, reviewNativeAdminOperation } from "../admin-operations.ts";
+import { openNativeBackupOperation, reviewNativeBackupOperation } from "../backup-operations.ts";
 import {
 	issueNativeChallenge,
 	openNativePairConfirmation,
@@ -34,7 +37,15 @@ export interface PendingAdminService {
 		statement: PendingAdminStatement,
 		envelope: unknown,
 	): Promise<Accepted>;
-	/** Refuses new work at once, then waits for approvals already being checked. */
+	/** The file of an approved backup, for the device that signed it and no other. */
+	backupFile(peer: NativeDevicePeer, id: string): BackupFile;
+	/** The next part of that file; `sent` tells when its answer has left the hub. */
+	backupPart(
+		peer: NativeDevicePeer,
+		request: unknown,
+		sent?: () => Promise<unknown>,
+	): Promise<BackupPart>;
+	/** Refuses new work at once, then waits for approvals being checked and ends any backup. */
 	close(): Promise<void>;
 }
 
@@ -49,8 +60,17 @@ const requireKind = Authorizer.prototype.requirePeerKind;
 
 /** The device's way to the session's one set of approval services; closing it closes them. */
 export function createPendingAdminService(approvals: NativeApprovalsHandle): PendingAdminService {
-	const { store, authorizer, accountMode, records, challenges, accountChanges, pluginChanges } =
-		guard(() => approvals.get());
+	const {
+		store,
+		authorizer,
+		accountMode,
+		backups,
+		deliveries,
+		records,
+		challenges,
+		accountChanges,
+		pluginChanges,
+	} = guard(() => approvals.get());
 	// Every other kind lacks a merged subject or an executor, and refuses with one fixed code.
 	const executors: ReadonlyMap<string, Executor | PluginExecutor> = new Map<
 		string,
@@ -75,6 +95,17 @@ export function createPendingAdminService(approvals: NativeApprovalsHandle): Pen
 						openNativePairConfirmation(challenges, peer, request).id,
 					),
 				review: (peer, id) => reviewNativePairConfirmation(challenges, peer, id),
+			},
+		],
+		[
+			"data.backup",
+			{
+				statement: "admin.v1",
+				open: (peer, request) => {
+					deliveries.check(peer);
+					return openNativeBackupOperation(backups, peer, request);
+				},
+				review: (peer, id) => reviewNativeBackupOperation(backups, peer, id),
 			},
 		],
 		...accountChanges,
@@ -161,6 +192,12 @@ export function createPendingAdminService(approvals: NativeApprovalsHandle): Pen
 				throw failure(error);
 			}
 		},
+		backupFile: (peer: NativeDevicePeer, id: string) => entry(() => deliveries.file(peer, id)),
+		backupPart: async (
+			peer: NativeDevicePeer,
+			request: unknown,
+			sent?: () => Promise<unknown>,
+		): Promise<BackupPart> => entry(() => deliveries.part(peer, request, sent)),
 		close: approvals.close,
 	});
 }

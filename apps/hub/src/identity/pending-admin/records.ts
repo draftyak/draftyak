@@ -66,6 +66,8 @@ export interface PendingAdminRecordsOptions {
 	readonly masterKey: MasterKey;
 	readonly authorizer: Authorizer;
 	readonly clock: Clock;
+	/** Refuses an approval whose work can't start now, before its challenge is spent. */
+	readonly admit?: (operation: OperationRequest, device: string) => void;
 }
 
 interface Row {
@@ -123,6 +125,7 @@ function describes(review: OperationReview, request: OperationRequest): boolean 
 			review.subject.registryId === request.ids[0] &&
 			review.subject.to.versionId === request.ids[1]
 		);
+	if (review.kind === "data.backup") return request.kind === review.kind;
 	return (
 		(review.kind === "account.connect" ||
 			review.kind === "account.disconnect" ||
@@ -364,6 +367,7 @@ export function createPendingAdminRecords(
 			const row = challenged(tx, challenge, now);
 			if (row.challenge_id !== challenge.id || row.statement_digest !== sha256Hex(challenge.bytes))
 				refuse("CHALLENGE_INVALID");
+			options.admit?.(requested(row), row.device_id);
 			change(tx, row, { ...row, consumed_at: now.wall });
 		},
 		settle(id: string): void {

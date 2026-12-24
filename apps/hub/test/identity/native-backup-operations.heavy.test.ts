@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { OperationRequest } from "@draftyak/protocol/device-api";
 import { Ulid } from "@draftyak/protocol/scalars";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { NativeDevicePeer } from "../../src/authz/native-peer.ts";
 import { NativeAdminError } from "../../src/identity/admin-errors.ts";
 import {
@@ -256,6 +256,40 @@ it("spends the lease before refusing changed native grants, epoch, operation int
 		else await f.native.tls.close();
 		refused(() => consumeNativeBackupLease(lease, f.session));
 		refused(() => consumeNativeBackupLease(lease, f.session));
+	}
+});
+
+it("keeps spent authority for the device that signed, not for its connection, while its rights last", async () => {
+	for (const fault of ["grant", "epoch", "expiry"] as const) {
+		const f = await fixture(),
+			issued = await authorized(f),
+			{ peer, id: deviceId } = f.owner.device;
+		if (!deviceId) throw new Error("DYTEST native owner device is missing");
+		const lease = takeNativeBackupLease(f.operations, peer, issued.review.id);
+		const execution = consumeNativeBackupLease(lease, f.session);
+		const again = (await f.connect(f.owner.client)).device.peer;
+		await f.owner.client.close();
+		await vi.waitFor(() =>
+			expect(() =>
+				f.session.store.read((db) => f.native.authorizer.requirePeerDevice(db, peer, "admin")),
+			).toThrow(),
+		);
+		const checks = [
+			() => assertNativeBackupExecutionCurrent(execution, f.session),
+			() => assertNativeBackupExecutionSigner(execution, f.session, peer),
+			() => assertNativeBackupExecutionSigner(execution, f.session, again),
+		];
+		for (const check of checks) expect(check).not.toThrow();
+		if (fault === "grant")
+			f.session.store.write((tx) =>
+				tx.run("UPDATE main.devices SET revoked_at=? WHERE id=?", [f.clock.wallMs(), deviceId]),
+			);
+		else if (fault === "epoch")
+			f.session.store.write((tx) =>
+				tx.run("UPDATE main.device_authority SET epoch=epoch+1,bootstrap_done=0 WHERE singleton=1"),
+			);
+		else f.advance(120_001);
+		for (const check of checks) refused(check);
 	}
 });
 

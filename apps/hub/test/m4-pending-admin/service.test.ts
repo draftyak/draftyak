@@ -236,7 +236,8 @@ describe("what the device channel refuses", () => {
 		const f = await setup();
 		const service = f.create();
 		const before = f.auditLog();
-		const kinds = ADMIN_KINDS.filter((kind) => kind !== "account.mode-full");
+		const executed = ["account.mode-full", "data.backup"];
+		const kinds = ADMIN_KINDS.filter((kind) => !executed.includes(kind));
 		expect(kinds).toEqual(expect.arrayContaining(["plugin.install", "data.export"]));
 		const unavailable = refused("KIND_UNAVAILABLE", "INVALID_REQUEST");
 		const idCount: Readonly<Record<string, number>> = {

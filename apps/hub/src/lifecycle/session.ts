@@ -73,10 +73,12 @@ import {
 	type NativeBackupArtifacts,
 	type NativeBackupArtifactsHandle,
 } from "../recovery/backup-artifact-native.ts";
+import { removeAbandonedBackupDeliveries } from "../recovery/backup-delivery-file.ts";
 import {
 	createNativeBackupImagesHandle,
 	type NativeBackupImages,
 	type NativeBackupImagesHandle,
+	removeAbandonedBackupImages,
 } from "../recovery/backup-image.ts";
 import {
 	createNativeBackupRecoveryHandle,
@@ -189,7 +191,7 @@ const AUDIT_INCOMPLETE =
 	"Audit storage is missing or incomplete. Restore a valid backup; remove and recreate the database only if it was never used.";
 // Without the database, any of these means a lost database rather than a first run.
 const HUB_STATE =
-	/^(?:draftyak\.db-(?:wal|shm|journal)|snapshots|mk\.recovery|plugins|plugin-data|\.backup-image-.+|ext-.+\.db(?:-wal|-shm|-journal)?)$/;
+	/^(?:draftyak\.db-(?:wal|shm|journal)|snapshots|mk\.recovery|plugins|plugin-data|\.backup-(?:image|delivery)-.+|ext-.+\.db(?:-wal|-shm|-journal)?)$/;
 const AUDIT_TABLE =
 	"SELECT 1 AS found FROM main.sqlite_schema WHERE type='table' AND name='audit_meta'";
 const IDENTITY_TABLE =
@@ -1171,6 +1173,9 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		code = "IDENTITY_PROVIDER_UNAVAILABLE";
 		const identityProvider = extensions.providers("identity")[0] ?? singleOwnerIdentity(devices);
 		assertFolder(admission, folder, folderStat);
+		// The folder is held and nothing has started, so what is there was left by a crash.
+		removeAbandonedBackupImages(folder);
+		removeAbandonedBackupDeliveries(folder);
 		return session(config, admission, folderStat, {
 			store,
 			audit,
