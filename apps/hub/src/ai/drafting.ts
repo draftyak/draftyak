@@ -37,6 +37,7 @@ import {
 	DraftProviderError,
 	readDraftResult,
 } from "./provider.ts";
+import type { ProviderCallOrigin } from "./providers/on-demand.ts";
 import {
 	type DraftNotes,
 	type DraftRun,
@@ -95,6 +96,7 @@ interface Active {
 	readonly run: DraftRun;
 	readonly prompt: DraftPromptCapture;
 	readonly data: DraftPromptData;
+	readonly origin: ProviderCallOrigin;
 	readonly controller: AbortController;
 	readonly stopped: PromiseWithResolvers<never>;
 	classification: EndpointClassification | undefined;
@@ -178,15 +180,20 @@ export class NativeDrafting {
 		this.#clock = clock;
 	}
 
-	/** Throws a DraftingError when no run can start. Abort the signal to cancel the run. */
+	/**
+	 * Throws a DraftingError when no run can start. Abort the signal to cancel the run. The origin
+	 * counts for the repair too; a caller that acts for the owner says so.
+	 */
 	start(
 		peer: NativeDevicePeer,
 		selection: DraftPromptSelection,
 		signal: AbortSignal,
+		origin: ProviderCallOrigin = "auto-draft",
 	): StartedDraft {
 		return this.#start(
 			(scope) => capturePrompt.call(this.#prompts, scope, peer, selection, this.#replies),
 			signal,
+			origin,
 		);
 	}
 
@@ -194,14 +201,20 @@ export class NativeDrafting {
 		peer: NativeDevicePeer,
 		selection: ChatDraftPromptSelection,
 		signal: AbortSignal,
+		origin: ProviderCallOrigin = "auto-draft",
 	): StartedDraft {
 		return this.#start(
 			(scope) => captureChatPrompt.call(this.#prompts, scope, peer, selection),
 			signal,
+			origin,
 		);
 	}
 
-	#start(capture: (scope: WorkScope) => DraftPromptCapture, signal: AbortSignal): StartedDraft {
+	#start(
+		capture: (scope: WorkScope) => DraftPromptCapture,
+		signal: AbortSignal,
+		origin: ProviderCallOrigin,
+	): StartedDraft {
 		if (this.#closing) throw new DraftingError();
 		if (this.#active) throw new DraftingError("DRAFT_BUSY");
 		if (signal.aborted) throw new DraftingError("DRAFT_CANCELLED");
@@ -237,6 +250,7 @@ export class NativeDrafting {
 		}
 		const active: Active = {
 			...started,
+			origin,
 			controller: new AbortController(),
 			stopped: Promise.withResolvers<never>(),
 			classification: undefined,
@@ -343,6 +357,7 @@ export class NativeDrafting {
 		let open = true;
 		const call: DraftProviderCall = Object.freeze({
 			signal,
+			origin: active.origin,
 			onProgress: () => {
 				if (open) idle.refresh();
 			},

@@ -5,10 +5,12 @@ import {
 } from "@draftyak/protocol/ai-provider-v1";
 import type { ContextId } from "@draftyak/protocol/draft-output";
 import type { PluginErrorCode, PluginErrorResult } from "@draftyak/protocol/errors";
+import type { ResultCheck } from "@draftyak/protocol/extension";
 import type { WorkScope } from "../jobs/database.ts";
 import { JOB_MAX_RETRY_MS } from "../jobs/queue.ts";
 import type { EndpointClassification } from "../policy/classification.ts";
 import type { ProviderConsentTarget } from "../policy/consent.ts";
+import type { ProviderCallOrigin } from "./providers/on-demand.ts";
 
 export type DraftProviderFailure =
 	| "KEY_REFUSED"
@@ -42,6 +44,8 @@ export interface DraftProviderCall {
 	readonly authorize: () => Promise<EndpointClassification["resolution"]>;
 	/** The synchronous check right before bytes leave: consent, draft, lease and provider. */
 	readonly assertCurrent: () => undefined;
+	/** What caused the request. A provider that only the owner may call refuses one without it. */
+	readonly origin?: ProviderCallOrigin;
 }
 
 /** One model of one provider instance, for one account. */
@@ -64,11 +68,15 @@ const REASONS: Readonly<Partial<Record<PluginErrorCode, DraftProviderFailure>>> 
 	QUOTA_EXCEEDED: "QUOTA_EXCEEDED",
 });
 
-/** Reads a plugin's `ai_draft_generate` result. An error becomes its fixed reason. */
-export function readDraftResult(result: unknown, contextIds: readonly ContextId[]): DraftOutcome {
-	const checked = checkDraftOutcome(result, contextIds);
+/** The value of a checked plugin result. An error becomes its fixed reason. */
+export function readProviderResult(checked: ResultCheck): unknown {
 	if (!checked.ok) throw new DraftProviderError();
-	if (!checked.isError) return checked.value as DraftOutcome;
+	if (!checked.isError) return checked.value;
 	const { code, retryAfterMs } = checked.value as PluginErrorResult;
 	throw new DraftProviderError(REASONS[code] ?? "UNAVAILABLE", retryAfterMs ?? null);
+}
+
+/** Reads a plugin's `ai_draft_generate` result. */
+export function readDraftResult(result: unknown, contextIds: readonly ContextId[]): DraftOutcome {
+	return readProviderResult(checkDraftOutcome(result, contextIds)) as DraftOutcome;
 }
