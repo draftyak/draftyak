@@ -617,7 +617,19 @@ export class NativeSyncCursors {
 				observationCount === 0 &&
 				!value.reportedMore &&
 				nextCursor === row.cursor;
-			if (!stationary && (nextCursor === row.cursor || nextCursor === row.originCursor)) refuse();
+			const firstTerminalAtResyncOrigin =
+				row.requestMode === "resync" &&
+				row.resyncCount === 1 &&
+				row.revision === row.originRevision &&
+				!value.reportedMore &&
+				nextCursor === row.cursor &&
+				nextCursor === row.originCursor;
+			if (
+				!stationary &&
+				!firstTerminalAtResyncOrigin &&
+				(nextCursor === row.cursor || nextCursor === row.originCursor)
+			)
+				refuse();
 			if (
 				sql.get(
 					"SELECT 1 FROM main.sync_scan_pages WHERE scan_id=? AND resync_count=? AND continuation_digest=? AND ordinal<>? LIMIT 1",
