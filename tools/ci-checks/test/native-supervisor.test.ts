@@ -286,7 +286,7 @@ class Fixture {
 		GITHUB_JOB: "native-supervisor",
 		PATH: path.join(this.root, "bin"),
 	};
-	readonly context = nativeSupervisorContext(this.env, "darwin", "arm64", "26.12.0");
+	readonly context = nativeSupervisorContext(this.env, "darwin", "arm64", "26.13.1");
 	readonly pull = {
 		number: 443,
 		state: "open",
@@ -303,7 +303,7 @@ class Fixture {
 		target: FILE,
 		dirty: "",
 		untracked: "",
-		node: "26.12.0",
+		node: "26.13.1",
 		manager: "pnpm@11.28.6",
 		blob: new Map(INPUTS.map((p) => [p, createHash("sha1").update(p).digest("hex")])),
 	};
@@ -448,7 +448,7 @@ describe("native supervisor admission", () => {
 		expect(f.context).toMatchObject({
 			platform: "darwin",
 			arch: "arm64",
-			node: "26.12.0",
+			node: "26.13.1",
 			runnerOs: "macOS",
 			runnerArch: "ARM64",
 			runId: "123456",
@@ -470,7 +470,7 @@ describe("native supervisor admission", () => {
 		["platform", "win32"],
 		["arch", "x64"],
 		["node", "26.11.0"],
-		["node", "v26.12.0"],
+		["node", "v26.13.1"],
 		["job", "native-store"],
 		["runId", ""],
 		["runId", "9007199254740992"],
@@ -782,7 +782,7 @@ describe("native supervisor controlled execution", () => {
 			GITHUB_WORKFLOW_SHA: resolved,
 		};
 		f.state.control = resolved;
-		const context = nativeSupervisorContext(env, "darwin", "arm64", "26.12.0");
+		const context = nativeSupervisorContext(env, "darwin", "arm64", "26.13.1");
 		expect(context.sha).toBe(context.workflowSha);
 		expect(f.state.control).toBe(context.sha);
 		expect(context.controlSha).toBe(CONTROL);

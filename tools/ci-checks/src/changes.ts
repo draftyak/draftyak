@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { reservedWord } from "../../../reserved-tests.ts";
 import { appendSummary, cliArgs, git, revision, runCli, setOutputs } from "./lib.ts";
 import { parseYaml, type Yaml } from "./yaml.ts";
 
@@ -15,6 +16,11 @@ export type SelectionOrigin = "diff" | "tracked-fallback";
 
 const postponedSpike = "spikes/s12-sms";
 const postponedHeavyDisposition = `${postponedSpike} test:heavy is postponed and not run for the desktop pilot.`;
+// Its files but Markdown and evidence, which a pull request may still change.
+const postponedImplementation = (file: string): boolean =>
+	(file === postponedSpike || file.startsWith(`${postponedSpike}/`)) &&
+	!/\.md$/i.test(file) &&
+	!file.startsWith(`${postponedSpike}/evidence/`);
 const communityFiles = new Set(["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES"]);
 const toolchainFiles = new Set(["rust-toolchain.toml", "rust-toolchain"]);
 const sharedSpikeFiles = new Set([
@@ -29,10 +35,43 @@ const sharedSpikeFiles = new Set([
 	"vitest.config.ts",
 	"vitest.shared.ts",
 	"tools/verify/turbo.ts",
+	// The reserved controls, the input gate and its start check, the pre-install check, the
+	// opted-in proof and the launchers' spawn helpers, which the heavy step of every selected spike
+	// runs through.
+	"reserved-tests.ts",
+	"tools/verify/gate.ts",
+	"tools/verify/lib/gate.ts",
+	"tools/verify/lib/bootstrap.ts",
+	"tools/verify/lib/listing.ts",
+	"tools/verify/lib/references.ts",
+	"tools/verify/lib/discovery.ts",
+	"tools/verify/lib/safe-fs.ts",
+	"tools/verify/lib/rust-source.ts",
+	"tools/verify/lib/imports.ts",
+	"tools/verify/lib/allowed.ts",
+	"tools/verify/reserved-tripwire.ts",
+	"tools/verify/preinstall.ts",
+	"tools/verify/lib/hooks.ts",
+	"tools/verify/lib/workspace-policy.ts",
+	"tools/verify/reserved-proof.ts",
+	"tools/verify/lib/proof.ts",
+	"tools/verify/lib/spawn.ts",
+	"tools/verify/lib/tools.ts",
+	"tools/verify/reserved-inventory.json",
 	"tools/ci-checks/src/changes.ts",
 	"tools/ci-checks/src/yaml.ts",
 	".github/workflows/ci.yml",
+	// The shard's own steps: its plan and receipt, and its browsers' setup, and the helpers they and
+	// this file import.
+	"tools/ci-checks/src/heavy-shards.ts",
+	"tools/ci-checks/src/browser-setup.ts",
+	"tools/ci-checks/src/lib.ts",
 ]);
+// The folders of shared files: fetch-node, which fetches and checks the Node every spike's heavy step
+// runs on.
+const sharedSpikeFolders = ["tools/fetch-node/"];
+const sharedSpikeFile = (file: string): boolean =>
+	sharedSpikeFiles.has(file) || sharedSpikeFolders.some((folder) => file.startsWith(folder));
 
 // Resolved workspace edges only; external dependencies are irrelevant to the reverse graph.
 export interface WorkspacePackage {
@@ -135,9 +174,16 @@ export function consumingSpikes(
 		.sort();
 }
 
-// Markdown, the community files without an extension, and spike evidence.
+// A spike's notes and evidence, which its unit tests read, whatever their type: a change to that spike.
+const spikeRecords = /^spikes\/[^/]+\/(?:notes|evidence)\//i;
+// Markdown and the community files without an extension, but for a spike's notes and evidence. A
+// reserved path counts only as Markdown, so any other change to one runs the full CI, the reserved job
+// included.
 export function isDocs(file: string): boolean {
-	return /\.md$/i.test(file) || communityFiles.has(file) || /^spikes\/[^/]+\/evidence\//.test(file);
+	if (spikeRecords.test(file)) return false;
+	if (/\.md$/i.test(file)) return true;
+	if (reservedWord.test(file)) return false;
+	return communityFiles.has(file);
 }
 
 // The Cargo workspace holding a file: the nearest [workspace] manifest above it, else the nearest
@@ -209,12 +255,12 @@ export function classify(
 	};
 	for (const file of files) {
 		if (isDocs(file)) continue;
-		if (origin === "diff" && (file === postponedSpike || file.startsWith(`${postponedSpike}/`)))
+		if (origin === "diff" && postponedImplementation(file))
 			throw new Error(
 				`postponed spike implementation requires a separate disposition: ${postponedSpike}`,
 			);
 		docsOnly = false;
-		shared ||= sharedSpikeFiles.has(file);
+		shared ||= sharedSpikeFile(file);
 		if (file.startsWith(".github/")) workflows = true;
 		else if (toolchainFiles.has(file)) {
 			for (const manifest of allManifests()) addWorkspace(manifest);
@@ -256,31 +302,63 @@ export function areaNames(areas: Areas): string[] {
 	];
 }
 
+export interface Changed {
+	readonly files: readonly string[];
+	readonly scope: string;
+	readonly origin: SelectionOrigin;
+}
+
+const diffNames = (root: string, ...range: string[]): string[] =>
+	git(["diff", "--name-only", "-z", "--no-renames", ...range], root)
+		.split("\0")
+		.filter(Boolean);
+
+// The files a run's areas come from. On a pull request's run, those the checked-out test merge changes
+// against its first parent, which is exactly the tree the run tests; every tracked file when HEAD isn't a
+// merge of two parents, or when the base and the head have other than one merge base, against one of
+// which a range would read a merge that reverts code as docs only. On any other run, the base's and the
+// head's diff from their merge base. Every tracked file with no base, or one git can't diff against.
+export function changedFiles(
+	root: string,
+	base: string,
+	head: string,
+	event: string | undefined,
+): Changed {
+	const every = (why: string): Changed => ({
+		files: tracked(root),
+		scope: `${why}, so every retained area`,
+		origin: "tracked-fallback",
+	});
+	if (base === "" || /^0+$/.test(base)) return every("no base revision");
+	const from = revision(base, "base");
+	try {
+		if (event === "pull_request") {
+			const parents = git(["rev-list", "--parents", "-n", "1", "HEAD"], root).trim().split(/\s+/);
+			if (parents.length !== 3) return every("HEAD isn't a merge of two parents");
+			const tested: Changed = {
+				files: diffNames(root, "HEAD^1", "HEAD"),
+				scope: "HEAD^1..HEAD, the tested merge",
+				origin: "diff",
+			};
+			// classify refuses the postponed spike's implementation, however many merge bases there are.
+			if (tested.files.some(postponedImplementation)) return tested;
+			const bases = git(["merge-base", "--all", from, head], root).split(/\s+/).filter(Boolean);
+			if (bases.length !== 1) return every(`${bases.length} merge bases of the base and the head`);
+			return tested;
+		}
+		const range = `${from}...${head}`;
+		return { files: diffNames(root, range), scope: range, origin: "diff" };
+	} catch (error) {
+		return every(`diff failed (${error instanceof Error ? error.message : error})`);
+	}
+}
+
 function main(argv: readonly string[]): number {
 	const args = cliArgs(argv, ["base", "head"]);
 	const root = git(["rev-parse", "--show-toplevel"]).trim();
 	const base = args.base ?? process.env.BASE_SHA ?? "";
 	const head = revision(args.head ?? (process.env.HEAD_SHA || "HEAD"), "head");
-	let files: readonly string[];
-	let scope: string;
-	let origin: SelectionOrigin = "diff";
-	if (base === "" || /^0+$/.test(base)) {
-		files = tracked(root);
-		origin = "tracked-fallback";
-		scope = "no base revision, so every retained area";
-	} else {
-		const range = `${revision(base, "base")}...${head}`;
-		try {
-			files = git(["diff", "--name-only", "-z", "--no-renames", range], root)
-				.split("\0")
-				.filter(Boolean);
-			scope = range;
-		} catch (error) {
-			files = tracked(root);
-			origin = "tracked-fallback";
-			scope = `diff failed (${error instanceof Error ? error.message : error}), so every retained area`;
-		}
-	}
+	const { files, scope, origin } = changedFiles(root, base, head, process.env.GITHUB_EVENT_NAME);
 	const areas = classify(files, root, undefined, undefined, origin);
 	const names = areaNames(areas);
 	console.log(`changes: ${scope}: ${files.length} files: ${names.join(", ") || "no areas"}`);
@@ -304,4 +382,8 @@ function main(argv: readonly string[]): number {
 	return 0;
 }
 
+if (typeof import.meta.main !== "boolean") {
+	console.error("nothing ran: this Node can't say if it started this file (see .node-version)");
+	process.exit(1);
+}
 if (import.meta.main) await runCli("changes", () => main(process.argv.slice(2)));
