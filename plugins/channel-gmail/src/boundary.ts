@@ -1,3 +1,4 @@
+import { HOST_MAX_FRAME_BYTES } from "@draftyak/protocol/host-channel";
 import { ProviderId } from "@draftyak/protocol/normalized-change";
 import { PluginError } from "@draftyak/sdk";
 
@@ -6,6 +7,8 @@ export const GMAIL_API_BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
 export const GMAIL_SEND_URL =
 	"https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart";
 export const GMAIL_JSON_MAX_CHUNKS = 8_192;
+// The first-party SDK adds the JSON-RPC id, server info and fixed tool-result wrapper.
+export const MAX_RESULT_BYTES: number = HOST_MAX_FRAME_BYTES - 4_096;
 const SENT_SEARCH = /^(?:after:[0-9]{1,12}|rfc822msgid:[A-Za-z0-9._+=-]+@[A-Za-z0-9.-]+)$/;
 const MAX_SEARCH = 512;
 

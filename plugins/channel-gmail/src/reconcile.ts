@@ -3,8 +3,9 @@ import {
 	type ReconcileResult,
 	type ReconcileTarget,
 } from "@draftyak/protocol/channel-v1";
+import { canonicalize } from "@draftyak/protocol/jcs";
 import { type PluginContext, PluginError } from "@draftyak/sdk";
-import { isGmailSentSearch } from "./boundary.ts";
+import { isGmailSentSearch, MAX_RESULT_BYTES } from "./boundary.ts";
 import { copyHistoryData } from "./history/page.ts";
 import {
 	fetchGmailBody,
@@ -81,6 +82,7 @@ async function readSent(
 		.slice(0, MAX_CANDIDATES);
 	const candidates: GmailMessageBody[] = [];
 	let complete = wanted.length === refs.length;
+	let bytes = Buffer.byteLength(canonicalize({ candidates, complete: false }));
 	for (const { providerId, threadId } of wanted) {
 		try {
 			// Gmail starts a new thread for a reply whose subject doesn't fit; an older one can't hold it.
@@ -92,8 +94,16 @@ async function readSent(
 			const { message } = await fetchGmailBody(context, { kind: "email", providerId });
 			if (message.threadId !== threadId) throw new PluginError("TRANSIENT");
 			if (!isSent(message)) continue;
-			if (message.internalDate >= since) candidates.push(message);
-			else complete = false;
+			if (message.internalDate < since) {
+				complete = false;
+				continue;
+			}
+			bytes += Buffer.byteLength(canonicalize(message)) + 1;
+			if (bytes > MAX_RESULT_BYTES) {
+				complete = false;
+				break;
+			}
+			candidates.push(message);
 		} catch (error) {
 			if (call.aborted) throw new PluginError("TRANSIENT");
 			const stops = error instanceof PluginError && STOPS_SCAN.has(error.result.code);
