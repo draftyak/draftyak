@@ -76,6 +76,19 @@ The host:
   taken from the canonical kind definition. Plugin handler timeouts and request
   metadata cannot widen these budgets. Tool result acceptance
   applies the manifest's output ceiling.
+- Issues a listener for each `hub.call("channel_listen", { leaseMs })` and replaces
+  whatever the caller put in its place, together with the current listener and its
+  open sockets on a renewal. The lease counts from the moment the call is sent. A
+  matching answer in time commits the new listener in one step; anything else leaves
+  the current one, its sockets and its deadline as they were. The call returns once
+  the plugin has acknowledged the decision, and fails if the plugin is gone before
+  that; the host closes if it hasn't after 5 seconds. A listener needn't hold a socket,
+  so a call that succeeds doesn't prove a connection: check that your upstream's `open`
+  ran. Requests act for a listener only under its own reference and never with a send
+  ticket. Once committed it gets at most three more sockets and three fetches until it
+  is renewed; what it opens during its call counts only towards the host's limit of
+  16 sockets. When any other call returns, the sockets it opened close, and nothing it
+  left running can ask for more in its name.
 - Keeps KV, blobs, tickets, logs, progress and denial records in memory. KV has
   1,024 keys and 64 KiB per JSON value. Blob state has 1,024 entries, 35 MiB per
   body and 64 MiB aggregate; reads and writes copy bytes. Logs/progress each

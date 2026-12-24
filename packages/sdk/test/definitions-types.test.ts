@@ -8,6 +8,7 @@ import {
 } from "../src/ai-provider.ts";
 import { type ChannelPluginDefinition, defineChannelPlugin } from "../src/channel.ts";
 import type { PluginContext } from "../src/context.ts";
+import type { ListenerFetchInit, ListenerScope } from "../src/listener.ts";
 import { defineToolPlugin, type ToolPluginDefinition } from "../src/tool.ts";
 import { aiManifest, toolManifest } from "./definitions-fixtures.ts";
 
@@ -16,6 +17,14 @@ it("keeps channel provider and per-kind lookup arguments and results precise", (
 	expectTypeOf<ReturnType<ChannelPluginDefinition["sync"]>>().toEqualTypeOf<
 		SyncPage | Promise<SyncPage>
 	>();
+	type Listen = NonNullable<ChannelPluginDefinition["listen"]>;
+	expectTypeOf<Parameters<Listen>[0]>().toEqualTypeOf<{ readonly leaseMs: number }>();
+	expectTypeOf<Parameters<Listen>[1]["listener"]>().toEqualTypeOf<ListenerScope>();
+	expectTypeOf<PluginContext["listener"]>().toEqualTypeOf<ListenerScope | undefined>();
+	expectTypeOf<Parameters<ListenerScope["fetch"]>[1]>().toEqualTypeOf<
+		ListenerFetchInit | undefined
+	>();
+	expectTypeOf<ListenerFetchInit>().not.toHaveProperty("sendTicket");
 	expectTypeOf<
 		Parameters<AiProviderPluginDefinition["generateDraft"]>[0]
 	>().toEqualTypeOf<DraftRequest>();
