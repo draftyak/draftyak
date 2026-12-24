@@ -205,6 +205,88 @@ describe("Gmail exact send transport", () => {
 		expect(f.observed.calls).toBe(0);
 	});
 
+	it.each([
+		["a batch", "https://gmail.googleapis.com/batch/gmail/v1"],
+		["a JSON send", "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"],
+		["a draft send", url.replace("/messages/send", "/drafts/send")],
+		["another user", url.replace("/users/me/", "/users/DYTEST-other/")],
+		["another upload type", url.replace("multipart", "resumable")],
+		["an extra parameter", `${url}&alt=json`],
+		["another host", url.replace("gmail.googleapis.com", "mail.draftyak.example")],
+	])("refuses %s URL before spending the ticket", async (_label, other) => {
+		const f = fixture();
+		const result = await f.hub.call(
+			"channel_send",
+			{ ...f.request, url: other },
+			{ [SEND_TICKET_META]: f.ticket },
+		);
+		expect(errorCode(result)).toBe("INVALID_INPUT");
+		expect(f.observed.calls).toBe(0);
+		expect(f.hub.host.denials).toEqual([]);
+		expect(f.hub.host.hasTicket(f.ticket.id)).toBe(true);
+	});
+
+	it.each(["PUT", "PATCH"])("refuses a %s before spending the ticket", async (method) => {
+		const f = fixture();
+		const result = await f.hub.call(
+			"channel_send",
+			{ ...f.request, method },
+			{ [SEND_TICKET_META]: f.ticket },
+		);
+		expect(errorCode(result)).toBe("INVALID_INPUT");
+		expect(f.observed.calls).toBe(0);
+		expect(f.hub.host.hasTicket(f.ticket.id)).toBe(true);
+	});
+
+	it.each([
+		[429, "rateLimitExceeded", "Mail sending quota exceeded", "mail-sending"],
+		[429, "rateLimitExceeded", "Too many concurrent requests for user", "concurrent-requests"],
+		[403, "userRateLimitExceeded", "User Rate Limit Exceeded", "rate"],
+	])("names the limit behind HTTP %i %s: %s", async (status, reason, message, detail) => {
+		const f = fixture(undefined, () =>
+			Response.json(
+				{ error: { message, errors: [{ reason, message }] } },
+				{ status, headers: { "retry-after": "7200" } },
+			),
+		);
+		const result = await f.call();
+		expect(isUncertain(result)).toBe(true);
+		expect(field(result, "structuredContent")).toEqual({
+			code: "SEND_UNCERTAIN",
+			detail,
+			retryAfterMs: 7_200_000,
+		});
+		expect(f.observed.calls).toBe(1);
+	});
+
+	it("keeps a limit's wait when its body is too large to read", async () => {
+		const f = fixture(
+			undefined,
+			() =>
+				new Response("x".repeat(MAX_INLINE_BYTES + 1), {
+					status: 429,
+					headers: { "retry-after": "60" },
+				}),
+		);
+		expect(field(await f.call(), "structuredContent")).toEqual({
+			code: "SEND_UNCERTAIN",
+			detail: "rate",
+			retryAfterMs: 60_000,
+		});
+		expect(f.observed.calls).toBe(1);
+	});
+
+	it("copies nothing from a refusal that names no limit", async () => {
+		const f = fixture(undefined, () =>
+			Response.json(
+				{ error: { message: "DYTEST-vendor-text", errors: [{ reason: "forbidden" }] } },
+				{ status: 403, headers: { "retry-after": "60" } },
+			),
+		);
+		expect(field(await f.call(), "structuredContent")).toEqual({ code: "SEND_UNCERTAIN" });
+		expect(f.observed.calls).toBe(1);
+	});
+
 	it.each([400, 429, 503])(
 		"does not claim a definite rejection or retry after HTTP %i",
 		async (status) => {
