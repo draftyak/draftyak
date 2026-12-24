@@ -48,6 +48,13 @@ export interface ProductionProviderBrokerOptions {
 	readonly currentCall?: () => object | undefined;
 }
 
+function failedStream(error: unknown): ProviderHttpStream {
+	const failure = Promise.reject(error);
+	// The caller may await either promise or none.
+	void failure.catch(() => undefined);
+	return Object.freeze({ response: failure, completion: failure, start() {}, cancel() {} });
+}
+
 /**
  * The one construction for production. Every responses-plan-v1 request goes through the wrapper, and
  * no broker over the given registry is handed out without it.
@@ -72,10 +79,14 @@ export function createProductionProviderBroker(
 			guarded && profile === "responses-plan-v1"
 				? guarded.execute(currentCall?.(), ...request)
 				: inner.execute(profile, ...request),
-		stream: (profile, ...request) =>
-			guarded && profile === "responses-plan-v1"
-				? guarded.stream(currentCall?.(), ...request)
-				: inner.stream(profile, ...request),
+		stream(profile, ...request) {
+			if (!guarded || profile !== "responses-plan-v1") return inner.stream(profile, ...request);
+			try {
+				return guarded.stream(currentCall?.(), ...request);
+			} catch (error) {
+				return failedStream(error);
+			}
+		},
 		close: () => inner.close(),
 	});
 }

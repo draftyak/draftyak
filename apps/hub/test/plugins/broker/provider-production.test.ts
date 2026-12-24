@@ -12,7 +12,7 @@ import {
 	ProviderHttpError,
 } from "@draftyak/hub";
 import type { AiProfile } from "@draftyak/protocol/manifest/ai-http";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	canary,
 	cleanupFixtures,
@@ -224,6 +224,35 @@ describe("the production provider broker", () => {
 				chunks: [],
 			});
 		expect(peer.dials).toBe(0);
+	});
+
+	it.each<[string, (fail: () => never) => Partial<ProductionProviderBrokerOptions>]>([
+		["the guard", (fail) => ({ wrap: () => ({ execute: fail, stream: fail }) })],
+		["currentCall", (fail) => ({ wrap: recorder().wrap, currentCall: fail })],
+	])("rejects a request from either entry when %s throws", async (_name, options) => {
+		const failure = new Error("DYTEST-refused"),
+			fail = (): never => {
+				throw failure;
+			};
+		const f = await fixture({ registry: guardedRegistry(), ...options(fail) });
+		const { profile, candidate, binding } = responsesDraft(GUARDED_PROFILE),
+			{ signal } = new AbortController(),
+			request = [profile, candidate, binding, f.references.kind, f.owners.kind, signal] as const,
+			stream = () => peer.reach(() => f.broker.stream(...request, async () => undefined));
+		await expect(peer.reach(() => f.broker.execute(...request))).rejects.toBe(failure);
+		const { response, completion, start, cancel } = stream();
+		start();
+		cancel();
+		await expect(response).rejects.toBe(failure);
+		await expect(completion).rejects.toBe(failure);
+		expect(peer.lookups).toBe(0);
+		// A caller that awaits neither promise leaves no unhandled rejection.
+		const unhandled = vi.fn();
+		process.on("unhandledRejection", unhandled);
+		stream();
+		await new Promise((resolve) => setImmediate(resolve));
+		process.off("unhandledRejection", unhandled);
+		expect(unhandled).not.toHaveBeenCalled();
 	});
 
 	it("gives the wrapper no call until something names one", async () => {

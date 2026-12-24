@@ -99,6 +99,7 @@ export interface ProviderHttpBroker {
 		signal: AbortSignal,
 		assertNativeCurrent?: ProviderNativeCurrentnessFence,
 	): Promise<HostFetchResult>;
+	/** Never throws: a request that ends before its answer rejects both promises of its stream. */
 	stream(
 		profile: AiProfile,
 		candidate: unknown,
