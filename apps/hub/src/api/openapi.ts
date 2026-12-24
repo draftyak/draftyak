@@ -70,7 +70,7 @@ function refuse(): never {
 	throw new Error("Invalid native API description");
 }
 
-function record(value: unknown): Record<string, unknown> {
+export function record(value: unknown): Record<string, unknown> {
 	if (value === null || typeof value !== "object" || Array.isArray(value)) return refuse();
 	const prototype = Object.getPrototypeOf(value);
 	if (prototype !== Object.prototype && prototype !== null) return refuse();
@@ -78,7 +78,7 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 /** Capture JSON DATA without invoking an accessor or retaining caller-owned objects. */
-function copyJson(value: unknown, active = new Set<object>()): unknown {
+export function copyJson(value: unknown, active: Set<object> = new Set()): unknown {
 	if (value === null || typeof value === "string" || typeof value === "boolean") return value;
 	if (typeof value === "number") return Number.isFinite(value) ? value : refuse();
 	if (typeof value !== "object" || active.has(value)) return refuse();
@@ -218,11 +218,11 @@ function resolveReference(root: Record<string, unknown>, reference: string): unk
 	return target;
 }
 
-function relocateSchema(
+export function relocateSchema(
 	value: unknown,
 	root: Record<string, unknown>,
 	top = false,
-	componentRef = COMPONENT_REF,
+	componentRef: string = COMPONENT_REF,
 ): unknown {
 	if (typeof value === "boolean") return value;
 	const schema = record(value);
@@ -326,6 +326,29 @@ function media(
 	};
 }
 
+export function errorResponses(
+	errors: NativeApiOpenApiDescriptor["errors"],
+): NativeApiOpenApiOperation["responses"] {
+	const responses: NativeApiOpenApiOperation["responses"] = {};
+	for (const error of [...errors].sort((left, right) => left.status - right.status)) {
+		responses[String(error.status)] = {
+			description: ERRORS[error.code].description,
+			content: {
+				"application/json": {
+					schema: {
+						type: "object",
+						properties: { code: { type: "string", enum: [error.code] } },
+						required: ["code"],
+						additionalProperties: false,
+					},
+					example: { code: error.code },
+				},
+			},
+		};
+	}
+	return responses;
+}
+
 /** Describe actual handlers; metadata never authenticates a peer or grants a capability. */
 export function buildNativeApiOpenApi(
 	actualDescriptors: readonly NativeApiOpenApiDescriptor[],
@@ -365,22 +388,7 @@ export function buildNativeApiOpenApi(
 				content: media(route.response.maxBytes, route.response.schemaRef),
 			},
 		};
-		for (const error of [...route.errors].sort((left, right) => left.status - right.status)) {
-			responses[String(error.status)] = {
-				description: ERRORS[error.code].description,
-				content: {
-					"application/json": {
-						schema: {
-							type: "object",
-							properties: { code: { type: "string", enum: [error.code] } },
-							required: ["code"],
-							additionalProperties: false,
-						},
-						example: { code: error.code },
-					},
-				},
-			};
-		}
+		Object.assign(responses, errorResponses(route.errors));
 		const operation: NativeApiOpenApiOperation = {
 			operationId: route.operationId,
 			"x-draftyak-native-only": true,

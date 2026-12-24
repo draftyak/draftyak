@@ -81,12 +81,16 @@ describe("native HTTP operation DATA", () => {
 			"/device/v1/events",
 			"/api/v1/account",
 			"/api/v1/accounts-extra",
+			"/api/v1/conversations-extra",
+			"/api/v1/message",
 		]) {
 			expect(isNativeHttpPath(path)).toBe(false);
 		}
 		for (const [method, path] of [
 			["GET", "/api/v1/accounts?afterId=01ARZ3NDEKTSV4RRFFQ69G5FAV"],
 			["get", "/api/v1/accounts/%2f?afterId=%2F"],
+			["GET", "/api/v1/conversations?accountId=01ARZ3NDEKTSV4RRFFQ69G5FAV"],
+			["GET", "/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV/body"],
 			["PATCH", "/api/v1/settings?zone=UTC"],
 		]) {
 			const fixture = incoming(method, path);
@@ -246,6 +250,8 @@ describe("native HTTP response DATA", () => {
 	it.each([
 		["/api/v1/settings", 4096],
 		["/api/v1/accounts", 1_048_576],
+		["/api/v1/conversations?accountId=01ARZ3NDEKTSV4RRFFQ69G5FAV", 1_048_576],
+		["/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV/body", 1_048_576],
 	] as const)("enforces the %s cap and owns the returned copy", (path, limit) => {
 		const bytes = new Uint8Array(limit).fill(0x61);
 		const copied = nativeHttpResponseBytes(operation(path), response(bytes));
