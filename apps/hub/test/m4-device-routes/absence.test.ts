@@ -142,6 +142,8 @@ it("refuses postponed routes and kinds with fixed codes", () => {
 			"security.key-rotate",
 			"data.export",
 			"data.backup",
+			"ai.credential-connect",
+			"ai.credential-disconnect",
 		],
 		KIND_UNAVAILABLE: [
 			"login.v1",
@@ -158,8 +160,6 @@ it("refuses postponed routes and kinds with fixed codes", () => {
 			"access.grant-widen",
 			"access.cimd-host-add",
 			"access.exposure-enable",
-			"ai.credential-connect",
-			"ai.credential-disconnect",
 		],
 	});
 	for (const kind of [

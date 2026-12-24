@@ -104,8 +104,6 @@ it("postponed kinds remain closed even for a desktop admin or native CLI", () =>
 		"access.grant-widen",
 		"access.cimd-host-add",
 		"access.exposure-enable",
-		"ai.credential-connect",
-		"ai.credential-disconnect",
 	]) {
 		expect(decideKind(peer, kind)).toBe("KIND_UNAVAILABLE");
 		expect(decideRoute(peer, "new-operation", { kind })).toBe("KIND_UNAVAILABLE");
@@ -124,6 +122,23 @@ it("postponed kinds remain closed even for a desktop admin or native CLI", () =>
 	for (const kind of ["browser", "agent", "plugin"] as const) {
 		for (const need of ["approve", "admin", "approval.send.v1"])
 			expect(decidePrincipal({ kind, id: "01JAZ3W3B6Q8M2V0G5T9K4X7RH" }, need)).toBe(
+				"PRINCIPAL_REFUSED",
+			);
+	}
+});
+
+it("admits the ai kinds to the CLI with the PIN and to a confirmed desktop admin only", () => {
+	for (const kind of ["ai.credential-connect", "ai.credential-disconnect"]) {
+		expect(decidePrincipal({ kind: "cli" }, kind)).toEqual({ pin: "required" });
+		expect(decideKind(peer, kind)).toBeUndefined();
+		expect(decideRoute(peer, "new-operation", { kind })).toBeUndefined();
+		const mobile = { ...peer, capabilities: CONFIRMATION_PRESETS.mobile };
+		expect(decideKind(mobile, kind)).toBe("CAPABILITY_MISSING");
+		expect(decideRoute(mobile, "new-operation", { kind })).toBe("CAPABILITY_MISSING");
+		expect(decideKind({ ...peer, confirmedEpoch: 0 }, kind)).toBe("DEVICE_PENDING");
+		expect(decideKind({ ...peer, revoked: true }, kind)).toBe("DEVICE_REVOKED");
+		for (const other of ["browser", "agent", "plugin"] as const)
+			expect(decidePrincipal({ kind: other, id: "01JAZ3W3B6Q8M2V0G5T9K4X7RH" }, kind)).toBe(
 				"PRINCIPAL_REFUSED",
 			);
 	}
