@@ -7472,6 +7472,13 @@ describe("the composition", () => {
 			"a list whose prototype has a null prototype",
 			() => Object.assign(Object.create(Object.create(null)) as object, list),
 		]);
+		const revoked = (real: object): object => {
+			const { proxy, revoke } = Proxy.revocable(real, {});
+			revoke();
+			return proxy;
+		};
+		variants.push(["revoked registrations", () => registered(revoked(list.builtinRegistrations))]);
+		variants.push(["a revoked registration", () => withFirst(revoked)]);
 		const outcomes = variants.map(([label, make]) => {
 			try {
 				compose.default(make() as HubCompositionRuntime);

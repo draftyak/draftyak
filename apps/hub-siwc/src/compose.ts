@@ -321,7 +321,7 @@ function memberType(key: PropertyKey): string | undefined {
 
 // The entries it checked, in a new list: the given one's own iterator could answer others.
 function registrations(value: unknown): readonly AiProfileRegistration[] {
-	if (!Array.isArray(value) || isProxy(value) || !Object.isFrozen(value)) throw refused();
+	if (isProxy(value) || !Array.isArray(value) || !Object.isFrozen(value)) throw refused();
 	const copy: AiProfileRegistration[] = [];
 	for (let at = 0; at < value.length; at++) {
 		const entry = own(value, String(at));
