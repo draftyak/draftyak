@@ -37,8 +37,10 @@ import {
 import {
 	abortNativeOutboxScope,
 	applyNativeOutboxTarget,
+	assertNativeOutboxClaimed,
 	assertNativeOutboxScope,
 	assertNativeOutboxTarget,
+	claimNativeOutboxTarget,
 	countNativeOutboxScheduled,
 	isNativeOutboxDraftLocked,
 	readNativeOutboxTarget,
@@ -47,10 +49,14 @@ import {
 import { ApprovalRows } from "./verifier-rows.ts";
 import type {
 	ConsumedSendApproval,
+	SealedSendApprovals,
 	SendApplyResult,
 	SendApprovalPolicy,
 	SendApprovalPolicyInput,
 	SendApprovalTarget,
+	SendClaim,
+	SendClaimFacts,
+	SendClaimInput,
 	SendTargetRecord,
 	SendTargetScope,
 	VerifiedSendApproval,
@@ -64,6 +70,9 @@ export type {
 	SendApprovalPolicyInput,
 	SendApprovalPolicyResult,
 	SendApprovalTarget,
+	SendClaim,
+	SendClaimFacts,
+	SendClaimInput,
 	SendTargetRecord,
 	SendTargetScope,
 	StoredSendApproval,
@@ -94,6 +103,19 @@ interface ProofState {
 	consumed: boolean;
 }
 const proofs = new WeakMap<object, ProofState>();
+interface ClaimState {
+	readonly issuer: SendApprovalVerifier;
+	readonly store: HubStore;
+	readonly tx: SqlTransaction;
+	readonly scope: SendTargetScope;
+	readonly target: SendApprovalTarget;
+	readonly rows: ApprovalRows;
+	/** Set when the target spends the approvals, which it can do only once. */
+	sealed?: SealedSendApprovals;
+	/** Set when the item has moved on. */
+	facts?: SendClaimFacts;
+}
+const claims = new WeakMap<SendClaim, ClaimState>();
 const verifiers = new WeakMap<object, HubStore>();
 const read = HubStore.prototype.read;
 const registryState = DeviceRegistry.prototype.state;
@@ -144,6 +166,37 @@ export function consumeVerifiedSendApproval(
 		approval: state.approval,
 		stored,
 	});
+}
+/** A claim works only inside the write that made it, while its verifier is active. */
+function claimState(claim: SendClaim, tx: SqlTransaction, scope: SendTargetScope): ClaimState {
+	const state = claims.get(claim);
+	if (!state || state.tx !== tx || state.scope !== scope) refuse("UNAVAILABLE");
+	assertStoreTransaction(state.store, tx);
+	assertVerifierActive.call(state.issuer);
+	assertNativeOutboxScope(state.target, tx, scope);
+	return state;
+}
+/** Only the item that its verifier is claiming right now can spend approvals, and only once. */
+export function spendSealedApprovals(
+	claim: SendClaim,
+	tx: SqlTransaction,
+	scope: SendTargetScope,
+	target: SendApprovalTarget,
+	sealed: SealedSendApprovals,
+	at: number,
+): void {
+	const state = claimState(claim, tx, scope);
+	if (state.target !== target || state.sealed) refuse("UNAVAILABLE");
+	state.sealed = sealed;
+	state.rows.consume(tx, sealed, at);
+}
+/** A refused claim must never become committable because its caller caught the error. */
+function abortClaim(target: SendApprovalTarget, scope: SendTargetScope): void {
+	try {
+		abortNativeOutboxScope(target, scope);
+	} catch {
+		/* A foreign or closed scope has nothing left to commit. */
+	}
 }
 export function isVerifiedSendApproval(value: unknown): value is VerifiedSendApproval {
 	if (value === null || typeof value !== "object" || types.isProxy(value)) return false;
@@ -554,6 +607,64 @@ export class SendApprovalVerifier {
 			proofs.delete(proof);
 		}
 	}
+	/** Claims one due item for sending: all of it happens in the caller's write, or none of it. */
+	claimSend(tx: SqlTransaction, scope: SendTargetScope, input: SendClaimInput): SendClaim {
+		try {
+			return guard(() => this.#claim(tx, scope, input));
+		} catch (error) {
+			abortClaim(this.#target, scope);
+			throw error;
+		}
+	}
+	#claim(tx: SqlTransaction, scope: SendTargetScope, raw: SendClaimInput): SendClaim {
+		this.#active();
+		assertStoreTransaction(this.#store, tx);
+		assertNativeOutboxScope(this.#target, tx, scope);
+		const input = plainRecord(raw, ["outboxId", "version", "accountGeneration"]);
+		if (
+			!input ||
+			!Ulid.safeParse(input.outboxId).success ||
+			![input.version, input.accountGeneration].every(
+				(value) => Number.isSafeInteger(value) && (value as number) >= 1,
+			)
+		)
+			refuse("INVALID_REQUEST");
+		const claim = Object.freeze(Object.create(null)) as SendClaim,
+			state: ClaimState = {
+				issuer: this,
+				store: this.#store,
+				tx,
+				scope,
+				target: this.#target,
+				rows: this.#rows,
+			};
+		claims.set(claim, state);
+		state.facts = claimNativeOutboxTarget(
+			this.#target,
+			scope,
+			claim,
+			input as unknown as SendClaimInput,
+		);
+		this.#readClaim(tx, scope, claim);
+		return claim;
+	}
+	/** Reads a claim after checking again that everything it promises still holds. */
+	readClaim(tx: SqlTransaction, scope: SendTargetScope, claim: SendClaim): SendClaimFacts {
+		try {
+			return guard(() => this.#readClaim(tx, scope, claim));
+		} catch (error) {
+			abortClaim(this.#target, scope);
+			throw error;
+		}
+	}
+	#readClaim(tx: SqlTransaction, scope: SendTargetScope, claim: SendClaim): SendClaimFacts {
+		this.#active();
+		const { issuer, sealed, facts } = claimState(claim, tx, scope);
+		if (issuer !== this || !sealed || !facts) refuse("UNAVAILABLE");
+		const spent = this.#rows.consumed(tx, sealed, facts.claimedAt);
+		assertNativeOutboxClaimed(this.#target, scope, facts, spent);
+		return facts;
+	}
 	lock(): void {
 		this.#locked = true;
 	}
@@ -565,6 +676,8 @@ const prepareOriginal = SendApprovalVerifier.prototype.prepareSend;
 const gateOriginal = SendApprovalVerifier.prototype.gateSend;
 const writeOriginal = SendApprovalVerifier.prototype.writeSend;
 const applyOriginal = SendApprovalVerifier.prototype.applySend;
+const claimOriginal = SendApprovalVerifier.prototype.claimSend;
+const readClaimOriginal = SendApprovalVerifier.prototype.readClaim;
 const lockOriginal = SendApprovalVerifier.prototype.lock;
 export function prepareSendApproval(
 	value: SendApprovalVerifier,
@@ -593,6 +706,30 @@ export function applySendApproval(
 	context: SendAcceptContext,
 ): void {
 	applyOriginal.call(value, tx, scope, context);
+}
+export function claimApprovedSend(
+	value: SendApprovalVerifier,
+	tx: SqlTransaction,
+	scope: SendTargetScope,
+	input: SendClaimInput,
+): SendClaim {
+	if (!verifiers.has(value)) refuse("UNAVAILABLE");
+	return claimOriginal.call(value, tx, scope, input);
+}
+export function readSendClaim(
+	value: SendApprovalVerifier,
+	tx: SqlTransaction,
+	scope: SendTargetScope,
+	claim: SendClaim,
+): SendClaimFacts {
+	try {
+		if (!verifiers.has(value)) refuse("UNAVAILABLE");
+		return readClaimOriginal.call(value, tx, scope, claim);
+	} catch (error) {
+		const state = claims.get(claim);
+		if (state) abortClaim(state.target, state.scope);
+		throw error;
+	}
 }
 export function lockSendApprovalVerifier(receiver: SendApprovalVerifier): void {
 	lockOriginal.call(receiver);

@@ -395,13 +395,22 @@ export class NativeDraftRevisions {
 	/** A fixed outbox transition cannot authenticate draft or freeze linkage. */
 	auditOutboxInTransaction(
 		tx: SqlTransaction,
-		action: "outbox.proposed" | "outbox.superseded" | "outbox.approved" | "outbox.missed",
+		action:
+			| "outbox.proposed"
+			| "outbox.superseded"
+			| "outbox.approved"
+			| "outbox.missed"
+			| "outbox.claimed",
 		outboxId: string,
 	): DraftAuditReceipt {
 		if (
-			!["outbox.proposed", "outbox.superseded", "outbox.approved", "outbox.missed"].includes(
-				action,
-			) ||
+			![
+				"outbox.proposed",
+				"outbox.superseded",
+				"outbox.approved",
+				"outbox.missed",
+				"outbox.claimed",
+			].includes(action) ||
 			!Ulid.safeParse(outboxId).success
 		)
 			throw revisionUnavailable();

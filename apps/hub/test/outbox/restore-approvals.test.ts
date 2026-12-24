@@ -184,21 +184,61 @@ class Fixture {
 			void_reason: state === "voided" ? "policy" : null,
 			...head,
 		};
+		const mac = this.#mac(facts),
+			names = Object.keys(facts);
+		tx.run(
+			`INSERT INTO main.approvals(${names.join(",")},mac) VALUES(${names.map(() => "?").join(",")},?)`,
+			[...Object.values(facts), mac],
+		);
+		return { ...facts, mac };
+	}
+	#mac(facts: unknown): string {
+		if (!this.key) throw new Error("Original fixture key unavailable");
 		const key = this.key.derive("approvals");
-		let mac: string;
 		try {
-			mac = createHmac("sha256", key)
+			return createHmac("sha256", key)
 				.update("draftyak/native-approval/v1\n")
 				.update(canonicalize(facts))
 				.digest("hex");
 		} finally {
 			key.fill(0);
 		}
-		const names = Object.keys(facts);
-		tx.run(
-			`INSERT INTO main.approvals(${names.join(",")},mac) VALUES(${names.map(() => "?").join(",")},?)`,
-			[...Object.values(facts), mac],
+	}
+	/** Marks a seeded approval as used, as a claim does. A change makes its row and its event disagree. */
+	use(
+		tx: SqlTransaction,
+		row: ReturnType<Fixture["seed"]>,
+		change: {
+			actor?: { readonly kind: "device"; readonly id: string };
+			outbox?: string;
+			consumedAt?: number | null;
+			stale?: true;
+		} = {},
+	) {
+		if (!this.audit) throw new Error("Original fixture audit unavailable");
+		this.audit.append(tx, {
+			id: id(5000 + ++this.serial),
+			at: NOW + 1,
+			action: "approval.consumed",
+			actor: change.actor ?? { kind: "hub", id: null },
+			refs: { approval: row.id, outbox: change.outbox ?? row.outbox_id },
+		});
+		if (change.stale) return row;
+		const head = tx.get<{ audit_seq: number; audit_mac: string }>(
+			"SELECT audit_seq,audit_head AS audit_mac FROM main.audit_meta WHERE singleton=1",
 		);
+		if (!head) throw new Error("Original audit head missing");
+		const { mac: _, ...before } = row,
+			consumed_at = change.consumedAt === undefined ? NOW + 1 : change.consumedAt,
+			facts = { ...before, ...head, consumed_at },
+			mac = this.#mac(facts);
+		tx.run("UPDATE main.approvals SET consumed_at=?,audit_seq=?,audit_mac=?,mac=? WHERE id=?", [
+			consumed_at,
+			head.audit_seq,
+			head.audit_mac,
+			mac,
+			row.id,
+		]);
 		return { ...facts, mac };
 	}
 	snapshot() {
@@ -563,6 +603,60 @@ describe("approval storage restore in the original native write", () => {
 			expect(f.snapshot()).toEqual(before);
 		},
 	);
+	testcase("keeps an approval that a claim used exactly as it is", async () => {
+		const f = await fixture();
+		const { live, used } = f.db.write((tx) => ({
+			live: f.seed(tx),
+			used: f.use(tx, f.seed(tx, "live", NOW + 1)),
+		}));
+		f.wall = used.deliver_by + 1;
+		const before = f.snapshot();
+		expect(
+			f.db.write((tx) => api.resetNativeApprovalStorageForRestoreInTransaction(f.reducer, tx)),
+		).toBe(1);
+		const saved = f.snapshot();
+		expect(saved.rows).toMatchObject([{ id: live.id, void_reason: "restored" }, used]);
+		expect(saved.audit.slice(before.audit.length)).toMatchObject([
+			{
+				action: "approval.lapsed",
+				refs: canonicalize({ approval: live.id, outbox: live.outbox_id }),
+			},
+		]);
+		expect(
+			f.db.write((tx) => api.resetNativeApprovalStorageForRestoreInTransaction(f.reducer, tx)),
+		).toBe(0);
+		expect(f.snapshot()).toEqual(saved);
+	});
+	for (const [description, change] of [
+		["the row still looks unused", { stale: true }],
+		["the row was signed again as unused", { consumedAt: null }],
+		["the row names another time", { consumedAt: NOW + 2 }],
+		["a device used it", { actor: { kind: "device", id: DEVICE } }],
+		["it was used for another item", { outbox: id(8000) }],
+	] as const)
+		testcase(`refuses a used approval and rolls everything back when ${description}`, async () => {
+			const f = await fixture();
+			const first = f.db.write((tx) => {
+				const live = f.seed(tx);
+				f.use(tx, f.seed(tx), change);
+				return live;
+			});
+			const before = f.snapshot();
+			let observed = false;
+			expect(() =>
+				f.db.write((tx) => {
+					f.onWall = () => {
+						observed ||=
+							tx.get<{ void_reason: string }>("SELECT void_reason FROM main.approvals WHERE id=?", [
+								first.id,
+							])?.void_reason === "restored";
+					};
+					return api.resetNativeApprovalStorageForRestoreInTransaction(f.reducer, tx);
+				}),
+			).toThrow(api.ApprovalRestoreError);
+			expect(observed).toBe(true);
+			expect(f.snapshot()).toEqual(before);
+		});
 	testcase(
 		"pages beyond 128 original rows and preserves the caller's MasterKey after wrapper destruction",
 		async () => {
