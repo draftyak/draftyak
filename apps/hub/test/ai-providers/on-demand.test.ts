@@ -108,6 +108,17 @@ describe("any profile", () => {
 });
 
 describe("ON_DEMAND_PROFILES", () => {
+	it("keeps the profile that spends the owner's subscription to the owner's own actions", () => {
+		const plan: AiProfile = "responses-plan-v1";
+		for (const [operation, own] of ownerActions) {
+			expect(() => assertProviderCallOrigin(plan, operation, own)).not.toThrow();
+			for (const origin of automatic)
+				expect(() => assertProviderCallOrigin(plan, operation, origin)).toThrow(
+					ProviderCallRefusedError,
+				);
+		}
+	});
+
 	it("applies to every call, whatever the last argument is", () => {
 		for (const profile of AI_HTTP_PROFILES)
 			for (const other of [undefined, profile === listed ? unlisted : listed]) {

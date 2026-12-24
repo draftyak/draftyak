@@ -1,7 +1,7 @@
 import { AI_HTTP_PROFILES, type AiProfile } from "@draftyak/protocol/manifest/ai-http";
 
 /** Called only when the owner asks. A frozen array, because a frozen Set still accepts add(). */
-export const ON_DEMAND_PROFILES: readonly AiProfile[] = Object.freeze([]);
+export const ON_DEMAND_PROFILES: readonly AiProfile[] = Object.freeze(["responses-plan-v1"]);
 
 const OWNER_ACTIONS = {
 	ai_draft_generate: "owner-draft",
