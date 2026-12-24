@@ -59,12 +59,25 @@ async function showReview(page: Page): Promise<void> {
 	await expect(scheduled(page)).toContainText("Schedule data status: Ready");
 }
 
+/** The owner comes back to the window, and the page reads everything again. Nothing has changed. */
+async function comeBack(page: Page): Promise<void> {
+	await page.evaluate(() => {
+		document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+		for (const name of ["pageshow", "focus", "online"]) window.dispatchEvent(new Event(name));
+	});
+	await change(page, {});
+	// What the page would do a moment later happens now.
+	await page.clock.runFor(MINUTE);
+}
+
 /** The time comes while the page is open, and then the computer sleeps for a day. */
 async function pass(page: Page, time: number): Promise<void> {
 	await page.clock.pauseAt(time - MINUTE);
 	await page.clock.runFor(2 * MINUTE);
-	await page.clock.fastForward(DAY);
 	await page.clock.resume();
+	await comeBack(page);
+	await page.clock.fastForward(DAY);
+	await comeBack(page);
 	expect(await page.evaluate(() => Date.now())).toBeGreaterThan(time + DAY);
 }
 
@@ -178,6 +191,7 @@ test("the page sends nothing by itself when a chosen time comes", async ({ page 
 	await expect(panel(page)).toContainText("Chosen: 2026-03-02 10:00");
 	await pass(page, Date.UTC(2026, 2, 2, 16));
 	expect(await asked(page)).toEqual([]);
+	await expect(panel(page)).toContainText("Chosen: 2026-03-02 10:00");
 
 	await enterTime(page, "2026-03-05T09:15");
 	await page.keyboard.press("Enter");
@@ -211,12 +225,12 @@ test("a missed window is for the hub to tell, and then a new approval is needed"
 	const inspect = scheduled(page).getByRole("button");
 	await tabTo(page, inspect);
 	await page.keyboard.press("Enter");
-	const before = await asked(page);
-	expect(before.at(-1)).toBe(`inspect ${String(60).padStart(26, "0")}`);
+	const inspected = [`inspect ${String(60).padStart(26, "0")}`];
+	expect(await asked(page)).toEqual(inspected);
 
 	await pass(page, Date.UTC(2026, 2, 8, 7, 30));
 	await expect(state).toBeVisible();
-	expect(await asked(page)).toEqual(before);
+	expect(await asked(page)).toEqual(inspected);
 
 	await change(page, { missed: true });
 	await expect(inspect).toHaveCount(0);
