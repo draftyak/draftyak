@@ -1,5 +1,13 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -438,6 +446,28 @@ describe("compositions", () => {
 			await expect(open().migrate(namespace)).rejects.toThrow("not registered");
 			closeAll();
 		}
+	});
+
+	it("reopens native storage that holds a module's tables only with the module's entry", async () => {
+		const options = { filename, nativeBinding, masterKey: key };
+		const migrations = folder("app", { "0001_items.sql": ITEMS });
+		for (const namespace of ["jobs", "App"])
+			await expect(
+				openNativeStorage({
+					...options,
+					create: true,
+					compositionEntry: { namespace, migrations },
+				}),
+			).rejects.toThrow("Hub composition refused");
+		expect(existsSync(filename)).toBe(false);
+		const compositionEntry = { namespace: "app", migrations };
+		const store = await openNativeStorage({ ...options, create: true, compositionEntry });
+		await store.migrate("app");
+		store.close();
+		await expect(openNativeStorage(options)).rejects.toThrow(REFUSED);
+		const reopened = await openNativeStorage({ ...options, compositionEntry });
+		stores.push(reopened);
+		expect(reopened.read((db) => db.get("SELECT count(*) AS n FROM items"))).toEqual({ n: 0 });
 	});
 
 	it("stores one exact-size binding DATA row and reopens it without registration", async () => {
