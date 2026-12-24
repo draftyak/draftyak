@@ -57,15 +57,15 @@ function packageScripts(root: string): PackageScripts {
 	return scripts;
 }
 
-// The runbook and package files are read from the working tree, so a report can only be held
-// against HEAD while the two agree.
-function checkedOutCommit(root: string): string {
+// The files that a report is held against are read from the working tree, so it can only name HEAD
+// while the two agree.
+export function checkedOutCommit(root: string): string {
 	if (git(root, "--no-optional-locks", "status", "--porcelain", "--untracked-files=no"))
 		throw new RunbookReportError("tracked files differ from the checked-out commit");
 	return git(root, "rev-parse", "--verify", "HEAD^{commit}").trim();
 }
 
-function reportBytes(file: string): Buffer {
+export function reportBytes(file: string, maximum: number = maxReportBytes): Buffer {
 	try {
 		// pnpm starts this script in its package and names the caller's folder in INIT_CWD.
 		const name = path.resolve(process.env.INIT_CWD ?? "", file);
@@ -73,13 +73,13 @@ function reportBytes(file: string): Buffer {
 		// Links are refused by now, so this settles only letter case and Windows short names.
 		return readBoundedRegularFile(realpathSync.native(found), {
 			minimum: 1,
-			maximum: maxReportBytes,
+			maximum,
 		});
 	} catch (error) {
 		throw new RunbookReportError(
 			(error as NodeJS.ErrnoException).code === "ENOENT"
 				? "the file does not exist"
-				: `the file must be a regular, unlinked file of 1 to ${maxReportBytes} bytes`,
+				: `the file must be a regular, unlinked file of 1 to ${maximum} bytes`,
 		);
 	}
 }
