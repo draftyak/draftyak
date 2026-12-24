@@ -91,6 +91,7 @@ const compiledSessionModes = [
 	"missing-verifier",
 	"missing-admin",
 	"missing-adminchallenges",
+	"missing-pendingadmin",
 	"missing-backup",
 	"missing-backupops",
 	"missing-backupchallenges",
@@ -185,6 +186,10 @@ it.each(compiledSessionModes)(
 				[
 					"identity/admin-challenge-migrations/0001_admin_challenges.sql",
 					"identity/admin-challenge-migrations/0001_admin_challenges.sql",
+				],
+				[
+					"identity/pending-admin/migrations/0001_pending_operations.sql",
+					"identity/pending-admin/migrations/0001_pending_operations.sql",
 				],
 				[
 					"recovery/backup-migrations/0001_backup_recovery.sql",

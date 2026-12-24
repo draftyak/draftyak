@@ -153,6 +153,7 @@ const folders = [
 	["outbox/verifier-migrations", "outbox/verifier-migrations"],
 	["identity/admin-migrations", "identity/admin-migrations"],
 	["identity/admin-challenge-migrations", "identity/admin-challenge-migrations"],
+	["identity/pending-admin/migrations", "identity/pending-admin/migrations"],
 	["recovery/backup-migrations", "recovery/backup-migrations"],
 	["identity/backup-migrations", "identity/backup-migrations"],
 	["identity/backup-challenge-migrations", "identity/backup-challenge-migrations"],
@@ -391,7 +392,7 @@ async function prepare(configured: boolean): Promise<Built> {
 			copyFileSync(path.join(hub, "src", from, name), target);
 			migrations++;
 		}
-	expect(migrations).toBe(27);
+	expect(migrations).toBe(28);
 	const packages = BUNDLED_PLUGIN_IDS.map((id, index) =>
 		bundle(id, { version: index + 1 + ".2.3" }),
 	);
