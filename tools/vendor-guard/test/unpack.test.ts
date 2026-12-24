@@ -6,6 +6,7 @@ import {
 	paxData,
 	pdf,
 	pdfPage,
+	sealed,
 	tarEntry,
 	tarHeader,
 	textPdf,
@@ -40,6 +41,17 @@ function deflated(data: Uint8Array): Buffer {
 	return edited(zip([{ name: "a.txt", data, method: 0 }]), (copy) => {
 		copy.writeUInt16LE(8, 8);
 		copy.writeUInt16LE(8, centralOf(copy) + 10);
+	});
+}
+
+// A pre-POSIX tar header with bytes after its fields that bring its signed sum down to `sum`.
+function lowered(header: Buffer, sum: number): Buffer {
+	return edited(header, (copy) => {
+		let over = Number.parseInt(copy.toString("latin1", 148, 154), 8) - sum;
+		for (let at = 257; over > 0; at++) {
+			copy.writeInt8(-Math.min(over, 128), at);
+			over -= 128;
+		}
 	});
 }
 
@@ -207,6 +219,17 @@ describe("a zip archive", () => {
 			found: ["zip entry 2"],
 		});
 		expect(read(zip([], comment))).toEqual({ found: ["zip entry 1"] });
+	});
+
+	it("is found after other data wherever its end record is, and fails unless that ends the file", () => {
+		const stub = Buffer.concat([Buffer.from("MZ"), noise(100)]);
+		const commented = zip([{ name: "a.txt", data: text }], Buffer.alloc(0xffff, "x"));
+		expect(read(Buffer.concat([stub, commented]))).toEqual({ found: ["zip entry 1"] });
+		const problem = refused("the zip archive", "no end record at its end");
+		for (const more of [1, 0x10000, 0x40000]) {
+			const bytes = Buffer.concat([stub, good, Buffer.alloc(more, "x")]);
+			expect(read(bytes), `${more} bytes after it`).toEqual({ found: [], problem });
+		}
 	});
 
 	it("is read with its sizes after each entry's data, as streaming writers put them", () => {
@@ -394,6 +417,22 @@ describe("a tar archive", () => {
 				Buffer.concat([tarEntry("café.gz", packed, { ustar: false, signed: true }), close]),
 				inGzip(1),
 			],
+			[
+				"a checksum after spaces",
+				Buffer.concat([
+					tarEntry("a.gz", packed, { sumField: (digits) => `  ${digits.slice(2)} \0` }),
+					close,
+				]),
+				inGzip(1),
+			],
+			[
+				"a checksum of 8 digits",
+				Buffer.concat([
+					tarEntry("a.gz", packed, { ustar: false, sumField: (digits) => `00${digits}` }),
+					close,
+				]),
+				inGzip(1),
+			],
 			["type Z", Buffer.concat([tarEntry("a.gz", packed, { type: "Z" }), close]), inGzip(1)],
 			["type NUL", Buffer.concat([tarEntry("a.gz", packed, { type: "\0" }), close]), inGzip(1)],
 			["type 7", Buffer.concat([tarEntry("a.gz", packed, { type: "7" }), close]), inGzip(1)],
@@ -525,9 +564,56 @@ describe("a tar archive", () => {
 				Buffer.concat([tarHeader("a.gz", 0, { sizeField: Buffer.from("12x45678901\0") }), close]),
 				"a damaged size at byte 0",
 			],
+			[
+				"a size with more after it",
+				Buffer.concat([tarHeader("a.gz", 0, { sizeField: Buffer.from("0000000003\0x") }), close]),
+				"a damaged size at byte 0",
+			],
+			[
+				"a size that isn't a number, under a signed checksum of 8",
+				Buffer.concat([
+					sealed(
+						lowered(
+							tarHeader("a.gz", 0, { ustar: false, sizeField: Buffer.from("12x45678901\0") }),
+							8,
+						),
+						{ signed: true },
+					),
+					close,
+				]),
+				"a damaged size at byte 0",
+			],
 		];
 		for (const [name, bytes, detail] of cases) {
 			expect(read(bytes), name).toEqual({ found: [], problem: refused("the tar archive", detail) });
+		}
+	});
+
+	it("fails with a header that only some readers take, or none, as its first", () => {
+		const v7 = (sumField: (digits: string) => string): Buffer =>
+			tarEntry("a.gz", packed, { ustar: false, sumField });
+		const blank = lowered(tarEntry("a.gz", packed, { ustar: false }), 0).fill(" ", 148, 156);
+		const cases: [string, Buffer][] = [
+			["a NUL before its checksum", v7((digits) => `\0${digits}\0`)],
+			["white space around its checksum", v7((digits) => `\t${digits}\n`)],
+			["a plus sign before its checksum", v7((digits) => `+${digits}\0`)],
+			["more after its checksum", v7((digits) => `${digits}\0x`)],
+			[
+				"a checksum in base 256",
+				edited(v7(String), (copy) => {
+					const sum = Number.parseInt(copy.toString("latin1", 148, 154), 8);
+					copy.fill(0, 148, 156);
+					copy.writeUInt8(0x80, 148);
+					copy.writeUInt16BE(sum, 154);
+				}),
+			],
+			["a blank checksum, where its signed bytes add up to 0", blank],
+			["the wrong checksum", edited(entry, (copy) => copy.writeUInt8(0x62, 0))],
+			["the wrong checksum, from GNU tar", edited(entry, (copy) => copy.write("ustar  \0", 257))],
+		];
+		const problem = refused("the tar archive", "a damaged header at byte 0");
+		for (const [name, header] of cases) {
+			expect(read(Buffer.concat([header, close])), name).toEqual({ found: [], problem });
 		}
 	});
 });

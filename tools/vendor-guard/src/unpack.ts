@@ -179,12 +179,13 @@ function endSignatures(bytes: Buffer): number[] {
 const zip64 = (bytes: Buffer, end: number): boolean =>
 	end >= 20 && bytes.readUInt32LE(end - 20) === LOCATOR;
 
-// A zip after other data: an end record in the last 64 KiB naming a central directory, or with a
-// zip64 locator before it.
+// A zip after other data: an end record naming a central directory, or with a zip64 locator before
+// it. Anywhere in the file, as some readers look for one all the way through.
 function zipAfterData(bytes: Buffer): boolean {
-	return endSignatures(bytes).some(
-		(end) => zip64(bytes, end) || directory(bytes, end) !== undefined,
-	);
+	for (let end = bytes.indexOf(ZIP_END); end >= 0; end = bytes.indexOf(ZIP_END, end + 4)) {
+		if (zip64(bytes, end) || directory(bytes, end) !== undefined) return true;
+	}
+	return false;
 }
 
 // A zip's end record where the format puts it: the last one whose comment reaches the file's end.
@@ -301,24 +302,28 @@ interface TarEntry {
 	readonly data: Buffer;
 }
 
-// A tar number: octal digits after optional spaces, ending in a NUL or space, or base-256 as GNU
-// tar writes large ones.
-function tarNumber(bytes: Buffer, from: number, to: number): number | undefined {
-	const first = bytes[from] ?? 0;
-	if (first === 0x80) {
-		let value = 0;
-		for (let at = from + 1; at < to; at++) value = value * 256 + (bytes[at] ?? 0);
-		return value;
-	}
-	const digits = /^ *([0-7]+)(?:[ \0]|$)/.exec(bytes.toString("latin1", from, to))?.[1];
-	return digits === undefined ? undefined : Number.parseInt(digits, 8);
+// Octal digits as every tar reader takes them: after spaces, with only spaces or NULs after them.
+const PLAIN = /^ *([0-7]+)[ \0]*$/;
+// As GNU tar and others may too: after white space, NULs or a plus sign, up to white space or a
+// NUL. A field that starts with one of those but holds no such digits is blank, which counts as 0.
+const LENIENT = /^[\0\s+]*([0-7]*)(?:[\0\s]|$)/;
+
+function octal(bytes: Buffer, from: number, to: number, form: RegExp): number | undefined {
+	const digits = form.exec(bytes.toString("latin1", from, to))?.[1];
+	return digits === undefined ? undefined : Number.parseInt(digits || "0", 8);
 }
 
-// Whether a tar header starts at `at`: its checksum, the sum of its bytes with the checksum field
-// counted as spaces, matches, signed as some old tars summed it, so pre-POSIX headers count too.
-function tarHeader(bytes: Buffer, at: number): boolean {
-	const stored = at + 512 <= bytes.length ? tarNumber(bytes, at + 148, at + 156) : undefined;
-	if (stored === undefined) return false;
+// A tar number: octal digits, or base-256 as GNU tar writes large ones.
+function tarNumber(bytes: Buffer, from: number, to: number, form: RegExp): number | undefined {
+	if (bytes[from] !== 0x80) return octal(bytes, from, to, form);
+	let value = 0;
+	for (let at = from + 1; at < to; at++) value = value * 256 + (bytes[at] ?? 0);
+	return value;
+}
+
+// What the checksum of a tar header at `at` may be: the sum of its bytes with the checksum field
+// counted as spaces, unsigned, or signed as some old tars summed them.
+function tarSums(bytes: Buffer, at: number): [number, number] {
 	let unsigned = 0;
 	let signed = 0;
 	for (let index = 0; index < 512; index++) {
@@ -326,14 +331,35 @@ function tarHeader(bytes: Buffer, at: number): boolean {
 		unsigned += byte;
 		signed += byte < 0x80 ? byte : byte - 256;
 	}
-	return stored === unsigned || stored === signed;
+	return [unsigned, signed];
 }
 
-// Whether any block holds a tar header: GNU tar skips blocks that don't, a damaged first one too,
-// and extracts from the first that does.
+// Whether the block at `at` is a tar header, by a plain checksum alone, as pre-POSIX ones have no
+// magic.
+function tarHeader(bytes: Buffer, at: number): boolean {
+	const stored = octal(bytes, at + 148, at + 156, PLAIN);
+	return stored !== undefined && tarSums(bytes, at).includes(stored);
+}
+
+// The magic and version of a POSIX and of an old GNU tar header.
+const TAR_MAGICS = ["ustar\u000000", "ustar  \0"];
+
+// Whether some tar reader may take the block at `at` for a header, or it is a damaged one.
+function likeTarHeader(bytes: Buffer, at: number): boolean {
+	if (TAR_MAGICS.includes(bytes.toString("latin1", at + 257, at + 265))) return true;
+	if (tarHeader(bytes, at)) return true;
+	const stored = tarNumber(bytes, at + 148, at + 156, LENIENT);
+	if (stored === undefined || !tarSums(bytes, at).includes(stored)) return false;
+	// Under 256, what the 8 spaces add up to, only a signed sum can match. Bytes of any other file may
+	// have one by chance, most of all 0, which a blank field counts as, but hardly a size as well.
+	return stored >= 256 || (tarNumber(bytes, at + 124, at + 136, LENIENT) ?? 0) > 0;
+}
+
+// Whether any block looks like a tar header: GNU tar skips blocks that don't, a damaged first one
+// too, and extracts from the first that does.
 function hasTarHeader(bytes: Buffer): boolean {
 	for (let at = 0; at + 512 <= bytes.length; at += 512) {
-		if (tarHeader(bytes, at)) return true;
+		if (likeTarHeader(bytes, at)) return true;
 	}
 	return false;
 }
@@ -380,7 +406,7 @@ function tarEntries(bytes: Buffer, end: number, label: string): TarEntry[] {
 		if (!tarHeader(bytes, at)) throw unreadable(label, `a damaged header at byte ${at}`);
 		const type = String.fromCharCode(bytes[at + 156] as number);
 		const meta = type === "x" || type === "g" || type === "L" || type === "K";
-		const size = (meta ? undefined : next.size) ?? tarNumber(bytes, at + 124, at + 136);
+		const size = (meta ? undefined : next.size) ?? tarNumber(bytes, at + 124, at + 136, PLAIN);
 		if (size === undefined) throw unreadable(label, `a damaged size at byte ${at}`);
 		const start = at + 512;
 		if (start + size > end) throw unreadable(label, `an entry cut off at byte ${at}`);
@@ -960,7 +986,7 @@ function open(
 	// syntax, as code may, is one only by its name.
 	const pdf = !gzip && !zstd && !zip && !tar && (named || !isUtf8(bytes));
 	// A zip after other data: after a gzip, zstd or tar stream, one whose end record ends the file,
-	// which zip readers find there; after anything else, one an end record in the last 64 KiB names.
+	// which zip readers find there; after anything else, one that any end record names.
 	const appended =
 		!zip && (gzip || zstd || tar ? zipEnd(bytes) !== undefined : zipAfterData(bytes));
 	if (!gzip && !zstd && !zip && !tar && !pdf && !appended) return;

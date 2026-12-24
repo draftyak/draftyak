@@ -164,8 +164,14 @@ describe("unpacking", () => {
 		],
 		[
 			"a tar",
-			// The last: a checksum in every block, none of them right.
-			markers("", [header("0"), header("1"), `${header("777")}a`, header("0", "0000000")]),
+			// The last two: a checksum in every block, none of them right.
+			markers("", [
+				header("0"),
+				header("1"),
+				`${header("777")}a`,
+				header("0", "0000000"),
+				header("1", "\t000000"),
+			]),
 			"",
 		],
 	])("stays linear on %s full of its markers", (_kind, family, name) => {
