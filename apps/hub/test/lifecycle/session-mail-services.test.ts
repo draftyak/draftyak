@@ -312,6 +312,23 @@ describe("the raw writers of a session", () => {
 		}
 	});
 
+	it("keep a message whose commit ends during the clean-up of another opening", async () => {
+		const ref = hub.mailbox();
+		// More than one portion, so its removal pauses and the commit's answer arrives in between.
+		const forgotten = await mail.openRawWriter(ref);
+		await forgotten.write(new Uint8Array(65 * RAW_CONTENT_CHUNK_BYTES), live());
+		const writer = await mail.openRawWriter(ref);
+		await writer.write(Buffer.from("DYTEST in time"), live());
+		hub.time.monotonic += 59_999;
+		const committing = writer.commit(live());
+		hub.time.monotonic += 1;
+		const opening = mail.openRawWriter(ref);
+		const blob = await committing;
+		await opening;
+		expect(text(ref, blob)).toBe("DYTEST in time");
+		expect(rawRows(hub.session)).toEqual([1, 1, 1]);
+	});
+
 	it.each(["wall", "monotonic"] as const)(
 		"that nobody ended make room again after their limit on the %s clock",
 		async (clock) => {

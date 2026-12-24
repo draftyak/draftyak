@@ -128,8 +128,10 @@ export function createNativeMailServicesHandle(
 	/** Never fails: a hub without an owner has nothing to clean, and `begin` keeps its own limits. */
 	const clean = async (): Promise<void> => {
 		const now = clock.monotonicMs();
+		// A commit can end during an earlier removal; its writer is no longer listed then.
 		for (const entry of [...writers])
-			if (entry.stopped || now >= entry.endsAt) await discard(entry).catch(() => {});
+			if (writers.has(entry) && (entry.stopped || now >= entry.endsAt))
+				await discard(entry).catch(() => {});
 		for (let pass = 0; pass < CLEANUP_PASSES && phase === "open"; pass++) {
 			try {
 				if (!write.call(database, (scope) => expire.call(raw, scope).more)) return;
