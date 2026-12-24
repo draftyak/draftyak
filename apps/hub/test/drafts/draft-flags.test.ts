@@ -323,7 +323,7 @@ describe("a draft's history", () => {
 		const third = next(second, emailContent({ body: "By the owner" }));
 		expect(third).toEqual(reported);
 	});
-	it("refuses a draft with an agent's, a plugin's or a lookup's part in it", () => {
+	it("refuses a plugin's or a lookup's part in a draft, and an agent's without its history", () => {
 		for (const kind of ["agent", "plugin"] as const) {
 			const draft = box.append(
 				box.create(emailContent(), { author: { kind, id: newId() } }),

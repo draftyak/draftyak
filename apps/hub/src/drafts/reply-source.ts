@@ -64,10 +64,12 @@ const OPEN_REPLY_SQL = `SELECT d.id AS draftId,
   AND json_extract(d.payload,'$.draft.accountId')=?
   AND json_extract(d.payload,'$.draft.state')='open'
  ORDER BY json_extract(d.payload,'$.draft.createdAt') DESC,d.id DESC LIMIT 1`;
-// Every copy of the thread: it is stored again under a new id once its account changes.
-const NEWEST_SQL = `SELECT max(m.internal_date) AS newest FROM main.content_conversations c
- JOIN main.content_messages m ON m.conversation_id=c.id AND m.direction='inbound'
- WHERE c.account_id=? AND c.provider_id=?`;
+// Every copy of the thread: each generation of the account that stores mail has a checkpoint and a
+// copy of its own.
+const NEWEST_SQL = `SELECT max(m.internal_date) AS newest FROM main.content_checkpoints g
+ CROSS JOIN main.content_conversations c ON c.account_id=g.account_id AND c.generation=g.generation
+ CROSS JOIN main.content_messages m ON m.conversation_id=c.id AND m.direction='inbound'
+ WHERE g.account_id=? AND c.provider_id=?`;
 const original = Object.freeze({
 	sql: WorkDatabase.prototype.sql,
 	abort: WorkDatabase.prototype.abort,

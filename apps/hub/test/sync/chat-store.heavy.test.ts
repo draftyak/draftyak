@@ -555,11 +555,18 @@ describe("native chat storage", () => {
 				archived: false,
 				member: true,
 			};
-			const changed = apply(fixture, [message(), message(1)], "messages");
+			const other = message(1, { author: { kind: "user", id: "U_DYTEST_OTHER" } });
+			const changed = apply(fixture, [message(), other, message(2)], "messages");
 			const conversationId = changed.changedConversationIds[0] ?? "";
 			const place = (id = conversationId, ref = fixture.ref) =>
 				database.write((scope) => chat.conversationInTransaction(database.sql(scope), ref, id));
-			const known = { conversationId, ...SELECTION, rootStored: true };
+			// The account's own user wrote the newest message.
+			const known = {
+				conversationId,
+				...SELECTION,
+				rootStored: true,
+				newestInboundTs: "1700000000.000002",
+			};
 			expect(place()).toEqual({ ...known, channel: null });
 			apply(fixture, [channel], "channel");
 			expect(place()).toEqual({ ...known, channel });

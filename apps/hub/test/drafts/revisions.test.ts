@@ -234,11 +234,15 @@ describe("native revision history in original transactions", () => {
 		expect(seen.map(({ rev }) => rev)).toEqual(Array.from({ length: 41 }, (_, at) => at + 1));
 		expect(Object.isFrozen(seen[0]?.content)).toBe(true);
 		const refused = "Draft revision unavailable";
-		expect(() =>
-			f.store.write((tx) =>
-				f.revisions.visitInTransaction(tx, { ...bound, draftId: newId() }, () => {}),
-			),
-		).toThrow(refused);
+		const other = await fixture();
+		for (const visit of [
+			() =>
+				f.store.write((tx) =>
+					f.revisions.visitInTransaction(tx, { ...bound, draftId: newId() }, () => {}),
+				),
+			() => other.store.write((tx) => f.revisions.visitInTransaction(tx, bound, () => {})),
+		])
+			expect(visit).toThrow(refused);
 		expect(() =>
 			f.store.write((tx) =>
 				f.revisions.visitInTransaction(tx, bound, () => {

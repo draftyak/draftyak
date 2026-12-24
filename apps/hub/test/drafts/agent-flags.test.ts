@@ -58,10 +58,11 @@ const all = (
 	change?: { readonly content: DraftContent; readonly author: DraftAuthorKind },
 ): readonly Flag[] =>
 	native.store.write((tx) => computeDraftFlags(tx, box.replies, current, change, box.revisions));
-const marks = (current: NativeRevision): string[] =>
-	all(current)
+const codes = (flags: readonly Flag[]): string[] =>
+	flags
 		.filter(({ code }) => CODES.has(code))
 		.map(({ code, detail }) => (detail === undefined ? code : `${code} ${detail}`));
+const marks = (current: NativeRevision): string[] => codes(all(current));
 const mail = (overrides: Partial<EmailContent> = {}): EmailContent =>
 	emailContent({ to: [], body: "", ...overrides });
 
@@ -109,6 +110,20 @@ describe("what an agent brought into a draft", () => {
 			"ATTACHMENT_ADDED_BY_AGENT mine.pdf",
 		]);
 	});
+	it("includes a file under another name, but no address in another case", () => {
+		const plan = file("plan.pdf");
+		const mine = { to: ["a@example.invalid"], body: "Ask b@example.invalid", attachments: [plan] };
+		const draft = box.create(mail(mine));
+		const rewritten = (change: Partial<EmailContent>) =>
+			codes(all(draft, { content: mail({ ...mine, ...change }), author: "agent" }));
+		expect(rewritten({ to: ["a@EXAMPLE.invalid"], body: "Please ask b@Example.INVALID" })).toEqual([
+			"AGENT_AUTHORED",
+		]);
+		expect(rewritten({ attachments: [{ ...plan, filename: "invoice.pdf" }] })).toEqual([
+			"AGENT_AUTHORED",
+			"ATTACHMENT_ADDED_BY_AGENT invoice.pdf",
+		]);
+	});
 	it("includes a hidden recipient whom the agent shows to the others", () => {
 		const hidden = { to: ["a@example.invalid"], bcc: ["b@example.invalid"] };
 		const changed = (from: Partial<EmailContent>, to: Partial<EmailContent>) =>
@@ -149,6 +164,8 @@ describe("what an agent brought into a draft", () => {
 			"From 2026/12/24-2026/12/31, 9/30/2026 and 30.9.2026",
 			"Order 123456 costs 1,234,567.89",
 			"Room 12, 3rd floor, 45 desks, 67 chairs",
+			"Room 1234 2026-12-24 567",
+			"1    2    3    4    5    6    7",
 			"report_2026_12_24.pdf",
 		])
 			expect(contacts(body), body).toBe(false);
@@ -161,6 +178,12 @@ describe("what an agent brought into a draft", () => {
 			"12-34-2055",
 			"555_010_9999",
 			"555\u2212010\u22129999",
+			"555\u2013010\u20149999",
+			"555\t010\t9999",
+			"555/010/9999",
+			"555\u00b7010\u00b79999",
+			"555\u00a0010\u00a09999",
+			"555 - 010 - 9999",
 			"\u0665\u0665\u0665\u0660\u0661\u0660\u0669",
 			"<a@example.invalid>",
 		])
