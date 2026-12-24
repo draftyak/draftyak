@@ -17,6 +17,7 @@ import {
 	createNativeRuntimeState,
 	type NativeRuntimeState,
 } from "../../lifecycle/native-runtime-state.ts";
+import { createSendPath, type SendPath, type SendPathOptions } from "../../lifecycle/send-path.ts";
 import {
 	assertHubSessionAdmission,
 	type HubSession,
@@ -74,6 +75,8 @@ export interface NativeDeviceMountedRegistration {
 export interface NativeDeviceApiContext extends NativeDeviceContext {
 	/** Reports the live listener's selected bindings. Peer access uses requirePeerRoute. */
 	mountedRegistration(): NativeDeviceMountedRegistration;
+	/** Starts sending approved items, once for this session. close() ends it before the session. */
+	startSending(options: Omit<SendPathOptions, "session" | "masterKey">): SendPath;
 }
 
 export type NativeDeviceContextErrorCode =
@@ -103,6 +106,7 @@ interface Owner {
 	outbox?: NativeOutboxReadContext;
 	runtime?: NativeRuntimeState;
 	events?: NativeEventWebSocket;
+	sending?: SendPath;
 	eventsClosed: boolean;
 	listenerClose?: Promise<void>;
 	listenerClosed: boolean;
@@ -151,6 +155,7 @@ function closeOwner(owner: Owner): Promise<void> {
 			owner.eventsClosed = true;
 		}
 		if (owner.sidecar) closeSidecar.call(owner.sidecar);
+		await owner.sending?.close();
 		owner.outbox?.close();
 		if (owner.runtime) await owner.runtime.close();
 		if (owner.listener && !owner.listenerClosed) {
@@ -292,6 +297,21 @@ async function bootstrap(
 	}
 }
 
+/**
+ * Keeps a request's work until it has settled, so that a close waits for it. Its writes have
+ * committed by then, and the send loop ticks at once if they changed an item or an account.
+ */
+function track<T>(owner: Owner, pending: Promise<T>): Promise<T> {
+	const changed = owner.sending?.watch();
+	const settled = (): void => {
+		owner.pending.delete(pending);
+		changed?.();
+	};
+	owner.pending.add(pending);
+	void pending.then(settled, settled);
+	return pending;
+}
+
 function dispatch(
 	owner: Owner,
 	peer: NativeDevicePeer,
@@ -301,7 +321,7 @@ function dispatch(
 	admitted(owner);
 	if (request.route === "status") return Promise.resolve(status(owner, peer, config));
 	// Register the operation before the microtask starts any real asynchronous service work.
-	const pending = Promise.resolve().then(async () => {
+	const work = async (): Promise<NativeDeviceRouteResult> => {
 		const { session, authorizer } = admitted(owner);
 		if (request.route === "bootstrap") return bootstrap(owner, peer, config, request.body);
 		if (request.route === "scheduling-outbox") {
@@ -359,13 +379,8 @@ function dispatch(
 		} else return unavailable();
 		admitted(owner);
 		return result;
-	});
-	owner.pending.add(pending);
-	void pending.then(
-		() => owner.pending.delete(pending),
-		() => owner.pending.delete(pending),
-	);
-	return pending;
+	};
+	return track(owner, Promise.resolve().then(work));
 }
 
 type NativeDeviceOnPeer = (
@@ -420,6 +435,7 @@ async function openContext(
 			}
 		}
 		const api = startup && {
+			masterKey: startup.masterKey,
 			config: startup.config,
 			events: owner.events ?? unavailable(),
 			registration: Object.freeze({ status: nativeDeviceStatusRoute, eventsUpgrade: true }),
@@ -460,6 +476,17 @@ async function openContext(
 				mountedRegistration(): NativeDeviceMountedRegistration {
 					admitted(owner);
 					return api.registration;
+				},
+				startSending(options: Parameters<NativeDeviceApiContext["startSending"]>[0]): SendPath {
+					const { session } = admitted(owner);
+					if (owner.sending) return unavailable();
+					owner.sending = createSendPath({
+						...options,
+						session,
+						masterKey: api.masterKey ?? unavailable(),
+					});
+					owner.runtime?.adoptScheduler(owner.sending);
+					return owner.sending;
 				},
 			}),
 		});
