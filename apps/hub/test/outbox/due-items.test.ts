@@ -8,8 +8,9 @@ requireLoopbackNetworkGuard();
 const { fixture, closeFixture, native, proposal } = await import(
 	"../identity/challenges-fixture.ts"
 );
-const { alterAudit, approve, claim, everything, itemRow, resignItem, restart, setWall } =
-	await import("./claim-fixture.ts");
+const { approve, claim, everything, itemRow, resignItem, restart, setWall, tamper } = await import(
+	"./claim-fixture.ts"
+);
 const { ChatChannelType } = await import("@draftyak/protocol/entities/common");
 const { canonicalize } = await import("@draftyak/protocol/jcs");
 const { contentHash } = await import("@draftyak/protocol/snapshot");
@@ -317,7 +318,10 @@ describe("the due items of an account", () => {
 			mail = await approve(f, "at"),
 			chat = await approve(f, "at", { channel: "chat" }),
 			conversationId = newId(f.time.wall),
-			facts = (id: string) => readNativeOutboxDueItem(f.target, id);
+			facts = (id: string) => readNativeOutboxDueItem(f.target, id),
+			{ inboundWatermark = null }: { readonly inboundWatermark?: number | null } = JSON.parse(
+				String(itemRow(f, chat.id).payload),
+			);
 		rewrite(f, mail.id, (stored) => {
 			Object.assign(stored.binding, { conversationId });
 			Object.assign(stored.snapshot, {
@@ -356,7 +360,7 @@ describe("the due items of an account", () => {
 					accountId: chat.binding.accountId,
 					kind: "chat",
 					conversationId: chat.binding.conversationId,
-					inboundWatermark: null,
+					inboundWatermark,
 					chat: channel,
 				});
 			}
@@ -498,10 +502,10 @@ describe("a damaged item", () => {
 		claim(f, item.input);
 		putRow(f, item.id, approved);
 		for (const read of [...reads, () => next(f)]) refuses(read, "SCHEDULER_STORE");
-		alterAudit(f, "SET refs='{}' WHERE action='outbox.claimed'");
+		tamper(f, "audit_events", "SET refs='{}' WHERE action='outbox.claimed'");
 		for (const read of reads) refuses(read, "SCHEDULER_STORE");
 		const refs = canonicalize({ outbox: item.id });
-		alterAudit(f, `SET refs='${refs}' WHERE action='outbox.claimed'`);
+		tamper(f, "audit_events", `SET refs='${refs}' WHERE action='outbox.claimed'`);
 		for (const read of [...reads, () => next(f)]) refuses(read, "SCHEDULER_STORE");
 	});
 
@@ -510,17 +514,17 @@ describe("a damaged item", () => {
 			first = await approve(f, "at"),
 			second = await approve(f, "now"),
 			start = (item: Item) => page(f, item.binding.accountId, item.notBefore).items.length;
-		alterAudit(f, "SET at=at+1 WHERE seq=1");
+		tamper(f, "audit_events", "SET at=at+1 WHERE seq=1");
 		expect([start(first), start(second)]).toEqual([1, 1]);
 		expect(() => claim(f, second.input)).toThrow();
-		alterAudit(f, "SET at=at-1 WHERE seq=1");
-		alterAudit(f, `SET at=at+1 WHERE seq=${first.input.version}`);
+		tamper(f, "audit_events", "SET at=at-1 WHERE seq=1");
+		tamper(f, "audit_events", `SET at=at+1 WHERE seq=${first.input.version}`);
 		expect(start(second)).toBe(1);
 		refuses(() => start(first), "SCHEDULER_STORE");
 		refuses(() => readNativeOutboxDueItem(f.target, first.id), "SCHEDULER_STORE");
 		// The next due moment only says when to look. Whoever looks is refused, as above.
 		expect(next(f)).toBe(first.notBefore);
-		alterAudit(f, `SET at=at-1 WHERE seq=${first.input.version}`);
+		tamper(f, "audit_events", `SET at=at-1 WHERE seq=${first.input.version}`);
 		claim(f, second.input);
 		expect(start(first)).toBe(1);
 	});
