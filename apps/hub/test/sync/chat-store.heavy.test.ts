@@ -541,6 +541,59 @@ describe("native chat storage", () => {
 		});
 	});
 
+	it("places a stored conversation in the channel that the provider last described", async () => {
+		await withFixture(async (fixture) => {
+			const { chat, database, store } = fixture.initial;
+			const channel = {
+				kind: "chat.conversation" as const,
+				channelId: CHANNEL,
+				name: "dytest-room",
+				type: "public" as const,
+				external: false,
+				shared: false,
+				memberCount: 3,
+				archived: false,
+				member: true,
+			};
+			const changed = apply(fixture, [message(), message(1)], "messages");
+			const conversationId = changed.changedConversationIds[0] ?? "";
+			const place = (id = conversationId, ref = fixture.ref) =>
+				database.write((scope) => chat.conversationInTransaction(database.sql(scope), ref, id));
+			const known = { conversationId, ...SELECTION };
+			expect(place()).toEqual({ ...known, channel: null });
+			apply(fixture, [channel], "channel");
+			expect(place()).toEqual({ ...known, channel });
+			const renamed = { ...channel, name: "renamed", memberCount: 4 };
+			apply(fixture, [renamed], "renamed");
+			expect(place()).toEqual({ ...known, channel: renamed });
+			expect(Object.isFrozen(place()?.channel)).toBe(true);
+
+			expect(place(newId())).toBeUndefined();
+			expect(() => place("not an id")).toThrow(NativeChatError);
+			for (const other of [
+				{ accountId: newId() },
+				{ generation: fixture.ref.generation + 1 },
+				{ mode: "read_only" as const },
+			])
+				expect(() => place(conversationId, { ...fixture.ref, ...other })).toThrow(NativeChatError);
+			await withFixture((foreign) => {
+				expect(() =>
+					foreign.initial.store.write((sql) =>
+						chat.conversationInTransaction(sql, fixture.ref, conversationId),
+					),
+				).toThrow(NativeChatError);
+			});
+			store.write((sql) =>
+				sql.run("UPDATE main.chatcontent_channels SET metadata_json='{}' WHERE channel_id=?", [
+					CHANNEL,
+				]),
+			);
+			expect(() => place()).toThrow(NativeChatError);
+			chat.retire();
+			expect(() => place()).toThrow(NativeChatError);
+		});
+	});
+
 	it("refuses changed persisted body DATA rather than returning a message with a stale digest", async () => {
 		await withFixture((fixture) => {
 			apply(fixture, [message()], "original");

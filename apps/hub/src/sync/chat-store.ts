@@ -4,6 +4,7 @@ import { types } from "node:util";
 import { cleanText, type HygieneResult } from "@draftyak/content/hygiene";
 import { Cursor } from "@draftyak/protocol/channel-v1";
 import {
+	ChatConversationChange,
 	ChatMessageChange,
 	MAX_CHANGES,
 	NormalizedChange,
@@ -74,6 +75,13 @@ export interface NativeChatThread {
 		readonly reason: "provider-history-unproven";
 	};
 }
+export interface NativeChatConversation {
+	readonly conversationId: string;
+	readonly channelId: string;
+	readonly threadTs: string;
+	/** What the provider last said about the channel; null when no page has brought it. */
+	readonly channel: Readonly<ChatConversationChange> | null;
+}
 export class NativeChatError extends Error {
 	readonly code = "CHAT_STORAGE_UNAVAILABLE";
 	constructor() {
@@ -85,6 +93,7 @@ export class NativeChatError extends Error {
 const original = Object.freeze({
 	sql: WorkDatabase.prototype.sql,
 	abort: WorkDatabase.prototype.abort,
+	assertRead: WorkDatabase.prototype.assertReadTransaction,
 	account: NativeAccounts.prototype.getInTransaction,
 	state: DeviceRegistry.prototype.state,
 	renew: JobQueue.prototype.renew,
@@ -612,6 +621,39 @@ export class NativeChatStore {
 				lease: renewed,
 			});
 		});
+	}
+	/** A stored conversation's place at the provider, read in the caller's own transaction. */
+	conversationInTransaction(
+		sql: SqlTransaction,
+		input: MetadataAccountRef,
+		conversationId: string,
+	): NativeChatConversation | undefined {
+		try {
+			if (this.#retired) refuse();
+			original.assertRead.call(this.#database, sql);
+			const ref = reference(input),
+				ownerId = this.#account(sql, ref).account.userId;
+			const thread = sql.get<{ id: string; channelId: string; threadTs: string }>(
+				"SELECT id,channel_id AS channelId,thread_ts AS threadTs FROM main.chatcontent_threads WHERE id=? AND account_id=? AND generation=? AND user_id=?",
+				[id(conversationId), ref.accountId, ref.generation, ownerId],
+			);
+			if (!thread) return undefined;
+			const channelId = visible(thread.channelId);
+			const row = sql.get<{ json: string }>(
+				"SELECT metadata_json AS json FROM main.chatcontent_channels WHERE account_id=? AND generation=? AND user_id=? AND channel_id=?",
+				[ref.accountId, ref.generation, ownerId, channelId],
+			);
+			const channel = row ? ChatConversationChange.parse(JSON.parse(row.json)) : null;
+			if (channel !== null && channel.channelId !== channelId) refuse();
+			return freeze({
+				conversationId: id(thread.id),
+				channelId,
+				threadTs: visible(thread.threadTs),
+				channel,
+			});
+		} catch {
+			return refuse();
+		}
 	}
 	readThread(
 		scope: WorkScope,

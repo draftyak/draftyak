@@ -211,8 +211,13 @@ describe("start and stop", () => {
 		expect(options.lifecycle?.state).toBe("ready");
 		expect(options.masterKey.derive("db")).toEqual(new MasterKey(key).derive("db"));
 		expect(bootstrapSecret).toEqual(secret);
-		expect(config).toEqual({ testUpstreams: false, runtimeMode: "sidecar" });
+		expect(config).toEqual({
+			testUpstreams: false,
+			runtimeMode: "sidecar",
+			footerPolicy: { footer: "" },
+		});
 		expect(Object.isFrozen(config)).toBe(true);
+		expect(Object.isFrozen(config.footerPolicy)).toBe(true);
 		hub.stdin.push(null);
 		await ended(hub, 0);
 	});

@@ -105,6 +105,10 @@ export interface ReplySourceAssociation {
 	readonly source: EmailReplySourceAnchor;
 	readonly association: "unverified";
 }
+export interface AnsweredMail {
+	readonly threadId: string;
+	readonly mail: ParsedMail;
+}
 interface Payload {
 	readonly version: 1;
 	readonly binding: DraftBinding;
@@ -435,6 +439,13 @@ export class NativeReplySourceStore {
 	 * be parsed again or got another result then.
 	 */
 	mailInTransaction(tx: SqlTransaction, input: DraftBinding): ParsedMail | undefined {
+		return this.#answered(tx, input)?.mail;
+	}
+	/** The same mail with its provider thread, which sending the reply needs; refused without a mail. */
+	answeredInTransaction(tx: SqlTransaction, input: DraftBinding): AnsweredMail {
+		return this.#answered(tx, input) ?? refuse();
+	}
+	#answered(tx: SqlTransaction, input: DraftBinding): AnsweredMail | undefined {
 		try {
 			this.#live();
 			assertStoreTransaction(this.#store, tx);
@@ -447,7 +458,7 @@ export class NativeReplySourceStore {
 			if (typeof row.json !== "string") refuse();
 			const mail = JSON.parse(row.json) as ParsedMail;
 			if (jcsSha256(mail) !== stored.source.mailSha256) return undefined;
-			return immutableDraftData(mail);
+			return immutableDraftData({ threadId: stored.source.threadId, mail });
 		} catch {
 			throw new ReplySourceError();
 		}
