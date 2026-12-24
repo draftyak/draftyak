@@ -1,5 +1,12 @@
 import { Account } from "@draftyak/protocol/entities/account";
 import { OwnerSettings } from "@draftyak/protocol/entities/settings";
+import {
+	ConversationPage,
+	INBOX_RESPONSE_BYTES,
+	MessageBody,
+	MessagePage,
+	PageCursor,
+} from "@draftyak/protocol/inbox-api";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { Ulid } from "@draftyak/protocol/scalars";
 import createOpenApiClient, { type Client as OpenApiClient } from "openapi-fetch";
@@ -10,6 +17,10 @@ export interface ApiTransport {
 	/** The host owns authentication, route admission and response status/MIME framing. */
 	fetch(request: Request): Promise<Response>;
 }
+
+export type ApiConversationPage = ConversationPage;
+export type ApiMessagePage = MessagePage;
+export type ApiMessageBody = MessageBody;
 
 export type ApiOwnerSettings = components["schemas"]["draftyak.entities.OwnerSettings"];
 export type ApiAccountRecord = components["schemas"]["draftyak.native.AccountRecord"];
@@ -44,6 +55,19 @@ export interface ApiClientOptions {
 }
 
 export interface ApiClient {
+	/** Newest first. An older page starts at the nextBefore of the page before it. */
+	pageConversations(
+		accountId: string,
+		before?: string | null,
+		options?: ApiCallOptions,
+	): Promise<ApiConversationPage>;
+	/** Newest first, without the bodies. */
+	pageMessages(
+		conversationId: string,
+		before?: string | null,
+		options?: ApiCallOptions,
+	): Promise<ApiMessagePage>;
+	getMessageBody(messageId: string, options?: ApiCallOptions): Promise<ApiMessageBody>;
 	getOwnerSettings(options?: ApiCallOptions): Promise<ApiOwnerSettings>;
 	putOwnerSettings(value: unknown, options?: ApiCallOptions): Promise<ApiOwnerSettings>;
 	getAccount(accountId: string, options?: ApiCallOptions): Promise<ApiAccountRecord>;
@@ -136,6 +160,65 @@ function fields(value: unknown, expected: readonly string[]): Record<string, unk
 	return result;
 }
 
+function cursor(value: unknown): string | null {
+	if (value === null) return null;
+	try {
+		return PageCursor.parse(value);
+	} catch {
+		return fail("CLIENT_INVALID_REQUEST");
+	}
+}
+
+interface Position {
+	readonly id: string;
+	/** Null for a conversation without messages: it has no cursor and is older than any other. */
+	readonly at: number | null;
+}
+
+/** The answer's own shape already puts its rows in order, so its two ends say the rest. */
+function continues(
+	rows: readonly Position[],
+	before: string | null,
+	nextBefore: string | null,
+): boolean {
+	const first = rows[0];
+	const last = rows.at(-1);
+	if (nextBefore !== null && (last?.at == null || nextBefore !== `${last.at}.${last.id}`))
+		return false;
+	if (before === null || first === undefined || first.at === null) return true;
+	const [at, id = ""] = before.split(".");
+	return first.at < Number(at) || (first.at === Number(at) && first.id < id);
+}
+
+function conversationPage(
+	value: unknown,
+	accountId: string,
+	before: string | null,
+): ApiConversationPage {
+	const page = ConversationPage.parse(value);
+	const rows = page.conversations.map((row) => ({ id: row.id, at: row.lastMessageAt }));
+	if (page.accountId !== accountId || !continues(rows, before, page.nextBefore))
+		return fail("CLIENT_INVALID_RESPONSE");
+	return page;
+}
+
+function messagePage(
+	value: unknown,
+	conversationId: string,
+	before: string | null,
+): ApiMessagePage {
+	const page = MessagePage.parse(value);
+	const rows = page.messages.map((row) => ({ id: row.id, at: row.sentAt }));
+	if (page.conversationId !== conversationId || !continues(rows, before, page.nextBefore))
+		return fail("CLIENT_INVALID_RESPONSE");
+	return page;
+}
+
+function messageBody(value: unknown, messageId: string): ApiMessageBody {
+	const body = MessageBody.parse(value);
+	return body.messageId === messageId ? body : fail("CLIENT_INVALID_RESPONSE");
+}
+
 function accountRecord(value: unknown, requestedId?: string): ApiAccountRecord {
 	try {
 		const row = fields(value, ["account", "generation"]);
@@ -188,7 +271,7 @@ function apiError(value: unknown, status: number, allowNotFound: boolean): ApiCl
 	}
 }
 
-/** Four document-backed operations; configuration and returned entities confer no authority. */
+/** Document-backed operations; configuration and returned entities confer no authority. */
 export function createApiClient(options: ApiClientOptions): ApiClient {
 	let base: URL;
 	let transport: ApiTransport;
@@ -336,6 +419,61 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 	}
 
 	return Object.freeze({
+		async pageConversations(
+			accountId: string,
+			before: string | null = null,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiConversationPage> {
+			const id = identifier(accountId, "CLIENT_INVALID_REQUEST");
+			const from = cursor(before);
+			return request(
+				INBOX_RESPONSE_BYTES,
+				(value) => conversationPage(value, id, from),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.GET("/api/v1/conversations", {
+						...(signal === undefined ? {} : { signal }),
+						params: { query: { accountId: id, ...(from === null ? {} : { before: from }) } },
+					}),
+			);
+		},
+		async pageMessages(
+			conversationId: string,
+			before: string | null = null,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiMessagePage> {
+			const id = identifier(conversationId, "CLIENT_INVALID_REQUEST");
+			const from = cursor(before);
+			return request(
+				INBOX_RESPONSE_BYTES,
+				(value) => messagePage(value, id, from),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.GET("/api/v1/conversations/{conversationId}/messages", {
+						...(signal === undefined ? {} : { signal }),
+						params: {
+							path: { conversationId: id },
+							...(from === null ? {} : { query: { before: from } }),
+						},
+					}),
+			);
+		},
+		async getMessageBody(messageId: string, callOptions?: ApiCallOptions): Promise<ApiMessageBody> {
+			const id = identifier(messageId, "CLIENT_INVALID_REQUEST");
+			return request(
+				INBOX_RESPONSE_BYTES,
+				(value) => messageBody(value, id),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.GET("/api/v1/messages/{messageId}/body", {
+						...(signal === undefined ? {} : { signal }),
+						params: { path: { messageId: id } },
+					}),
+			);
+		},
 		getOwnerSettings(callOptions?: ApiCallOptions): Promise<ApiOwnerSettings> {
 			return request(
 				SETTINGS_BYTES,
