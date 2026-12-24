@@ -23,12 +23,13 @@ export const CONTENT_ROW_TABLES = [
 	"chatcontent_threads",
 	"chatcontent_messages",
 	"chatcontent_message_tokens",
+	"gmail_sync_state",
 ] as const;
 
 const DIGEST = "a".repeat(64);
 const hex = (text: string): string => Buffer.from(text).toString("hex");
 
-/** SQL DATA of a hub that has synced: one row in each content table, with the marker in all of them. */
+/** SQL DATA of a hub that has synced: one row in each content table, with the marker in all that hold text. */
 export function insertSyncedContent(sql: SqlTransaction, marker: string): void {
 	const put = (name: string, row: Readonly<Record<string, SqlValue>>): void => {
 		const columns = Object.keys(row);
@@ -208,6 +209,13 @@ export function insertSyncedContent(sql: SqlTransaction, marker: string): void {
 		payload_sha256: DIGEST,
 	});
 	put("chatcontent_message_tokens", { message_id: chatMessage, token: marker });
+
+	put("gmail_sync_state", {
+		...account,
+		...user,
+		history_id: "18446744073709551615",
+		synced_at: 1000,
+	});
 }
 
 /** SQL DATA of the record of what this draft answers; its first revision must exist. */

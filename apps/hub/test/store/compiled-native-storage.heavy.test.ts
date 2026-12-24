@@ -168,6 +168,10 @@ const assets = [
 		"channels/gmail/sent-evidence-migrations/0001_gmail_sends.sql",
 		"sent-evidence-migrations/0001_gmail_sends.sql",
 	],
+	[
+		"channels/gmail/sync-migrations/0001_sync_state.sql",
+		"gmail-sync-migrations/0001_sync_state.sql",
+	],
 ] as const;
 // Each namespace has a folder of its own.
 const folders = [...new Set(assets.map(([source]) => path.posix.dirname(source)))];

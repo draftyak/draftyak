@@ -44,7 +44,7 @@ type HubNamespace =
 	| "draftruns"
 	| "providerconsents"
 	| "hubkeys";
-type ContentNamespace = "content" | "rawcontent" | "chatcontent";
+type ContentNamespace = "content" | "rawcontent" | "chatcontent" | "gmailsync";
 
 /** The hub's own state, which every backup holds; callers cannot substitute migration folders. */
 export const HUB_NAMESPACES: Readonly<Record<HubNamespace, string>> = Object.freeze({
@@ -105,6 +105,9 @@ export const CONTENT_NAMESPACES: Readonly<Record<ContentNamespace, string>> = Ob
 	rawcontent: bundled("sync/raw-migrations"),
 	chatcontent: bundled(
 		import.meta.url.endsWith(".ts") ? "sync/chat-migrations" : "chat-migrations",
+	),
+	gmailsync: bundled(
+		import.meta.url.endsWith(".ts") ? "channels/gmail/sync-migrations" : "gmail-sync-migrations",
 	),
 });
 
@@ -176,6 +179,7 @@ const CONTENT_SCHEMAS: SchemaFiles = Object.freeze([
 	["rawcontent", "0003_sent_id.sql"],
 	["chatcontent", "0001_chat.sql"],
 	["chatcontent", "0002_message_tokens.sql"],
+	["gmailsync", "0001_sync_state.sql"],
 ] as const);
 
 const assertPresent = (namespace: Namespace, file: string): void =>

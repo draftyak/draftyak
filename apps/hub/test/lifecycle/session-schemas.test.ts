@@ -87,6 +87,7 @@ const EXPECTED = [
 	],
 	["rawcontent", ["0001_raw", "0002_account_purge", "0003_sent_id"]],
 	["chatcontent", ["0001_chat", "0002_message_tokens"]],
+	["gmailsync", ["0001_sync_state"]],
 ] as const;
 const FOLDERS = { ...HUB_NAMESPACES, ...CONTENT_NAMESPACES };
 const DOMAIN_TABLES = [
@@ -128,6 +129,7 @@ const DOMAIN_TABLES = [
 	"gmail_credentials",
 	"gmail_poll_journal",
 	"hub_identity_rotations",
+	"gmail_sync_state",
 	"hub_meta",
 	"jobs",
 	"jobs_meta",
@@ -180,6 +182,7 @@ const UNUSABLE = [
 	["content", "0005_parsed_search.sql", "missing"],
 	["rawcontent", "0002_account_purge.sql", "denied"],
 	["chatcontent", "0001_chat.sql", "empty"],
+	["gmailsync", "0001_sync_state.sql", "missing"],
 ] as const;
 const PENDING_IDENTITY =
 	"SELECT identity_wrapped IS NULL AS transport, statement_wrapped IS NULL AS signing, identity_cert IS NULL AS certificate FROM main.hub_meta WHERE singleton=1";

@@ -1,0 +1,348 @@
+import type { Account } from "@draftyak/protocol/entities/account";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+	type GmailAccountTask,
+	GmailPolling,
+	GmailSyncWorkers,
+	type GmailTaskStep,
+} from "../../src/channels/gmail/job.ts";
+import { readGmailPollJournal } from "../../src/channels/gmail/poll-journal.ts";
+import { settle } from "../kernel/fake-clock.ts";
+import type { NativeApplyFixture } from "../sync/apply-fixture.ts";
+import {
+	DAY_MS,
+	held,
+	type Mailbox,
+	mail,
+	mailbox,
+	NOW,
+	page,
+	refusal,
+	reply,
+} from "./sync-fixture.ts";
+
+const opened: NativeApplyFixture[] = [];
+const running: GmailSyncWorkers[] = [];
+afterEach(async () => {
+	for (const workers of running.splice(0)) await workers.stop();
+	for (const f of opened.splice(0)) await f.cleanup();
+});
+
+/** Runs every step that is ready, ending the zero-length waits between them. */
+async function drain(box: Mailbox): Promise<void> {
+	for (let turn = 0; turn < 10; turn++) {
+		await settle(1);
+		box.clock.advance(0);
+	}
+	await settle();
+}
+
+const HOUR_MS = 3_600_000;
+const WORKED = { worked: true, waitMs: 0 };
+const idle = (waitMs: number) => ({ worked: false, waitMs });
+
+describe("polling", () => {
+	async function setup() {
+		const box = await mailbox(opened);
+		const stop = new AbortController();
+		const polling = () => new GmailPolling(box.services);
+		const step = () => polling().step(box.ref(), stop.signal);
+		/** Moves time in the steps polling asks for until the next call is made. */
+		const untilCall = async (limitMs: number): Promise<number> => {
+			const before = box.calls.length;
+			let waited = 0;
+			for (let turn = 0; turn < 300; turn++) {
+				const { worked, waitMs } = await step();
+				if (box.calls.length > before) return waited;
+				if (worked) continue;
+				if (waited >= limitMs) return Number.POSITIVE_INFINITY;
+				box.clock.advance(waitMs);
+				waited += waitMs;
+			}
+			throw new Error("Polling neither called nor waited");
+		};
+		return { box, polling, step, untilCall };
+	}
+
+	it("asks at once for a new account and then every thirty seconds", async () => {
+		const { box, step, untilCall } = await setup();
+		for (let id = 100; id < 104; id++) box.answers.push(reply(page(`gh1.p.${id}`)));
+		expect(await untilCall(0)).toBe(0);
+		expect(await step()).toEqual(idle(15_000));
+		expect(await untilCall(60_000)).toBe(30_000);
+		expect(await untilCall(60_000)).toBe(30_000);
+		box.clock.advance(29_999);
+		expect(await step()).toEqual(idle(1));
+	});
+
+	it("reads every page of a pass without a pause and counts them as one poll", async () => {
+		const { box, step } = await setup();
+		box.answers.push(
+			reply(page("gi1.c.one", [mail(1)], true)),
+			reply(page("gi1.c.two", [mail(2)], true)),
+			reply(page("gh1.p.100", [mail(3)])),
+		);
+		for (let left = 3; left > 0; left--) expect(await step()).toEqual(WORKED);
+		expect(await step()).toEqual(idle(15_000));
+		expect(box.f.store.read((sql) => readGmailPollJournal(sql, box.ref())?.revision)).toBe(2);
+		expect(box.messages()).toHaveLength(3);
+	});
+
+	it("backs off, honours the provider's own wait and starts a new series after a pause", async () => {
+		const { box, untilCall } = await setup();
+		box.answers.push(refusal("RATE_LIMITED", 90_000));
+		expect(await untilCall(0)).toBe(0);
+		const waits: number[] = [];
+		for (let attempt = 2; attempt <= 9; attempt++) {
+			box.answers.push(refusal("TRANSIENT"));
+			waits.push(await untilCall(HOUR_MS));
+		}
+		expect(waits.map((ms) => ms / 1_000)).toEqual([90, 60, 120, 240, 480, 900, 900, 900]);
+		box.answers.push(reply(page("gh1.p.100")), reply(page("gh1.p.101")));
+		expect(await untilCall(HOUR_MS)).toBe(30_000);
+		expect(box.state()).toMatchObject({ historyId: "100", stopCode: null });
+		expect(await untilCall(HOUR_MS)).toBe(30_000);
+	});
+
+	it("stops on revoked access, says why, and goes on when it is resumed", async () => {
+		const { box, polling, untilCall } = await setup();
+		box.answers.push(reply(page("gh1.p.100", [mail(1)])), refusal("AUTH_REVOKED"));
+		await untilCall(0);
+		await untilCall(60_000);
+		expect(polling().status(box.ref())).toEqual({
+			historyId: "100",
+			syncedAt: NOW,
+			stopCode: "AUTH_REVOKED",
+		});
+		expect(await untilCall(HOUR_MS)).toBe(Number.POSITIVE_INFINITY);
+		expect(box.messages()).toHaveLength(1);
+		box.answers.push(reply(page("gh1.p.120", [mail(2)])));
+		polling().resume(box.ref());
+		expect(polling().status(box.ref()).stopCode).toBeNull();
+		expect(await untilCall(0)).toBe(0);
+		expect(box.calls.at(-1)?.request).toEqual({ mode: "delta", cursor: "gh1.p.100" });
+		expect(box.messages()).toHaveLength(2);
+	});
+
+	it("resumes an idle poll now but never cuts a provider's wait short", async () => {
+		const { box, polling, untilCall } = await setup();
+		box.answers.push(
+			reply(page("gh1.p.100")),
+			refusal("RATE_LIMITED", 300_000),
+			reply(page("gh1.p.101")),
+		);
+		await untilCall(0);
+		polling().resume(box.ref());
+		expect(await untilCall(0)).toBe(0);
+		polling().resume(box.ref());
+		expect(await untilCall(HOUR_MS)).toBe(300_000);
+	});
+
+	it("keeps its due time and an unfinished pass across a restart", async () => {
+		const { box, step, untilCall } = await setup();
+		box.answers.push(
+			reply(page("gi1.c.one", [mail(1)], true)),
+			reply(page("gh1.p.100", [mail(2)])),
+			reply(page("gh1.p.101")),
+		);
+		expect(await step()).toEqual(WORKED);
+		await box.restart();
+		expect(await untilCall(0)).toBe(0);
+		expect(box.calls.at(-1)?.request).toMatchObject({ mode: "initial", cursor: "gi1.c.one" });
+		box.clock.advance(10_000);
+		await box.restart();
+		expect(await untilCall(HOUR_MS)).toBe(20_000);
+	});
+
+	it("does not wait for a due time the clock was set back from", async () => {
+		const { box, untilCall } = await setup();
+		box.clock.setWall(NOW + 400 * DAY_MS);
+		box.answers.push(reply(page("gh1.p.100")), reply(page("gh1.p.101")));
+		await untilCall(0);
+		box.clock.setWall(NOW);
+		expect(await untilCall(0)).toBe(0);
+	});
+
+	it("does nothing for an account that is no longer connected", async () => {
+		const { box, step } = await setup();
+		const { f } = box;
+		f.database.write((scope) =>
+			f.accounts.replace(scope, { ...f.account, status: "disconnecting" }, f.generation),
+		);
+		expect(await step()).toEqual(idle(5_000));
+		expect(box.calls).toEqual([]);
+	});
+});
+
+describe("account workers", () => {
+	class Task implements GmailAccountTask {
+		readonly log: string[];
+		readonly name: string;
+		readonly requested: boolean;
+		readonly steps: (GmailTaskStep | (() => Promise<GmailTaskStep>))[] = [];
+		readonly signals: AbortSignal[] = [];
+		constructor(log: string[], name: string, requested = false) {
+			this.log = log;
+			this.name = name;
+			this.requested = requested;
+		}
+		step(account: { accountId: string }, signal: AbortSignal): Promise<GmailTaskStep> {
+			this.log.push(`${this.name}:${account.accountId}`);
+			this.signals.push(signal);
+			const next = this.steps.shift() ?? idle(15_000);
+			return typeof next === "function" ? next() : Promise.resolve(next);
+		}
+	}
+
+	async function setup(
+		box: Mailbox,
+		tasks: readonly GmailAccountTask[],
+		options: { served?: (account: Account) => boolean; paused?: () => boolean } = {},
+	) {
+		const workers = new GmailSyncWorkers({
+			services: box.services,
+			devices: box.f.devices,
+			served: options.served ?? (() => true),
+			tasks,
+			gate: { state: () => "running" },
+			...(options.paused ? { paused: options.paused } : {}),
+		});
+		running.push(workers);
+		workers.start();
+		await settle();
+		return workers;
+	}
+	const add = (box: Mailbox, overrides = {}) => {
+		const account = box.f.email({ address: "dytest-second@example.invalid", ...overrides });
+		box.f.database.write((scope) => box.f.accounts.create(scope, account));
+		return account;
+	};
+
+	it("runs one worker for each connected account the plugin serves", async () => {
+		const box = await mailbox(opened);
+		const log: string[] = [];
+		const other = add(box, { alias: "dytest-other-plugin" });
+		add(box, { alias: "dytest-leaving", status: "disconnecting" });
+		const workers = await setup(box, [new Task(log, "sync")], {
+			served: ({ id }) => id !== other.id,
+		});
+		expect(workers.running()).toEqual([box.ref()]);
+		expect(log).toEqual([`sync:${box.f.account.id}`]);
+		const second = add(box, { alias: "dytest-second" });
+		workers.wake();
+		await settle();
+		expect(
+			workers
+				.running()
+				.map(({ accountId }) => accountId)
+				.sort(),
+		).toEqual([box.f.account.id, second.id].sort());
+	});
+
+	it("takes the most urgent work first after every piece of work", async () => {
+		const box = await mailbox(opened);
+		const log: string[] = [];
+		const bodies = new Task(log, "body");
+		const sync = new Task(log, "sync");
+		const later = new Task(log, "later");
+		bodies.steps.push(WORKED, idle(9_000));
+		sync.steps.push(WORKED, idle(4_000));
+		later.steps.push(idle(6_000));
+		await setup(box, [bodies, sync, later]);
+		await drain(box);
+		expect(log.map((entry) => entry.split(":")[0])).toEqual([
+			"body",
+			"body",
+			"sync",
+			"body",
+			"sync",
+			"later",
+		]);
+		log.length = 0;
+		box.clock.advance(3_999);
+		await settle();
+		expect(log).toEqual([]);
+		box.clock.advance(1);
+		await settle();
+		expect(log).toHaveLength(3);
+	});
+
+	it("goes on with requested work alone while syncing is paused", async () => {
+		const box = await mailbox(opened);
+		const log: string[] = [];
+		let paused = true;
+		const workers = await setup(box, [new Task(log, "body", true), new Task(log, "sync")], {
+			paused: () => paused,
+		});
+		expect(log).toEqual([`body:${box.f.account.id}`]);
+		paused = false;
+		workers.wake(box.f.account.id);
+		await settle();
+		expect(log.slice(1)).toEqual([`body:${box.f.account.id}`, `sync:${box.f.account.id}`]);
+	});
+
+	it("gives a changed account a new worker only after its old step has ended", async () => {
+		const box = await mailbox(opened);
+		const { f } = box;
+		const log: string[] = [];
+		const task = new Task(log, "sync");
+		const { promise, resolve } = Promise.withResolvers<GmailTaskStep>();
+		task.steps.push(() => promise);
+		const workers = await setup(box, [task]);
+		const before = box.ref();
+		f.account = { ...f.account, historyLimitDays: 14 };
+		f.generation = f.database.write((scope) =>
+			f.accounts.replace(scope, f.account, f.generation),
+		).generation;
+		workers.wake();
+		await settle();
+		expect(task.signals[0]?.aborted).toBe(true);
+		expect(workers.running()).toEqual([before]);
+		expect(log).toHaveLength(1);
+		resolve(idle(0));
+		await settle(6);
+		expect(workers.running()).toEqual([box.ref()]);
+		expect(log).toHaveLength(2);
+	});
+
+	it("cancels the running page of a removed account and stores nothing of it", async () => {
+		const box = await mailbox(opened);
+		const { f } = box;
+		const call = held();
+		box.answers.push(call.answer);
+		const polling = new GmailPolling(box.services);
+		const workers = await setup(box, [polling]);
+		expect(box.calls).toHaveLength(1);
+		f.database.write((scope) =>
+			f.accounts.replace(scope, { ...f.account, status: "disconnecting" }, f.generation),
+		);
+		workers.wake();
+		await settle();
+		expect(call.signal()?.aborted).toBe(true);
+		call.end(reply(page("gh1.p.100", [mail(1)])));
+		await settle(6);
+		expect(workers.running()).toEqual([]);
+		expect(box.rows("SELECT * FROM content_messages")).toEqual([]);
+	});
+
+	it("waits for the running step when it is stopped", async () => {
+		const box = await mailbox(opened);
+		const task = new Task([], "sync");
+		const { promise, resolve } = Promise.withResolvers<GmailTaskStep>();
+		task.steps.push(() => promise);
+		const workers = await setup(box, [task]);
+		let stopped = false;
+		const stopping = workers.stop().then(() => {
+			stopped = true;
+		});
+		await settle();
+		expect(task.signals[0]?.aborted).toBe(true);
+		expect(stopped).toBe(false);
+		resolve(WORKED);
+		await stopping;
+		expect(workers.running()).toEqual([]);
+		box.clock.advance(60_000);
+		await settle();
+		expect(task.signals).toHaveLength(1);
+	});
+});

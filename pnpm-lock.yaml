@@ -84,6 +84,9 @@ importers:
         specifier: 8.23.4
         version: 8.23.4
     devDependencies:
+      '@draftyak/channel-gmail':
+        specifier: workspace:*
+        version: link:../../plugins/channel-gmail
       '@draftyak/cli':
         specifier: workspace:*
         version: link:../cli

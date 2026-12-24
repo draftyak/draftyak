@@ -1,0 +1,137 @@
+import type { SyncPage, SyncRequest } from "@draftyak/protocol/channel-v1";
+import type { NormalizedChange } from "@draftyak/protocol/normalized-change";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+	advanceGmailSyncState,
+	deleteGmailSyncState,
+	GmailPageError,
+	gmailPagePosition,
+	setGmailSyncStop,
+} from "../../src/channels/gmail/cursor.ts";
+import type { NativeApplyFixture } from "../sync/apply-fixture.ts";
+import { mail, mailbox, NOW, page } from "./sync-fixture.ts";
+
+const opened: NativeApplyFixture[] = [];
+afterEach(async () => {
+	for (const f of opened.splice(0)) await f.cleanup();
+});
+
+const delta = (cursor: string): SyncRequest => ({ mode: "delta", cursor });
+const initial: SyncRequest = { mode: "initial", since: 0 };
+const MAX = "18446744073709551615";
+
+function fault(value: SyncPage, request: SyncRequest, stored: string | null): string {
+	try {
+		gmailPagePosition(value, request, stored);
+	} catch (error) {
+		if (error instanceof GmailPageError) return error.code;
+		throw error;
+	}
+	return "accepted";
+}
+
+describe("a page's mailbox position", () => {
+	it("reads the position of a finished pass and none of an unfinished one", () => {
+		expect(gmailPagePosition(page("gh1.p.120"), delta("gh1.p.100"), "100")).toBe("120");
+		expect(gmailPagePosition(page("gh1.p.100"), delta("gh1.p.100"), "100")).toBe("100");
+		expect(gmailPagePosition(page(`gh1.p.${MAX}`), initial, null)).toBe(MAX);
+		expect(gmailPagePosition(page("gi1.c.e30.digest", [], true), initial, null)).toBeNull();
+		expect(
+			gmailPagePosition(page("gh1.c.100.120.dG9r", [mail(1)], true), delta("gh1.p.100"), "100"),
+		).toBeNull();
+	});
+
+	it.each([
+		["a finished pass without a position", page("gi1.c.e30.digest")],
+		["a finished pass with a page of history", page("gh1.c.100.120.dG9r")],
+		["a leading zero", page("gh1.p.0100")],
+		["more than 64 bits", page("gh1.p.18446744073709551616")],
+		["a sign", page("gh1.p.-1")],
+		["an unfinished pass that names a final position", page("gh1.p.120", [], true)],
+		["an unfinished pass that repeats its request", page("gh1.p.100", [], true)],
+		["a broken page of history", page("gh1.c.100.dG9r", [], true)],
+		[
+			"another channel's change",
+			page("gh1.p.120", [{ kind: "chat.deleted", channelId: "C1", ts: "1.2" }]),
+		],
+	])("refuses %s", (_name, value) => {
+		expect(fault(value, delta("gh1.p.100"), "100")).toBe("PAGE_INVALID");
+	});
+
+	it("compares positions beyond exact JavaScript integers", () => {
+		const stored = "9007199254740993";
+		const request = delta(`gh1.p.${stored}`);
+		expect(fault(page("gh1.p.9007199254740992"), request, stored)).toBe("HISTORY_REGRESSED");
+		expect(fault(page("gh1.p.9007199254740994"), request, stored)).toBe("accepted");
+	});
+
+	it("holds a delta to the stored position and to the one it asked from", () => {
+		expect(fault(page("gh1.p.99"), delta("gh1.p.100"), "100")).toBe("HISTORY_REGRESSED");
+		expect(fault(page("gh1.p.99"), delta("gh1.p.100"), null)).toBe("HISTORY_REGRESSED");
+		expect(fault(page("gh1.p.99"), delta("gh1.c.100.120.dG9r"), null)).toBe("HISTORY_REGRESSED");
+		expect(fault(page("gh1.c.99.120.dG9r", [], true), delta("gh1.p.100"), "100")).toBe(
+			"HISTORY_REGRESSED",
+		);
+		expect(fault(page("gh1.c.100.99.dG9r", [], true), delta("gh1.p.100"), "100")).toBe(
+			"HISTORY_REGRESSED",
+		);
+	});
+
+	it("takes deletions and label changes from the history, never from a listing", () => {
+		const providerId = "DYTEST-m1";
+		const changes: NormalizedChange[] = [
+			{ kind: "email.deleted", providerId },
+			{ kind: "email.labels", providerId, threadId: "DYTEST-t1", labelIds: ["INBOX"] },
+		];
+		for (const change of changes) {
+			const value = page("gh1.p.120", [mail(2), change]);
+			expect(fault(value, delta("gh1.p.100"), "100")).toBe("accepted");
+			expect(fault(value, initial, null)).toBe("PAGE_INVALID");
+			expect(fault(value, { mode: "resync", since: 0 }, "100")).toBe("PAGE_INVALID");
+		}
+	});
+
+	it("lets a complete rescan restart below the stored position", () => {
+		expect(fault(page("gh1.p.7"), { mode: "resync", since: 0 }, "100")).toBe("accepted");
+	});
+});
+
+describe("the stored position", () => {
+	it("moves forward, refuses to move back and restarts only after a rescan", async () => {
+		const box = await mailbox(opened);
+		const { f } = box;
+		const key = { accountId: f.account.id, userId: f.account.userId, generation: 1 };
+		const advance = (historyId: string, rescanned = false, now = NOW) =>
+			f.store.write((sql) => advanceGmailSyncState(sql, key, { historyId, rescanned, now }));
+		expect(box.state()).toEqual({ historyId: null, syncedAt: null, stopCode: null });
+		advance("9007199254740993");
+		expect(() => advance("9007199254740992")).toThrow(GmailPageError);
+		expect(box.state()).toEqual({ historyId: "9007199254740993", syncedAt: NOW, stopCode: null });
+		f.store.write((sql) => setGmailSyncStop(sql, key, "AUTH_REVOKED"));
+		expect(box.state().stopCode).toBe("AUTH_REVOKED");
+		advance("12", true, NOW + 1);
+		expect(box.state()).toEqual({ historyId: "12", syncedAt: NOW + 1, stopCode: null });
+	});
+
+	it("never passes to a new generation, nor back to an old one or another owner", async () => {
+		const { f } = await mailbox(opened);
+		const key = { accountId: f.account.id, userId: f.account.userId, generation: 2 };
+		const at = { historyId: "50", rescanned: false, now: NOW };
+		f.store.write((sql) => advanceGmailSyncState(sql, key, at));
+		const { readGmailSyncState } = await import("../../src/channels/gmail/cursor.ts");
+		const read = (generation: number) =>
+			f.store.read((sql) => readGmailSyncState(sql, { ...key, generation }).historyId);
+		expect([read(1), read(2), read(3)]).toEqual([null, "50", null]);
+		expect(() =>
+			f.store.write((sql) => advanceGmailSyncState(sql, { ...key, generation: 1 }, at)),
+		).toThrow(GmailPageError);
+		const other = { ...key, userId: f.account.id };
+		expect(() => f.store.read((sql) => readGmailSyncState(sql, other))).toThrow(GmailPageError);
+		expect(() => f.store.write((sql) => advanceGmailSyncState(sql, other, at))).toThrow(
+			GmailPageError,
+		);
+		expect(read(2)).toBe("50");
+		expect(f.store.write((sql) => deleteGmailSyncState(sql, f.account.id))).toBe(1);
+		expect(read(2)).toBeNull();
+	});
+});

@@ -83,6 +83,7 @@ const namespaces = [
 	"content",
 	"rawcontent",
 	"chatcontent",
+	"gmailsync",
 ] as const;
 const schemaFiles: Readonly<Record<string, number>> = {
 	core: 2,
@@ -155,6 +156,7 @@ const sqlAssets = [
 	"sync/raw-migrations/0002_account_purge.sql",
 	"chat-migrations/0001_chat.sql",
 	"chat-migrations/0002_message_tokens.sql",
+	"gmail-sync-migrations/0001_sync_state.sql",
 ] as const;
 let built: BuiltCopy | undefined;
 let copyLocation: { directory: string; parent: string } | undefined;
@@ -306,8 +308,8 @@ function inspect(f: Fixture, store: Store) {
 			expect(count).toBe(schemaFiles[namespace] ?? 1);
 			return [namespace, count] as const;
 		});
-		expect(migrations).toHaveLength(33);
-		expect(migrations.reduce((sum, [, n]) => sum + (n ?? 0), 0)).toBe(56);
+		expect(migrations).toHaveLength(34);
+		expect(migrations.reduce((sum, [, n]) => sum + (n ?? 0), 0)).toBe(57);
 		expect(sql.get("SELECT count(*) AS n FROM gmail_credentials")).toEqual({ n: 0 });
 		expect(sql.get("SELECT count(*) AS n FROM gmail_poll_journal")).toEqual({ n: 0 });
 		expect(sql.get("SELECT count(*) AS n FROM credentials")).toEqual({ n: 0 });

@@ -77,6 +77,7 @@ const expectedContentFolders = [
 	["content", "sync/migrations"],
 	["rawcontent", "sync/raw-migrations"],
 	["chatcontent", "sync/chat-migrations"],
+	["gmailsync", "channels/gmail/sync-migrations"],
 ] as const;
 const contentNamespaces = expectedContentFolders.map(([namespace]) => namespace);
 const FOLDERS: Readonly<Record<string, string>> = { ...HUB_NAMESPACES, ...CONTENT_NAMESPACES };
@@ -141,6 +142,7 @@ const contentAssets = [
 	"sync/raw-migrations/0003_sent_id.sql",
 	"sync/chat-migrations/0001_chat.sql",
 	"sync/chat-migrations/0002_message_tokens.sql",
+	"channels/gmail/sync-migrations/0001_sync_state.sql",
 ].map((file) => path.join(source, file));
 const allAssets = [...requiredAssets, ...contentAssets];
 const laterAssets = [
@@ -206,7 +208,7 @@ it("checks every required asset and migrates every namespace exactly once", asyn
 	expect(new Set(calls).size).toBe(namespaces.length);
 });
 
-it("keeps synced content in its own list of three namespaces, which no backup is built from", () => {
+it("keeps synced content in its own list of four namespaces, which no backup is built from", () => {
 	expect(Object.keys(CONTENT_NAMESPACES)).toEqual(contentNamespaces);
 	expect(
 		Object.entries(CONTENT_NAMESPACES).map(([namespace, folder]) => [

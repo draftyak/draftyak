@@ -321,6 +321,7 @@ describe("first run", () => {
 				["content"],
 				["rawcontent"],
 				["chatcontent"],
+				["gmailsync"],
 			]);
 		} finally {
 			spy.mockRestore();

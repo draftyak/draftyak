@@ -107,6 +107,7 @@ const compiledSessionModes = [
 	"invalid-content",
 	"missing-rawcontent",
 	"missing-chatcontent",
+	"missing-gmailsync",
 ] as const;
 it.each(compiledSessionModes)(
 	"opens and reopens a compiled session using every staged schema (%s)",
@@ -289,6 +290,10 @@ it.each(compiledSessionModes)(
 					"channels/gmail/sent-evidence-migrations/0001_gmail_sends.sql",
 					"sent-evidence-migrations/0001_gmail_sends.sql",
 				],
+				[
+					"channels/gmail/sync-migrations/0001_sync_state.sql",
+					"gmail-sync-migrations/0001_sync_state.sql",
+				],
 			] as const) {
 				const built = path.join(hub, "dist", relative);
 				expect(readFileSync(built)).toEqual(readFileSync(path.join(hub, "src", source)));
@@ -325,8 +330,8 @@ it.each(compiledSessionModes)(
 				ok: true,
 				mode,
 				schemas: folders.size,
-				businessTables: 76,
-				bookkeepingTables: 4 * folders.size,
+				businessTables: 77,
+				bookkeepingTables: 6 * folders.size,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,
 				refused: mode === "positive" ? null : "STORE_UNAVAILABLE",
