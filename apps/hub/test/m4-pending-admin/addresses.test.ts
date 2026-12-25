@@ -183,31 +183,41 @@ describe("adding an address for devices", () => {
 
 	it("takes an IPv6 address out of its brackets", async () => {
 		const f = await setup();
+		const port = await freePort();
 		const listen = vi.spyOn(Server.prototype, "listen");
 		listen.mockImplementation(function (this: Server, ...args: unknown[]) {
 			process.nextTick(args[2] as () => void);
 			return this;
 		});
-		await approve(f, f.create(), adding("[::1]:8443"));
-		expect(listen).toHaveBeenCalledExactlyOnceWith(8443, "::1", expect.any(Function));
-		expect(recorded(f).binds).toEqual(["::1:8443"]);
+		await approve(f, f.create(), adding(`[::1]:${port}`));
+		expect(listen).toHaveBeenCalledExactlyOnceWith(port, "::1", expect.any(Function));
+		expect(recorded(f).binds).toEqual([`::1:${port}`]);
 	});
 
-	it("refuses a port that another program holds, until that ends", async () => {
-		const f = await setup();
-		const taken = await heldPort();
-		const address = `${HOST}:${taken.port}`;
-		const { id, challenge, accept } = approval(f, f.create(), adding(address));
-		try {
-			expect(await refusalOf(accept())).toEqual(STALE);
-			expect(recorded(f).binds).toEqual([]);
-			expect(row(f, id)?.consumed_at).toBeNull();
-		} finally {
-			await taken.release();
-		}
-		expect(await accept(undefined, challenge())).toEqual({ kind: "admin.v1", id });
-		expect(recorded(f).binds).toEqual([address]);
-	});
+	it.each([HOST, "0.0.0.0"])(
+		"refuses a port that another program holds at %s, until that ends",
+		async (holding) => {
+			const f = await setup();
+			const service = f.create();
+			const taken = await heldPort(holding);
+			const address = `${HOST}:${taken.port}`;
+			const { id, review, challenge, accept } = approval(f, service, adding(address));
+			const listen = vi.spyOn(Server.prototype, "listen");
+			try {
+				expect(await refusalOf(accept())).toEqual(STALE);
+				// Where a system allows it, even a moment there takes the other program's connections.
+				expect(listen).not.toHaveBeenCalled();
+				expect(recorded(f).binds).toEqual([]);
+				expect(row(f, id)?.consumed_at).toBeNull();
+				// This is how a device tells it from a change of the addresses, which ends the operation.
+				expect(service.review(f.device.peer, id)).toEqual(review);
+			} finally {
+				await taken.release();
+			}
+			expect(await accept(undefined, challenge())).toEqual({ kind: "admin.v1", id });
+			expect(recorded(f).binds).toEqual([address]);
+		},
+	);
 
 	it("leaves every other reason not to listen to the listener itself", async () => {
 		const f = await setup();

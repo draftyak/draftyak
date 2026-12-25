@@ -297,7 +297,8 @@ describe("the addresses where a hub listens for devices", { concurrent: false },
 		await serve(async ({ port }) => {
 			for (const to of [added, taken]) await approve(port, adding(at(to)));
 		});
-		const other = new Server().listen(taken, HOST);
+		// At every address of the port: some systems would still let the hub have this one.
+		const other = new Server().listen(taken, "0.0.0.0");
 		await once(other, "listening");
 		await serve(async ({ port }) => {
 			expect(await states(port)).toEqual([
@@ -338,6 +339,8 @@ describe("the addresses where a hub listens for devices", { concurrent: false },
 			const taken = await heldPort();
 			const inUse = await sign(port, adding(at(taken.port)));
 			expect(await inUse.send()).toEqual(STALE);
+			const review = await ask(port, owner, "GET", `${OPERATIONS}/${inUse.id}`);
+			expect(review).toMatchObject({ status: "200", body: { id: inUse.id } });
 			await taken.release();
 
 			// Two of the owner's devices approve at once: the second sees another list than it signed.
