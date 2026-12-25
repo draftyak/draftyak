@@ -232,10 +232,21 @@ function verifiedChain(db: SqlReader, identityKey: string): readonly RotationRec
 	if (linked < records.length) throw unavailable();
 	return Object.freeze(records);
 }
+function savedChain(db: SqlReader): readonly RotationRecord[] {
+	try {
+		const certificate = savedCertificate(db);
+		if (certificate === undefined) throw unavailable();
+		return verifiedChain(db, certificateKey(certificate));
+	} catch {
+		throw new RotationError(CHAIN_UNAVAILABLE);
+	}
+}
 
 /**
  * Internal native composition only. The caller owns the write transaction and proves the epoch
  * and actor; this core proves no authority and never makes an identity other than a successor.
+ * It opens only on a stored identity that ends its signed chain: a rotation that is not complete
+ * can be neither finished, because only its writer had the successor key, nor taken back.
  */
 export class HubKeyRotation {
 	readonly #store: HubStore;
@@ -259,9 +270,10 @@ export class HubKeyRotation {
 			readStore.call(store, (db: SqlReader) => {
 				db.get("SELECT seq FROM main.hub_identity_rotations LIMIT 1");
 				verifyAudit.call(audit, db);
+				savedChain(db);
 			});
-		} catch {
-			throw new Error(UNAVAILABLE);
+		} catch (error) {
+			throw new Error(error instanceof RotationError ? error.message : UNAVAILABLE);
 		}
 		this.#store = store;
 		this.#masterKey = masterKey;
@@ -397,9 +409,7 @@ export class HubKeyRotation {
 		try {
 			if (this.#locked) throw unavailable();
 			verifyAudit.call(this.#audit, db);
-			const certificate = savedCertificate(db);
-			if (certificate === undefined) throw unavailable();
-			return verifiedChain(db, certificateKey(certificate));
+			return savedChain(db);
 		} catch {
 			throw new Error(CHAIN_UNAVAILABLE);
 		}
