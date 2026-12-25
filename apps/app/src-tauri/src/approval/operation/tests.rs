@@ -784,6 +784,49 @@ fn new_codes_name_their_addresses_in_order_or_say_what_none_means() {
 }
 
 #[test]
+fn a_name_that_leaves_the_codes_is_named_with_all_that_it_ends() {
+    let kind = Kind::AdvertisedAddressesSet;
+    let ends = json!({
+        "kind": "notice",
+        "tone": "warning",
+        "text": "The hub stops answering to a name that leaves the list. Devices that use it can't \
+                 connect any more, and this computer may be one of them. They have to be paired \
+                 again with a new code, unless a device that still connects puts the name back. A \
+                 code that was made before and names it first doesn't work either.",
+    });
+    let stays = json!({
+        "kind": "notice",
+        "tone": "info",
+        "text": "Codes that were made before and devices that are already paired stay as they are.",
+    });
+    let (name, number, here) = (
+        "hub.example.test:7443",
+        "192.168.1.20:7443",
+        "localhost:7443",
+    );
+    for (current, addresses, gone) in [
+        (json!([name, number]), json!([number]), vec![name]),
+        (json!([name, number]), json!([]), vec![name]),
+        (json!([name]), json!(["hub.example.test:7444"]), vec![name]),
+        (
+            json!([here, number, name]),
+            json!([number]),
+            vec![here, name],
+        ),
+        (json!([name, number]), json!([name]), vec![]),
+        (json!([number]), json!([]), vec![]),
+        (json!([]), json!([name]), vec![]),
+    ] {
+        let record = json!({"current": current, "addresses": addresses});
+        let blocks = laid_out(kind, &record).unwrap();
+        assert_eq!(listed(&facts(&blocks), "Stops working"), gone, "{record}");
+        let blocks = serde_json::to_value(blocks).unwrap();
+        let said = [&ends, &stays].map(|notice| blocks.as_array().unwrap().contains(notice));
+        assert_eq!(said, [!gone.is_empty(), gone.is_empty()], "{record}");
+    }
+}
+
+#[test]
 fn an_export_says_what_leaves_the_hub_and_who_can_read_it() {
     let kind = Kind::DataExport;
     let blocks = layout(kind, &subject(kind));
