@@ -26,6 +26,8 @@ pub struct System {
     pub log: Log,
     /// Runs first when the app ends, whatever ends it.
     pub closing: Box<dyn Fn() + Send + Sync>,
+    /// Runs after each sleep, wherever the hub is. It never waits.
+    pub woken: Box<dyn Fn() + Send + Sync>,
 }
 
 pub struct Resident {
@@ -54,6 +56,7 @@ impl Resident {
             autostart,
             log,
             closing,
+            woken,
         } = system;
         let has_tray = menu.is_some();
         let menu = menu.unwrap_or_else(|| Box::new(NoTray));
@@ -69,7 +72,10 @@ impl Resident {
                     PowerReport::Held => desk.awake(Awake::Held),
                     PowerReport::NotHeld(_) => desk.awake(Awake::NotHeld),
                     PowerReport::Ended(_) => desk.awake(Awake::NotAsked),
-                    PowerReport::Resumed => woke(&hub, &desk, &log),
+                    PowerReport::Resumed => {
+                        woken();
+                        woke(&hub, &desk, &log);
+                    }
                     PowerReport::NotListening(_) => {}
                 }
             })?)

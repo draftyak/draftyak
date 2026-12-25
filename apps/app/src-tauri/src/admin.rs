@@ -54,13 +54,16 @@ mod reach {
     /// callers use this, and the main window's command does too.
     pub async fn open(reach: &Reach, asked: Asked) -> Result<(), &'static str> {
         let panel = AdminPanel::open(reach.hub()?, Timer::system(), asked).await?;
-        reach.show(Box::new(panel))
+        let reach = reach.clone();
+        tokio::task::spawn_blocking(move || reach.show(Box::new(panel)))
+            .await
+            .unwrap_or(Err("APPROVAL_WINDOW_UNAVAILABLE"))
     }
 }
 
 /// Lets the main window and the tray open these forms from now on. `hub` is the paired hub's
-/// client for as long as there is one. `show` puts a panel into the approval window, and has to be
-/// safe in an event handler too, because the tray calls it there.
+/// client for as long as there is one. `show` puts a panel into the approval window and may wait for
+/// it, so nothing here runs in an event handler.
 #[cfg(any(feature = "desktop", all(test, feature = "desktop-tests")))]
 pub fn install<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
@@ -68,7 +71,10 @@ pub fn install<R: tauri::Runtime>(
     + Send
     + Sync
     + 'static,
-    show: impl Fn(&tauri::AppHandle<R>, Box<dyn crate::approval::panel::Panel>) -> tauri::Result<()>
+    show: impl Fn(
+        &tauri::AppHandle<R>,
+        Box<dyn crate::approval::panel::Panel>,
+    ) -> Result<(), &'static str>
     + Send
     + Sync
     + 'static,
@@ -78,7 +84,7 @@ pub fn install<R: tauri::Runtime>(
     let handle = app.clone();
     let reach = Reach::new(
         move || Some(hub()? as std::sync::Arc<dyn crate::pairing_hub::PairingHub>),
-        move |panel| show(&handle, panel).map_err(|_| "APPROVAL_WINDOW_UNAVAILABLE"),
+        move |panel| show(&handle, panel),
     );
     let behind = reach.clone();
     app.manage(door::Door::new(move |asked| {

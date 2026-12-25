@@ -90,6 +90,7 @@ fn the_tray_shows_the_counts_and_the_next_send() {
                    person0@example.test"
                 .into(),
             pause: Pause::Running,
+            pair: true,
             autostart: autostart_shown(),
             tooltip: "DraftYak is running\n3 drafts wait for your approval\n\
                       Next send: 2026-10-18 13:00 America/Chicago"
@@ -102,6 +103,26 @@ fn the_tray_shows_the_counts_and_the_next_send() {
     let none = running(&answer('a', &[], 0, 0));
     assert_eq!(none.approvals, "Nothing waits for your approval");
     assert_eq!(none.next, "No scheduled sends");
+}
+
+#[test]
+fn a_device_can_be_paired_only_while_the_hub_runs_here() {
+    for hub in [
+        HubState::Elsewhere,
+        HubState::Starting,
+        HubState::Opening,
+        HubState::Running,
+        HubState::Stopped,
+    ] {
+        let shown = view(&Facts {
+            hub,
+            summary: None,
+            awake: Awake::NotAsked,
+            pause_failed: false,
+            autostart: autostart_shown(),
+        });
+        assert_eq!(shown.pair, hub == HubState::Running);
+    }
 }
 
 #[test]

@@ -11,7 +11,7 @@ use serde::Deserialize;
 use tauri::{Manager, Runtime, WebviewWindow, async_runtime};
 
 use super::{
-    panels::{APPROVAL_WINDOW_UNAVAILABLE, desk, present},
+    panels::{APPROVAL_WINDOW_UNAVAILABLE, desk, open_panel},
     require_main,
 };
 use crate::approval::{
@@ -54,7 +54,7 @@ pub(super) async fn review_open<R: Runtime>(
     let refusal = panel.refusal();
     let told = desk(&app);
     async_runtime::spawn(panel.follow(move || told.hub_changed()));
-    async_runtime::spawn_blocking(move || present(&app, Box::new(panel), true))
+    async_runtime::spawn_blocking(move || open_panel(&app, Box::new(panel)))
         .await
         .map_err(|_| APPROVAL_WINDOW_UNAVAILABLE)??;
     refusal.map_or(Ok("opened"), |refusal| Err(refusal.code()))

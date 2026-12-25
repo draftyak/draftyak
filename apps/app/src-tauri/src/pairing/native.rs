@@ -51,7 +51,8 @@ pub fn start<R: Runtime>(
         ));
         // The main window may have asked before a device that waits was known here.
         surroundings.changed();
-        take_link(&app);
+        // Showing one waits for its window.
+        let _ = async_runtime::spawn_blocking(move || take_link(&app)).await;
     });
 }
 
@@ -59,7 +60,8 @@ fn open<R: Runtime>(app: &AppHandle<R>) -> Result<(), &'static str> {
     app.state::<Intake>().open(&app.state::<PendingLink>())
 }
 
-/// Shows the newest link. One that comes before [`start`] has finished waits for that.
+/// Shows the newest link and waits for its window. One that comes before [`start`] has finished waits
+/// for that.
 pub(crate) fn take_link<R: Runtime>(app: &AppHandle<R>) {
     if let Some(intake) = app.try_state::<Intake>()
         && let Err(code) = intake.link(&app.state::<PendingLink>())

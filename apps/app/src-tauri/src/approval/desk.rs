@@ -27,6 +27,8 @@ pub const PANEL_CLOSED: &str = "PANEL_CLOSED";
 pub const PANEL_CHANGED: &str = "PANEL_CHANGED";
 /// Another press is still running.
 pub const PANEL_BUSY: &str = "PANEL_BUSY";
+/// The window already shows another matter.
+pub const APPROVAL_WINDOW_BUSY: &str = "APPROVAL_WINDOW_BUSY";
 /// The form doesn't offer the action, or has it switched off.
 pub const PANEL_ACTION_REFUSED: &str = "PANEL_ACTION_REFUSED";
 /// A name the form doesn't have, or a value outside its limits.
@@ -35,6 +37,16 @@ pub const PANEL_INPUT_REFUSED: &str = "PANEL_INPUT_REFUSED";
 pub const PANEL_CHECK_REQUIRED: &str = "PANEL_CHECK_REQUIRED";
 
 const SECOND: Duration = Duration::from_secs(1);
+
+/// What a new panel must not end.
+#[derive(Clone, Copy)]
+enum Spare {
+    Nothing,
+    /// A press that is still running.
+    Press,
+    /// Whatever is open.
+    Matter,
+}
 
 /// What a press or a refresh leaves behind.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -190,22 +202,32 @@ impl Desk {
     /// Puts `panel` on show and returns its first form's number. What was there is closed first. A
     /// press that still runs in it is dropped, and its panel closed as soon as that has ended.
     pub fn open(&self, panel: Box<dyn Panel>) -> u64 {
-        self.put(panel, false).unwrap_or_default()
+        self.put(panel, Spare::Nothing).unwrap_or_default()
     }
 
     /// Like [`Self::open`], but while a press is running it is `panel` that is closed.
     pub fn offer(&self, panel: Box<dyn Panel>) -> Result<u64, &'static str> {
-        self.put(panel, true)
+        self.put(panel, Spare::Press)
     }
 
-    fn put(&self, mut panel: Box<dyn Panel>, spare_press: bool) -> Result<u64, &'static str> {
+    /// Like [`Self::open`], but while anything is open it is `panel` that is closed.
+    pub fn open_if_free(&self, panel: Box<dyn Panel>) -> Result<u64, &'static str> {
+        self.put(panel, Spare::Matter)
+    }
+
+    fn put(&self, mut panel: Box<dyn Panel>, spare: Spare) -> Result<u64, &'static str> {
         let form = Arc::new(panel.form());
         let mut state = self.lock();
         loop {
-            if spare_press && state.open.as_ref().is_some_and(|open| open.press.is_some()) {
+            let refusal = state.open.as_ref().and_then(|open| match spare {
+                Spare::Matter => Some(APPROVAL_WINDOW_BUSY),
+                Spare::Press if open.press.is_some() => Some(PANEL_BUSY),
+                Spare::Press | Spare::Nothing => None,
+            });
+            if let Some(refusal) = refusal {
                 drop(state);
                 panel.closed();
-                return Err(PANEL_BUSY);
+                return Err(refusal);
             }
             let Some(old) = state.open.take() else {
                 break;

@@ -14,10 +14,10 @@ pub mod events_adapter;
 pub mod external;
 #[cfg(any(feature = "desktop", test))]
 pub mod forget;
-#[cfg(any(feature = "desktop", feature = "desktop-tests"))]
-pub mod hub_api;
 #[cfg(any(feature = "desktop", test))]
 pub mod forget_window;
+#[cfg(any(feature = "desktop", feature = "desktop-tests"))]
+pub mod hub_api;
 pub mod hub_child;
 #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
 pub mod hub_host;

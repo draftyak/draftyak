@@ -25,7 +25,7 @@ mod setup;
 mod small_windows;
 
 pub use pairing::PairingDoor;
-pub use panels::{open_panel, open_trusted};
+pub use panels::{open_panel, open_panel_if_free, open_trusted};
 pub use small_windows::ForgetDoor;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

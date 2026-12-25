@@ -17,6 +17,7 @@ use tokio::{runtime::Handle, task::JoinHandle, time::sleep};
 
 use crate::{
     approval::{
+        desk::PANEL_BUSY,
         panel::{Block, Button, Fact, Form, Next, Panel, Press, Style, Tone, Work},
         render::text::Text,
     },
@@ -63,12 +64,13 @@ pub trait Host: Send + Sync + 'static {
 
 /// Asks in the approval window, or says with a fixed code why there is nothing to ask. It needs the
 /// app's async runtime.
-pub fn open<E>(
+pub fn open(
     host: &Arc<dyn Host>,
-    show: impl FnOnce(Box<dyn Panel>) -> Result<(), E>,
+    show: impl FnOnce(Box<dyn Panel>) -> Result<(), &'static str>,
 ) -> Result<(), &'static str> {
     let matter = Matter::of(&**host)?;
-    show(Box::new(ForgetPanel::new(host.clone(), matter))).map_err(|_| NO_WINDOW)
+    let shown = show(Box::new(ForgetPanel::new(host.clone(), matter)));
+    shown.map_err(|code| if code == PANEL_BUSY { code } else { NO_WINDOW })
 }
 
 /// What the hub said when it was asked about this computer.

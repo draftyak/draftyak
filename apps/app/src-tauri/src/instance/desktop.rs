@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager, RunEvent, Runtime};
 #[cfg(target_os = "macos")]
 use super::PairingLink;
 use super::{LaunchRequest, PendingLink};
-use crate::pairing::native::take_link;
+use crate::pairing::native::{ask_now, take_link};
 use crate::shutdown::DRAIN;
 use crate::tray::native::{open_main, open_main_then, resident};
 
@@ -51,8 +51,12 @@ pub(crate) fn stop_listening<R: Runtime>(app: &AppHandle<R>) {
 /// Answers at once, because the further start waits only briefly.
 fn serve<R: Runtime>(app: &AppHandle<R>, request: LaunchRequest) -> bool {
     match request {
-        LaunchRequest::Show => open_main(app),
+        LaunchRequest::Show => {
+            ask_now(app);
+            open_main(app)
+        }
         LaunchRequest::Pair(link) => {
+            ask_now(app);
             app.state::<PendingLink>().put(link);
             open_main_then(app, take_link)
         }

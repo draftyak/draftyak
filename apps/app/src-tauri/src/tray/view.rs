@@ -58,6 +58,8 @@ pub struct View {
     pub approvals: String,
     pub next: String,
     pub pause: Pause,
+    /// Whether another device can be paired: only the hub's own computer does that.
+    pub pair: bool,
     pub autostart: Shown,
     /// Without recipients: it shows to anyone who can see the screen.
     pub tooltip: String,
@@ -86,6 +88,7 @@ pub fn view(facts: &Facts) -> View {
             Some(false) => Pause::Running,
             Some(true) => Pause::Paused,
         },
+        pair: facts.hub == HubState::Running,
         autostart: facts.autostart,
     }
 }

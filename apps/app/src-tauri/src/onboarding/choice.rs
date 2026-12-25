@@ -11,7 +11,7 @@ use std::{
 
 use serde::Deserialize;
 
-use crate::shell::Mode;
+use crate::{hub_host::HUB_MODE_FIXED, shell::Mode};
 
 const FILE: &str = "hub-mode.json";
 const DRAFT: &str = "hub-mode.json.new";
@@ -170,14 +170,19 @@ fn flush_folder(folder: &Path) -> io::Result<()> {
 }
 
 /// Saves what the owner chose, then starts it. When the start fails, the choice stays and the next
-/// start of the app tries again.
+/// start of the app tries again. A new choice that the running app can't change to isn't kept.
 pub fn select(
     choice: &Choice,
     mode: Mode,
     start: impl FnOnce(Mode) -> Result<(), &'static str>,
 ) -> Result<(), &'static str> {
+    let first = choice.read().map_err(ChoiceRefusal::code)?.is_none();
     choice.save(mode).map_err(ChoiceRefusal::code)?;
-    start(mode)
+    let started = start(mode);
+    if first && started == Err(HUB_MODE_FIXED) {
+        choice.forget().map_err(ChoiceRefusal::code)?;
+    }
+    started
 }
 
 /// Starts what was chosen at an earlier run. Without a choice nothing starts, and the page asks.

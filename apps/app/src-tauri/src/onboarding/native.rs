@@ -1,10 +1,10 @@
 //! The first run of the profile that this app holds.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use draftyak_transport::key_store::{NativeProfileScope, NativeRecoveryCodeStore};
 use tauri::{AppHandle, Manager, Runtime, async_runtime};
-use tokio::sync::watch;
+use tokio::{sync::watch, time::sleep};
 
 use super::{
     FirstRun,
@@ -13,9 +13,12 @@ use super::{
     steps::{Host, Open, Steps},
 };
 use crate::{
+    approval::desk::PANEL_BUSY,
     native_profile::desktop::data_directory,
     tray::native::{log, resident},
 };
+
+const BUSY_PAUSE: Duration = Duration::from_secs(1);
 
 /// Made before the hub's owner, because the start material asks it for the code.
 pub fn keeper<R: Runtime>(app: &AppHandle<R>, scope: NativeProfileScope) -> Arc<RecoveryKeeper> {
@@ -52,8 +55,14 @@ pub fn start<R: Runtime, S: Send + Sync + 'static>(
             log(code);
         }
         loop {
-            if let Err(code) = steps.changed().await {
-                log(code);
+            match steps.changed().await {
+                // The press that is running keeps the window only until it ends.
+                Err(PANEL_BUSY) => {
+                    sleep(BUSY_PAUSE).await;
+                    continue;
+                }
+                Err(code) => log(code),
+                Ok(()) => {}
             }
             if changes.changed().await.is_err() {
                 return;

@@ -53,7 +53,7 @@ impl Desktop {
         tokio::spawn(async move {
             ask(&desktop.busy, destination, browser, |panel| {
                 desktop.shown.lock().unwrap().push(panel);
-                Ok::<_, ()>(())
+                std::future::ready(Ok::<_, ()>(()))
             })
             .await
         })

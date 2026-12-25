@@ -2,7 +2,7 @@
 
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard, PoisonError},
     thread,
     time::{Duration, Instant},
 };
@@ -36,39 +36,29 @@ fn turn() -> MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Puts `panel` in the approval window and brings that to the front, beside the caller: it is safe
-/// from a command and from an event handler. If no window opens, the panel is closed.
-pub fn open_panel<R: Runtime>(app: &AppHandle<R>, panel: Box<dyn Panel>) -> tauri::Result<()> {
-    let panel = Arc::new(Mutex::new(Some(panel)));
-    let take = |panel: &Mutex<Option<Box<dyn Panel>>>| {
-        panel.lock().unwrap_or_else(PoisonError::into_inner).take()
-    };
-    let (app, waiting) = (app.clone(), panel.clone());
-    let spawned = thread::Builder::new()
-        .name("approval".into())
-        .spawn(move || {
-            if let Some(panel) = take(&waiting)
-                && let Err(code) = present(&app, panel, false)
-            {
-                eprintln!("{code}");
-            }
-        });
-    if let Err(error) = spawned {
-        if let Some(mut panel) = take(&panel) {
-            panel.closed();
-        }
-        return Err(error.into());
-    }
-    Ok(())
-}
-
-/// Like [`open_panel`], but waits for the window. Not from a synchronous command or an event
-/// handler: building a window there hangs on Windows. With `spare_press`, a press that is still
-/// running keeps its window and `panel` is closed.
-pub(super) fn present<R: Runtime>(
+/// Puts `panel` in the approval window, brings that to the front and waits until it is there. A press
+/// that is still running keeps its window: then `panel` is closed and the answer is `PANEL_BUSY`. Not
+/// from a synchronous command or an event handler, because building a window there hangs on Windows,
+/// and from async code only through `spawn_blocking`.
+pub fn open_panel<R: Runtime>(
     app: &AppHandle<R>,
     panel: Box<dyn Panel>,
-    spare_press: bool,
+) -> Result<(), &'static str> {
+    present(app, panel, Desk::offer)
+}
+
+/// Like [`open_panel`], but only while nothing else is open.
+pub fn open_panel_if_free<R: Runtime>(
+    app: &AppHandle<R>,
+    panel: Box<dyn Panel>,
+) -> Result<(), &'static str> {
+    present(app, panel, Desk::open_if_free)
+}
+
+fn present<R: Runtime>(
+    app: &AppHandle<R>,
+    panel: Box<dyn Panel>,
+    place: fn(&Desk, Box<dyn Panel>) -> Result<u64, &'static str>,
 ) -> Result<(), &'static str> {
     let _turn = turn();
     let desk = desk(app);
@@ -82,10 +72,12 @@ pub(super) fn present<R: Runtime>(
     } else {
         None
     };
-    if spare_press {
-        desk.offer(panel)?;
-    } else {
-        desk.open(panel);
+    if let Err(refusal) = place(&desk, panel) {
+        // What is still open there lost its window.
+        if let Some(number) = number {
+            desk.leave(number);
+        }
+        return Err(refusal);
     }
     let shown = match (existing, number) {
         (Some(window), _) => bring_to_front(&window),

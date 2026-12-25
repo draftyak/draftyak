@@ -58,7 +58,7 @@ async fn the_tray_opens_the_pairing_form_and_hears_why_not() {
         || None,
         move |_, panel| {
             if !works.load(Ordering::Relaxed) {
-                return Err(tauri::Error::WindowNotFound);
+                return Err("PANEL_BUSY");
             }
             window.lock().unwrap().push(panel);
             Ok(())
@@ -72,6 +72,23 @@ async fn the_tray_opens_the_pairing_form_and_hears_why_not() {
     assert_eq!(open(&reach, backup).await, Err("HUB_NOT_READY"));
 
     broken.store(false, Ordering::Relaxed);
-    let refused = pairing_hub::open(app.handle());
-    assert_eq!(refused, Err("APPROVAL_WINDOW_UNAVAILABLE"));
+    assert_eq!(pairing_hub::open(app.handle()), Err("PANEL_BUSY"));
+}
+
+#[cfg(feature = "desktop")]
+#[test]
+fn the_trays_entry_opens_the_pairing_beside_the_event_loop() {
+    let (app, (sender, shown)) = (mock_app(), std::sync::mpsc::channel());
+    install(
+        app.handle(),
+        || None,
+        move |_, panel| {
+            let own = std::thread::current().name().map(str::to_owned);
+            let _ = sender.send((panel.form().title, own));
+            Ok(())
+        },
+    );
+    crate::tray::native::open_pairing(app.handle());
+    let opened = shown.recv_timeout(std::time::Duration::from_secs(10));
+    assert_eq!(opened, Ok(("Pair a device", Some("window".to_owned()))));
 }

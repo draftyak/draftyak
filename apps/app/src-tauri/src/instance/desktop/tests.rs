@@ -43,6 +43,7 @@ fn a_quiet_start_opens_nothing_and_a_shutdown_ends_the_app_with_its_hub() {
         autostart: blocked(),
         log: log().0,
         closing: Box::new(|| {}),
+        woken: Box::new(|| {}),
     };
     app.manage(Arc::new(Resident::start(hub.clone(), system).unwrap()));
     assert!(serve(app.handle(), LaunchRequest::Quiet));
