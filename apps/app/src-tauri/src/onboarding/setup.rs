@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 
 use super::{
     blocking,
-    recovery::{RecoveryKeeper, after_pin},
+    recovery::{Binding, RecoveryKeeper, after_pin},
 };
 use crate::{
     approval::{
@@ -33,8 +33,6 @@ const LATER: &str = "later";
 const LENGTH: &str = "The PIN needs 6 to 64 digits, and nothing but digits.";
 const MISMATCH: &str = "The two PINs differ. Type both again.";
 const NOT_SET: &str = "Your hub has no PIN yet. Type it again.";
-const OTHER_OWNER: &str =
-    "This hub got its PIN from another device. Let that device confirm this computer.";
 const NO_ANSWER: &str = "The hub still doesn't answer. Wait a moment, then check again.";
 const NO_APPROVAL: &str = "Your hub knows this computer, but without the right to approve messages. A device that has it can change that.";
 const AUTOSTART_FAILED: &str = "DraftYak couldn't change whether it starts when you sign in. You can do that later in your system's settings.";
@@ -57,8 +55,19 @@ enum Step {
     Ask,
     /// An answer got lost. Only reading how the hub stands is offered.
     Unsure,
-    /// The hub holds no recovery code, and it takes one only before it has an owner.
+    /// The hub has to take its recovery code first, which it does only at a start.
     NoCode,
+    /// Another device set the hub's PIN.
+    Owned,
+}
+impl From<Binding> for Step {
+    fn from(binding: Binding) -> Self {
+        match binding {
+            Binding::Bound => Self::Ask,
+            Binding::StartAgain => Self::NoCode,
+            Binding::Owned => Self::Owned,
+        }
+    }
 }
 
 pub struct PinPanel {
@@ -75,18 +84,18 @@ pub struct PinPanel {
 impl PinPanel {
     pub async fn open(tools: Tools) -> Result<Self, &'static str> {
         let (recovery, autostart) = (tools.recovery.clone(), tools.autostart.clone());
-        let (ready, autostart) = blocking(move || {
+        let (binding, autostart) = blocking(move || {
             let shown = autostart.map(|autostart| {
                 // The hub runs here, so an owner who never chose gets the default, which is on.
                 let _ = autostart.started(true);
                 autostart.shown()
             });
-            Ok((recovery.ready_for_owner()?, shown))
+            Ok((recovery.binding()?, shown))
         })
         .await?;
         Ok(Self {
             tools,
-            step: if ready { Step::Ask } else { Step::NoCode },
+            step: binding.into(),
             autostart,
             lost: false,
             notes: Vec::new(),
@@ -113,9 +122,9 @@ impl PinPanel {
         };
         drop(pin);
         self.notes = match self.prepare().await {
-            Ok(Some(notes)) => notes,
-            Ok(None) => {
-                self.step = Step::NoCode;
+            Ok((Binding::Bound, notes)) => notes,
+            Ok((binding, _)) => {
+                self.step = binding.into();
                 return Next::Again;
             }
             Err(code) => {
@@ -146,18 +155,19 @@ impl PinPanel {
         }
     }
 
-    /// Everything that has to be there before the hub may get an owner. `None` means that the hub
-    /// still has to take its recovery code.
-    async fn prepare(&self) -> Result<Option<Vec<&'static str>>, &'static str> {
+    /// Everything that has to be there before the hub may get an owner, and what the next panel has
+    /// to say about it.
+    async fn prepare(&self) -> Result<(Binding, Vec<&'static str>), &'static str> {
         let (recovery, autostart) = (
             self.tools.recovery.clone(),
             self.tools.autostart.clone().zip(self.autostart),
         );
         blocking(move || {
-            if !recovery.ready_for_owner()? {
-                return Ok(None);
-            }
             let mut notes = Vec::new();
+            let binding = recovery.binding()?;
+            if binding != Binding::Bound {
+                return Ok((binding, notes));
+            }
             if let Some((autostart, shown)) = autostart
                 && shown.enabled
                 && autostart.choose(shown.on).is_err()
@@ -165,7 +175,7 @@ impl PinPanel {
                 notes.push(AUTOSTART_FAILED);
             }
             recovery.settle()?;
-            Ok(Some(notes))
+            Ok((binding, notes))
         })
         .await
     }
@@ -179,12 +189,16 @@ impl PinPanel {
                 notes.extend(taken);
                 Next::Open(after_pin(&self.tools.recovery, notes).await)
             }
+            Ok(status) if taken.is_some() && !status.confirmed => {
+                self.step = Step::Owned;
+                Next::Again
+            }
             Ok(status) => {
                 self.step = Step::Ask;
-                self.again(match taken {
-                    _ if status.confirmed => NO_APPROVAL,
-                    Some(_) => OTHER_OWNER,
-                    None => NOT_SET,
+                self.again(if status.confirmed {
+                    NO_APPROVAL
+                } else {
+                    NOT_SET
                 })
             }
             Err(_) if self.step == Step::Unsure => self.again(NO_ANSWER),
@@ -301,9 +315,16 @@ impl Panel for PinPanel {
             Step::NoCode => (
                 "The hub has to start once more",
                 vec![text(
-                    "Your hub holds no recovery code yet, and it takes one only before it has a PIN. DraftYak starts the hub again with a new code. Then this window comes back.",
+                    "Your hub and this computer don't share a recovery code yet, and your hub takes one only before it has a PIN. DraftYak starts the hub again. Then this window comes back.",
                 )],
                 vec![button(RESTART, "Start the hub again", Style::Main), later],
+            ),
+            Step::Owned => (
+                "Your hub already has a PIN",
+                vec![text(
+                    "Your hub got its PIN from another device. Open DraftYak on a device that approves messages for this hub, and let it confirm this computer.",
+                )],
+                vec![button(LATER, "Close", Style::Main)],
             ),
         };
         Form {

@@ -26,6 +26,13 @@ impl fmt::Debug for RecoveryCode {
 }
 
 impl RecoveryCode {
+    /// A fresh code that is kept nowhere.
+    pub fn random() -> Result<Self, StoreError> {
+        let mut material = Zeroizing::new([0_u8; CODE_BYTES]);
+        secure_random(&mut material)?;
+        Ok(Self(material))
+    }
+
     /// What the hub's start frame carries.
     pub fn bytes(&self) -> &[u8; CODE_BYTES] {
         &self.0

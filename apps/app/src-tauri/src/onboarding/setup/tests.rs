@@ -161,7 +161,8 @@ async fn a_second_first_pin_is_refused_and_said_plainly() {
     let (client, hub) = scene.client(script).await;
     let mut panel = PinPanel::open(scene.tools(client)).await.unwrap();
     again(set(&mut panel, PIN, PIN).await);
-    assert!(problem(&panel).contains("another device"));
+    assert_eq!(shown(&panel)["title"], "Your hub already has a PIN");
+    assert!(shown(&panel).to_string().contains("another device"));
     asked(hub, 2);
 }
 
@@ -221,17 +222,22 @@ async fn a_hub_without_a_recovery_code_gets_no_owner() {
 }
 
 #[tokio::test]
-async fn a_code_that_is_gone_is_said_and_not_passed_over() {
+async fn a_hub_whose_code_nobody_has_gets_no_owner() {
     let scene = Scene::new();
     scene.codes.remove_record(CODES).unwrap();
-    let script = json!([standing(true), standing(true)]);
-    let (client, hub) = scene.client(script).await;
-    let mut panel = PinPanel::open(scene.tools(client)).await.unwrap();
-    let end = shown(&*followed(set(&mut panel, PIN, PIN).await));
-    assert_eq!(end["title"], "DraftYak is ready");
-    let note = end["blocks"][1]["text"].as_str().unwrap();
-    assert!(note.contains("no longer holds the recovery code"));
-    asked(hub, 2);
+    let (client, hub) = scene.client(json!([])).await;
+    let tools = scene.tools(client);
+    let panel = PinPanel::open(tools.clone()).await.unwrap();
+    assert_eq!(shown(&panel)["title"], "The hub has to start once more");
+    // It opened with a code that isn't its own, which it does only for an owner.
+    assert!(tools.recovery.code_for_start(true).unwrap().is_some());
+    let mut panel = PinPanel::open(tools).await.unwrap();
+    let form = shown(&panel);
+    assert_eq!(form["title"], "Your hub already has a PIN");
+    assert_eq!(form["buttons"].as_array().unwrap().len(), 1);
+    again(set(&mut panel, PIN, PIN).await);
+    closed(panel.press(press("later", &[], &[])).await);
+    asked(hub, 0);
 }
 
 #[tokio::test]

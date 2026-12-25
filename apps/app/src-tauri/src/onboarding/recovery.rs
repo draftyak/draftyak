@@ -3,11 +3,12 @@
 //! deleted here as soon as its owner has typed two of its groups back.
 
 use std::{
+    ffi::OsStr,
     fs,
     hash::{BuildHasher, RandomState},
     io,
-    path::PathBuf,
-    sync::Arc,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 use draftyak_transport::key_store::{
@@ -21,14 +22,41 @@ use crate::approval::panel::{Block, Button, Form, Next, Panel, Press, Style, Ton
 /// What the hub makes from the code, as `mk.recovery` in the profile's folder.
 const HUB_FILE: &str = "mk.recovery";
 const HUB_FILE_BYTES: u64 = 94;
+const DATABASE: &str = "draftyak.db";
 const PROFILE_LOST: &str = "DESKTOP_PROFILE_UNAVAILABLE";
 const FOLDER_UNREADABLE: &str = "HUB_FOLDER_UNREADABLE";
 const GONE: &str = "This computer no longer holds the recovery code of your hub, so it can't show it. Without that code, nobody can open a backup of this hub.";
+
+/// Whether the hub that runs now may get an owner.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Binding {
+    /// It took the code that is kept here.
+    Bound,
+    /// It has to start once more, because it holds no code or one that isn't kept here.
+    StartAgain,
+    /// It has an owner already.
+    Owned,
+}
+
+/// What the next hub start does.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Plan {
+    /// It carries the kept code, if there is one.
+    Usual,
+    /// It carries a code that is kept nowhere. A hub without an owner refuses to start with that,
+    /// and one with an owner opens.
+    Ask,
+    /// The last start asked that way, so a hub that runs has an owner.
+    Asked,
+    /// It puts the hub's files aside first.
+    NewHub,
+}
 
 /// Keeps the code in the profile's credential store. Every call can wait for the system.
 pub struct RecoveryKeeper {
     store: Box<dyn Fn() -> Result<NativeRecoveryCodeStore, StoreError> + Send + Sync>,
     folder: Box<dyn Fn() -> Option<PathBuf> + Send + Sync>,
+    plan: Mutex<Plan>,
 }
 
 impl RecoveryKeeper {
@@ -40,6 +68,7 @@ impl RecoveryKeeper {
         Self {
             store: Box::new(store),
             folder: Box::new(folder),
+            plan: Mutex::new(Plan::Usual),
         }
     }
 
@@ -50,13 +79,24 @@ impl RecoveryKeeper {
         &self,
         hub_there: bool,
     ) -> Result<Option<Zeroizing<[u8; 20]>>, &'static str> {
+        let plan = std::mem::replace(&mut *self.plan(), Plan::Usual);
         let store = self.store()?;
-        let code = if hub_there {
+        if plan == Plan::NewHub {
+            self.put_hub_aside()?;
+            store.forget().map_err(StoreError::code)?;
+        }
+        let code = if hub_there && plan != Plan::NewHub {
             match store.load() {
-                Ok(kept) if kept.stage == RecoveryStage::Offered => Some(kept.code),
-                // A damaged copy must not keep a hub from starting that took its code long ago. The
-                // setup still refuses an owner for a hub without one.
-                Ok(_) | Err(StoreError::Missing | StoreError::Corrupt) => None,
+                Ok(kept) => (kept.stage == RecoveryStage::Offered).then_some(kept.code),
+                Err(StoreError::Missing | StoreError::Corrupt) => {
+                    if matches!(plan, Plan::Ask | Plan::Asked) && self.hub_has_code()? {
+                        *self.plan() = Plan::Asked;
+                        Some(RecoveryCode::random().map_err(StoreError::code)?)
+                    } else {
+                        // This must not keep a hub from starting that took its code long ago.
+                        None
+                    }
+                }
                 Err(error) => return Err(error.code()),
             }
         } else {
@@ -73,14 +113,32 @@ impl RecoveryKeeper {
         }
     }
 
-    /// Whether the hub holds a recovery code, without which it must not get an owner. If it holds
-    /// none, a code waits for its next start.
-    pub(super) fn ready_for_owner(&self) -> Result<bool, &'static str> {
-        if self.hub_has_code()? {
-            return Ok(true);
+    /// The hub must not get an owner before it took a code that can still be shown. Otherwise
+    /// nobody could ever open a backup of it. This also prepares its next start, if it needs one.
+    pub(super) fn binding(&self) -> Result<Binding, &'static str> {
+        let store = self.store()?;
+        if !self.hub_has_code()? {
+            store.offer().map_err(StoreError::code)?;
+            return Ok(Binding::StartAgain);
         }
-        self.store()?.offer().map_err(StoreError::code)?;
-        Ok(false)
+        match store.load() {
+            Ok(_) => Ok(Binding::Bound),
+            Err(StoreError::Missing | StoreError::Corrupt) => {
+                let mut plan = self.plan();
+                if *plan == Plan::Asked {
+                    return Ok(Binding::Owned);
+                }
+                *plan = Plan::Ask;
+                Ok(Binding::StartAgain)
+            }
+            Err(error) => Err(error.code()),
+        }
+    }
+
+    /// Lets the next start begin with a new hub and a new code. Only for a hub that refused the
+    /// code of its start, which it does only while it has no owner.
+    pub(super) fn begin_anew(&self) {
+        *self.plan() = Plan::NewHub;
     }
 
     /// From here on the hub may have an owner, so no later start carries the code.
@@ -105,6 +163,15 @@ impl RecoveryKeeper {
         (self.store)().map_err(StoreError::code)
     }
 
+    fn plan(&self) -> MutexGuard<'_, Plan> {
+        self.plan.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn put_hub_aside(&self) -> Result<(), &'static str> {
+        let folder = (self.folder)().ok_or(PROFILE_LOST)?;
+        put_aside(&folder).map_err(|_| "HUB_FOLDER_NOT_CLEARED")
+    }
+
     fn hub_has_code(&self) -> Result<bool, &'static str> {
         let folder = (self.folder)().ok_or(PROFILE_LOST)?;
         match fs::symlink_metadata(folder.join(HUB_FILE)) {
@@ -113,6 +180,48 @@ impl RecoveryKeeper {
             Err(_) => Err(FOLDER_UNREADABLE),
         }
     }
+}
+
+/// Moves what belongs to a hub into a new folder beside it and deletes nothing. The database goes
+/// last: a hub without its other files still says that it refuses the code, but one that lost only
+/// its database doesn't, so an interrupted move can be asked for again.
+fn put_aside(folder: &Path) -> io::Result<()> {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(folder)? {
+        let name = entry?.file_name();
+        if is_hub_file(&name) {
+            names.push(name);
+        }
+    }
+    names.sort_by_key(|name| name.eq_ignore_ascii_case(DATABASE));
+    let mut number = 1;
+    let place = loop {
+        let place = folder.join(format!("replaced-hub-{number}"));
+        match fs::create_dir(&place) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists && number < 100 => {
+                number += 1;
+            }
+            made => break made.map(|()| place)?,
+        }
+    };
+    for name in names {
+        fs::rename(folder.join(&name), place.join(&name))?;
+    }
+    Ok(())
+}
+
+/// The database, and what the hub only makes beside one (`HUB_STATE` in
+/// `apps/hub/src/lifecycle/session.ts`).
+fn is_hub_file(name: &OsStr) -> bool {
+    let name = name.to_string_lossy().to_lowercase();
+    let database = ["-wal", "-shm", "-journal"]
+        .iter()
+        .find_map(|suffix| name.strip_suffix(suffix))
+        .unwrap_or(&name);
+    matches!(name.as_str(), HUB_FILE | "plugins" | "snapshots")
+        || name.starts_with(".backup-image-")
+        || database == DATABASE
+        || (database.starts_with("ext-") && database.ends_with(".db"))
 }
 
 const ASK: &str = "ask";

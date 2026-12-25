@@ -9,6 +9,7 @@ use super::{
     FirstRun, Work, blocking,
     choice::{self, Choice},
     key_store::KeyStorePanel,
+    new_hub::NewHubPanel,
     recovery::{RecoveryKeeper, unconfirmed},
     setup::{PinPanel, Tools},
 };
@@ -28,6 +29,8 @@ pub enum HubStage {
     Elsewhere,
     Starting,
     Ready,
+    /// The hub that runs here refused the recovery code of its start (`RECOVERY_CODE_REFUSED`).
+    CodeRefused,
     /// Nothing goes on by itself any more. This counts for a hub on another computer too.
     Failed,
 }
@@ -93,7 +96,7 @@ impl Steps {
     }
 
     /// Call this after each change of the hub's state. The first time that the hub is ready, or that
-    /// a missing password store keeps it from starting, the open step comes up by itself.
+    /// only its owner can help it to start, the open step comes up by itself.
     pub async fn changed(&self) -> Result<(), &'static str> {
         match self.show(false).await {
             // It failed for another reason, and the page has the words for it.
@@ -105,7 +108,7 @@ impl Steps {
     async fn show(&self, asked: bool) -> Result<(), &'static str> {
         let _turn = self.turns.lock().await;
         let stage = self.host.stage();
-        let due = matches!(stage, HubStage::Ready | HubStage::Failed);
+        let due = !matches!(stage, HubStage::Elsewhere | HubStage::Starting);
         if !asked && (!due || self.opened.last() == Some(stage)) {
             return Ok(());
         }
@@ -120,6 +123,13 @@ impl Steps {
         match stage {
             HubStage::Elsewhere => return Err(SETUP_NOT_HERE),
             HubStage::Starting => return Err(SETUP_HUB_NOT_READY),
+            HubStage::CodeRefused => {
+                return Ok(Some(Box::new(NewHubPanel::new(
+                    self.host.client(),
+                    self.recovery.clone(),
+                    self.restart(),
+                ))));
+            }
             HubStage::Failed => return self.key_store_help().await,
             HubStage::Ready => {}
         }
