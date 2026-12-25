@@ -181,6 +181,7 @@ fn assert_hidden(text: &str) {
 }
 
 /// The form as it opens, after a refused token, and while the hub may still be checking.
+#[cfg(feature = "desktop-tests")]
 pub(crate) async fn examples() -> [(&'static str, Box<dyn Panel>); 3] {
     let opened = SlackHub::new([]).await.form().await;
     let refused = [awaiting("wrong-permissions", "ok")];
