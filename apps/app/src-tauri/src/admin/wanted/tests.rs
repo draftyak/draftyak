@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use draftyak_protocol::hash::jcs_sha256;
 use serde_json::json;
@@ -8,7 +8,10 @@ use super::{CLOSE, CONTINUE, WantedPanel};
 use crate::{
     admin::{
         differing::Differing,
-        panel::tests::{actions, fields, press, ticked, timer, words},
+        panel::{
+            AGAIN,
+            tests::{actions, fields, press, ticked, timer, words},
+        },
     },
     approval::{
         admin_confirm::tests::{FakeHub, PIN},
@@ -282,6 +285,21 @@ async fn a_secret_key_is_never_sent_or_shown_again() {
     assert_eq!(hub.state().routes, ["status"]);
     let press = typed(&panel, &format!("age1{}", "p".repeat(58)));
     next(&mut panel, press).await;
+}
+
+#[tokio::test]
+async fn a_new_request_for_an_old_value_is_explained_as_well() {
+    let (hub, mut panel) = opened(Kind::BindAddressAdd).await;
+    let entered = typed(&panel, "192.168.1.20:7444");
+    let mut confirmation = next(&mut panel, entered).await;
+    hub.pass(Duration::from_secs(121));
+    hub.state().refused = Some(("new-operation", "STALE"));
+    assert!(matches!(
+        confirmation.press(press(AGAIN, None)).await,
+        Next::Again
+    ));
+    let problem = confirmation.form().problem.unwrap();
+    assert!(problem.starts_with("The hub can't open this address. It is open already"));
 }
 
 #[tokio::test]

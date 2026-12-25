@@ -294,7 +294,8 @@ pub fn explain(code: &'static str) -> String {
         "PIN_LOCKED" => "The PIN is locked after too many wrong tries. Try again later.",
         "CHALLENGE_INVALID" => "The hub took too long to check this. Type the PIN again.",
         "NOT_FOUND" | "STALE" => {
-            "The hub no longer has this request. It ended, it was used, or the hub restarted."
+            "The hub no longer has this request. It ended, it was used, the hub restarted, or \
+             something that it names has changed."
         }
         "CHALLENGE_MISMATCH"
         | "OPERATION_CHANGED"

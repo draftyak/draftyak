@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::differing::Differing;
+use super::{differing::Differing, wanted::trouble};
 use crate::approval::{
     admin_confirm::{self, Approver, Failure, Halt, explain},
     operation::{Asked, Kind, Operation},
@@ -242,7 +242,7 @@ impl AdminPanel {
                 let changed = !last.asks_the_same_as(&shown.operation);
                 self.stage = Self::first(Shown { changed, ..shown });
             }
-            Err(failure) => self.problem = Some(explain(failure.code)),
+            Err(failure) => self.problem = Some(trouble(self.asked.kind(), failure.code)),
         }
     }
 

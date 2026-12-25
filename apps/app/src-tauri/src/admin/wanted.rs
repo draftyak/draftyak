@@ -164,8 +164,8 @@ fn entered(kind: Kind, typed: &str, checks: &BTreeMap<String, bool>) -> Option<W
     }
 }
 
-/// What a refusal means for the value that was entered.
-fn trouble(kind: Kind, code: &'static str) -> String {
+/// What it means when no operation of `kind` is made, above all for the value that was entered.
+pub(super) fn trouble(kind: Kind, code: &'static str) -> String {
     match (kind, code) {
         (Kind::BindAddressAdd, "OPERATION_REQUEST_INVALID") => {
             "Enter one IP address and a port from 1024 to 65535, such as 192.168.1.20:7443."
