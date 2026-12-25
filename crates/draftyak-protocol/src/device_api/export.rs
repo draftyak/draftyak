@@ -27,18 +27,33 @@ fn files(value: &Value) -> bool {
     })
 }
 
+/// How many messages, and how many of them with a stored body, so never more.
+fn counts(value: &Value) -> bool {
+    safe(&value["messages"])
+        && safe(&value["bodies"])
+        && value["bodies"].as_u64() <= value["messages"].as_u64()
+}
+
 pub(super) fn status(value: &Value) -> bool {
     is_text(value, "id", id)
         && is_text(value, "device", id)
         && match text(value, "state") {
             "preparing" => {
-                shape(value, &["state", "id", "device", "messages", "bodies"])
-                    && safe(&value["messages"])
-                    && safe(&value["bodies"])
-                    && value["bodies"].as_u64() <= value["messages"].as_u64()
+                shape(value, &["state", "id", "device", "messages", "bodies"]) && counts(value)
             }
             "ready" => {
-                shape(value, &["state", "id", "device", "files", "remainingMs"])
+                shape(
+                    value,
+                    &[
+                        "state",
+                        "id",
+                        "device",
+                        "messages",
+                        "bodies",
+                        "files",
+                        "remainingMs",
+                    ],
+                ) && counts(value)
                     && files(&value["files"])
                     && value["remainingMs"]
                         .as_u64()

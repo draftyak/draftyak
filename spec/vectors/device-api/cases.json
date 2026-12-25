@@ -894,6 +894,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -918,6 +920,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -7452,6 +7456,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -20907,6 +20913,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -20931,6 +20939,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -20956,6 +20966,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",

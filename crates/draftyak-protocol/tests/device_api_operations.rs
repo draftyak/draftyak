@@ -105,7 +105,7 @@ fn both_files_of_an_export_are_rebuilt_from_exactly_their_parts() {
         };
         let files = [("mbox", bytes(mail, 251)), ("metadata", bytes(lines, 241))];
         let status = json!({"state":"ready","id":ID,"device":DEVICE,"remainingMs":1000,
-            "files":files.iter().map(|(file, bytes)| json!({"file":file,
+            "messages":1200,"bodies":300,"files":files.iter().map(|(file, bytes)| json!({"file":file,
                 "byteLength":bytes.len(),"sha256":"a".repeat(64)})).collect::<Vec<_>>()});
         assert!(export::check_export_status(
             &status,
@@ -155,7 +155,8 @@ fn an_export_lists_the_mail_and_then_the_metadata_up_to_the_largest_size() {
         (vec![file("mbox", 1)], false),
     ] {
         let status = json!({"state":"ready","id":"01ARZ3NDEKTSV4RRFFQ69G5FAV",
-            "device":"01ARZ3NDEKTSV4RRFFQ69G5FAW","files":files,"remainingMs":1000});
+            "device":"01ARZ3NDEKTSV4RRFFQ69G5FAW","messages":1200,"bodies":300,"files":files,
+            "remainingMs":1000});
         assert_eq!(
             api::check_route_response("export-status", &status),
             valid,

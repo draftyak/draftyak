@@ -533,7 +533,8 @@ here is that operation's. ExportStatus is one of:
 
 - `{state:'preparing',id,device,messages,bodies}` while the hub works: how many
   messages it has read so far, and how many of them it has the body of.
-- `{state:'ready',id,device,files,remainingMs}`. `files` is
+- `{state:'ready',id,device,messages,bodies,files,remainingMs}`. The counts are
+  final now: the messages in `metadata`, and those of them in `mbox`. `files` is
   `[{file:'mbox',byteLength,sha256},{file:'metadata',byteLength,sha256}]`, always
   both and in this order: the size and SHA-256 of each whole file. A file has at
   most 1,074,790,400 bytes: 1 GiB before encryption, and 1 MiB for what
