@@ -67,8 +67,11 @@ export interface NativeDeviceRecovery {
 	cancel(peer: NativeDevicePeer): boolean;
 	statusFromCli(): DeviceRecoveryStatus | undefined;
 	cancelFromCli(): boolean;
-	/** Trusted hub surface. Only after this can a lost last approver be revoked there. */
-	start(code: unknown): Promise<DeviceRecoveryStatus>;
+	/**
+	 * Trusted hub surface. Only from here on can a lost last approver be revoked there. A device
+	 * named with the code is revoked in the same step, or nothing starts.
+	 */
+	start(code: unknown, lost?: unknown): Promise<DeviceRecoveryStatus>;
 	/**
 	 * Trusted hub surface, once the wait is over and no approver is left to open a window: the one
 	 * window in which the new device can pair. A missed one takes a new recovery, so it refuses while
@@ -113,6 +116,8 @@ export function createDeviceRecovery(
 		readonly capsule: () => Promise<Buffer>;
 		readonly codeOf: PairingCodeSource;
 		readonly windows: () => Pick<NativePairingWindowsHandle, "openForRecovery">;
+		/** Revokes a device in one transaction with `first`, which runs before it. */
+		readonly revokeAfter: (first: (tx: SqlTransaction) => void, device: string) => unknown;
 	},
 ): {
 	readonly facade: NativeDeviceRecovery;
@@ -120,7 +125,7 @@ export function createDeviceRecovery(
 	readonly settle: () => void;
 	readonly inProgress: (db: SqlReader) => boolean;
 } {
-	const { store, clock, rows, capsule, codeOf, windows } = parts;
+	const { store, clock, rows, capsule, codeOf, windows, revokeAfter } = parts;
 	const database = new WorkDatabase(store);
 	const events = new EventLog(database, () => clock.wallMs());
 	let counting: { readonly id: string; readonly stop: AbortController } | undefined;
@@ -249,19 +254,27 @@ export function createDeviceRecovery(
 		return turn;
 	};
 
-	const start = async (code: unknown): Promise<DeviceRecoveryStatus> => {
+	const underWay = (tx: SqlTransaction): RecoveryRow => {
+		const { audit, devices } = lifetime.active();
+		const { bootstrapDone, epoch } = registryState.call(devices, tx);
+		if (!bootstrapDone) throw new AuthzError("NOT_BOOTSTRAPPED");
+		verifyAudit.call(audit, tx);
+		const running = current(tx);
+		if (running) return running;
+		const started = rows.start(tx, epoch, clock.wallMs());
+		announce(tx, started);
+		return started;
+	};
+	const start = async (code: unknown, lost: unknown): Promise<DeviceRecoveryStatus> => {
+		if (lost !== undefined && typeof lost !== "string") throw new AuthzError("CANDIDATE_INVALID");
 		await proved(code);
-		const row = decide((tx) => {
-			const { audit, devices } = lifetime.active();
-			const { bootstrapDone, epoch } = registryState.call(devices, tx);
-			if (!bootstrapDone) throw new AuthzError("NOT_BOOTSTRAPPED");
-			verifyAudit.call(audit, tx);
-			const running = current(tx);
-			if (running) return running;
-			const started = rows.start(tx, epoch, clock.wallMs());
-			announce(tx, started);
-			return started;
-		});
+		let row: RecoveryRow | undefined;
+		if (lost === undefined) row = decide(underWay);
+		else
+			revokeAfter((tx) => {
+				row = underWay(tx);
+			}, lost);
+		if (!row) throw new AuthzError("UNAVAILABLE");
 		begin(row);
 		return describe(row);
 	};
@@ -333,7 +346,8 @@ export function createDeviceRecovery(
 			cancel((db) => requirePeer.call(authorizer, db, peer, "approve").deviceId),
 		statusFromCli: (): DeviceRecoveryStatus | undefined => show(),
 		cancelFromCli: (): boolean => cancel(() => undefined),
-		start: (code: unknown): Promise<DeviceRecoveryStatus> => lifetime.track(() => start(code)),
+		start: (code: unknown, lost?: unknown): Promise<DeviceRecoveryStatus> =>
+			lifetime.track(() => start(code, lost)),
 		openWindow: (options?: { readonly onHub?: boolean }): Promise<PairingWindow> =>
 			lifetime.track(() => openWindow(options?.onHub === true)),
 		complete: (input: unknown): Promise<ConfirmedDevice> => lifetime.track(() => complete(input)),

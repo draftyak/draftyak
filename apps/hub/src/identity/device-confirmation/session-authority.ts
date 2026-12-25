@@ -83,10 +83,12 @@ export function createNativeDeviceAuthorityHandle(
 			capsule,
 			codeOf,
 			windows,
+			revokeAfter: (first, device) => revocation.revokeAfter(first, device),
 		});
+		const revocation = createDeviceRevocation(lifetime, { store, masterKey, clock, recovery });
 		facade = Object.freeze({
 			confirmation: createDeviceConfirmation(lifetime, { store, clock, codeOf }),
-			revocation: createDeviceRevocation(lifetime, { store, masterKey, clock, recovery }),
+			revocation: revocation.facade,
 			recovery: recovery.facade,
 		});
 		return facade;
