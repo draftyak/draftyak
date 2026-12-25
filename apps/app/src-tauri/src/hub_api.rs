@@ -97,7 +97,7 @@ pub(crate) async fn hub_events<R: Runtime>(
     api.streams.run(&client, after.as_deref(), &page).await
 }
 
-/// Answers once no stream is open any more.
+/// Ends the open stream and answers once it is closed.
 #[tauri::command]
 pub(crate) async fn hub_events_stop<R: Runtime>(
     window: WebviewWindow<R>,
