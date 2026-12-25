@@ -16,7 +16,11 @@ use crate::approval::{
 };
 
 const CONTINUE: &str = "continue";
-const VALUE: &str = "value";
+/// The two names that the entry can have. The page keeps what was typed into an entry that comes
+/// again, and forgets it when the name is another one.
+const ENTRIES: [&str; 2] = ["value", "value-again"];
+/// Refused before anything is sent.
+const SECRET_KEY: &str = "SECRET_KEY_ENTERED";
 const RIGHTS: [&str; 5] = ["read", "draft", "organize", "approve", "admin"];
 
 pub struct WantedPanel {
@@ -24,6 +28,7 @@ pub struct WantedPanel {
     timer: Timer,
     differing: Differing,
     asked: Asked,
+    entry: &'static str,
     ticked: BTreeMap<String, bool>,
     problem: Option<String>,
 }
@@ -45,13 +50,19 @@ impl WantedPanel {
             timer,
             differing,
             asked,
+            entry: ENTRIES[0],
             ticked: BTreeMap::new(),
             problem: None,
         })
     }
 
     async fn operation(&self, press: &Press) -> Result<AdminPanel, &'static str> {
-        let wanted = entered(self.asked.kind(), press).ok_or(Refusal::Request.code())?;
+        let typed = press.typed.get(self.entry).map_or("", |typed| typed.trim());
+        let kind = self.asked.kind();
+        if kind == Kind::DataExport && has_secret_key(typed) {
+            return Err(SECRET_KEY);
+        }
+        let wanted = entered(kind, typed, &press.checks).ok_or(Refusal::Request.code())?;
         let asked = self.asked.clone().with(wanted).map_err(Refusal::code)?;
         let (hub, timer) = (self.hub.clone(), self.timer.clone());
         AdminPanel::open(hub, timer, self.differing.clone(), asked).await
@@ -59,7 +70,7 @@ impl WantedPanel {
 
     fn blocks(&self) -> Vec<Block> {
         let entry = |label, hint, max| Block::Entry {
-            name: VALUE,
+            name: self.entry,
             label,
             hint: Some(hint),
             max,
@@ -90,6 +101,15 @@ impl WantedPanel {
                  Approving can't be added here. A device gets that only when it is paired.",
                 RIGHTS.iter().filter_map(|name| self.tick(name)).collect(),
             ),
+            Kind::DataExport => (
+                "The files are encrypted to a public key. Only the secret key that belongs to it \
+                 opens them, so keep that one safe and never enter it here.",
+                vec![entry(
+                    "Public key",
+                    "An age key, which starts with age1",
+                    128,
+                )],
+            ),
             _ => return Vec::new(),
         };
         let mut blocks = vec![Block::Text { text: text.into() }];
@@ -116,9 +136,15 @@ fn spelled(address: &str) -> String {
         .map_or_else(|_| address.to_ascii_lowercase(), |ip| ip.to_string())
 }
 
+/// Whether a secret age key is anywhere in this text, as in a pasted key file.
+fn has_secret_key(typed: &str) -> bool {
+    let start = b"AGE-SECRET-KEY";
+    let mut parts = typed.as_bytes().windows(start.len());
+    parts.any(|part| part.eq_ignore_ascii_case(start))
+}
+
 /// The value that `kind` takes, from what was typed or ticked.
-fn entered(kind: Kind, press: &Press) -> Option<Wanted> {
-    let typed = press.typed.get(VALUE).map_or("", |typed| typed.trim());
+fn entered(kind: Kind, typed: &str, checks: &BTreeMap<String, bool>) -> Option<Wanted> {
     match kind {
         Kind::BindAddressAdd => Some(Wanted::Address(spelled(typed))),
         Kind::AdvertisedAddressesSet => {
@@ -127,12 +153,13 @@ fn entered(kind: Kind, press: &Press) -> Option<Wanted> {
             Some(Wanted::Addresses(addresses.map(spelled).collect()))
         }
         Kind::DeviceCapabilities => {
-            let ticked = |name: &&&str| press.checks.get(**name) == Some(&true);
+            let ticked = |name: &&&str| checks.get(**name) == Some(&true);
             let rights: Vec<&&str> = RIGHTS.iter().filter(ticked).collect();
             serde_json::from_value(json!(rights))
                 .ok()
                 .map(Wanted::Rights)
         }
+        Kind::DataExport => Some(Wanted::Recipient(typed.to_owned())),
         _ => None,
     }
 }
@@ -169,6 +196,21 @@ fn trouble(kind: Kind, code: &'static str) -> String {
              here."
         }
         (Kind::DeviceCapabilities, "NOT_FOUND") => "The hub doesn't know this device any more.",
+        (Kind::DataExport, "OPERATION_REQUEST_INVALID") => {
+            "This isn't a public age key. One starts with age1 and has 62 characters."
+        }
+        (Kind::DataExport, "INVALID_REQUEST") => {
+            "The hub didn't take this key. Copy it again, because one character may be wrong. An \
+             older hub can't export at all."
+        }
+        (Kind::DataExport, "STALE") => {
+            "This account can't be exported. Only a connected mailbox can."
+        }
+        (Kind::DataExport, "NOT_FOUND") => "The hub doesn't know this account any more.",
+        (Kind::DataExport, SECRET_KEY) => {
+            "There is a secret key in this text. It wasn't sent anywhere and is cleared here. \
+             Enter only the public key that belongs to it, which starts with age1."
+        }
         _ => return explain(code),
     }
     .to_owned()
@@ -194,7 +236,13 @@ impl Panel for WantedPanel {
                 CLOSE => return Next::Close,
                 CONTINUE => match self.operation(&press).await {
                     Ok(panel) => return Next::Open(Box::new(panel)),
-                    Err(code) => self.problem = Some(trouble(self.asked.kind(), code)),
+                    Err(code) => {
+                        if code == SECRET_KEY {
+                            let [first, second] = ENTRIES;
+                            self.entry = if self.entry == first { second } else { first };
+                        }
+                        self.problem = Some(trouble(self.asked.kind(), code));
+                    }
                 },
                 _ => {}
             }

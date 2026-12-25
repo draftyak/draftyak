@@ -195,7 +195,7 @@ impl FakeHub {
                         .ok_or("NOT_FOUND")?,
                     _ => {
                         let mut subject = subject(Kind::find(kind).unwrap());
-                        for member in ["address", "addresses", "capabilities"] {
+                        for member in ["address", "addresses", "capabilities", "recipient"] {
                             if let Some(value) = body.get(member) {
                                 subject[member] = value.clone();
                             }
@@ -475,7 +475,7 @@ async fn a_plugin_is_never_signed_while_its_hosts_can_not_be_shown() {
 
 #[tokio::test]
 async fn a_record_that_changes_after_it_was_read_is_never_confirmed() {
-    let changes: [(Kind, &'static str, Value); 9] = [
+    let changes: [(Kind, &'static str, Value); 10] = [
         (Kind::PairConfirm, "name", json!("Other device")),
         (Kind::PairConfirm, "sas", json!("004918")),
         (Kind::PairConfirm, "candidate", json!(OWNER)),
@@ -489,6 +489,7 @@ async fn a_record_that_changes_after_it_was_read_is_never_confirmed() {
         (Kind::BindAddressAdd, "current", json!(["10.0.0.2:7443"])),
         (Kind::AdvertisedAddressesSet, "current", json!([])),
         (Kind::DeviceCapabilities, "name", json!("Other device")),
+        (Kind::DataExport, "address", json!("other@example.test")),
     ];
     for (kind, member, value) in changes {
         let (hub, asked, shown) = read(kind).await;

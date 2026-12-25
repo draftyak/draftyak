@@ -139,6 +139,12 @@ async fn a_typed_value_is_signed_in_the_contracts_spelling() {
             json!(["hub.example.test:7443", "[fd00::20]:7443"]),
         ),
         (Kind::AdvertisedAddressesSet, " ", "addresses", json!([])),
+        (
+            Kind::DataExport,
+            &format!(" age1{} ", "p".repeat(58)),
+            "recipient",
+            json!(format!("age1{}", "p".repeat(58))),
+        ),
     ] {
         let (hub, mut panel) = opened(kind).await;
         assert_eq!(panel.form().title, kind.title());
@@ -158,6 +164,10 @@ async fn a_typed_value_is_signed_in_the_contracts_spelling() {
 async fn a_value_that_can_not_be_right_never_reaches_the_hub() {
     let nine: Vec<String> = (1..10).map(|at| format!("10.0.0.{at}:7443")).collect();
     let nine = nine.join(" ");
+    let (long, capitals) = (
+        format!("age1{}", "q".repeat(59)),
+        format!("AGE1{}", "Q".repeat(58)),
+    );
     for (kind, problem_of_it, texts) in [
         (
             Kind::BindAddressAdd,
@@ -183,6 +193,11 @@ async fn a_value_that_can_not_be_right_never_reaches_the_hub() {
                 "192.168.1.20:7443,192.168.1.20:7443",
                 &nine,
             ],
+        ),
+        (
+            Kind::DataExport,
+            "This isn't a public age key. One starts with age1 and has 62 characters.",
+            vec!["", "age1", "ssh-ed25519 AAAA", &long, &capitals],
         ),
     ] {
         let (hub, mut panel) = opened(kind).await;
@@ -217,16 +232,56 @@ async fn a_refusal_of_the_hub_is_explained_for_the_value() {
             "STALE",
             "New pairing codes name exactly these addresses already.",
         ),
+        (
+            Kind::DataExport,
+            "INVALID_REQUEST",
+            "The hub didn't take this key. Copy it again",
+        ),
+        (
+            Kind::DataExport,
+            "STALE",
+            "This account can't be exported. Only a connected mailbox can.",
+        ),
+        (
+            Kind::DataExport,
+            "NOT_FOUND",
+            "The hub doesn't know this account any more.",
+        ),
     ] {
         let (hub, mut panel) = opened(kind).await;
         hub.state().refused = Some(("new-operation", code));
-        let press = || typed(&panel, "192.168.1.20:7444");
-        let (first, second) = (press(), press());
+        let text = match kind {
+            Kind::DataExport => format!("age1{}", "p".repeat(58)),
+            _ => "192.168.1.20:7444".to_owned(),
+        };
+        let (first, second) = (typed(&panel, &text), typed(&panel, &text));
         let problem = problem(&mut panel, first).await;
         assert!(problem.starts_with(words), "{kind:?} {code}: {problem}");
         hub.state().refused = None;
         next(&mut panel, second).await;
     }
+}
+
+#[tokio::test]
+async fn a_secret_key_is_never_sent_or_shown_again() {
+    let (hub, mut panel) = opened(Kind::DataExport).await;
+    for secret in [
+        format!("AGE-SECRET-KEY-1{}", "Q".repeat(58)),
+        format!(" age-secret-key-1{}", "q".repeat(58)),
+        "AGE-SECRET-KEY-PQ-1QQ".to_owned(),
+        "# public key: age1qqq AGE-SECRET-KEY-1QQ".to_owned(),
+    ] {
+        let entry = fields(&panel.form());
+        let press = typed(&panel, &secret);
+        let problem = problem(&mut panel, press).await;
+        assert!(problem.starts_with("There is a secret key in this text. It wasn't sent"));
+        assert_ne!(fields(&panel.form()), entry, "the page would keep the text");
+        let form = words(&panel.form()).to_lowercase();
+        assert!(!form.contains(secret.trim().to_lowercase().as_str()));
+    }
+    assert_eq!(hub.state().routes, ["status"]);
+    let press = typed(&panel, &format!("age1{}", "p".repeat(58)));
+    next(&mut panel, press).await;
 }
 
 #[tokio::test]

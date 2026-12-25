@@ -14,6 +14,8 @@ pub enum Wanted {
     Addresses(Vec<String>),
     /// Every right that a device has afterwards.
     Rights(Vec<DeviceCapability>),
+    /// The public age key that the files of an export are encrypted to.
+    Recipient(String),
 }
 
 impl Wanted {
@@ -23,12 +25,13 @@ impl Wanted {
             Self::Address(_) => "address",
             Self::Addresses(_) => "addresses",
             Self::Rights(_) => "capabilities",
+            Self::Recipient(_) => "recipient",
         }
     }
 
     pub(super) fn value(&self) -> Value {
         match self {
-            Self::Address(address) => json!(address),
+            Self::Address(text) | Self::Recipient(text) => json!(text),
             Self::Addresses(addresses) => json!(addresses),
             Self::Rights(rights) => json!(rights),
         }
@@ -41,6 +44,7 @@ impl Wanted {
             Kind::BindAddressAdd => Self::Address("127.0.0.1:1024".into()),
             Kind::AdvertisedAddressesSet => Self::Addresses(Vec::new()),
             Kind::DeviceCapabilities => Self::Rights(vec![DeviceCapability::Read]),
+            Kind::DataExport => Self::Recipient(format!("age1{}", "q".repeat(58))),
             _ => return None,
         })
     }
