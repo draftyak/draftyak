@@ -162,6 +162,8 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	requestDraftSend: forDraft("404 NOT_FOUND"),
 	pageOutboxItems: forRead("404 NOT_FOUND"),
 	getOutboxItem: forRead("404 NOT_FOUND"),
+	withdrawProvider: forDesktop("200"),
+	stopAutoDraft: forDesktop("200"),
 };
 
 it("answers every route by the caller's role, capability, confirmation and epoch over mTLS", async () => {
@@ -176,7 +178,10 @@ it("answers every route by the caller's role, capability, confirmation and epoch
 				http(
 					to,
 					row.method,
-					row.path.replace(/<id>|\{(?:account|conversation|draft|message|outbox)Id\}/, ID),
+					row.path.replace(
+						/<id>|\{(?:account|conversation|draft|instance|message|outbox)Id\}/g,
+						ID,
+					),
 				))
 		)(port);
 		seen[row.id] = await Promise.all(

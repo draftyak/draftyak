@@ -129,6 +129,10 @@ function schedulingSchemas(): Readonly<Record<string, Readonly<Record<string, un
 	const id = object(object(object(entity["draftyak.entities.ChatAccount"]).properties).id);
 	const instant = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
 	return {
+		"draftyak.native.PolicyTightening": closed({
+			autoDraftStopped: { type: "boolean" },
+			consentWithdrawn: { type: "boolean" },
+		}),
 		"draftyak.native.SchedulingNotice": closed({ acknowledgedAt: nullable(instant) }),
 		"draftyak.native.OutboxCancelResult": {
 			...closed({
