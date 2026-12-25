@@ -115,6 +115,45 @@ test("reads a conversation, edits its reply and saves it by keyboard", async ({ 
 	expect((await requests(page)).filter((line) => line.startsWith("POST"))).toHaveLength(1);
 });
 
+test("suggests a reply by keyboard and leaves unsaved text to the owner", async ({ page }) => {
+	await open(page);
+	await account(page, /^first/).press("Enter");
+	await conversation(page, /^Subject 11/).press("Enter");
+	const reply = page.getByLabel("Draft body");
+	const panel = page.getByRole("region", { name: "Suggest a reply" });
+	const ask = panel.getByRole("button", { name: "Suggest a reply" });
+	const stop = panel.getByRole("button", { name: "Stop the suggestion" });
+	await panel.getByLabel("What should the reply say? (optional)").fill("Say yes");
+	await pressTab(page);
+	await expect(ask).toBeFocused();
+	await page.keyboard.press("Enter");
+	await expect(stop).toBeVisible();
+	await accessible(page);
+	await pressTab(page);
+	await expect(stop).toBeFocused();
+	await page.keyboard.press("Enter");
+	await expect(panel.getByText("The suggestion was stopped.")).toBeVisible();
+	await expect(panel.getByRole("heading", { name: "Suggest a reply" })).toBeFocused();
+	await expect(reply).toHaveValue("Reply 11");
+	await ask.press("Enter");
+	await expect(stop).toBeVisible();
+	await reply.fill("Not saved yet");
+	await page.evaluate(() => window.hubForTest.finishRun("A suggested reply"));
+	await expect(panel.getByText(/Your own text is still in the editor\./)).toBeVisible();
+	await expect(reply).toHaveValue("Not saved yet");
+	await accessible(page);
+	await page.getByRole("button", { name: "Drop my text and use revision 2" }).press("Enter");
+	await expect(reply).toHaveValue("A suggested reply");
+	await expect(panel.getByText("DYTEST check the date")).toBeVisible();
+	await accessible(page);
+	const asked = (await requests(page)).filter((line) => line.startsWith("POST"));
+	expect(asked.map((line) => line.replace(/\d{26}/u, "<run>"))).toEqual([
+		"POST /api/v1/draft-runs",
+		"POST /api/v1/draft-runs/<run>/stop",
+		"POST /api/v1/draft-runs",
+	]);
+});
+
 test("asks before the browser's back button drops a reply", async ({ page }) => {
 	await open(page, "/#/settings");
 	await view(page, "Inbox").press("Enter");

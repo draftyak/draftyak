@@ -11,6 +11,8 @@ export interface ScriptedHub {
 	setReachable(reachable: boolean): void;
 	/** The hub forgets this account and says that something changed. */
 	loseAccount(value: number): void;
+	/** The run at work saves this suggestion, and the hub says that something changed. */
+	finishRun(body: string): void;
 	sendEvent(): void;
 	/** What the approval window of the desktop app was asked to show, oldest first. */
 	readonly reviews: readonly string[];
@@ -128,6 +130,10 @@ const scripted: ScriptedHub = {
 	},
 	loseAccount(value) {
 		accounts.delete(value);
+		scripted.sendEvent();
+	},
+	finishRun(body) {
+		mail.finishRun(body);
 		scripted.sendEvent();
 	},
 	sendEvent() {
