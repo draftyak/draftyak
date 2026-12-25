@@ -368,13 +368,14 @@ function accountSchemas(input: Record<string, unknown>): {
 function takeSchemas(
 	input: Record<string, unknown>,
 	ids: readonly string[],
+	unions = false,
 ): Record<string, Record<string, unknown>> {
 	if (!ids.some((id) => Object.hasOwn(input, id))) return {};
 	return Object.fromEntries(
 		ids.map((id) => {
 			const document = record(input[id]);
 			delete input[id];
-			if (document.type !== "object" && !Array.isArray(document.oneOf)) return refuse();
+			if (document.type !== "object" && !(unions && Array.isArray(document.oneOf))) return refuse();
 			const root = record(copyJson(document));
 			return [
 				id,
@@ -431,7 +432,7 @@ export function buildNativeApiOpenApi(
 	const described = {
 		...takeSchemas(additional, SCHEDULING_SCHEMA_IDS),
 		...takeSchemas(additional, LIST_SCHEMA_IDS),
-		...takeSchemas(additional, DRAFT_API_SCHEMA_IDS),
+		...takeSchemas(additional, DRAFT_API_SCHEMA_IDS, true),
 	};
 	const accounts = Object.keys(additional).length === 0 ? undefined : accountSchemas(additional);
 	const routes = input.map((value) => descriptor(value, accounts !== undefined, described));
