@@ -55,16 +55,22 @@ function living({ source }: Owner): NativeSchedulerSource | undefined {
 	return state === "running" || state === "paused" ? source : undefined;
 }
 
-function statusIn(owner: Owner, db: SqlReader): SchedulingStatus {
-	admitted(owner);
+/** The owner's stored pause switch. Refuses when it can't tell, so that nothing runs then. */
+export function nativeSyncPaused(db: SqlReader): boolean {
 	const row = db.get<{ paused: number | null }>(
 		"SELECT CASE WHEN typeof(sync_paused)='integer' AND sync_paused IN (0,1) THEN sync_paused ELSE NULL END AS paused FROM main.native_runtime_settings WHERE singleton=1",
 	);
 	if (row === undefined || (row.paused !== 0 && row.paused !== 1))
 		throw new AuthzError("UNAVAILABLE");
+	return row.paused === 1;
+}
+
+function statusIn(owner: Owner, db: SqlReader): SchedulingStatus {
+	admitted(owner);
+	const syncPaused = nativeSyncPaused(db);
 	const scheduler: SchedulingStatus["scheduler"] = living(owner) ? "running" : "unavailable";
 	admitted(owner);
-	return Object.freeze({ mode: owner.mode, scheduler, syncPaused: row.paused === 1 });
+	return Object.freeze({ mode: owner.mode, scheduler, syncPaused });
 }
 
 function guarded<T>(work: () => T): T {

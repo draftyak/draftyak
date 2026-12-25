@@ -133,11 +133,14 @@ export interface SendPath {
 }
 
 const SETTLE_RETRY_MS = 60_000;
-const LOG_END = "SELECT last_seq AS seq FROM main.event_meta WHERE singleton=1";
+export const LOG_END = "SELECT last_seq AS seq FROM main.event_meta WHERE singleton=1";
 const CHANGE_AFTER = `SELECT 1 FROM main.events
  WHERE seq>? AND kind IN ('outbox.changed','accounts.changed') LIMIT 1`;
 /** The hub has no setting for this yet. Local addresses are refused in any case. */
-const NO_EXTRA_LIMITS: EgressPolicy = captureEgressPolicy({ deniedAddresses: [], deniedPorts: [] });
+export const NO_EXTRA_LIMITS: EgressPolicy = captureEgressPolicy({
+	deniedAddresses: [],
+	deniedPorts: [],
+});
 const ignore = (): void => {};
 
 /**

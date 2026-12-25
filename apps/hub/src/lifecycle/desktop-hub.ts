@@ -15,6 +15,7 @@ import {
 } from "../kernel/sidecar-input.ts";
 import { openSidecarOutput, SidecarOutputError } from "../kernel/sidecar-output.ts";
 import { HOLD_RETRY_MS } from "../outbox/scheduler-rules.ts";
+import { type ChannelServices, ChannelServicesError } from "./channel-services.ts";
 import { checkLaunch, type LaunchInput, StartupRefusal } from "./preflight.ts";
 import { RestoreStartError, restoreFromBackup } from "./restore-start.ts";
 import { type SendPath, SendPathError } from "./send-path.ts";
@@ -41,7 +42,10 @@ const CODED_ERRORS = [
 	NativeDeviceContextError,
 	RestoreStartError,
 	SendPathError,
+	ChannelServicesError,
 ] as const;
+/** A new hub waits for its owner, which is no failure. */
+const WAITING: readonly string[] = ["SEND_PATH_NO_OWNER", "CHANNEL_SERVICES_NO_OWNER"];
 const ignore = (): void => {};
 
 export interface DesktopHubOptions extends LaunchInput {
@@ -195,31 +199,49 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 		}
 	}
 	/**
-	 * Without it the hub still shows, drafts and approves; only the sends wait. So it is tried until
-	 * it works: a new hub has no owner yet, and a clock that was set back has to catch up first.
+	 * Without the sending and the channels' services the hub still shows, drafts and approves. So a
+	 * start is tried until it works: a new hub has no owner yet, and a clock that was set back has to
+	 * catch up first. It ends without a result once the hub stops, or when its clock can't wait.
 	 */
-	async function startSending(context: NativeDeviceApiContext): Promise<void> {
-		const { keepAwake } = output;
+	async function started<Part>(start: () => Part): Promise<Part> {
 		let told = false;
-		let sending: SendPath | undefined;
-		while (!sending) {
+		for (;;) {
 			try {
 				// Nothing is written while a backup or another maintenance runs.
-				if (lifecycle.state === "ready")
-					sending = context.startSending({ lifecycle, clock, keepAwake, onError: say });
+				if (lifecycle.state === "ready") return start();
 			} catch (error) {
-				if (stopping()) return;
 				const code = codeOf(error);
-				if (!told && code !== "SEND_PATH_NO_OWNER") {
+				if (!told && !stopping() && !WAITING.includes(code)) {
 					say(code);
 					told = true;
 				}
 			}
-			if (!sending) await clock.after(HOLD_RETRY_MS, ended.signal);
+			await clock.after(HOLD_RETRY_MS, ended.signal);
 		}
-		void bindSidecarResumes(input, sending.scheduler).catch(ignore);
-		// The shutdown has closed the gate by now. This ends the requests that would outlast it.
-		void input.terminal.then(() => sending.drain());
+	}
+	/** Neither one waits for the other. The shutdown cuts at once what would outlast it. */
+	async function startWork(context: NativeDeviceApiContext): Promise<void> {
+		const { keepAwake } = output;
+		const { terminal } = input;
+		const shared = { lifecycle, clock, onError: say };
+		let sending: SendPath | undefined;
+		let services: ChannelServices | undefined;
+		void started(() => context.startSending({ ...shared, keepAwake }))
+			.then((path) => {
+				sending = path;
+				return terminal.then(() => path.drain());
+			})
+			.catch(ignore);
+		void started(() => context.startServices(shared))
+			.then((channels) => {
+				services = channels;
+				return terminal.then(() => channels.close());
+			})
+			.catch(ignore);
+		await bindSidecarResumes(input, () => {
+			sending?.scheduler.resumed();
+			services?.wake();
+		});
 	}
 	try {
 		await input.initialReady;
@@ -227,8 +249,7 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 		const binding = nativeBinding(options.entryFolder);
 		const context = await lifecycle.unlock(() => openDevices(folder, binding));
 		await output.ready(context.endpoint);
-		// It ends without sending once the hub stops, or when its clock can't wait.
-		void startSending(context).catch(ignore);
+		void startWork(context).catch(ignore);
 	} catch (error) {
 		// After a stop the start can't finish; a stop by a fault has already named its code.
 		if (!stopping()) fail(codeOf(refusal ?? error));
