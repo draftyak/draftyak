@@ -34,32 +34,48 @@ be used. `draftyak <command> --help` explains each of them.
 |---|---|
 | `status` | Says whether the hub runs and is unlocked, its version, and whether a recovery is under way. |
 | `cancel <message id>` | Withdraws a message that waits for approval or sending. |
+| `device list` | Shows the devices: id, kind, state, whether it can approve, when it paired, and its name. |
 | `device pending <device id>` | Shows the digits of a device that waits for confirmation. |
 | `device confirm <device id>` | Lets that device read messages and write drafts, never approve. |
 | `device revoke <device id>` | Ends a device's access. |
-| `recovery start`, `status`, `cancel` | Starts, shows or stops the 24-hour wait when no device is left that can approve. |
-| `recovery complete <device id>` | Gives one paired device the right to approve after the wait. It needs a step that is still missing, see below. |
+| `recovery start [<device id>]` | Starts the 24-hour wait when no device is left that can approve. With the lost device's id it also ends that device's access at once. |
+| `recovery status`, `cancel` | Says how long the wait still takes and what comes next, or stops the recovery. |
+| `recovery pair`, `pair-here` | Opens the recovery's only pairing window and shows the code for the new device. |
+| `recovery complete <device id>` | Lets the new device approve. |
 
 - `--data-dir <folder>` names the hub's data folder. It is required, because this
   package can't know yet where the hub keeps its data.
 - The PIN, the recovery code and a device's digits are typed at the terminal; only
   the digits are shown. No command takes them as arguments, from the environment
-  or from a pipe, and without a terminal the commands that ask refuse.
-- `device confirm`, `device revoke` and `recovery complete` say what will happen
-  and go on only after a typed `yes`. A typed `no` stops them, and anything else is
-  asked again. An empty line never counts as an answer.
+  or from a pipe, and without a terminal the commands that ask refuse. On macOS and
+  Linux the terminal itself still shows what is typed before the first question.
+- `device confirm`, `device revoke`, `recovery pair` and `recovery complete` say what
+  will happen and go on only after a typed `yes`, and so does `recovery start` with a
+  device. A typed `no` stops them, and anything else is asked again. An empty line never
+  counts as an answer.
+- A device's name is its own text. It stands in quotes at the end of a line that it
+  can't fill, with a `?` for each character that a terminal would act on or not show.
 - They return 0 when done, 1 when refused or failed and 2 for wrong use. All text
   goes to stderr.
 - They use the hub's control channel on this computer (`apps/hub/README.md`) and send
   no request before the hub has proved that it knows the secret in that folder.
 
-A recovery can be started, watched and stopped here, but not finished yet. After the
-wait it needs a new device that was paired during the recovery, and the command that
-lets one pair is still missing. The lost device has to be revoked first, which the hub
-allows once the recovery has started.
+### When no device is left that can approve
 
-The `device` commands and `recovery complete` need a device's id, and nothing shows one
-yet, neither the app nor a command.
+1. `recovery start` asks for the recovery code. Name the lost device to cut it off now.
+2. The hub has to run for 24 hours. `recovery status` says how long that still takes.
+3. `device revoke` ends the lost device's access, if `device list` still shows that it can
+   approve.
+4. `recovery pair` opens the only pairing window of this recovery for five minutes and
+   shows the code for the new device.
+5. Pair the new device with that code, if it shows the same hub ID as the terminal.
+6. `recovery complete` lets it approve, within five minutes after it has paired. It asks
+   for the digits on that device and for the recovery code.
+
+If the window or the digits run out, the way starts again at step 1. While the hub has no
+address that another device could reach, only the app on this computer can use the code.
+If it has one that isn't open right now, `recovery pair` opens nothing; `pair-here` then
+opens the window for the app on this computer.
 
 ## Discovery and building
 

@@ -60,11 +60,11 @@ function readKey(run: string): Buffer {
 	let file: number;
 	try {
 		const folder = lstatSync(run);
-		if (!folder.isDirectory()) throw new ControlFailure("DATA_DIR_NOT_PRIVATE");
+		if (!folder.isDirectory()) throw new ControlFailure("RUN_FOLDER_INVALID");
 		assertPrivate(folder);
 		file = openSync(path.join(run, "control.key"), constants.O_RDONLY | constants.O_NOFOLLOW);
 	} catch (error) {
-		throw failureOf(error, "HUB_NOT_FOUND", "HUB_UNVERIFIED");
+		throw failureOf(error, "HUB_NOT_FOUND", "HUB_KEY_INVALID");
 	}
 	try {
 		const stat = fstatSync(file);
@@ -76,7 +76,7 @@ function readKey(run: string): Buffer {
 			readSync(file, key, 0, KEY_BYTES, 0) !== KEY_BYTES ||
 			!key.subarray(0, KEY_HEAD.length).equals(KEY_HEAD)
 		)
-			throw new ControlFailure("HUB_UNVERIFIED");
+			throw new ControlFailure("HUB_KEY_INVALID");
 		return key;
 	} finally {
 		closeSync(file);

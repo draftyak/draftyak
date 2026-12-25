@@ -1,3 +1,4 @@
+import { decodePairingPayload } from "@draftyak/protocol/pairing";
 import { plainRecord } from "../authz/decide.ts";
 import { AuthzError } from "../authz/errors.ts";
 import { DeviceRecoveryError } from "../identity/device-recovery/index.ts";
@@ -30,13 +31,29 @@ class ControlRefusal extends Error {
 
 interface ControlCommand {
 	readonly fields: readonly string[];
+	/** Fields that a request may leave out. */
+	readonly optional: readonly string[];
 	readonly run: (session: HubSession, input: Readonly<Record<string, string>>) => unknown;
 }
 function command<Field extends string>(
 	fields: readonly Field[],
 	run: (session: HubSession, input: Readonly<Record<Field, string>>) => unknown,
+	optional: readonly string[] = [],
 ): ControlCommand {
-	return { fields, run };
+	return { fields, optional, run };
+}
+
+/** What a new device needs to pair. The code holds the window's secret and goes nowhere else. */
+async function openRecoveryWindow(session: HubSession, onHub: boolean): Promise<object> {
+	const { pairingCode } = await nativeDeviceAuthority(session).recovery.openWindow({ onHub });
+	const { addr, exp } = decodePairingPayload(pairingCode, 0);
+	return {
+		pairingCode,
+		hubId: session.hubId,
+		expiresAt: exp,
+		/** Nobody has added an address that another device could reach. */
+		onHubOnly: addr.every((address) => address.startsWith("127.")),
+	};
 }
 
 // The services behind these decide every right. None of the commands takes a preset, so no request
@@ -50,6 +67,7 @@ const COMMANDS: ReadonlyMap<string, ControlCommand> = new Map([
 			return { cancelled: result.cancelled, state: result.record.state };
 		}),
 	],
+	["device.list", command([], (session) => nativeDeviceAuthority(session).confirmation.list())],
 	[
 		"device.pending",
 		command(["device"], (session, { device }) =>
@@ -70,8 +88,15 @@ const COMMANDS: ReadonlyMap<string, ControlCommand> = new Map([
 	],
 	[
 		"recovery.start",
-		command(["code"], (session, { code }) => nativeDeviceAuthority(session).recovery.start(code)),
+		command(
+			["code"],
+			(session, { code, device }: { readonly code: string; readonly device?: string }) =>
+				nativeDeviceAuthority(session).recovery.start(code, device),
+			["device"],
+		),
 	],
+	["recovery.pair", command([], (session) => openRecoveryWindow(session, false))],
+	["recovery.pair-here", command([], (session) => openRecoveryWindow(session, true))],
 	[
 		"recovery.cancel",
 		command([], (session) => ({
@@ -104,7 +129,7 @@ function codeOf(error: unknown): string {
 
 /**
  * Lets the person at the hub's own computer act when the desktop app can't: `draftyak` in a
- * terminal talks to this. Call it once the session is open and close it before the session closes.
+ * terminal talks to this. Open it once the session is open and close it before the session closes.
  * Rejects with a ControlChannelError or, without an open session, with a HubSessionError.
  */
 export async function openHubControl(
@@ -125,7 +150,7 @@ export async function openHubControl(
 		const request = plainRecord(raw, ["v", "command", "input"]);
 		const name = request?.v === 1 && typeof request.command === "string" ? request.command : "";
 		const asked = name === "status" ? status : COMMANDS.get(name);
-		const input = asked && plainRecord(request?.input, asked.fields);
+		const input = asked && plainRecord(request?.input, asked.fields, asked.optional);
 		if (!input || Object.values(input).some((value) => typeof value !== "string"))
 			return controlRefusal("REQUEST_REFUSED");
 		try {
