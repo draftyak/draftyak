@@ -377,7 +377,11 @@ async fn refused_tokens_are_no_error_and_both_can_be_entered_again() {
 #[tokio::test]
 async fn while_the_hub_may_still_be_checking_there_are_no_fields() {
     for (reply, said) in [
-        (fails("STALE", false), "It is still checking earlier ones"),
+        (
+            fails("STALE", false),
+            "It is still checking earlier ones, or this connection went on or ended without them. \
+             DraftYak's Slack setup shows which. If it ended, start again there.",
+        ),
         (
             fails("HUB_TIMED_OUT", true),
             "It isn't known whether the hub got these tokens.",
