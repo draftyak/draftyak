@@ -439,6 +439,22 @@ describe("allowing a provider", () => {
 		expect(calls(made)).toBe(0);
 	});
 
+	it("asks for the acknowledgement again when the account changes", async () => {
+		const made = intents();
+		const { rerender } = render(<AiRoutingScreen {...props({ intents: made })} />);
+		await press(ALLOW);
+		fireEvent.click(screen.getByRole("checkbox"));
+		const renamed = { ...account("email"), alias: "dytest-renamed" };
+		const accounts = [{ account: renamed, routing: routing() }];
+		rerender(<AiRoutingScreen {...props({ accounts, intents: made })} />);
+		expect(screen.getByRole("dialog").textContent).toContain(
+			"DYTEST cloud or this account has changed since you opened this. Check what it says now.",
+		);
+		expect(screen.getByRole<HTMLInputElement>("checkbox").checked).toBe(false);
+		await press(CONTINUE);
+		expect(calls(made)).toBe(0);
+	});
+
 	it("keeps the acknowledgement with its account and provider when the lists change order", async () => {
 		const made = intents();
 		const mail = { account: account("email"), routing: routing() };
@@ -1272,7 +1288,7 @@ describe("an existing provider", () => {
 	it("says in an open panel that the facts have changed", async () => {
 		const { rerender } = render(<AiRoutingScreen {...props()} />);
 		await press(ALLOW);
-		const news = "DYTEST cloud has changed since you opened this.";
+		const news = "DYTEST cloud or this account has changed since you opened this.";
 		expect(screen.getByRole("dialog").textContent).not.toContain(news);
 		rerender(<AiRoutingScreen {...props({ providers: [{ ...CLOUD, revision: 2 }] })} />);
 		expect(screen.getByRole("dialog").textContent).toContain(news);

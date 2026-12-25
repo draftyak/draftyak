@@ -294,7 +294,7 @@ describe("the providers in the mounted application", () => {
 		expect(hub.reviews.map(({ kind }) => kind)).toEqual(["tool.secret-set"]);
 		expect(screen.getByRole<HTMLInputElement>("checkbox").checked).toBe(false);
 		expect(screen.getByRole("dialog").textContent).toContain(
-			"DYTEST cloud has changed since you opened this.",
+			"DYTEST cloud or this account has changed since you opened this.",
 		);
 		fireEvent.click(screen.getByRole("checkbox"));
 		await press("Continue in the approval window");
