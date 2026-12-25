@@ -1,0 +1,567 @@
+import type { TrainingPosture } from "@draftyak/protocol/entities/tool";
+import {
+	type FormEvent,
+	type ReactElement,
+	type RefObject,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
+import { aiModes } from "../ai-mode-store.ts";
+import { providerSlotOf } from "../ai-modes.ts";
+import { ReliabilityNotice } from "../ai-reliability/ReliabilityNotice.tsx";
+import type {
+	AiRoutingIntents,
+	AiRoutingScreenProps,
+	ProviderAnswer,
+	RoutingAbilities,
+	RoutingProvider,
+} from "./AiRoutingScreen.tsx";
+import {
+	billingMode,
+	isSameChoice,
+	mountAddProviderFlow,
+	openAddProvider,
+	type ProviderChoice,
+	providerChoices,
+} from "./add-provider.ts";
+import {
+	ModelField,
+	readServer,
+	type ServerDraft,
+	ServerFields,
+	type ServerProblem,
+	TrainingFields,
+} from "./ProviderFields.tsx";
+import type { NewProvider, ProviderChange } from "./provider-port.ts";
+import {
+	NOT_IN_THIS_VERSION,
+	Panel,
+	type PanelProps,
+	RequestState,
+	type Sent,
+	useOwnerAction,
+	Whereabouts,
+} from "./routing-parts.tsx";
+
+const FAILURES: Readonly<
+	Record<Exclude<ProviderAnswer, "done" | "added" | "key-missing">, string>
+> = {
+	refused: "The hub refused this. This device may not have the right to change AI providers.",
+	changed:
+		"This provider was changed elsewhere, so nothing was saved. The form shows what the hub has now.",
+	unavailable: NOT_IN_THIS_VERSION,
+	invalid:
+		"The hub didn't accept this. Check the name, the model and the address. Each name can be used once.",
+	limit: "The hub can't hold more AI providers. Remove one first.",
+};
+const UNANSWERED =
+	"DraftYak couldn't confirm that this was saved. Check the list of AI providers before you try again.";
+
+const WITH_KEY =
+	"It needs your own API key. This page never sees one: once the provider is added, the approval window opens and takes the key. The provider gets nothing until you also allow it for an account.";
+const WITHOUT_KEY =
+	"This kind of provider needs no API key. A provider that doesn't run on this computer gets nothing until you also allow it for an account.";
+const ELSEWHERE =
+	"A server on another computer needs an address that starts with https, and your own API key. A server on this computer, the one your DraftYak hub runs on, needs neither.";
+const ON_THIS_COMPUTER =
+	"It needs no API key and works only on this computer, the one your DraftYak hub runs on. Your accounts may use it once it's added.";
+
+const isSaved = (answer: string | null): boolean =>
+	answer === "done" || answer === "added" || answer === "key-missing";
+
+/** Why the last try saved nothing. The form that it came from stays open. */
+function Failure({
+	sent,
+}: {
+	readonly sent: Sent<unknown, ProviderAnswer> | null;
+}): ReactElement | null {
+	const status = sent?.status ?? "pending";
+	if (status === "pending" || status === "done" || status === "added" || status === "key-missing")
+		return null;
+	return <p role="alert">{status === "unanswered" ? UNANSWERED : FAILURES[status]}</p>;
+}
+
+const FIRST_SERVER: ServerDraft = {
+	origin: "http://127.0.0.1:11434",
+	typed: "",
+	format: "json_schema",
+};
+
+/** Checks the server that the owner chose and brings a wrong address back into view. */
+function useServer(first: ServerDraft, approvalWindow: boolean) {
+	const [draft, setDraft] = useState(first);
+	const [problem, setProblem] = useState<ServerProblem | null>(null);
+	const address = useRef<HTMLInputElement>(null);
+	const id = useId();
+	const read = () => {
+		const answer = readServer(draft, approvalWindow);
+		if (!("problem" in answer)) return answer.server;
+		setProblem(answer.problem);
+		address.current?.focus();
+		return null;
+	};
+	const change = (next: ServerDraft): void => {
+		setDraft(next);
+		setProblem(null);
+	};
+	return { read, fields: { draft, change, problem, id, address }, draft };
+}
+
+function AddForm({
+	choice,
+	can,
+	sent,
+	add,
+	close,
+}: Pick<PanelProps, "close"> & {
+	readonly choice: ProviderChoice;
+	readonly can: RoutingAbilities;
+	readonly sent: Sent<NewProvider, ProviderAnswer> | null;
+	readonly add: (provider: NewProvider) => void;
+}): ReactElement {
+	const radios = useId();
+	const [name, setName] = useState("");
+	const [model, setModel] = useState("");
+	const [training, setTraining] = useState<TrainingPosture | null>(null);
+	const { read, fields, draft } = useServer(FIRST_SERVER, can.approvalWindow);
+	const pending = sent?.status === "pending";
+	const address = draft.origin === "other" ? draft.typed.trim() : draft.origin;
+	const keyed = billingMode(choice, address) === "api-key";
+	const submit = (event: FormEvent): void => {
+		event.preventDefault();
+		if (training === null) return;
+		const server = choice.hosted ? null : read();
+		if (server === null && !choice.hosted) return;
+		const [profile] = choice.profiles;
+		add({ name, pluginId: choice.plugin, profile, model, training, server });
+	};
+	return (
+		<form onSubmit={submit}>
+			<label>
+				Name, for you to recognize it{" "}
+				<input
+					type="text"
+					autoComplete="off"
+					required
+					maxLength={64}
+					pattern="[!-~](?:[ -~]*[!-~])?"
+					title="Plain letters, digits and signs, without a space at either end"
+					value={name}
+					onChange={(event) => setName(event.currentTarget.value)}
+				/>
+			</label>
+			{!choice.hosted && <ServerFields {...fields} />}
+			<ModelField value={model} change={setModel} />
+			<TrainingFields name={radios} value={training} change={setTraining} />
+			<p>
+				{keyed
+					? WITH_KEY
+					: choice.mode !== "none"
+						? WITHOUT_KEY
+						: draft.origin === "other"
+							? ELSEWHERE
+							: ON_THIS_COMPUTER}
+			</p>
+			<ReliabilityNotice />
+			<button type="submit" aria-disabled={pending}>
+				{keyed ? "Add it and open the approval window" : "Add it"}
+			</button>
+			<button type="button" onClick={close}>
+				{sent === null ? "Cancel" : "Close"}
+			</button>
+			<p role="status">{pending ? "Adding the provider" : ""}</p>
+			<Failure sent={sent} />
+		</form>
+	);
+}
+
+interface Adding {
+	readonly choice: ProviderChoice;
+	readonly opener: HTMLElement | null;
+}
+
+function AddProvider({
+	choice,
+	adding,
+	close,
+	can,
+	intents,
+}: Pick<AiRoutingScreenProps, "can" | "intents"> & {
+	readonly choice: ProviderChoice;
+	/** Set while this choice's panel is open. */
+	readonly adding: Adding | null;
+	readonly close: () => void;
+}): ReactElement {
+	const { label } = choice;
+	const [sent, send, setSent] = useOwnerAction<NewProvider, ProviderAnswer>((provider) =>
+		intents.addProvider(provider),
+	);
+	const leave = (): void => {
+		close();
+		// Neither an answer on its way nor what was added is lost with the panel.
+		if (sent?.status !== "pending" && !isSaved(sent?.status ?? null)) setSent(null);
+	};
+	const add = async (provider: NewProvider): Promise<void> => {
+		if (isSaved(await send(provider))) close();
+	};
+	const name = <bdi>{sent?.value.name}</bdi>;
+	return (
+		<div>
+			<button
+				type="button"
+				onClick={(event) => {
+					// WebKit doesn't focus a clicked button, so the focus couldn't come back to it.
+					event.currentTarget.focus();
+					if (isSaved(sent?.status ?? null)) setSent(null);
+					openAddProvider(choice);
+				}}
+			>
+				Add a provider: {label}
+			</button>
+			{adding !== null && (
+				<Panel title={`Add a provider: ${label}`} opener={adding.opener} close={leave}>
+					<AddForm
+						choice={choice}
+						can={can}
+						sent={sent}
+						add={(provider) => void add(provider)}
+						close={leave}
+					/>
+				</Panel>
+			)}
+			<p role="status">
+				{sent?.status === "pending" && adding === null && "Adding the provider"}
+				{sent?.status === "added" && (
+					<>
+						{name} was added.
+						{choice.mode !== "none" && " Go on with its settings in the list above."}
+					</>
+				)}
+				{sent?.status === "done" && (
+					<>{name} was added. Enter its key in the approval window that was opened.</>
+				)}
+			</p>
+			{sent?.status === "key-missing" && (
+				<p role="alert">
+					{name} was added, but the approval window for its key didn't open. It gets nothing until
+					you enter the key with its button above.
+				</p>
+			)}
+			{adding === null && <Failure sent={sent} />}
+		</div>
+	);
+}
+
+function ChangeForm({
+	provider,
+	can,
+	sent,
+	save,
+	close,
+}: Pick<PanelProps, "close"> & {
+	readonly provider: RoutingProvider;
+	readonly can: RoutingAbilities;
+	readonly sent: Sent<unknown, ProviderAnswer> | null;
+	readonly save: (change: ProviderChange) => void;
+}): ReactElement {
+	const radios = useId();
+	const [model, setModel] = useState(provider.model ?? "");
+	const [training, setTraining] = useState(provider.training);
+	const { read, fields, draft } = useServer({ ...FIRST_SERVER, origin: "" }, can.approvalWindow);
+	const pending = sent?.status === "pending";
+	const moves = !provider.hosted && draft.origin !== "";
+	const submit = (event: FormEvent): void => {
+		event.preventDefault();
+		const server = moves ? read() : null;
+		if (moves && server === null) return;
+		const change: ProviderChange = {
+			configurationRevision: provider.revision,
+			...(model === provider.model ? {} : { model }),
+			...(training === provider.training ? {} : { training }),
+			...(server === null ? {} : { server }),
+		};
+		if (Object.keys(change).length === 1) close();
+		else save(change);
+	};
+	return (
+		<form onSubmit={submit}>
+			<ModelField value={model} change={setModel} />
+			<TrainingFields name={radios} value={training} change={setTraining} />
+			{provider.hosted ? (
+				<p>Its address is fixed. To use another one, add another provider.</p>
+			) : (
+				<ServerFields {...fields} kept={provider.endpoint} />
+			)}
+			{moves && (
+				<p>
+					A new address deletes the API key that the hub keeps for this provider, if it has one.
+					Your permissions don't count for the new address either: you allow it again for each
+					account.
+				</p>
+			)}
+			<button type="submit" aria-disabled={pending}>
+				Save
+			</button>
+			<button type="button" onClick={close}>
+				{sent === null ? "Cancel" : "Close"}
+			</button>
+			<p role="status">{pending ? "Saving" : ""}</p>
+			<Failure sent={sent} />
+		</form>
+	);
+}
+
+interface RowProps {
+	readonly provider: RoutingProvider;
+	readonly can: RoutingAbilities;
+	readonly intents: AiRoutingIntents;
+}
+
+function RemovePanel({
+	provider,
+	intents,
+	opener,
+	heir,
+	close,
+	removed,
+}: Omit<RowProps, "can"> &
+	PanelProps & {
+		readonly heir: RefObject<HTMLElement | null>;
+		readonly removed: (name: string, notices: readonly string[]) => void;
+	}): ReactElement {
+	const name = <bdi>{provider.name}</bdi>;
+	const [sent, send] = useOwnerAction<null>(async () => {
+		const { answer, notices } = await intents.removeProvider(provider.id);
+		if (answer === "done") removed(provider.name, notices);
+		return answer;
+	});
+	const status = sent?.status;
+	return (
+		<Panel title={<>Remove {name}</>} opener={opener} heir={heir} close={close}>
+			<p>
+				The hub deletes this provider, its API key and every permission you gave for it. That
+				doesn't take back what was already sent.
+			</p>
+			<button type="button" aria-disabled={status === "pending"} onClick={() => void send(null)}>
+				Remove {name} now
+			</button>
+			<button type="button" onClick={close}>
+				{sent === null ? "Cancel" : "Close"}
+			</button>
+			<p role="status">{status === "pending" ? "Removing the provider" : ""}</p>
+			{status === "refused" && <p role="alert">{FAILURES.refused}</p>}
+			{status === "unavailable" && <p role="alert">{NOT_IN_THIS_VERSION}</p>}
+			{(status === "unanswered" || status === "changed") && (
+				<p role="alert">
+					DraftYak couldn't confirm that {name} was removed. Check whether the list still shows it,
+					then try again.
+				</p>
+			)}
+		</Panel>
+	);
+}
+
+interface Opened {
+	readonly panel: "change" | "remove";
+	readonly opener: HTMLElement;
+}
+
+function ProviderRow({
+	provider,
+	can,
+	intents,
+	heir,
+	removed,
+}: RowProps & Pick<Parameters<typeof RemovePanel>[0], "heir" | "removed">): ReactElement {
+	const [opened, setOpened] = useState<Opened | null>(null);
+	const [asked, ask] = useOwnerAction<null>(() => intents.enterKey(provider.id));
+	const [sent, send, setSent] = useOwnerAction<ProviderChange, ProviderAnswer>((change) =>
+		intents.changeProvider(provider.id, change),
+	);
+	const { mode, model, state, training } = provider;
+	const Slot = providerSlotOf(mode)?.component;
+	const name = <bdi>{provider.name}</bdi>;
+	const changeable = can.change && state !== "removing" && mode !== "other";
+	if (opened?.panel === "change" && !changeable) setOpened(null);
+	const close = (): void => {
+		setOpened(null);
+		if (sent?.status !== "pending") setSent(null);
+	};
+	const save = async (change: ProviderChange): Promise<void> => {
+		if (isSaved(await send(change))) setOpened((now) => (now?.panel === "change" ? null : now));
+	};
+	const open = (panel: Opened["panel"], button: HTMLElement): void => {
+		// WebKit doesn't focus a clicked button, so the focus couldn't come back to it.
+		button.focus();
+		if (sent?.status !== "pending") setSent(null);
+		setOpened(opened?.panel === panel ? null : { panel, opener: button });
+	};
+	return (
+		<li>
+			<p>
+				<Whereabouts provider={provider} />.{" "}
+				{training === "no-train"
+					? "You told DraftYak that it doesn't train on your content."
+					: "It may train on what it gets."}
+			</p>
+			<p>
+				{model === null ? (
+					"It has no model yet, so it can't draft."
+				) : (
+					<>
+						Model: <code>{model}</code>
+					</>
+				)}
+				{state === "disabled" && ". It is turned off, so it gets nothing"}
+				{state === "removing" && ". It is being removed and gets nothing"}
+			</p>
+			{Slot !== undefined && <Slot instanceId={provider.id} />}
+			{mode === "api-key" && can.approvalWindow && state !== "removing" && (
+				<button
+					type="button"
+					aria-disabled={asked?.status === "pending"}
+					onClick={() => void ask(null)}
+				>
+					Enter the key for {name}
+				</button>
+			)}
+			{changeable && (
+				<button
+					type="button"
+					aria-expanded={opened?.panel === "change"}
+					onClick={(event) => open("change", event.currentTarget)}
+				>
+					Change {name}
+				</button>
+			)}
+			{can.remove && (
+				<button
+					type="button"
+					aria-expanded={opened?.panel === "remove"}
+					onClick={(event) => open("remove", event.currentTarget)}
+				>
+					{state === "removing" ? "Finish removing" : "Remove"} {name}
+				</button>
+			)}
+			{asked !== null && <RequestState asked={asked} />}
+			{opened?.panel === "change" ? (
+				<Panel title={<>Change {name}</>} opener={opened.opener} heir={heir} close={close}>
+					<ChangeForm
+						// What the hub holds now replaces what the owner started from.
+						key={provider.revision}
+						provider={provider}
+						can={can}
+						sent={sent}
+						save={(change) => void save(change)}
+						close={close}
+					/>
+				</Panel>
+			) : (
+				<>
+					<p role="status">
+						{sent?.status === "pending" && "Saving"}
+						{isSaved(sent?.status ?? null) &&
+							(sent?.value.server !== undefined && mode === "api-key"
+								? "Saved. The hub needs your API key for the new address."
+								: "Saved.")}
+					</p>
+					<Failure sent={sent} />
+				</>
+			)}
+			{opened?.panel === "remove" && (
+				<RemovePanel
+					provider={provider}
+					intents={intents}
+					opener={opened.opener}
+					heir={heir}
+					close={close}
+					removed={removed}
+				/>
+			)}
+		</li>
+	);
+}
+
+interface Removed {
+	readonly name: string;
+	readonly notices: readonly string[];
+}
+
+export function ProviderList({
+	providers,
+	can,
+	intents,
+}: Pick<AiRoutingScreenProps, "can" | "providers" | "intents">): ReactElement {
+	const id = useId();
+	const [adding, setAdding] = useState<Adding | null>(null);
+	const [removed, setRemoved] = useState<Removed | null>(null);
+	const status = useRef<HTMLParagraphElement>(null);
+	// A mode that comes later brings its choice.
+	const modes = useSyncExternalStore(aiModes.subscribe, aiModes.getSnapshot);
+	const { add, approvalWindow } = can;
+	// A hosted provider can't work without the window that takes its key and the owner's permission.
+	const offered = useMemo(
+		() => (add ? providerChoices(modes).filter(({ hosted }) => approvalWindow || !hosted) : []),
+		[add, approvalWindow, modes],
+	);
+	useEffect(
+		() =>
+			mountAddProviderFlow((choice) => {
+				const { activeElement } = document;
+				setAdding({ choice, opener: activeElement instanceof HTMLElement ? activeElement : null });
+			}, offered),
+		[offered],
+	);
+	return (
+		<section aria-labelledby={id}>
+			<h3 id={id}>AI providers</h3>
+			<p role="status" ref={status} tabIndex={-1}>
+				{removed !== null && (
+					<>
+						<bdi>{removed.name}</bdi> was removed.
+						{removed.notices.length > 0 && (
+							<>
+								{" "}
+								The hub couldn't confirm that everything ended at the provider (
+								<code>{removed.notices.join(", ")}</code>). Check your account there.
+							</>
+						)}
+					</>
+				)}
+			</p>
+			{providers.length === 0 ? (
+				<p>No AI provider is set up.</p>
+			) : (
+				<p>The hub checks where each address leads. A provider's name doesn't count.</p>
+			)}
+			<ul>
+				{providers.map((provider) => (
+					<ProviderRow
+						key={provider.id}
+						provider={provider}
+						can={can}
+						intents={intents}
+						heir={status}
+						removed={(name, notices) => setRemoved({ name, notices })}
+					/>
+				))}
+			</ul>
+			{!add && <p>Adding a provider: {NOT_IN_THIS_VERSION}</p>}
+			{offered.map((choice) => (
+				<AddProvider
+					key={`${choice.mode} ${choice.plugin}`}
+					choice={choice}
+					adding={adding !== null && isSameChoice(adding.choice, choice) ? adding : null}
+					// A late answer closes only the panel that it belongs to.
+					close={() => setAdding((now) => (now === adding ? null : now))}
+					can={can}
+					intents={intents}
+				/>
+			))}
+		</section>
+	);
+}
