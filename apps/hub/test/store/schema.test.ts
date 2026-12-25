@@ -20,7 +20,11 @@ import { HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import { openNativeStorage } from "../../src/native-storage.ts";
 import { captureMigrationPlan, migrate } from "../../src/store/migrator.ts";
 import { openEncrypted, releaseFailedOpen, type SqliteDatabase } from "../../src/store/open.ts";
-import { UnknownNamespaceError } from "../../src/store/schema.ts";
+import {
+	LaterVersionError,
+	StoredSchemaError,
+	UnknownNamespaceError,
+} from "../../src/store/schema.ts";
 import { HubStore } from "../../src/store/store.ts";
 import {
 	configureModule,
@@ -352,16 +356,23 @@ describe("migration ledger", () => {
 		writeFileSync(path.join(app, "0002_labels.sql"), LABELS);
 		writeFileSync(path.join(app, "0003_later.sql"), "CREATE TABLE later(x);");
 		edit(sql);
-		expect(() => open({ app })).toThrow(REFUSED);
+		const error = refusal(() => open({ app }));
+		expect(error.message).toBe(REFUSED);
+		expect(error).toBeInstanceOf(StoredSchemaError);
+		expect(error).not.toBeInstanceOf(LaterVersionError);
 	});
 
-	it("refuses applied files the trusted folder no longer holds", async () => {
+	it("refuses applied files the trusted folder no longer holds as a later version's", async () => {
 		const app = folder("app", { "0001_items.sql": ITEMS, "0002_labels.sql": LABELS });
 		await created({ app });
 		unlinkSync(path.join(app, "0002_labels.sql"));
 		const error = refusal(() => open({ app }));
-		expect(error.message).toBe(REFUSED);
+		expect(error).toBeInstanceOf(LaterVersionError);
 		expect(error).not.toBeInstanceOf(UnknownNamespaceError);
+		expect(String(error)).toBe(`Error: ${REFUSED}`);
+		// Not once a file that is still here was applied under another name.
+		edit("UPDATE _migrations_app SET name = '0001_foreign' WHERE name = '0001_items';");
+		expect(refusal(() => open({ app }))).not.toBeInstanceOf(LaterVersionError);
 	});
 
 	it("refuses a captured plan whose applied file now says something else", async () => {

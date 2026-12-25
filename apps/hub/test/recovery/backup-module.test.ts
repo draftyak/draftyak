@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { CredentialVault } from "../../src/credentials/vault.ts";
@@ -13,6 +13,7 @@ import { admitDataFolder } from "../../src/kernel/data-directory.ts";
 import type { MasterKey } from "../../src/kernel/master-key.ts";
 import {
 	CONTENT_NAMESPACES,
+	HUB_NAMESPACES,
 	migrateHubSchemas,
 	migrateHubStore,
 	openHubStore,
@@ -423,6 +424,62 @@ describe("a restore", () => {
 		expect(digest(withModule.artifactFile)).toBe(before);
 		const session = await restored(withModule, composition, destination);
 		expect(session.store.read(notes)).toEqual(["kept"]);
+	});
+
+	/** A refusal that leaves nothing of the backup, so another restore can follow right away. */
+	async function refusedClean(
+		archive: AuthorityResetFixture,
+		compositionEntry: HubCompositionEntry,
+		code: string,
+	): Promise<void> {
+		const destination = emptyFolder();
+		expect(await refusalOf(prepare(archive, destination, compositionEntry))).toMatchObject({
+			code,
+		});
+		expect(listing(destination)).toEqual(["run"]);
+		admitDataFolder(destination, { nativeBinding }).release();
+		for (const folder of [destination, emptyFolder()])
+			await closeNativeBackupPreparation(await prepare(plain, folder));
+	}
+
+	it.each(["notes", "ownersettings"] as const)(
+		"refuses a later version's %s as data it doesn't know, and can go on",
+		async (namespace) => {
+			const { entry: own } = noteModule(f).composition;
+			const migrations = f.scratch();
+			cpSync(namespace === "notes" ? own.migrations : HUB_NAMESPACES[namespace], migrations, {
+				recursive: true,
+			});
+			writeFileSync(
+				path.join(migrations, "0009_later.sql"),
+				"CREATE TABLE later(id INTEGER PRIMARY KEY) STRICT;",
+			);
+			// One of the hub's own namespaces takes the place of the module's here.
+			const later = await AuthorityResetFixture.create(
+				nativeBinding,
+				archives,
+				false,
+				false,
+				false,
+				{
+					module: { entry: { namespace, migrations }, seed: () => {} },
+				},
+			);
+			await refusedClean(later, own, "BACKUP_RESTORE_UNKNOWN_DATA");
+		},
+	);
+
+	it.each([
+		["other SQL under the same name", "0001_notes.sql", "CREATE TABLE notes(id INTEGER) STRICT;"],
+		["another file name", "0001_other.sql", undefined],
+	])("refuses a module with %s, and can go on", async (_, name, sql) => {
+		const { entry: own } = noteModule(f).composition;
+		const migrations = f.scratch();
+		writeFileSync(
+			path.join(migrations, name),
+			sql ?? readFileSync(path.join(own.migrations, "0001_notes.sql"), "utf8"),
+		);
+		await refusedClean(withModule, { ...own, migrations }, "BACKUP_RESTORE_UNAVAILABLE");
 	});
 
 	it("accepts a backup made without the module", async () => {

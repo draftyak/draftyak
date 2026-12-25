@@ -88,12 +88,16 @@ interface Observed {
 	readonly ledgers: ReadonlyMap<string, Ledger>;
 }
 
-/** The file holds a namespace that is neither delivered nor registered here. */
-export class UnknownNamespaceError extends Error {
+/** What a file holds is refused. HubStore's constructor throws this only once the file is closed. */
+export class StoredSchemaError extends Error {
 	constructor() {
 		super(SCHEMA_REFUSED);
 	}
 }
+/** The file holds a namespace that is neither delivered nor registered here. */
+export class UnknownNamespaceError extends StoredSchemaError {}
+/** The file applied every migration that a namespace has here, and later ones. */
+export class LaterVersionError extends StoredSchemaError {}
 function refuse(): never {
 	throw new Error(SCHEMA_REFUSED);
 }
@@ -237,7 +241,7 @@ export class StoreSchema {
 			if (!same(integrity, ["ok"])) refuse();
 			return schema;
 		} catch (error) {
-			throw error instanceof UnknownNamespaceError ? error : new Error(SCHEMA_REFUSED);
+			throw error instanceof StoredSchemaError ? error : new StoredSchemaError();
 		}
 	}
 
@@ -311,10 +315,10 @@ export class StoreSchema {
 			const plan = plans.get(namespace);
 			if (
 				plan === undefined ||
-				applied.length > plan.length ||
-				applied.some((name, index) => name !== plan[index]?.name)
+				applied.slice(0, plan.length).some((name, index) => name !== plan[index]?.name)
 			)
 				refuse();
+			if (applied.length > plan.length) throw new LaterVersionError();
 			for (const file of plan.slice(0, applied.length)) steps.push(file.sql);
 		}
 		return steps.length === 0 ? [] : replay(this.#binding, steps);

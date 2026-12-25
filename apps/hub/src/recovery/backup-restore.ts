@@ -38,7 +38,7 @@ import {
 import { resetSendTicketStorageForRestore, SendTicketStorage } from "../outbox/ticket-storage.ts";
 import { flushDirectory } from "../store/durable-file.ts";
 import { captureMigrationPlan, migrationTables } from "../store/migrator.ts";
-import { UnknownNamespaceError } from "../store/schema.ts";
+import { LaterVersionError, StoredSchemaError, UnknownNamespaceError } from "../store/schema.ts";
 import { HubStore, type SqlReader, type SqlTransaction } from "../store/store.ts";
 import {
 	BACKUP_ARTIFACT_HEADER_SIZE,
@@ -1145,8 +1145,8 @@ async function prepareCaptured(input: CapturedPreparation): Promise<NativeBackup
 				migrations: { ...HUB_NAMESPACES, ...entryMigrations(input.entry) },
 			});
 		} catch (error) {
-			// This refusal alone leaves the constructor only after its connection is proved closed.
-			if (error instanceof UnknownNamespaceError) owner.storeUncertain = false;
+			// These refusals alone leave the constructor only after its connection is proved closed.
+			if (error instanceof StoredSchemaError) owner.storeUncertain = false;
 			throw error;
 		}
 		owner.storeUncertain = false;
@@ -1182,9 +1182,8 @@ async function prepareCaptured(input: CapturedPreparation): Promise<NativeBackup
 		retained = true;
 		return token;
 	} catch (error) {
-		throw new NativeBackupRestoreError(
-			error instanceof UnknownNamespaceError ? "BACKUP_RESTORE_UNKNOWN_DATA" : undefined,
-		);
+		const unknown = error instanceof UnknownNamespaceError || error instanceof LaterVersionError;
+		throw new NativeBackupRestoreError(unknown ? "BACKUP_RESTORE_UNKNOWN_DATA" : undefined);
 	} finally {
 		encoded?.fill(0);
 		input.code.fill(0);
