@@ -16,15 +16,13 @@ const OPERATION: &str = "01JAZ3W3B6Q8M2V0G5T9K4X7RJ";
 const SIGNING_KEY: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q";
 const EVERY_RIGHT: [&str; 5] = ["read", "draft", "organize", "approve", "admin"];
 /// Kinds that have a record in the contract and no layout here.
-const WITHOUT_LAYOUT: [&str; 10] = [
+const WITHOUT_LAYOUT: [&str; 8] = [
     "policy.routing-loosen",
     "policy.auto-draft-enable",
     "tool.secret-set",
-    "access.bind-address-add",
-    "access.advertised-addresses-set",
     "security.pin-change",
-    "security.key-rotate",
     "data.export",
+    "security.key-rotate",
     "ai.credential-connect",
     "ai.credential-disconnect",
 ];
@@ -47,6 +45,13 @@ pub(crate) fn subject(kind: Kind) -> Value {
         Kind::AccountDisconnect | Kind::AccountModeFull => json!({
             "channel": "email", "account": ACCOUNT, "alias": "gmail-1",
             "address": "owner@example.test", "createdAt": 1_792_342_800_000_u64,
+        }),
+        Kind::BindAddressAdd => json!({
+            "current": ["192.168.1.20:7443", "[fd00::20]:7443"], "address": "192.168.1.20:7444",
+        }),
+        Kind::AdvertisedAddressesSet => json!({
+            "current": ["192.168.1.20:7443"],
+            "addresses": ["hub.example.test:7443", "[fd00::20]:7443", "192.168.1.20:7443"],
         }),
         Kind::DeviceCapabilities => json!({
             "device": CANDIDATE, "name": "Test device", "transportSpkiSha256": hash("b"),
@@ -80,14 +85,18 @@ pub(crate) fn subject(kind: Kind) -> Value {
 
 /// The value in the record above, for the kinds that need one from the owner.
 fn wanted(kind: Kind) -> Option<Wanted> {
-    let value = |member: &str| subject(kind)[member].clone();
-    match kind {
+    let subject = subject(kind);
+    let text = |value: &Value| value.as_str().unwrap().to_owned();
+    let list = |member: &str| subject[member].as_array().unwrap().iter();
+    Some(match kind {
+        Kind::BindAddressAdd => Wanted::Address(text(&subject["address"])),
+        Kind::AdvertisedAddressesSet => Wanted::Addresses(list("addresses").map(text).collect()),
         Kind::DeviceCapabilities => {
-            let rights = serde_json::from_value(value("capabilities"));
-            Some(Wanted::Rights(rights.unwrap()))
+            let rights = serde_json::from_value(subject["capabilities"].clone());
+            Wanted::Rights(rights.unwrap())
         }
-        _ => None,
-    }
+        _ => return None,
+    })
 }
 
 /// Everything about the record above that a caller may name.
@@ -97,7 +106,7 @@ pub(crate) fn named(kind: Kind) -> Asked {
     let ids = match kind {
         Kind::PairConfirm => vec![id(&subject["candidate"])],
         Kind::DeviceCapabilities => vec![id(&subject["device"])],
-        Kind::DataBackup => Vec::new(),
+        Kind::BindAddressAdd | Kind::AdvertisedAddressesSet | Kind::DataBackup => Vec::new(),
         Kind::PluginInstall | Kind::PluginUpgrade => {
             vec![id(&subject["registryId"]), id(&subject["to"]["versionId"])]
         }
@@ -262,13 +271,28 @@ fn a_value_comes_only_from_native_code_and_the_record_repeats_it() {
         }
     }
 
+    for (kind, member, value) in [
+        (Kind::BindAddressAdd, "address", json!("192.168.1.21:7444")),
+        (
+            Kind::AdvertisedAddressesSet,
+            "addresses",
+            json!(["192.168.1.20:7443", "hub.example.test:7443"]),
+        ),
+        (
+            Kind::DeviceCapabilities,
+            "capabilities",
+            json!(["read", "organize"]),
+        ),
+    ] {
+        let mut other = subject(kind);
+        other[member] = value;
+        assert_eq!(
+            read(&asked(kind), &review(kind, &other)).unwrap_err(),
+            Refusal::Mismatch,
+            "{kind:?}"
+        );
+    }
     let kind = Kind::DeviceCapabilities;
-    let mut other = subject(kind);
-    other["capabilities"] = json!(["read", "organize"]);
-    assert_eq!(
-        read(&asked(kind), &review(kind, &other)).unwrap_err(),
-        Refusal::Mismatch
-    );
     for rights in [
         vec![],
         vec![DeviceCapability::Draft, DeviceCapability::Read],
@@ -511,6 +535,92 @@ fn disconnecting_an_account_says_all_that_it_ends() {
     );
 }
 
+/// Every fact with this label, in order.
+fn listed(facts: &Value, label: &str) -> Vec<Value> {
+    let facts = facts.as_array().unwrap().iter();
+    facts
+        .filter(|fact| fact["label"] == label)
+        .map(|fact| fact["value"][0].clone())
+        .collect()
+}
+
+#[test]
+fn a_new_address_says_who_can_reach_it() {
+    let kind = Kind::BindAddressAdd;
+    let (here, network, anywhere) = (
+        "Only programs on the hub's own computer can use this address.",
+        "Every device in that network can try to connect here.",
+        "devices anywhere may be able to try to connect here.",
+    );
+    for (address, tone, reach) in [
+        ("127.0.0.1:7444", "info", here),
+        ("[::1]:7444", "info", here),
+        ("10.0.0.2:7444", "info", network),
+        ("172.16.0.2:7444", "info", network),
+        ("192.168.1.20:7444", "info", network),
+        ("[fd00::20]:7444", "info", network),
+        ("100.64.0.2:7444", "warning", anywhere),
+        ("203.0.113.5:7444", "warning", anywhere),
+        ("[2001:db8::5]:7444", "warning", anywhere),
+    ] {
+        let blocks = laid_out(kind, &json!({"current": [], "address": address})).unwrap();
+        let notice = serde_json::to_value(blocks.last()).unwrap();
+        assert_eq!(notice["tone"], tone, "{address}");
+        assert!(
+            notice["text"].as_str().unwrap().contains(reach),
+            "{address}"
+        );
+        let facts = facts(&blocks);
+        assert_eq!(listed(&facts, "New address"), [address]);
+        assert_eq!(listed(&facts, "Added so far"), ["None"]);
+    }
+    let blocks = layout(kind, &subject(kind));
+    let open = listed(&facts(&blocks), "Added so far");
+    assert_eq!(open, ["192.168.1.20:7443", "[fd00::20]:7443"]);
+    assert!(shown(&blocks).contains("from now on, until you remove it"));
+}
+
+#[test]
+fn new_codes_name_their_addresses_in_order_or_say_what_none_means() {
+    let kind = Kind::AdvertisedAddressesSet;
+    let blocks = layout(kind, &subject(kind));
+    let all = facts(&blocks);
+    for (label, address) in [
+        ("First", "hub.example.test:7443"),
+        ("Second", "[fd00::20]:7443"),
+        ("Third", "192.168.1.20:7443"),
+        ("So far", "192.168.1.20:7443"),
+    ] {
+        assert_eq!(listed(&all, label), [address]);
+        assert_eq!(fact(&all, label)["note"], Value::Null, "{address}");
+    }
+    assert!(shown(&blocks).contains("A device tries them in this order."));
+
+    let addresses = json!([
+        "localhost:7443",
+        "[::1]:7443",
+        "xn--80ak6aa92e.example:7443"
+    ]);
+    let record = json!({"current": [], "addresses": addresses});
+    let blocks = laid_out(kind, &record).unwrap();
+    let all = facts(&blocks);
+    for label in ["First", "Second"] {
+        let note = &fact(&all, label)["note"];
+        assert_eq!(note, "Only on the hub's own computer", "{label}");
+    }
+    let note = fact(&all, "Third")["note"].as_str().unwrap();
+    assert!(note.contains("International name"), "{note}");
+    assert_ne!(listed(&all, "Its name as it displays"), [""; 0]);
+    assert_eq!(listed(&all, "So far"), ["None"]);
+
+    let record = json!({"current": ["192.168.1.20:7443"], "addresses": []});
+    let blocks = laid_out(kind, &record).unwrap();
+    assert_eq!(listed(&facts(&blocks), "From now on"), ["None"]);
+    let notice = serde_json::to_value(blocks.last()).unwrap();
+    assert_eq!(notice["tone"], "warning");
+    assert!(shown(&blocks).contains("no other device can use the code"));
+}
+
 #[test]
 fn every_member_of_a_record_is_on_the_screen() {
     fn leaves(value: &Value, found: &mut Vec<String>) {
@@ -588,6 +698,7 @@ fn a_record_with_more_than_its_layout_knows_is_refused() {
 fn every_record_of_the_shared_vectors_has_a_full_layout() {
     let vectors = [
         include_str!("../../../../../../spec/vectors/device-api/admin.json"),
+        include_str!("../../../../../../spec/vectors/device-api/addresses.json"),
         include_str!("../../../../../../spec/vectors/device-api/cases.json"),
     ]
     .map(|text| serde_json::from_str::<Value>(text).unwrap());
@@ -596,6 +707,8 @@ fn every_record_of_the_shared_vectors_has_a_full_layout() {
             Kind::PairConfirm => "PairConfirmSubject",
             Kind::AccountConnect => "AdminAccountConnectSubject",
             Kind::AccountDisconnect | Kind::AccountModeFull => "AdminAccountSubject",
+            Kind::BindAddressAdd => "AdminBindAddressSubject",
+            Kind::AdvertisedAddressesSet => "AdminAdvertisedAddressesSubject",
             Kind::DeviceCapabilities => "AdminDeviceCapabilitiesSubject",
             Kind::DataBackup => "AdminDataBackupSubject",
             Kind::PluginInstall => "AdminPluginInstallSubject",

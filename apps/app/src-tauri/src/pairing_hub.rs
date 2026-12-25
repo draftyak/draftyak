@@ -5,7 +5,6 @@
 
 use std::{
     future::Future,
-    net::IpAddr,
     pin::Pin,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
@@ -26,7 +25,7 @@ use crate::{
     },
     approval::{
         admin_confirm::{Answer, Approver, Failure, explain, passing, pin_fits},
-        operation::Asked,
+        operation::{Asked, network::local_only},
         panel::{Block, Button, Fact, Form, Next, Panel, Press, Style, Tone, Work},
         render::text::Text,
     },
@@ -304,16 +303,6 @@ impl Waiting {
             }
             news(&self.news).asking = !open.is_empty();
         }
-    }
-}
-
-/// Whether only programs on this computer can reach `address`.
-fn local_only(address: &str) -> bool {
-    let host = address.rsplit_once(':').map_or(address, |(host, _)| host);
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    match host.parse::<IpAddr>() {
-        Ok(ip) => ip.is_loopback(),
-        Err(_) => host == "localhost" || host.ends_with(".localhost"),
     }
 }
 

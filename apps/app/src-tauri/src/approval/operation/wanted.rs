@@ -8,6 +8,10 @@ use super::Kind;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Wanted {
+    /// One more address where devices reach the hub, with its port.
+    Address(String),
+    /// Every address that new pairing codes name, in the order that devices try them.
+    Addresses(Vec<String>),
     /// Every right that a device has afterwards.
     Rights(Vec<DeviceCapability>),
 }
@@ -16,12 +20,16 @@ impl Wanted {
     /// Its member in the request, and in the record as well.
     pub(super) fn member(&self) -> &'static str {
         match self {
+            Self::Address(_) => "address",
+            Self::Addresses(_) => "addresses",
             Self::Rights(_) => "capabilities",
         }
     }
 
     pub(super) fn value(&self) -> Value {
         match self {
+            Self::Address(address) => json!(address),
+            Self::Addresses(addresses) => json!(addresses),
             Self::Rights(rights) => json!(rights),
         }
     }
@@ -29,9 +37,11 @@ impl Wanted {
     /// Stands in for the value of `kind` until the owner entered one, so that the rest of a request
     /// can be checked. `None` for a kind that takes no value.
     pub(super) fn sample(kind: Kind) -> Option<Self> {
-        match kind {
-            Kind::DeviceCapabilities => Some(Self::Rights(vec![DeviceCapability::Read])),
-            _ => None,
-        }
+        Some(match kind {
+            Kind::BindAddressAdd => Self::Address("127.0.0.1:1024".into()),
+            Kind::AdvertisedAddressesSet => Self::Addresses(Vec::new()),
+            Kind::DeviceCapabilities => Self::Rights(vec![DeviceCapability::Read]),
+            _ => return None,
+        })
     }
 }

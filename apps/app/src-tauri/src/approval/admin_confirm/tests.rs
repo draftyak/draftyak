@@ -195,8 +195,10 @@ impl FakeHub {
                         .ok_or("NOT_FOUND")?,
                     _ => {
                         let mut subject = subject(Kind::find(kind).unwrap());
-                        if let Some(rights) = body.get("capabilities") {
-                            subject["capabilities"] = rights.clone();
+                        for member in ["address", "addresses", "capabilities"] {
+                            if let Some(value) = body.get(member) {
+                                subject[member] = value.clone();
+                            }
                         }
                         subject
                     }
@@ -473,7 +475,7 @@ async fn a_plugin_is_never_signed_while_its_hosts_can_not_be_shown() {
 
 #[tokio::test]
 async fn a_record_that_changes_after_it_was_read_is_never_confirmed() {
-    let changes: [(Kind, &'static str, Value); 7] = [
+    let changes: [(Kind, &'static str, Value); 9] = [
         (Kind::PairConfirm, "name", json!("Other device")),
         (Kind::PairConfirm, "sas", json!("004918")),
         (Kind::PairConfirm, "candidate", json!(OWNER)),
@@ -484,6 +486,8 @@ async fn a_record_that_changes_after_it_was_read_is_never_confirmed() {
         ),
         (Kind::AccountConnect, "address", json!("other@example.test")),
         (Kind::AccountModeFull, "alias", json!("gmail-2")),
+        (Kind::BindAddressAdd, "current", json!(["10.0.0.2:7443"])),
+        (Kind::AdvertisedAddressesSet, "current", json!([])),
         (Kind::DeviceCapabilities, "name", json!("Other device")),
     ];
     for (kind, member, value) in changes {
