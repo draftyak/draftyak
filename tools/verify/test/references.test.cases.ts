@@ -7074,6 +7074,17 @@ function reviewReasons(once: (text: string, ...snippets: string[]) => boolean): 
 			).length === 2,
 	};
 	// biome-ignore-end lint/suspicious/noTemplateCurlyInString: source text with templates.
+	// The process a listener call gives back goes to nothing: the promise's executor drops it, and so
+	// does each statement that calls the test's stop.
+	const listeners: Readonly<Record<string, (text: string) => boolean>> = {
+		"spikes/s12-sms/src/hub-standin.ts": (text: string) =>
+			once(text, 'await new Promise<void>((resolve) => process.once("SIGINT", resolve));'),
+		"spikes/sched-clock/test/timers.test.ts": (text: string) =>
+			once(text, 'return { count: () => count, stop: () => process.off("warning", listener) };') &&
+			text.split("\n\t\t\t\twarnings.stop();\n").length === 2 &&
+			text.split("\n\t\t\twarnings.stop();\n").length === 2 &&
+			text.split(".stop").length === 3,
+	};
 	const later = [
 		joinedReasons(once),
 		stubReasons(once, own),
@@ -7092,6 +7103,7 @@ function reviewReasons(once: (text: string, ...snippets: string[]) => boolean): 
 		gitWords,
 		signatures,
 		runnerCalls,
+		listeners,
 	];
 	return { groups: [...groups, ...later], joined: joined(shown, ...later) };
 }
@@ -12001,8 +12013,8 @@ const MODULE_RULES: readonly (readonly [
 		],
 		[
 			"node's path through the global object's process",
-			"const pastGlobals = (start: number): number => {\n\t\tlet k = start;\n\t\twhile (GLOBAL_OBJECTS",
-			"const pastGlobals = (start: number): number => {\n\t\tlet k = start;\n\t\twhile (false && GLOBAL_OBJECTS",
+			"let k = pastGlobals(tokens, start);",
+			"let k = start;",
 			"execFileSync(globalThis.process.execPath, [SCRIPT]);",
 			"named",
 		],
@@ -12225,7 +12237,7 @@ const MODULE_RULES: readonly (readonly [
 		],
 		[
 			"node's path through String()",
-			'if (isName(tokens[from], "String") && isPunct(tokens[from + 1], "(")) {',
+			'if (string && isPunct(tokens[from + 1], "(")) {',
 			"if (false) {",
 			"execFileSync(String(process.execPath), [SCRIPT]);",
 			"named",
@@ -12261,7 +12273,7 @@ const MODULE_RULES: readonly (readonly [
 		],
 		[
 			"Node's own path as argv's at(0)",
-			'path.push(index !== "" && Number(index.join("")) === 0 ? "0" : "at");',
+			'path.push(index !== null && Number(index) === 0 ? "0" : "at");',
 			'path.push("at");',
 			"execFileSync(process.argv.at(0), [SCRIPT]);",
 			"named",
@@ -12551,7 +12563,7 @@ const MODULE_RULES: readonly (readonly [
 		],
 		[
 			"a pattern's or an import's name for process.env",
-			'if (local?.type === "name") aliases.set(local.value, use.member);',
+			'if (local?.type === "name") bind(local.value, use.member, whole);',
 			"",
 			'import { env } from "node:process";\nenv.NODE_OPTIONS = "--require ./gen/x.cjs";',
 		],
@@ -13474,8 +13486,8 @@ const MODULE_RULES: readonly (readonly [
 		],
 		[
 			"a built-in module bound past a type annotation",
-			"const at = declared === null ? start - 2 : declared.at;",
-			"const at = start - 2;",
+			"const at = declared === null ? first - 2 : declared.at;",
+			"const at = first - 2;",
 			'const i: any = await import("node:inspector");\nnew i.Session().connect();',
 		],
 		[
@@ -13498,7 +13510,7 @@ const MODULE_RULES: readonly (readonly [
 		],
 		[
 			"a loading module exported or stored under its own name",
-			"loadingModule(module) &&\n\t\t\t(exported || (shorthand && !rebinds(tokens, k) && !imported(tokens, k)))",
+			"loadingModule(module) && (exported || (shorthand && !own))",
 			"false",
 			'import * as vite from "vite";\nexport { vite };',
 		],
@@ -13618,7 +13630,7 @@ const MODULE_RULES: readonly (readonly [
 		],
 		[
 			"a built-in's prototype in a place the reader doesn't name",
-			"if (!whole || !PROTOTYPE_READS.has(callee)) report(call, at);",
+			"if (!whole || !PROTOTYPE_READS.has(helperCall(tokens, open))) report(call, at);",
 			"",
 			'Object.defineProperty(Array.prototype, "x", { value: 1 });',
 		],
@@ -15529,8 +15541,8 @@ const MODULE_RULES: readonly (readonly [
 		"a runner config's member set through brackets is read as its key",
 		{
 			file: "tools/verify/lib/imports.ts",
-			from: 'if (isPunct(token, "[") && memberBracket(tokens, k)) {',
-			to: "if (false) {",
+			from: 'if (isPunct(token, "[") && memberBracket(tokens, k)) {\n\t\t\tconst close = ',
+			to: "if (false) {\n\t\t\tconst close = ",
 		},
 		{
 			files: {
