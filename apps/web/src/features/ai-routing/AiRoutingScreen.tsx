@@ -224,7 +224,9 @@ function Permission({
 			heir={heir}
 			close={close}
 		>
-			{news && <p>{name} has changed since you opened this. Check what it says now.</p>}
+			{news && (
+				<p>{name} or this account has changed since you opened this. Check what it says now.</p>
+			)}
 			<dl>
 				<dt>What is sent</dt>
 				<dd>{SENT[account.channel]}</dd>
@@ -292,7 +294,7 @@ function ProviderRoute({
 		can.approvalWindow &&
 		provider.mode !== "other" &&
 		ALLOWABLE.includes(provider.destination);
-	const facts = JSON.stringify(provider);
+	const facts = JSON.stringify([provider, account]);
 	// An open panel, a request or a withdrawal must not outlive the state it was about.
 	if (opener !== null && !allowable) setOpener(null);
 	if (asked !== null && (asked.value !== facts || !allowable)) setAsked(null);
