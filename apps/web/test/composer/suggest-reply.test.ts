@@ -572,6 +572,23 @@ describe("a second device", () => {
 		expect(calls(h, "run")).toHaveLength(1);
 	});
 
+	it("shows a run once when its suggestion is here before the answer that names it", async () => {
+		const parts = () =>
+			within(panel())
+				.getAllByRole("region")
+				.map((part) => within(part).getByRole("heading").textContent);
+		const h = await shown();
+		press(askButton());
+		event(h);
+		await answered(h, { current: suggested(3, OTHER_RUN) });
+		await reply(h, "run", succeeded({ id: OTHER_RUN }));
+		await reply(h, "ask", answer("busy", { run: run({ id: OTHER_RUN }) }));
+		expect(parts()).toEqual(["About the suggestion in revision 3"]);
+		await looked(h, succeeded({ id: OTHER_RUN }));
+		expect(parts()).toEqual(["About the suggestion in revision 3"]);
+		expect(news()).toBe(IN_EDITOR);
+	});
+
 	it("never shows the details of an older suggestion as those of a newer one", async () => {
 		const h = await shown({ current: suggested(3) });
 		const older = h.waiting("run");

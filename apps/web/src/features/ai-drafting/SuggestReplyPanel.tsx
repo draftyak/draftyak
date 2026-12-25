@@ -240,7 +240,9 @@ export function SuggestReplyPanel({
 					</p>
 				)}
 			</div>
-			{tried !== null && <RunFacts key={tried.id} run={tried} title="About the last attempt" />}
+			{tried !== null && tried.id !== about?.id && (
+				<RunFacts key={tried.id} run={tried} title="About the last attempt" />
+			)}
 			{about !== null && (
 				<RunFacts
 					key={about.id}
