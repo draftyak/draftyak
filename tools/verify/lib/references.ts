@@ -6708,6 +6708,13 @@ export const LATER_USES: readonly (Reviewed & { readonly on: string })[] = [
 		call: "capture",
 		tokens: "capture ( command , { cwd : folder , env : { . . . clean , . . . options ?. env } } )",
 	},
+	// The same case of verify:m5, on a workspace with two packages it has just made.
+	{
+		on: "m5",
+		file: "tools/verify/test/m5.test.ts",
+		call: "capture",
+		tokens: "capture ( command , { cwd , env : { . . . clean , . . . options ?. env } } )",
+	},
 	// The factory loads the real m1 profile and replaces one function, benchLockWait, by a step that
 	// passes; it names no other file.
 	{
