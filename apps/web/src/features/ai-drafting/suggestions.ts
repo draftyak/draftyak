@@ -27,8 +27,11 @@ export interface SuggestionsClient {
 /** How the owner's newest request for a suggestion went. */
 export type SuggestionAttempt =
 	| { readonly status: "asking" }
-	/** Nothing runs that this page can follow. The reason is a code of the hub's or of the client's. */
-	| { readonly status: "declined"; readonly reason: string }
+	/**
+	 * Nothing runs that this page can follow. The reason is a code of the hub's or of the client's,
+	 * and the revision is the one that the owner asked on.
+	 */
+	| { readonly status: "declined"; readonly reason: string; readonly rev: number }
 	| {
 			readonly status: "running";
 			readonly run: ApiDraftRun;
@@ -38,7 +41,9 @@ export type SuggestionAttempt =
 			/** The last look at the run got no answer. The next one follows. */
 			readonly unseen: boolean;
 	  }
-	| { readonly status: "ended"; readonly run: ApiDraftRun };
+	| { readonly status: "ended"; readonly run: ApiDraftRun }
+	/** It wasn't clear how the request went, but since then this revision came with a suggestion. */
+	| { readonly status: "arrived"; readonly rev: number };
 
 export interface SuggestionState {
 	/** What the owner wants the reply to say. */
@@ -82,6 +87,8 @@ const REREAD: ReadonlySet<string> = new Set([
 	"LOST",
 	"RUN_GONE",
 ]);
+/** After these a suggestion can still come. */
+const UNCLEAR: ReadonlySet<string> = new Set(["LOST", "RUN_GONE"]);
 
 function tooLong(instruction: string): boolean {
 	const normalized = instruction.replace(/\r\n?/g, "\n").normalize("NFC");
@@ -143,8 +150,8 @@ export function createSuggestions(client: SuggestionsClient, drafts: DraftContro
 		if (closing === undefined && shown(draftId) !== undefined) drafts.retry();
 	}
 
-	function decline(draftId: string, reason: string): void {
-		put(draftId, { attempt: { status: "declined", reason } });
+	function decline(draftId: string, rev: number, reason: string): void {
+		put(draftId, { attempt: { status: "declined", reason, rev } });
 		if (REREAD.has(reason)) reread(draftId);
 	}
 
@@ -184,7 +191,12 @@ export function createSuggestions(client: SuggestionsClient, drafts: DraftContro
 	}
 
 	/** The hub tells by itself only that a draft changed, so a run that fails has to be looked at. */
-	async function watch(draftId: string, run: ApiDraftRun, own: boolean): Promise<void> {
+	async function watch(
+		draftId: string,
+		askedOn: number,
+		run: ApiDraftRun,
+		own: boolean,
+	): Promise<void> {
 		put(draftId, { attempt: { status: "running", run, own, stop: "idle", unseen: false } });
 		settle(draftId, run);
 		let wait = FIRST_LOOK_MS;
@@ -198,7 +210,7 @@ export function createSuggestions(client: SuggestionsClient, drafts: DraftContro
 			} catch (error) {
 				const attempt = waiting(draftId, run.id);
 				if (attempt === undefined) return;
-				if (changedNothing(error)) decline(draftId, "RUN_GONE");
+				if (changedNothing(error)) decline(draftId, askedOn, "RUN_GONE");
 				else put(draftId, { attempt: { ...attempt, unseen: true } });
 			}
 		}
@@ -220,8 +232,8 @@ export function createSuggestions(client: SuggestionsClient, drafts: DraftContro
 				reason = error.code;
 		}
 		if (closing !== undefined) return;
-		if (answer?.run) await watch(draftId, answer.run, answer.outcome === "started");
-		else decline(draftId, reason);
+		if (answer?.run) await watch(draftId, expectedRev, answer.run, answer.outcome === "started");
+		else decline(draftId, expectedRev, reason);
 	}
 
 	async function track(work: Promise<void>): Promise<void> {
@@ -286,9 +298,14 @@ export function createSuggestions(client: SuggestionsClient, drafts: DraftContro
 		if (seen !== undefined && seen !== draftId) leave(seen);
 		seen = draftId;
 		if (snapshot.status !== "ready" || draftId === undefined) return;
-		const runId = suggestedRevision(snapshot)?.author.id;
+		const suggested = suggestedRevision(snapshot);
+		if (suggested === undefined) return;
 		const { attempt, written } = get(draftId);
-		if (runId === undefined || runId === written?.id) return;
+		const { rev } = suggested;
+		if (attempt?.status === "declined" && UNCLEAR.has(attempt.reason) && rev > attempt.rev)
+			put(draftId, { attempt: { status: "arrived", rev } });
+		const runId = suggested.author.id;
+		if (runId === written?.id) return;
 		if (attempt?.status === "ended" && attempt.run.id === runId)
 			put(draftId, { written: attempt.run });
 		else if (waiting(draftId, runId) !== undefined) looks.get(runId)?.();

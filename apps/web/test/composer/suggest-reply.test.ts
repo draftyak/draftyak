@@ -347,6 +347,10 @@ describe("how a run can end", () => {
 		await pass(60_000);
 		expect(h.openCalls()).toEqual([]);
 		expect(off(askButton())).toBe(false);
+		event(h);
+		await answered(h, { current: suggested() });
+		expect(problem()).toBeUndefined();
+		expect(news()).toBe(IN_EDITOR);
 	});
 });
 
@@ -453,6 +457,43 @@ describe("when nothing is started", () => {
 		expect(off(askButton())).toBe(false);
 	});
 
+	it("clears up a lost request once a newer suggestion is on the screen", async () => {
+		const h = await shown({ current: suggested(2, OTHER_RUN) });
+		press(askButton());
+		await fail(h, "ask", new ApiClientError("CLIENT_UNAVAILABLE"));
+		await answered(h, { current: suggested(2, OTHER_RUN) });
+		expect(problem()).toContain("it isn't clear whether it started a suggestion");
+		expect(news()).toBe("");
+		event(h);
+		await answered(h, { current: suggested() });
+		expect(body().value).toBe("Suggested text 3");
+		expect(problem()).toBeUndefined();
+		expect(news()).toBe(IN_EDITOR);
+	});
+
+	it("clears it up too when the suggestion came before the request was lost", async () => {
+		const h = await shown();
+		press(askButton());
+		event(h);
+		await answered(h, { current: suggested() });
+		await reply(h, "run", succeeded());
+		await fail(h, "ask", new ApiClientError("CLIENT_UNAVAILABLE"));
+		expect(problem()).toBeUndefined();
+		expect(news()).toBe(IN_EDITOR);
+		expect(facts("About the suggestion in revision 3").Model).toBe("dytest-model");
+	});
+
+	it("keeps a clear refusal when another device's suggestion comes", async () => {
+		const h = await shown();
+		press(askButton());
+		await reply(h, "ask", answer("refused", { refusal: "NOT_CHOSEN" }));
+		event(h);
+		await answered(h, { current: suggested(3, OTHER_RUN) });
+		expect(body().value).toBe("Suggested text 3");
+		expect(problem()).toContain("no AI provider was chosen for this account");
+		expect(news()).toBe("");
+	});
+
 	it("keeps an error's own words off the screen", async () => {
 		const h = await shown();
 		press(askButton());
@@ -543,6 +584,17 @@ describe("a second device", () => {
 		event(h);
 		await answered(h, { current: suggested(5, id(62)) });
 		expect(within(panel()).queryByRole("region")).toBeNull();
+	});
+
+	it("keeps the details of the newer suggestion when an older answer comes last", async () => {
+		const h = await shown({ current: suggested(3) });
+		const older = h.waiting("run");
+		event(h);
+		await answered(h, { current: suggested(4, OTHER_RUN) });
+		const [, newer] = calls(h, "run");
+		await act(() => newer?.answer(succeeded({ id: OTHER_RUN, draftRev: 4, model: "dytest-new" })));
+		await act(() => older.answer(succeeded()));
+		expect(facts("About the suggestion in revision 4").Model).toBe("dytest-new");
 	});
 
 	it("asks for those details once in each reading while they can't be read", async () => {

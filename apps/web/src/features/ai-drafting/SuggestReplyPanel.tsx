@@ -61,6 +61,7 @@ function statusText(snapshot: ReadyDraft, attempt: SuggestionAttempt | null): st
 			? "The suggestion is being written. This can take a few minutes."
 			: "A suggestion was already being written for this reply, so no second one was started.";
 	}
+	if (attempt?.status === "arrived") return readyText(snapshot, attempt.rev);
 	if (attempt?.status !== "ended") return "";
 	const { state, draftRev } = attempt.run;
 	if (state === "CANCELLED") return draftFailureText("CANCELLED");
