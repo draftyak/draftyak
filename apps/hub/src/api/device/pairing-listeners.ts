@@ -12,7 +12,7 @@ import {
 	removeDeviceBind,
 } from "../../identity/device-pairing/listener-changes.ts";
 import { deviceListeners } from "../../identity/device-pairing/listener-record.ts";
-import { onThisComputer } from "../../identity/device-pairing/this-computer.ts";
+import { onThisComputer, usedOnThisComputer } from "../../identity/device-pairing/this-computer.ts";
 import type { HubSession } from "../../lifecycle/session.ts";
 
 export interface PairingListenerStatus {
@@ -67,7 +67,9 @@ export function openPairingListeners(
 		let tls: NativeDeviceTls | undefined,
 			state: Listener["state"] = "address-missing",
 			reached = false;
-		if (onThisComputer(bind.address))
+		const here = onThisComputer(bind.address);
+		if (here && (await usedOnThisComputer(bind.address, bind.port))) state = "in-use";
+		else if (here)
 			try {
 				tls = new NativeDeviceTls(session.devices, session.identity, (peer, socket) => {
 					if (closed || !recorded().some(({ id }) => id === bind.id)) return void socket.destroy();
