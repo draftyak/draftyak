@@ -10,7 +10,7 @@ use std::{
 
 use serde::Deserialize;
 
-use crate::{hub_host::HUB_MODE_FIXED, shell::Mode};
+use crate::{forget::Mark, hub_host::HUB_MODE_FIXED, shell::Mode};
 
 const FILE: &str = "hub-mode.json";
 const DRAFT: &str = "hub-mode.json.new";
@@ -213,12 +213,15 @@ pub fn select(
 }
 
 /// Starts what was chosen at an earlier run. Without a choice nothing starts, and the page asks.
+/// But forgetting a hub deletes the choice before its own last step. While that step is missing, the
+/// keys are opened as for a hub on another computer, so that the app says what is left to do.
 pub fn resume(
     choice: &Choice,
     start: impl FnOnce(Mode) -> Result<(), &'static str>,
 ) -> Result<Option<Mode>, &'static str> {
     let stored = choice.read().map_err(ChoiceRefusal::code)?;
-    if let Some(mode) = stored {
+    let unfinished = || Mark::in_folder(&choice.folder).stands() != Ok(false);
+    if let Some(mode) = stored.or_else(|| unfinished().then_some(Mode::Connect)) {
         start(mode)?;
     }
     Ok(stored)

@@ -1,17 +1,18 @@
 //! Synthetic hubs only; every stream is a real pinned one on this machine.
 
 use std::{
+    pin::pin,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use draftyak_protocol::device_api::check_route_response_bytes;
 use draftyak_transport::{device_events::DeviceEvent, key_store::testing::TestStore};
 use serde_json::json;
-use tokio::{sync::watch, task::JoinHandle};
+use tokio::{sync::watch, task::JoinHandle, time::timeout};
 
 use super::{
     DIRECT_BYTES, HUB_EVENTS_TOO_SLOW, PATIENCE, Page, Streams, UNREAD, message_bytes, text,
@@ -204,6 +205,17 @@ async fn a_stopped_or_replaced_stream_is_closed_before_anything_follows_it() {
         hub.event("closed");
     }
     assert_eq!(hub.stop().accepted, 3);
+}
+
+#[tokio::test]
+async fn a_stop_waits_for_the_stream_before_it_and_for_no_later_one() {
+    let streams = Streams::default();
+    let open = streams.open.lock().await;
+    let mut stop = pin!(streams.stop());
+    assert!(timeout(Duration::from_millis(50), &mut stop).await.is_err());
+    streams.next();
+    timeout(PATIENCE, stop).await.unwrap();
+    drop(open);
 }
 
 #[tokio::test]

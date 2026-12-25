@@ -75,10 +75,10 @@ impl Streams {
         self.next();
     }
 
-    /// Ends the open stream and returns once it is closed.
+    /// Ends the open stream and returns once it is closed. It doesn't wait for a stream that was
+    /// asked for later, which it hasn't ended.
     pub(crate) async fn stop(&self) {
-        self.end();
-        drop(self.open.lock().await);
+        drop(self.instead(self.open.lock()).await);
     }
 
     /// Opens a stream in place of the last one, and returns how many frames the page was handed
@@ -89,16 +89,20 @@ impl Streams {
         after: Option<&str>,
         page: &impl Page,
     ) -> Result<u64, &'static str> {
-        let own = self.next();
-        let mut latest = self.latest.subscribe();
         let mut sent = 0;
-        let ended = latest.wait_for(|latest| *latest != own);
         let stream = async {
             let _open = self.open.lock().await;
             relay(client, after, page, &mut sent).await
         };
-        unless(ended, stream).await.unwrap_or(Ok(()))?;
+        self.instead(stream).await.unwrap_or(Ok(()))?;
         Ok(sent)
+    }
+
+    /// Ends the open stream and runs `work`, which ends in turn when anything else comes.
+    async fn instead<T>(&self, work: impl Future<Output = T>) -> Option<T> {
+        let own = self.next();
+        let mut latest = self.latest.subscribe();
+        unless(latest.wait_for(|latest| *latest != own), work).await
     }
 }
 

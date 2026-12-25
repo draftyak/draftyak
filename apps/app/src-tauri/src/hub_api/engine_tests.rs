@@ -142,6 +142,8 @@ fn drive(app: &AppHandle<Wry>, hub: &Hub) {
     hub.event("closed");
 }
 
+/// Tauri's mock runtime reports neither a page load nor a closed window. Only this test shows that
+/// both end the stream.
 #[test]
 #[ignore = "opens a window on this desktop for a few seconds"]
 fn the_page_reaches_the_hub_through_the_real_engine() {

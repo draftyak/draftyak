@@ -53,6 +53,22 @@ fn a_saved_choice_starts_again_by_itself() {
 }
 
 #[test]
+fn without_a_choice_only_an_unfinished_forgetting_opens_the_keys() {
+    let folder = Folder::new();
+    fs::write(folder.join("hub-forget-unfinished"), "").unwrap();
+    let mut started = Vec::new();
+    let mut start = |mode| {
+        started.push(mode);
+        Ok(())
+    };
+    assert_eq!(resume(&choice(&folder), &mut start), Ok(None));
+    assert_eq!(content(&folder), None);
+    select(&choice(&folder), Mode::Hub, |_| Ok(())).unwrap();
+    assert_eq!(resume(&choice(&folder), &mut start), Ok(Some(Mode::Hub)));
+    assert_eq!(started, [Mode::Connect, Mode::Hub]);
+}
+
+#[test]
 fn a_start_that_fails_keeps_the_choice() {
     let folder = Folder::new();
     let refused = select(&choice(&folder), Mode::Hub, |_| Err("DYTEST_START"));

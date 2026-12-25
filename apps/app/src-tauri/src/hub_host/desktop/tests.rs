@@ -84,6 +84,61 @@ impl Run {
 }
 
 #[test]
+fn the_forget_window_hears_only_about_a_hub_that_runs_here() {
+    let (folder, records) = (Folder::new(), TestStore::new());
+    let run = Run::new(&folder, &records);
+    let heard = || forget_window::Host::own_hub(&run.around);
+    assert_eq!(heard(), None);
+    run.around.host.start(Mode::Hub).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while heard() == Some(OwnHub::Starting) {
+        assert!(Instant::now() < deadline, "the hub doesn't give up");
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(heard(), Some(OwnHub::Failed("DYTEST_NO_HUB".into())));
+    run.around.host.start(Mode::Connect).unwrap();
+    assert_eq!(heard(), None);
+}
+
+#[test]
+fn a_forgetting_that_lacks_its_last_step_gets_it_after_a_restart() {
+    let (folder, records) = (Folder::new(), TestStore::new());
+    // The keys and the choice are gone already.
+    let mark = folder.join("hub-forget-unfinished");
+    std::fs::write(&mark, "").unwrap();
+    let (choice, own) = (Choice::in_folder(&folder.join("")), folder.join(""));
+    let parts = Parts {
+        store: Box::new(move || {
+            let store = DeviceStore::from(records.open("dytest-wiring")?);
+            Ok(store.marking_in(&own))
+        }),
+        launch: Box::new(|| Err("DYTEST_NO_HUB")),
+        refusal: Box::new(|| None),
+        policy: Policy::default(),
+        ask_again: ASK_AGAIN,
+    };
+    let material = || Err(StartMaterialUnavailable);
+    let on_ready = Box::new(|_, _| -> Preparation { Box::pin(async { Ok(()) }) });
+    let host = HubHost::new(parts, Box::new(material), on_ready).unwrap();
+    let resume = || onboarding::choice::resume(&choice, |mode| host.start(mode));
+
+    assert_eq!(resume(), Ok(None));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while host.device() != Device::Locked {
+        assert!(Instant::now() < deadline, "the keys stay closed");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let client = host.client().unwrap();
+    let left = crate::forget::ForgetSubject::Unfinished;
+    assert_eq!(client.trust().forget_subject(), Some(left.clone()));
+    async_runtime::block_on(client.trust().forget_shown(left, || Ok(()))).unwrap();
+    host.leave().unwrap();
+    assert_eq!((host.state().mode, mark.exists()), (None, false));
+    assert_eq!(resume(), Ok(None));
+    assert_eq!(host.state().mode, None);
+}
+
+#[test]
 fn a_pairing_without_an_earlier_choice_is_taken_up_by_the_next_start() {
     let (folder, records) = (Folder::new(), TestStore::new());
     let first = Run::new(&folder, &records);
