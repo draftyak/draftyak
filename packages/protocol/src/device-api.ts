@@ -9,6 +9,7 @@ export * from "./device-api/events.ts";
 export * from "./device-api/export.ts";
 export * from "./device-api/hub-key.ts";
 export * from "./device-api/listeners.ts";
+export * from "./device-api/plugins.ts";
 export * from "./device-api/policy.ts";
 export * from "./device-api/recovery.ts";
 export * from "./device-api/review.ts";

@@ -379,6 +379,20 @@
       "response": "HubKeyRotations",
       "statementType": null,
       "pairConfirmPolicy": false
+    },
+    {
+      "id": "plugin-disable",
+      "method": "POST",
+      "path": "/device/v1/plugins/disable",
+      "role": "device",
+      "capability": "admin",
+      "confirmation": "confirmed",
+      "request": "PluginDisableRequest",
+      "requestBytes": 1024,
+      "responseBytes": 1024,
+      "response": "PluginDisabled",
+      "statementType": null,
+      "pairConfirmPolicy": false
     }
   ],
   "errors": {
@@ -485,6 +499,14 @@
       "FORBIDDEN",
       "NOT_FOUND",
       "TOO_LARGE",
+      "UNAVAILABLE"
+    ],
+    "plugin-disable": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "TOO_LARGE",
+      "STALE",
       "UNAVAILABLE"
     ]
   },

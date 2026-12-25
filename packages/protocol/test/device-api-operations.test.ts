@@ -438,6 +438,111 @@ describe("export delivery over the device API", () => {
 	});
 });
 
+describe("switching a plugin off over the device API", () => {
+	const route = "plugin-disable",
+		largest = Number.MAX_SAFE_INTEGER,
+		request = {
+			registryId: SNAPSHOT_IDS.op,
+			versionId: SNAPSHOT_IDS.candidate,
+			registryGeneration: 4,
+		},
+		answer = { ...request, registryGeneration: 5 };
+	const asks = (value: unknown): boolean => api.checkRouteRequestBytes(route, received(value));
+	const answers = (value: unknown): boolean => api.checkRouteResponseBytes(route, received(value));
+	it("asks for a generation that another can follow, and answers one that followed", () => {
+		for (const [registryGeneration, asked, answered] of [
+			[0, false, false],
+			[1, true, false],
+			[2, true, true],
+			[4.5, false, false],
+			[largest - 1, true, true],
+			[largest, false, true],
+			[largest + 1, false, false],
+		] as const) {
+			expect(asks({ ...request, registryGeneration }), `${registryGeneration}`).toBe(asked);
+			expect(answers({ ...answer, registryGeneration }), `${registryGeneration}`).toBe(answered);
+		}
+	});
+	it("holds two different ids and a generation, and no PIN, name, path or address", () => {
+		for (const changed of [
+			{ registryId: undefined },
+			{ versionId: undefined },
+			{ registryGeneration: undefined },
+			{ versionId: request.registryId },
+			{ registryId: request.registryId.toLowerCase() },
+			{ pin: "123456" },
+			{ name: "DYTEST" },
+			{ path: "C:/DYTEST" },
+			{ address: "owner@example.test" },
+		]) {
+			expect(asks({ ...request, ...changed }), JSON.stringify(changed)).toBe(false);
+			expect(answers({ ...answer, ...changed }), JSON.stringify(changed)).toBe(false);
+		}
+		const members = ["registryGeneration", "registryId", "versionId"];
+		for (const schema of [api.PluginDisableRequest, api.PluginDisabled]) {
+			const [form] = Object.values(jsonSchemaOf(schema).$defs ?? {});
+			expect(Object.keys(form?.properties ?? {}).toSorted()).toEqual(members);
+			expect(form?.required?.toSorted()).toEqual(members);
+		}
+	});
+	it("believes only an answer for the asked plugin and version, one generation later", () => {
+		for (const [changedAnswer, changedRequest, valid] of [
+			[{}, {}, true],
+			[{ registryGeneration: 2 }, { registryGeneration: 1 }, true],
+			[{ registryGeneration: largest }, { registryGeneration: largest - 1 }, true],
+			[{ registryGeneration: 4 }, {}, false],
+			[{ registryGeneration: 6 }, {}, false],
+			[{ registryId: SNAPSHOT_IDS.login }, {}, false],
+			[{ versionId: SNAPSHOT_IDS.login }, {}, false],
+			[{ registryId: request.versionId, versionId: request.registryId }, {}, false],
+			[{ state: "disabled" }, {}, false],
+			[{}, { pin: "123456" }, false],
+		] as const) {
+			const off = { ...answer, ...changedAnswer },
+				asked = { ...request, ...changedRequest };
+			expect(api.checkPluginDisabled(off, asked), JSON.stringify([off, asked])).toBe(valid);
+		}
+	});
+	it("needs the admin capability alone and is no operation", () => {
+		const peer = {
+			role: "device",
+			known: true,
+			revoked: false,
+			epoch: 1,
+			confirmedEpoch: 1,
+			capabilities: ["admin"],
+			sidecarClaim: false,
+			bootstrapDone: true,
+		};
+		expect(api.routeAllows(route, peer)).toBe(true);
+		for (const changed of [
+			{ capabilities: ["read", "draft", "organize", "approve"] },
+			{ confirmedEpoch: 0 },
+			{ revoked: true },
+			{ role: "host:sms" },
+		])
+			expect(api.routeAllows(route, { ...peer, ...changed }), JSON.stringify(changed)).toBe(false);
+		for (const kind of ["plugin.disable", "plugin.enable"]) {
+			expect(api.requiredCapability(kind), kind).toBeUndefined();
+			expect(api.routeAllows("new-operation", peer, { kind }), kind).toBe(false);
+			const ids = [request.registryId, request.versionId];
+			expect(api.OperationRequest.safeParse({ kind, ids }).success, kind).toBe(false);
+		}
+	});
+	it("answers false for hostile objects instead of running or throwing them", () => {
+		const throwing = new Proxy(
+			{},
+			{
+				get: () => {
+					throw new Error("read");
+				},
+			},
+		);
+		expect(api.checkPluginDisabled(throwing, request)).toBe(false);
+		expect(api.checkPluginDisabled(answer, throwing)).toBe(false);
+	});
+});
+
 describe("device revocation", () => {
 	const request = { device: SNAPSHOT_IDS.candidate, pin: "123456" };
 	it("refuses a request without its PIN in value and received form", () => {

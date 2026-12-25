@@ -1078,6 +1078,52 @@
       "valid": false
     },
     {
+      "id": "PluginDisableRequest-base",
+      "action": "schema",
+      "schema": "PluginDisableRequest",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "valid": true
+    },
+    {
+      "id": "PluginDisableRequest-unknown-member",
+      "action": "schema",
+      "schema": "PluginDisableRequest",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4,
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "PluginDisabled-base",
+      "action": "schema",
+      "schema": "PluginDisabled",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5
+      },
+      "valid": true
+    },
+    {
+      "id": "PluginDisabled-unknown-member",
+      "action": "schema",
+      "schema": "PluginDisabled",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5,
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
       "id": "DeviceStatus-pending-testUpstreams-undefined",
       "action": "schema",
       "schema": "DeviceStatus",
@@ -7680,6 +7726,30 @@
           }
         ],
         "more": false,
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "PluginDisableRequest-sas-member",
+      "action": "schema",
+      "schema": "PluginDisableRequest",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4,
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "PluginDisabled-sas-member",
+      "action": "schema",
+      "schema": "PluginDisabled",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5,
         "sas": "004917"
       },
       "valid": false
@@ -18559,6 +18629,247 @@
       "valid": false
     },
     {
+      "id": "access-plugin-disable-allowed",
+      "action": "access",
+      "route": "plugin-disable",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-plugin-disable-role",
+      "action": "access",
+      "route": "plugin-disable",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-plugin-disable-known",
+      "action": "access",
+      "route": "plugin-disable",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-plugin-disable-revoked",
+      "action": "access",
+      "route": "plugin-disable",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-plugin-disable-pending",
+      "action": "access",
+      "route": "plugin-disable",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-plugin-disable-old-epoch",
+      "action": "access",
+      "route": "plugin-disable",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-plugin-disable-no-capabilities",
+      "action": "access",
+      "route": "plugin-disable",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-plugin-disable-capability-alone",
+      "action": "access",
+      "route": "plugin-disable",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-plugin-disable-other-capabilities",
+      "action": "access",
+      "route": "plugin-disable",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-plugin-disable-request-1024",
+      "action": "cap",
+      "route": "plugin-disable",
+      "direction": "request",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-plugin-disable-request-1025",
+      "action": "cap",
+      "route": "plugin-disable",
+      "direction": "request",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "cap-plugin-disable-response-1024",
+      "action": "cap",
+      "route": "plugin-disable",
+      "direction": "response",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-plugin-disable-response-1025",
+      "action": "cap",
+      "route": "plugin-disable",
+      "direction": "response",
+      "length": 1025,
+      "valid": false
+    },
+    {
       "id": "access-status-pending-device",
       "action": "access",
       "route": "status",
@@ -21598,6 +21909,76 @@
         "more": false
       },
       "padToBytes": 4097,
+      "valid": false
+    },
+    {
+      "id": "request-plugin-disable-base",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "valid": true
+    },
+    {
+      "id": "request-plugin-disable-received-1024",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "request-plugin-disable-received-1025",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "response-plugin-disable-base",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5
+      },
+      "valid": true
+    },
+    {
+      "id": "response-plugin-disable-received-1024",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "response-plugin-disable-received-1025",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5
+      },
+      "padToBytes": 1025,
       "valid": false
     },
     {

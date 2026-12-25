@@ -27,6 +27,7 @@ mod endpoint;
 pub mod export;
 pub mod hub_key;
 mod listeners;
+pub mod plugins;
 mod policy;
 mod recovery;
 mod revocation;
@@ -85,6 +86,7 @@ routes! {
     "export-part","POST","/device/v1/export/parts",Some("admin"),"confirmed","ExportPartRequest",1024,1048576,"ExportPart",None,false;
     "export-cancel","POST","/device/v1/export/cancel",Some("admin"),"confirmed","ExportCancelRequest",1024,1024,"ExportCancelled",None,false;
     "hub-key-rotations","POST","/device/v1/hub-key/rotations",Some("read"),"confirmed","HubKeyRotationsRequest",1024,4096,"HubKeyRotations",None,false;
+    "plugin-disable","POST","/device/v1/plugins/disable",Some("admin"),"confirmed","PluginDisableRequest",1024,1024,"PluginDisabled",None,false;
 }
 pub const DEVICE_API_ERRORS: &[(&str, u16)] = &[
     ("INVALID_REQUEST", 400),
@@ -206,6 +208,17 @@ pub const DEVICE_API_ROUTE_ERRORS: &[(&str, &[&str])] = &[
             "FORBIDDEN",
             "NOT_FOUND",
             "TOO_LARGE",
+            "UNAVAILABLE",
+        ],
+    ),
+    (
+        "plugin-disable",
+        &[
+            "INVALID_REQUEST",
+            "FORBIDDEN",
+            "NOT_FOUND",
+            "TOO_LARGE",
+            "STALE",
             "UNAVAILABLE",
         ],
     ),
@@ -634,6 +647,8 @@ pub fn check_schema(name: &str, value: &Value) -> bool {
         "ExportCancelRequest" | "ExportCancelled" => export::cancellation(value),
         "HubKeyRotationsRequest" => hub_key::rotations_request(value),
         "HubKeyRotations" => hub_key::rotations(value),
+        "PluginDisableRequest" => plugins::disable_request(value).is_some(),
+        "PluginDisabled" => plugins::disabled(value).is_some(),
         _ => false,
     }
 }

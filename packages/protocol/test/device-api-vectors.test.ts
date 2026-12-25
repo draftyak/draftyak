@@ -14,6 +14,7 @@ import {
 	checkExportStatus,
 	checkFrameLength,
 	checkHubKeyChain,
+	checkPluginDisabled,
 	checkRouteLength,
 	checkRouteRequest,
 	checkRouteRequestBytes,
@@ -89,6 +90,8 @@ function evaluate(vector: ApiCase): boolean {
 				vector.rotations,
 				vector.context as { hub: string; epoch: number; server: string },
 			);
+		case "plugin-disabled":
+			return checkPluginDisabled(vector.answer, vector.request);
 		case "stream":
 			return checkEventStream(vector.frames as unknown[]);
 		case "length":

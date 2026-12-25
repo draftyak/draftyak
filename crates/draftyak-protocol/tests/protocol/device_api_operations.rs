@@ -1,5 +1,5 @@
 use draftyak_protocol::{
-    device_api::{self as api, backup, export},
+    device_api::{self as api, backup, export, plugins},
     hash::jcs_sha256,
     sign::{base64url_decode, base64url_encode},
 };
@@ -161,6 +161,42 @@ fn an_export_lists_the_mail_and_then_the_metadata_up_to_the_largest_size() {
             api::check_route_response("export-status", &status),
             valid,
             "{status}"
+        );
+    }
+}
+
+#[test]
+fn only_the_asked_plugin_and_version_one_generation_later_is_an_answer() {
+    const PLUGIN: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const VERSION: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+    const OTHER: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAX";
+    const LARGEST: u64 = 9_007_199_254_740_991;
+    let form = |ids: [&str; 2], generation: Value| {
+        let [plugin, version] = ids;
+        json!({"registryId":plugin,"versionId":version,"registryGeneration":generation})
+    };
+    for (asked, ids, answered, valid) in [
+        (4, [PLUGIN, VERSION], json!(5), true),
+        (4, [PLUGIN, VERSION], json!(5.0), true),
+        (1, [PLUGIN, VERSION], json!(2), true),
+        (LARGEST - 1, [PLUGIN, VERSION], json!(LARGEST), true),
+        (0, [PLUGIN, VERSION], json!(1), false),
+        (LARGEST, [PLUGIN, VERSION], json!(LARGEST + 1), false),
+        (4, [PLUGIN, VERSION], json!(4), false),
+        (4, [PLUGIN, VERSION], json!(6), false),
+        (4, [PLUGIN, VERSION], json!(5.5), false),
+        (4, [PLUGIN, VERSION], json!("5"), false),
+        (4, [OTHER, VERSION], json!(5), false),
+        (4, [PLUGIN, OTHER], json!(5), false),
+        (4, [VERSION, PLUGIN], json!(5), false),
+        (4, [PLUGIN, PLUGIN], json!(5), false),
+    ] {
+        let request = form([PLUGIN, VERSION], json!(asked));
+        let answer = form(ids, answered);
+        assert_eq!(
+            plugins::check_plugin_disabled(&answer, &request),
+            valid,
+            "{answer} for {request}"
         );
     }
 }

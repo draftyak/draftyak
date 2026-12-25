@@ -87,7 +87,9 @@ describe("the hub's key changes over the device API", () => {
 		expect(api.checkHubKeyChain(chain, to(MAX + 1))).toBe(false);
 	});
 	it("fit an answer of the longest records into the route's limit", () => {
-		const { responseBytes } = api.DEVICE_API_ROUTES.at(-1) as api.DeviceApiRoute;
+		const { responseBytes } = api.DEVICE_API_ROUTES.find(
+			({ id }) => id === "hub-key-rotations",
+		) as api.DeviceApiRoute;
 		const longest = { oldKey: "x".repeat(122), signature: "x".repeat(86), statement: "" };
 		const bytes = (statement: number): number =>
 			JSON.stringify({
@@ -99,7 +101,6 @@ describe("the hub's key changes over the device API", () => {
 		expect(bytes(512)).toBeLessThanOrEqual(responseBytes);
 	});
 	it("are for every confirmed device, whatever its preset, and for no other", () => {
-		expect(api.DEVICE_API_ROUTES.at(-1)?.id).toBe("hub-key-rotations");
 		const peer = {
 			role: "device",
 			known: true,

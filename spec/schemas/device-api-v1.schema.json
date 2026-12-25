@@ -383,6 +383,12 @@
     },
     {
       "$ref": "#/$defs/draftyak.device-api.HubKeyRotations"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.PluginDisableRequest"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.PluginDisabled"
     }
   ],
   "title": "DraftYak device API v1",
@@ -5815,6 +5821,68 @@
       "required": [
         "rotations",
         "more"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.PluginDisableRequest": {
+      "type": "object",
+      "properties": {
+        "registryId": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "versionId": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "registryGeneration": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740990,
+          "description": "The generation of the selection that the person saw."
+        }
+      },
+      "required": [
+        "registryId",
+        "versionId",
+        "registryGeneration"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.PluginDisabled": {
+      "type": "object",
+      "properties": {
+        "registryId": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "versionId": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "registryGeneration": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 9007199254740991,
+          "description": "The generation after the change: the asked one plus 1."
+        }
+      },
+      "required": [
+        "registryId",
+        "versionId",
+        "registryGeneration"
       ],
       "additionalProperties": false
     }
