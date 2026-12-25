@@ -339,12 +339,15 @@ describe("a hub", () => {
 		expect(erased()).toEqual([]);
 	});
 
-	it("erases the keys of a start that failed", async () => {
-		const { context, lifecycle } = await open(POLICY);
-		const start = () => context.startSending({ lifecycle });
+	it("erases the keys of its facts when it stops, and when it can't open", async () => {
 		derive.mockClear();
-		expect(start).toThrow(expect.objectContaining({ code: "SEND_PATH_NO_OWNER" }));
-		expect(erased()).toEqual([true, true]);
+		const { context, lifecycle } = await open(POLICY);
+		expect(() => context.startSending({ lifecycle })).toThrow(
+			expect.objectContaining({ code: "SEND_PATH_NO_OWNER" }),
+		);
+		expect(erased()).toContain(false);
+		await stop();
+		expect(new Set(erased())).toEqual(new Set([true]));
 
 		derive.mockClear();
 		let drafts = 0;
@@ -353,7 +356,7 @@ describe("a hub", () => {
 			// The second store that needs a key refuses this shorter one.
 			return purpose === "drafts" && ++drafts === 2 ? key.subarray(1) : key;
 		});
-		expect(start).toThrow(expect.objectContaining({ code: "SEND_PATH_UNAVAILABLE" }));
+		await expect(open(POLICY)).rejects.toMatchObject({ code: "OPEN_REFUSED" });
 		expect(erased()).toEqual([true, true]);
 	});
 });

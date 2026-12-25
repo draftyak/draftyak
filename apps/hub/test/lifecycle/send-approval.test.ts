@@ -1,0 +1,486 @@
+import {
+	type Challenge,
+	DEVICE_API_ROUTES,
+	type SendReview,
+	type SignedEnvelope,
+} from "@draftyak/protocol/device-api";
+import type { Account } from "@draftyak/protocol/entities/account";
+import type { DraftContent } from "@draftyak/protocol/entities/draft";
+import { DraftSendResult } from "@draftyak/protocol/inbox-api";
+import { canonicalize } from "@draftyak/protocol/jcs";
+import { requiredAckCodes } from "@draftyak/protocol/statements";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { NativeDeviceApiContext } from "../../src/api/device/context.ts";
+import type { NativeOutboxFooterPolicy } from "../../src/api/device/outbox-context.ts";
+import type { ChannelAccounts } from "../../src/channels/account-ports.ts";
+import type { AccountDisconnectPort } from "../../src/identity/pending-admin/accounts.ts";
+import type { SendChannel, SendChannelParts } from "../../src/lifecycle/send-path.ts";
+import type { HubSession, HubSessionOptions } from "../../src/lifecycle/session.ts";
+import type { HubLifecycle } from "../../src/lifecycle/state.ts";
+import type { NativeProposalProviders } from "../../src/outbox/propose.ts";
+import type { TestDevice } from "../authz/native-fixture.ts";
+import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
+import type { FakeChannel as Channel } from "./send-path-fixture.ts";
+import type { SessionFixture } from "./session-helpers.ts";
+
+requireLoopbackNetworkGuard();
+const { PinService } = await import("../../src/identity/pin.ts");
+const { verify } = PinService.prototype;
+/** Runs once an approval's PIN was right, before the hub saves anything. */
+let checked: (() => unknown) | undefined;
+// Before the hub's modules load, as they keep the method that they find.
+vi.spyOn(PinService.prototype, "verify").mockImplementation(async function (
+	this: InstanceType<typeof PinService>,
+	...input
+) {
+	const proof = await verify.apply(this, input);
+	await checked?.();
+	return proof;
+});
+const [
+	{ openNativeDeviceApi },
+	{ createNativeApiRouter },
+	{ NativeAccounts },
+	{ CredentialVault },
+	{ EventLog },
+	{ WorkDatabase },
+	{ createPendingAdminService },
+	{ systemClock },
+	sessions,
+	{ createHubLifecycle },
+	providers,
+	{ bootstrap, device: connect, owner },
+	{ emailContent, mailbox },
+	{ FakeClock, settle },
+	{ http, reply },
+	{ envelope },
+	{ channelChange, chatRoom, messageChange },
+	{ credential },
+	{ FakeChannel },
+	{ closeSessionTransport, nativeBinding, sessionFixture, sessionTransport },
+] = await Promise.all([
+	import("../../src/api/device/context.ts"),
+	import("../../src/api/router.ts"),
+	import("../../src/accounts/records.ts"),
+	import("../../src/credentials/vault.ts"),
+	import("../../src/events/log.ts"),
+	import("../../src/jobs/database.ts"),
+	import("../../src/identity/pending-admin/service.ts"),
+	import("../../src/kernel/clock.ts"),
+	import("../../src/lifecycle/session.ts"),
+	import("../../src/lifecycle/state.ts"),
+	import("../../src/outbox/proposal-providers.ts"),
+	import("../authz/native-fixture.ts"),
+	import("../drafts/mailbox-fixture.ts"),
+	import("../kernel/fake-clock.ts"),
+	import("../m4-device-routes/standings.ts"),
+	import("../m4-pending-admin/fixture.ts"),
+	import("../outbox/chat-room-fixture.ts"),
+	import("../outbox/claim-port-fixture.ts"),
+	import("./send-path-fixture.ts"),
+	import("./session-helpers.ts"),
+]);
+
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+const POLICY = Object.freeze({ footer: "DYTEST footer" });
+const ROOT = "1700000000.000100";
+const REFUSED = "SESSION_UNAVAILABLE";
+
+let fixture: SessionFixture;
+let running: HubLifecycle | undefined;
+const spies: { mockRestore(): void }[] = [];
+beforeEach(() => {
+	fixture = sessionFixture("draftyak-send-approval-");
+});
+afterEach(async () => {
+	checked = undefined;
+	await stop();
+	for (const spy of spies.splice(0)) spy.mockRestore();
+	await fixture.remove();
+});
+
+type Kind = "email" | "chat";
+interface Waiting {
+	readonly id: string;
+	readonly device: TestDevice;
+	readonly account: Account;
+}
+/** Leaves a folder with the owner's device and one reply that waits for its approval. */
+async function waiting(kind: Kind = "email"): Promise<Waiting> {
+	const key = fixture.key();
+	const session = await fixture.open({ masterKey: key });
+	const { store, audit, devices } = session;
+	for (const namespace of ["content", "rawcontent", "chatcontent", "replysources"])
+		await store.migrate(namespace);
+	const native = await sessionTransport(session, key, fixture.folder);
+	const device = await bootstrap(native);
+	const parts = { store, audit, devices, key, ownerUserId: owner(native) };
+	const box = mailbox(parts);
+	const vault = new CredentialVault(store, audit, key);
+	try {
+		let account: Account = box.account;
+		let content: DraftContent = emailContent({ body: "DYTEST answer" });
+		let draft = kind === "email" ? box.answer(await box.receive()) : undefined;
+		if (!draft) {
+			const room = chatRoom(parts);
+			room.apply(channelChange(), messageChange(ROOT));
+			account = room.account;
+			content = { channel: "chat", threadTs: ROOT, broadcast: false, body: "DYTEST answer" };
+			const conversationId = room.conversation(ROOT);
+			draft = box.create({ ...content, body: "" }, { accountId: account.id, conversationId });
+		}
+		const { id: ownerId } = account;
+		const binding =
+			kind === "email"
+				? ({ ownerKind: "account", ownerId, kind: "gmail-oauth" } as const)
+				: ({ ownerKind: "account", ownerId, kind: "slack-token" } as const);
+		store.write((tx) => vault.createInTransaction(tx, binding, credential(kind)));
+		const router = createNativeApiRouter(session, undefined, POLICY);
+		const path = `/api/v1/drafts/${draft.draft.id}`;
+		const post = (step: string, body: object): unknown => {
+			const bytes = Buffer.from(JSON.stringify(body));
+			const answer = router.dispatch(device.peer, "POST", `${path}/${step}`, bytes);
+			expect(answer.status).toBe(200);
+			return JSON.parse(Buffer.from(answer.body).toString("utf8"));
+		};
+		post("revisions", { expectedRev: 1, content });
+		const schedule = { kind: "now" };
+		const asked = DraftSendResult.parse(post("send-requests", { expectedRev: 2, schedule }));
+		if (asked.kind !== "waiting") throw new Error("DYTEST not waiting");
+		return { id: asked.item.id, device, account };
+	} finally {
+		vault.destroy();
+		box.destroy();
+		await closeSessionTransport(native);
+		await session.close();
+	}
+}
+
+interface Hub {
+	readonly context: NativeDeviceApiContext;
+	readonly lifecycle: HubLifecycle;
+	readonly session: HubSession;
+}
+/** Runs the hub on the same folder, as the app does. */
+async function open(footerPolicy?: NativeOutboxFooterPolicy): Promise<Hub> {
+	const lifecycle = createHubLifecycle({ clock: systemClock });
+	const actual = sessions.openHubSession;
+	let session: HubSession | undefined;
+	const opening = vi
+		.spyOn(sessions, "openHubSession")
+		.mockImplementation(async (options: HubSessionOptions) => {
+			session = await actual(options);
+			return session;
+		});
+	const config = { testUpstreams: false, runtimeMode: "sidecar" } as const;
+	const context = await lifecycle.unlock(() =>
+		openNativeDeviceApi(
+			{ folder: fixture.folder, nativeBinding, masterKey: fixture.key() },
+			Object.freeze({ ...config, ...(footerPolicy && { footerPolicy }) }),
+		),
+	);
+	opening.mockRestore();
+	running = lifecycle;
+	if (!session) throw new Error("DYTEST session missing");
+	return { context, lifecycle, session };
+}
+async function stop(): Promise<void> {
+	const outcome = await running?.stop("shutdown");
+	if (running) expect(outcome).toMatchObject({ outstanding: 0, failures: 0 });
+	running = undefined;
+}
+
+/** One request of the device on a connection of its own. */
+async function ask(
+	{ context }: Hub,
+	{ device }: Waiting,
+	route: string,
+	body?: unknown,
+	id = "",
+): Promise<{ readonly status: string; readonly body: unknown }> {
+	const found = DEVICE_API_ROUTES.find((row) => row.id === route);
+	if (!found) throw new Error("DYTEST route missing");
+	const { port } = context.endpoint;
+	const text = body === undefined ? "" : canonicalize(body);
+	const bytes = http(port, found.method, found.path.replace("<id>", id), [], text);
+	const answer = await reply(port, device, bytes);
+	return { status: answer.status, body: JSON.parse(answer.body) };
+}
+async function review(hub: Hub, item: Waiting): Promise<SendReview> {
+	const answer = await ask(hub, item, "send-review", undefined, item.id);
+	expect(answer.status).toBe("200");
+	return answer.body as SendReview;
+}
+const challenge = async (hub: Hub, item: Waiting) =>
+	ask(hub, item, "challenge", {
+		kind: "approval.send.v1",
+		id: item.id,
+		flagsAcked: requiredAckCodes((await review(hub, item)).flags),
+	});
+/** What the owner signs after the review. */
+async function signed(hub: Hub, item: Waiting): Promise<SignedEnvelope> {
+	const { status, body } = await challenge(hub, item);
+	expect(status).toBe("200");
+	return envelope(body as Challenge, item.device);
+}
+const approve = (hub: Hub, item: Waiting, envelope: SignedEnvelope) =>
+	ask(hub, item, "send-approval", envelope);
+const approved = ({ id }: Waiting) => ({ status: "200", body: { kind: "approval.send.v1", id } });
+const refused = (code: string, status = "409") => ({ status, body: { code } });
+const approvals = ({ session }: Hub): number | undefined =>
+	session.store.read((db) => db.get<{ n: number }>("SELECT count(*) AS n FROM main.approvals"))?.n;
+
+/** Starts the hub's own send path at a time when an item approved now is due. */
+function startSending({ context, lifecycle }: Hub, kind: Kind, ended = () => {}) {
+	const clock = new FakeClock(Date.now() + 15 * SECOND);
+	let channel: Channel | undefined;
+	const create = (parts: SendChannelParts): SendChannel => {
+		channel = new FakeChannel(parts);
+		return { sender: channel, hooks: channel.hooks, close: ended };
+	};
+	const channels = kind === "email" ? { email: create } : { chat: create };
+	const path = context.startSending({ lifecycle, clock, channels });
+	if (!channel) throw new Error("DYTEST channel missing");
+	return {
+		path,
+		channel,
+		/** Lets time pass in short steps, so that every wait on the way ends at its own moment. */
+		async pass(ms: number): Promise<void> {
+			for (let left = ms; left > 0; left -= SECOND) {
+				clock.advance(SECOND);
+				await settle();
+			}
+		},
+	};
+}
+/** Changes the account's own record in the running hub. */
+function change({ session }: Hub, { account }: Waiting, changes: Partial<Account>): void {
+	const { store, audit } = session;
+	const database = new WorkDatabase(store);
+	const events = new EventLog(database, systemClock.wallMs);
+	const accounts = new NativeAccounts(database, events, audit, systemClock.wallMs);
+	database.write((scope) => {
+		const found = accounts.get(scope, account.userId, account.id);
+		if (!found) throw new Error("DYTEST account missing");
+		accounts.replace(scope, { ...found.account, ...changes } as Account, found.generation);
+	});
+}
+
+describe("a reply that waits for its approval", () => {
+	it.each(["email", "chat"] as const)(
+		"is approved and sent once by one running hub (%s)",
+		async (kind) => {
+			const item = await waiting(kind);
+			const hub = await open(POLICY);
+			expect(await review(hub, item)).toMatchObject({
+				state: "PENDING_APPROVAL",
+				snapshot: { kind, body: { text: "DYTEST answer", footer: POLICY.footer } },
+			});
+			const sending = startSending(hub, kind);
+			await sending.pass(MINUTE);
+			expect(sending.channel.requests).toEqual([]);
+			expect((await review(hub, item)).state).toBe("PENDING_APPROVAL");
+			await sending.path.close();
+			await stop();
+
+			const next = await open(POLICY);
+			const answer = await signed(next, item);
+			expect(await approve(next, item, answer)).toEqual(approved(item));
+			expect(await approve(next, item, answer)).toEqual(refused("CHALLENGE_INVALID"));
+			expect(approvals(next)).toBe(1);
+			const { channel, pass } = startSending(next, kind);
+			await pass(MINUTE);
+			expect(channel.requests).toEqual([item.id]);
+			expect((await review(next, item)).state).toBe("SENT");
+			await pass(MINUTE);
+			expect(channel.requests).toEqual([item.id]);
+		},
+	);
+
+	it.each([
+		["another address", { address: "dytest-other@example.invalid" }],
+		["no right to send", { mode: "read_only" }],
+	] as const)(
+		"isn't approved when its account gets %s while the PIN is checked",
+		async (_name, changes) => {
+			const item = await waiting();
+			const hub = await open(POLICY);
+			const answer = await signed(hub, item);
+			checked = () => change(hub, item, changes);
+			expect(await approve(hub, item, answer)).toEqual(refused("STALE"));
+			checked = undefined;
+			expect(await approve(hub, item, answer)).toEqual(refused("CHALLENGE_INVALID"));
+			expect(await challenge(hub, item)).toEqual(refused("STALE"));
+			expect(approvals(hub)).toBe(0);
+			expect((await review(hub, item)).state).toBe("PENDING_APPROVAL");
+			const { channel, pass } = startSending(hub, "email");
+			await pass(MINUTE);
+			expect(channel.requests).toEqual([]);
+		},
+	);
+
+	it("can't be approved by a hub without the footer that the owner saw", async () => {
+		const item = await waiting();
+		for (const policy of [undefined, { footer: "DYTEST another footer" }]) {
+			const hub = await open(policy);
+			expect(await challenge(hub, item)).toEqual(refused("STALE"));
+			await stop();
+		}
+		const hub = await open(POLICY);
+		const answer = await signed(hub, item);
+		await stop();
+		const without = await open();
+		expect(await approve(without, item, answer)).toEqual(refused("CHALLENGE_INVALID"));
+		expect((await review(without, item)).state).toBe("PENDING_APPROVAL");
+		expect(approvals(without)).toBe(0);
+	});
+
+	it("isn't approved once the hub starts to close, and can be after its next start", async () => {
+		const item = await waiting();
+		const order: string[] = [];
+		const { createNativeProposalProviders: create } = providers;
+		const creating = vi.spyOn(providers, "createNativeProposalProviders");
+		spies.push(creating);
+		creating.mockImplementation((...input) => {
+			const set = create(...input);
+			const close = (): void => {
+				order.push("facts");
+				set.close();
+			};
+			return { providers: set.providers, close };
+		});
+		const hub = await open(POLICY);
+		const answer = await signed(hub, item);
+		startSending(hub, "email", () => order.push("sends"));
+		let closing: Promise<void> | undefined;
+		checked = async () => {
+			closing = hub.context.close();
+			await new Promise(setImmediate);
+			order.push("approval");
+		};
+		const outcome = approve(hub, item, answer).then(
+			({ status }) => status,
+			() => "closed",
+		);
+		await expect.poll(() => closing).toBeDefined();
+		await closing;
+		expect(await outcome).not.toBe("200");
+		expect(order).toEqual(["approval", "sends", "facts"]);
+		checked = undefined;
+		await stop();
+
+		const next = await open(POLICY);
+		expect(await review(next, item)).toMatchObject({ state: "PENDING_APPROVAL" });
+		expect(approvals(next)).toBe(0);
+		expect(await approve(next, item, answer)).toEqual(refused("CHALLENGE_INVALID"));
+		expect(await approve(next, item, await signed(next, item))).toEqual(approved(item));
+	});
+});
+
+describe("the sources of the approvals", () => {
+	it("are taken once, before the first use, and not while the hub closes", async () => {
+		const session = await fixture.open();
+		const { startNativeApprovals, nativeApprovals } = sessions;
+		const again = () => startNativeApprovals(session, {});
+		expect(() => startNativeApprovals({ ...session }, {})).toThrow(REFUSED);
+		const handle = again();
+		expect(nativeApprovals(session)).toBe(handle);
+		expect(again).toThrow(REFUSED);
+		await handle.close();
+		expect(again).toThrow(REFUSED);
+		await session.close();
+
+		const used = await fixture.open();
+		used.accountApprovals();
+		expect(() => startNativeApprovals(used, {})).toThrow(REFUSED);
+		await used.close();
+
+		const closing = await fixture.open();
+		const closed = closing.close();
+		expect(() => startNativeApprovals(closing, {})).toThrow(REFUSED);
+		await closed;
+		expect(() => startNativeApprovals(closing, {})).toThrow(REFUSED);
+	});
+
+	it.each(["the hub itself", "another account", "another hub"])(
+		"let a send be approved with the facts of the hub itself only (%s)",
+		async (whose) => {
+			const item = await waiting();
+			const key = fixture.key();
+			const session = await fixture.open({ masterKey: key });
+			const other = sessionFixture("draftyak-send-approval-other-");
+			const otherKey = other.key();
+			const elsewhere = await other.open({ masterKey: otherKey });
+			const own = providers.createNativeProposalProviders(session, key, POLICY);
+			const strange = providers.createNativeProposalProviders(elsewhere, otherKey, POLICY);
+			const proposals: NativeProposalProviders =
+				whose === "another hub"
+					? strange.providers
+					: {
+							...own.providers,
+							facts: (...input) => {
+								const facts = own.providers.facts(...input);
+								return facts && whose === "another account"
+									? { ...facts, accountId: item.id }
+									: facts;
+							},
+						};
+			const service = createPendingAdminService(
+				sessions.startNativeApprovals(session, { proposals }),
+			);
+			const native = await sessionTransport(session, key, fixture.folder);
+			try {
+				const { peer } = await connect(native, item.device);
+				const asked = { kind: "approval.send.v1", id: item.id, flagsAcked: ["NEW_RECIPIENT"] };
+				const challenge = () => service.challenge(peer, asked);
+				if (whose === "the hub itself") expect(challenge()).toMatchObject({ id: item.id });
+				else expect(challenge).toThrow(expect.objectContaining({ code: "STALE" }));
+			} finally {
+				await service.close();
+				own.close();
+				strange.close();
+				await closeSessionTransport(native);
+				await session.close();
+				await other.remove();
+			}
+		},
+	);
+});
+
+describe("an account that was being deleted when the hub stopped", () => {
+	it("is deleted from the next start on, before anybody asks, until the hub stops", async () => {
+		const item = await waiting();
+		const prepared = await open(POLICY);
+		change(prepared, item, { status: "disconnecting" });
+		await stop();
+
+		const steps: string[] = [];
+		const run: AccountDisconnectPort["run"] = (accountId, signal) => {
+			steps.push(`run ${accountId}`);
+			return new Promise((_resolve, reject) => {
+				signal.addEventListener("abort", () => {
+					steps.push("stopped");
+					reject(new Error("DYTEST stopped"));
+				});
+			});
+		};
+		const channel: ChannelAccounts = {
+			disconnect: (accountId) =>
+				accountId === item.account.id
+					? ({ run } as Partial<AccountDisconnectPort> as AccountDisconnectPort)
+					: undefined,
+		};
+		const { startNativeApprovals: start } = sessions;
+		const starting = vi.spyOn(sessions, "startNativeApprovals");
+		spies.push(starting);
+		starting.mockImplementation((session, sources) =>
+			start(session, { ...sources, channels: [channel] }),
+		);
+		const hub = await open(POLICY);
+		await expect.poll(() => steps).toEqual([`run ${item.account.id}`]);
+		expect(await challenge(hub, item)).toEqual(refused("STALE"));
+		await stop();
+		expect(steps).toEqual([`run ${item.account.id}`, "stopped"]);
+	});
+});

@@ -45,11 +45,11 @@ import {
 	assertHubSessionAdmission,
 	type HubSession,
 	type HubSessionOptions,
-	nativeApprovals,
 	nativeDeviceAuthority,
 	nativePairingWindows,
 	nativePluginActivations,
 	openHubSession,
+	startNativeApprovals,
 } from "../../lifecycle/session.ts";
 import {
 	createNativeProposalProviders,
@@ -156,6 +156,7 @@ interface Owner {
 	events?: NativeEventWebSocket;
 	sending?: SendPath;
 	services?: ChannelServices;
+	/** What approvals and sends are checked with. It outlives both. */
 	facts?: NativeProposalProviderSet;
 	eventsClosed: boolean;
 	listenerClose?: Promise<void>;
@@ -534,7 +535,17 @@ async function openContext(
 					runtime && { outbox, runtime, holds: () => runtime.holds() },
 					startup.config.footerPolicy,
 				);
-				owner.admin = createPendingAdminService(nativeApprovals(session));
+				const { footerPolicy } = startup.config;
+				if (footerPolicy)
+					owner.facts = createNativeProposalProviders(
+						session,
+						startup.masterKey,
+						footerPolicy,
+						options.clock,
+					);
+				owner.admin = createPendingAdminService(
+					startNativeApprovals(session, { proposals: owner.facts?.providers }),
+				);
 				if (startup.secret && !session.devices.currentState().bootstrapDone) {
 					owner.sidecar = new DevicePairingAuthority(
 						session.devices,
@@ -593,21 +604,13 @@ async function openContext(
 				startSending(options: Parameters<NativeDeviceApiContext["startSending"]>[0]): SendPath {
 					const { session } = admitted(owner);
 					if (owner.sending) return unavailable();
-					const { footerPolicy } = api.config,
-						masterKey = api.masterKey ?? unavailable();
-					if (!footerPolicy) throw new SendPathError("SEND_PATH_NO_FOOTER_POLICY");
-					let facts: NativeProposalProviderSet | undefined;
-					try {
-						facts = createNativeProposalProviders(session, masterKey, footerPolicy, options.clock);
-						const { providers } = facts;
-						owner.sending = createSendPath({ ...options, session, masterKey, providers });
-					} catch (error) {
-						facts?.close();
-						throw error instanceof SendPathError
-							? error
-							: new SendPathError("SEND_PATH_UNAVAILABLE");
-					}
-					owner.facts = facts;
+					if (!owner.facts) throw new SendPathError("SEND_PATH_NO_FOOTER_POLICY");
+					owner.sending = createSendPath({
+						...options,
+						session,
+						masterKey: api.masterKey ?? unavailable(),
+						providers: owner.facts.providers,
+					});
 					return owner.sending;
 				},
 				startServices(
