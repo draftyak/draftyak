@@ -1,16 +1,12 @@
 //! The Gmail code relay over L2: the calls the desktop's `oauth_assist` makes while the hub
 //! connects a Gmail account. The hub keeps the state, PKCE, the code exchange and the flow; these
 //! checks bind only the shapes, byte caps and admission both sides share.
+pub use crate::flow_routes::Route;
 use crate::{
-    jcs::{canonicalize, parse_strict},
+    flow_routes::{self, Contract, REDACTED, safe, shape, text},
     sign::base64url_decode,
-    statements::{
-        common::{MAX_SAFE, id},
-        decode,
-        pair_confirm::DeviceCapability,
-    },
+    statements::common::id,
 };
-use serde::Serialize;
 use serde_json::{Value, json};
 use std::fmt;
 
@@ -19,20 +15,6 @@ pub const GOOGLE_AUTHORIZATION_ORIGIN: &str = "https://accounts.google.com";
 pub const GOOGLE_AUTHORIZATION_PATH: &str = "/o/oauth2/v2/auth";
 pub const RESPONSE_BYTES: usize = 8192;
 
-#[derive(Debug, Clone, Copy, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Route {
-    pub id: &'static str,
-    pub method: &'static str,
-    pub path: &'static str,
-    pub role: &'static str,
-    pub confirmation: &'static str,
-    pub capability: &'static str,
-    pub request: &'static str,
-    pub request_bytes: usize,
-    pub response_bytes: usize,
-    pub response: &'static str,
-}
 const fn route(
     id: &'static str,
     path: &'static str,
@@ -40,20 +22,8 @@ const fn route(
     request_bytes: usize,
     response: &'static str,
 ) -> Route {
-    Route {
-        id,
-        method: "POST",
-        path,
-        role: "device",
-        confirmation: "confirmed",
-        capability: "admin",
-        request,
-        request_bytes,
-        response_bytes: RESPONSE_BYTES,
-        response,
-    }
+    flow_routes::route(id, path, request, request_bytes, response, RESPONSE_BYTES)
 }
-// Connecting an account is an admin op, so every call needs a confirmed admin device.
 pub const OAUTH_RELAY_ROUTES: &[Route] = &[
     route(
         "client",
@@ -78,26 +48,17 @@ pub const OAUTH_RELAY_ROUTES: &[Route] = &[
     ),
 ];
 
+const CONTRACT: Contract = Contract {
+    routes: OAUTH_RELAY_ROUTES,
+    schema: check_schema,
+};
+
 pub fn catalogue() -> Value {
-    json!({ "routes": OAUTH_RELAY_ROUTES })
-}
-
-fn find(name: &str) -> Option<&'static Route> {
-    OAUTH_RELAY_ROUTES.iter().find(|r| r.id == name)
-}
-
-fn side(r: &Route, way: &str) -> Option<(&'static str, usize)> {
-    match way {
-        "request" => Some((r.request, r.request_bytes)),
-        "response" => Some((r.response, r.response_bytes)),
-        _ => None,
-    }
+    CONTRACT.catalogue()
 }
 
 pub fn check_route_length(name: &str, way: &str, byte_length: usize) -> bool {
-    find(name)
-        .and_then(|r| side(r, way))
-        .is_some_and(|(_, cap)| byte_length <= cap)
+    CONTRACT.check_length(name, way, byte_length)
 }
 
 fn visible_ascii(text: &str) -> bool {
@@ -241,18 +202,6 @@ pub fn check_authorization_url(text: &str) -> bool {
     url.query.is_none_or(check_query)
 }
 
-fn shape(value: &Value, names: &[&str]) -> bool {
-    value
-        .as_object()
-        .is_some_and(|m| m.len() == names.len() && names.iter().all(|name| m.contains_key(*name)))
-}
-fn text<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
-    value.get(field)?.as_str()
-}
-fn safe(value: &Value) -> bool {
-    value.as_u64().is_some_and(|v| v <= MAX_SAFE)
-}
-
 fn client_request(value: &Value) -> bool {
     let client = &value["client"];
     shape(value, &["flowId", "client", "redirectUri"])
@@ -294,73 +243,23 @@ pub fn check_schema(name: &str, value: &Value) -> bool {
     }
 }
 
-// Value form: check the value's canonical JSON as received bytes.
-fn check_value(name: &str, way: &str, value: &Value) -> bool {
-    canonicalize(value).is_ok_and(|text| receive(name, way, text.as_bytes()).is_some())
-}
-
-// Received form: the raw byte length is checked before the bytes are parsed.
-fn receive(name: &str, way: &str, bytes: &[u8]) -> Option<Value> {
-    let (schema, cap) = find(name).and_then(|r| side(r, way))?;
-    if bytes.len() > cap {
-        return None;
-    }
-    let value = parse_strict(bytes).ok()?;
-    check_schema(schema, &value).then_some(value)
-}
-
 pub fn check_route_request(name: &str, value: &Value) -> bool {
-    check_value(name, "request", value)
+    CONTRACT.check_value(name, "request", value)
 }
 pub fn check_route_response(name: &str, value: &Value) -> bool {
-    check_value(name, "response", value)
+    CONTRACT.check_value(name, "response", value)
 }
 pub fn check_route_request_bytes(name: &str, bytes: &[u8]) -> bool {
-    receive(name, "request", bytes).is_some()
+    CONTRACT.receive(name, "request", bytes).is_some()
 }
 pub fn check_route_response_bytes(name: &str, bytes: &[u8]) -> bool {
-    receive(name, "response", bytes).is_some()
+    CONTRACT.receive(name, "response", bytes).is_some()
 }
 
 /// A known, non-revoked device confirmed in the current epoch that holds the route's capability,
 /// given the device API's peer form.
 pub fn route_allows(name: &str, peer: &Value) -> bool {
-    let Some(r) = find(name) else {
-        return false;
-    };
-    if !shape(
-        peer,
-        &[
-            "role",
-            "known",
-            "revoked",
-            "epoch",
-            "confirmedEpoch",
-            "capabilities",
-            "sidecarClaim",
-            "bootstrapDone",
-        ],
-    ) {
-        return false;
-    }
-    let Some(held) = decode::<Vec<DeviceCapability>>(&peer["capabilities"]) else {
-        return false;
-    };
-    peer["role"].is_string()
-        && peer["known"].is_boolean()
-        && peer["revoked"].is_boolean()
-        && safe(&peer["epoch"])
-        && (peer["confirmedEpoch"].is_null() || safe(&peer["confirmedEpoch"]))
-        && peer["sidecarClaim"].is_boolean()
-        && peer["bootstrapDone"].is_boolean()
-        && held.iter().enumerate().all(|(i, c)| !held[..i].contains(c))
-        && peer["known"] == true
-        && peer["revoked"] == false
-        && peer["role"] == r.role
-        && peer["confirmedEpoch"] == peer["epoch"]
-        && peer["capabilities"]
-            .as_array()
-            .is_some_and(|caps| caps.contains(&json!(r.capability)))
+    CONTRACT.allows(name, peer)
 }
 
 /// A refusal names only what was refused, never a submitted value.
@@ -372,15 +271,10 @@ pub enum OAuthRelayError {
     Response,
 }
 
-const REDACTED: &str = "[redacted]";
-
 fn request_bytes(name: &str, value: &Value) -> Result<Vec<u8>, OAuthRelayError> {
-    let text = canonicalize(value).map_err(|_| OAuthRelayError::Request)?;
-    if check_route_request_bytes(name, text.as_bytes()) {
-        Ok(text.into_bytes())
-    } else {
-        Err(OAuthRelayError::Request)
-    }
+    CONTRACT
+        .request_body(name, value)
+        .ok_or(OAuthRelayError::Request)
 }
 
 /// The `client` call. Rust sends the client natively, so its secret never enters the webview.
@@ -519,7 +413,9 @@ pub struct GmailFlowAuthorization {
 impl GmailFlowAuthorization {
     /// Received bytes, refused over 8 KiB before parsing.
     pub fn from_json(bytes: &[u8]) -> Result<Self, OAuthRelayError> {
-        let value = receive("authorize", "response", bytes).ok_or(OAuthRelayError::Response)?;
+        let value = CONTRACT
+            .receive("authorize", "response", bytes)
+            .ok_or(OAuthRelayError::Response)?;
         let field = |name: &str| text(&value, name).unwrap_or_default().to_owned();
         let number = |name: &str| value[name].as_u64().unwrap_or_default();
         Ok(Self {

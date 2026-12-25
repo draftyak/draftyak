@@ -96,9 +96,12 @@ the SDK exposes `Response.bodyRef` so callers cannot mistake them for fetched by
 
 ## Parent-granted lookup membership
 
-For the canonical `calendar.freebusy`, `contact.notes` and `kb.lookup` tools,
-the parent supplies `_meta["io.github.draftyak/lookup-permit"]` on each admitted
-MCP `tools/call`. The SDK captures that value for the call and echoes it as
+For the canonical `calendar.freebusy`, `contact.notes` and `kb.lookup` tools and
+for `tool_probe`, a tool plugin's setup check, the parent supplies
+`_meta["io.github.draftyak/lookup-permit"]` on each admitted MCP `tools/call`. In
+this section a lookup is a call to any of the four;
+[Tool v1](extensions/tool-v1.md#setup-check) says how a probe differs from the
+others. The SDK captures that value for the call and echoes it as
 `host/fetch.params.lookupPermit`. `LookupPermit` is exactly 32 bytes encoded as
 43 canonical unpadded base64url characters, including zero unused terminal bits.
 Padding, whitespace, alternate alphabets, malformed values and coercion are
@@ -115,10 +118,12 @@ memory isolation. Retired A's grant cannot be revived by calling while B is acti
 
 ### Admission and accounting
 
-Parents implementing lookup membership must establish all of these boundaries:
+Parents implementing lookup membership must establish all of these boundaries. A
+probe has no account, consent or routing, so what they say about those is for the
+three kinds only:
 
 - Before sending a lookup to a ready, discovered instance, reserve a native
-  invocation/resource slot and validate the canonical kind, hub-bound arguments,
+  invocation/resource slot and validate the canonical tool, hub-bound arguments,
   current account/instance generation, consent and routing. Merge MCP metadata,
   replacing any caller value at the reserved key. A child-supplied label, ID,
   argument, deadline or signal cannot create a grant.
@@ -130,16 +135,16 @@ Parents implementing lookup membership must establish all of these boundaries:
   draws the birthday bound is at most n(n-1)/2^257. An accidental disposed-token
   collision could make old bytes identify a later grant in the same generation.
 - Keep trusted references to the actual attached transport/process generation,
-  instance, admitted account, native invocation, canonical kind/arguments, current
+  instance, admitted account, native invocation, canonical tool/arguments, current
   policy/consent, native cancellation signal, monotonic deadline and attempt count.
   The actual consumer must supply its reviewed finite admission/resource bound.
   Active plus retiring resources count until disposal finishes; no slot means no
   issuance or dispatch, unlimited queue or deadline extension. The 16-active-host-
   request ceiling is separate and does not select a 16-lookup admission policy.
 - Start the deadline at ready admission/send: 5,000 ms for `contact.notes` and
-  `kb.lookup`, 15,000 ms for `calendar.freebusy`. At the exact deadline the grant
-  is inactive. Child timeouts, rule timeouts, retries and first fetch never extend
-  or reset it; existing stricter limits continue to apply.
+  `kb.lookup`, 15,000 ms for `calendar.freebusy` and `tool_probe`. At the exact
+  deadline the grant is inactive. Child timeouts, rule timeouts, retries and first
+  fetch never extend or reset it; existing stricter limits continue to apply.
 - Before any asynchronous policy, DNS, secret or transport work, require the
   active token's exact receiving transport/generation/instance and unchanged
   native admission, then atomically reserve one of four attempts. A valid matching
@@ -192,11 +197,10 @@ callable low-level serving plumbing, not authority. Child-supplied values remain
 subject to the parent ledger. The handler's existing third metadata argument and
 fourth request/progress context are preserved.
 
-Ordinary channel/provider calls do not inherit tool permits. This lookup contract
-does not select probe, setup or re-probe admission or a probe timeout. An unbound
-request must never be guessed to be a probe. Those paths and the actual finite
-native active-plus-retiring resource bound require reviewed consumer inputs before
-whole process activation.
+Ordinary channel/provider calls do not inherit tool permits, and `tool_describe`
+gets none. An unbound request must never be guessed to be a lookup or a probe. The
+actual finite native active-plus-retiring resource bound requires reviewed consumer
+inputs before whole process activation.
 
 There is no negotiated host-feature handshake. A new parent refuses old SDK
 unbound tool egress; a new SDK requires a conforming parent for covered tool fetch.

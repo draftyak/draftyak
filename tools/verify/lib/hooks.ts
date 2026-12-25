@@ -1,4 +1,5 @@
 import type { Listing, lockfileProblems, PackageCheck, packageInputs } from "./listing.ts";
+import type { PinnedLink } from "./pins.ts";
 import type { Checkout, Kind } from "./safe-fs.ts";
 
 // The script names pnpm runs on its own, shared by the proof (the wiring rule of reserved-only
@@ -113,6 +114,8 @@ export interface InstallDeps {
 	readonly repeatedKey: (text: string) => boolean;
 	// lib/listing.ts's lockfileProblems: the root lockfile's lines its rule refuses.
 	readonly lockfileProblems: typeof lockfileProblems;
+	// lib/pins.ts's judgePins, its links: the links to a reserved package the lockfile may hold.
+	readonly pinnedLinks: (checkout: Checkout, listing: Listing) => readonly PinnedLink[];
 	// lib/workspace-policy.ts's approvedManager: whether a root manifest's text pins the approved
 	// pnpm once.
 	readonly approvedManager: (text: string) => boolean;
@@ -230,8 +233,8 @@ interface Manifest {
 	// Whether the allowed root's name is a string holding a reserved word; false for an ordinary one.
 	readonly reservedName: boolean;
 	// An ordinary manifest's bins (binsOf); none for the allowed root's, which only openAllowedManifest
-	// reads, for its script names and that one answer about its name: the name itself isn't kept, so no
-	// lockfile link can reach it.
+	// reads, for its script names and that one answer about its name: the name itself isn't kept, so the
+	// only lockfile link that reaches it is a pinned file's, to a package without bins (lib/pins.ts).
 	readonly bins: Bins | null;
 	// An ordinary manifest's dependencies and their specs (specsOf); none for the allowed root's.
 	readonly specs: readonly (readonly [string, unknown])[] | null;
@@ -479,11 +482,12 @@ export function checkInstallInputs(
 	}
 	// The root lockfile, which a frozen install installs and links as it is: a listed regular file
 	// in the form lockfileProblems reads, linking each dependency only to the workspace package of its
-	// name.
+	// name, or to a reserved one as a pinned file allows.
 	if (rules.has("lockfile") && checkout.kindOf(LOCKFILE) !== "missing") {
 		const lock = plain(LOCKFILE) ? checkout.readText(LOCKFILE) : "unreadable";
 		const named = dirs.map((dir) => ({ dir, name: names.get(at(dir, MANIFEST)) ?? null }));
-		if (lock === "unreadable" || deps.lockfileProblems(lock, named).length > 0) {
+		const links = deps.pinnedLinks(checkout, listing);
+		if (lock === "unreadable" || deps.lockfileProblems(lock, named, links).length > 0) {
 			add("lockfile", LOCKFILE);
 		}
 	}

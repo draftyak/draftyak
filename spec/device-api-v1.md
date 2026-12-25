@@ -49,7 +49,8 @@ The events socket upgrades with WebSocket subprotocol `draftyak.events.v1`.
 The conditional host contract adds its exclusive role and host frames later;
 ordinary device routes do not accept a host peer. Other routes for inbox, drafts,
 outbox lists/actions, settings and audit are hub-request contracts. Claim exchange,
-scheduling summaries, code relay and hub-key delivery retain their own contracts.
+scheduling summaries, code relay, the Slack tokens and hub-key delivery retain
+their own contracts.
 
 ## Requests and status
 
@@ -88,11 +89,13 @@ body never says what the secret is for; the operation's own record does.
 
 Each secret's contract says when it comes. So far there are two, and both come
 after the review: an AI provider's API key on `tool.secret-set`, whose review
-shows where the key will go, and the new PIN on `security.pin-change`. A Slack
-token or a tool's URL secret will have to come before the review, because the
-hub learns what that review must show only by trying the secret: the workspace
-and user, or the URL's answer. The contract that adds one also says what the
-review answers until then, and names the facts it may show.
+shows where the key will go, and the new PIN on `security.pin-change`. A tool's
+URL secret will have to come before the review, because the hub learns what that
+review must show only by trying the secret: the URL's answer. The contract that
+adds one also says what the review answers until then, and names the facts it may
+show. A Slack workspace's two tokens don't use this route: the device sends them
+before the operation exists, with the call of
+[Slack connect v1](slack-connect-v1.md).
 
 - An operation that the hub doesn't know, that another device created or that
   takes no secret is `NOT_FOUND`. One that has ended is `STALE`, and so is one

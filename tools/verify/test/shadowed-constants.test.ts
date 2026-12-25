@@ -39,6 +39,15 @@ const SCRIPTS: Readonly<Record<string, string>> = {
 	"p/src/c.mjs": `${PLACED}const run = ({ ...script }) => ${START};\nrun({ toString: () => "./gen/x.mjs" });\n`,
 	"p/src/d.mjs": `${PLACED}export function run() {\n\tfunction* script() {}\n\tscript.toString = () => "./gen/x.mjs";\n\treturn ${START};\n}\n`,
 };
+const AT = 'fileURLToPath(new URL("./x.mjs", import.meta.url))';
+const OUTSIDE: Readonly<Record<string, string>> = {
+	"p/src/a.mjs": `${CHILD}import { fileURLToPath } from "node:url";\nexport function own() {\n\tconst script = ${AT};\n\treturn script;\n}\nglobalThis.script = "./gen/x.mjs";\n${START};\n`,
+	"p/src/b.mjs": `${CHILD}import { fileURLToPath } from "node:url";\nif (process.argv.length > 2) {\n\tconst script = ${AT};\n\tvoid script;\n}\nexport const run = () => ${START};\n`,
+	"p/src/c.mjs": `import { fork } from "node:child_process";\nimport { fileURLToPath } from "node:url";\nexport const own = () => {\n\tconst script = ${AT};\n\treturn script;\n};\nexport const run = () => fork(script);\n`,
+};
+const HEAD: Readonly<Record<string, string>> = {
+	"p/src/a.mjs": `${CHILD}import { fileURLToPath } from "node:url";\nfor (const script = ${AT}; ; ) {\n\tvoid script;\n\tbreak;\n}\n${START};\n`,
+};
 const GIT = 'execFileSync("git", ["status"], options)';
 const OPTIONS: Readonly<Record<string, string>> = {
 	"p/src/a.mjs": `${CHILD}const options = { cwd: "." };\nconst run = ({ ...options }) => ${GIT};\nrun({ env: { GIT_CONFIG_COUNT: "1" } });\n`,
@@ -75,6 +84,20 @@ describe("a constant that holds a child's script or its options", () => {
 
 	it("is refused as a child's options where an object rest binds it again or a spread copies it", async () => {
 		expect(await refused({ ...OPTIONS, ...LISTED })).toEqual(allRefused(OPTIONS));
+	});
+
+	it("is refused as a node child's script outside the block, or the loop, that holds it", async () => {
+		expect(await refused({ ...OUTSIDE, ...LISTED })).toEqual(allRefused(OUTSIDE));
+		expect(await refused({ ...HEAD, ...LISTED })).toEqual(allRefused(HEAD));
+	});
+
+	it("passes as a node child's script in its block and in one inside it", async () => {
+		const files = {
+			"p/src/a.mjs": `${CHILD}import { fileURLToPath } from "node:url";\nexport function run() {\n\tconst script = ${AT};\n\treturn ${START};\n}\n`,
+			"p/src/b.mjs": `${PLACED}export const run = () => {\n\tfor (const _ of [1]) ${START};\n};\n`,
+			"p/src/c.mjs": `${CHILD}import { fileURLToPath } from "node:url";\ntry {\n\tconst script = ${AT};\n\tif (script !== "") {\n\t\t${START};\n\t}\n} finally {\n}\n`,
+		};
+		expect(await refused({ ...files, ...LISTED })).toEqual([]);
 	});
 
 	it("passes where only a key and a member share its name", async () => {
@@ -124,6 +147,18 @@ const RULES: readonly (readonly [string, string, string, Readonly<Record<string,
 		"\tif (bindingSites(tokens, name.value).some((site) => site !== only)) return false;\n",
 		"",
 		{ "p/src/d.mjs": SCRIPTS["p/src/d.mjs"] ?? "" },
+	],
+	[
+		"a node child's script is read only in the block that holds its constant",
+		"if (head || range[0] < block.start || range[0] > block.end) return false;",
+		"if (head) return false;",
+		OUTSIDE,
+	],
+	[
+		"a loop head's constant holds a node child's script in no block",
+		"if (head || range[0] < block.start || range[0] > block.end) return false;",
+		"if (range[0] < block.start || range[0] > block.end) return false;",
+		HEAD,
 	],
 	[
 		"a rest's and a spread's names use a child's options",

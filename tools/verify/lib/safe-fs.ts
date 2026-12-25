@@ -9,8 +9,8 @@ import {
 	realpathSync,
 } from "node:fs";
 import path from "node:path";
-import { reservedPath } from "../../../reserved-tests.ts";
-import { ALLOWED_ROOTS } from "./allowed.ts";
+import { reservedPath, reservedWord } from "../../../reserved-tests.ts";
+import { ALLOWED_CRATES, ALLOWED_ROOTS, type ReservedCrate } from "./allowed.ts";
 
 // A checked view of a checkout. Paths are below the checkout's real folder, with / separators.
 // Every folder on the way to a path must be a real folder whose real path is that path: a link,
@@ -80,6 +80,8 @@ const utf8 = new TextDecoder();
 // Installed packages and git's own files: never read in any spelling the platform opens as them,
 // and never listed where the disk spells them so, as Vitest leaves out only those spellings.
 const UNWALKED = new Set(["node_modules", ".git"]);
+const unopened = (segments: readonly string[]): boolean =>
+	segments.some((segment) => UNWALKED.has(fold(segment)));
 
 // A path as the platform compares paths: on Windows without case and with either slash, on macOS
 // without case and in NFC, elsewhere as is.
@@ -99,6 +101,11 @@ export function fold(file: string, platform: NodeJS.Platform = process.platform)
 export function anyCase(name: string, platform: NodeJS.Platform = process.platform): string {
 	return fold(name, platform).normalize("NFC").toUpperCase().toLowerCase();
 }
+
+// Whether a path lies in a reserved crate's folder, spelled as the list spells it, and names no
+// reserved word below it: the files of that crate that count as ordinary Rust.
+export const inCrate = (crates: readonly ReservedCrate[], rel: string): boolean =>
+	crates.some(({ root }) => rel.startsWith(root) && !reservedWord.test(rel.slice(root.length)));
 
 const WINDOWS_SPECIAL = /[\\:*?"<>|]|[. ]$/;
 const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|conin\$|conout\$|com\d|lpt\d)(?:\.|$)/i;
@@ -151,21 +158,25 @@ export interface RealPath {
 export interface CheckoutOptions {
 	// The allowed reserved roots, each ending in "/": lib/allowed.ts's unless a test gives its own.
 	readonly allowedRoots?: readonly string[];
+	// The reserved crates: lib/allowed.ts's where the roots are its own too, none otherwise.
+	readonly crates?: readonly ReservedCrate[];
 }
 
 export class Checkout {
 	// The checkout's real folder (links above it are fine). When the given folder isn't a readable
 	// folder, it's that folder, resolved where it can be, and every answer is "unreadable".
 	readonly root: string;
+	readonly allowedRoots: readonly string[];
+	readonly crates: readonly ReservedCrate[];
 	readonly #fs: FsOps;
-	readonly #allowedRoots: readonly string[];
 	readonly #usable: boolean;
 	readonly #listings = new Map<string, Listing | "unreadable">();
 	readonly #seen = new Map<string, Seen>();
 
 	constructor(root: string, fs: FsOps = nodeFs, options: CheckoutOptions = {}) {
 		this.#fs = fs;
-		this.#allowedRoots = options.allowedRoots ?? ALLOWED_ROOTS;
+		this.allowedRoots = options.allowedRoots ?? ALLOWED_ROOTS;
+		this.crates = options.crates ?? (options.allowedRoots === undefined ? ALLOWED_CRATES : []);
 		let given = root;
 		let real: string | null = null;
 		try {
@@ -188,9 +199,9 @@ export class Checkout {
 	}
 
 	// The text of a regular file with one link, decoded as UTF-8 (a BOM dropped). "unreadable" for
-	// anything else, for reserved-named paths, paths in an allowed root and node_modules or .git
-	// contents (all refused before any call), for a NUL byte, more than TEXT_LIMIT bytes, or a
-	// descriptor that isn't the file the kind check saw.
+	// anything else, for reserved-named paths but a reserved crate's (inCrate), paths in an allowed
+	// root and node_modules or .git contents (all refused before any call), for a NUL byte, more than
+	// TEXT_LIMIT bytes, or a descriptor that isn't the file the kind check saw.
 	readText(rel: string): string | "unreadable" {
 		const bytes = this.readBytes(rel);
 		return bytes === "unreadable" ? bytes : utf8.decode(bytes);
@@ -203,14 +214,23 @@ export class Checkout {
 		return this.#read(segments);
 	}
 
-	// The one read inside an allowed root: that root's own package.json, so its script names, and that
-	// its package's name holds a reserved word, can be checked. Any other path is "unreadable" without a
-	// call.
+	// One of the two reads inside an allowed root: that root's own package.json, so its script names,
+	// and that its package's name holds a reserved word, can be checked. Any other path is "unreadable"
+	// without a call.
 	openAllowedManifest(rel: string): string | "unreadable" {
+		return this.allowedRoots.some((root) => `${root}package.json` === rel)
+			? this.openPinned(rel)
+			: "unreadable";
+	}
+
+	// The other read inside an allowed root: a file a pinned one leads to (lib/pins.ts), which the gate
+	// reads as ordinary code. A path outside the allowed roots, or spelled otherwise than below one, and
+	// node_modules or .git contents are "unreadable" without a call.
+	openPinned(rel: string): string | "unreadable" {
 		const segments = segmentsOf(rel);
 		if (segments === null || !this.#usable) return "unreadable";
-		const manifest = segments.join("/");
-		if (!this.#allowedRoots.some((root) => `${root}package.json` === manifest)) return "unreadable";
+		if (unopened(segments)) return "unreadable";
+		if (!this.allowedRoots.some((root) => rel.startsWith(root))) return "unreadable";
 		const bytes = this.#read(segments);
 		return bytes === "unreadable" ? bytes : utf8.decode(bytes);
 	}
@@ -402,12 +422,13 @@ export class Checkout {
 	}
 
 	// Paths no read here may open: node_modules or .git contents, reserved-named paths (measured
-	// below the root) and paths in an allowed root, in any case.
+	// below the root) but a reserved crate's, and paths in an allowed root, in any case.
 	#held(segments: readonly string[]): boolean {
-		if (segments.some((segment) => UNWALKED.has(fold(segment)))) return true;
+		if (unopened(segments)) return true;
+		if (inCrate(this.crates, segments.join("/"))) return false;
 		if (reservedPath(this.#full(segments), this.root)) return true;
 		const rel = `${segments.join("/")}/`.toLowerCase();
-		return this.#allowedRoots.some((root) => rel.startsWith(root.toLowerCase()));
+		return this.allowedRoots.some((root) => rel.startsWith(root.toLowerCase()));
 	}
 
 	#read(segments: readonly string[]): Uint8Array | "unreadable" {

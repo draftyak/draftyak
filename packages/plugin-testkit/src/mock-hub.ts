@@ -227,8 +227,9 @@ export function createMockHub(options: MockHubOptions): MockHub {
 					}
 					return result;
 				},
-				kind?.kind,
+				manifest.kind === "tool" && name === "tool_probe" ? name : kind?.kind,
 				params.arguments,
+				callOptions?.signal,
 			);
 		},
 		close() {

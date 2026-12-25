@@ -214,22 +214,113 @@ const authorizationRefusals: readonly (readonly [string, string])[] = [
 const BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const nonCanonicalState = `${STATE.slice(0, 42)}${BASE64URL[BASE64URL.indexOf(STATE.slice(42)) + 1]}`;
 
-export function valueCases(): RelayCase[] {
-	const cases: RelayCase[] = [];
-	const add = (id: string, action: string, fields: ObjectValue, valid: boolean): void => {
-		cases.push({ id, action, ...fields, valid });
-	};
-	const request = (id: string, route: string, value: unknown, valid: boolean): void =>
-		add(`request-${id}`, "request", { route, value }, valid);
-	const response = (id: string, route: string, value: unknown, valid: boolean): void =>
-		add(`response-${id}`, "response", { route, value }, valid);
-	const received = (
+export interface CaseList {
+	readonly cases: RelayCase[];
+	readonly add: (id: string, action: string, fields: ObjectValue, valid: boolean) => void;
+	readonly request: (id: string, route: string, value: unknown, valid: boolean) => void;
+	readonly response: (id: string, route: string, value: unknown, valid: boolean) => void;
+	readonly received: (
 		id: string,
 		action: "request" | "response",
 		route: string,
 		bytes: string | Uint8Array,
 		valid: boolean,
-	): void => add(`${action}-${id}`, action, { route, receivedHex: hex(bytes) }, valid);
+	) => void;
+}
+export function caseList(): CaseList {
+	const cases: RelayCase[] = [];
+	const add: CaseList["add"] = (id, action, fields, valid) => {
+		cases.push({ id, action, ...fields, valid });
+	};
+	return {
+		cases,
+		add,
+		request: (id, route, value, valid) => add(`request-${id}`, "request", { route, value }, valid),
+		response: (id, route, value, valid) =>
+			add(`response-${id}`, "response", { route, value }, valid),
+		received: (id, action, route, bytes, valid) =>
+			add(`${action}-${id}`, action, { route, receivedHex: hex(bytes) }, valid),
+	};
+}
+
+// The answers of a route whose response is a flow view.
+export function viewCases(
+	{ response, received }: CaseList,
+	route: string,
+	view: ObjectValue,
+): void {
+	response(`${route}-view`, route, view, true);
+	response(`${route}-view-empty`, route, {}, true);
+	response(`${route}-view-nested`, route, { a: { b: [1, "x", null, true] } }, true);
+	// A "__proto__" member is an ordinary member, counted like any other.
+	response(`${route}-view-proto-member`, route, JSON.parse('{"__proto__":{"phase":"x"}}'), true);
+	response(
+		`${route}-view-proto-over-cap`,
+		route,
+		JSON.parse(`{"__proto__":"${"x".repeat(8192)}"}`),
+		false,
+	);
+	response(`${route}-view-over-cap`, route, { phase: "x".repeat(8192) }, false);
+	response(`${route}-view-utf8-at-cap`, route, { phase: "\u00e9".repeat(4090) }, true);
+	response(`${route}-view-utf8-over-cap`, route, { phase: "\u00e9".repeat(4096) }, false);
+	for (const [name, value] of [
+		["null", null],
+		["array", []],
+		["string", "view"],
+		["number", 0],
+		["boolean", true],
+	] as const)
+		response(`${route}-view-${name}`, route, value, false);
+	for (const [name, text, valid] of [
+		["spaced", ' {"phase":"failed"} ', true],
+		["duplicate-member", '{"phase":"ready","phase":"failed"}', false],
+		["trailing-text", "{} {}", false],
+		["lone-surrogate", '{"a":"\\ud800"}', false],
+		["array", "[]", false],
+		["empty", "", false],
+		["blank", "   ", false],
+	] as const)
+		received(`${route}-view-received-${name}`, "response", route, text, valid);
+	received(
+		`${route}-view-received-invalid-utf8`,
+		"response",
+		route,
+		Buffer.concat([Buffer.from('{"a":"'), Buffer.from([0xff]), Buffer.from('"}')]),
+		false,
+	);
+}
+
+// Each cap counts the received bytes: legal whitespace up to the cap, then one byte more.
+export function capCases(
+	{ add }: CaseList,
+	route: RouteVector,
+	requestValue: ObjectValue,
+	responseValue: ObjectValue,
+): void {
+	for (const [direction, value, cap] of [
+		["request", requestValue, route.requestBytes],
+		["response", responseValue, route.responseBytes],
+	] as const) {
+		for (const length of [cap, cap + 1]) {
+			add(
+				`${direction}-${route.id}-received-${length}`,
+				direction,
+				{ route: route.id, value, padToBytes: length },
+				length === cap,
+			);
+			add(
+				`cap-${route.id}-${direction}-${length}`,
+				"cap",
+				{ route: route.id, direction, length },
+				length === cap,
+			);
+		}
+	}
+}
+
+export function valueCases(): RelayCase[] {
+	const list = caseList();
+	const { cases, request, response, received } = list;
 
 	request("client-base", "client", clientRequest(), true);
 	request(
@@ -405,47 +496,7 @@ export function valueCases(): RelayCase[] {
 			);
 		}
 
-	for (const route of ["client", "relay"]) {
-		response(`${route}-view`, route, flowView(), true);
-		response(`${route}-view-empty`, route, {}, true);
-		response(`${route}-view-nested`, route, { a: { b: [1, "x", null, true] } }, true);
-		// A "__proto__" member is an ordinary member, counted like any other.
-		response(`${route}-view-proto-member`, route, JSON.parse('{"__proto__":{"phase":"x"}}'), true);
-		response(
-			`${route}-view-proto-over-cap`,
-			route,
-			JSON.parse(`{"__proto__":"${"x".repeat(8192)}"}`),
-			false,
-		);
-		response(`${route}-view-over-cap`, route, { phase: "x".repeat(8192) }, false);
-		response(`${route}-view-utf8-at-cap`, route, { phase: "\u00e9".repeat(4090) }, true);
-		response(`${route}-view-utf8-over-cap`, route, { phase: "\u00e9".repeat(4096) }, false);
-		for (const [name, value] of [
-			["null", null],
-			["array", []],
-			["string", "view"],
-			["number", 0],
-			["boolean", true],
-		] as const)
-			response(`${route}-view-${name}`, route, value, false);
-		for (const [name, text, valid] of [
-			["spaced", ' {"phase":"failed"} ', true],
-			["duplicate-member", '{"phase":"ready","phase":"failed"}', false],
-			["trailing-text", "{} {}", false],
-			["lone-surrogate", '{"a":"\\ud800"}', false],
-			["array", "[]", false],
-			["empty", "", false],
-			["blank", "   ", false],
-		] as const)
-			received(`${route}-view-received-${name}`, "response", route, text, valid);
-		received(
-			`${route}-view-received-invalid-utf8`,
-			"response",
-			route,
-			Buffer.concat([Buffer.from('{"a":"'), Buffer.from([0xff]), Buffer.from('"}')]),
-			false,
-		);
-	}
+	for (const route of ["client", "relay"]) viewCases(list, route, flowView());
 
 	const relayText = JSON.stringify(relayRequest());
 	received(
@@ -498,34 +549,15 @@ export function valueCases(): RelayCase[] {
 	] as const)
 		received(name, action, route, text, false);
 
-	// Each cap counts the received bytes: legal whitespace up to the cap, then one byte more.
-	for (const route of routes) {
-		const requestValue = {
-			client: clientRequest,
-			authorize: authorizeRequest,
-			relay: relayRequest,
-		}[route.id as "client" | "authorize" | "relay"]();
-		const responseValue = route.id === "authorize" ? authorization() : flowView();
-		for (const [direction, value, cap] of [
-			["request", requestValue, route.requestBytes],
-			["response", responseValue, route.responseBytes],
-		] as const) {
-			for (const length of [cap, cap + 1]) {
-				add(
-					`${direction}-${route.id}-received-${length}`,
-					direction,
-					{ route: route.id, value, padToBytes: length },
-					length === cap,
-				);
-				add(
-					`cap-${route.id}-${direction}-${length}`,
-					"cap",
-					{ route: route.id, direction, length },
-					length === cap,
-				);
-			}
-		}
-	}
+	for (const route of routes)
+		capCases(
+			list,
+			route,
+			{ client: clientRequest, authorize: authorizeRequest, relay: relayRequest }[
+				route.id as "client" | "authorize" | "relay"
+			](),
+			route.id === "authorize" ? authorization() : flowView(),
+		);
 	// A legal compact number keeps the received bytes within the cap though the canonical form
 	// would pass it, and the cap still holds one byte later.
 	const long = authorization();
@@ -542,8 +574,9 @@ export function valueCases(): RelayCase[] {
 	return cases;
 }
 
-export function accessCases(): RelayCase[] {
+export function accessCases(table: readonly RouteVector[]): RelayCase[] {
 	const cases: RelayCase[] = [];
+	const first = table[0]?.id as string;
 	const peer = {
 		role: "device",
 		known: true,
@@ -557,7 +590,7 @@ export function accessCases(): RelayCase[] {
 	const add = (id: string, route: string, value: unknown, valid: boolean): void => {
 		cases.push({ id: `access-${id}`, action: "access", route, peer: value, valid });
 	};
-	for (const { id: route } of routes) {
+	for (const { id: route } of table) {
 		add(`${route}-confirmed-admin`, route, peer, true);
 		add(`${route}-admin-only`, route, { ...peer, capabilities: ["admin"] }, true);
 		for (const [name, patch] of [
@@ -573,17 +606,17 @@ export function accessCases(): RelayCase[] {
 			add(`${route}-${name}`, route, { ...peer, ...patch }, false);
 	}
 	add("unknown-route", "start", peer, false);
-	add("peer-unknown-member", "client", { ...peer, extra: true }, false);
+	add("peer-unknown-member", first, { ...peer, extra: true }, false);
 	const { bootstrapDone: _, ...partial } = peer;
-	add("peer-missing-member", "client", partial, false);
-	add("peer-repeated-capability", "client", { ...peer, capabilities: ["admin", "admin"] }, false);
-	add("peer-unknown-capability", "client", { ...peer, capabilities: ["admin", "unknown"] }, false);
+	add("peer-missing-member", first, partial, false);
+	add("peer-repeated-capability", first, { ...peer, capabilities: ["admin", "admin"] }, false);
+	add("peer-unknown-capability", first, { ...peer, capabilities: ["admin", "unknown"] }, false);
 	// A capability is its name: an externally tagged object such as {"read": null} isn't one.
 	for (const [name, capabilities] of [
 		["tagged-capability", ["admin", { read: null }]],
 		["tagged-admin", [{ admin: null }]],
 	] as const)
-		add(`peer-${name}`, "client", { ...peer, capabilities }, false);
+		add(`peer-${name}`, first, { ...peer, capabilities }, false);
 	// Every member keeps its type, even one these routes don't read.
 	for (const [name, patch] of [
 		["known-number", { known: 1 }],
@@ -592,8 +625,8 @@ export function accessCases(): RelayCase[] {
 		["sidecar-claim-string", { sidecarClaim: "false" }],
 		["bootstrap-done-null", { bootstrapDone: null }],
 	] as const)
-		add(`peer-${name}`, "client", { ...peer, ...patch }, false);
-	add("peer-null", "client", null, false);
+		add(`peer-${name}`, first, { ...peer, ...patch }, false);
+	add("peer-null", first, null, false);
 	return cases;
 }
 
@@ -605,7 +638,7 @@ export const generate = (): VectorFile[] => [
 			description:
 				"The three Gmail code relay routes and their admission cases. A case's peer is the device API's peer form; valid says whether the route admits it.",
 			routes,
-			cases: accessCases(),
+			cases: accessCases(routes),
 		},
 	},
 	{

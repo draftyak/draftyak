@@ -160,6 +160,8 @@ describe("mutatedLibrary", () => {
 			.map((entry) => path.relative(dir, path.join(entry.parentPath, entry.name)))
 			.map((rel) => rel.split(path.sep).join("/"));
 		expect(written.toSorted()).toEqual(["package.json", ...library].toSorted());
+		// No letter a reserved word needs.
+		expect(path.basename(dir)).toMatch(/^[0-9a-f-]{36}$/);
 		expect(lib.length).toBeGreaterThan(10);
 		expect(JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8"))).toEqual({
 			type: "module",
