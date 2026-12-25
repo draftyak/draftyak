@@ -1,10 +1,12 @@
 import fs, {
+	appendFileSync,
 	copyFileSync,
 	linkSync,
 	lstatSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	rmdirSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -260,13 +262,50 @@ describe("a file that may have been a hub's", () => {
 		expect(listing(folder)).toEqual([DATABASE, "run"]);
 	});
 
+	/** The hub's first start ended right after its identity was written: this is what it left. */
+	async function unfolded(): Promise<{ hid: string; folder: string }> {
+		const folder = f.scratch();
+		const { checkpoint } = HubStore.prototype;
+		const fold = vi.spyOn(HubStore.prototype, "checkpoint").mockImplementationOnce(function (
+			this: HubStore,
+		) {
+			for (const suffix of ["", "-wal", "-shm"])
+				copyFileSync(`${f.database}${suffix}`, path.join(folder, `${DATABASE}${suffix}`));
+			checkpoint.call(this);
+		});
+		const { hid } = await f.open();
+		fold.mockRestore();
+		expect(lstatSync(path.join(folder, DATABASE)).size).toBe(4096);
+		return { hid, folder };
+	}
+
+	it("is known by its main file alone after the next start when the first one ended before", async () => {
+		const { hid, folder } = await unfolded();
+		const second = await f.open({ folder, log });
+		const alone = f.scratch();
+		copyFileSync(path.join(folder, DATABASE), path.join(alone, DATABASE));
+		const third = await f.open({ folder: alone, log });
+		expect([second.hid, third.hid, logged]).toEqual([hid, hid, []]);
+	});
+
+	it("opens all the same when a later start can't fold the log in", async () => {
+		const { hid, folder } = await unfolded();
+		const fold = vi
+			.spyOn(HubStore.prototype, "checkpoint")
+			.mockImplementationOnce(failing("SQLITE_FULL"));
+		const session = await f.open({ folder, log });
+		expect(session.hid).toBe(hid);
+		expect(fold).toHaveBeenCalledTimes(1);
+		expect(logged).toEqual([{ ...RESTARTED, action: "store.checkpoint_failed" }]);
+	});
+
 	it("stays the same hub when its first start couldn't fold the log in", async () => {
 		const fold = vi
 			.spyOn(HubStore.prototype, "checkpoint")
 			.mockImplementationOnce(failing("SQLITE_FULL"));
 		await refused("IDENTITY_UNAVAILABLE", "IDENTITY_UNAVAILABLE");
 		await starts([]);
-		// Only a start that makes the identity folds, so the next ones found it.
+		// The next starts found the identity and no log.
 		expect(fold).toHaveBeenCalledTimes(1);
 	});
 
@@ -336,6 +375,24 @@ describe("a file that may have been a hub's", () => {
 		expect(listing(f.folder)).toEqual([sign, DATABASE, "run"].toSorted());
 	});
 
+	it.each(signs)("gets no identity beside %s when it has only audit storage", async (sign) => {
+		(await database(f.database, f.key(), "audit", "core")).close();
+		mkdirSync(path.join(f.folder, sign));
+		for (let start = 0; start < 2; start++)
+			await refused("IDENTITY_UNAVAILABLE", "IDENTITY_UNAVAILABLE");
+		expect(listing(f.folder)).toEqual([sign, DATABASE, "run"].toSorted());
+		rmdirSync(path.join(f.folder, sign));
+		await starts([]);
+	});
+
+	it("stays when it has more pages than an unused one", async () => {
+		await stopped();
+		// The later pages of a fold can be on the disk before the first one is.
+		appendFileSync(f.database, Buffer.alloc(16 * 4096));
+		for (let start = 0; start < 2; start++) await refused(INCOMPLETE);
+		expect(listing(f.folder)).toEqual([DATABASE, "run"]);
+	});
+
 	it.each([
 		["-wal", 0],
 		["-shm", 0],
@@ -369,6 +426,13 @@ describe("an older file under the leftover's name", () => {
 		],
 		["a database with a schema", async () => (await database(aside, f.key(), "audit")).close()],
 		["another key's database", () => stopped(aside, f.otherKey())],
+		[
+			"a database with more pages than an unused one",
+			async () => {
+				await stopped(aside);
+				appendFileSync(aside, Buffer.alloc(16 * 4096));
+			},
+		],
 		["any other file", () => writeFileSync(aside, "DYTEST")],
 		["a folder", () => void mkdirSync(aside)],
 		[

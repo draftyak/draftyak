@@ -10,6 +10,8 @@ const JOURNAL = "-journal";
 const SIDE_FILES = DATABASE_FILE_SUFFIXES.filter((suffix) => suffix !== "");
 // The size of the database's pages: a rollback journal no larger than one holds none of them.
 const PAGE_BYTES = 4096;
+// An unused database has only a few pages, a hub's has hundreds, even if its first one is still old.
+const UNUSED_BYTES = 16 * PAGE_BYTES;
 // The migrator makes these two before the transaction of the very first schema, the audit's.
 const ANYTHING_ELSE =
 	"SELECT 1 AS found FROM main.sqlite_schema WHERE tbl_name NOT IN ('_migrations_audit','_migrations_audit_lock') LIMIT 1";
@@ -34,7 +36,7 @@ export interface UnfinishedFirstRun {
 /** Whether the name is free, or taken by a file as unused as the one that is to replace it. */
 function replaceable(aside: string, open: UnfinishedFirstRun["open"]): boolean {
 	const stat = statOf(aside);
-	if (stat && (!stat.isFile() || stat.nlink !== 1)) return false;
+	if (stat && (!stat.isFile() || stat.nlink !== 1 || stat.size > UNUSED_BYTES)) return false;
 	if (stat && stat.size > 0) {
 		const store = open(aside);
 		try {
@@ -58,7 +60,7 @@ export function setUnfinishedAside(unfinished: UnfinishedFirstRun): boolean {
 	const journal = `${filename}${JOURNAL}`;
 	try {
 		const database = statOf(filename);
-		if (!database?.isFile() || database.nlink !== 1) return false;
+		if (!database?.isFile() || database.nlink !== 1 || database.size > UNUSED_BYTES) return false;
 		for (const name of beside) {
 			if (database.size > 0 || name !== path.basename(journal)) return false;
 			const stat = statOf(journal);
