@@ -12954,8 +12954,8 @@ const MODULE_RULES: readonly (readonly [
 		[
 			[
 				"a runner config's mode set through brackets after of as a name in a for head",
-				'return !isPunct(tokens[at + 1], "]") && (named || endsValue(tokens, at - 1));',
-				'return !isPunct(tokens[at + 1], "]") && endsValue(tokens, at - 1);',
+				'return !isPunct(tokens[at + 1], "]") && (named || ends);',
+				'return !isPunct(tokens[at + 1], "]") && ends;',
 				'var of = { mode: "test", test: {} };\nfor (const x of of["mode"] = "x/vars") void x;\nmodule.exports = of;\n',
 			],
 			[
@@ -13612,7 +13612,7 @@ const MODULE_RULES: readonly (readonly [
 		],
 		[
 			"a built-in's prototype written by a member",
-			"if (memberWritten(tokens, chainEnd(read.at))) report(call, at);",
+			"if (defines || memberWritten(tokens, chainEnd(read.at))) report(call, at);",
 			"",
 			'Object.prototype.execArgv = ["--import", "./gen/x.mjs"];',
 		],
@@ -13642,7 +13642,7 @@ const MODULE_RULES: readonly (readonly [
 		],
 		[
 			"a pattern's prototype key of a built-in constructor",
-			'follow(tokens[renamed ? k + 2 : k]?.value ?? "", openerBefore(tokens, k));',
+			'follow(tokens[renamed ? k + 2 : k]?.value ?? "", pattern);',
 			"",
 			'const { prototype } = Object;\nprototype.execArgv = ["--import=./gen/x.mjs"];',
 		],
@@ -17012,8 +17012,8 @@ const MODULE_RULES: readonly (readonly [
 		"a name a member's key reads is no binding of the program's name",
 		{
 			file: "tools/verify/lib/imports.ts",
-			from: "(!memberKey(tokens, k) &&\n\t\t\t\t\t(rebinds(tokens, k) || writtenPast(tokens, k)",
-			to: "(true &&\n\t\t\t\t\t(rebinds(tokens, k) || writtenPast(tokens, k)",
+			from: "(!memberKey(tokens, k) &&\n\t\t\t\t\t(rebinds(tokens, k, true) || writtenPast(tokens, k)",
+			to: "(true &&\n\t\t\t\t\t(rebinds(tokens, k, true) || writtenPast(tokens, k)",
 		},
 		{
 			files: {

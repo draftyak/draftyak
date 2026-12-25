@@ -9,6 +9,7 @@ import {
 	CHILD_IMPORT,
 	importsCopy,
 	type Library,
+	libraryCopy,
 	moduleRefusals,
 } from "./module-check.ts";
 import { type TempRepo, tempRepo } from "./temp-repo.ts";
@@ -198,6 +199,9 @@ const GIVEN: readonly (readonly [string, string])[] = [
 	["(eval) = other;\neval(\"import('./gen/x.mjs')\");\n", "eval:unread"],
 	["Function! = other;\nFunction(\"return import('./gen/x.mjs')\")();\n", "Function:unread"],
 	["(process as any) = other;\nprocess.getBuiltinModule(name);\n", "process:unread"],
+	["(eval) = held;\n", "eval:unread"],
+	["Function! = held;\n", "Function:unread"],
+	["(process as any) = held;\n", "process:unread"],
 ];
 
 // Reads of the same targets, which write nothing.
@@ -439,8 +443,8 @@ const RULES: readonly (readonly [string, string, string, Readonly<Record<string,
 	],
 	[
 		"a program's name is bound again by such a write",
-		"(rebinds(tokens, k) || writtenPast(tokens, k) || imported(tokens, k))))",
-		"(rebinds(tokens, k) || imported(tokens, k))))",
+		"(rebinds(tokens, k, true) || writtenPast(tokens, k) || imported(tokens, k))))",
+		"(rebinds(tokens, k, true) || imported(tokens, k))))",
 		testFile("program", `${PROGRAM}(bin) = "python";\nspawnSync(bin, ["./gen/x.py"]);\n`),
 	],
 	[
@@ -451,8 +455,8 @@ const RULES: readonly (readonly [string, string, string, Readonly<Record<string,
 	],
 	[
 		"a function written so isn't the one declared",
-		"\t\t(rebinds(tokens, k) ||\n\t\t\twrittenPast(tokens, k) ||\n",
-		"\t\t(rebinds(tokens, k) ||\n",
+		"\t\t(rebinds(tokens, k, true) ||\n\t\t\twrittenPast(tokens, k) ||\n",
+		"\t\t(rebinds(tokens, k, true) ||\n",
 		{
 			"vitest.shared.ts": `${FACTORY}(vitestConfig as any) = () => ({ test: {} });\n`,
 			"a/vitest.config.ts":
@@ -467,8 +471,8 @@ const RULES: readonly (readonly [string, string, string, Readonly<Record<string,
 	],
 	[
 		"a CommonJS module's own name written so names another file",
-		"(rebinds(tokens, k) || writtenPast(tokens, k)))\n",
-		"rebinds(tokens, k))\n",
+		"(rebinds(tokens, k, true) || writtenPast(tokens, k)))\n",
+		"rebinds(tokens, k, true))\n",
 		{
 			"p/src/own.cts":
 				'const { createRequire } = require("node:module");\n__filename! = "/x/y.cjs";\ncreateRequire(__filename)("./x.cjs");\n',
@@ -520,7 +524,7 @@ const RULES: readonly (readonly [string, string, string, Readonly<Record<string,
 		"a loading name written so stays a loading one",
 		"if ((updated && !chained(tokens, at)) || writeAfter(tokens, at) !== null) return true;",
 		"if (writtenAt(tokens, at)) return true;",
-		rows(GIVEN, "(eval) = other", "Function! = other", "(process as any) = other"),
+		rows(GIVEN, "(eval) = held", "Function! = held", "(process as any) = held"),
 	],
 	[
 		"x! = globalThis gives x the global object",
@@ -594,6 +598,15 @@ const GUARDS: readonly (readonly [string, string, string, string])[] = [
 	],
 ];
 
+// The rules whose files write a global name, which a rule of its own refuses too: their copies take
+// that one out as well.
+const GLOBAL_WRITES = "\t\t...globalWrites(text, tokens, names),\n";
+const GLOBAL_RULES: ReadonlySet<string> = new Set([
+	"a loading name written so stays a loading one",
+	"globalThis! = x compares nothing",
+	"eval! = null compares nothing",
+]);
+
 describe("mutations: each rule taken out lets the writes it refuses through, and each guard refuses a read", () => {
 	const reads = Object.assign(
 		{},
@@ -609,8 +622,11 @@ describe("mutations: each rule taken out lets the writes it refuses through, and
 
 	it.each(RULES)(
 		"%s",
-		async (_rule, from, to, files) => {
-			expect(await refused({ ...BESIDE, ...files }, importsCopy(copies, from, to))).toEqual([]);
+		async (rule, from, to, files) => {
+			const file = "tools/verify/lib/imports.ts";
+			const also = GLOBAL_RULES.has(rule) ? [{ file, from: GLOBAL_WRITES, to: "" }] : [];
+			const copy = libraryCopy(copies, { file, from, to }, ...also);
+			expect(await refused({ ...BESIDE, ...files }, copy)).toEqual([]);
 		},
 		120_000,
 	);
