@@ -352,11 +352,18 @@ describe("pre-migration snapshots", () => {
 			events.push([kind, ...states(f)].join(" "));
 			fsync(descriptor);
 		});
+		const open = fs.openSync;
+		vi.spyOn(fs, "openSync").mockImplementation((file, flags, mode) => {
+			if (flags === "r" && path.dirname(String(file)) === f.snapshots)
+				events.push(["compare", ...states(f)].join(" "));
+			return open(file, flags, mode);
+		});
 		const directoryFlushes = vi.mocked(flushDirectory).mock;
 		const posix = process.platform === "win32" ? [] : ["directory"];
 		await store.migrate("fixture");
 		expect(events).toEqual([
 			"snapshot partial",
+			"compare partial",
 			...(process.platform === "win32"
 				? ["snapshot unfinished"]
 				: ["directory unfinished", `directory ${T0}`]),
@@ -815,14 +822,31 @@ describe("upgrade()", () => {
 		});
 	});
 
-	it("takes another after a run that changed nothing and couldn't remove its own", async () => {
+	it.each<[string, typeof MigrationError | typeof SnapshotError, (f: Prepared) => void]>([
+		[
+			"changed nothing",
+			MigrationError,
+			(f) => writeFileSync(path.join(f.sql, "0002_more.sql"), FAULT),
+		],
+		[
+			"couldn't flush its name",
+			SnapshotError,
+			(f) => {
+				addPending(f);
+				vi.mocked(flushDirectory).mockImplementationOnce(() => {
+					throw new Error("flush failed");
+				});
+			},
+		],
+	])("takes another after a run that %s and couldn't remove its own", async (_, error, fail) => {
 		const f = await prepared();
 		const store = f.open(f.settings);
-		writeFileSync(path.join(f.sql, "0002_more.sql"), FAULT);
+		fail(f);
 		vi.spyOn(fs, "unlinkSync").mockImplementationOnce(() => {
 			throw new Error("unlink failed");
 		});
-		await expect(store.migrate("fixture")).rejects.toThrow(MigrationError);
+		await expect(store.migrate("fixture")).rejects.toThrow(error);
+		expect(states(f)).toEqual(["unfinished"]);
 		const left = onlySnapshot(f);
 		store.write((tx) => tx.run("INSERT INTO test_rows VALUES ('between', 2)"));
 		addPending(f);
