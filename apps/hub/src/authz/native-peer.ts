@@ -224,8 +224,11 @@ export class NativeDeviceTls {
 			key?.fill(0);
 		}
 	}
-	/** Listens on a free loopback port, or at exactly this recorded bind; never anywhere else. */
-	async listen(bind?: DeviceBind): Promise<number> {
+	/**
+	 * Listens on a free loopback port, or at exactly this recorded bind; never anywhere else.
+	 * `ended` hears when the system has stopped taking connections there, which is for good.
+	 */
+	async listen(bind?: DeviceBind, ended?: () => void): Promise<number> {
 		if (this.#closed || this.#started || (bind !== undefined && !isDeviceBind(bind)))
 			return refused();
 		const { address, port } = bind ?? { address: "127.0.0.1", port: 0 };
@@ -234,6 +237,7 @@ export class NativeDeviceTls {
 			this.#server.once("error", failed);
 			this.#server.listen(port, address, () => {
 				this.#server.off("error", failed);
+				if (ended) this.#server.once("error", ended);
 				this.#hold(address);
 				resolve();
 			});

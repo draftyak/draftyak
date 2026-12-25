@@ -39,7 +39,7 @@ export interface PairingListeners {
 interface Listener {
 	readonly bind: DeviceBind;
 	readonly tls: NativeDeviceTls | undefined;
-	readonly state: PairingListenerStatus["state"];
+	readonly state: () => PairingListenerStatus["state"];
 	readonly reached: () => boolean;
 }
 
@@ -63,9 +63,17 @@ export function openPairingListeners(
 	const recorded = (): readonly DeviceBind[] =>
 		session.store.read((db) => deviceListeners(db, session.devices.state(db))).binds;
 
+	const later = (): void => {
+		clearTimeout(retry);
+		if (closed) return;
+		retry = setTimeout(settle, RETRY_MS);
+		retry.unref();
+	};
 	const open = async (bind: DeviceBind): Promise<void> => {
+		// One that the system ended may still be closing.
+		await held.get(bind.id)?.tls?.close();
 		let tls: NativeDeviceTls | undefined,
-			state: Listener["state"] = "address-missing",
+			state: PairingListenerStatus["state"] = "address-missing",
 			reached = false;
 		const here = onThisComputer(bind.address);
 		if (here && (await usedOnThisComputer(bind.address, bind.port))) state = "in-use";
@@ -76,13 +84,17 @@ export function openPairingListeners(
 					reached = true;
 					onPeer(peer, socket);
 				});
-				await tls.listen(bind);
+				await tls.listen(bind, () => {
+					state = "failed";
+					void tls?.close();
+					later();
+				});
 				state = "listening";
 			} catch (error) {
 				state = error instanceof NativeListenError ? error.failure : "failed";
 				await tls?.close();
 			}
-		held.set(bind.id, { bind, tls, state, reached: () => reached });
+		held.set(bind.id, { bind, tls, state: () => state, reached: () => reached });
 	};
 	/** One pass over the record. Returns whether something still has to be opened. */
 	const pass = async (): Promise<boolean> => {
@@ -97,12 +109,12 @@ export function openPairingListeners(
 		const stale = [...held.values()].filter(
 			({ bind, state }) =>
 				!binds.some(({ id }) => id === bind.id) ||
-				(state === "listening" && !onThisComputer(bind.address)),
+				(state() === "listening" && !onThisComputer(bind.address)),
 		);
 		for (const { bind } of stale) held.delete(bind.id);
 		await Promise.all(stale.map(({ tls }) => tls?.close()));
-		await Promise.all(binds.filter(({ id }) => held.get(id)?.state !== "listening").map(open));
-		return !read || [...held.values()].some(({ state }) => state !== "listening");
+		await Promise.all(binds.filter(({ id }) => held.get(id)?.state() !== "listening").map(open));
+		return !read || [...held.values()].some(({ state }) => state() !== "listening");
 	};
 	const run = async (): Promise<void> => {
 		clearTimeout(retry);
@@ -113,9 +125,7 @@ export function openPairingListeners(
 		}
 		// In the same turn as the last look at `changed`, so that no change is missed.
 		settling = undefined;
-		if (!waiting || closed) return;
-		retry = setTimeout(settle, RETRY_MS);
-		retry.unref();
+		if (waiting) later();
 	};
 	const settle = (): Promise<void> => {
 		changed = true;
@@ -131,7 +141,7 @@ export function openPairingListeners(
 				[...held.values()]
 					.sort((left, right) => (left.bind.id < right.bind.id ? -1 : 1))
 					.map(({ bind: { id, address, port }, state, reached }) =>
-						Object.freeze({ id, address, port, state, reached: reached() }),
+						Object.freeze({ id, address, port, state: state(), reached: reached() }),
 					),
 			),
 		async remove(peer: NativeDevicePeer, id: string): Promise<boolean> {
