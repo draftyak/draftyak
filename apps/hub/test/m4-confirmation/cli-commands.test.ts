@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type FakeTerminal, fakeTerminal } from "../../../cli/test/fake-terminal.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import { FakeClock, settle } from "../kernel/fake-clock.ts";
 import type { DeviceHub, PairedDevice } from "./fixture.ts";
@@ -12,7 +11,8 @@ const [
 	{ nativeBackupRecovery },
 	{ formatRecoveryCode, generateRecoveryCode },
 	{ newId },
-	{ main },
+	{ draftyak: runIn },
+	{ seedDevice },
 ] = await Promise.all([
 	import("./fixture.ts"),
 	import("./outbox-rows.ts"),
@@ -20,7 +20,8 @@ const [
 	import("../../src/lifecycle/session.ts"),
 	import("../../src/recovery/recovery-code.ts"),
 	import("../../src/kernel/ids.ts"),
-	import("@draftyak/cli"),
+	import("../support/draftyak.ts"),
+	import("./device-rows.ts"),
 ]);
 
 const MINUTE = 60_000;
@@ -33,23 +34,9 @@ describe("the command line at the hub's own computer", { concurrent: false }, ()
 	let hub: DeviceHub;
 	let clock: FakeClock;
 	let control: Awaited<ReturnType<typeof openHubControl>>;
-	let terminal: FakeTerminal | undefined;
 
-	/** Runs the real command against the real hub, with a person who types the answers. */
-	const draftyak = async (words: string[], ...answers: string[]) => {
-		terminal = fakeTerminal(answers.map((answer) => `${answer}\r`));
-		try {
-			const exit = await main([...words, "--data-dir", hub.transport.dir]);
-			const { typed, shown, out, questions } = terminal;
-			for (const bytes of typed) expect(bytes.every((byte) => byte === 0)).toBe(true);
-			expect(out()).toBe("");
-			expect(questions()).toBe(answers.length);
-			return { exit, text: shown() };
-		} finally {
-			terminal.restore();
-			terminal = undefined;
-		}
-	};
+	const draftyak = (words: string[], ...answers: string[]) =>
+		runIn(hub.transport.dir, words, ...answers);
 	const enroll = async (): Promise<string> => {
 		const bytes = generateRecoveryCode();
 		const code = formatRecoveryCode(bytes);
@@ -70,8 +57,6 @@ describe("the command line at the hub's own computer", { concurrent: false }, ()
 		control = await openHubControl(hub.session, { version: "0.4.0" });
 	});
 	afterEach(async () => {
-		terminal?.restore();
-		terminal = undefined;
 		await control.close();
 		await hub.close();
 	});
@@ -84,7 +69,7 @@ describe("the command line at the hub's own computer", { concurrent: false }, ()
 		await control.close();
 		expect(await draftyak(["status"])).toEqual({
 			exit: 1,
-			text: "No hub answers for this data folder.\n",
+			text: expect.stringContaining("The hub of this data folder isn't running"),
 		});
 	});
 
@@ -119,6 +104,22 @@ describe("the command line at the hub's own computer", { concurrent: false }, ()
 			exit: 1,
 			text: expect.stringContaining("isn't waiting for confirmation"),
 		});
+	});
+
+	it("lists the devices, and as many as one answer holds whatever their names", async () => {
+		const device = await hub.pair();
+		const listed = await draftyak(["device", "list"]);
+		expect(listed.exit).toBe(0);
+		expect(listed.text).toMatch(
+			new RegExp(
+				`^${hub.owner.id}\n  desktop app, confirmed, can approve, paired .*\n  calls itself "DYTEST.*"\n${device.id}\n  waiting for confirmation, can't approve, paired .*\n  calls itself "DYTEST.*"\n$`,
+			),
+		);
+		for (let count = 0; count < 33; count++) seedDevice(hub, "\u{1d49c}".repeat(64));
+		const { exit, text } = await draftyak(["device", "list"]);
+		expect(exit).toBe(0);
+		expect(text.match(/^[0-9A-Z]{26}$/gm)).toHaveLength(32);
+		expect(text).toContain("\nThere are more.");
 	});
 
 	it("revokes a device but never the last approver", async () => {
@@ -181,10 +182,12 @@ describe("the command line at the hub's own computer", { concurrent: false }, ()
 		});
 		for (const words of [
 			["cancel", item.outbox],
+			["device", "list"],
 			["device", "pending", device.id],
 			["device", "confirm", device.id],
 			["recovery", "start"],
 			["recovery", "status"],
+			["recovery", "pair"],
 			["recovery", "cancel"],
 			["recovery", "complete", device.id],
 		])
@@ -199,8 +202,7 @@ describe("the command line at the hub's own computer", { concurrent: false }, ()
 	});
 
 	it("starts, stops and completes a recovery for a device that is paired already", async () => {
-		// Only the hub's clock moves here, so the digits stay fresh. After a real wait they have ended,
-		// and no command opens a pairing window for a new device yet.
+		// Only the hub's clock moves here, so the digits stay fresh. After a real wait they have ended.
 		const device: PairedDevice = await hub.pair();
 		expect(
 			await draftyak(["recovery", "start"], formatRecoveryCode(generateRecoveryCode())),
@@ -223,7 +225,7 @@ describe("the command line at the hub's own computer", { concurrent: false }, ()
 		const under = "A recovery is under way. Its wait is over once the hub has run for another";
 		expect(await draftyak(["recovery", "status"])).toEqual({
 			exit: 0,
-			text: `${under} 22 h 30 min.\n`,
+			text: expect.stringContaining(`${under} 22 h 30 min.\nAfter the wait:\n`),
 		});
 		expect((await draftyak(["status"])).text).toContain(`${under} 22 h 30 min.\n`);
 		expect(await draftyak(["recovery", "cancel"])).toEqual({
@@ -250,7 +252,7 @@ describe("the command line at the hub's own computer", { concurrent: false }, ()
 		await run(DAY);
 		expect(await draftyak(["recovery", "status"])).toEqual({
 			exit: 0,
-			text: "A recovery is under way and its wait is over. This version can't complete it: no command lets a new device pair yet.\n",
+			text: expect.stringContaining("A recovery is under way and its wait is over.\n"),
 		});
 		expect(await draftyak(complete, "yes", other(device.sas), code)).toMatchObject({ exit: 1 });
 		expect(await draftyak(complete, "yes", device.sas, wrong)).toMatchObject({ exit: 1 });

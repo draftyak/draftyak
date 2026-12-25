@@ -9,16 +9,11 @@ export interface Hub {
 	say(text: string): void;
 }
 export interface HubAction {
-	/** Set when the id of a device or a message follows. */
-	readonly id?: true;
+	/** Set when the id of a device or a message follows, or may follow. */
+	readonly id?: "required" | "optional";
 	readonly run: (hub: Hub, id: string) => Promise<void>;
 }
 
-/** Both hold until a command lets a new device pair and something shows a device's id. */
-export const NOT_COMPLETED_YET =
-	"This version can't complete it: no command lets a new device pair yet.";
-export const DEVICE_ID_USAGE = `Nothing shows a device's id yet, neither the app nor a command.
-`;
 export const DATA_DIR_USAGE = `--data-dir names the folder in which this computer's hub keeps its data. It has no default yet.
 `;
 
@@ -44,8 +39,15 @@ export function hubCommand(
 		const first = Object.hasOwn(actions, "") ? "" : words.shift();
 		const action =
 			first !== undefined && Object.hasOwn(actions, first) ? actions[first] : undefined;
-		const id = action?.id ? words.shift() : "";
-		if (!folder || !action || id === undefined || (action.id && !ULID.test(id)) || words.length) {
+		const given = action?.id && words.shift();
+		const id = given ?? (action?.id === "required" ? undefined : "");
+		if (
+			!folder ||
+			!action ||
+			id === undefined ||
+			(given !== undefined && !ULID.test(given)) ||
+			words.length
+		) {
 			stderr(usage);
 			return 2;
 		}
@@ -69,22 +71,42 @@ export function hubCommand(
 export function plain(text: unknown): string {
 	return String(text).replace(/[^\p{L}\p{M}\p{N}\p{P}\p{S} ]/gu, "?");
 }
-/** The name a device gave itself, which can't end its own quotes. */
+/** Leaves room for a label on a line of 80: what wraps would look like a line of its own. */
+const NAME_CELLS = 60;
+function fitted(text: string): string {
+	let shown = "";
+	let cells = 0;
+	for (const character of text) {
+		cells += character < "\u1100" ? 1 : 2;
+		if (cells > NAME_CELLS) return `${shown}...`;
+		shown += character;
+	}
+	return shown;
+}
+/**
+ * The name a device gave itself. It can't end its own quotes, and what a terminal would draw as
+ * nothing, or over its neighbours, becomes a question mark.
+ */
 export function quoted(name: unknown): string {
-	return `"${plain(name).replaceAll('"', "'")}"`;
+	const shown = plain(name)
+		.replace(/[\p{Default_Ignorable_Code_Point}\u2800]|(?<=\p{M}{4})\p{M}/gu, "?")
+		.replaceAll('"', "'");
+	return `"${fitted(shown)}"`;
+}
+/** A moment as this computer's clock shows it. */
+export function localTime(at: unknown): string {
+	const time = new Date(Number(at));
+	const two = (part: number): string => String(part).padStart(2, "0");
+	return `${time.getFullYear()}-${two(time.getMonth() + 1)}-${two(time.getDate())} ${two(time.getHours())}:${two(time.getMinutes())}`;
 }
 
+export function recoveryOf(value: unknown): Record<string, unknown> {
+	return record(value, ["id", "state", "startedAt", "remainingMs", "lapsesAt"]);
+}
 export function recoveryText(value: unknown): string {
 	if (value === null) return "No recovery is under way.";
-	const { state, remainingMs } = record(value, [
-		"id",
-		"state",
-		"startedAt",
-		"remainingMs",
-		"lapsesAt",
-	]);
-	if (state === "ready")
-		return `A recovery is under way and its wait is over. ${NOT_COMPLETED_YET}`;
+	const { state, remainingMs } = recoveryOf(value);
+	if (state === "ready") return "A recovery is under way and its wait is over.";
 	const minutes = Math.ceil(Number(remainingMs) / 60_000);
 	return `A recovery is under way. Its wait is over once the hub has run for another ${Math.floor(minutes / 60)} h ${minutes % 60} min.`;
 }

@@ -80,6 +80,11 @@ describe("the control channel of an open session", { concurrent: false }, () => 
 		expect(await ask("device.pending", { device: newId(Date.now()) })).toEqual(
 			refused("DEVICE_UNKNOWN"),
 		);
+		expect(await ask("device.list")).toEqual({
+			v: 1,
+			ok: true,
+			result: hub.authority.confirmation.list(),
+		});
 	});
 
 	it("cancels only a message of this hub's owner", async () => {
@@ -125,6 +130,12 @@ describe("the control channel of an open session", { concurrent: false }, () => 
 			{ v: 1, command: "", input: {} },
 			{ v: 1, command: null, input: {} },
 			{ v: 1, command: "status", input: { device } },
+			{ v: 1, command: "device.list", input: { device } },
+			{ v: 1, command: "recovery.start", input: { device } },
+			{ v: 1, command: "recovery.start", input: { code: "", device: null } },
+			{ v: 1, command: "recovery.start", input: { code: "", lost: device } },
+			{ v: 1, command: "recovery.pair", input: { onHub: "yes" } },
+			{ v: 1, command: "recovery.pair-here", input: { device } },
 			{ v: 1, command: "status", input: [] },
 			{ v: 1, command: "status" },
 			[],
@@ -153,10 +164,14 @@ describe("the control channel of an open session", { concurrent: false }, () => 
 		});
 		for (const [command, input] of [
 			["outbox.cancel", { outbox }],
+			["device.list", {}],
 			["device.pending", { device }],
 			["device.confirm", { device, sas, pin: PIN }],
 			["device.revoke", { device }],
 			["recovery.start", { code: "" }],
+			["recovery.start", { code: "", device }],
+			["recovery.pair", {}],
+			["recovery.pair-here", {}],
 			["recovery.cancel", {}],
 			["recovery.complete", { device, sas, code: "" }],
 		] as const)

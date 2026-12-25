@@ -9,7 +9,7 @@ ${DATA_DIR_USAGE}`;
 
 export const command: Command = hubCommand("cancel", USAGE, {
 	"": {
-		id: true,
+		id: "required",
 		async run(hub, outbox) {
 			const { cancelled, state } = record(await hub.request("outbox.cancel", { outbox }), [
 				"cancelled",

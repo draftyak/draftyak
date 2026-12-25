@@ -9,7 +9,12 @@ const SENTENCES: Readonly<Record<string, string>> = Object.freeze({
 		"This data folder belongs to another account or is open to others. Nothing was sent.",
 	ACCESS_REFUSED:
 		"This account isn't allowed to reach the hub of this data folder. Nothing was sent.",
-	HUB_NOT_FOUND: "No hub answers for this data folder.",
+	HUB_NOT_FOUND:
+		"The hub of this data folder isn't running, or it hasn't been unlocked yet. Open the app on this computer.",
+	RUN_FOLDER_INVALID:
+		"What is called run in this data folder isn't a folder, so no hub can be reached there. Nothing was sent.",
+	HUB_KEY_INVALID:
+		"The hub's key file in this data folder is damaged. Start the hub again; it then writes a new one. Nothing was sent.",
 	HUB_UNVERIFIED: "What answered isn't this data folder's hub. Nothing was sent.",
 	HUB_BUSY: "The hub didn't take the request. Nothing was sent; try again in a moment.",
 	HUB_NO_ANSWER: "The hub gave no proper answer. Look what happened before you try again.",
@@ -32,11 +37,16 @@ const SENTENCES: Readonly<Record<string, string>> = Object.freeze({
 	NOT_BOOTSTRAPPED: "This hub hasn't been set up yet.",
 	LAST_APPROVER:
 		"This is the only device that can approve. It can be revoked here once a recovery is under way.",
-	APPROVER_EXISTS: "Another device can still approve, so a recovery can't add one.",
+	APPROVER_EXISTS:
+		"Another device can still approve, so a recovery can't add one. If that is the lost one, end its access first: draftyak device revoke <device id>.",
 	RECOVERY_UNAVAILABLE: "This hub has no recovery code.",
 	RECOVERY_CODE_INVALID: "The recovery code is wrong.",
 	RECOVERY_NOT_STARTED: "No recovery is under way.",
-	RECOVERY_WAITING: "The recovery is still waiting.",
+	RECOVERY_WAITING: "The recovery is still waiting. draftyak recovery status says for how long.",
+	RECOVERY_WINDOW_USED:
+		"This recovery has had its only pairing window. If the new device paired in it, go on with draftyak recovery complete. If not, stop this recovery and start a new one.",
+	WINDOW_UNAVAILABLE:
+		"No address is open where another device could reach the hub, so the window stays closed and isn't used up. Connect this computer to its usual network and try again, or pair the app on this computer: draftyak recovery pair-here.",
 });
 
 /** One fixed sentence for each code; an unknown code is never shown. */

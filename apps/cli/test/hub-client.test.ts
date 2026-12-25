@@ -169,11 +169,11 @@ it("finds no hub without a proper key file", async () => {
 	fault.code = undefined;
 
 	truncateSync(key, bytes.length - 1);
-	expect(await failure(opened.folder)).toBe("HUB_UNVERIFIED");
+	expect(await failure(opened.folder)).toBe("HUB_KEY_INVALID");
 	writeFileSync(key, Buffer.concat([bytes, Buffer.alloc(1)]));
-	expect(await failure(opened.folder)).toBe("HUB_UNVERIFIED");
+	expect(await failure(opened.folder)).toBe("HUB_KEY_INVALID");
 	writeFileSync(key, Buffer.concat([Buffer.from("DYC\x02"), bytes.subarray(4)]));
-	expect(await failure(opened.folder)).toBe("HUB_UNVERIFIED");
+	expect(await failure(opened.folder)).toBe("HUB_KEY_INVALID");
 	expect(opened.received()).toBe(0);
 
 	writeFileSync(key, bytes);
@@ -183,7 +183,7 @@ it("finds no hub without a proper key file", async () => {
 	expect(await failure(opened.folder)).toBe("HUB_NOT_FOUND");
 	rmSync(opened.run, { recursive: true });
 	writeFileSync(opened.run, "");
-	expect(await failure(opened.folder)).toBe("DATA_DIR_NOT_PRIVATE");
+	expect(await failure(opened.folder)).toBe("RUN_FOLDER_INVALID");
 });
 
 it("trusts no folder or key that others can open (Windows: Node sees no access list)", {
@@ -204,6 +204,6 @@ it("trusts no folder or key that others can open (Windows: Node sees no access l
 	expect(await requestHub(opened.folder, "status")).toEqual({});
 	renameSync(key, path.join(opened.run, "moved.key"));
 	symlinkSync(path.join(opened.run, "moved.key"), key);
-	expect(await failure(opened.folder)).toBe("HUB_UNVERIFIED");
+	expect(await failure(opened.folder)).toBe("HUB_KEY_INVALID");
 	expect(opened.requests).toHaveLength(1);
 });
