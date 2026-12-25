@@ -54,6 +54,9 @@ fn run(request: &Map<String, Value>) -> Result<Value, String> {
         "backup-part" => api::backup::check_backup_part(get("part"), get("request"), get("file")),
         "export-status" => api::export::check_export_status(get("status"), get("context")),
         "export-part" => api::export::check_export_part(get("part"), get("request"), get("status")),
+        "hub-key-chain" => get("rotations")
+            .as_array()
+            .is_some_and(|rotations| api::hub_key::check_hub_key_chain(rotations, get("context"))),
         "error" if request.contains_key("receivedHex") => {
             let bytes = super::hex_field(request, "receivedHex")?;
             get("status")

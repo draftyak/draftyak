@@ -26,6 +26,7 @@ pub const ADMIN_REVIEW_KINDS: &[&str] = &[
     "access.advertised-addresses-set",
     "security.device-capabilities",
     "security.pin-change",
+    "security.key-rotate",
     "data.export",
     "data.backup",
     "ai.credential-connect",
@@ -53,6 +54,7 @@ pub(super) fn request_ids(kind: &str) -> (usize, usize) {
         "access.bind-address-add"
         | "access.advertised-addresses-set"
         | "security.pin-change"
+        | "security.key-rotate"
         | "data.backup" => (0, 0),
         _ => (0, 100),
     }

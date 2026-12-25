@@ -13,6 +13,7 @@ import {
 	checkExportPart,
 	checkExportStatus,
 	checkFrameLength,
+	checkHubKeyChain,
 	checkRouteLength,
 	checkRouteRequest,
 	checkRouteRequestBytes,
@@ -83,6 +84,11 @@ function evaluate(vector: ApiCase): boolean {
 			);
 		case "export-part":
 			return checkExportPart(vector.part, vector.request, vector.status);
+		case "hub-key-chain":
+			return checkHubKeyChain(
+				vector.rotations,
+				vector.context as { hub: string; epoch: number; server: string },
+			);
 		case "stream":
 			return checkEventStream(vector.frames as unknown[]);
 		case "length":

@@ -14,6 +14,7 @@
     "access.advertised-addresses-set",
     "security.device-capabilities",
     "security.pin-change",
+    "security.key-rotate",
     "data.export",
     "data.backup",
     "ai.credential-connect",
@@ -12862,6 +12863,58 @@
       "valid": false
     },
     {
+      "id": "admin-review-plugin.install-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "plugin.install",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-plugin.install-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicGx1Z2luLmluc3RhbGwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "plugin.install",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-review-plugin.install-export",
       "action": "schema",
       "schema": "OperationReview",
@@ -13857,6 +13910,58 @@
           "scope": "pin",
           "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
           "pinVersion": 1
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-plugin.upgrade-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "plugin.upgrade",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-plugin.upgrade-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicGx1Z2luLnVwZ3JhZGUiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "plugin.upgrade",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -14882,6 +14987,58 @@
       "valid": false
     },
     {
+      "id": "admin-review-account.connect-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "account.connect",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-account.connect-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjb3VudC5jb25uZWN0Iiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "account.connect",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-review-account.connect-export",
       "action": "schema",
       "schema": "OperationReview",
@@ -15877,6 +16034,58 @@
           "scope": "pin",
           "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
           "pinVersion": 1
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-account.disconnect-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "account.disconnect",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-account.disconnect-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjb3VudC5kaXNjb25uZWN0Iiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "account.disconnect",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -16902,6 +17111,58 @@
       "valid": false
     },
     {
+      "id": "admin-review-account.mode-full-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "account.mode-full",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-account.mode-full-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjb3VudC5tb2RlLWZ1bGwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "account.mode-full",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-review-account.mode-full-export",
       "action": "schema",
       "schema": "OperationReview",
@@ -17897,6 +18158,58 @@
           "scope": "pin",
           "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
           "pinVersion": 1
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-policy.routing-loosen-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-policy.routing-loosen-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LnJvdXRpbmctbG9vc2VuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.routing-loosen",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -18922,6 +19235,58 @@
       "valid": false
     },
     {
+      "id": "admin-review-policy.auto-draft-enable-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.auto-draft-enable",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-policy.auto-draft-enable-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicG9saWN5LmF1dG8tZHJhZnQtZW5hYmxlIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "policy.auto-draft-enable",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-review-policy.auto-draft-enable-export",
       "action": "schema",
       "schema": "OperationReview",
@@ -19917,6 +20282,58 @@
           "scope": "pin",
           "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
           "pinVersion": 1
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-tool.secret-set-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "tool.secret-set",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-tool.secret-set-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoidG9vbC5zZWNyZXQtc2V0Iiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "tool.secret-set",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -20942,6 +21359,58 @@
       "valid": false
     },
     {
+      "id": "admin-review-access.bind-address-add-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.bind-address-add",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-access.bind-address-add-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLmJpbmQtYWRkcmVzcy1hZGQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.bind-address-add",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-review-access.bind-address-add-export",
       "action": "schema",
       "schema": "OperationReview",
@@ -21937,6 +22406,58 @@
           "scope": "pin",
           "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
           "pinVersion": 1
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-access.advertised-addresses-set-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.advertised-addresses-set",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-access.advertised-addresses-set-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLmFkdmVydGlzZWQtYWRkcmVzc2VzLXNldCIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.advertised-addresses-set",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -22962,6 +23483,58 @@
       "valid": false
     },
     {
+      "id": "admin-review-security.device-capabilities-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.device-capabilities",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-security.device-capabilities-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkuZGV2aWNlLWNhcGFiaWxpdGllcyIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.device-capabilities",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-review-security.device-capabilities-export",
       "action": "schema",
       "schema": "OperationReview",
@@ -23972,6 +24545,58 @@
       "valid": true
     },
     {
+      "id": "admin-review-security.pin-change-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.pin-change",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-security.pin-change-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkucGluLWNoYW5nZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.pin-change",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-review-security.pin-change-export",
       "action": "schema",
       "schema": "OperationReview",
@@ -24316,6 +24941,1068 @@
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "security.pin-change",
+        "digest": "e9556270ab58b2d30a559c1e3f06f21f153e8c985ebc5219c043caa53f82c675",
+        "subject": {
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RN",
+          "name": "Drafting assistant",
+          "account": "owner@example.test"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-security.key-rotate-connect-email",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "f0c61342b1b46f3e259249a8a071862e4a269c0a53a8c41a19febe88305b5cd7",
+        "subject": {
+          "v": 1,
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
+          "alias": "gmail-1",
+          "mode": "read_only",
+          "historyLimitDays": 30,
+          "disclosureVersion": 1,
+          "pluginInstanceId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "address": "owner@example.test"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-security.key-rotate-connect-email",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImYwYzYxMzQyYjFiNDZmM2UyNTkyNDlhOGEwNzE4NjJlNGEyNjljMGE1M2E4YzQxYTE5ZmViZTg4MzA1YjVjZDciLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "f0c61342b1b46f3e259249a8a071862e4a269c0a53a8c41a19febe88305b5cd7",
+        "subject": {
+          "v": 1,
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
+          "alias": "gmail-1",
+          "mode": "read_only",
+          "historyLimitDays": 30,
+          "disclosureVersion": 1,
+          "pluginInstanceId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "address": "owner@example.test"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-security.key-rotate-connect-chat",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "6bdc22e93bdc9b8249f64f9dc4a49d201101ed8a79dabe9a49d4cf91f229552b",
+        "subject": {
+          "v": 1,
+          "channel": "chat",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
+          "alias": "slack-1",
+          "mode": "read_only",
+          "historyLimitDays": 30,
+          "disclosureVersion": 1,
+          "pluginInstanceId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "teamId": "T0123ABCD",
+          "selfUserId": "U0123ABCD"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-security.key-rotate-connect-chat",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjZiZGMyMmU5M2JkYzliODI0OWY2NGY5ZGM0YTQ5ZDIwMTEwMWVkOGE3OWRhYmU5YTQ5ZDRjZjkxZjIyOTU1MmIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "6bdc22e93bdc9b8249f64f9dc4a49d201101ed8a79dabe9a49d4cf91f229552b",
+        "subject": {
+          "v": 1,
+          "channel": "chat",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
+          "alias": "slack-1",
+          "mode": "read_only",
+          "historyLimitDays": 30,
+          "disclosureVersion": 1,
+          "pluginInstanceId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "teamId": "T0123ABCD",
+          "selfUserId": "U0123ABCD"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-security.key-rotate-email",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "5726c85ced3278ab5d1b93cc366e3718ca1416d66ce4e1600cfd7be7abc1a2fc",
+        "subject": {
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "createdAt": 1791817200000
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-security.key-rotate-email",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjU3MjZjODVjZWQzMjc4YWI1ZDFiOTNjYzM2NmUzNzE4Y2ExNDE2ZDY2Y2U0ZTE2MDBjZmQ3YmU3YWJjMWEyZmMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "5726c85ced3278ab5d1b93cc366e3718ca1416d66ce4e1600cfd7be7abc1a2fc",
+        "subject": {
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "createdAt": 1791817200000
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-security.key-rotate-chat",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "0ac18be3a82d0873dc1520d6f575d3f8af68504d431323806426382b7bdcdddc",
+        "subject": {
+          "channel": "chat",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "slack-1",
+          "teamId": "T0123ABCD",
+          "selfUserId": "U0123ABCD",
+          "createdAt": 1791817200000
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-security.key-rotate-chat",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBhYzE4YmUzYTgyZDA4NzNkYzE1MjBkNmY1NzVkM2Y4YWY2ODUwNGQ0MzEzMjM4MDY0MjYzODJiN2JkY2RkZGMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "0ac18be3a82d0873dc1520d6f575d3f8af68504d431323806426382b7bdcdddc",
+        "subject": {
+          "channel": "chat",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "slack-1",
+          "teamId": "T0123ABCD",
+          "selfUserId": "U0123ABCD",
+          "createdAt": 1791817200000
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-security.key-rotate-secret-set",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
+        "subject": {
+          "v": 1,
+          "intent": "set",
+          "instanceId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "configurationRevision": 1,
+          "pluginId": "ai-chat-completions",
+          "providerName": "DYTEST provider",
+          "endpoint": "https://api.example.test/v1/chat/completions",
+          "profile": "chat-completions-v1"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-security.key-rotate-secret-set",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
+        "subject": {
+          "v": 1,
+          "intent": "set",
+          "instanceId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "configurationRevision": 1,
+          "pluginId": "ai-chat-completions",
+          "providerName": "DYTEST provider",
+          "endpoint": "https://api.example.test/v1/chat/completions",
+          "profile": "chat-completions-v1"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-security.key-rotate-routing-loosen",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "273428fe103748cfe3e4d3a344fb4d3ab8d9f048f426e5deab2acf1a2854e708",
+        "subject": {
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/messages",
+          "destination": "cloud-no-train",
+          "training": "no-train",
+          "disclosureVersion": 1,
+          "acknowledgements": []
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-security.key-rotate-routing-loosen",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjI3MzQyOGZlMTAzNzQ4Y2ZlM2U0ZDNhMzQ0ZmI0ZDNhYjhkOWYwNDhmNDI2ZTVkZWFiMmFjZjFhMjg1NGU3MDgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "273428fe103748cfe3e4d3a344fb4d3ab8d9f048f426e5deab2acf1a2854e708",
+        "subject": {
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/messages",
+          "destination": "cloud-no-train",
+          "training": "no-train",
+          "disclosureVersion": 1,
+          "acknowledgements": []
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-security.key-rotate-auto-draft",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "db00691d8b0c2d49b8ff43a5515889d9ce551fb5aade260d0b77fffbf27b26da",
+        "subject": {
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/messages",
+          "destination": "cloud-no-train",
+          "disclosureVersion": 1
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-security.key-rotate-auto-draft",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImRiMDA2OTFkOGIwYzJkNDliOGZmNDNhNTUxNTg4OWQ5Y2U1NTFmYjVhYWRlMjYwZDBiNzdmZmZiZjI3YjI2ZGEiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "db00691d8b0c2d49b8ff43a5515889d9ce551fb5aade260d0b77fffbf27b26da",
+        "subject": {
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "createdAt": 1791817200000,
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "providerName": "Drafting assistant",
+          "profile": "messages-api-v1",
+          "endpoint": "https://api.example.test/v1/messages",
+          "destination": "cloud-no-train",
+          "disclosureVersion": 1
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-security.key-rotate-bind-address",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "fadde12d6fd04126a767f8005040cc4db5757a8e81f6e1a504da189be06cbb3d",
+        "subject": {
+          "current": [
+            "192.168.1.20:8443"
+          ],
+          "address": "[fd7a:115c:a1e0::1]:8443"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-security.key-rotate-bind-address",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZhZGRlMTJkNmZkMDQxMjZhNzY3ZjgwMDUwNDBjYzRkYjU3NTdhOGU4MWY2ZTFhNTA0ZGExODliZTA2Y2JiM2QiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "fadde12d6fd04126a767f8005040cc4db5757a8e81f6e1a504da189be06cbb3d",
+        "subject": {
+          "current": [
+            "192.168.1.20:8443"
+          ],
+          "address": "[fd7a:115c:a1e0::1]:8443"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-security.key-rotate-advertised-addresses",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "27df339807f7b8f9324bdb32804eb7e3234f59087ecee209340d7548ea5c0425",
+        "subject": {
+          "current": [
+            "192.168.1.20:8443"
+          ],
+          "addresses": [
+            "hub.home.arpa:8443",
+            "192.168.1.20:8443"
+          ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-security.key-rotate-advertised-addresses",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjI3ZGYzMzk4MDdmN2I4ZjkzMjRiZGIzMjgwNGViN2UzMjM0ZjU5MDg3ZWNlZTIwOTM0MGQ3NTQ4ZWE1YzA0MjUiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "27df339807f7b8f9324bdb32804eb7e3234f59087ecee209340d7548ea5c0425",
+        "subject": {
+          "current": [
+            "192.168.1.20:8443"
+          ],
+          "addresses": [
+            "hub.home.arpa:8443",
+            "192.168.1.20:8443"
+          ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-security.key-rotate-device",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "8aa376b488cb992dadc4f66e3253d2973a2fcfb25ed8becf6a44009a16bb2277",
+        "subject": {
+          "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "name": "Work laptop",
+          "transportSpkiSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "signingKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q",
+          "pairedAt": 1791995400000,
+          "current": [
+            "read",
+            "draft"
+          ],
+          "capabilities": [
+            "read",
+            "draft",
+            "organize"
+          ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-security.key-rotate-device",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjhhYTM3NmI0ODhjYjk5MmRhZGM0ZjY2ZTMyNTNkMjk3M2EyZmNmYjI1ZWQ4YmVjZjZhNDQwMDlhMTZiYjIyNzciLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "8aa376b488cb992dadc4f66e3253d2973a2fcfb25ed8becf6a44009a16bb2277",
+        "subject": {
+          "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+          "name": "Work laptop",
+          "transportSpkiSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "signingKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q",
+          "pairedAt": 1791995400000,
+          "current": [
+            "read",
+            "draft"
+          ],
+          "capabilities": [
+            "read",
+            "draft",
+            "organize"
+          ]
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-security.key-rotate-pin-change",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "6a78dc6f3255467ec76f34dbaf395eac446a1ca6ec3a269de27f9e4ecbe19613",
+        "subject": {
+          "scope": "pin",
+          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
+          "pinVersion": 1
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-security.key-rotate-pin-change",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjZhNzhkYzZmMzI1NTQ2N2VjNzZmMzRkYmFmMzk1ZWFjNDQ2YTFjYTZlYzNhMjY5ZGUyN2Y5ZTRlY2JlMTk2MTMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "6a78dc6f3255467ec76f34dbaf395eac446a1ca6ec3a269de27f9e4ecbe19613",
+        "subject": {
+          "scope": "pin",
+          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
+          "pinVersion": 1
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-security.key-rotate-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": true
+    },
+    {
+      "id": "admin-challenge-security.key-rotate-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": true
+    },
+    {
+      "id": "admin-review-security.key-rotate-export",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-security.key-rotate-export",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
+        "subject": {
+          "scope": "export",
+          "channel": "email",
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "alias": "gmail-1",
+          "address": "owner@example.test",
+          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-security.key-rotate-backup",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "4ce76e333b0ccb4e39bbb304936c875eed3d14f5e5a8b6b95b0f944a1319a6a2",
+        "subject": {
+          "scope": "backup"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-security.key-rotate-backup",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjRjZTc2ZTMzM2IwY2NiNGUzOWJiYjMwNDkzNmM4NzVlZWQzZDE0ZjVlNWE4YjZiOTViMGY5NDRhMTMxOWE2YTIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "4ce76e333b0ccb4e39bbb304936c875eed3d14f5e5a8b6b95b0f944a1319a6a2",
+        "subject": {
+          "scope": "backup"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-security.key-rotate-plugin-install",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "f727269cacd4425bbfc40395f5ff914839fa532089f47a6432fc132664adef51",
+        "subject": {
+          "v": 1,
+          "intent": "install",
+          "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "pluginId": "channel-gmail",
+          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+          "epoch": 1,
+          "from": null,
+          "to": {
+            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+            "version": "1.0.0",
+            "registryGeneration": 1,
+            "appVersion": "1.0.0",
+            "inventoryDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "manifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "egressDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "sendDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "surfaceDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          }
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-security.key-rotate-plugin-install",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImY3MjcyNjljYWNkNDQyNWJiZmM0MDM5NWY1ZmY5MTQ4MzlmYTUzMjA4OWY0N2E2NDMyZmMxMzI2NjRhZGVmNTEiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "f727269cacd4425bbfc40395f5ff914839fa532089f47a6432fc132664adef51",
+        "subject": {
+          "v": 1,
+          "intent": "install",
+          "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "pluginId": "channel-gmail",
+          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+          "epoch": 1,
+          "from": null,
+          "to": {
+            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+            "version": "1.0.0",
+            "registryGeneration": 1,
+            "appVersion": "1.0.0",
+            "inventoryDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "manifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "egressDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "sendDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "surfaceDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          }
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-security.key-rotate-plugin-upgrade",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "0815e817821e0fb5f08e15cca8dd87647ac6c7f354179210e08897acc53528d7",
+        "subject": {
+          "v": 1,
+          "intent": "upgrade",
+          "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "pluginId": "channel-gmail",
+          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+          "epoch": 1,
+          "from": {
+            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "version": "1.0.0",
+            "registryGeneration": 1,
+            "state": "staged"
+          },
+          "to": {
+            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+            "version": "2.0.0",
+            "registryGeneration": 2,
+            "appVersion": "1.0.0",
+            "inventoryDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "manifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "egressDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "sendDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "surfaceDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          }
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-security.key-rotate-plugin-upgrade",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjA4MTVlODE3ODIxZTBmYjVmMDhlMTVjY2E4ZGQ4NzY0N2FjNmM3ZjM1NDE3OTIxMGUwODg5N2FjYzUzNTI4ZDciLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "0815e817821e0fb5f08e15cca8dd87647ac6c7f354179210e08897acc53528d7",
+        "subject": {
+          "v": 1,
+          "intent": "upgrade",
+          "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "pluginId": "channel-gmail",
+          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+          "epoch": 1,
+          "from": {
+            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "version": "1.0.0",
+            "registryGeneration": 1,
+            "state": "staged"
+          },
+          "to": {
+            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+            "version": "2.0.0",
+            "registryGeneration": 2,
+            "appVersion": "1.0.0",
+            "inventoryDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "manifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "egressDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "sendDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "surfaceDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          }
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-security.key-rotate-ai-connect",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "96de94a67ebac807556c299184980bcd683edeaa83957b6fde797391dbbc5f49",
+        "subject": {
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RN",
+          "name": "Drafting assistant",
+          "flow": "hub",
+          "enablePlan": false,
+          "account": "owner@example.test"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-security.key-rotate-ai-connect",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6Ijk2ZGU5NGE2N2ViYWM4MDc1NTZjMjk5MTg0OTgwYmNkNjgzZWRlYWE4Mzk1N2I2ZmRlNzk3MzkxZGJiYzVmNDkiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "96de94a67ebac807556c299184980bcd683edeaa83957b6fde797391dbbc5f49",
+        "subject": {
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RN",
+          "name": "Drafting assistant",
+          "flow": "hub",
+          "enablePlan": false,
+          "account": "owner@example.test"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-security.key-rotate-ai-disconnect",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "e9556270ab58b2d30a559c1e3f06f21f153e8c985ebc5219c043caa53f82c675",
+        "subject": {
+          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RN",
+          "name": "Drafting assistant",
+          "account": "owner@example.test"
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-security.key-rotate-ai-disconnect",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImU5NTU2MjcwYWI1OGIyZDMwYTU1OWMxZTNmMDZmMjFmMTUzZThjOTg1ZWJjNTIxOWMwNDNjYWE1M2Y4MmM2NzUiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
         "digest": "e9556270ab58b2d30a559c1e3f06f21f153e8c985ebc5219c043caa53f82c675",
         "subject": {
           "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RN",
@@ -24967,6 +26654,58 @@
           "scope": "pin",
           "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
           "pinVersion": 1
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-data.export-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-data.export-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5leHBvcnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.export",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -25992,6 +27731,58 @@
       "valid": false
     },
     {
+      "id": "admin-review-data.backup-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.backup",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-data.backup-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiZGF0YS5iYWNrdXAiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "data.backup",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-review-data.backup-export",
       "action": "schema",
       "schema": "OperationReview",
@@ -27002,6 +28793,58 @@
       "valid": false
     },
     {
+      "id": "admin-review-ai.credential-connect-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "ai.credential-connect",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-ai.credential-connect-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWkuY3JlZGVudGlhbC1jb25uZWN0Iiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "ai.credential-connect",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-review-ai.credential-connect-export",
       "action": "schema",
       "schema": "OperationReview",
@@ -27997,6 +29840,58 @@
           "scope": "pin",
           "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
           "pinVersion": 1
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-review-ai.credential-disconnect-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "ai.credential-disconnect",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-ai.credential-disconnect-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWkuY3JlZGVudGlhbC1kaXNjb25uZWN0Iiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "ai.credential-disconnect",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -29120,6 +31015,58 @@
       "valid": false
     },
     {
+      "id": "admin-refused-review-tool.instance-create-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "tool.instance-create",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-tool.instance-create-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoidG9vbC5pbnN0YW5jZS1jcmVhdGUiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "tool.instance-create",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-refused-review-tool.instance-create-export",
       "action": "schema",
       "schema": "OperationReview",
@@ -30115,6 +32062,58 @@
           "scope": "pin",
           "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
           "pinVersion": 1
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-review-tool.enable-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "tool.enable",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-tool.enable-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoidG9vbC5lbmFibGUiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "tool.enable",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -31140,6 +33139,58 @@
       "valid": false
     },
     {
+      "id": "admin-refused-review-tool.posture-no-train-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "tool.posture-no-train",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-tool.posture-no-train-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoidG9vbC5wb3N0dXJlLW5vLXRyYWluIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "tool.posture-no-train",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-refused-review-tool.posture-no-train-export",
       "action": "schema",
       "schema": "OperationReview",
@@ -32135,6 +34186,58 @@
           "scope": "pin",
           "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
           "pinVersion": 1
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-review-access.token-mint-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.token-mint",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-access.token-mint-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLnRva2VuLW1pbnQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.token-mint",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -33160,6 +35263,58 @@
       "valid": false
     },
     {
+      "id": "admin-refused-review-access.grant-widen-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.grant-widen",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-access.grant-widen-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLmdyYW50LXdpZGVuIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.grant-widen",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-refused-review-access.grant-widen-export",
       "action": "schema",
       "schema": "OperationReview",
@@ -34155,6 +36310,58 @@
           "scope": "pin",
           "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
           "pinVersion": 1
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-review-access.cimd-host-add-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.cimd-host-add",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-access.cimd-host-add-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLmNpbWQtaG9zdC1hZGQiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JKIiwidiI6MX0"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.cimd-host-add",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -35180,6 +37387,58 @@
       "valid": false
     },
     {
+      "id": "admin-refused-review-access.exposure-enable-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.exposure-enable",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-access.exposure-enable-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoiYWNjZXNzLmV4cG9zdXJlLWVuYWJsZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "access.exposure-enable",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-refused-review-access.exposure-enable-export",
       "action": "schema",
       "schema": "OperationReview",
@@ -35524,1016 +37783,6 @@
       "review": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "kind": "access.exposure-enable",
-        "digest": "e9556270ab58b2d30a559c1e3f06f21f153e8c985ebc5219c043caa53f82c675",
-        "subject": {
-          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RN",
-          "name": "Drafting assistant",
-          "account": "owner@example.test"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-security.key-rotate-connect-email",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "f0c61342b1b46f3e259249a8a071862e4a269c0a53a8c41a19febe88305b5cd7",
-        "subject": {
-          "v": 1,
-          "channel": "email",
-          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
-          "alias": "gmail-1",
-          "mode": "read_only",
-          "historyLimitDays": 30,
-          "disclosureVersion": 1,
-          "pluginInstanceId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-          "address": "owner@example.test"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-security.key-rotate-connect-email",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImYwYzYxMzQyYjFiNDZmM2UyNTkyNDlhOGEwNzE4NjJlNGEyNjljMGE1M2E4YzQxYTE5ZmViZTg4MzA1YjVjZDciLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "f0c61342b1b46f3e259249a8a071862e4a269c0a53a8c41a19febe88305b5cd7",
-        "subject": {
-          "v": 1,
-          "channel": "email",
-          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
-          "alias": "gmail-1",
-          "mode": "read_only",
-          "historyLimitDays": 30,
-          "disclosureVersion": 1,
-          "pluginInstanceId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-          "address": "owner@example.test"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-security.key-rotate-connect-chat",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "6bdc22e93bdc9b8249f64f9dc4a49d201101ed8a79dabe9a49d4cf91f229552b",
-        "subject": {
-          "v": 1,
-          "channel": "chat",
-          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
-          "alias": "slack-1",
-          "mode": "read_only",
-          "historyLimitDays": 30,
-          "disclosureVersion": 1,
-          "pluginInstanceId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-          "teamId": "T0123ABCD",
-          "selfUserId": "U0123ABCD"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-security.key-rotate-connect-chat",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjZiZGMyMmU5M2JkYzliODI0OWY2NGY5ZGM0YTQ5ZDIwMTEwMWVkOGE3OWRhYmU5YTQ5ZDRjZjkxZjIyOTU1MmIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "6bdc22e93bdc9b8249f64f9dc4a49d201101ed8a79dabe9a49d4cf91f229552b",
-        "subject": {
-          "v": 1,
-          "channel": "chat",
-          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
-          "alias": "slack-1",
-          "mode": "read_only",
-          "historyLimitDays": 30,
-          "disclosureVersion": 1,
-          "pluginInstanceId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-          "teamId": "T0123ABCD",
-          "selfUserId": "U0123ABCD"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-security.key-rotate-email",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "5726c85ced3278ab5d1b93cc366e3718ca1416d66ce4e1600cfd7be7abc1a2fc",
-        "subject": {
-          "channel": "email",
-          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "alias": "gmail-1",
-          "address": "owner@example.test",
-          "createdAt": 1791817200000
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-security.key-rotate-email",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjU3MjZjODVjZWQzMjc4YWI1ZDFiOTNjYzM2NmUzNzE4Y2ExNDE2ZDY2Y2U0ZTE2MDBjZmQ3YmU3YWJjMWEyZmMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "5726c85ced3278ab5d1b93cc366e3718ca1416d66ce4e1600cfd7be7abc1a2fc",
-        "subject": {
-          "channel": "email",
-          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "alias": "gmail-1",
-          "address": "owner@example.test",
-          "createdAt": 1791817200000
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-security.key-rotate-chat",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "0ac18be3a82d0873dc1520d6f575d3f8af68504d431323806426382b7bdcdddc",
-        "subject": {
-          "channel": "chat",
-          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "alias": "slack-1",
-          "teamId": "T0123ABCD",
-          "selfUserId": "U0123ABCD",
-          "createdAt": 1791817200000
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-security.key-rotate-chat",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBhYzE4YmUzYTgyZDA4NzNkYzE1MjBkNmY1NzVkM2Y4YWY2ODUwNGQ0MzEzMjM4MDY0MjYzODJiN2JkY2RkZGMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "0ac18be3a82d0873dc1520d6f575d3f8af68504d431323806426382b7bdcdddc",
-        "subject": {
-          "channel": "chat",
-          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "alias": "slack-1",
-          "teamId": "T0123ABCD",
-          "selfUserId": "U0123ABCD",
-          "createdAt": 1791817200000
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-security.key-rotate-secret-set",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
-        "subject": {
-          "v": 1,
-          "intent": "set",
-          "instanceId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-          "configurationRevision": 1,
-          "pluginId": "ai-chat-completions",
-          "providerName": "DYTEST provider",
-          "endpoint": "https://api.example.test/v1/chat/completions",
-          "profile": "chat-completions-v1"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-security.key-rotate-secret-set",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjBjYTRkODJjNjE2Y2RiY2EwMWExMWI3ZmYzNGIxZmRlMjhlZjE4YzRlYWQ0YzQ1ZTY1ZWVlYTg3NGExNWQxZDYiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "0ca4d82c616cdbca01a11b7ff34b1fde28ef18c4ead4c45e65eeea874a15d1d6",
-        "subject": {
-          "v": 1,
-          "intent": "set",
-          "instanceId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-          "configurationRevision": 1,
-          "pluginId": "ai-chat-completions",
-          "providerName": "DYTEST provider",
-          "endpoint": "https://api.example.test/v1/chat/completions",
-          "profile": "chat-completions-v1"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-security.key-rotate-routing-loosen",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "273428fe103748cfe3e4d3a344fb4d3ab8d9f048f426e5deab2acf1a2854e708",
-        "subject": {
-          "channel": "email",
-          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "alias": "gmail-1",
-          "address": "owner@example.test",
-          "createdAt": 1791817200000,
-          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-          "providerName": "Drafting assistant",
-          "profile": "messages-api-v1",
-          "endpoint": "https://api.example.test/v1/messages",
-          "destination": "cloud-no-train",
-          "training": "no-train",
-          "disclosureVersion": 1,
-          "acknowledgements": []
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-security.key-rotate-routing-loosen",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjI3MzQyOGZlMTAzNzQ4Y2ZlM2U0ZDNhMzQ0ZmI0ZDNhYjhkOWYwNDhmNDI2ZTVkZWFiMmFjZjFhMjg1NGU3MDgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "273428fe103748cfe3e4d3a344fb4d3ab8d9f048f426e5deab2acf1a2854e708",
-        "subject": {
-          "channel": "email",
-          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "alias": "gmail-1",
-          "address": "owner@example.test",
-          "createdAt": 1791817200000,
-          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-          "providerName": "Drafting assistant",
-          "profile": "messages-api-v1",
-          "endpoint": "https://api.example.test/v1/messages",
-          "destination": "cloud-no-train",
-          "training": "no-train",
-          "disclosureVersion": 1,
-          "acknowledgements": []
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-security.key-rotate-auto-draft",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "db00691d8b0c2d49b8ff43a5515889d9ce551fb5aade260d0b77fffbf27b26da",
-        "subject": {
-          "channel": "email",
-          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "alias": "gmail-1",
-          "address": "owner@example.test",
-          "createdAt": 1791817200000,
-          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-          "providerName": "Drafting assistant",
-          "profile": "messages-api-v1",
-          "endpoint": "https://api.example.test/v1/messages",
-          "destination": "cloud-no-train",
-          "disclosureVersion": 1
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-security.key-rotate-auto-draft",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImRiMDA2OTFkOGIwYzJkNDliOGZmNDNhNTUxNTg4OWQ5Y2U1NTFmYjVhYWRlMjYwZDBiNzdmZmZiZjI3YjI2ZGEiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "db00691d8b0c2d49b8ff43a5515889d9ce551fb5aade260d0b77fffbf27b26da",
-        "subject": {
-          "channel": "email",
-          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "alias": "gmail-1",
-          "address": "owner@example.test",
-          "createdAt": 1791817200000,
-          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-          "providerName": "Drafting assistant",
-          "profile": "messages-api-v1",
-          "endpoint": "https://api.example.test/v1/messages",
-          "destination": "cloud-no-train",
-          "disclosureVersion": 1
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-security.key-rotate-bind-address",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "fadde12d6fd04126a767f8005040cc4db5757a8e81f6e1a504da189be06cbb3d",
-        "subject": {
-          "current": [
-            "192.168.1.20:8443"
-          ],
-          "address": "[fd7a:115c:a1e0::1]:8443"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-security.key-rotate-bind-address",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImZhZGRlMTJkNmZkMDQxMjZhNzY3ZjgwMDUwNDBjYzRkYjU3NTdhOGU4MWY2ZTFhNTA0ZGExODliZTA2Y2JiM2QiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "fadde12d6fd04126a767f8005040cc4db5757a8e81f6e1a504da189be06cbb3d",
-        "subject": {
-          "current": [
-            "192.168.1.20:8443"
-          ],
-          "address": "[fd7a:115c:a1e0::1]:8443"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-security.key-rotate-advertised-addresses",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "27df339807f7b8f9324bdb32804eb7e3234f59087ecee209340d7548ea5c0425",
-        "subject": {
-          "current": [
-            "192.168.1.20:8443"
-          ],
-          "addresses": [
-            "hub.home.arpa:8443",
-            "192.168.1.20:8443"
-          ]
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-security.key-rotate-advertised-addresses",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjI3ZGYzMzk4MDdmN2I4ZjkzMjRiZGIzMjgwNGViN2UzMjM0ZjU5MDg3ZWNlZTIwOTM0MGQ3NTQ4ZWE1YzA0MjUiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "27df339807f7b8f9324bdb32804eb7e3234f59087ecee209340d7548ea5c0425",
-        "subject": {
-          "current": [
-            "192.168.1.20:8443"
-          ],
-          "addresses": [
-            "hub.home.arpa:8443",
-            "192.168.1.20:8443"
-          ]
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-security.key-rotate-device",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "8aa376b488cb992dadc4f66e3253d2973a2fcfb25ed8becf6a44009a16bb2277",
-        "subject": {
-          "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-          "name": "Work laptop",
-          "transportSpkiSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-          "signingKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q",
-          "pairedAt": 1791995400000,
-          "current": [
-            "read",
-            "draft"
-          ],
-          "capabilities": [
-            "read",
-            "draft",
-            "organize"
-          ]
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-security.key-rotate-device",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjhhYTM3NmI0ODhjYjk5MmRhZGM0ZjY2ZTMyNTNkMjk3M2EyZmNmYjI1ZWQ4YmVjZjZhNDQwMDlhMTZiYjIyNzciLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "8aa376b488cb992dadc4f66e3253d2973a2fcfb25ed8becf6a44009a16bb2277",
-        "subject": {
-          "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-          "name": "Work laptop",
-          "transportSpkiSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-          "signingKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q",
-          "pairedAt": 1791995400000,
-          "current": [
-            "read",
-            "draft"
-          ],
-          "capabilities": [
-            "read",
-            "draft",
-            "organize"
-          ]
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-security.key-rotate-pin-change",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "6a78dc6f3255467ec76f34dbaf395eac446a1ca6ec3a269de27f9e4ecbe19613",
-        "subject": {
-          "scope": "pin",
-          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
-          "pinVersion": 1
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-security.key-rotate-pin-change",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjZhNzhkYzZmMzI1NTQ2N2VjNzZmMzRkYmFmMzk1ZWFjNDQ2YTFjYTZlYzNhMjY5ZGUyN2Y5ZTRlY2JlMTk2MTMiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "6a78dc6f3255467ec76f34dbaf395eac446a1ca6ec3a269de27f9e4ecbe19613",
-        "subject": {
-          "scope": "pin",
-          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
-          "pinVersion": 1
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-security.key-rotate-export",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
-        "subject": {
-          "scope": "export",
-          "channel": "email",
-          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "alias": "gmail-1",
-          "address": "owner@example.test",
-          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-security.key-rotate-export",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjNmNjQxNDcyYTRhN2Q1NTIxYjM0ZTNmMGIyMjFkY2U3Zjg2ZjVkODllZGU2Y2RjZmQ4YTBhZjVjZGY2MDQ4YjgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "3f641472a4a7d5521b34e3f0b221dce7f86f5d89ede6cdcfd8a0af5cdf6048b8",
-        "subject": {
-          "scope": "export",
-          "channel": "email",
-          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "alias": "gmail-1",
-          "address": "owner@example.test",
-          "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-security.key-rotate-backup",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "4ce76e333b0ccb4e39bbb304936c875eed3d14f5e5a8b6b95b0f944a1319a6a2",
-        "subject": {
-          "scope": "backup"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-security.key-rotate-backup",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjRjZTc2ZTMzM2IwY2NiNGUzOWJiYjMwNDkzNmM4NzVlZWQzZDE0ZjVlNWE4YjZiOTViMGY5NDRhMTMxOWE2YTIiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "4ce76e333b0ccb4e39bbb304936c875eed3d14f5e5a8b6b95b0f944a1319a6a2",
-        "subject": {
-          "scope": "backup"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-security.key-rotate-plugin-install",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "f727269cacd4425bbfc40395f5ff914839fa532089f47a6432fc132664adef51",
-        "subject": {
-          "v": 1,
-          "intent": "install",
-          "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "pluginId": "channel-gmail",
-          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
-          "epoch": 1,
-          "from": null,
-          "to": {
-            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-            "version": "1.0.0",
-            "registryGeneration": 1,
-            "appVersion": "1.0.0",
-            "inventoryDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "manifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "egressDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-            "sendDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-            "surfaceDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
-          }
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-security.key-rotate-plugin-install",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImY3MjcyNjljYWNkNDQyNWJiZmM0MDM5NWY1ZmY5MTQ4MzlmYTUzMjA4OWY0N2E2NDMyZmMxMzI2NjRhZGVmNTEiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "f727269cacd4425bbfc40395f5ff914839fa532089f47a6432fc132664adef51",
-        "subject": {
-          "v": 1,
-          "intent": "install",
-          "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "pluginId": "channel-gmail",
-          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
-          "epoch": 1,
-          "from": null,
-          "to": {
-            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-            "version": "1.0.0",
-            "registryGeneration": 1,
-            "appVersion": "1.0.0",
-            "inventoryDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "manifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "egressDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-            "sendDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-            "surfaceDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
-          }
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-security.key-rotate-plugin-upgrade",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "0815e817821e0fb5f08e15cca8dd87647ac6c7f354179210e08897acc53528d7",
-        "subject": {
-          "v": 1,
-          "intent": "upgrade",
-          "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "pluginId": "channel-gmail",
-          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
-          "epoch": 1,
-          "from": {
-            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-            "version": "1.0.0",
-            "registryGeneration": 1,
-            "state": "staged"
-          },
-          "to": {
-            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-            "version": "2.0.0",
-            "registryGeneration": 2,
-            "appVersion": "1.0.0",
-            "inventoryDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "manifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "egressDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-            "sendDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-            "surfaceDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
-          }
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-security.key-rotate-plugin-upgrade",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjA4MTVlODE3ODIxZTBmYjVmMDhlMTVjY2E4ZGQ4NzY0N2FjNmM3ZjM1NDE3OTIxMGUwODg5N2FjYzUzNTI4ZDciLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "0815e817821e0fb5f08e15cca8dd87647ac6c7f354179210e08897acc53528d7",
-        "subject": {
-          "v": 1,
-          "intent": "upgrade",
-          "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
-          "pluginId": "channel-gmail",
-          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
-          "epoch": 1,
-          "from": {
-            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-            "version": "1.0.0",
-            "registryGeneration": 1,
-            "state": "staged"
-          },
-          "to": {
-            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
-            "version": "2.0.0",
-            "registryGeneration": 2,
-            "appVersion": "1.0.0",
-            "inventoryDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "manifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "egressDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-            "sendDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-            "surfaceDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
-          }
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-security.key-rotate-ai-connect",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "96de94a67ebac807556c299184980bcd683edeaa83957b6fde797391dbbc5f49",
-        "subject": {
-          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RN",
-          "name": "Drafting assistant",
-          "flow": "hub",
-          "enablePlan": false,
-          "account": "owner@example.test"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-security.key-rotate-ai-connect",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6Ijk2ZGU5NGE2N2ViYWM4MDc1NTZjMjk5MTg0OTgwYmNkNjgzZWRlYWE4Mzk1N2I2ZmRlNzk3MzkxZGJiYzVmNDkiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "96de94a67ebac807556c299184980bcd683edeaa83957b6fde797391dbbc5f49",
-        "subject": {
-          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RN",
-          "name": "Drafting assistant",
-          "flow": "hub",
-          "enablePlan": false,
-          "account": "owner@example.test"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "request": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "context": {
-        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-review-security.key-rotate-ai-disconnect",
-      "action": "schema",
-      "schema": "OperationReview",
-      "value": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
-        "digest": "e9556270ab58b2d30a559c1e3f06f21f153e8c985ebc5219c043caa53f82c675",
-        "subject": {
-          "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RN",
-          "name": "Drafting assistant",
-          "account": "owner@example.test"
-        },
-        "expiresAt": 1792342920000,
-        "remainingMs": 120000
-      },
-      "valid": false
-    },
-    {
-      "id": "admin-refused-challenge-security.key-rotate-ai-disconnect",
-      "action": "challenge",
-      "challenge": {
-        "kind": "admin.v1",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImU5NTU2MjcwYWI1OGIyZDMwYTU1OWMxZTNmMDZmMjFmMTUzZThjOTg1ZWJjNTIxOWMwNDNjYWE1M2Y4MmM2NzUiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
-      },
-      "review": {
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
         "digest": "e9556270ab58b2d30a559c1e3f06f21f153e8c985ebc5219c043caa53f82c675",
         "subject": {
           "instance": "01JAZ3W3B6Q8M2V0G5T9K4X7RN",
@@ -37185,6 +38434,58 @@
           "scope": "pin",
           "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
           "pinVersion": 1
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-review-plugin.enable-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "plugin.enable",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-plugin.enable-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoicGx1Z2luLmVuYWJsZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "plugin.enable",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -38195,6 +39496,58 @@
           "scope": "pin",
           "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
           "pinVersion": 1
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-review-unknown.kind-key-rotate",
+      "action": "schema",
+      "schema": "OperationReview",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "unknown.kind",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-refused-challenge-unknown.kind-key-rotate",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6ImNmODFhNmI2NGRiOTBkZjJkOTQzMzlhZWM1OTdmNzMxMDdjMmNiZTNiODQ4MmRmYzA3Yjc5YWNmNmI1ZmZhMWQiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoidW5rbm93bi5raW5kIiwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwib3AiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSiIsInYiOjF9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "unknown.kind",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
         },
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -39499,6 +40852,78 @@
           "pin",
           "01JAZ3W3B6Q8M2V0G5T9K4X7RF",
           1
+        ],
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "request": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "context": {
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-key-rotate",
+      "action": "schema",
+      "schema": "AdminKeyRotateSubject",
+      "value": {
+        "keyUse": "identity",
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "epoch": 1,
+        "devices": 2
+      },
+      "valid": true
+    },
+    {
+      "id": "admin-subject-key-rotate-unknown-member",
+      "action": "schema",
+      "schema": "AdminKeyRotateSubject",
+      "value": {
+        "keyUse": "identity",
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "epoch": 1,
+        "devices": 2,
+        "extra": true
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-subject-key-rotate-array",
+      "action": "schema",
+      "schema": "AdminKeyRotateSubject",
+      "value": [
+        "identity",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        1,
+        2
+      ],
+      "valid": false
+    },
+    {
+      "id": "admin-challenge-subject-key-rotate-array",
+      "action": "challenge",
+      "challenge": {
+        "kind": "admin.v1",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "statement": "eyJkZXZpY2UiOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSSCIsImRpZ2VzdCI6IjQ1ZjE4NDdkZjhkZDBkNzRmZjU0ZDUzZDM0NjhhYTg4OTQ1OGM5NTE0Mjg5NzAwZWNjMjA2NjljMTFmMzgyZDgiLCJlcG9jaCI6MSwiZXhwIjoxNzkyMzQyOTIwMDAwLCJodWIiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiaWF0IjoxNzkyMzQyODAwMDAwLCJraW5kIjoic2VjdXJpdHkua2V5LXJvdGF0ZSIsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsIm9wIjoiMDFKQVozVzNCNlE4TTJWMEc1VDlLNFg3UkoiLCJ2IjoxfQ"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "45f1847df8dd0d74ff54d53d3468aa889458c9514289700ecc20669c11f382d8",
+        "subject": [
+          "identity",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          1,
+          2
         ],
         "expiresAt": 1792342920000,
         "remainingMs": 120000
@@ -50275,6 +51700,31 @@
       "valid": true
     },
     {
+      "id": "admin-access-operation-review-security.key-rotate-desktop",
+      "action": "access",
+      "route": "operation-review",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "security.key-rotate"
+      },
+      "valid": true
+    },
+    {
       "id": "admin-access-operation-review-data.export-desktop",
       "action": "access",
       "route": "operation-review",
@@ -50648,6 +52098,27 @@
       "valid": true
     },
     {
+      "id": "admin-access-operation-review-security.key-rotate-admin-only",
+      "action": "access",
+      "route": "operation-review",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "security.key-rotate"
+      },
+      "valid": true
+    },
+    {
       "id": "admin-access-operation-review-data.export-admin-only",
       "action": "access",
       "route": "operation-review",
@@ -51001,6 +52472,27 @@
       },
       "operation": {
         "kind": "security.pin-change"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-access-operation-review-security.key-rotate-approve-only",
+      "action": "access",
+      "route": "operation-review",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "security.key-rotate"
       },
       "valid": false
     },
@@ -51401,6 +52893,30 @@
       "valid": false
     },
     {
+      "id": "admin-access-operation-review-security.key-rotate-no-admin",
+      "action": "access",
+      "route": "operation-review",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "security.key-rotate"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-access-operation-review-data.export-no-admin",
       "action": "access",
       "route": "operation-review",
@@ -51740,6 +53256,25 @@
       },
       "operation": {
         "kind": "security.pin-change"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-access-operation-review-security.key-rotate-pending",
+      "action": "access",
+      "route": "operation-review",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "security.key-rotate"
       },
       "valid": false
     },
@@ -52141,6 +53676,31 @@
       },
       "operation": {
         "kind": "security.pin-change"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-access-operation-review-security.key-rotate-old-epoch",
+      "action": "access",
+      "route": "operation-review",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "security.key-rotate"
       },
       "valid": false
     },
@@ -52570,6 +54130,31 @@
       "valid": false
     },
     {
+      "id": "admin-access-operation-review-security.key-rotate-revoked",
+      "action": "access",
+      "route": "operation-review",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "security.key-rotate"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-access-operation-review-data.export-revoked",
       "action": "access",
       "route": "operation-review",
@@ -52995,6 +54580,31 @@
       "valid": false
     },
     {
+      "id": "admin-access-operation-review-security.key-rotate-unknown",
+      "action": "access",
+      "route": "operation-review",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "security.key-rotate"
+      },
+      "valid": false
+    },
+    {
       "id": "admin-access-operation-review-data.export-unknown",
       "action": "access",
       "route": "operation-review",
@@ -53416,6 +55026,31 @@
       },
       "operation": {
         "kind": "security.pin-change"
+      },
+      "valid": false
+    },
+    {
+      "id": "admin-access-operation-review-security.key-rotate-host",
+      "action": "access",
+      "route": "operation-review",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "security.key-rotate"
       },
       "valid": false
     },
@@ -53889,6 +55524,26 @@
       "valid": true
     },
     {
+      "id": "admin-response-operation-review-security.key-rotate",
+      "action": "response",
+      "route": "operation-review",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "security.key-rotate",
+        "digest": "cf81a6b64db90df2d94339aec597f73107c2cbe3b8482dfc07b79acf6b5ffa1d",
+        "subject": {
+          "keyUse": "identity",
+          "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newHub": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "epoch": 1,
+          "devices": 2
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": true
+    },
+    {
       "id": "admin-response-operation-review-data.export",
       "action": "response",
       "route": "operation-review",
@@ -53969,7 +55624,7 @@
       "route": "operation-review",
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "kind": "security.key-rotate",
+        "kind": "tool.enable",
         "digest": "8aa376b488cb992dadc4f66e3253d2973a2fcfb25ed8becf6a44009a16bb2277",
         "subject": {
           "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",

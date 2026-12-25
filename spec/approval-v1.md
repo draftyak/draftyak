@@ -106,9 +106,14 @@ values; callers separately compare the snapshot's hub, epoch, outbox and content
 
 `hub-key-rotate.v1` has only `{v:1, hub, epoch, keyUse:'identity', newKey, iat}`.
 The outgoing pinned hub identity key signs its canonical successor SPKI. It is not a
-device statement and has no device, challenge nonce, expiry or PIN. The consuming
+device statement and has no device, challenge nonce, expiry or PIN. `epoch` is the
+approval epoch in which the key was changed, not a counter: several changes can share
+one. Their order comes from the keys, not from `iat`, because each statement is
+signed by the key it replaces and the hub's clock may be set back. The consuming
 rotation flow checks the current pin, identity, epoch and permitted succession;
 parsing or signature verification alone never replaces a pin.
+[Device API v1](device-api-v1.md#device-operations) says how a paired device gets
+these statements and what it checks.
 
 The PIN travels beside a device statement in its protected transport, never in the
 signed body, a log or stored statement. Unregistered statement types have no generic

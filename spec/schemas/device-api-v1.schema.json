@@ -292,6 +292,9 @@
       "$ref": "#/$defs/draftyak.device-api.AdminPinChangeSubject"
     },
     {
+      "$ref": "#/$defs/draftyak.device-api.AdminKeyRotateSubject"
+    },
+    {
       "$ref": "#/$defs/draftyak.device-api.AdminDataExportSubject"
     },
     {
@@ -374,6 +377,12 @@
     },
     {
       "$ref": "#/$defs/draftyak.device-api.ExportCancelled"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.HubKeyRotationsRequest"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.HubKeyRotations"
     }
   ],
   "title": "DraftYak device API v1",
@@ -538,8 +547,7 @@
                 "access.token-mint",
                 "access.grant-widen",
                 "access.cimd-host-add",
-                "access.exposure-enable",
-                "security.key-rotate"
+                "access.exposure-enable"
               ]
             },
             "ids": {
@@ -771,6 +779,7 @@
               "type": "string",
               "enum": [
                 "security.pin-change",
+                "security.key-rotate",
                 "data.backup"
               ]
             },
@@ -2903,6 +2912,52 @@
             },
             "kind": {
               "type": "string",
+              "const": "security.key-rotate"
+            },
+            "digest": {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64,
+              "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+              "description": "A SHA-256 digest as 64 lower-case hex characters."
+            },
+            "subject": {
+              "$ref": "#/$defs/draftyak.device-api.AdminKeyRotateSubject"
+            },
+            "expiresAt": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "An instant as UTC milliseconds since the epoch, a safe integer."
+            },
+            "remainingMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 120000
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "digest",
+            "subject",
+            "expiresAt",
+            "remainingMs"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "kind": {
+              "type": "string",
               "const": "data.export"
             },
             "digest": {
@@ -4481,6 +4536,48 @@
       "additionalProperties": false,
       "description": "A security.pin-change operation: whose PIN, and the version of it that the change replaces, so a record is of no use after another change. The new PIN is a secret and never part of the record."
     },
+    "draftyak.device-api.AdminKeyRotateSubject": {
+      "type": "object",
+      "properties": {
+        "keyUse": {
+          "type": "string",
+          "const": "identity"
+        },
+        "hub": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+          "description": "A SHA-256 digest as 64 lower-case hex characters."
+        },
+        "newHub": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+          "description": "A SHA-256 digest as 64 lower-case hex characters."
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "devices": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "keyUse",
+        "hub",
+        "newHub",
+        "epoch",
+        "devices"
+      ],
+      "additionalProperties": false,
+      "description": "A security.key-rotate operation: the hub's present and new ID, each the SHA-256 of an identity key as devices pin it, the hub's epoch, and how many confirmed devices will have to follow, the signing one included. The two IDs differ, which JSON Schema can't state."
+    },
     "draftyak.device-api.AdminDataExportSubject": {
       "type": "object",
       "properties": {
@@ -5661,6 +5758,63 @@
       },
       "required": [
         "id"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.HubKeyRotationsRequest": {
+      "type": "object",
+      "properties": {
+        "hub": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+          "description": "A SHA-256 digest as 64 lower-case hex characters."
+        }
+      },
+      "required": [
+        "hub"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.HubKeyRotations": {
+      "type": "object",
+      "properties": {
+        "rotations": {
+          "maxItems": 4,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "oldKey": {
+                "$ref": "#/$defs/draftyak.entities.PublicKeySpki"
+              },
+              "statement": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "signature": {
+                "type": "string",
+                "minLength": 86,
+                "maxLength": 86
+              }
+            },
+            "required": [
+              "oldKey",
+              "statement",
+              "signature"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "more": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "rotations",
+        "more"
       ],
       "additionalProperties": false
     }

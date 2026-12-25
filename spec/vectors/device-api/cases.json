@@ -1026,6 +1026,58 @@
       "valid": false
     },
     {
+      "id": "HubKeyRotationsRequest-base",
+      "action": "schema",
+      "schema": "HubKeyRotationsRequest",
+      "value": {
+        "hub": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3"
+      },
+      "valid": true
+    },
+    {
+      "id": "HubKeyRotationsRequest-unknown-member",
+      "action": "schema",
+      "schema": "HubKeyRotationsRequest",
+      "value": {
+        "hub": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "HubKeyRotations-base",
+      "action": "schema",
+      "schema": "HubKeyRotations",
+      "value": {
+        "rotations": [
+          {
+            "oldKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q",
+            "statement": "eyJlcG9jaCI6MSwiaHViIjoiNWNkMjUyZmIwY2U4OTMyNDM2ZmFmOGNjZDEwNDA5ODFiODllZTRhZDZiOWZlOWUyYTJiN2U3MWFhY2IyN2NkMyIsImlhdCI6MTc5MjM0MjgwMDAwMCwia2V5VXNlIjoiaWRlbnRpdHkiLCJuZXdLZXkiOiJNRmt3RXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUVmUEo3R0kwRFQzNktVamdEQkxVYXc4Q0phZUozOGhzMXBndElfRWRtbVhnSGQxVVEyNDdRUUNrOW1zYWZkRERidW4ydDVqenBnaW1lQkxlZEluaHowUSIsInYiOjF9",
+            "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
+        ],
+        "more": false
+      },
+      "valid": true
+    },
+    {
+      "id": "HubKeyRotations-unknown-member",
+      "action": "schema",
+      "schema": "HubKeyRotations",
+      "value": {
+        "rotations": [
+          {
+            "oldKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q",
+            "statement": "eyJlcG9jaCI6MSwiaHViIjoiNWNkMjUyZmIwY2U4OTMyNDM2ZmFmOGNjZDEwNDA5ODFiODllZTRhZDZiOWZlOWUyYTJiN2U3MWFhY2IyN2NkMyIsImlhdCI6MTc5MjM0MjgwMDAwMCwia2V5VXNlIjoiaWRlbnRpdHkiLCJuZXdLZXkiOiJNRmt3RXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUVmUEo3R0kwRFQzNktVamdEQkxVYXc4Q0phZUozOGhzMXBndElfRWRtbVhnSGQxVVEyNDdRUUNrOW1zYWZkRERidW4ydDVqenBnaW1lQkxlZEluaHowUSIsInYiOjF9",
+            "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
+        ],
+        "more": false,
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
       "id": "DeviceStatus-pending-testUpstreams-undefined",
       "action": "schema",
       "schema": "DeviceStatus",
@@ -4018,7 +4070,7 @@
           "01JAZ3W3B6Q8M2V0G5T9K00099"
         ]
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "OperationRequest-data.export",
@@ -4912,6 +4964,41 @@
       "valid": false
     },
     {
+      "id": "OperationRequest-security.key-rotate-count-0",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.key-rotate",
+        "ids": []
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationRequest-security.key-rotate-count-1",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.key-rotate",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.key-rotate-count-2",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.key-rotate",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ]
+      },
+      "valid": false
+    },
+    {
       "id": "OperationRequest-data.export-count-0",
       "action": "schema",
       "schema": "OperationRequest",
@@ -5216,6 +5303,17 @@
       "valid": false
     },
     {
+      "id": "OperationRequest-security.key-rotate-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.key-rotate",
+        "ids": [],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
       "id": "OperationRequest-data.export-with-address",
       "action": "schema",
       "schema": "OperationRequest",
@@ -5462,6 +5560,19 @@
       "schema": "OperationRequest",
       "value": {
         "kind": "security.pin-change",
+        "ids": [],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.key-rotate-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.key-rotate",
         "ids": [],
         "addresses": [
           "192.168.1.20:8443"
@@ -5756,6 +5867,21 @@
       "valid": false
     },
     {
+      "id": "OperationRequest-security.key-rotate-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.key-rotate",
+        "ids": [],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
       "id": "OperationRequest-data.export-with-capabilities",
       "action": "schema",
       "schema": "OperationRequest",
@@ -6024,6 +6150,17 @@
       "schema": "OperationRequest",
       "value": {
         "kind": "security.pin-change",
+        "ids": [],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.key-rotate-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.key-rotate",
         "ids": [],
         "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
       },
@@ -7516,6 +7653,33 @@
       "schema": "ExportCancelled",
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "HubKeyRotationsRequest-sas-member",
+      "action": "schema",
+      "schema": "HubKeyRotationsRequest",
+      "value": {
+        "hub": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "HubKeyRotations-sas-member",
+      "action": "schema",
+      "schema": "HubKeyRotations",
+      "value": {
+        "rotations": [
+          {
+            "oldKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q",
+            "statement": "eyJlcG9jaCI6MSwiaHViIjoiNWNkMjUyZmIwY2U4OTMyNDM2ZmFmOGNjZDEwNDA5ODFiODllZTRhZDZiOWZlOWUyYTJiN2U3MWFhY2IyN2NkMyIsImlhdCI6MTc5MjM0MjgwMDAwMCwia2V5VXNlIjoiaWRlbnRpdHkiLCJuZXdLZXkiOiJNRmt3RXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUVmUEo3R0kwRFQzNktVamdEQkxVYXc4Q0phZUozOGhzMXBndElfRWRtbVhnSGQxVVEyNDdRUUNrOW1zYWZkRERidW4ydDVqenBnaW1lQkxlZEluaHowUSIsInYiOjF9",
+            "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
+        ],
+        "more": false,
         "sas": "004917"
       },
       "valid": false
@@ -18154,6 +18318,247 @@
       "valid": false
     },
     {
+      "id": "access-hub-key-rotations-allowed",
+      "action": "access",
+      "route": "hub-key-rotations",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-hub-key-rotations-role",
+      "action": "access",
+      "route": "hub-key-rotations",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-hub-key-rotations-known",
+      "action": "access",
+      "route": "hub-key-rotations",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-hub-key-rotations-revoked",
+      "action": "access",
+      "route": "hub-key-rotations",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-hub-key-rotations-pending",
+      "action": "access",
+      "route": "hub-key-rotations",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-hub-key-rotations-old-epoch",
+      "action": "access",
+      "route": "hub-key-rotations",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-hub-key-rotations-no-capabilities",
+      "action": "access",
+      "route": "hub-key-rotations",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-hub-key-rotations-capability-alone",
+      "action": "access",
+      "route": "hub-key-rotations",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-hub-key-rotations-other-capabilities",
+      "action": "access",
+      "route": "hub-key-rotations",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-hub-key-rotations-request-1024",
+      "action": "cap",
+      "route": "hub-key-rotations",
+      "direction": "request",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-hub-key-rotations-request-1025",
+      "action": "cap",
+      "route": "hub-key-rotations",
+      "direction": "request",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "cap-hub-key-rotations-response-4096",
+      "action": "cap",
+      "route": "hub-key-rotations",
+      "direction": "response",
+      "length": 4096,
+      "valid": true
+    },
+    {
+      "id": "cap-hub-key-rotations-response-4097",
+      "action": "cap",
+      "route": "hub-key-rotations",
+      "direction": "response",
+      "length": 4097,
+      "valid": false
+    },
+    {
       "id": "access-status-pending-device",
       "action": "access",
       "route": "status",
@@ -21114,6 +21519,85 @@
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
       },
       "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "request-hub-key-rotations-base",
+      "action": "request",
+      "route": "hub-key-rotations",
+      "value": {
+        "hub": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3"
+      },
+      "valid": true
+    },
+    {
+      "id": "request-hub-key-rotations-received-1024",
+      "action": "request",
+      "route": "hub-key-rotations",
+      "value": {
+        "hub": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3"
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "request-hub-key-rotations-received-1025",
+      "action": "request",
+      "route": "hub-key-rotations",
+      "value": {
+        "hub": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3"
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "response-hub-key-rotations-base",
+      "action": "response",
+      "route": "hub-key-rotations",
+      "value": {
+        "rotations": [
+          {
+            "oldKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q",
+            "statement": "eyJlcG9jaCI6MSwiaHViIjoiNWNkMjUyZmIwY2U4OTMyNDM2ZmFmOGNjZDEwNDA5ODFiODllZTRhZDZiOWZlOWUyYTJiN2U3MWFhY2IyN2NkMyIsImlhdCI6MTc5MjM0MjgwMDAwMCwia2V5VXNlIjoiaWRlbnRpdHkiLCJuZXdLZXkiOiJNRmt3RXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUVmUEo3R0kwRFQzNktVamdEQkxVYXc4Q0phZUozOGhzMXBndElfRWRtbVhnSGQxVVEyNDdRUUNrOW1zYWZkRERidW4ydDVqenBnaW1lQkxlZEluaHowUSIsInYiOjF9",
+            "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
+        ],
+        "more": false
+      },
+      "valid": true
+    },
+    {
+      "id": "response-hub-key-rotations-received-4096",
+      "action": "response",
+      "route": "hub-key-rotations",
+      "value": {
+        "rotations": [
+          {
+            "oldKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q",
+            "statement": "eyJlcG9jaCI6MSwiaHViIjoiNWNkMjUyZmIwY2U4OTMyNDM2ZmFmOGNjZDEwNDA5ODFiODllZTRhZDZiOWZlOWUyYTJiN2U3MWFhY2IyN2NkMyIsImlhdCI6MTc5MjM0MjgwMDAwMCwia2V5VXNlIjoiaWRlbnRpdHkiLCJuZXdLZXkiOiJNRmt3RXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUVmUEo3R0kwRFQzNktVamdEQkxVYXc4Q0phZUozOGhzMXBndElfRWRtbVhnSGQxVVEyNDdRUUNrOW1zYWZkRERidW4ydDVqenBnaW1lQkxlZEluaHowUSIsInYiOjF9",
+            "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
+        ],
+        "more": false
+      },
+      "padToBytes": 4096,
+      "valid": true
+    },
+    {
+      "id": "response-hub-key-rotations-received-4097",
+      "action": "response",
+      "route": "hub-key-rotations",
+      "value": {
+        "rotations": [
+          {
+            "oldKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q",
+            "statement": "eyJlcG9jaCI6MSwiaHViIjoiNWNkMjUyZmIwY2U4OTMyNDM2ZmFmOGNjZDEwNDA5ODFiODllZTRhZDZiOWZlOWUyYTJiN2U3MWFhY2IyN2NkMyIsImlhdCI6MTc5MjM0MjgwMDAwMCwia2V5VXNlIjoiaWRlbnRpdHkiLCJuZXdLZXkiOiJNRmt3RXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUVmUEo3R0kwRFQzNktVamdEQkxVYXc4Q0phZUozOGhzMXBndElfRWRtbVhnSGQxVVEyNDdRUUNrOW1zYWZkRERidW4ydDVqenBnaW1lQkxlZEluaHowUSIsInYiOjF9",
+            "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
+        ],
+        "more": false
+      },
+      "padToBytes": 4097,
       "valid": false
     },
     {
