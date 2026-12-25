@@ -3,14 +3,25 @@ import { DataClass, type HubDataClass } from "@draftyak/protocol/data-class";
 import { RoutingDestination } from "@draftyak/protocol/entities/routing";
 import { TrainingPosture } from "@draftyak/protocol/entities/tool";
 import { canonicalize } from "@draftyak/protocol/jcs";
+import type { AiProfile } from "@draftyak/protocol/manifest/ai-http";
+import { DisplayName } from "@draftyak/protocol/pairing";
 import { Ulid } from "@draftyak/protocol/scalars";
 import { fields } from "../jobs/values.ts";
+import { OWN_ENDPOINTS } from "../plugins/broker/ai/endpoints.ts";
 
 export const PROVIDER_CONSENT_VERSION = 1;
 export type ProviderContentClass = Extract<HubDataClass, "gmail.content" | "slack.content">;
 export type ProviderEndpointDestination = Extract<
 	RoutingDestination,
 	"local" | "local-network" | "cloud"
+>;
+/**
+ * What becomes of content there, in the words the owner is shown. `cloud` is any public address
+ * that the hub doesn't know as the provider's own, whatever its owner declares about training.
+ */
+export type ProviderDestination = Extract<
+	RoutingDestination,
+	"local" | "local-network" | "cloud-no-train" | "cloud-consumer-plan" | "cloud"
 >;
 export type ProviderConsentProvider = ProviderContentClass extends `${infer Area}.content`
 	? Area
@@ -24,6 +35,15 @@ const endpointDestinations: ReadonlySet<ProviderEndpointDestination> = new Set([
 	"local-network",
 	"cloud",
 ]);
+const providerDestinations: ReadonlySet<ProviderDestination> = new Set([
+	"local",
+	"local-network",
+	"cloud-no-train",
+	"cloud-consumer-plan",
+	"cloud",
+]);
+/** The profile of a plan sold to people; its content rules are the plan's, not an API's. */
+export const CONSUMER_PLAN_PROFILE: AiProfile = "responses-plan-v1";
 /** Native configuration data only; no field grants broker or account authority. */
 export interface ProviderConsentTarget {
 	readonly accountId: string;
@@ -32,6 +52,8 @@ export interface ProviderConsentTarget {
 	readonly provider: ProviderConsentProvider;
 	readonly providerName: string;
 	readonly endpoint: string;
+	/** Where the endpoint led when the owner chose; anywhere else is another provider. */
+	readonly destination: ProviderDestination;
 	readonly training: TrainingPosture;
 }
 export interface ProviderConsentAcknowledgement {
@@ -53,6 +75,7 @@ const targetKeys = [
 	"provider",
 	"providerName",
 	"endpoint",
+	"destination",
 	"training",
 ] as const;
 
@@ -95,14 +118,21 @@ export function captureProviderConsentTarget(input: unknown): ProviderConsentTar
 		const contentClass = providerContentClass(data.provider);
 		if (typeof data.training !== "string") throw refused();
 		const training = TrainingPosture.safeParse(data.training);
-		if (!training.success) throw refused();
+		if (
+			!training.success ||
+			!providerDestinations.has(data.destination as ProviderDestination) ||
+			!DisplayName.safeParse(data.providerName).success
+		)
+			throw refused();
 		return Object.freeze({
 			accountId: checkedId(data.accountId),
 			instanceId: checkedId(data.instanceId),
 			profileId: text(data.profileId, 128),
 			provider: contentClass === "gmail.content" ? "gmail" : "slack",
-			providerName: text(data.providerName, 128),
+			// The approval's own rule for names: what the owner read is kept character for character.
+			providerName: data.providerName as string,
 			endpoint,
+			destination: data.destination as ProviderDestination,
 			training: training.data,
 		});
 	} catch {
@@ -144,6 +174,39 @@ export function providerConsentPinScope(
 	} catch {
 		throw refused();
 	}
+}
+/**
+ * What becomes of content sent to a provider whose endpoint leads there. Undefined for one that
+ * may have none: it may train on it, takes it over the internet in the clear, or is a plan that
+ * isn't in the cloud.
+ */
+export function providerDestination(
+	{
+		profileId,
+		endpoint,
+		training,
+	}: Pick<ProviderConsentTarget, "profileId" | "endpoint" | "training">,
+	leads: ProviderEndpointDestination,
+): ProviderDestination | undefined {
+	const plan = profileId === CONSUMER_PLAN_PROFILE;
+	if (training !== "no-train") return undefined;
+	if (leads !== "cloud") return plan ? undefined : leads;
+	if (!endpoint.startsWith("https:")) return undefined;
+	if (plan) return "cloud-consumer-plan";
+	return endpoint === OWN_ENDPOINTS[profileId as AiProfile] ? "cloud-no-train" : "cloud";
+}
+/** Whether the hub itself would give this provider the destination that the target names. */
+export function rightlyClassed(target: ProviderConsentTarget): boolean {
+	const { destination } = target;
+	const leads = destination === "local" || destination === "local-network" ? destination : "cloud";
+	return providerDestination(target, leads) === destination;
+}
+/** Whether a provider like this could ever draft without being asked each time. */
+export function draftsAlone(target: ProviderConsentTarget): boolean {
+	return (
+		(target.destination === "local" || target.destination === "cloud-no-train") &&
+		rightlyClassed(target)
+	);
 }
 /** A data-policy predicate, not permission: native grants and persistence are separate checks. */
 export function providerRouteNeedsConsent(

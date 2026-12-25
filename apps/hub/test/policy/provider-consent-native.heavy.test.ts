@@ -47,6 +47,7 @@ function target(fixture: Fixture): ProviderConsentTarget {
 		provider: "slack",
 		providerName: "DYTEST Compatible",
 		endpoint: "https://8.8.8.8/v1/chat/completions",
+		destination: "cloud",
 		training: "no-train",
 	};
 }

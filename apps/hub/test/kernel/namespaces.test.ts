@@ -64,6 +64,7 @@ const expectedFolders = [
 	["replysources", "drafts/reply-source-migrations"],
 	["contacts", "contacts/migrations"],
 	["draftruns", "ai/run-migrations"],
+	["providerconsents", "policy/consent-migrations"],
 ] as const;
 const namespaces = expectedFolders.map(([namespace]) => namespace);
 const expectedContentFolders = [
@@ -109,6 +110,8 @@ const requiredAssets = [
 	"drafts/reply-source-migrations/0001_reply_source.sql",
 	"contacts/migrations/0001_known_contacts.sql",
 	"ai/run-migrations/0001_native_draft_runs.sql",
+	"policy/consent-migrations/0001_native_provider_consents.sql",
+	"policy/consent-migrations/0002_policy_approvals.sql",
 ].map((file) => path.join(source, file));
 const contentAssets = [
 	"sync/migrations/0001_content.sql",
@@ -138,6 +141,7 @@ const laterAssets = [
 	["backupchallenges", "identity/backup-challenge-migrations/0001_backup_challenges.sql"],
 	["replysources", "drafts/reply-source-migrations/0001_reply_source.sql"],
 	["draftruns", "ai/run-migrations/0001_native_draft_runs.sql"],
+	["providerconsents", "policy/consent-migrations/0002_policy_approvals.sql"],
 ] as const;
 const access = vi.mocked(accessSync);
 const read = vi.mocked(readFileSync);

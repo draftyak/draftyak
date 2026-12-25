@@ -13,6 +13,13 @@ import {
 import { Ulid } from "@draftyak/protocol/scalars";
 import { Authorizer } from "../../authz/authorizer.ts";
 import type { NativeDevicePeer } from "../../authz/native-peer.ts";
+import {
+	isPolicyKind,
+	locateNativePolicyProvider,
+	openNativePolicyOperation,
+	POLICY_KINDS,
+	reviewNativePolicyOperation,
+} from "../../policy/operations.ts";
 import { HubStore, type SqlReader } from "../../store/store.ts";
 import { openNativeAdminOperation, reviewNativeAdminOperation } from "../admin-operations.ts";
 import { openNativeBackupOperation, reviewNativeBackupOperation } from "../backup-operations.ts";
@@ -31,6 +38,11 @@ export type PendingAdminStatement = "approval.send.v1" | "pair-confirm.v1" | "ad
 
 /** The device side of every approval: request, review, challenge, signed acceptance. */
 export interface PendingAdminService {
+	/**
+	 * Finds out where the provider in a policy request leads. `open` and `challenge` need a fresh
+	 * answer and can't wait for a name lookup themselves; every other request passes at once.
+	 */
+	locate(peer: NativeDevicePeer, request: unknown): Promise<void>;
 	/** A plugin's files are read again first, so that request alone is answered with a promise. */
 	open(peer: NativeDevicePeer, request: PluginOperationRequest): Promise<OperationCreated>;
 	open(peer: NativeDevicePeer, request: unknown): OperationCreated;
@@ -75,6 +87,7 @@ export function createPendingAdminService(approvals: NativeApprovalsHandle): Pen
 		backups,
 		deliveries,
 		pinChange,
+		policy,
 		records,
 		challenges,
 		accountChanges,
@@ -128,6 +141,14 @@ export function createPendingAdminService(approvals: NativeApprovalsHandle): Pen
 		],
 		...accountChanges,
 		...pluginChanges,
+		...(policy.connected ? POLICY_KINDS : []).map((kind): [string, Executor] => [
+			kind,
+			{
+				statement: "admin.v1",
+				open: (peer, request) => openNativePolicyOperation(policy, peer, request),
+				review: (peer, id) => reviewNativePolicyOperation(policy, peer, id),
+			},
+		]),
 	]);
 	const executor = (kind: string): Executor | PluginExecutor =>
 		executors.get(kind) ?? refuse("KIND_UNAVAILABLE");
@@ -167,7 +188,26 @@ export function createPendingAdminService(approvals: NativeApprovalsHandle): Pen
 		});
 	}
 
+	/** The policy request that a new operation makes, or that a challenge continues. */
+	const operation = (peer: NativeDevicePeer, raw: unknown): OperationRequest | undefined => {
+		const copy = dataCopy(raw);
+		const challenge = ChallengeRequest.safeParse(copy).data;
+		return challenge?.kind === "admin.v1"
+			? records.find(peer, challenge.id).operation
+			: OperationRequest.safeParse(copy).data;
+	};
+
 	return Object.freeze({
+		async locate(peer: NativeDevicePeer, raw: unknown): Promise<void> {
+			try {
+				const asked = entry(() => operation(peer, raw));
+				const instance = asked && isPolicyKind(asked.kind) ? asked.ids[1] : undefined;
+				if (instance !== undefined && policy.connected)
+					await locateNativePolicyProvider(policy, peer, instance);
+			} catch (error) {
+				throw failure(error);
+			}
+		},
 		open,
 		review(peer: NativeDevicePeer, id: string): OperationReview {
 			return entry(() => {

@@ -312,6 +312,7 @@ describe("first run", () => {
 				["replysources"],
 				["contacts"],
 				["draftruns"],
+				["providerconsents"],
 				["content"],
 				["rawcontent"],
 				["chatcontent"],

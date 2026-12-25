@@ -113,6 +113,10 @@ export const TABLES: readonly Table[] = [
 	),
 	table("_migrations_draftruns", "name,timestamp", "name"),
 	table("_migrations_draftruns_lock", "id,is_locked"),
+	table("native_provider_consents", "account_id,instance_id,payload,mac", "account_id,instance_id"),
+	table("native_auto_drafts", "account_id,instance_id,payload,mac", "account_id"),
+	table("_migrations_providerconsents", "name,timestamp", "name"),
+	table("_migrations_providerconsents_lock", "id,is_locked"),
 ];
 const nameSet = (names: string): ReadonlySet<string> => new Set(names.split(","));
 const indexes = nameSet(

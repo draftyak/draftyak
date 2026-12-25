@@ -435,6 +435,7 @@ export async function draftingFixture(): Promise<DraftingFixture> {
 				provider: "gmail",
 				providerName: "DYTEST Compatible",
 				endpoint,
+				destination: new URL(endpoint).hostname === "127.0.0.1" ? "local" : "cloud",
 				training: "no-train",
 			}),
 			consent: async (target) => {

@@ -166,6 +166,7 @@ const folders = [
 	["sync/migrations", "sync/migrations"],
 	["sync/raw-migrations", "sync/raw-migrations"],
 	["sync/chat-migrations", "chat-migrations"],
+	["policy/consent-migrations", "consent-migrations"],
 ] as const;
 interface Owned {
 	readonly root: string;
@@ -697,7 +698,7 @@ function execute(base: Built<NativeAppRelease | NativeReleaseV2>, mode: string):
 					ok: true,
 					capture: "configured-signed-node-fixture",
 					mode,
-					schemas: 27,
+					schemas: folders.length,
 					bundles: 5,
 				});
 		} catch {

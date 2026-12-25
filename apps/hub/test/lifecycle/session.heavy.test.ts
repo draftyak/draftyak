@@ -101,13 +101,14 @@ const compiledSessionModes = [
 	"missing-replysources",
 	"missing-contacts",
 	"missing-draftruns",
+	"missing-providerconsents",
 	"missing-content",
 	"invalid-content",
 	"missing-rawcontent",
 	"missing-chatcontent",
 ] as const;
 it.each(compiledSessionModes)(
-	"opens and reopens a compiled session using all twenty-seven staged schemas (%s)",
+	"opens and reopens a compiled session using every staged schema (%s)",
 	(mode) => {
 		const hub = path.resolve(import.meta.dirname, "../.."),
 			workspace = path.resolve(hub, "../..");
@@ -131,6 +132,7 @@ it.each(compiledSessionModes)(
 				path.join(import.meta.dirname, "fixtures/compiled-session.mjs"),
 				path.join(stage, "smoke.mjs"),
 			);
+			const folders = new Set<string>();
 			for (const [source, relative] of [
 				["store/migrations/audit/0001_chain.sql", "store/migrations/audit/0001_chain.sql"],
 				["store/migrations/core/0001_identity.sql", "store/migrations/core/0001_identity.sql"],
@@ -256,9 +258,18 @@ it.each(compiledSessionModes)(
 				["sync/chat-migrations/0001_chat.sql", "chat-migrations/0001_chat.sql"],
 				["sync/chat-migrations/0002_message_tokens.sql", "chat-migrations/0002_message_tokens.sql"],
 				["api/migrations/0002_scheduling_notice.sql", "api/migrations/0002_scheduling_notice.sql"],
+				[
+					"policy/consent-migrations/0001_native_provider_consents.sql",
+					"consent-migrations/0001_native_provider_consents.sql",
+				],
+				[
+					"policy/consent-migrations/0002_policy_approvals.sql",
+					"consent-migrations/0002_policy_approvals.sql",
+				],
 			] as const) {
 				const built = path.join(hub, "dist", relative);
 				expect(readFileSync(built)).toEqual(readFileSync(path.join(hub, "src", source)));
+				folders.add(path.posix.dirname(relative));
 				const target = path.join(stage, relative);
 				mkdirSync(path.dirname(target), { recursive: true });
 				copyFileSync(built, target);
@@ -290,9 +301,9 @@ it.each(compiledSessionModes)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 27,
-				businessTables: 67,
-				bookkeepingTables: 54,
+				schemas: folders.size,
+				businessTables: 69,
+				bookkeepingTables: 2 * folders.size,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,
 				refused: mode === "positive" ? null : "STORE_UNAVAILABLE",
