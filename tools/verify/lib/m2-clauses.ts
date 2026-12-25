@@ -68,12 +68,13 @@ const outside = (id: string, place: string): Clause => ({ id, state: "outside", 
 const toolHost = "M2.20 Tool host (postponed for pilot)";
 
 const noVoids =
-	"no change of an account, a device, a credential or a policy ends the waiting messages yet, nobody is told, and no command cancels a message";
-const noDayRecovery = "a hub without an approver has no recovery after 24 hours with alerts yet";
+	"the claim refuses an approval that no longer holds, but a changed account, device, credential or policy doesn't end the waiting message yet, nobody is told, and no command cancels one";
+const noDayRecovery =
+	"the 24-hour recovery of a hub without an approver, with its alerts, isn't there yet";
 const ownRequests =
 	"only an unticketed request comes from a real plugin process; the tests build the changed, swapped, replayed and batch ones themselves";
 const macControls =
-	"no test sends SIGUSR1 or uses _debugProcess, and none tries to write LaunchAgents or shell startup files on macOS";
+	"the escape suite has no test yet of an inspector opened by another process, nor of the startup files on macOS";
 const attempts = {
 	files: ["apps/hub/test/model/send-attempt-crash.heavy.test.ts"],
 	item: "M2.21",
@@ -578,9 +579,9 @@ export const clauses: readonly Clause[] = [
 		hub(
 			"outbox/void",
 			"ends it, its approvals and its lock for every reason, or nothing when a step fails",
+			"finds exactly the open items of an account, a plugin instance or an approving device",
 			"lets only the first one through, also inside one write",
 		),
-		hub("plugins/activation/switched-off", "can stop the unsent messages of exactly that plugin"),
 	),
 	proven(
 		"CLI package, one file per command/check and inert self-contained payload",
@@ -689,7 +690,7 @@ export const clauses: readonly Clause[] = [
 		"Hub-identity rotation and old identity/TLS retirement",
 		{
 			item: "M2.24",
-			gap: "a running hub never rotates its identity, and no test shows that its old certificate has retired",
+			gap: "a running hub can't rotate its identity yet, and no test covers the retirement of the old certificate",
 		},
 		hub(
 			"identity/hub-key-rotation",
@@ -710,6 +711,7 @@ export const clauses: readonly Clause[] = [
 			hub(
 				"extensions/registry",
 				"loads modules in config order and keeps only their declared registrations",
+				"refuses an undeclared service even when the module catches the refusal",
 			),
 		],
 		[
@@ -752,7 +754,7 @@ export const clauses: readonly Clause[] = [
 		"Eight free extension implementations and hostile fake-commercial variants",
 		{
 			item: "M2.14",
-			gap: "only this one file runs with the free and with the commercial set, not the hub's core tests",
+			gap: "only the extensions' own tests run with the free and with the commercial set, not the hub's core tests",
 		},
 		hub(
 			"extensions/free",
@@ -924,12 +926,21 @@ export const clauses: readonly Clause[] = [
 			"exit drain",
 			hub("plugins/supervisor", "still resolves a reply written just before the plugin exits"),
 			hub(
+				"plugins/supervisor-lifecycle",
+				"decodes a reply that only the exit drain hands over before failing the call",
+			),
+			hub(
 				"plugins/supervisor-platform.heavy",
 				"bounds the exit drain when another writer holds the stdout FIFO",
 			),
 		],
 		[
 			"cleanup",
+			hub(
+				"plugins/supervisor-lifecycle",
+				"destroys stdio after a synchronous spawn throw and counts a spawn crash",
+				"reports success only after streams that outlived their bound have closed",
+			),
 			hub(
 				"plugins/supervisor-platform.heavy",
 				"gives the plugin only unlinked FIFOs and leaves nothing in the stdio root",
@@ -1166,7 +1177,7 @@ export const clauses: readonly Clause[] = [
 		"Linux native-store refusal, no silent new identity, admitted Windows/macOS unlock and measured Keychain prompts",
 		{
 			item: "M2.11",
-			gap: "no hub starts here with a real key store, so neither the refusal without one nor the Keychain's prompts are shown",
+			gap: "no test starts a hub with a real key store, so none shows the refusal without one or the Keychain's prompts",
 		},
 		hub(
 			"lifecycle/session",
@@ -1178,7 +1189,7 @@ export const clauses: readonly Clause[] = [
 		"Native Back up now interface, encrypted desktop recovery and restore hooks",
 		{
 			item: "M2.12",
-			gap: "the hub has no service that makes a backup for the desktop app; its parts are tested one by one",
+			gap: "the hub has no service yet that makes a backup for the desktop app; its parts are tested one by one",
 		},
 		hub(
 			"identity/native-backup-challenges.heavy",
@@ -1435,7 +1446,7 @@ export const clauses: readonly Clause[] = [
 		"Host-channel fuzz, Node internal frames, descriptor reinstatement and output/backpressure bounds",
 		{
 			item: "M2.21",
-			gap: "the frames are fuzzed from one fixed seed only, and no longer run varies it",
+			gap: "the frames are fuzzed from one fixed seed only; a longer run with other seeds is missing",
 		},
 		hub(
 			"plugins/supervisor-frames",
@@ -1479,7 +1490,7 @@ export const clauses: readonly Clause[] = [
 		"BackupTarget excludes Slack classes across drafts/revisions/outbox/attempts and never receives plugin KV",
 		{
 			item: "M2.12",
-			gap: "nothing yet keeps the excluded classes and the plugins' own storage out of what a backup target gets",
+			gap: "no backup goes to a backup target yet, so no test shows that the excluded classes and the plugins' own storage stay out of one",
 		},
 	),
 	waiting(
@@ -1617,12 +1628,16 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Plugin opens/signals inspector",
-		{ item: "M2.21", gap: "no test tries to open the inspector of a running hub from outside" },
+		{
+			item: "M2.21",
+			gap: "no test checks on each system that a running hub refuses the inspector",
+		},
 		hub("plugins/supervisor-escape.heavy", "refuses to open an inspector"),
 		hub(
 			"plugins/broker/addresses",
 			"keeps fixed and current-bind ports denied without caller additions",
 		),
+		hub("lifecycle/preflight", "refuses no flags with LAUNCH_FLAGS"),
 	),
 	proven(
 		"Malicious package or rug-pull update",
@@ -1917,7 +1932,7 @@ export const clauses: readonly Clause[] = [
 	}),
 	waiting("Security property/scheduling/escape/SSRF/authz/canary/host-channel suites", {
 		item: "M2.22",
-		gap: "the security workflow runs only the approval property: neither the other suites nor this gate",
+		gap: "the security workflow runs only the approval property: the other suites run among the hub's own tests, and no workflow runs this gate",
 	}),
 	waiting("Plugin contract conformance", {
 		item: "M2.15–M2.19",
@@ -1937,7 +1952,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting("Whole-file audit rollback anchor", {
 		item: "M2.1",
-		gap: "the owner decides whether an outside anchor has to show that an older database is back",
+		gap: "the audit chain has no anchor outside the database yet; the owner decides whether it needs one",
 	}),
 	proven(
 		"Pure known-sync-folder name classification",
