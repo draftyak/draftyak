@@ -81,13 +81,16 @@ export function tamper(f: Fixture, table: "approvals" | "audit_events", change: 
 		db.close();
 	}
 }
-/** Makes one statement fail while the work runs, by a trigger from another connection. */
-export function withFault(f: Fixture, statement: string, work: () => void): void {
+/** Makes one statement fail, or do something else, while the work runs, by another connection's trigger. */
+export function withFault(
+	f: Fixture,
+	statement: string,
+	work: () => void,
+	instead = "SELECT RAISE(ABORT,'DYTEST fault')",
+): void {
 	const db = openEncrypted({ filename: f.native.filename, nativeBinding }, f.native.key);
 	try {
-		db.exec(
-			`CREATE TRIGGER main.dytest_fault BEFORE ${statement} BEGIN SELECT RAISE(ABORT,'DYTEST fault'); END`,
-		);
+		db.exec(`CREATE TRIGGER main.dytest_fault BEFORE ${statement} BEGIN ${instead}; END`);
 		work();
 	} finally {
 		db.exec("DROP TRIGGER IF EXISTS main.dytest_fault");
