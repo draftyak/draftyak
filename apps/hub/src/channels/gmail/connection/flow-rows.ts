@@ -116,21 +116,28 @@ export function failFlow(
 	);
 }
 
+/** False when the row says so already. */
 export function settleFlow(
 	sql: SqlTransaction,
 	flowId: string,
 	cleanup: Exclude<GmailFlowCleanup, "pending">,
-): void {
-	sql.run(`UPDATE ${TABLE} SET cleanup=? WHERE id=? AND phase='failed'`, [cleanup, flowId]);
+): boolean {
+	return (
+		sql.run(`UPDATE ${TABLE} SET cleanup=? WHERE id=? AND phase='failed' AND cleanup<>?`, [
+			cleanup,
+			flowId,
+			cleanup,
+		]).changes === 1
+	);
 }
 
-export type LeftFlow = Pick<FlowRow, "id" | "accountId" | "cleanup"> & {
+export type LeftFlow = Pick<FlowRow, "id" | "userId" | "accountId" | "cleanup"> & {
 	readonly reason: GmailFlowReason;
 };
 /** Ends the flow and the open cleanup an earlier process left behind, and returns their rows. */
 export function interruptFlows(sql: SqlTransaction): readonly LeftFlow[] {
 	const left = sql.all<LeftFlow>(
-		`SELECT id,account_id AS accountId,coalesce(reason,'interrupted') AS reason,
+		`SELECT id,user_id AS userId,account_id AS accountId,coalesce(reason,'interrupted') AS reason,
 		 CASE phase WHEN 'open' THEN 'none' ELSE 'unconfirmed' END AS cleanup
 		 FROM ${TABLE} WHERE live=1 OR cleanup='pending' ORDER BY generation`,
 	);

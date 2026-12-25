@@ -31,7 +31,7 @@ const flows = (): number | undefined =>
 		sql.get<{ n: number }>("SELECT count(*) AS n FROM main.gmail_connection_flows"),
 	)?.n;
 
-it("starts no flow while nothing could finish it", () => {
+it("starts no flow while the Gmail plugin isn't switched on", () => {
 	const router = createNativeApiRouter(session);
 	const call = (method: string, path: string, body?: unknown) => {
 		const { status, body: answer } = router.dispatch(

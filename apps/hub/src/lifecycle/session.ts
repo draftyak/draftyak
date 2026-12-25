@@ -23,6 +23,7 @@ import { AuditChain } from "../audit/chain.ts";
 import { accountPorts, type ChannelAccounts } from "../channels/account-ports.ts";
 import {
 	createNativeGmailSignInHandle,
+	gmailAccounts,
 	type NativeGmailSignInHandle,
 } from "../channels/gmail/connection/native-sign-in.ts";
 import type { GmailSignIn } from "../channels/gmail/connection/sign-in.ts";
@@ -446,7 +447,7 @@ function approvalPorts(
 ): NativeApprovalPorts {
 	return {
 		pairConfirmSas: nativePairingSas(session),
-		...accountPorts(channels),
+		...accountPorts([gmailAccounts(() => nativeGmailSignIn(session)), ...channels]),
 		...(bundles && { plugins: () => nativePluginActivations(session) }),
 	};
 }

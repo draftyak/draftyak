@@ -28,6 +28,11 @@ export const suites: readonly Suite[] = Object.freeze([
 		folder: "apps/hub",
 		file: "test/recovery/gmail-receipt-backup.heavy.test.ts",
 	},
+	{
+		id: "gmail-connect",
+		folder: "apps/hub",
+		file: "test/channels-gmail/connection/device-connect.heavy.test.ts",
+	},
 	{ id: "scheduler", folder: "apps/hub", file: "test/outbox/scheduler.heavy.test.ts" },
 ]);
 

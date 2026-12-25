@@ -2,6 +2,7 @@ import { jcsSha256 } from "@draftyak/protocol/hash";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GMAIL_FLOW_TTL_MS } from "../../../src/channels/gmail/connection/flow-values.ts";
 import type { TokenAnswer } from "../../../src/channels/gmail/connection/google-oauth.ts";
+import { gmailAccounts } from "../../../src/channels/gmail/connection/native-sign-in.ts";
 import type { GmailConnectReview } from "../../../src/channels/gmail/connection/sign-in.ts";
 import { EventLog } from "../../../src/events/log.ts";
 import type { AdminAcceptContext } from "../../../src/identity/challenges-admin.ts";
@@ -106,6 +107,19 @@ describe("an approved new connection", () => {
 			"credential.created",
 		]);
 		expect(s.google.revoke).not.toHaveBeenCalled();
+	});
+
+	it("is asked for the account of the newest flow only, also once that has ended", async () => {
+		const { connect } = gmailAccounts(() => s.signIn);
+		expect(connect?.(newId())).toBeUndefined();
+		const { accountId } = await s.signInAs();
+		expect(connect?.(newId())).toBeUndefined();
+		expect(connect?.(accountId)).toBe(s.signIn);
+		s.signIn.cancel(s.device.peer, { flowId: s.now().id });
+		await settle();
+		expect(connect?.(accountId)).toBe(s.signIn);
+		s.signIn.start(s.device.peer, NEW_ACCOUNT);
+		expect(connect?.(accountId)).toBeUndefined();
 	});
 
 	it("takes each approval and each flow once", async () => {
