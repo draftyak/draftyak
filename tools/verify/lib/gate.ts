@@ -17,7 +17,7 @@ import {
 	tripwireLines,
 	workspacePackages,
 } from "../reserved-tripwire.ts";
-import type { PinnedFile } from "./allowed.ts";
+import type { PinnedFile, ReservedCrate } from "./allowed.ts";
 import { type ScanCheck, scan, Walks } from "./discovery.ts";
 import { managerProblem, type WorkspaceProblem, workspaceProblem } from "./hooks.ts";
 import {
@@ -50,7 +50,7 @@ import {
 	references,
 	resolveFrom,
 } from "./references.ts";
-import { anyCase, Checkout, type FsOps, fold, type Kind } from "./safe-fs.ts";
+import { anyCase, Checkout, type FsOps, fold, inCrate, type Kind } from "./safe-fs.ts";
 import { approvedManager, approvedWorkspace } from "./workspace-policy.ts";
 
 // The input gate: one listing, the kind of every listed path, the tree rules, the references that
@@ -121,6 +121,7 @@ export interface GateOptions {
 	readonly fs?: FsOps;
 	readonly git?: GitRunner;
 	readonly allowedRoots?: readonly string[];
+	readonly crates?: readonly ReservedCrate[];
 	readonly allowedDocs?: readonly string[];
 	readonly pinnedFiles?: readonly PinnedFile[];
 }
@@ -169,7 +170,7 @@ const COUNTED: Readonly<Record<GateCheck, string>> = {
 	"refs-modules": `file(s) or folder(s) that module specifiers (relative, absolute or a workspace package's name), JSDoc and triple-slash references, test mocks, Worker starts or runner configs name, or the package.json a # specifier resolves through, aren't regular, listed files in real folders of this checkout or lie outside it, or a module names one in a form this check doesn't follow or can't read to its end, or a runner config or a module it reads uses Proxy, whose keys this check can't see (write the object out with its keys instead); ${UNREAD}`,
 	"refs-config": `file(s) or folder(s) that package.json specs, scripts, entry points and imports maps (a subpath pattern's matches among them, which must be in the index, and a workspace package an imports target names), tsconfig fields, Biome configs' extends and plugins, the configs a tool loads by name (tsdown's among them), HTML URLs, import maps and inline scripts, or CSS references name aren't regular, listed files in real folders of this checkout or lie outside it, or a config can't be read or names one in a form this check doesn't follow; ${UNREAD}`,
 	"pinned-files":
-		"pinned file(s), the only ordinary ones that may connect to a reserved package, aren't as the reviewed list (PINNED_FILES in allowed.ts) holds them (missing on a branch that should hold them, untracked, no regular file, spelled or filled otherwise, here before their branch, or in another form than a connection's), or are an entry of another form or out of order there, or connect a package whose package.json or turbo.json would start more than the connection does, or lead to file(s) in an allowed reserved root that this gate would refuse in ordinary code",
+		"pinned file(s), the only ordinary ones that may connect to a reserved package or crate, aren't as the reviewed list (PINNED_FILES in allowed.ts) holds them (missing on a branch that should hold them, untracked, no regular file, spelled or filled otherwise, here before their branch, or in another form than a connection's), or are an entry of another form or out of order there, or connect a package whose package.json or turbo.json would start more than the connection does, or are a Rust file whose crate isn't here or that no listed Cargo.toml holds in its src, or lead to file(s) in an allowed reserved root that this gate would refuse in ordinary code",
 	"scan-pnpm": `workspace package folder(s) or manifest(s) that pnpm and turbo read aren't regular, listed files in real folders, or are a manifest form this check doesn't read; ${UNREAD}`,
 	"scan-tsc": `file(s) or folder(s) tsc would pick up from a project's include folders aren't regular, listed files in real folders, or a project can't be read in the forms this check follows, or its include leaves this checkout or reaches an allowed reserved root; ${UNREAD}`,
 	"scan-vitest": `file(s) or folder(s) Vitest, Vite, Babel or Biome would pick up from a package folder or a runner config's include and projects globs aren't regular, listed files in real folders, or are a PostCSS, Babel, browserslist or .env file, which no check here reads, or a node_modules entry below one, from which Node and Vite would resolve a package before the install's, or a projects glob matches a file that isn't a runner config; ${UNREAD}`,
@@ -1466,7 +1467,8 @@ export async function gateWith(
 	}
 	const allowedRoots = options.allowedRoots ?? ALLOWED_ROOTS;
 	const allowedDocs = options.allowedDocs ?? ALLOWED_DOCS;
-	const checkout = new Checkout(listing.root, options.fs, { allowedRoots });
+	const checkout = new Checkout(listing.root, options.fs, options);
+	const { crates } = checkout;
 	const tracked = [...new Set(listing.entries.map((entry) => entry.path))];
 	const known = new Set(tracked);
 	const paths = [...tracked, ...new Set(listing.untracked.filter((file) => !known.has(file)))];
@@ -1487,12 +1489,13 @@ export async function gateWith(
 	if (enabled.has("kinds")) refused.set("kinds", kindRefusals);
 
 	// Reads: only listed regular files, each once, and never one in an allowed root or reserved-named
-	// (Checkout refuses those too). A missing file reads as absent.
+	// (Checkout refuses those too) but a reserved crate's. A missing file reads as absent.
 	const folded = listedSet(listing);
 	const isListed = (rel: string): boolean => folded.has(fold(rel));
 	const texts = new Map<string, string | "unreadable" | "absent">();
 	const reserved = (rel: string): boolean =>
-		reservedWord.test(rel) || allowedRoots.some((root) => fold(`${rel}/`).startsWith(fold(root)));
+		!inCrate(crates, rel) &&
+		(reservedWord.test(rel) || allowedRoots.some((root) => fold(`${rel}/`).startsWith(fold(root))));
 	const read = (rel: string): string | "unreadable" | "absent" => {
 		const done = texts.get(key(rel));
 		if (done !== undefined) return done;
@@ -1522,12 +1525,15 @@ export async function gateWith(
 				text: read,
 				allowedRoots,
 				allowedDocs,
+				crates,
 				spelling: (rel) => checkout.spelling(rel),
 				pins,
 			})
 		: null;
 
-	const files = paths.filter((rel) => kinds.get(key(rel)) === "file" && !reserved(rel));
+	// The files the checks read; a reserved crate's are for those of Rust and Cargo files alone.
+	const regular = paths.filter((rel) => kinds.get(key(rel)) === "file" && !reserved(rel));
+	const files = regular.filter((rel) => !inCrate(crates, rel));
 	// The package folders, read once: the scans, the .npmrc and command-shadow checks take them as
 	// they are, and the reference checks take them with their manifests' names.
 	const packages = packageDirs(checkout, listing);
@@ -1547,8 +1553,18 @@ export async function gateWith(
 	const packageNames: ReadonlyMap<string, string> = new Map(
 		input.packages.flatMap(({ dir, name }) => (name === null ? [] : [[name, dir] as const])),
 	);
+	// Rust and Cargo files alone may lead into a reserved crate: to its folder, what is in it, and
+	// src/<name>.rs, where Cargo looks for a library that has no src/lib.rs (rule G1 refuses a listed
+	// one).
+	const library = ({ root }: ReservedCrate): string =>
+		`${root}src/${root.split("/")[1]?.replaceAll("-", "_") ?? ""}.rs`;
+	const inside = (rel: string): boolean =>
+		inCrate(crates, `${rel}/`) || crates.some((crate) => library(crate) === rel);
+	const cargo = { files: regular, inside };
 	for (const check of ["refs-rust", "refs-cargo", "refs-modules", "refs-config"] as const) {
-		if (enabled.has(check)) refused.set(check, references(check as ReferenceCheck, input).refused);
+		if (!enabled.has(check)) continue;
+		const given = check === "refs-rust" || check === "refs-cargo" ? { ...input, ...cargo } : input;
+		refused.set(check, references(check as ReferenceCheck, given).refused);
 	}
 	// rustup takes the toolchain from the toolchain file nearest the folder cargo starts in, so one in
 	// a crate's folder, or a legacy rust-toolchain, would pick another Rust than CI installs from the
@@ -1636,7 +1652,8 @@ export async function gateWith(
 		};
 		for (const check of scans) {
 			if (!enabled.has(check)) continue;
-			const result = scan(check, scanInput);
+			const given = check === "scan-cargo" ? { ...scanInput, ...cargo } : scanInput;
+			const result = scan(check, given);
 			refused.set(check, [...result.refused]);
 			for (const folder of result.folders) if (folder !== "") folders.add(key(folder));
 		}
@@ -1850,7 +1867,8 @@ export async function gateWith(
 		let others = tripLines.length > 0;
 		for (const check of GATE_CHECKS) {
 			for (const { rel, kind } of refused.get(check) ?? []) {
-				const plain = kind === "unlisted" && !isListed(rel) && !reserved(rel);
+				const named = reserved(rel) || reservedWord.test(rel);
+				const plain = kind === "unlisted" && !isListed(rel) && !named;
 				if (LEFTOVER_CHECKS.has(check) && plain) leftovers.add(rel);
 				else others = true;
 			}

@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { reservedWord, tierFiles, workspaceGlobs } from "../../../reserved-tests.ts";
 import * as allowed from "../lib/allowed.ts";
 import { literals } from "../lib/imports.ts";
+import { inCrate } from "../lib/safe-fs.ts";
 import { capture } from "../lib/spawn.ts";
 import {
 	ALLOWED_DOCS,
@@ -402,7 +403,6 @@ const G4_FORMS: readonly (readonly [string, string])[] = [
 	["a capital after a lower-case letter", "#[cfg(fooReserved)]\nmod m;\n"],
 	["a digit before the word", "#[cfg(x9reserved)]\nmod m;\n"],
 	["a cfg group passed to a macro", "gated!(cfg(reserved), fn f() {});\n"],
-	["a bare reserved word", `#[cfg(${word})]\nfn f() {}\n`],
 	[
 		"a cfg metavariable in a macro body",
 		"macro_rules! gated {\n    ($cfg:meta) => {\n        #[cfg($cfg)]\n        fn f() {}\n    };\n}\n",
@@ -626,8 +626,9 @@ describe("G4: cfgs named reserved in ordinary Rust", () => {
 		expect(source(text)).toEqual({ G4: 1 });
 	});
 
-	it("counts a reserved word in a feature under G4 and G5", () => {
+	it("counts a reserved word in a feature, or as a cfg of its own, under G4 and G5", () => {
 		expect(source(`#[cfg(feature = "zz-${word}")]\nfn f() {}\n`)).toEqual({ G4: 1, G5: 1 });
+		expect(source(`#[cfg(${word})]\nfn f() {}\n`)).toEqual({ G4: 1, G5: 1 });
 	});
 
 	it("counts the same G4 rows in a source with CRLF line ends", () => {
@@ -713,6 +714,14 @@ const G5_FORMS: readonly (readonly [string, string, string])[] = [
 
 describe("G5: reserved words in ordinary Rust strings and Cargo values", () => {
 	const escaped = `${word.slice(0, 1)}\\x${word.charCodeAt(1).toString(16)}${word.slice(2)}`;
+
+	it("counts a name that holds a reserved word, in any case and as a raw one", () => {
+		const names = [`x_${word}::f()`, `X${word.toUpperCase()}`, `r#x_${word}`, `m!(x_${word})`];
+		for (const name of names) {
+			const text = `fn f() {\n    ${name};\n}\n`;
+			expect(counts({ files: { "pkgs/r/src/lib.rs": text } })).toEqual({ G5: 1 });
+		}
+	});
 
 	it("leaves a reserved word in Rust comments alone", () => {
 		const text = `// see zz-${word}\n/// zz-${word}\n/* zz-${word} */\nfn f() {}\n`;
@@ -1988,12 +1997,12 @@ describe("tripwire lines", () => {
 		};
 		expect(tripwireLines(problems, false)).toEqual([
 			"reserved tripwire: 1 path(s) name a reserved word outside the allowed reserved roots, or spell it in upper case",
-			"reserved tripwire: 1 Rust or Cargo file(s) have a reserved name; no reserved Rust may land, in an allowed root or elsewhere",
+			"reserved tripwire: 1 Rust or Cargo file(s) have a reserved name outside the allowed reserved crates; no other reserved Rust may land, in an allowed root or elsewhere",
 			'reserved tripwire: 1 Cargo file(s) contain "reserved"; no Cargo feature whose name contains it may be defined or enabled',
 			'reserved tripwire: 1 Rust source(s) use a cfg named "reserved" or by a reserved word, or one this check can\'t name',
-			"reserved tripwire: 1 ordinary Rust or Cargo file(s) name a reserved word in a string or Cargo value",
+			"reserved tripwire: 1 ordinary Rust or Cargo file(s) name a reserved word in a string, a name or a Cargo value",
 			"reserved tripwire: 1 ordinary file(s) point at a reserved path or into an allowed reserved root",
-			"reserved tripwire: 1 allowed reserved root(s) or document(s) fail the integrity check",
+			"reserved tripwire: 1 allowed reserved root(s), crate(s) or document(s) fail the integrity check",
 			"reserved tripwire: 1 tracked symlink(s) or submodule(s); none may be tracked",
 			"reserved tripwire: 1 lockfile line(s) link a reserved package into an ordinary one",
 			"reserved tripwire: 1 file(s) or folder(s) couldn't be read; nothing about them was checked",
@@ -2357,8 +2366,10 @@ describe("the repository's own tree", () => {
 			untracked: others.stdout.split("\0").filter(Boolean),
 			allowedRoots: ALLOWED_ROOTS,
 			allowedDocs: ALLOWED_DOCS,
+			crates: allowed.ALLOWED_CRATES,
 			text: (rel) => {
-				if (reservedWord.test(rel) || inRoot(rel, ALLOWED_ROOTS)) {
+				const own = inCrate(allowed.ALLOWED_CRATES, rel);
+				if (!own && (reservedWord.test(rel) || inRoot(rel, ALLOWED_ROOTS))) {
 					refused++;
 					return "absent";
 				}
