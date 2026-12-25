@@ -230,7 +230,9 @@ test("proposals and scheduled sends can be read and inspected, never approved", 
 	await expect(proposals.nth(0).getByText(/DYTEST one/)).toBeVisible();
 	await expect(proposals.nth(0).locator("[data-flag-code=EXTERNAL_LINK]")).toBeVisible();
 	await expect(proposals.nth(1).getByText(/DYTEST channel/)).toBeVisible();
+	await expect(proposals.nth(1)).toContainText("It may already have gone out.");
 	await expect(proposals.nth(2).getByText(/DYTEST/)).toHaveCount(0);
+	await expect(page.getByRole("table")).toContainText("may already have been sent");
 	await expectNoApproval(page);
 
 	const inspect = page.getByRole("table").getByRole("button");
@@ -239,7 +241,7 @@ test("proposals and scheduled sends can be read and inspected, never approved", 
 	await tabTo(page, inspect.nth(1));
 	await page.keyboard.press("Space");
 	expect(await asked(page)).toEqual(
-		// The missed one had the earlier time.
+		// The restored one had the earlier time.
 		[12, 11].map((value) => `inspect ${String(value).padStart(26, "0")}`),
 	);
 });
