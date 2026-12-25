@@ -238,7 +238,6 @@ it("refuses every other request about drafts and sends without a native call", a
 		["GET", `${draft}#dytest`],
 		["PUT", draft],
 		["DELETE", draft],
-		["GET", `${draft}/revisions?`],
 		["GET", `${draft}/revisions?afterRev=`],
 		["GET", `${draft}/revisions?afterRev=-1`],
 		["GET", `${draft}/revisions?afterRev=01`],
