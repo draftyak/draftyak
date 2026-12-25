@@ -17,7 +17,12 @@ import {
 	createNativeRuntimeState,
 	type NativeRuntimeState,
 } from "../../lifecycle/native-runtime-state.ts";
-import { createSendPath, type SendPath, type SendPathOptions } from "../../lifecycle/send-path.ts";
+import {
+	createSendPath,
+	type SendPath,
+	SendPathError,
+	type SendPathOptions,
+} from "../../lifecycle/send-path.ts";
 import {
 	assertHubSessionAdmission,
 	type HubSession,
@@ -25,6 +30,10 @@ import {
 	nativePairingWindows,
 	openHubSession,
 } from "../../lifecycle/session.ts";
+import {
+	createNativeProposalProviders,
+	type NativeProposalProviderSet,
+} from "../../outbox/proposal-providers.ts";
 import { createNativeEventWebSocket, type NativeEventWebSocket } from "./events-websocket.ts";
 import {
 	captureNativeOutboxFooterPolicy,
@@ -75,8 +84,11 @@ export interface NativeDeviceMountedRegistration {
 export interface NativeDeviceApiContext extends NativeDeviceContext {
 	/** Reports the live listener's selected bindings. Peer access uses requirePeerRoute. */
 	mountedRegistration(): NativeDeviceMountedRegistration;
-	/** Starts sending approved items, once for this session. close() ends it before the session. */
-	startSending(options: Omit<SendPathOptions, "session" | "masterKey">): SendPath;
+	/**
+	 * Starts sending approved items, once for this session. close() ends it before the session.
+	 * Every item is checked with this hub's own facts, so without a footer policy it refuses.
+	 */
+	startSending(options: Omit<SendPathOptions, "session" | "masterKey" | "providers">): SendPath;
 }
 
 export type NativeDeviceContextErrorCode =
@@ -107,6 +119,7 @@ interface Owner {
 	runtime?: NativeRuntimeState;
 	events?: NativeEventWebSocket;
 	sending?: SendPath;
+	facts?: NativeProposalProviderSet;
 	eventsClosed: boolean;
 	listenerClose?: Promise<void>;
 	listenerClosed: boolean;
@@ -156,6 +169,7 @@ function closeOwner(owner: Owner): Promise<void> {
 		}
 		if (owner.sidecar) closeSidecar.call(owner.sidecar);
 		await owner.sending?.close();
+		owner.facts?.close();
 		owner.outbox?.close();
 		if (owner.runtime) await owner.runtime.close();
 		if (owner.listener && !owner.listenerClosed) {
@@ -480,11 +494,21 @@ async function openContext(
 				startSending(options: Parameters<NativeDeviceApiContext["startSending"]>[0]): SendPath {
 					const { session } = admitted(owner);
 					if (owner.sending) return unavailable();
-					owner.sending = createSendPath({
-						...options,
-						session,
-						masterKey: api.masterKey ?? unavailable(),
-					});
+					const { footerPolicy } = api.config,
+						masterKey = api.masterKey ?? unavailable();
+					if (!footerPolicy) throw new SendPathError("SEND_PATH_NO_FOOTER_POLICY");
+					let facts: NativeProposalProviderSet | undefined;
+					try {
+						facts = createNativeProposalProviders(session, masterKey, footerPolicy, options.clock);
+						const { providers } = facts;
+						owner.sending = createSendPath({ ...options, session, masterKey, providers });
+					} catch (error) {
+						facts?.close();
+						throw error instanceof SendPathError
+							? error
+							: new SendPathError("SEND_PATH_UNAVAILABLE");
+					}
+					owner.facts = facts;
 					owner.runtime?.adoptScheduler(owner.sending);
 					return owner.sending;
 				},

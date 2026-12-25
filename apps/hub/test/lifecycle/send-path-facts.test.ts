@@ -1,0 +1,318 @@
+import { DraftSendResult } from "@draftyak/protocol/inbox-api";
+import { fromBase64Url } from "@draftyak/protocol/scalars";
+import { renderLocalWallTime } from "@draftyak/protocol/schedule";
+import { signStatement } from "@draftyak/protocol/sign";
+import type { Schedule } from "@draftyak/protocol/snapshot";
+import { parseStatement, requiredAckCodes } from "@draftyak/protocol/statements";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { NativeDeviceApiContext } from "../../src/api/device/context.ts";
+import type { NativeOutboxFooterPolicy } from "../../src/api/device/outbox-context.ts";
+import type { SendPath } from "../../src/lifecycle/send-path.ts";
+import type { HubLifecycle } from "../../src/lifecycle/state.ts";
+import type { NativeProposalRecord } from "../../src/outbox/propose.ts";
+import type { Mailbox } from "../drafts/mailbox-fixture.ts";
+import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
+import type { FakeChannel as Channel } from "./send-path-fixture.ts";
+import type { SessionFixture } from "./session-helpers.ts";
+
+requireLoopbackNetworkGuard();
+const { MasterKey } = await import("../../src/kernel/master-key.ts");
+const { derive: deriveKey } = MasterKey.prototype;
+// Before the hub's modules load, as they keep the method that they find.
+const derive = vi.spyOn(MasterKey.prototype, "derive");
+const [
+	{ openNativeDeviceApi },
+	{ createNativeApiRouter },
+	{ CredentialVault },
+	{ ChallengeService },
+	{ systemClock },
+	{ createHubLifecycle },
+	{ createNativeProposalProviders },
+	{ destroyNativeOutboxProposals, NativeOutboxProposals },
+	{ SendApprovalVerifier },
+	{ bootstrap, owner, PIN },
+	{ emailContent, mailbox },
+	{ FakeClock, settle },
+	{ credential },
+	{ approvedPlugins },
+	{ FakeChannel },
+	{ closeSessionTransport, nativeBinding, sessionFixture, sessionTransport },
+] = await Promise.all([
+	import("../../src/api/device/context.ts"),
+	import("../../src/api/router.ts"),
+	import("../../src/credentials/vault.ts"),
+	import("../../src/identity/challenges.ts"),
+	import("../../src/kernel/clock.ts"),
+	import("../../src/lifecycle/state.ts"),
+	import("../../src/outbox/proposal-providers.ts"),
+	import("../../src/outbox/propose.ts"),
+	import("../../src/outbox/verifier.ts"),
+	import("../authz/native-fixture.ts"),
+	import("../drafts/mailbox-fixture.ts"),
+	import("../kernel/fake-clock.ts"),
+	import("../outbox/claim-port-fixture.ts"),
+	import("../plugins/activation/approved-plugins.ts"),
+	import("./send-path-fixture.ts"),
+	import("./session-helpers.ts"),
+]);
+
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+const POLICY = Object.freeze({ footer: "DYTEST footer" });
+const NOW: Schedule = { kind: "now" };
+const MAIL = { threadId: "DYTEST-thread", headers: ["Message-ID: <one@example.org>"] };
+
+let fixture: SessionFixture;
+let running: HubLifecycle | undefined;
+beforeEach(() => {
+	fixture = sessionFixture("draftyak-send-facts-");
+});
+afterEach(async () => {
+	derive.mockImplementation(deriveKey);
+	await stop();
+	await fixture.remove();
+});
+
+/** Asks for the send of a reply and approves it, both as the owner's device does, in one session. */
+async function approvedReply(
+	schedule: Schedule,
+	after: (box: Mailbox) => unknown = () => {},
+): Promise<NativeProposalRecord> {
+	const key = fixture.key();
+	const session = await fixture.open({ masterKey: key });
+	const { store, audit, devices, identity, pins } = session;
+	for (const namespace of ["content", "rawcontent", "chatcontent", "replysources"])
+		await store.migrate(namespace);
+	const native = await sessionTransport(session, key, fixture.folder);
+	const { authorizer } = native;
+	const { peer, privateKey } = await bootstrap(native);
+	const plugins = await approvedPlugins({ store, audit, devices });
+	const pluginInstanceId = await plugins.switchOn("email");
+	await plugins.close();
+	const box = mailbox({ store, audit, devices, key, ownerUserId: owner(native), pluginInstanceId });
+	const vault = new CredentialVault(store, audit, key);
+	const facts = createNativeProposalProviders(session, key, POLICY);
+	const target = new NativeOutboxProposals(
+		store,
+		audit,
+		key,
+		box.revisions,
+		devices,
+		authorizer,
+		identity,
+		systemClock,
+		{},
+		facts.providers,
+	);
+	const send = new SendApprovalVerifier(store, audit, devices, authorizer, {
+		identity,
+		target,
+		masterKey: key,
+		clock: systemClock,
+	});
+	const challenges = new ChallengeService(store, audit, pins, devices, authorizer, {
+		identity,
+		send,
+		clock: systemClock,
+	});
+	const stored = (id: string): NativeProposalRecord => {
+		const record = target.write((tx) => target.get(tx, id));
+		if (!record) throw new Error("DYTEST item missing");
+		return record;
+	};
+	try {
+		const binding = { ownerKind: "account", ownerId: box.account.id, kind: "gmail-oauth" } as const;
+		store.write((tx) => vault.createInTransaction(tx, binding, credential("email")));
+		const { draft } = box.answer(await box.receive(MAIL));
+		const router = createNativeApiRouter(session, POLICY);
+		const post = (path: string, body: object): unknown => {
+			const bytes = Buffer.from(JSON.stringify(body));
+			const reply = router.dispatch(peer, "POST", `/api/v1/drafts/${draft.id}/${path}`, bytes);
+			expect(reply.status).toBe(200);
+			return JSON.parse(Buffer.from(reply.body).toString("utf8"));
+		};
+		const content = emailContent({ body: "Your number is 1618033988" });
+		post("revisions", { expectedRev: 1, content });
+		const asked = DraftSendResult.parse(post("send-requests", { expectedRev: 2, schedule }));
+		if (asked.kind !== "waiting") throw new Error("DYTEST not waiting");
+		const { id } = asked.item;
+		const { kind, statement } = challenges.issue(peer, {
+			kind: "approval.send.v1",
+			id,
+			flagsAcked: requiredAckCodes(stored(id).flags),
+		});
+		const parsed = parseStatement(kind, fromBase64Url(statement) ?? new Uint8Array());
+		if (!parsed) throw new Error("DYTEST statement missing");
+		const signature = signStatement(kind, parsed, privateKey);
+		await challenges.accept(peer, kind, { statement, signature, pin: PIN });
+		await after(box);
+		return stored(id);
+	} finally {
+		challenges.lock();
+		send.lock();
+		destroyNativeOutboxProposals(target);
+		facts.close();
+		vault.destroy();
+		box.destroy();
+		await closeSessionTransport(native);
+		await session.close();
+	}
+}
+
+/** Opens the hub on the same folder, as the app does. */
+async function open(footerPolicy?: NativeOutboxFooterPolicy): Promise<{
+	readonly context: NativeDeviceApiContext;
+	readonly lifecycle: HubLifecycle;
+}> {
+	const lifecycle = createHubLifecycle({ clock: systemClock });
+	const config = { testUpstreams: false, runtimeMode: "sidecar" } as const;
+	const context = await lifecycle.unlock(() =>
+		openNativeDeviceApi(
+			{ folder: fixture.folder, nativeBinding, masterKey: fixture.key() },
+			Object.freeze({ ...config, ...(footerPolicy && { footerPolicy }) }),
+		),
+	);
+	running = lifecycle;
+	return { context, lifecycle };
+}
+async function stop(): Promise<void> {
+	const outcome = await running?.stop("shutdown");
+	if (running) expect(outcome).toMatchObject({ outstanding: 0, failures: 0 });
+	running = undefined;
+}
+interface Sending {
+	readonly path: SendPath;
+	readonly channel: Channel;
+	state(): { readonly state: unknown; readonly reason: unknown };
+	/** Lets time pass in short steps, so that every wait on the way ends at its own moment. */
+	pass(ms: number): Promise<void>;
+}
+/** Starts sending a second after the item is due, over a mailbox that finds nothing new. */
+async function startSending(
+	{ id, notBefore }: NativeProposalRecord,
+	footerPolicy: NativeOutboxFooterPolicy,
+): Promise<Sending> {
+	const { context, lifecycle } = await open(footerPolicy);
+	const clock = new FakeClock((notBefore ?? Number.NaN) + SECOND);
+	let channel: Channel | undefined;
+	let state: Sending["state"] | undefined;
+	const path = context.startSending({
+		lifecycle,
+		clock,
+		channels: {
+			email(parts) {
+				channel = new FakeChannel(parts);
+				state = () => {
+					const record = parts.outbox.write((tx) => parts.outbox.get(tx, id));
+					return { state: record?.state, reason: record?.stateReason };
+				};
+				return { sender: channel, hooks: channel.hooks };
+			},
+		},
+	});
+	if (!channel || !state) throw new Error("DYTEST channel missing");
+	return {
+		path,
+		channel,
+		state,
+		async pass(ms) {
+			for (let left = ms; left > 0; left -= SECOND) {
+				clock.advance(SECOND);
+				await settle();
+			}
+		},
+	};
+}
+/** Whether each key is erased that was derived for drafts since the last clear. */
+const erased = (): boolean[] =>
+	derive.mock.results
+		.filter((_result, index) => derive.mock.calls[index]?.[0] === "drafts")
+		.map(({ value }) => (value as Buffer).every((byte) => byte === 0));
+
+describe("an approved reply", () => {
+	it("is sent once, by a hub with the footer that was approved", async () => {
+		const item = await approvedReply(NOW);
+		const other = await startSending(item, { footer: "DYTEST another footer" });
+		await other.pass(MINUTE);
+		expect(other.path.holds()).toMatchObject([{ outboxId: item.id, kind: "data" }]);
+		expect(other.channel.requests).toEqual([]);
+		expect(other.state()).toEqual({ state: "APPROVED", reason: null });
+		await stop();
+
+		derive.mockClear();
+		const same = await startSending(item, POLICY);
+		expect(erased()).toContain(false);
+		await same.pass(MINUTE);
+		expect(same.channel.requests).toEqual([item.id]);
+		expect(same.state()).toEqual({ state: "SENT", reason: null });
+		await stop();
+		expect(new Set(erased())).toEqual(new Set([true]));
+
+		const next = await startSending(item, POLICY);
+		await next.pass(MINUTE);
+		expect(next.channel.requests).toEqual([]);
+	});
+
+	it("isn't sent once a new mail gives it a warning that the owner hasn't seen", async () => {
+		const item = await approvedReply(NOW, (box) =>
+			box.receive({ body: "Someone else's number is 1618033988" }),
+		);
+		const { path, channel, state, pass } = await startSending(item, POLICY);
+		await pass(MINUTE);
+		expect(path.holds()).toMatchObject([{ outboxId: item.id, kind: "data" }]);
+		expect(channel.requests).toEqual([]);
+		expect(state()).toEqual({ state: "APPROVED", reason: null });
+	});
+
+	it("needs a new approval once its thread has a newer mail", async () => {
+		const zone = "America/Chicago";
+		const notBefore = Math.ceil(Date.now() / MINUTE + 5) * MINUTE;
+		const schedule: Schedule = {
+			kind: "at",
+			notBefore,
+			zone,
+			localWallTime: renderLocalWallTime(notBefore, zone),
+			latenessSec: 900,
+			holdIfNewInbound: true,
+		};
+		const item = await approvedReply(schedule, (box) =>
+			box.receive({ ...MAIL, internalDate: 991_000 }),
+		);
+		const { channel, state, pass } = await startSending(item, POLICY);
+		await pass(MINUTE);
+		expect(channel.reads).toHaveLength(1);
+		expect(channel.requests).toEqual([]);
+		expect(state()).toEqual({ state: "NEEDS_REAPPROVAL", reason: "new_reply" });
+	});
+});
+
+describe("a hub", () => {
+	it("without a footer policy doesn't start sending", async () => {
+		const { context, lifecycle } = await open();
+		const email = vi.fn<() => never>();
+		derive.mockClear();
+		expect(() => context.startSending({ lifecycle, channels: { email } })).toThrow(
+			expect.objectContaining({ code: "SEND_PATH_NO_FOOTER_POLICY" }),
+		);
+		expect(email).not.toHaveBeenCalled();
+		expect(erased()).toEqual([]);
+	});
+
+	it("erases the keys of a start that failed", async () => {
+		const { context, lifecycle } = await open(POLICY);
+		const start = () => context.startSending({ lifecycle });
+		derive.mockClear();
+		expect(start).toThrow(expect.objectContaining({ code: "SEND_PATH_NO_OWNER" }));
+		expect(erased()).toEqual([true, true]);
+
+		derive.mockClear();
+		let drafts = 0;
+		derive.mockImplementation(function (this: InstanceType<typeof MasterKey>, purpose) {
+			const key = deriveKey.call(this, purpose);
+			// The second store that needs a key refuses this shorter one.
+			return purpose === "drafts" && ++drafts === 2 ? key.subarray(1) : key;
+		});
+		expect(start).toThrow(expect.objectContaining({ code: "SEND_PATH_UNAVAILABLE" }));
+		expect(erased()).toEqual([true, true]);
+	});
+});

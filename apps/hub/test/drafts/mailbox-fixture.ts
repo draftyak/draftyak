@@ -52,6 +52,8 @@ export interface MailboxParts {
 	readonly devices: DeviceRegistry;
 	readonly key: MasterKey;
 	readonly ownerUserId: string;
+	/** Of the mailbox's plugin, where it matters whether that is on. */
+	readonly pluginInstanceId?: string;
 }
 export interface ReceivedMail {
 	readonly from?: string;
@@ -126,7 +128,7 @@ export function mailbox(
 	address = "dytest-owner@example.invalid",
 	mode: Account["mode"] = "full",
 ): Mailbox {
-	const { store, audit, devices, key, ownerUserId } = parts;
+	const { store, audit, devices, key, ownerUserId, pluginInstanceId = newId() } = parts;
 	const database = new WorkDatabase(store);
 	const events = new EventLog(database, systemClock.wallMs);
 	const accounts = new NativeAccounts(database, events, audit, systemClock.wallMs);
@@ -147,7 +149,7 @@ export function mailbox(
 		historyLimitDays: 30,
 		disclosureVersion: 1,
 		createdAt: 1000,
-		pluginInstanceId: newId(),
+		pluginInstanceId,
 		address,
 	};
 	database.write((scope) => accounts.create(scope, account));
