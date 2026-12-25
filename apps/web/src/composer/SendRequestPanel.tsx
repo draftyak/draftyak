@@ -14,7 +14,13 @@ import { useKeptFocus } from "../approvals/use-kept-focus.ts";
 import { ScheduleTimeField, type ScheduleTimeSelection } from "../scheduling/ScheduleTimeField.tsx";
 import { AUTHORS } from "./DraftHistory.tsx";
 import type { ReadyDraft } from "./draft-controller.ts";
-import { type SendBlock, type SendRequest, type SendRequests, sendBlock } from "./send-request.ts";
+import {
+	isOver,
+	type SendBlock,
+	type SendRequest,
+	type SendRequests,
+	sendBlock,
+} from "./send-request.ts";
 
 export interface SendRequestPanelProps {
 	readonly requests: SendRequests;
@@ -135,39 +141,53 @@ function localTime({ localWallTime, zone }: Omit<ScheduleTimeSelection, "notBefo
 }
 
 /** The schedule is only known for a request that was made on this page. */
-function waitingText(rev: number, schedule: Schedule | undefined, earlier: boolean): string {
+function waitingText(
+	rev: number,
+	schedule: Schedule | undefined,
+	earlier: boolean,
+	unread: boolean,
+): string {
 	const before = earlier
-		? `${EARLIER} Look among your sent messages before you approve this one.`
-		: "Nothing has been sent.";
+		? `${EARLIER} Look among your sent messages before you approve this one. `
+		: unread
+			? ""
+			: "Nothing has been sent. ";
 	const time =
 		schedule === undefined
 			? "If you chose a time for it, the desktop app shows that time."
 			: schedule.kind === "now"
 				? "It goes out after your approval."
 				: `It's planned for ${localTime(schedule)}.`;
-	return `${before} Revision ${rev} waits for your approval in the trusted window of the desktop app. ${time} If you change the reply and save it, this request is withdrawn.`;
+	return `${before}Revision ${rev} waits for your approval in the trusted window of the desktop app. ${time} If you change the reply and save it, this request is withdrawn.`;
 }
 
 /** What became of the last request, or of the send that the page knew about. */
 function statusText(
-	{ draft, revision, waiting, sends }: ReadyDraft,
+	{ draft, revision, waiting, sends, refresh }: ReadyDraft,
 	last: SendRequest | undefined,
 	block: SendBlock | null,
 	refused: boolean,
 ): string {
 	if (draft.state !== "open") return ENDED[draft.state];
-	const over = last?.status === "over" && last.rev === revision.rev ? last.item : undefined;
-	const earlier = sends.some((item) => item.id !== over?.id && mayBeOut(item));
+	const earlier = sends.some(mayBeOut);
 	if (waiting !== null && block === "waiting")
 		return waitingText(
 			waiting.rev,
 			last?.status === "waiting" && last.itemId === waiting.id ? last.request.schedule : undefined,
 			earlier,
+			// No reading has shown this send yet, and the last one failed.
+			(refresh === "failed" || refresh === "retrying") &&
+				!sends.some(({ id }) => id === waiting.id),
 		);
-	if (block === "asking") return `Asking the hub.${earlier ? "" : " Nothing has been sent."}`;
+	if (block === "asking") return "Asking the hub.";
 	if (last?.status === "conflict" && last.rev === revision.rev)
 		return `Revision ${revision.rev} (${AUTHORS[revision.author.kind]}) came first, so nothing was asked. Look at it before you ask again.`;
-	if (over !== undefined && block !== "locked") return overText(over, revision.rev, earlier);
+	// Another request can have come after the one that the page knew, and then that one tells more.
+	const over =
+		last?.status === "over" && last.rev === revision.rev && block !== "locked"
+			? sends.find(isOver)
+			: undefined;
+	if (over !== undefined) return overText(over, revision.rev, earlier);
 	return earlier && block === null && !refused ? `${EARLIER} ${LOOK_FIRST}` : "";
 }
 
@@ -248,7 +268,7 @@ export function SendRequestPanel({
 				<button
 					type="button"
 					aria-disabled={block !== null || undefined}
-					aria-describedby={block === null ? undefined : `${id}-state`}
+					aria-describedby={`${id}-state`}
 					onClick={(event) => ask({ kind: "now" }, event)}
 				>
 					Ask to send now
@@ -297,7 +317,7 @@ export function SendRequestPanel({
 					<button
 						type="button"
 						aria-disabled={block !== null || chosen === undefined || undefined}
-						aria-describedby={`${id}-time${block === null ? "" : ` ${id}-state`}`}
+						aria-describedby={`${id}-time ${id}-state`}
 						onClick={(event) => {
 							if (chosen !== undefined)
 								ask({ kind: "at", ...chosen, latenessSec, holdIfNewInbound }, event);
