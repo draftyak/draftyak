@@ -5,6 +5,7 @@ import type { DraftOutputV1 } from "@draftyak/protocol/draft-output";
 import type { DraftContent } from "@draftyak/protocol/entities/draft";
 import type { Flag } from "@draftyak/protocol/flags";
 import { sha256Hex } from "@draftyak/protocol/hash";
+import type { NormalizedChange } from "@draftyak/protocol/normalized-change";
 import type { CurrentSendSnapshotV1 } from "@draftyak/protocol/snapshot";
 import { NativeDrafting } from "../../src/ai/drafting.ts";
 import { DraftingError } from "../../src/ai/errors.ts";
@@ -132,18 +133,26 @@ export interface MailInput {
 	/** The provider's date of the message. */
 	readonly at?: number;
 	readonly threadId?: string;
+	readonly labels?: readonly string[];
 }
 
 export interface DraftingFixture {
 	readonly native: ProviderConsentFixture;
 	readonly prompts: NativeDraftPrompts;
 	readonly runs: NativeDraftRuns;
+	readonly replies: NativeReplySourceStore;
 	readonly vault: CredentialVault;
 	readonly ownerId: string;
 	readonly conversationId: string;
+	/** One page of a sync. */
+	sync(...changes: readonly NormalizedChange[]): void;
+	/** Stores messages in the order given, without their texts. */
+	arrive(...messages: readonly MailInput[]): readonly NativeMessageMetadata[];
+	/** Stores the text of a message that arrived. */
+	parse(messageId: string, message?: MailInput): Promise<NativeParsedRecord>;
 	/** Stores parsed messages in the order given. */
 	mail(...messages: readonly MailInput[]): Promise<readonly NativeParsedRecord[]>;
-	lease(refId?: string): JobLease;
+	lease(refId?: string, maxAttempts?: number): JobLease;
 	/** An open reply the owner began to a conversation's last message, at revision 1. */
 	draft(input?: {
 		readonly content?: Partial<DraftContent>;
@@ -221,15 +230,19 @@ export async function draftingFixture(): Promise<DraftingFixture> {
 		);
 		const runs = new NativeDraftRuns(native.store, database, queue, nativeClock);
 		const routing = new NativeProviderRouting(native.consent, NETWORK);
-		const lease = (refId: string = newId()): JobLease =>
+		const lease = (refId: string = newId(), maxAttempts = 5): JobLease =>
 			database.write((scope) => {
 				const id = newId();
-				queue.enqueue(scope, { id, accountId: ref.accountId, ownerId, kind: "sync", refId });
+				const job = { id, accountId: ref.accountId, ownerId, refId, maxAttempts };
+				queue.enqueue(scope, { ...job, kind: "sync" });
 				const claimed = queue.claim(scope, ref.accountId, id);
 				if (!claimed) throw new Error("DYTEST sync job was not claimed");
 				return claimed;
 			});
-		const store = async (messageId: string, { text = "Is Tuesday fine?", subject = "Room" }) => {
+		const parse = async (
+			messageId: string,
+			{ text = "Is Tuesday fine?", subject = "Room" }: MailInput = {},
+		): Promise<NativeParsedRecord> => {
 			const bytes = Buffer.from(
 				`From: Sender <sender@example.invalid>\r\nTo: dytest-owner@example.invalid\r\nSubject: ${subject}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n${text}`,
 			);
@@ -259,11 +272,7 @@ export async function draftingFixture(): Promise<DraftingFixture> {
 				}
 			return database.write((scope) => parsed.commit(scope, source, mail));
 		};
-		const last = new Map<string, string>();
-		const mail = async (
-			...messages: readonly MailInput[]
-		): Promise<readonly NativeParsedRecord[]> => {
-			const names = messages.map(() => `DYTEST-${newId()}`);
+		const sync = (...changes: readonly NormalizedChange[]): void => {
 			const before = database.write((scope) => metadata.checkpoint(scope, ref));
 			const page = lease();
 			database.write((scope) =>
@@ -272,15 +281,24 @@ export async function draftingFixture(): Promise<DraftingFixture> {
 					expectedCursor: before.cursor,
 					expectedRevision: before.revision,
 					cursor: `DYTEST-cursor-${before.revision + 1}`,
-					changes: messages.map(({ at = 990_000, threadId = THREAD }, index) => ({
-						kind: "email.message",
-						providerId: names[index] as string,
-						threadId,
-						internalDate: at,
-						labelIds: ["INBOX"],
-						sizeBytes: 123,
-					})),
+					changes,
 				}),
+			);
+		};
+		const arrive = (...messages: readonly MailInput[]): readonly NativeMessageMetadata[] => {
+			const names = messages.map(() => `DYTEST-${newId()}`);
+			sync(
+				...messages.map(
+					({ at = 990_000, threadId = THREAD, labels = ["INBOX"] }, index) =>
+						({
+							kind: "email.message",
+							providerId: names[index] as string,
+							threadId,
+							internalDate: at,
+							labelIds: [...labels],
+							sizeBytes: 123,
+						}) as const,
+				),
 			);
 			const stored: NativeMessageMetadata[] = [];
 			for (let after: string | null = null; ; ) {
@@ -289,11 +307,19 @@ export async function draftingFixture(): Promise<DraftingFixture> {
 				if (found.length === 0) break;
 				after = found.at(-1)?.id ?? null;
 			}
+			return names.map((name) => {
+				const message = stored.find(({ providerId }) => providerId === name);
+				if (message === undefined) throw new Error("DYTEST message was not stored");
+				return message;
+			});
+		};
+		const last = new Map<string, string>();
+		const mail = async (
+			...messages: readonly MailInput[]
+		): Promise<readonly NativeParsedRecord[]> => {
 			const records: NativeParsedRecord[] = [];
-			for (const [index, name] of names.entries()) {
-				const id = stored.find((message) => message.providerId === name)?.id;
-				if (id === undefined) throw new Error("DYTEST message was not stored");
-				const record = await store(id, messages[index] ?? {});
+			for (const [index, { id }] of arrive(...messages).entries()) {
+				const record = await parse(id, messages[index]);
 				last.set(record.conversationId, record.messageId);
 				records.push(record);
 			}
@@ -308,9 +334,13 @@ export async function draftingFixture(): Promise<DraftingFixture> {
 			native,
 			prompts,
 			runs,
+			replies: sources,
 			vault,
 			ownerId,
 			conversationId: first.conversationId,
+			sync,
+			arrive,
+			parse,
 			mail,
 			lease,
 			draft: ({ content = {}, flags = [], conversationId = first.conversationId } = {}) => {

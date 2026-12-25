@@ -98,6 +98,9 @@ const original = Object.freeze({
 	complete: JobQueue.prototype.complete,
 	fail: JobQueue.prototype.fail,
 });
+/** SQL on a message row `m`: its last job failed for good, so the mail gets no text any more. */
+export const TEXT_FAILED = `(SELECT state FROM main.jobs WHERE kind='sync' AND ref_id=m.id
+ ORDER BY seq DESC LIMIT 1) IS 'FAILED'`;
 /** Never one that a deleted text still has in the search index. */
 const NEXT_SEQ =
 	"coalesce((SELECT seq FROM main.content_parsed_texts ORDER BY seq DESC LIMIT 1),0)+1";

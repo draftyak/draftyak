@@ -651,6 +651,37 @@ describe("a run", () => {
 		await refused(() => run.result);
 	});
 
+	it("doesn't start for a thread with a message that isn't read yet", async () => {
+		const threadId = `DYTEST-${newId()}`;
+		const [message] = await f.mail({ threadId });
+		const binding = f.draft({ conversationId: message?.conversationId ?? "" });
+		const [late] = f.arrive({ threadId });
+		const provider = new ScriptedProvider(f.target(), [reply()]);
+		const drafting = f.drafting(provider);
+		const start = () =>
+			drafting.start(
+				f.native.peer,
+				f.selection(binding, { threadId }),
+				new AbortController().signal,
+			);
+		const kept = () => [
+			f.native.store.read((sql) => sql.all("SELECT * FROM main.jobs ORDER BY seq")),
+			f.started(),
+			f.current(binding),
+			announced(binding),
+		];
+		const before = kept();
+		expect(await refused(start)).toMatchObject({ code: "THREAD_INCOMPLETE", reason: null });
+		expect(kept()).toEqual(before);
+		expect(provider.requests).toHaveLength(0);
+
+		await f.parse(late?.id ?? "", { text: "DYTEST the late message" });
+		await start().result;
+		expect(
+			provider.requests.map(({ prompt }) => prompt.includes("DYTEST the late message")),
+		).toEqual([true]);
+	});
+
 	it("belongs to the provider's own account, channel and model", async () => {
 		const before = f.started();
 		for (const [target, model] of [

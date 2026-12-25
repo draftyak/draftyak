@@ -185,7 +185,7 @@ export class NativeDrafting {
 		signal: AbortSignal,
 	): StartedDraft {
 		return this.#start(
-			(scope) => capturePrompt.call(this.#prompts, scope, peer, selection),
+			(scope) => capturePrompt.call(this.#prompts, scope, peer, selection, this.#replies),
 			signal,
 		);
 	}
