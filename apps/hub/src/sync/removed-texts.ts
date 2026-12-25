@@ -1,7 +1,7 @@
 import type { SqlTransaction } from "../store/store.ts";
 
 /** What one step takes out of the index at most: so many characters, and some for each text. */
-const STEP_CHARACTERS = 250_000;
+const STEP_CHARACTERS = 100_000;
 const TEXT_CHARACTERS = 250;
 
 interface RemovedText {

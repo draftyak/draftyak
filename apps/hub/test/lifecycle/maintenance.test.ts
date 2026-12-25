@@ -223,19 +223,19 @@ describe("daily maintenance of an unlocked hub", () => {
 		]);
 	});
 	it("takes the texts of deleted mails out of the search index in short steps", async () => {
-		removedTexts(16);
+		removedTexts(8);
 		const left = (table: string): number =>
 			hub.store.read((db) => db.get<{ n: number }>(`SELECT count(*) AS n FROM main.${table}`))?.n ??
 			-1;
 		const seen = new Set<number>();
 		await ready(() => seen.add(left("content_parsed_removed")));
-		expect([...seen]).toEqual([16, 9, 2, 0]);
+		expect([...seen]).toEqual([8, 5, 2, 0]);
 		expect(left("content_parsed_fts_docsize")).toBe(0);
 		expect(entries[4]).toEqual({
 			module: "hub",
 			level: "info",
 			action: "maintenance.texts",
-			refs: { count: "16" },
+			refs: { count: "8" },
 		});
 	});
 	it("changes no table but those of challenges, jobs and deleted texts", async () => {
