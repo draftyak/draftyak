@@ -433,9 +433,8 @@ export function giveUpFinishedSnapshots(settings: SnapshotSettings): boolean {
  * unfinished upgrade has no age yet.
  *
  * The clock can be wrong, so an age is not the time since the upgrade: each look adds the time since
- * the last one, a day at most and nothing if the clock went back. A clock that was wrong for a while
- * then changes a copy's seven days by one at most, and a longer break between two looks counts as
- * one day.
+ * the last one, a day at most and nothing if the clock went back. Each time that the clock is wrong
+ * can then change a copy's seven days by one, and a longer break between two looks counts as one day.
  */
 export function expirePreMigrationSnapshots(settings: SnapshotSettings): number {
 	const now = wallTime(settings);
