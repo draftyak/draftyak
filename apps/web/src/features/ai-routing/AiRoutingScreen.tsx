@@ -298,6 +298,7 @@ function ProviderRoute({
 		refused === null &&
 		active &&
 		can.approvalWindow &&
+		can.withdraw &&
 		provider.mode !== "other" &&
 		ALLOWABLE.includes(provider.destination);
 	const facts = JSON.stringify([provider, account]);
@@ -573,6 +574,12 @@ export function AiRoutingScreen({
 				<p>
 					This page is open without the approval window of the DraftYak desktop app. Use that app to
 					allow a provider or to enter an API key.
+				</p>
+			)}
+			{can.approvalWindow && can.permissions && !can.withdraw && (
+				<p>
+					You can't allow a provider here, because this version of DraftYak has no way to stop it
+					again.
 				</p>
 			)}
 			<ProviderList providers={providers} removed={removed} can={can} intents={intents} />
