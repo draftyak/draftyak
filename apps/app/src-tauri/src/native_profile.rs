@@ -105,4 +105,4 @@ pub fn claim(
 
 #[cfg(test)]
 #[path = "native_profile/tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -10,12 +10,12 @@ const IDENTIFIER: &str = "com.draftyak.client";
 const SOON: Duration = Duration::from_millis(600);
 const PATIENCE: Duration = Duration::from_secs(20);
 
-struct Folder(PathBuf);
+pub(crate) struct Folder(PathBuf);
 
 impl Folder {
     // Temporary folders are often writable by other accounts, which the profile check refuses. The
     // home folder is also short enough for the path of the socket.
-    fn new(name: &str) -> Self {
+    pub(crate) fn new(name: &str) -> Self {
         let base = match std::env::var_os("LOCALAPPDATA").filter(|_| cfg!(windows)) {
             Some(local) => PathBuf::from(local),
             None => std::env::home_dir().expect("home folder of the user"),
@@ -31,7 +31,7 @@ impl Folder {
         )
     }
 
-    fn claim(
+    pub(crate) fn claim(
         &self,
         request: &LaunchRequest,
         within: Duration,
@@ -43,7 +43,7 @@ impl Folder {
         close(&self.0.join("draftyak"), IDENTIFIER, within).map_err(ProfileRefusal::code)
     }
 
-    fn hold(&self) -> NativeProfileOwner {
+    pub(crate) fn hold(&self) -> NativeProfileOwner {
         match self.claim(&LaunchRequest::Show, SOON) {
             Ok(ProfileClaim::Held(owner)) => *owner,
             other => panic!("the profile should be free: {other:?}"),

@@ -395,6 +395,20 @@ fn every_way_out_at_once_drains_the_hub_once_and_nothing_starts_after_it() {
 }
 
 #[test]
+fn the_end_of_the_app_shortens_the_stop_of_a_restart() {
+    let scene = Scene::new(&["ignore-stop"]);
+    let host = scene.host(accept());
+    host.start(Mode::Hub).unwrap();
+    ready(&host);
+    host.restart().unwrap();
+    scene.wait_for("shutdown", 1);
+    let asked = Instant::now();
+    assert_eq!(host.stop(Duration::ZERO), Ok(()));
+    assert!(asked.elapsed() < DRAIN / 2);
+    assert_eq!(scene.count("started"), 1);
+}
+
+#[test]
 fn an_app_that_ends_before_its_keys_are_open_starts_no_hub() {
     let scene = Scene::new(&["serve"]);
     let (unlock, locked) = mpsc::channel();

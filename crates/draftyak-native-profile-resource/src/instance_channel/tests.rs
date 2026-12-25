@@ -151,6 +151,31 @@ fn a_stopped_listener_is_gone_and_can_be_started_again() {
 }
 
 #[test]
+fn a_listener_that_stops_waits_for_nobody_and_takes_nothing_more() {
+    let profile = Profile::hold();
+    let (listener, messages) = listen(profile.address());
+    let running = profile.second_start();
+    let mut slow = running.0.connect().expect("connect and say nothing yet");
+    let deadline = Instant::now() + ANSWER_WITHIN;
+    slow.write_all(&[0, 0, 0, 6], deadline)
+        .expect("send a length");
+    // Most often the listener reads by now.
+    thread::sleep(5 * RETRY);
+    let asked = Instant::now();
+    listener.stop();
+    assert!(asked.elapsed() < SERVE_WITHIN / 2);
+    let _ = slow.write_all(b"DYTEST", deadline);
+    let mut answer = [REFUSED];
+    slow.read_exact(&mut answer, deadline)
+        .expect_err("a further start has to try again");
+    assert!(running.send(b"DYTEST").is_err());
+    assert!(messages.try_recv().is_err());
+    drop(listener);
+    let (_listener, _messages) = listen(profile.address());
+    assert!(send_soon(&running, b"DYTEST"));
+}
+
+#[test]
 fn only_a_held_profile_has_a_running_instance() {
     let profile = Profile::hold();
     let mut failure = NativeProfileOwner::acquire(&profile.root.join("draftyak"), "com.example")

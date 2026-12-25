@@ -139,6 +139,16 @@ impl HubSupervisor {
         let _ = self.signals.send(Signal::Resumed);
     }
 
+    /// Stops the hub as [`Self::stop`] does, but waits for nothing. While a stop runs already, this
+    /// shortens it.
+    pub fn hurry(&self) -> impl Fn(Duration) + Send + use<> {
+        let signals = self.signals.clone();
+        move |within| {
+            let by = Instant::now() + within;
+            let _ = signals.send(Signal::Stop { by });
+        }
+    }
+
     /// Lets the hub finish its work and exit, for at most this long, and then ends it.
     pub fn stop(mut self, within: Duration) -> StopOutcome {
         self.finish(within)

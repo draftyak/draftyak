@@ -240,12 +240,18 @@ fn the_main_window_chooses_a_mode_and_sees_what_comes_of_it() {
     assert_eq!(ask(&main, "shell_watch", watch), Ok(untouched()));
     assert_eq!(ask(&main, "shell_retry", json!({})), Ok(untouched()));
 
-    let starting = shown(json!("hub"), "starting", Value::Null);
     let failed = shown(json!("hub"), "failed", json!("DYTEST_NO_HUB"));
-    assert_eq!(select("hub"), Ok(starting.clone()));
+    // The hub may have failed by the time a command answers.
+    let begun = [
+        Ok(shown(json!("hub"), "starting", Value::Null)),
+        Ok(failed.clone()),
+    ];
+    assert!(begun.contains(&select("hub")));
     until(&main, &failed);
     assert_eq!(select("hub"), Ok(failed.clone()));
-    assert_eq!(ask(&main, "shell_retry", json!({})), Ok(starting));
+    let changes = app.state::<Arc<HubHost>>().watch();
+    assert!(begun.contains(&ask(&main, "shell_retry", json!({}))));
+    assert!(changes.has_changed().unwrap(), "it started again");
     until(&main, &failed);
 
     select("connect").unwrap();

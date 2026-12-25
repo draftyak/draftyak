@@ -50,7 +50,7 @@ impl InstanceAddress {
                 while !stopped.load(Ordering::Acquire) {
                     match endpoint.next() {
                         Ok(mut connection) if !stopped.load(Ordering::Acquire) => {
-                            let _ = serve(&mut connection, &mut accept);
+                            let _ = serve(&mut connection, &stopped, &mut accept);
                         }
                         Ok(_) => {}
                         Err(_) => thread::sleep(RETRY),
@@ -81,7 +81,7 @@ impl InstanceAddress {
     }
 }
 
-/// Stops listening when dropped.
+/// Stops listening when dropped, which waits for a message that is being read.
 #[must_use = "dropping the listener stops it"]
 pub struct InstanceListener {
     address: Address,
@@ -89,9 +89,17 @@ pub struct InstanceListener {
     worker: Option<JoinHandle<()>>,
 }
 
+impl InstanceListener {
+    /// Takes and answers no message any more, as if nobody listened. It returns at once, unlike a
+    /// drop.
+    pub fn stop(&self) {
+        self.stopping.store(true, Ordering::Release);
+    }
+}
+
 impl Drop for InstanceListener {
     fn drop(&mut self) {
-        self.stopping.store(true, Ordering::Release);
+        self.stop();
         if let Some(worker) = self.worker.take() {
             while !worker.is_finished() {
                 // A connection wakes the worker from its wait for the next one.
@@ -103,7 +111,11 @@ impl Drop for InstanceListener {
     }
 }
 
-fn serve(connection: &mut Connection, accept: &mut impl FnMut(&[u8]) -> bool) -> io::Result<()> {
+fn serve(
+    connection: &mut Connection,
+    stopped: &AtomicBool,
+    accept: &mut impl FnMut(&[u8]) -> bool,
+) -> io::Result<()> {
     let deadline = Instant::now() + SERVE_WITHIN;
     let mut length = [0; 4];
     connection.read_exact(&mut length, deadline)?;
@@ -111,6 +123,9 @@ fn serve(connection: &mut Connection, accept: &mut impl FnMut(&[u8]) -> bool) ->
     let taken = (1..=MAX_INSTANCE_MESSAGE_BYTES).contains(&length) && {
         let mut message = Zeroizing::new(vec![0; length]);
         connection.read_exact(&mut message, deadline)?;
+        if stopped.load(Ordering::Acquire) {
+            return Err(ErrorKind::ConnectionAborted.into());
+        }
         accept(&message)
     };
     connection.write_all(&[if taken { TAKEN } else { REFUSED }], deadline)?;
