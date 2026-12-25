@@ -2,8 +2,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { allRefused, importsCopy, type Library, moduleRefusals } from "./module-check.ts";
-import type { TempRepo } from "./temp-repo.ts";
+import {
+	allRefused,
+	FORM_ALONE,
+	type Library,
+	libraryCopy,
+	moduleRefusals,
+} from "./module-check.ts";
+import type { LibraryChange, TempRepo } from "./temp-repo.ts";
 
 // A member named with a keyword declares nothing, starts no class and catches nothing, so process
 // stays process beside it and in it.
@@ -13,8 +19,10 @@ afterEach(() => {
 });
 
 let copies = "";
+let oneReading: Library;
 beforeAll(() => {
 	copies = mkdtempSync(path.join(tmpdir(), "draftyak-copies-"));
+	oneReading = libraryCopy(copies, FORM_ALONE);
 });
 afterAll(() => rmSync(copies, { recursive: true, force: true, maxRetries: 5 }));
 
@@ -162,7 +170,11 @@ describe("process beside a member named with a keyword", () => {
 
 // Each rule: its text in lib/imports.ts and what replaces it in a copy, and files the real check
 // refuses that the copy passes.
-const RULES: readonly (readonly [string, string, string, Readonly<Record<string, string>>])[] = [
+type Rule = readonly [
+	...(readonly [string, string, string, Readonly<Record<string, string>>]),
+	...LibraryChange[],
+];
+const RULES: readonly Rule[] = [
 	[
 		"a field named const or var declares nothing",
 		"\tif (memberStart(tokens, at)) return false;\n",
@@ -216,16 +228,22 @@ const RULES: readonly (readonly [string, string, string, Readonly<Record<string,
 		"const method = !led || classBody(tokens, openerBefore(tokens, list));",
 		"const method = true;",
 		CLAUSES,
+		// A sloppy function's this is refused by itself.
+		{
+			file: FORM_ALONE.file,
+			from: "for (let k = 0; sloppy && k < tokens.length; k++) {",
+			to: "for (let k = 0; !sloppy && k < 0; k++) {",
+		},
 	],
 ];
 
 describe("mutations: each rule taken out lets the forms it refuses through", () => {
-	it.each(RULES)(
-		"%s",
-		async (_rule, from, to, files) => {
+	for (const [label, from, to, files, ...others] of RULES) {
+		it(label, async () => {
 			expect(await refused(files)).toEqual(allRefused(files));
-			expect(await refused(files, importsCopy(copies, from, to))).toEqual([]);
-		},
-		60_000,
-	);
+			expect(await refused(files, oneReading)).toEqual(allRefused(files));
+			const copy = libraryCopy(copies, { file: FORM_ALONE.file, from, to }, FORM_ALONE, ...others);
+			expect(await refused(files, copy)).toEqual([]);
+		}, 60_000);
+	}
 });

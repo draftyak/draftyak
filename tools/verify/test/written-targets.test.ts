@@ -333,21 +333,6 @@ const rows = (from: readonly (readonly [string, string])[], ...parts: string[]) 
 		}),
 	) as Record<string, string>;
 
-// The two places that keep a loading name written so a loading one: its mention there, and its scope.
-const LOADING_NAME = {
-	name: "a loading name written so stays a loading one",
-	use: {
-		file: "tools/verify/lib/imports.ts",
-		from: "const written = writtenAt(tokens, at) && !writtenPast(tokens, at);",
-		to: "const written = writtenAt(tokens, at);",
-	},
-	scope: {
-		file: "tools/verify/lib/imports.ts",
-		from: "if ((updated && !chained(tokens, at)) || writeAfter(tokens, at) !== null) return true;",
-		to: "if (writtenAt(tokens, at)) return true;",
-	},
-};
-
 // Each rule: its text in lib/imports.ts, what replaces it in a copy, and the modules it refuses,
 // which the copy passes.
 const RULES: readonly (readonly [string, string, string, Readonly<Record<string, string>>])[] = [
@@ -535,7 +520,12 @@ const RULES: readonly (readonly [string, string, string, Readonly<Record<string,
 		'token.value === ">") depth -= by;',
 		rows(SINGLE, "as Array<() => any>"),
 	],
-	[LOADING_NAME.name, LOADING_NAME.use.from, LOADING_NAME.use.to, rows(GIVEN, "eval! = null")],
+	[
+		"a loading name written so stays a loading one",
+		"const written = writtenAt(tokens, at) && !writtenPast(tokens, at);",
+		"const written = writtenAt(tokens, at);",
+		rows(GIVEN, "eval! = null"),
+	],
 	[
 		"x! = globalThis gives x the global object",
 		'const equals = isPunct(tokens[start - 2], "=") || differs(tokens, start - 2);',
@@ -640,13 +630,6 @@ describe("mutations: each rule taken out lets the writes it refuses through, and
 		},
 		120_000,
 	);
-
-	it(`${LOADING_NAME.name} where it is called`, async () => {
-		const files = rows(GIVEN, "(eval) = other", "Function! = other");
-		const copy = libraryCopy(copies, LOADING_NAME.use, LOADING_NAME.scope);
-		expect(await refused({ ...BESIDE, ...files })).toEqual(allRefused(files));
-		expect(await refused({ ...BESIDE, ...files }, copy)).toEqual([]);
-	}, 120_000);
 
 	it.each(GUARDS.map((guard, at) => [...guard, at] as const))(
 		"%s",

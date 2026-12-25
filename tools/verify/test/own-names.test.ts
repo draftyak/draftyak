@@ -2,8 +2,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { scannerCopy } from "./module-check.ts";
+import { BLOCK_ALONE, scannerCopy } from "./module-check.ts";
 import { refusals, type Scanner } from "./scan-check.ts";
+import type { LibraryChange } from "./temp-repo.ts";
 
 // A file's own process, eval, Function or global object: a name it declares or takes as a parameter
 // is its own in that declaration's block alone. A type, an ambient declaration, an import of a type, a
@@ -11,8 +12,10 @@ import { refusals, type Scanner } from "./scan-check.ts";
 // write of a name the file doesn't declare replaces the real one for every module.
 
 let copies = "";
+let oneReading: Scanner;
 beforeAll(() => {
 	copies = mkdtempSync(path.join(tmpdir(), "draftyak-copies-"));
+	oneReading = scannerCopy(copies, BLOCK_ALONE.from, BLOCK_ALONE.to);
 });
 afterAll(() => rmSync(copies, { recursive: true, force: true, maxRetries: 5 }));
 
@@ -254,253 +257,258 @@ const PASSED: readonly (readonly [string, readonly string[]])[] = [
 ];
 
 // Each rule: its text in lib/imports.ts and what replaces it in a copy, the texts refused that the
-// copy passes, and the texts passed that the copy refuses.
-const RULES: readonly (readonly [string, string, string, readonly string[], readonly string[]])[] =
+// copy passes, the texts passed that the copy refuses, and what else the copy leaves out, as another
+// rule refuses the same texts.
+const UNTYPED: LibraryChange = {
+	file: BLOCK_ALONE.file,
+	from: "\tif (typeName(tokens, at)) return null;\n\tif (arrowAt(tokens, at + 1))",
+	to: "\tif (arrowAt(tokens, at + 1))",
+};
+type Rule = readonly [
+	...(readonly [string, string, string, readonly string[], readonly string[]]),
+	...LibraryChange[],
+];
+const RULES: readonly Rule[] = [
 	[
-		["a write is refused", "\t\t...globalWrites(text, tokens, names),\n", "", WRITES, []],
+		"a write is refused",
+		"\t\t...globalWrites(text, tokens, names),\n",
+		"",
+		WRITES.filter((text) => text.includes("Function")),
+		[],
+	],
+	[
+		"a type binds nothing",
+		'["const", "let", "var", "using"];\n\tif (words',
+		'["const", "let", "var", "using", "type", "interface"];\n\tif (words',
+		TYPES,
+		[],
+	],
+	[
+		"an ambient declaration binds nothing",
+		'if (isName(tokens[word - 1], "declare")) return null;',
+		"",
+		AMBIENT,
+		[],
+	],
+	[
+		"an import of a type binds no value",
+		"importedName(tokens, k)?.type === false",
+		"importedName(tokens, k) !== null",
 		[
-			"a type binds nothing",
-			'["const", "let", "var", "using"];\n\tif (words',
-			'["const", "let", "var", "using", "type", "interface"];\n\tif (words',
-			TYPES,
-			[],
+			'import { type join as globalThis } from "node:path";\nglobalThis.eval("1");',
+			'import type * as globalThis from "node:path";\nglobalThis.eval("1");',
+			'import type globalThis from "node:path";\nglobalThis.eval("1");',
 		],
-		[
-			"an ambient declaration binds nothing",
-			'if (isName(tokens[word - 1], "declare")) return null;',
-			"",
-			AMBIENT,
-			[],
-		],
-		[
-			"an import of a type binds no value",
-			'!isName(tokens[isName(tokens[k - 1], "as") ? k - 3 : k - 1], "type")',
-			"true",
-			[
-				'import { type join as globalThis } from "node:path";\nglobalThis.eval("1");',
-				'import type * as globalThis from "node:path";\nglobalThis.eval("1");',
-				'import type globalThis from "node:path";\nglobalThis.eval("1");',
-			],
-			[],
-		],
-		[
-			"a function expression's name holds in it alone",
-			"return stands && body !== null ? blockOf(tokens, at) : body;",
-			"return blockOf(tokens, at);",
-			FUNCTIONS,
-			[],
-		],
-		[
-			"a class expression's name isn't the block's",
-			'if (isName(lead, "class")) return stands ? blockOf(tokens, at) : null;',
-			'if (isName(lead, "class")) return blockOf(tokens, at);',
-			CLASSES,
-			[],
-		],
-		[
-			"a value that starts with a global name is no value of the file's own",
-			"if (GLOBAL_NAMES.has(value)) continue;",
-			"",
-			[...LATER_SELF, ...LATER_HELD],
-			[],
-		],
-		[
-			"such a value may stand in parentheses",
-			'while (isPunct(tokens[first], "(")) first++;',
-			"",
-			HELD.slice(0, 1),
-			[],
-		],
-		[
-			"a parameter holds in its function",
-			'if (isPunct(tokens[open], "(")) return parameterBlock(tokens, open);',
-			'if (isPunct(tokens[open], "(")) return parameterBlock(tokens, open) && blockOf(tokens, at);',
-			PARAMETERS.slice(0, 9),
-			[],
-		],
-		[
-			"an arrow's one parameter holds in the arrow",
-			"if (arrow) return { start: at, end: arrowEnd(tokens, at + 3) };",
-			"if (arrow) return blockOf(tokens, at);",
-			LONE,
-			[],
-		],
-		[
-			"what an arrow gives is no parameter",
-			"const arrow = arrowAt(tokens, at + 1) && !annotation(tokens, at);",
-			"const arrow = arrowAt(tokens, at + 1);",
-			RESULTS,
-			[],
-		],
-		[
-			"a loop's name holds in the loop",
-			"return { start: open, end: loopEnd(tokens, argumentsOf(tokens, open).close) };",
-			"return blockOf(tokens, word);",
-			LOOPS,
-			[],
-		],
-		[
-			"a do ends a loop's own block",
-			'return isName(tokens[at], "do") ? close : arrowEnd(tokens, at);',
-			"return arrowEnd(tokens, at);",
-			DO_LOOPS,
-			[],
-		],
-		[
-			"a loop goes on past the heads of the statements in it",
-			'const head = tokens[at]?.type === "name" && STATEMENT_HEADS.has(tokens[at]?.value ?? "");',
-			"const head = false;",
-			[],
-			NESTED,
-		],
-		[
-			"a word that declares stands on the name's line",
-			'const words = tokens[target]?.line === true ? [] : ["const", "let", "var", "using"];',
-			'const words = ["const", "let", "var", "using"];',
-			WORDS,
-			[],
-		],
-		[
-			"a declare stands on the name's line",
-			'if (isName(tokens[at - 1], "declare") && !token.line) return false;',
-			'if (isName(tokens[at - 1], "declare")) return false;',
-			AMBIENT_WORD,
-			[],
-		],
-		[
-			"a line no value goes on with ends an arrow",
-			'if (isPunct(token, "{") || breaksLine(tokens, k)) return k - 1;',
-			'if (isPunct(token, "{")) return k - 1;',
-			LINES,
-			[],
-		],
-		[
-			"a body ends a function type",
-			'if (isPunct(token, "{") || breaksLine(tokens, k)) return k - 1;',
-			"if (breaksLine(tokens, k)) return k - 1;",
-			RETURNED,
-			[],
-		],
-		[
-			"an = ends a function type",
-			"if (equals && !arrowAt(tokens, k)) return k - 1;",
-			"",
-			ANNOTATED,
-			[],
-		],
-		[
-			"a > of type arguments ends a function type",
-			"if (pair >= 0 && pair < from) return k - 1;",
-			"",
-			ARGUED,
-			[],
-		],
-		[
-			"a conditional's : ends an arrow",
-			'else if (isPunct(token, ":") && !returnLists(tokens).has(k - 1) && asked-- === 0) return k - 1;',
-			"",
-			BRANCHED,
-			[],
-		],
-		[
-			"a type parameter's default is no declarator",
-			"return angled(tokens, declared.word, target) ? -1 : declared.word;",
-			"return declared.word;",
-			DEFAULTED,
-			[],
-		],
-		[
-			"a type argument is no parameter",
-			"if (angled(tokens, open + 1, inner)) return false;",
-			"",
-			ARGUMENTS,
-			[],
-		],
-		[
-			"a block below a call is no body",
-			"if (!body || (typed < 0 && !headed(tokens, open))) return null;",
-			"if (!body) return null;",
-			CALLED,
-			[],
-		],
-		[
-			"nor is a class's body below a call in its head",
-			'if (memberDot(tokens, callee - 1) || isPunct(tokens[callee], "}")) return false;',
-			"",
-			HEAD_CALLS,
-			[],
-		],
-		[
-			"a name that goes on is no parameter",
-			"if (open < 0 || !standsAlone(tokens, at) || !placedIn(tokens, open, target)) return null;",
-			"if (open < 0 || !placedIn(tokens, open, target)) return null;",
-			HEAD_VALUES,
-			[],
-		],
-		[
-			"a for await's block is no body",
-			"return tokens[close + 1]?.line !== true && !looped && !classBody(tokens, close + 1);",
-			"return tokens[close + 1]?.line !== true && !classBody(tokens, close + 1);",
-			AWAITED_PATTERN,
-			[],
-		],
-		[
-			"a statement's block is no body",
-			'const body = isPunct(tokens[after], "{") && !statementHead(tokens, open);',
-			'const body = isPunct(tokens[after], "{");',
-			HEADED,
-			[],
-		],
-		[
-			"the global object's process is the real one everywhere",
-			"const real = named && (owned || local !== true);",
-			"const real = named && local !== true;",
-			OBJECT,
-			[],
-		],
-		[
-			"a later declarator binds",
-			'if (!isPunct(tokens[target - 1], ",") || !isPunct(tokens[equals], "=")) return -1;',
-			"return -1;",
-			[],
-			DECLARATORS,
-		],
-		[
-			"an = past a parameter's type isn't its own",
-			"if (declared?.at !== last) return -1;",
-			"if (declared === null) return -1;",
-			[],
-			COMPARED,
-		],
-		[
-			"a return type is read to its end",
-			'const read = arrowAt(tokens, type) || isPunct(tokens[type], "{") ? type : typed;',
-			"const read = typed;",
-			[],
-			TYPED,
-		],
-		[
-			"a class's field writes nothing",
-			"if (first && classOpens(tokens, openerBefore(tokens, k))) continue;",
-			"",
-			[],
-			UNWRITTEN.slice(0, 1),
-		],
-		[
-			"a member named class holds no fields",
-			"if (first && classOpens(tokens, openerBefore(tokens, k))) continue;",
-			"if (first && classBody(tokens, openerBefore(tokens, k))) continue;",
-			CLASS_KEYS,
-			[],
-		],
-		[
-			"a type's name writes nothing",
-			'if (isName(tokens[k - 1], "type") && !token.line) continue;',
-			"",
-			[],
-			UNWRITTEN.slice(2, 3),
-		],
-	];
+		[],
+	],
+	[
+		"a function expression's name holds in it alone",
+		"return stands && body !== null ? blockOf(tokens, at) : body;",
+		"return blockOf(tokens, at);",
+		FUNCTIONS,
+		[],
+	],
+	[
+		"a class expression's name isn't the block's",
+		'if (isName(lead, "class")) return stands ? blockOf(tokens, at) : null;',
+		'if (isName(lead, "class")) return blockOf(tokens, at);',
+		CLASSES,
+		[],
+	],
+	[
+		"a value that starts with a global name is no value of the file's own",
+		"if (block === null || GLOBAL_NAMES.has(valueName(tokens, b))) continue;",
+		"if (block === null) continue;",
+		LATER_SELF.filter((text) => text.includes("Function")),
+		[],
+	],
+	[
+		"nor is it process's or the global object's",
+		"GLOBAL_NAMES.has(valueName(tokens, at)) ? [] : (ownName(tokens, at)?.scope ?? []),",
+		"ownName(tokens, at)?.scope ?? [],",
+		LATER_SELF.filter((text) => !text.includes("Function")),
+		[],
+	],
+	[
+		"such a value may stand in parentheses",
+		'while (isPunct(tokens[first], "(")) first++;',
+		"",
+		LATER_SELF.filter((text) => text.includes("= (")),
+		[],
+	],
+	[
+		"a parameter holds in its function",
+		'if (isPunct(tokens[open], "(")) return parameterBlock(tokens, open);',
+		'if (isPunct(tokens[open], "(")) return parameterBlock(tokens, open) && blockOf(tokens, at);',
+		PARAMETERS.slice(0, 9),
+		[],
+	],
+	[
+		"an arrow's one parameter holds in the arrow",
+		"if (arrowAt(tokens, at + 1)) return { start: at, end: arrowEnd(tokens, at + 3) };",
+		"if (arrowAt(tokens, at + 1)) return blockOf(tokens, at);",
+		LONE,
+		[],
+	],
+	["what an arrow gives is no parameter", UNTYPED.from, UNTYPED.to, RESULTS, []],
+	[
+		"a loop's name holds in the loop",
+		"return { start: open, end: loopEnd(tokens, argumentsOf(tokens, open).close) };",
+		"return blockOf(tokens, word);",
+		LOOPS,
+		[],
+	],
+	[
+		"a loop goes on past the heads of the statements in it",
+		'const head = tokens[at]?.type === "name" && STATEMENT_HEADS.has(tokens[at]?.value ?? "");',
+		"const head = false;",
+		[],
+		NESTED,
+	],
+	[
+		"a word that declares stands on the name's line",
+		'const words = tokens[target]?.line === true ? [] : ["const", "let", "var", "using"];',
+		'const words = ["const", "let", "var", "using"];',
+		WORDS,
+		[],
+	],
+	[
+		"a declare stands on the name's line",
+		'if (isName(tokens[at - 1], "declare") && isPunct(tokens[at + 1], "{")) return false;',
+		'if (isName(tokens[at - 1], "declare")) return false;',
+		AMBIENT_WORD,
+		[],
+	],
+	[
+		"a line no value goes on with ends an arrow",
+		'if (isPunct(token, "{") || breaksLine(tokens, k)) return k - 1;',
+		'if (isPunct(token, "{")) return k - 1;',
+		LINES,
+		[],
+	],
+	[
+		"a body ends a function type",
+		'if (isPunct(token, "{") || breaksLine(tokens, k)) return k - 1;',
+		"if (breaksLine(tokens, k)) return k - 1;",
+		RETURNED,
+		[],
+		UNTYPED,
+	],
+	[
+		"an = ends a function type",
+		"if (equals && !statement && !arrowAt(tokens, k)) return k - 1;",
+		"",
+		ANNOTATED,
+		[],
+		UNTYPED,
+	],
+	[
+		"a > of type arguments ends a function type",
+		"if (pair >= 0 && pair < from) return k - 1;",
+		"",
+		ARGUED,
+		[],
+	],
+	[
+		"a conditional's : ends an arrow",
+		'else if (isPunct(token, ":") && !returnLists(tokens).has(k - 1) && asked-- === 0) return k - 1;',
+		"",
+		BRANCHED,
+		[],
+	],
+	[
+		"a type parameter's default is no declarator",
+		"return angled(tokens, declared.word, target) ? -1 : declared.word;",
+		"return declared.word;",
+		DEFAULTED,
+		[],
+	],
+	[
+		"a type argument is no parameter",
+		"if (angled(tokens, open + 1, inner)) return false;",
+		"",
+		ARGUMENTS,
+		[],
+		UNTYPED,
+	],
+	[
+		"a block below a call is no body",
+		"if (!body || !(typed || functionLed(tokens, open) || headed(tokens, open))) return null;",
+		"if (!body) return null;",
+		CALLED,
+		[],
+	],
+	[
+		"nor is a class's body below a call in its head",
+		'if (memberDot(tokens, callee - 1) || isPunct(tokens[callee], "}")) return false;',
+		"",
+		HEAD_CALLS,
+		[],
+	],
+	[
+		"a name that goes on is no parameter",
+		"if (open < 0 || !standsAlone(tokens, at) || !placedIn(tokens, open, target)) return null;",
+		"if (open < 0 || !placedIn(tokens, open, target)) return null;",
+		HEAD_VALUES,
+		[],
+	],
+	[
+		"a statement's block is no body",
+		'const body = isPunct(tokens[after], "{") && !statementHead(tokens, open);',
+		'const body = isPunct(tokens[after], "{");',
+		HEADED,
+		[],
+	],
+	[
+		"the global object's process is the real one everywhere",
+		'const local = named && !dotted && ownAt(tokens, "process", k);',
+		'const local = named && ownAt(tokens, "process", k);',
+		OBJECT,
+		[],
+	],
+	[
+		"a later declarator binds",
+		'if (!isPunct(tokens[target - 1], ",") || !isPunct(tokens[equals], "=")) return -1;',
+		"return -1;",
+		[],
+		DECLARATORS,
+	],
+	[
+		"an = past a parameter's type isn't its own",
+		"if (declared?.at !== last) return -1;",
+		"if (declared === null) return -1;",
+		[],
+		COMPARED,
+	],
+	[
+		"a return type is read to its end",
+		'if (type >= 0) return arrowAt(tokens, type) || isPunct(tokens[type], "{") ? type : -1;',
+		"",
+		[],
+		TYPED,
+	],
+	[
+		"a class's field writes nothing",
+		"if (memberStart(tokens, k)) continue;",
+		"",
+		[],
+		UNWRITTEN.slice(0, 1),
+	],
+	[
+		"a member named class holds no fields",
+		"!memberDot(tokens, k - 1) && classStart(tokens, k)) return true;",
+		"!memberDot(tokens, k - 1)) return true;",
+		CLASS_KEYS,
+		[],
+	],
+	[
+		"a type's name writes nothing",
+		'if (isName(tokens[k - 1], "type") && !token.line) continue;',
+		"",
+		[],
+		UNWRITTEN.slice(2, 3),
+	],
+];
 
 describe("a file's own process, eval, Function or global object", () => {
 	it.each(REFUSED)("doesn't hide %s", (_label, texts) => {
@@ -520,11 +528,14 @@ describe("a file's own process, eval, Function or global object", () => {
 });
 
 describe("mutations: each rule taken out lets the uses it refuses through", () => {
-	it.each(RULES)("%s", (_label, from, to, missed, over) => {
-		const copy = scannerCopy(copies, from, to);
-		expect(refusedOf(missed)).toEqual(missed);
-		expect(refusedOf(missed, copy)).toEqual([]);
-		expect(refusedOf(over)).toEqual([]);
-		expect(refusedOf(over, copy)).toEqual(over);
-	});
+	for (const [label, from, to, missed, over, ...others] of RULES) {
+		it(label, () => {
+			const copy = scannerCopy(copies, from, to, BLOCK_ALONE, ...others);
+			expect(refusedOf(missed)).toEqual(missed);
+			expect(refusedOf(missed, oneReading)).toEqual(missed);
+			expect(refusedOf(missed, copy)).toEqual([]);
+			expect(refusedOf(over)).toEqual([]);
+			expect(refusedOf(over, copy)).toEqual(over);
+		});
+	}
 });

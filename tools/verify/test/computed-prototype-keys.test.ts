@@ -1176,13 +1176,6 @@ const RULES: readonly (readonly [string, string, string, Samples, readonly strin
 		["an instance's member"],
 	],
 	[
-		"a member of a type isn't written",
-		"const written = !inType(start) && memberWritten(tokens, e);",
-		"const written = memberWritten(tokens, e);",
-		OTHERS,
-		["a member of a type", "a type parameter's constraint"],
-	],
-	[
 		"an in that is no for head's",
 		'if ((isName(next, "of") || isName(next, "in")) && next?.head === true) return "looped";',
 		'if (isName(next, "of") || isName(next, "in")) return "looped";',

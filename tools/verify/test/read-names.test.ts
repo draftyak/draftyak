@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { scannerCopy } from "./module-check.ts";
+import { BLOCK_ALONE, scannerCopy } from "./module-check.ts";
 import { refusals, type Scanner } from "./scan-check.ts";
 
 // A name that is only read, handed on where the text around it looks like a declaration, a pattern, a
@@ -11,8 +11,10 @@ import { refusals, type Scanner } from "./scan-check.ts";
 // would hide the use.
 
 let copies = "";
+let oneReading: Scanner;
 beforeAll(() => {
 	copies = mkdtempSync(path.join(tmpdir(), "draftyak-copies-"));
+	oneReading = scannerCopy(copies, BLOCK_ALONE.from, BLOCK_ALONE.to);
 });
 afterAll(() => rmSync(copies, { recursive: true, force: true, maxRetries: 5 }));
 
@@ -31,11 +33,11 @@ const each = (...forms: readonly string[]): string[] =>
 
 const WORDS = each(
 	...["const", "let", "var", "function", "class", "as"].map(
-		(word) => `const o: any = {};\nvoid o.${word}\nNAME;`,
+		(word) => `const o: any = {};\nvoid o.${word}\nNAME ?? 0;`,
 	),
-	"const as = 1;\nvoid as\nNAME;",
+	"const as = 1;\nvoid as\nNAME ?? 0;",
 );
-const MARKS = each("let n = 1;\nn++\nNAME;", "let n = 1;\nn--\nNAME;");
+const MARKS = each("let n = 1;\nn++\nNAME ?? 0;", "let n = 1;\nn--\nNAME ?? 0;");
 const DEFAULTS = each(
 	"const [a = [NAME]] = [];",
 	"const { a = [NAME] } = {} as any;",
@@ -52,6 +54,7 @@ const KEYS = each(
 	"let a: any;\n({ [NAME]: a } = {} as any);",
 );
 const BLOCKS = each("held(NAME)\n{\n}", "held(1, NAME)\n{\n\tvoid 0;\n}");
+const AWAITED = each("for await ([NAME] of [[1]] as any[]) { held(NAME); }");
 const HEADS = each(
 	"export class K extends held(NAME) {}",
 	"export class K extends held(Object, NAME) {}",
@@ -127,7 +130,7 @@ const refusedOf = (texts: readonly string[], scanner?: Scanner): string[] =>
 const REFUSED: readonly (readonly [string, readonly string[]])[] = [
 	["below a line that ends in a word or a mark", [...WORDS, ...MARKS]],
 	["in a default or a computed key", [...DEFAULTS, ...KEYS]],
-	["before a block or in a class's head", [...BLOCKS, ...HEADS]],
+	["before a block or in a class's head", [...BLOCKS, ...AWAITED, ...HEADS]],
 	["before a name from", [...CLAUSES, ...NAMED]],
 	["before another branch's function or class", BRANCHES],
 	["in an object that is no type", VALUES],
@@ -154,6 +157,8 @@ const WIDE: readonly (readonly [string, string, readonly string[]])[] = [
 	["a require's base", '"__filename" && (rebinds(tokens, k, true)', BELOW.base],
 	["a renamed thread start", "rebinds(tokens, k + 2, true);", BELOW.thread],
 ];
+// The names a reader follows from their import; what binds the others is own-names' to show.
+const bound = (text: string): boolean => /spawnSync|as run/.test(text);
 // Each rule: its text in lib/imports.ts and what replaces it in a copy, the texts refused that the
 // copy passes, and the texts passed that the copy refuses.
 const HEADED =
@@ -164,21 +169,21 @@ const RULES: readonly (readonly [string, string, string, readonly string[], read
 			"a word that declares stands on the name's line",
 			"const above = !wide && tokens[at]?.line === true;",
 			"const above = false;",
-			WORDS,
+			WORDS.filter(bound),
 			[],
 		],
 		[
 			"a mark that ends the line above updates what stands before it",
 			"const updated = updates(tokens, at - 1);",
 			'const updated = isPunct(before, "++") || isPunct(before, "--");',
-			MARKS,
+			MARKS.filter(bound),
 			[],
 		],
 		[
 			"a name in a default or a key binds nothing",
 			"if (!wide && !placedIn(tokens, open, inner)) return false;",
 			"",
-			[...DEFAULTS, ...KEYS],
+			[...DEFAULTS, ...KEYS].filter(bound),
 			[],
 		],
 		[
@@ -199,14 +204,14 @@ const RULES: readonly (readonly [string, string, string, readonly string[], read
 			"an import clause starts with import",
 			"if (isName(tokens[close + 1], FROM) && isName(tokens[clause], IMPORT)) return true;",
 			"if (isName(tokens[close + 1], FROM)) return true;",
-			CLAUSES,
+			CLAUSES.filter(bound),
 			[],
 		],
 		[
 			"a from ends an import clause's name alone",
 			'((led("as") || led("type")) && isName(tokens[at + 1], FROM))',
 			"isName(tokens[at + 1], FROM)",
-			NAMED.filter((text) => !/= (?:eval|Function)/.test(text)),
+			NAMED.filter(bound),
 			[],
 		],
 		[
@@ -255,8 +260,9 @@ describe("a name that is only read", () => {
 
 describe("mutations: each rule taken out lets the uses it refuses through", () => {
 	it.each(RULES)("%s", (_label, from, to, missed, over) => {
-		const copy = scannerCopy(copies, from, to);
+		const copy = scannerCopy(copies, from, to, BLOCK_ALONE);
 		expect(refusedOf(missed)).toEqual(missed);
+		expect(refusedOf(missed, oneReading)).toEqual(missed);
 		expect(refusedOf(missed, copy)).toEqual([]);
 		expect(refusedOf(over)).toEqual([]);
 		expect(refusedOf(over, copy)).toEqual(over);
