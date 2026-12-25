@@ -2,6 +2,173 @@
   "about": "Reserved test execution inventory, kept by the reserved files' maintainer: names and counts only. tools/verify/reserved-proof.ts needs a row for every tracked reserved test file, and each CI or sync run of a row's tier to pass at least minPassed of its tests. Live and device rows run only in owner sessions.",
   "files": [
     {
+      "file": "apps/hub-siwc/test/authorize-url.test.ts",
+      "tier": "unit",
+      "minPassed": 8
+    },
+    {
+      "file": "apps/hub-siwc/test/compose.heavy.test.ts",
+      "tier": "heavy",
+      "minPassed": 3
+    },
+    {
+      "file": "apps/hub-siwc/test/compose.test.ts",
+      "tier": "unit",
+      "minPassed": 36
+    },
+    {
+      "file": "apps/hub-siwc/test/credential.test.ts",
+      "tier": "unit",
+      "minPassed": 194
+    },
+    {
+      "file": "apps/hub-siwc/test/discovery.test.ts",
+      "tier": "unit",
+      "minPassed": 283
+    },
+    {
+      "file": "apps/hub-siwc/test/hub-imports.test.ts",
+      "tier": "unit",
+      "minPassed": 2
+    },
+    {
+      "file": "apps/hub-siwc/test/id-token.test.ts",
+      "tier": "unit",
+      "minPassed": 9
+    },
+    {
+      "file": "apps/hub-siwc/test/instance-gate.test.ts",
+      "tier": "unit",
+      "minPassed": 5
+    },
+    {
+      "file": "apps/hub-siwc/test/listener.heavy.test.ts",
+      "tier": "heavy",
+      "minPassed": 7
+    },
+    {
+      "file": "apps/hub-siwc/test/listener.test.ts",
+      "tier": "unit",
+      "minPassed": 38
+    },
+    {
+      "file": "apps/hub-siwc/test/no-billing-switch.test.ts",
+      "tier": "unit",
+      "minPassed": 5,
+      "maxSkipped": 6
+    },
+    {
+      "file": "apps/hub-siwc/test/placement.test.ts",
+      "tier": "unit",
+      "minPassed": 1
+    },
+    {
+      "file": "apps/hub-siwc/test/port-lock.test.ts",
+      "tier": "unit",
+      "minPassed": 4
+    },
+    {
+      "file": "apps/hub-siwc/test/registration.test.ts",
+      "tier": "unit",
+      "minPassed": 53
+    },
+    {
+      "file": "apps/hub-siwc/test/removal.test.ts",
+      "tier": "unit",
+      "minPassed": 7
+    },
+    {
+      "file": "apps/hub-siwc/test/session.test.ts",
+      "tier": "unit",
+      "minPassed": 2
+    },
+    {
+      "file": "apps/hub-siwc/test/signin.test.ts",
+      "tier": "unit",
+      "minPassed": 91
+    },
+    {
+      "file": "apps/hub-siwc/test/state.test.ts",
+      "tier": "unit",
+      "minPassed": 18
+    },
+    {
+      "file": "apps/hub-siwc/test/verifier.test.ts",
+      "tier": "unit",
+      "minPassed": 701
+    },
+    {
+      "file": "packages/fakes-siwc/test/responses-siwc.test.ts",
+      "tier": "unit",
+      "minPassed": 439
+    },
+    {
+      "file": "packages/fakes-siwc/test/siwc-auth.test.ts",
+      "tier": "unit",
+      "minPassed": 267
+    },
+    {
+      "file": "packages/fakes-siwc/test/siwc-hostile-requests.test.ts",
+      "tier": "unit",
+      "minPassed": 5
+    },
+    {
+      "file": "packages/protocol-siwc/test/siwc-l2.test.ts",
+      "tier": "unit",
+      "minPassed": 1073
+    },
+    {
+      "file": "packages/protocol-siwc/test/siwc-state.test.ts",
+      "tier": "unit",
+      "minPassed": 2
+    },
+    {
+      "file": "plugins/ai-responses-siwc/test/siwc/broker-refused.test.ts",
+      "tier": "unit",
+      "minPassed": 127
+    },
+    {
+      "file": "plugins/ai-responses-siwc/test/siwc/contract.heavy.test.ts",
+      "tier": "heavy",
+      "minPassed": 7,
+      "maxSkipped": 2
+    },
+    {
+      "file": "plugins/ai-responses-siwc/test/siwc/drafting.heavy.test.ts",
+      "tier": "heavy",
+      "minPassed": 3
+    },
+    {
+      "file": "plugins/ai-responses-siwc/test/siwc/drafting.test.ts",
+      "tier": "unit",
+      "minPassed": 47
+    },
+    {
+      "file": "plugins/ai-responses-siwc/test/siwc/errors.test.ts",
+      "tier": "unit",
+      "minPassed": 36
+    },
+    {
+      "file": "plugins/ai-responses-siwc/test/siwc/models.test.ts",
+      "tier": "unit",
+      "minPassed": 47
+    },
+    {
+      "file": "plugins/ai-responses-siwc/test/siwc/plugin.test.ts",
+      "tier": "unit",
+      "minPassed": 9
+    },
+    {
+      "file": "plugins/ai-responses-siwc/test/siwc/request.test.ts",
+      "tier": "unit",
+      "minPassed": 35
+    },
+    {
+      "file": "plugins/ai-responses-siwc/test/siwc/stream.test.ts",
+      "tier": "unit",
+      "minPassed": 80
+    },
+    {
       "file": "spikes/s07-siwc/test/auth.test.ts",
       "tier": "unit",
       "minPassed": 44
