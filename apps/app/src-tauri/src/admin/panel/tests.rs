@@ -11,6 +11,7 @@ use crate::{
             explain,
             tests::{FakeHub, PIN, START},
         },
+        desk::{Desk, PANEL_CHECK_REQUIRED},
         operation::{
             Asked, Kind,
             tests::{asked, subject},
@@ -272,6 +273,52 @@ async fn a_restart_a_revoked_device_and_a_changed_record_end_the_request() {
         assert_eq!(actions(&form), [AGAIN, CLOSE]);
         assert_eq!(hub.state().effects.len(), 0);
     }
+}
+
+/// The confirmation with the right PIN and every box ticked.
+fn all_ticked(panel: &AdminPanel) -> Press {
+    let mut press = press(CONFIRM, Some(PIN));
+    for block in panel.form().blocks {
+        if let Block::Check { name, .. } = block {
+            press.checks.insert(name.to_owned(), true);
+        }
+    }
+    press
+}
+
+#[tokio::test]
+async fn a_provider_is_only_allowed_with_every_box_ticked() {
+    let (hub, panel) = opened(Kind::RoutingLoosen).await;
+    let all = all_ticked(&panel);
+    assert_eq!(all.checks.len(), 2);
+    let desk = Desk::default();
+    let serial = desk.open(Box::new(panel));
+    for left_out in all.checks.keys() {
+        let mut press = press(CONFIRM, Some(PIN));
+        press.checks.clone_from(&all.checks);
+        press.checks.insert(left_out.clone(), false);
+        let refused = desk.press(serial, press, &Clock::new(START, None));
+        assert_eq!(refused.err(), Some(PANEL_CHECK_REQUIRED), "{left_out}");
+    }
+    assert!(desk.press(serial, all, &Clock::new(START, None)).is_ok());
+    assert!(!hub.state().routes.contains(&"challenge"));
+}
+
+#[tokio::test]
+async fn boxes_stay_ticked_until_there_is_a_new_request() {
+    let (hub, mut panel) = opened(Kind::RoutingLoosen).await;
+    assert!(ticked(&panel.form()).is_empty());
+    let mut wrong = all_ticked(&panel);
+    let pin = Zeroizing::new("135790".to_owned());
+    wrong.typed.insert(FIELD.to_owned(), pin);
+    panel.press(wrong).await;
+    assert_eq!(ticked(&panel.form()), ["training-off", "provider-named"]);
+    hub.pass(Duration::from_secs(121));
+    let fresh = again(&mut panel, AGAIN, None).await;
+    assert!(ticked(&fresh).is_empty());
+    let all = all_ticked(&panel);
+    panel.press(all).await;
+    assert_eq!(hub.state().effects.len(), 1);
 }
 
 #[tokio::test]

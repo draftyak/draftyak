@@ -16,9 +16,7 @@ const OPERATION: &str = "01JAZ3W3B6Q8M2V0G5T9K4X7RJ";
 const SIGNING_KEY: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q";
 const EVERY_RIGHT: [&str; 5] = ["read", "draft", "organize", "approve", "admin"];
 /// Kinds that have a record in the contract and no layout here.
-const WITHOUT_LAYOUT: [&str; 7] = [
-    "policy.routing-loosen",
-    "policy.auto-draft-enable",
+const WITHOUT_LAYOUT: [&str; 5] = [
     "tool.secret-set",
     "security.pin-change",
     "security.key-rotate",
@@ -44,6 +42,21 @@ pub(crate) fn subject(kind: Kind) -> Value {
         Kind::AccountDisconnect | Kind::AccountModeFull => json!({
             "channel": "email", "account": ACCOUNT, "alias": "gmail-1",
             "address": "owner@example.test", "createdAt": 1_792_342_800_000_u64,
+        }),
+        Kind::RoutingLoosen => json!({
+            "channel": "chat", "account": ACCOUNT, "alias": "slack-1", "teamId": "T0TEST",
+            "selfUserId": "U0TEST", "createdAt": 1_792_342_800_000_u64, "instance": CANDIDATE,
+            "providerName": "Test provider", "profile": "messages-api-v1",
+            "endpoint": "https://api.example.test/v1/messages", "destination": "cloud",
+            "disclosureVersion": 1, "training": "no-train",
+            "acknowledgements": ["training-off", "provider-named"],
+        }),
+        Kind::AutoDraftEnable => json!({
+            "channel": "email", "account": ACCOUNT, "alias": "gmail-1",
+            "address": "owner@example.test", "createdAt": 1_792_342_800_000_u64,
+            "instance": CANDIDATE, "providerName": "Test provider",
+            "profile": "chat-completions-v1", "endpoint": "http://127.0.0.1:11434/v1/chat",
+            "destination": "local", "disclosureVersion": 1,
         }),
         Kind::BindAddressAdd => json!({
             "current": ["192.168.1.20:7443", "[fd00::20]:7443"], "address": "192.168.1.20:7444",
@@ -109,6 +122,9 @@ pub(crate) fn named(kind: Kind) -> Asked {
     let id = |value: &Value| value.as_str().unwrap().to_owned();
     let ids = match kind {
         Kind::PairConfirm => vec![id(&subject["candidate"])],
+        Kind::RoutingLoosen | Kind::AutoDraftEnable => {
+            vec![id(&subject["account"]), id(&subject["instance"])]
+        }
         Kind::DeviceCapabilities => vec![id(&subject["device"])],
         Kind::BindAddressAdd | Kind::AdvertisedAddressesSet | Kind::DataBackup => Vec::new(),
         Kind::PluginInstall | Kind::PluginUpgrade => {
@@ -255,10 +271,13 @@ fn a_request_takes_exactly_the_ids_and_the_preset_of_its_kind() {
         }
     }
     let twice = [ACCOUNT.to_owned(), ACCOUNT.to_owned()];
-    assert_eq!(
-        Asked::new("plugin.install", &twice, None),
-        Err(Refusal::Request)
-    );
+    for kind in [
+        "plugin.install",
+        "policy.routing-loosen",
+        "policy.auto-draft-enable",
+    ] {
+        assert_eq!(Asked::new(kind, &twice, None), Err(Refusal::Request));
+    }
 }
 
 #[test]
@@ -360,6 +379,10 @@ fn a_record_about_another_item_or_preset_is_refused() {
         (Kind::AccountConnect, "account"),
         (Kind::AccountDisconnect, "account"),
         (Kind::AccountModeFull, "account"),
+        (Kind::RoutingLoosen, "account"),
+        (Kind::RoutingLoosen, "instance"),
+        (Kind::AutoDraftEnable, "account"),
+        (Kind::AutoDraftEnable, "instance"),
         (Kind::DeviceCapabilities, "device"),
         (Kind::DataExport, "account"),
         (Kind::PluginInstall, "registryId"),
@@ -554,6 +577,135 @@ fn listed(facts: &Value, label: &str) -> Vec<Value> {
         .collect()
 }
 
+/// The names of the boxes that have to be ticked, in order.
+fn statements(blocks: &[Block]) -> Vec<&'static str> {
+    let required = blocks.iter().filter_map(|block| match block {
+        Block::Check {
+            name, required, on, ..
+        } => (*required && !*on).then_some(*name),
+        _ => None,
+    });
+    required.collect()
+}
+
+#[test]
+fn a_provider_is_named_with_what_it_gets_and_where_that_goes() {
+    let kind = Kind::RoutingLoosen;
+    let blocks = layout(kind, &subject(kind));
+    let words = shown(&blocks);
+    for part in [
+        "The provider can read what it gets.",
+        "gets the messages of that thread with their channel, authors and times",
+        "Files aren't sent to it.",
+        "What the provider got can't be taken back.",
+    ] {
+        assert!(words.contains(part), "{part}");
+    }
+    assert_eq!(statements(&blocks), ["training-off", "provider-named"]);
+    let named = serde_json::to_value(blocks.last()).unwrap();
+    assert_eq!(named["detail"], json!(["Test provider"]));
+    let chat = facts(&blocks);
+    assert_eq!(listed(&chat, "AI provider"), ["Test provider"]);
+    assert_eq!(
+        listed(&chat, "Sent to"),
+        ["https://api.example.test/v1/messages"]
+    );
+    let training = fact(&chat, "Training on your content");
+    assert_eq!(training["value"], json!(["None, as you said"]));
+    assert_eq!(training["note"], "DraftYak can't check this.");
+
+    let mut mail = subject(Kind::AutoDraftEnable);
+    mail["training"] = json!("no-train");
+    let open_way = "The way to this provider isn't encrypted.";
+    for (destination, endpoint, place, needed, open) in [
+        (
+            "local-network",
+            "http://192.168.1.20:8000/v1",
+            "A computer in your own network",
+            &[][..],
+            true,
+        ),
+        (
+            "local-network",
+            "https://box.example.test/v1",
+            "A computer in your own network",
+            &[],
+            false,
+        ),
+        (
+            "cloud-no-train",
+            "https://api.example.test/v1",
+            "The provider's own address on the internet",
+            &[],
+            false,
+        ),
+        (
+            "cloud",
+            "https://api.example.test/v1",
+            "An address on the internet that DraftYak doesn't know",
+            &[],
+            false,
+        ),
+        (
+            "cloud-consumer-plan",
+            "https://api.example.test/v1",
+            "The provider's address on the internet, with your own plan there",
+            &["training-off"],
+            false,
+        ),
+    ] {
+        mail["destination"] = json!(destination);
+        mail["endpoint"] = json!(endpoint);
+        mail["acknowledgements"] = json!(needed);
+        let blocks = laid_out(kind, &mail).unwrap();
+        assert_eq!(statements(&blocks), needed, "{destination}");
+        assert_eq!(listed(&facts(&blocks), "Where that is"), [place]);
+        assert_eq!(shown(&blocks).contains(open_way), open, "{endpoint}");
+        let sent = "the messages of that conversation with their subjects and senders";
+        assert!(shown(&blocks).contains(sent), "{destination}");
+    }
+}
+
+#[test]
+fn automatic_drafts_say_that_content_goes_by_itself_and_nothing_is_sent() {
+    let kind = Kind::AutoDraftEnable;
+    let mut record = subject(kind);
+    let here = "The content goes only to a program on the hub's own computer.";
+    let gone = "What the provider got can't be taken back.";
+    for (destination, endpoint, said, unsaid) in [
+        ("local", "http://127.0.0.1:11434/v1", here, gone),
+        ("cloud-no-train", "https://api.example.test/v1", gone, here),
+    ] {
+        record["destination"] = json!(destination);
+        record["endpoint"] = json!(endpoint);
+        let blocks = layout(kind, &record);
+        let words = shown(&blocks);
+        for part in [
+            "without you asking each time, and the content goes to this provider by itself",
+            "this one takes its place",
+            "No draft is sent without your approval.",
+            "Attachments aren't sent to it.",
+            "You can turn this off at any time",
+            said,
+        ] {
+            assert!(words.contains(part), "{destination}: {part}");
+        }
+        assert!(!words.contains(unsaid), "{destination}");
+        assert!(statements(&blocks).is_empty());
+    }
+}
+
+#[test]
+fn a_record_with_another_explanation_is_not_shown() {
+    for kind in [Kind::RoutingLoosen, Kind::AutoDraftEnable] {
+        let mut later = subject(kind);
+        later["disclosureVersion"] = json!(2);
+        let refused = read(&asked(kind), &review(kind, &later)).unwrap_err();
+        assert_eq!(refused, Refusal::Layout);
+        assert_eq!(refused.code(), "OPERATION_NOT_SHOWN");
+    }
+}
+
 #[test]
 fn a_new_address_says_who_can_reach_it() {
     let kind = Kind::BindAddressAdd;
@@ -671,6 +823,12 @@ fn every_member_of_a_record_is_on_the_screen() {
             // Said in words, or shown as a hash or a time.
             let said = match member.as_str() {
                 "email" => "Email".to_owned(),
+                "chat" => "Chat".to_owned(),
+                "cloud" => "addressontheinternetthatDraftYakdoesn'tknow".to_owned(),
+                "local" => "Thehub'sowncomputer".to_owned(),
+                "no-train" => "None,asyousaid".to_owned(),
+                "training-off" => "trainingonthiscontentisturnedoff".to_owned(),
+                "provider-named" => "maygotothisprovider".to_owned(),
                 "read_only" => "Readonly".to_owned(),
                 "004917" => r#"["004","917"]"#.to_owned(),
                 "device" | "desktop" | "export" | "backup" | "install" | "upgrade"
@@ -709,6 +867,17 @@ fn a_record_with_more_than_its_layout_knows_is_refused() {
         (Kind::AccountConnect, "mode", json!("organize")),
         (Kind::AccountDisconnect, "channel", json!("phone")),
         (Kind::AccountModeFull, "channel", json!("phone")),
+        (Kind::RoutingLoosen, "channel", json!("phone")),
+        (Kind::RoutingLoosen, "destination", json!("cloud-tool")),
+        (Kind::RoutingLoosen, "training", json!("may-train")),
+        (Kind::RoutingLoosen, "endpoint", json!("api.example.test")),
+        (
+            Kind::RoutingLoosen,
+            "acknowledgements",
+            json!(["training-off", "costs-money"]),
+        ),
+        (Kind::AutoDraftEnable, "channel", json!("phone")),
+        (Kind::AutoDraftEnable, "destination", json!("cloud-tool")),
         (Kind::DeviceCapabilities, "current", json!(["erase"])),
         (
             Kind::DeviceCapabilities,
@@ -732,6 +901,7 @@ fn every_record_of_the_shared_vectors_has_a_full_layout() {
         include_str!("../../../../../../spec/vectors/device-api/admin.json"),
         include_str!("../../../../../../spec/vectors/device-api/addresses.json"),
         include_str!("../../../../../../spec/vectors/device-api/cases.json"),
+        include_str!("../../../../../../spec/vectors/device-api/policy.json"),
     ]
     .map(|text| serde_json::from_str::<Value>(text).unwrap());
     for kind in Kind::ALL {
@@ -739,6 +909,8 @@ fn every_record_of_the_shared_vectors_has_a_full_layout() {
             Kind::PairConfirm => "PairConfirmSubject",
             Kind::AccountConnect => "AdminAccountConnectSubject",
             Kind::AccountDisconnect | Kind::AccountModeFull => "AdminAccountSubject",
+            Kind::RoutingLoosen => "AdminRoutingLoosenSubject",
+            Kind::AutoDraftEnable => "AdminAutoDraftEnableSubject",
             Kind::BindAddressAdd => "AdminBindAddressSubject",
             Kind::AdvertisedAddressesSet => "AdminAdvertisedAddressesSubject",
             Kind::DeviceCapabilities => "AdminDeviceCapabilitiesSubject",
@@ -754,8 +926,11 @@ fn every_record_of_the_shared_vectors_has_a_full_layout() {
             .collect();
         assert!(!valid.is_empty(), "{schema}");
         for case in valid {
+            // An explanation of another version isn't in this window.
+            let version = &case["value"]["disclosureVersion"];
+            let explained = kind == Kind::AccountConnect || version.is_null() || *version == 1;
             let blocks = laid_out(kind, &case["value"]);
-            assert!(blocks.is_some(), "{kind:?} {}", case["id"]);
+            assert_eq!(blocks.is_some(), explained, "{kind:?} {}", case["id"]);
         }
     }
 }
@@ -784,6 +959,19 @@ fn hostile_text_in_any_field_is_marked_and_can_not_look_like_the_form() {
     assert_eq!(fact(&facts, "Workspace")["value"], json!(["None"]));
     assert_eq!(fact(&facts, "User")["value"], json!(["\"}],\"title\":\"x"]));
     assert_eq!(fact(&facts, "Mode")["value"], json!(["Read and send"]));
+
+    let mut provider = subject(Kind::RoutingLoosen);
+    provider["providerName"] = json!("Test          provider");
+    provider["endpoint"] = json!("https://xn--80ak6aa92e.example:8443/v1");
+    let blocks = layout(Kind::RoutingLoosen, &provider);
+    let marked = json!(["Test", {"mark": "U+0020", "times": 10}, "provider"]);
+    let facts = self::facts(&blocks);
+    assert_eq!(fact(&facts, "AI provider")["value"], marked);
+    let named = serde_json::to_value(blocks.last()).unwrap();
+    assert_eq!(named["detail"], marked);
+    let note = fact(&facts, "Sent to")["note"].as_str().unwrap();
+    assert!(note.contains("International name"), "{note}");
+    assert_eq!(listed(&facts, "Its name as it displays").len(), 1);
 
     // The contract refuses a name with invisible letters. Wide gaps and look-alikes stay visible.
     let mut device = subject(Kind::DeviceCapabilities);

@@ -28,10 +28,12 @@ const POSTPONED: [(&str, &str); 3] = [
     ("agent-session.v1", AGENT),
     ("hub-key-rotate.v1", ROTATE),
 ];
-const EXPECTED_SIGNING_ADMIN_KINDS: [&str; 8] = [
+const EXPECTED_SIGNING_ADMIN_KINDS: [&str; 10] = [
     "account.connect",
     "account.disconnect",
     "account.mode-full",
+    "policy.routing-loosen",
+    "policy.auto-draft-enable",
     "access.bind-address-add",
     "access.advertised-addresses-set",
     "security.device-capabilities",
