@@ -80,14 +80,56 @@ export interface DesktopBridge {
 /** Where the hub runs: on this computer, or on another one that this app connects to. */
 export type ShellMode = "hub" | "connect";
 
-/** The choice as the native app holds it for this session; null until the first one. */
+/**
+ * What the hub on this computer is doing. It is also "off" while the hub runs on another one. While
+ * it is "opening" it checks its database, for minutes maybe.
+ */
+export type ShellHub = "off" | "starting" | "opening" | "ready" | "waiting" | "failed";
+
+/**
+ * What this computer is to its hub, wherever that runs. "locked" means that its keys can't be used
+ * or that forgetting the hub isn't finished. "changed" means that the hub doesn't know this computer
+ * any more or that another hub answers.
+ */
+export type ShellDevice = "none" | "unconfirmed" | "confirmed" | "locked" | "changed";
+
+/** What the native app reports about itself. It picks a screen and grants nothing. */
 export interface ShellState {
+	/** The owner's choice as the native app holds it; null until the first one. */
 	readonly mode: ShellMode | null;
+	readonly hub: ShellHub;
+	/** The fixed code for what went wrong last, if anything did. */
+	readonly code: string | null;
+	readonly device: ShellDevice;
 }
 
-/** What the native app gives the first screen, before there is a hub to ask. */
+/**
+ * What the native app gives this page itself, before and beside the hub. Each command resolves with
+ * the state after it and otherwise rejects with a `DesktopShellError`.
+ */
 export interface DesktopShell {
 	state(): Promise<ShellState>;
 	/** Resolves only when the native app answers that it now holds this mode. */
 	selectMode(mode: ShellMode): Promise<ShellState>;
+	/** Starts the hub again after a failure. */
+	retry(): Promise<ShellState>;
+	/** Opens the trusted window for the PIN. */
+	openSetup(): Promise<ShellState>;
+	/** Opens the trusted window for connecting to another hub. */
+	openPairing(): Promise<ShellState>;
+	/** Opens the trusted window that asks before this app forgets its hub. */
+	forget(): Promise<ShellState>;
+	/** Calls back when the native app says that its state changed, until the result is called. */
+	watch(changed: () => void): () => void;
+}
+
+/** A command that the native app refused. The fixed code is all that it says. */
+export class DesktopShellError extends Error {
+	readonly code: string;
+
+	constructor(code: string) {
+		super("Native app call failed");
+		this.name = "DesktopShellError";
+		this.code = code;
+	}
 }

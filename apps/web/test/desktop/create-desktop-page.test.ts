@@ -1,0 +1,441 @@
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createDesktopPage, type DesktopPage } from "../../src/desktop/create-desktop-page.tsx";
+import type { DesktopOperation, ShellState } from "../../src/desktop/desktop-bridge.ts";
+import {
+	device,
+	devicePage,
+	type FakeBridge,
+	fakeBridge,
+	mailbox,
+	reply,
+	scheduling,
+	settings,
+	status,
+} from "./desktop-fixtures.ts";
+import { type FakeShell, fakeShell, shellState } from "./shell-fixture.ts";
+
+vi.hoisted(() => {
+	// jsdom has its own EventTarget, but the abort signals are Node's, and the client joins the two.
+	globalThis.EventTarget = Object.getPrototypeOf(AbortSignal.prototype).constructor;
+	window.scrollTo = () => {};
+});
+
+const READY = shellState({ hub: "ready", device: "confirmed" });
+const HUB: Partial<Record<DesktopOperation, unknown>> = {
+	status,
+	scheduling,
+	pageDevices: devicePage([device(1), device(2)]),
+	getOwnerSettings: settings,
+	pageAccounts: { accounts: [{ account: mailbox, generation: 1 }], nextId: null },
+};
+let answers: Partial<Record<DesktopOperation, unknown>>;
+let shell: FakeShell;
+let bridge: FakeBridge;
+let page: DesktopPage | undefined;
+let root: HTMLElement;
+
+async function settle(): Promise<void> {
+	await act(async () => {
+		for (let turn = 0; turn < 12; turn++) await new Promise<void>((done) => setImmediate(done));
+	});
+}
+async function open(first: ShellState): Promise<void> {
+	shell = fakeShell(first);
+	page = createDesktopPage(root, { shell, bridge });
+	await settle();
+}
+async function change(changes: Partial<ShellState>): Promise<void> {
+	shell.now = shellState({ ...shell.now, ...changes });
+	shell.announce();
+	await settle();
+}
+async function press(name: string | RegExp): Promise<void> {
+	fireEvent.click(screen.getByRole("button", { name }));
+	await settle();
+}
+async function close(): Promise<void> {
+	const closing = page?.close();
+	page = undefined;
+	await act(async () => closing);
+}
+const title = (): string => screen.getByRole("heading", { level: 1 }).textContent ?? "";
+const operations = (): readonly string[] => bridge.calls.map(({ call }) => call.operation);
+const views = (): readonly (string | null)[] =>
+	within(screen.getByRole("navigation", { name: "Primary views" }))
+		.getAllByRole("button")
+		.map((each) => each.textContent);
+const inApplication = (): boolean => screen.queryByRole("main", { name: "Workspace" }) !== null;
+
+beforeEach(() => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	answers = { ...HUB };
+	bridge = fakeBridge(({ operation }) => {
+		const answer = answers[operation];
+		if (answer === undefined) throw new Error("DYTEST private native failure");
+		return typeof answer === "number" ? reply({ code: "NOT_FOUND" }, answer) : reply(answer);
+	});
+	root = document.body.appendChild(document.createElement("div"));
+});
+afterEach(async () => {
+	await close();
+	cleanup();
+	root.remove();
+	vi.unstubAllGlobals();
+});
+
+describe("before the application", () => {
+	it("shows only the choice in a browser and asks nobody", async () => {
+		page = createDesktopPage(root, { shell: null, bridge });
+		await settle();
+		expect(screen.getByText("Open the desktop app to save your choice.")).toBeTruthy();
+		expect(bridge.calls).toEqual([]);
+	});
+
+	it("goes on from the choice and puts the focus on the next screen", async () => {
+		await open(shellState({ mode: null, hub: "off" }));
+		expect(document.activeElement).toBe(document.body);
+		fireEvent.click(screen.getByRole("radio", { name: /On this computer/ }));
+		shell.now = shellState();
+		await press(/Save choice/);
+		expect(shell.chosen).toEqual(["hub"]);
+		expect(title()).toBe("Starting your hub");
+		expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+	});
+
+	it.each([
+		[{ hub: "off" }, "Your hub isn't running"],
+		[{ hub: "starting" }, "Starting your hub"],
+		[{ hub: "opening" }, "Your hub is checking its database"],
+		[{ hub: "waiting" }, "Your hub starts again shortly"],
+		[{ hub: "failed", code: "DATA_DIR_LOCKED" }, "Your hub didn't start"],
+		[{ hub: "ready" }, "Set your PIN"],
+		[{ hub: "ready", device: "unconfirmed" }, "Set your PIN"],
+		[{ hub: "ready", device: "locked" }, "This computer's password store is locked"],
+		[{ device: "locked", code: "STORE_MISSING" }, "This computer's keys can't be used"],
+		[{ device: "locked", code: "HUB_FORGET_UNFINISHED" }, "Forgetting your hub isn't finished"],
+		[{ hub: "ready", device: "changed" }, "This computer doesn't belong to that hub any more"],
+		[{ mode: "connect", hub: "off" }, "Connect to your hub"],
+		[
+			{ mode: "connect", hub: "off", device: "unconfirmed" },
+			"Your hub has to confirm this computer",
+		],
+		[{ mode: "connect", hub: "starting", device: "confirmed" }, "Connecting to your hub"],
+		[{ mode: "connect", hub: "waiting", device: "confirmed" }, "Reconnecting to your hub"],
+		[{ mode: "connect", hub: "failed", device: "confirmed" }, "Your hub can't be reached"],
+	] satisfies readonly (readonly [Partial<ShellState>, string])[])(
+		"shows %j with one heading and no hub data",
+		async (changes, heading) => {
+			await open(shellState(changes));
+			expect(screen.getAllByRole("heading").map((each) => each.textContent)).toEqual([heading]);
+			expect(inApplication()).toBe(false);
+			expect(bridge.calls).toEqual([]);
+		},
+	);
+
+	it("says that the check of the database takes long and isn't an error", async () => {
+		await open(shellState({ hub: "opening" }));
+		expect(screen.getByText(/several minutes/).closest('[role="status"]')).toBeTruthy();
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(screen.queryByRole("button")).toBeNull();
+	});
+
+	it("explains a failure, names its code and starts the hub again once", async () => {
+		await open(shellState({ hub: "failed", code: "DATA_DIR_LOCKED" }));
+		const alert = screen.getByRole("alert");
+		expect(alert.textContent).toContain("Another DraftYak already uses this hub's data.");
+		expect(within(alert).getByText("DATA_DIR_LOCKED")).toBeTruthy();
+		const answer = shell.hold("retry");
+		await press("Try again");
+		await press("Try again");
+		const again = screen.getByRole("button", { name: "Try again" });
+		expect(again.getAttribute("aria-disabled")).toBe("true");
+		expect(screen.getByText("Trying again.")).toBeTruthy();
+		shell.now = shellState({ hub: "starting" });
+		answer.resolve(shell.now);
+		await settle();
+		expect(shell.asked.filter((call) => call === "retry")).toHaveLength(1);
+		expect(title()).toBe("Starting your hub");
+		expect(document.activeElement?.textContent).toBe("Starting your hub");
+	});
+
+	it.each([
+		[{ hub: "ready" }, "Open the PIN window", "openSetup", "The PIN window is open. Go on there."],
+		[
+			{ mode: "connect", hub: "off" },
+			"Open the connection window",
+			"openPairing",
+			"The connection window is open. Go on there.",
+		],
+		[
+			{ hub: "ready", device: "changed" },
+			"Forget the old hub",
+			"forget",
+			"The window that asks you first is open. Go on there.",
+		],
+		[{ hub: "ready", device: "locked" }, "Try again", "retry", "DraftYak tried again."],
+	] satisfies readonly (readonly [Partial<ShellState>, string, string, string])[])(
+		"with %j opens one window for a double click and keeps the focus on the button",
+		async (changes, name, command, done) => {
+			await open(shellState(changes));
+			const button = screen.getByRole("button", { name });
+			button.focus();
+			const answer = shell.hold(command as "retry");
+			fireEvent.click(button);
+			fireEvent.click(button);
+			await settle();
+			expect(shell.asked.filter((call) => call === command)).toHaveLength(1);
+			answer.resolve(shell.now);
+			await settle();
+			expect(screen.getByText(done)).toBeTruthy();
+			expect(document.activeElement).toBe(button);
+		},
+	);
+
+	it("reports what the pressed one of two actions led to", async () => {
+		await open(shellState({ mode: "connect", hub: "off", device: "locked" }));
+		await press("Try again");
+		expect(screen.getByText("DraftYak tried again.")).toBeTruthy();
+		const answer = shell.hold("forget");
+		await press("See what helps");
+		expect(screen.getByText("Opening the window that helps.")).toBeTruthy();
+		await press("Try again");
+		answer.reject(new Error("DYTEST private"));
+		await settle();
+		expect(screen.getByText("SHELL_UNAVAILABLE")).toBeTruthy();
+		expect(screen.queryByText("DraftYak tried again.")).toBeNull();
+		expect(shell.asked.filter((call) => call === "retry")).toHaveLength(1);
+	});
+
+	it("moves the focus when the words of a screen change with its buttons", async () => {
+		await open(shellState({ device: "locked", code: "STORE_UNAVAILABLE" }));
+		screen.getByRole("button", { name: "Try again" }).focus();
+		await change({ code: "HUB_FORGET_UNFINISHED" });
+		expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+		expect(document.activeElement?.textContent).toBe("Forgetting your hub isn't finished");
+	});
+
+	it("shows the code of a refused command and lets the owner try it again", async () => {
+		await open(shellState({ hub: "ready" }));
+		shell.refuse("openSetup", "SHELL_FORBIDDEN");
+		await press("Open the PIN window");
+		expect(screen.getByRole("alert").textContent).toBe(
+			"That didn't work. Try again. Code: SHELL_FORBIDDEN",
+		);
+		await press("Open the PIN window");
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("says when the app doesn't answer and goes on by itself", async () => {
+		shell = fakeShell();
+		shell.hold("state").reject(new Error("DYTEST private"));
+		page = createDesktopPage(root, { shell, bridge });
+		await settle();
+		expect(title()).toBe("DraftYak doesn't answer");
+		expect(document.body.textContent).not.toContain("DYTEST");
+		await press("Ask again");
+		expect(title()).toBe("Starting your hub");
+	});
+
+	it("lets the owner choose again while no hub runs, with no old choice marked", async () => {
+		await open(shellState({ mode: "connect", hub: "off" }));
+		await press("Choose again where your hub runs");
+		const choices = screen.getAllByRole<HTMLInputElement>("radio");
+		expect(choices.map(({ checked }) => checked)).toEqual([false, false]);
+		expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+		fireEvent.click(screen.getByRole("radio", { name: /On this computer/ }));
+		shell.now = shellState();
+		await press(/Save choice/);
+		expect(title()).toBe("Starting your hub");
+		expect(screen.queryByRole("button", { name: /Choose again/ })).toBeNull();
+	});
+
+	it("ignores the late answer of an older state", async () => {
+		await open(shellState({ hub: "failed", code: "DATA_DIR_LOCKED" }));
+		const late = shell.hold("state");
+		shell.announce();
+		shell.now = shellState({ hub: "opening" });
+		await press("Try again");
+		expect(title()).toBe("Your hub is checking its database");
+		late.resolve(shellState({ hub: "failed", code: "DATA_DIR_LOCKED" }));
+		await settle();
+		expect(title()).toBe("Your hub is checking its database");
+	});
+});
+
+describe("the application", () => {
+	it("opens for a confirmed computer with the app's two views and leaves the address alone", async () => {
+		const address = window.location.href;
+		await open(READY);
+		expect(views()).toEqual(["Inbox", "Review", "Settings", "Scheduled", "This hub"]);
+		expect(document.activeElement).toBe(document.body);
+		expect(screen.getByRole("button", { name: "dytest Email" })).toBeTruthy();
+		for (const [label, shown] of [
+			["Settings", /Owner time zone/],
+			["This hub", /dytest-desktop-1/],
+			["Scheduled", /Scheduled messages/],
+			["Review", /Reviewing replies isn't available yet/],
+			["Inbox", /The inbox isn't available yet/],
+		] as const) {
+			await press(label);
+			expect(screen.getAllByText(shown).length).toBeGreaterThan(0);
+			expect(screen.getByRole("button", { name: label }).getAttribute("aria-current")).toBe("page");
+		}
+		expect(window.location.href).toBe(address);
+	});
+
+	it("opens for a hub on another computer, where none runs here", async () => {
+		await open(shellState({ mode: "connect", hub: "off", device: "unconfirmed" }));
+		expect(inApplication()).toBe(false);
+		await change({ device: "confirmed" });
+		expect(inApplication()).toBe(true);
+		expect(screen.getByRole("button", { name: "dytest Email" })).toBeTruthy();
+		await change({ device: "changed" });
+		expect(inApplication()).toBe(false);
+		expect(document.body.textContent).not.toContain("dytest Email");
+	});
+
+	it("gets the focus when it takes the place of another screen", async () => {
+		await open(shellState({ hub: "ready" }));
+		await change({ device: "confirmed" });
+		expect(inApplication()).toBe(true);
+		expect(document.activeElement).toBe(screen.getByRole("main", { name: "Workspace" }));
+		expect(screen.getAllByRole("main")).toHaveLength(1);
+	});
+
+	it("says that the scheduled messages aren't offered and never shows an empty list", async () => {
+		await open(READY);
+		await press("Scheduled");
+		expect(screen.getByRole("alert").textContent).toBe(
+			"Your hub doesn't show its scheduled messages to this app yet. There may be some all the same.",
+		);
+		expect(document.body.textContent).not.toContain("No scheduled messages");
+		await press("Ask again");
+		expect(screen.getByRole("alert")).toBeTruthy();
+	});
+
+	it("rereads the shown view with one live update and stays current when it isn't served", async () => {
+		answers.pageDevices = 404;
+		await open(READY);
+		await press("This hub");
+		expect(screen.getByRole("alert").textContent).toBe(
+			"This hub does not provide this information yet.",
+		);
+		bridge.streams[0]?.send({ type: "ready", cursor: "DYTEST-1" });
+		await settle();
+		expect(screen.getByText("Live updates current.")).toBeTruthy();
+		answers.pageDevices = devicePage([device(5)]);
+		const before = operations().length;
+		bridge.streams[0]?.send({
+			type: "event",
+			cursor: "DYTEST-2",
+			kind: "account.changed",
+			ids: [mailbox.id],
+		});
+		await settle();
+		expect([...operations().slice(before)].sort()).toEqual([
+			"getOwnerSettings",
+			"pageAccounts",
+			"pageDevices",
+			"status",
+		]);
+		expect(screen.getByRole("heading", { name: "dytest-desktop-5" })).toBeTruthy();
+		expect(screen.getByText("Live updates current.")).toBeTruthy();
+	});
+
+	it("closes when the hub goes away and starts anew when it is back", async () => {
+		await open(READY);
+		await press("This hub");
+		const held = Promise.withResolvers<never>();
+		bridge.answer = () => held.promise;
+		await press("Refresh");
+		const old = [...bridge.calls];
+		await change({ hub: "waiting", code: "START_FAILED" });
+		expect(inApplication()).toBe(false);
+		expect(title()).toBe("Your hub starts again shortly");
+		expect(document.activeElement?.textContent).toBe("Your hub starts again shortly");
+		expect(document.body.textContent).not.toMatch(/dytest-desktop|dytest Email/);
+		expect(old.at(-1)?.signal.aborted).toBe(true);
+		expect(bridge.streams.every(({ signal }) => signal.aborted)).toBe(true);
+		held.reject(new Error("DYTEST late native failure"));
+		await settle();
+		expect(operations()).toHaveLength(old.length);
+		bridge.answer = ({ operation }) => reply(answers[operation]);
+		await change({ hub: "ready", code: null });
+		expect(screen.getByRole("button", { name: "Inbox" }).getAttribute("aria-current")).toBe("page");
+		expect(bridge.closes).toBe(0);
+	});
+
+	it("leaves nothing of the old hub after a switch or a reset", async () => {
+		await open(READY);
+		const stream = bridge.streams[0];
+		answers.pageAccounts = {
+			accounts: [{ account: { ...mailbox, alias: "other-hub" }, generation: 1 }],
+			nextId: null,
+		};
+		await change({ mode: "connect" });
+		expect(stream?.signal.aborted).toBe(true);
+		expect(screen.queryByRole("button", { name: "dytest Email" })).toBeNull();
+		expect(screen.getByRole("button", { name: "other-hub Email" })).toBeTruthy();
+		await change({ mode: null, hub: "off", device: "none" });
+		expect(document.body.textContent).not.toContain("other-hub");
+		expect(screen.getAllByRole<HTMLInputElement>("radio").some(({ checked }) => checked)).toBe(
+			false,
+		);
+		expect(root.children).toHaveLength(1);
+	});
+
+	it("asks the app about the hub when a request or the event stream fails", async () => {
+		await open(READY);
+		expect(shell.asked).toEqual(["state"]);
+		shell.now = shellState({ hub: "waiting" });
+		bridge.streams[0]?.end();
+		await settle();
+		expect(shell.asked).toEqual(["state", "state"]);
+		expect(title()).toBe("Your hub starts again shortly");
+		await change({ hub: "ready", device: "confirmed" });
+		answers.status = undefined;
+		shell.now = shellState({ hub: "failed", code: "START_FAILED" });
+		await press("This hub");
+		expect(title()).toBe("Your hub didn't start");
+	});
+
+	it("shows its own notice when no request reaches the hub although it runs", async () => {
+		answers = {};
+		await open(READY);
+		expect(screen.getByRole("heading", { name: "No connection to your hub" })).toBeTruthy();
+		expect(document.body.textContent).not.toContain("DYTEST");
+	});
+});
+
+describe("closing the page", () => {
+	it("ends the application, the bridge and every question once", async () => {
+		await open(READY);
+		const held = Promise.withResolvers<never>();
+		bridge.answer = () => held.promise;
+		await press("This hub");
+		const asked = operations().length;
+		const closing = page?.close();
+		expect(page?.close()).toBe(closing);
+		expect(root.childElementCount).toBe(0);
+		await settle();
+		// The native side may still work on the last request; the bridge waits for it.
+		expect(bridge.closes).toBe(0);
+		held.reject(new Error("DYTEST late"));
+		await act(async () => closing);
+		expect(bridge.closes).toBe(1);
+		shell.announce();
+		await settle();
+		expect(shell.asked).toEqual(["state"]);
+		expect(operations()).toHaveLength(asked);
+		expect(shell.watching).toBe(0);
+	});
+
+	it("reports a bridge that couldn't be closed without its reason", async () => {
+		await open(shellState());
+		bridge.close = () => Promise.reject(new Error("DYTEST private"));
+		const closing = page?.close();
+		page = undefined;
+		await expect(closing).rejects.toThrow("Desktop page cleanup failed");
+	});
+});

@@ -1,18 +1,37 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { DesktopShell, ShellMode, ShellState } from "./desktop-bridge.ts";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import {
+	type DesktopShell,
+	DesktopShellError,
+	type ShellDevice,
+	type ShellHub,
+	type ShellMode,
+	type ShellState,
+} from "./desktop-bridge.ts";
+
+const HUBS: readonly unknown[] = [
+	"off",
+	"starting",
+	"opening",
+	"ready",
+	"waiting",
+	"failed",
+] satisfies readonly ShellHub[];
+const DEVICES: readonly unknown[] = [
+	"none",
+	"unconfirmed",
+	"confirmed",
+	"locked",
+	"changed",
+] satisfies readonly ShellDevice[];
+const CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 
 function isMode(value: unknown): value is ShellMode {
 	return value === "hub" || value === "connect";
 }
-
-const HUB_PHASES: readonly unknown[] = ["off", "starting", "opening", "ready", "waiting", "failed"];
-const DEVICE_STATES: readonly unknown[] = ["none", "unconfirmed", "confirmed", "locked", "changed"];
-
-function isCode(value: unknown): boolean {
-	return typeof value === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(value);
+function isCode(value: unknown): value is string {
+	return typeof value === "string" && CODE.test(value);
 }
 
-/** Checks the whole answer, of which the first screen needs only the mode. */
 function shellState(answer: unknown): ShellState {
 	if (
 		answer !== null &&
@@ -23,29 +42,52 @@ function shellState(answer: unknown): ShellState {
 		const { mode, hub, code, device } = answer as Readonly<Record<string, unknown>>;
 		if (
 			(mode === null || isMode(mode)) &&
-			HUB_PHASES.includes(hub) &&
+			HUBS.includes(hub) &&
 			(code === null || isCode(code)) &&
-			DEVICE_STATES.includes(device)
-		) {
-			return Object.freeze({ mode });
-		}
+			DEVICES.includes(device)
+		)
+			return Object.freeze({ mode, hub: hub as ShellHub, code, device: device as ShellDevice });
 	}
-	throw new Error("Shell state unavailable");
+	throw new DesktopShellError("SHELL_STATE_INVALID");
+}
+
+/** The native app rejects with its fixed code as the whole reason; anything else has none. */
+async function call(command: string, args?: { readonly mode: ShellMode }): Promise<ShellState> {
+	let answer: unknown;
+	try {
+		answer = await (args === undefined ? invoke(command) : invoke(command, args));
+	} catch (reason) {
+		throw new DesktopShellError(isCode(reason) ? reason : "SHELL_UNAVAILABLE");
+	}
+	return shellState(answer);
 }
 
 const shell: DesktopShell = Object.freeze({
-	async state(): Promise<ShellState> {
-		return shellState(await invoke<unknown>("shell_state"));
-	},
+	state: () => call("shell_state"),
 	async selectMode(mode: ShellMode): Promise<ShellState> {
-		if (!isMode(mode)) throw new Error("Shell mode unavailable");
-		const state = shellState(await invoke<unknown>("shell_select_mode", { mode }));
-		if (state.mode !== mode) throw new Error("Shell choice unavailable");
+		if (!isMode(mode)) throw new DesktopShellError("SHELL_MODE_INVALID");
+		const state = await call("shell_select_mode", { mode });
+		if (state.mode !== mode) throw new DesktopShellError("SHELL_MODE_NOT_SAVED");
 		return state;
+	},
+	retry: () => call("shell_retry"),
+	openSetup: () => call("shell_open_setup"),
+	openPairing: () => call("shell_open_pairing"),
+	forget: () => call("shell_forget"),
+	watch(changed: () => void): () => void {
+		let watching = true;
+		const channel = new Channel<unknown>(() => {
+			if (watching) changed();
+		});
+		// Without this command nothing is announced, and the page has to ask by itself.
+		void invoke("shell_watch", { channel }).catch(() => {});
+		return () => {
+			watching = false;
+		};
 	},
 });
 
-/** The native app's side of this page, or null in a browser. */
+/** The native app's side of this page, or null in a browser. Only this file calls Tauri. */
 export function nativeShell(): DesktopShell | null {
 	return isTauri() ? shell : null;
 }

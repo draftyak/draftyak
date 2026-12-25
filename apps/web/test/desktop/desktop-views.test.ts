@@ -1,0 +1,220 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { createElement, StrictMode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ApplicationExtension } from "../../src/app/mount-application.tsx";
+import { createDesktopPlatform, type DesktopPlatform } from "../../src/desktop/desktop-platform.ts";
+import { createDesktopViews } from "../../src/desktop/desktop-views.tsx";
+import type { OwnerSettingsState } from "../../src/settings/settings-state.ts";
+import { page, send } from "../desktop-scheduling/sends-fixture.ts";
+import {
+	device,
+	devicePage,
+	type FakeBridge,
+	fakeBridge,
+	reply,
+	settings,
+	status,
+} from "./desktop-fixtures.ts";
+
+vi.hoisted(() => {
+	// jsdom has its own EventTarget, but the abort signals are Node's, and the client joins the two.
+	globalThis.EventTarget = Object.getPrototypeOf(AbortSignal.prototype).constructor;
+});
+
+const LIST = "/api/v1/scheduling/outbox";
+const NOT_OFFERED =
+	"Your hub doesn't show its scheduled messages to this app yet. There may be some all the same.";
+const ready: OwnerSettingsState = {
+	status: "ready",
+	submission: "idle",
+	editor: { value: settings, onEdit() {} },
+};
+let bridge: FakeBridge;
+let platform: DesktopPlatform;
+let views: ApplicationExtension;
+let lists: string[];
+let list: (request: Request) => Promise<Response>;
+let ownerSettings: OwnerSettingsState;
+let notify: () => void;
+
+const json = (value: unknown, code = 200): Response =>
+	new Response(JSON.stringify(value), {
+		status: code,
+		headers: { "content-type": "application/json" },
+	});
+async function settle(): Promise<void> {
+	await act(async () => {
+		for (let turn = 0; turn < 8; turn++) await new Promise<void>((done) => setImmediate(done));
+	});
+}
+async function show(view: "scheduled" | "hub"): Promise<() => void> {
+	const component = views.views.find((each) => each.view === view)?.component;
+	if (component === undefined) throw new Error("DYTEST no such view");
+	const { unmount } = render(createElement(StrictMode, null, createElement(component)));
+	await settle();
+	return unmount;
+}
+async function refetch(signal = new AbortController().signal): Promise<string> {
+	let result = "";
+	await act(async () => {
+		result = await views.refetch(signal).then(
+			() => "done",
+			(error: unknown) => (error instanceof Error ? error.message : "DYTEST"),
+		);
+	});
+	return result;
+}
+
+beforeEach(() => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	bridge = fakeBridge(({ operation }) =>
+		operation === "status" ? reply(status) : reply(devicePage([device(1)])),
+	);
+	lists = [];
+	list = async () => json(page([send(1)]));
+	const native = createDesktopPlatform(bridge);
+	platform = {
+		...native,
+		fetch(request) {
+			const { pathname } = new URL(request.url);
+			if (!pathname.startsWith("/api/v1/scheduling/")) return native.fetch(request);
+			lists.push(`${request.method} ${pathname}`);
+			return list(request);
+		},
+	};
+	ownerSettings = ready;
+	notify = () => {};
+	views = createDesktopViews(platform, {
+		ownerSettings: {
+			getSnapshot: () => ownerSettings,
+			subscribe(listener) {
+				notify = listener;
+				return () => {};
+			},
+		},
+	});
+});
+afterEach(async () => {
+	cleanup();
+	await views.close();
+	await platform.close();
+	vi.unstubAllGlobals();
+});
+
+describe("the scheduled messages", () => {
+	it("lists them, and offers only what this app can finish", async () => {
+		await show("scheduled");
+		expect(lists).toEqual([`GET ${LIST}`]);
+		expect(screen.getByRole("heading", { name: "dytest-1@example.invalid" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Cancel and return to draft" })).toBeTruthy();
+		for (const name of ["Reschedule", "Send now"])
+			expect(screen.queryByRole("button", { name })).toBeNull();
+		expect(screen.getByText(/you can only cancel one here/)).toBeTruthy();
+	});
+
+	it("calls the list empty only when the hub said so", async () => {
+		list = async () => json(page([]));
+		await show("scheduled");
+		expect(screen.getByText("No scheduled messages.")).toBeTruthy();
+		expect(screen.queryByText(/you can only cancel one here/)).toBeNull();
+	});
+
+	it("names a list that the hub doesn't offer and shows it once it does", async () => {
+		const offered = list;
+		list = async () => json({ code: "NOT_FOUND" }, 404);
+		await show("scheduled");
+		expect(screen.getByRole("alert").textContent).toBe(NOT_OFFERED);
+		expect(document.body.textContent).not.toContain("No scheduled messages");
+		expect(await refetch()).toBe("done");
+		list = offered;
+		fireEvent.click(screen.getByRole("button", { name: "Ask again" }));
+		await settle();
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(screen.getByRole("heading", { name: "dytest-1@example.invalid" })).toBeTruthy();
+	});
+
+	it("doesn't take a lost connection for a list that isn't offered", async () => {
+		list = () => Promise.reject(new Error("DYTEST private"));
+		await show("scheduled");
+		expect(screen.getByRole("alert").textContent).toBe(
+			"Your scheduled messages couldn't be loaded.",
+		);
+		expect(await refetch()).toBe("Desktop refresh unavailable");
+	});
+
+	it("rereads the list with a live update only while it is shown", async () => {
+		expect(await refetch()).toBe("done");
+		expect(lists).toEqual([]);
+		const hide = await show("scheduled");
+		expect(await refetch()).toBe("done");
+		expect(lists).toHaveLength(2);
+		hide();
+		expect(await refetch()).toBe("done");
+		expect(lists).toHaveLength(2);
+		list = async () => json(page([send(2)]));
+		await show("scheduled");
+		expect(screen.getByRole("heading", { name: "dytest-2@example.invalid" })).toBeTruthy();
+	});
+
+	it("waits for the owner's time zone and offers a way out when it can't be loaded", async () => {
+		const retry = vi.fn();
+		ownerSettings = { status: "loading" };
+		await show("scheduled");
+		expect(screen.getByRole("status").textContent).toBe("Loading your time zone.");
+		expect(lists).toEqual([]);
+		ownerSettings = { status: "error", retry };
+		act(() => notify());
+		expect(screen.getByRole("alert").textContent).toMatch(/time zone couldn't be loaded/);
+		fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+		expect(retry).toHaveBeenCalledOnce();
+		ownerSettings = ready;
+		act(() => notify());
+		await settle();
+		expect(screen.getByRole("heading", { name: "dytest-1@example.invalid" })).toBeTruthy();
+	});
+});
+
+describe("this hub", () => {
+	it("reads the hub only while its view is shown", async () => {
+		expect(await refetch()).toBe("done");
+		expect(bridge.calls).toEqual([]);
+		const hide = await show("hub");
+		expect(screen.getByRole("heading", { name: "dytest-desktop-1" })).toBeTruthy();
+		const before = bridge.calls.length;
+		expect(await refetch()).toBe("done");
+		expect(bridge.calls.length).toBe(before + 2);
+		hide();
+		expect(await refetch()).toBe("done");
+		expect(bridge.calls.length).toBe(before + 2);
+	});
+
+	it.each([
+		[403, "FORBIDDEN", "done"],
+		[404, "NOT_FOUND", "done"],
+		[503, "UNAVAILABLE", "Desktop refresh unavailable"],
+	])("after an answer %i %s ends a refresh as %s", async (code, name, result) => {
+		await show("hub");
+		bridge.answer = ({ operation }) =>
+			operation === "status" ? reply(status) : reply({ code: name }, code);
+		expect(await refetch()).toBe(result);
+		expect(screen.getByRole("alert")).toBeTruthy();
+	});
+});
+
+it("aborts and joins its own requests when it closes", async () => {
+	const signals: AbortSignal[] = [];
+	const held = Promise.withResolvers<Response>();
+	list = (request) => {
+		signals.push(request.signal);
+		return held.promise;
+	};
+	await show("scheduled");
+	const closed = vi.fn();
+	const closing = views.close().then(closed);
+	await settle();
+	expect(signals.map(({ aborted }) => aborted)).toEqual([true]);
+	expect(closed).not.toHaveBeenCalled();
+	held.resolve(json(page([])));
+	await closing;
+	expect(await refetch()).toBe("Desktop refresh unavailable");
+});

@@ -64,4 +64,10 @@ export const suites: readonly Suite[] = [
 		playwright: "./first-screen.playwright.config.ts",
 		entry: "/index.html",
 	},
+	{
+		name: "desktop-page",
+		vite: "../vite.desktop-page-e2e.config.ts",
+		playwright: "./desktop-page.playwright.config.ts",
+		entry: "/index.html",
+	},
 ];

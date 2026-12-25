@@ -1,17 +1,49 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { DesktopShell } from "../../src/desktop/desktop-bridge.ts";
+import {
+	type DesktopShell,
+	DesktopShellError,
+	type ShellDevice,
+	type ShellHub,
+	type ShellMode,
+	type ShellState,
+} from "../../src/desktop/desktop-bridge.ts";
 import { nativeShell } from "../../src/desktop/native-shell.ts";
 
-const native = vi.hoisted(() => ({ invoke: vi.fn(), isTauri: vi.fn() }));
+const native = vi.hoisted(() => {
+	class Channel {
+		readonly receive: (message: unknown) => void;
+		constructor(receive: (message: unknown) => void) {
+			this.receive = receive;
+		}
+	}
+	return { invoke: vi.fn(), isTauri: vi.fn(), Channel };
+});
 vi.mock("@tauri-apps/api/core", () => native);
 
-const answer = (mode: unknown) => ({ mode, hub: "off", code: null, device: "none" });
+const MODES: readonly (ShellMode | null)[] = [null, "hub", "connect"];
+const HUBS: readonly ShellHub[] = ["off", "starting", "opening", "ready", "waiting", "failed"];
+const DEVICES: readonly ShellDevice[] = ["none", "unconfirmed", "confirmed", "locked", "changed"];
+const state = (changes: Partial<ShellState> = {}): ShellState => ({
+	mode: "hub",
+	hub: "starting",
+	code: null,
+	device: "none",
+	...changes,
+});
 
 function shell(): DesktopShell {
 	native.isTauri.mockReturnValueOnce(true);
 	const present = nativeShell();
 	if (present === null) throw new Error("DYTEST no native shell");
 	return present;
+}
+async function codeOf(call: Promise<unknown>): Promise<string> {
+	const error = await call.then(
+		() => undefined,
+		(reason: unknown) => reason,
+	);
+	if (!(error instanceof DesktopShellError)) throw new Error("DYTEST not a shell error");
+	return error.code;
 }
 
 beforeEach(() => vi.resetAllMocks());
@@ -23,29 +55,34 @@ describe("native shell", () => {
 		expect(native.invoke).not.toHaveBeenCalled();
 	});
 
-	it.each([null, "hub", "connect"] as const)("reads the native mode %s", async (mode) => {
-		native.invoke.mockResolvedValueOnce(answer(mode));
-		const state = await shell().state();
-		expect(state).toEqual({ mode });
-		expect(Object.isFrozen(state)).toBe(true);
-		expect(native.invoke).toHaveBeenCalledExactlyOnceWith("shell_state");
+	it("reads every state that the native app can report", async () => {
+		for (const mode of MODES)
+			for (const hub of HUBS)
+				for (const device of DEVICES) {
+					const answer = state({ mode, hub, device, code: hub === "failed" ? "HUB_LOCKED" : null });
+					native.invoke.mockResolvedValueOnce({ ...answer });
+					const read = await shell().state();
+					expect(read).toEqual(answer);
+					expect(Object.isFrozen(read)).toBe(true);
+				}
+		expect(native.invoke).toHaveBeenLastCalledWith("shell_state");
+		expect(native.invoke).toHaveBeenCalledTimes(MODES.length * HUBS.length * DEVICES.length);
 	});
 
 	it.each([
-		{ hub: "starting" },
-		{ hub: "opening" },
-		{ hub: "ready", device: "confirmed" },
-		{ hub: "ready", device: "unconfirmed" },
-		{ hub: "waiting", device: "changed" },
-		{ hub: "failed", code: "HUB_ENDED_TOO_OFTEN", device: "locked" },
-	])("reads the mode of a hub that is %j", async (part) => {
-		native.invoke.mockResolvedValueOnce({ ...answer("hub"), ...part });
-		await expect(shell().state()).resolves.toEqual({ mode: "hub" });
+		["retry", "shell_retry"],
+		["openSetup", "shell_open_setup"],
+		["openPairing", "shell_open_pairing"],
+		["forget", "shell_forget"],
+	] as const)("sends %s without anything in it", async (method, command) => {
+		native.invoke.mockResolvedValueOnce(state());
+		await expect(shell()[method]()).resolves.toEqual(state());
+		expect(native.invoke).toHaveBeenCalledExactlyOnceWith(command);
 	});
 
 	it.each(["hub", "connect"] as const)("sends only the chosen %s mode", async (mode) => {
-		native.invoke.mockResolvedValueOnce(answer(mode));
-		await expect(shell().selectMode(mode)).resolves.toEqual({ mode });
+		native.invoke.mockResolvedValueOnce(state({ mode }));
+		await expect(shell().selectMode(mode)).resolves.toEqual(state({ mode }));
 		expect(native.invoke).toHaveBeenCalledExactlyOnceWith("shell_select_mode", { mode });
 	});
 
@@ -57,35 +94,65 @@ describe("native shell", () => {
 		["hub"],
 		{},
 		{ mode: "hub" },
-		answer(undefined),
-		answer("ready"),
-		answer({ hub: true }),
-		{ ...answer("hub"), approved: true },
-		{ ...answer("hub"), hub: "running" },
-		{ ...answer("hub"), hub: null },
-		{ ...answer("hub"), code: "" },
-		{ ...answer("hub"), code: "DYTEST <b>" },
-		{ ...answer("hub"), device: null },
-		{ ...answer("hub"), device: "ready" },
-	])("refuses the malformed native answer %j", async (malformed) => {
-		native.invoke.mockResolvedValue(malformed);
-		await expect(shell().state()).rejects.toThrow("Shell state unavailable");
-		await expect(shell().selectMode("hub")).rejects.toThrow("Shell state unavailable");
+		{ ...state(), mode: undefined },
+		{ ...state(), mode: "ready" },
+		{ ...state(), mode: { hub: true } },
+		{ ...state(), hub: "running" },
+		{ ...state(), hub: null },
+		{ ...state(), device: "approved" },
+		{ ...state(), code: "" },
+		{ ...state(), code: "a private path" },
+		{ ...state(), code: 7 },
+		{ ...state(), code: `C${"X".repeat(64)}` },
+		{ ...state(), approved: true },
+		{ kind: "hub", hub: "ready", code: null, device: "none" },
+	])("refuses the malformed native answer %j", async (answer) => {
+		native.invoke.mockResolvedValue(answer);
+		const { state: read, selectMode, retry, openSetup, openPairing, forget } = shell();
+		for (const call of [read, () => selectMode("hub"), retry, openSetup, openPairing, forget])
+			expect(await codeOf(call())).toBe("SHELL_STATE_INVALID");
 	});
 
-	it("passes on a native refusal instead of a local success", async () => {
-		native.invoke.mockRejectedValueOnce(new Error("DYTEST refused"));
-		await expect(shell().selectMode("hub")).rejects.toThrow("DYTEST refused");
-		expect(native.invoke).toHaveBeenCalledTimes(1);
+	it("passes on the fixed code of a native refusal and nothing else", async () => {
+		native.invoke.mockRejectedValueOnce("SHELL_FORBIDDEN");
+		expect(await codeOf(shell().openSetup())).toBe("SHELL_FORBIDDEN");
+		for (const reason of [new Error("DYTEST private"), "DYTEST private", "", undefined]) {
+			native.invoke.mockRejectedValueOnce(reason);
+			expect(await codeOf(shell().retry())).toBe("SHELL_UNAVAILABLE");
+		}
 	});
 
 	it.each([null, "connect"] as const)("refuses an answer that names mode %s", async (mode) => {
-		native.invoke.mockResolvedValueOnce(answer(mode));
-		await expect(shell().selectMode("hub")).rejects.toThrow("Shell choice unavailable");
+		native.invoke.mockResolvedValueOnce(state({ mode }));
+		expect(await codeOf(shell().selectMode("hub"))).toBe("SHELL_MODE_NOT_SAVED");
 	});
 
 	it("refuses an unknown mode before it calls the native app", async () => {
-		await expect(shell().selectMode("launch" as "hub")).rejects.toThrow("Shell mode unavailable");
+		expect(await codeOf(shell().selectMode("launch" as "hub"))).toBe("SHELL_MODE_INVALID");
 		expect(native.invoke).not.toHaveBeenCalled();
+	});
+
+	it("tells about each announced change until it is asked to stop", () => {
+		native.invoke.mockResolvedValueOnce(null);
+		const changed = vi.fn();
+		const stop = shell().watch(changed);
+		const [command, args] = native.invoke.mock.calls[0] ?? [];
+		expect(command).toBe("shell_watch");
+		expect(Object.keys(args)).toEqual(["channel"]);
+		args.channel.receive(null);
+		args.channel.receive({ hub: "ready" });
+		expect(changed.mock.calls).toEqual([[], []]);
+		stop();
+		args.channel.receive(null);
+		expect(changed).toHaveBeenCalledTimes(2);
+	});
+
+	it("goes on without announcements when the native app has none", async () => {
+		native.invoke.mockRejectedValueOnce("SHELL_IPC_FORBIDDEN");
+		const changed = vi.fn();
+		const stop = shell().watch(changed);
+		await Promise.resolve();
+		stop();
+		expect(changed).not.toHaveBeenCalled();
 	});
 });

@@ -1,6 +1,6 @@
 import "./jitless-schemas.ts";
 import { createApiClient } from "@draftyak/client";
-import { createHashHistory } from "@tanstack/react-router";
+import { createHashHistory, type RouterHistory } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createReviewReaders } from "../approvals/review-client.ts";
@@ -11,16 +11,39 @@ import { createConversationsController } from "../inbox/conversations-controller
 import { createEventSession } from "../platform/event-session.ts";
 import { createHubConnection } from "../platform/hub-connection.ts";
 import type { SpaPlatform } from "../platform/spa-platform.ts";
-import { Application, ApplicationView, type MailControllers } from "./Application.tsx";
+import {
+	Application,
+	ApplicationView,
+	type ExtraView,
+	HostView,
+	type MailControllers,
+} from "./Application.tsx";
 import { createAddressGuard } from "./address-guard.ts";
-import { createApplicationController } from "./application-controller.ts";
+import {
+	type ApplicationController,
+	createApplicationController,
+} from "./application-controller.ts";
 import { createChosenAccount } from "./chosen-account.ts";
-import { type AppView, addressedView, createAppRouter } from "./router.tsx";
+import { type AppView, addressedView, BROWSER_VIEWS, createAppRouter } from "./router.tsx";
+
+/** Views that only this host has. They live, refresh and end with the application. */
+export interface ApplicationExtension {
+	readonly views: readonly ExtraView[];
+	/** Rereads what these views show, with every refresh after an event. */
+	refetch(signal: AbortSignal): Promise<void>;
+	/** Aborts the views' own requests at once and waits for them. */
+	close(): Promise<void>;
+}
 
 export interface MountApplicationOptions {
 	/** The application owns its platform from here on and closes it. */
 	readonly platform: SpaPlatform;
 	readonly baseUrl: URL;
+	/** Where the shown view is kept: in the page's address unless the host says otherwise. */
+	readonly history?: RouterHistory;
+	readonly extend?: (
+		application: Pick<ApplicationController, "ownerSettings">,
+	) => ApplicationExtension;
 }
 
 export interface MountedApplication {
@@ -31,7 +54,7 @@ export interface MountedApplication {
 /** Joins the client, the controllers, the live updates and the views of one page. */
 export function mountApplication(
 	element: HTMLElement,
-	{ platform, baseUrl }: MountApplicationOptions,
+	{ platform, baseUrl, history: ownHistory, extend }: MountApplicationOptions,
 ): MountedApplication {
 	const hub = createHubConnection(platform);
 	const client = createApiClient({ transport: hub.platform, baseUrl });
@@ -46,18 +69,24 @@ export function mountApplication(
 		}),
 	});
 	const parts = [mail.conversations, mail.conversation, drafts, mail.review];
-	const guard = createAddressGuard({
-		ask: askForAddress,
-		shown: () => ({
-			href: history.createHref(history.location.href),
-			state: history.location.state,
-		}),
-	});
-	const history = createHashHistory();
+	// Only the page's address can change on its own, not a history that the host keeps.
+	const guard =
+		ownHistory === undefined
+			? createAddressGuard({
+					ask: askForAddress,
+					shown: () => ({
+						href: history.createHref(history.location.href),
+						state: history.location.state,
+					}),
+				})
+			: undefined;
+	const history = ownHistory ?? createHashHistory();
 	const controller = createApplicationController(
 		client,
 		addressedView(history.location.href) ?? "inbox",
 	);
+	const extension = extend?.({ ownerSettings: controller.ownerSettings });
+	const extraViews = extension?.views ?? [];
 	const chosen = createChosenAccount(controller.accountDirectory);
 	const updateObservers = new Set<{ readonly notify: () => void }>();
 	const session = createEventSession({
@@ -67,7 +96,19 @@ export function mountApplication(
 			for (const { notify } of [...updateObservers]) notify();
 		},
 	});
-	const router = createAppRouter(controller, (view) => <ApplicationView view={view} />, history);
+	const router = createAppRouter(
+		controller,
+		(view) => {
+			const host = extraViews.find((each) => each.view === view);
+			return host === undefined ? (
+				<ApplicationView view={view} />
+			) : (
+				<HostView component={host.component} />
+			);
+		},
+		history,
+		[...BROWSER_VIEWS, ...extraViews.map(({ view }) => view)],
+	);
 	const stopFollowing = controller.subscribe(() => router.sync(controller.getSnapshot().view));
 	chosen.subscribe(leaveFormerAccount);
 	const root = createRoot(element);
@@ -110,15 +151,17 @@ export function mountApplication(
 		// The controllers hold only one more request in reserve, so the page's own load ends first.
 		await ownLoad;
 		signal.throwIfAborted();
-		const [main, ...mails] = await Promise.allSettled([
+		const [main, extra, ...mails] = await Promise.allSettled([
 			controller.refetch(signal),
+			extension?.refetch(signal),
 			...parts.map((part) => part.refetch(signal)),
 		]);
 		// A part without data says so itself: an older hub may not know its call at all.
 		const outdated = parts.some(
 			(part, index) => mails[index]?.status === "rejected" && part.getSnapshot().status === "ready",
 		);
-		if (main.status === "rejected" || outdated) throw new Error("Application refresh unavailable");
+		if ([main, extra].some(({ status }) => status === "rejected") || outdated)
+			throw new Error("Application refresh unavailable");
 	}
 
 	function retry(): Promise<void> {
@@ -141,7 +184,7 @@ export function mountApplication(
 		const closed = Promise.withResolvers<void>();
 		closing = closed.promise;
 		stopFollowing();
-		guard.close();
+		guard?.close();
 		chosen.close();
 		router.close();
 		root.unmount();
@@ -149,6 +192,7 @@ export function mountApplication(
 		void Promise.allSettled([
 			session.close(),
 			controller.close(),
+			extension?.close(),
 			...parts.map((part) => part.close()),
 			hub.close(),
 		]).then((ended) => {
@@ -170,6 +214,7 @@ export function mountApplication(
 				updates={{ getState: session.getState, retry: session.retry, subscribe }}
 				hub={hub}
 				retry={retry}
+				extraViews={extraViews}
 			/>
 		</StrictMode>,
 	);
