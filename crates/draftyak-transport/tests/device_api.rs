@@ -15,7 +15,8 @@ use draftyak_protocol::{
 use draftyak_transport::{
     device_events::{DeviceEvent, DeviceEvents, EventsError, ResetReason},
     device_request::{
-        DeviceRequest, DeviceStatus, ExchangeError, PRODUCT_ROUTES, ParameterForm, ProductRoute,
+        DeviceRead, DeviceRequest, DeviceStatus, ExchangeError, MAX_READ_BYTES, PRODUCT_ROUTES,
+        ParameterForm, ProductRoute,
     },
     tls::{Identity, PinnedConnection},
 };
@@ -521,6 +522,171 @@ async fn a_status_answer_is_read_as_typed_facts() {
         .await
         .unwrap();
     assert_eq!(DeviceStatus::read(&pause), None);
+}
+
+const READ: &str = "/device/v1/synthetic/01JAZ3W3B6Q8M2V0G5T9K4X7RC/page";
+
+#[tokio::test]
+async fn a_raw_read_gives_the_hubs_answer_as_it_came() {
+    let refusal = |code: &str| format!(r#"{{"code":"{code}"}}"#).into_bytes();
+    let answers = [
+        (200, br#"{ "page" : 1 }"#.to_vec()),
+        (200, b"\x00\xffnot JSON".to_vec()),
+        (200, Vec::new()),
+        (200, vec![b'a'; MAX_READ_BYTES]),
+        (404, refusal("NOT_FOUND")),
+        (409, refusal("NOT_IN_THE_CATALOGUE")),
+        (503, refusal("UNAVAILABLE")),
+        (503, vec![b'b'; 1024]),
+    ];
+    let script: Vec<Value> = answers
+        .iter()
+        .map(|(status, body)| json!({ "status": status, "body": base64url_encode(body) }))
+        .collect();
+    let (hub, client) = started(json!(script));
+    let read = DeviceRead::new(READ, MAX_READ_BYTES).unwrap();
+    for (status, body) in &answers {
+        let answer = read.send(client.connect(&hub).await).await.unwrap();
+        assert_eq!(answer.status, *status);
+        assert!(*answer.body == *body, "a {status} answer changed");
+        let seen = hub.event("request");
+        assert_eq!(seen["method"], "GET");
+        assert_eq!(seen["path"], READ);
+        assert_eq!((&seen["type"], &seen["body"]), (&Value::Null, &json!("")));
+        let shown = format!("{answer:?} {read:?}");
+        assert_eq!(
+            shown,
+            format!("RawAnswer {{ status: {status}, .. }} DeviceRead {{ limit: 16384, .. }}")
+        );
+    }
+    let requests = u64::try_from(answers.len()).unwrap();
+    assert_eq!(
+        hub.stop(),
+        Seen {
+            accepted: requests,
+            rejected: 0,
+            requests,
+            unexpected: 0
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_raw_read_refuses_long_answers_redirects_and_broken_ones() {
+    let answer = |status: u16, length: usize| {
+        let body = base64url_encode(&vec![b'a'; length]);
+        json!({ "status": status, "body": body })
+    };
+    let raw = |text: &str| json!({ "raw": base64url_encode(text.as_bytes()) });
+    let moved = |status: u16| {
+        let location = "location: /device/v1/status";
+        json!({ "status": status, "headers": [location] })
+    };
+    let chunked = "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n";
+    let switch = "HTTP/1.1 101 Switching Protocols\r\nconnection: upgrade\r\nupgrade: x\r\n\r\n";
+    let cut = "HTTP/1.1 200 OK\r\ncontent-length: 11\r\n\r\n0123456789";
+    let invalid = Some(ExchangeError::InvalidAnswer);
+    let unanswered = Some(ExchangeError::Unanswered);
+    let most = MAX_READ_BYTES;
+    let cases = [
+        ("at its limit", 10, answer(200, 10), None),
+        ("over its limit", 10, answer(200, 11), invalid),
+        ("over every limit", most, answer(200, most + 1), invalid),
+        (
+            "an endless body",
+            10,
+            raw(&format!("{chunked}b\r\n0123456789a\r\n0\r\n\r\n")),
+            invalid,
+        ),
+        ("a refusal at its limit", 10, answer(404, 10), None),
+        ("a refusal over its limit", 10, answer(404, 11), invalid),
+        ("a refusal over 1 KiB", most, answer(503, 1025), invalid),
+        ("a moved page", most, moved(301), invalid),
+        ("a redirect", most, moved(302), invalid),
+        (
+            "a redirect that keeps the method",
+            most,
+            moved(307),
+            invalid,
+        ),
+        ("a protocol switch", most, raw(switch), invalid),
+        ("an unknown status", most, answer(600, 1), invalid),
+        (
+            "something else",
+            most,
+            raw("SSH-2.0-synthetic\r\n\r\n"),
+            invalid,
+        ),
+        ("a body cut short", most, raw(cut), unanswered),
+        ("no answer", most, json!({ "drop": true }), unanswered),
+    ];
+    let script: Vec<&Value> = cases.iter().map(|(_, _, step, _)| step).collect();
+    let (hub, client) = started(json!(script));
+    for (name, limit, _, expected) in &cases {
+        let read = DeviceRead::new(READ, *limit).unwrap();
+        let answer = read.send(client.connect(&hub).await).await;
+        assert_eq!(answer.err(), *expected, "{name}");
+    }
+    assert_eq!(
+        hub.stop().unexpected,
+        0,
+        "an answer was followed or repeated"
+    );
+}
+
+#[test]
+fn a_raw_read_takes_only_a_plain_path_below_the_device_api() {
+    let refused = |path: &str, limit: usize| {
+        assert_eq!(
+            DeviceRead::new(path, limit).unwrap_err(),
+            ExchangeError::InvalidRequest,
+            "{path:?} {limit}"
+        );
+    };
+    let longest = format!("/device/v1/{}", "a".repeat(245));
+    for path in [READ, "/device/v1/a", "/device/v1/a-b/c_D/9", &longest] {
+        assert!(DeviceRead::new(path, 0).is_ok(), "{path}");
+        assert!(DeviceRead::new(path, MAX_READ_BYTES).is_ok(), "{path}");
+        refused(path, MAX_READ_BYTES + 1);
+    }
+    refused(&format!("{longest}a"), 1);
+    for path in [
+        "",
+        "/",
+        "/api/v1/settings",
+        "/device/v1",
+        "/device/v1/",
+        "/device/v2/a",
+        "/Device/v1/a",
+        "device/v1/a",
+        "//device/v1/a",
+        " /device/v1/a",
+        "/host/v1/../../device/v1/a",
+        "https://hub.example/device/v1/a",
+        "/device/v1//a",
+        "/device/v1/a/",
+        "/device/v1/a//b",
+        "/device/v1/.",
+        "/device/v1/..",
+        "/device/v1/../../api/v1/settings",
+        "/device/v1/a/../b",
+        "/device/v1/%2e%2e/a",
+        "/device/v1/a%2Fb",
+        "/device/v1/a\\b",
+        "/device/v1/a?b=c",
+        "/device/v1/a?",
+        "/device/v1/a#b",
+        "/device/v1/a;b",
+        "/device/v1/a:b",
+        "/device/v1/a b",
+        "/device/v1/a HTTP/1.1\r\nx: y",
+        "/device/v1/a\n",
+        "/device/v1/a\0",
+        "/device/v1/<id>",
+        "/device/v1/caf\u{e9}",
+    ] {
+        refused(path, 1);
+    }
 }
 
 const READY: &str = r#"{"cursor":"one","type":"ready"}"#;

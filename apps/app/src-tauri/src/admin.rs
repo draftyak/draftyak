@@ -4,6 +4,8 @@
 #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
 pub mod door;
 #[cfg(any(feature = "desktop", test))]
+pub mod extensions;
+#[cfg(any(feature = "desktop", test))]
 pub mod panel;
 
 #[cfg(any(feature = "desktop", test))]

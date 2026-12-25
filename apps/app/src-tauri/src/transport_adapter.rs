@@ -10,7 +10,10 @@ use std::{
 
 use draftyak_transport::{
     device_events::{DeviceEvent, DeviceEvents, EventsError},
-    device_request::{DeviceAnswer, DeviceRequest, DeviceStatus, ExchangeError, HeldConnection},
+    device_request::{
+        DeviceAnswer, DeviceRead, DeviceRequest, DeviceStatus, ExchangeError, HeldConnection,
+        RawAnswer,
+    },
     key_store::PairedHub,
     tls::{DialError, PinnedConnection},
 };
@@ -163,6 +166,18 @@ impl HubClient {
             self.trust.learn(at, report);
         }
         answered
+    }
+
+    /// Reads a path that the catalogues lack, for an optional module. The answer is unchecked.
+    pub async fn read(&self, read: &DeviceRead) -> Result<RawAnswer, HubError> {
+        let admission = self.trust.admit()?;
+        admission
+            .run(async {
+                let _permit = self.exchanges.acquire().await;
+                let connection = self.connect(admission.hub()).await?;
+                read.send(connection).await.map_err(HubError::Exchange)
+            })
+            .await?
     }
 
     async fn read_status(
