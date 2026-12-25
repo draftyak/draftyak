@@ -44,7 +44,7 @@ pub trait Host: Send + Sync {
     fn restart(&self) -> Result<(), &'static str>;
 }
 
-/// Shows a panel in the approval window.
+/// Shows a panel in the approval window and waits for that.
 pub type Open = Box<dyn Fn(Box<dyn Panel>) -> Result<(), &'static str> + Send + Sync>;
 
 pub struct Steps {
@@ -52,7 +52,7 @@ pub struct Steps {
     host: Arc<dyn Host>,
     recovery: Arc<RecoveryKeeper>,
     autostart: Box<dyn Fn() -> Option<Arc<Autostart>> + Send + Sync>,
-    open: Open,
+    open: Arc<Open>,
     /// Two requests at once must not replace each other's panel half way.
     turns: Turns<()>,
     opened: Arc<Opened>,
@@ -83,7 +83,7 @@ impl Steps {
             host,
             recovery,
             autostart: Box::new(autostart),
-            open,
+            open: Arc::new(open),
             turns: Turns::new(()),
             opened: Arc::default(),
         }
@@ -113,7 +113,8 @@ impl Steps {
             return Ok(());
         }
         if let Some(panel) = self.next(stage).await? {
-            (self.open)(panel)?;
+            let open = self.open.clone();
+            blocking(move || open(panel)).await?;
         }
         self.opened.set(Some(stage));
         Ok(())

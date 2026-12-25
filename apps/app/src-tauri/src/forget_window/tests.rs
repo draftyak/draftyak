@@ -111,7 +111,7 @@ impl App {
         let mut shown = None;
         open(&host, |panel| {
             shown = Some(panel);
-            Ok::<_, ()>(())
+            Ok(())
         })?;
         Ok(shown.unwrap())
     }
@@ -609,9 +609,11 @@ async fn without_a_window_nothing_is_asked_or_forgotten() {
     let profile = Profile::alone().await;
     let app = profile.start().await;
     let host: Arc<dyn Host> = app.clone();
-    assert_eq!(
-        open(&host, |_| Err(())),
-        Err("HUB_FORGET_WINDOW_UNAVAILABLE")
-    );
+    for (refusal, told) in [
+        ("DYTEST_WINDOW", "HUB_FORGET_WINDOW_UNAVAILABLE"),
+        ("PANEL_BUSY", "PANEL_BUSY"),
+    ] {
+        assert_eq!(open(&host, |_| Err(refusal)), Err(told));
+    }
     assert!(profile.has_keys() && app.trust().admit().is_ok() && app.left() == 0);
 }

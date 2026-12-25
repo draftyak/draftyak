@@ -313,6 +313,29 @@ async fn a_running_press_takes_no_other_and_an_offer_waits_for_it() {
 }
 
 #[tokio::test]
+async fn a_matter_that_waits_for_a_free_window_ends_no_other() {
+    let (desk, probe) = (Desk::default(), Probe::default());
+    let serial = desk.open_if_free(probe.panel()).unwrap();
+    let late = Probe::default();
+    assert_eq!(desk.open_if_free(late.panel()), Err("APPROVAL_WINDOW_BUSY"));
+    assert_eq!((late.closed(), probe.closed()), (1, 0));
+    assert_eq!(desk.shown().unwrap().0, serial);
+
+    let (release, held) = oneshot::channel();
+    probe.script().held = Some(held);
+    let running = tokio::spawn(desk.press(serial, go(), &clock()).unwrap().run());
+    tokio::task::yield_now().await;
+    let late = Probe::default();
+    assert_eq!(desk.open_if_free(late.panel()), Err("APPROVAL_WINDOW_BUSY"));
+    release.send(()).unwrap();
+    assert_eq!(running.await.unwrap(), Ok(After::Stay));
+    assert_eq!((late.closed(), probe.closed()), (1, 0));
+
+    desk.clear();
+    assert!(desk.open_if_free(Probe::default().panel()).is_ok());
+}
+
+#[tokio::test]
 async fn a_window_that_goes_away_during_a_press_drops_the_answer() {
     type End = fn(&Desk, u64);
     let ends: [End; 4] = [

@@ -1,46 +1,63 @@
-//! The host in the running app: made once for the profile this app holds, and wired to its tray.
+//! The host in the running app: made once for the profile this app holds, and wired to its tray, its
+//! page and its approval window.
 
 use std::error::Error;
 use std::sync::Arc;
 use std::time::Duration;
 
-use draftyak_transport::key_store::NativeProfileScope;
-use tauri::{AppHandle, Manager, Runtime};
+use draftyak_transport::key_store::StoreError;
+use tauri::{AppHandle, Manager, Runtime, async_runtime};
 
-use super::{HubHost, Parts};
+use super::{Device, HUB_ALREADY_STARTED, HubHost, HubPhase, Parts};
+use crate::admin;
+use crate::approval::{
+    panel::Panel,
+    send::hub::{SendHub, SendSource},
+};
+use crate::bootstrap;
 use crate::device_store::DeviceStore;
+use crate::forget_window;
+use crate::hub_api::HubApi;
+use crate::native_profile::desktop::data_directory;
+use crate::onboarding::{
+    self, FirstRun, choice::Choice, recovery::RecoveryKeeper, steps::HubStage,
+};
+use crate::pairing::{self, intake::Place};
 use crate::profile::ProfileChoice;
 use crate::quit::site::Site;
-use crate::sidecar::{self, Policy, StartMaterialUnavailable};
+use crate::shell::{self, Mode};
+use crate::sidecar::{self, Policy};
+use crate::transport_adapter::HubClient;
 use crate::tray;
 use crate::tray::hub::HubEvents;
+use crate::trust::HubTrust;
 
 const UNAVAILABLE: &str = "HUB_HOST_UNAVAILABLE";
 const ASK_AGAIN: Duration = Duration::from_secs(30);
+/// The hub's own word for a recovery code that it does not take.
+const CODE_REFUSED: &str = "RECOVERY_CODE_REFUSED";
 
 /// Before the main window opens, whose commands ask for the host.
 pub(crate) fn manage<R: Runtime>(
     app: &AppHandle<R>,
     choice: &ProfileChoice,
 ) -> Result<(), &'static str> {
-    let scope = match choice {
-        ProfileChoice::Default => NativeProfileScope::default_profile(),
-        ProfileChoice::Named(name) => {
-            NativeProfileScope::named_profile(name.as_str()).map_err(|_| UNAVAILABLE)?
-        }
-    };
+    let scope = choice.store_scope().map_err(StoreError::code)?;
+    let keeper = onboarding::native::keeper(app, scope.clone());
+    let code = keeper.clone();
+    let recovery = Box::new(move |hub_there: bool| code.code_for_start(hub_there));
+    let (material, on_ready) = bootstrap::for_app(app, choice, recovery)?;
+    let refusal = material.last_refusal();
     let own = app.clone();
     let parts = Parts {
         store: Box::new(move || DeviceStore::open(&scope)),
         launch: Box::new(move || sidecar::desktop::launch(&own)),
-        refusal: Box::new(|| None),
+        refusal: Box::new(move || refusal.code()),
         policy: Policy::default(),
         ask_again: ASK_AGAIN,
     };
-    // Without a master key no hub starts, and so none is there to pair with.
-    let material = || Err(StartMaterialUnavailable);
-    let on_ready = Box::new(|_, _| -> super::Preparation { Box::pin(async { Ok(()) }) });
     let host = HubHost::new(parts, Box::new(material), on_ready).map_err(|_| UNAVAILABLE)?;
+    app.manage(keeper);
     app.manage(Arc::new(host));
     Ok(())
 }
@@ -50,7 +67,8 @@ pub(crate) fn host<R: Runtime>(app: &AppHandle<R>) -> Option<Arc<HubHost>> {
         .map(|host| host.inner().clone())
 }
 
-/// Starts the tray and all that goes on without a window around the host.
+/// Starts the tray and all that goes on without a window around the host, and then what the owner
+/// chose earlier.
 pub(crate) fn begin<R: Runtime>(
     app: &AppHandle<R>,
     choice: &ProfileChoice,
@@ -59,5 +77,129 @@ pub(crate) fn begin<R: Runtime>(
     let host = host(app).ok_or(UNAVAILABLE)?;
     let events: Arc<dyn HubEvents> = tray::native::start(app, choice, host.clone(), site)?;
     host.attach(&events);
+
+    let own = host.clone();
+    app.state::<HubApi>().serve(move || own.client());
+    let own = host.clone();
+    app.manage(SendSource::new(move || {
+        own.client().map(|client| client as Arc<dyn SendHub>)
+    }));
+    let own = host.clone();
+    admin::install(app, move || own.client(), shell::open_panel);
+    let around = Arc::new(Around {
+        app: app.clone(),
+        host: host.clone(),
+    });
+    app.manage(forget_window::native::door(app, around.clone()));
+
+    let keeper = app.state::<Arc<RecoveryKeeper>>().inner().clone();
+    let own = app.clone();
+    let open = Box::new(move |panel: Box<dyn Panel>| shell::open_panel(&own, panel));
+    onboarding::native::start(app, host.clone(), host.watch(), keeper, open)?;
+
+    // After the first run, whose choice of a hub the pairing makes too.
+    let own = app.clone();
+    let show = Box::new(move |panel: Box<dyn Panel>, place: Place| match place {
+        Place::Take => shell::open_panel(&own, panel),
+        Place::IfFree => shell::open_panel_if_free(&own, panel),
+    });
+    pairing::native::start(app, choice, around, show);
     Ok(())
 }
+
+impl onboarding::steps::Host for HubHost {
+    fn client(&self) -> Option<Arc<HubClient>> {
+        self.client()
+    }
+
+    fn stage(&self) -> HubStage {
+        let state = self.state();
+        match (state.mode, &state.hub) {
+            (Some(Mode::Hub), HubPhase::Ready) => HubStage::Ready,
+            (Some(Mode::Hub), HubPhase::Failed(code)) if code == CODE_REFUSED => {
+                HubStage::CodeRefused
+            }
+            (Some(Mode::Hub), HubPhase::Failed(_)) => HubStage::Failed,
+            (Some(Mode::Hub), _) => HubStage::Starting,
+            (Some(Mode::Connect), _) if self.device() == Device::Locked => HubStage::Failed,
+            (Some(Mode::Connect) | None, _) => HubStage::Elsewhere,
+        }
+    }
+
+    fn start(&self, mode: Mode) -> Result<(), &'static str> {
+        match self.start(mode) {
+            Err(HUB_ALREADY_STARTED) => Ok(()),
+            taken => taken,
+        }
+    }
+
+    fn restart(&self) -> Result<(), &'static str> {
+        self.restart()
+    }
+}
+
+struct Around<R: Runtime> {
+    app: AppHandle<R>,
+    host: Arc<HubHost>,
+}
+
+impl<R: Runtime> pairing::Surroundings for Around<R> {
+    fn runs_a_hub(&self) -> bool {
+        self.host.state().mode == Some(Mode::Hub)
+    }
+
+    fn trust(&self) -> Option<HubTrust> {
+        self.host.client().map(|client| client.trust().clone())
+    }
+
+    /// The same choice as the page's, so that the next start of the app takes it up.
+    fn open(&self) {
+        if self.host.state().mode == Some(Mode::Connect) {
+            // Keys that couldn't be opened are tried again.
+            let _ = self.host.retry();
+        } else if let Some(first_run) = self.app.try_state::<Arc<dyn FirstRun>>() {
+            let chosen = first_run.inner().clone().select(Mode::Connect);
+            async_runtime::spawn(async move {
+                if let Err(code) = chosen.await {
+                    tray::native::log(code);
+                }
+            });
+        }
+    }
+
+    fn changed(&self) {
+        self.host.announce();
+    }
+}
+
+impl<R: Runtime> forget_window::Host for Around<R> {
+    fn client(&self) -> Option<Arc<HubClient>> {
+        self.host.client()
+    }
+
+    fn refusal(&self) -> Option<StoreError> {
+        self.host.refusal()
+    }
+
+    fn runs_the_hub(&self) -> bool {
+        self.host.state().mode == Some(Mode::Hub)
+    }
+
+    fn retry(&self) -> Result<(), &'static str> {
+        self.host.retry()
+    }
+
+    fn forget_choice(&self) -> Result<(), &'static str> {
+        let folder = data_directory(&self.app).ok_or("DESKTOP_PROFILE_UNAVAILABLE")?;
+        Choice::in_folder(&folder)
+            .forget()
+            .map_err(|refusal| refusal.code())
+    }
+
+    fn leave(&self) -> Result<(), &'static str> {
+        self.host.leave()
+    }
+}
+
+#[cfg(all(test, feature = "desktop-tests"))]
+mod tests;

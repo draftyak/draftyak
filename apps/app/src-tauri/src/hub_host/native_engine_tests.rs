@@ -27,6 +27,7 @@ fn ended(end: impl Fn(&Resident, &AppHandle<Wry>) + 'static) -> i32 {
         autostart: blocked(),
         log: log().0,
         closing: Box::new(|| {}),
+        woken: Box::new(|| {}),
     };
     let resident = Arc::new(Resident::start(host.clone(), system).unwrap());
     app.manage(resident.clone());

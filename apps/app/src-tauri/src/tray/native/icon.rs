@@ -9,7 +9,7 @@ use tauri::{AppHandle, Runtime};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
-use super::{open_main, resident};
+use super::{open_main, open_pairing, resident};
 use crate::tray::desk::TrayMenu;
 use crate::tray::view::View;
 
@@ -29,6 +29,7 @@ pub(super) struct Tray {
     approvals: MenuItem,
     pub(super) next: MenuItem,
     pub(super) pause: MenuItem,
+    pair: MenuItem,
     pub(super) autostart: CheckMenuItem,
 }
 
@@ -78,6 +79,7 @@ impl Tray {
             line("tray.next"),
         );
         let pause = line(PAUSE);
+        let pair = MenuItem::with_id(PAIR, "Pair a device", false, None);
         let autostart = CheckMenuItem::with_id(AUTOSTART, "", false, false, None);
         let separator = PredefinedMenuItem::separator;
         let menu = Menu::with_items(&[
@@ -87,8 +89,7 @@ impl Tray {
             &separator(),
             &button(OPEN, "Open DraftYak"),
             &pause,
-            // Nothing in the app can open a pairing window yet.
-            &MenuItem::with_id(PAIR, "Pair a device", false, None),
+            &pair,
             &separator(),
             &autostart,
             &separator(),
@@ -108,6 +109,7 @@ impl Tray {
             approvals,
             next,
             pause,
+            pair,
             autostart,
         })
     }
@@ -121,6 +123,7 @@ impl Tray {
         self.next.set_text(plain(&view.next));
         self.pause.set_text(view.pause.text());
         self.pause.set_enabled(view.pause.enabled());
+        self.pair.set_enabled(view.pair);
         self.autostart.set_text(view.autostart.text);
         self.autostart.set_enabled(view.autostart.enabled);
         self.autostart.set_checked(view.autostart.on);
@@ -137,6 +140,7 @@ pub(super) fn on_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
             open_main(app);
         }
         PAUSE => resident.desk.change_pause(),
+        PAIR => open_pairing(app),
         AUTOSTART => resident.desk.change_autostart(),
         QUIT => resident.quit.ask(),
         _ => {}

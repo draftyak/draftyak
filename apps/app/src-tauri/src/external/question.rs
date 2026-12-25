@@ -78,11 +78,11 @@ impl Drop for Turn<'_> {
 }
 
 /// Asks one question at a time. A second one gets its answer at once and disturbs nothing.
-pub(crate) async fn ask<E>(
+pub(crate) async fn ask<E, Showing: Future<Output = Result<(), E>>>(
     busy: &AtomicBool,
     destination: Destination,
     browser: Browser,
-    show: impl FnOnce(Box<dyn Panel>) -> Result<(), E>,
+    show: impl FnOnce(Box<dyn Panel>) -> Showing,
 ) -> Outcome {
     let Some(_turn) = Turn::take(busy) else {
         return Outcome::BUSY;
@@ -97,7 +97,7 @@ pub(crate) async fn ask<E>(
         }),
         failure: None,
     };
-    if show(Box::new(question)).is_err() {
+    if show(Box::new(question)).await.is_err() {
         return Outcome::NO_WINDOW;
     }
     answered.await.unwrap_or(Outcome::Declined)

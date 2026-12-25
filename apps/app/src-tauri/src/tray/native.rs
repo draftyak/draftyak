@@ -14,6 +14,8 @@ use super::hub::HubLink;
 use super::resident::{Resident, System};
 use crate::autostart::native::for_profile;
 use crate::instance::desktop::stop_listening;
+use crate::pairing::native::ask_now;
+use crate::pairing_hub;
 use crate::power::native::SystemPower;
 use crate::profile::ProfileChoice;
 use crate::quit::native::Screen;
@@ -38,7 +40,7 @@ pub(crate) fn start<R: Runtime>(
     hub: Arc<dyn HubLink>,
     site: Arc<Site>,
 ) -> Result<Arc<Resident>, Box<dyn Error>> {
-    let closing = app.clone();
+    let (closing, woken) = (app.clone(), app.clone());
     let system = System {
         menu: tray(app),
         screen: Box::new(Screen::new(app.clone(), site)),
@@ -46,6 +48,7 @@ pub(crate) fn start<R: Runtime>(
         autostart: for_profile(app, choice)?,
         log: Arc::new(log),
         closing: Box::new(move || stop_listening(&closing)),
+        woken: Box::new(move || ask_now(&woken)),
     };
     let resident = Arc::new(Resident::start(hub, system)?);
     app.manage(resident.clone());
@@ -92,11 +95,30 @@ pub(crate) fn open_main_then<R: Runtime>(
     app: &AppHandle<R>,
     then: impl FnOnce(&AppHandle<R>) + Send + 'static,
 ) -> bool {
-    let app = app.clone();
-    let spawned = thread::Builder::new().name("window".into()).spawn(move || {
-        open_main_now(&app);
-        then(&app);
+    beside(app, move |app| {
+        open_main_now(app);
+        then(app);
+    })
+}
+
+/// "Pair a device": the PIN and the hub's code in the approval window.
+pub(crate) fn open_pairing<R: Runtime>(app: &AppHandle<R>) {
+    beside(app, |app| {
+        if let Err(code) = pairing_hub::open(app) {
+            log(code);
+        }
     });
+}
+
+/// Whether `work` began on a thread of its own.
+fn beside<R: Runtime>(
+    app: &AppHandle<R>,
+    work: impl FnOnce(&AppHandle<R>) + Send + 'static,
+) -> bool {
+    let app = app.clone();
+    let spawned = thread::Builder::new()
+        .name("window".into())
+        .spawn(move || work(&app));
     if spawned.is_err() {
         log(WORK_UNAVAILABLE);
     }

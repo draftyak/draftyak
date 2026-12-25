@@ -1,7 +1,7 @@
 use std::sync::{Arc, atomic::AtomicBool};
 
 use draftyak_sidecar_platform::browser;
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Runtime, async_runtime};
 
 use super::{
     Destination,
@@ -20,11 +20,12 @@ fn open(address: &str) -> Result<(), OpenError> {
 }
 
 /// Asks the owner in the approval window and opens the address after a yes. The question goes away
-/// when this future is dropped. Not for a synchronous command or an event handler: opening a window
-/// there hangs on Windows.
+/// when this future is dropped.
 pub async fn ask_and_open<R: Runtime>(app: &AppHandle<R>, destination: Destination) -> Outcome {
-    ask(&ASKING, destination, Arc::new(open), |panel| {
-        shell::open_panel(app, panel)
+    let app = app.clone();
+    ask(&ASKING, destination, Arc::new(open), |panel| async move {
+        let shown = async_runtime::spawn_blocking(move || shell::open_panel(&app, panel)).await;
+        shown.unwrap_or(Err("APPROVAL_WINDOW_UNAVAILABLE"))
     })
     .await
 }

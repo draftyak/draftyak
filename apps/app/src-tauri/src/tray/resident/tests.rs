@@ -63,6 +63,7 @@ struct Around {
     power: Receiver<&'static str>,
     wake: Receiver<Box<dyn Fn() + Send + Sync>>,
     codes: Receiver<&'static str>,
+    woken: Receiver<()>,
 }
 
 fn resident(hub: Arc<FakeHub>, refuse: bool) -> Around {
@@ -70,6 +71,7 @@ fn resident(hub: Arc<FakeHub>, refuse: bool) -> Around {
     let (did, power) = mpsc::channel();
     let (sender, wake) = mpsc::channel();
     let (log, codes) = log();
+    let (woke, woken) = mpsc::channel();
     let system = System {
         menu: Some(Box::new(Menu(menu))),
         screen: Box::new(NoScreen),
@@ -81,6 +83,9 @@ fn resident(hub: Arc<FakeHub>, refuse: bool) -> Around {
         autostart: blocked(),
         log,
         closing: Box::new(|| {}),
+        woken: Box::new(move || {
+            let _ = woke.send(());
+        }),
     };
     let around = Around {
         resident: Resident::start(hub, system).unwrap(),
@@ -88,6 +93,7 @@ fn resident(hub: Arc<FakeHub>, refuse: bool) -> Around {
         power,
         wake,
         codes,
+        woken,
     };
     around.views.recv_timeout(WAIT).unwrap();
     around.views.recv_timeout(WAIT).unwrap();
@@ -146,6 +152,7 @@ fn a_wake_tells_a_running_hub_at_once_and_reads_it_again() {
     let shown = around.views.recv_timeout(WAIT).unwrap();
     assert!(shown.next.contains("person0"));
     assert_eq!(*hub.calls.lock().unwrap(), ["resumed", "summary"]);
+    assert_eq!(around.woken.try_iter().count(), 1);
 
     *hub.state.lock().unwrap() = HubState::Starting;
     hub.calls.lock().unwrap().clear();
@@ -171,6 +178,7 @@ fn an_app_without_a_tray_still_quits_and_holds() {
         autostart: blocked(),
         log: log().0,
         closing: Box::new(|| {}),
+        woken: Box::new(|| {}),
     };
     let resident = Resident::start(Arc::new(NoHub), system).unwrap();
     assert!(!resident.has_tray && !resident.quit.guards());

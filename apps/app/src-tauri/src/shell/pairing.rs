@@ -1,7 +1,7 @@
 //! The main window's way to the pairing. It opens the approval window, and the page learns the
 //! shell's state and nothing about the pairing itself.
 
-use tauri::{Manager, Runtime, WebviewWindow};
+use tauri::{Manager, Runtime, WebviewWindow, async_runtime};
 
 use super::{ShellSnapshot, require_main, snapshot};
 
@@ -15,7 +15,8 @@ pub struct PairingDoor {
 }
 
 impl PairingDoor {
-    /// `open` opens the pairing in the approval window, or says why not with a fixed code.
+    /// `open` opens the pairing in the approval window and waits for it, or says why not with a fixed
+    /// code.
     pub fn new(
         open: impl Fn() -> Result<(), &'static str> + Send + Sync + 'static,
         waits: impl Fn() -> bool + Send + Sync + 'static,
@@ -37,8 +38,12 @@ pub(super) async fn shell_open_pairing<R: Runtime>(
     window: WebviewWindow<R>,
 ) -> Result<ShellSnapshot, &'static str> {
     require_main(&window)?;
-    let app = window.app_handle();
-    let door = app.try_state::<PairingDoor>().ok_or(PAIR_UNAVAILABLE)?;
-    (door.open)()?;
-    snapshot(app)
+    let app = window.app_handle().clone();
+    async_runtime::spawn_blocking(move || {
+        let door = app.try_state::<PairingDoor>().ok_or(PAIR_UNAVAILABLE)?;
+        (door.open)()
+    })
+    .await
+    .map_err(|_| PAIR_UNAVAILABLE)??;
+    snapshot(window.app_handle())
 }

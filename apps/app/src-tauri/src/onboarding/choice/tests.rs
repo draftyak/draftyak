@@ -50,6 +50,17 @@ fn a_start_that_fails_keeps_the_choice() {
 }
 
 #[test]
+fn a_new_choice_that_the_running_app_refuses_is_not_kept() {
+    let folder = Folder::new();
+    let refused = |mode| select(&choice(&folder), mode, |_| Err("HUB_MODE_FIXED"));
+    assert_eq!(refused(Mode::Hub), Err("HUB_MODE_FIXED"));
+    assert_eq!(choice(&folder).read(), Ok(None));
+    choice(&folder).save(Mode::Connect).unwrap();
+    assert_eq!(refused(Mode::Connect), Err("HUB_MODE_FIXED"));
+    assert_eq!(content(&folder).as_deref(), Some(CONNECT));
+}
+
+#[test]
 fn the_other_choice_needs_forgetting_first() {
     let folder = Folder::new();
     let file = choice(&folder);

@@ -259,7 +259,10 @@ fn a_shell_without_a_host_answers_nothing() {
     let app = bare_app();
     let main = shell::open_main(app.handle()).unwrap();
     for &command in COMMANDS {
-        assert!(ask(&main, command, arguments()).is_err(), "{command}");
+        // Without a host no stream runs, and ending none is no error.
+        let quiet = command == "hub_events_stop";
+        let answer = ask(&main, command, arguments());
+        assert_eq!(answer.is_ok(), quiet, "{command}");
     }
     assert_eq!(app.webview_windows().len(), 1);
 }
@@ -379,7 +382,7 @@ fn within(what: &str, holds: impl Fn() -> bool) {
     }
 }
 
-/// Opens a panel and waits for its window and its number.
+/// Opens a panel and answers its window and its number.
 fn open(app: &App<MockRuntime>, panel: Box<dyn Panel>) -> (WebviewWindow<MockRuntime>, u64) {
     let desk = app.state::<Desk>();
     let before = desk.shown().map_or(0, |(serial, _)| serial);
@@ -527,6 +530,51 @@ fn closing_during_a_press_ends_it_and_a_review_never_interrupts_one() {
     assert_eq!(pressing.join().unwrap(), Err(json!("PANEL_CLOSED")));
     assert_eq!(seen.closed.load(Ordering::SeqCst), 1);
     assert!(app.state::<Desk>().shown().is_none());
+}
+
+#[test]
+fn no_request_takes_the_window_from_a_running_press() {
+    let app = app();
+    let main = shell::open_main(app.handle()).unwrap();
+    let (seen, late) = (Seen::default(), Seen::default());
+    let opens = {
+        let (app, late) = (app.handle().clone(), late.clone());
+        move || shell::open_panel(&app, Sample::new(&late))
+    };
+    app.manage(shell::ForgetDoor::new(opens.clone()));
+    app.manage(shell::PairingDoor::new(opens.clone(), || false));
+    app.manage(Door::new(move |_| {
+        let opened = opens();
+        async move { opened }
+    }));
+    let mut panel = Sample::new(&seen);
+    let (release, held) = oneshot::channel();
+    panel.held = Some(held);
+    let (window, serial) = open(&app, panel);
+    let pressing = thread::spawn(move || from_approval(&window, "panel_press", go(serial)));
+    within("the press runs", || {
+        !seen.presses.lock().unwrap().is_empty()
+    });
+    let requests = [
+        ("admin_open", json!({"kind": "data.backup", "ids": []})),
+        ("shell_forget", json!({})),
+        ("shell_open_pairing", json!({})),
+    ];
+    for (command, body) in &requests {
+        let refused = ask(&main, command, body.clone());
+        assert_eq!(refused, Err(json!("PANEL_BUSY")), "{command}");
+    }
+    assert_eq!(
+        shell::open_panel_if_free(app.handle(), Sample::new(&late)),
+        Err("APPROVAL_WINDOW_BUSY")
+    );
+    assert_eq!(seen.closed.load(Ordering::SeqCst), 0);
+    assert_eq!(late.closed.load(Ordering::SeqCst), 4);
+    release.send(()).unwrap();
+    assert_eq!(pressing.join().unwrap(), Ok(Value::Null));
+    for (command, body) in requests {
+        assert!(ask(&main, command, body).is_ok(), "{command}");
+    }
 }
 
 #[test]
