@@ -80,17 +80,19 @@ describe("the addresses where a hub listens for devices", { concurrent: false },
 		hub = await deviceHub({ log: (entry) => logged.push(JSON.stringify(entry)) });
 		owner = hub.owner.client;
 	});
-	afterEach(async () => {
+	afterEach(async ({ task }) => {
 		network.away = false;
 		vi.restoreAllMocks();
+		const lines = logged.splice(0);
 		try {
+			// A failed test can leave no open hub, and its own error is the one to read.
+			if (task.result?.state === "fail") return;
 			const { store, audit } = hub.session;
 			const kept = store.read((db) => [
 				JSON.stringify(db.all("SELECT * FROM main.events")),
 				audit.exportVerifiedJsonl(db).jsonl,
 			]);
-			for (const text of [...kept, ...logged.splice(0)])
-				expect(text).not.toMatch(/127\.0\.0|10\.255/);
+			for (const text of [...kept, ...lines]) expect(text).not.toMatch(/127\.0\.0|10\.255/);
 		} finally {
 			await hub.close();
 		}
@@ -289,6 +291,28 @@ describe("the addresses where a hub listens for devices", { concurrent: false },
 			expect(await signed.send()).toEqual(STALE);
 			network.away = false;
 			expect([await states(port), await open(added)]).toEqual([[[added, "listening"]], true]);
+		});
+	});
+
+	it("closes an address where the system ends the listener, and opens it again", async () => {
+		await serve(async ({ port }) => {
+			const added = await freePort();
+			const listen = vi.spyOn(Server.prototype, "listen");
+			await approve(port, adding(at(added)));
+			expect(await states(port)).toEqual([[added, "listening"]]);
+			const server = listen.mock.contexts.at(-1) as Server;
+			const events = await openStream(added, owner);
+
+			const timers = vi.spyOn(globalThis, "setTimeout");
+			server.emit("error", Object.assign(new Error("DYTEST"), { code: "EINVAL" }));
+			expect(timers).toHaveBeenLastCalledWith(expect.any(Function), 30_000);
+			const [again] = timers.mock.lastCall as [() => void];
+			timers.mockRestore();
+			await events.closed;
+			expect(await open(added)).toBe(false);
+			again();
+			await vi.waitFor(async () => expect(await open(added)).toBe(true), 10_000);
+			expect(await states(port)).toEqual([[added, "listening"]]);
 		});
 	});
 
