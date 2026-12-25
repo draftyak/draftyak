@@ -149,7 +149,7 @@ const Peer = z.strictObject({
 });
 
 function capabilityData(value: unknown): unknown[] | undefined {
-	if (!Array.isArray(value) || isProxy(value)) return undefined;
+	if (isProxy(value) || !Array.isArray(value)) return undefined;
 	const length = value.length;
 	if (length > DeviceCapability.options.length) return undefined;
 	const result: unknown[] = [];
