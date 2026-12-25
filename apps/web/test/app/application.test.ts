@@ -305,6 +305,7 @@ describe("mounted application", () => {
 		["Inbox", "#/inbox", "Choose an account"],
 		["Review", "#/review", "Choose an account to review proposals and scheduled sends."],
 		["Settings", "#/settings", "Working days"],
+		["AI providers", "#/providers", "AI providers aren't available in this version of DraftYak."],
 	])("opens %s from its button and from the page address", async (name, hash, text) => {
 		const hub = recordingHub();
 		await open(hub, name === "Inbox" ? "#/settings" : "#/inbox");

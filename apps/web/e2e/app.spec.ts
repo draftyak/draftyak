@@ -43,7 +43,7 @@ async function accessible(page: Page): Promise<void> {
 	expect(result.violations.map(({ id }) => id)).toEqual([]);
 }
 
-test("moves through the three views by keyboard", async ({ page }) => {
+test("moves through the views by keyboard", async ({ page }) => {
 	await open(page);
 	await expect(page.getByText("Choose an account", { exact: true })).toBeVisible();
 	await accessible(page);
@@ -254,9 +254,102 @@ test("ends without another request", async ({ page }) => {
 for (const width of [360, 1280])
 	test(`fits a ${width} pixel wide window`, async ({ page }) => {
 		await page.setViewportSize({ width, height: 900 });
+		const fits = () =>
+			page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 		await open(page, "/#/settings");
 		await expect(page.getByLabel("Owner time zone")).toBeVisible();
-		expect(
-			await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-		).toBe(true);
+		expect(await fits()).toBe(true);
+		await view(page, "AI providers").press("Enter");
+		await page.getByRole("button", { name: "Add a provider: Chat Completions API" }).press("Enter");
+		await expect(page.getByRole("dialog")).toBeVisible();
+		expect(await fits()).toBe(true);
 	});
+
+const inPanel = (page: Page) => page.getByRole("dialog");
+const tellAboutTraining = (page: Page) => page.getByRole("radio", { name: /^No\./ }).press("Space");
+
+test("adds, allows, changes and removes a provider by keyboard", async ({ page }) => {
+	await open(page);
+	await view(page, "AI providers").press("Enter");
+	await expect(page.getByText("No AI provider is set up.")).toBeVisible();
+	await expect(page).toHaveURL(/\/#\/providers$/u);
+	await accessible(page);
+
+	await page.getByRole("button", { name: "Add a provider: Messages API" }).press("Enter");
+	await expect(page.getByRole("heading", { name: "Add a provider: Messages API" })).toBeFocused();
+	await expect(inPanel(page).locator("input[type=password], textarea")).toHaveCount(0);
+	await accessible(page);
+	const submit = page.getByRole("button", { name: "Add it and open the approval window" });
+	await submit.press("Enter");
+	// The browser itself points at the first empty field.
+	await expect(page.getByLabel(/^Name/)).toBeFocused();
+	await page.getByLabel(/^Name/).fill("Desk cloud");
+	await page.getByLabel(/^Model/).fill("model-1");
+	await tellAboutTraining(page);
+	await submit.press("Enter");
+	await expect(page.getByText(/^Desk cloud was added\. Enter its key/)).toBeVisible();
+	expect(await page.evaluate(() => window.hubForTest.reviews)).toEqual(["tool.secret-set"]);
+	await accessible(page);
+
+	await page.getByRole("button", { name: "Allow Desk cloud for first" }).press("Enter");
+	await expect(inPanel(page)).toBeVisible();
+	await accessible(page);
+	await inPanel(page).getByRole("checkbox").press("Space");
+	await page.getByRole("button", { name: "Continue in the approval window" }).press("Enter");
+	await expect(page.getByText(/^The approval window was opened\./)).toBeVisible();
+	await page.evaluate(() => window.hubForTest.confirmReview());
+	const stop = page.getByRole("button", { name: "Stop allowing Desk cloud for first" });
+	await expect(stop).toBeFocused();
+	await page.getByRole("button", { name: "Draft with Desk cloud for first" }).press("Enter");
+	await expect(page.getByText("Desk cloud drafts for this account.")).toBeVisible();
+	await accessible(page);
+
+	await page.getByRole("button", { name: "Change Desk cloud" }).press("Enter");
+	await page.getByLabel(/^Model/).fill("model-2");
+	await page.getByRole("button", { name: "Save" }).press("Enter");
+	await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+	await expect(page.getByText("model-2", { exact: true })).toBeVisible();
+
+	await page.getByRole("button", { name: "Remove Desk cloud" }).press("Enter");
+	await accessible(page);
+	await page.getByRole("button", { name: "Remove Desk cloud now" }).press("Enter");
+	const removed = page.getByText(/^Desk cloud was removed\./);
+	await expect(removed).toBeFocused();
+	await expect(page.getByText("No AI provider is set up.")).toBeVisible();
+	await accessible(page);
+});
+
+test("adds a server of the owner's own and refuses an unencrypted one elsewhere", async ({
+	page,
+}) => {
+	await open(page, "/#/providers");
+	await page.getByRole("button", { name: "Add a provider: Chat Completions API" }).press("Enter");
+	await page.getByLabel(/^Name/).fill("Desk server");
+	await page.getByLabel(/^Model/).fill("model-1");
+	await tellAboutTraining(page);
+	await page.getByRole("combobox", { name: "Server" }).selectOption("other");
+	await page.getByRole("textbox", { name: "Address" }).fill("http://192.168.0.2:11434");
+	await page.getByRole("button", { name: "Add it", exact: true }).press("Enter");
+	await expect(page.getByRole("alert")).toContainText("unencrypted connection");
+	await expect(page.getByRole("textbox", { name: "Address" })).toBeFocused();
+	await accessible(page);
+	await page.getByRole("combobox", { name: "Server" }).selectOption("http://127.0.0.1:11434");
+	await page.getByRole("button", { name: "Add it", exact: true }).press("Enter");
+	await expect(page.getByText("Desk server was added.", { exact: true })).toBeVisible();
+	await expect(
+		page.getByText(/^Allowed by default, because it runs on this computer/).first(),
+	).toBeVisible();
+	expect(await page.evaluate(() => window.hubForTest.reviews)).toEqual([]);
+});
+
+test("offers a browser no step that needs the desktop app", async ({ page }) => {
+	await page.addInitScript(() => {
+		Object.defineProperty(window, "browserForTest", { value: true });
+	});
+	await open(page, "/#/providers");
+	await expect(page.getByText(/^This page is open without the approval window/)).toBeVisible();
+	await expect(page.getByRole("button", { name: /^Add a provider/ })).toHaveText([
+		"Add a provider: Chat Completions API",
+	]);
+	await accessible(page);
+});

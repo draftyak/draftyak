@@ -9,7 +9,7 @@ import {
 } from "@tanstack/react-router";
 import type { ReactElement } from "react";
 
-export type AppView = "inbox" | "review" | "settings";
+export type AppView = "inbox" | "review" | "settings" | "providers";
 
 export interface AppNavigationPort {
 	getSnapshot(): { readonly view: AppView };
@@ -33,19 +33,21 @@ export interface AppRouter {
 	close(): void;
 }
 
-const paths: Readonly<Record<AppView, "/inbox" | "/review" | "/settings">> = {
+const paths: Readonly<Record<AppView, "/inbox" | "/review" | "/settings" | "/providers">> = {
 	inbox: "/inbox",
 	review: "/review",
 	settings: "/settings",
+	providers: "/providers",
 };
+const VIEWS = ["inbox", "review", "settings", "providers"] as const;
 
 function validView(value: unknown): value is AppView {
-	return value === "inbox" || value === "review" || value === "settings";
+	return VIEWS.some((view) => view === value);
 }
 
 /** The view that an address names, if it names exactly one and nothing else. */
 export function addressedView(href: string): AppView | undefined {
-	return (["inbox", "review", "settings"] as const).find((view) => paths[view] === href);
+	return VIEWS.find((view) => paths[view] === href);
 }
 
 function UnavailableView(): ReactElement {
@@ -177,7 +179,7 @@ export function createAppRouter(
 	let router: AnyRouter;
 	try {
 		router = createRouter({
-			routeTree: root.addChildren([route("inbox"), route("review"), route("settings")]),
+			routeTree: root.addChildren(VIEWS.map(route)),
 			history,
 			defaultPreload: false,
 			defaultPendingMs: 0,
