@@ -8,24 +8,31 @@
 use std::{
     fs,
     process::ExitCode,
-    sync::mpsc,
+    sync::{Arc, mpsc},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use draftyak_desktop::{
     approval::{
-        render::page::Desk,
+        desk::Desk,
+        send::{
+            SendPanel,
+            hub::{Answer, Changes, Failure, Parties, SendHub, Signed},
+        },
         snapshot::{Fetched, Refusal, Review},
         time::Clock,
     },
     shell, window_security,
 };
-use draftyak_protocol::{hash::jcs_sha256, schedule::render_local_wall_time};
+use draftyak_protocol::{
+    hash::jcs_sha256, schedule::render_local_wall_time, statements::send::SendStatement,
+};
 use serde_json::{Value, json};
 use tauri::{
     AppHandle, Context, Manager, WebviewWindow, Wry, utils::config::AppDirectoriesOverride,
 };
+use zeroize::Zeroizing;
 
 const IDENTIFIER: &str = "com.draftyak.test.approval-window";
 /// `request_exit` can fall back to a plain exit, which must not pass for success.
@@ -59,6 +66,7 @@ const PAGE: &str = r#"(() => {
 		ran: window.ran !== undefined,
 		fits: root.scrollWidth <= root.clientWidth,
 		probed: window.probe !== undefined,
+		typed: [...document.querySelectorAll("input")].map((x) => x.value),
 	};
 })()"#;
 
@@ -102,8 +110,14 @@ const START_PROBE: &str = r#"(() => {
 	}));
 	settle("foreign", () => fetch("https://untrusted.invalid/"));
 	settle("worker", () => navigator.serviceWorker.register("review.js"));
+	// The isolation frame answers nothing at all to a command that isn't this window's.
 	settle("command", () => command("shell_state"));
 	settle("mode", () => command("shell_select_mode", { mode: "hub" }));
+	settle("review", () => command("review_open", { kind: "send", id: "01JAZ3W3B6Q8M2V0G5T9K4X7RC" }));
+	command("panel_close", { serial: 0 }).then(
+		() => { probe.earlier = "allowed"; },
+		(code) => { probe.earlier = code; },
+	);
 	// While a script from outside runs, the engine lets it make code from text. The page may not.
 	const later = new Promise((turn) => setTimeout(turn));
 	settle("code", () => later.then(() => Function("return 1")()));
@@ -275,8 +289,8 @@ fn the_page_cannot_reach_out(app: &AppHandle<Wry>, window: &WebviewWindow<Wry>) 
     let before = window.url().map_err(|error| error.to_string())?;
     evaluate(window, START_PROBE)?;
     let expected = json!({
-        "image": "refused", "foreign": "refused", "worker": "refused", "command": "refused",
-        "mode": "refused", "code": "refused", "own": "allowed"
+        "image": "refused", "foreign": "refused", "worker": "refused", "code": "refused",
+        "own": "allowed", "earlier": "PANEL_CHANGED"
     });
     let probe = until(window, "window.probe ?? null", "refusals", |probe| {
         expected
@@ -302,6 +316,10 @@ fn the_page_cannot_reach_out(app: &AppHandle<Wry>, window: &WebviewWindow<Wry>) 
         "the page left its origin",
         &json!([before.as_str(), after.as_str()]),
     )?;
+    let probe = evaluate(window, "window.probe ?? null")?;
+    for command in ["command", "mode", "review"] {
+        ensure(probe.get(command).is_none(), command, &probe)?;
+    }
     let page = evaluate(window, PAGE)?;
     ensure(
         page["probed"] == true && page["ready"] == true,
@@ -340,6 +358,76 @@ fn a_foreign_window_gets_nothing(app: &AppHandle<Wry>) -> Checked<()> {
     Ok(())
 }
 
+/// No hub is there, so an approval ends before anything is sent.
+struct Silent;
+
+const UNREACHED: Failure = Failure {
+    code: "HUB_UNREACHABLE",
+    may_have_applied: false,
+};
+
+impl SendHub for Silent {
+    fn parties(&self) -> Answer<'_, Parties> {
+        Box::pin(async { Err(UNREACHED) })
+    }
+
+    fn ask<'a>(
+        &'a self,
+        _: &'static str,
+        _: Option<&'a str>,
+        _: Option<Zeroizing<Vec<u8>>>,
+    ) -> Answer<'a, Vec<u8>> {
+        Box::pin(async { Err(UNREACHED) })
+    }
+
+    fn sign(&self, _: SendStatement) -> Result<Signed, Failure> {
+        Err(UNREACHED)
+    }
+
+    fn follow(&self, _: &str) -> Box<dyn Changes> {
+        unreachable!("DYTEST this window doesn't follow a hub")
+    }
+}
+
+/// Opens the review in the approval window, as the app does.
+fn open(app: &AppHandle<Wry>, read: Result<Review, Refusal>) -> Checked<WebviewWindow<Wry>> {
+    let desk = app.state::<Desk>();
+    let before = desk.shown().map_or(0, |(serial, _)| serial);
+    let now = Arc::new(Clock::system);
+    let panel = SendPanel::new(Arc::new(Silent), OUTBOX.to_owned(), read, now);
+    shell::open_panel(app, Box::new(panel)).map_err(|error| error.to_string())?;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if desk.shown().is_some_and(|(serial, _)| serial > before)
+            && let Some(window) = app.get_webview_window(window_security::TRUSTED_LABEL)
+        {
+            return Ok(window);
+        }
+        if Instant::now() > deadline {
+            return Err("the approval window never opened".into());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn a_press_brings_the_next_form(window: &WebviewWindow<Wry>) -> Checked<()> {
+    evaluate(
+        window,
+        r#"(() => {
+	document.querySelector("input[type=password]").value = "123456";
+	[...document.querySelectorAll("button")].find((x) => x.textContent === "Approve").click();
+	return true;
+})()"#,
+    )?;
+    let page = until(window, PAGE, "the press never came back", |page| {
+        has(
+            &page["alerts"],
+            "The hub didn't answer. Try again. Nothing was approved.",
+        )
+    })?;
+    ensure(page["typed"] == json!([""]), "the PIN stays", &page)
+}
+
 fn drive(app: &AppHandle<Wry>) -> Checked<()> {
     let failed = |error: tauri::Error| error.to_string();
     let desk = app.state::<Desk>();
@@ -348,12 +436,12 @@ fn drive(app: &AppHandle<Wry>) -> Checked<()> {
         page["ready"] == true && has(&page["notes"], "No review is open.")
     })?;
 
-    let window = shell::show_review(app, review(&hostile_email())).map_err(failed)?;
+    let window = open(app, review(&hostile_email()))?;
     hostile_text_is_only_text(&window)?;
     the_page_cannot_reach_out(app, &window)?;
     a_foreign_window_gets_nothing(app)?;
 
-    let window = shell::show_review(app, review(&chat())).map_err(failed)?;
+    let window = open(app, review(&chat()))?;
     let page = until(&window, PAGE, "the next review never appeared", |page| {
         has(&page["titles"], "Review chat message")
             && page["ready"] == true
@@ -364,17 +452,18 @@ fn drive(app: &AppHandle<Wry>) -> Checked<()> {
         "the earlier review is gone",
         &page,
     )?;
+    a_press_brings_the_next_form(&window)?;
 
     window.close().map_err(failed)?;
     let deadline = Instant::now() + Duration::from_secs(10);
-    while desk.current().is_some() || app.webview_windows().len() > 1 {
+    while desk.shown().is_some() || app.webview_windows().len() > 1 {
         if Instant::now() > deadline {
             return Err("closing the window left its review open".into());
         }
         thread::sleep(Duration::from_millis(50));
     }
 
-    let window = shell::show_review(app, Err(Refusal::ContentMismatch)).map_err(failed)?;
+    let window = open(app, Err(Refusal::ContentMismatch))?;
     let page = until(&window, PAGE, "the refusal never appeared", |page| {
         has(&page["alerts"], "The message doesn't match its hash.")
     })?;

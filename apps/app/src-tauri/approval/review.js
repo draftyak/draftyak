@@ -2,11 +2,25 @@
 "use strict";
 {
 	const REFRESH_MS = 5000;
+	const SOON_MS = 1000;
+	// A press that the app refuses outright gets no answer at all.
+	const UNANSWERED_MS = 10_000;
 	const main = document.querySelector("main");
-	// The number of the item on show: undefined at first, null after a failure.
+	// The number of the form on show: undefined at first, null after a failure.
 	let serial;
+	let form;
 	let lastClock = "";
+	let timer;
+	let asking = false;
+	let askAgain = false;
+	let pressing = false;
 	let busy = false;
+	let blocked = false;
+	// The controls of the form on show, by the names that the app gave them.
+	const typed = new Map();
+	const ticks = new Map();
+	let buttons = [];
+	let controls = 0;
 
 	const make = (name, className, ...children) => {
 		const element = document.createElement(name);
@@ -131,12 +145,7 @@
 	const state = withRole("status", make("div"));
 	const timing = make("div");
 	const review = (view) => [
-		make(
-			"header",
-			"",
-			heading(view.title),
-			make("p", "", "Fingerprint ", make("strong", "exact", view.fingerprint)),
-		),
+		make("p", "", "Fingerprint ", make("strong", "exact", view.fingerprint)),
 		...(view.testHub ? [notice({ tone: "warning", text: view.testHub })] : []),
 		state,
 		section(
@@ -166,6 +175,151 @@
 		section("Details", rows(view.details, "codes")),
 	];
 
+	const working = withRole("status", make("p", "working"));
+	const refused = make("div");
+	const press = async (action) => {
+		if (pressing || busy) return;
+		const values = {};
+		const checks = {};
+		for (const [name, { control }] of typed) values[name] = control.value;
+		for (const [name, { control }] of ticks) checks[name] = control.checked;
+		forget();
+		refused.replaceChildren();
+		pressing = true;
+		arrange();
+		const pressed = serial;
+		const patience = setTimeout(() => {
+			pressing = false;
+			arrange();
+		}, UNANSWERED_MS);
+		schedule();
+		let refusal;
+		try {
+			await call("panel_press", { action, checks, serial: pressed, typed: values });
+		} catch (error) {
+			refusal = typeof error === "string" ? error : "PANEL_UNAVAILABLE";
+		}
+		clearTimeout(patience);
+		pressing = false;
+		await refresh();
+		// What came of a press is in the next form. Without one, the press itself was refused.
+		if (refusal && serial === pressed && !busy) {
+			refused.replaceChildren(problem(`Nothing was done (${refusal}).`));
+		}
+	};
+	const call = (command, body) => window.__TAURI_INTERNALS__.invoke(command, body);
+	const closing = make("button", "plain", "Close window");
+	closing.type = "button";
+	closing.addEventListener("click", () => {
+		forget();
+		call("panel_close", { serial }).catch(refresh);
+	});
+
+	const forget = () => {
+		for (const { control, secret } of typed.values()) if (secret) control.value = "";
+	};
+	const arrange = () => {
+		const waits = pressing || busy;
+		const missing = [...ticks.values()].some(
+			({ control, required }) => required && !control.checked,
+		);
+		for (const { control } of [...typed.values(), ...ticks.values()]) control.disabled = waits;
+		for (const { control, enabled, style } of buttons) {
+			control.disabled = waits || !enabled || (style === "main" && (blocked || missing));
+		}
+		// The form's own way out may not be open while it works.
+		closing.hidden = !waits && buttons.some(({ action }) => /^(?:cancel|close)$/.test(action));
+		const text = waits ? "Working…" : missing ? "Tick every box to go on." : "";
+		if (working.textContent !== text) working.replaceChildren(text);
+	};
+
+	const labelled = (control, label, hint) => {
+		controls += 1;
+		control.id = `control-${controls}`;
+		const caption = make("label", "", label);
+		caption.htmlFor = control.id;
+		const note = hint ? [small(hint)] : [];
+		for (const element of note) {
+			element.id = `${control.id}-hint`;
+			control.setAttribute("aria-describedby", element.id);
+		}
+		return make("div", "field", caption, ...note, control);
+	};
+	const textControl = (type, max) => {
+		const control = make("input");
+		control.type = type;
+		control.maxLength = max;
+		control.autocomplete = "off";
+		control.spellcheck = false;
+		control.setAttribute("autocapitalize", "none");
+		control.setAttribute("autocorrect", "off");
+		return control;
+	};
+	const button = ({ action, enabled, label, style }) => {
+		const control = make("button", style, label);
+		control.type = "button";
+		control.addEventListener("click", () => press(action));
+		buttons.push({ action, control, enabled, style });
+		return control;
+	};
+	const blocks = {
+		review: ({ view }) => review(view),
+		text: ({ text }) => [make("p", "", text)],
+		notice: (block) => [block.tone === "info" ? notice(block) : withRole("alert", notice(block))],
+		facts: ({ facts }) => [
+			rows(facts.map(({ label, note, value }) => ({ label, note, value: data(value) }))),
+		],
+		code: ({ groups, label }) => {
+			const list = make(
+				"ol",
+				"code exact",
+				...groups.map((group) => {
+					const shown = make("span", "", group);
+					shown.setAttribute("aria-hidden", "true");
+					return make("li", "", shown, make("span", "sr-only", [...group].join(" ")));
+				}),
+			);
+			list.setAttribute("aria-label", label);
+			return [make("p", "", label), list];
+		},
+		secret: ({ digits, hint, label, max, name }) => {
+			const control = textControl("password", max);
+			if (digits) {
+				control.inputMode = "numeric";
+				control.addEventListener("input", () => {
+					const only = control.value.replace(/[^0-9]/g, "");
+					if (only !== control.value) control.value = only;
+				});
+			}
+			// It is typed by the person in front of the window, not taken from another program.
+			for (const way of ["paste", "drop"]) {
+				control.addEventListener(way, (event) => event.preventDefault());
+			}
+			typed.set(name, { control, secret: true });
+			return [labelled(control, label, hint)];
+		},
+		entry: ({ hint, label, max, name }) => {
+			const control = textControl("text", max);
+			typed.set(name, { control, secret: false });
+			return [labelled(control, label, hint)];
+		},
+		check: ({ detail, label, name, on, required }) => {
+			const control = make("input");
+			control.type = "checkbox";
+			control.checked = on;
+			control.addEventListener("change", arrange);
+			ticks.set(name, { control, required });
+			return [
+				make(
+					"label",
+					"tick",
+					control,
+					make("span", "", label, ...(detail ? [": ", data(detail)] : [])),
+				),
+			];
+		},
+	};
+
 	const load = async (name) => {
 		const response = await fetch(name, {
 			cache: "no-store",
@@ -180,53 +334,115 @@
 	const show = (...children) => {
 		main.replaceChildren(...children);
 		main.setAttribute("aria-busy", "false");
-		main.querySelector("h1").focus();
 	};
 
-	const loadReview = async () => {
+	const draw = (next) => {
+		// Entries stay when the same form comes again. Secrets never do.
+		const kept = new Map();
+		let active;
+		if (next && next.title === form?.title) {
+			for (const [name, { control, secret }] of typed) {
+				if (secret) continue;
+				kept.set(name, control.value);
+				if (control === document.activeElement) active = name;
+			}
+		}
+		form = next;
+		typed.clear();
+		ticks.clear();
+		buttons = [];
+		state.replaceChildren();
+		timing.replaceChildren();
+		refused.replaceChildren();
+		if (!next) {
+			show(heading("Review"), muted("No review is open."), make("div", "actions", closing));
+			main.querySelector("h1").focus();
+			return;
+		}
+		// A problem stands right above what has to be done about it.
+		const alert = next.problem ? [problem(next.problem)] : [];
+		const first = next.blocks.findIndex(({ kind }) => /^(?:secret|entry|check)$/.test(kind));
+		const parts = next.blocks.map((block) => blocks[block.kind](block));
+		parts.splice(first < 0 ? parts.length : first, 0, alert);
+		const actions = make("div", "actions", ...next.buttons.map(button), closing);
+		show(heading(next.title), ...parts.flat(), refused, working, actions);
+		for (const [name, value] of kept) {
+			const again = typed.get(name);
+			if (again && !again.secret) again.control.value = value;
+		}
+		const control = main.querySelector("input");
+		// A message is read from its top, before anything is typed for it.
+		const reading = next.blocks.some(({ kind }) => kind === "review") && !next.problem;
+		const focused = typed.get(active)?.control ?? (reading ? undefined : control);
+		(focused ?? main.querySelector("h1")).focus({ preventScroll: alert.length > 0 });
+		for (const element of alert) element.scrollIntoView({ block: "center" });
+	};
+
+	const loadForm = async () => {
 		const answer = await load("review.json");
 		serial = answer.serial;
 		lastClock = "";
-		if (answer.state === "open") {
-			state.replaceChildren();
-			timing.replaceChildren();
-			show(...review(answer.view));
-		} else if (answer.state === "refused") {
-			show(heading("This message can't be shown"), problem(answer.text), small(answer.code));
-		} else {
-			show(heading("Review"), muted("No review is open."));
-		}
+		draw(answer.state === "open" ? answer.form : undefined);
 	};
 
+	const schedule = () => {
+		clearTimeout(timer);
+		timer = setTimeout(refresh, pressing || busy || form?.waiting ? SOON_MS : REFRESH_MS);
+	};
 	const refresh = async () => {
-		if (busy) return;
-		busy = true;
+		if (asking) {
+			askAgain = true;
+			return;
+		}
+		asking = true;
 		try {
-			let clock = await load("clock.json");
-			while (clock.serial !== serial) {
-				await loadReview();
-				clock = await load("clock.json");
-			}
-			const text = JSON.stringify(clock);
-			if (clock.status && text !== lastClock) {
-				state.replaceChildren(notice(clock.status));
-				timing.replaceChildren(rows(clock.rows), ...clock.notices.map(notice));
-				lastClock = text;
-			}
+			do {
+				askAgain = false;
+				let clock = await load("clock.json");
+				while (clock.serial !== serial) {
+					await loadForm();
+					// What came of a press is on show now.
+					pressing = false;
+					clock = await load("clock.json");
+				}
+				({ blocked, busy } = clock);
+				arrange();
+				const text = JSON.stringify(clock);
+				if (clock.status && text !== lastClock) {
+					state.replaceChildren(notice(clock.status));
+					timing.replaceChildren(rows(clock.rows), ...clock.notices.map(notice));
+					lastClock = text;
+				}
+			} while (askAgain);
 		} catch {
 			if (serial !== null) {
 				serial = null;
+				form = undefined;
+				typed.clear();
+				ticks.clear();
+				buttons = [];
 				show(
 					heading("Review"),
 					problem("This window can't read the message. Close it and open the review again."),
 				);
+				main.querySelector("h1").focus();
 			}
 		} finally {
-			busy = false;
+			asking = false;
+			schedule();
 		}
 	};
 
+	main.addEventListener("keydown", (event) => {
+		const own = [...typed.values()].some(({ control }) => control === event.target);
+		if (event.key !== "Enter" || event.repeat || event.isComposing || !own) return;
+		event.preventDefault();
+		const chief = buttons.find(({ style }) => style === "main");
+		if (chief && !chief.control.disabled) press(chief.action);
+	});
+	document.addEventListener("visibilitychange", () => {
+		if (document.hidden) forget();
+		refresh();
+	});
 	refresh();
-	setInterval(refresh, REFRESH_MS);
-	document.addEventListener("visibilitychange", refresh);
 }

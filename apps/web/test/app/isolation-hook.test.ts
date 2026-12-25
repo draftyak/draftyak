@@ -6,9 +6,13 @@ import { nativeShell } from "../../src/desktop/native-shell.ts";
 
 type Hook = (message: unknown) => unknown;
 
-// The desktop app's isolation frame passes every native call of the page through this script.
-function loadHook(): Hook {
-	const frame: { __TAURI_ISOLATION_HOOK__?: Hook } = {};
+// The desktop app's isolation frame passes every native call of the page through this script. The
+// frame sees the origins of the documents around it.
+function loadHook(...ancestorOrigins: readonly string[]): Hook {
+	const frame: {
+		__TAURI_ISOLATION_HOOK__?: Hook;
+		readonly location: { readonly ancestorOrigins: readonly string[] };
+	} = { location: { ancestorOrigins } };
 	runInNewContext(
 		readFileSync(new URL("../../../app/src-tauri/isolation/hook.js", import.meta.url), "utf8"),
 		{ window: frame },
@@ -17,8 +21,16 @@ function loadHook(): Hook {
 	if (typeof hook !== "function") throw new Error("DYTEST no isolation hook");
 	return hook;
 }
-const hook = loadHook();
+const hook = loadHook("https://tauri.localhost");
+const approvalHook = loadHook("https://approval.localhost");
 const call = (cmd: string, payload: unknown) => ({ cmd, callback: 1, error: 2, payload });
+const ITEM = "01JAZ3W3B6Q8M2V0G5T9K4X7RC";
+const PRESS = {
+	serial: 3,
+	action: "approve",
+	typed: { pin: "123456" },
+	checks: { NEW_RECIPIENT: true },
+};
 
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -70,9 +82,27 @@ it.each([
 	expect(() => hook({ ...message, payload: { mode: "hub" } })).toThrow("SHELL_IPC_FORBIDDEN");
 });
 
+it("lets the main window ask for the review of one item", () => {
+	const message = call("review_open", { kind: "send", id: ITEM });
+	expect(hook(message)).toBe(message);
+});
+
 it.each([
 	call("approve", {}),
 	call("open_trusted", {}),
+	call("review_open", {}),
+	call("review_open", { kind: "send" }),
+	call("review_open", { id: ITEM }),
+	call("review_open", { kind: "admin", id: ITEM }),
+	call("review_open", { kind: "send", id: ITEM, statement: "DYTEST" }),
+	call("review_open", { kind: "send", id: [ITEM] }),
+	call("review_open", { kind: "send", id: ITEM.toLowerCase() }),
+	call("review_open", { kind: "send", id: `${ITEM}\n` }),
+	call("review_open", { kind: "send", id: `../${ITEM}` }),
+	call("review_open", { kind: "send", id: `8${ITEM.slice(1)}` }),
+	call("review_open", { kind: "send", id: "" }),
+	call("panel_press", PRESS),
+	call("panel_close", { serial: 3 }),
 	call("Shell_State", {}),
 	call("shell_state", { mode: "hub" }),
 	call("shell_state", null),
@@ -102,4 +132,88 @@ it.each([
 	{},
 ])("refuses the foreign call %j", (message) => {
 	expect(() => hook(message)).toThrow("SHELL_IPC_FORBIDDEN");
+});
+
+it.each([["https://approval.localhost"], ["approval://localhost"]])(
+	"lets the approval window at %s press and close, and nothing else",
+	(origin) => {
+		const own = loadHook(origin);
+		for (const message of [
+			call("panel_press", PRESS),
+			call("panel_press", { serial: 0, action: "look", typed: {}, checks: {} }),
+			call("panel_close", { serial: 3 }),
+		]) {
+			expect(own(message)).toBe(message);
+		}
+		for (const message of [
+			call("review_open", { kind: "send", id: ITEM }),
+			call("shell_state", {}),
+			call("shell_select_mode", { mode: "hub" }),
+			call("plugin:event|listen", { event: "DYTEST", target: { kind: "Any" }, handler: 3 }),
+			call("plugin:__TAURI_CHANNEL__|fetch", {}),
+		]) {
+			expect(() => own(message)).toThrow("SHELL_IPC_FORBIDDEN");
+		}
+	},
+);
+
+it.each([
+	[[]],
+	[["https://tauri.localhost"]],
+	[["tauri://localhost"]],
+	[["https://quit.localhost"]],
+	[["http://approval.localhost"]],
+	[["https://approval.localhost.invalid"]],
+	[["https://approval.localhost:8443"]],
+	[["https://approval.localhost", "https://untrusted.invalid"]],
+	[["https://untrusted.invalid", "https://approval.localhost"]],
+])("refuses the approval window's commands inside %j", (origins) => {
+	const other = loadHook(...origins);
+	expect(() => other(call("panel_press", PRESS))).toThrow("SHELL_IPC_FORBIDDEN");
+	expect(() => other(call("panel_close", { serial: 3 }))).toThrow("SHELL_IPC_FORBIDDEN");
+});
+
+const many = (count: number, value: unknown) =>
+	Object.fromEntries(Array.from({ length: count }, (_, index) => [`name${index}`, value]));
+
+it.each([
+	call("panel_close", {}),
+	call("panel_close", { serial: "3" }),
+	call("panel_close", { serial: -1 }),
+	call("panel_close", { serial: 1.5 }),
+	call("panel_close", { serial: 2 ** 53 }),
+	call("panel_close", { serial: null }),
+	call("panel_close", { serial: 3, action: "approve" }),
+	call("panel_close", [3]),
+	call("panel_press", {}),
+	call("panel_press", { ...PRESS, serial: "3" }),
+	call("panel_press", { ...PRESS, serial: Number.NaN }),
+	call("panel_press", { ...PRESS, action: "" }),
+	call("panel_press", { ...PRESS, action: ["approve"] }),
+	call("panel_press", { ...PRESS, action: "approve now" }),
+	call("panel_press", { ...PRESS, action: "a".repeat(65) }),
+	call("panel_press", { ...PRESS, typed: undefined }),
+	call("panel_press", { ...PRESS, typed: null }),
+	call("panel_press", { ...PRESS, typed: ["123456"] }),
+	call("panel_press", { ...PRESS, typed: { pin: 123456 } }),
+	call("panel_press", { ...PRESS, typed: { pin: { toString: "123456" } } }),
+	call("panel_press", { ...PRESS, typed: { "": "123456" } }),
+	call("panel_press", { ...PRESS, typed: { pin: "1".repeat(4097) } }),
+	call("panel_press", { ...PRESS, typed: many(9, "1") }),
+	call("panel_press", { ...PRESS, checks: { NEW_RECIPIENT: "true" } }),
+	call("panel_press", { ...PRESS, checks: { "NEW RECIPIENT": true } }),
+	call("panel_press", { ...PRESS, checks: many(65, true) }),
+	call("panel_press", { ...PRESS, approved: true }),
+	call("panel_press", { serial: 3, action: "approve", typed: {} }),
+])("refuses the approval window's malformed call %j", (message) => {
+	expect(() => approvalHook(message)).toThrow("SHELL_IPC_FORBIDDEN");
+});
+
+it("takes the most that a form can hold", () => {
+	const message = call("panel_press", {
+		...PRESS,
+		typed: many(8, "1".repeat(4096)),
+		checks: many(64, false),
+	});
+	expect(approvalHook(message)).toBe(message);
 });

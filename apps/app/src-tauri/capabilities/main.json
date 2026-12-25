@@ -1,7 +1,7 @@
 {
   "identifier": "main",
-  "description": "The bundled main document may read the shell's state, take the first choice of its mode and retry.",
+  "description": "The bundled main document may read the shell's state, take the first choice of its mode, retry and ask native code to open what the owner answers in the approval window.",
   "local": true,
   "windows": ["main"],
-  "permissions": ["shell-mode"]
+  "permissions": ["review", "shell-mode"]
 }

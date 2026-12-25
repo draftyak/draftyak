@@ -1,12 +1,16 @@
 //! A form in the approval window. Native code describes it and the page only draws it. A press
 //! comes back once, with what was typed, and the page learns nothing that isn't in the form.
 
-use std::{collections::BTreeMap, future::Future, pin::Pin};
+use std::{collections::BTreeMap, future::Future, pin::Pin, sync::Arc};
 
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use zeroize::Zeroizing;
 
-use super::render::text::Text;
+use super::{
+    render::{View, text::Text},
+    snapshot::{Refusal, Review},
+    time::Clock,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -26,9 +30,39 @@ pub struct Fact {
     pub note: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+/// A checked item with its rendering. Only the rendering leaves this process.
+#[derive(Clone)]
+pub struct Item(Arc<(Review, View)>);
+
+impl Item {
+    pub fn new(review: Review, clock: &Clock) -> Result<Self, Refusal> {
+        let view = View::new(&review, clock)?;
+        Ok(Self(Arc::new((review, view))))
+    }
+
+    pub fn review(&self) -> &Review {
+        &self.0.0
+    }
+
+    pub fn view(&self) -> &View {
+        &self.0.1
+    }
+}
+
+impl Serialize for Item {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.view().serialize(serializer)
+    }
+}
+
+#[derive(Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Block {
+    /// A message in full. Its status and times follow the clock without a new form, and a main
+    /// button works only while the message can still be approved.
+    Review {
+        view: Item,
+    },
     Text {
         text: String,
     },
@@ -73,6 +107,13 @@ pub enum Block {
     },
 }
 
+/// A recovery code is a block too, so no log and no failed check may print what a block holds.
+impl std::fmt::Debug for Block {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Block(..)")
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Style {
@@ -99,6 +140,16 @@ pub struct Form {
     pub buttons: Vec<Button>,
     /// Native work goes on without a press, so the page asks for the form again every second.
     pub waiting: bool,
+}
+
+impl Form {
+    /// The message that this form is about.
+    pub fn review(&self) -> Option<&Review> {
+        self.blocks.iter().find_map(|block| match block {
+            Block::Review { view } => Some(view.review()),
+            _ => None,
+        })
+    }
 }
 
 /// What came with a press: only names that the shown form has, each at most once.
@@ -136,6 +187,7 @@ pub trait Panel: Send + 'static {
         None
     }
 
-    /// The window closed or another matter took it. Nothing may go on in this panel's name.
+    /// The window closed or another matter took it, also when this panel asked for that itself with
+    /// [`Next::Open`] or [`Next::Close`]. Nothing may go on in this panel's name. Called once.
     fn closed(&mut self) {}
 }

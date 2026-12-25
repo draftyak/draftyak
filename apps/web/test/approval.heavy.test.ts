@@ -20,23 +20,57 @@ const STATES = new URL(
 	import.meta.url,
 );
 const POLICY =
-	"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; connect-src 'self'; " +
-	"frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; " +
-	"frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'";
+	"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; " +
+	"connect-src 'self' ipc: https://ipc.localhost; frame-src 'none'; worker-src 'none'; " +
+	"object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; " +
+	"require-trusted-types-for 'script'; trusted-types 'none'";
 const TYPES: Record<string, string> = {
 	"/index.html": "text/html; charset=utf-8",
 	"/review.css": "text/css; charset=utf-8",
 	"/review.js": "text/javascript; charset=utf-8",
 };
 
+interface Block {
+	kind: string;
+	view?: Record<string, unknown>;
+}
+interface Form {
+	title: string;
+	blocks: Block[];
+	problem?: string;
+	waiting: boolean;
+}
 interface State {
-	review: { serial: number; state: string; view?: Record<string, unknown> };
-	clock: { serial: number; status?: { tone: string; text: string } };
+	review: { serial: number; state: string; busy?: boolean; form?: Form };
+	clock: {
+		serial: number;
+		busy: boolean;
+		blocked: boolean;
+		status?: { tone: string; text: string };
+	};
 }
 const states = JSON.parse(readFileSync(STATES, "utf8")) as Record<
-	"hostile" | "chat" | "refused",
+	"hostile" | "chat" | "refused" | "form",
 	State
 >;
+
+/** The same state under another number, with a changed form or clock. */
+function again(from: State, form: Partial<Form> = {}, clock: Partial<State["clock"]> = {}): State {
+	const serial = from.review.serial + 100;
+	if (!from.review.form) throw new Error("DYTEST no form");
+	return {
+		review: { ...from.review, serial, form: { ...from.review.form, ...form } },
+		clock: { ...from.clock, ...clock, serial },
+	};
+}
+
+// A desktop app that isn't there: it keeps what the page asks for and answers when a test says so.
+interface Asked {
+	command: string;
+	body: Record<string, unknown>;
+	answer: (refusal?: string) => void;
+}
+let asked: Asked[] = [];
 // The page looks for changes every five seconds, so one can take that long to show.
 const browserExpect = playwrightExpect.configure({ timeout: 10_000 });
 let state: State | undefined;
@@ -74,7 +108,28 @@ afterAll(async () => {
 
 beforeEach(async () => {
 	paths = [];
+	asked = [];
 	page = await browser.newPage({ viewport: { width: 800, height: 700 } });
+	await page.exposeFunction(
+		"askApp",
+		(command: string, body: Record<string, unknown>) =>
+			new Promise<string | null>((resolve) => {
+				asked.push({ command, body, answer: (refusal) => resolve(refusal ?? null) });
+			}),
+	);
+	await page.addInitScript(() => {
+		const app = window as unknown as {
+			askApp: (command: string, body: unknown) => Promise<string | null>;
+			__TAURI_INTERNALS__: unknown;
+		};
+		app.__TAURI_INTERNALS__ = {
+			async invoke(command: string, body: unknown) {
+				const refusal = await app.askApp(command, body);
+				if (refusal !== null) throw refusal;
+				return null;
+			},
+		};
+	});
 	return () => page.close();
 });
 
@@ -91,19 +146,26 @@ async function update(next: State | undefined): Promise<void> {
 }
 
 const text = (): Promise<string> => page.locator("main").evaluate((main) => main.textContent ?? "");
+/** The first status is the message's own, the last one the form's. */
+const messageStatus = () => page.getByRole("status").first();
+const formStatus = () => page.getByRole("status").last();
+const button = (name: string) => page.getByRole("button", { name, exact: true });
 
 /** Every string of the data that is meant to be read, without the words that only steer the page. */
 function strings(value: unknown): string[] {
 	if (typeof value === "string") return [value];
 	if (typeof value !== "object" || value === null) return [];
 	return Object.entries(value).flatMap(([key, member]) =>
-		["tone", "kind", "severity", "place", "state"].includes(key) ? [] : strings(member),
+		["tone", "kind", "severity", "place", "state", "name", "action", "style"].includes(key) &&
+		typeof member === "string"
+			? []
+			: strings(member),
 	);
 }
 
 it("shows every part of a hostile message as text and runs none of it", async () => {
 	await open(states.hostile);
-	await browserExpect(page.getByRole("status")).toHaveText("Waiting for your approval");
+	await browserExpect(messageStatus()).toHaveText("Waiting for your approval");
 	const shown = await text();
 	const { review, clock } = states.hostile;
 	const expected = [...strings(review), ...strings(clock)].map((part) =>
@@ -146,9 +208,11 @@ it("shows every part of a hostile message as text and runs none of it", async ()
 });
 
 it("counts a wide gap, so that what follows it stays in sight", async () => {
-	const { review } = states.chat;
 	const message = { text: ["Hi", { spaces: 9000 }, "Pay now"], size: "1 line, 9009 characters" };
-	await open({ ...states.chat, review: { ...review, view: { ...review.view, message } } });
+	const blocks = states.chat.review.form?.blocks.map((block) =>
+		block.kind === "review" ? { ...block, view: { ...block.view, message } } : block,
+	);
+	await open(again(states.chat, { blocks: blocks ?? [] }));
 	const body = page.locator(".message").first();
 	await browserExpect(body).toHaveText("Hi9000 spacesPay now");
 	expect((await body.boundingBox())?.height).toBeLessThan(100);
@@ -184,7 +248,7 @@ it("moves its clock without touching the message", async () => {
 		...states.hostile,
 		clock: { ...clock, status: { tone: "warning", text: "The request has ended." } },
 	});
-	await browserExpect(page.getByRole("status")).toHaveText("The request has ended.");
+	await browserExpect(messageStatus()).toHaveText("The request has ended.");
 	await browserExpect(page.locator("h1")).toHaveAttribute("data-kept", "yes");
 	expect(paths.filter((path) => path === "/review.json")).toHaveLength(1);
 });
@@ -193,7 +257,7 @@ it("replaces the whole message when the number changes", async () => {
 	await open(states.hostile);
 	await update(states.chat);
 	await browserExpect(page.getByRole("heading", { level: 1 })).toHaveText("Review chat message");
-	await browserExpect(page.getByRole("status")).toHaveText("Waiting for your approval");
+	await browserExpect(messageStatus()).toHaveText("Waiting for your approval");
 	const shown = await text();
 	expect(shown).not.toContain("evil.example");
 	expect(strings(states.chat).filter((part) => !shown.includes(part))).toEqual([]);
@@ -204,7 +268,8 @@ it("shows only the reason for a refusal, and says when it can't read the message
 	await update(states.refused);
 	await browserExpect(page.getByRole("alert")).toHaveText("The message doesn't match its hash.");
 	expect(await text()).toBe(
-		"This message can't be shownThe message doesn't match its hash.REVIEW_CONTENT_MISMATCH",
+		"This message can't be shownThe message doesn't match its hash.REVIEW_CONTENT_MISMATCH" +
+			"Try againClose window",
 	);
 	await update(undefined);
 	await browserExpect(page.getByRole("alert")).toContainText("can't read the message");
@@ -212,4 +277,246 @@ it("shows only the reason for a refusal, and says when it can't read the message
 	await update(states.chat);
 	await browserExpect(page.getByRole("heading", { level: 1 })).toHaveText("Review chat message");
 	await browserExpect(page.getByRole("alert")).toHaveCount(0);
+});
+
+it("reads a message from its top and asks for the PIN below it", async () => {
+	await open(states.hostile);
+	await browserExpect(page.getByRole("heading", { level: 1 })).toBeFocused();
+	const approve = button("Approve and schedule");
+	await browserExpect(approve).toBeDisabled();
+	const boxes = page.getByRole("checkbox");
+	await browserExpect(boxes).toHaveCount(3);
+	for (const box of await boxes.all()) await box.check();
+	await browserExpect(approve).toBeEnabled();
+	const [message, pin] = await Promise.all([
+		page.getByRole("heading", { name: "Details" }).boundingBox(),
+		page.getByLabel("PIN", { exact: true }).boundingBox(),
+	]);
+	expect(pin?.y).toBeGreaterThan(message?.y ?? Number.NaN);
+});
+
+it("draws each part of a form with its label, and text from outside as text", async () => {
+	await open(states.form);
+	const shown = await text();
+	expect(strings(states.form).filter((part) => !shown.includes(part))).toEqual([]);
+	expect(shown).toContain("U+202E");
+
+	const code = page.getByLabel("Pairing code");
+	await browserExpect(code).toBeFocused();
+	await browserExpect(code).toHaveAccessibleDescription("From the other computer");
+	const pin = page.getByLabel("PIN", { exact: true });
+	await browserExpect(pin).toHaveAttribute("inputmode", "numeric");
+	const inputs = await page.locator("input:not([type=checkbox])").evaluateAll((all) =>
+		all.map((input) => {
+			const { autocomplete, maxLength, spellcheck, type } = input as HTMLInputElement;
+			return { autocomplete, maxLength, spellcheck, type };
+		}),
+	);
+	expect(inputs).toEqual([
+		{ autocomplete: "off", maxLength: 12, spellcheck: false, type: "text" },
+		{ autocomplete: "off", maxLength: 8, spellcheck: false, type: "password" },
+	]);
+
+	const groups = page.getByRole("list", { name: "Compare these" }).getByRole("listitem");
+	await browserExpect(groups).toHaveText(["ABCDA B C D", "EF23E F 2 3", "WXYZW X Y Z"]);
+	const spoken = await groups.evaluateAll((all) =>
+		all.map((item) => item.querySelector(":not([aria-hidden])")?.textContent),
+	);
+	expect(spoken).toEqual(["A B C D", "E F 2 3", "W X Y Z"]);
+
+	await browserExpect(page.getByRole("checkbox", { name: "Ask me later" })).toBeChecked();
+	await browserExpect(page.getByRole("checkbox", { name: /^I have checked it/ })).not.toBeChecked();
+	await browserExpect(page.getByRole("alert")).toHaveText("A loud notice");
+	const active = await page.evaluate(
+		() => document.querySelectorAll("a, img, svg, form, iframe, main script").length,
+	);
+	expect(active).toBe(0);
+	expect(await page.evaluate(() => "ran" in window)).toBe(false);
+	expect(asked).toEqual([]);
+});
+
+const fillForm = async (): Promise<void> => {
+	await page.getByLabel("Pairing code").fill("ABCD-EF23");
+	await page.getByRole("checkbox", { name: /^I have checked it/ }).check();
+	await page.getByLabel("PIN", { exact: true }).fill("123456");
+};
+const entered = async (): Promise<string[]> => [
+	await page.getByLabel("Pairing code").inputValue(),
+	await page.getByLabel("PIN", { exact: true }).inputValue(),
+];
+
+it("sends one press with what was typed, and keeps nothing secret", async () => {
+	await open(states.form);
+	const chief = button("Go on");
+	await browserExpect(chief).toBeDisabled();
+	await browserExpect(formStatus()).toHaveText("Tick every box to go on.");
+	await page.getByLabel("PIN", { exact: true }).press("Enter");
+	await fillForm();
+	await browserExpect(chief).toBeEnabled();
+	await browserExpect(formStatus()).toHaveText("");
+	await page.getByRole("checkbox", { name: "Ask me later" }).press("Enter");
+	expect(asked).toEqual([]);
+
+	await page.getByLabel("PIN", { exact: true }).press("Enter");
+	await browserExpect(formStatus()).toHaveText("Working…");
+	await browserExpect.poll(() => asked.length).toBe(1);
+	expect(asked.map(({ command, body }) => ({ command, body }))).toEqual([
+		{
+			command: "panel_press",
+			body: {
+				serial: states.form.review.serial,
+				action: "go",
+				typed: { code: "ABCD-EF23", pin: "123456" },
+				checks: { NEW_RECIPIENT: true, later: true },
+			},
+		},
+	]);
+	expect(await entered()).toEqual(["ABCD-EF23", ""]);
+	await browserExpect(chief).toBeDisabled();
+	await browserExpect(button("Forget")).toBeDisabled();
+	await browserExpect(page.getByLabel("PIN", { exact: true })).toBeDisabled();
+	await browserExpect(button("Close window")).toBeEnabled();
+
+	const problem = "The code is wrong. Nothing was done.";
+	state = again(states.form, { problem });
+	asked[0]?.answer();
+	await browserExpect(page.getByRole("alert").first()).toHaveText("A loud notice");
+	await browserExpect(page.getByRole("alert").last()).toHaveText(problem);
+	expect(await entered()).toEqual(["ABCD-EF23", ""]);
+	await browserExpect(page.getByLabel("Pairing code")).toBeFocused();
+	const above = await page
+		.getByRole("alert")
+		.last()
+		.evaluate((alert) => alert.nextElementSibling?.querySelector("input")?.type);
+	expect(above).toBe("text");
+	expect(asked).toHaveLength(1);
+});
+
+it("sends a plain or dangerous button without the boxes that the main one needs", async () => {
+	await open(states.form);
+	await button("Forget").click();
+	await browserExpect.poll(() => asked.length).toBe(1);
+	expect(asked[0]?.body).toMatchObject({ action: "forget", checks: { NEW_RECIPIENT: false } });
+});
+
+it("says when the app refused a press, and lets the person try again", async () => {
+	await open(states.form);
+	await fillForm();
+	await button("Go on").click();
+	await browserExpect.poll(() => asked.length).toBe(1);
+	asked[0]?.answer("PANEL_INPUT_REFUSED");
+	await browserExpect(page.getByRole("alert").last()).toHaveText(
+		"Nothing was done (PANEL_INPUT_REFUSED).",
+	);
+	expect(await entered()).toEqual(["ABCD-EF23", ""]);
+	await browserExpect(button("Go on")).toBeEnabled();
+});
+
+it("forgets the PIN when it goes out of sight, and an entry only with its form", async () => {
+	await open(states.form);
+	await fillForm();
+	await page.evaluate(() => {
+		Object.defineProperty(document, "hidden", { configurable: true, value: true });
+		document.dispatchEvent(new Event("visibilitychange"));
+		Object.defineProperty(document, "hidden", { configurable: true, value: false });
+	});
+	expect(await entered()).toEqual(["ABCD-EF23", ""]);
+	await page.getByLabel("PIN", { exact: true }).fill("654321");
+	await update(again(states.form));
+	await browserExpect.poll(entered).toEqual(["ABCD-EF23", ""]);
+	await update(states.chat);
+	await browserExpect(page.getByRole("heading", { level: 1 })).toHaveText("Review chat message");
+	await update(states.form);
+	await browserExpect(page.getByRole("heading", { level: 1 })).toHaveText("Sample form");
+	expect(await entered()).toEqual(["", ""]);
+});
+
+it("takes pasted text for an entry only, and only digits for a PIN", async () => {
+	await open(states.form);
+	const taken = (label: string, way: string) =>
+		page
+			.getByLabel(label, { exact: true })
+			.evaluate(
+				(input, type) => input.dispatchEvent(new Event(type, { bubbles: true, cancelable: true })),
+				way,
+			);
+	expect(await taken("Pairing code", "paste")).toBe(true);
+	expect(await taken("PIN", "paste")).toBe(false);
+	expect(await taken("PIN", "drop")).toBe(false);
+	await page.getByLabel("PIN", { exact: true }).pressSequentially("12a 3-4x");
+	expect(await entered()).toEqual(["", "1234"]);
+});
+
+it("switches the main button off when the clock says so", async () => {
+	await open(states.form);
+	await fillForm();
+	const { clock } = states.form;
+	await update({ ...states.form, clock: { ...clock, blocked: true } });
+	await browserExpect(button("Go on")).toBeDisabled();
+	await browserExpect(button("Forget")).toBeEnabled();
+	await page.getByLabel("PIN", { exact: true }).press("Enter");
+	await update({ ...states.form, clock: { ...clock, busy: true } });
+	await browserExpect(button("Forget")).toBeDisabled();
+	await browserExpect(formStatus()).toHaveText("Working…");
+	expect(asked).toEqual([]);
+});
+
+it("closes the form that is on show", async () => {
+	await open(states.form);
+	await fillForm();
+	await button("Close window").click();
+	await browserExpect.poll(() => asked.length).toBe(1);
+	expect(asked[0]).toMatchObject({
+		command: "panel_close",
+		body: { serial: states.form.review.serial },
+	});
+	expect(await entered()).toEqual(["ABCD-EF23", ""]);
+});
+
+it("doesn't wait for ever for an answer that never comes", async () => {
+	await page.clock.install();
+	await open(states.form);
+	await fillForm();
+	await button("Go on").click();
+	await browserExpect.poll(() => asked.length).toBe(1);
+	await browserExpect(button("Forget")).toBeDisabled();
+	await page.clock.fastForward(10_000);
+	await browserExpect(button("Forget")).toBeEnabled();
+	expect(asked).toHaveLength(1);
+});
+
+// The app's isolation frame is sandboxed, so it can't read the document around it, only its origin.
+it("lets the isolation frame know the approval document by its origin", async () => {
+	const hook = readFileSync(new URL("../isolation/hook.js", FILES), "utf8");
+	const report = `
+		const passes = (cmd, payload) => {
+			try {
+				window.__TAURI_ISOLATION_HOOK__({ cmd, payload });
+				return cmd;
+			} catch (error) {
+				return error.message;
+			}
+		};
+		parent.postMessage(
+			[passes("panel_close", { serial: 1 }), passes("shell_state", {}), window.origin],
+			"*",
+		);`;
+	const html = (body: string) => ({ contentType: "text/html", body: `<!doctype html>${body}` });
+	await page.route("https://isolation.localhost/**", (route) =>
+		route.fulfill(html(`<script>${hook}</script><script>${report}</script>`)),
+	);
+	const outer = `<script>
+		window.heard = new Promise((resolve) => {
+			window.onmessage = ({ data }) => resolve(data);
+		});
+	</script><iframe sandbox="allow-scripts" src="https://isolation.localhost/"></iframe>`;
+	for (const [origin, own, other] of [
+		["https://approval.localhost", "panel_close", "SHELL_IPC_FORBIDDEN"],
+		["https://tauri.localhost", "SHELL_IPC_FORBIDDEN", "shell_state"],
+	]) {
+		await page.route(`${origin}/**`, (route) => route.fulfill(html(outer)));
+		await page.goto(`${origin}/index.html`);
+		const heard = await page.evaluate(() => (window as unknown as { heard: unknown }).heard);
+		expect(heard).toEqual([own, other, "null"]);
+	}
 });

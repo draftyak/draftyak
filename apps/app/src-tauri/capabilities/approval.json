@@ -1,7 +1,7 @@
 {
   "identifier": "approval",
-  "description": "The separate trusted document has no native commands.",
+  "description": "The separate trusted document may press the buttons of its own form and close it.",
   "local": true,
   "windows": ["approval"],
-  "permissions": []
+  "permissions": ["panels"]
 }

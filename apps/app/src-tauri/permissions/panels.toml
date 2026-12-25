@@ -1,0 +1,7 @@
+[[permission]]
+identifier = "panels"
+description = "Press a button of the form in the approval window, or close it."
+commands.allow = [
+  "panel_close",
+  "panel_press",
+]
