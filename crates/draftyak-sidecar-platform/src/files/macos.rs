@@ -4,19 +4,17 @@ use std::path::PathBuf;
 use block2::RcBlock;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
-use objc2_app_kit::{NSApplication, NSModalResponse, NSModalResponseOK, NSOpenPanel};
+use objc2_app_kit::{NSApplication, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSSavePanel};
 use objc2_foundation::{NSArray, NSString};
 
-use super::{Answer, Choice, Question};
+use super::{Answer, Choice, NewFile, Question, extension};
 use crate::PlatformError;
 
 thread_local! {
-    /// The open panel, which only the main thread has.
-    static PANEL: RefCell<Option<Retained<NSOpenPanel>>> = const { RefCell::new(None) };
+    /// The open panel, which only the main thread has. One for opening is a kind of save panel too.
+    static PANEL: RefCell<Option<Retained<NSSavePanel>>> = const { RefCell::new(None) };
 }
 
-// The newer way to name a kind of file needs another framework for this one line.
-#[allow(deprecated)]
 pub(super) fn choose(
     _owner: isize,
     question: Question,
@@ -24,12 +22,51 @@ pub(super) fn choose(
 ) -> Result<(), PlatformError> {
     let main = MainThreadMarker::new().ok_or(PlatformError::Unavailable)?;
     let panel = NSOpenPanel::openPanel(main);
-    panel.setMessage(Some(&NSString::from_str(question.title)));
     panel.setCanChooseFiles(true);
     panel.setCanChooseDirectories(false);
     panel.setAllowsMultipleSelection(false);
-    let kinds = NSArray::from_retained_slice(&[NSString::from_str(question.extension)]);
-    panel.setAllowedFileTypes(Some(&kinds));
+    show(
+        main,
+        panel.into_super(),
+        question.title,
+        Some(question.extension),
+        answer,
+    );
+    Ok(())
+}
+
+pub(super) fn save(
+    _owner: isize,
+    question: NewFile,
+    name: String,
+    answer: Answer,
+) -> Result<(), PlatformError> {
+    let main = MainThreadMarker::new().ok_or(PlatformError::Unavailable)?;
+    let panel = NSSavePanel::savePanel(main);
+    panel.setNameFieldStringValue(&NSString::from_str(&name));
+    panel.setCanCreateDirectories(true);
+    panel.setExtensionHidden(false);
+    panel.setCanSelectHiddenExtension(false);
+    // The app would have to write the tags itself.
+    panel.setShowsTagField(false);
+    show(main, panel, question.title, extension(&name), answer);
+    Ok(())
+}
+
+// The newer way to name a kind of file needs another framework for this one line.
+#[allow(deprecated)]
+fn show(
+    main: MainThreadMarker,
+    panel: Retained<NSSavePanel>,
+    title: &str,
+    extension: Option<&str>,
+    answer: Answer,
+) {
+    panel.setMessage(Some(&NSString::from_str(title)));
+    if let Some(extension) = extension {
+        let kinds = NSArray::from_retained_slice(&[NSString::from_str(extension)]);
+        panel.setAllowedFileTypes(Some(&kinds));
+    }
     let answer = Cell::new(Some(answer));
     let done = RcBlock::new(move |response: NSModalResponse| {
         let panel = PANEL.take();
@@ -42,10 +79,9 @@ pub(super) fn choose(
         Some(window) => panel.beginSheetModalForWindow_completionHandler(&window, &done),
         None => panel.beginWithCompletionHandler(&done),
     }
-    Ok(())
 }
 
-fn chosen(response: NSModalResponse, panel: Option<Retained<NSOpenPanel>>) -> Choice {
+fn chosen(response: NSModalResponse, panel: Option<Retained<NSSavePanel>>) -> Choice {
     if response != NSModalResponseOK {
         return Ok(None);
     }

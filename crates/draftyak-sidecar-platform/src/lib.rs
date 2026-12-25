@@ -7,6 +7,7 @@ mod apartment;
 pub mod browser;
 #[cfg(not(target_os = "linux"))]
 pub mod clipboard;
+pub mod disk;
 pub mod files;
 #[cfg(target_os = "linux")]
 mod logind;
