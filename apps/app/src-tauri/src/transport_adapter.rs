@@ -32,6 +32,9 @@ pub enum HubError {
     NoAddress,
     /// Something answered at the hub's address without the trusted key.
     WrongHub,
+    /// As [`Self::WrongHub`], but the hub was last reached at another of its addresses. This one may
+    /// belong to another network by now, so the hub counts as out of reach.
+    Stranger,
     Unreachable,
     Trust(TrustError),
     Exchange(ExchangeError),
@@ -41,7 +44,7 @@ impl HubError {
     pub fn code(self) -> &'static str {
         match self {
             Self::NoAddress => "HUB_ADDRESS_UNKNOWN",
-            Self::WrongHub => "HUB_IDENTITY_MISMATCH",
+            Self::WrongHub | Self::Stranger => "HUB_IDENTITY_MISMATCH",
             Self::Unreachable => "HUB_UNREACHABLE",
             Self::Trust(error) => error.code(),
             Self::Exchange(error) => error.code(),
@@ -61,12 +64,24 @@ impl HubError {
             _ => false,
         }
     }
+    /// Whether the hub may have turned this device away because it no longer knows it. A missing
+    /// capability gets the same answer, so only [`HubClient::status`] can tell.
+    fn doubts_device(self) -> bool {
+        // A refused stream has no code.
+        self.is_forbidden() || matches!(self, Self::WrongHub | Self::Events(EventsError::Refused))
+    }
+    fn is_forbidden(self) -> bool {
+        matches!(self, Self::Exchange(ExchangeError::Refused(refusal))
+            if refusal.code() == "FORBIDDEN")
+    }
 }
 impl fmt::Display for HubError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoAddress => f.write_str("hub address not known"),
-            Self::WrongHub => f.write_str("another hub answered at the paired hub's address"),
+            Self::WrongHub | Self::Stranger => {
+                f.write_str("another hub answered at the paired hub's address")
+            }
             Self::Unreachable => f.write_str("hub not reachable"),
             Self::Trust(error) => error.fmt(f),
             Self::Exchange(error) => error.fmt(f),
@@ -127,7 +142,8 @@ impl HubClient {
     /// Sends one request and returns its contract-checked answer.
     pub async fn request(&self, request: &DeviceRequest) -> Result<HubAnswer, HubError> {
         let admission = self.trust.admit()?;
-        let mut answer = self.exchange(&admission, request).await?;
+        let answered = self.exchange(&admission, request).await;
+        let mut answer = answered.inspect_err(|error| self.heed(*error))?;
         let window = answer.take_connection().map(|connection| Window {
             connection,
             admission,
@@ -164,15 +180,22 @@ impl HubClient {
     /// Opens the event stream after `cursor`, or from now on without one.
     pub async fn events(&self, cursor: Option<&str>) -> Result<HubEvents, HubError> {
         let admission = self.trust.admit()?;
-        let events = admission
+        let opened = admission
             .run(async {
                 let connection = self.connect(admission.hub()).await?;
                 DeviceEvents::open(connection, cursor)
                     .await
                     .map_err(HubError::Events)
             })
-            .await??;
+            .await?;
+        let events = opened.inspect_err(|error| self.heed(*error))?;
         Ok(HubEvents(Some((events, admission))))
+    }
+
+    fn heed(&self, error: HubError) {
+        if error.doubts_device() {
+            self.trust.doubt();
+        }
     }
 
     async fn exchange(
@@ -192,6 +215,8 @@ impl HubClient {
     async fn connect(&self, hub: &PairedHub) -> Result<PinnedConnection, HubError> {
         let addresses = self.addresses(hub);
         let share = CONNECTING / u32::try_from(addresses.len().max(1)).unwrap_or(1);
+        let last = self.route().last.clone();
+        let last = last.filter(|last| addresses.contains(last));
         let mut failure = HubError::NoAddress;
         for address in addresses {
             match tokio::time::timeout(share, hub.connect(&address)).await {
@@ -199,7 +224,14 @@ impl HubClient {
                     self.route().last = Some(address);
                     return Ok(connection);
                 }
-                Ok(Err(DialError::WrongHub)) => failure = HubError::WrongHub,
+                Ok(Err(DialError::WrongHub)) if failure != HubError::WrongHub => {
+                    let elsewhere = last.as_ref().is_some_and(|last| *last != address);
+                    failure = if elsewhere {
+                        HubError::Stranger
+                    } else {
+                        HubError::WrongHub
+                    };
+                }
                 _ if failure == HubError::NoAddress => failure = HubError::Unreachable,
                 _ => {}
             }
@@ -233,11 +265,7 @@ fn device_report(answered: &Result<DeviceStatus, HubError>) -> Option<DeviceRepo
             | HubError::Trust(TrustError::OtherDevice | TrustError::EarlierEpoch),
         ) => Some(DeviceReport::Changed),
         // Every paired device may ask for its status, so this one isn't paired there any more.
-        Err(HubError::Exchange(ExchangeError::Refused(refusal)))
-            if refusal.code() == "FORBIDDEN" =>
-        {
-            Some(DeviceReport::Changed)
-        }
+        Err(error) if error.is_forbidden() => Some(DeviceReport::Changed),
         Err(_) => None,
     }
 }

@@ -48,6 +48,8 @@ const PREPARED_WITHIN: Duration = Duration::from_secs(120);
 const MAX_CODE_BYTES: usize = 64;
 /// Quit and the tray wait no longer than this for an answer.
 const ANSWERED_WITHIN: Duration = Duration::from_secs(5);
+/// A confirmed device asks its hub only every so many times.
+const CONFIRMED_ROUNDS: u32 = 10;
 
 pub type Preparation = Pin<Box<dyn Future<Output = Result<(), &'static str>> + Send>>;
 
@@ -63,7 +65,8 @@ pub struct Parts {
     /// Why there was no start material, if its source can say.
     pub refusal: Box<dyn Fn() -> Option<&'static str> + Send + Sync>,
     pub policy: Policy,
-    /// How long until a device that its hub doesn't call confirmed asks there again.
+    /// How long until a device asks its hub again whether it is confirmed. Once it is, it asks a
+    /// tenth as often, and at once when the hub refuses something.
     pub ask_again: Duration,
 }
 
@@ -130,7 +133,6 @@ struct Inner {
     /// Why the device's keys couldn't be opened.
     refused: Option<StoreError>,
     opening: bool,
-    asking: bool,
     /// Numbers the starts of all supervisors in one row.
     starts: u64,
     run: Option<Run>,
@@ -261,9 +263,12 @@ impl HubHost {
             HubStanding::Unavailable(_) => Device::Locked,
             HubStanding::Paired(_) => match client.trust().device() {
                 Some(DeviceReport::Unconfirmed) => Device::Unconfirmed,
+                Some(DeviceReport::Confirmed) => Device::Confirmed,
                 Some(DeviceReport::Changed) => Device::Changed,
-                // Nothing else is known while the hub can't be asked.
-                Some(DeviceReport::Confirmed) | None => Device::Confirmed,
+                // The own hub is paired before its owner sets the PIN, another one only once it has
+                // confirmed this computer.
+                None if self.0.mode() == Some(Mode::Hub) => Device::Unconfirmed,
+                None => Device::Confirmed,
             },
         }
     }
@@ -581,6 +586,7 @@ impl Shared {
             Ok(client) => {
                 if inner.client.is_none() {
                     self.follow(&client);
+                    self.ask_about_device(client.clone());
                     inner.client = Some(client);
                 }
                 let started = here && self.order(Order::Start).is_ok();
@@ -599,49 +605,38 @@ impl Shared {
         self.tell(None);
     }
 
-    /// Announces every change of the trust, and asks the hub about this device until it is
-    /// confirmed: at once after a new pairing, and now and then from then on.
+    /// Announces every change of the trust.
     fn follow(self: &Arc<Self>, client: &HubClient) {
-        let mut changes = client.trust().changes();
-        let (shared, every) = (Arc::downgrade(self), self.parts.ask_again);
+        let (shared, mut changes) = (Arc::downgrade(self), client.trust().changes());
         async_runtime::spawn(async move {
-            let mut changed = true;
-            while let Some(shared) = shared.upgrade() {
-                if changed {
-                    let inner = shared.inner();
-                    let phase = shared.state.borrow().hub.clone();
-                    shared.show(&inner, phase);
-                }
-                shared.ask_about_device(!changed);
-                drop(shared);
-                changed = match timeout(every, changes.changed()).await {
-                    Ok(Ok(())) => true,
-                    Ok(Err(_)) => return,
-                    Err(_) => false,
-                };
+            while changes.changed().await.is_ok()
+                && let Some(shared) = shared.upgrade()
+            {
+                let inner = shared.inner();
+                let phase = shared.state.borrow().hub.clone();
+                shared.show(&inner, phase);
             }
         });
     }
 
-    fn ask_about_device(self: &Arc<Self>, again: bool) {
-        let mut inner = self.inner();
-        let Some(client) = inner.client.clone() else {
-            return;
-        };
-        let open = match client.trust().device() {
-            Some(DeviceReport::Confirmed) => false,
-            Some(DeviceReport::Unconfirmed | DeviceReport::Changed) => again,
-            None => true,
-        };
-        let paired = matches!(client.trust().standing(), HubStanding::Paired(_));
-        if open && paired && !inner.asking {
-            inner.asking = true;
-            let shared = self.clone();
-            async_runtime::spawn(async move {
-                let _ = client.status().await;
-                shared.inner().asking = false;
-            });
-        }
+    /// Asks the hub what it knows about this device: at once after a pairing and whenever its last
+    /// word is in doubt, and now and then besides.
+    fn ask_about_device(self: &Arc<Self>, client: Arc<HubClient>) {
+        let (host, every) = (Arc::downgrade(self), self.parts.ask_again);
+        let mut doubts = client.trust().doubts();
+        async_runtime::spawn(async move {
+            let (mut doubted, mut rounds) = (true, 0);
+            while host.strong_count() > 0 {
+                let confirmed = client.trust().device() == Some(DeviceReport::Confirmed);
+                if doubted || !confirmed || rounds >= CONFIRMED_ROUNDS {
+                    rounds = 0;
+                    doubts.mark_unchanged();
+                    let _ = client.status().await;
+                }
+                doubted = timeout(every, doubts.changed()).await.is_ok();
+                rounds += 1;
+            }
+        });
     }
 
     fn on_status(self: &Arc<Self>, status: HubStatus) {
@@ -728,9 +723,9 @@ impl Shared {
                 Ok(outcome) => outcome,
                 Err(_) => Err(HUB_PREPARATION_TIMED_OUT),
             };
-            if prepared.outcome.is_ok() {
-                // So that the device is known when the hub counts as ready.
-                let _ = client.status().await;
+            // So that the device is known when the hub counts as ready, or else soon after.
+            if prepared.outcome.is_ok() && client.status().await.is_err() {
+                client.trust().doubt();
             }
         }));
     }

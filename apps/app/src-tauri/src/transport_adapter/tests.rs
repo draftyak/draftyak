@@ -147,10 +147,20 @@ async fn a_working_address_is_found_and_tried_first_from_then_on() {
     );
     client.status().await.unwrap();
     assert_eq!(hub.stop().accepted, 2);
+    let trust = client.trust();
     let error = client.status().await.unwrap_err();
+    assert_eq!(error, HubError::Stranger);
+    assert_eq!(error.code(), "HUB_IDENTITY_MISMATCH");
+    assert!(!error.may_have_applied());
+    assert_eq!(trust.device(), Some(DeviceReport::Confirmed));
+
+    // Nothing says where this one's hub was last.
+    let restarted = HubClient::new(trust.clone());
+    let error = restarted.status().await.unwrap_err();
     assert_eq!(error, HubError::WrongHub);
     assert_eq!(error.code(), "HUB_IDENTITY_MISMATCH");
     assert!(!error.may_have_applied());
+    assert_eq!(trust.device(), Some(DeviceReport::Changed));
     assert_eq!(stranger.stop().requests, 0);
     let error = client.status().await.unwrap_err();
     assert_eq!(error, HubError::Unreachable);
@@ -208,6 +218,7 @@ async fn a_lost_answer_says_the_request_may_have_applied_and_is_not_sent_again()
     ]);
     let (hub, _) = paired(&records, PROFILE, &key, script).await;
     let client = HubClient::new(opened(&records, PROFILE).await);
+    let mut doubts = client.trust().doubts();
     for (expected, code, applied) in [
         (ExchangeError::Unanswered, "HUB_UNANSWERED", true),
         (ExchangeError::InvalidAnswer, "HUB_ANSWER_INVALID", true),
@@ -215,6 +226,7 @@ async fn a_lost_answer_says_the_request_may_have_applied_and_is_not_sent_again()
         let error = client.request(&pause()).await.unwrap_err();
         assert_eq!(error, HubError::Exchange(expected));
         assert_eq!((error.code(), error.may_have_applied()), (code, applied));
+        assert!(!doubts.has_changed().unwrap());
     }
     for (code, applied) in [
         ("UNAVAILABLE", true),
@@ -223,6 +235,8 @@ async fn a_lost_answer_says_the_request_may_have_applied_and_is_not_sent_again()
     ] {
         let error = client.request(&pause()).await.unwrap_err();
         assert_eq!((error.code(), error.may_have_applied()), (code, applied));
+        assert_eq!(doubts.has_changed().unwrap(), code == "FORBIDDEN");
+        doubts.mark_unchanged();
     }
     assert!(HubError::Exchange(ExchangeError::TimedOut).may_have_applied());
     let seen = hub.stop();

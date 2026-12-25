@@ -151,6 +151,8 @@ pub(crate) struct Shared {
     ended: watch::Sender<u64>,
     /// Belongs to the trusted hub and ends with the trust in it.
     report: Mutex<Option<DeviceReport>>,
+    /// Counts the reasons to ask the hub for that again.
+    doubts: watch::Sender<u64>,
     /// Counts the changes of `trusted` and `report`. Unlike `ended`, anyone may wait on it.
     changed: watch::Sender<u64>,
     /// Store changes run one at a time and to their end.
@@ -173,6 +175,7 @@ impl Shared {
         *trusted = next;
         if !same_key {
             *self.report() = None;
+            self.doubts.send_modify(|doubts| *doubts += 1);
             self.ended.send_modify(|ends| *ends += 1);
         }
         self.changed.send_modify(|changes| *changes += 1);
@@ -238,6 +241,7 @@ impl HubTrust {
             trusted: Mutex::new(Trusted::Unknown(StoreError::Unavailable)),
             ended: watch::Sender::new(0),
             report: Mutex::new(None),
+            doubts: watch::Sender::new(0),
             changed: watch::Sender::new(0),
             turns: Arc::default(),
         }));
@@ -269,6 +273,17 @@ impl HubTrust {
     /// Wakes its owner after each change of [`Self::standing`] and [`Self::device`].
     pub fn changes(&self) -> watch::Receiver<u64> {
         self.0.changed.subscribe()
+    }
+
+    /// Wakes its owner when the hub has to be asked about this device again: after each
+    /// [`Self::doubt`] and whenever another hub, or none, is trusted.
+    pub fn doubts(&self) -> watch::Receiver<u64> {
+        self.0.doubts.subscribe()
+    }
+
+    /// Says that what the hub last said about this device may no longer hold.
+    pub(crate) fn doubt(&self) {
+        self.0.doubts.send_modify(|doubts| *doubts += 1);
     }
 
     /// Keeps what a hub said to the use that was admitted `at` this count, unless the trust in that

@@ -543,11 +543,41 @@ fn unconfirmed() -> Value {
     answer
 }
 
+fn forbidden() -> Value {
+    json!({ "status": 403, "text": r#"{"code":"FORBIDDEN"}"# })
+}
+
+/// The hub confirmed this device, and `host` is told so.
+fn confirmed(host: &HubHost) -> Arc<HubClient> {
+    host.start(Mode::Connect).unwrap();
+    until("the first answer", || {
+        host.client()
+            .is_some_and(|client| client.trust().device() == Some(DeviceReport::Confirmed))
+    });
+    host.client().unwrap()
+}
+
 #[test]
-fn a_device_asks_its_hub_until_it_is_confirmed() {
+fn the_own_hub_counts_as_waiting_for_its_owner_until_it_has_answered() {
+    let scene = Scene::new(&[]);
+    let hub = scene.own_hub(json!([{ "drop": true }, { "silent": true }]));
+    let host = scene.host(accept());
+    host.start(Mode::Hub).unwrap();
+    ready(&host);
+    for question in ["during the preparation", "soon after"] {
+        assert_eq!(host.device(), Device::Unconfirmed, "{question}");
+        let request = hub.event("request");
+        assert_eq!(request["path"], "/device/v1/status", "{question}");
+    }
+    assert_eq!(host.device(), Device::Unconfirmed);
+}
+
+#[test]
+fn a_device_goes_on_asking_its_hub_and_learns_of_its_removal() {
     let scene = Scene::new(&[]);
     let lost = json!({ "drop": true });
-    let script = json!([lost, unconfirmed(), unconfirmed(), status(DEVICE, 3)]);
+    let confirmed = status(DEVICE, 3);
+    let script = json!([lost, unconfirmed(), unconfirmed(), confirmed, forbidden()]);
     let key = HubKey::new();
     let pairs = paired(&scene.records, PROFILE, &key, script);
     let (hub, _) = async_runtime::block_on(pairs);
@@ -558,19 +588,61 @@ fn a_device_asks_its_hub_until_it_is_confirmed() {
     for _ in 0..4 {
         hub.event("request");
     }
-    let client = host.client().unwrap();
-    until("the last answer", || {
-        client.trust().device() == Some(DeviceReport::Confirmed)
-    });
-    thread::sleep(Duration::from_millis(300));
-    assert_eq!(hub.stop().unexpected, 0, "it asks no more");
+    shown(&host, Device::Changed);
+}
+
+#[test]
+fn a_refusal_makes_the_app_ask_at_once_whether_its_hub_still_knows_it() {
+    let scene = Scene::new(&[]);
+    let known = status(DEVICE, 3);
+    let script = json!([known, forbidden(), known, forbidden(), forbidden()]);
+    let key = HubKey::new();
+    let pairs = paired(&scene.records, PROFILE, &key, script);
+    let (hub, _) = async_runtime::block_on(pairs);
+    let host = scene.host(accept());
+    let client = confirmed(&host);
+    let request = DeviceRequest::new("scheduling-outbox", None, None).unwrap();
+    let refused = async_runtime::block_on(client.request(&request)).map(drop);
+    assert_eq!(refused.unwrap_err().code(), "FORBIDDEN");
+    for path in ["status", "scheduling/outbox", "status"] {
+        assert_eq!(hub.event("request")["path"], format!("/device/v1/{path}"));
+    }
+    assert_eq!(host.device(), Device::Confirmed, "it may do less, no more");
+
+    let refused = async_runtime::block_on(client.events(None)).map(drop);
+    assert_eq!(refused.unwrap_err().code(), "HUB_EVENTS_REFUSED");
+    shown(&host, Device::Changed);
+    let seen = hub.stop();
+    assert_eq!((seen.requests, seen.unexpected), (5, 0));
+}
+
+#[test]
+fn a_hub_that_was_set_up_again_is_noticed_with_the_next_request() {
+    let scene = Scene::new(&[]);
+    let (key, successor) = (HubKey::new(), HubKey::new());
+    let pairs = paired(&scene.records, PROFILE, &key, json!([status(DEVICE, 3)]));
+    let (hub, certificate) = async_runtime::block_on(pairs);
+    let port = hub.address.parse::<SocketAddr>().unwrap().port();
+    let host = scene.host(accept());
+    let client = confirmed(&host);
+    hub.stop();
+    let successor = successor.serve_on(port, certificate, json!([]));
+    let request = DeviceRequest::new("scheduling-outbox", None, None).unwrap();
+    let refused = async_runtime::block_on(client.request(&request)).map(drop);
+    assert_eq!(refused.unwrap_err().code(), "HUB_IDENTITY_MISMATCH");
+    shown(&host, Device::Changed);
+    assert_eq!(successor.stop().requests, 0);
 }
 
 #[test]
 fn a_hub_on_another_computer_says_how_it_knows_this_device() {
     let scene = Scene::new(&["serve"]);
-    let unknown = json!({ "status": 403, "text": r#"{"code":"FORBIDDEN"}"# });
-    let script = json!([unconfirmed(), status(DEVICE, 3), unknown, status(DEVICE, 3)]);
+    let script = json!([
+        unconfirmed(),
+        status(DEVICE, 3),
+        forbidden(),
+        status(DEVICE, 3)
+    ]);
     let key = HubKey::new();
     let pairs = paired(&scene.records, PROFILE, &key, script);
     let (hub, _) = async_runtime::block_on(pairs);
