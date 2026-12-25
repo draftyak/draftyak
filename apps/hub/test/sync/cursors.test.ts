@@ -369,8 +369,8 @@ describe("native sync cursor journal", () => {
 		expect(() => f.database.write((scope) => cursors.active(scope, f.ref()))).toThrow(
 			NativeSyncCursorError,
 		);
-		expect(f.database.write((scope) => cursors.retireUnanchored(scope, f.ref()))).toBe(true);
-		expect(f.database.write((scope) => cursors.retireUnanchored(scope, f.ref()))).toBe(false);
+		expect(f.database.write((scope) => cursors.retireStranded(scope, f.ref()))).toBe(true);
+		expect(f.database.write((scope) => cursors.retireStranded(scope, f.ref()))).toBe(false);
 		expect(f.database.write((scope) => f.jobs.get(scope, old.scan.jobId))?.state).toBe("CANCELLED");
 		expect(() => f.database.write((scope) => f.jobs.renew(scope, old.lease))).toThrow();
 		const current = start(f, cursors);
@@ -414,9 +414,71 @@ describe("native sync cursor journal", () => {
 			expect(() =>
 				f.database.write((scope) => cursors.check(scope, f.ref(), scan.scanId, scan.version)),
 			).toThrow(NativeSyncCursorError);
-			expect(f.database.write((scope) => cursors.retireUnanchored(scope, f.ref()))).toBe(false);
+			expect(f.database.write((scope) => cursors.retireStranded(scope, f.ref()))).toBe(false);
 		},
 	);
+	it.each([
+		["initial", "a call of its own"],
+		["initial", "the next scan"],
+		["delta", "a call of its own"],
+		["delta", "the next scan"],
+	])("ends a scan (%s) that began after the clock's time, by %s", async (mode, by) => {
+		const { f, cursors } = await setup();
+		f.clock.wall = NOW;
+		if (mode === "delta") {
+			const seed = start(f, cursors);
+			commit(f, cursors, seed.scan, seed.lease, "DYTEST-seed");
+		}
+		const first = start(f, cursors);
+		expect(first.scan.requestMode).toBe(mode);
+		const paged = commit(f, cursors, first.scan, first.lease, "DYTEST-p1", true, true);
+		const lease = claim(f, paged);
+		const retire = () => f.database.write((scope) => cursors.retireStranded(scope, f.ref()));
+		const checkpoint = () => f.database.write((scope) => f.model.checkpoint(scope, f.ref()));
+		const messages = () => f.database.write((scope) => f.model.messages(scope, f.ref()));
+		const [before, stored] = [checkpoint(), messages()];
+		expect(stored).toHaveLength(1);
+		// One that began at this very moment is good.
+		expect(retire()).toBe(false);
+		f.clock.wall = NOW - 1;
+		expect(() => f.database.write((scope) => cursors.active(scope, f.ref()))).toThrow(
+			NativeSyncCursorError,
+		);
+		if (by === "a call of its own") expect([retire(), retire()]).toEqual([true, false]);
+		const next = start(f, cursors);
+		expect(f.database.write((scope) => cursors.get(scope, f.ref(), paged.scanId))).toEqual({
+			...paged,
+			status: "cancelled",
+			version: paged.version + 1,
+		});
+		expect(f.database.write((scope) => f.jobs.get(scope, paged.jobId))?.state).toBe("CANCELLED");
+		expect(() => f.database.write((scope) => f.jobs.renew(scope, lease))).toThrow();
+		expect([checkpoint(), messages()]).toEqual([before, stored]);
+		// A listing starts over, a delta goes on behind its last stored page.
+		expect(next.scan).toMatchObject({
+			requestMode: mode,
+			since: NOW - 1 - f.account.historyLimitDays * DAY_MS,
+			...before,
+		});
+		const { scanId, version } = next.scan;
+		expect(f.database.write((scope) => cursors.continuation(scope, f.ref(), scanId, version))).toBe(
+			mode === "initial" ? null : "DYTEST-p1",
+		);
+		expect(commit(f, cursors, next.scan, next.lease, "DYTEST-end").status).toBe("waiting");
+	});
+	it("leaves a scan alone while its account lies ahead of the clock as well", async () => {
+		const { f, cursors } = await setup();
+		f.clock.wall = NOW;
+		const { scan } = start(f, cursors);
+		const retire = () => f.database.write((scope) => cursors.retireStranded(scope, f.ref()));
+		f.clock.wall = f.account.createdAt - 1;
+		expect(retire).toThrow(NativeSyncCursorError);
+		expect(() => start(f, cursors)).toThrow(NativeSyncCursorError);
+		expect(f.database.write((scope) => cursors.get(scope, f.ref(), scan.scanId))).toEqual(scan);
+		expect(f.database.write((scope) => f.jobs.get(scope, scan.jobId))?.state).toBe("RUNNING");
+		f.clock.wall = f.account.createdAt;
+		expect(retire()).toBe(true);
+	});
 	it("preserves a native anchor across reopen without retaining the completed anchor job", async () => {
 		const { f, cursors } = await setup();
 		f.clock.wall = NOW;
