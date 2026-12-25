@@ -1155,6 +1155,24 @@ describe("an existing provider", () => {
 		);
 	});
 
+	it("neither warns nor asks for the key when only the answer format changes", async () => {
+		const made = intents();
+		render(<AiRoutingScreen {...only({ intents: made })} />);
+		await press(change);
+		pick("Server", "other");
+		type("Address", "https://192.168.0.2");
+		pick("Answer format", "json_object");
+		expect(screen.getByRole("dialog").textContent).not.toContain("A new address deletes");
+		await press("Save");
+		expect(made.changeProvider).toHaveBeenCalledExactlyOnceWith(NETWORK.id, {
+			configurationRevision: 7,
+			server: { endpoint: NETWORK.endpoint, format: "json_object", allowPlaintextLan: false },
+		});
+		const { textContent } = section("AI providers");
+		expect(textContent).toContain("Saved.");
+		expect(textContent).not.toContain("The hub needs your API key");
+	});
+
 	it("leaves another panel open when a late answer comes", async () => {
 		const made = intents();
 		let answer = (_answer: ProviderAnswer): void => {};
