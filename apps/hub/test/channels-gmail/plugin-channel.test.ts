@@ -5,16 +5,23 @@ import path from "node:path";
 import type { AccountMode } from "@draftyak/protocol/entities/common";
 import type { HostFetchParams } from "@draftyak/protocol/host-channel";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AuditChain } from "../../src/audit/chain.ts";
 import {
 	createGmailPluginChannel,
-	type GmailPluginEntry,
 	PLUGIN_OFF_RETRY_MS,
 } from "../../src/channels/gmail/plugin-channel.ts";
 import type { GmailChannelReply } from "../../src/channels/gmail/sync-binding.ts";
 import { GMAIL_MAX_CALL_UNITS } from "../../src/channels/gmail/sync-budget.ts";
+import {
+	type CredentialRefresh,
+	CredentialRefreshError,
+	type CredentialValue,
+	CredentialVault,
+} from "../../src/credentials/vault.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
 import { HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
+import type { ChannelProcess } from "../../src/plugins/activation/channel-processes.ts";
 import { PluginActivationError } from "../../src/plugins/activation/index.ts";
 import type { JsonMemberWriter } from "../../src/plugins/broker/blob/projection.ts";
 import {
@@ -44,6 +51,9 @@ afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
+/** What the hub's list of processes asks the channel. */
+type Entry = ChannelProcess & Required<Pick<ChannelProcess, "admit" | "serves" | "openRaw">>;
+
 interface ToolCall {
 	readonly tool: string;
 	readonly args: unknown;
@@ -51,6 +61,9 @@ interface ToolCall {
 	readonly invocation: unknown;
 	readonly answer: (result: unknown) => void;
 	readonly lose: () => void;
+	/** Ends the call as the supervisor does at its limit: first its open requests, then the call. */
+	readonly expire: () => void;
+	readonly ended: AbortSignal;
 }
 
 /** Stands in for the supervisor's handle of one process. */
@@ -85,8 +98,14 @@ class StandInProcess {
 			source.addEventListener("abort", end, { once: true });
 		}
 		const lose = (): void => reject(new PluginSupervisorError("PLUGIN_EXITED"));
+		const end = new AbortController();
+		const expire = (): void => {
+			end.abort();
+			reject(new PluginSupervisorError("CALL_TIMEOUT"));
+		};
 		const { invocation } = options;
-		this.calls.push({ tool, args, signal, invocation, answer: resolve, lose });
+		const ended = end.signal;
+		this.calls.push({ tool, args, signal, invocation, answer: resolve, lose, expire, ended });
 		return promise;
 	}
 	/** What the supervisor does when the plugin is switched off, or the owner's epoch ends. */
@@ -147,36 +166,54 @@ class StandInPlugin {
 async function openStore() {
 	const dir = mkdtempSync(path.join(os.tmpdir(), "draftyak-gmail-channel-"));
 	const masterKey = new MasterKey(randomBytes(32));
-	const { audit, accounts, credentials, gmailcredentials } = HUB_NAMESPACES;
-	const migrations = { audit, accounts, credentials, gmailcredentials };
+	const { accounts, credentials, gmailcredentials } = HUB_NAMESPACES;
+	const migrations = { audit: HUB_NAMESPACES.audit, accounts, credentials, gmailcredentials };
 	const filename = path.join(dir, "hub.db");
 	const store = new HubStore({ filename, nativeBinding, masterKey, create: true, migrations });
+	const audit = new AuditChain(masterKey.derive("audit"));
 	cleanups.push(() => {
 		store.close();
+		audit.destroy();
 		masterKey.destroy();
 		rmSync(dir, { recursive: true, force: true });
 	});
 	for (const name of Object.keys(migrations)) await store.migrate(name);
-	return store;
+	const vault = new CredentialVault(store, audit, masterKey);
+	cleanups.push(() => vault.drain());
+	return { store, vault };
+}
+
+const HOUR_MS = 3_600_000;
+const googleTokens = (accessToken: string, expiresAt = Date.now() + HOUR_MS): CredentialValue => ({
+	kind: "gmail-oauth",
+	accessToken,
+	refreshToken: "DYTEST-refresh",
+	expiresAt,
+});
+interface Connected {
+	readonly ref: MetadataAccountRef;
+	readonly credential: string;
 }
 
 async function setup() {
-	const store = await openStore();
+	const { store, vault } = await openStore();
 	const plugin = new StandInPlugin();
-	const entries: GmailPluginEntry[] = [];
-	const detached: GmailPluginEntry[] = [];
+	const entries: Entry[] = [];
+	const detached: Entry[] = [];
 	const onChanged = vi.fn(async (_accountId: string) => {});
 	const refresh = async () => {
 		throw new Error("DYTEST no refresh");
 	};
+	const attach = (given: ChannelProcess) => {
+		if (plugin.unwanted) throw new PluginActivationError("stale");
+		const entry = given as Entry;
+		entries.push(entry);
+		return () => void detached.push(entry);
+	};
 	const channel = createGmailPluginChannel({
-		activations: plugin,
+		plugins: { start: plugin.start, attach },
 		store,
-		attach: (entry) => {
-			if (plugin.unwanted) throw new Error("DYTEST not taken");
-			entries.push(entry);
-			return () => void detached.push(entry);
-		},
+		vault,
 		refresh,
 		onChanged,
 	});
@@ -186,15 +223,13 @@ async function setup() {
 	});
 	const run = (sql: string, ...bindings: (string | number | Uint8Array | null)[]): void =>
 		void store.write((tx) => tx.run(sql, bindings));
-	function connect(mode: AccountMode = "full"): { ref: MetadataAccountRef; credential: string } {
+	const ownerOf = (accountId: string) =>
+		({ ownerKind: "account", ownerId: accountId, kind: "gmail-oauth" }) as const;
+	function connect(mode: AccountMode = "full", expiresAt?: number): Connected {
 		const accountId = newId();
-		const credential = newId();
 		run("INSERT INTO accounts VALUES(?,?,?,1,'{}')", accountId, newId(), PLUGIN_INSTANCE);
-		run(
-			"INSERT INTO credentials(id,owner_kind,owner_id,kind,generation,status,value) VALUES(?,'account',?,'gmail-oauth',1,'active',?)",
-			credential,
-			accountId,
-			randomBytes(40),
+		const credential = store.write((tx) =>
+			vault.createInTransaction(tx, ownerOf(accountId), googleTokens("DYTEST-first", expiresAt)),
 		);
 		run("INSERT INTO gmail_credentials VALUES(?,?,?,NULL,NULL)", accountId, newId(), credential);
 		const ref = {
@@ -206,6 +241,39 @@ async function setup() {
 		};
 		return { ref, credential };
 	}
+	/** Lends the account's token as the broker does for one request, and gives the one it got. */
+	const lend = ({ ref, credential }: Connected, renew: CredentialRefresh = refresh) =>
+		vault.withCredential(
+			credential,
+			ownerOf(ref.accountId),
+			{ requestClass: "read", refresh: renew },
+			(value) => ("accessToken" in value ? value.accessToken : undefined),
+		);
+	const revoke = ({ ref, credential }: Connected): void =>
+		store.write((tx) =>
+			vault.invalidateInTransaction(tx, credential, ownerOf(ref.accountId), "revoke"),
+		);
+	const replace = ({ ref, credential }: Connected, accessToken: string): void =>
+		store.write((tx) =>
+			vault.replaceInTransaction(tx, credential, ownerOf(ref.accountId), googleTokens(accessToken)),
+		);
+	/** Gives the account other tokens in a row of their own. */
+	function reissue({ ref }: Connected): MetadataAccountRef {
+		const credential = store.write((tx) =>
+			vault.createInTransaction(tx, ownerOf(ref.accountId), googleTokens("DYTEST-other")),
+		);
+		run(
+			"UPDATE gmail_credentials SET credential_ref=? WHERE account_id=?",
+			credential,
+			ref.accountId,
+		);
+		return ref;
+	}
+	function reinstall({ ref }: Connected): MetadataAccountRef {
+		const pluginInstanceId = newId();
+		run("UPDATE accounts SET plugin_instance_id=? WHERE id=?", pluginInstanceId, ref.accountId);
+		return { ...ref, pluginInstanceId };
+	}
 	/** The account's record as it is after a change. */
 	function change(ref: MetadataAccountRef, mode: AccountMode = ref.mode): MetadataAccountRef {
 		run("UPDATE accounts SET generation=generation+1 WHERE id=?", ref.accountId);
@@ -213,7 +281,12 @@ async function setup() {
 	}
 	const sync = (account: MetadataAccountRef, signal = new AbortController().signal) =>
 		channel.sync({ account, jobId: newId(), signal, request: REQUEST });
-	const openRaw = vi.fn((): JsonMemberWriter => ({}) as JsonMemberWriter);
+	const writer = {
+		write: vi.fn<JsonMemberWriter["write"]>(async () => {}),
+		commit: vi.fn<JsonMemberWriter["commit"]>(async () => ({ ref: newId() })),
+		abort: vi.fn<JsonMemberWriter["abort"]>(async () => {}),
+	};
+	const openRaw = vi.fn((): JsonMemberWriter => writer);
 	const body = (account: MetadataAccountRef, signal = new AbortController().signal) =>
 		channel.body({ account, jobId: newId(), signal, message: MESSAGE, openRaw });
 	/** Starts a sync and gives what the process and its entry then see. */
@@ -222,43 +295,78 @@ async function setup() {
 		await settle();
 		const process = plugin.last();
 		const tool = process.calls.at(-1) as ToolCall;
-		const entry = entries.at(-1) as GmailPluginEntry;
+		const entry = entries.at(-1) as Entry;
 		return { reply, process, tool, entry, context: contextOf(process, tool) };
+	}
+	/** One whole call that asks Google once and ends with this answer. */
+	async function answered(
+		{ ref }: Connected,
+		answer: unknown,
+		meanwhile: () => void | Promise<void> = () => {},
+	): Promise<GmailChannelReply> {
+		const { entry, context, tool, reply } = await started(ref);
+		entry.admit(get(`${API}/profile`), context);
+		await meanwhile();
+		tool.answer(answer);
+		return reply;
 	}
 	return {
 		channel,
 		plugin,
+		store,
+		vault,
 		entries,
 		detached,
 		onChanged,
 		refresh,
 		run,
 		connect,
+		lend,
+		revoke,
+		replace,
+		reissue,
+		reinstall,
 		change,
 		sync,
 		body,
 		openRaw,
+		writer,
 		started,
+		answered,
 	};
 }
 
-const contextOf = (process: StandInProcess, { invocation }: ToolCall): PluginHostRequestContext =>
+type Hub = Awaited<ReturnType<typeof setup>>;
+
+/** What the supervisor says of a request, which ends with its call at the latest. */
+const contextOf = (
+	process: StandInProcess,
+	{ invocation, ended }: ToolCall,
+	answered?: AbortSignal,
+): PluginHostRequestContext =>
 	({
 		invocation,
 		instanceId: process.instanceId,
 		generation: process.generation,
 		kind: "channel",
+		signal: AbortSignal.any([ended, ...(answered ? [answered] : [])]),
 	}) as PluginHostRequestContext;
 const get = (url: string, extra: Partial<HostFetchParams> = {}): HostFetchParams =>
 	({ method: "GET", url, headers: [], ...extra }) as HostFetchParams;
 const page = { structuredContent: PAGE, content: [] };
+const refused = (code: string) => ({ isError: true, structuredContent: { code }, content: [] });
 const transient = (units = 0, retryAfterMs?: number): GmailChannelReply => ({
 	kind: "error",
 	error: { code: "TRANSIENT", ...(retryAfterMs === undefined ? {} : { retryAfterMs }) },
 	units,
 });
+const signedOut = (units = 0): GmailChannelReply => ({
+	kind: "error",
+	error: { code: "AUTH_REVOKED" },
+	units,
+});
 /** What the plugin would be told about a request. */
-function admission(entry: GmailPluginEntry, params: HostFetchParams, at: PluginHostRequestContext) {
+function admission(entry: Entry, params: HostFetchParams, at: PluginHostRequestContext) {
 	try {
 		entry.admit(params, at);
 		return "admitted";
@@ -285,7 +393,9 @@ describe("one process for each account", () => {
 		expect(entries).toEqual([
 			{
 				process: first.process,
-				account: ref,
+				accountId: ref.accountId,
+				generation: 1,
+				accountMode: "full",
 				profile: "gmail-v1",
 				credential,
 				refresh,
@@ -296,7 +406,6 @@ describe("one process for each account", () => {
 			},
 		]);
 		expect(Object.isFrozen(entries[0])).toBe(true);
-		expect(Object.isFrozen(entries[0]?.account)).toBe(true);
 	});
 
 	it("gives two accounts of one plugin instance a process each, by the account's id", async () => {
@@ -310,9 +419,11 @@ describe("one process for each account", () => {
 			[full.accountId, "full"],
 			[reader.accountId, "read_only"],
 		]);
-		expect(entries.map(({ account, profile }) => [account, profile])).toEqual([
-			[full, "gmail-v1"],
-			[reader, "gmail-readonly-v1"],
+		expect(
+			entries.map(({ accountId, accountMode, profile }) => [accountId, accountMode, profile]),
+		).toEqual([
+			[full.accountId, "full", "gmail-v1"],
+			[reader.accountId, "read_only", "gmail-readonly-v1"],
 		]);
 		for (const { calls } of plugin.made) calls[0]?.answer(page);
 		expect(await Promise.all(replies)).toHaveLength(2);
@@ -336,9 +447,28 @@ describe("one process for each account", () => {
 		old.process.gone.resolve();
 		await settle();
 		expect(plugin.made).toHaveLength(2);
-		expect(entries[1]?.account).toEqual(now);
+		expect(entries[1]).toMatchObject({ generation: 2, accountMode: now.mode });
 		plugin.last().calls[0]?.answer(page);
 		expect(await reply).toMatchObject({ kind: "result" });
+	});
+
+	it.each([
+		["credential", (account: Connected, hub: Hub) => hub.reissue(account)],
+		["plugin instance", (account: Connected, hub: Hub) => hub.reinstall(account)],
+		["owner's epoch", ({ ref }: Connected) => ({ ...ref, ownerEpoch: ref.ownerEpoch + 1 })],
+		["mode", ({ ref }: Connected) => ({ ...ref, mode: "read_only" as const })],
+	])("never keeps a process after a change of the %s alone", async (_what, alter) => {
+		const hub = await setup();
+		const { plugin, connect, started } = hub;
+		const account = connect();
+		const old = await started(account.ref);
+		old.tool.answer(page);
+		await old.reply;
+		const now = await started(alter(account, hub));
+		expect(old.process.retired).toBe(1);
+		expect(plugin.made).toHaveLength(2);
+		now.tool.answer(page);
+		expect(await now.reply).toMatchObject({ kind: "result" });
 	});
 
 	it("replaces the process after another version of the plugin was approved", async () => {
@@ -411,7 +541,7 @@ describe("a call that no process can take", () => {
 		const now = change(ref, "read_only");
 		const reply = sync(now);
 		await settle();
-		expect(entries.map(({ account }) => account)).toEqual([now]);
+		expect(entries).toMatchObject([{ accountId: now.accountId, accountMode: "read_only" }]);
 		plugin.last().calls[0]?.answer(page);
 		expect(await reply).toMatchObject({ kind: "result" });
 	});
@@ -444,27 +574,160 @@ describe("a call that no process can take", () => {
 	});
 
 	it("needs a sign-in that still works", async () => {
-		const { plugin, connect, run, sync } = await setup();
-		const signedOut = { kind: "error", error: { code: "AUTH_REVOKED" }, units: 0 };
+		const { plugin, connect, revoke, run, sync } = await setup();
 		const invalid = connect().ref;
 		run(
 			"UPDATE gmail_credentials SET invalid_at=1,delete_at=2 WHERE account_id=?",
 			invalid.accountId,
 		);
-		expect(await sync(invalid)).toEqual(signedOut);
+		expect(await sync(invalid)).toEqual(signedOut());
 		const revoked = connect();
-		run("UPDATE credentials SET status='revoked',value=NULL WHERE id=?", revoked.credential);
-		expect(await sync(revoked.ref)).toEqual(signedOut);
+		revoke(revoked);
+		expect(await sync(revoked.ref)).toEqual(signedOut());
 		const deleted = connect();
 		run("DELETE FROM credentials WHERE id=?", deleted.credential);
-		expect(await sync(deleted.ref)).toEqual(signedOut);
+		expect(await sync(deleted.ref)).toEqual(signedOut());
 		expect(plugin.made).toEqual([]);
-		const refreshing = connect();
-		run("UPDATE credentials SET status='refreshing' WHERE id=?", refreshing.credential);
-		const reply = sync(refreshing.ref);
+	});
+
+	it("goes out during a renewal, and waits for a later one when it was cut off", async () => {
+		const { connect, lend, started } = await setup();
+		const account = connect("full", 0);
+		const renewal = Promise.withResolvers<CredentialValue>();
+		const lent = lend(account, () => renewal.promise);
 		await settle();
-		plugin.last().calls[0]?.answer(page);
-		expect(await reply).toMatchObject({ kind: "result" });
+		const during = await started(account.ref);
+		during.tool.answer(page);
+		expect(await during.reply).toMatchObject({ kind: "result" });
+		renewal.reject(new Error("DYTEST cut off"));
+		await expect(lent).rejects.toThrow("Credential unavailable");
+		for (const code of ["PERMISSION_DENIED", "AUTH_EXPIRED", "AUTH_REVOKED"]) {
+			const { entry, context, tool, reply } = await started(account.ref);
+			entry.admit(get(`${API}/profile`), context);
+			tool.answer(refused(code));
+			expect(await reply).toEqual(transient(1));
+		}
+	});
+});
+
+describe("the sign-in of a call that failed", () => {
+	it.each([
+		["that the hub refused", "PERMISSION_DENIED"],
+		["that the plugin gave up", "TRANSIENT"],
+		["that Google refused", "AUTH_EXPIRED"],
+	])("has ended when it was lost during a call %s", async (_what, code) => {
+		const { connect, revoke, run, started } = await setup();
+		const invalidate = ({ ref }: Connected): void =>
+			run(
+				"UPDATE gmail_credentials SET invalid_at=1,delete_at=2 WHERE account_id=?",
+				ref.accountId,
+			);
+		for (const lose of [revoke, invalidate]) {
+			const account = connect();
+			const { entry, context, tool, reply } = await started(account.ref);
+			entry.admit(get(`${API}/profile`), context);
+			lose(account);
+			tool.answer(refused(code));
+			expect(await reply).toEqual(signedOut(1));
+		}
+	});
+
+	it("says nothing about an account that changed during the call", async () => {
+		const { connect, change, started } = await setup();
+		const { ref } = connect();
+		const { entry, context, tool, reply } = await started(ref);
+		entry.admit(get(`${API}/profile`), context);
+		change(ref);
+		tool.answer(refused("PERMISSION_DENIED"));
+		expect(await reply).toEqual(transient(1));
+	});
+
+	it("goes on when only its renewal failed for now", async () => {
+		const { connect, lend, started } = await setup();
+		const account = connect("full", 0);
+		const { tool, reply } = await started(account.ref);
+		const failing = async () => Promise.reject(new CredentialRefreshError("temporary"));
+		await expect(lend(account, failing)).rejects.toThrow("Credential unavailable");
+		tool.answer(refused("RATE_LIMITED"));
+		expect(await reply).toMatchObject({ error: { code: "RATE_LIMITED" } });
+	});
+
+	it.each(["AUTH_EXPIRED", "AUTH_REVOKED"])(
+		"is renewed once after %s, and given up when Google refuses the renewed one too",
+		async (code) => {
+			const { answered, connect, lend } = await setup();
+			for (const proof of [page, refused("NOT_FOUND")]) {
+				const account = connect();
+				const renew = vi.fn(async () => googleTokens("DYTEST-renewed"));
+				expect(await lend(account, renew)).toBe("DYTEST-first");
+				expect(await answered(account, refused(code))).toEqual(transient(1));
+				expect(await lend(account, renew)).toBe("DYTEST-renewed");
+				// Google takes the new token, so a later refusal is again a first one.
+				await answered(account, proof);
+				expect(await answered(account, refused(code))).toEqual(transient(1));
+				expect(await lend(account, renew)).toBe("DYTEST-renewed");
+				expect(renew).toHaveBeenCalledTimes(2);
+				expect(await answered(account, refused(code))).toEqual({
+					kind: "error",
+					error: { code: "AUTH_EXPIRED" },
+					units: 1,
+				});
+				expect(await lend(account, renew)).toBe("DYTEST-renewed");
+				expect(renew).toHaveBeenCalledTimes(2);
+			}
+		},
+	);
+
+	it("counts a refusal of a token that its own call renewed", async () => {
+		const { answered, connect, lend } = await setup();
+		const renew = async () => googleTokens("DYTEST-renewed");
+		// Google's clock may also be a little ahead of the time in the token.
+		for (const account of [connect(), connect("full", 0)]) {
+			expect(await answered(account, refused("AUTH_EXPIRED"))).toEqual(transient(1));
+			const last = answered(account, refused("AUTH_EXPIRED"), async () => {
+				expect(await lend(account, renew)).toBe("DYTEST-renewed");
+			});
+			expect(await last).toMatchObject({ error: { code: "AUTH_EXPIRED" } });
+		}
+	});
+
+	it.each(["AUTH_EXPIRED", "PERMISSION_DENIED"])(
+		"isn't judged by %s when it was replaced during the call",
+		async (code) => {
+			const { answered, connect, lend, replace } = await setup();
+			const account = connect();
+			const reply = answered(account, refused(code), () => replace(account, "DYTEST-new"));
+			expect(await reply).toEqual(transient(1));
+			expect(await lend(account)).toBe("DYTEST-new");
+		},
+	);
+
+	it("isn't given up for a refusal from before its renewal", async () => {
+		const { answered, body, connect, lend, started } = await setup();
+		const account = connect();
+		const { entry, context, tool, reply, process } = await started(account.ref);
+		const waiting = body(account.ref);
+		await settle();
+		entry.admit(get(`${API}/profile`), context);
+		tool.answer(refused("AUTH_EXPIRED"));
+		expect(await reply).toEqual(transient(1));
+		await lend(account, async () => googleTokens("DYTEST-renewed"));
+		const second = process.calls[1] as ToolCall;
+		entry.admit(get(`${API}/profile`), contextOf(process, second));
+		second.answer(refused("AUTH_EXPIRED"));
+		expect(await waiting).toEqual(transient(1));
+		expect(await answered(account, page)).toMatchObject({ kind: "result" });
+	});
+
+	it("isn't judged by a refusal that Google can't have given", async () => {
+		const { connect, lend, started } = await setup();
+		const account = connect();
+		for (const code of ["PERMISSION_DENIED", "AUTH_EXPIRED", "AUTH_REVOKED"]) {
+			const { tool, reply } = await started(account.ref);
+			tool.answer(refused(code));
+			expect(await reply).toEqual(transient());
+		}
+		expect(await lend(account)).toBe("DYTEST-first");
 	});
 });
 
@@ -503,8 +766,6 @@ describe("requests to Google", () => {
 		["threads", 60],
 		["labels", 60],
 		["labels/INBOX?format=metadata", 60],
-		["profile?alt=media", 60],
-		["settings/filters", 60],
 	];
 	it.each(costs)("cost what Google says for %s", async (target, units) => {
 		const { connect, started } = await setup();
@@ -514,25 +775,15 @@ describe("requests to Google", () => {
 		expect(await reply).toMatchObject({ kind: "result", units });
 	});
 
-	it("cost the highest price when the broker is the one to refuse them", async () => {
-		const { connect, started } = await setup();
-		const { entry, context, tool, reply } = await started(connect().ref);
-		const others = [
-			get("https://example.com/gmail/v1/users/me/profile"),
-			get(`${API}/profile/`),
-			get(`${API}/messages/m1`, { method: "DELETE" }),
-			get(`${API}/messages/send`, { method: "POST" }),
-		];
-		for (const params of others) expect(admission(entry, params, context)).toBe("admitted");
-		tool.lose();
-		expect(await reply).toEqual(transient(4 * 60));
-	});
-
 	it("never change the mailbox, use a ticket or save anything else", async () => {
 		const { connect, started, body, openRaw } = await setup();
 		const { ref } = connect();
 		const sync = await started(ref);
 		const refused = [
+			get("https://example.com/gmail/v1/users/me/profile"),
+			get(`${API}/profile/`),
+			get(`${API}/messages/m1`, { method: "DELETE" }),
+			get(`${API}/messages/send`, { method: "POST" }),
 			get(`${API}/messages/m1/modify`, { method: "POST" }),
 			get(`${API}/messages/batchModify`, { method: "POST" }),
 			get(`${API}/threads/t1/modify`, { method: "POST" }),
@@ -557,7 +808,7 @@ describe("requests to Google", () => {
 		];
 		for (const params of unasked)
 			expect(admission(read.entry, params, read.context)).toBe("DENIED");
-		expect(() => read.entry.openRaw()).toThrow("refused");
+		expect(() => read.entry.openRaw(read.context)).toThrow("refused");
 		expect(openRaw).not.toHaveBeenCalled();
 	});
 
@@ -575,19 +826,29 @@ describe("requests to Google", () => {
 
 describe("the raw message", () => {
 	it("goes to the running call's own writer, once", async () => {
-		const { connect, started, body, openRaw } = await setup();
+		const { connect, started, body, openRaw, writer } = await setup();
 		const { ref } = connect();
 		const { entry, context, tool, reply } = await started(ref, body);
 		expect(tool).toMatchObject({ tool: "channel_body_fetch", args: { message: MESSAGE } });
 		expect(admission(entry, get(`${API}/messages/DYTEST%3Dm1?format=metadata`), context)).toBe(
 			"admitted",
 		);
-		expect(() => entry.openRaw()).toThrow("refused");
+		expect(() => entry.openRaw(context)).toThrow("refused");
 		// Two at once: only the first response can be saved.
-		for (let request = 0; request < 2; request++)
-			expect(admission(entry, get(RAW_URL, { saveAs: RAW }), context)).toBe("admitted");
-		expect(entry.openRaw()).toBe(openRaw.mock.results[0]?.value);
-		expect(() => entry.openRaw()).toThrow("refused");
+		const [one, other, unknown] = [{ ...context }, { ...context }, { ...context }];
+		for (const at of [one, other])
+			expect(admission(entry, get(RAW_URL, { saveAs: RAW }), at)).toBe("admitted");
+		expect(() => entry.openRaw(unknown)).toThrow("refused");
+		const saving = entry.openRaw(one);
+		const { signal } = new AbortController();
+		const bytes = Buffer.from("DYTEST raw");
+		await saving.write(bytes, signal);
+		expect(await saving.commit(signal)).toEqual(await writer.commit.mock.results[0]?.value);
+		await saving.abort();
+		expect(writer.write.mock.calls).toEqual([[bytes, signal]]);
+		expect(writer.commit.mock.calls).toEqual([[signal]]);
+		expect(writer.abort).toHaveBeenCalledTimes(1);
+		expect(() => entry.openRaw(other)).toThrow("refused");
 		expect(admission(entry, get(RAW_URL, { saveAs: RAW }), context)).toBe("DENIED");
 		expect(openRaw).toHaveBeenCalledTimes(1);
 		tool.answer({ structuredContent: { message: { kind: "email.message" } } });
@@ -598,14 +859,44 @@ describe("the raw message", () => {
 		});
 	});
 
-	it("has nowhere to go once its call has ended", async () => {
+	it.each(["open", "write", "commit"] as const)(
+		"is asked for again when the hub couldn't store it (%s)",
+		async (step) => {
+			const { connect, started, body, openRaw, writer } = await setup();
+			const full = new Error("DYTEST disk full");
+			if (step === "open")
+				openRaw.mockImplementationOnce(() => {
+					throw full;
+				});
+			else writer[step].mockRejectedValueOnce(full);
+			const { entry, context, tool, reply } = await started(connect().ref, body);
+			entry.admit(get(RAW_URL, { saveAs: RAW }), context);
+			const { signal } = new AbortController();
+			const save = async () => {
+				const saving = entry.openRaw(context);
+				await saving.write(Buffer.from("DYTEST raw"), signal);
+				await saving.commit(signal);
+			};
+			await expect(save()).rejects.toThrow("disk full");
+			// The broker tells the plugin no more than that its request was refused.
+			tool.answer(refused("PERMISSION_DENIED"));
+			expect(await reply).toEqual(transient(60));
+		},
+	);
+
+	it("has nowhere to go once its call has ended, nor to another call's place", async () => {
 		const { connect, started, body, openRaw } = await setup();
-		const { entry, context, tool, reply } = await started(connect().ref, body);
+		const { ref } = connect();
+		const { entry, context, tool, reply, process } = await started(ref, body);
 		entry.admit(get(RAW_URL, { saveAs: RAW }), context);
+		const other = body(ref);
+		await settle();
 		tool.lose();
 		expect(await reply).toEqual(transient(60));
-		expect(() => entry.openRaw()).toThrow("refused");
+		expect(() => entry.openRaw(context)).toThrow("refused");
 		expect(openRaw).not.toHaveBeenCalled();
+		process.calls[1]?.answer(page);
+		expect(await other).toMatchObject({ kind: "result", units: 0 });
 	});
 });
 
@@ -614,6 +905,7 @@ describe("what a call answers with", () => {
 		[{ code: "RATE_LIMITED", retryAfterMs: 7_000, detail: "DYTEST text" }, "RATE_LIMITED", 7_000],
 		[{ code: "CURSOR_EXPIRED" }, "CURSOR_EXPIRED", undefined],
 		[{ code: "NOT_FOUND", detail: "DYTEST text" }, "NOT_FOUND", undefined],
+		[{ code: "PERMISSION_DENIED" }, "PERMISSION_DENIED", undefined],
 		[{ code: "DYTEST_UNKNOWN" }, "TRANSIENT", undefined],
 		[{ code: "NOT_FOUND", retryAfterMs: -1 }, "TRANSIENT", undefined],
 		["DYTEST text", "TRANSIENT", undefined],
@@ -724,6 +1016,41 @@ describe("a cancelled call", () => {
 	});
 });
 
+describe("a call that runs over the supervisor's limit", () => {
+	it("ends the process at once, as the supervisor would soon count a crash", async () => {
+		const { plugin, connect, started, sync, body } = await setup();
+		const { ref } = connect();
+		const { entry, context, tool, reply, process } = await started(ref, body);
+		const waiting = sync(ref);
+		await settle();
+		entry.admit(get(`${API}/messages/DYTEST%3Dm1?format=metadata`), context);
+		tool.expire();
+		expect(await reply).toEqual(transient(20));
+		expect(process.stopped).toBe(1);
+		process.calls[1]?.lose();
+		expect(await waiting).toEqual(transient());
+		const next = sync(ref);
+		await settle();
+		expect(plugin.made).toHaveLength(1);
+		process.calls[2]?.answer(page);
+		expect(await next).toMatchObject({ kind: "result" });
+		expect(process.stopped).toBe(1);
+	});
+
+	it("leaves the process to the call that it waited behind", async () => {
+		const { connect, started, body } = await setup();
+		const { ref } = connect();
+		const { tool, reply, process } = await started(ref);
+		const waiting = body(ref);
+		await settle();
+		process.calls[1]?.expire();
+		expect(await waiting).toEqual(transient());
+		expect(process.stopped).toBe(0);
+		tool.answer(page);
+		expect(await reply).toMatchObject({ kind: "result" });
+	});
+});
+
 it("passes a reported change on for its own account until the process ends", async () => {
 	const { connect, started, onChanged } = await setup();
 	const { ref } = connect();
@@ -733,6 +1060,66 @@ it("passes a reported change on for its own account until the process ends", asy
 	process.revoke();
 	await entry.changed();
 	expect(onChanged).toHaveBeenCalledTimes(1);
+});
+
+describe("a look at the accounts", () => {
+	it("ends the processes that no account needs any more, with the calls they run", async () => {
+		const { channel, plugin, entries, detached, connect, change, revoke, run, started } =
+			await setup();
+		const [gone, changed, signedOutOne, kept] = [connect(), connect(), connect(), connect()];
+		const calls = [];
+		for (const { ref } of [gone, changed, signedOutOne, kept]) calls.push(await started(ref));
+		channel.recheck();
+		await settle();
+		expect(plugin.made.map(({ retired }) => retired)).toEqual([0, 0, 0, 0]);
+
+		run("UPDATE accounts SET account_json=NULL WHERE id=?", gone.ref.accountId);
+		change(changed.ref);
+		revoke(signedOutOne);
+		channel.recheck();
+		await settle();
+		expect(plugin.made.map(({ retired }) => retired)).toEqual([1, 1, 1, 0]);
+		expect(detached).toEqual(entries.slice(0, 3));
+		expect(await Promise.all(calls.slice(0, 3).map(({ reply }) => reply))).toEqual([
+			transient(),
+			transient(),
+			signedOut(),
+		]);
+		calls[3]?.tool.answer(page);
+		expect(await calls[3]?.reply).toMatchObject({ kind: "result" });
+	});
+
+	it("waits for the start of a process, and leaves a new one alone", async () => {
+		const { channel, plugin, connect, change, started, sync } = await setup();
+		const { ref } = connect();
+		const old = await started(ref);
+		plugin.quick = false;
+		const reply = sync(change(ref));
+		channel.recheck();
+		await settle();
+		expect(old.process.retired).toBe(1);
+		old.process.gone.resolve();
+		await settle();
+		expect(plugin.made).toHaveLength(2);
+		expect(plugin.last().retired).toBe(0);
+		plugin.last().calls[0]?.answer(page);
+		expect(await reply).toMatchObject({ kind: "result" });
+		for (const { gone } of plugin.made) gone.resolve();
+	});
+
+	it("survives a store that can't be read", async () => {
+		const { channel, plugin, connect, started, store } = await setup();
+		const { tool, reply } = await started(connect().ref);
+		const broken = vi.spyOn(store, "read").mockImplementation(() => {
+			throw new Error("DYTEST closed");
+		});
+		channel.recheck();
+		await settle();
+		expect(plugin.last().retired).toBe(0);
+		tool.answer(refused("NOT_FOUND"));
+		expect(await reply).toEqual(transient());
+		broken.mockRestore();
+	});
 });
 
 describe("closing", () => {

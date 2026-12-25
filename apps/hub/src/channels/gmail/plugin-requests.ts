@@ -53,6 +53,7 @@ export class GmailCallRequests {
 	#units = 0;
 	#asked = false;
 	#opened = false;
+	#saved = false;
 	constructor(profile: GmailProfile, raw?: GmailRawMessage) {
 		this.#profile = profile;
 		this.#raw = raw;
@@ -62,22 +63,22 @@ export class GmailCallRequests {
 		return this.#units;
 	}
 
-	/** Counts a request before it goes out, or refuses it. These calls read, and do nothing else. */
-	admit({ method, url: href, saveAs, sendTicket }: HostFetchParams): void {
-		if (sendTicket !== undefined) refuseRequest("DENIED");
+	/** Whether Google can have refused anything: it was asked, and its raw message isn't half saved. */
+	get refusable(): boolean {
+		return this.#units > 0 && this.#opened === this.#saved;
+	}
+
+	/** Counts a read before it goes out, or refuses it. These calls never do anything else. */
+	admit({ method, url: href, saveAs, sendTicket }: HostFetchParams): undefined {
 		const url = canonicalChannelUrl(href);
 		const found = url && classifyChannelRequest(this.#profile, method, url);
-		const kind = found && "class" in found ? found.class : undefined;
-		if (kind === "organize") refuseRequest("DENIED");
-		const read = kind === "read" ? url : undefined;
-		if (read !== undefined && saveAs !== undefined) {
-			if (!this.#savesRaw(read, saveAs)) refuseRequest("DENIED");
-			this.#asked = true;
-		}
-		// The broker gets the others as well: it refuses each of them and keeps a record of it.
-		const units = read === undefined ? HIGHEST_UNITS : unitsOf(read);
+		if (sendTicket !== undefined || !found || !("class" in found) || found.class !== "read")
+			return refuseRequest("DENIED");
+		if (saveAs !== undefined && !this.#savesRaw(url, saveAs)) refuseRequest("DENIED");
+		const units = unitsOf(url);
 		if (this.#units + units > GMAIL_MAX_CALL_UNITS) refuseRequest("TOO_LARGE");
 		this.#units += units;
+		this.#asked ||= saveAs !== undefined;
 	}
 
 	#savesRaw(url: ChannelUrl, saveAs: NonNullable<HostFetchParams["saveAs"]>): boolean {
@@ -96,8 +97,18 @@ export class GmailCallRequests {
 
 	/** Where the asked message goes as its response arrives. Only one response can go there. */
 	openRaw(): JsonMemberWriter {
-		if (this.#raw === undefined || !this.#asked || this.#opened) return refuseRequest("DENIED");
+		const raw = this.#raw;
+		if (raw === undefined || !this.#asked || this.#opened) return refuseRequest("DENIED");
 		this.#opened = true;
-		return this.#raw.open();
+		const writer = raw.open();
+		return Object.freeze({
+			write: (bytes, signal) => writer.write(bytes, signal),
+			commit: async (signal) => {
+				const saved = await writer.commit(signal);
+				this.#saved = true;
+				return saved;
+			},
+			abort: () => writer.abort(),
+		} satisfies JsonMemberWriter);
 	}
 }
