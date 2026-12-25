@@ -4,31 +4,21 @@ import type { AiProfile } from "../manifest/ai-http.ts";
 import { DisplayName } from "../pairing.ts";
 import { Ulid } from "../scalars.ts";
 import { ENDPOINT, isEndpoint } from "./endpoint.ts";
+import { secretBody } from "./secret-body.ts";
 
 export interface OperationSecret {
 	readonly secret: string;
 }
-const operationSecret = z.strictObject({
+export const OperationSecret: z.ZodType<OperationSecret> = secretBody({
 	secret: patterned(/^[!-~]+$/, 8192).meta({
 		description: "What the owner typed or pasted: visible ASCII, refused rather than trimmed.",
 	}),
+}).meta({
+	id: "draftyak.device-api.OperationSecret",
+	description:
+		"The one secret a pending operation takes, sent once by the device that created it. The " +
+		"operation's own record says what the secret is for.",
 });
-export const OperationSecret: z.ZodType<OperationSecret> = z
-	// zod's own error names the unknown members, inherited ones too, and a misplaced secret can be
-	// one of the names.
-	.preprocess((body, context) => {
-		let unknown = 0;
-		if (typeof body === "object" && body !== null)
-			for (const name in body) if (name !== "secret") unknown++;
-		if (unknown > 0) context.addIssue(`${unknown} unknown member(s)`);
-		return body;
-	}, operationSecret)
-	.meta({
-		id: "draftyak.device-api.OperationSecret",
-		description:
-			"The one secret a pending operation takes, sent once by the device that created it. The " +
-			"operation's own record says what the secret is for.",
-	});
 export interface OperationSecretHeld {
 	readonly id: string;
 }

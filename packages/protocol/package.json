@@ -86,6 +86,7 @@
     "./scheduled-summary": "./src/scheduled-summary.ts",
     "./send-ticket": "./src/send-ticket.ts",
     "./sign": "./src/sign.ts",
+    "./slack-connect": "./src/slack-connect.ts",
     "./snapshot": "./src/snapshot.ts",
     "./statements": "./src/statements.ts",
     "./statements/admin": "./src/statements/admin.ts",
@@ -420,6 +421,10 @@
       "./sign": {
         "types": "./dist/sign.d.mts",
         "default": "./dist/sign.mjs"
+      },
+      "./slack-connect": {
+        "types": "./dist/slack-connect.d.mts",
+        "default": "./dist/slack-connect.mjs"
       },
       "./snapshot": {
         "types": "./dist/snapshot.d.mts",
