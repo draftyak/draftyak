@@ -53,7 +53,7 @@ const FAILURES: Readonly<
 > = {
 	refused: "The hub refused this. This device may not have the right to change AI providers.",
 	changed:
-		"This provider was changed elsewhere, so nothing was saved. The form shows what the hub has now.",
+		"This provider was changed elsewhere, so nothing was saved. Check what the form shows now.",
 	unavailable: NOT_IN_THIS_VERSION,
 	invalid:
 		"The hub didn't accept this. Check the name, the model and the address. Each name can be used once.",
@@ -263,12 +263,15 @@ const isAt = ({ endpoint }: ProviderServer, provider: RoutingProvider): boolean 
 
 function ChangeForm({
 	provider,
+	news,
 	can,
 	sent,
 	save,
 	close,
 }: Pick<PanelProps, "close"> & {
 	readonly provider: RoutingProvider;
+	/** Set if the form started over since the owner opened it. */
+	readonly news: boolean;
 	readonly can: RoutingAbilities;
 	readonly sent: Sent<unknown, ProviderAnswer> | null;
 	readonly save: (change: ProviderChange) => void;
@@ -297,6 +300,13 @@ function ChangeForm({
 	};
 	return (
 		<form onSubmit={submit}>
+			{/* While a save is on its way, the change can be its own. */}
+			{news && !pending && sent?.status !== "changed" && (
+				<p role="alert">
+					<bdi>{provider.name}</bdi> has changed since you opened this, so the form started over
+					with what the hub has now.
+				</p>
+			)}
 			<ModelField value={model} change={setModel} />
 			<TrainingFields name={radios} value={training} change={setTraining} />
 			{provider.hosted ? (
@@ -370,6 +380,8 @@ function RemovePanel({
 interface Opened {
 	readonly panel: "change" | "remove";
 	readonly opener: HTMLElement;
+	/** The provider's revision at that time. */
+	readonly revision: number;
 }
 
 function ProviderRow({
@@ -402,7 +414,9 @@ function ProviderRow({
 		// WebKit doesn't focus a clicked button, so the focus couldn't come back to it.
 		button.focus();
 		if (sent?.status !== "pending") setSent(null);
-		setOpened(opened?.panel === panel ? null : { panel, opener: button });
+		setOpened(
+			opened?.panel === panel ? null : { panel, opener: button, revision: provider.revision },
+		);
 	};
 	return (
 		<li>
@@ -453,11 +467,18 @@ function ProviderRow({
 			)}
 			{asked !== null && <RequestState asked={asked} />}
 			{opened?.panel === "change" ? (
-				<Panel title={<>Change {name}</>} opener={opened.opener} heir={heir} close={close}>
+				<Panel
+					title={<>Change {name}</>}
+					opener={opened.opener}
+					heir={heir}
+					version={provider.revision}
+					close={close}
+				>
 					<ChangeForm
 						// What the hub holds now replaces what the owner started from.
 						key={provider.revision}
 						provider={provider}
+						news={opened.revision !== provider.revision}
 						can={can}
 						sent={sent}
 						save={(change) => void save(change)}

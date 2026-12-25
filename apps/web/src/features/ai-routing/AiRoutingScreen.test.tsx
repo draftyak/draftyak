@@ -1204,17 +1204,64 @@ describe("an existing provider", () => {
 		expect(screen.getByRole("dialog").textContent).toContain("Its address is fixed.");
 	});
 
+	it("says why the form started over while the owner was filling it in", async () => {
+		const made = intents();
+		const { rerender } = render(<AiRoutingScreen {...only({ intents: made })} />);
+		await press(change);
+		type(MODEL, "dytest-mine");
+		field(MODEL).focus();
+		expect(alerts()).toEqual([]);
+		const newer = { ...NETWORK, revision: 8, model: "dytest-theirs" };
+		rerender(<AiRoutingScreen {...only({ intents: made, providers: [newer] })} />);
+		expect(field(MODEL).value).toBe("dytest-theirs");
+		const news =
+			"DYTEST network has changed since you opened this, so the form started over with what the " +
+			"hub has now.";
+		expect(alerts()).toEqual([news]);
+		expect(document.activeElement).toBe(screen.getByRole("heading", { name: change }));
+		// Nobody loses a focus that is elsewhere on the page.
+		button("Remove DYTEST network").focus();
+		const again = { ...newer, revision: 9 };
+		rerender(<AiRoutingScreen {...only({ intents: made, providers: [again] })} />);
+		expect(document.activeElement).toBe(button("Remove DYTEST network"));
+		made.changeProvider.mockResolvedValueOnce("invalid");
+		type(MODEL, "dytest-mine");
+		await press("Save");
+		expect(alerts()).toEqual([news, expect.stringMatching(/^The hub didn't accept this\./)]);
+		await press("Close");
+		await press(change);
+		expect(alerts()).toEqual([]);
+	});
+
+	it("doesn't take the owner's own change for one from elsewhere", async () => {
+		const made = intents();
+		let answer = (_answer: ProviderAnswer): void => {};
+		made.changeProvider.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+		const { rerender } = render(<AiRoutingScreen {...only({ intents: made })} />);
+		await press(change);
+		type(MODEL, "dytest-mine");
+		await press("Save");
+		const saved = { ...NETWORK, revision: 8, model: "dytest-mine" };
+		rerender(<AiRoutingScreen {...only({ intents: made, providers: [saved] })} />);
+		expect(alerts()).toEqual([]);
+		await act(async () => answer("done"));
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(section("AI providers").textContent).toContain("Saved.");
+	});
+
 	it("starts over from the hub's facts when the provider was changed elsewhere", async () => {
 		const made = intents();
 		made.changeProvider.mockResolvedValue("changed");
 		const { rerender } = render(<AiRoutingScreen {...only({ intents: made })} />);
 		await press(change);
 		type(MODEL, "dytest-mine");
+		button("Save").focus();
 		await press("Save");
 		const newer = { ...NETWORK, revision: 8, model: "dytest-theirs" };
 		rerender(<AiRoutingScreen {...only({ intents: made, providers: [newer] })} />);
 		expect(field(MODEL).value).toBe("dytest-theirs");
 		expect(alerts()).toEqual([expect.stringMatching(/^This provider was changed elsewhere/)]);
+		expect(document.activeElement).toBe(screen.getByRole("heading", { name: change }));
 		type(MODEL, "dytest-mine");
 		await press("Save");
 		expect(made.changeProvider).toHaveBeenLastCalledWith(NETWORK.id, {
