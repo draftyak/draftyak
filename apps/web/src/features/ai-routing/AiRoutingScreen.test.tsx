@@ -996,6 +996,23 @@ describe("adding a provider", () => {
 		expect(calls(made)).toBe(0);
 	});
 
+	it("doesn't let the owner allow what this version couldn't stop again", () => {
+		const text = "You can't allow a provider here, because this version of DraftYak has no way";
+		const can = { ...EVERYTHING, withdraw: false };
+		const { rerender } = render(<AiRoutingScreen {...props({ can })} />);
+		expect(document.body.textContent).toContain(text);
+		expect(screen.queryByRole("button", { name: ALLOW })).toBeNull();
+		expect(state(CLOUD)).toBe("Not allowed");
+		for (const other of [
+			EVERYTHING,
+			{ ...can, approvalWindow: false },
+			{ ...can, permissions: false },
+		]) {
+			rerender(<AiRoutingScreen {...props({ can: other })} />);
+			expect(document.body.textContent).not.toContain(text);
+		}
+	});
+
 	it("offers nothing that this version can't do", () => {
 		const can: RoutingAbilities = {
 			approvalWindow: true,
