@@ -365,13 +365,13 @@ async function begin(
 		state.watermark !== undefined && BigInt(state.watermark) < BigInt(historyId)
 			? state.watermark
 			: historyId;
-	if (result.more !== (result.nextPageToken !== null)) throw new PluginError("TRANSIENT");
 	let successor = position(watermark);
-	if (result.more)
-		successor =
-			result.lastId === null
-				? continuation(state.start, watermark, result.nextPageToken as string)
-				: onward(result.lastId);
+	if (result.more) {
+		if (result.lastId !== null) successor = onward(result.lastId);
+		else if (result.nextPageToken !== null)
+			successor = continuation(state.start, watermark, result.nextPageToken);
+		else throw new PluginError("TRANSIENT");
+	}
 	if (result.changes.length <= PAGE_CHANGES)
 		return output(context, result.changes, successor, result.more);
 	const snapshot = captureChanges(result.changes),

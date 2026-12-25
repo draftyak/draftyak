@@ -423,6 +423,52 @@ describe("Gmail history page DATA reduction", () => {
 		expect(reduce(wire, metadata).changes.length).toBe(500);
 	});
 
+	it("takes as many records as name fifty messages to read, but always the first", () => {
+		/** A record that names messages, given as the first number and how many. */
+		const naming = (family: string, id: string, ...ranges: (readonly [number, number])[]) => ({
+			id,
+			[family]: ranges.flatMap(([from, count]) =>
+				Array.from({ length: count }, (_, n) => ({
+					message: reference(`m${from + n}`, `t${from + n}`),
+				})),
+			),
+		});
+		const plan = (...history: unknown[]) => {
+			const { lastId, metadataIds, more, nextPageToken } = decodeHistoryPage(
+				{ ...page(history, "1009"), nextPageToken: "DYTEST" },
+				{ startHistoryId: START },
+			);
+			return { lastId, reads: metadataIds.length, more, nextPageToken };
+		};
+		const cut = { more: true, nextPageToken: null };
+		const whole = { more: true, nextPageToken: "DYTEST" };
+		const first = naming("messagesAdded", "1001", [0, 30]);
+		const second = naming("messagesAdded", "1002", [30, 20]);
+		expect(plan(first, second, naming("messagesAdded", "1003", [50, 1]))).toEqual({
+			...cut,
+			lastId: "1002",
+			reads: 50,
+		});
+		expect(plan(naming("messagesAdded", "1001", [0, 51]), second)).toEqual({
+			...cut,
+			lastId: "1001",
+			reads: 51,
+		});
+		// Neither what is named again nor what is deleted has to be read.
+		const third = naming("messagesAdded", "1003", [0, 50]);
+		expect(plan(first, second, third, naming("messagesDeleted", "1004", [60, 9]))).toEqual({
+			...whole,
+			lastId: "1004",
+			reads: 50,
+		});
+		const gone = naming("messagesDeleted", "1003", [0, 1]);
+		expect(plan(first, second, gone, naming("messagesAdded", "1004", [50, 1]))).toEqual({
+			...whole,
+			lastId: "1004",
+			reads: 50,
+		});
+	});
+
 	it.each(["", "a b", "next\npage", "a".repeat(2049)])(
 		"refuses invalid page tokens",
 		(nextPageToken) => {

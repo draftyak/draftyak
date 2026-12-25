@@ -15,9 +15,10 @@ export interface HistoryEntry {
 /** Provider DATA and hydration requirements; neither a checkpoint nor scan authority. */
 export interface HistoryPagePlan {
 	readonly historyId: string;
+	/** Null as well when the rest of a page is left for the next one. */
 	readonly nextPageToken: string | null;
 	readonly more: boolean;
-	/** The history ID of the page's last record, or null if it has none. */
+	/** The history ID of the last record taken, or null if there is none. */
 	readonly lastId: string | null;
 	readonly metadataIds: readonly string[];
 	readonly entries: readonly HistoryEntry[];
@@ -31,6 +32,8 @@ export class GmailHistoryError extends Error {
 	}
 }
 
+/** @internal The most records a page is asked for, and the most messages it reads for them. */
+export const HISTORY_PAGE_SIZE = 50;
 const MAX_BYTES = 4 * 1024 * 1024;
 const MAX_NODES = 20_000;
 const MAX_DEPTH = 16;
@@ -211,7 +214,10 @@ export function decodeHistoryPage(wire: unknown, options: HistoryOptions): Histo
 		const state = new Map<string, HistoryEntry>();
 		const threads = new Map<string, string>();
 		let previous = BigInt(start),
-			logicalReferences = 0;
+			logicalReferences = 0,
+			lastId: string | null = null,
+			reads = new Set<string>(),
+			cut = false;
 		for (const record of records) {
 			const data = historyRecord(record, [
 				"id",
@@ -278,6 +284,20 @@ export function decodeHistoryPage(wire: unknown, options: HistoryOptions): Histo
 				}
 			}
 			if (changes.size === 0) invalidHistory();
+			const needed = new Set(reads);
+			for (const [providerId, { deleted }] of changes)
+				if (deleted) needed.delete(providerId);
+				else needed.add(providerId);
+			// The next page starts after the last record that was taken.
+			if (
+				lastId !== null &&
+				(needed.size > HISTORY_PAGE_SIZE || logicalReferences + changes.size > MAX_CHANGES)
+			) {
+				cut = true;
+				break;
+			}
+			reads = needed;
+			lastId = id;
 			logicalReferences += changes.size;
 			if (logicalReferences > MAX_CHANGES) invalidHistory();
 			for (const providerId of [...changes.keys()].sort()) {
@@ -301,9 +321,9 @@ export function decodeHistoryPage(wire: unknown, options: HistoryOptions): Histo
 		const entries = Object.freeze([...state.values()]);
 		return Object.freeze({
 			historyId,
-			nextPageToken,
-			more: nextPageToken !== null,
-			lastId: records.length === 0 ? null : String(previous),
+			nextPageToken: cut ? null : nextPageToken,
+			more: cut || nextPageToken !== null,
+			lastId,
 			metadataIds: Object.freeze(
 				entries.filter((entry) => entry.kind !== "deleted").map((entry) => entry.providerId),
 			),

@@ -5,6 +5,7 @@ import { gmailLimit, limitTextSignal } from "../limits.ts";
 import {
 	copyHistoryData,
 	decodeHistoryPage,
+	HISTORY_PAGE_SIZE,
 	type HistoryOptions,
 	historyDecimal,
 	historyRecord,
@@ -13,8 +14,6 @@ import { type HistoryReduction, reduceHistoryPage } from "./reduce.ts";
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const MAX_IDS = 500;
-/** A record names one message as a rule, so a page costs about a third of a minute's reads. */
-const PAGE_RECORDS = 50;
 
 function live(signal: AbortSignal): void {
 	if (signal.aborted) throw new PluginError("TRANSIENT");
@@ -98,13 +97,6 @@ async function jsonBody(
 	}
 }
 
-/** Nothing reads the headers, and those of a whole page can be more than the reducer takes. */
-function withoutPayload(message: unknown): unknown {
-	if (message === null || typeof message !== "object" || Array.isArray(message)) return message;
-	const { payload: _payload, ...rest } = message as Record<string, unknown>;
-	return rest;
-}
-
 /**
  * Read one provider history page and hydrate only its explicit non-deleted message IDs. A message
  * that is gone by now was deleted further on in the history. On the last page that may still be
@@ -166,14 +158,14 @@ export async function readHistoryPage(
 	try {
 		const url = new URL(`${GMAIL_API_BASE}/history`);
 		url.searchParams.set("startHistoryId", settings.startHistoryId);
-		url.searchParams.set("maxResults", String(PAGE_RECORDS));
+		url.searchParams.set("maxResults", String(HISTORY_PAGE_SIZE));
 		if (settings.pageToken !== undefined) url.searchParams.set("pageToken", settings.pageToken);
 		const wire = await get(url, true);
 		const plan = decodeHistoryPage(wire, settings);
 		if (plan.metadataIds.length > MAX_IDS) throw new PluginError("QUOTA_EXCEEDED");
 		let targets: (readonly [id: string, url: URL])[];
 		try {
-			targets = plan.metadataIds.map((id) => [id, gmailMessageUrl(id, "metadata")]);
+			targets = plan.metadataIds.map((id) => [id, gmailMessageUrl(id, "minimal")]);
 		} catch {
 			throw new PluginError("TRANSIENT");
 		}
@@ -182,7 +174,7 @@ export async function readHistoryPage(
 		for (const [id, target] of targets) {
 			live(signal);
 			const message = await get(target, false);
-			if (message !== undefined) metadata.push(withoutPayload(message));
+			if (message !== undefined) metadata.push(message);
 			else if (plan.more) gone.push(id);
 			else throw new PluginError("TRANSIENT");
 		}

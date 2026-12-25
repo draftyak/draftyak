@@ -316,7 +316,7 @@ describe("Gmail sync support reads", () => {
 			const requests = f.requests();
 			expect(
 				requests[0]?.path === `${MESSAGES}m1` &&
-					new URLSearchParams(requests[0]?.query).get("format") === "metadata",
+					new URLSearchParams(requests[0]?.query).get("format") === "minimal",
 			).toBe(true);
 		} finally {
 			await f.close();

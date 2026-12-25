@@ -118,6 +118,55 @@ describe("Gmail plugin against a mailbox", () => {
 		expect(await call("channel_body_fetch", { message })).toMatchObject({ message: unlabelled });
 	});
 
+	it("lists and opens a message with thousands of header lines", async () => {
+		const headers = Array.from({ length: 7_000 }, (_, at) => ({
+			name: "X-DYTEST",
+			value: `${at}`,
+		}));
+		const upstream = createFake(
+			{
+				async fetch(request) {
+					const { pathname, searchParams } = new URL(request.url);
+					const id = pathname.split("/").at(-1) ?? "";
+					if (id === "profile")
+						return Response.json({
+							emailAddress: "dytest@draftyak.example",
+							messagesTotal: 4,
+							threadsTotal: 1,
+							historyId: "1000",
+						});
+					if (id === "messages")
+						return Response.json({
+							messages: ["m0", "m1", "m2", "m3"].map((id) => ({ id, threadId: THREAD })),
+						});
+					const format = searchParams.get("format");
+					if (format === "raw")
+						return Response.json({ id, raw: Buffer.from(reply).toString("base64url") });
+					return Response.json({
+						id,
+						threadId: THREAD,
+						labelIds: ["INBOX"],
+						internalDate: String(NOW),
+						...(id === "m2" && format !== "minimal" ? { payload: { headers } } : {}),
+					});
+				},
+			},
+			{ host: GMAIL_HOST },
+		);
+		const hub = createMockHub({
+			mode: "in-memory",
+			plugin: gmailPlugin("full"),
+			upstreams: [upstream],
+			account: { id: ACCOUNT, mode: "full" },
+		});
+		onTestFinished(() => hub.close());
+		const listed = await hub.call("channel_sync", initial);
+		expect(listed.structuredContent).toMatchObject({ changes: { length: 4 }, more: false });
+		const message = { kind: "email", providerId: "m2" };
+		const opened = await hub.call("channel_body_fetch", { message });
+		expect(opened.structuredContent).toMatchObject({ message: { providerId: "m2" } });
+	});
+
 	it("tells the hub how long Gmail asks change polling to wait", async () => {
 		const { backend, delta } = await open();
 		backend.faults.add({ kind: "rate-limit", retryAfter: 7_200 });

@@ -18,9 +18,10 @@ import {
 export interface HistoryReduction {
 	readonly changes: readonly Change[];
 	readonly historyId: string;
+	/** Null as well when the rest of a page is left for the next one. */
 	readonly nextPageToken: string | null;
 	readonly more: boolean;
-	/** The history ID of the page's last record, or null if it has none. */
+	/** The history ID of the last record taken, or null if there is none. */
 	readonly lastId: string | null;
 }
 

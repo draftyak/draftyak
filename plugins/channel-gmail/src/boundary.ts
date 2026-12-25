@@ -47,9 +47,14 @@ export function gmailThreadUrl(value: unknown): URL {
 	return url;
 }
 
-export function gmailMessageUrl(value: unknown, format: "metadata" | "raw"): URL {
+/**
+ * A message without its headers, with them, or as it was sent. Senders decide how many headers
+ * there are, so a read that can do without them leaves them out.
+ */
+export function gmailMessageUrl(value: unknown, format: "minimal" | "metadata" | "raw"): URL {
 	const id = gmailPathId(value);
-	if (format !== "metadata" && format !== "raw") throw new PluginError("INVALID_INPUT");
+	if (format !== "minimal" && format !== "metadata" && format !== "raw")
+		throw new PluginError("INVALID_INPUT");
 	const url = new URL(`${GMAIL_API_BASE}/messages/${encodeURIComponent(id)}`);
 	url.searchParams.set("format", format);
 	return url;

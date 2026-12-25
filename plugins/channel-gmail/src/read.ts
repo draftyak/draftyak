@@ -352,9 +352,10 @@ function messageId(message: MessageRef): string {
 async function metadataResponse(
 	context: PluginContext,
 	id: string,
+	format: "minimal" | "metadata",
 	signal: AbortSignal,
 ): Promise<HostResponse> {
-	const response = await fetchResponse(context, gmailMessageUrl(id, "metadata"), signal);
+	const response = await fetchResponse(context, gmailMessageUrl(id, format), signal);
 	await checked(response, signal);
 	return response;
 }
@@ -369,6 +370,7 @@ function metadataData(data: unknown, id: string): ReturnType<typeof decodeGmailM
 function metadataReadData<T>(
 	context: PluginContext,
 	message: MessageRef,
+	format: "minimal" | "metadata",
 	options: { readonly maxBytes?: number },
 	project: (data: unknown, message: EmailMessageChange, bytesRead: number) => T,
 ): Promise<T> {
@@ -391,7 +393,7 @@ function metadataReadData<T>(
 	}
 	if (maximum === 0) return Promise.reject(new PluginError("QUOTA_EXCEEDED"));
 	return operation(context, async (signal) => {
-		const response = await metadataResponse(context, id, signal);
+		const response = await metadataResponse(context, id, format, signal);
 		const document = await jsonDocument(response, signal, maximum);
 		const metadata = metadataData(document.data, id);
 		const result = EmailMessageChange.safeParse({
@@ -432,7 +434,7 @@ export function fetchGmailMetadata(
 	message: MessageRef,
 	options: { readonly maxBytes?: number } = {},
 ): Promise<GmailMetadataResult> {
-	return metadataReadData(context, message, options, (_data, message, bytesRead) =>
+	return metadataReadData(context, message, "minimal", options, (_data, message, bytesRead) =>
 		Object.freeze({ message, bytesRead }),
 	);
 }
@@ -443,7 +445,7 @@ export function fetchGmailSendReceiptData(
 	message: MessageRef,
 	options: { readonly maxBytes?: number } = {},
 ): Promise<GmailSendReceiptData> {
-	return metadataReadData(context, message, options, (data, message, bytesRead) =>
+	return metadataReadData(context, message, "metadata", options, (data, message, bytesRead) =>
 		Object.freeze({ message, messageIdHeader: receiptMessageIdHeader(data), bytesRead }),
 	);
 }
@@ -460,7 +462,7 @@ export function fetchGmailBody(
 		return Promise.reject(new PluginError("INVALID_INPUT"));
 	}
 	return operation(context, async (signal) => {
-		const response = await metadataResponse(context, id, signal);
+		const response = await metadataResponse(context, id, "minimal", signal);
 		const metadata = metadataData(await jsonBody(response, signal, MAX_METADATA_BYTES), id);
 		const raw = await fetchResponse(context, gmailMessageUrl(id, "raw"), signal, true);
 		await checked(raw, signal);

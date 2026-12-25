@@ -29,13 +29,19 @@ function json(value: unknown, status = 200): Response {
 		headers: { "content-type": "application/json" },
 	});
 }
-function addedPage(count = 1) {
+/** One change for every number, which names as many messages. */
+function addedPage(...counts: number[]) {
+	let index = 0;
 	return {
-		historyId: String(1000 + count),
-		history: Array.from({ length: count }, (_, index) => {
-			const suffix = count === 500 ? String(index).padStart(32, "0") : String(index);
-			const message = { id: `m${suffix}`, threadId: `t${suffix}` };
-			return { id: String(1001 + index), messages: [message], messagesAdded: [{ message }] };
+		historyId: String(1000 + counts.length),
+		history: counts.map((count, position) => {
+			const messages = Array.from({ length: count }, () => {
+				const suffix = count === 500 ? String(index).padStart(32, "0") : String(index);
+				index++;
+				return { id: `m${suffix}`, threadId: `t${suffix}` };
+			});
+			const messagesAdded = messages.map((message) => ({ message }));
+			return { id: String(1001 + position), messages, messagesAdded };
 		}),
 	};
 }
@@ -262,7 +268,7 @@ describe("Gmail history transport", () => {
 			expect(requests.every((request) => request.method === "GET")).toBe(true);
 			expect(new URLSearchParams(requests[0]?.query).get("maxResults")).toBe("50");
 			expect(requests[1]?.path).toBe(`${MESSAGES}m1`);
-			expect(new URLSearchParams(requests[1]?.query).get("format")).toBe("metadata");
+			expect(new URLSearchParams(requests[1]?.query).get("format")).toBe("minimal");
 		} finally {
 			await f.close();
 		}
@@ -309,17 +315,17 @@ describe("Gmail history transport", () => {
 		}
 	});
 
-	it("reads a full page of messages with very many headers", async () => {
-		const headers = Array.from({ length: 200 }, (_, at) => ({
-			name: `X-DYTEST-${at}`,
-			value: "a",
-		}));
+	it("reads a full page of messages that have more headers than a page can hold", async () => {
+		const headers = [{ name: "X-DYTEST", value: "a".repeat(90_000) }];
 		const f = fixture({
 			options: { startHistoryId: "1000" },
 			reply: (request) => {
-				const { pathname } = new URL(request.url);
+				const { pathname, searchParams } = new URL(request.url);
 				if (pathname === HISTORY) return json(addedPage(50));
-				return json({ ...metadata(pathname.slice(MESSAGES.length)), payload: { headers } });
+				const message = metadata(pathname.slice(MESSAGES.length));
+				return json(
+					searchParams.get("format") === "minimal" ? message : { ...message, payload: { headers } },
+				);
 			},
 		});
 		try {
@@ -438,6 +444,56 @@ describe("Gmail history transport", () => {
 		}
 	});
 
+	it("reads fifty messages at most for the changes of a page, and leaves the others", async () => {
+		const f = fixture({
+			reply: (request) => {
+				const url = new URL(request.url);
+				return url.pathname === HISTORY
+					? json({ ...addedPage(20, 30, 1), nextPageToken: "DYTEST" })
+					: json(metadata(url.pathname.slice(MESSAGES.length)));
+			},
+		});
+		try {
+			const { changes, ...position } = await direct(f);
+			expect(changes.length).toBe(50);
+			expect(f.count()).toBe(51);
+			expect(position).toEqual({
+				historyId: "1003",
+				nextPageToken: null,
+				more: true,
+				lastId: "1002",
+			});
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("takes a page that deletes more messages than one answer may name in parts", async () => {
+		const history = [0, 1, 2].map((at) => ({
+			id: String(1001 + at),
+			messagesDeleted: Array.from({ length: 200 }, (_, n) => ({
+				message: { id: `m${at}-${n}`, threadId: `t${at}-${n}` },
+			})),
+		}));
+		const f = fixture({
+			options: { startHistoryId: "1000" },
+			reply: () => json({ historyId: "1003", history }),
+		});
+		try {
+			const { changes, ...position } = await direct(f);
+			expect(changes.length).toBe(400);
+			expect(f.count()).toBe(1);
+			expect(position).toEqual({
+				historyId: "1003",
+				nextPageToken: null,
+				more: true,
+				lastId: "1002",
+			});
+		} finally {
+			await f.close();
+		}
+	});
+
 	it("refuses501 logical ids before issuing any hydration GET", async () => {
 		const f = fixture({ reply: () => json(addedPage(501)) });
 		try {
@@ -456,7 +512,7 @@ describe("Gmail history transport", () => {
 			const f = fixture({
 				reply: (request) =>
 					new URL(request.url).pathname === HISTORY
-						? padded(addedPage(), total - metadataBytes)
+						? padded(addedPage(1), total - metadataBytes)
 						: json(message),
 			});
 			try {
@@ -489,7 +545,7 @@ describe("Gmail history transport", () => {
 					const history = new URL(request.url).pathname === HISTORY;
 					return (where === "history") === history
 						? new Response("synthetic upstream detail", { status, headers: { "retry-after": "2" } })
-						: json(addedPage());
+						: json(addedPage(1));
 				},
 			});
 			try {
@@ -562,7 +618,7 @@ describe("Gmail history transport", () => {
 								{ error: { message: answer.text, errors: [{ reason }] } },
 								{ status, headers: answer.headers },
 							)
-						: json(addedPage());
+						: json(addedPage(1));
 				},
 			});
 			try {
@@ -638,7 +694,7 @@ describe("Gmail history transport", () => {
 				const f = fixture({
 					reply: (request) => {
 						const history = new URL(request.url).pathname === HISTORY;
-						if ((where === "history") !== history) return json(addedPage());
+						if ((where === "history") !== history) return json(addedPage(1));
 						return new Response("DYTEST-private-upstream", {
 							status: 429,
 							headers: header === undefined ? {} : { "retry-after": header },
@@ -668,7 +724,7 @@ describe("Gmail history transport", () => {
 									status: 429,
 									headers: { "retry-after": httpDate(target, format) },
 								})
-							: json(addedPage());
+							: json(addedPage(1));
 					},
 				});
 				try {
@@ -831,7 +887,7 @@ describe("Gmail history transport", () => {
 			const f = fixture({
 				reply: (request) =>
 					new URL(request.url).pathname === HISTORY
-						? padded(addedPage(), total - errorBytes)
+						? padded(addedPage(1), total - errorBytes)
 						: json(error, 403),
 			});
 			try {
@@ -928,7 +984,7 @@ describe("Gmail history transport", () => {
 					const value = history
 						? where === "history"
 							? { historyId: "1001" }
-							: addedPage()
+							: addedPage(1)
 						: metadata();
 					return new Response(JSON.stringify(value), {
 						status: (where === "history") === history ? 206 : 200,
@@ -954,7 +1010,7 @@ describe("Gmail history transport", () => {
 		{ ...metadata(), internalDate: "-1" },
 	])("refuses mismatched or incomplete hydration metadata %#", async (message) => {
 		const f = fixture({
-			reply: (request) => json(new URL(request.url).pathname === HISTORY ? addedPage() : message),
+			reply: (request) => json(new URL(request.url).pathname === HISTORY ? addedPage(1) : message),
 		});
 		try {
 			expect(await refused(() => direct(f), "TRANSIENT")).toBe(true);

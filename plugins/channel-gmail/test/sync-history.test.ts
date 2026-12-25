@@ -27,13 +27,17 @@ type DeltaRequest = Extract<SyncRequest, { mode: "delta" }>;
 function json(value: unknown): Response {
 	return new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
 }
-function added(count: number) {
+/** Changes that name as many messages each, one if not told otherwise. */
+function added(count: number, together = 1) {
 	return {
 		historyId: String(1000 + count),
 		history: Array.from({ length: count }, (_, i) => {
-			const suffix = String(i).padStart(6, "0");
-			const message = { id: `m${suffix}`, threadId: `t${suffix}` };
-			return { id: String(1001 + i), messages: [message], messagesAdded: [{ message }] };
+			const messages = Array.from({ length: together }, (_, n) => {
+				const suffix = String(i * together + n).padStart(6, "0");
+				return { id: `m${suffix}`, threadId: `t${suffix}` };
+			});
+			const messagesAdded = messages.map((message) => ({ message }));
+			return { id: String(1001 + i), messages, messagesAdded };
 		}),
 	};
 }
@@ -301,7 +305,7 @@ describe("Gmail history SyncPage adapter", () => {
 			reply(request) {
 				const url = new URL(request.url);
 				return url.pathname === HISTORY
-					? json(added(500))
+					? json(added(1, 500))
 					: json(metadata(url.pathname.slice(MESSAGES.length)));
 			},
 		});
@@ -327,14 +331,46 @@ describe("Gmail history SyncPage adapter", () => {
 						change.providerId === `m${String(index).padStart(6, "0")}`,
 				),
 			).toBe(true);
-			expect(cursor === gmailHistoryCursor("1500") && !more).toBe(true);
+			expect(cursor === gmailHistoryCursor("1001") && !more).toBe(true);
 			expect(f.count()).toBe(501);
 		} finally {
 			await f.close();
 		}
 	});
+	it("goes on within a page whose changes name more messages than it may read", async () => {
+		const asked: (string | null)[] = [];
+		const f = fixture({
+			reply(request) {
+				const { pathname, searchParams } = new URL(request.url);
+				if (pathname !== HISTORY) return json(metadata(pathname.slice(MESSAGES.length)));
+				const start = searchParams.get("startHistoryId");
+				asked.push(start);
+				const { history, historyId } = added(3, 20);
+				return json({ historyId, history: history.filter(({ id }) => id > (start ?? "")) });
+			},
+		});
+		try {
+			let cursor = gmailHistoryCursor(START),
+				more = true;
+			const ids: string[] = [];
+			const reads: number[] = [];
+			while (more && reads.length < 20) {
+				const before = f.count();
+				const page = await f.call(cursor);
+				for (const change of page.changes) if ("providerId" in change) ids.push(change.providerId);
+				reads.push(f.count() - before);
+				({ cursor, more } = page);
+			}
+			expect(ids).toEqual(Array.from({ length: 60 }, (_, n) => `m${String(n).padStart(6, "0")}`));
+			expect(asked).toEqual([START, "1002"]);
+			expect(reads.filter((count) => count > 0)).toEqual([41, 21]);
+			expect(cursor === gmailHistoryCursor("1003") && !more).toBe(true);
+		} finally {
+			await f.close();
+		}
+	});
 	it("preserves the existing501 oversized-page refusal instead of slicing", async () => {
-		const f = fixture({ reply: () => json(added(501)) });
+		const f = fixture({ reply: () => json(added(1, 501)) });
 		try {
 			expect(await refused(() => f.call(gmailHistoryCursor(START)), "TRANSIENT")).toBe(true);
 			expect(f.count()).toBe(1);
@@ -622,7 +658,7 @@ function scriptedStress() {
 				return json({ historyId: "1016" });
 			const row = rows.find(
 				(item) =>
-					url.pathname === MESSAGES + item.id && url.searchParams.get("format") === "metadata",
+					url.pathname === MESSAGES + item.id && url.searchParams.get("format") === "minimal",
 			);
 			return row ? json(row) : new Response("{}", { status: 400 });
 		},
@@ -690,7 +726,7 @@ describe("bounded retained Gmail history pages", () => {
 			expect(
 				requests
 					.slice(1)
-					.every((row, index) => row.target === `${MESSAGES}${f.ids[index]}?format=metadata`),
+					.every((row, index) => row.target === `${MESSAGES}${f.ids[index]}?format=minimal`),
 			).toBe(true);
 			expect(requests.every((row) => row.method === "GET" && row.bodyLength === 0)).toBe(true);
 			const final = await sdkPage(f, third.cursor);
