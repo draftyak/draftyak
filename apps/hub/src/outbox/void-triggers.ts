@@ -99,12 +99,14 @@ export function endNativePluginSends(target: unknown): PluginSendsEnd {
 	return Object.freeze({
 		switchedOff: ({ pluginInstanceId }: { readonly pluginInstanceId: string }): void => {
 			const owner = id(pluginInstanceId);
-			for (let next: string | null = ""; next !== null; ) {
-				const after: string = next;
-				next = writeNativeOutboxTarget(target, (tx, scope) =>
-					endPage(target, tx, scope, OF_PLUGIN, owner, cause, after),
-				);
-			}
+			// A read that fails looks like damage. The second round ends what only failed once.
+			for (let round = 0; round < 2; round++)
+				for (let next: string | null = ""; next !== null; ) {
+					const after: string = next;
+					next = writeNativeOutboxTarget(target, (tx, scope) =>
+						endPage(target, tx, scope, OF_PLUGIN, owner, cause, after),
+					);
+				}
 		},
 		surfaceReplaced: (tx: SqlTransaction, pluginInstanceId: string): void => {
 			const owner = id(pluginInstanceId);

@@ -518,6 +518,22 @@ it("ends the rest although one item is damaged, which no claim accepts then", {
 		}
 });
 
+it("ends an item at a switch-off too that could not be read at first", async () => {
+	const { hub, ids, item } = await many(await setup(), 2),
+		{ f } = hub.p,
+		[first = ""] = ids,
+		{ mac } = itemRow(f, first);
+	damage(hub, "outbox", "id", first);
+	// Its row is whole again as soon as the next item ends.
+	withFault(
+		f,
+		`UPDATE ON outbox WHEN NEW.id='${item.id}'`,
+		() => switchOff(hub, item),
+		`UPDATE outbox SET mac='${mac}' WHERE id='${first}'`,
+	);
+	expect(ids.map((id) => stateOf(hub, id))).toEqual(ids.map(() => voided("plugin_quarantined")));
+});
+
 describe("more items than one page", () => {
 	const PAGE = OUTBOX_WITHDRAW_PAGE_SIZE;
 	const openIds = ({ p: { f } }: Hub): string[] =>
