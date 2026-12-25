@@ -1,6 +1,7 @@
 import type { LookupPermit } from "@draftyak/protocol/host-channel";
 import { type HostFetch, hostFetch } from "./fetch.ts";
-import type { HostChannel } from "./host.ts";
+import { type HostChannel, HostError } from "./host.ts";
+import type { ListenerScope } from "./listener.ts";
 import { openHostSocket } from "./socket.ts";
 
 export interface PluginInstance {
@@ -21,6 +22,8 @@ export interface PluginContext {
 	readonly signal: AbortSignal;
 	readonly fetch: HostFetch;
 	readonly ws: { open(url: string): Promise<HostSocket> };
+	/** Only in a channel_listen call: what it may go on using after it has returned. */
+	readonly listener?: ListenerScope;
 	readonly kv: {
 		get(key: string): Promise<unknown>;
 		set(key: string, value: unknown): Promise<void>;
@@ -42,6 +45,7 @@ export function createPluginContext(
 	signal: AbortSignal = new AbortController().signal,
 	// Internal serving plumbing; only the parent can authorize a presented grant.
 	lookupScope?: Readonly<{ lookupPermit?: LookupPermit }>,
+	listener?: ListenerScope,
 ): PluginContext {
 	return Object.freeze({
 		plugin: identity.plugin,
@@ -50,8 +54,11 @@ export function createPluginContext(
 		signal,
 		fetch: hostFetch(host, signal, lookupScope),
 		ws: Object.freeze({
-			open: (url: string): Promise<HostSocket> => openHostSocket(host, url, signal),
+			// This socket would end with the call, so a listen call has to open its own on the listener.
+			open: (url: string): Promise<HostSocket> =>
+				listener ? Promise.reject(new HostError("DENIED")) : openHostSocket(host, url, signal),
 		}),
+		...(listener ? { listener } : {}),
 		kv: Object.freeze({
 			async get(key: string): Promise<unknown> {
 				return (await host.request("host/kv.get", { key }, { signal })).value;

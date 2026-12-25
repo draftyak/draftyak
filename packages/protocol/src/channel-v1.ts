@@ -7,6 +7,11 @@ import {
 	wellFormedText,
 } from "./extension.ts";
 import {
+	LISTENER_MAX_LEASE_MS,
+	ListenerListenRequest,
+	ListenerListenResult,
+} from "./listener-v1.ts";
+import {
 	BlobRef,
 	Bytes,
 	ChatChannelType,
@@ -23,7 +28,7 @@ import { ContentType, SEND_TICKET_META, SendMethod, SendTicket, SendUrl } from "
 
 export const CHANNEL_V1 = "io.github.draftyak/channel";
 // channel_listen leases last at most 10 minutes and are renewed by calling again (§4 Health).
-export const MAX_LEASE_MS = 600_000;
+export const MAX_LEASE_MS: number = LISTENER_MAX_LEASE_MS;
 
 export const Cursor: z.ZodString = z
 	.string()
@@ -231,12 +236,11 @@ export type ChannelV1Tools = {
 		{ readonly attemptAt: number; readonly target: ReconcileTarget },
 		ReconcileResult
 	>;
-	readonly channel_listen: ToolContract<{ readonly leaseMs: number }, { readonly leaseMs: number }>;
+	readonly channel_listen: ToolContract<ListenerListenRequest, ListenerListenResult>;
 };
 
 const empty = z.strictObject({});
 const messages = z.array(MessageRef).min(1).max(100);
-const leaseMs = z.int().min(1_000).max(MAX_LEASE_MS);
 
 // MCP's tools/list requires an input schema whose root is an object, so unions say so too.
 const objectRoot = { type: "object" } as const;
@@ -430,9 +434,11 @@ export const channelV1: ExtensionContract<ChannelV1Tools> = {
 			output: z.strictObject({ candidates: z.array(MessageBody).max(50), complete: z.boolean() }),
 		},
 		channel_listen: {
-			description: "Holds the provider's event connection for the lease and signals host/changed.",
-			input: z.strictObject({ leaseMs }),
-			output: z.strictObject({ leaseMs }),
+			description:
+				"Holds the provider's event connection for the lease, as the listener the call names, " +
+				"and signals host/changed.",
+			input: ListenerListenRequest,
+			output: ListenerListenResult,
 			optional: true,
 		},
 	},

@@ -20,7 +20,13 @@ async function bundledNode(ctx: StepContext): Promise<Check> {
 export function m10Profile(wait: BenchWait = {}): Profile {
 	const description =
 		"pnpm verify:m10: prerequisites, the default steps, the M10 suites with strict skips, pnpm adr; it fails while a suite is pending and lists the checks that need a real machine";
-	return gateProfile({ name: "m10", description, suites: step, prerequisite: bundledNode }, wait);
+	// The M10 step names its suites itself; that there are filters at all tells the reserved step that it
+	// runs in a gate.
+	const heavyFilters = (): string[] => [];
+	return gateProfile(
+		{ name: "m10", description, suites: step, heavyFilters, prerequisite: bundledNode },
+		wait,
+	);
 }
 
 export const profile: Profile = m10Profile();
