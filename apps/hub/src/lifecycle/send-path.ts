@@ -84,7 +84,7 @@ export interface SendChannel {
 	readonly modes?: AccountModes;
 	/** Exchanges a token that is about to end. Without it, sends wait until something else does. */
 	readonly refresh?: CredentialRefresh;
-	/** Runs once every send has ended, before the credentials are locked. */
+	/** Runs once every send has ended. The credentials are locked after it, or after CHANNEL_END_MS. */
 	readonly close?: () => void | Promise<void>;
 }
 /** The channels that can send. Items of any other channel are held and never claimed. */
@@ -133,6 +133,8 @@ export interface SendPath {
 }
 
 const SETTLE_RETRY_MS = 60_000;
+/** Short, so that a stop ends within HUB_DRAIN_MS even after the 8 seconds a running send gets. */
+const CHANNEL_END_MS = 1_000;
 export const LOG_END = "SELECT last_seq AS seq FROM main.event_meta WHERE singleton=1";
 const CHANGE_AFTER = `SELECT 1 FROM main.events
  WHERE seq>? AND kind IN ('outbox.changed','accounts.changed') LIMIT 1`;
@@ -266,12 +268,16 @@ export function createSendPath(options: SendPathOptions): SendPath {
 			const create = options.channels?.[kind];
 			if (!create) continue;
 			try {
-				const channel = keep(create(parts), (part) => part.close?.());
-				senders[kind] = channel.sender;
-				hooks[kind] = channel.hooks;
-				if (channel.issue) issuers[kind] = channel.issue;
-				if (channel.modes) modes[kind] = channel.modes;
-				if (channel.refresh) exchanges[kind] = channel.refresh;
+				const channel = keep(create(parts), (part) =>
+						withDeadline(clock, CHANNEL_END_MS, () => part.close?.()).then(ignore),
+					),
+					// A channel with a field that can't be read is registered with none of them.
+					{ sender, hooks: checks, issue, modes: mode, refresh } = channel;
+				senders[kind] = sender;
+				hooks[kind] = checks;
+				if (issue) issuers[kind] = issue;
+				if (mode) modes[kind] = mode;
+				if (refresh) exchanges[kind] = refresh;
 			} catch {
 				say("SEND_CHANNEL_UNAVAILABLE");
 			}

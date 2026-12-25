@@ -341,6 +341,30 @@ describe("the running send path", () => {
 		expect(hub.state(mail).state).toBe("SCHEDULED");
 	});
 
+	it.each(["issue", "modes", "refresh"])(
+		"sends nothing through a channel whose %s can't be read",
+		async (field) => {
+			const item = await hub.approve("at"),
+				run = await hub.start({
+					change: (channel) =>
+						Object.defineProperty({ ...channel }, field, {
+							get() {
+								throw new Error("DYTEST-private");
+							},
+						}),
+				});
+			await hub.pass(until(item.notBefore) + MINUTE);
+			expect(run.errors).toEqual(["SEND_CHANNEL_UNAVAILABLE"]);
+			expect(run.chat?.requests).toEqual([]);
+			expect(run.path.holds()).toEqual([
+				expect.objectContaining({ outboxId: item.id, kind: "account", scope: "item" }),
+			]);
+			expect(hub.state(item).state).toBe("SCHEDULED");
+			await run.path.close();
+			expect(run.chat?.closed).toBe(1);
+		},
+	);
+
 	it("holds an item while its channel says that the account can't send", async () => {
 		const item = await hub.approve("at");
 		let mode: "full" | "unavailable" = "unavailable";
@@ -554,6 +578,36 @@ describe("the end of the send path", () => {
 			"channel closed, credentials open",
 			"transport closed",
 		]);
+	});
+
+	it("locks its parts and lets the session close when a channel's own end never comes", async () => {
+		const item = await hub.approve("now"),
+			{ change, closed } = noting(item),
+			{ lifecycle } = await hub.start({
+				closed,
+				change(channel, parts) {
+					const noted = change(channel, parts);
+					return {
+						...noted,
+						close() {
+							void noted.close?.();
+							return new Promise(() => {});
+						},
+					};
+				},
+			}),
+			done = vi.fn();
+		void lifecycle.stop("shutdown").then(done);
+		await settle(10);
+		const before = ["transport drained", "channel closed, credentials open"];
+		expect(wire.order).toEqual(before);
+		await hub.pass(SECOND);
+		expect(wire.order).toEqual([
+			...before,
+			"transport closed",
+			"session closed, credentials locked",
+		]);
+		expect(done).toHaveBeenCalledWith(expect.objectContaining({ outstanding: 0, failures: 0 }));
 	});
 });
 
