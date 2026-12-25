@@ -2,8 +2,10 @@ use std::collections::BTreeMap;
 
 use draftyak_desktop::{
     approval::{
-        render::page::{Desk, PATHS},
-        snapshot::{Fetched, Refusal, Review},
+        desk::Desk,
+        panel::{Block, Form, Item, Next, Panel, Press, Work},
+        render::page::PATHS,
+        snapshot::{Fetched, Review},
         time::Clock,
     },
     window_security::{
@@ -29,6 +31,27 @@ fn isolation() -> IsolationOrigin {
 
 fn clock() -> Clock {
     Clock::new(1_792_339_320_000, Some("America/New_York"))
+}
+
+/// A form with nothing but the message.
+struct Shown(Item);
+
+impl Panel for Shown {
+    fn form(&self) -> Form {
+        Form {
+            title: self.0.view().title,
+            blocks: vec![Block::Review {
+                view: self.0.clone(),
+            }],
+            problem: None,
+            buttons: Vec::new(),
+            waiting: false,
+        }
+    }
+
+    fn press(&mut self, _: Press) -> Work<'_> {
+        Box::pin(async { Next::Again })
+    }
 }
 
 /// The shared base review, checked and laid out for the approval window.
@@ -57,9 +80,9 @@ fn desk() -> Desk {
             revisions: None,
         },
     );
-    assert!(review.is_ok());
+    let item = Item::new(review.unwrap(), &clock()).unwrap();
     let desk = Desk::default();
-    desk.show(review, &clock());
+    desk.open(Box::new(Shown(item)));
     desk
 }
 
@@ -237,14 +260,14 @@ fn navigation_policy_is_specific_to_each_window_and_document() {
 }
 
 #[test]
-fn the_approval_policy_allows_only_its_own_origin() {
+fn the_approval_policy_allows_only_its_own_origin_and_the_apps_commands() {
     let isolation = isolation();
     let policy = isolation.trusted_csp();
     for directive in [
         "default-src 'none'",
         "script-src 'self';",
         "img-src 'none'",
-        "connect-src 'self';",
+        "connect-src 'self' ipc: https://ipc.localhost;",
         "worker-src 'none'",
         "object-src 'none'",
         "base-uri 'none'",
@@ -255,7 +278,21 @@ fn the_approval_policy_allows_only_its_own_origin() {
     ] {
         assert!(policy.contains(directive), "{directive}");
     }
-    assert!(!policy.contains("ipc") && !policy.contains("unsafe"));
+    let policy = directives(&policy);
+    let own = isolation.csp();
+    let own = directives(&own);
+    for (name, sources) in &policy {
+        let reaches = sources.iter().any(|source| source.contains("ipc"));
+        assert_eq!(reaches, name == "connect-src", "{name}");
+        assert!(!sources.iter().any(|source| source.contains("unsafe")));
+        // Images and connections aside, it is the main window's policy.
+        if name == "img-src" {
+            assert_eq!(sources, &["'none'"]);
+        } else if name != "connect-src" {
+            assert_eq!(sources, &own[name], "{name}");
+        }
+    }
+    assert_eq!(policy.len(), own.len());
 }
 
 #[test]
@@ -328,11 +365,9 @@ fn the_open_review_is_answered_only_to_the_approval_window() {
     };
     let review = body("/review.json");
     assert_eq!(review["state"], "open");
-    assert_eq!(review["view"]["fingerprint"], "5CD36DF1");
-    assert_eq!(
-        review["view"]["message"]["text"],
-        json!(["Hello, caf\u{e9}.\n"])
-    );
+    let view = &review["form"]["blocks"][0]["view"];
+    assert_eq!(view["fingerprint"], "5CD36DF1");
+    assert_eq!(view["message"]["text"], json!(["Hello, caf\u{e9}.\n"]));
     let moment = body("/clock.json");
     assert_eq!(moment["serial"], review["serial"]);
     assert_eq!(moment["status"]["text"], "Waiting for your approval");
@@ -344,26 +379,26 @@ fn the_open_review_is_answered_only_to_the_approval_window() {
 }
 
 #[test]
-fn a_refused_review_leaves_only_its_reason() {
+fn a_closed_review_is_not_answered_to_anyone() {
     let desk = desk();
-    desk.show(Err(Refusal::ContentMismatch), &clock());
-    let response = draftyak_desktop::window_security::trusted_response(
-        TRUSTED_LABEL,
-        request(
-            Method::GET,
-            &format!("{}/review.json", trusted_address()),
-            None,
-        ),
-        &isolation(),
-        &desk,
-        &clock(),
+    let serial = desk.clear();
+    let answer = |path: &str| -> Value {
+        let response = draftyak_desktop::window_security::trusted_response(
+            TRUSTED_LABEL,
+            request(Method::GET, &format!("{}{path}", trusted_address()), None),
+            &isolation(),
+            &desk,
+            &clock(),
+        );
+        serde_json::from_slice(response.body()).unwrap()
+    };
+    assert_eq!(
+        answer("/review.json"),
+        json!({"state": "empty", "serial": serial})
     );
     assert_eq!(
-        serde_json::from_slice::<Value>(response.body()).unwrap(),
-        json!({
-            "state": "refused", "serial": 2, "code": "REVIEW_CONTENT_MISMATCH",
-            "text": "The message doesn't match its hash."
-        })
+        answer("/clock.json"),
+        json!({"serial": serial, "busy": false, "blocked": false})
     );
 }
 

@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 
 use serde::{Deserialize, Serialize};
 use tauri::{
-    AppHandle, Builder, Manager, Runtime, State, Url, Webview, WebviewUrl, WebviewWindow,
+    AppHandle, Builder, Manager, Runtime, State, Webview, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
     async_runtime::{self, JoinHandle},
     ipc::Channel,
@@ -10,15 +10,16 @@ use tauri::{
 };
 
 use crate::{
-    approval::{
-        render::page::{DOCUMENT, Desk},
-        snapshot::{Refusal, Review},
-        time::Clock,
-    },
+    approval::{desk::Desk, time::Clock},
     hub_host::{Device, HubHost, HubPhase},
     trust::HubStanding,
-    window_security::{self, IsolationOrigin, MAIN_LABEL, TRUSTED_LABEL, TRUSTED_SCHEME},
+    window_security::{self, IsolationOrigin, MAIN_LABEL, TRUSTED_SCHEME},
 };
+
+mod panels;
+mod review;
+
+pub use panels::{open_panel, open_trusted};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -145,7 +146,11 @@ pub fn configure<R: Runtime>(builder: Builder<R>, isolation: IsolationOrigin) ->
         .manage(OpeningMain::default())
         .manage(Watch::default())
         .manage(Desk::default())
+        .manage(review::Asked::default())
         .invoke_handler(tauri::generate_handler![
+            panels::panel_close,
+            panels::panel_press,
+            review::review_open,
             shell_retry,
             shell_select_mode,
             shell_state,
@@ -208,47 +213,6 @@ pub fn open_main_once<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         open_main(app)?;
     }
     Ok(())
-}
-
-fn trusted_document() -> Url {
-    format!("{}{DOCUMENT}", window_security::trusted_origin())
-        .parse()
-        .expect("fixed trusted document URL")
-}
-
-/// Shows a checked item, or why it can't be shown, in the approval window. Native code calls this
-/// with what it fetched itself, one item at a time and not from a synchronous command or an event
-/// handler: opening a window there hangs on Windows.
-pub fn show_review<R: Runtime>(
-    app: &AppHandle<R>,
-    review: Result<Review, Refusal>,
-) -> tauri::Result<WebviewWindow<R>> {
-    app.state::<Desk>().show(review, &Clock::system());
-    let Some(window) = app.get_webview_window(TRUSTED_LABEL) else {
-        return open_trusted(app);
-    };
-    window.navigate(trusted_document())?;
-    window.unminimize()?;
-    window.set_focus()?;
-    Ok(window)
-}
-
-/// The separate review window. It has no commands, and only native code can open it.
-pub fn open_trusted<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
-    let url = trusted_document();
-    let directory = app.path().app_cache_dir()?.join("webview/approval");
-    let window = confined_window(app, TRUSTED_LABEL, WebviewUrl::External(url))
-        .title("DraftYak review")
-        .incognito(true)
-        .data_directory(directory)
-        .build()?;
-    let handle = app.clone();
-    window.on_window_event(move |event| {
-        if matches!(event, WindowEvent::Destroyed) {
-            handle.state::<Desk>().clear();
-        }
-    });
-    Ok(window)
 }
 
 #[cfg(all(test, windows, feature = "native-engine-tests"))]

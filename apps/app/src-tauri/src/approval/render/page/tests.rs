@@ -1,14 +1,58 @@
+use std::sync::Arc;
+
 use serde_json::{Map, Value, json};
 
-use super::{Desk, PATHS};
+use super::PATHS;
 use crate::approval::{
-    render::{Moment, View},
+    desk::Desk,
+    panel::{Block, Button, Fact, Form, Next, Panel, Press, Style, Tone, Work},
+    render::{Moment, View, text::Text},
+    send::{
+        SendPanel,
+        hub::{Answer, Changes, Failure, Parties, SendHub, Signed},
+    },
     snapshot::{
-        Refusal,
-        tests::{Answers, EXPIRES_AT, OWNER, RUN, chat, email, email_content, revision},
+        Refusal, Review,
+        tests::{Answers, EXPIRES_AT, OUTBOX, OWNER, RUN, chat, email, email_content, revision},
     },
     time::Clock,
 };
+
+/// A hub that nobody asks: these tests only look at the window.
+struct NoHub;
+impl SendHub for NoHub {
+    fn parties(&self) -> Answer<'_, Parties> {
+        unreachable!()
+    }
+    fn ask<'a>(
+        &'a self,
+        _: &'static str,
+        _: Option<&'a str>,
+        _: Option<zeroize::Zeroizing<Vec<u8>>>,
+    ) -> Answer<'a, Vec<u8>> {
+        unreachable!()
+    }
+    fn sign(
+        &self,
+        _: draftyak_protocol::statements::send::SendStatement,
+    ) -> Result<Signed, Failure> {
+        unreachable!()
+    }
+    fn follow(&self, _: &str) -> Box<dyn Changes> {
+        unreachable!()
+    }
+}
+
+fn show(desk: &Desk, read: Result<Review, Refusal>, clock: &Clock) -> u64 {
+    let now = clock.clone();
+    let now = Arc::new(move || now.clone());
+    desk.open(Box::new(SendPanel::new(
+        Arc::new(NoHub),
+        OUTBOX.into(),
+        read,
+        now,
+    )))
+}
 
 fn clock() -> Clock {
     Clock::new(EXPIRES_AT - 60 * 60_000, Some("America/Chicago"))
@@ -27,65 +71,82 @@ fn an_empty_desk_says_so() {
         data(&desk, "/review.json", &clock()),
         json!({"state": "empty", "serial": 0})
     );
-    assert_eq!(data(&desk, "/clock.json", &clock()), json!({"serial": 0}));
-    assert!(desk.current().is_none());
+    assert_eq!(
+        data(&desk, "/clock.json", &clock()),
+        json!({"serial": 0, "busy": false, "blocked": false})
+    );
+    assert!(desk.shown().is_none());
 }
 
 #[test]
 fn the_open_item_is_served_exactly_and_its_clock_moves() {
     let desk = Desk::default();
     let review = || Answers::new(&email(), &json!([])).check();
-    assert_eq!(desk.show(review(), &clock()), 1);
+    let serial = show(&desk, review(), &clock());
     let expected = review().unwrap();
+    let shown = data(&desk, "/review.json", &clock());
     assert_eq!(
-        data(&desk, "/review.json", &clock()),
-        json!({"state": "open", "serial": 1, "view": View::new(&expected, &clock()).unwrap()})
+        (&shown["state"], &shown["serial"], &shown["busy"]),
+        (&json!("open"), &json!(serial), &json!(false))
+    );
+    assert_eq!(
+        shown["form"]["blocks"][0],
+        json!({"kind": "review", "view": View::new(&expected, &clock()).unwrap()})
     );
     let ended = Clock::new(EXPIRES_AT, Some("Europe/London"));
-    for now in [clock(), ended] {
+    for (now, blocked) in [(clock(), false), (ended, true)] {
         let mut moment = serde_json::to_value(Moment::new(&expected, &now)).unwrap();
-        moment["serial"] = json!(1);
+        moment["serial"] = json!(serial);
+        moment["busy"] = json!(false);
+        moment["blocked"] = json!(blocked);
         assert_eq!(data(&desk, "/clock.json", &now), moment);
     }
-    let (serial, current) = desk.current().unwrap();
-    assert_eq!(serial, 1);
-    assert_eq!(current.content_hash(), expected.content_hash());
+    let (_, form) = desk.shown().unwrap();
+    assert_eq!(
+        form.review().unwrap().content_hash(),
+        expected.content_hash()
+    );
 }
 
 #[test]
 fn each_change_takes_a_new_number_and_leaves_nothing_behind() {
     let desk = Desk::default();
-    desk.show(Answers::new(&email(), &json!([])).check(), &clock());
-    assert_eq!(
-        desk.show(Answers::new(&chat(), &json!([])).check(), &clock()),
-        2
-    );
+    let email = Answers::new(&email(), &json!([]));
+    let chat = Answers::new(&chat(), &json!([]));
+    let first = show(&desk, email.check(), &clock());
+    let second = show(&desk, chat.check(), &clock());
+    assert!(second > first);
     let shown = data(&desk, "/review.json", &clock());
-    assert_eq!(shown["view"]["title"], "Review chat message");
-    assert_eq!(shown["view"].get("subject"), None);
+    assert_eq!(shown["form"]["title"], "Review chat message");
+    assert_eq!(shown["form"]["blocks"][0]["view"].get("subject"), None);
 
     // The same item again is still a new number: an earlier look at it no longer counts.
-    desk.show(Answers::new(&chat(), &json!([])).check(), &clock());
-    assert_eq!(desk.current().unwrap().0, 3);
+    let third = show(&desk, chat.check(), &clock());
+    assert!(third > second);
 
-    assert_eq!(desk.show(Err(Refusal::ContentMismatch), &clock()), 4);
+    let fourth = show(&desk, Err(Refusal::ContentMismatch), &clock());
+    let refused = data(&desk, "/review.json", &clock());
+    assert_eq!(refused["form"]["title"], "This message can't be shown");
+    assert_eq!(
+        refused["form"]["blocks"],
+        json!([
+            {"kind": "notice", "tone": "warning", "text": "The message doesn't match its hash."},
+            {"kind": "text", "text": "REVIEW_CONTENT_MISMATCH"}
+        ])
+    );
+    assert_eq!(
+        data(&desk, "/clock.json", &clock()),
+        json!({"serial": fourth, "busy": false, "blocked": false})
+    );
+    assert!(desk.shown().unwrap().1.review().is_none());
+
+    show(&desk, email.check(), &clock());
+    let last = desk.clear();
     assert_eq!(
         data(&desk, "/review.json", &clock()),
-        json!({
-            "state": "refused", "serial": 4, "code": "REVIEW_CONTENT_MISMATCH",
-            "text": "The message doesn't match its hash."
-        })
+        json!({"state": "empty", "serial": last})
     );
-    assert_eq!(data(&desk, "/clock.json", &clock()), json!({"serial": 4}));
-    assert!(desk.current().is_none());
-
-    desk.show(Answers::new(&email(), &json!([])).check(), &clock());
-    assert_eq!(desk.clear(), 6);
-    assert_eq!(
-        data(&desk, "/review.json", &clock()),
-        json!({"state": "empty", "serial": 6})
-    );
-    assert!(desk.current().is_none());
+    assert!(desk.shown().is_none());
 }
 
 #[test]
@@ -96,12 +157,10 @@ fn an_item_that_cannot_be_rendered_is_refused_not_shown_in_part() {
     let mut snapshot = email();
     snapshot["body"]["text"] = json!(links);
     let desk = Desk::default();
-    desk.show(Answers::new(&snapshot, &json!([])).check(), &clock());
-    assert_eq!(
-        data(&desk, "/review.json", &clock())["code"],
-        "REVIEW_TOO_MANY_LINKS"
-    );
-    assert!(desk.current().is_none());
+    show(&desk, Answers::new(&snapshot, &json!([])).check(), &clock());
+    let shown = data(&desk, "/review.json", &clock());
+    assert_eq!(shown["form"]["blocks"][1]["text"], "REVIEW_TOO_MANY_LINKS");
+    assert!(desk.shown().unwrap().1.review().is_none());
 }
 
 #[test]
@@ -161,12 +220,17 @@ fn the_documents_hold_no_inline_code_and_no_way_out() {
         "serviceWorker",
         "Worker(",
         "postMessage",
-        "__TAURI",
         "WebSocket",
         "XMLHttpRequest",
         "\\u",
     ] {
         assert!(!script.contains(escape), "{escape}");
+    }
+    // The page asks the app for two things only, both in one place.
+    assert_eq!(script.matches("__TAURI").count(), 1);
+    assert_eq!(script.matches("call(\"").count(), 2);
+    for command in ["call(\"panel_press\"", "call(\"panel_close\""] {
+        assert_eq!(script.matches(command).count(), 1, "{command}");
     }
     for outside in ["url(", "@import", "http", "content:"] {
         assert!(!style.contains(outside), "{outside}");
@@ -243,18 +307,101 @@ fn hostile() -> Answers {
     answers
 }
 
+/// Every kind of block at once, with hostile text wherever a form takes text from outside.
+struct Everything;
+
+impl Panel for Everything {
+    fn form(&self) -> Form {
+        let hostile = "<img src=x onerror=\"window.ran=1\">\u{202e}gpj.exe";
+        Form {
+            title: "Sample form",
+            blocks: vec![
+                Block::Text {
+                    text: hostile.into(),
+                },
+                Block::Notice {
+                    tone: Tone::Info,
+                    text: "A quiet notice".into(),
+                },
+                Block::Notice {
+                    tone: Tone::Danger,
+                    text: "A loud notice".into(),
+                },
+                Block::Facts {
+                    facts: vec![Fact {
+                        label: "Name",
+                        value: Text::line(hostile),
+                        note: Some("As it calls itself".into()),
+                    }],
+                },
+                Block::Code {
+                    label: "Compare these",
+                    groups: vec!["ABCD".into(), "EF23".into(), "WXYZ".into()],
+                },
+                Block::Entry {
+                    name: "code",
+                    label: "Pairing code",
+                    hint: Some("From the other computer"),
+                    max: 12,
+                },
+                Block::Secret {
+                    name: "pin",
+                    label: "PIN",
+                    hint: None,
+                    digits: true,
+                    max: 8,
+                },
+                Block::Check {
+                    name: "NEW_RECIPIENT",
+                    label: "I have checked it".into(),
+                    detail: Some(Text::line(hostile)),
+                    required: true,
+                    on: false,
+                },
+                Block::Check {
+                    name: "later",
+                    label: "Ask me later".into(),
+                    detail: None,
+                    required: false,
+                    on: true,
+                },
+            ],
+            problem: None,
+            buttons: vec![
+                Button {
+                    action: "go",
+                    label: "Go on",
+                    style: Style::Main,
+                    enabled: true,
+                },
+                Button {
+                    action: "forget",
+                    label: "Forget",
+                    style: Style::Danger,
+                    enabled: true,
+                },
+            ],
+            waiting: false,
+        }
+    }
+
+    fn press(&mut self, _: Press) -> Work<'_> {
+        Box::pin(async { Next::Again })
+    }
+}
+
 #[test]
 fn the_browser_test_loads_what_the_desk_answers() {
     let desk = Desk::default();
+    let now = Clock::new(1_792_166_400_000, Some("America/Chicago"));
     let mut states = Map::new();
-    for (name, review) in [
-        ("hostile", hostile().check()),
-        ("chat", Answers::new(&chat(), &json!([])).check()),
-        ("refused", Err(Refusal::ContentMismatch)),
-    ] {
-        assert!(name == "refused" || review.is_ok(), "{review:?}");
-        let now = Clock::new(1_792_166_400_000, Some("America/Chicago"));
-        desk.show(review, &now);
+    for name in ["hostile", "chat", "refused", "form"] {
+        match name {
+            "hostile" => show(&desk, hostile().check(), &now),
+            "chat" => show(&desk, Answers::new(&chat(), &json!([])).check(), &now),
+            "refused" => show(&desk, Err(Refusal::ContentMismatch), &now),
+            _ => desk.open(Box::new(Everything)),
+        };
         let state = json!({
             "review": data(&desk, "/review.json", &now), "clock": data(&desk, "/clock.json", &now)
         });

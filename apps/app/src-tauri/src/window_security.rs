@@ -6,13 +6,16 @@ use tauri::{
 };
 
 use crate::approval::{
-    render::page::{DOCUMENT, Desk, PATHS},
+    desk::Desk,
+    render::page::{DOCUMENT, PATHS},
     time::Clock,
 };
 
 pub const MAIN_LABEL: &str = "main";
 pub const TRUSTED_LABEL: &str = "approval";
 pub const TRUSTED_SCHEME: &str = "approval";
+/// Where a page sends its commands, on every system.
+const IPC: &str = "ipc: https://ipc.localhost";
 // The exact style injected by Tauri 2.12.4 to hide its isolation iframe.
 const ISOLATION_STYLE: &str = "'sha256-YEercZJImS+vUX2bz7vkQ0aA4rtBIPLuCEWz+yraQ/g='";
 
@@ -44,12 +47,13 @@ impl IsolationOrigin {
     }
 
     pub fn csp(&self) -> String {
-        self.policy("'self'", "ipc: https://ipc.localhost")
+        self.policy("'self'", IPC)
     }
 
-    /// The approval window has no commands. It loads its data from its own origin only.
+    /// The approval window loads its data from its own origin and reaches the app's commands, of
+    /// which it has two.
     pub fn trusted_csp(&self) -> String {
-        self.policy("'none'", "'self'")
+        self.policy("'none'", &format!("'self' {IPC}"))
     }
 }
 

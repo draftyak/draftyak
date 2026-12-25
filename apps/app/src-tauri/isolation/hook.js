@@ -4,25 +4,55 @@
 	const refuse = () => {
 		throw new Error("SHELL_IPC_FORBIDDEN");
 	};
+	const NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 	const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 	const has = (body, ...names) => {
 		const keys = Object.keys(body);
 		return keys.length === names.length && names.every((name) => keys.includes(name));
 	};
+	const holds = (values, limit, accepts) => {
+		if (!isObject(values)) return false;
+		const entries = Object.entries(values);
+		return (
+			entries.length <= limit && entries.every(([name, value]) => NAME.test(name) && accepts(value))
+		);
+	};
 	const matches = (value, form) => typeof value === "string" && form.test(value);
+	const isSerial = (value) => Number.isSafeInteger(value) && value >= 0;
+	const isText = (value) => typeof value === "string" && value.length <= 4096;
+	const isBoolean = (value) => typeof value === "boolean";
 
-	// What the page may ask of the app. Native code checks the window and all of it again.
+	// What each document may ask of the app. Native code checks the window and all of it again.
 	const MAIN = {
+		review_open: (body) =>
+			has(body, "id", "kind") &&
+			body.kind === "send" &&
+			matches(body.id, /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/),
 		shell_retry: (body) => has(body),
 		shell_select_mode: (body) =>
 			has(body, "mode") && (body.mode === "hub" || body.mode === "connect"),
 		shell_state: (body) => has(body),
 		shell_watch: (body) => has(body, "channel") && matches(body.channel, /^__CHANNEL__:\d{1,10}$/),
 	};
+	const APPROVAL = {
+		panel_close: (body) => has(body, "serial") && isSerial(body.serial),
+		panel_press: (body) =>
+			has(body, "action", "checks", "serial", "typed") &&
+			isSerial(body.serial) &&
+			matches(body.action, NAME) &&
+			holds(body.typed, 8, isText) &&
+			holds(body.checks, 64, isBoolean),
+	};
+	// The document around this frame, which can't be changed by anything that it sends.
+	const around = window.location?.ancestorOrigins;
+	const isApproval =
+		around?.length === 1 &&
+		(around[0] === "https://approval.localhost" || around[0] === "approval://localhost");
+	const allowed = isApproval ? APPROVAL : MAIN;
 
 	window.__TAURI_ISOLATION_HOOK__ = (message) => {
 		if (!isObject(message) || !isObject(message.payload)) return refuse();
-		if (typeof message.cmd !== "string" || !Object.hasOwn(MAIN, message.cmd)) return refuse();
-		return MAIN[message.cmd](message.payload) ? message : refuse();
+		if (typeof message.cmd !== "string" || !Object.hasOwn(allowed, message.cmd)) return refuse();
+		return allowed[message.cmd](message.payload) ? message : refuse();
 	};
 })();

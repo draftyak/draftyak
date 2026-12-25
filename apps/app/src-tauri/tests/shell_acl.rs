@@ -1,11 +1,18 @@
 use std::{
-    sync::Arc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
 
 use draftyak_desktop::{
-    approval::{render::page::Desk, snapshot::Refusal},
+    approval::{
+        desk::Desk,
+        panel::{Block, Button, Form, Next, Panel, Press, Style, Work},
+        send::hub::{Answer, Changes, Failure, Parties, SendHub, SendSource, Signed},
+    },
     device_store::DeviceStore,
     hub_host::{HubHost, Parts, Preparation},
     quit::{
@@ -16,6 +23,7 @@ use draftyak_desktop::{
     sidecar::{Policy, StartMaterialUnavailable},
     window_security,
 };
+use draftyak_protocol::statements::send::SendStatement;
 use draftyak_transport::key_store::testing::TestStore;
 use serde_json::{Value, json};
 use tauri::{
@@ -25,6 +33,8 @@ use tauri::{
     test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder},
     webview::InvokeRequest,
 };
+use tokio::sync::oneshot;
+use zeroize::Zeroizing;
 
 /// A host without a hub to start.
 fn host() -> Arc<HubHost> {
@@ -72,16 +82,24 @@ fn invoke(
     .map(|response| response.deserialize().unwrap())
 }
 
-const COMMANDS: [&str; 4] = [
+/// Everything the main window's page may ask.
+const COMMANDS: &[&str] = &[
+    "review_open",
     "shell_retry",
     "shell_select_mode",
     "shell_state",
     "shell_watch",
 ];
 
+/// Everything the approval window's page may ask.
+const APPROVAL_COMMANDS: &[&str] = &["panel_close", "panel_press"];
+
 /// Arguments that suit every command.
 fn arguments() -> Value {
-    json!({"mode": "hub", "channel": "__CHANNEL__:7"})
+    json!({
+        "mode": "hub", "channel": "__CHANNEL__:7", "kind": "send", "id": ITEM,
+        "serial": 1, "action": "go", "typed": {}, "checks": {},
+    })
 }
 
 // Every Tauri app registers these for itself.
@@ -184,7 +202,7 @@ fn a_shell_without_a_host_answers_nothing() {
         .build(context)
         .unwrap();
     let main = shell::open_main(app.handle()).unwrap();
-    for command in COMMANDS {
+    for &command in COMMANDS {
         assert!(ask(&main, command, arguments()).is_err(), "{command}");
     }
 }
@@ -193,7 +211,7 @@ fn a_shell_without_a_host_answers_nothing() {
 fn remote_request_origin_cannot_use_the_main_capability() {
     let app = app();
     let main = shell::open_main(app.handle()).unwrap();
-    for command in COMMANDS {
+    for &command in COMMANDS {
         let answer = invoke(&main, "https://untrusted.invalid", command, arguments());
         assert_not_permitted(answer);
     }
@@ -208,14 +226,14 @@ fn local_origin_does_not_grant_an_unlisted_window_a_capability() {
         .use_https_scheme(true)
         .build()
         .unwrap();
-    for command in COMMANDS {
+    for &command in COMMANDS.iter().chain(APPROVAL_COMMANDS) {
         assert_not_permitted(ask(&other, command, arguments()));
     }
     assert_eq!(state(&main), untouched());
 }
 
 #[test]
-fn approval_window_has_no_shell_or_native_approval_commands() {
+fn approval_window_has_no_commands_but_its_own_two() {
     let app = app();
     let main = shell::open_main(app.handle()).unwrap();
     let approval = shell::open_trusted(app.handle()).unwrap();
@@ -223,10 +241,10 @@ fn approval_window_has_no_shell_or_native_approval_commands() {
         window_security::trusted_origin(),
         window_security::main_origin(),
     ] {
-        for command in COMMANDS
-            .into_iter()
-            .chain(["approve", "confirm", "open_trusted"])
-            .chain(PLUGIN_COMMANDS)
+        for &command in COMMANDS
+            .iter()
+            .chain(&["approve", "confirm", "open_trusted"])
+            .chain(&PLUGIN_COMMANDS)
         {
             assert_not_permitted(invoke(&approval, &origin, command, arguments()));
         }
@@ -234,18 +252,424 @@ fn approval_window_has_no_shell_or_native_approval_commands() {
     assert_eq!(state(&main), untouched());
 }
 
+/// What a panel of these tests saw.
+#[derive(Clone, Default)]
+struct Seen {
+    presses: Arc<Mutex<Vec<String>>>,
+    closed: Arc<AtomicUsize>,
+}
+
+struct Sample {
+    seen: Seen,
+    next: Option<Next>,
+    /// Holds a press back until it is told to go on.
+    held: Option<oneshot::Receiver<()>>,
+}
+
+impl Sample {
+    fn new(seen: &Seen) -> Box<Self> {
+        Box::new(Self {
+            seen: seen.clone(),
+            next: None,
+            held: None,
+        })
+    }
+}
+
+impl Panel for Sample {
+    fn form(&self) -> Form {
+        Form {
+            title: "Sample",
+            blocks: vec![Block::Secret {
+                name: "pin",
+                label: "PIN",
+                hint: None,
+                digits: true,
+                max: 6,
+            }],
+            problem: None,
+            buttons: vec![Button {
+                action: "go",
+                label: "Go on",
+                style: Style::Main,
+                enabled: true,
+            }],
+            waiting: false,
+        }
+    }
+
+    fn press(&mut self, press: Press) -> Work<'_> {
+        let typed = press.typed["pin"].to_string();
+        self.seen.presses.lock().unwrap().push(typed);
+        Box::pin(async {
+            if let Some(held) = self.held.take() {
+                let _ = held.await;
+            }
+            self.next.take().unwrap_or(Next::Again)
+        })
+    }
+
+    fn closed(&mut self) {
+        self.seen.closed.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+fn within(what: &str, holds: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !holds() {
+        assert!(Instant::now() < deadline, "{what}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Opens a panel and waits for its window and its number.
+fn open(app: &App<MockRuntime>, panel: Box<dyn Panel>) -> (WebviewWindow<MockRuntime>, u64) {
+    let desk = app.state::<Desk>();
+    let before = desk.shown().map_or(0, |(serial, _)| serial);
+    shell::open_panel(app.handle(), panel).unwrap();
+    within("the panel opens", || {
+        desk.shown().is_some_and(|(serial, _)| serial > before)
+            && app
+                .get_webview_window(window_security::TRUSTED_LABEL)
+                .is_some()
+    });
+    let window = app
+        .get_webview_window(window_security::TRUSTED_LABEL)
+        .unwrap();
+    (window, desk.shown().unwrap().0)
+}
+
+fn go(serial: u64) -> Value {
+    json!({"serial": serial, "action": "go", "typed": {"pin": "123456"}, "checks": {}})
+}
+
+fn from_approval(
+    window: &WebviewWindow<MockRuntime>,
+    command: &str,
+    body: Value,
+) -> Result<Value, Value> {
+    invoke(window, &window_security::trusted_origin(), command, body)
+}
+
 #[test]
-fn a_review_opens_the_one_approval_window_and_the_next_one_reuses_it() {
+fn a_panel_opens_the_one_approval_window_and_the_next_one_reuses_it() {
     let app = app();
     shell::open_main(app.handle()).unwrap();
-    let desk = app.state::<Desk>();
-    for (round, refusal) in [(1, Refusal::Unavailable), (2, Refusal::ItemMismatch)] {
-        let window = shell::show_review(app.handle(), Err(refusal)).unwrap();
-        assert_eq!(window.label(), window_security::TRUSTED_LABEL);
-        assert_eq!(app.webview_windows().len(), 2);
-        assert!(desk.current().is_none());
-        assert_eq!(desk.clear(), round * 2);
+    let (first, second) = (Seen::default(), Seen::default());
+    let (window, serial) = open(&app, Sample::new(&first));
+    assert_eq!(window.label(), window_security::TRUSTED_LABEL);
+    assert_eq!(app.webview_windows().len(), 2);
+    let (window, next) = open(&app, Sample::new(&second));
+    assert_eq!(app.webview_windows().len(), 2);
+    assert_eq!(first.closed.load(Ordering::SeqCst), 1);
+    assert_eq!(second.closed.load(Ordering::SeqCst), 0);
+    // A press on the form that was there before reaches neither panel.
+    assert_eq!(
+        from_approval(&window, "panel_press", go(serial)),
+        Err(json!("PANEL_CHANGED"))
+    );
+    assert!(first.presses.lock().unwrap().is_empty());
+    assert!(second.presses.lock().unwrap().is_empty());
+    assert_eq!(
+        from_approval(&window, "panel_press", go(next)),
+        Ok(Value::Null)
+    );
+    assert_eq!(*second.presses.lock().unwrap(), ["123456"]);
+}
+
+#[test]
+fn a_press_counts_once_and_only_as_the_form_allows_it() {
+    let app = app();
+    let seen = Seen::default();
+    let (window, serial) = open(&app, Sample::new(&seen));
+    for (body, refusal) in [
+        (
+            json!({"serial": serial, "action": "approve", "typed": {}, "checks": {}}),
+            "PANEL_ACTION_REFUSED",
+        ),
+        (
+            json!({"serial": serial, "action": "go", "typed": {"other": "1"}, "checks": {}}),
+            "PANEL_INPUT_REFUSED",
+        ),
+        (
+            json!({"serial": serial, "action": "go", "typed": {"pin": "1234567"}, "checks": {}}),
+            "PANEL_INPUT_REFUSED",
+        ),
+        (
+            json!({"serial": serial, "action": "go", "typed": {}, "checks": {"read": true}}),
+            "PANEL_INPUT_REFUSED",
+        ),
+    ] {
+        assert_eq!(
+            from_approval(&window, "panel_press", body),
+            Err(json!(refusal))
+        );
     }
+    for body in [
+        json!({}),
+        json!({"serial": -1, "action": "go", "typed": {}, "checks": {}}),
+        json!({"serial": "1", "action": "go", "typed": {}, "checks": {}}),
+        json!({"serial": serial, "action": ["go"], "typed": {}, "checks": {}}),
+        json!({"serial": serial, "action": "go", "typed": {"pin": 123_456}, "checks": {}}),
+        json!({"serial": serial, "action": "go", "typed": ["123456"], "checks": {}}),
+        json!({"serial": serial, "action": "go", "typed": {}, "checks": {"read": "true"}}),
+        json!({"serial": serial, "action": "go", "typed": {}}),
+    ] {
+        let refusal = from_approval(&window, "panel_press", body).unwrap_err();
+        assert!(
+            refusal
+                .as_str()
+                .is_some_and(|text| text.starts_with("invalid args")),
+            "{refusal}"
+        );
+    }
+    assert!(seen.presses.lock().unwrap().is_empty());
+    assert_eq!(
+        from_approval(&window, "panel_press", go(serial)),
+        Ok(Value::Null)
+    );
+    // The same message again, as a second transport might bring it.
+    assert_eq!(
+        from_approval(&window, "panel_press", go(serial)),
+        Err(json!("PANEL_CHANGED"))
+    );
+    assert_eq!(seen.presses.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn closing_during_a_press_ends_it_and_a_review_never_interrupts_one() {
+    let app = app();
+    let main = shell::open_main(app.handle()).unwrap();
+    app.manage(SendSource::new(|| Some(Arc::new(BaseHub::default()))));
+    let seen = Seen::default();
+    let mut panel = Sample::new(&seen);
+    let (_release, held) = oneshot::channel();
+    panel.held = Some(held);
+    let (window, serial) = open(&app, panel);
+    let pressing = {
+        let window = window.clone();
+        thread::spawn(move || from_approval(&window, "panel_press", go(serial)))
+    };
+    within("the press runs", || {
+        !seen.presses.lock().unwrap().is_empty()
+    });
+    assert_eq!(
+        from_approval(&window, "panel_press", go(serial)),
+        Err(json!("PANEL_BUSY"))
+    );
+    assert_eq!(review(&main, ITEM), Err(json!("PANEL_BUSY")));
+    assert_eq!(seen.closed.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        from_approval(&window, "panel_close", json!({"serial": serial + 1})),
+        Err(json!("PANEL_CHANGED"))
+    );
+    assert_eq!(
+        from_approval(&window, "panel_close", json!({"serial": serial})),
+        Ok(Value::Null)
+    );
+    assert_eq!(pressing.join().unwrap(), Err(json!("PANEL_CLOSED")));
+    assert_eq!(seen.closed.load(Ordering::SeqCst), 1);
+    assert!(app.state::<Desk>().shown().is_none());
+}
+
+#[test]
+fn only_the_approval_document_in_its_own_window_presses() {
+    let app = app();
+    let main = shell::open_main(app.handle()).unwrap();
+    let seen = Seen::default();
+    let (window, serial) = open(&app, Sample::new(&seen));
+    let other = WebviewWindowBuilder::new(&app, "other", WebviewUrl::App("index.html".into()))
+        .use_https_scheme(true)
+        .build()
+        .unwrap();
+    for command in ["panel_press", "panel_close"] {
+        for origin in [
+            window_security::main_origin(),
+            window_security::trusted_origin(),
+        ] {
+            assert_not_permitted(invoke(&main, &origin, command, go(serial)));
+            assert_not_permitted(invoke(&other, &origin, command, go(serial)));
+        }
+        for origin in [
+            "https://untrusted.invalid",
+            "https://approval.localhost.invalid",
+        ] {
+            assert_not_permitted(invoke(&window, origin, command, go(serial)));
+        }
+    }
+    assert!(seen.presses.lock().unwrap().is_empty());
+    assert_eq!(seen.closed.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn approval_label_does_not_authorize_a_different_local_document() {
+    let app = app();
+    let approval =
+        WebviewWindowBuilder::new(&app, "approval", WebviewUrl::App("index.html".into()))
+            .use_https_scheme(true)
+            .build()
+            .unwrap();
+    let seen = Seen::default();
+    let serial = app.state::<Desk>().open(Sample::new(&seen));
+    for command in ["panel_press", "panel_close"] {
+        assert_eq!(
+            invoke(
+                &approval,
+                &window_security::main_origin(),
+                command,
+                go(serial)
+            ),
+            Err(json!("PANEL_FORBIDDEN"))
+        );
+    }
+    assert!(seen.presses.lock().unwrap().is_empty());
+    assert!(app.state::<Desk>().shown().is_some());
+}
+
+const ITEM: &str = "01JAZ3W3B6Q8M2V0G5T9K4X7RC";
+
+/// A hub with the shared base review and nothing else.
+#[derive(Default)]
+struct BaseHub {
+    asked: AtomicUsize,
+    failure: Option<&'static str>,
+}
+
+impl SendHub for BaseHub {
+    fn parties(&self) -> Answer<'_, Parties> {
+        Box::pin(async {
+            Ok(Parties {
+                hub: "a".repeat(64),
+                device: "01JAZ3W3B6Q8M2V0G5T9K4X7RJ".into(),
+                epoch: 1,
+            })
+        })
+    }
+
+    fn ask<'a>(
+        &'a self,
+        route: &'static str,
+        id: Option<&'a str>,
+        _: Option<Zeroizing<Vec<u8>>>,
+    ) -> Answer<'a, Vec<u8>> {
+        let vectors: Value = serde_json::from_str(include_str!(
+            "../../../../spec/vectors/device-api/cases.json"
+        ))
+        .unwrap();
+        let answer = match (route, id) {
+            ("status", None) => json!({
+                "deviceId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ", "epoch": 1, "confirmed": true,
+                "capabilities": ["read", "approve"], "testUpstreams": false
+            }),
+            ("send-review", Some(_)) => vectors["cases"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|case| case["id"] == "SendReview-base")
+                .unwrap()["value"]
+                .clone(),
+            _ => json!({"mode": "sidecar", "scheduler": "running", "syncPaused": false}),
+        };
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move {
+            match self.failure {
+                Some(code) => Err(Failure {
+                    code,
+                    may_have_applied: false,
+                }),
+                None => Ok(serde_json::to_vec(&answer).unwrap()),
+            }
+        })
+    }
+
+    fn sign(&self, _: SendStatement) -> Result<Signed, Failure> {
+        panic!("DYTEST nothing is approved here")
+    }
+
+    fn follow(&self, _: &str) -> Box<dyn Changes> {
+        Box::new(Quiet)
+    }
+}
+
+struct Quiet;
+impl Changes for Quiet {
+    fn next(&mut self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+fn review(main: &WebviewWindow<MockRuntime>, id: &str) -> Result<Value, Value> {
+    let body = json!({"kind": "send", "id": id});
+    invoke(main, &window_security::main_origin(), "review_open", body)
+}
+
+#[test]
+fn the_main_window_opens_a_review_and_learns_only_whether_it_is_open() {
+    let app = app();
+    let main = shell::open_main(app.handle()).unwrap();
+    assert_eq!(review(&main, ITEM), Err(json!("HUB_NOT_READY")));
+    assert_eq!(app.webview_windows().len(), 1);
+
+    let hub = Arc::new(BaseHub::default());
+    let source = hub.clone();
+    app.manage(SendSource::new(move || Some(source.clone())));
+    for id in [
+        "",
+        "../status",
+        "01JAZ3W3B6Q8M2V0G5T9K4X7R",
+        "01JAZ3W3B6Q8M2V0G5T9K4X7RCC",
+        "81JAZ3W3B6Q8M2V0G5T9K4X7RC",
+        "01jaz3w3b6q8m2v0g5t9k4x7rc",
+        "01JAZ3W3B6Q8M2V0G5T9K4X7RI",
+    ] {
+        assert_eq!(review(&main, id), Err(json!("REVIEW_ID_INVALID")), "{id}");
+    }
+    for body in [
+        json!({"id": ITEM}),
+        json!({"kind": "send"}),
+        json!({"kind": "Send", "id": ITEM}),
+        json!({"kind": "admin", "id": ITEM}),
+        json!({"kind": "send", "id": [ITEM]}),
+    ] {
+        let origin = window_security::main_origin();
+        let refusal = invoke(&main, &origin, "review_open", body).unwrap_err();
+        assert!(
+            refusal
+                .as_str()
+                .is_some_and(|text| text.starts_with("invalid args")),
+            "{refusal}"
+        );
+    }
+    assert_eq!(hub.asked.load(Ordering::SeqCst), 0);
+    assert_eq!(app.webview_windows().len(), 1);
+
+    assert_eq!(review(&main, ITEM), Ok(json!("opened")));
+    let desk = app.state::<Desk>();
+    let (first, form) = desk.shown().unwrap();
+    assert_eq!(form.review().unwrap().snapshot().outbox(), ITEM);
+    assert_eq!(app.webview_windows().len(), 2);
+
+    // The hub's answer about another item is refused in the window, by its code here.
+    let other = "01JAZ3W3B6Q8M2V0G5T9K4X7RD";
+    assert_eq!(review(&main, other), Err(json!("REVIEW_ITEM_MISMATCH")));
+    let (second, form) = desk.shown().unwrap();
+    assert!(second > first && form.review().is_none());
+    assert_eq!(form.title, "This message can't be shown");
+}
+
+#[test]
+fn a_review_that_cannot_be_read_says_why_in_the_window() {
+    let app = app();
+    let main = shell::open_main(app.handle()).unwrap();
+    app.manage(SendSource::new(|| {
+        Some(Arc::new(BaseHub {
+            asked: AtomicUsize::new(0),
+            failure: Some("FORBIDDEN"),
+        }))
+    }));
+    assert_eq!(review(&main, ITEM), Err(json!("REVIEW_NOT_PERMITTED")));
+    let (_, form) = app.state::<Desk>().shown().unwrap();
+    assert_eq!(form.title, "This message can't be shown");
 }
 
 #[test]
@@ -268,10 +692,11 @@ fn quit_window_has_no_commands_on_its_own_pages() {
         .build()
         .unwrap();
     for origin in [page, window_security::main_origin()] {
-        for command in COMMANDS
-            .into_iter()
-            .chain(["quit", "choose"])
-            .chain(PLUGIN_COMMANDS)
+        for &command in COMMANDS
+            .iter()
+            .chain(APPROVAL_COMMANDS)
+            .chain(&["quit", "choose"])
+            .chain(&PLUGIN_COMMANDS)
         {
             assert_not_permitted(invoke(&quit, &origin, command, arguments()));
         }
@@ -289,7 +714,7 @@ fn main_label_does_not_authorize_a_different_local_document() {
         .use_https_scheme(true)
         .build()
         .unwrap();
-    for command in COMMANDS {
+    for &command in COMMANDS {
         let origin = window_security::trusted_origin();
         let refused = invoke(&main, &origin, command, arguments());
         assert_eq!(refused, Err(json!("SHELL_FORBIDDEN")), "{command}");

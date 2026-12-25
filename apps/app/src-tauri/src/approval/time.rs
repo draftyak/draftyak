@@ -118,7 +118,7 @@ pub struct Local {
 }
 
 impl Local {
-    fn at(instant: u64, zone: &str) -> Option<Self> {
+    pub fn at(instant: u64, zone: &str) -> Option<Self> {
         let wall = render_local_wall_time(instant, zone).ok()?;
         let (date_time, offset) = wall.split_at_checked(16)?;
         let date_time: civil::DateTime = date_time.parse().ok()?;

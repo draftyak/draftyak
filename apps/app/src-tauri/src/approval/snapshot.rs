@@ -22,6 +22,7 @@ use revisions::History;
 pub enum Refusal {
     /// The hub couldn't be asked or answered with an error.
     Unavailable,
+    NotFound,
     StatusInvalid,
     NotPermitted,
     TooLarge,
@@ -44,6 +45,7 @@ impl Refusal {
     pub fn code(self) -> &'static str {
         match self {
             Self::Unavailable => "REVIEW_UNAVAILABLE",
+            Self::NotFound => "REVIEW_NOT_FOUND",
             Self::StatusInvalid => "REVIEW_STATUS_INVALID",
             Self::NotPermitted => "REVIEW_NOT_PERMITTED",
             Self::TooLarge => "REVIEW_TOO_LARGE",
@@ -65,6 +67,7 @@ impl Refusal {
     pub fn explanation(self) -> &'static str {
         match self {
             Self::Unavailable => "The hub didn't answer.",
+            Self::NotFound => "The hub doesn't have this message.",
             Self::StatusInvalid => "The hub's status couldn't be read.",
             Self::NotPermitted => "This device may not approve messages on this hub.",
             Self::TooLarge => "The hub's answer is larger than a review may be.",

@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "review"
+description = "Open one item's review in the approval window. The page learns only whether it is open."
+commands.allow = ["review_open"]

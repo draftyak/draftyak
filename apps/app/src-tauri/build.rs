@@ -3,6 +3,9 @@ fn main() {
     {
         let attributes = tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[
+                "panel_close",
+                "panel_press",
+                "review_open",
                 "shell_retry",
                 "shell_select_mode",
                 "shell_state",

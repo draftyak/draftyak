@@ -143,6 +143,11 @@ dt {
 	color: #7a3714;
 	background: #fdeee0;
 }
+.notice.danger {
+	border-color: #b3402e;
+	color: #6d2716;
+	background: #fbe3dc;
+}
 .muted {
 	color: #4c5f50;
 }
@@ -163,4 +168,98 @@ ins {
 	overflow: hidden;
 	clip-path: inset(50%);
 	white-space: nowrap;
+}
+main > p,
+main > dl,
+main > ol,
+.field,
+.tick {
+	margin-top: 14px;
+}
+.field {
+	display: grid;
+	gap: 4px;
+	max-width: 380px;
+}
+.field label {
+	font-weight: 600;
+}
+input[type="password"],
+input[type="text"] {
+	width: 100%;
+	padding: 8px 10px;
+	border: 1px solid #6f8574;
+	border-radius: 6px;
+	font: inherit;
+	font-size: 16px;
+	color: inherit;
+	background: #ffffff;
+}
+.tick {
+	display: grid;
+	grid-template-columns: 20px minmax(0, 1fr);
+	gap: 8px;
+	align-items: start;
+}
+.tick input {
+	width: 18px;
+	height: 18px;
+	margin: 2px 0 0;
+	accent-color: #2f5d46;
+}
+.working {
+	min-height: 21px;
+	color: #4c5f50;
+}
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px;
+	margin-top: 14px;
+}
+button {
+	padding: 9px 16px;
+	border: 1px solid #6f8574;
+	border-radius: 6px;
+	font: inherit;
+	font-weight: 600;
+	color: #203f36;
+	background: #fffefb;
+}
+button.main {
+	border-color: #2f5d46;
+	color: #ffffff;
+	background: #2f5d46;
+}
+button.danger {
+	border-color: #b3402e;
+	color: #8a2617;
+}
+button:disabled {
+	border-color: #cfd8c8;
+	color: #5c6b60;
+	background: #e6eadf;
+}
+input:focus-visible,
+button:focus-visible {
+	outline: 3px solid #c98a55;
+	outline-offset: 2px;
+}
+.code {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	padding: 0;
+	list-style: none;
+}
+.code li {
+	padding: 6px 10px;
+	border: 1px solid #cfd8c8;
+	border-radius: 6px;
+	font-size: 18px;
+	letter-spacing: 1px;
+	background: #ffffff;
+}
+.code .sr-only {
+	user-select: none;
 }
