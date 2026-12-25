@@ -355,6 +355,20 @@ it.each([
 	expect(() => approvalHook(message)).toThrow("SHELL_IPC_FORBIDDEN");
 });
 
+it("opens the form for Slack's tokens by the connection alone", () => {
+	const message = call("slack_tokens_open", { flow: ITEM });
+	expect(hook(message)).toBe(message);
+	expect(() => approvalHook(message)).toThrow("SHELL_IPC_FORBIDDEN");
+	for (const payload of [
+		{},
+		{ flow: null },
+		{ flow: `${ITEM}\n` },
+		{ flow: [ITEM] },
+		{ flow: ITEM, userToken: "xoxp-DYTEST" },
+	])
+		expect(() => hook(call("slack_tokens_open", payload))).toThrow("SHELL_IPC_FORBIDDEN");
+});
+
 it("takes a key at its own limit, and no other text of that length", () => {
 	const pressed = (typed: object) => call("panel_press", { ...PRESS, typed });
 	const longest = pressed({ key: "k".repeat(8192), pin: "123456" });

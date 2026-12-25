@@ -8,14 +8,14 @@ use std::sync::{
 
 use tauri::{Manager, test::mock_app};
 
-use super::{Reach, install, open, panel::tests::actions};
+use super::{Reach, has_to_wait, install, open, open_slack_tokens, panel::tests::actions};
 use crate::{
     approval::{
         operation::{
             Asked, Kind,
             tests::{asked, named},
         },
-        panel::Panel,
+        panel::{Block, Button, Form, Panel, Style},
     },
     clipboard::{Clipboard, tests::Board},
     pairing_hub::{self, PairingHub, tests::Pairing},
@@ -53,6 +53,72 @@ async fn a_native_caller_opens_the_form_of_a_checked_operation() {
     let refused = open(&reach, asked(Kind::DataBackup)).await;
     assert_eq!(refused, Err("FORBIDDEN"));
     assert_eq!(titles(&shown).len(), 3, "no form without an operation");
+}
+
+#[tokio::test]
+async fn the_form_for_slacks_tokens_needs_a_hub_that_lets_this_device_connect_accounts() {
+    let (hub, shown) = (Pairing::new().await, Shown::default());
+    let (client, window) = (hub.clone(), shown.clone());
+    let reach = Reach::new(
+        move || Some(Arc::new(client.clone()) as Arc<dyn PairingHub>),
+        move |panel| {
+            window.lock().unwrap().push(panel);
+            Ok(())
+        },
+    );
+    let flow = "01JAZ3W3B6Q8M2V0G5T9K4X7RC";
+    open_slack_tokens(&reach, flow.to_owned()).await.unwrap();
+    assert_eq!(titles(&shown), ["Enter Slack's two tokens"]);
+
+    hub.hub.state().capabilities.clear();
+    let refused = open_slack_tokens(&reach, flow.to_owned()).await;
+    assert_eq!(refused, Err("DEVICE_CAPABILITY_MISSING"));
+    assert_eq!(titles(&shown).len(), 1);
+}
+
+#[test]
+fn a_form_for_a_secret_takes_no_place_and_gives_none() {
+    let form = |secrets: &[&'static str], actions: &[&'static str], waiting| Form {
+        title: "Test",
+        blocks: secrets
+            .iter()
+            .map(|name| Block::Secret {
+                name,
+                label: "Test",
+                hint: None,
+                digits: false,
+                max: 8,
+            })
+            .collect(),
+        problem: None,
+        buttons: actions
+            .iter()
+            .map(|action| Button {
+                action,
+                label: "Test",
+                style: Style::Plain,
+                enabled: true,
+            })
+            .collect(),
+        waiting,
+    };
+    let secret = form(&["key", "pin"], &["confirm", "close"], true);
+    let pin = form(&["pin"], &["confirm", "close"], true);
+    let running = form(&[], &["close"], true);
+    let asking = form(&[], &["again", "close"], false);
+    let over = form(&[], &["close"], false);
+    for shown in [&secret, &pin, &running, &asking] {
+        assert!(has_to_wait(&secret, Some(shown)));
+    }
+    assert!(
+        has_to_wait(&secret, None),
+        "decided with the window's own lock"
+    );
+    assert!(!has_to_wait(&secret, Some(&over)));
+    assert!(has_to_wait(&pin, Some(&secret)));
+    for shown in [None, Some(&pin), Some(&running), Some(&asking), Some(&over)] {
+        assert!(!has_to_wait(&pin, shown));
+    }
 }
 
 #[tokio::test]
