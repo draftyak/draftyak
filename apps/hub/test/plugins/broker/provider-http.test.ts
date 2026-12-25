@@ -6,6 +6,8 @@ import type { AddressInfo, Socket } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import {
+	HOST_DRAFT_IDLE_TIMEOUT_MS,
+	HOST_DRAFT_TOTAL_TIMEOUT_MS,
 	HOST_MAX_ACTIVE_REQUESTS,
 	HOST_MAX_STREAM_BYTES,
 	HOST_REQUEST_TIMEOUT_MS,
@@ -777,6 +779,88 @@ describe("native provider stream lifecycle", () => {
 		await expect(handle.completion).rejects.toThrow(ProviderHttpError);
 		await stopped.promise;
 		expect(notifications).toEqual([]);
+	});
+	/** Neither limit of a draft passes by itself; `restarts` counts how often one began again. */
+	function heldLimits() {
+		const nativeSetTimeout = globalThis.setTimeout;
+		const limits = new Map<number, { readonly pass: () => void; restarts: number }>();
+		vi.spyOn(globalThis, "setTimeout").mockImplementation(((handler: () => void, delay: number) => {
+			if (delay !== HOST_DRAFT_IDLE_TIMEOUT_MS && delay !== HOST_DRAFT_TOTAL_TIMEOUT_MS)
+				return nativeSetTimeout(handler, delay);
+			const limit = { pass: handler, restarts: 0 };
+			limits.set(delay, limit);
+			const timer = nativeSetTimeout(handler, 2 ** 30);
+			vi.spyOn(timer, "refresh").mockImplementation(() => {
+				limit.restarts++;
+				return timer;
+			});
+			return timer;
+		}) as typeof setTimeout);
+		return limits;
+	}
+	it.each([
+		["without progress", HOST_DRAFT_IDLE_TIMEOUT_MS],
+		["in total", HOST_DRAFT_TOTAL_TIMEOUT_MS],
+	])(
+		"counts parts and reports as a draft's progress, and ends it at its time %s",
+		async (_name, limit) => {
+			const f = await fixture(),
+				limits = heldLimits(),
+				answering = deferred<ServerResponse>();
+			const remote = await peer((_, response) => {
+				response.write(Buffer.alloc(200, 120));
+				answering.resolve(response);
+			});
+			const handle = stream(f, remote.port, async () => {});
+			await handle.response;
+			const idle = limits.get(HOST_DRAFT_IDLE_TIMEOUT_MS);
+			const total = limits.get(HOST_DRAFT_TOTAL_TIMEOUT_MS);
+			expect(idle?.restarts).toBe(0);
+			handle.start();
+			await vi.waitFor(() => expect(idle?.restarts).toBe(1));
+			(await answering.promise).write("DYTEST-more");
+			await vi.waitFor(() => expect(idle?.restarts).toBe(2));
+			handle.progress?.();
+			expect(idle?.restarts).toBe(3);
+			expect(total?.restarts).toBe(0);
+			limits.get(limit)?.pass();
+			await expect(handle.completion).rejects.toThrow(ProviderHttpError);
+			handle.progress?.();
+			expect(idle?.restarts).toBe(3);
+		},
+	);
+	it("counts no part that the plugin doesn't take", async () => {
+		const f = await fixture(),
+			limits = heldLimits(),
+			offered = deferred<void>();
+		const remote = await peer((_, response) => response.write(Buffer.alloc(200, 120)));
+		const handle = stream(f, remote.port, () => {
+			offered.resolve();
+			return new Promise(() => {});
+		});
+		await handle.response;
+		handle.start();
+		await offered.promise;
+		expect(limits.get(HOST_DRAFT_IDLE_TIMEOUT_MS)?.restarts).toBe(0);
+		limits.get(HOST_DRAFT_IDLE_TIMEOUT_MS)?.pass();
+		await expect(handle.completion).rejects.toThrow(ProviderHttpError);
+	});
+	it("gives a draft's request without a stream 30 seconds in total", async () => {
+		const f = await fixture(),
+			limits = heldLimits(),
+			reached = deferred<void>();
+		const remote = await peer((_, response) => {
+			response.write("DYTEST-partial");
+			reached.resolve();
+		});
+		const refused = expect(
+			withNetworkTestHooks(hooks(remote.port), () => f.execute()),
+		).rejects.toThrow(ProviderHttpError);
+		await reached.promise;
+		expect([...limits.keys()]).toEqual([HOST_REQUEST_TIMEOUT_MS]);
+		limits.get(HOST_REQUEST_TIMEOUT_MS)?.pass();
+		await refused;
+		expect(limits.get(HOST_REQUEST_TIMEOUT_MS)?.restarts).toBe(0);
 	});
 	it("refuses a credential split across TCP and output chunk boundaries", async () => {
 		const f = await fixture(),

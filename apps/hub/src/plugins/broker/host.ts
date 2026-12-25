@@ -179,6 +179,7 @@ export function createPluginHostHandler(options: PluginHostHandlerOptions): Plug
 			},
 			fence,
 		);
+		context.onReport?.(() => stream.progress?.());
 		void context.replyWritten.then(
 			() => stream.start(),
 			() => stream.cancel(),
