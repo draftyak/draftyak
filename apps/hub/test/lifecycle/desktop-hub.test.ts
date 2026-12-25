@@ -189,6 +189,7 @@ function launch(overrides: Partial<DesktopHubOptions> = {}) {
 		env: { DRAFTYAK_DATA_DIR: folder },
 		entryFolder: entry,
 		events,
+		version: "0.4.0",
 		exit,
 		open,
 		...overrides,
@@ -240,6 +241,7 @@ describe("start and stop", () => {
 			testUpstreams: false,
 			runtimeMode: "sidecar",
 			footerPolicy: { footer: "" },
+			version: "0.4.0",
 		});
 		expect(Object.isFrozen(config)).toBe(true);
 		expect(Object.isFrozen(config.footerPolicy)).toBe(true);
@@ -280,6 +282,22 @@ describe("start and stop", () => {
 		opening.resolve(ownersHub(hub.close));
 		await ended(hub, 1, "SIDECAR_OUTPUT_LOST");
 		expect(hub.close).toHaveBeenCalledTimes(1);
+	});
+
+	it("says by one code why the control channel didn't open, and nothing else of the log", async () => {
+		const open = vi.fn<Open>(async ({ log }) => {
+			const warning = { level: "warn", refs: { code: CANARY } } as const;
+			log?.({ ...warning, module: "hub", action: "snapshots.expiry_failed" });
+			log?.({ ...warning, module: "dytest", action: "control.open_failed" });
+			const refs = { code: "CONTROL_PLACE_TAKEN" };
+			log?.({ ...warning, module: "hub", action: "control.open_failed", refs });
+			return devices(async () => {});
+		});
+		const hub = launch({ open });
+		hub.stdin.push(initial());
+		await announced(hub);
+		hub.stdin.push(null);
+		await ended(hub, 0, "CONTROL_PLACE_TAKEN");
 	});
 
 	it("closes a store that was still opening when the stop came and never announces it", async () => {

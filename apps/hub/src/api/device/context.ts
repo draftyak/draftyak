@@ -26,12 +26,14 @@ import {
 	createPendingAdminService,
 	type PendingAdminService,
 } from "../../identity/pending-admin/service.ts";
+import { type ControlChannel, ControlChannelError } from "../../kernel/control.ts";
 import { MasterKey } from "../../kernel/master-key.ts";
 import {
 	type ChannelServices,
 	type ChannelServicesOptions,
 	createChannelServices,
 } from "../../lifecycle/channel-services.ts";
+import { openHubControl } from "../../lifecycle/hub-control.ts";
 import {
 	createNativeRuntimeState,
 	type NativeRuntimeState,
@@ -87,6 +89,8 @@ export interface NativeDeviceApiConfig {
 	readonly footerPolicy?: NativeOutboxFooterPolicy;
 	/** Hosting choice captured by native construction, never selected by a request. */
 	readonly runtimeMode?: HubMode;
+	/** The release that `draftyak status` names. Without it the hub opens no control channel. */
+	readonly version?: string;
 }
 
 export interface NativeDeviceEndpoint {
@@ -153,6 +157,7 @@ interface Owner {
 	/** After committing a revocation, call `recheck` to end that device's connections at once. */
 	connections?: DeviceConnections;
 	retention?: EventRetention;
+	control?: ControlChannel;
 	listener?: NativeDeviceTls;
 	pairingListeners?: PairingListeners;
 	endpoint?: NativeDeviceEndpoint;
@@ -216,6 +221,8 @@ function closeOwner(owner: Owner): Promise<void> {
 	const { promise, resolve, reject } = Promise.withResolvers<void>();
 	owner.closing = promise;
 	const run = async (): Promise<void> => {
+		// Takes no more requests from here on; the one it may be serving still needs the session.
+		const controlClosed = owner.control?.close();
 		owner.retention?.close();
 		owner.connections?.close();
 		// First: an approval that finishes while something else closes would be answered as failed.
@@ -237,6 +244,7 @@ function closeOwner(owner: Owner): Promise<void> {
 			owner.listenerClosed = true;
 		}
 		await Promise.allSettled([...owner.pending]);
+		await controlClosed;
 		if (owner.session && !owner.sessionClosed) {
 			await owner.session.close();
 			owner.sessionClosed = true;
@@ -274,8 +282,14 @@ function startupConfig(value: NativeDeviceApiConfig): NativeDeviceApiConfig {
 	const keys = Reflect.ownKeys(value);
 	if (
 		keys.length < 1 ||
-		keys.length > 3 ||
-		keys.some((key) => key !== "testUpstreams" && key !== "footerPolicy" && key !== "runtimeMode")
+		keys.length > 4 ||
+		keys.some(
+			(key) =>
+				key !== "testUpstreams" &&
+				key !== "footerPolicy" &&
+				key !== "runtimeMode" &&
+				key !== "version",
+		)
 	)
 		throw new NativeDeviceContextError("CONTEXT_OPTIONS");
 	const slot = Object.getOwnPropertyDescriptor(value, "testUpstreams");
@@ -285,6 +299,7 @@ function startupConfig(value: NativeDeviceApiConfig): NativeDeviceApiConfig {
 		testUpstreams: boolean;
 		footerPolicy?: NativeOutboxFooterPolicy;
 		runtimeMode?: HubMode;
+		version?: string;
 	} = { testUpstreams: slot.value };
 	const footer = Object.getOwnPropertyDescriptor(value, "footerPolicy");
 	if (footer) {
@@ -304,6 +319,12 @@ function startupConfig(value: NativeDeviceApiConfig): NativeDeviceApiConfig {
 		if (nativeMode !== "sidecar" && nativeMode !== "service")
 			throw new NativeDeviceContextError("CONTEXT_OPTIONS");
 		captured.runtimeMode = nativeMode;
+	}
+	const version = Object.getOwnPropertyDescriptor(value, "version");
+	if (version) {
+		if (!version.enumerable || typeof version.value !== "string")
+			throw new NativeDeviceContextError("CONTEXT_OPTIONS");
+		captured.version = version.value;
 	}
 	return Object.freeze(captured);
 }
@@ -504,6 +525,32 @@ function dispatchApi(
 	);
 }
 
+/** Without its control channel the hub still serves the app, so a failure is only logged. */
+async function openControl(
+	owner: Owner,
+	session: HubSession,
+	version: string,
+	log: HubSessionOptions["log"],
+): Promise<void> {
+	try {
+		owner.control = await openHubControl(session, { version });
+	} catch (error) {
+		const code = error instanceof ControlChannelError ? error.code : "CONTROL_UNAVAILABLE";
+		try {
+			log?.(
+				Object.freeze({
+					module: "hub",
+					level: "warn",
+					action: "control.open_failed",
+					refs: Object.freeze({ code }),
+				}),
+			);
+		} catch {
+			// A log that fails doesn't stop the hub either.
+		}
+	}
+}
+
 type NativeDeviceOnPeer = (
 	peer: NativeDevicePeer,
 	socket: TLSSocket,
@@ -558,6 +605,8 @@ async function openContext(
 					});
 				}
 				nativeDeviceAuthority(session).recovery.resume();
+				if (startup.config.version !== undefined)
+					await openControl(owner, session, startup.config.version, options.log);
 				owner.outbox = createNativeOutboxReadContext(session, startup.masterKey, owner.runtime);
 				const { outbox, runtime } = owner;
 				owner.api = createNativeApiRouter(

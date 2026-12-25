@@ -1,6 +1,14 @@
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import {
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+} from "node:fs";
 import path from "node:path";
 import {
 	BACKUP_PART_BYTES,
@@ -35,17 +43,23 @@ import type { SessionFixture } from "./session-helpers.ts";
 
 requireLoopbackNetworkGuard();
 const [
+	{ draftyak },
 	{ openFakeDevice },
 	{ candidateRequest, exchange, pairingRequest, PIN, request },
 	{ configureModule, sessionFixture },
 	{ envelope },
 ] = await Promise.all([
+	import("../support/draftyak.ts"),
 	import("../support/fake-device/client.ts"),
 	import("../api/device/route-helpers.ts"),
 	import("./session-helpers.ts"),
 	import("../m4-pending-admin/fixture.ts"),
 ]);
 
+const { version: VERSION } = JSON.parse(
+	readFileSync(path.join(PACKAGE, "package.json"), "utf8"),
+) as { version: string };
+const RUNNING = `The hub is running.\nVersion ${VERSION}\nNo recovery is under way.\n`;
 const HELD_CLAIM = path.join(import.meta.dirname, "fixtures/desktop-hub-child.ts");
 const CANARY = "DYTEST-PRIVATE-DETAIL";
 
@@ -241,8 +255,30 @@ describe("the built hub as the desktop app runs it", () => {
 		second.send(initial(key));
 		await second.refused("SESSION_ACTIVE");
 		await connect(announced);
+		expect(await draftyak(folder, ["status"])).toEqual({ exit: 0, text: RUNNING });
 		first.send(shutdown());
 		await first.stopped(0);
+	});
+
+	it("answers the command line from its start to its stop", async () => {
+		const { folder } = dataFolder();
+		const key = randomBytes(32);
+		const hub = start({ folder });
+		hub.send(initial(key));
+		await hub.ready();
+		expect(await draftyak(folder, ["status"])).toEqual({ exit: 0, text: RUNNING });
+		hub.send(shutdown());
+		await hub.stopped(0);
+		expect(existsSync(path.join(folder, "run", "control.key"))).toBe(false);
+		expect(await draftyak(folder, ["status"])).toMatchObject({ exit: 1 });
+
+		// Something else where its key belongs: the app gets its hub all the same.
+		mkdirSync(path.join(folder, "run", "control.key"));
+		const without = start({ folder });
+		without.send(initial(key));
+		await connect(await without.ready());
+		without.end();
+		await without.stopped(0, "hub: CONTROL_PLACE_TAKEN\n");
 	});
 
 	it("keeps what a module prints off stdout", async () => {

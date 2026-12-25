@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { runDesktopHub } from "./lifecycle/desktop-hub.ts";
 
 await runDesktopHub({
@@ -12,5 +13,6 @@ await runDesktopHub({
 	env: process.env,
 	entryFolder: import.meta.dirname,
 	events: process,
+	version: manifest.version,
 	exit: (code) => process.exit(code),
 });

@@ -61,7 +61,7 @@ export interface DeviceHub {
 	/** Closes the hub and opens it again on the same data folder; every connection is new. */
 	restart(options?: Partial<HubSessionOptions>): Promise<void>;
 	/** Runs the hub's real device API on the same data folder while the work runs. */
-	serve(work: (running: RunningHub) => Promise<void>): Promise<void>;
+	serve(work: (running: RunningHub) => Promise<void>, version?: string): Promise<void>;
 	connect(device?: FakeDeviceIdentity): Promise<FakeDeviceConnection>;
 	/** A real window, claim and reveal, up to the point where only a confirmation is missing. */
 	pair(opener?: PairedDevice): Promise<PairedDevice>;
@@ -162,9 +162,9 @@ export async function deviceHub(options: Partial<HubSessionOptions> = {}): Promi
 			return owner;
 		},
 		restart: (next = options) => restart(next),
-		async serve(work) {
+		async serve(work, version) {
 			await shut();
-			const running = await openRunningHub(files, options);
+			const running = await openRunningHub(files, options, version);
 			try {
 				await work(running);
 			} finally {
