@@ -68,8 +68,9 @@ pub(super) fn open_address(subject: &Record) -> Option<Vec<Block>> {
     } else if is_private(ip) {
         (
             Tone::Info,
-            "Every device in that network can try to connect here. The hub lets in only the ones \
-             that you paired.",
+            "This is an address of a private network, such as at home or in an office. Every \
+             device in that network can try to connect here. The hub lets in only the ones that \
+             you paired.",
         )
     } else {
         (

@@ -711,7 +711,8 @@ fn a_new_address_says_who_can_reach_it() {
     let kind = Kind::BindAddressAdd;
     let (here, network, anywhere) = (
         "Only programs on the hub's own computer can use this address.",
-        "Every device in that network can try to connect here.",
+        "This is an address of a private network, such as at home or in an office. Every device \
+         in that network can try to connect here.",
         "devices anywhere may be able to try to connect here.",
     );
     for (address, tone, reach) in [
