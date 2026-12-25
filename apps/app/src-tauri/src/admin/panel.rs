@@ -229,7 +229,7 @@ impl AdminPanel {
         let (hub, asked, operation) = (&*self.hub, &self.asked, &shown.operation);
         let pin = Secret::take(&mut press, PIN);
         if operation.kind().takes_secret() && !shown.held {
-            let secret = match secrets::entered(&mut press, &pin) {
+            let secret = match secrets::entered(operation.kind(), &mut press, &pin) {
                 Ok(secret) => secret,
                 Err(problem) => {
                     self.problem = Some(problem);

@@ -50,7 +50,7 @@ const TRIES: u32 = 5;
 type Edit = Box<dyn FnMut(&'static str, &mut Value) + Send>;
 
 /// The kinds that take a secret before their challenge.
-const SECRET_KINDS: [&str; 1] = ["tool.secret-set"];
+const SECRET_KINDS: [&str; 2] = ["tool.secret-set", "security.pin-change"];
 
 struct Stored {
     device: String,
@@ -84,6 +84,7 @@ pub(crate) struct State {
     /// The statements that the hub acted on.
     pub(crate) effects: Vec<Value>,
     pub(crate) made: u32,
+    pin: String,
     wrong: u32,
     operations: BTreeMap<String, Stored>,
     challenges: BTreeMap<String, String>,
@@ -120,6 +121,7 @@ impl FakeHub {
                 secrets: Vec::new(),
                 effects: Vec::new(),
                 made: 0,
+                pin: PIN.to_owned(),
                 wrong: 0,
                 operations: BTreeMap::new(),
                 challenges: BTreeMap::new(),
@@ -148,7 +150,7 @@ impl FakeHub {
         if state.wrong >= TRIES {
             return Err("PIN_LOCKED");
         }
-        if pin == PIN {
+        if pin.as_str() == Some(state.pin.as_str()) {
             state.wrong = 0;
             return Ok(());
         }
@@ -247,6 +249,12 @@ impl FakeHub {
                 }
                 if stored.secret.is_some() {
                     return Err("STALE");
+                }
+                let digits = secret.bytes().all(|byte| byte.is_ascii_digit());
+                if review["kind"] == "security.pin-change"
+                    && !(digits && (6..=64).contains(&secret.len()))
+                {
+                    return Err("INVALID_REQUEST");
                 }
                 stored.secret = Some(secret.to_owned());
                 Ok(json!({ "id": id }))
@@ -353,7 +361,12 @@ impl FakeHub {
         self.check_pin(&envelope["pin"])?;
         let mut state = self.state();
         state.challenges.remove(nonce);
-        state.operations.get_mut(&id).unwrap().used = true;
+        let stored = state.operations.get_mut(&id).unwrap();
+        stored.used = true;
+        let secret = stored.secret.take();
+        if statement["kind"] == "security.pin-change" {
+            state.pin = secret.unwrap();
+        }
         state.effects.push(statement);
         Ok(json!({"kind": typ, "id": id}))
     }

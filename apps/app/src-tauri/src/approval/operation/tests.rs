@@ -16,8 +16,7 @@ const OPERATION: &str = "01JAZ3W3B6Q8M2V0G5T9K4X7RJ";
 const SIGNING_KEY: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q";
 const EVERY_RIGHT: [&str; 5] = ["read", "draft", "organize", "approve", "admin"];
 /// Kinds that have a record in the contract and no layout here.
-const WITHOUT_LAYOUT: [&str; 4] = [
-    "security.pin-change",
+const WITHOUT_LAYOUT: [&str; 3] = [
     "security.key-rotate",
     "ai.credential-connect",
     "ai.credential-disconnect",
@@ -74,6 +73,7 @@ pub(crate) fn subject(kind: Kind) -> Value {
             "address": "owner@example.test", "recipient": format!("age1{}", "q".repeat(58)),
         }),
         Kind::DataBackup => json!({"scope": "backup"}),
+        Kind::PinChange => json!({"scope": "pin", "ownerUserId": OWNER, "pinVersion": 3}),
         Kind::ToolSecretSet => json!({
             "v": 1, "intent": "set", "instanceId": CANDIDATE, "configurationRevision": 4,
             "pluginId": "ai-messages", "providerName": "My provider",
@@ -130,7 +130,10 @@ pub(crate) fn named(kind: Kind) -> Asked {
             vec![id(&subject["account"]), id(&subject["instance"])]
         }
         Kind::DeviceCapabilities => vec![id(&subject["device"])],
-        Kind::BindAddressAdd | Kind::AdvertisedAddressesSet | Kind::DataBackup => Vec::new(),
+        Kind::BindAddressAdd
+        | Kind::AdvertisedAddressesSet
+        | Kind::DataBackup
+        | Kind::PinChange => Vec::new(),
         Kind::PluginInstall | Kind::PluginUpgrade => {
             vec![id(&subject["registryId"]), id(&subject["to"]["versionId"])]
         }
@@ -880,8 +883,8 @@ fn every_member_of_a_record_is_on_the_screen() {
                 "provider-named" => "maygotothisprovider".to_owned(),
                 "read_only" => "Readonly".to_owned(),
                 "004917" => r#"["004","917"]"#.to_owned(),
-                "device" | "desktop" | "export" | "backup" | "set" | "install" | "upgrade"
-                | "1792342800000" | SIGNING_KEY => continue,
+                "device" | "desktop" | "export" | "backup" | "pin" | "set" | "install"
+                | "upgrade" | "1792342800000" | SIGNING_KEY => continue,
                 right if EVERY_RIGHT.contains(&right) => continue,
                 other => other.replace(' ', ""),
             };
@@ -966,6 +969,7 @@ fn every_record_of_the_shared_vectors_has_a_full_layout() {
             Kind::DataExport => "AdminDataExportSubject",
             Kind::DataBackup => "AdminDataBackupSubject",
             Kind::ToolSecretSet => "AdminSecretSetSubject",
+            Kind::PinChange => "AdminPinChangeSubject",
             Kind::PluginInstall => "AdminPluginInstallSubject",
             Kind::PluginUpgrade => "AdminPluginUpgradeSubject",
         };
