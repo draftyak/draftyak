@@ -21,7 +21,10 @@ import { SendPathError } from "../../src/lifecycle/send-path.ts";
 import { HubSessionError } from "../../src/lifecycle/session.ts";
 import { createHubLifecycle } from "../../src/lifecycle/state.ts";
 import type { SchedulerTick } from "../../src/outbox/scheduler-loop.ts";
+import { captureEgressPolicy, type EgressPolicy } from "../../src/plugins/broker/network/index.ts";
+import { createTestRoutes } from "../../src/plugins/broker/network/test-routes.ts";
 import { settle } from "../kernel/fake-clock.ts";
+import { createTlsFixture } from "../plugins/broker/tls-fixture.ts";
 
 const closeFailed = vi.hoisted(() => vi.fn<(error: unknown) => Promise<void>>());
 vi.mock("../../src/api/device/context.ts", async (importOriginal) => ({
@@ -208,6 +211,49 @@ async function ended(hub: Hub, code: 0 | 1, line = ""): Promise<void> {
 	expect(hub.stderr.text()).toBe(line === "" ? "" : `hub: ${line}\n`);
 	expect(hub.stdin.destroyed).toBe(true);
 }
+
+describe("the network of a hub", () => {
+	const nothing: EgressPolicy = { deniedAddresses: [], deniedPorts: [] };
+	async function testNetwork(end = new AbortController()): Promise<EgressPolicy> {
+		const { ca } = await createTlsFixture();
+		const ports = { "mail.example": 1 };
+		return { ...nothing, testRoutes: createTestRoutes({ ports, ca, signal: end.signal }) };
+	}
+
+	it.each([
+		["fake servers only, and the app is told so", testNetwork, true],
+		["what its limits leave open", () => ({ ...nothing, deniedPorts: [9443] }), false],
+	])("is what it was started with: %s", async (_, network, testUpstreams) => {
+		const networkPolicy = captureEgressPolicy(await network());
+		const hub = launch({ networkPolicy });
+		hub.stdin.push(initial());
+		await announced(hub);
+		const [options, config] = hub.open.mock.calls[0] ?? expect.unreachable();
+		expect(options.networkPolicy).toBe(networkPolicy);
+		expect(config).toEqual({
+			testUpstreams,
+			runtimeMode: "sidecar",
+			footerPolicy: { footer: "" },
+			version: "0.4.0",
+		});
+		expect(Object.isFrozen(config)).toBe(true);
+		hub.stdin.push(null);
+		await ended(hub, 0);
+	});
+
+	it("is never the usual one when it got lost or has ended", async () => {
+		const end = new AbortController();
+		const over = await testNetwork(end);
+		end.abort();
+		for (const networkPolicy of [undefined, over]) {
+			const hub = launch({ networkPolicy });
+			hub.stdin.push(initial());
+			await ended(hub, 1, "START_FAILED");
+			expect(hub.open).not.toHaveBeenCalled();
+			expect(hub.stdout.text()).toBe("");
+		}
+	});
+});
 
 describe("start and stop", () => {
 	it.each(["shutdown", "eof"] as const)(

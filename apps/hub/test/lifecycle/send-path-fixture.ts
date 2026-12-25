@@ -15,6 +15,7 @@ import type {
 	PreclaimTarget,
 } from "../../src/outbox/scheduler-ports.ts";
 import type { SendTicketStorage } from "../../src/outbox/ticket-storage.ts";
+import type { EgressPolicy } from "../../src/plugins/broker/network/index.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { Fixture } from "../identity/challenges-fixture.ts";
 import type { ApprovedItem, Kind } from "../outbox/claim-fixture.ts";
@@ -46,6 +47,7 @@ const { renderLocalWallTime } = await import("@draftyak/protocol/schedule");
 
 export const SECOND = 1_000;
 export const MINUTE = 60_000;
+const NETWORK: EgressPolicy = { deniedAddresses: [], deniedPorts: [] };
 
 /** The request that an attempt's ticket was issued for. */
 function ticketed(attempts: SendTicketStorage, attemptId: string): TicketedRequest {
@@ -316,6 +318,7 @@ export class SendHub {
 						},
 					},
 			keepAwake: async (untilMs) => void frames.push(untilMs),
+			networkPolicy: NETWORK,
 			onError: (code) => errors.push(code),
 			...changes,
 		});

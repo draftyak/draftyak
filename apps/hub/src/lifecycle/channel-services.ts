@@ -29,11 +29,12 @@ import type { ChannelPort, SyncJobsError } from "../sync/jobs.ts";
 import type { NativeMailServices } from "../sync/native-mail-services.ts";
 import { createLifecycleJobRunner } from "./job-runner.ts";
 import { nativeSyncPaused } from "./native-runtime-state.ts";
-import { LOG_END, NO_EXTRA_LIMITS } from "./send-path.ts";
+import { LOG_END } from "./send-path.ts";
 import {
 	type HubSession,
 	nativeChannelHost,
 	nativeMailServices,
+	nativeNetworkPolicy,
 	nativePluginActivations,
 } from "./session.ts";
 import { HUB_DRAIN_MS, type HubLifecycle } from "./state.ts";
@@ -311,7 +312,7 @@ export function createChannelServices(options: ChannelServicesOptions): ChannelS
 			mail,
 			plugins,
 			ownerUserId,
-			networkPolicy: NO_EXTRA_LIMITS,
+			networkPolicy: nativeNetworkPolicy(session),
 			clock,
 			gate: {
 				state: () => (lifecycle.state === "ready" && !ending ? "running" : "paused"),

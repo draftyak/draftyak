@@ -92,6 +92,20 @@ export function captureEgressPolicy(raw: EgressPolicy): EgressPolicy {
 		throw networkRefused();
 	}
 }
+/** What a hub may reach unless it is told otherwise. Local addresses are refused in any case. */
+const USUAL: EgressPolicy = captureEgressPolicy({ deniedAddresses: [], deniedPorts: [] });
+/** The policy that a hub is started with. One that got lost on the way never opens the usual one. */
+export function startupEgressPolicy(options: {
+	readonly networkPolicy?: EgressPolicy | undefined;
+}): EgressPolicy {
+	return Object.hasOwn(options, "networkPolicy")
+		? captureEgressPolicy(options.networkPolicy as EgressPolicy)
+		: USUAL;
+}
+/** Whether this is the policy of a hub under test, which reaches its fake servers and nothing else. */
+export function isTestNetwork(policy: EgressPolicy): boolean {
+	return captureEgressPolicy(policy).testRoutes !== undefined;
+}
 
 export function egressHost(host: string, allowLocal = false): void {
 	if (typeof host !== "string" || host.length > 253) throw networkRefused();

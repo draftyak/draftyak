@@ -116,6 +116,8 @@ export interface SendPathOptions {
 	readonly providers?: NativeProposalProviders;
 	/** Tells the app until when the machine has to stay awake for the next send. */
 	readonly keepAwake?: SidecarOutput["keepAwake"];
+	/** What the hub may connect to. */
+	readonly networkPolicy: EgressPolicy;
 	/** Once for each failure, or episode of a tick that fails. The loop goes on. */
 	readonly onError?: (code: SendPathFault) => void;
 }
@@ -146,11 +148,6 @@ const CHANNEL_END_MS = 1_000;
 export const LOG_END = "SELECT last_seq AS seq FROM main.event_meta WHERE singleton=1";
 const CHANGE_AFTER = `SELECT 1 FROM main.events
  WHERE seq>? AND kind IN ('outbox.changed','accounts.changed') LIMIT 1`;
-/** The hub has no setting for this yet. Local addresses are refused in any case. */
-export const NO_EXTRA_LIMITS: EgressPolicy = captureEgressPolicy({
-	deniedAddresses: [],
-	deniedPorts: [],
-});
 const ignore = (): void => {};
 
 /**
@@ -207,6 +204,7 @@ export function createSendPath(options: SendPathOptions): SendPath {
 	try {
 		const { ownerUserId } = devices.currentState();
 		if (ownerUserId === null) throw new SendPathError("SEND_PATH_NO_OWNER");
+		const networkPolicy = captureEgressPolicy(options.networkPolicy);
 		const database = new WorkDatabase(store),
 			events = new EventLog(database, now),
 			authorizer = new Authorizer(devices),
@@ -253,7 +251,7 @@ export function createSendPath(options: SendPathOptions): SendPath {
 				lockSendApprovalVerifier,
 			),
 			transport = keep(
-				createNativeHttpSendTransport({ ledger, vault, networkPolicy: NO_EXTRA_LIMITS, clock }),
+				createNativeHttpSendTransport({ ledger, vault, networkPolicy, clock }),
 				(part) => part.close(),
 			),
 			gate: SchedulerGate = {
@@ -271,7 +269,7 @@ export function createSendPath(options: SendPathOptions): SendPath {
 				attempts,
 				ownSends,
 				transport,
-				networkPolicy: NO_EXTRA_LIMITS,
+				networkPolicy,
 				gate,
 				clock,
 			}),

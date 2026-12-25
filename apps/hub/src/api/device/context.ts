@@ -51,6 +51,7 @@ import {
 	type HubSessionOptions,
 	nativeDeviceAuthority,
 	nativeGmailSignIn,
+	nativeNetworkPolicy,
 	nativePairingWindows,
 	openHubSession,
 	openNativePlugins,
@@ -129,7 +130,9 @@ export interface NativeDeviceApiContext extends NativeDeviceContext {
 	 * Starts sending approved items, once for this session. close() ends it before the session.
 	 * Every item is checked with this hub's own facts, so without a footer policy it refuses.
 	 */
-	startSending(options: Omit<SendPathOptions, "session" | "masterKey" | "providers">): SendPath;
+	startSending(
+		options: Omit<SendPathOptions, "session" | "masterKey" | "providers" | "networkPolicy">,
+	): SendPath;
 	/** Starts what the channels do in the background, under the same conditions. */
 	startServices(options: Omit<ChannelServicesOptions, "session" | "masterKey">): ChannelServices;
 }
@@ -714,6 +717,7 @@ async function openContext(
 						session,
 						masterKey: api.masterKey ?? unavailable(),
 						providers: owner.facts.providers,
+						networkPolicy: nativeNetworkPolicy(session),
 					});
 					return owner.sending;
 				},

@@ -6,7 +6,7 @@ import type { MasterKey } from "../../../kernel/master-key.ts";
 import type { HubSession } from "../../../lifecycle/session.ts";
 import { withOwnOutbox } from "../../../outbox/own-outbox.ts";
 import { activePluginInstance } from "../../../plugins/activation/instances.ts";
-import { captureEgressPolicy } from "../../../plugins/broker/network/index.ts";
+import type { EgressPolicy } from "../../../plugins/broker/network/index.ts";
 import type { ChannelAccounts } from "../../account-ports.ts";
 import { refuseFlow } from "./flow-values.ts";
 import { GoogleSignInRequests } from "./google-requests.ts";
@@ -27,6 +27,7 @@ export function createNativeGmailSignInHandle(
 	session: Pick<HubSession, "store" | "audit" | "devices" | "identity">,
 	masterKey: MasterKey,
 	clock: TimerClock,
+	egressPolicy: EgressPolicy,
 ): NativeGmailSignInHandle {
 	let vault: CredentialVault | undefined;
 	let signIn: GmailSignIn | undefined;
@@ -40,7 +41,6 @@ export function createNativeGmailSignInHandle(
 			if (closing) return refuseFlow("UNAVAILABLE");
 			if (signIn === undefined) {
 				const { store, audit, devices, identity } = session;
-				const egressPolicy = captureEgressPolicy({ deniedAddresses: [], deniedPorts: [] });
 				vault ??= new CredentialVault(store, audit, masterKey, clock);
 				signIn = new GmailSignIn({
 					store,

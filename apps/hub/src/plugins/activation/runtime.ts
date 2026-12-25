@@ -15,7 +15,6 @@ import { stopNativePluginOutbox } from "../../outbox/void-plugin.ts";
 import { endNativeAccountSends, endNativePluginSends } from "../../outbox/void-triggers.ts";
 import { createPluginHostHandler } from "../broker/host.ts";
 import { createChannelHostFetch } from "../broker/host-fetch.ts";
-import type { EgressPolicy } from "../broker/network/index.ts";
 import { createProductionProviderBroker } from "../broker/provider-production.ts";
 import type { PluginHostHandler, PluginHostRequestContext } from "../supervisor/index.ts";
 import { type ChannelProcesses, createChannelProcesses } from "./channel-processes.ts";
@@ -56,11 +55,6 @@ interface Composed {
 	readonly openings: Tries;
 }
 
-/** The hub's own services aren't providers, so plugins reach public addresses only. */
-const NETWORK: EgressPolicy = Object.freeze({
-	deniedAddresses: Object.freeze([]),
-	deniedPorts: Object.freeze([]),
-});
 const approvals = Object.freeze({ consume: consumePluginApproval });
 
 /**
@@ -101,7 +95,7 @@ export function createNativePluginRuntime(
 	};
 
 	const build = (
-		{ store, audit, clock }: NativePluginSessionParts,
+		{ store, audit, clock, networkPolicy }: NativePluginSessionParts,
 		lifetime: PluginActivationLifetime,
 		processes: ChannelProcesses,
 	): Services => {
@@ -115,7 +109,7 @@ export function createNativePluginRuntime(
 			throw error;
 		}
 		if (tickets.damaged) say("plugins.attempt_damaged");
-		const provider = createProductionProviderBroker({ vault, networkPolicy: NETWORK });
+		const provider = createProductionProviderBroker({ vault, networkPolicy });
 		lifetime.retainSupervisor({
 			async close() {
 				provider.close();
@@ -125,7 +119,7 @@ export function createNativePluginRuntime(
 			},
 		});
 		const channelFetch = createChannelHostFetch({
-			...{ store, audit, vault, clock, tickets, networkPolicy: NETWORK },
+			...{ store, audit, vault, clock, tickets, networkPolicy },
 			bindingFor: processes.bindingFor,
 			admitRead: processes.admit,
 			serves: processes.serves,

@@ -10,7 +10,7 @@ import {
 	nativeRuntimeStatusInTransaction,
 } from "../../src/lifecycle/native-runtime-state.ts";
 import { createSendPath, type SendChannel } from "../../src/lifecycle/send-path.ts";
-import type { HubSession } from "../../src/lifecycle/session.ts";
+import { type HubSession, nativeNetworkPolicy } from "../../src/lifecycle/session.ts";
 import { createHubLifecycle, type HubLifecycle } from "../../src/lifecycle/state.ts";
 import {
 	exchange,
@@ -85,6 +85,7 @@ it("starts with the hub's own session, and its loop is reported until it ends", 
 		masterKey,
 		lifecycle,
 		keepAwake: async (untilMs) => void frames.push(untilMs),
+		networkPolicy: nativeNetworkPolicy(session),
 		onError: (code) => errors.push(code),
 	});
 	runtime.adoptScheduler(path);
