@@ -1,10 +1,14 @@
 use std::{collections::BTreeMap, sync::Arc};
 
+use draftyak_protocol::hash::jcs_sha256;
+use serde_json::json;
+use zeroize::Zeroizing;
+
 use super::{CLOSE, CONTINUE, WantedPanel};
 use crate::{
     admin::{
         differing::Differing,
-        panel::tests::{actions, press, ticked, timer, words},
+        panel::tests::{actions, fields, press, ticked, timer, words},
     },
     approval::{
         admin_confirm::tests::{FakeHub, PIN},
@@ -34,6 +38,17 @@ fn ticks(names: &[&str]) -> Press {
         checks: checks.collect::<BTreeMap<_, _>>(),
         ..Press::default()
     }
+}
+
+/// The press that leads on, with `text` in the form's one entry.
+fn typed(panel: &WantedPanel, text: &str) -> Press {
+    let mut press = press(CONTINUE, None);
+    let [entry] = &fields(&panel.form())[..] else {
+        panic!("the form has another number of entries");
+    };
+    let text = Zeroizing::new(text.to_owned());
+    press.typed.insert(entry.clone(), text);
+    press
 }
 
 /// What the form says after a press that didn't lead on.
@@ -100,6 +115,118 @@ async fn rights_that_can_not_be_given_are_explained_and_stay_ticked() {
     let other = problem(&mut panel, ticks(&["read", "organize"])).await;
     assert!(other.starts_with("The hub answered with something else"));
     assert!(!hub.state().routes.contains(&"challenge"));
+}
+
+#[tokio::test]
+async fn a_typed_value_is_signed_in_the_contracts_spelling() {
+    for (kind, text, member, value) in [
+        (
+            Kind::BindAddressAdd,
+            "  192.168.1.20:7444 ",
+            "address",
+            json!("192.168.1.20:7444"),
+        ),
+        (
+            Kind::BindAddressAdd,
+            "[FD00:0:0::20]:7444",
+            "address",
+            json!("[fd00::20]:7444"),
+        ),
+        (
+            Kind::AdvertisedAddressesSet,
+            "HUB.example.test:7443, [FD00::20]:7443",
+            "addresses",
+            json!(["hub.example.test:7443", "[fd00::20]:7443"]),
+        ),
+        (Kind::AdvertisedAddressesSet, " ", "addresses", json!([])),
+    ] {
+        let (hub, mut panel) = opened(kind).await;
+        assert_eq!(panel.form().title, kind.title());
+        let entered = typed(&panel, text);
+        let mut confirmation = next(&mut panel, entered).await;
+        assert_eq!(confirmation.form().title, kind.title());
+        confirmation.press(press("confirm", Some(PIN))).await;
+        let mut record = subject(kind);
+        record[member] = value;
+        let state = hub.state();
+        assert_eq!(state.effects.len(), 1, "{kind:?} {text}");
+        assert_eq!(state.effects[0]["digest"], jcs_sha256(&record).unwrap());
+    }
+}
+
+#[tokio::test]
+async fn a_value_that_can_not_be_right_never_reaches_the_hub() {
+    let nine: Vec<String> = (1..10).map(|at| format!("10.0.0.{at}:7443")).collect();
+    let nine = nine.join(" ");
+    for (kind, problem_of_it, texts) in [
+        (
+            Kind::BindAddressAdd,
+            "Enter one IP address and a port from 1024 to 65535, such as 192.168.1.20:7443.",
+            vec![
+                "",
+                "192.168.1.20",
+                "192.168.1.20:80",
+                "192.168.1.20:65536",
+                "hub.example.test:7443",
+                "0.0.0.0:7443",
+                "[::]:7443",
+                "https://192.168.1.20:7443",
+                "192.168.1.20:7443 192.168.1.21:7443",
+            ],
+        ),
+        (
+            Kind::AdvertisedAddressesSet,
+            "Enter up to eight different addresses, each with its port, such as 192.168.1.20:7443.",
+            vec![
+                "hub.example.test",
+                "192.168.1.20:7443 hub",
+                "192.168.1.20:7443,192.168.1.20:7443",
+                &nine,
+            ],
+        ),
+    ] {
+        let (hub, mut panel) = opened(kind).await;
+        for text in texts {
+            let press = typed(&panel, text);
+            assert_eq!(problem(&mut panel, press).await, problem_of_it, "{text}");
+        }
+        assert_eq!(hub.state().routes, ["status"]);
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_of_the_hub_is_explained_for_the_value() {
+    for (kind, code, words) in [
+        (
+            Kind::BindAddressAdd,
+            "INVALID_REQUEST",
+            "The hub can't open this address. Its computer has to have the address right now",
+        ),
+        (
+            Kind::BindAddressAdd,
+            "STALE",
+            "The hub can't open this address. It is open already",
+        ),
+        (
+            Kind::AdvertisedAddressesSet,
+            "INVALID_REQUEST",
+            "The hub can't put this into a code.",
+        ),
+        (
+            Kind::AdvertisedAddressesSet,
+            "STALE",
+            "New pairing codes name exactly these addresses already.",
+        ),
+    ] {
+        let (hub, mut panel) = opened(kind).await;
+        hub.state().refused = Some(("new-operation", code));
+        let press = || typed(&panel, "192.168.1.20:7444");
+        let (first, second) = (press(), press());
+        let problem = problem(&mut panel, first).await;
+        assert!(problem.starts_with(words), "{kind:?} {code}: {problem}");
+        hub.state().refused = None;
+        next(&mut panel, second).await;
+    }
 }
 
 #[tokio::test]

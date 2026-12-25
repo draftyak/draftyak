@@ -20,6 +20,7 @@ use super::{
     time::Clock,
 };
 
+pub(crate) mod network;
 mod record;
 pub mod wanted;
 
@@ -30,6 +31,8 @@ pub enum Kind {
     AccountConnect,
     AccountDisconnect,
     AccountModeFull,
+    BindAddressAdd,
+    AdvertisedAddressesSet,
     DeviceCapabilities,
     DataBackup,
     PluginInstall,
@@ -37,11 +40,13 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::PairConfirm,
         Self::AccountConnect,
         Self::AccountDisconnect,
         Self::AccountModeFull,
+        Self::BindAddressAdd,
+        Self::AdvertisedAddressesSet,
         Self::DeviceCapabilities,
         Self::DataBackup,
         Self::PluginInstall,
@@ -58,6 +63,8 @@ impl Kind {
             Self::AccountConnect => "account.connect",
             Self::AccountDisconnect => "account.disconnect",
             Self::AccountModeFull => "account.mode-full",
+            Self::BindAddressAdd => "access.bind-address-add",
+            Self::AdvertisedAddressesSet => "access.advertised-addresses-set",
             Self::DeviceCapabilities => "security.device-capabilities",
             Self::DataBackup => "data.backup",
             Self::PluginInstall => "plugin.install",
@@ -93,6 +100,8 @@ impl Kind {
             Self::AccountConnect => "Connect an account",
             Self::AccountDisconnect => "Disconnect an account",
             Self::AccountModeFull => "Allow sending from an account",
+            Self::BindAddressAdd => "Open an address for devices",
+            Self::AdvertisedAddressesSet => "Set the addresses in pairing codes",
             Self::DeviceCapabilities => "Give a device more rights",
             Self::DataBackup => "Back up this hub",
             Self::PluginInstall => "Install a plugin",
@@ -106,6 +115,8 @@ impl Kind {
             Self::AccountConnect => "Connect",
             Self::AccountDisconnect => "Disconnect",
             Self::AccountModeFull => "Allow sending",
+            Self::BindAddressAdd => "Open this address",
+            Self::AdvertisedAddressesSet => "Set the addresses",
             Self::DeviceCapabilities => "Give these rights",
             Self::DataBackup => "Back up",
             Self::PluginInstall => "Install",
@@ -124,6 +135,11 @@ impl Kind {
             Self::AccountModeFull => {
                 "Messages can be sent from this account now. Each one still needs your approval."
             }
+            Self::BindAddressAdd => {
+                "The hub opens this address now. If a device still can't connect, a firewall on the \
+                 hub's computer may block it."
+            }
+            Self::AdvertisedAddressesSet => "New pairing codes follow this setting now.",
             Self::DeviceCapabilities => "The device has the rights that were shown.",
             Self::DataBackup => "The hub accepted this and makes the backup.",
             Self::PluginInstall | Self::PluginUpgrade => "The hub accepted this.",
@@ -262,7 +278,7 @@ impl Asked {
                 vec![&subject["account"]]
             }
             Kind::DeviceCapabilities => vec![&subject["device"]],
-            Kind::DataBackup => Vec::new(),
+            Kind::BindAddressAdd | Kind::AdvertisedAddressesSet | Kind::DataBackup => Vec::new(),
             Kind::PluginInstall | Kind::PluginUpgrade => {
                 vec![&subject["registryId"], &subject["to"]["versionId"]]
             }
@@ -425,6 +441,8 @@ impl Operation {
                 "This account can only be read so far. After this, messages can be sent from it \
                  too. Each one still needs your approval.",
             )?,
+            Kind::BindAddressAdd => network::open_address(subject)?,
+            Kind::AdvertisedAddressesSet => network::code_addresses(subject)?,
             Kind::DeviceCapabilities => more_rights(subject, clock)?,
             Kind::DataBackup if subject["scope"] == "backup" => vec![Block::Text {
                 text: "The hub makes one encrypted backup of its data for this computer.".into(),
@@ -540,22 +558,23 @@ fn new_device(subject: &Record) -> Option<Vec<Block>> {
     ])
 }
 
+/// What tells an address or a host from one that only looks like it, for the note beside it.
+fn marks(badges: &[people::Badge]) -> Option<String> {
+    let marks: Vec<&str> = badges.iter().map(|badge| badge.label.as_str()).collect();
+    (!marks.is_empty()).then(|| marks.join(". "))
+}
+
 /// The service and who the account belongs to there. Only the service itself sets these.
 fn holder(subject: &Record) -> Option<Vec<Fact>> {
     let mut facts = Vec::new();
     match subject.text("channel") {
         "email" => {
             let person = people::person(subject.text("address"), &[]);
-            let marks: Vec<&str> = person
-                .badges
-                .iter()
-                .map(|badge| badge.label.as_str())
-                .collect();
             facts.push(fact("Service", "Email"));
             facts.push(Fact {
                 label: "Address",
                 value: person.address,
-                note: (!marks.is_empty()).then(|| marks.join(". ")),
+                note: marks(&person.badges),
             });
             facts.extend(person.decoded.map(|value| Fact {
                 label: "Address as it displays",

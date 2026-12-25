@@ -912,11 +912,33 @@ fn an_operation_is_asked_for_by_kind_and_ids_and_the_page_learns_only_that_it_op
     }
     assert_eq!(*asked.lock().unwrap(), requests);
     asked.lock().unwrap().clear();
-    let mut rights = json!({"kind": "security.device-capabilities", "ids": [ITEM]});
-    let named = rights.clone();
-    rights["capabilities"] = json!(["read", "approve"]);
-    assert_eq!(admin_open(&main, rights).unwrap(), json!("opened"));
-    assert_eq!(*asked.lock().unwrap(), [named], "the page can't fill it in");
+    for (kind, ids, member, value) in [
+        (
+            "access.bind-address-add",
+            json!([]),
+            "address",
+            json!("192.168.1.20:7443"),
+        ),
+        (
+            "access.advertised-addresses-set",
+            json!([]),
+            "addresses",
+            json!(["192.168.1.20:7443"]),
+        ),
+        (
+            "security.device-capabilities",
+            json!([ITEM]),
+            "capabilities",
+            json!(["read", "approve"]),
+        ),
+    ] {
+        let named = json!({"kind": kind, "ids": ids});
+        let mut filled = named.clone();
+        filled[member] = value;
+        assert_eq!(admin_open(&main, filled).unwrap(), json!("opened"));
+        let noted = asked.lock().unwrap().pop();
+        assert_eq!(noted, Some(named), "the page can't fill it in");
+    }
 
     let (app, _) = with_door(Err("FORBIDDEN"));
     let main = shell::open_main(app.handle()).unwrap();
