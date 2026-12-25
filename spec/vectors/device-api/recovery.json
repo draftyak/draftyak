@@ -1,0 +1,330 @@
+{
+  "format": "draftyak.vectors.device-api.v1",
+  "description": "The status of a recovery in progress and its cancellation. No route starts or completes one.",
+  "cases": [
+    {
+      "id": "recovery-status-none",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": null
+      },
+      "valid": true
+    },
+    {
+      "id": "recovery-status-whole-day-left",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "waiting",
+          "startedAt": 1792342800000,
+          "remainingMs": 86400000,
+          "lapsesAt": 1794934800000
+        }
+      },
+      "valid": true
+    },
+    {
+      "id": "recovery-status-ready",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "ready",
+          "startedAt": 1792342800000,
+          "remainingMs": 0,
+          "lapsesAt": 1794934800000
+        }
+      },
+      "valid": true
+    },
+    {
+      "id": "recovery-status-ready-with-time-left",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "ready",
+          "startedAt": 1792342800000,
+          "remainingMs": 86399999,
+          "lapsesAt": 1794934800000
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "recovery-status-waiting-without-time-left",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "waiting",
+          "startedAt": 1792342800000,
+          "remainingMs": 0,
+          "lapsesAt": 1794934800000
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "recovery-status-more-than-a-day-left",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "waiting",
+          "startedAt": 1792342800000,
+          "remainingMs": 86400001,
+          "lapsesAt": 1794934800000
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "recovery-status-negative-time-left",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "waiting",
+          "startedAt": 1792342800000,
+          "remainingMs": -1,
+          "lapsesAt": 1794934800000
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "recovery-status-completed",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "completed",
+          "startedAt": 1792342800000,
+          "remainingMs": 0,
+          "lapsesAt": 1794934800000
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "recovery-status-unknown-state",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "started",
+          "startedAt": 1792342800000,
+          "remainingMs": 86399999,
+          "lapsesAt": 1794934800000
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "recovery-status-lapsing-at-its-start",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "waiting",
+          "startedAt": 1792342800000,
+          "remainingMs": 86399999,
+          "lapsesAt": 1792342800000
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "recovery-status-without-lapse",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "waiting",
+          "startedAt": 1792342800000,
+          "remainingMs": 86399999
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "recovery-status-start-null",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "waiting",
+          "startedAt": null,
+          "remainingMs": 86399999,
+          "lapsesAt": 1794934800000
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "recovery-status-negative-start",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "waiting",
+          "startedAt": -1,
+          "remainingMs": 86399999,
+          "lapsesAt": 1794934800000
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "recovery-status-lapse-after-the-last-safe-time",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "waiting",
+          "startedAt": 1792342800000,
+          "remainingMs": 86399999,
+          "lapsesAt": 9007199254740992
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "recovery-status-lower-case-id",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": {
+          "id": "01jaz3w3b6q8m2v0g5t9k4x7rj",
+          "state": "waiting",
+          "startedAt": 1792342800000,
+          "remainingMs": 86399999,
+          "lapsesAt": 1794934800000
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "recovery-status-with-code",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "waiting",
+          "startedAt": 1792342800000,
+          "remainingMs": 86399999,
+          "lapsesAt": 1794934800000,
+          "code": "000000"
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "recovery-status-list",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "state": "waiting",
+            "startedAt": 1792342800000,
+            "remainingMs": 86399999,
+            "lapsesAt": 1794934800000
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "recovery-status-false",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": false
+      },
+      "valid": false
+    },
+    {
+      "id": "recovery-status-without-member",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {},
+      "valid": false
+    },
+    {
+      "id": "recovery-cancel-with-id",
+      "action": "request",
+      "route": "recovery-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "valid": false
+    },
+    {
+      "id": "recovery-cancel-with-pin",
+      "action": "request",
+      "route": "recovery-cancel",
+      "value": {
+        "pin": "123456"
+      },
+      "valid": false
+    },
+    {
+      "id": "recovery-cancel-list",
+      "action": "request",
+      "route": "recovery-cancel",
+      "value": [],
+      "valid": false
+    },
+    {
+      "id": "recovery-cancel-null",
+      "action": "request",
+      "route": "recovery-cancel",
+      "value": null,
+      "valid": false
+    },
+    {
+      "id": "recovery-cancelled-nothing-to-stop",
+      "action": "response",
+      "route": "recovery-cancel",
+      "value": {
+        "cancelled": false
+      },
+      "valid": true
+    },
+    {
+      "id": "recovery-cancelled-number",
+      "action": "response",
+      "route": "recovery-cancel",
+      "value": {
+        "cancelled": 1
+      },
+      "valid": false
+    },
+    {
+      "id": "recovery-cancelled-empty",
+      "action": "response",
+      "route": "recovery-cancel",
+      "value": {},
+      "valid": false
+    }
+  ]
+}

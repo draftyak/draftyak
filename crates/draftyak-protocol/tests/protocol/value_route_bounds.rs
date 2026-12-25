@@ -19,9 +19,10 @@ fn peer() -> Value {
     })
 }
 
-fn schema_fixture(schema: &str) -> Value {
-    let file =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/vectors/device-api/cases.json");
+fn schema_fixture(file: &str, schema: &str) -> Value {
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../spec/vectors/device-api")
+        .join(file);
     let document: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
     document["cases"]
         .as_array()
@@ -53,9 +54,11 @@ enum Entry {
     FlagAcknowledgements,
     AgentReview,
     SendSnapshot,
+    RoutingAcknowledgements,
+    AutoDraftAccount,
 }
 
-const ENTRIES: [Entry; 7] = [
+const ENTRIES: [Entry; 9] = [
     Entry::SchedulingAccess,
     Entry::DeviceAccess,
     Entry::DeviceCapabilities,
@@ -63,6 +66,8 @@ const ENTRIES: [Entry; 7] = [
     Entry::FlagAcknowledgements,
     Entry::AgentReview,
     Entry::SendSnapshot,
+    Entry::RoutingAcknowledgements,
+    Entry::AutoDraftAccount,
 ];
 
 impl Entry {
@@ -95,13 +100,24 @@ impl Entry {
                 value
             }
             Self::AgentReview => {
-                let mut value = schema_fixture("AgentSessionReviewSubject");
+                let mut value = schema_fixture("cases.json", "AgentSessionReviewSubject");
                 value["nested"] = nested;
                 value
             }
             Self::SendSnapshot => {
-                let mut value = schema_fixture("SendReview");
+                let mut value = schema_fixture("cases.json", "SendReview");
                 value["snapshot"]["nested"] = nested;
+                value
+            }
+            // One of the provider's own members, and one of those that name the account.
+            Self::RoutingAcknowledgements => {
+                let mut value = schema_fixture("policy.json", "AdminRoutingLoosenSubject");
+                value["acknowledgements"] = nested;
+                value
+            }
+            Self::AutoDraftAccount => {
+                let mut value = schema_fixture("policy.json", "AdminAutoDraftEnableSubject");
+                value["alias"] = nested;
                 value
             }
         }
@@ -116,6 +132,8 @@ impl Entry {
             Self::FlagAcknowledgements => api::check_schema("ChallengeRequest", value),
             Self::AgentReview => api::check_schema("AgentSessionReviewSubject", value),
             Self::SendSnapshot => api::check_schema("SendReview", value),
+            Self::RoutingAcknowledgements => api::check_schema("AdminRoutingLoosenSubject", value),
+            Self::AutoDraftAccount => api::check_schema("AdminAutoDraftEnableSubject", value),
         }
     }
 }
@@ -124,7 +142,11 @@ impl Entry {
 fn deep_values_do_not_overflow_before_the_typed_decoder_can_refuse_them() {
     // An aborted small-stack child is a failing regression, not an abort of this whole test run.
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "deep_value_child", "--nocapture"])
+        .args([
+            "--exact",
+            "value_route_bounds::deep_value_child",
+            "--nocapture",
+        ])
         .env(CHILD_ENV, "1")
         .output()
         .unwrap();

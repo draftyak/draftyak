@@ -1,0 +1,1112 @@
+{
+  "format": "draftyak.vectors.device-api.v1",
+  "description": "Delivery of a finished backup in parts to the device that signed it. A case with dataBytes stands for a part whose data is that many zero bytes.",
+  "cases": [
+    {
+      "id": "backup-file-preparing",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "preparing",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": true
+    },
+    {
+      "id": "backup-file-preparing-with-length",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "preparing",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-file-preparing-lower-case-id",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "preparing",
+        "id": "01jaz3w3b6q8m2v0g5t9k4x7rj",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-file-preparing-lower-case-device",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "preparing",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01jaz3w3b6q8m2v0g5t9k4x7rh"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-file-ready-alone",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-file-failed",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "failed",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-file-without-hash",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "remainingMs": 600000
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-file-upper-case-hash",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "remainingMs": 600000
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-file-without-device",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-file-empty",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 0,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-file-one-byte",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "valid": true
+    },
+    {
+      "id": "backup-file-largest",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 9007199254740991,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "valid": true
+    },
+    {
+      "id": "backup-file-fraction",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1.5,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-file-no-time-left",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 0
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-file-one-hour-left",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 3600000
+      },
+      "valid": true
+    },
+    {
+      "id": "backup-file-more-than-an-hour-left",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 3600001
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-file-with-path",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000,
+        "path": "backup.dyb"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-file-longer-than-a-safe-integer",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 9007199254740992,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-file-lower-case-id",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "ready",
+        "id": "01jaz3w3b6q8m2v0g5t9k4x7rj",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-file-lower-case-device",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01jaz3w3b6q8m2v0g5t9k4x7rh",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-file-for-its-device",
+      "action": "backup-file",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "context": {
+        "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": true
+    },
+    {
+      "id": "backup-file-for-its-device-preparing",
+      "action": "backup-file",
+      "file": {
+        "state": "preparing",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "context": {
+        "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": true
+    },
+    {
+      "id": "backup-file-for-another-device",
+      "action": "backup-file",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "context": {
+        "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-file-for-another-operation",
+      "action": "backup-file",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "context": {
+        "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RK",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-file-for-swapped-ids",
+      "action": "backup-file",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "context": {
+        "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-file-for-no-device",
+      "action": "backup-file",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "context": {
+        "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-file-for-an-extra-member",
+      "action": "backup-file",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "context": {
+        "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-file-for-a-file-without-device",
+      "action": "backup-file",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "context": {
+        "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-file-for-an-invalid-file",
+      "action": "backup-file",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 0,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "context": {
+        "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-part-request-largest-offset",
+      "action": "request",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 9007199254740991
+      },
+      "valid": true
+    },
+    {
+      "id": "backup-part-request-negative-offset",
+      "action": "request",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": -1
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-part-request-fraction",
+      "action": "request",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0.5
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-part-request-text-offset",
+      "action": "request",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": "0"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-part-request-without-id",
+      "action": "request",
+      "route": "backup-part",
+      "value": {
+        "offset": 0
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-part-request-lower-case-id",
+      "action": "request",
+      "route": "backup-part",
+      "value": {
+        "id": "01jaz3w3b6q8m2v0g5t9k4x7rj",
+        "offset": 0
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-part-request-with-length",
+      "action": "request",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "length": 1
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-part-request-with-pin",
+      "action": "request",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "pin": "123456"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-part-answer-no-bytes",
+      "action": "response",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "data": ""
+      },
+      "valid": true
+    },
+    {
+      "id": "backup-part-answer-padded",
+      "action": "response",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "data": "AA=="
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-part-answer-standard-alphabet",
+      "action": "response",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "data": "+/+/"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-part-answer-noncanonical",
+      "action": "response",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "data": "AB"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-part-answer-line-end",
+      "action": "response",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "data": "AAAA\n"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-part-answer-null",
+      "action": "response",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "data": null
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-part-answer-without-offset",
+      "action": "response",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "data": "RFlURVNULWJhY2t1cA"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-part-answer-negative-offset",
+      "action": "response",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": -1,
+        "data": "RFlURVNULWJhY2t1cA"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-part-answer-fraction",
+      "action": "response",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0.5,
+        "data": "RFlURVNULWJhY2t1cA"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-part-answer-lower-case-id",
+      "action": "response",
+      "route": "backup-part",
+      "value": {
+        "id": "01jaz3w3b6q8m2v0g5t9k4x7rj",
+        "offset": 0,
+        "data": "RFlURVNULWJhY2t1cA"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-part-answer-whole-part",
+      "action": "response",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "valid": true,
+      "dataBytes": 524288
+    },
+    {
+      "id": "backup-part-answer-one-byte-over",
+      "action": "response",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "valid": false,
+      "dataBytes": 524289
+    },
+    {
+      "id": "backup-part-first",
+      "action": "backup-part",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "request": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "part": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "dataBytes": 524288,
+      "valid": true
+    },
+    {
+      "id": "backup-part-second",
+      "action": "backup-part",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "request": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 524288
+      },
+      "part": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 524288
+      },
+      "dataBytes": 524288,
+      "valid": true
+    },
+    {
+      "id": "backup-part-last",
+      "action": "backup-part",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "request": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 1048576
+      },
+      "part": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 1048576
+      },
+      "dataBytes": 100,
+      "valid": true
+    },
+    {
+      "id": "backup-part-end",
+      "action": "backup-part",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "request": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 1048676
+      },
+      "part": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 1048676
+      },
+      "dataBytes": 0,
+      "valid": true
+    },
+    {
+      "id": "backup-part-of-a-one-part-file",
+      "action": "backup-part",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 524288,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "request": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "part": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "dataBytes": 524288,
+      "valid": true
+    },
+    {
+      "id": "backup-part-end-of-a-one-part-file",
+      "action": "backup-part",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 524288,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "request": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 524288
+      },
+      "part": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 524288
+      },
+      "dataBytes": 0,
+      "valid": true
+    },
+    {
+      "id": "backup-part-of-a-small-file",
+      "action": "backup-part",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 5,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "request": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "part": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "dataBytes": 5,
+      "valid": true
+    },
+    {
+      "id": "backup-part-end-of-a-small-file",
+      "action": "backup-part",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 5,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "request": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 5
+      },
+      "part": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 5
+      },
+      "dataBytes": 0,
+      "valid": true
+    },
+    {
+      "id": "backup-part-empty-at-the-start",
+      "action": "backup-part",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "request": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "part": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "dataBytes": 0,
+      "valid": false
+    },
+    {
+      "id": "backup-part-one-byte-short",
+      "action": "backup-part",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "request": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "part": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "dataBytes": 524287,
+      "valid": false
+    },
+    {
+      "id": "backup-part-last-one-byte-short",
+      "action": "backup-part",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "request": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 1048576
+      },
+      "part": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 1048576
+      },
+      "dataBytes": 99,
+      "valid": false
+    },
+    {
+      "id": "backup-part-last-one-byte-over",
+      "action": "backup-part",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "request": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 1048576
+      },
+      "part": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 1048576
+      },
+      "dataBytes": 101,
+      "valid": false
+    },
+    {
+      "id": "backup-part-bytes-at-the-end",
+      "action": "backup-part",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "request": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 1048676
+      },
+      "part": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 1048676
+      },
+      "dataBytes": 1,
+      "valid": false
+    },
+    {
+      "id": "backup-part-past-the-end",
+      "action": "backup-part",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "request": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 1572864
+      },
+      "part": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 1572864
+      },
+      "dataBytes": 0,
+      "valid": false
+    },
+    {
+      "id": "backup-part-between-parts",
+      "action": "backup-part",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "request": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 1
+      },
+      "part": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 1
+      },
+      "dataBytes": 524288,
+      "valid": false
+    },
+    {
+      "id": "backup-part-another-offset",
+      "action": "backup-part",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "request": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "part": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 524288
+      },
+      "dataBytes": 524288,
+      "valid": false
+    },
+    {
+      "id": "backup-part-another-operation",
+      "action": "backup-part",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "request": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "part": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RK",
+        "offset": 0
+      },
+      "dataBytes": 524288,
+      "valid": false
+    },
+    {
+      "id": "backup-part-another-request",
+      "action": "backup-part",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "request": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RK",
+        "offset": 0
+      },
+      "part": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "dataBytes": 524288,
+      "valid": false
+    },
+    {
+      "id": "backup-part-another-file",
+      "action": "backup-part",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RK",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "request": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "part": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "dataBytes": 524288,
+      "valid": false
+    },
+    {
+      "id": "backup-part-a-file-in-preparation",
+      "action": "backup-part",
+      "file": {
+        "state": "preparing",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "request": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "part": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "dataBytes": 524288,
+      "valid": false
+    },
+    {
+      "id": "backup-part-an-invalid-file",
+      "action": "backup-part",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000,
+        "path": "backup.dyb"
+      },
+      "request": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "part": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "dataBytes": 524288,
+      "valid": false
+    },
+    {
+      "id": "backup-part-an-invalid-request",
+      "action": "backup-part",
+      "file": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "request": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "size": 1
+      },
+      "part": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "dataBytes": 524288,
+      "valid": false
+    }
+  ]
+}

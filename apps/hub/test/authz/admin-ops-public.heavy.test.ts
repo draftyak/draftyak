@@ -12,6 +12,9 @@ import {
 } from "../lifecycle/session-helpers.ts";
 import { bootstrap, closeFixture, fixture, type NativeFixture, PIN } from "./native-fixture.ts";
 
+// The admitted kind whose request still takes any ids, because it has no review subject yet.
+const ANY_IDS = "security.key-rotate";
+
 it("builds the admin-op service and runs a CLI op through the package root", async () => {
 	const hub = await import("../../src/index.ts");
 	expect(hub.createAdminOps).toBe(adminOps.createAdminOps);
@@ -26,14 +29,16 @@ it("builds the admin-op service and runs a CLI op through the package root", asy
 			pins: f.pins,
 		});
 		const kinds: string[] = [];
-		service.registry.registerAdminOp("data.export", async (op) => {
+		service.registry.registerAdminOp(ANY_IDS, async (op) => {
 			kinds.push(op.kind);
 			return { notices: [], done: Promise.resolve({ ok: true, ownerAction: false, notices: [] }) };
 		});
-		expect(
-			await hub.runCliAdminOp(service, { kind: "data.export", ids: [newId()], pin: PIN }),
-		).toEqual({ ok: true, ownerAction: false, notices: [] });
-		expect(kinds).toEqual(["data.export"]);
+		expect(await hub.runCliAdminOp(service, { kind: ANY_IDS, ids: [newId()], pin: PIN })).toEqual({
+			ok: true,
+			ownerAction: false,
+			notices: [],
+		});
+		expect(kinds).toEqual([ANY_IDS]);
 		await service.close();
 	} finally {
 		await closeFixture(f);
@@ -78,14 +83,14 @@ it("runs a CLI op through the built package root over a built session's own obje
 			pins: reopened.pins,
 		});
 		const kinds: string[] = [];
-		service.registry.registerAdminOp("data.export", async (op) => {
+		service.registry.registerAdminOp(ANY_IDS, async (op) => {
 			kinds.push(op.kind);
 			return { notices: [], done: Promise.resolve({ ok: true, ownerAction: false, notices: [] }) };
 		});
-		expect(
-			await built.runCliAdminOp(service, { kind: "data.export", ids: [newId()], pin: PIN }),
-		).toEqual({ ok: true, ownerAction: false, notices: [] });
-		expect(kinds).toEqual(["data.export"]);
+		expect(await built.runCliAdminOp(service, { kind: ANY_IDS, ids: [newId()], pin: PIN })).toEqual(
+			{ ok: true, ownerAction: false, notices: [] },
+		);
+		expect(kinds).toEqual([ANY_IDS]);
 		await service.close();
 	} finally {
 		const closed = await Promise.allSettled([

@@ -18,8 +18,9 @@ API is used.
 One JSON frame is at most 1,048,576 bytes before RS/LF. A child has at most 16
 active host requests, including requests whose streamed body is still active;
 replies use the exact opaque string request ID. A request times out within
-30,000 ms, or sooner when its call's signal is cancelled. Closing the channel
-rejects all pending requests. Late replies to retired IDs are ignored.
+30,000 ms, or sooner when its call's signal is cancelled; only
+[a draft's streamed fetch](#streamed-fetches-of-a-draft) may take longer. Closing
+the channel rejects all pending requests. Late replies to retired IDs are ignored.
 On local cancellation or timeout the child sends the strict child-to-parent
 notification `{"jsonrpc":"2.0","method":"host/cancel","params":{"requestId":"<original ID>"}}`.
 It has no envelope ID, reply, reason, URL, stream ID or authority fields. The parent
@@ -47,6 +48,29 @@ and drains outputs on plugin exit using a bounded nonblocking drain, then cleans
 up; it must not wait indefinitely for EOF. This child contract does not spawn,
 create FIFOs, duplicate the parent's helper, or establish its descriptor-isolation
 acceptance. Synthetic child adapter tests do not replace process-mode acceptance.
+
+### Streamed fetches of a draft
+
+A model may need minutes for a draft. An `ai_draft_generate` call, and each
+`host/fetch` with `stream: true` made during it, ends 30,000 ms after its start or
+its last progress, and 600,000 ms after its start whatever its progress. No
+request field or tool setting asks for more. Progress is one of these:
+
+- A report of the call that the parent accepted: `notifications/progress` with the
+  call's own progress token, or `host/progress`. It counts for the call and for
+  every streamed fetch open in it.
+- A `host/stream.chunk` that the parent delivered. It counts for its own fetch and
+  for the call, not for other fetches of the call.
+
+The start of a request, the reply with its headers, a refused or malformed report
+and a report of another call are not progress. Nothing counts any more once the
+call or the fetch was cancelled, revoked, timed out or answered. The parent
+measures both limits on its own monotonic clock and decides; the child's timers
+only end the child's own waiting.
+
+Every other limit stays: the sizes above, a fetch without `stream: true` and any
+other request of a draft, and all requests of every other call, among them streamed
+ones of `ai_probe` and `ai_models_list`.
 
 ## Methods
 
