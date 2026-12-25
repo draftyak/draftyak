@@ -2290,6 +2290,7 @@ describe("the reserved-tripwire.ts module", () => {
 				`plugins/ai-responses-${word}/`,
 				`spikes/${spike}/`,
 				`docs/roadmap/m7-${word}.md`,
+				`docs/runbooks/m7-${word}.md`,
 				`docs/adr/0009-${spike}-sign-in-with-chatgpt.md`,
 			],
 		);
