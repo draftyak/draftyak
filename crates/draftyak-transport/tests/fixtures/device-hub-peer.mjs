@@ -147,6 +147,7 @@ function serve(socket) {
 		if (plan.silent) return;
 		if (plan.drop) return socket.destroy();
 		if (plan.raw !== undefined) return socket.end(Buffer.from(plan.raw, "base64url"));
+		if (plan.after) return setTimeout(() => answer(socket, plan), plan.after);
 		answer(socket, plan);
 	});
 }
