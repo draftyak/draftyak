@@ -15,6 +15,7 @@ import path from "node:path";
 import { expect } from "vitest";
 import { biomeNegations, reservedWord } from "../../../reserved-tests.ts";
 import { gateCli, NODE_LINE, NODE_VERSION, startCheckLines, USAGE } from "../gate.ts";
+import type { PinnedFile } from "../lib/allowed.ts";
 import {
 	GATE_FAILED,
 	HELPERS,
@@ -148,11 +149,16 @@ interface Fixture {
 	readonly held?: boolean;
 	// The gate's own files, copied from this repository.
 	readonly entry?: boolean;
+	// The gate's list of pinned files on this checkout; none unless given.
+	readonly pinned?: readonly PinnedFile[];
 }
+
+const pinnedOf = new WeakMap<TempRepo, readonly PinnedFile[]>();
 
 function fixture(tree: Fixture = {}): TempRepo {
 	const repo = tempRepo();
 	repos.push(repo);
+	pinnedOf.set(repo, tree.pinned ?? []);
 	if (tree.entry === true) copyOwn(repo, ENTRY);
 	const held = tree.held === false || tree.entry === true ? {} : HELD;
 	const base = Object.entries(BASE).filter(([file]) => !tree.without?.includes(file));
@@ -236,6 +242,7 @@ async function gate(
 		git: children.git,
 		allowedRoots: [root],
 		allowedDocs: [doc],
+		pinnedFiles: pinnedOf.get(repo) ?? [],
 	};
 	const result = await (options.checks === undefined
 		? library.runGate(gateOptions)
@@ -302,6 +309,8 @@ const LINE: Readonly<Record<string, string>> = {
 		"reserved tripwire: file(s) or folder(s) that module specifiers (relative, absolute or a workspace package's name), JSDoc and triple-slash references, test mocks, Worker starts or runner configs name, or the package.json a # specifier resolves through, aren't regular, listed files in real folders of this checkout or lie outside it, or a module names one in a form this check doesn't follow or can't read to its end, or a runner config or a module it reads uses Proxy, whose keys this check can't see (write the object out with its keys instead); none of them was read",
 	"refs-config":
 		"reserved tripwire: file(s) or folder(s) that package.json specs, scripts, entry points and imports maps (a subpath pattern's matches among them, which must be in the index, and a workspace package an imports target names), tsconfig fields, Biome configs' extends and plugins, the configs a tool loads by name (tsdown's among them), HTML URLs, import maps and inline scripts, or CSS references name aren't regular, listed files in real folders of this checkout or lie outside it, or a config can't be read or names one in a form this check doesn't follow; none of them was read",
+	"pinned-files":
+		"reserved tripwire: pinned file(s), the only ordinary ones that may connect to a reserved package or crate, aren't as the reviewed list (PINNED_FILES in allowed.ts) holds them (missing on a branch that should hold them, untracked, no regular file, spelled or filled otherwise, here before their branch, or in another form than a connection's), or are an entry of another form or out of order there, or connect a package whose package.json or turbo.json would start more than the connection does, or are a Rust file whose crate isn't here or that no listed Cargo.toml holds in its src, or lead to file(s) in an allowed reserved root that this gate would refuse in ordinary code",
 	"scan-pnpm":
 		"reserved tripwire: workspace package folder(s) or manifest(s) that pnpm and turbo read aren't regular, listed files in real folders, or are a manifest form this check doesn't read; none of them was read",
 	"scan-tsc":
@@ -4798,8 +4807,9 @@ describe("refusals before any read or child start", () => {
 	});
 
 	// The tree rules refuse a path that names a reserved word outside the allowed roots, and pass one
-	// in an allowed root: the command-name check neither names nor counts either. scan-biome refuses
-	// the node_modules folder outside the allowed roots too.
+	// in an allowed root: the command-name check counts either, since a linked package's own folder is
+	// where ordinary code resolves a package from. scan-biome refuses the node_modules folder outside
+	// the allowed roots too.
 	const reservedBin = `tools/x-${w}/node_modules/.bin/vitest.cmd`;
 	const reservedModules = `${LINE["scan-biome"]}: ${scrub(`tools/x-${w}/node_modules`)} (dir)`;
 	const heldBin = `${root}node_modules/.bin/vitest.cmd`;
@@ -4811,36 +4821,37 @@ describe("refusals before any read or child start", () => {
 	const shadowsCounted = (count: number): string =>
 		`reserved tripwire: ${count} ${(LINE["command-shadows"] ?? "").replace("reserved tripwire: ", "")}`;
 
-	it("leaves a listed node_modules path below a reserved-word folder to the tree rules, and counts none in the allowed root", async () => {
+	it("counts a listed node_modules path below a reserved-word folder, beside the tree rules, and one in the allowed root", async () => {
 		const [named, held] = binTrees();
 		refusedWith(await gate(named, { forbidden: inNodeModules }), [
 			LINE.G1 ?? "",
 			LINE["scan-biome"] ?? "",
+			LINE["command-shadows"] ?? "",
 		]);
 		const listed = await gate(named, { names: true, forbidden: inNodeModules });
 		expect(uncounted(shown(listed))).toEqual([
 			`${LINE.G1}: ${scrub(reservedBin)}`,
 			reservedModules,
+			`${LINE["command-shadows"]}: ${scrub(reservedBin)} (file)`,
 		]);
 		const run = await gate(held, { forbidden: inNodeModules });
 		refusedWith(run, [LINE["command-shadows"] ?? ""]);
-		expect(shown(run)[0]).toBe(shadowsCounted(1));
-		const own = await gate(held, { names: true, forbidden: inNodeModules });
-		expect(shown(own)[0]).toBe(`${shadowsCounted(1)}: ${ownBin} (file)`);
+		expect(shown(run)[0]).toBe(shadowsCounted(2));
 	});
 
-	it("names a node_modules path below a reserved-word folder, and counts one in the allowed root, once reserved paths aren't left out", async () => {
+	it("leaves one below a reserved-word folder to the tree rules, and counts none in the allowed root, once reserved paths are left out", async () => {
 		const copy = await copyWith([
-			{ file: "tools/verify/lib/gate.ts", from: "installed && !reserved(rel)", to: "installed" },
+			{
+				file: "tools/verify/lib/gate.ts",
+				from: "if (installed)",
+				to: "if (installed && !reserved(rel))",
+			},
 		]);
 		const [named, held] = binTrees();
 		const run = await gate(named, { library: copy, forbidden: inNodeModules });
-		expect(uncounted(shown(run))).toEqual([LINE.G1, LINE["scan-biome"], LINE["command-shadows"]]);
-		const listed = await gate(named, { names: true, library: copy, forbidden: inNodeModules });
-		expect(uncounted(shown(listed))[1]).toBe(reservedModules);
-		expect(shown(listed)[2]).toBe(`${shadowsCounted(1)}: ${scrub(reservedBin)} (file)`);
-		const counted = await gate(held, { library: copy, forbidden: inNodeModules });
-		expect(shown(counted)[0]).toBe(shadowsCounted(2));
+		expect(uncounted(shown(run))).toEqual([LINE.G1, LINE["scan-biome"]]);
+		const own = await gate(held, { names: true, library: copy, forbidden: inNodeModules });
+		expect(shown(own)[0]).toBe(`${shadowsCounted(1)}: ${ownBin} (file)`);
 	});
 
 	it("lets a package's .bin entry named for vitest through once node_modules paths aren't refused", async () => {
@@ -8164,6 +8175,7 @@ function installLines(
 			packageInputs,
 			repeatedKey,
 			lockfileProblems,
+			pinnedLinks: () => [],
 			approvedManager,
 			toolPin,
 			reservedName: (name) => reservedWord.test(name),
@@ -9360,6 +9372,23 @@ const ONLY: readonly (readonly [GateCheck, string, Build, readonly string[]])[] 
 		[],
 	],
 	[
+		"pinned-files",
+		"a pinned file missing on a branch that should hold it",
+		{
+			files: { "docs/roadmap/m7.md": "m7\n" },
+			pinned: [
+				{
+					on: "m7",
+					file: "packages/a/src/link.ts",
+					sha256: "0".repeat(64),
+					root,
+					name: `@x/zz-${w}`,
+				},
+			],
+		},
+		[],
+	],
+	[
 		"scan-pnpm",
 		"an ignored package folder",
 		{ ignored: { "packages/ghost/package.json": "{}\n" } },
@@ -9500,6 +9529,7 @@ describe("mutations: each check removed lets its own fixture through", () => {
 			"refs-cargo",
 			"refs-modules",
 			"refs-config",
+			"pinned-files",
 			"scan-pnpm",
 			"scan-tsc",
 			"scan-vitest",
@@ -9686,7 +9716,7 @@ describe("the gate's own lines", () => {
 		const copy = await copyWith([
 			{
 				file: "tools/verify/lib/gate.ts",
-				from: 'kind === "unlisted" && !isListed(rel) && !reserved(rel);',
+				from: 'kind === "unlisted" && !isListed(rel) && !named;',
 				to: 'kind === "unlisted" && !isListed(rel);',
 			},
 		]);

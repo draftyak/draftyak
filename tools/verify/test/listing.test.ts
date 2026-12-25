@@ -1708,6 +1708,37 @@ describe("lockfileProblems", () => {
 		}
 	});
 
+	it("passes a link to a package without a known name only as a pinned file allows it: from its importer, under dependencies, as workspace:*, by its name and to its folder", () => {
+		const links = [{ importer: "pkgs/a", name: "@x/held", link: "../held" }];
+		const text = (importer: string, field: string, name: string, spec: string, link: string) =>
+			[
+				...HEADER,
+				"importers:",
+				`  ${importer}:`,
+				`    ${field}:`,
+				`      '${name}':`,
+				`        specifier: ${spec}`,
+				`        version: link:${link}`,
+			].join("\n");
+		const own = ["pkgs/a", "dependencies", "@x/held", "workspace:*", "../held"] as const;
+		expect(lockfileProblems(text(...own), FOLDERS, links)).toEqual([]);
+		expect(lockfileProblems(text(...own), FOLDERS)).toEqual([12]);
+		for (const [at, other] of [
+			[0, "pkgs/b"],
+			[1, "devDependencies"],
+			[1, "optionalDependencies"],
+			[2, "@x/other"],
+			[3, "workspace:^"],
+			[3, "link:../held"],
+			[4, "../lib"],
+			[4, "./../held"],
+		] as const) {
+			const [importer, field, name, spec, link] = own.map((part, i) => (i === at ? other : part));
+			const changed = text(importer ?? "", field ?? "", name ?? "", spec ?? "", link ?? "");
+			expect([other, lockfileProblems(changed, FOLDERS, links)]).toEqual([other, [12]]);
+		}
+	});
+
 	it("the alias and unknown-key rows in copies without the name comparison, or whose last branch accepts", async () => {
 		const read = async (from: string, to: string): Promise<typeof lockfileProblems> => {
 			const at = mutatedLibrary(copies, [{ file: "tools/verify/lib/listing.ts", from, to }]);
