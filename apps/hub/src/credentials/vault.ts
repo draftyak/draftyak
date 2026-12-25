@@ -431,7 +431,8 @@ export class CredentialVault {
 	#draining: Promise<void> | undefined;
 	/**
 	 * Without credentialKinds, only the built-in kinds are accepted. Whoever can refresh, revoke or
-	 * remove an account's credential has to pass sendsLost. If that throws, the change is undone.
+	 * remove an account's credential has to pass sendsLost, or the account's messages could still go
+	 * out after a new sign-in. If it throws, the change is undone.
 	 */
 	constructor(
 		store: HubStore,

@@ -190,6 +190,16 @@ const named = Object.entries<Trigger>(triggers);
 const commit = (hub: Hub, trigger: Trigger, item: Item): void => {
 	hub.database.write((scope) => void trigger.run(hub, scope, item));
 };
+type Step = (hub: Hub, item: Item) => unknown;
+/** Every cause with its own write, and the switch-off, which ends the items right after its own. */
+const causes: [name: string, end: Trigger["end"], run: Step][] = [
+	...named.map(([name, trigger]): (typeof causes)[number] => [
+		name,
+		trigger.end,
+		(hub, item) => commit(hub, trigger, item),
+	]),
+	["the plugin is switched off", voided("plugin_quarantined"), switchOff],
+];
 /** A refresh that the provider answers like this. */
 const refreshed = async (hub: Hub, item: Item, failure: () => Error): Promise<void> => {
 	const { vault, p } = hub,
@@ -218,6 +228,20 @@ const refreshed = async (hub: Hub, item: Item, failure: () => Error): Promise<vo
 		),
 	).rejects.toThrow("Credential unavailable");
 };
+/** Puts a new credential in place of the one that can't be used any more. */
+const signIn = ({ vault, p }: Hub, item: Item): void =>
+	p.f.native.store.write((tx) => {
+		const row = tx.get<{ id: string }>("SELECT id FROM main.credentials WHERE owner_id=?", [
+			item.binding.accountId,
+		]);
+		if (!row) throw new Error("DYTEST credential missing");
+		vault.replaceInTransaction(
+			tx,
+			row.id,
+			credentialOf(item as ApprovedItem),
+			credential(item.binding.channel),
+		);
+	});
 
 const openStates = ["PENDING_APPROVAL", "APPROVED", "SCHEDULED", "RETRY_WAIT"] as const;
 const later = ({ p: { f } }: Hub): void => setWall(f, f.time.wall + 1_000);
@@ -359,19 +383,7 @@ describe.each(openStates)("an item in %s", (state) => {
 			expect(kept(hub, item)).toEqual(before);
 			if (failure instanceof CredentialRefreshError) continue;
 			// What an unknown failure left behind needs a new sign-in, which replaces it.
-			hub.p.f.native.store.write((tx) => {
-				const row = tx.get<{ id: string }>(
-					"SELECT id FROM main.credentials WHERE owner_id=? AND status='refreshing'",
-					[item.binding.accountId],
-				);
-				if (!row) throw new Error("DYTEST refreshing credential missing");
-				hub.vault.replaceInTransaction(
-					tx,
-					row.id,
-					credentialOf(item as ApprovedItem),
-					credential("email"),
-				);
-			});
+			signIn(hub, item);
 		}
 		expect(kept(hub, item)).toEqual(before);
 		await refreshed(hub, item, () => new CredentialRefreshError("invalid_grant"));
@@ -384,18 +396,10 @@ describe.each(openStates)("an item in %s", (state) => {
 });
 
 describe("a claim", () => {
-	const all: [string, Trigger["end"], (hub: Hub, item: Item) => unknown][] = [
-		...named.map(([name, trigger]): (typeof all)[number] => [
-			name,
-			trigger.end,
-			(hub, item) => commit(hub, trigger, item),
-		]),
-		["the plugin is switched off", voided("plugin_quarantined"), switchOff],
-	];
 	it("and each cause have exactly one winner", { timeout: 120_000 }, async () => {
 		const hub = await setup(),
 			{ p } = hub;
-		for (const [name, end, run] of all) {
+		for (const [name, end, run] of causes) {
 			const loses = await approved(p, "at", "email");
 			expect(await claimDuring(p, loses, () => run(hub, loses)), name).toEqual(refusedState);
 			expect(stateOf(hub, loses.id), name).toEqual(end);
@@ -416,7 +420,7 @@ describe("a claim", () => {
 		const hub = await setup(),
 			{ p } = hub,
 			{ f } = p;
-		for (const [name, , run] of all) {
+		for (const [name, , run] of causes) {
 			const start = f.time.wall,
 				item = await approved(p, "at", "email"),
 				pending = proposal(f, { requiredApprovals: 2 }),
@@ -518,20 +522,28 @@ it("ends the rest although one item is damaged, which no claim accepts then", {
 		}
 });
 
-it("ends an item at a switch-off too that could not be read at first", async () => {
-	const { hub, ids, item } = await many(await setup(), 2),
-		{ f } = hub.p,
-		[first = ""] = ids,
-		{ mac } = itemRow(f, first);
-	damage(hub, "outbox", "id", first);
-	// Its row is whole again as soon as the next item ends.
-	withFault(
-		f,
-		`UPDATE ON outbox WHEN NEW.id='${item.id}'`,
-		() => switchOff(hub, item),
-		`UPDATE outbox SET mac='${mac}' WHERE id='${first}'`,
-	);
-	expect(ids.map((id) => stateOf(hub, id))).toEqual(ids.map(() => voided("plugin_quarantined")));
+it("ends an item too that could not be read at first", { timeout: 120_000 }, async () => {
+	let hub = await setup();
+	const { f } = hub.p;
+	for (const [name, end, run] of causes) {
+		const found = await many(hub, 2),
+			{ ids, item } = found,
+			[first = ""] = ids,
+			{ mac } = itemRow(f, first);
+		hub = found.hub;
+		damage(hub, "outbox", "id", first);
+		// Its row is whole again as soon as the next item ends.
+		withFault(
+			f,
+			`UPDATE ON outbox WHEN NEW.id='${item.id}'`,
+			() => run(hub, item),
+			`UPDATE outbox SET mac='${mac}' WHERE id='${first}'`,
+		);
+		expect(
+			ids.map((id) => stateOf(hub, id)),
+			name,
+		).toEqual([end, end]);
+	}
 });
 
 describe("more items than one page", () => {
@@ -545,24 +557,71 @@ describe("more items than one page", () => {
 			)
 			.map(({ id }) => id);
 
-	it.each(["the account turns read-only", "the credential is purged"] as const)(
-		"are ended by the sweep after %s, also after a restart, and none of them can go out before",
+	const mode =
+		(value: Account["mode"]): Step =>
+		({ p: { f } }, { binding }) =>
+			f.replaceAccount(binding.accountId, (now) => ({ ...now, mode: value }));
+	const takenBack: [string, Trigger["end"], Step, Step][] = [
+		[
+			"the account may send again after it was read-only",
+			CANCELLED,
+			(hub, item) => commit(hub, triggers["the account turns read-only"], item),
+			mode("full"),
+		],
+		[
+			"a new sign-in follows a refused refresh",
+			lost,
+			(hub, item) => refreshed(hub, item, () => new CredentialRefreshError("invalid_grant")),
+			signIn,
+		],
+	];
+	it.each(takenBack)(
+		"all end with their cause, so that none goes out with its old approval once %s",
 		{ timeout: 120_000 },
-		async (name) => {
+		async (_name, end, lose, regain) => {
+			const first = await setup(),
+				other = await open(first, "APPROVED"),
+				{ hub, ids, item } = await many(first, PAGE + 2);
+			await lose(hub, item);
+			regain(hub, item);
+			expect(await claimItem(hub.p, item)).toEqual(refusedState);
+			expect(ids.map((id) => stateOf(hub, id))).toEqual(ids.map(() => end));
+			expect(openIds(hub)).toEqual([other.id]);
+		},
+	);
+
+	it.each([
+		["read-only", CANCELLED, mode("read_only")],
+		[
+			"without a credential",
+			lost,
+			({ p: { f, options } }: Hub, { binding }: Item) =>
+				f.native.store.write((tx) =>
+					options.vault.purgeOwnerInTransaction(tx, {
+						ownerKind: "account",
+						ownerId: binding.accountId,
+					}),
+				),
+		],
+	] as const)(
+		"are ended by the sweep when the account is %s and nobody ended them, also after a restart",
+		{ timeout: 120_000 },
+		async (_name, end, lose) => {
 			const first = await setup(),
 				other = await open(first, "APPROVED"),
 				{ hub, ids, item } = await many(first, PAGE + 2),
 				{ f } = hub.p;
-			commit(hub, triggers[name], item);
-			expect(openIds(hub)).toEqual([other.id, ...ids.slice(PAGE)].sort());
+			lose(hub, item);
+			expect(openIds(hub)).toEqual([other.id, ...ids].sort());
 			expect(await claimItem(hub.p, item)).toEqual(refusedState);
 
 			restarted(hub);
 			const { pending } = nativeTickPorts(f.target, f.clock),
-				found = pending.page(null);
-			expect(found).toEqual({ ids: ids.slice(PAGE), nextCursor: null });
-			expect(found.ids.map((id) => pending.expire(id))).toEqual([true, true]);
-			expect(ids.map((id) => stateOf(hub, id))).toEqual(ids.map(() => triggers[name].end));
+				page = pending.page(null),
+				rest = pending.page(page.nextCursor);
+			expect([page.ids, rest.ids]).toEqual([ids.slice(0, PAGE), ids.slice(PAGE)]);
+			expect(ids.map((id) => pending.expire(id))).toEqual(ids.map(() => true));
+			expect(ids.map((id) => stateOf(hub, id))).toEqual(ids.map(() => end));
 			expect(openIds(hub)).toEqual([other.id]);
 			expect(pending.page(null).ids).toEqual([]);
 			expect(pending.expire(other.id)).toBe(false);
