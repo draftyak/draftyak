@@ -86,11 +86,14 @@ export function Panel({
 	title,
 	opener,
 	heir,
+	version,
 	close,
 	children,
 }: PanelProps & {
 	readonly title: ReactNode;
 	readonly heir?: RefObject<HTMLElement | null>;
+	/** Another one means that the content started over. */
+	readonly version?: number;
 	readonly children: ReactNode;
 }): ReactElement {
 	const id = useId();
@@ -102,6 +105,13 @@ export function Panel({
 			(opener?.isConnected ? opener : heir?.current)?.focus();
 		};
 	}, [opener, heir]);
+	const shown = useRef(version);
+	useEffect(() => {
+		// The old content took a focus inside it along.
+		if (shown.current !== version && document.activeElement === document.body)
+			heading.current?.focus({ preventScroll: true });
+		shown.current = version;
+	}, [version]);
 	return (
 		<dialog
 			open
