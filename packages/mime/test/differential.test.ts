@@ -1,5 +1,6 @@
 import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import fc, { type Arbitrary } from "fast-check";
 import PostalMime, { type Address, addressParser, decodeWords } from "postal-mime";
 import { describe, expect, it } from "vitest";
@@ -23,6 +24,7 @@ import {
 	getHeader,
 	type ParsedMailbox,
 	type ParsedPart,
+	parseHeaders,
 	parseMailboxes,
 	parseMessage,
 	parseParams,
@@ -150,7 +152,8 @@ function ownReading(raw: Buffer): Reading {
 		references: value("References"),
 		dateMs: Date.parse(value("Date")),
 		list: lists((name) => value(`List-${name}`)),
-		text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+		// RFC 2045 5.2: text that names no charset is ASCII, whatever its bytes look like.
+		text: new TextDecoder(text?.params.charset ?? "us-ascii", { fatal: true, ignoreBOM: true })
 			.decode(text?.body)
 			.replaceAll("\r\n", "\n"),
 		files: files.map(({ filename, mimeType, body }) => ({
@@ -231,11 +234,57 @@ function calendar(bytes: string): string {
 const unmarked = (mail: Reading): Reading =>
 	JSON.parse(JSON.stringify(mail).replaceAll("\ufeff", ""));
 
-/** The limits of the wire format: 7-bit lines of bounded length, and no header that isn't meant. */
+const DAYS = "Sun Mon Tue Wed Thu Fri Sat".split(" ");
+const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+/** A date the way RFC 5322 3.3 writes it. */
+function dateText(ms: number): string {
+	const date = new Date(ms);
+	const [day, time] = date.toISOString().slice(-16, -5).split("T");
+	return `${DAYS[date.getUTCDay()]}, ${day} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()} ${time} +0000`;
+}
+
+// RFC 2045 5.1: a parameter has a token or a quoted string for its value.
+const PARAMETERS =
+	/^[^\s;]+(?:; [a-z]+(?:\*\d+)?\*?=(?:"(?:[^"\\]|\\.)*"|[^\s()<>@,;:\\"/[\]?=]+))*$/;
+const longest = (text: string): number =>
+	Math.max(...text.split("\r\n").map((line) => line.length));
+
+/** One part, or the mail's own headers. Both readers forgive most of what is wrong here. */
+function checkPart(head: readonly string[], body: string, ownType: string): void {
+	// RFC 5322 3.2.2: no line of a folded header is only white space.
+	expect(head.filter((line) => !/^(?:[A-Za-z-]+:|[\t ]+[^\t ])/.test(line))).toEqual([]);
+	// RFC 2047 2: a line with an encoded word has at most 76 characters.
+	expect(head.filter((line) => /=\?UTF-8\?Q\?/.test(line) && line.length > 76)).toEqual([]);
+	// RFC 2047 5: an encoded word holds whole characters. Part of one makes this throw.
+	for (const [, word = ""] of head.join("\n").matchAll(/=\?UTF-8\?Q\?([^?]*)\?=/g))
+		decodeURIComponent(word.replaceAll("=", "%"));
+	const headers = parseHeaders(head.join("\r\n"));
+	const value = (name: string): string => getHeader({ headers }, name) ?? "";
+	const type = value("Content-Type");
+	const disposition = value("Content-Disposition");
+	if (disposition.startsWith("attachment")) {
+		for (const header of [type, disposition]) expect(header).toMatch(PARAMETERS);
+		// RFC 2231 4: the first section of a name gives the charset of all the encoded ones.
+		const sections = disposition.replace(/"(?:[^"\\]|\\.)*"/g, "");
+		if (sections.includes("*=")) expect(sections).toContain("; filename*0*=utf-8''");
+	} else {
+		expect(type).toBe(ownType);
+	}
+	const encoding = value("Content-Transfer-Encoding") || "7bit";
+	expect(["7bit", "quoted-printable", "base64"]).toContain(encoding);
+	// RFC 2045 6.7 and 6.8: encoded lines have at most 76 characters.
+	if (encoding !== "7bit") expect(longest(body)).toBeLessThanOrEqual(76);
+	// In quoted-printable, "=" stands in front of two capital hex digits or the end of the line.
+	if (encoding === "quoted-printable")
+		expect(body.replace(/=(?:[0-9A-F]{2}|\r\n)/g, "")).not.toContain("=");
+	// Base64 is filled up to groups of four characters.
+	if (encoding === "base64")
+		expect(base64(Buffer.from(body, "base64"))).toBe(body.replaceAll("\r\n", ""));
+}
+
+/** The wire format: 7-bit lines of bounded length, and no header or part that isn't meant. */
 function checkWire({ input, stamp }: Mail, raw: Buffer): void {
 	const wire = raw.toString("latin1");
-	const longest = (text: string): number =>
-		Math.max(...text.split("\r\n").map((line) => line.length));
 	expect(wire.replaceAll("\r\n", "")).toMatch(/^[\t\x20-\x7f]*$/);
 	expect(longest(wire)).toBeLessThanOrEqual(MAX_LINE_BYTES);
 	const ofPart = ["content-type", "content-transfer-encoding", "content-disposition"];
@@ -244,24 +293,30 @@ function checkWire({ input, stamp }: Mail, raw: Buffer): void {
 		ofPart,
 		Object.keys(input.list ?? {}).map((name) => `list-${name}`),
 	].flat();
-	const parts = wire.split(`----_NmP-${stamp.mimeBoundary}-Part_1`);
+	const boundary = `--_NmP-${stamp.mimeBoundary}-Part_1`;
+	// RFC 2046 5.1.1 allows no longer one.
+	expect(boundary.length).toBeLessThanOrEqual(70);
+	const parts = wire.split(`--${boundary}`);
 	if (parts.length > 1) expect(parts.pop()).toBe("--\r\n");
+	// RFC 2045 5.2: text that names no charset is ASCII.
+	const text = input.text === "" ? "text/plain" : "text/plain; charset=utf-8";
 	for (const [index, part] of parts.entries()) {
 		const end = part.indexOf("\r\n\r\n");
 		const head = part.slice(index === 0 ? 0 : 2, end).split("\r\n");
 		const body = part.slice(end + 4);
+		const mixed = index === 0 && parts.length > 1;
 		// No reader shows what stands in front of the first part.
-		if (index === 0 && parts.length > 1) expect(body).toBe("");
-		// RFC 5322 3.2.2: no line of a folded header is only white space.
-		expect(head.filter((line) => !/^(?:[A-Za-z-]+:|[\t ]+[^\t ])/.test(line))).toEqual([]);
-		// RFC 2047 2: a line with an encoded word has at most 76 characters.
-		expect(head.filter((line) => /=\?UTF-8\?Q\?/.test(line) && line.length > 76)).toEqual([]);
+		if (mixed) expect(body).toBe("");
 		const names = head.flatMap((line) => /^([^\t :]+):/.exec(line)?.[1]?.toLowerCase() ?? []);
 		expect(names).toEqual([...new Set(names)]);
 		expect(names.filter((name) => !(index === 0 ? ofMail : ofPart).includes(name))).toEqual([]);
-		// RFC 2045 6.7 and 6.8: encoded lines have at most 76 characters.
-		if (/^content-transfer-encoding: (?:base64|quoted-printable)$/im.test(head.join("\n")))
-			expect(longest(body)).toBeLessThanOrEqual(76);
+		// RFC 5322 3.3 and RFC 2045 4: every mail has these two, in this form.
+		if (index === 0)
+			expect(head.filter((line) => /^(?:Date|MIME-Version):/i.test(line)).sort()).toEqual([
+				`Date: ${dateText(stamp.dateMs)}`,
+				"MIME-Version: 1.0",
+			]);
+		checkPart(head, body, mixed ? `multipart/mixed; boundary="${boundary}"` : text);
 	}
 }
 
@@ -304,27 +359,22 @@ async function attempt({ input, stamp }: Mail): Promise<RenderedMime | MimeError
 	}
 }
 
-/** Why a mail made of allowed values may still be refused. */
-function reason({ input, stamp }: Mail): MimeErrorCode | undefined {
-	if (input.text.includes(`--_NmP-${stamp.mimeBoundary}-Part_`)) return "BOUNDARY_COLLISION";
-	const names = [input.from, ...input.to, ...(input.cc ?? [])].map(({ name = "" }) => name);
-	const files = (input.attachments ?? []).map(({ filename }) => filename);
-	const words = [input.subject, ...names, ...files].flatMap((value) => value.split(/[ \t]/));
-	// Header text is only folded at white space, and a quoted character takes two.
-	const longest = Math.max(...words.map((word) => word.replace(/["\\]/g, "$&$&").length));
-	return longest > MAX_LINE_BYTES - 20 ? "LINE_TOO_LONG" : undefined;
-}
+/** Whether the text holds the mail's own boundary: the only reason to refuse one of the mails here. */
+const collides = ({ input, stamp }: Mail): boolean =>
+	input.text.includes(`--_NmP-${stamp.mimeBoundary}-Part_`);
 
-async function verify(mail: Mail): Promise<MimeErrorCode | "rendered"> {
+async function verify(mail: Mail): Promise<"BOUNDARY_COLLISION" | "rendered"> {
+	// The mail is compared with an earlier copy, in case the renderer changes what it is given.
+	const before = structuredClone(mail);
 	const first = await attempt(mail);
-	if (typeof first === "string") {
-		expect(first).toBe(reason(mail));
-		return first;
+	expect(isDeepStrictEqual(structuredClone(mail), before), "the input is unchanged").toBe(true);
+	if (typeof first === "string" || collides(before)) {
+		expect([first, collides(before)]).toEqual(["BOUNDARY_COLLISION", true]);
+		return "BOUNDARY_COLLISION";
 	}
-	expect(reason(mail)).not.toBe("BOUNDARY_COLLISION");
-	await check(mail, first.raw);
+	await check(before, first.raw);
 	checkMetadata(first);
-	const again = await attempt(structuredClone(mail));
+	const again = await attempt(before);
 	expect(typeof again !== "string" && again.raw.equals(first.raw)).toBe(true);
 	return "rendered";
 }
@@ -368,6 +418,8 @@ const phrase = (long: readonly string[], most: number, lines?: readonly string[]
 			{ maxLength: 14, size: "max" },
 		)
 		.map((parts) => parts.join(""));
+// Some words are longer than a line. With this seed all of these hold characters outside ASCII, so
+// they are encoded and can be folded anywhere. A test below has the ones that can't.
 const values = phrase(LONG, 300);
 const texts = fc
 	.tuple(phrase([...LONG, " "], 1200, LINES), fc.oneof(fc.constant(""), phrase(LONG, 100, LINES)))
@@ -474,15 +526,19 @@ function put(mail: Mail, path: readonly string[], value: unknown): Mail {
 	return copy;
 }
 // That refusal comes before some of the others.
-const withoutCollision = mails.filter((mail) => reason(mail) !== "BOUNDARY_COLLISION");
-/** A mail and one place in it. */
+const withoutCollision = mails.filter((mail) => !collides(mail));
+/** The members of a list and the list headers are one kind of place each. */
+function kind(path: readonly string[]): string {
+	const [last = "", parent = ""] = path.toReversed();
+	return /^\d+$/.test(last) || parent === "list" ? parent : last;
+}
+/** A mail and one place in it. The kind comes first, or most of the places would be references. */
 const places = (fits: (key: string, value: unknown) => boolean) =>
-	withoutCollision.chain((mail) =>
-		fc.tuple(
-			fc.constant(mail),
-			fc.constantFrom(...paths(mail).filter((path) => fits(path.at(-1) ?? "", get(mail, path)))),
-		),
-	);
+	withoutCollision.chain((mail) => {
+		const fitting = paths(mail).filter((path) => fits(path.at(-1) ?? "", get(mail, path)));
+		const kinds = [...Map.groupBy(fitting, kind).values()];
+		return fc.tuple(fc.constant(mail), fc.oneof(...kinds.map((same) => fc.constantFrom(...same))));
+	});
 
 const file = (filename: string, content = "Soup and bread", contentType = "text/plain") =>
 	({ filename, contentType, content: Buffer.from(content, "latin1") }) satisfies Attachment;
@@ -650,9 +706,8 @@ describe("mail that has to be refused", () => {
 				places(() => true),
 				other,
 				async ([mail, path], value) => {
-					const wrong = put(mail, path, value);
-					const result = await attempt(wrong);
-					if (typeof result !== "string") await check(wrong, result.raw);
+					const result = await attempt(put(mail, path, value));
+					if (typeof result !== "string") await check(put(mail, path, value), result.raw);
 				},
 			),
 			OPTIONS,
@@ -661,9 +716,9 @@ describe("mail that has to be refused", () => {
 });
 
 describe("the comparison itself", () => {
-	const forge = async (from: string, to: string): Promise<Buffer> => {
-		const { raw } = (await attempt(plain)) as RenderedMime;
-		await check(plain, raw);
+	const forge = async (from: string, to: string, mail: Mail = plain): Promise<Buffer> => {
+		const { raw } = (await attempt(mail)) as RenderedMime;
+		await check(mail, raw);
 		const wire = raw.toString("latin1");
 		expect(wire.split(from)).toHaveLength(2);
 		return Buffer.from(wire.replace(from, to), "latin1");
@@ -690,7 +745,8 @@ describe("the comparison itself", () => {
 		await expect(checkPostal(plain, forged)).rejects.toThrow();
 	});
 
-	it.each([
+	const called = (name: string): Partial<MimeInput> => ({ attachments: [file(name)] });
+	it.each<[string, string, string, Partial<MimeInput>?]>([
 		["a header twice", "Subject: Lunch", "Subject: Lunch\r\nSubject: Lunch"],
 		["an unknown header", "Subject: ", "X-Other: 1\r\nSubject: "],
 		["a line in front of the first part", 'Part_1"\r\n\r\n', 'Part_1"\r\n\r\nHello\r\n'],
@@ -698,8 +754,23 @@ describe("the comparison itself", () => {
 		["a line feed on its own", "Thursday?\r\n", "Thursday?\n"],
 		["a byte that isn't ASCII", "Thursday?", "Thursd\xe4y?"],
 		["a line that is too long", "Thursday?", "x".repeat(MAX_LINE_BYTES + 1)],
-	])("notices %s on the wire", async (_name, from, to) => {
-		const forged = await forge(from, to);
-		expect(() => checkWire(plain, forged)).toThrow();
+		["no MIME version", "MIME-Version: 1.0\r\n", ""],
+		["another MIME version", "MIME-Version: 1.0", "MIME-Version: 1"],
+		["a date in another form", "Fri, 15 Jan 2027 08:00:00 +0000", "2027-01-15T08:00:00.000Z"],
+		["a date without its zeros", "08:00:00 +0000", "8:00 UTC"],
+		["the wrong day of the week", "Fri, 15 Jan", "Thu, 15 Jan"],
+		["a boundary in two sections", 'boundary="--_NmP-', 'boundary*0="--_NmP-"; boundary*1="'],
+		["a text without its charset", "text/plain; charset=utf-8", "text/plain"],
+		["a file name without its charset", "*0*=utf-8''", "*0*=", called("Menü")],
+		["a file name with an empty charset", "*0*=utf-8''", "*0*=''", called("Menü")],
+		["half a character in an encoded word", "=C3=BC", "=C3?=\r\n =?UTF-8?Q?=BC", called("Menü")],
+		["a file name with a blank and no quotes", 'filename="a b"', "filename=a b", called("a b")],
+		["an unknown encoding", "Encoding: 7bit", "Encoding: text"],
+		["an equals sign that isn't encoded", "=3D", "=", { text: "é = e" }],
+		["base64 without its end", "YWQ=", "YWQ"],
+	])("notices %s on the wire", async (_name, from, to, change = {}) => {
+		const mail = changed(change);
+		const forged = await forge(from, to, mail);
+		expect(() => checkWire(mail, forged)).toThrow();
 	});
 });

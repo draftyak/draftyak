@@ -27,6 +27,11 @@ describe("independent MIME parameter parsing", () => {
 		);
 		expect(params).toEqual({ a: "\u00e4it's '%41'", b: "x'y'%41B" });
 	});
+
+	it("doesn't guess UTF-8 where a parameter names no charset", () => {
+		const { params } = parseParams("attachment; a*0*=%C3%A4; b*=''%C3%A4; c*=utf-8''%C3%A4");
+		expect(params).toEqual({ a: "\u00c3\u00a4", b: "\u00c3\u00a4", c: "\u00e4" });
+	});
 });
 
 describe("independent header reading", () => {

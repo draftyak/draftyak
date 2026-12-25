@@ -64,7 +64,8 @@ function rfc2231(sections: readonly Section[]): string {
 				)
 			: value;
 	});
-	return decode(first?.[1] || "utf-8", Buffer.from(bytes.join(""), "latin1"));
+	// Without a named charset the bytes aren't taken for UTF-8: not every mail program would.
+	return decode(first?.[1] || "us-ascii", Buffer.from(bytes.join(""), "latin1"));
 }
 
 function splitParameters(value: string): string[] {
