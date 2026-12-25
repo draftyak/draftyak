@@ -83,15 +83,15 @@ it("lists every route of the device listener with its right, confirmation and st
 		"acknowledgeSchedulingNotice PUT /api/v1/scheduling/notice admin confirmed served",
 		"pageScheduledSends GET /api/v1/scheduling/outbox read confirmed served",
 		"cancelOutboxItem POST /api/v1/scheduling/outbox/{outboxId}/cancel draft confirmed served",
-		"listConversationDrafts GET /api/v1/drafts read confirmed reserved",
-		"getCurrentDraft GET /api/v1/drafts/{draftId} read confirmed reserved",
-		"pageDraftRevisions GET /api/v1/drafts/{draftId}/revisions read confirmed reserved",
-		"saveDraftRevision POST /api/v1/drafts/{draftId}/revisions draft confirmed reserved",
-		"startReplyDraft POST /api/v1/messages/{messageId}/drafts draft confirmed reserved",
-		"discardDraft POST /api/v1/drafts/{draftId}/discard draft confirmed reserved",
-		"requestDraftSend POST /api/v1/drafts/{draftId}/send-requests draft confirmed reserved",
-		"pageOutboxItems GET /api/v1/outbox read confirmed reserved",
-		"getOutboxItem GET /api/v1/outbox/{outboxId} read confirmed reserved",
+		"listConversationDrafts GET /api/v1/drafts read confirmed served",
+		"getCurrentDraft GET /api/v1/drafts/{draftId} read confirmed served",
+		"pageDraftRevisions GET /api/v1/drafts/{draftId}/revisions read confirmed served",
+		"saveDraftRevision POST /api/v1/drafts/{draftId}/revisions draft confirmed served",
+		"startReplyDraft POST /api/v1/messages/{messageId}/drafts draft confirmed served",
+		"discardDraft POST /api/v1/drafts/{draftId}/discard draft confirmed served",
+		"requestDraftSend POST /api/v1/drafts/{draftId}/send-requests draft confirmed served",
+		"pageOutboxItems GET /api/v1/outbox read confirmed served",
+		"getOutboxItem GET /api/v1/outbox/{outboxId} read confirmed served",
 	]);
 	expect([DEVICE_ROUTE_ALLOWLIST, ...DEVICE_ROUTE_ALLOWLIST].every(Object.isFrozen)).toBe(true);
 });
@@ -341,7 +341,7 @@ it("matches whole paths in origin form only", () => {
 it("lets a query through to the paged lists only", () => {
 	const asked = (peer: PeerFacts, row: DeviceRouteRow) =>
 		decideDeviceRequest(peer, row.method, `${at(row)}?afterId=${ID}`);
-	const paged = DEVICE_ROUTE_ALLOWLIST.filter((row) => asked(desktop, row) !== "NOT_FOUND");
+	const paged = DEVICE_ROUTE_ALLOWLIST.filter((row) => asked(desktop, row) === undefined);
 	expect(paged.map((row) => row.id)).toEqual([
 		"pageDevices",
 		"pageAudit",
@@ -349,9 +349,16 @@ it("lets a query through to the paged lists only", () => {
 		"pageMessages",
 		"pageAccounts",
 		"pageScheduledSends",
+		"listConversationDrafts",
+		"pageDraftRevisions",
+		"pageOutboxItems",
 	]);
+	// A save has the path of the revision list, which only a GET may ask with a query.
+	for (const row of DEVICE_ROUTE_ALLOWLIST.filter((row) => !paged.includes(row)))
+		expect(asked(desktop, row), row.id).toBe(
+			row.id === "saveDraftRevision" ? "INVALID_REQUEST" : "NOT_FOUND",
+		);
 	for (const row of paged) {
-		expect(asked(desktop, row), row.id).toBeUndefined();
 		expect(asked(desktop, { ...row, method: "POST" }), row.id).toBe("INVALID_REQUEST");
 		for (const peer of [unknown, revoked, pending, { ...desktop, epoch: 3 }])
 			expect(asked(peer, row), row.id).toBe("FORBIDDEN");
@@ -390,6 +397,46 @@ it("opens mail to the devices that may read an account and to nobody else", () =
 				if (decideDeviceRequest(peer, "GET", target) !== decideDeviceRequest(peer, "GET", account))
 					wrong.push([target, peer]);
 	expect(wrong.slice(0, 3)).toEqual([]);
+});
+
+it("opens drafts and sends to the devices that may read or change them and to nobody else", () => {
+	const draft = `/api/v1/drafts/${ID}`;
+	const reads = [
+		`/api/v1/drafts?conversationId=${ID}`,
+		draft,
+		`${draft}/revisions`,
+		`${draft}/revisions?afterRev=3`,
+		`/api/v1/outbox?accountId=${ID}`,
+		`/api/v1/outbox?accountId=${ID}&before=${ID}`,
+		`/api/v1/outbox/${ID}`,
+	];
+	const changes = [
+		`${draft}/revisions`,
+		`/api/v1/messages/${ID}/drafts`,
+		`${draft}/discard`,
+		`${draft}/send-requests`,
+	];
+	const having = (...capabilities: DeviceCapability[]): PeerFacts => ({ ...desktop, capabilities });
+	const { mobile, cli } = CONFIRMATION_PRESETS;
+	const refused = [
+		unknown,
+		pending,
+		revoked,
+		{ ...having(...mobile), revoked: true },
+		{ ...having(...mobile), role: "browser" },
+		{ ...desktop, epoch: 3 },
+	];
+	for (const [method, targets, right] of [
+		["GET", reads, "read"],
+		["POST", changes, "draft"],
+	] as const)
+		for (const target of targets) {
+			for (const peer of [desktop, having(...mobile), having(...cli), having(right)])
+				expect(decideDeviceRequest(peer, method, target), target).toBeUndefined();
+			const without = CAPABILITIES.filter((capability) => capability !== right);
+			for (const peer of [...refused, having(...without)])
+				expect(decideDeviceRequest(peer, method, target), target).toBe("FORBIDDEN");
+		}
 });
 
 it("names the missing capability when a kind's own right is absent", () => {
