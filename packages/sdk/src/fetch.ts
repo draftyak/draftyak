@@ -81,6 +81,9 @@ interface EarlyStream {
 interface StreamRouter {
 	acquire(consume: StreamOwner["consume"], fail: StreamOwner["fail"]): StreamLease;
 }
+// What a stored chunk takes in memory besides its data, rounded up: its frame's text and objects.
+const EARLY_CHUNK_OVERHEAD = 512;
+const EARLY_STREAM_BYTES = 1_048_576;
 const streamRouters = new WeakMap<HostChannel, StreamRouter>();
 
 function streamRouter(host: HostChannel): StreamRouter {
@@ -121,15 +124,16 @@ function streamRouter(host: HostChannel): StreamRouter {
 			early.set(chunk.streamId, mailbox);
 		}
 		if (mailbox.failed) return;
-		// At most 16 IDs, each with 16 chunks / 1 MiB encoded, stored once per channel.
-		if (mailbox.chunks.length >= 16 || mailbox.bytes + chunk.base64.length > 1_048_576) {
+		// At most 16 IDs, each with 1 MiB of encoded data and overhead, stored once per channel.
+		const bytes = mailbox.bytes + chunk.base64.length + EARLY_CHUNK_OVERHEAD;
+		if (bytes > EARLY_STREAM_BYTES) {
 			mailbox.chunks = [];
 			mailbox.bytes = 0;
 			mailbox.failed = true;
 			return;
 		}
 		mailbox.chunks.push(chunk);
-		mailbox.bytes += chunk.base64.length;
+		mailbox.bytes = bytes;
 	};
 	const router: StreamRouter = {
 		acquire(consume, fail) {
