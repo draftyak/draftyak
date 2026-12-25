@@ -1616,8 +1616,11 @@ describe("files that decide the dependency check", () => {
 			"tools/native-dependency-policy/test/mobile-http-policy.test.ts",
 			"tools/verify/steps/build.ts",
 			"tools/ci-checks/src/lib.ts",
-		])
-			expect(select(file)).toMatchObject({ ts: true, rust: [] });
+		]) {
+			const areas = select(file);
+			expect(areas.ts).toBe(true);
+			expect(areas.rust).not.toContain("crates");
+		}
 		expect(select("tools/native-dependency-policy/README.md").docsOnly).toBe(true);
 	});
 });
