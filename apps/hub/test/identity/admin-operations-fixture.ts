@@ -71,15 +71,15 @@ export async function fixture(options: AdminFixtureOptions = {}): Promise<Fixtur
 				pluginInstanceId: newId(base.time.wall),
 			};
 			const TEST_ONLY_ACCOUNT_DATA = Account.parse(
-				changes.channel === "chat"
-					? {
+				changes.channel === "email"
+					? { ...common, channel: "email", address: "dytest-owner@example.invalid", ...changes }
+					: {
 							...common,
 							channel: "chat",
 							teamId: "DYTEST-team",
 							selfUserId: "DYTEST-user",
 							...changes,
-						}
-					: { ...common, channel: "email", address: "dytest-owner@example.invalid", ...changes },
+						},
 			);
 			return database.write((scope) => accounts.create(scope, TEST_ONLY_ACCOUNT_DATA));
 		};

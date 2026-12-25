@@ -100,15 +100,15 @@ export async function nativeAccountApprovalsFixture(): Promise<NativeAccountAppr
 				pluginInstanceId: newId(now),
 			};
 			const data = AccountSchema.parse(
-				changes.channel === "chat"
-					? {
+				changes.channel === "email"
+					? { ...common, channel: "email", address: "dytest-owner@example.invalid", ...changes }
+					: {
 							...common,
 							channel: "chat",
 							teamId: "DYTEST-team",
 							selfUserId: "DYTEST-user",
 							...changes,
-						}
-					: { ...common, channel: "email", address: "dytest-owner@example.invalid", ...changes },
+						},
 			);
 			return database.write((scope) => accounts.create(scope, data));
 		};

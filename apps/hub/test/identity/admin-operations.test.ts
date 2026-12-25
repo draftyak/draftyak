@@ -47,11 +47,12 @@ it("opens an exact native account review without changing mode or granting appro
 		kind: "account.mode-full",
 		digest: jcsSha256(review.subject),
 		subject: {
-			channel: "email",
+			channel: "chat",
 			account: before.account.id,
 			alias: before.account.alias,
 			createdAt: before.account.createdAt,
-			address: "dytest-owner@example.invalid",
+			teamId: "DYTEST-team",
+			selfUserId: "DYTEST-user",
 		},
 	});
 	expect(f.current()).toEqual(before);
@@ -61,7 +62,7 @@ it("opens an exact native account review without changing mode or granting appro
 	);
 	expect(prepared).toMatchObject({
 		fields: { op: review.id, kind: "account.mode-full", digest: review.digest },
-		dataClass: "gmail.metadata",
+		dataClass: "slack.metadata",
 		operationVersion: expect.any(Number),
 	});
 	expect(() =>
@@ -73,20 +74,20 @@ it("opens an exact native account review without changing mode or granting appro
 	expect(native.auditActions(f.native)).toContain("admin.account_mode.opened");
 	expect(native.auditActions(f.native)).not.toContain("admin.account_mode.applied");
 });
-it("uses the existing native chat subject and bounded integer remaining lifetime", async () => {
+it("gives a mailbox no more access than Google permitted: that takes a new sign-in", async () => {
 	const f = await setup(),
-		chat = f.createAccount({ channel: "chat" }),
-		review = f.operations.open(f.device.peer, request(chat.account.id));
-	expect(review).toMatchObject({
-		kind: "account.mode-full",
-		subject: {
-			channel: "chat",
-			account: chat.account.id,
-			teamId: "DYTEST-team",
-			selfUserId: "DYTEST-user",
-		},
-		remainingMs: 120_000,
-	});
+		mailbox = f.createAccount({ channel: "email" }),
+		before = count(f);
+	expect(() => f.operations.open(f.device.peer, request(mailbox.account.id))).toThrow(
+		expect.objectContaining({ code: "STALE" }),
+	);
+	expect(count(f)).toEqual(before);
+	expect(f.current(mailbox.account.id)).toEqual(mailbox);
+});
+it("shows the remaining lifetime in whole milliseconds", async () => {
+	const f = await setup(),
+		review = f.operations.open(f.device.peer, request(f.account.account.id));
+	expect(review.remainingMs).toBe(120_000);
 	f.time.mono += 0.25;
 	expect(Number.isInteger(f.operations.review(f.device.peer, review.id).remainingMs)).toBe(true);
 });

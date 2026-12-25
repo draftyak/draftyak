@@ -41,7 +41,12 @@ export { native };
 export interface Mailbox {
 	/** Labelled synthetic facts, standing in for the providers a later composition binds. */
 	readonly providers: NativeProposalProviders;
-	createAccount(mode?: Account["mode"], pluginInstanceId?: string): string;
+	/** A chat account, unless a test needs a mailbox. */
+	createAccount(
+		mode?: Account["mode"],
+		channel?: Account["channel"],
+		pluginInstanceId?: string,
+	): string;
 	account(id: string): Account;
 	rename(id: string, alias: string): void;
 	/** A real saved draft proposed for sending: it waits for the owner's approval. */
@@ -106,6 +111,7 @@ export function openMailbox(
 	};
 	const createAccount = (
 		mode: Account["mode"] = "read_only",
+		channel: Account["channel"] = "chat",
 		pluginInstanceId = newId(wall()),
 	): string => {
 		const account: Account = {
@@ -119,8 +125,9 @@ export function openMailbox(
 			disclosureVersion: 1,
 			createdAt: wall(),
 			pluginInstanceId,
-			channel: "email",
-			address: "dytest-owner@example.invalid",
+			...(channel === "email"
+				? { channel, address: "dytest-owner@example.invalid" }
+				: { channel, teamId: "DYTEST-team", selfUserId: "DYTEST-user" }),
 		};
 		return database.write((scope) => accounts.create(scope, account)).account.id;
 	};
@@ -132,7 +139,7 @@ export function openMailbox(
 			const { account, generation } = stored(id);
 			database.write((scope) => accounts.replace(scope, { ...account, alias }, generation));
 		},
-		propose(flags = [], accountId = createAccount("full")) {
+		propose(flags = [], accountId = createAccount("full", "email")) {
 			const binding = {
 				draftId: newId(wall()),
 				accountId,

@@ -70,7 +70,9 @@ const temporary = realpathSync.native(os.tmpdir());
 const pendingCleanup = new Set<() => Promise<void>>();
 
 /** Every authority below is constructed from the same real original Session. */
-export async function originalSessionAdminFixture(): Promise<OriginalSessionAdminFixture> {
+export async function originalSessionAdminFixture(
+	channel: Account["channel"] = "email",
+): Promise<OriginalSessionAdminFixture> {
 	requireLoopbackNetworkGuard();
 	const directory = realpathSync.native(
 		mkdtempSync(path.join(temporary, "draftyak-original-admin-")),
@@ -241,8 +243,9 @@ export async function originalSessionAdminFixture(): Promise<OriginalSessionAdmi
 					disclosureVersion: 1,
 					createdAt: now,
 					pluginInstanceId: newId(now),
-					channel: "email",
-					address: "dytest-owner@example.invalid",
+					...(channel === "email"
+						? { channel, address: "dytest-owner@example.invalid" }
+						: { channel, teamId: "DYTEST-team", selfUserId: "DYTEST-user" }),
 				}),
 			),
 		);

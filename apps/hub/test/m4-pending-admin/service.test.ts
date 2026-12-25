@@ -83,7 +83,7 @@ describe("approving over the device channel", () => {
 			id,
 			kind: "account.mode-full",
 			digest: row(f, id)?.target_digest,
-			subject: { account, address: "dytest-owner@example.invalid" },
+			subject: { account, channel: "chat", teamId: "DYTEST-team" },
 			remainingMs: 119_499,
 		});
 		expect(f.account(account).mode).toBe("read_only");
