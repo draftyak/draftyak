@@ -13,6 +13,7 @@ import {
 import type { ReviewController } from "../approvals/review-controller.ts";
 import type { DraftController } from "../composer/draft-controller.ts";
 import type { ConversationController } from "../conversation/conversation-controller.ts";
+import type { Suggestions } from "../features/ai-drafting/suggestions.ts";
 import type { ProvidersController } from "../features/ai-routing/providers-controller.ts";
 import {
 	AccountDirectoryPane,
@@ -40,6 +41,7 @@ export interface MailControllers {
 	readonly conversations: ConversationsController;
 	readonly conversation: ConversationController;
 	readonly drafts: DraftController;
+	readonly suggestions: Suggestions;
 	readonly review: ReviewController;
 }
 

@@ -35,7 +35,7 @@ export function ApplicationInbox({
 	controller,
 	account,
 	chooseAccount,
-	mail: { conversations, conversation, drafts },
+	mail: { conversations, conversation, drafts, suggestions },
 }: ApplicationViewProps): ReactElement {
 	const { accountDirectory } = controller;
 	const directory = useSyncExternalStore(accountDirectory.subscribe, accountDirectory.getSnapshot);
@@ -54,6 +54,7 @@ export function ApplicationInbox({
 				accountId={open?.accountId ?? null}
 				conversationId={open?.id ?? null}
 				sourceBody={SOURCE_BODY}
+				suggestions={suggestions}
 				renderInbox={(composer) => (
 					<InboxView
 						accounts={accounts}

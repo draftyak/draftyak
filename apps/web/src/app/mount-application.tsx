@@ -1,5 +1,5 @@
 import "./jitless-schemas.ts";
-import { createApiClient } from "@draftyak/client";
+import { createApiClient, createDraftRunsClient } from "@draftyak/client";
 import { createHashHistory } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -8,6 +8,7 @@ import { createReviewController } from "../approvals/review-controller.ts";
 import { createDraftController } from "../composer/draft-controller.ts";
 import { createConversationController } from "../conversation/conversation-controller.ts";
 import type { DesktopPlatform } from "../desktop/desktop-platform.ts";
+import { createSuggestions } from "../features/ai-drafting/suggestions.ts";
 import {
 	AI_CREDENTIAL_OPERATIONS,
 	type AiModuleHost,
@@ -72,10 +73,12 @@ export function mountApplication(
 	const hub = createHubConnection(platform);
 	const client = createApiClient({ transport: hub.platform, baseUrl });
 	const drafts = createDraftController(client);
+	const runs = createDraftRunsClient({ transport: hub.platform, baseUrl });
 	const mail: MailControllers = Object.freeze({
 		conversations: createConversationsController(client),
 		conversation: createConversationController(client),
 		drafts,
+		suggestions: createSuggestions(runs, drafts),
 		review: createReviewController({
 			client,
 			...createReviewReaders({ platform: hub.platform, baseUrl }),
@@ -202,6 +205,7 @@ export function mountApplication(
 		void Promise.allSettled([
 			session.close(),
 			controller.close(),
+			mail.suggestions.close(),
 			...parts.map((part) => part.close()),
 			hub.close(),
 		]).then((outcomes) => {

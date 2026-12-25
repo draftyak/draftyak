@@ -17,6 +17,7 @@ vi.hoisted(() => {
 const CONVERSATIONS = "/api/v1/conversations";
 const DRAFTS = "/api/v1/drafts";
 const OUTBOX = "/api/v1/outbox";
+const RUNS = "/api/v1/draft-runs";
 const SCHEDULING = "/device/v1/scheduling";
 const ORIGIN = "https://dytest-hub.example.invalid";
 const ACCOUNTS_AND_SETTINGS = ["GET /api/v1/accounts", "GET /api/v1/settings"];
@@ -519,6 +520,45 @@ describe("the refresh after an event", () => {
 	});
 });
 
+describe("a suggested reply", () => {
+	const asks = () => hub.requests.filter((line) => line.startsWith("POST"));
+
+	it("comes into the editor as the next revision, and nothing is sent", async () => {
+		await open();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await openReply();
+		await press("Suggest a reply");
+		expect(hub.saves).toEqual([{ draftId: id(411), expectedRev: 1, instruction: "" }]);
+		expect(screen.getByRole("button", { name: "Stop the suggestion" })).toBeTruthy();
+		hub.mail.finishRun("A suggested reply");
+		await event("DYTEST-2");
+		expect(field().value).toBe("A suggested reply");
+		expect(
+			screen.getByText(
+				"The suggestion is in the editor now, as revision 2. Check it before you use it.",
+			),
+		).toBeTruthy();
+		expect(screen.getByText("DYTEST Is Friday right?")).toBeTruthy();
+		expect(asks()).toEqual([`POST ${RUNS}`]);
+		expect(holdsWindow()).toBe(false);
+	});
+
+	it("never takes the place of text that isn't saved", async () => {
+		await open();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await openReply();
+		await press("Suggest a reply");
+		await write("My reply");
+		hub.mail.finishRun("A suggested reply");
+		await event("DYTEST-2");
+		expect(field().value).toBe("My reply");
+		expect(holdsWindow()).toBe(true);
+		await press("Drop my text and use revision 2");
+		expect(field().value).toBe("A suggested reply");
+		expect(asks()).toEqual([`POST ${RUNS}`]);
+	});
+});
+
 describe("leaving a reply with text that isn't saved", () => {
 	const inbox = "#/inbox";
 	const ways: readonly [string, () => Promise<void>, () => void][] = [
@@ -941,6 +981,17 @@ describe("a hub that is older than the page", () => {
 	});
 });
 
+describe("a hub that doesn't write suggestions", () => {
+	it("says so once it is asked, and keeps the reply as it is", async () => {
+		hub.unknown = /draft-runs/;
+		await open();
+		await openReply();
+		await press("Suggest a reply");
+		expect(alerts()).toEqual(["Your hub can't suggest replies yet."]);
+		expect(field().value).toBe("Reply 11");
+	});
+});
+
 describe("the review of the application", () => {
 	const words = { accountId: id(1) };
 
@@ -1005,6 +1056,10 @@ describe("closing the application with its mail", () => {
 		await write("My reply");
 		await press("Save draft");
 	};
+	const askForSuggestion = async () => {
+		await openReply();
+		await press("Suggest a reply");
+	};
 	const reviewFirst = async () => {
 		await view("Review");
 		await press("first Email");
@@ -1014,6 +1069,7 @@ describe("closing the application with its mail", () => {
 		["the messages", /messages$/, openReply, 1],
 		["the reply", /drafts\?/, openReply, 1],
 		["a save of the reply", /revisions$/, saveReply, 1],
+		["a suggestion", /draft-runs$/, askForSuggestion, 1],
 		["the review", /outbox|scheduling/, reviewFirst, 2],
 	])("aborts %s that a part still asks for, and waits", async (_what, path, start, count) => {
 		await open();

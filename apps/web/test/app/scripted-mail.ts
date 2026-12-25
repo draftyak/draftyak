@@ -1,3 +1,4 @@
+import type { ApiDraftAsk, ApiDraftRun } from "@draftyak/client";
 import type { Conversation } from "@draftyak/protocol/entities/conversation";
 import type { Draft, DraftRevision } from "@draftyak/protocol/entities/draft";
 import type { Message } from "@draftyak/protocol/entities/message";
@@ -10,6 +11,8 @@ export interface ScriptedMail {
 	answer(request: Request): Promise<unknown>;
 	/** Someone else saves the next revision of the conversation's reply. */
 	writeDraft(conversation: number, body: string): void;
+	/** The run at work saves its suggestion as the next revision and ends. */
+	finishRun(body: string): void;
 }
 
 interface Reply {
@@ -18,6 +21,8 @@ interface Reply {
 }
 
 const text = (value: string) => ({ untrusted: true, text: value }) as const;
+const OWNER: DraftRevision["author"] = { kind: "owner", id: id(800) };
+const AGENT: DraftRevision["author"] = { kind: "agent", id: id(800) };
 
 function conversation(value: number, account: number): Conversation {
 	return {
@@ -75,7 +80,13 @@ function messageBody(value: number, account: number): MessageBody {
 	};
 }
 
-function reply(value: number, account: number, rev: number, body: string, owner: boolean): Reply {
+function reply(
+	value: number,
+	account: number,
+	rev: number,
+	body: string,
+	author: DraftRevision["author"],
+): Reply {
 	const draftId = id(400 + value);
 	return {
 		draft: {
@@ -90,7 +101,7 @@ function reply(value: number, account: number, rev: number, body: string, owner:
 		revision: {
 			draftId,
 			rev,
-			author: { kind: owner ? "owner" : "agent", id: id(800) },
+			author,
 			content: {
 				channel: "email",
 				to: [`sender${value}2@example.test`],
@@ -107,6 +118,26 @@ function reply(value: number, account: number, rev: number, body: string, owner:
 	} as Reply;
 }
 
+function startedRun(value: number, draft: Draft): ApiDraftRun {
+	return {
+		id: id(value),
+		draftId: draft.id,
+		accountId: draft.accountId,
+		instanceId: id(802),
+		state: "RUNNING",
+		reason: null,
+		destination: "local",
+		model: "dytest-model",
+		tokens: null,
+		draftRev: null,
+		ownerNotes: null,
+		questions: [],
+		retryAt: null,
+		startedAt: 3000,
+		finishedAt: null,
+	};
+}
+
 /** Account 1 has the conversations 11 and 12, account 2 has 21. Each has two messages and a reply. */
 export function scriptedMail(): ScriptedMail {
 	const accountOf = new Map([
@@ -117,19 +148,55 @@ export function scriptedMail(): ScriptedMail {
 	const replies = new Map(
 		[...accountOf].map(([value, account]) => [
 			value,
-			reply(value, account, 1, `Reply ${value}`, false),
+			reply(value, account, 1, `Reply ${value}`, AGENT),
 		]),
 	);
+	/** One at a time is enough here. The ids count up from 901. */
+	let run: ApiDraftRun | undefined;
 
-	function write(value: number, body: string, owner: boolean): void {
+	function write(value: number, body: string, author: DraftRevision["author"]): number {
 		const before = replies.get(value);
 		const account = accountOf.get(value);
 		if (before === undefined || account === undefined) throw new Error("DYTEST unknown reply");
-		replies.set(value, reply(value, account, before.draft.rev + 1, body, owner));
+		const rev = before.draft.rev + 1;
+		replies.set(value, reply(value, account, rev, body, author));
+		return rev;
+	}
+
+	function finishRun(body: string): void {
+		if (run?.state !== "RUNNING") throw new Error("DYTEST no run at work");
+		run = {
+			...run,
+			state: "SUCCEEDED",
+			tokens: { input: 1200, output: 80 },
+			draftRev: write(Number(run.draftId) - 400, body, { kind: "ai", id: run.id }),
+			ownerNotes: "DYTEST check the date",
+			questions: ["DYTEST Is Friday right?"],
+			finishedAt: 4000,
+		};
+	}
+
+	async function answerRun(request: Request, path: string): Promise<unknown> {
+		const reads = request.method === "GET";
+		if (path === "" && !reads) {
+			const { draftId, expectedRev } = (await request.json()) as ApiDraftAsk;
+			const draft = replies.get(Number(draftId) - 400)?.draft;
+			if (draft === undefined) return undefined;
+			if (run?.state === "RUNNING") return { outcome: "busy", refusal: null, run };
+			if (draft.rev !== expectedRev) return { outcome: "conflict", refusal: null, run: null };
+			run = startedRun(run === undefined ? 901 : Number(run.id) + 1, draft);
+			return { outcome: "started", refusal: null, run };
+		}
+		if (run === undefined || path !== (reads ? `/${run.id}` : `/${run.id}/stop`)) return undefined;
+		if (!reads && run.state === "RUNNING")
+			run = { ...run, state: "CANCELLED", reason: "CANCELLED", finishedAt: 4000 };
+		return run;
 	}
 
 	async function answer(request: Request): Promise<unknown> {
 		const { pathname, searchParams } = new URL(request.url);
+		const runs = "/api/v1/draft-runs";
+		if (pathname.startsWith(runs)) return answerRun(request, pathname.slice(runs.length));
 		const [, kind, part, rest = ""] =
 			/^\/api\/v1\/(conversations|messages|drafts|outbox)(?:\/(\d+))?(\/\w+)?$/.exec(pathname) ??
 			[];
@@ -168,9 +235,9 @@ export function scriptedMail(): ScriptedMail {
 		if (request.method !== "POST" || rest !== "/revisions") return undefined;
 		const { expectedRev, content } = (await request.json()) as DraftSaveRequest;
 		if (expectedRev !== found.draft.rev) return { outcome: "conflict", current: found };
-		write(value - 400, content.body, true);
+		write(value - 400, content.body, OWNER);
 		return { outcome: "saved", current: replies.get(value - 400) };
 	}
 
-	return { answer, writeDraft: (value, body) => write(value, body, false) };
+	return { answer, writeDraft: (value, body) => void write(value, body, AGENT), finishRun };
 }
