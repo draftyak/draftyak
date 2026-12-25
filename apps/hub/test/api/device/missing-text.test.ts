@@ -44,7 +44,8 @@ function services() {
 				signal.addEventListener("abort", () => resolve(false), { once: true });
 			}),
 	);
-	return { open, given: { open } as unknown as ChannelServices };
+	const opened = vi.fn<(id: string) => void>();
+	return { open, opened, given: { open, opened } as unknown as ChannelServices };
 }
 
 afterEach(() => {
@@ -53,7 +54,7 @@ afterEach(() => {
 
 describe("the wait for a missing text", () => {
 	it("is only for a message's text that wasn't found", () => {
-		const { open, given } = services();
+		const { open, opened, given } = services();
 		const { path } = MISSING;
 		for (const asked of [
 			{ path, status: 200 },
@@ -63,6 +64,8 @@ describe("the wait for a missing text", () => {
 		])
 			expect(fetchMissingText(given, asked, socket(), soon())).toBeUndefined();
 		expect(open).not.toHaveBeenCalled();
+		// The channel hears of the one that was read.
+		expect(opened.mock.calls).toEqual([[path.split("/")[4]]]);
 		const without = { wake() {}, watch: () => () => {}, close: async () => {} };
 		for (const none of [undefined, without])
 			expect(fetchMissingText(none, MISSING, socket(), soon())).toBeUndefined();

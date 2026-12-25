@@ -64,7 +64,11 @@ export type ChannelServicesFault =
 	 * A service failed when it was woken, said once until a wake gets through, or when it ended. Or
 	 * the end ran out of time: an account whose token exchange was cut has to be signed in again.
 	 */
-	| "CHANNEL_SERVICE_FAILED";
+	| "CHANNEL_SERVICE_FAILED"
+	/** An account gets no new messages until the owner connects it again. Said once for each stop. */
+	| "CHANNEL_MAILBOX_STOPPED"
+	/** Nothing got through to an account for hours, said once until something does. */
+	| "CHANNEL_MAILBOX_BEHIND";
 
 /** What a channel does by itself, such as looking for new mail. It works from the moment it is built. */
 export interface ChannelService {
@@ -85,6 +89,8 @@ export interface ChannelService {
 	 * now. It waits no longer than the signal and the service last.
 	 */
 	open?(messageId: string, signal: AbortSignal): Promise<boolean>;
+	/** Somebody read a stored text. A channel that removes texts nobody reads keeps it then. */
+	opened?(messageId: string): void;
 	/** Idempotent: starts nothing any more, cuts what runs and resolves once all of it has ended. */
 	stop(): void | Promise<void>;
 }
@@ -151,6 +157,8 @@ export interface ChannelServices {
 	watch(): () => void;
 	/** Lets the message's channel fetch its text, and says whether it is stored now. Never rejects. */
 	open?(messageId: string, signal: AbortSignal): Promise<boolean>;
+	/** Tells the services that a stored text was read. */
+	opened?(messageId: string): void;
 	/**
 	 * Starts nothing any more, cuts what runs and waits until all of it has ended. A token exchange
 	 * gets some seconds of its own before it is cut. Call it as soon as the lifecycle stops. Its stop
@@ -424,5 +432,10 @@ export function createChannelServices(options: ChannelServicesOptions): ChannelS
 		}
 		return false;
 	}
-	return Object.freeze({ wake, watch, open, close });
+	function opened(messageId: string): void {
+		if (ending) return;
+		for (const { service } of services)
+			void Promise.try(() => service.opened?.(messageId)).catch(ignore);
+	}
+	return Object.freeze({ wake, watch, open, opened, close });
 }

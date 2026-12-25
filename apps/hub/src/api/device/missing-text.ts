@@ -7,7 +7,8 @@ const ANSWER_MS = 1_000;
 
 /**
  * Lets the message's channel fetch a text that wasn't found, for as long as the device waits for
- * the answer. Undefined when there is nothing to wait for.
+ * the answer. Undefined when there is nothing to wait for, as for a text that was found: the
+ * channel only hears that it was read.
  */
 export function fetchMissingText(
 	services: ChannelServices | undefined,
@@ -15,8 +16,10 @@ export function fetchMissingText(
 	socket: TLSSocket,
 	deadline: number,
 ): Promise<unknown> | undefined {
-	const messageId = status === 404 ? requestedMessageBody(path) : undefined;
-	if (messageId === undefined || !services?.open) return undefined;
+	const messageId = requestedMessageBody(path);
+	if (messageId === undefined) return undefined;
+	if (status === 200) services?.opened?.(messageId);
+	if (status !== 404 || !services?.open) return undefined;
 	const gone = new AbortController();
 	const leave = (): void => gone.abort();
 	socket.once("close", leave);

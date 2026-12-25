@@ -317,18 +317,23 @@ describe("a connected mailbox", () => {
 		h.start();
 		await h.until(() => expect(h.texts()).toEqual(names(1)));
 		const turn = (state: string): void =>
-			void h.session.store.write((sql) =>
-				sql.run("UPDATE main.plugin_generations SET state=?,generation=generation+1", [state]),
-			);
+			h.session.store.write((sql) => {
+				sql.run("UPDATE main.plugin_generations SET state=?,generation=generation+1", [state]);
+				if (state === "staged")
+					sql.run(
+						"UPDATE main.plugin_instances SET operation_id=?,generation=(SELECT generation FROM main.plugin_generations AS g WHERE g.id=registry_id)",
+						[newId()],
+					);
+			});
 		turn("disabled");
 		h.gmail.refusal = new PluginActivationError("unavailable");
 		await h.gmail.end();
-		await h.pass(MINUTE);
+		await h.pass(20 * MINUTE);
 		expect(h.asked()).toHaveLength(1);
 		turn("staged");
 		h.gmail.refusal = undefined;
 		h.gmail.generation = "3";
-		await h.pass(5 * MINUTE);
+		await h.pass(15 * SECOND);
 		await h.until(() => expect(h.texts()).toEqual(names(1, 2)));
 		expect(h.asked().slice(0, 2)).toEqual(["initial", "delta gh1.p.100"]);
 		expect([...h.gmail.live].map(({ generation }) => generation)).toEqual(["3"]);
@@ -353,6 +358,80 @@ describe("a connected mailbox", () => {
 		await h.idle();
 		expect(h.asked()).toHaveLength(2);
 	});
+
+	it("is polled soon after the clock was set back, also when that was before the start", async () => {
+		const h = await harness();
+		h.connect({ createdAt: h.clock.wall - 20 * DAY });
+		h.gmail.pages.push(page("gh1.p.100", [h.mail(1)]));
+		const services = h.start();
+		await h.until(() => expect(h.texts()).toEqual(names(1)));
+		h.clock.wall -= 6 * HOUR;
+		await h.pass(MINUTE);
+		const asked = h.asked().length;
+		expect(asked).toBeGreaterThan(1);
+		await services.close();
+		h.clock.wall -= HOUR;
+		h.start();
+		await h.pass(MINUTE);
+		expect(h.asked().length).toBeGreaterThan(asked);
+	});
+
+	it("says once that polling has stopped", async () => {
+		const h = await harness();
+		h.connect();
+		h.gmail.pages.push(refused("PERMISSION_DENIED"));
+		h.start();
+		await h.pass(5 * MINUTE);
+		expect([h.asked().length, h.stops()]).toEqual([1, ["PERMISSION_DENIED"]]);
+		expect(h.troubles).toEqual(["CHANNEL_MAILBOX_STOPPED"]);
+	});
+
+	it("says once that nothing has got through for hours, but not while it rests", async () => {
+		const h = await harness();
+		h.connect();
+		h.gmail.pages.push(page("gh1.p.100", [h.mail(1)]));
+		const hours = async (count: number): Promise<void> => {
+			for (let quarter = 0; quarter < count * 4; quarter++) {
+				h.clock.advance(15 * MINUTE);
+				await h.idle();
+			}
+		};
+		h.start();
+		await h.until(() => expect(h.texts()).toEqual(names(1)));
+		h.pause(true);
+		await hours(8);
+		h.pause(false);
+		h.gmail.refusal = new PluginActivationError("unavailable");
+		await h.gmail.end();
+		await hours(5);
+		expect(h.troubles).toEqual([]);
+		await hours(8);
+		expect(h.troubles).toEqual(["CHANNEL_MAILBOX_BEHIND"]);
+		h.gmail.refusal = undefined;
+		await hours(2);
+		h.gmail.refusal = new PluginActivationError("unavailable");
+		await h.gmail.end();
+		await hours(7);
+		expect(h.troubles).toEqual(["CHANNEL_MAILBOX_BEHIND", "CHANNEL_MAILBOX_BEHIND"]);
+	});
+
+	it("leaves no rows of its finished rounds behind", async () => {
+		const h = await harness();
+		h.connect();
+		h.start();
+		const rows = () => h.all<{ n: number }>("SELECT count(*) AS n FROM main.sync_scans")[0]?.n ?? 0;
+		const polls = async (count: number): Promise<void> => {
+			for (let poll = 0; poll < count; poll++) {
+				h.clock.advance(30 * SECOND);
+				await h.idle();
+			}
+		};
+		await polls(130);
+		const first = rows();
+		await polls(120);
+		expect(h.asked().length).toBeGreaterThan(200);
+		expect(rows()).toBeLessThanOrEqual(first + 2);
+	}, 120_000);
 
 	it("shares the session's one budget with everything else that reads it", async () => {
 		const h = await harness();
@@ -388,7 +467,7 @@ describe("the mailboxes of a hub", () => {
 		expect(h.asked(bad.id)).toEqual(["initial"]);
 		expect(h.asked(good.id)).toHaveLength(5);
 		expect(h.stops().toSorted()).toEqual(["PERMISSION_DENIED", null]);
-		expect(h.troubles).toEqual([]);
+		expect(h.troubles).toEqual(["CHANNEL_MAILBOX_STOPPED"]);
 	});
 
 	it("are only those of the Gmail plugin", async () => {
@@ -472,14 +551,17 @@ describe("the mailboxes of a hub", () => {
 });
 
 describe("a text that isn't stored yet", () => {
-	/** A mailbox whose one message is too old to be fetched ahead. */
-	async function listed() {
+	/** A mailbox whose messages, one unless told otherwise, are too old to be fetched ahead. */
+	async function listed(count = 1) {
 		const h = await harness();
 		h.connect();
-		const old = { ...h.mail(1), internalDate: h.clock.wall - 10 * DAY };
-		h.gmail.pages.push(page("gh1.p.100", [old]));
+		const old = Array.from({ length: count }, (_, n) => ({
+			...h.mail(n + 1),
+			internalDate: h.clock.wall - 10 * DAY,
+		}));
+		h.gmail.pages.push(page("gh1.p.100", old));
 		const services = h.start();
-		await h.until(() => expect(h.messages()).toEqual(names(1)));
+		await h.until(() => expect(h.messages()).toHaveLength(count));
 		await h.idle();
 		expect(h.texts()).toEqual([]);
 		const [message] = h.all<{ id: string }>("SELECT id FROM main.content_messages");
@@ -523,6 +605,59 @@ describe("a text that isn't stored yet", () => {
 		h.gmail.texts.push(answer);
 		expect(await h.open()).toBe(false);
 		expect(h.texts()).toEqual([]);
+	});
+
+	it("is fetched after a long page for one who has left meanwhile", async () => {
+		const h = await listed();
+		const long = held(page("gh1.p.101", [h.mail(2)]));
+		h.gmail.pages.push(long.answer);
+		await h.pass(30 * SECOND);
+		expect(long.signals).toHaveLength(1);
+		const request = new AbortController();
+		const opened = h.services.open?.(h.id, request.signal);
+		await h.pass(9 * SECOND);
+		request.abort();
+		expect(await opened).toBe(false);
+		long.give();
+		await h.until(() => expect(h.texts()).toContain(name(1)));
+	});
+
+	it("isn't asked for again soon after it couldn't be fetched", async () => {
+		const h = await listed();
+		h.gmail.texts.push(crashed, crashed, crashed);
+		const texts = () => h.gmail.calls.filter(({ tool }) => tool !== "channel_sync").length;
+		const first = h.services.open?.(h.id, new AbortController().signal);
+		await h.pass(20 * SECOND);
+		expect([await first, texts()]).toEqual([false, 3]);
+		expect([await h.open(), texts()]).toEqual([false, 3]);
+		await h.pass(10 * MINUTE);
+		expect([await h.open(), texts()]).toEqual([true, 4]);
+	});
+
+	it("leaves room for new mail, however many are opened", async () => {
+		const h = await listed(40);
+		const ids = h.all<{ id: string }>("SELECT id FROM main.content_messages").map(({ id }) => id);
+		const { signal } = new AbortController();
+		const all = Promise.all(ids.map((id) => h.services.open?.(id, signal)));
+		h.gmail.pages.push(page("gh1.p.101", [h.mail(50)]));
+		await h.pass(35 * SECOND);
+		expect((await all).filter(Boolean)).toHaveLength(15);
+		expect(h.messages()).toContain(name(50));
+	});
+
+	it.each([
+		["stays for as long as somebody reads it", true, names(1)],
+		["goes once nobody has read it for ninety days", false, []],
+	])("%s", async (_what, reads, left) => {
+		const h = await listed();
+		expect(await h.open()).toBe(true);
+		for (let day = 0; day < 95; day++) {
+			h.clock.advance(DAY);
+			await h.idle();
+			if (reads) h.services.opened?.(h.id);
+			await h.idle();
+		}
+		expect(h.texts()).toEqual(left);
 	});
 
 	it.each(["the request", "the service"])("is no longer waited for after %s ended", async (end) => {

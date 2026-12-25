@@ -21,7 +21,12 @@ export interface MailboxSetup {
 	/** Records the owner's approval of a plugin, and gives the id that its accounts belong to. */
 	install(pluginId: BundledPluginId): string;
 	/** Stores what a finished sign-in stores. */
-	connect(options: { pluginInstanceId: string; alias?: string; expiresAt?: number }): Account;
+	connect(options: {
+		pluginInstanceId: string;
+		alias?: string;
+		expiresAt?: number;
+		createdAt?: number;
+	}): Account;
 	/** Replaces the account's record, and its tokens too when it was signed in again. */
 	change(account: Account, changes: Partial<Account>, signedIn?: boolean): void;
 	/** Call it before the session closes. */
@@ -76,7 +81,7 @@ export function mailboxSetup(
 				});
 			});
 		},
-		connect({ pluginInstanceId, alias = "dytest-mailbox", expiresAt }) {
+		connect({ pluginInstanceId, alias = "dytest-mailbox", expiresAt, createdAt = clock.wallMs() }) {
 			const account: Account = {
 				id: newId(),
 				userId,
@@ -85,7 +90,7 @@ export function mailboxSetup(
 				deletionDeadline: null,
 				historyLimitDays: 30,
 				disclosureVersion: 1,
-				createdAt: clock.wallMs(),
+				createdAt,
 				pluginInstanceId,
 				channel: "email",
 				alias,
