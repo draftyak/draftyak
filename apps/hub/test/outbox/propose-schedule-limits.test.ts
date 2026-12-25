@@ -1,6 +1,6 @@
 import type { ScheduleAt } from "@draftyak/protocol/snapshot";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { NativeProposalInput } from "../../src/outbox/propose.ts";
+import type { NativeProposalInput, NativeProposalProviders } from "../../src/outbox/propose.ts";
 import type { SqlTransaction } from "../../src/store/store.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 
@@ -101,21 +101,27 @@ async function refusedAtOnce(
 	expect(everything(f)).toEqual(before);
 	return code;
 }
-/** The same after the right PIN. Only the spent challenge and two lines in the log may be left. */
+/** The same after the right PIN. Only the burned challenge and two lines in the log may be left. */
 async function refusedPin(f: Fixture, challenge: Challenge): Promise<unknown> {
-	const look = () => {
-			const { approval_challenges: _, audit_events, audit_meta: __, ...others } = everything(f);
-			return { others, log: (audit_events as { action: string }[]).map(({ action }) => action) };
-		},
-		before = look(),
-		code = await accept(f, challenge).then(() => undefined, codeOf),
-		after = look();
-	expect(after.others).toEqual(before.others);
-	expect(after.log).toEqual([
-		...before.log,
-		"pin.verified",
-		`challenge.refused.${String(code).toLowerCase()}`,
-	]);
+	const { approval_challenges, audit_events, ...others } = everything(f) as Record<
+			"approval_challenges" | "audit_events",
+			Record<string, unknown>[]
+		>,
+		statement = Buffer.from(challenge.statement, "base64url"),
+		line = (action: string) => expect.objectContaining({ action }),
+		code = await accept(f, challenge).then(() => undefined, codeOf);
+	expect(everything(f)).toEqual({
+		...others,
+		approval_challenges: approval_challenges.map((row) =>
+			statement.equals(row.statement as Buffer) ? { ...row, burned_at: f.time.wall } : row,
+		),
+		audit_events: [
+			...audit_events,
+			line("pin.verified"),
+			line(`challenge.refused.${String(code).toLowerCase()}`),
+		],
+		audit_meta: expect.anything(),
+	});
 	return code;
 }
 
@@ -162,6 +168,23 @@ async function crowd(open: number) {
 		);
 	add(open - 1);
 	return { f, notBefore, providers, drafts: [a, b, c, d, e] as const, add };
+}
+/** The hub with something that happens in the write of every approval of this send. */
+function duringApproval(
+	hub: Fixture,
+	providers: NativeProposalProviders,
+	id: string,
+	happens: (tx: SqlTransaction) => void,
+): Fixture {
+	const services = restart(hub, {
+		...providers,
+		facts: (tx, binding, current) => {
+			// The approval is stored after the first checks and before the last ones.
+			if (tx.get("SELECT 1 FROM main.approvals WHERE outbox_id=?", [id])) happens(tx);
+			return providers.facts(tx, binding, current);
+		},
+	});
+	return { ...hub, ...services };
 }
 
 describe("a hundred scheduled sends of an account", () => {
@@ -229,19 +252,11 @@ describe("a hundred scheduled sends of an account", () => {
 		const { f: hub, drafts, providers, add } = await crowd(99),
 			{ id } = propose(hub, drafts[0]);
 		let joining: Parameters<typeof add>[1];
-		const services = restart(hub, {
-				...providers,
-				facts: (tx, binding, current) => {
-					// The approval is stored after the first count and before the last one.
-					if (joining && tx.get("SELECT 1 FROM main.approvals WHERE outbox_id=?", [id])) {
-						add(1, joining, binding.accountId, tx);
-						joining = undefined;
-					}
-					return providers.facts(tx, binding, current);
-				},
+		const f = duringApproval(hub, providers, id, (tx) => {
+				if (joining) add(1, joining, undefined, tx);
+				joining = undefined;
 			}),
-			f: Fixture = { ...hub, ...services };
-		const refusedOne = issue(f, id);
+			refusedOne = issue(f, id);
 		joining = OPEN;
 		expect(await refusedPin(f, refusedOne)).toBe("STALE");
 		expect(joining).toBeUndefined();
@@ -260,7 +275,12 @@ describe("the time of a scheduled send", () => {
 			const notBefore = minuteIn(f, 31 * DAY),
 				draft = (ahead: number, change = 0): NativeProposalInput => {
 					f.time.wall = notBefore - ahead;
-					return f.candidate({ undoWindowMs, schedule: at(notBefore + change) }).input;
+					// The device asks for more time than it may get, so that the hub sets the end.
+					return f.candidate({
+						undoWindowMs,
+						schedule: at(notBefore + change),
+						expiresAt: notBefore + DAY,
+					}).input;
 				};
 			for (const [ahead, fits] of [
 				[30 * DAY + 1, false],
@@ -280,7 +300,8 @@ describe("the time of a scheduled send", () => {
 						String(ahead),
 					).toBe("PROPOSAL_STALE");
 			}
-			for (const change of [-1, 1]) {
+			// If the hub took any shorter step that divides a minute, one of the last three would pass.
+			for (const change of [-1, 1, 12_000, 20_000, 30_000]) {
 				const input = draft(DAY, change);
 				expect(
 					refused(f, () => propose(f, input)),
@@ -325,6 +346,20 @@ describe("the time of a scheduled send", () => {
 			}
 			expect(stored(f, late)).toMatchObject({ state: "PENDING_APPROVAL", deliverBy: null });
 		}
+	});
+
+	it("is checked once more in the write that accepts the approval", async () => {
+		const { f: hub, drafts, providers } = await crowd(1),
+			{ id, expiresAt } = propose(hub, drafts[0]);
+		let writtenAt = expiresAt;
+		const f = duringApproval(hub, providers, id, () => setWall(hub, writtenAt));
+		setWall(f, expiresAt - 2);
+		expect(await refusedPin(f, issue(f, id))).toBe("STALE");
+		writtenAt--;
+		setWall(f, expiresAt - 2);
+		await approveOnce(f, id);
+		expect(f.time.wall).toBe(expiresAt - 1);
+		expect(states(f, id)).toEqual(["SCHEDULED"]);
 	});
 
 	it("opens a window that ends after the chosen lateness", async () => {
@@ -409,31 +444,38 @@ describe("the local time of a scheduled send", () => {
 			}
 	});
 
-	it("is checked before the PIN and with it, in case the rules of its zone have changed", async () => {
+	it("is checked before the PIN and with it, in case its zone has changed or is gone", async () => {
 		const f = await setup();
 		f.time.wall = Date.parse("2025-07-01T12:00Z");
 		const schedule = at(f.time.wall + 5 * MINUTE, { zone: "America/New_York" }),
 			{ id } = proposal(f, { schedule }),
-			challenge = issue(f, id),
 			{ Instant } = Reflect.get(globalThis, "Temporal") as {
 				Instant: {
 					fromEpochMilliseconds(instant: number): { toZonedDateTimeISO(zone: string): unknown };
 				};
 			};
-		// New York without its summer time, which is what Panama has.
-		vi.stubGlobal("Temporal", {
-			Instant: {
-				fromEpochMilliseconds: (instant: number) => ({
-					toZonedDateTimeISO: (zone: string) =>
-						Instant.fromEpochMilliseconds(instant).toZonedDateTimeISO(
-							zone === "America/New_York" ? "America/Panama" : zone,
-						),
-				}),
-			},
-		});
-		expect(refused(f, () => issue(f, id))).toBe("LOCAL_TIME_MISMATCH");
-		expect(await refusedPin(f, challenge)).toBe("LOCAL_TIME_MISMATCH");
-		vi.unstubAllGlobals();
+		for (const [zone, code] of [
+			// New York without its summer time, which is what Panama has.
+			["America/Panama", "LOCAL_TIME_MISMATCH"],
+			// A zone that the hub no longer knows.
+			["America/Dytest", "STALE"],
+		] as const) {
+			const challenge = issue(f, id);
+			vi.stubGlobal("Temporal", {
+				Instant: {
+					fromEpochMilliseconds: (instant: number) => ({
+						toZonedDateTimeISO: () =>
+							Instant.fromEpochMilliseconds(instant).toZonedDateTimeISO(zone),
+					}),
+				},
+			});
+			expect(
+				refused(f, () => issue(f, id)),
+				zone,
+			).toBe(code);
+			expect(await refusedPin(f, challenge), zone).toBe(code);
+			vi.unstubAllGlobals();
+		}
 		expect(issue(f, id).statement).toBeTypeOf("string");
 	});
 });
@@ -510,7 +552,7 @@ describe("a clock that is set between the proposal and the approval", () => {
 		f.time.wall = start;
 		const soon = proposal(f, { schedule: at(times.soon) }).id,
 			today = proposal(f, { schedule: at(times.today) }).id,
-			later = proposal(f, { schedule: at(times.later) }).id,
+			later = proposal(f, { schedule: at(times.later), expiresAt: times.later }).id,
 			challenge = issue(f, soon);
 		f.time.wall = times.soon - 10_000;
 		expect(await refusedPin(f, challenge)).toBe("STALE");
@@ -518,7 +560,9 @@ describe("a clock that is set between the proposal and the approval", () => {
 		expect(refused(f, () => issue(f, soon))).toBe("STALE");
 		await approveOnce(f, today);
 		expect(stored(f, today)).toMatchObject(window(times.today));
-		// A proposal ends after a day, even if its time is still ahead.
+		// A proposal ends after a day, even if its time is still ahead and the device asked for more.
+		f.time.wall = start + DAY - 1;
+		expect(issue(f, later).statement).toBeTypeOf("string");
 		f.time.wall = start + DAY;
 		expect(refused(f, () => issue(f, later))).toBe("STALE");
 		expect(expireNativeOutboxPending(f.target, soon)).toBe(true);
