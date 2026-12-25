@@ -14,6 +14,7 @@ import { CredentialVault } from "../../src/credentials/vault.ts";
 import { NativeDraftFreeze, NativeDraftRevisions } from "../../src/drafts/revisions.ts";
 import { EventLog } from "../../src/events/log.ts";
 import { HubIdentity } from "../../src/identity/hub-key.ts";
+import { HubKeyRotation } from "../../src/identity/hub-key-rotation/rotation.ts";
 import { PinError, PinService } from "../../src/identity/pin.ts";
 import { WorkDatabase } from "../../src/jobs/database.ts";
 import { newId } from "../../src/kernel/ids.ts";
@@ -97,6 +98,8 @@ export interface AuthorityArchiveOptions {
 	readonly sentGmailReceipt?: boolean;
 	/** The epoch the backup was made at: 0 in a hub that was never restored, 1 by default. */
 	readonly epoch?: 0 | 1;
+	/** The hub had replaced its key, or had signed that but kept the old one. */
+	readonly keyRotation?: "finished" | "unfinished";
 }
 
 export interface AuthorityImageState {
@@ -110,6 +113,7 @@ export interface AuthorityImageState {
 	lockedUntil: number;
 	pinDigest: string;
 	identityDigest: string;
+	keyRotations: readonly Record<string, unknown>[];
 	devices: readonly Record<string, unknown>[];
 	auditSequence: number;
 	accounts: readonly {
@@ -222,7 +226,9 @@ async function earlierMigrations(root: string): Promise<Readonly<Record<string, 
 	const first = "0001_registry.sql";
 	await fs.mkdir(folder);
 	await fs.copyFile(path.join(HUB_NAMESPACES.pluginregistry, first), path.join(folder, first));
-	const namespaces = Object.entries(HUB_NAMESPACES).filter(([name]) => name !== "ownersettings");
+	const namespaces = Object.entries(HUB_NAMESPACES).filter(
+		([name]) => name !== "ownersettings" && name !== "hubkeys",
+	);
 	return { ...Object.fromEntries(namespaces), pluginregistry: folder };
 }
 /** The registry's second migration copies this row into a table of its own. */
@@ -237,6 +243,35 @@ function seedEarlierPlugin(tx: SqlTransaction): void {
 		"INSERT INTO main.plugin_generations(id,plugin_id,version_id,owner_user_id,epoch,generation,state) VALUES(?,?,?,?,?,1,'disabled')",
 		[id, plugin_id, version, owner_user_id, epoch],
 	);
+}
+
+async function seedKeyRotation(
+	store: HubStore,
+	key: MasterKey,
+	audit: AuditChain,
+	identity: HubIdentity,
+	finished: boolean,
+): Promise<void> {
+	const rotation = new HubKeyRotation(store, key, audit);
+	try {
+		const old = store.read((db) =>
+			db.get<{ wrapped: Buffer; certificate: string }>(
+				"SELECT identity_wrapped AS wrapped,identity_cert AS certificate FROM main.hub_meta",
+			),
+		);
+		if (!old) throw new Error("Fixture identity unavailable");
+		const prepared = await rotation.prepareSuccessor(identity);
+		store.write((tx) => {
+			rotation.commit(tx, prepared, { epoch: 1, actor: { kind: "cli", id: null } });
+			if (!finished)
+				tx.run("UPDATE main.hub_meta SET identity_wrapped=?,identity_cert=?", [
+					old.wrapped,
+					old.certificate,
+				]);
+		});
+	} finally {
+		rotation.lock();
+	}
 }
 
 /** Genuine account producer with synthetic metadata only; no credential or send permission. */
@@ -639,6 +674,9 @@ function snapshot(store: HubStore): AuthorityImageState {
 					Buffer.from(identity.identity_cert),
 				]),
 			),
+			keyRotations: tables.includes("hub_identity_rotations")
+				? db.all<Record<string, unknown>>("SELECT * FROM main.hub_identity_rotations")
+				: [],
 			devices: db.all<Record<string, unknown>>("SELECT * FROM main.devices ORDER BY id"),
 			auditSequence: audit.audit_seq,
 			accounts: db.all<AuthorityImageState["accounts"][number]>(
@@ -832,6 +870,16 @@ export class AuthorityResetFixture {
 				this.#sourceTickets = undefined;
 				await vault.drain();
 				this.#sourceVault = undefined;
+			}
+			if (archive.keyRotation) {
+				this.#initializationStage = "source-key-rotation";
+				await seedKeyRotation(
+					store,
+					this.#key,
+					audit,
+					identity,
+					archive.keyRotation === "finished",
+				);
 			}
 			this.#initializationStage = "source-pin-initialization";
 			await pins.initialize(OWNER, OLD_PIN);
