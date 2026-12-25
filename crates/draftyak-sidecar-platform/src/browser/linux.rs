@@ -1,152 +1,89 @@
-use std::io::ErrorKind;
-use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use dbus::Path;
 use dbus::arg::PropMap;
 use dbus::blocking::Connection;
-use dbus::message::MatchRule;
+use dbus::blocking::stdintf::org_freedesktop_dbus::Properties;
 
 use super::OpenError;
-use super::program::{Ran, run};
+use crate::{PlatformError, portal};
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
-const OPEN_URI: &str = "org.freedesktop.portal.OpenURI";
-const REQUEST: &str = "org.freedesktop.portal.Request";
-/// The first call may have to start the portal.
-const CALL_TIMEOUT: Duration = Duration::from_secs(20);
-/// The portal may ask which browser to use. A question that nobody answers is taken back.
-const ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
-const XDG_OPEN: &str = "/usr/bin/xdg-open";
-
-/// What the portal made of one request.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Portal {
-    Opened,
-    Cancelled,
-    /// The address may still be on its way, so nothing else may open it as well.
-    Unanswered,
-    /// There is no portal, or it couldn't open the address.
-    Unable,
-}
+const OPENER: &str = "org.freedesktop.portal.OpenURI";
+/// The portal answers once a program has the address, which can take the user's choice of one.
+const ANSWER_TIME: Duration = Duration::from_secs(120);
+const LOOK_TIME: Duration = Duration::from_secs(5);
 
 pub(super) fn open(address: &str) -> Result<(), OpenError> {
-    match portal(address) {
-        Portal::Opened => Ok(()),
-        Portal::Cancelled => Err(OpenError::Cancelled),
-        Portal::Unanswered => Err(OpenError::Failed),
-        Portal::Unable => match run(XDG_OPEN, address) {
-            Ok(ran) => opened(ran),
-            Err(error) if error.kind() == ErrorKind::NotFound => Err(OpenError::NoBrowser),
-            Err(_) => Err(OpenError::Failed),
-        },
+    let asked = Instant::now();
+    let late = || asked.elapsed() >= ANSWER_TIME;
+    portal::ask(OPENER, "OpenURI", address, PropMap::new(), || !late())
+        .map(drop)
+        .map_err(|error| meaning(error, late(), has_opener))
+}
+
+/// A request that was taken back after too long looks like the user's no.
+fn meaning(error: PlatformError, late: bool, has_opener: impl FnOnce() -> bool) -> OpenError {
+    match error {
+        PlatformError::Refused if !late => OpenError::Cancelled,
+        PlatformError::Unavailable if !has_opener() => OpenError::NoBrowser,
+        _ => OpenError::Failed,
     }
 }
 
-/// The exit codes that xdg-open documents.
-fn opened(ran: Ran) -> Result<(), OpenError> {
-    match ran {
-        Ran::Ended(Some(0)) | Ran::StillRunning => Ok(()),
-        Ran::Ended(Some(3)) => Err(OpenError::NoBrowser),
-        Ran::Ended(_) => Err(OpenError::Failed),
-    }
+/// Whether this system has a portal that opens addresses.
+fn has_opener() -> bool {
+    let version = Connection::new_session().and_then(|bus| {
+        bus.with_proxy(PORTAL, PORTAL_PATH, LOOK_TIME)
+            .get::<u32>(OPENER, "version")
+    });
+    version.map_or_else(|error| is_silence(&error), |_| true)
 }
 
-/// The response codes of a portal request.
-fn answered(response: u32) -> Portal {
-    match response {
-        0 => Portal::Opened,
-        1 => Portal::Cancelled,
-        _ => Portal::Unable,
-    }
-}
-
-fn refused(error: &dbus::Error) -> Portal {
-    match error.name() {
+/// A portal that only gives no answer isn't missing.
+fn is_silence(error: &dbus::Error) -> bool {
+    matches!(
+        error.name(),
         Some(
             "org.freedesktop.DBus.Error.NoReply"
-            | "org.freedesktop.DBus.Error.Timeout"
-            | "org.freedesktop.DBus.Error.TimedOut",
-        ) => Portal::Unanswered,
-        _ => Portal::Unable,
-    }
-}
-
-fn portal(address: &str) -> Portal {
-    match ask(address) {
-        Ok(answer) => answer,
-        Err(error) => refused(&error),
-    }
-}
-
-fn ask(address: &str) -> Result<Portal, dbus::Error> {
-    let bus = Connection::new_session()?;
-    let (response, responses) = mpsc::channel();
-    // The answer can come before the call returns the request's path, so this listens first.
-    let rule = MatchRule::new_signal(REQUEST, "Response").with_sender(PORTAL);
-    bus.add_match(rule, move |(code,): (u32,), _, message| {
-        let path = message.path().map(Path::into_static);
-        response.send((path, code)).is_ok()
-    })?;
-    let (request,): (Path<'static>,) = bus
-        .with_proxy(PORTAL, PORTAL_PATH, CALL_TIMEOUT)
-        .method_call(OPEN_URI, "OpenURI", ("", address, PropMap::new()))?;
-    let asked = Instant::now();
-    loop {
-        for (path, code) in responses.try_iter() {
-            if path.as_ref() == Some(&request) {
-                return Ok(answered(code));
-            }
-        }
-        let left = ANSWER_TIMEOUT.saturating_sub(asked.elapsed());
-        if left.is_zero() || bus.process(left).is_err() {
-            let _: Result<(), _> =
-                bus.with_proxy(PORTAL, request, CALL_TIMEOUT)
-                    .method_call(REQUEST, "Close", ());
-            return Ok(Portal::Unanswered);
-        }
-    }
+                | "org.freedesktop.DBus.Error.Timeout"
+                | "org.freedesktop.DBus.Error.TimedOut"
+        )
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Portal, answered, opened, refused};
+    use super::{is_silence, meaning};
+    use crate::PlatformError::{Refused, Unavailable};
     use crate::browser::OpenError;
-    use crate::browser::program::Ran;
 
     #[test]
-    fn every_answer_of_the_portal_and_of_xdg_open_has_its_own_meaning() {
-        for (code, meaning) in [
-            (0, Portal::Opened),
-            (1, Portal::Cancelled),
-            (2, Portal::Unable),
-            (7, Portal::Unable),
+    fn a_no_a_late_answer_and_a_missing_portal_are_told_apart() {
+        for (error, late, has_opener, told) in [
+            (Refused, false, true, OpenError::Cancelled),
+            (Refused, true, true, OpenError::Failed),
+            (Unavailable, false, false, OpenError::NoBrowser),
+            (Unavailable, false, true, OpenError::Failed),
         ] {
-            assert_eq!(answered(code), meaning);
-        }
-        for (ran, meaning) in [
-            (Ran::Ended(Some(0)), Ok(())),
-            (Ran::StillRunning, Ok(())),
-            (Ran::Ended(Some(1)), Err(OpenError::Failed)),
-            (Ran::Ended(Some(3)), Err(OpenError::NoBrowser)),
-            (Ran::Ended(Some(4)), Err(OpenError::Failed)),
-            (Ran::Ended(None), Err(OpenError::Failed)),
-        ] {
-            assert_eq!(opened(ran), meaning);
+            assert_eq!(meaning(error, late, || has_opener), told);
         }
     }
 
     #[test]
-    fn only_a_portal_that_surely_did_nothing_makes_way_for_the_second_choice() {
-        let error = |name: &str| dbus::Error::new_custom(name, "synthetic");
-        for name in ["NoReply", "Timeout", "TimedOut"] {
+    fn a_portal_without_an_answer_is_not_a_missing_one() {
+        for (name, silent) in [
+            ("NoReply", true),
+            ("Timeout", true),
+            ("TimedOut", true),
+            ("ServiceUnknown", false),
+            ("InvalidArgs", false),
+            ("UnknownInterface", false),
+            ("NoServer", false),
+        ] {
             let name = format!("org.freedesktop.DBus.Error.{name}");
-            assert_eq!(refused(&error(&name)), Portal::Unanswered);
-        }
-        for name in ["ServiceUnknown", "UnknownMethod", "NoServer"] {
-            let name = format!("org.freedesktop.DBus.Error.{name}");
-            assert_eq!(refused(&error(&name)), Portal::Unable);
+            let error = dbus::Error::new_custom(name.as_str(), "synthetic");
+            assert_eq!(is_silence(&error), silent, "{name}");
         }
     }
 }

@@ -112,7 +112,30 @@ fn is_local_number(number: IpAddr) -> bool {
 fn leads_back(name: &str, ascii: &str) -> bool {
     name.chars()
         .all(|ch| matches!(ch, '.' | '-') || is_letter_or_digit(ch) || is_mark(ch))
+        && !name.split('.').any(imitates_a_sign)
         && idna::domain_to_ascii(name).is_ok_and(|back| back == ascii)
+}
+
+/// Between Latin letters or digits, some letters look like a sign which ends the name. In a name of
+/// their own script they are ordinary.
+fn imitates_a_sign(label: &str) -> bool {
+    label.contains(|ch: char| ch.is_ascii_alphanumeric()) && label.contains(looks_like_a_sign)
+}
+
+/// Letters that can be taken for a slash, a colon or a question mark.
+fn looks_like_a_sign(ch: char) -> bool {
+    matches!(
+        u32::from(ch),
+        0x1c0..=0x1c1
+            | 0x1c3
+            | 0x241..=0x242
+            | 0x294
+            | 0x2d0..=0x2d1
+            | 0x3033
+            | 0x30ce
+            | 0x4e36
+            | 0x4e3f..=0x4e41
+    )
 }
 
 fn is_letter_or_digit(ch: char) -> bool {

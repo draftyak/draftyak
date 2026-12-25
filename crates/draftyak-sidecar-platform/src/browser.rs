@@ -8,8 +8,6 @@
     path = "browser/unsupported.rs"
 )]
 mod os;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-mod program;
 
 /// Why the address didn't reach a browser.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -23,7 +21,8 @@ pub enum OpenError {
 
 const MAX_ADDRESS: usize = 4_096;
 
-/// Hands `address` to the system, which picks the browser, and waits for the system's answer.
+/// Hands `address` to a call of the system, never to a program's argument list, and waits for the
+/// answer. On Linux that can take two minutes, so this isn't for the thread that draws the windows.
 pub fn open(address: &str) -> Result<(), OpenError> {
     if !is_plain(address) {
         return Err(OpenError::Failed);

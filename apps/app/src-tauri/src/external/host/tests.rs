@@ -86,6 +86,11 @@ fn a_name_is_shown_in_its_own_letters_only_when_nothing_in_it_imitates_a_sign() 
             "xn--j2bd4cyah0f.example",
             Some("हिन्दी.example"),
         ),
+        (
+            "https://ノート.example/",
+            "xn--fdkl2l.example",
+            Some("ノート.example"),
+        ),
     ] {
         let site = Destination::link(address).unwrap().site();
         assert_eq!(site.ascii, ascii);
@@ -94,6 +99,9 @@ fn a_name_is_shown_in_its_own_letters_only_when_nothing_in_it_imitates_a_sign() 
     for name in [
         "bank.example\u{2044}login",
         "bank.example\u{2215}login",
+        "bank.example\u{30ce}login",
+        "bank.example\u{4e3f}login",
+        "bank.example\u{2d0}443",
         "\u{1f512}bank",
         "\u{1f150}bank",
     ] {
