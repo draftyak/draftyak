@@ -525,6 +525,7 @@ describe("redaction", () => {
 			const hex = bytes.toString("hex").slice(0, 16);
 			const refusals = [await refusal(canary.open({ masterKey: new MasterKey(bytes) }))];
 			writeFileSync(canary.database, "");
+			writeFileSync(`${canary.database}-wal`, "");
 			refusals.push(await refusal(canary.open()));
 			rmSync(canary.database);
 			writeFileSync(path.join(canary.folder, "mk.recovery"), "");

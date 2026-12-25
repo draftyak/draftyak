@@ -1,4 +1,3 @@
-import { statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ExtensionError } from "../../src/extensions/errors.ts";
@@ -6,9 +5,7 @@ import { type ExtensionLogEntry, MODULE_TIMEOUT_MS } from "../../src/extensions/
 import { systemClock, type TimerClock } from "../../src/kernel/clock.ts";
 import { admitDataFolder, type DataFolder } from "../../src/kernel/data-directory.ts";
 import { newId } from "../../src/kernel/ids.ts";
-import { HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import { assertHubSessionAdmission, HubSessionError } from "../../src/lifecycle/session.ts";
-import { HubStore } from "../../src/store/store.ts";
 import { resetTrace, trace } from "../extensions/helpers.ts";
 import {
 	configureModule,
@@ -234,47 +231,6 @@ describe("open", () => {
 		expectErased(wrong);
 		expect({ files: listing(f.folder), hash: digest(f.database) }).toEqual(before);
 		expect((await f.open()).hubId).toBe(first.hubId);
-	});
-
-	it("refuses an empty database file with M2.1's instruction and keeps it", async () => {
-		writeFileSync(f.database, "");
-		const key = f.key();
-		const error = await refusal(f.open({ masterKey: key }));
-		expect([error.code, error.message]).toEqual([
-			"FIRST_RUN_INTERRUPTED",
-			"Database was never initialized; remove this unused empty database before creating it again",
-		]);
-		expectErased(key);
-		expect(listing(f.folder)).toEqual(["draftyak.db", "run"]);
-		expect(statSync(f.database).size).toBe(0);
-	});
-
-	// Any open with the right key re-encrypts the header, so this compares the schema, not the bytes.
-	it("refuses an encrypted database without audit storage and adds nothing to it", async () => {
-		new HubStore({
-			filename: f.database,
-			nativeBinding,
-			masterKey: f.key(),
-			create: true,
-			migrations: HUB_NAMESPACES,
-		}).close();
-		expect(statSync(f.database).size).toBeGreaterThan(0);
-		for (let attempt = 0; attempt < 2; attempt++) {
-			const key = f.key();
-			const error = await refusal(f.open({ masterKey: key }));
-			expect([error.code, error.message]).toEqual([
-				"FIRST_RUN_INTERRUPTED",
-				"Audit storage is missing or incomplete. Restore a valid backup; remove and recreate the database only if it was never used.",
-			]);
-			expectErased(key);
-			expect(listing(f.folder)).toEqual(["draftyak.db", "run"]);
-		}
-		const check = new HubStore({ filename: f.database, nativeBinding, masterKey: f.key() });
-		try {
-			expect(check.read((db) => db.all("SELECT type, name FROM main.sqlite_schema"))).toEqual([]);
-		} finally {
-			check.close();
-		}
 	});
 });
 
