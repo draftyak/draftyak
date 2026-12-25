@@ -10,6 +10,8 @@ pub mod extensions;
 #[cfg(any(feature = "desktop", test))]
 pub mod panel;
 #[cfg(any(feature = "desktop", test))]
+mod secrets;
+#[cfg(any(feature = "desktop", test))]
 pub mod slack_tokens;
 #[cfg(any(feature = "desktop", test))]
 pub mod wanted;

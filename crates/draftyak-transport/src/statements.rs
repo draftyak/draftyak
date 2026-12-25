@@ -22,12 +22,13 @@ use crate::{codec, key_store::StoredIdentity};
 /// for the pilot; every type outside this list is refused as unavailable.
 pub const RETAINED_TYPES: [&str; 3] = ["admin.v1", "approval.send.v1", "pair-confirm.v1"];
 /// Native review integration is explicit even when the public contract later gains kinds.
-pub const RETAINED_ADMIN_KINDS: [&str; 10] = [
+pub const RETAINED_ADMIN_KINDS: [&str; 11] = [
     "account.connect",
     "account.disconnect",
     "account.mode-full",
     "policy.routing-loosen",
     "policy.auto-draft-enable",
+    "tool.secret-set",
     "access.bind-address-add",
     "access.advertised-addresses-set",
     "security.device-capabilities",

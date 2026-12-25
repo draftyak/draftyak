@@ -18,7 +18,7 @@ use zeroize::Zeroizing;
 
 use super::{
     operation::{Asked, Kind, Operation, Refusal},
-    secret,
+    secret::{self, Secret},
 };
 use crate::{
     transport_adapter::{HubClient, HubError},
@@ -180,6 +180,39 @@ async fn review(hub: &dyn Approver, asked: &Asked, id: &str) -> Result<Operation
     Ok(Operation::read(asked, id, &received)?)
 }
 
+/// Gives the hub the secret that `shown` takes, once and before the confirmation. Without an answer
+/// nobody can know whether the hub holds it, so only a new operation takes another.
+pub async fn hand_over(
+    hub: &dyn Approver,
+    asked: &Asked,
+    shown: &Operation,
+    secret: &Secret,
+) -> Result<(), Halt> {
+    const UNKNOWN: Halt = Halt::Over("SECRET_UNANSWERED");
+    if !shown.kind().takes_secret() {
+        return Err(Halt::Over(Refusal::Kind.code()));
+    }
+    let current = review(hub, asked, shown.id()).await.map_err(halt)?;
+    if !shown.is(&current) {
+        return Err(Halt::Over("OPERATION_CHANGED"));
+    }
+    let body = secret::object(&[("secret", secret.reveal())]);
+    match hub
+        .ask("operation-secret", Some(shown.id()), Some(&body))
+        .await
+    {
+        Ok(answer) => match jcs::parse_strict(&answer) {
+            Ok(held) if held["id"] == shown.id() => Ok(()),
+            _ => Err(UNKNOWN),
+        },
+        Err(failure) if failure.may_have_applied => Err(UNKNOWN),
+        Err(failure) if ["INVALID_REQUEST", "TOO_LARGE"].contains(&failure.code) => {
+            Err(Halt::Standing("SECRET_REFUSED"))
+        }
+        Err(failure) => Err(halt(failure)),
+    }
+}
+
 /// Confirms `shown`, which the owner has read, with the PIN.
 pub async fn confirm(
     hub: &dyn Approver,
@@ -304,6 +337,11 @@ pub fn explain(code: &'static str) -> String {
         "POLICY_DENIED" => "A rule of the hub doesn't allow this.",
         "SIGNATURE_INVALID" => "The hub didn't accept this device's signature.",
         "INVALID_REQUEST" => "This hub can't do this yet.",
+        "SECRET_REFUSED" => "The hub didn't take what was entered, and nothing was changed.",
+        "SECRET_UNANSWERED" => {
+            "It isn't known whether the hub got what was entered, and it isn't sent again. Nothing \
+             was confirmed or changed. Start again to enter it for a new request."
+        }
         "WINDOW_UNAVAILABLE" => "None of the hub's addresses can be reached by another device.",
         "PAIR_CODE_OTHER_HUB" => {
             "The hub answered with a code for another hub, so it isn't shown here. Try again."

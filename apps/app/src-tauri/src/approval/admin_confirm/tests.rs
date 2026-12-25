@@ -20,6 +20,7 @@ use draftyak_transport::{
     statements::{PreparedStatement, SignedStatement},
 };
 use serde_json::{Value, json};
+use tokio::sync::oneshot;
 use zeroize::Zeroizing;
 
 use super::{Answer, Approver, Failure, Halt, Names, confirm, explain, propose};
@@ -48,10 +49,14 @@ const TRIES: u32 = 5;
 
 type Edit = Box<dyn FnMut(&'static str, &mut Value) + Send>;
 
+/// The kinds that take a secret before their challenge.
+const SECRET_KINDS: [&str; 1] = ["tool.secret-set"];
+
 struct Stored {
     device: String,
     review: Value,
     used: bool,
+    secret: Option<String>,
 }
 
 pub(crate) struct State {
@@ -68,10 +73,14 @@ pub(crate) struct State {
     pub(crate) edit: Option<Edit>,
     /// Loses the answer of a route, after the hub acted or before.
     pub(crate) lost: Option<(&'static str, bool)>,
+    /// Holds the answer of a route back until the test lets it go.
+    pub(crate) late: Option<(&'static str, oneshot::Receiver<()>)>,
     /// Refuses a route with a code.
     pub(crate) refused: Option<(&'static str, &'static str)>,
     /// The routes that were asked, in order.
     pub(crate) routes: Vec<&'static str>,
+    /// The secrets that arrived, whatever the hub did with them.
+    pub(crate) secrets: Vec<String>,
     /// The statements that the hub acted on.
     pub(crate) effects: Vec<Value>,
     pub(crate) made: u32,
@@ -105,8 +114,10 @@ impl FakeHub {
                 waiting: None,
                 edit: None,
                 lost: None,
+                late: None,
                 refused: None,
                 routes: Vec::new(),
+                secrets: Vec::new(),
                 effects: Vec::new(),
                 made: 0,
                 wrong: 0,
@@ -214,6 +225,7 @@ impl FakeHub {
                         device,
                         review,
                         used: false,
+                        secret: None,
                     },
                 );
                 Ok(json!({ "id": id }))
@@ -223,10 +235,30 @@ impl FakeHub {
                 self.may(needed(review["kind"].as_str().unwrap()))?;
                 Ok(review)
             }
+            "operation-secret" => {
+                let (id, secret) = (id.unwrap(), body["secret"].as_str().unwrap());
+                self.state().secrets.push(secret.to_owned());
+                let review = self.standing(id)?;
+                self.may("admin")?;
+                let mut state = self.state();
+                let stored = state.operations.get_mut(id).unwrap();
+                if !SECRET_KINDS.contains(&review["kind"].as_str().unwrap()) {
+                    return Err("NOT_FOUND");
+                }
+                if stored.secret.is_some() {
+                    return Err("STALE");
+                }
+                stored.secret = Some(secret.to_owned());
+                Ok(json!({ "id": id }))
+            }
             "challenge" => {
                 let id = body["id"].as_str().unwrap();
                 let review = self.standing(id)?;
                 self.may(needed(review["kind"].as_str().unwrap()))?;
+                let empty = self.state().operations[id].secret.is_none();
+                if empty && SECRET_KINDS.contains(&review["kind"].as_str().unwrap()) {
+                    return Err("STALE");
+                }
                 let statement = self.statement(&review);
                 let nonce = statement["nonce"].as_str().unwrap().to_owned();
                 self.state().challenges.insert(nonce, id.to_owned());
@@ -363,6 +395,10 @@ impl Approver for FakeHub {
             assert!(check_route_request_bytes(route, body), "{route}");
             self.state().routes.push(route);
             tokio::task::yield_now().await;
+            let late = self.state().late.take_if(|(at, _)| *at == route);
+            if let Some((_, go)) = late {
+                let _ = go.await;
+            }
             let lost = Failure {
                 code: "HUB_UNANSWERED",
                 may_have_applied: true,
@@ -406,7 +442,9 @@ impl Approver for FakeHub {
 }
 
 fn confirmable() -> impl Iterator<Item = Kind> {
-    Kind::ALL.into_iter().filter(|kind| kind.confirmable())
+    Kind::ALL
+        .into_iter()
+        .filter(|kind| kind.confirmable() && !kind.takes_secret())
 }
 
 fn count(hub: &FakeHub, route: &str) -> usize {

@@ -16,8 +16,7 @@ const OPERATION: &str = "01JAZ3W3B6Q8M2V0G5T9K4X7RJ";
 const SIGNING_KEY: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q";
 const EVERY_RIGHT: [&str; 5] = ["read", "draft", "organize", "approve", "admin"];
 /// Kinds that have a record in the contract and no layout here.
-const WITHOUT_LAYOUT: [&str; 5] = [
-    "tool.secret-set",
+const WITHOUT_LAYOUT: [&str; 4] = [
     "security.pin-change",
     "security.key-rotate",
     "ai.credential-connect",
@@ -75,6 +74,11 @@ pub(crate) fn subject(kind: Kind) -> Value {
             "address": "owner@example.test", "recipient": format!("age1{}", "q".repeat(58)),
         }),
         Kind::DataBackup => json!({"scope": "backup"}),
+        Kind::ToolSecretSet => json!({
+            "v": 1, "intent": "set", "instanceId": CANDIDATE, "configurationRevision": 4,
+            "pluginId": "ai-messages", "providerName": "My provider",
+            "endpoint": "https://api.example.test/v1/messages", "profile": "messages-api-v1",
+        }),
         Kind::PluginInstall | Kind::PluginUpgrade => {
             let upgrade = kind == Kind::PluginUpgrade;
             json!({
@@ -130,6 +134,7 @@ pub(crate) fn named(kind: Kind) -> Asked {
         Kind::PluginInstall | Kind::PluginUpgrade => {
             vec![id(&subject["registryId"]), id(&subject["to"]["versionId"])]
         }
+        Kind::ToolSecretSet => vec![id(&subject["instanceId"])],
         _ => vec![id(&subject["account"])],
     };
     let preset = (kind == Kind::PairConfirm).then_some("desktop");
@@ -875,7 +880,7 @@ fn every_member_of_a_record_is_on_the_screen() {
                 "provider-named" => "maygotothisprovider".to_owned(),
                 "read_only" => "Readonly".to_owned(),
                 "004917" => r#"["004","917"]"#.to_owned(),
-                "device" | "desktop" | "export" | "backup" | "install" | "upgrade"
+                "device" | "desktop" | "export" | "backup" | "set" | "install" | "upgrade"
                 | "1792342800000" | SIGNING_KEY => continue,
                 right if EVERY_RIGHT.contains(&right) => continue,
                 other => other.replace(' ', ""),
@@ -892,8 +897,8 @@ fn a_record_with_more_than_its_layout_knows_is_refused() {
         (Kind::PluginUpgrade, "from"),
         (Kind::PluginUpgrade, "to"),
     ];
-    let whole = Kind::ALL.map(|kind| (kind, ""));
-    for (kind, inside) in whole.into_iter().chain(nested) {
+    let kinds = Kind::ALL.into_iter().filter(|kind| !kind.takes_secret());
+    for (kind, inside) in kinds.map(|kind| (kind, "")).chain(nested) {
         let mut record = subject(kind);
         assert!(laid_out(kind, &record).is_some(), "{kind:?}");
         let members = match inside {
@@ -960,6 +965,7 @@ fn every_record_of_the_shared_vectors_has_a_full_layout() {
             Kind::DeviceCapabilities => "AdminDeviceCapabilitiesSubject",
             Kind::DataExport => "AdminDataExportSubject",
             Kind::DataBackup => "AdminDataBackupSubject",
+            Kind::ToolSecretSet => "AdminSecretSetSubject",
             Kind::PluginInstall => "AdminPluginInstallSubject",
             Kind::PluginUpgrade => "AdminPluginUpgradeSubject",
         };

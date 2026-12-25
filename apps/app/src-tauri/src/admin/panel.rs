@@ -7,11 +7,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{differing::Differing, wanted::trouble};
+use super::{differing::Differing, secrets, wanted::trouble};
 use crate::approval::{
     admin_confirm::{self, Approver, Failure, Halt, explain},
     operation::{Asked, Kind, Operation},
     panel::{Block, Button, Form, Next, Panel, Press, Style, Tone, Work},
+    secret::Secret,
     time::Clock,
 };
 
@@ -97,6 +98,8 @@ struct Shown {
     ends: Duration,
     /// It took the place of another one that said something else.
     changed: bool,
+    /// The hub has the secret of this operation. It takes no other for it.
+    held: bool,
 }
 
 impl Shown {
@@ -119,6 +122,7 @@ impl Shown {
             ends: asked_at + operation.remaining(),
             operation,
             changed: false,
+            held: false,
         })
     }
 }
@@ -219,16 +223,39 @@ impl AdminPanel {
     }
 
     async fn confirm(&mut self, mut press: Press) {
-        let Stage::Decide(shown) = &self.stage else {
+        let Stage::Decide(shown) = &mut self.stage else {
             return;
         };
-        let pin = press.typed.remove(PIN).unwrap_or_default();
-        let result = admin_confirm::confirm(&*self.hub, &self.asked, &shown.operation, &pin).await;
-        match result {
+        let (hub, asked, operation) = (&*self.hub, &self.asked, &shown.operation);
+        let pin = Secret::take(&mut press, PIN);
+        if operation.kind().takes_secret() && !shown.held {
+            let secret = match secrets::entered(&mut press, &pin) {
+                Ok(secret) => secret,
+                Err(problem) => {
+                    self.problem = Some(problem);
+                    return;
+                }
+            };
+            match admin_confirm::hand_over(hub, asked, operation, &secret).await {
+                Ok(()) => shown.held = true,
+                Err(Halt::Standing(code)) => {
+                    self.problem = Some(secrets::not_held(code));
+                    return;
+                }
+                Err(halt) => return self.halted(halt),
+            }
+        }
+        match admin_confirm::confirm(hub, asked, operation, pin.reveal()).await {
             Ok(()) => self.stage = Stage::Accepted,
-            Err(Halt::Standing(code)) => self.problem = Some(explain(code)),
-            Err(Halt::Over(code)) => self.over(code),
-            Err(Halt::Unknown(code)) => self.stage = Stage::Unknown(code),
+            Err(halt) => self.halted(halt),
+        }
+    }
+
+    fn halted(&mut self, halt: Halt) {
+        match halt {
+            Halt::Standing(code) => self.problem = Some(explain(code)),
+            Halt::Over(code) => self.over(code),
+            Halt::Unknown(code) => self.stage = Stage::Unknown(code),
         }
     }
 
@@ -271,7 +298,7 @@ impl AdminPanel {
                 cancel,
             ]
         } else {
-            blocks.push(pin_field());
+            blocks.extend(secrets::fields(kind, shown.held));
             vec![button(CONFIRM, kind.action(), Style::Main), cancel]
         };
         blocks.push(notice(
@@ -320,9 +347,7 @@ impl Panel for AdminPanel {
                 vec![
                     notice(Tone::Warning, explain(code)),
                     Block::Text {
-                        text: "It isn't certain whether the hub did this. Look in DraftYak \
-                               before you ask for it again."
-                            .into(),
+                        text: secrets::unsure(self.asked.kind()).into(),
                     },
                 ],
                 close(),
