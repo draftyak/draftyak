@@ -127,7 +127,7 @@ function contents() {
 }
 
 const NO_ROOM =
-	"Not enough disk space to create or upgrade the database. Free some, then start the hub again; an upgrade needs about as much as the database takes.";
+	"Not enough disk space to create, open or upgrade the database. Free some, then start the hub again; an upgrade needs about as much as the database takes.";
 /** The upgrade stops before any migration, says nothing else and gives the key and folder back. */
 async function refusedUpgrade(message = "STORE_UNAVAILABLE"): Promise<void> {
 	const before = contents();
@@ -194,24 +194,36 @@ async function killedStart(arm: (kill: () => never) => void): Promise<void> {
 	copyAll(saved, f.folder);
 }
 
-/** Stops every upgrade at the first file of this namespace until it is restored. */
-function failingAt(
+/** Runs `step` in place of the first file of this namespace until it is restored. */
+function insteadOf(
 	namespace: Namespace,
-	stop = (): never => {
-		throw new Error("DYTEST-PRIVATE migration fault");
-	},
+	step: (run: (sql?: string) => void, db: Database.Database) => void,
 ) {
 	const [file] = readdirSync(FOLDERS[namespace]).toSorted();
-	const faulty = readFileSync(path.join(FOLDERS[namespace], file as string), "utf8");
+	const first = readFileSync(path.join(FOLDERS[namespace], file as string), "utf8");
 	const exec = Database.prototype.exec;
 	return vi.spyOn(Database.prototype, "exec").mockImplementation(function (
 		this: Database.Database,
 		sql: string,
 	) {
-		if (this.name === f.database && sql === faulty) stop();
-		return exec.call(this, sql);
+		if (this.name !== f.database || sql !== first) return exec.call(this, sql);
+		step((statement = first) => exec.call(this, statement), this);
+		return this;
 	});
 }
+
+/** Stops every upgrade at the first file of this namespace until it is restored. */
+const failingAt = (
+	namespace: Namespace,
+	stop = (): never => {
+		throw new Error("DYTEST-PRIVATE migration fault");
+	},
+) => insteadOf(namespace, stop);
+
+/** SQLite's own refusal from here on: the file may not grow beyond the size that it has. */
+const full = (db: Database.Database): void => {
+	db.pragma("max_page_count = 1");
+};
 
 /** Opens a session whose last schema is still pending, as if a later version had brought it. */
 async function openWithoutLast(options: Parameters<SessionFixture["open"]>[0] = {}) {
@@ -320,30 +332,51 @@ describe("an upgrade", () => {
 		},
 	);
 
-	it("that runs out of disk space says so, and goes on once there is some", async () => {
-		await earlierHub();
-		const [file] = readdirSync(FOLDERS.chatcontent).toSorted();
-		const sql = readFileSync(path.join(FOLDERS.chatcontent, file as string), "utf8");
-		const exec = Database.prototype.exec;
-		const full = vi.spyOn(Database.prototype, "exec").mockImplementation(function (
-			this: Database.Database,
-			source: string,
-		) {
-			// SQLite's own refusal: the file may not grow beyond the size it has.
-			if (this.name === f.database && source === sql) this.pragma("max_page_count = 1");
-			return exec.call(this, source);
-		});
-		const error = await refusal(f.open({ clock }));
-		expect([error.code, error.message, error.cause]).toEqual([
-			"STORE_UNAVAILABLE",
-			NO_ROOM,
-			undefined,
-		]);
-		expect(states()).toEqual(["unfinished"]);
-		full.mockRestore();
-		await openAndClose();
-		expect(states()).toEqual([String(T0)]);
-	});
+	const shortages: [string, Parameters<typeof insteadOf>[1]][] = [
+		[
+			"in a statement that is undone alone",
+			(run, db) => {
+				full(db);
+				run();
+			},
+		],
+		[
+			"in a statement that undoes the whole transaction",
+			(run, db) => {
+				run("CREATE TABLE full_rows(b BLOB);");
+				full(db);
+				run("INSERT INTO full_rows VALUES (zeroblob(100000));");
+			},
+		],
+		[
+			"at the commit",
+			(run, db) => {
+				run();
+				// FTS5 writes the words of a transaction only when it commits.
+				run(
+					"INSERT INTO content_parsed_fts(rowid,scope_token,cleaned_body) WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<4000) SELECT i,'scope','word' || i FROM n;",
+				);
+				full(db);
+			},
+		],
+	];
+	it.each(shortages)(
+		"that runs out of disk space %s says so, and goes on once there is some",
+		async (_when, shortage) => {
+			await earlierHub();
+			const short = insteadOf("chatcontent", shortage);
+			const error = await refusal(f.open({ clock }));
+			expect([error.code, error.message, error.cause]).toEqual([
+				"STORE_UNAVAILABLE",
+				NO_ROOM,
+				undefined,
+			]);
+			expect(states()).toEqual(["unfinished"]);
+			short.mockRestore();
+			await openAndClose();
+			expect(states()).toEqual([String(T0)]);
+		},
+	);
 
 	const kills: [string, string[], (kill: () => never) => void][] = [
 		[
@@ -417,6 +450,33 @@ describe("without an upgrade", () => {
 		expect(session.store.removeSnapshots()).toBe(1);
 		expect(copies()).toEqual([]);
 	});
+
+	it.each(["SQLITE_FULL", "SQLITE_IOERR_SHMSIZE"])(
+		"says that the disk is full when SQLite can't open the database for it (%s)",
+		async (code) => {
+			await earlierHub();
+			const pragma = Database.prototype.pragma;
+			vi.spyOn(Database.prototype, "pragma").mockImplementation(function (
+				this: Database.Database,
+				source,
+				options,
+			) {
+				if (this.name === f.database && source === "auto_vacuum = INCREMENTAL")
+					throw Object.assign(new Error(`DYTEST-PRIVATE ${f.folder}`), { code });
+				return pragma.call(this, source, options);
+			});
+			const key = f.key();
+			const error = await refusal(f.open({ clock, masterKey: key }));
+			expect([error.code, error.message, error.cause]).toEqual([
+				"STORE_UNAVAILABLE",
+				NO_ROOM,
+				undefined,
+			]);
+			expectErased(key);
+			vi.restoreAllMocks();
+			await openAndClose();
+		},
+	);
 
 	it("writes nothing for a wrong key", async () => {
 		await earlierHub();

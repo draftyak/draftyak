@@ -1,6 +1,14 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { type DialectAdapter, Kysely, SqliteAdapter, SqliteDialect } from "kysely";
+import {
+	type DatabaseConnection,
+	type DialectAdapter,
+	type Driver,
+	Kysely,
+	SqliteAdapter,
+	SqliteDialect,
+	SqliteDriver,
+} from "kysely";
 import {
 	type Migration,
 	type MigrationProvider,
@@ -22,9 +30,35 @@ class TransactionalSqliteAdapter extends SqliteAdapter {
 	}
 }
 
+// SQLite itself rolls back on errors such as SQLITE_FULL or SQLITE_IOERR, most often at the COMMIT.
+// Another rollback would fail, and Kysely would report that failure instead of the error behind it.
+class TransactionalSqliteDriver extends SqliteDriver {
+	readonly #db: SqliteDatabase;
+
+	constructor(db: SqliteDatabase) {
+		super({ database: db });
+		this.#db = db;
+	}
+
+	override async rollbackTransaction(connection: DatabaseConnection): Promise<void> {
+		if (this.#db.inTransaction) await super.rollbackTransaction(connection);
+	}
+}
+
 export class TransactionalSqliteDialect extends SqliteDialect {
+	readonly #db: SqliteDatabase;
+
+	constructor({ database }: { readonly database: SqliteDatabase }) {
+		super({ database });
+		this.#db = database;
+	}
+
 	override createAdapter(): DialectAdapter {
 		return new TransactionalSqliteAdapter();
+	}
+
+	override createDriver(): Driver {
+		return new TransactionalSqliteDriver(this.#db);
 	}
 }
 
@@ -153,7 +187,7 @@ class PlanMigrationProvider implements MigrationProvider {
 			this.#db.exec(sql);
 			this.#afterFile?.(name);
 		} catch (error) {
-			this.#assertStillInTransaction(name);
+			this.#assertStillInTransaction(name, { cause: error });
 			throw error;
 		}
 		this.#assertStillInTransaction(name);
@@ -167,14 +201,12 @@ class PlanMigrationProvider implements MigrationProvider {
 		}
 	}
 
-	// With transaction control refused, only SQLite itself ends the transaction early: it rolls back
-	// on errors such as SQLITE_FULL or SQLITE_IOERR. A fresh transaction lets the migrator's own
-	// rollback succeed, so the error names this file.
-	#assertStillInTransaction(name: string): void {
+	// With transaction control refused, only SQLite itself ends the transaction early.
+	#assertStillInTransaction(name: string, options?: ErrorOptions): void {
 		if (this.#db.inTransaction) return;
-		this.#db.exec("BEGIN");
 		throw new MigrationFileError(
 			`SQLite rolled back the migrator's transaction in ${name}: nothing from this run is applied`,
+			options,
 		);
 	}
 }

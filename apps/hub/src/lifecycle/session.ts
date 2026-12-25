@@ -66,8 +66,7 @@ import {
 	type NativeBackupRecovery,
 	type NativeBackupRecoveryHandle,
 } from "../recovery/backup-recovery.ts";
-import { MigrationError } from "../store/migrator.ts";
-import { SnapshotError } from "../store/snapshots.ts";
+import { isDiskFull } from "../store/snapshots.ts";
 import { HubStore } from "../store/store.ts";
 import {
 	createNativeMailServicesHandle,
@@ -177,7 +176,7 @@ const NEVER_INITIALIZED =
 const AUDIT_INCOMPLETE =
 	"Audit storage is missing or incomplete. Restore a valid backup; remove and recreate the database only if it was never used.";
 const DISK_FULL =
-	"Not enough disk space to create or upgrade the database. Free some, then start the hub again; an upgrade needs about as much as the database takes.";
+	"Not enough disk space to create, open or upgrade the database. Free some, then start the hub again; an upgrade needs about as much as the database takes.";
 // Without the database, any of these means a lost database rather than a first run.
 const HUB_STATE =
 	/^(?:draftyak\.db-(?:wal|shm|journal)|snapshots|mk\.recovery|plugins|plugin-data|\.backup-image-.+|ext-.+\.db(?:-wal|-shm|-journal)?)$/;
@@ -565,12 +564,6 @@ function existingDatabase(folder: string, filename: string): "missing" | "empty"
 
 const notADatabase = (error: unknown): boolean =>
 	error instanceof Error && (error as NodeJS.ErrnoException).code === "SQLITE_NOTADB";
-
-/** Whether migrating only lacked disk space, for the copy of the database or for its own changes. */
-const isDiskFull = (error: unknown): boolean =>
-	error instanceof MigrationError
-		? (error.cause as NodeJS.ErrnoException | undefined)?.code === "SQLITE_FULL"
-		: error instanceof SnapshotError && error.code === "space";
 
 /** A first run stores its identity right after its last migration, before anything else. */
 const hasIdentity = (store: HubStore): boolean =>
@@ -1023,6 +1016,7 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		try {
 			if (found === "present") store = open(filename);
 		} catch (error) {
+			if (isDiskFull(error)) throw error;
 			throw new HubSessionError(notADatabase(error) ? "UNLOCK_REFUSED" : "STORE_UNAVAILABLE");
 		}
 		// Checked before migrating: the refused migration would still write its bookkeeping tables.

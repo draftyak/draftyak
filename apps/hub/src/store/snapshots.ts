@@ -41,11 +41,23 @@ export class SnapshotError extends Error {
 	}
 }
 
-/** Room is all that a full disk lacks, so it never looks like a damaged store. */
-function failure(error: unknown, code: SnapshotErrorCode): SnapshotError {
-	const { code: reason = "" } = error as NodeJS.ErrnoException;
-	return new SnapshotError(["ENOSPC", "EDQUOT", "SQLITE_FULL"].includes(reason) ? "space" : code);
+// SQLite's documentation names a full disk for SQLITE_IOERR_SHMSIZE too: its -shm file can't grow.
+const DISK_FULL = new Set(["ENOSPC", "EDQUOT", "SQLITE_FULL", "SQLITE_IOERR_SHMSIZE"]);
+
+/**
+ * Whether an error, or one that it was made from, says that the disk is full. Room is all that is
+ * missing then, so it must never look like a damaged store.
+ */
+export function isDiskFull(error: unknown): boolean {
+	for (let cause = error; cause instanceof Error; cause = cause.cause) {
+		if (cause instanceof SnapshotError && cause.code === "space") return true;
+		if (DISK_FULL.has((cause as NodeJS.ErrnoException).code ?? "")) return true;
+	}
+	return false;
 }
+
+const failure = (error: unknown, code: SnapshotErrorCode): SnapshotError =>
+	new SnapshotError(isDiskFull(error) ? "space" : code);
 
 interface Identity {
 	readonly dev: bigint;
