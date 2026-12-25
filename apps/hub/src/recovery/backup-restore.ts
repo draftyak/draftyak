@@ -1147,6 +1147,7 @@ async function prepareCaptured(input: CapturedPreparation): Promise<NativeBackup
 		owner.stageUncertain = true;
 		await fs.mkdir(owner.stagePath, { mode: 0o700 });
 		owner.stage = await directoryIdentity(owner.stagePath);
+		owner.stageUncertain = false;
 		await assertStage(owner);
 		const imagePath = path.join(owner.stagePath, STAGED_IMAGE);
 		const imageHandle = await fs.open(imagePath, "wx+", 0o600);
@@ -1161,7 +1162,6 @@ async function prepareCaptured(input: CapturedPreparation): Promise<NativeBackup
 		};
 		owner.image.identity = await imageHandle.stat({ bigint: true });
 		if (!regular(owner.image.identity) || owner.image.identity.size !== 0n) refuse();
-		owner.stageUncertain = false;
 		await assertImage(owner);
 		await body(owner.source, header, input.stopping, owner);
 		await assertImage(owner);

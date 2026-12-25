@@ -245,15 +245,20 @@ describe("the reason of a refused folder", () => {
 	});
 });
 
-/** While `work` runs, writing any file of this name ends as on a full disk. */
-async function withoutSpace(name: string, code: string, work: () => Promise<void>): Promise<void> {
+/** While `work` runs, creating or writing any file of this name ends as on a full disk. */
+async function withoutSpace(
+	name: string,
+	code: string,
+	work: () => Promise<void>,
+	syscall: "open" | "write" = "write",
+): Promise<void> {
 	const { open } = fs;
+	const full = Object.assign(new Error("DYTEST full"), { code, syscall });
 	const spy = vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+		const named = path.basename(String(args[0])) === name;
+		if (named && syscall === "open") throw full;
 		const handle = await open(...args);
-		if (path.basename(String(args[0])) === name)
-			vi.spyOn(handle, "write").mockRejectedValue(
-				Object.assign(new Error("DYTEST full"), { code, syscall: "write" }),
-			);
+		if (named) vi.spyOn(handle, "write").mockRejectedValue(full);
 		return handle;
 	});
 	syncBuiltinESMExports();
@@ -285,10 +290,15 @@ async function withFailing(pragma: string, code: string, work: () => Promise<voi
 }
 
 describe("the reason of a full disk", () => {
-	it.each(["ENOSPC", "EDQUOT"])("is space when the copy ends with %s", async (code) => {
+	it.each([
+		["open", "ENOSPC"],
+		["write", "ENOSPC"],
+		["write", "EDQUOT"],
+	] as const)("is space when the copy's %s ends with %s", async (call, code) => {
 		const folder = emptyFolder();
-		await withoutSpace("image.db", code, () => refused(prepare(folder), "space"));
+		await withoutSpace("image.db", code, () => refused(prepare(folder), "space"), call);
 		expect(listing(folder)).toEqual(["run"]);
+		admitDataFolder(folder, { nativeBinding }).release();
 	});
 
 	it.each<[string, string, NativeBackupRefusal]>([
