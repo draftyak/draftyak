@@ -35,11 +35,11 @@ export async function closeRunning(): Promise<void> {
  * footer policy the hub refuses every request to send.
  */
 export async function runHub(
-	fixture: SessionFixture,
+	fixture: Pick<SessionFixture, "folder" | "key">,
 	{
 		footerPolicy,
 		...parts
-	}: Pick<HubSessionOptions, "bundles"> & {
+	}: Pick<HubSessionOptions, "bundles" | "clock" | "log"> & {
 		readonly footerPolicy?: NativeOutboxFooterPolicy;
 	} = {},
 ): Promise<{ readonly port: number; readonly session: HubSession }> {

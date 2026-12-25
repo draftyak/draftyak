@@ -27,6 +27,24 @@ vi.mock("../../src/plugins/activation/release.ts", async (original) => {
 			(release.signed ?? actual.openNativePluginRelease)(session),
 	};
 });
+const folders = vi.hoisted(() => ({
+	/** How many more of the plugins' folders are opened until one can't be. */
+	failAt: 0,
+	failed: 0,
+}));
+vi.mock("../../src/artifacts/index.ts", async (original) => {
+	const actual = await original<typeof import("../../src/artifacts/index.ts")>();
+	return {
+		...actual,
+		async canonicalDirectory(folder: unknown) {
+			if (/[\\/]plugin(?:s|-data)$/.test(String(folder)) && --folders.failAt === 0) {
+				folders.failed++;
+				throw new Error("DYTEST folder in use");
+			}
+			return actual.canonicalDirectory(folder);
+		},
+	};
+});
 const { closeSessionTransport, sessionTransport } = await import("../lifecycle/session-helpers.ts");
 const { envelope } = await import("../m4-pending-admin/fixture.ts");
 const { native, openMailbox, serviceFixture } = await import(
@@ -41,7 +59,9 @@ const Sessions = await import("../../src/lifecycle/session.ts");
 const { nativeChannelHost, nativePluginActivations } = Sessions;
 const { createHubLifecycle } = await import("../../src/lifecycle/state.ts");
 const { activePluginInstance } = await import("../../src/plugins/activation/index.ts");
+const { RETRY_PAUSE_MS } = await import("../../src/plugins/activation/runtime.ts");
 const { PluginHostRefusal } = await import("../../src/plugins/supervisor/index.ts");
+const { HubStore } = await import("../../src/store/store.ts");
 
 const gmail = plugin();
 const bundles = [{ id: gmail.id, package: { ...gmail.bundle.lock } }];
@@ -285,24 +305,62 @@ it("starts and answers without a signed release, and refuses to switch plugins o
 });
 
 it("opens the plugins at a later request when that failed, and closes them with the hub", async () => {
-	let tries = 0;
-	release.signed = async () => {
-		tries++;
-		throw new Error("DYTEST not signed");
+	release.signed = (session) => signedRelease(session, gmail);
+	let passed = 0;
+	const clock = { ...systemClock, monotonicMs: () => systemClock.monotonicMs() + passed };
+	const lines: string[] = [];
+	const log = ({ action }: { readonly action: string }) => {
+		if (action.startsWith("plugins.")) lines.push(action);
 	};
-	const { f, hub } = await start({ bundles });
+	Object.assign(folders, { failAt: 1, failed: 0 });
+	const { f, hub } = await start({ bundles, clock, log });
 	const asked = installing([newId(), newId()]);
-	await until(() => tries === 1);
-	for (const expected of [2, 3]) {
+	await until(() => folders.failed === 1);
+	// First the installer failed, then the plugin list does and the supervisor.
+	for (const failed of [1, 2]) {
+		folders.failAt = failed + 1;
 		expect(await statusOf(hub, f.device, "new-operation", asked)).toBe("503 UNAVAILABLE");
-		expect(tries).toBe(expected);
+		expect(folders).toEqual({ failAt: failed + 1, failed });
+		passed += RETRY_PAUSE_MS;
+		expect(await statusOf(hub, f.device, "new-operation", asked)).toBe("503 UNAVAILABLE");
+		expect(folders.failed).toBe(failed + 1);
 	}
 	expect((await reply(hub.port, f.device, bytesFor(hub, "status"))).status).toBe("200");
-	release.signed = (session) => signedRelease(session, gmail);
+	passed += RETRY_PAUSE_MS;
 	expect(await statusOf(hub, f.device, "new-operation", asked)).toBe("404 NOT_FOUND");
+	expect(lines.splice(0)).toEqual(["plugins.open_failed"]);
 
-	const { activation, pid } = await switchOn(hub, f.device);
+	// What answers the plugins is built for the first request, and tried again in the same way.
+	hub.session.store.write((tx) =>
+		tx.run(
+			"INSERT INTO main.native_send_attempts(id,outbox_id,ticket_id,payload,body,state,updated_at,audit_seq,mac) VALUES(?,?,?,'{}',x'00','SENDING',1,1,?)",
+			[newId(), newId(), newId(), "0".repeat(64)],
+		),
+	);
+	const { activation, pid, run } = await switchOn(hub, f.device);
+	const denied = { answer: { error: "DENIED" } };
+	const get = { do: "host", method: "host/kv.get", params: { key: "cursor" } };
+	const unlock = vi.spyOn(HubStore.prototype, "assertMasterKey").mockImplementation(() => {
+		throw new Error("DYTEST locked");
+	});
+	// A plugin hears the same of every fault as of a missing right.
+	expect(await run(get)).toEqual(denied);
+	const tried = unlock.mock.calls.length;
+	expect(tried).toBeGreaterThan(0);
+	expect(await run(get)).toEqual(denied);
+	expect(unlock).toHaveBeenCalledTimes(tried);
+	unlock.mockRestore();
+	expect(lines.splice(0)).toEqual(["plugins.host_failed"]);
+	passed += RETRY_PAUSE_MS;
+	expect(await run(get)).toEqual(denied);
+	expect(lines).toEqual(["plugins.attempt_damaged"]);
+
+	const { vault, tickets } = nativeChannelHost(hub.session);
+	const drain = vi.spyOn(vault, "drain");
+	const destroy = vi.spyOn(tickets, "destroy");
 	await closeRunning();
 	expect(activation.revoked).toBe(true);
+	expect(drain).toHaveBeenCalledBefore(destroy);
+	expect(destroy).toHaveBeenCalledOnce();
 	await until(() => !isAlive(pid));
 });

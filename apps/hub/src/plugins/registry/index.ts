@@ -190,6 +190,7 @@ export function openNativePluginRegistry(session: unknown): Promise<PluginRegist
 						// The canonical native installer retains failed resources for its close retry.
 					}
 				}
+				if (!owner.value) nativeRegistries.delete(key);
 				throw new PluginRegistryError("unavailable");
 			});
 		owner = { parts, opening, closing: false };

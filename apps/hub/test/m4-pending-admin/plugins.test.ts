@@ -70,7 +70,10 @@ function pluginSwitch(f: ServiceFixture) {
 		if (found.review.expiresAt <= f.time.wall) return refuse("stale");
 		return found.review;
 	};
-	const activations: Omit<PluginActivations, "stage" | "disable" | "quarantine" | "start"> = {
+	const activations: Omit<
+		PluginActivations,
+		"stage" | "disable" | "quarantine" | "start" | "misused" | "save"
+	> = {
 		async open(peer, raw) {
 			const { kind, ids } = raw as PluginOperationRequest;
 			const [registryId = "", versionId = ""] = ids;

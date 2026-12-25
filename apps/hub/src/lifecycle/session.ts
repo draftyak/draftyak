@@ -435,6 +435,7 @@ function pluginRuntime(session: unknown): NativePluginRuntime {
 		session,
 		owner.config.masterKey,
 		() => nativeApprovals(session).get().proposals,
+		owner.config.log,
 	);
 	return owner.pluginRuntime;
 }
