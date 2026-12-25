@@ -68,21 +68,25 @@ export interface GmailSyncServicesOptions {
 	readonly metadata: NativeMetadataStore;
 	readonly clock: TimerClock;
 	readonly channel: GmailChannelPort;
+	/** The hub's own journal of scans, when others use it too; a new one is made when left out. */
+	readonly scans?: Pick<GmailSyncServices, "cursors" | "engine" | "pages">;
 	/** Shared with every other reader of these accounts; a new one is made when it is left out. */
 	readonly budget?: GmailReadBudget;
 }
 
 export function gmailSyncServices(options: GmailSyncServicesOptions): GmailSyncServices {
-	const { database, accounts, devices, jobs, metadata, clock, channel } = options;
-	const cursors = new NativeSyncCursors(database, metadata, devices, jobs, accounts, clock);
+	const { database, accounts, devices, jobs, metadata, clock, channel, scans } = options;
+	const cursors =
+		scans?.cursors ?? new NativeSyncCursors(database, metadata, devices, jobs, accounts, clock);
 	return Object.freeze({
 		database,
 		accounts,
 		jobs,
 		metadata,
 		cursors,
-		engine: new NativeSyncEngine(database, accounts, jobs, cursors, clock, metadata),
-		pages: new NativeSyncPages(database, metadata, cursors, jobs),
+		engine:
+			scans?.engine ?? new NativeSyncEngine(database, accounts, jobs, cursors, clock, metadata),
+		pages: scans?.pages ?? new NativeSyncPages(database, metadata, cursors, jobs),
 		clock,
 		budget: options.budget ?? new GmailReadBudget(clock),
 		channel,

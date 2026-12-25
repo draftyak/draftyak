@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
 	type GmailCallOutcome,
 	type GmailChannelReply,
+	type GmailSyncServicesOptions,
+	gmailSyncServices,
 	runGmailCall,
 } from "../../src/channels/gmail/sync-binding.ts";
 import { FakeClock, settle } from "../kernel/fake-clock.ts";
@@ -182,4 +184,15 @@ describe("one plugin call", () => {
 		});
 		expect(never).toEqual({ kind: "cancelled" });
 	});
+});
+
+it("works on the hub's own journal of scans when it is given one", () => {
+	const other = Object.freeze({ jobs: {}, clock: new FakeClock() });
+	const options = other as unknown as GmailSyncServicesOptions;
+	const { cursors, engine, pages } = gmailSyncServices(options);
+	const services = gmailSyncServices({ ...options, scans: { cursors, engine, pages } });
+	expect(services.cursors).toBe(cursors);
+	expect(services.engine).toBe(engine);
+	expect(services.pages).toBe(pages);
+	expect(gmailSyncServices(options).cursors).not.toBe(cursors);
 });
