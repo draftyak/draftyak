@@ -1,4 +1,5 @@
 import { createHash, X509Certificate } from "node:crypto";
+import type { Socket } from "node:net";
 import { createServer, type Server, TLSSocket } from "node:tls";
 import { types } from "node:util";
 import { exportSpki } from "@draftyak/protocol/sign";
@@ -136,6 +137,8 @@ export class NativeDeviceTls {
 	readonly #server!: Server;
 	readonly #registry: DeviceRegistry;
 	readonly #connections = new Set<Connection>();
+	/** Every socket the server took, also before its handshake is over. */
+	readonly #sockets = new Set<Socket>();
 	#listener: NativeListenerAddress | undefined;
 	#closed = false;
 	#started: Promise<void> | undefined;
@@ -209,6 +212,10 @@ export class NativeDeviceTls {
 			);
 			refuseSessionTickets(this.#server);
 			this.#server.maxConnections = 128;
+			this.#server.on("connection", (socket: Socket) => {
+				this.#sockets.add(socket);
+				socket.once("close", () => this.#sockets.delete(socket));
+			});
 			this.#server.on("tlsClientError", (_error, socket) => socket.destroy());
 			this.#server.on("error", () => {});
 		} catch {
@@ -255,6 +262,8 @@ export class NativeDeviceTls {
 			bound.active = false;
 			bound.socket.destroy();
 		}
+		// The server's close would wait for one that never finishes its handshake.
+		for (const socket of this.#sockets) socket.destroy();
 		await this.#started?.catch(() => {});
 		if (this.#server.listening)
 			await new Promise<void>((resolve) => this.#server.close(() => resolve()));
