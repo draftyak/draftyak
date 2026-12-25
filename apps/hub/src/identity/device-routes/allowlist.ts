@@ -6,7 +6,7 @@ import { NATIVE_API_ROUTE_DESCRIPTORS } from "../../api/router.ts";
 import { decideCapability, decideRoute, type PeerFacts } from "../../authz/decide.ts";
 import { AuthzError, type AuthzErrorCode, deviceApiError } from "../../authz/errors.ts";
 
-/** Reserved routes have a contract but no handler yet; postponed ones are outside the pilot. */
+/** Reserved routes have a contract but aren't open to devices; postponed ones are outside the pilot. */
 export type DeviceRouteState = "served" | "reserved" | "postponed";
 export interface DeviceRouteRow {
 	readonly contract: "device-api" | "hub-runtime" | "oauth-relay" | "pairing" | "product-api";
@@ -64,15 +64,15 @@ const PRODUCT_API_STATES: States = {
 	acknowledgeSchedulingNotice: "served",
 	pageScheduledSends: "served",
 	cancelOutboxItem: "served",
-	listConversationDrafts: "reserved",
-	getCurrentDraft: "reserved",
-	pageDraftRevisions: "reserved",
-	saveDraftRevision: "reserved",
-	startReplyDraft: "reserved",
-	discardDraft: "reserved",
-	requestDraftSend: "reserved",
-	pageOutboxItems: "reserved",
-	getOutboxItem: "reserved",
+	listConversationDrafts: "served",
+	getCurrentDraft: "served",
+	pageDraftRevisions: "served",
+	saveDraftRevision: "served",
+	startReplyDraft: "served",
+	discardDraft: "served",
+	requestDraftSend: "served",
+	pageOutboxItems: "served",
+	getOutboxItem: "served",
 };
 // A contract row without a state here stays closed.
 const stateOf = (states: States, id: string): DeviceRouteState =>
@@ -147,6 +147,9 @@ const QUERY_ROUTES: ReadonlySet<string> = new Set([
 	"pageMessages",
 	"pageAccounts",
 	"pageScheduledSends",
+	"listConversationDrafts",
+	"pageDraftRevisions",
+	"pageOutboxItems",
 ]);
 const PARAMETER = /^(?:<[a-z]+>|\{[A-Za-z]+\})$/;
 interface Matcher {

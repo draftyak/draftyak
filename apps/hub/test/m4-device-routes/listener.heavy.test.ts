@@ -51,6 +51,19 @@ async function start(): Promise<PreparedStandings & { readonly port: number }> {
 const ID = "01JAZ3W3B6Q8M2V0G5T9K4X7RH";
 const SETTINGS =
 	'{"workingHours":{"days":["mon","wed","fri"],"end":"17:00","start":"09:00"},"zone":"America/Chicago"}';
+const REVISION = JSON.stringify({
+	expectedRev: 1,
+	content: {
+		channel: "email",
+		to: ["dytest-recipient@example.invalid"],
+		cc: [],
+		bcc: [],
+		subject: "DYTEST subject",
+		body: "DYTEST body",
+		attachments: [],
+	},
+});
+const SEND_NOW = '{"expectedRev":1,"schedule":{"kind":"now"}}';
 // A well-formed request where one answers, and a body only its handler can refuse elsewhere.
 const REQUESTS: Readonly<Record<string, (port: number) => string>> = {
 	bootstrap: (port) => http(port, "POST", "/device/v1/bootstrap", [], '{"pin":"000000"}'),
@@ -64,6 +77,15 @@ const REQUESTS: Readonly<Record<string, (port: number) => string>> = {
 	putOwnerSettings: (port) => http(port, "PUT", "/api/v1/settings", [], SETTINGS),
 	pageConversations: (port) => http(port, "GET", `/api/v1/conversations?accountId=${ID}`),
 	getAccount: (port) => http(port, "GET", "/api/v1/accounts/not-an-id"),
+	listConversationDrafts: (port) => http(port, "GET", `/api/v1/drafts?conversationId=${ID}`),
+	saveDraftRevision: (port) => http(port, "POST", `/api/v1/drafts/${ID}/revisions`, [], REVISION),
+	startReplyDraft: (port) =>
+		http(port, "POST", `/api/v1/messages/${ID}/drafts`, [], '{"mode":"reply"}'),
+	discardDraft: (port) =>
+		http(port, "POST", `/api/v1/drafts/${ID}/discard`, [], '{"expectedRev":1}'),
+	requestDraftSend: (port) =>
+		http(port, "POST", `/api/v1/drafts/${ID}/send-requests`, [], SEND_NOW),
+	pageOutboxItems: (port) => http(port, "GET", `/api/v1/outbox?accountId=${ID}`),
 };
 const absent = ["403 FORBIDDEN", "403 FORBIDDEN", ...Array(5).fill("404 NOT_FOUND")];
 const forRead = (served: string): string[] => [
@@ -72,6 +94,8 @@ const forRead = (served: string): string[] => [
 	served,
 	served,
 ];
+// Every preset that may read may also write drafts.
+const forDraft = forRead;
 const forDesktop = (served: string): string[] => [...Array(6).fill("403 FORBIDDEN"), served];
 // One answer per standing: unknown, revoked, pending, stale, cli, mobile, desktop.
 const EXPECTED: Readonly<Record<string, readonly string[]>> = {
@@ -127,15 +151,15 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 		"403 FORBIDDEN",
 		"404 NOT_FOUND",
 	],
-	listConversationDrafts: absent,
-	getCurrentDraft: absent,
-	pageDraftRevisions: absent,
-	saveDraftRevision: absent,
-	startReplyDraft: absent,
-	discardDraft: absent,
-	requestDraftSend: absent,
-	pageOutboxItems: absent,
-	getOutboxItem: absent,
+	listConversationDrafts: forRead("200"),
+	getCurrentDraft: forRead("404 NOT_FOUND"),
+	pageDraftRevisions: forRead("404 NOT_FOUND"),
+	saveDraftRevision: forDraft("404 NOT_FOUND"),
+	startReplyDraft: forDraft("404 NOT_FOUND"),
+	discardDraft: forDraft("404 NOT_FOUND"),
+	requestDraftSend: forDraft("404 NOT_FOUND"),
+	pageOutboxItems: forRead("404 NOT_FOUND"),
+	getOutboxItem: forRead("404 NOT_FOUND"),
 };
 
 it("answers every route by the caller's role, capability, confirmation and epoch over mTLS", async () => {
@@ -305,6 +329,8 @@ it("refuses a request before any of its body arrives", async () => {
 		["mobile", "/device/v1/admin", "403 FORBIDDEN"],
 		["desktop", "/device/v1/login", "404 NOT_FOUND"],
 		["pending", `/api/v1/scheduling/outbox/${ID}/cancel`, "403 FORBIDDEN"],
+		["pending", `/api/v1/drafts/${ID}/revisions`, "403 FORBIDDEN"],
+		["revoked", `/api/v1/drafts/${ID}/send-requests`, "403 FORBIDDEN"],
 		["desktop", `/api/v1/scheduling/outbox/${ID}/cancel`, "400 INVALID_REQUEST"],
 	] as const)
 		expect(await answer(port, identities[standing], announced(target)), target).toBe(expected);
