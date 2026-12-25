@@ -100,6 +100,8 @@ export const cells: readonly Cell[] = Object.freeze([
 	unit("guard-pilot-surfaces", "M10.8", "tools/release-guard", "test/pilot-surfaces.test.ts"),
 	unit("guard-desktop-scope", "M10.8", "tools/release-guard", "test/desktop-scope.test.ts"),
 	heavy("guard-node-signature", "M10.8", "tools/release-guard", "node-signature"),
+	unit("guard-notices", "M10.8", "tools/release-guard", "test/sbom.test.ts"),
+	heavy("guard-notices-real", "M10.8", "tools/release-guard", "sbom"),
 	heavy("guard-schedule", "M10.8", "tools/release-guard", "schedule"),
 	heavy("guard-trusted-node", "M10.8", "tools/release-guard", "trusted-node"),
 	heavy("release-dry-run", "M10.8", "tools/release-guard", "release-dry-run", pending("M10.8")),
