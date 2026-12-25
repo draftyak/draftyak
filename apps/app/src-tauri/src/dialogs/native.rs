@@ -1,6 +1,12 @@
 //! The dialog itself, which needs a window and the system's main thread.
 
-use draftyak_sidecar_platform::files::{self, Question};
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
+
+use draftyak_sidecar_platform::{
+    PlatformError,
+    files::{self, Choice, Dialog, Question},
+};
 use tauri::{Runtime, WebviewWindow, async_runtime};
 use tokio::sync::oneshot;
 use zeroize::Zeroizing;
@@ -17,24 +23,8 @@ pub async fn read_chosen<R: Runtime>(
     question: Question,
     limit: usize,
 ) -> Result<Option<Zeroizing<Vec<u8>>>, &'static str> {
-    let owner = owner(window)?;
-    let (answers, answer) = oneshot::channel();
-    let open = move || {
-        // Without a dialog nobody answers, and the other end sees that.
-        let _ = files::choose(owner, question, move |choice| {
-            let _ = answers.send(choice);
-        });
-    };
-    window
-        .run_on_main_thread(open)
-        .map_err(|_| DIALOG_UNAVAILABLE)?;
-    let waiting = Waiting(window);
-    let choice = answer.await;
-    drop(waiting);
-    let Ok(Ok(chosen)) = choice else {
-        return Err(DIALOG_UNAVAILABLE);
-    };
-    let Some(path) = chosen else {
+    let show = move |owner, answer: Answer| files::choose(owner, question, answer);
+    let Some(path) = chosen(window, show).await? else {
         return Ok(None);
     };
     async_runtime::spawn_blocking(move || read(&path, limit))
@@ -43,11 +33,54 @@ pub async fn read_chosen<R: Runtime>(
         .map(Some)
 }
 
-struct Waiting<'a, R: Runtime>(&'a WebviewWindow<R>);
+type Answer = Box<dyn FnOnce(Choice) + Send>;
+
+/// The answer of the dialog that `show` opens.
+async fn chosen<R: Runtime>(
+    window: &WebviewWindow<R>,
+    show: impl FnOnce(isize, Answer) -> Result<Dialog, PlatformError> + Send + 'static,
+) -> Result<Option<PathBuf>, &'static str> {
+    let owner = owner(window)?;
+    let (answers, answer) = oneshot::channel();
+    let waiting = Waiting {
+        window,
+        dialog: Arc::default(),
+    };
+    let dialog = waiting.dialog.clone();
+    let open = move || {
+        let answer = move |choice| {
+            let _ = answers.send(choice);
+        };
+        // Without a dialog nobody answers, and the other end sees that.
+        if let Ok(opened) = show(owner, Box::new(answer)) {
+            let _ = dialog.set(opened);
+        }
+    };
+    window
+        .run_on_main_thread(open)
+        .map_err(|_| DIALOG_UNAVAILABLE)?;
+    match answer.await {
+        Ok(Ok(chosen)) => Ok(chosen),
+        _ => Err(DIALOG_UNAVAILABLE),
+    }
+}
+
+/// Closes the caller's own dialog, if it got one, once nobody waits for the answer.
+struct Waiting<'a, R: Runtime> {
+    window: &'a WebviewWindow<R>,
+    dialog: Arc<OnceLock<Dialog>>,
+}
 
 impl<R: Runtime> Drop for Waiting<'_, R> {
     fn drop(&mut self) {
-        let _ = self.0.run_on_main_thread(files::close);
+        let dialog = self.dialog.clone();
+        // The main thread opens the dialog before it gets to this.
+        let close = move || {
+            if let Some(dialog) = dialog.get() {
+                files::close(*dialog);
+            }
+        };
+        let _ = self.window.run_on_main_thread(close);
     }
 }
 
