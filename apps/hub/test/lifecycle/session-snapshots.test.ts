@@ -159,9 +159,9 @@ const diskFull = (): never => {
 };
 
 /** Leaves room for one copy of the database beside it. */
-function roomForOneCopy(): void {
+function roomForOneCopy() {
 	const copy = fs.copyFileSync;
-	vi.spyOn(fs, "copyFileSync").mockImplementation((source, target, mode) => {
+	return vi.spyOn(fs, "copyFileSync").mockImplementation((source, target, mode) => {
 		if (copies().length > 0) diskFull();
 		copy(source, target, mode);
 	});
@@ -292,6 +292,31 @@ describe("an upgrade", () => {
 		roomForOneCopy();
 		await openAndClose();
 		expect(namespaces(copies())).toEqual([FIRST]);
+	});
+
+	it.each<[string, () => unknown]>([
+		["copy", () => roomForOneCopy()],
+		[
+			"changes",
+			() =>
+				insteadOf(LAST, (run, db) => {
+					db.pragma(`max_page_count = ${copies().length > 1 ? 1 : 1_000_000}`);
+					run();
+				}),
+		],
+	])("that lacks room for its %s gives up the copy of the one before", async (_what, limit) => {
+		await earlierHub();
+		await (await openWithoutLast()).close();
+		expect(namespaces(copies())).toEqual([FIRST]);
+		now += DAY;
+		limit();
+		await openAndClose();
+		const [kept, ...more] = copies() as [string];
+		expect(more).toEqual([]);
+		expect(states()).toEqual([String(T0 + DAY)]);
+		expect((await inCopy(kept)).namespaces).toEqual(
+			NAMESPACES.filter((name) => name !== LAST).toSorted(),
+		);
 	});
 
 	it("keeps its copies to the owner, even of a database others can read", {
@@ -644,7 +669,7 @@ describe("expiry", () => {
 		expect(copies()).toEqual([]);
 	});
 
-	it("removes an expired copy before an upgrade that needs its room", async () => {
+	it("removes an expired copy before an upgrade needs its room", async () => {
 		await earlierHub();
 		await (await openWithoutLast()).close();
 		expect(namespaces(copies())).toEqual([FIRST]);
@@ -652,10 +677,10 @@ describe("expiry", () => {
 			now += DAY;
 			await (await openWithoutLast()).close();
 		}
-		roomForOneCopy();
-		expect(await failedStart()).toEqual([FIRST]);
 		now += 1;
+		const attempts = roomForOneCopy();
 		await openAndClose();
+		expect(attempts).toHaveBeenCalledTimes(1);
 		expect(namespaces(copies())).toEqual([LAST]);
 	});
 

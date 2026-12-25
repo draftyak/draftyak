@@ -828,6 +828,44 @@ describe("upgrade()", () => {
 		onlySnapshot(f);
 	});
 
+	it("gives up the snapshots of earlier upgrades once, and only when the disk is full", async () => {
+		const f = await prepared();
+		const store = f.open(f.settings, f.filename, false, addedNamespaces(f, { later: FAULT }));
+		addPending(f);
+		await store.migrate("fixture");
+		const earlier = path.basename(onlySnapshot(f));
+		const other = snapshotName("audit", T0);
+		writeFileSync(path.join(f.snapshots, other), "other");
+		let runs = 0;
+		const upgrade = (): Promise<void> =>
+			store.upgrade(async (upgraded) => {
+				runs++;
+				await upgraded.migrate("later");
+			});
+		const copy = vi.spyOn(fs, "copyFileSync").mockImplementation((_source, target) => {
+			writeFileSync(target, "not a copy");
+		});
+		refused(await upgrade().catch((error: unknown) => error), "verify");
+		expect([runs, listDir(f.snapshots)]).toEqual([1, [other, earlier]]);
+		copy.mockImplementation(() => {
+			throw Object.assign(new Error("no space"), { code: "ENOSPC" });
+		});
+		// One that can't be removed doesn't stop the second run: the other made room.
+		vi.spyOn(fs, "unlinkSync").mockImplementationOnce(() => {
+			throw new Error("unlink failed");
+		});
+		refused(await upgrade().catch((error: unknown) => error), "space");
+		expect([runs, listDir(f.snapshots)]).toEqual([3, [other]]);
+		refused(await upgrade().catch((error: unknown) => error), "space");
+		expect([runs, listDir(f.snapshots)]).toEqual([5, []]);
+		refused(await upgrade().catch((error: unknown) => error), "space");
+		expect(runs).toBe(6);
+		copy.mockRestore();
+		await expect(upgrade()).rejects.toThrow(MigrationError);
+		expect(runs).toBe(7);
+		expect(applied(formerVersion(f))).toEqual(["0001_rows", "0002_more"]);
+	});
+
 	it.each(["ENOSPC", "EDQUOT", "SQLITE_FULL"])(
 		"tells a full disk (%s) apart in each step before the copy is whole",
 		async (code) => {
