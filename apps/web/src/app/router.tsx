@@ -9,7 +9,9 @@ import {
 } from "@tanstack/react-router";
 import type { ReactElement } from "react";
 
-export type AppView = "inbox" | "review" | "settings";
+/** The last two are the desktop app's own. A browser never offers or accepts them. */
+export type AppView = "inbox" | "review" | "settings" | "scheduled" | "hub";
+export const BROWSER_VIEWS = ["inbox", "review", "settings"] as const;
 
 export interface AppNavigationPort {
 	getSnapshot(): { readonly view: AppView };
@@ -33,19 +35,17 @@ export interface AppRouter {
 	close(): void;
 }
 
-const paths: Readonly<Record<AppView, "/inbox" | "/review" | "/settings">> = {
+const paths = {
 	inbox: "/inbox",
 	review: "/review",
 	settings: "/settings",
-};
-
-function validView(value: unknown): value is AppView {
-	return value === "inbox" || value === "review" || value === "settings";
-}
+	scheduled: "/scheduled",
+	hub: "/hub",
+} as const satisfies Readonly<Record<AppView, `/${string}`>>;
 
 /** The view that an address names, if it names exactly one and nothing else. */
 export function addressedView(href: string): AppView | undefined {
-	return (["inbox", "review", "settings"] as const).find((view) => paths[view] === href);
+	return BROWSER_VIEWS.find((view) => paths[view] === href);
 }
 
 function UnavailableView(): ReactElement {
@@ -58,13 +58,15 @@ function PendingView(): ReactElement {
 
 /**
  * Local desktop view navigation; no URL supplies a client, scope or authority. The router owns the
- * history it is given; without one the views stay in memory.
+ * history it is given; without one the views stay in memory. It knows only the views it is given.
  */
 export function createAppRouter(
 	controller: AppNavigationPort,
 	renderView: (view: AppView) => ReactElement,
 	history: RouterHistory = createMemoryHistory(),
+	views: readonly AppView[] = BROWSER_VIEWS,
 ): AppRouter {
+	const validView = (value: unknown): value is AppView => views.some((view) => view === value);
 	type NavigationIntent = { readonly view: AppView; readonly readOnly?: boolean };
 	let closed = false;
 	let intent: NavigationIntent | undefined;
@@ -97,7 +99,7 @@ export function createAppRouter(
 			if (
 				closed ||
 				location.hash !== "" ||
-				!Object.values(paths).some((path) => path === location.pathname)
+				!views.some((view) => paths[view] === location.pathname)
 			)
 				throw new AppNavigationError();
 		},
@@ -177,7 +179,7 @@ export function createAppRouter(
 	let router: AnyRouter;
 	try {
 		router = createRouter({
-			routeTree: root.addChildren([route("inbox"), route("review"), route("settings")]),
+			routeTree: root.addChildren(views.map(route)),
 			history,
 			defaultPreload: false,
 			defaultPendingMs: 0,

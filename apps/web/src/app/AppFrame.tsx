@@ -7,12 +7,20 @@ import {
 	useRef,
 	useState,
 } from "react";
+import type { AppView } from "./router.tsx";
 import "./app-frame.css";
 
-export type AppView = "inbox" | "review" | "settings";
+export type { AppView };
+
+export interface LabelledView {
+	readonly view: AppView;
+	readonly label: string;
+}
 
 export interface AppFrameProps {
 	readonly activeView: AppView;
+	/** Offered after the three that every application has. */
+	readonly extraViews?: readonly LabelledView[];
 	readonly onNavigate: (view: AppView) => void | Promise<void>;
 	readonly children: ReactNode;
 }
@@ -22,19 +30,26 @@ interface NavigationBinding {
 	readonly onNavigate: AppFrameProps["onNavigate"];
 }
 
-const VIEWS = [
+const VIEWS: readonly LabelledView[] = [
 	{ view: "inbox", label: "Inbox" },
 	{ view: "review", label: "Review" },
 	{ view: "settings", label: "Settings" },
-] as const;
+];
+const NO_VIEWS: readonly LabelledView[] = [];
 
-export function AppFrame({ activeView, onNavigate, children }: AppFrameProps): ReactElement {
+export function AppFrame({
+	activeView,
+	extraViews = NO_VIEWS,
+	onNavigate,
+	children,
+}: AppFrameProps): ReactElement {
+	const views = [...VIEWS, ...extraViews];
 	const mainId = useId();
 	const mainRef = useRef<HTMLElement>(null);
 	const generation = useRef(0);
 	const currentBinding = useRef<NavigationBinding | null>(null);
 	const [navigationError, setNavigationError] = useState(false);
-	const validView = activeView === "inbox" || activeView === "review" || activeView === "settings";
+	const validView = views.some(({ view }) => view === activeView);
 
 	useLayoutEffect(() => {
 		const binding: NavigationBinding = { activeView, onNavigate };
@@ -81,7 +96,7 @@ export function AppFrame({ activeView, onNavigate, children }: AppFrameProps): R
 				<h1 className="app-frame__title">DraftYak</h1>
 				<nav className="app-frame__nav" aria-label="Primary views">
 					<ul className="app-frame__nav-list">
-						{VIEWS.map(({ view, label }) => (
+						{views.map(({ view, label }) => (
 							<li key={view}>
 								<button
 									type="button"

@@ -23,6 +23,11 @@ export interface DesktopScheduledViewProps {
 	readonly settings: OwnerSettingsEdit;
 	/** Limits what is shown to one account. */
 	readonly accountId?: string;
+	/**
+	 * False while the host can't open the approval of a send. A new time and sending now would first
+	 * give up the schedule that counts, so only cancelling is offered then.
+	 */
+	readonly canRequestApproval?: boolean;
 	readonly onOpenDraft?: (draftId: string) => void;
 }
 
@@ -149,6 +154,7 @@ function SendRow({
 	controller,
 	notice,
 	settings,
+	canRequestApproval,
 	onOpenDraft,
 }: Omit<DesktopScheduledViewProps, "accountId"> & {
 	readonly send: ApiScheduledSend;
@@ -163,7 +169,7 @@ function SendRow({
 	const { schedule } = summary;
 	const waiting = item.state === "SCHEDULED";
 	const voided = item.state === "NEEDS_REAPPROVAL";
-	const changeable = (waiting || voided) && accountMode === "full";
+	const changeable = (waiting || voided) && accountMode === "full" && canRequestApproval !== false;
 	const open = changeable ? panel : null;
 	const consequence = waiting
 		? "Continuing cancels the current schedule first. Without a new approval the message stays in your drafts."
@@ -288,6 +294,7 @@ export function DesktopScheduledView({
 	notice,
 	settings,
 	accountId,
+	canRequestApproval = true,
 	onOpenDraft,
 }: DesktopScheduledViewProps): ReactElement {
 	const id = useId();
@@ -346,6 +353,12 @@ export function DesktopScheduledView({
 				<p>The hub can't tell at the moment whether any of these messages is on hold.</p>
 			)}
 			{list?.complete === false && <p>There are more scheduled messages than this list shows.</p>}
+			{!canRequestApproval && model !== null && model.groups.length > 0 && (
+				<p>
+					This app can't open the approval of a scheduled message yet, so you can only cancel one
+					here. The message then goes back to your drafts.
+				</p>
+			)}
 			{list !== null && model?.groups.length === 0 && <p>No scheduled messages.</p>}
 			{list !== null &&
 				model?.groups.map((group, index) => (
@@ -367,6 +380,7 @@ export function DesktopScheduledView({
 										controller={controller}
 										notice={notice}
 										settings={settings}
+										canRequestApproval={canRequestApproval}
 										{...(onOpenDraft === undefined ? {} : { onOpenDraft })}
 									/>
 								);

@@ -3,16 +3,17 @@ import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement, StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { DesktopShell, ShellMode, ShellState } from "../../src/desktop/desktop-bridge.ts";
-import { SetupScreen } from "../../src/setup/SetupScreen.tsx";
+import type { ShellMode, ShellState } from "../../src/desktop/desktop-bridge.ts";
+import { SetupScreen, type SetupShell } from "../../src/setup/SetupScreen.tsx";
 
+type Held = Pick<ShellState, "mode">;
 interface Choice {
 	readonly mode: ShellMode;
-	readonly answer: PromiseWithResolvers<ShellState>;
+	readonly answer: PromiseWithResolvers<Held>;
 }
-interface FakeShell extends DesktopShell {
+interface FakeShell extends SetupShell {
 	readonly choices: readonly Choice[];
-	readonly state: ReturnType<typeof vi.fn<DesktopShell["state"]>>;
+	readonly state: ReturnType<typeof vi.fn<SetupShell["state"]>>;
 }
 
 function fakeShell(mode: ShellMode | null = null): FakeShell {
@@ -21,14 +22,14 @@ function fakeShell(mode: ShellMode | null = null): FakeShell {
 		choices,
 		state: vi.fn(async () => ({ mode })),
 		selectMode(chosen) {
-			const answer = Promise.withResolvers<ShellState>();
+			const answer = Promise.withResolvers<Held>();
 			choices.push({ mode: chosen, answer });
 			return answer.promise;
 		},
 	};
 }
 
-function open(shell: DesktopShell | null): void {
+function open(shell: SetupShell | null): void {
 	render(
 		createElement(
 			StrictMode,

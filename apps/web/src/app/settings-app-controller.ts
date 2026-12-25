@@ -6,7 +6,7 @@ import {
 } from "../settings/settings-controller.ts";
 import type { OwnerSettingsState } from "../settings/settings-state.ts";
 
-export type SettingsAppView = "inbox" | "review" | "settings";
+export type SettingsAppView = "inbox" | "review" | "settings" | "scheduled" | "hub";
 export type SettingsAppSnapshot =
 	| { readonly status: "connecting"; readonly view: SettingsAppView }
 	| { readonly status: "unavailable"; readonly view: SettingsAppView }
@@ -30,8 +30,16 @@ interface Subscription {
 	readonly notify: () => void;
 }
 
+const VIEWS: readonly unknown[] = [
+	"inbox",
+	"review",
+	"settings",
+	"scheduled",
+	"hub",
+] satisfies readonly View[];
+
 function validView(value: unknown): value is View {
-	return value === "inbox" || value === "review" || value === "settings";
+	return VIEWS.includes(value);
 }
 
 /** Presentation for the actual settings producer; other views have no data producer yet. */

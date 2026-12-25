@@ -4,12 +4,19 @@ import { fixtureTest, openPage } from "./fixture-page.ts";
 
 interface NativeCall {
 	readonly command: string;
-	readonly args: { readonly mode?: string };
+	readonly args: { readonly mode?: string; readonly channel?: { readonly id: number } };
+}
+interface NativeState {
+	mode: string | null;
+	hub: string;
+	code: string | null;
+	device: string;
 }
 interface NativeFixture {
 	readonly calls: NativeCall[];
-	mode: string | null;
+	readonly state: NativeState;
 	settle?: (outcome: "accept" | "refuse") => void;
+	announce?: () => void;
 }
 declare global {
 	interface Window {
@@ -40,23 +47,38 @@ const test = guarded.extend<{ native: boolean; view: Page }>({
 	view: async ({ page, native }, use) => {
 		await page.addInitScript((present) => {
 			if (!present) return;
-			// Only the commands that this page calls.
-			const fixture: NativeFixture = { calls: [], mode: null };
-			const answer = () => ({ mode: fixture.mode, hub: "off", code: null, device: "none" });
+			// Only the commands that the native app allows this page to call.
+			const state: NativeState = { mode: null, hub: "off", code: null, device: "none" };
+			const fixture: NativeFixture = { calls: [], state };
+			const channels = new Map<number, (message: unknown) => void>();
 			window.firstScreenNativeForTest = fixture;
 			Object.assign(window, {
 				isTauri: true,
 				__TAURI_INTERNALS__: {
+					transformCallback(receive: (message: unknown) => void): number {
+						channels.set(channels.size + 1, receive);
+						return channels.size;
+					},
 					invoke(command: string, args: NativeCall["args"]): Promise<unknown> {
 						fixture.calls.push({ command, args });
-						if (command === "shell_state") return Promise.resolve(answer());
-						if (command !== "shell_select_mode") return Promise.reject(new Error("DYTEST"));
+						if (command === "shell_state") return Promise.resolve({ ...state });
+						if (command === "shell_watch") {
+							const receive = channels.get(args.channel?.id ?? 0);
+							let index = 0;
+							fixture.announce = () => receive?.({ index: index++, message: null });
+							return Promise.resolve(null);
+						}
+						if (!command.startsWith("shell_")) return Promise.reject("SHELL_IPC_FORBIDDEN");
 						return new Promise((resolve, reject) => {
 							fixture.settle = (outcome) => {
 								delete fixture.settle;
-								if (outcome === "refuse") return reject(new Error("DYTEST"));
-								fixture.mode = args.mode ?? null;
-								resolve(answer());
+								if (outcome === "refuse") return reject("SHELL_UNAVAILABLE");
+								if (command === "shell_select_mode")
+									Object.assign(state, {
+										mode: args.mode ?? null,
+										hub: args.mode === "hub" ? "starting" : "off",
+									});
+								resolve({ ...state });
 							};
 						});
 					},
@@ -75,8 +97,15 @@ async function answer(page: Page, outcome: "accept" | "refuse"): Promise<void> {
 	await page.waitForFunction(() => window.firstScreenNativeForTest?.settle !== undefined);
 	await page.evaluate((value) => window.firstScreenNativeForTest?.settle?.(value), outcome);
 }
-const calls = (page: Page): Promise<readonly NativeCall[] | undefined> =>
-	page.evaluate(() => window.firstScreenNativeForTest?.calls);
+const commands = (page: Page): Promise<readonly string[] | undefined> =>
+	page.evaluate(() => window.firstScreenNativeForTest?.calls.map(({ command }) => command));
+/** The native app changes its state and announces that, without saying what changed. */
+const change = (page: Page, changes: Partial<NativeState>): Promise<void> =>
+	page.evaluate((next) => {
+		const native = window.firstScreenNativeForTest;
+		Object.assign(native?.state ?? {}, next);
+		native?.announce?.();
+	}, changes);
 const fitsWidth = (page: Page): Promise<boolean> =>
 	page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 // An option that works has the same background as the panel around it.
@@ -106,40 +135,69 @@ test.describe("in a browser", () => {
 	});
 });
 
-test("saves a choice only after the native app confirmed it", async ({ view }) => {
+test("goes on from a choice only after the native app confirmed it", async ({ view }) => {
 	await expect(hub(view)).toBeEnabled();
 	await looksSwitchedOff(view).toBe(false);
 	await view.getByText("On this computer", { exact: true }).click();
 	await save(view).click();
 	await expect(view.getByRole("button", { name: "Saving…" })).toBeDisabled();
 	await expect(hub(view)).toBeDisabled();
-	await expect(view.getByText("Saved for this session")).toHaveCount(0);
 	await answer(view, "accept");
-	await expect(view.getByText("Saved for this session")).toBeVisible();
-	await expect(save(view)).toBeDisabled();
-	await view.getByText("Connect to my hub", { exact: true }).click();
-	await save(view).click();
-	await answer(view, "accept");
-	await expect(view.getByText("Connect to a hub")).toBeVisible();
-	await expect(connect(view)).toBeChecked();
-	expect(await calls(view)).toEqual([
-		{ command: "shell_state", args: {} },
-		{ command: "shell_select_mode", args: { mode: "hub" } },
-		{ command: "shell_select_mode", args: { mode: "connect" } },
-	]);
+	const title = view.getByRole("heading", { level: 1 });
+	await expect(title).toHaveText("Starting your hub");
+	await expect(title).toBeFocused();
+	expect(
+		await view.evaluate(() =>
+			window.firstScreenNativeForTest?.calls
+				.filter(({ command }) => command === "shell_select_mode")
+				.map(({ args }) => args),
+		),
+	).toEqual([{ mode: "hub" }]);
 });
 
 test("keeps a refused choice unsaved and saves it on the next try", async ({ view }) => {
 	await expect(hub(view)).toBeEnabled();
-	await view.getByText("On this computer", { exact: true }).click();
+	await view.getByText("Connect to my hub", { exact: true }).click();
 	await save(view).click();
 	await answer(view, "refuse");
 	await expect(view.getByRole("alert")).toHaveText("Your choice wasn’t saved. Try again.");
-	await expect(view.getByText("Saved for this session")).toHaveCount(0);
 	await view.getByRole("button", { name: "Try again" }).click();
 	await answer(view, "accept");
-	await expect(view.getByText("Saved for this session")).toBeVisible();
+	await expect(view.getByRole("heading", { level: 1 })).toHaveText("Connect to your hub");
 	await expect(view.getByRole("alert")).toHaveCount(0);
+});
+
+test("asks the native app again for every announced change", async ({ view }) => {
+	await expect(hub(view)).toBeEnabled();
+	const title = view.getByRole("heading", { level: 1 });
+	await change(view, { mode: "hub", hub: "opening" });
+	await expect(title).toHaveText("Your hub is checking its database");
+	await change(view, { hub: "failed", code: "DATA_DIR_SYNCED" });
+	await expect(view.getByRole("alert")).toContainText("DATA_DIR_SYNCED");
+	await view.getByRole("button", { name: "Try again" }).click();
+	await answer(view, "refuse");
+	await expect(view.getByText("Code: SHELL_UNAVAILABLE")).toBeVisible();
+	await change(view, { hub: "ready", code: null });
+	await view.getByRole("button", { name: "Open the PIN window" }).click();
+	await answer(view, "accept");
+	await expect(view.getByText("The PIN window is open. Go on there.")).toBeVisible();
+	const asked = (await commands(view)) ?? [];
+	expect(asked.filter((command) => command !== "shell_state")).toEqual([
+		"shell_watch",
+		"shell_retry",
+		"shell_open_setup",
+	]);
+});
+
+test("asks by itself while the hub starts, also when nothing is announced", async ({ view }) => {
+	await expect(hub(view)).toBeEnabled();
+	await change(view, { mode: "hub", hub: "starting" });
+	const title = view.getByRole("heading", { level: 1 });
+	await expect(title).toHaveText("Starting your hub");
+	await view.evaluate(() =>
+		Object.assign(window.firstScreenNativeForTest?.state ?? {}, { hub: "ready" }),
+	);
+	await expect(title).toHaveText("Set your PIN");
 });
 
 test("works from the keyboard in a narrow window", async ({ view }) => {
@@ -151,10 +209,10 @@ test("works from the keyboard in a narrow window", async ({ view }) => {
 	await view.keyboard.press("Enter");
 	await expect(save(view)).toBeEnabled();
 	expect(await fitsWidth(view)).toBe(true);
-	expect((await calls(view))?.map(({ command }) => command)).toEqual(["shell_state"]);
+	expect(await commands(view)).toEqual(["shell_watch", "shell_state"]);
 });
 
-test("meets the automated accessibility rules in both states", async ({ view }) => {
+test("meets the automated accessibility rules before and after the choice", async ({ view }) => {
 	const violations = async () =>
 		(await new AxeBuilder({ page: view }).analyze()).violations.map(({ id }) => id);
 	await expect(hub(view)).toBeEnabled();
@@ -162,6 +220,6 @@ test("meets the automated accessibility rules in both states", async ({ view }) 
 	await view.getByText("On this computer", { exact: true }).click();
 	await save(view).click();
 	await answer(view, "accept");
-	await expect(view.getByText("Saved for this session")).toBeVisible();
+	await expect(view.getByRole("heading", { level: 1 })).toHaveText("Starting your hub");
 	expect(await violations()).toEqual([]);
 });

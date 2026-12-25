@@ -23,13 +23,13 @@ import { createListPlace, type ListPlace } from "../inbox/list-place.ts";
 import type { EventSession } from "../platform/event-session.ts";
 import type { HubConnection } from "../platform/hub-connection.ts";
 import { SettingsView } from "../settings/SettingsView.tsx";
-import { AppFrame } from "./AppFrame.tsx";
+import { AppFrame, type LabelledView } from "./AppFrame.tsx";
 import { ApplicationInbox } from "./ApplicationInbox.tsx";
 import { ApplicationReview } from "./ApplicationReview.tsx";
 import type { ApplicationController } from "./application-controller.ts";
 import type { ChosenAccount } from "./chosen-account.ts";
 import { LiveUpdatesStatus } from "./LiveUpdatesStatus.tsx";
-import type { AppView } from "./router.tsx";
+import type { AppView, BROWSER_VIEWS } from "./router.tsx";
 import { UnsavedReplies } from "./UnsavedReplies.tsx";
 import "./application.css";
 
@@ -55,6 +55,11 @@ export interface ApplicationViewProps {
 	readonly chooseAccount: (accountId: string) => Promise<void>;
 }
 
+/** A view that only this host has. It brings its own data. */
+export interface ExtraView extends LabelledView {
+	readonly component: ComponentType;
+}
+
 export interface ApplicationProps
 	extends Omit<ApplicationViewProps, "account" | "lastPage" | "listPlace"> {
 	readonly chosen: Pick<ChosenAccount, "getSnapshot" | "subscribe">;
@@ -64,13 +69,15 @@ export interface ApplicationProps
 	readonly updates: Pick<EventSession, "getState" | "retry"> & Pick<HubConnection, "subscribe">;
 	readonly hub: Pick<HubConnection, "getReach" | "subscribe">;
 	readonly retry: () => Promise<void>;
+	readonly extraViews?: readonly ExtraView[];
 }
 
-const VIEWS: Readonly<Record<AppView, ComponentType<ApplicationViewProps>>> = {
+type View = ComponentType<ApplicationViewProps>;
+const VIEWS: Readonly<Partial<Record<AppView, View>>> = {
 	inbox: ApplicationInbox,
 	review: ApplicationReview,
 	settings: SettingsView,
-};
+} satisfies Record<(typeof BROWSER_VIEWS)[number], View>;
 
 const ViewProps = createContext<ApplicationViewProps | null>(null);
 
@@ -78,7 +85,12 @@ const ViewProps = createContext<ApplicationViewProps | null>(null);
 export function ApplicationView({ view }: { readonly view: AppView }): ReactElement | null {
 	const props = useContext(ViewProps);
 	const View = VIEWS[view];
-	return props === null ? null : <View {...props} />;
+	return props === null || View === undefined ? null : <View {...props} />;
+}
+
+/** One routed view of the host. Like the others it is gone while the hub can't be reached. */
+export function HostView({ component: View }: Pick<ExtraView, "component">): ReactElement | null {
+	return useContext(ViewProps) === null ? null : <View />;
 }
 
 /** In a directory with more pages the account can be on another one. */
@@ -121,6 +133,7 @@ export function Application({
 	updates,
 	hub,
 	retry,
+	extraViews,
 }: ApplicationProps): ReactElement {
 	const { view } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
 	const updatesState = useSyncExternalStore(updates.subscribe, updates.getState);
@@ -153,7 +166,11 @@ export function Application({
 	}, [unreachable]);
 
 	return (
-		<AppFrame activeView={view} onNavigate={navigate}>
+		<AppFrame
+			activeView={view}
+			onNavigate={navigate}
+			{...(extraViews === undefined ? {} : { extraViews })}
+		>
 			{unreachable && <HubUnavailable retry={retry} />}
 			<div className="application" ref={content} tabIndex={-1} hidden={unreachable}>
 				<UnsavedReplies

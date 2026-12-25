@@ -1,0 +1,52 @@
+.page-screen {
+	max-inline-size: 38rem;
+}
+
+.page-screen .setup-screen__panel {
+	display: grid;
+	justify-items: start;
+	gap: 1.1rem;
+}
+
+.page-screen h1 {
+	margin: 0;
+	font-size: clamp(1.4rem, 4vw, 1.9rem);
+	line-height: 1.2;
+}
+
+.page-screen__text {
+	display: grid;
+	gap: 0.6rem;
+	font-size: 0.95rem;
+}
+
+.page-screen code {
+	font-size: 0.85rem;
+}
+
+.page-screen__alert {
+	color: #9b4c36;
+}
+
+.page-screen .setup-screen__save[aria-disabled="true"] {
+	border-color: #b2beaa;
+	background: #e3e8de;
+	color: #56634f;
+	cursor: default;
+}
+
+.setup-screen .page-screen__link {
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	text-align: start;
+	text-decoration: underline;
+}
+
+@media (forced-colors: active) {
+	.page-screen .setup-screen__save[aria-disabled="true"] {
+		border-color: GrayText;
+		color: GrayText;
+	}
+}

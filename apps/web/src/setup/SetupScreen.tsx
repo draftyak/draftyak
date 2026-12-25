@@ -1,7 +1,7 @@
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactElement, useId, useState } from "react";
-import type { DesktopShell, ShellMode } from "../desktop/desktop-bridge.ts";
-import "./setup-screen.css";
+import type { ShellMode, ShellState } from "../desktop/desktop-bridge.ts";
+import { SetupFrame } from "./SetupFrame.tsx";
 
 const SHELL_STATE = ["shell-state"] as const;
 
@@ -44,9 +44,16 @@ function ModeIcon({ mode }: { readonly mode: ShellMode }): ReactElement {
 	);
 }
 
+/** The native app's part in the choice. The rest of its state is not this screen's business. */
+export interface SetupShell {
+	state(): Promise<Pick<ShellState, "mode">>;
+	/** Resolves only when the native app answers that it now holds this mode. */
+	selectMode(mode: ShellMode): Promise<Pick<ShellState, "mode">>;
+}
+
 export interface SetupScreenProps {
 	/** Null in a browser, where nothing can hold the choice. */
-	readonly shell: DesktopShell | null;
+	readonly shell: SetupShell | null;
 }
 
 /** The first screen: where the hub runs. A choice counts once the native app confirms it. */
@@ -78,16 +85,7 @@ export function SetupScreen({ shell }: SetupScreenProps): ReactElement {
 	const disabled = shell === null || loading || state.isError || choice.isPending;
 
 	return (
-		<div className="setup-screen">
-			<header className="setup-screen__header">
-				<p className="setup-screen__brand">
-					<span className="setup-screen__mark" aria-hidden="true">
-						d.
-					</span>
-					DraftYak
-				</p>
-				<p className="setup-screen__caption">Your inbox. Your say.</p>
-			</header>
+		<SetupFrame>
 			<main className="setup-screen__main" aria-labelledby={titleId}>
 				<div className="setup-screen__welcome">
 					<p className="setup-screen__eyebrow">A little space to focus</p>
@@ -196,6 +194,6 @@ export function SetupScreen({ shell }: SetupScreenProps): ReactElement {
 					Your hub keeps your conversations. Your decisions stay yours.
 				</p>
 			</main>
-		</div>
+		</SetupFrame>
 	);
 }
