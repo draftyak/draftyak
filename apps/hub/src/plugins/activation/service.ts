@@ -12,7 +12,7 @@ import type { AdminAcceptContext, AdminAcceptedFacts } from "../../identity/chal
 import { dataCopy } from "../../identity/challenges-support.ts";
 import type { DeviceGrant } from "../../identity/devices.ts";
 import type { WorkDatabase, WorkScope } from "../../jobs/database.ts";
-import { systemClock, type TimerClock } from "../../kernel/clock.ts";
+import { MAX_WAIT_MS, systemClock, type TimerClock } from "../../kernel/clock.ts";
 import { newId } from "../../kernel/ids.ts";
 import type { HubStore, SqlReader, SqlTransaction } from "../../store/store.ts";
 import { validateDiscovery } from "../discovery/index.ts";
@@ -63,6 +63,8 @@ import {
 
 /** How long after the files were checked an approval of them can still be applied. */
 export const CHECK_TTL_MS = 30_000;
+/** The wait before the hub tries again to save what it switched off itself. */
+export const SAVE_RETRY_MS: number = MAX_WAIT_MS;
 
 export interface PluginApprovals {
 	/** Spends the owner's PIN approval of a plugin review inside this transaction. */
@@ -124,6 +126,13 @@ export interface PluginActivations {
 	quarantine(scope: WorkScope, id: BundledPluginId, expectedGeneration: number): PluginSelection;
 	/** Lets the plugin's approved generation run. A process starts with its first call. */
 	start(id: BundledPluginId): Promise<PluginActivation>;
+	/**
+	 * Quarantines a running generation that broke the hub's rules. Its processes end at once. If that
+	 * can't be saved now, the plugin stays off all the same, and it is tried again until it is.
+	 */
+	misused(id: string, generation: string): void;
+	/** Tries that once more before the hub stops, as its next start knows only what is saved then. */
+	save(): boolean;
 }
 
 type DeviceFacts = Pick<DeviceGrant, "deviceId" | "userId" | "epoch" | "approvalKey">;
@@ -151,7 +160,7 @@ interface Plugin {
 	/** The last one started. Once revoked it stays until all its processes have ended. */
 	activation: PluginActivation | undefined;
 	starting: Promise<PluginActivation> | undefined;
-	/** What the supervisor decided and the database doesn't hold yet. */
+	/** What the hub decided itself and the database doesn't hold yet. */
 	unsaved: SwitchOff | undefined;
 	/** Whether `switchedOff` has dealt with the plugin's last switch-off, if there was one. */
 	told: boolean;
@@ -210,6 +219,9 @@ class Activations implements PluginActivations {
 	);
 	/** The plugins each open transaction of `write` has changed so far. */
 	readonly #changes = new WeakMap<WorkScope, Map<Plugin, ActivationRevokeReason>>();
+	/** Aborted once the hub closes. */
+	readonly #ended = new AbortController();
+	#saving = false;
 
 	constructor(options: PluginActivationsOptions, supervisor: PluginSupervisor) {
 		this.#options = options;
@@ -244,8 +256,7 @@ class Activations implements PluginActivations {
 			try {
 				const surfaceDigest = await this.#check(candidate);
 				// Nothing is switched on again before the last switch-off has been dealt with.
-				this.#save(plugin);
-				if (plugin.unsaved) return refuseActivation();
+				if (!this.#save(plugin)) return refuseActivation();
 				if (!this.#tell(plugin)) return refuseActivation("unsettled");
 				const now = this.#run((scope, sql) => this.#requested(scope, sql, peer, request));
 				if (now.candidate.id !== candidate.id || !sameDevice(now.device, device))
@@ -435,13 +446,29 @@ class Activations implements PluginActivations {
 		if (event.type !== "revoked") return;
 		const { pluginId, reason } = event;
 		if (reason !== "crash-limit" && reason !== "surface") return;
-		const plugin = this.#plugin(pluginId);
-		plugin.unsaved = {
+		this.#switchOff(this.#plugin(pluginId), {
 			state: reason === "surface" ? "quarantined" : "disabled",
 			generation: Number(event.generation),
-		};
-		plugin.operation = undefined;
-		this.#save(plugin);
+		});
+	}
+
+	misused(id: string, generation: string): void {
+		const plugin = this.#plugins.get(id);
+		// Nothing of an earlier generation runs any more, and the next one isn't to blame.
+		if (plugin?.activation?.generation !== generation) return;
+		void plugin.activation.revoke("quarantine");
+		this.#switchOff(plugin, { state: "quarantined", generation: Number(generation) });
+	}
+
+	save(): boolean {
+		let saved = true;
+		for (const plugin of this.#plugins.values()) if (!this.#save(plugin)) saved = false;
+		return saved;
+	}
+
+	/** Ends the wait for the next try. */
+	end(): void {
+		this.#ended.abort();
 	}
 
 	/** Tells of each plugin that was switched off before the hub started. */
@@ -461,9 +488,32 @@ class Activations implements PluginActivations {
 		return plugin.told;
 	}
 
-	#save(plugin: Plugin): void {
+	/** The hub's own decision. Until it is saved, the plugin isn't started, and no approval counts. */
+	#switchOff(plugin: Plugin, decision: SwitchOff): void {
+		plugin.unsaved = decision;
+		if (this.#save(plugin)) return;
+		plugin.operation = undefined;
+		void this.#keepSaving();
+	}
+
+	/** Nobody has to ask for the plugin again before the hub stops. */
+	async #keepSaving(): Promise<void> {
+		if (this.#saving) return;
+		this.#saving = true;
+		try {
+			do await this.#clock.after(SAVE_RETRY_MS, this.#ended.signal);
+			while (!this.save());
+		} catch {
+			/* The hub closes, or its clock can't wait. Whoever starts the plugin still tries it again. */
+		} finally {
+			this.#saving = false;
+		}
+	}
+
+	/** Whether the database holds the hub's own decision about the plugin, if there was one. */
+	#save(plugin: Plugin): boolean {
 		const { unsaved } = plugin;
-		if (!unsaved) return;
+		if (!unsaved) return true;
 		const { state, generation } = unsaved;
 		try {
 			this.write((scope) =>
@@ -476,11 +526,11 @@ class Activations implements PluginActivations {
 			// A record that has moved on no longer lets that generation run either.
 			if (activationError(error).code === "stale") plugin.unsaved = undefined;
 		}
+		return plugin.unsaved === undefined;
 	}
 
 	async #start(plugin: Plugin): Promise<PluginActivation> {
-		this.#save(plugin);
-		if (plugin.unsaved) return refuseActivation();
+		if (!this.#save(plugin)) return refuseActivation();
 		const { approved, record } = this.#approved(plugin) ?? refuseActivation("inactive");
 		const generation = String(approved.generation);
 		const previous = plugin.activation;
@@ -668,6 +718,12 @@ export async function openPluginActivations(
 	}
 	lifetime.retainSupervisor(supervisor);
 	service = new Activations(Object.freeze({ ...options }), supervisor);
+	lifetime.retainSupervisor({
+		async close() {
+			service.end();
+			return { cleanupFailures: 0 };
+		},
+	});
 	service.tell();
 	return Object.freeze({
 		stage: service.stage.bind(service),
@@ -680,5 +736,7 @@ export async function openPluginActivations(
 		disable: service.disable.bind(service),
 		quarantine: service.quarantine.bind(service),
 		start: service.start.bind(service),
+		misused: service.misused.bind(service),
+		save: service.save.bind(service),
 	});
 }

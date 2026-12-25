@@ -38,7 +38,7 @@ const { systemClock } = await import("../../src/kernel/clock.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
 const { createChannelServices } = await import("../../src/lifecycle/channel-services.ts");
 const Sessions = await import("../../src/lifecycle/session.ts");
-const { nativePluginActivations } = Sessions;
+const { nativeChannelHost, nativePluginActivations } = Sessions;
 const { createHubLifecycle } = await import("../../src/lifecycle/state.ts");
 const { activePluginInstance } = await import("../../src/plugins/activation/index.ts");
 const { PluginHostRefusal } = await import("../../src/plugins/supervisor/index.ts");
@@ -129,21 +129,36 @@ function channelParts(f: ServiceFixture, { session }: Hub): ChannelServiceParts 
 	return parts[0] ?? expect.unreachable();
 }
 
-it("turns a plugin on with the owner's PIN, and stops its messages when it goes off", async () => {
-	release.signed = (session) => signedRelease(session, gmail);
-	const { f, hub } = await start({ bundles });
-	const { session } = hub;
-	const { activations, activation, process, run, pid } = await switchOn(hub, f.device);
-	const instance = session.store.read((db) => activePluginInstance(db, gmail.id));
-	if (!instance) throw new Error("DYTEST plugin off");
-
-	const kept = cleanups.length;
+/** The device's connection to the session, for what it does without the listener. */
+async function mailboxOf(f: ServiceFixture, { session }: Hub) {
 	const transport = await sessionTransport(session, f.files.key(), f.files.folder);
 	cleanups.push(() => closeSessionTransport(transport));
 	const device = await native.device(transport, f.device);
 	const mailbox = openMailbox(session, f.files.key(), systemClock, transport, device);
 	cleanups.push(mailbox.release);
-	const { pluginInstanceId } = instance;
+	return mailbox;
+}
+const instanceOf = ({ session }: Hub) =>
+	session.store.read((db) => activePluginInstance(db, gmail.id)) ?? expect.unreachable();
+const fullAccount = (accountId: string) =>
+	({ accountId, generation: 1, accountMode: "full", profile: "gmail-v1" }) as const;
+/** Without the owner's approval this is misuse. */
+const send = {
+	method: "POST",
+	url: "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+	headers: [["content-type", "application/json"]],
+	body: { base64: Buffer.from('{"raw":"RFlURVNU"}').toString("base64url") },
+};
+
+it("turns a plugin on with the owner's PIN, and stops its messages when it goes off", async () => {
+	release.signed = (session) => signedRelease(session, gmail);
+	const { f, hub } = await start({ bundles });
+	const { session } = hub;
+	const { activations, activation, process, run, pid } = await switchOn(hub, f.device);
+	const { pluginInstanceId } = instanceOf(hub);
+
+	const kept = cleanups.length;
+	const mailbox = await mailboxOf(f, hub);
 	const accountId = mailbox.createAccount("full", pluginInstanceId);
 	const mine = mailbox.propose([], accountId);
 	const other = mailbox.propose();
@@ -165,7 +180,7 @@ it("turns a plugin on with the owner's PIN, and stops its messages when it goes 
 	let serving = false;
 	plugins.attach({
 		process,
-		...{ accountId, generation: 1, accountMode: "full", profile: "gmail-v1" },
+		...fullAccount(accountId),
 		credential: newId(),
 		admit({ url }) {
 			steps.push("admit");
@@ -197,14 +212,7 @@ it("turns a plugin on with the owner's PIN, and stops its messages when it goes 
 	expect(steps).toEqual(["admit", "serves"]);
 	serving = true;
 
-	// A send without the owner's approval is misuse, which quarantines the plugin. The channel isn't
-	// asked about it.
-	const send = {
-		method: "POST",
-		url: "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
-		headers: [["content-type", "application/json"]],
-		body: { base64: Buffer.from('{"raw":"RFlURVNU"}').toString("base64url") },
-	};
+	// Misuse quarantines the plugin. The channel isn't asked about it.
 	await expect(run({ do: "host", method: "host/fetch", params: send })).rejects.toThrow();
 	expect(activation.revoked).toBe(true);
 	expect(session.store.read((db) => activePluginInstance(db, gmail.id))).toBeUndefined();
@@ -228,6 +236,40 @@ it("turns a plugin on with the owner's PIN, and stops its messages when it goes 
 			db.get<{ state: string }>("SELECT state FROM main.outbox WHERE id=?", [late]),
 		);
 	await until(() => row()?.state === "NEEDS_REAPPROVAL");
+});
+
+it("keeps a plugin off that misused its access while that couldn't be saved", async () => {
+	release.signed = (session) => signedRelease(session, gmail);
+	let failing = false;
+	const wallMs = (): number => {
+		if (failing) throw new Error("DYTEST no time");
+		return systemClock.wallMs();
+	};
+	const { f, hub } = await start({ bundles, clock: { ...systemClock, wallMs } });
+	const { activations, activation, process, run, pid } = await switchOn(hub, f.device);
+	const kept = cleanups.length;
+	const mailbox = await mailboxOf(f, hub);
+	const accountId = mailbox.createAccount("full", instanceOf(hub).pluginInstanceId);
+	nativeChannelHost(hub.session).processes.add({
+		process,
+		...fullAccount(accountId),
+		credential: newId(),
+		changed: async () => undefined,
+	});
+	failing = true;
+	await expect(run({ do: "host", method: "host/fetch", params: send })).rejects.toThrow();
+	expect(activation.revoked).toBe(true);
+	await until(() => !isAlive(pid));
+	expect(await settled(activations.start(gmail.id))).toEqual({ code: "unavailable" });
+	expect(instanceOf(hub).generation).toBe(1);
+
+	// The next start knows only what the database holds.
+	failing = false;
+	await closeSince(kept);
+	await closeRunning();
+	const next = await runHub(f.files, { bundles });
+	const { start: again } = await nativePluginActivations(next.session);
+	expect(await settled(again(gmail.id))).toEqual({ code: "inactive" });
 });
 
 it("starts and answers without a signed release, and refuses to switch plugins on", async () => {
