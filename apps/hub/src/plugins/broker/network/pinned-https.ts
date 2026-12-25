@@ -13,6 +13,7 @@ import {
 	validateEgressAnswers,
 } from "./addresses.ts";
 import { networkTestHooks, takeNetworkAttempt } from "./test-context.ts";
+import { closeWithRoute, testRoute } from "./test-routes.ts";
 
 export interface PinnedHttpsConnection {
 	readonly options: RequestOptions & { readonly autoSelectFamily: false };
@@ -27,7 +28,7 @@ export function createPinnedHttpsConnection(
 	policy: EgressPolicy,
 ): PinnedHttpsConnection {
 	const observation = takeNetworkAttempt(host, port, pin);
-	const checked = (() => {
+	const { checked, route } = (() => {
 		try {
 			policy = captureEgressPolicy(policy);
 			egressHost(host, policy.allowLocal);
@@ -39,11 +40,13 @@ export function createPinnedHttpsConnection(
 				(isIP(host) !== checked.family || canonicalAddress(host) !== checked.address)
 			)
 				throw networkRefused();
+			const route = policy.testRoutes && testRoute(policy.testRoutes, host);
+			if (route) egressPort(route.port, policy);
 			if (observation && !observation.resolved) {
 				observation.attempt.policyAllowed();
 				observation.attempt.resolved();
 			}
-			return checked;
+			return { checked, route };
 		} catch {
 			if (observation) {
 				try {
@@ -59,7 +62,7 @@ export function createPinnedHttpsConnection(
 	const hooks = networkTestHooks();
 	const dial = (() => {
 		try {
-			return hooks?.dial?.(checked, port) ?? { ...checked, port };
+			return route ?? hooks?.dial?.(checked, port) ?? { ...checked, port };
 		} catch {
 			observation?.attempt.failed();
 			throw networkRefused();
@@ -90,6 +93,7 @@ export function createPinnedHttpsConnection(
 		else callback(null, checked.address, checked.family);
 	};
 	const authority = isIP(host) === 6 ? `[${host}]` : host;
+	const ca = route ? route.ca : hooks?.ca;
 	const options = Object.freeze<PinnedHttpsConnection["options"]>({
 		protocol: "https:",
 		hostname: host,
@@ -102,15 +106,16 @@ export function createPinnedHttpsConnection(
 		minVersion: "TLSv1.2",
 		maxHeaderSize: 16384,
 		headers: Object.freeze({ Host: port === 443 ? authority : `${authority}:${port}` }),
-		...(hooks?.ca === undefined ? {} : { ca: hooks.ca }),
+		...(ca === undefined ? {} : { ca }),
 		lookup: (_host, lookupOptions, callback) => {
 			hooks?.lookupObserved?.(lookupOptions);
-			if (!hooks?.dial) return lookup(_host, lookupOptions, callback);
-			// Observe the production pin result before the fixture redirects its TCP destination.
+			if (!route && !hooks?.dial) return lookup(_host, lookupOptions, callback);
+			// Observe the production pin result before its TCP destination is redirected.
 			lookup(_host, lookupOptions, (error, address, family) => {
 				const actual = Array.isArray(address) ? address[0] : { address, family };
 				if (
 					error ||
+					route?.signal.aborted ||
 					!actual ||
 					actual.address !== checked.address ||
 					actual.family !== checked.family
@@ -156,6 +161,7 @@ export function createPinnedHttpsConnection(
 			});
 			request.once("socket", (socket) => {
 				const tls = socket as TLSSocket;
+				if (route) closeWithRoute(route, tls);
 				if (observation) tls.once("close", () => finish(false));
 				tls.once("secureConnect", () => {
 					try {
