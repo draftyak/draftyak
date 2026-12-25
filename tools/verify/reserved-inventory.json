@@ -2,9 +2,24 @@
   "about": "Reserved test execution inventory, kept by the reserved files' maintainer: names and counts only. tools/verify/reserved-proof.ts needs a row for every tracked reserved test file, and each CI or sync run of a row's tier to pass at least minPassed of its tests. Live and device rows run only in owner sessions.",
   "files": [
     {
+      "file": "apps/hub-siwc/test/approval.test.ts",
+      "tier": "unit",
+      "minPassed": 1
+    },
+    {
       "file": "apps/hub-siwc/test/authorize-url.test.ts",
       "tier": "unit",
       "minPassed": 8
+    },
+    {
+      "file": "apps/hub-siwc/test/built-hub.heavy.test.ts",
+      "tier": "heavy",
+      "minPassed": 1
+    },
+    {
+      "file": "apps/hub-siwc/test/bundled-plugin.test.ts",
+      "tier": "unit",
+      "minPassed": 3
     },
     {
       "file": "apps/hub-siwc/test/compose.heavy.test.ts",
@@ -15,6 +30,11 @@
       "file": "apps/hub-siwc/test/compose.test.ts",
       "tier": "unit",
       "minPassed": 38
+    },
+    {
+      "file": "apps/hub-siwc/test/connecting.test.ts",
+      "tier": "unit",
+      "minPassed": 1
     },
     {
       "file": "apps/hub-siwc/test/credential.test.ts",
@@ -57,10 +77,15 @@
       "minPassed": 38
     },
     {
+      "file": "apps/hub-siwc/test/loading.test.ts",
+      "tier": "unit",
+      "minPassed": 2
+    },
+    {
       "file": "apps/hub-siwc/test/no-billing-switch.test.ts",
       "tier": "unit",
-      "minPassed": 5,
-      "maxSkipped": 6
+      "minPassed": 12,
+      "maxSkipped": 3
     },
     {
       "file": "apps/hub-siwc/test/placement.test.ts",
