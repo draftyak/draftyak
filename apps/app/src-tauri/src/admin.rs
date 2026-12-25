@@ -25,14 +25,15 @@ mod reach {
 
     use super::{
         differing::Differing,
-        panel::{AdminPanel, CLOSE, PIN, Timer},
+        panel::{AdminPanel, CLOSE, Timer},
         slack_tokens::SlackTokens,
         wanted::WantedPanel,
     };
     use crate::{
         approval::{
             operation::Asked,
-            panel::{Block, Form, Panel},
+            panel::{Form, Panel},
+            secret,
         },
         pairing_hub::PairingHub,
     };
@@ -101,20 +102,12 @@ mod reach {
             .unwrap_or(Err("APPROVAL_WINDOW_UNAVAILABLE"))
     }
 
-    /// Whether `next` has to wait until the window is free. A form that asks for more than the PIN
-    /// takes the place of a finished one at most, and gives its own to none.
+    /// Whether `next` may only take a window that is free. A form that asks for a key takes the
+    /// place of a finished form and of no other. Once it is open, `open_panel` keeps its place.
     pub(super) fn has_to_wait(next: &Form, shown: Option<&Form>) -> bool {
-        let takes_a_secret = |form: &Form| {
-            form.blocks
-                .iter()
-                .any(|block| matches!(block, Block::Secret { name, .. } if *name != PIN))
-        };
         let is_over =
             |form: &Form| !form.waiting && form.buttons.iter().all(|button| button.action == CLOSE);
-        match shown {
-            Some(shown) => takes_a_secret(shown) || takes_a_secret(next) && !is_over(shown),
-            None => takes_a_secret(next),
-        }
+        secret::is_asked_for(next) && !shown.is_some_and(is_over)
     }
 }
 

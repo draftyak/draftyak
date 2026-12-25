@@ -84,7 +84,7 @@ async fn the_form_for_slacks_tokens_needs_a_hub_that_lets_this_device_connect_ac
 }
 
 #[test]
-fn a_form_for_a_secret_takes_no_place_and_gives_none() {
+fn a_form_for_a_secret_takes_the_place_of_a_finished_one_at_most() {
     let form = |secrets: &[&'static str], actions: &[&'static str], waiting| Form {
         title: "Test",
         blocks: secrets
@@ -122,10 +122,7 @@ fn a_form_for_a_secret_takes_no_place_and_gives_none() {
         "decided with the window's own lock"
     );
     assert!(!has_to_wait(&secret, Some(&over)));
-    assert!(has_to_wait(&pin, Some(&secret)));
-    for shown in [None, Some(&pin), Some(&running), Some(&asking), Some(&over)] {
-        assert!(!has_to_wait(&pin, shown));
-    }
+    assert!(!has_to_wait(&pin, Some(&pin)) && !has_to_wait(&pin, None));
 }
 
 /// The browser test of the window's page draws these forms, each as the window answers it.

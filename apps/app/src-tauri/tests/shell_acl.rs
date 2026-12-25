@@ -330,6 +330,8 @@ struct Seen {
 
 struct Sample {
     seen: Seen,
+    /// The name of its hidden field.
+    asks: &'static str,
     next: Option<Next>,
     /// Holds a press back until it is told to go on.
     held: Option<oneshot::Receiver<()>>,
@@ -341,6 +343,7 @@ impl Sample {
     fn new(seen: &Seen) -> Box<Self> {
         Box::new(Self {
             seen: seen.clone(),
+            asks: "pin",
             next: None,
             held: None,
             slow: Cell::default(),
@@ -357,7 +360,7 @@ impl Panel for Sample {
         Form {
             title: "Sample",
             blocks: vec![Block::Secret {
-                name: "pin",
+                name: self.asks,
                 label: "PIN",
                 hint: None,
                 digits: true,
@@ -375,7 +378,7 @@ impl Panel for Sample {
     }
 
     fn press(&mut self, press: Press) -> Work<'_> {
-        let typed = press.typed["pin"].to_string();
+        let typed = press.typed[self.asks].to_string();
         self.seen.presses.lock().unwrap().push(typed);
         Box::pin(async {
             if let Some(held) = self.held.take() {
@@ -591,6 +594,42 @@ fn no_request_takes_the_window_from_a_running_press() {
     assert_eq!(pressing.join().unwrap(), Ok(Value::Null));
     for (command, body) in requests {
         assert!(ask(&main, command, body).is_ok(), "{command}");
+    }
+}
+
+#[test]
+fn a_form_that_asks_for_a_key_keeps_the_window_until_it_ends() {
+    let app = app();
+    let main = shell::open_main(app.handle()).unwrap();
+    app.manage(SendSource::new(|| Some(Arc::new(BaseHub::default()))));
+    let (seen, late) = (Seen::default(), Seen::default());
+    let opens = {
+        let (app, late) = (app.handle().clone(), late.clone());
+        move || shell::open_panel(&app, Sample::new(&late))
+    };
+    app.manage(shell::ForgetDoor::new(opens.clone()));
+    app.manage(shell::PairingDoor::new(opens, || false));
+    let mut panel = Sample::new(&seen);
+    panel.asks = "key";
+    panel.next = Some(Next::Open(Sample::new(&late)));
+    let (window, serial) = open(&app, panel);
+    let requests = || {
+        [
+            ask(&main, "shell_forget", json!({})),
+            ask(&main, "shell_open_pairing", json!({})),
+            review(&main, ITEM),
+        ]
+    };
+    for refused in requests() {
+        assert_eq!(refused, Err(json!("PANEL_BUSY")));
+    }
+    assert_eq!(late.closed.load(Ordering::SeqCst), 2);
+    assert_eq!(seen.closed.load(Ordering::SeqCst), 0);
+    assert_eq!(app.state::<Desk>().shown().unwrap().0, serial);
+    let key = json!({"serial": serial, "action": "go", "typed": {"key": "123456"}, "checks": {}});
+    assert_eq!(from_approval(&window, "panel_press", key), Ok(Value::Null));
+    for opened in requests() {
+        assert!(opened.is_ok(), "{opened:?}");
     }
 }
 
