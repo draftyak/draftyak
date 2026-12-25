@@ -33,9 +33,14 @@ export interface DraftUsage {
 	readonly input: number | null;
 	readonly output: number;
 }
+/** What the owner is told about a draft: the model's notes, and what the model wasn't shown. */
 export interface DraftNotes {
 	readonly ownerNotes: string;
 	readonly needsOwnerInput: readonly string[];
+	/** The oldest messages of a long thread, left out of the prompt. */
+	readonly omittedMessages: number;
+	/** Characters cut from the messages that are in it. */
+	readonly truncatedCharacters: number;
 }
 export interface DraftRunStart {
 	readonly id: string;
@@ -133,7 +138,12 @@ function model(value: unknown): string {
 	return value;
 }
 function notes(value: unknown): DraftNotes {
-	const part = fields(captureDraftData(value), ["ownerNotes", "needsOwnerInput"]);
+	const part = fields(captureDraftData(value), [
+		"ownerNotes",
+		"needsOwnerInput",
+		"omittedMessages",
+		"truncatedCharacters",
+	]);
 	const checked = validateDraftOutput({
 		body: "",
 		ownerNotes: part.ownerNotes,
@@ -145,6 +155,8 @@ function notes(value: unknown): DraftNotes {
 	return Object.freeze({
 		ownerNotes: checked.output.ownerNotes,
 		needsOwnerInput: Object.freeze([...checked.output.needsOwnerInput]),
+		omittedMessages: integer(part.omittedMessages),
+		truncatedCharacters: integer(part.truncatedCharacters),
 	});
 }
 function record(row: Row): DraftRunRecord {

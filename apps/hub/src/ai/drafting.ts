@@ -462,7 +462,7 @@ export class NativeDrafting {
 		return this.#write(active, (scope): DraftingResult => {
 			const current = this.#current(scope, active),
 				tx = sqlFor.call(this.#database, scope),
-				{ binding, expectedRev, ownerId } = active.data;
+				{ binding, expectedRev, ownerId, prepared } = active.data;
 			let body: string, flags: readonly Flag[];
 			try {
 				body = normalizeDraftBody(output.body);
@@ -498,7 +498,12 @@ export class NativeDrafting {
 				model,
 				usage: active.usage ?? { input: null, output: 0 },
 				draftRev: revision.draft.rev,
-				notes: { ownerNotes: output.ownerNotes, needsOwnerInput: output.needsOwnerInput },
+				notes: {
+					ownerNotes: output.ownerNotes,
+					needsOwnerInput: output.needsOwnerInput,
+					omittedMessages: prepared.omittedMessages,
+					truncatedCharacters: prepared.truncatedCharacters,
+				},
 			});
 			if (!notes) throw new DraftingError();
 			return Object.freeze({ runId: active.runId, revision, ...notes });
