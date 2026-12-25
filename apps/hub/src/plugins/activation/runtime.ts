@@ -79,6 +79,10 @@ export function createNativePluginRuntime(
 		const channelFetch = createChannelHostFetch({
 			...{ store, audit, vault, clock, tickets, networkPolicy: NETWORK },
 			bindingFor: processes.bindingFor,
+			admitRead: processes.admit,
+			serves: processes.serves,
+			// The channel's own store has its own limit.
+			blobWriter: (_binding, _maxBytes, context) => processes.openRaw(context),
 			onMisuse({ pluginId, generation }) {
 				// Its accounts are out of reach at once, also when the switch can't save it now.
 				processes.drop(pluginId);

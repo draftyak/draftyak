@@ -6,6 +6,7 @@ import {
 } from "@draftyak/protocol/device-api";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { afterEach, expect, it, vi } from "vitest";
+import type { ChannelServiceParts } from "../../src/lifecycle/channel-services.ts";
 import type { PluginRelease } from "../../src/plugins/activation/release.ts";
 import type { TestDevice } from "../authz/native-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
@@ -35,10 +36,12 @@ const { plugin, settled, signedRelease } = await import("../plugins/activation/h
 const { isAlive, ulid, until } = await import("../plugins/supervisor-helpers.ts");
 const { systemClock } = await import("../../src/kernel/clock.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
-const { nativeChannelHost, nativePluginActivations } = await import(
-	"../../src/lifecycle/session.ts"
-);
+const { createChannelServices } = await import("../../src/lifecycle/channel-services.ts");
+const Sessions = await import("../../src/lifecycle/session.ts");
+const { nativePluginActivations } = Sessions;
+const { createHubLifecycle } = await import("../../src/lifecycle/state.ts");
 const { activePluginInstance } = await import("../../src/plugins/activation/index.ts");
+const { PluginHostRefusal } = await import("../../src/plugins/supervisor/index.ts");
 
 const gmail = plugin();
 const bundles = [{ id: gmail.id, package: { ...gmail.bundle.lock } }];
@@ -108,6 +111,24 @@ async function switchOn(hub: Hub, device: TestDevice) {
 	return { activations, activation, process, run, pid };
 }
 
+/** What a channel's service of this hub gets. */
+function channelParts(f: ServiceFixture, { session }: Hub): ChannelServiceParts {
+	const parts: ChannelServiceParts[] = [];
+	const services = createChannelServices({
+		session,
+		masterKey: f.files.key(),
+		lifecycle: createHubLifecycle({ clock: systemClock }),
+		channels: {
+			email(given) {
+				parts.push(given);
+				return { wake() {}, stop() {} };
+			},
+		},
+	});
+	cleanups.push(() => services.close());
+	return parts[0] ?? expect.unreachable();
+}
+
 it("turns a plugin on with the owner's PIN, and stops its messages when it goes off", async () => {
 	release.signed = (session) => signedRelease(session, gmail);
 	const { f, hub } = await start({ bundles });
@@ -131,18 +152,29 @@ it("turns a plugin on with the owner's PIN, and stops its messages when it goes 
 	const get = { method: "host/kv.get", params: { key: "cursor" } };
 	// No channel has said yet which account this process is for.
 	expect(await run({ do: "host", ...set })).toEqual({ answer: { error: "DENIED" } });
+	// After a restore the channels start before the owner has confirmed the desktop.
+	const unconfirmed = vi.spyOn(Sessions, "nativeChannelHost").mockImplementation(() => {
+		throw new Error("DYTEST not confirmed");
+	});
+	const { plugins } = channelParts(f, hub);
+	await expect(plugins.start(gmail.id)).rejects.toThrow("DYTEST");
+	unconfirmed.mockRestore();
+	expect(await plugins.start(gmail.id)).toBe(activation);
 	const changed = vi.fn(async () => undefined);
-	nativeChannelHost(session).processes.add({
+	const steps: string[] = [];
+	let serving = false;
+	plugins.attach({
 		process,
-		account: {
-			accountId,
-			generation: 1,
-			pluginInstanceId,
-			ownerEpoch: session.devices.currentState().epoch,
-			mode: "full",
-		},
-		profile: "gmail-v1",
+		...{ accountId, generation: 1, accountMode: "full", profile: "gmail-v1" },
 		credential: newId(),
+		admit({ url }) {
+			steps.push("admit");
+			if (!url.endsWith("/profile")) throw new PluginHostRefusal("TOO_LARGE");
+		},
+		serves() {
+			steps.push("serves");
+			return serving;
+		},
 		changed,
 	});
 	expect(await run({ do: "host", ...set })).toEqual({ answer: { result: null } });
@@ -150,7 +182,23 @@ it("turns a plugin on with the owner's PIN, and stops its messages when it goes 
 	await run({ do: "host", method: "host/changed", params: {} });
 	expect(changed).toHaveBeenCalledOnce();
 
-	// A send without the owner's approval is misuse, which quarantines the plugin.
+	// The channel decides about each read that the hub allows, and may take that back.
+	const read = (path: string, more: object = {}) => {
+		const url = `https://gmail.googleapis.com/gmail/v1/users/me/${path}`;
+		return run({
+			...{ do: "host", method: "host/fetch" },
+			params: { method: "GET", url, headers: [], ...more },
+		});
+	};
+	expect(await read("labels")).toEqual({ answer: { error: "TOO_LARGE" } });
+	expect(await read("profile", { saveAs: "blob" })).toEqual({ answer: { error: "UNSUPPORTED" } });
+	expect(steps.splice(0)).toEqual(["admit"]);
+	expect(await read("profile")).toEqual({ answer: { error: "DENIED" } });
+	expect(steps).toEqual(["admit", "serves"]);
+	serving = true;
+
+	// A send without the owner's approval is misuse, which quarantines the plugin. The channel isn't
+	// asked about it.
 	const send = {
 		method: "POST",
 		url: "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
