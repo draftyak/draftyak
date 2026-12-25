@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { type BigIntStats, constants } from "node:fs";
 import fs, { type FileHandle } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { types } from "node:util";
 import {
 	NativeAccounts,
@@ -96,6 +97,8 @@ export class NativeBackupRestoreError extends Error {
 }
 
 const CHUNK_BYTES = 65_536;
+// Windows refuses to remove what another program, such as a scanner, has open at that moment.
+const REMOVE_RETRY_MS = [10, 20, 40, 80, 160, 320, 640, 1280];
 const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
 const lengthOf = Object.getOwnPropertyDescriptor(typedArray, "byteLength")?.get;
 const bufferOf = Object.getOwnPropertyDescriptor(typedArray, "buffer")?.get;
@@ -497,11 +500,35 @@ function closeFile(file: OwnedFile | undefined): Promise<boolean> {
 	});
 	return attempt;
 }
+/** Repeats a removal, its checks included, where Windows may refuse it only for now. */
+async function retried(remove: () => Promise<void>): Promise<void> {
+	for (let attempt = 0; ; attempt++) {
+		try {
+			return await remove();
+		} catch (error) {
+			const wait = REMOVE_RETRY_MS[attempt];
+			const code = (error as NodeJS.ErrnoException).code ?? "";
+			if (
+				process.platform !== "win32" ||
+				wait === undefined ||
+				!["EPERM", "EACCES", "EBUSY"].includes(code)
+			)
+				throw error;
+			await delay(wait);
+		}
+	}
+}
 async function removeFile(file: OwnedFile): Promise<void> {
 	if (!file.closed || !file.identity) refuse();
 	const current = await fs.lstat(file.path, { bigint: true });
 	if (!privateImage(current) || !same(current, file.identity)) refuse();
 	await fs.unlink(file.path);
+}
+async function removeStage(owner: RestoreOwner): Promise<void> {
+	const { stage, stagePath } = owner;
+	if (!stage || !stagePath || !same(stage, await directoryIdentity(stagePath))) refuse();
+	if ((await fs.readdir(stagePath)).length !== 0) refuse();
+	await fs.rmdir(stagePath);
 }
 export function closeOwnedStore(owner: RestoreOwner): boolean {
 	if (owner.storeUncertain) return false;
@@ -606,16 +633,15 @@ async function cleanupOwned(owner: RestoreOwner): Promise<void> {
 		await closeCapsule.call(owner.capsule);
 		owner.capsule = undefined;
 	}
-	if (owner.image) {
+	const { image } = owner;
+	if (image) {
 		// The database's new name becomes durable before the folder it left goes.
 		if (owner.installed) flushDirectory(owner.destination);
-		else await removeFile(owner.image);
+		else await retried(() => removeFile(image));
 		owner.image = undefined;
 	}
 	if (owner.stagePath) {
-		if (!owner.stage || !same(owner.stage, await directoryIdentity(owner.stagePath))) refuse();
-		if ((await fs.readdir(owner.stagePath)).length !== 0) refuse();
-		await fs.rmdir(owner.stagePath);
+		await retried(() => removeStage(owner));
 		owner.stagePath = undefined;
 		owner.stage = undefined;
 		owner.rootDirectoryDirty = true;

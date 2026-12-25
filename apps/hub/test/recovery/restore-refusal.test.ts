@@ -3,6 +3,8 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	renameSync,
+	rmSync,
 	symlinkSync,
 	truncateSync,
 	writeFileSync,
@@ -29,6 +31,7 @@ import {
 } from "./authority-reset-fixture.ts";
 import { EARLIER, flipped, laterBackup, rehashed, rewrittenBackup } from "./restore-files.ts";
 
+const WINDOWS = process.platform === "win32";
 const nativeBinding = requiredAuthorityResetBinding();
 const addon = createRequire(import.meta.url)(nativeBinding) as {
 	Database: { prototype: { readonly name: string; close(): unknown } };
@@ -317,19 +320,106 @@ describe("the reason of a full disk", () => {
 		await closeNativeBackupPreparation(token);
 		expect(listing(folder)).toEqual(["run"]);
 	});
+});
 
-	it("stays when the cleanup fails too, and the next restore finishes that", async () => {
+describe("the cleanup of a refused restore", () => {
+	const REMOVALS = [
+		["the copy", "unlink"],
+		["the copy's folder", "rmdir"],
+	] as const;
+	const held = (code: string): Error => Object.assign(new Error("DYTEST held"), { code });
+	/** The reason stays that of the copy, whatever becomes of the cleanup. */
+	const refusedCopy = (folder: string): Promise<void> =>
+		withoutSpace("image.db", "ENOSPC", () => refused(prepare(folder), "space"));
+	async function nextRestore(folder: string): Promise<void> {
+		await closeNativeBackupPreparation(await prepare(folder));
+		expect(listing(folder)).toEqual(["run"]);
+	}
+
+	it.each(
+		REMOVALS.flatMap(([what, call]) =>
+			["EPERM", "EACCES", "EBUSY"].map((code) => [what, code, call] as const),
+		),
+	)("tries again on Windows to remove %s after %s", async (_, code, call) => {
 		const folder = emptyFolder();
-		const rmdir = vi
-			.spyOn(fs, "rmdir")
-			.mockRejectedValueOnce(Object.assign(new Error("DYTEST busy"), { code: "EBUSY" }));
+		const removing = vi.spyOn(fs, call as "unlink").mockRejectedValueOnce(held(code));
 		try {
-			await withoutSpace("image.db", "ENOSPC", () => refused(prepare(folder), "space"));
+			await refusedCopy(folder);
+			expect(removing).toHaveBeenCalledTimes(WINDOWS ? 2 : 1);
 		} finally {
-			rmdir.mockRestore();
+			removing.mockRestore();
+		}
+		expect(listing(folder)).toHaveLength(WINDOWS ? 1 : 2);
+		await nextRestore(folder);
+	});
+
+	it.each(
+		REMOVALS.flatMap(([what, call]) => [
+			[what, "EBUSY", call, WINDOWS ? 9 : 1] as const,
+			[what, "EIO", call, 1] as const,
+		]),
+	)("leaves %s to the next restore when every try ends with %s", async (_, code, call, tries) => {
+		const folder = emptyFolder();
+		const removing = vi.spyOn(fs, call as "unlink").mockRejectedValue(held(code));
+		try {
+			await refusedCopy(folder);
+			expect(removing).toHaveBeenCalledTimes(tries);
+		} finally {
+			removing.mockRestore();
 		}
 		expect(listing(folder)).toHaveLength(2);
-		await closeNativeBackupPreparation(await prepare(folder));
+		await nextRestore(folder);
+	});
+
+	it.each(REMOVALS)(
+		"never removes what takes the place of %s between two tries",
+		async (_, call) => {
+			const folder = emptyFolder();
+			const aside = free("aside");
+			let name = "";
+			const removing = vi.spyOn(fs, call as "unlink").mockImplementationOnce(async (removed) => {
+				name = String(removed);
+				renameSync(name, aside);
+				if (call === "rmdir") mkdirSync(name, { mode: 0o700 });
+				else writeFileSync(name, "DYTEST", { flag: "wx", mode: 0o600 });
+				throw held("EBUSY");
+			});
+			try {
+				await refusedCopy(folder);
+				expect(removing).toHaveBeenCalledTimes(1);
+			} finally {
+				removing.mockRestore();
+			}
+			rmSync(name, { recursive: true });
+			renameSync(aside, name);
+			await nextRestore(folder);
+		},
+	);
+
+	it("waits on Windows while another program has the copy open", {
+		tags: ["requires:windows"],
+	}, async () => {
+		const folder = emptyFolder();
+		const token = await prepare(folder);
+		const [stage = ""] = listing(folder);
+		// SQLite, like most programs, opens a file so that nobody can remove it meanwhile.
+		const reader = new Database(path.join(folder, stage, "image.db"), { nativeBinding });
+		const { unlink } = fs;
+		const removing = vi.spyOn(fs, "unlink").mockImplementation(async (name) => {
+			try {
+				await unlink(name);
+			} catch (error) {
+				reader.close();
+				throw error;
+			}
+		});
+		try {
+			await closeNativeBackupPreparation(token);
+			expect(removing).toHaveBeenCalledTimes(2);
+		} finally {
+			removing.mockRestore();
+			reader.close();
+		}
 		expect(listing(folder)).toEqual(["run"]);
 	});
 });
