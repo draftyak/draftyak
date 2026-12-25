@@ -41,7 +41,7 @@ const wholeBodies = new Set<Promise<void>>();
 const gateReleases = new Set<() => void>();
 const apply = Reflect.apply;
 const originalWrite = HubStore.prototype.write;
-const originalVerify = AuditChain.prototype.verify;
+const originalVerify = AuditChain.prototype.verifyWhole;
 const originalClose = HubStore.prototype.close;
 const originalProposalDestroy = NativeOutboxProposals.prototype.destroy;
 const originalRevisionDestroy = NativeDraftRevisions.prototype.destroy;
@@ -138,7 +138,7 @@ beforeAll(async () => {
 	restoreWriteObserver = () => {
 		writeObserver.mockRestore();
 	};
-	const auditObserver = vi.spyOn(AuditChain.prototype, "verify").mockImplementation(function (
+	const auditObserver = vi.spyOn(AuditChain.prototype, "verifyWhole").mockImplementation(function (
 		this: AuditChain,
 		db: SqlReader,
 	): ReturnType<typeof originalVerify> {

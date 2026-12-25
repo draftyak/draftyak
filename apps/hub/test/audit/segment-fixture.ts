@@ -3,7 +3,12 @@ import { vi } from "vitest";
 import type { AuditChain, AuditInput } from "../../src/audit/chain.ts";
 import { auditHeadTag } from "../../src/audit/head.ts";
 import { newId } from "../../src/kernel/ids.ts";
-import type { HubStore, SqlTransaction } from "../../src/store/store.ts";
+import {
+	dropStalePages,
+	type HubStore,
+	type SqlTransaction,
+	storeProof,
+} from "../../src/store/store.ts";
 
 export interface AuditRow {
 	seq: number;
@@ -22,6 +27,13 @@ export interface AuditHead {
 	audit_tag: string;
 }
 
+/** The fixture's migrations count as a change by something else: the next check would read twice. */
+export function settle(store: HubStore): void {
+	store.read((db) => {
+		storeProof(db);
+		dropStalePages(db);
+	});
+}
 /** Collects the seq of every audit row a chain check reads, until the mocks are restored. */
 export function watchChainReads(): number[] {
 	const seqs: number[] = [],
