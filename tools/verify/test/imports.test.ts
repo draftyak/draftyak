@@ -3296,7 +3296,7 @@ const SCANNER_RULES: readonly (readonly [string, string, string, (lib: Imports) 
 	],
 	[
 		"a name an import clause binds is no module base",
-		"if (isName(tokens[close + 1], FROM) && !exported) return true;",
+		"if (isName(tokens[close + 1], FROM) && isName(tokens[clause], IMPORT)) return true;",
 		"",
 		(lib) => whys(lib, REBOUND[14] ?? "") === "other-base",
 	],
@@ -3314,7 +3314,7 @@ const SCANNER_RULES: readonly (readonly [string, string, string, (lib: Imports) 
 	],
 	[
 		"a parameter or a catch's name is no module base",
-		'if (isPunct(tokens[close + 1], "{") && !statementHead(tokens, open)) return true;',
+		"if (body && (wide || headed(tokens, open))) return true;",
 		"",
 		(lib) =>
 			whys(lib, REBOUND[3] ?? "") === "other-base" && whys(lib, REBOUND[6] ?? "") === "other-base",
@@ -3655,8 +3655,8 @@ const SCANNER_RULES: readonly (readonly [string, string, string, (lib: Imports) 
 	],
 	[
 		"an as or satisfies cast is read through",
-		"if (cast >= 0) return shapeOf(tokens, from, cast);",
-		"",
+		"if (cast >= 0) {\n\t\tconst past = pastArguments(tokens, cast + 1, to);",
+		"if (false) {\n\t\tconst past = to;",
 		(lib) => placedBy(lib, 'export const m = await import(("./gen/y.ts") as string);', "dynamic"),
 	],
 	[
@@ -3793,8 +3793,8 @@ const SCANNER_RULES: readonly (readonly [string, string, string, (lib: Imports) 
 	],
 	[
 		"a pattern's key binds no name",
-		'if (lead && isPunct(tokens[b + 1], ":") && isPunct(tokens[openerBefore(tokens, b)], "{"))',
-		"if (false)",
+		'if (isPunct(tokens[key + 1], ":")) at = key + 2;',
+		'if (isPunct(tokens[key + 1], ":") && inner !== at) at = key + 2;',
 		(lib) =>
 			whys(
 				lib,
@@ -3918,8 +3918,8 @@ const SCANNER_RULES: readonly (readonly [string, string, string, (lib: Imports) 
 	],
 	[
 		"a file's own process is no built-in",
-		'const module = named ? (local === true ? undefined : "process") : wholes.get(token.value);',
-		'const module = named ? "process" : wholes.get(token.value);',
+		"const real = named && (owned || local !== true);",
+		"const real = named;",
 		(lib) => whys(lib, BUILTIN_READS[12] ?? "") === "",
 	],
 	[
@@ -4001,7 +4001,7 @@ const SCANNER_RULES: readonly (readonly [string, string, string, (lib: Imports) 
 	],
 	[
 		"a code-running name a pattern takes is a member",
-		"return declared || writeAfter(tokens, close) !== null ? token.value : null;",
+		"return patternStart(tokens, open) < 0 ? null : token.value;",
 		"return null;",
 		(lib) => whys(lib, "const { runInNewContext } = sandbox;") === "unread",
 	],
