@@ -205,8 +205,8 @@ export class GmailPolling implements GmailAccountTask {
 export interface GmailSyncWorkersOptions {
 	readonly services: GmailSyncServices;
 	readonly devices: DeviceRegistry;
-	/** Whether the Gmail plugin serves this account. */
-	readonly served: (account: Account) => boolean;
+	/** Whether the Gmail plugin serves this account. It is asked inside a transaction. */
+	readonly served: (account: Account, sql: SqlReader) => boolean;
 	/** In order of urgency; after any piece of work the first one is asked again. */
 	readonly tasks: readonly GmailAccountTask[];
 	readonly gate: SchedulerGate;
@@ -271,7 +271,7 @@ export class GmailSyncWorkers {
 			for (;;) {
 				const page: AccountPage = pageAccounts.call(services.accounts, scope, ownerUserId, after);
 				for (const { account, generation } of page.accounts)
-					if (account.channel === "email" && account.status === "active" && served(account))
+					if (account.channel === "email" && account.status === "active" && served(account, sql))
 						found.push(
 							Object.freeze({
 								accountId: account.id,

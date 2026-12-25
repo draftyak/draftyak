@@ -1,0 +1,537 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type {
+	ChannelService,
+	ChannelServiceParts,
+	ChannelServicesFault,
+	ChannelServicesOptions,
+} from "../../src/lifecycle/channel-services.ts";
+import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
+import type { StandInAnswer } from "./plugin-stand-in.ts";
+
+requireLoopbackNetworkGuard();
+/** The real parser, but not in a thread of its own, whose start takes seconds on a busy machine. */
+vi.mock("@draftyak/content", async (original) => {
+	const content = await original<typeof import("@draftyak/content")>();
+	const { parseMailCore } = await import("@draftyak/content/mail-parser");
+	return {
+		...content,
+		parseMailInWorker: async (...[raw, evidence]: Parameters<typeof content.parseMailInWorker>) =>
+			parseMailCore(raw, evidence),
+	};
+});
+const [
+	{ gmailChannelService },
+	{ sharedGmailReadBudget },
+	{ CredentialVault },
+	{ newId },
+	{ MasterKey },
+	{ createChannelServices },
+	{ createHubLifecycle },
+	{ PluginActivationError },
+	{ FakeClock, settle },
+	{ MAIL_KEY, mailHub, rawRows },
+	{ sessionFixture },
+	{ emailMessage },
+	{ createGoogleFixture },
+	{ CLIENT, mailboxSetup, TOKENS },
+	{ crashed, page, refused, StandInGmail },
+	{ RAW_CONTENT_CHUNK_BYTES },
+] = await Promise.all([
+	import("../../src/channels/gmail/service.ts"),
+	import("../../src/channels/gmail/sync-budget.ts"),
+	import("../../src/credentials/vault.ts"),
+	import("../../src/kernel/ids.ts"),
+	import("../../src/kernel/master-key.ts"),
+	import("../../src/lifecycle/channel-services.ts"),
+	import("../../src/lifecycle/state.ts"),
+	import("../../src/plugins/activation/index.ts"),
+	import("../kernel/fake-clock.ts"),
+	import("../lifecycle/mail-services-fixture.ts"),
+	import("../lifecycle/session-helpers.ts"),
+	import("../sync/apply-fixture.ts"),
+	import("./connection/google-fixture.ts"),
+	import("./mailbox-setup.ts"),
+	import("./plugin-stand-in.ts"),
+	import("../../src/sync/raw-store.ts"),
+]);
+
+const SECOND = 1_000;
+const MINUTE = 60 * SECOND;
+const HOUR = 60 * MINUTE;
+const name = (n: number): string => `DYTEST-m${n}`;
+const names = (...numbers: number[]): string[] => numbers.map(name);
+
+const cleanups: (() => unknown)[] = [];
+afterEach(async () => {
+	for (const cleanup of cleanups.splice(0).toReversed()) await cleanup();
+	vi.restoreAllMocks();
+});
+
+/** An answer that the test gives when it wants to, whatever happens to the call. */
+function held(answer: StandInAnswer) {
+	const { promise, resolve } = Promise.withResolvers<void>();
+	const signals: AbortSignal[] = [];
+	const wait: StandInAnswer = async (call) => {
+		signals.push(call.signal);
+		await promise;
+		return answer(call);
+	};
+	return { answer: wait, give: resolve, signals };
+}
+
+/** A real hub folder and its channel services. The clock and the plugin's processes are made up. */
+async function harness() {
+	const hub = await mailHub();
+	cleanups.push(() => hub.remove());
+	await hub.session.close();
+	const clock = new FakeClock(hub.time.wall, 1_000);
+	const masterKey = new MasterKey(Buffer.alloc(32, MAIL_KEY));
+	const session = await hub.open({ clock, masterKey });
+	const { store } = session;
+	const lifecycle = createHubLifecycle({ clock });
+	cleanups.push(() => lifecycle.stop("shutdown"));
+	await lifecycle.unlock(() => Promise.resolve(session));
+	const setup = mailboxSetup(session, masterKey, clock);
+	cleanups.push(() => setup.close());
+	const gmail = new StandInGmail();
+	const troubles: ChannelServicesFault[] = [];
+	/** The hub's own mail sync, which must leave these mailboxes alone. */
+	const syncMail = vi.fn<ChannelServiceParts["syncMail"]>();
+
+	const { install, change } = setup;
+	const pluginInstanceId = install("channel-gmail");
+	const connect = (options: Partial<Parameters<typeof setup.connect>[0]> = {}) =>
+		setup.connect({ pluginInstanceId, ...options });
+	/** Lets everything go on that needs no time. */
+	const idle = async (): Promise<void> => {
+		for (let quiet = 0; quiet < 3; ) {
+			await settle(6);
+			const due = clock.pending().some(({ dueMono }) => dueMono <= clock.mono);
+			if (due) clock.advance(0);
+			quiet = due ? 0 : quiet + 1;
+		}
+	};
+	/** In steps that also reach a wait which is only armed after the last one. */
+	const pass = async (ms: number): Promise<void> => {
+		const end = clock.mono + ms;
+		await idle();
+		while (clock.mono < end) {
+			clock.advance(Math.min(5_000, end - clock.mono));
+			await idle();
+		}
+	};
+	const until = async (check: () => void): Promise<void> => {
+		await vi.waitFor(
+			async () => {
+				await idle();
+				check();
+			},
+			{ timeout: 15_000 },
+		);
+	};
+	const all = <T>(sql: string): readonly T[] => store.read((db) => db.all<T>(sql));
+	let parts: ChannelServiceParts | undefined;
+	let service: ChannelService | undefined;
+	const start = (more: Partial<ChannelServicesOptions> = {}) =>
+		createChannelServices({
+			session,
+			masterKey,
+			lifecycle,
+			clock,
+			channels: {
+				email: (given) => {
+					parts = given;
+					service = gmailChannelService(gmail)({ ...given, syncMail });
+					return service;
+				},
+			},
+			onError: (code) => troubles.push(code),
+			...more,
+		});
+	return {
+		session,
+		lifecycle,
+		clock,
+		gmail,
+		troubles,
+		syncMail,
+		install,
+		connect,
+		change,
+		idle,
+		pass,
+		until,
+		start,
+		all,
+		parts: () => parts ?? expect.unreachable(),
+		service: () => service ?? expect.unreachable(),
+		mail: (n: number) =>
+			emailMessage(name(n), { internalDate: hub.time.wall - n * SECOND, threadId: `DYTEST-t${n}` }),
+		/** The pages that were asked for. */
+		asked: (accountId?: string) =>
+			gmail.calls
+				.filter(
+					(call) =>
+						call.tool === "channel_sync" && call.accountId === (accountId ?? call.accountId),
+				)
+				.map(({ args: { mode, cursor } }) => (cursor === undefined ? mode : `${mode} ${cursor}`)),
+		messages: () =>
+			all<{ id: string }>(
+				"SELECT provider_id AS id FROM main.content_messages ORDER BY provider_id",
+			).map(({ id }) => id),
+		texts: () =>
+			all<{ id: string }>(
+				"SELECT provider_id AS id FROM main.content_parsed_messages ORDER BY provider_id",
+			).map(({ id }) => id),
+		stops: () =>
+			all<{ code: string | null }>("SELECT stop_code AS code FROM main.gmail_sync_state").map(
+				({ code }) => code,
+			),
+		pause: (paused: boolean): void =>
+			void store.write((db) =>
+				db.run("UPDATE main.native_runtime_settings SET sync_paused=? WHERE singleton=1", [
+					Number(paused),
+				]),
+			),
+		/** Rows that the hub's own connection has changed since it was opened. */
+		changes: () => all<{ n: number }>("SELECT total_changes() AS n")[0]?.n,
+	};
+}
+
+describe("a connected mailbox", () => {
+	it("comes in page by page, with its texts, by the hub's one set of services", async () => {
+		const h = await harness();
+		h.connect();
+		h.gmail.pages.push(
+			page("gi1.c.one", [h.mail(1), h.mail(2)], true),
+			page("gh1.p.100", [h.mail(3)]),
+		);
+		h.start();
+		await h.until(() => expect(h.texts()).toEqual(names(1, 2, 3)));
+		expect(h.asked()).toEqual(["initial", "initial gi1.c.one"]);
+		expect(h.service().jobs).toBeUndefined();
+		expect(h.syncMail).not.toHaveBeenCalled();
+		expect(h.troubles).toEqual([]);
+	});
+
+	it("is polled every thirty seconds, and at the first wake after the computer slept", async () => {
+		const h = await harness();
+		h.connect();
+		h.gmail.pages.push(page("gh1.p.100", [h.mail(1)]), page("gh1.p.101", [h.mail(2)]));
+		const services = h.start();
+		await h.until(() => expect(h.texts()).toEqual(names(1)));
+		await h.pass(29 * SECOND);
+		expect(h.asked()).toHaveLength(1);
+		await h.pass(SECOND);
+		await h.until(() => expect(h.texts()).toEqual(names(1, 2)));
+		// The timers' clock doesn't count the sleep, so no wait ends by itself.
+		h.clock.wall += HOUR;
+		h.gmail.pages.push(page("gh1.p.102", [h.mail(3)]));
+		await h.idle();
+		expect(h.asked()).toHaveLength(2);
+		services.wake();
+		await h.until(() => expect(h.texts()).toEqual(names(1, 2, 3)));
+		expect(h.asked()).toEqual(["initial", "delta gh1.p.100", "delta gh1.p.101"]);
+	});
+
+	it("is polled at once when its plugin saw a change, but not once polling has stopped", async () => {
+		const h = await harness();
+		h.connect();
+		h.gmail.pages.push(page("gh1.p.100", [h.mail(1)]), page("gh1.p.101", [h.mail(2)]));
+		h.start();
+		await h.until(() => expect(h.texts()).toEqual(names(1)));
+		const saw = async (): Promise<void> => {
+			for (const { changed } of h.gmail.attached) await changed();
+			await h.idle();
+		};
+		await saw();
+		await h.until(() => expect(h.texts()).toEqual(names(1, 2)));
+		expect(h.asked()).toHaveLength(2);
+		h.gmail.pages.push(refused("PERMISSION_DENIED"));
+		await saw();
+		expect([h.asked().length, h.stops()]).toEqual([3, ["PERMISSION_DENIED"]]);
+		await saw();
+		await h.pass(20 * MINUTE);
+		expect([h.asked().length, h.stops()]).toEqual([3, ["PERMISSION_DENIED"]]);
+	});
+
+	it("asks for a page that failed again, and loses nothing", async () => {
+		const h = await harness();
+		h.connect();
+		h.gmail.pages.push(
+			page("gh1.p.100", [h.mail(1)]),
+			refused("TRANSIENT"),
+			crashed,
+			page("not a cursor of Gmail", [h.mail(9)]),
+			page("gh1.p.101", [h.mail(2)]),
+		);
+		h.start();
+		await h.pass(5 * MINUTE);
+		await h.until(() => expect(h.texts()).toEqual(names(1, 2)));
+		expect(h.messages()).toEqual(names(1, 2));
+		expect(h.asked().slice(0, 5)).toEqual(["initial", ...Array(4).fill("delta gh1.p.100")]);
+		expect(h.troubles).toEqual([]);
+	});
+
+	it("refreshes its sign-in with the Google client that it was connected with", async () => {
+		const google = await createGoogleFixture();
+		cleanups.push(() => google.close());
+		const h = await harness();
+		h.connect({ expiresAt: 0 });
+		const granted = { access_token: "DYTEST-a2", expires_in: 3_600, token_type: "Bearer" };
+		google.next("/token", { kind: "reply", status: 200, body: JSON.stringify(granted) });
+		const used: string[] = [];
+		h.gmail.pages.push(async (call) => {
+			const { accountId, entry } = call;
+			const binding = { ownerKind: "account", ownerId: accountId, kind: "gmail-oauth" } as const;
+			const request = { requestClass: "read", refresh: entry.refresh } as const;
+			const { vault } = h.parts();
+			// As the hub does it before it sends a request of the plugin to Google.
+			await google.run(() =>
+				vault.withCredential(entry.credential, binding, request, (value) => {
+					used.push(value.kind === "gmail-oauth" ? value.accessToken : value.kind);
+				}),
+			);
+			return page("gh1.p.100", [h.mail(1)])(call);
+		});
+		h.start();
+		await h.until(() => expect(h.texts()).toEqual(names(1)));
+		expect(used).toEqual(["DYTEST-a2"]);
+		expect(
+			google.requests.map(({ body }) => Object.fromEntries(new URLSearchParams(body))),
+		).toEqual([
+			{
+				grant_type: "refresh_token",
+				client_id: CLIENT.clientId,
+				client_secret: CLIENT.clientSecret,
+				refresh_token: TOKENS.refreshToken,
+			},
+		]);
+	});
+
+	it("waits while its plugin is off, and goes on once the plugin is on again", async () => {
+		const h = await harness();
+		h.connect();
+		h.gmail.pages.push(page("gh1.p.100", [h.mail(1)]), page("gh1.p.101", [h.mail(2)]));
+		h.start();
+		await h.until(() => expect(h.texts()).toEqual(names(1)));
+		const turn = (state: string): void =>
+			void h.session.store.write((sql) =>
+				sql.run("UPDATE main.plugin_generations SET state=?,generation=generation+1", [state]),
+			);
+		turn("disabled");
+		h.gmail.refusal = new PluginActivationError("unavailable");
+		await h.gmail.end();
+		await h.pass(MINUTE);
+		expect(h.asked()).toHaveLength(1);
+		turn("staged");
+		h.gmail.refusal = undefined;
+		h.gmail.generation = "3";
+		await h.pass(5 * MINUTE);
+		await h.until(() => expect(h.texts()).toEqual(names(1, 2)));
+		expect(h.asked().slice(0, 2)).toEqual(["initial", "delta gh1.p.100"]);
+		expect([...h.gmail.live].map(({ generation }) => generation)).toEqual(["3"]);
+		expect([h.stops(), h.troubles]).toEqual([[null], []]);
+	});
+
+	it("rests while syncing is paused or the hub is in maintenance, and goes on at once", async () => {
+		const h = await harness();
+		h.connect();
+		h.pause(true);
+		const services = h.start();
+		await h.pass(5 * MINUTE);
+		expect(h.gmail.calls).toEqual([]);
+		h.pause(false);
+		services.wake();
+		await h.idle();
+		expect(h.asked()).toHaveLength(1);
+		const maintenance = await h.lifecycle.enterMaintenance();
+		await h.pass(5 * MINUTE);
+		expect(h.asked()).toHaveLength(1);
+		maintenance.release();
+		await h.idle();
+		expect(h.asked()).toHaveLength(2);
+	});
+
+	it("shares the session's one budget with everything else that reads it", async () => {
+		const h = await harness();
+		const { id } = h.connect();
+		const budget = sharedGmailReadBudget(h.session.store, h.clock);
+		budget.reserve(id, "claim", 2_400);
+		h.start();
+		await h.pass(55 * SECOND);
+		expect(h.asked()).toEqual([]);
+		await h.pass(10 * SECOND);
+		expect(h.asked()).toHaveLength(1);
+	});
+});
+
+describe("the mailboxes of a hub", () => {
+	it("don't hold each other up", async () => {
+		const h = await harness();
+		const [bad, good] = [h.connect({ alias: "dytest-bad" }), h.connect({ alias: "dytest-good" })];
+		let next = 0;
+		h.gmail.pages.push(
+			...Array.from(
+				{ length: 6 },
+				(): StandInAnswer => (call) => {
+					if (call.accountId === bad.id) return refused("PERMISSION_DENIED")(call);
+					next++;
+					return page(`gh1.p.${next}`, [h.mail(next)])(call);
+				},
+			),
+		);
+		h.start();
+		await h.pass(2 * MINUTE);
+		await h.until(() => expect(h.texts()).toEqual(names(1, 2, 3, 4, 5)));
+		expect(h.asked(bad.id)).toEqual(["initial"]);
+		expect(h.asked(good.id)).toHaveLength(5);
+		expect(h.stops().toSorted()).toEqual(["PERMISSION_DENIED", null]);
+		expect(h.troubles).toEqual([]);
+	});
+
+	it("are only those of the Gmail plugin", async () => {
+		const h = await harness();
+		const own = h.connect({ alias: "dytest-own" });
+		h.connect({ alias: "dytest-other", pluginInstanceId: h.install("channel-slack") });
+		h.connect({ alias: "dytest-unknown", pluginInstanceId: newId() });
+		h.start();
+		await h.pass(2 * MINUTE);
+		expect(new Set(h.gmail.calls.map(({ accountId }) => accountId))).toEqual(new Set([own.id]));
+	});
+
+	it("are looked for as soon as one is connected", async () => {
+		const h = await harness();
+		const services = h.start();
+		await h.pass(MINUTE);
+		h.gmail.pages.push(page("gh1.p.100", [h.mail(1)]));
+		const settled = services.watch();
+		h.connect();
+		settled();
+		await h.until(() => expect(h.texts()).toEqual(names(1)));
+		expect(h.clock.mono).toBe(1_000 + MINUTE);
+	});
+
+	it.each([
+		["is disconnected", { status: "disconnecting" }, false, []],
+		["becomes read-only", { mode: "read_only" }, false, ["read_only"]],
+		["signs in again", {}, true, ["full"]],
+	] as const)("lose the worker of one that %s, for a new one or none", async (...row) => {
+		const [, changes, signedIn, modes] = row;
+		const h = await harness();
+		const account = h.connect();
+		const first = held(page("gh1.p.100", [h.mail(1)]));
+		h.gmail.pages.push(first.answer);
+		const services = h.start();
+		await h.idle();
+		expect(first.signals.map(({ aborted }) => aborted)).toEqual([false]);
+		const settled = services.watch();
+		h.change(account, changes, signedIn);
+		settled();
+		await h.idle();
+		expect(first.signals.map(({ aborted }) => aborted)).toEqual([true]);
+		expect(h.gmail.calls.slice(1).map(({ mode }) => mode)).toEqual(modes);
+		first.give();
+		await h.idle();
+		expect(h.messages()).toEqual([]);
+		expect(h.gmail.live.size).toBe(1);
+	});
+
+	it("go on after a stop once one is signed in again", async () => {
+		const h = await harness();
+		const account = h.connect();
+		h.gmail.pages.push(refused("PERMISSION_DENIED"), page("gh1.p.100", [h.mail(1)]));
+		const services = h.start();
+		await h.pass(20 * MINUTE);
+		expect([h.asked().length, h.stops()]).toEqual([1, ["PERMISSION_DENIED"]]);
+		const settled = services.watch();
+		h.change(account, {}, true);
+		settled();
+		await h.until(() => expect(h.texts()).toEqual(names(1)));
+		expect(h.stops()).toContain(null);
+	});
+
+	it("start nothing before the hub has an owner", async () => {
+		const storage = sessionFixture("draftyak-gmail-service-");
+		cleanups.push(() => storage.remove());
+		const clock = new FakeClock();
+		const masterKey = storage.key();
+		const session = await storage.open({ clock, masterKey });
+		const lifecycle = createHubLifecycle({ clock });
+		cleanups.push(() => lifecycle.stop("shutdown"));
+		await lifecycle.unlock(() => Promise.resolve(session));
+		const gmail = new StandInGmail();
+		const create = vi.fn(gmailChannelService(gmail));
+		const channels = { email: create };
+		expect(() => createChannelServices({ session, masterKey, lifecycle, clock, channels })).toThrow(
+			expect.objectContaining({ code: "CHANNEL_SERVICES_NO_OWNER" }),
+		);
+		expect([create.mock.calls, gmail.calls]).toEqual([[], []]);
+	});
+});
+
+describe("the end of the service", () => {
+	it("cuts a page that is being asked for, and writes nothing afterwards", async () => {
+		const h = await harness();
+		h.connect();
+		const first = held(page("gh1.p.100", [h.mail(1)]));
+		h.gmail.pages.push(first.answer);
+		const services = h.start();
+		await h.idle();
+		expect(first.signals.map(({ aborted }) => aborted)).toEqual([false]);
+		await services.close();
+		expect(first.signals.map(({ aborted }) => aborted)).toEqual([true]);
+		expect([h.gmail.live.size, h.gmail.attached.size]).toEqual([0, 0]);
+		const changes = h.changes();
+		first.give();
+		services.wake();
+		await h.pass(5 * MINUTE);
+		expect([h.changes(), h.gmail.calls.length, h.messages()]).toEqual([changes, 1, []]);
+	});
+
+	it("cuts a text that is half saved, and keeps nothing of it", async () => {
+		const h = await harness();
+		h.connect();
+		h.gmail.pages.push(page("gh1.p.100", [h.mail(1)]));
+		const rest = Promise.withResolvers<void>();
+		const saving: Promise<unknown>[] = [];
+		h.gmail.texts.push((call) => {
+			const saved = call.save(Buffer.alloc(3 * RAW_CONTENT_CHUNK_BYTES, "a"), rest.promise);
+			saving.push(saved);
+			return saved;
+		});
+		const services = h.start();
+		await h.until(() => expect(rawRows(h.session)).toEqual([1, 1, 0]));
+		await services.close();
+		expect(rawRows(h.session)).toEqual([0, 0, 0]);
+		const changes = h.changes();
+		rest.resolve();
+		expect((await Promise.allSettled(saving)).map(({ status }) => status)).toEqual(["rejected"]);
+		await h.pass(5 * MINUTE);
+		expect([h.changes(), h.texts()]).toEqual([changes, []]);
+	});
+
+	it("waits for the processes, comes once and leaves the session's vault alone", async () => {
+		const h = await harness();
+		h.connect();
+		h.start();
+		await h.idle();
+		const [process] = h.gmail.live;
+		const gone = Promise.withResolvers<void>();
+		const retire = vi.spyOn(process ?? expect.unreachable(), "retire");
+		retire.mockImplementation(async () => {
+			await gone.promise;
+			return { processes: 1, cleanupFailures: 0 };
+		});
+		const destroy = vi.spyOn(CredentialVault.prototype, "destroy");
+		const ended = vi.fn();
+		const stops = [h.service().stop(), h.service().stop()];
+		void Promise.all(stops).then(ended);
+		await h.idle();
+		expect([retire.mock.calls.length, ended.mock.calls.length]).toEqual([1, 0]);
+		gone.resolve();
+		await h.idle();
+		expect(ended).toHaveBeenCalledOnce();
+		expect(destroy).not.toHaveBeenCalled();
+	});
+});
