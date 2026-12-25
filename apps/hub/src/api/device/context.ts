@@ -39,6 +39,7 @@ import {
 	createNativeProposalProviders,
 	type NativeProposalProviderSet,
 } from "../../outbox/proposal-providers.ts";
+import type { SchedulerStatus } from "../../outbox/scheduler-loop.ts";
 import { createNativeEventWebSocket, type NativeEventWebSocket } from "./events-websocket.ts";
 import {
 	captureNativeOutboxFooterPolicy,
@@ -142,6 +143,11 @@ interface NativeApiStartup {
 	readonly config: NativeDeviceApiConfig;
 }
 
+const NOT_STARTED: SchedulerStatus = Object.freeze({
+	state: "new",
+	schedulingAvailable: false,
+	lastTickWall: null,
+});
 const failedOpens = new WeakMap<object, Owner>();
 const closeListener = NativeDeviceTls.prototype.close;
 const closeSidecar = DevicePairingAuthority.prototype.close;
@@ -442,8 +448,14 @@ async function openContext(
 			try {
 				if (!startup.masterKey) throw new NativeDeviceContextError("CONTEXT_OPTIONS");
 				owner.events = createNativeEventWebSocket(session);
-				if (startup.config.runtimeMode !== undefined)
+				if (startup.config.runtimeMode !== undefined) {
 					owner.runtime = createNativeRuntimeState(session, startup.config.runtimeMode);
+					// Before any loop starts: a lifecycle takes one only, so a start can't be undone.
+					owner.runtime.adoptScheduler({
+						scheduler: { status: () => owner.sending?.scheduler.status() ?? NOT_STARTED },
+						holds: () => owner.sending?.holds() ?? [],
+					});
+				}
 				owner.outbox = createNativeOutboxReadContext(session, startup.masterKey, owner.runtime);
 				if (startup.secret && !session.devices.currentState().bootstrapDone) {
 					owner.sidecar = new DevicePairingAuthority(
@@ -518,7 +530,6 @@ async function openContext(
 							: new SendPathError("SEND_PATH_UNAVAILABLE");
 					}
 					owner.facts = facts;
-					owner.runtime?.adoptScheduler(owner.sending);
 					return owner.sending;
 				},
 				startServices(

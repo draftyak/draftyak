@@ -27,11 +27,17 @@ import { nativeBinding, type SessionFixture, sessionFixture } from "./session-he
 const requests = vi.hoisted(() => ({
 	/** The work of a request for a pairing window, which is refused after it. */
 	work: undefined as ((session: HubSession) => Promise<void>) | undefined,
+	/** The session can't be checked, as while its folder can't be read. */
+	unchecked: false,
 }));
 vi.mock("../../src/lifecycle/session.ts", async (importOriginal) => {
 	const original = await importOriginal<typeof import("../../src/lifecycle/session.ts")>();
 	return {
 		...original,
+		assertHubSessionAdmission(session: unknown): void {
+			if (requests.unchecked) throw new Error("DYTEST-private");
+			original.assertHubSessionAdmission(session);
+		},
 		nativePairingWindows: async (session: HubSession) => ({
 			async open() {
 				await requests.work?.(session);
@@ -43,7 +49,7 @@ vi.mock("../../src/lifecycle/session.ts", async (importOriginal) => {
 
 let fixture: SessionFixture;
 beforeEach(() => {
-	requests.work = undefined;
+	Object.assign(requests, { work: undefined, unchecked: false });
 	fixture = sessionFixture("draftyak-send-path-");
 });
 afterEach(async () => {
@@ -133,6 +139,36 @@ it("runs once for a device context, which ends it before the session", async () 
 	expect(scheduler.status().state).toBe("stopped");
 	expect(closed).toEqual(["store open"]);
 	expect(() => context.startSending({ lifecycle })).toThrow();
+	expect(await lifecycle.stop("shutdown")).toMatchObject({ outstanding: 0, failures: 0 });
+});
+
+it("reports the loop also when the session can't be checked while it starts", async () => {
+	const { confirmed } = await prepareRouteDevices(fixture),
+		lifecycle = createHubLifecycle({ clock: systemClock }),
+		context = await openApi(lifecycle),
+		{ port, hid } = context.endpoint,
+		reported = async (): Promise<unknown> => {
+			const { body } = await exchange(
+				await openFakeDevice({ port, hid }, confirmed),
+				request(port, "GET", "/device/v1/scheduling/outbox"),
+			);
+			return JSON.parse(body.toString("utf8")).scheduling.scheduler;
+		};
+	expect(await reported()).toBe("unavailable");
+	const { scheduler } = context.startSending({
+		lifecycle,
+		channels: {
+			chat() {
+				requests.unchecked = true;
+				throw new Error("DYTEST-private");
+			},
+		},
+	});
+	requests.unchecked = false;
+	expect(scheduler.status().state).toBe("running");
+	expect(await reported()).toBe("running");
+	await context.close();
+	expect(scheduler.status().state).toBe("stopped");
 	expect(await lifecycle.stop("shutdown")).toMatchObject({ outstanding: 0, failures: 0 });
 });
 
