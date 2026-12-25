@@ -210,6 +210,7 @@ describe("the providers in the mounted application", () => {
 		const hub = scriptedProviders();
 		await mount(hub.calls);
 		await add("DYTEST cloud");
+		expect(section("AI providers").textContent).toContain("DYTEST cloud was added");
 		expect(hub.reviews).toEqual([{ kind: "tool.secret-set", ids: [id(901)] }]);
 		await allow(hub, "DYTEST cloud");
 		expect(hub.reviews.at(-1)).toEqual({ kind: "policy.routing-loosen", ids: [id(1), id(901)] });
@@ -227,6 +228,7 @@ describe("the providers in the mounted application", () => {
 		await press("Remove DYTEST cloud");
 		await press("Remove DYTEST cloud now");
 		expect(section("AI providers").textContent).toContain("DYTEST cloud was removed.");
+		expect(section("AI providers").textContent).not.toContain("DYTEST cloud was added");
 		expect(screen.getByText("No AI provider is set up.")).toBeTruthy();
 	});
 
