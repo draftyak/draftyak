@@ -13,6 +13,7 @@ export const ALLOWED_ROOTS: readonly string[] = Object.freeze([
 ]);
 export const ALLOWED_DOCS: readonly string[] = Object.freeze([
 	"docs/roadmap/m7-siwc.md",
+	"docs/runbooks/m7-siwc.md",
 	"docs/adr/0009-s07-siwc-sign-in-with-chatgpt.md",
 ]);
 
