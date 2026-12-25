@@ -138,7 +138,7 @@ mod running {
     };
 
     fn compiled_context() -> Context<MockRuntime> {
-        tauri::generate_context!()
+        tauri::generate_context!(test = true)
     }
 
     fn start(context: Context<MockRuntime>) -> App<MockRuntime> {
