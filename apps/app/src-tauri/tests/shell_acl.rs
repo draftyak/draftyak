@@ -931,6 +931,12 @@ fn an_operation_is_asked_for_by_kind_and_ids_and_the_page_learns_only_that_it_op
             "capabilities",
             json!(["read", "approve"]),
         ),
+        (
+            "data.export",
+            json!([ITEM]),
+            "recipient",
+            json!(format!("age1{}", "q".repeat(58))),
+        ),
     ] {
         let named = json!({"kind": kind, "ids": ids});
         let mut filled = named.clone();

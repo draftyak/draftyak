@@ -16,12 +16,11 @@ const OPERATION: &str = "01JAZ3W3B6Q8M2V0G5T9K4X7RJ";
 const SIGNING_KEY: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q";
 const EVERY_RIGHT: [&str; 5] = ["read", "draft", "organize", "approve", "admin"];
 /// Kinds that have a record in the contract and no layout here.
-const WITHOUT_LAYOUT: [&str; 8] = [
+const WITHOUT_LAYOUT: [&str; 7] = [
     "policy.routing-loosen",
     "policy.auto-draft-enable",
     "tool.secret-set",
     "security.pin-change",
-    "data.export",
     "security.key-rotate",
     "ai.credential-connect",
     "ai.credential-disconnect",
@@ -57,6 +56,10 @@ pub(crate) fn subject(kind: Kind) -> Value {
             "device": CANDIDATE, "name": "Test device", "transportSpkiSha256": hash("b"),
             "signingKey": SIGNING_KEY, "pairedAt": 1_792_342_800_000_u64,
             "current": ["read"], "capabilities": ["read", "draft"],
+        }),
+        Kind::DataExport => json!({
+            "scope": "export", "channel": "email", "account": ACCOUNT, "alias": "gmail-1",
+            "address": "owner@example.test", "recipient": format!("age1{}", "q".repeat(58)),
         }),
         Kind::DataBackup => json!({"scope": "backup"}),
         Kind::PluginInstall | Kind::PluginUpgrade => {
@@ -95,6 +98,7 @@ fn wanted(kind: Kind) -> Option<Wanted> {
             let rights = serde_json::from_value(subject["capabilities"].clone());
             Wanted::Rights(rights.unwrap())
         }
+        Kind::DataExport => Wanted::Recipient(text(&subject["recipient"])),
         _ => return None,
     })
 }
@@ -283,6 +287,11 @@ fn a_value_comes_only_from_native_code_and_the_record_repeats_it() {
             "capabilities",
             json!(["read", "organize"]),
         ),
+        (
+            Kind::DataExport,
+            "recipient",
+            json!(format!("age1{}", "p".repeat(58))),
+        ),
     ] {
         let mut other = subject(kind);
         other[member] = value;
@@ -352,6 +361,7 @@ fn a_record_about_another_item_or_preset_is_refused() {
         (Kind::AccountDisconnect, "account"),
         (Kind::AccountModeFull, "account"),
         (Kind::DeviceCapabilities, "device"),
+        (Kind::DataExport, "account"),
         (Kind::PluginInstall, "registryId"),
     ] {
         let mut changed = subject(kind);
@@ -622,6 +632,26 @@ fn new_codes_name_their_addresses_in_order_or_say_what_none_means() {
 }
 
 #[test]
+fn an_export_says_what_leaves_the_hub_and_who_can_read_it() {
+    let kind = Kind::DataExport;
+    let blocks = layout(kind, &subject(kind));
+    let words = shown(&blocks);
+    for part in [
+        "into two encrypted files for this computer: the messages, and a list that describes every \
+         message.",
+        "Whoever has the secret key that belongs to this public key can read all of it",
+        "a file that was exported can't be taken back",
+        "Nothing changes in the mailbox or on the hub.",
+    ] {
+        assert!(words.contains(part), "{part}");
+    }
+    let facts = facts(&blocks);
+    let key = ["age1", &["qqqq"; 14].join(" "), "qq"].join(" ");
+    assert_eq!(listed(&facts, "Public key"), [key]);
+    assert_eq!(listed(&facts, "Address"), ["owner@example.test"]);
+}
+
+#[test]
 fn every_member_of_a_record_is_on_the_screen() {
     fn leaves(value: &Value, found: &mut Vec<String>) {
         match value {
@@ -643,8 +673,8 @@ fn every_member_of_a_record_is_on_the_screen() {
                 "email" => "Email".to_owned(),
                 "read_only" => "Readonly".to_owned(),
                 "004917" => r#"["004","917"]"#.to_owned(),
-                "device" | "desktop" | "backup" | "install" | "upgrade" | "1792342800000"
-                | SIGNING_KEY => continue,
+                "device" | "desktop" | "export" | "backup" | "install" | "upgrade"
+                | "1792342800000" | SIGNING_KEY => continue,
                 right if EVERY_RIGHT.contains(&right) => continue,
                 other => other.replace(' ', ""),
             };
@@ -685,6 +715,8 @@ fn a_record_with_more_than_its_layout_knows_is_refused() {
             "capabilities",
             json!(["read", "erase"]),
         ),
+        (Kind::DataExport, "scope", json!("everything")),
+        (Kind::DataExport, "channel", json!("chat")),
         (Kind::DataBackup, "scope", json!("everything")),
         (Kind::PluginInstall, "intent", json!("replace")),
     ] {
@@ -710,6 +742,7 @@ fn every_record_of_the_shared_vectors_has_a_full_layout() {
             Kind::BindAddressAdd => "AdminBindAddressSubject",
             Kind::AdvertisedAddressesSet => "AdminAdvertisedAddressesSubject",
             Kind::DeviceCapabilities => "AdminDeviceCapabilitiesSubject",
+            Kind::DataExport => "AdminDataExportSubject",
             Kind::DataBackup => "AdminDataBackupSubject",
             Kind::PluginInstall => "AdminPluginInstallSubject",
             Kind::PluginUpgrade => "AdminPluginUpgradeSubject",

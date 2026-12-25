@@ -20,6 +20,7 @@ use super::{
     time::Clock,
 };
 
+mod export;
 pub(crate) mod network;
 mod record;
 pub mod wanted;
@@ -34,13 +35,14 @@ pub enum Kind {
     BindAddressAdd,
     AdvertisedAddressesSet,
     DeviceCapabilities,
+    DataExport,
     DataBackup,
     PluginInstall,
     PluginUpgrade,
 }
 
 impl Kind {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::PairConfirm,
         Self::AccountConnect,
         Self::AccountDisconnect,
@@ -48,6 +50,7 @@ impl Kind {
         Self::BindAddressAdd,
         Self::AdvertisedAddressesSet,
         Self::DeviceCapabilities,
+        Self::DataExport,
         Self::DataBackup,
         Self::PluginInstall,
         Self::PluginUpgrade,
@@ -66,6 +69,7 @@ impl Kind {
             Self::BindAddressAdd => "access.bind-address-add",
             Self::AdvertisedAddressesSet => "access.advertised-addresses-set",
             Self::DeviceCapabilities => "security.device-capabilities",
+            Self::DataExport => "data.export",
             Self::DataBackup => "data.backup",
             Self::PluginInstall => "plugin.install",
             Self::PluginUpgrade => "plugin.upgrade",
@@ -103,6 +107,7 @@ impl Kind {
             Self::BindAddressAdd => "Open an address for devices",
             Self::AdvertisedAddressesSet => "Set the addresses in pairing codes",
             Self::DeviceCapabilities => "Give a device more rights",
+            Self::DataExport => "Export a mailbox",
             Self::DataBackup => "Back up this hub",
             Self::PluginInstall => "Install a plugin",
             Self::PluginUpgrade => "Update a plugin",
@@ -118,6 +123,7 @@ impl Kind {
             Self::BindAddressAdd => "Open this address",
             Self::AdvertisedAddressesSet => "Set the addresses",
             Self::DeviceCapabilities => "Give these rights",
+            Self::DataExport => "Export",
             Self::DataBackup => "Back up",
             Self::PluginInstall => "Install",
             Self::PluginUpgrade => "Update",
@@ -141,6 +147,7 @@ impl Kind {
             }
             Self::AdvertisedAddressesSet => "New pairing codes follow this setting now.",
             Self::DeviceCapabilities => "The device has the rights that were shown.",
+            Self::DataExport => "The hub accepted this and prepares the two files.",
             Self::DataBackup => "The hub accepted this and makes the backup.",
             Self::PluginInstall | Self::PluginUpgrade => "The hub accepted this.",
         }
@@ -274,9 +281,10 @@ impl Asked {
     fn names(&self, subject: &Value) -> bool {
         let ids: Vec<&Value> = match self.kind {
             Kind::PairConfirm => vec![&subject["candidate"]],
-            Kind::AccountConnect | Kind::AccountDisconnect | Kind::AccountModeFull => {
-                vec![&subject["account"]]
-            }
+            Kind::AccountConnect
+            | Kind::AccountDisconnect
+            | Kind::AccountModeFull
+            | Kind::DataExport => vec![&subject["account"]],
             Kind::DeviceCapabilities => vec![&subject["device"]],
             Kind::BindAddressAdd | Kind::AdvertisedAddressesSet | Kind::DataBackup => Vec::new(),
             Kind::PluginInstall | Kind::PluginUpgrade => {
@@ -444,6 +452,7 @@ impl Operation {
             Kind::BindAddressAdd => network::open_address(subject)?,
             Kind::AdvertisedAddressesSet => network::code_addresses(subject)?,
             Kind::DeviceCapabilities => more_rights(subject, clock)?,
+            Kind::DataExport => export::mailbox(subject)?,
             Kind::DataBackup if subject["scope"] == "backup" => vec![Block::Text {
                 text: "The hub makes one encrypted backup of its data for this computer.".into(),
             }],
@@ -481,7 +490,7 @@ fn moment(label: &'static str, instant: &Value, clock: &Clock) -> Fact {
     }
 }
 
-/// A hash in groups of four, which two people can read to each other.
+/// A hash or a key in groups of four, which two people can read to each other.
 fn hash(label: &'static str, hex: &str) -> Fact {
     let groups: Vec<&str> = (0..hex.len())
         .step_by(4)
