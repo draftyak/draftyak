@@ -460,7 +460,7 @@ class SupervisedDraftProvider implements PluginDraftProvider {
 		let result: HostFetchResult;
 		try {
 			result = await stream.response;
-			// A stream that broke off while a chunk was on its way can't tell the plugin anymore.
+			// A stream that was cut while a chunk was on its way can't tell the plugin anymore.
 			completion.catch(() => {
 				if (!call.refused && !context.signal.aborted) call.stop();
 			});

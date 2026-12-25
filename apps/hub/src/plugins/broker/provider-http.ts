@@ -139,12 +139,69 @@ function untilAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 	});
 }
 
+/**
+ * Hands on what arrives. What comes while a piece is being delivered is joined into the next one,
+ * so that one check covers all of it. Once that holds MAX_INLINE_BYTES, the sender has to wait. A
+ * response that breaks off throws after what it brought.
+ */
+async function* joinedPieces(response: IncomingMessage): AsyncGenerator<Buffer, void> {
+	let held: Buffer[] = [];
+	let size = 0;
+	let open = true;
+	let change = Promise.withResolvers<void>();
+	const changed = (): void => {
+		change.resolve();
+		change = Promise.withResolvers<void>();
+	};
+	const take = (): Buffer[] => {
+		const taken = held;
+		held = [];
+		size = 0;
+		changed();
+		return taken;
+	};
+	const reading = (async () => {
+		try {
+			for await (const raw of response) {
+				if (!Buffer.isBuffer(raw)) throw refused();
+				for (let rest = raw; rest.length > 0; ) {
+					while (size === MAX_INLINE_BYTES) await change.promise;
+					const part = rest.subarray(0, MAX_INLINE_BYTES - size);
+					rest = rest.subarray(part.length);
+					held.push(part);
+					size += part.length;
+					changed();
+				}
+			}
+		} finally {
+			open = false;
+			changed();
+		}
+	})();
+	void reading.catch(() => undefined);
+	try {
+		while (true) {
+			while (open && held.length === 0) await change.promise;
+			if (held.length === 0) break;
+			const piece = Buffer.concat(take());
+			try {
+				yield piece;
+			} finally {
+				piece.fill(0);
+			}
+		}
+		await reading;
+	} finally {
+		response.destroy();
+		take();
+	}
+}
+
 async function streamResponse(
 	response: IncomingMessage,
 	delivery: StreamDelivery,
 	key: string | undefined,
 	signal: AbortSignal,
-	transportSignal: AbortSignal,
 	status: number,
 	assertNativeCurrent: () => void,
 	observation?: ResponseObservation,
@@ -159,7 +216,7 @@ async function streamResponse(
 		terminal = false,
 		released = false;
 	const notify = async (bytes: Uint8Array, done: boolean, control = false): Promise<void> => {
-		if (!control) transportSignal.throwIfAborted();
+		if (!control) signal.throwIfAborted();
 		const params = HostStreamChunk.parse({
 			streamId: delivery.streamId,
 			sequence: sequence++,
@@ -175,9 +232,9 @@ async function streamResponse(
 		busy = true;
 		const pending = Promise.resolve().then(() => {
 			if (!control) {
-				transportSignal.throwIfAborted();
+				signal.throwIfAborted();
 				assertNativeCurrent();
-				transportSignal.throwIfAborted();
+				signal.throwIfAborted();
 			}
 			return delivery.sink(notification, signal);
 		});
@@ -190,15 +247,15 @@ async function streamResponse(
 				busy = false;
 			},
 		);
-		await untilAbort(pending, control ? signal : transportSignal);
+		await untilAbort(pending, signal);
 		if (done) terminal = true;
 	};
 	try {
-		await untilAbort(delivery.started, transportSignal);
+		await untilAbort(delivery.started, signal);
 		released = true;
-		for await (const raw of response) {
-			transportSignal.throwIfAborted();
-			if (!Buffer.isBuffer(raw) || raw.length > maxBytes - total) throw refused();
+		for await (const raw of joinedPieces(response)) {
+			signal.throwIfAborted();
+			if (raw.length > maxBytes - total) throw refused();
 			total += raw.length;
 			if (observation) observed.push(Buffer.from(raw));
 			const joined = Buffer.concat([tail, raw]);
@@ -232,17 +289,7 @@ async function streamResponse(
 		await notify(tail, true);
 		observation?.acknowledge();
 	} catch {
-		// Headers may have been delivered before start. Release the failed socket now, but
-		// preserve reply-before-notification ordering for its terminal frame under the deadline.
 		response.destroy();
-		if (!released && !signal.aborted) {
-			try {
-				await untilAbort(delivery.started, signal);
-				released = true;
-			} catch {
-				/* Canceled before delivery starts. */
-			}
-		}
 		// A stalled sink cannot accept an ordered terminal frame. Cancellation still releases
 		// native resources; responsive sinks receive only this fixed, content-free error.
 		if (released && !busy && !terminal) {
@@ -324,12 +371,10 @@ function fetchPinned(
 		let incoming: IncomingMessage | undefined;
 		let length = 0;
 		const chunks: Buffer[] = [];
-		const transportAbort = new AbortController();
 		let streaming = false;
 		const fail = (): void => {
 			if (streaming) {
-				transportAbort.abort();
-				// Cancel an idle async-iterator read as well as a pending sink acknowledgment.
+				// Ends the reading. What already arrived still goes out, unless the signal was aborted.
 				incoming?.destroy();
 				req?.destroy();
 				connection.destroy();
@@ -429,7 +474,6 @@ function fetchPinned(
 							delivery,
 							key,
 							signal,
-							AbortSignal.any([signal, transportAbort.signal]),
 							status,
 							assertNativeCurrent,
 							observation,
