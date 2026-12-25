@@ -250,14 +250,18 @@ async fn a_wrong_pin_is_said_and_the_same_request_goes_on() {
 
 #[tokio::test]
 async fn a_restart_a_revoked_device_and_a_changed_record_end_the_request() {
+    let gone = "The hub no longer has this request. It ended, it was used, the hub restarted, or \
+                something that it names has changed.";
     for (what, words_of_it) in [
-        ("restart", "The hub no longer has this request."),
+        ("restart", gone),
+        ("stale", gone),
         ("revoked", "This device may not do this on this hub."),
         ("changed", "Nothing was confirmed."),
     ] {
         let (hub, mut panel) = opened(Kind::AccountDisconnect).await;
         match what {
             "restart" => hub.restart(),
+            "stale" => hub.state().refused = Some(("admin", "STALE")),
             "revoked" => hub.state().capabilities.clear(),
             _ => {
                 hub.state().edit = Some(Box::new(|route, answer: &mut Value| {
