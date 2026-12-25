@@ -1,0 +1,12 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/hub/src/channels/slack/*.ts",
+        "$TURBO_ROOT$/plugins/channel-slack/src/install-manifest.ts"
+      ]
+    }
+  }
+}
