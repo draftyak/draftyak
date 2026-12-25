@@ -324,18 +324,19 @@ export class NativeSyncCursors {
 		)
 			refuse();
 	}
-	#retireUnanchored(
+	#retireStranded(
 		scope: WorkScope,
 		sql: SqlTransaction,
 		ref: MetadataAccountRef,
 		owner: string,
+		at: number,
 	): boolean {
 		const raw = sql.get<ScanRow>(`${ROW} WHERE account_id=? AND status='active' LIMIT 1`, [
 			ref.accountId,
 		]);
 		if (!raw) return false;
 		const row = stored(raw);
-		if (row.anchorVersion !== 0) return false;
+		if (row.anchorAt !== null && row.anchorAt <= at) return false;
 		if (row.accountId !== ref.accountId || row.ownerId !== owner) refuse();
 		const job = this.#job(scope, row, row.jobId);
 		if (
@@ -449,13 +450,17 @@ export class NativeSyncCursors {
 	): Readonly<{ ownerId: string; checkpoint: MetadataCheckpoint }> {
 		return this.#work(scope, (sql) => this.#current(scope, sql, reference(input)));
 	}
-	/** Retires at most one active pre-anchor journal; checkpoints and history remain untouched. */
-	retireUnanchored(scope: WorkScope, input: MetadataAccountRef): boolean {
+	/**
+	 * Ends the account's active scan if check() refuses all of its pages: it has no anchor, or the
+	 * clock was set back behind its start. Checkpoint and history stay. A correction by a few
+	 * milliseconds only hits a scan that has just begun, so no long listing starts over.
+	 */
+	retireStranded(scope: WorkScope, input: MetadataAccountRef): boolean {
 		return this.#work(scope, (sql) => {
 			const ref = reference(input);
 			const current = this.#current(scope, sql, ref);
-			this.#boundary(scope, ref, current.ownerId);
-			return this.#retireUnanchored(scope, sql, ref, current.ownerId);
+			const { at } = this.#boundary(scope, ref, current.ownerId);
+			return this.#retireStranded(scope, sql, ref, current.ownerId, at);
 		});
 	}
 	/** The only mode in which create() starts a scan now. */
@@ -480,7 +485,7 @@ export class NativeSyncCursors {
 			const boundary = this.#boundary(scope, ref, current.ownerId);
 			const since = Math.max(boundary.since, requestedSince);
 			if (since > boundary.at) refuse();
-			this.#retireUnanchored(scope, sql, ref, current.ownerId);
+			this.#retireStranded(scope, sql, ref, current.ownerId, boundary.at);
 			const mode = this.#nextMode(sql, ref, current);
 			if (value.requestMode !== mode) refuse();
 			const active = sql.get<{ id: string }>(
