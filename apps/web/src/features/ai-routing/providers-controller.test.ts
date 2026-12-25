@@ -1,0 +1,859 @@
+import { type ApiAccountPage, ApiClientError } from "@draftyak/client";
+import { Account } from "@draftyak/protocol/entities/account";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { addAiMode } from "../ai-modes.ts";
+import type {
+	AccountRouting,
+	NewProvider,
+	ProviderCalls,
+	ProviderChoiceAnswer,
+	ProviderInstance,
+	ProviderPort,
+} from "./provider-port.ts";
+import {
+	createProvidersController,
+	type ProvidersController,
+	type ReadyProviders,
+} from "./providers-controller.ts";
+
+const id = (value: number): string => String(value).padStart(26, "0");
+const SIGNAL = { signal: expect.any(AbortSignal) };
+
+function instance(value: number, facts: Partial<ProviderInstance> = {}): ProviderInstance {
+	return {
+		id: id(value),
+		name: `DYTEST provider ${value}`,
+		pluginId: "ai-messages-api",
+		profile: "messages-api-v1",
+		endpoint: "https://models.example.invalid/v1/messages",
+		model: "dytest-model",
+		training: "no-train",
+		configurationRevision: 1,
+		state: "enabled",
+		destination: "cloud",
+		...facts,
+	};
+}
+const server = (value: number, facts: Partial<ProviderInstance> = {}): ProviderInstance =>
+	instance(value, {
+		pluginId: "ai-chat-completions",
+		profile: "chat-completions-v1",
+		endpoint: "http://127.0.0.1:8080/v1/chat/completions",
+		destination: "local",
+		...facts,
+	});
+
+function record(value: number, status: Account["status"] = "active") {
+	const account = Account.parse({
+		channel: "email",
+		id: id(value),
+		userId: id(90),
+		alias: `dytest-${value}`,
+		mode: "full",
+		status,
+		deletionDeadline: null,
+		historyLimitDays: 30,
+		disclosureVersion: 1,
+		createdAt: 0,
+		pluginInstanceId: id(91),
+		address: `owner${value}@example.invalid`,
+	});
+	return { account, generation: 1 };
+}
+
+const KEYED: NewProvider = {
+	name: "DYTEST new",
+	pluginId: "ai-messages-api",
+	profile: "messages-api-v1",
+	model: "dytest-model",
+	training: "no-train",
+	server: null,
+};
+const KEYLESS: NewProvider = {
+	...KEYED,
+	pluginId: "ai-chat-completions",
+	profile: "chat-completions-v1",
+	server: {
+		endpoint: "http://127.0.0.1:8080/v1/chat/completions",
+		format: "json_schema",
+		allowPlaintextLan: false,
+	},
+};
+
+function routing(value: number, facts: Partial<AccountRouting> = {}): AccountRouting {
+	return {
+		accountId: id(value),
+		revision: 3,
+		providerId: null,
+		refusal: "not-chosen",
+		automatic: false,
+		permissions: [],
+		...facts,
+	};
+}
+
+/** A hub with one hosted provider, 11, that account 1 allows and uses. */
+function hub() {
+	const held = {
+		instances: [instance(11)] as ProviderInstance[],
+		accounts: [record(1), record(2)],
+		routing: [
+			routing(1, {
+				providerId: id(11),
+				refusal: null,
+				permissions: [{ providerId: id(11), since: 5, lapsed: null }],
+			}),
+			routing(2),
+		] as AccountRouting[],
+	};
+	const calls = {
+		pageAccounts: vi.fn<ProviderPort["pageAccounts"]>(
+			async () => ({ accounts: held.accounts, nextId: null }) as ApiAccountPage,
+		),
+		listAiInstances: vi.fn<ProviderCalls["listAiInstances"]>(async () => ({
+			instances: held.instances,
+		})),
+		getAccountRouting: vi.fn<ProviderCalls["getAccountRouting"]>(async (accountId) => {
+			const found = held.routing.find((known) => known.accountId === accountId);
+			if (found === undefined) throw new ApiClientError("NOT_FOUND");
+			return found;
+		}),
+		withdrawProvider: vi.fn<ProviderCalls["withdrawProvider"]>(async () => ({
+			consentWithdrawn: true,
+			autoDraftStopped: false,
+		})),
+		chooseAccountProvider: vi.fn<ProviderCalls["chooseAccountProvider"]>(
+			async (accountId, instanceId, revision) => ({
+				outcome: "chosen",
+				routing: {
+					...routing(0),
+					accountId,
+					providerId: instanceId,
+					refusal: null,
+					revision: revision + 1,
+				},
+			}),
+		),
+		createAiInstance: vi.fn<ProviderCalls["createAiInstance"]>(async () => ({
+			outcome: "saved",
+			instance: instance(12),
+		})),
+		changeAiInstance: vi.fn<ProviderCalls["changeAiInstance"]>(async () => ({
+			outcome: "saved",
+			instance: instance(11, { model: "dytest-next", configurationRevision: 2 }),
+		})),
+		removeAiInstance: vi.fn<ProviderCalls["removeAiInstance"]>(async () => ({
+			outcome: "removed",
+			notices: [],
+		})),
+		openReview: vi.fn<ProviderCalls["openReview"]>(async () => "opened"),
+	};
+	return { held, calls };
+}
+
+const settle = async (): Promise<void> => {
+	for (let turn = 0; turn < 3; turn++) await new Promise<void>((done) => setImmediate(done));
+};
+const made: ProvidersController[] = [];
+
+function create(port: ProviderPort): ProvidersController {
+	const controller = createProvidersController(port);
+	made.push(controller);
+	return controller;
+}
+
+async function opened(port: ProviderPort): Promise<ProvidersController> {
+	const controller = create(port);
+	controller.open();
+	await settle();
+	return controller;
+}
+
+function ready(controller: ProvidersController): ReadyProviders {
+	const snapshot = controller.getSnapshot();
+	if (snapshot.status !== "ready") throw new Error(`DYTEST not ready: ${snapshot.status}`);
+	return snapshot;
+}
+const names = (controller: ProvidersController): string[] =>
+	ready(controller).providers.map(({ name }) => name);
+const allowedBy = (controller: ProvidersController, account = 0): readonly unknown[] | null =>
+	ready(controller).accounts[account]?.routing?.permissions ?? null;
+const chosenBy = (controller: ProvidersController, account = 0): string | null | undefined =>
+	ready(controller).accounts[account]?.routing?.providerId;
+
+afterEach(async () => {
+	for (const controller of made.splice(0)) await controller.close();
+});
+
+describe("reading the providers", () => {
+	it("starts only when a view shows them, and once", async () => {
+		const { calls } = hub();
+		const controller = create(calls);
+		await controller.refetch(new AbortController().signal);
+		controller.retry();
+		expect(calls.listAiInstances).not.toHaveBeenCalled();
+		expect(controller.getSnapshot()).toEqual({ status: "idle" });
+		controller.open();
+		controller.open();
+		expect(controller.getSnapshot()).toEqual({ status: "loading" });
+		await settle();
+		expect(calls.listAiInstances).toHaveBeenCalledExactlyOnceWith(SIGNAL);
+		expect(calls.getAccountRouting.mock.calls).toEqual([
+			[id(1), SIGNAL],
+			[id(2), SIGNAL],
+		]);
+		const { providers, accounts, stale } = ready(controller);
+		expect(stale).toBe(false);
+		expect(providers).toEqual([
+			{
+				id: id(11),
+				name: "DYTEST provider 11",
+				hosted: true,
+				mode: "api-key",
+				endpoint: "https://models.example.invalid/v1/messages",
+				model: "dytest-model",
+				training: "no-train",
+				state: "enabled",
+				revision: 1,
+				destination: "cloud",
+			},
+		]);
+		expect(
+			accounts.map(({ routing: known }) => [known?.providerId, known?.permissions.length]),
+		).toEqual([
+			[id(11), 1],
+			[null, 0],
+		]);
+		expect(Object.isFrozen(accounts[0]?.account)).toBe(true);
+	});
+
+	it.each<[string, ProviderInstance, object]>([
+		["a server on this computer", server(12), { hosted: false, mode: "none" }],
+		[
+			"a server in the local network with a key",
+			server(12, { endpoint: "https://192.168.0.2/api/chat", destination: "local-network" }),
+			{ hosted: false, mode: "api-key", destination: "local-network" },
+		],
+		[
+			"a server in the local network that can't be sent a key",
+			server(12, { endpoint: "http://192.168.0.2/api/chat", destination: "local-network" }),
+			{ hosted: false, mode: "none", destination: "local-network" },
+		],
+		[
+			"a server known by name",
+			server(12, { endpoint: "https://models.example.invalid/api/chat", destination: null }),
+			{ hosted: false, mode: "api-key", destination: null },
+		],
+		[
+			"a provider that may train",
+			instance(12, { training: "may-train" }),
+			{ hosted: true, destination: "cloud", training: "may-train" },
+		],
+		[
+			"a kind this page doesn't set up",
+			instance(12, { profile: "dytest-other-v1" }),
+			{ hosted: true, mode: "other" },
+		],
+	])("describes %s", async (_case, listed, facts) => {
+		const { calls, held } = hub();
+		held.instances = [listed];
+		expect(ready(await opened(calls)).providers[0]).toMatchObject(facts);
+	});
+
+	it("reads again when the view comes back, but not twice at once", async () => {
+		const { calls } = hub();
+		const controller = await opened(calls);
+		controller.open();
+		controller.open();
+		expect(ready(controller).stale).toBe(false);
+		await settle();
+		expect(calls.listAiInstances).toHaveBeenCalledTimes(2);
+	});
+
+	it("reads every page of the accounts", async () => {
+		const { calls } = hub();
+		calls.pageAccounts
+			.mockResolvedValueOnce({ accounts: [record(1)], nextId: id(1) } as ApiAccountPage)
+			.mockResolvedValueOnce({ accounts: [record(2)], nextId: null } as ApiAccountPage);
+		const controller = await opened(calls);
+		expect(calls.pageAccounts.mock.calls.map(([after]) => after)).toEqual([null, id(1)]);
+		expect(ready(controller).accounts).toHaveLength(2);
+	});
+
+	it("gives up on a directory that goes in circles", async () => {
+		const { calls } = hub();
+		calls.pageAccounts.mockResolvedValue({
+			accounts: [record(1)],
+			nextId: id(1),
+		} as ApiAccountPage);
+		expect((await opened(calls)).getSnapshot()).toEqual({ status: "error" });
+		expect(calls.pageAccounts).toHaveBeenCalledTimes(2);
+	});
+
+	it.each<[string, (made: ReturnType<typeof hub>) => void]>([
+		["a missing hub", ({ calls }) => calls.listAiInstances.mockRejectedValue(new Error("DYTEST"))],
+		["an unknown field", ({ held }) => Object.assign(held.instances[0] ?? {}, { key: "DYTEST" })],
+		["the same provider twice", ({ held }) => held.instances.push(instance(11))],
+		[
+			"more providers than a hub can hold",
+			({ held }) => {
+				held.instances = Array.from({ length: 33 }, (_, index) => instance(100 + index));
+			},
+		],
+		[
+			"a permission without a time",
+			({ held }) => {
+				held.routing = [
+					routing(1, { permissions: [{ providerId: id(11), since: -1, lapsed: null }] }),
+				];
+			},
+		],
+		[
+			"the same permission twice",
+			({ held }) => {
+				const permission = { providerId: id(11), since: 5, lapsed: null };
+				held.routing = [routing(1, { permissions: [permission, permission] })];
+			},
+		],
+		[
+			"neither a provider nor a reason for none",
+			({ held }) => {
+				held.routing = [routing(1, { refusal: null })];
+			},
+		],
+		[
+			"the answer for another account",
+			({ calls }) => calls.getAccountRouting.mockResolvedValue(routing(2)),
+		],
+		[
+			"no answer about the permissions",
+			({ calls }) => calls.getAccountRouting.mockRejectedValue(new Error("DYTEST")),
+		],
+	])("shows nothing after %s, and reads again when asked", async (_case, spoil) => {
+		const spoiled = hub();
+		spoil(spoiled);
+		const controller = await opened(spoiled.calls);
+		expect(controller.getSnapshot()).toEqual({ status: "error" });
+		const { calls } = hub();
+		spoiled.calls.listAiInstances.mockImplementation(calls.listAiInstances);
+		spoiled.calls.getAccountRouting.mockImplementation(calls.getAccountRouting);
+		controller.retry();
+		controller.retry();
+		expect(controller.getSnapshot()).toEqual({ status: "loading" });
+		await settle();
+		expect(names(controller)).toEqual(["DYTEST provider 11"]);
+		expect(spoiled.calls.listAiInstances).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps what it had when a later read fails, and says that it is old", async () => {
+		const { calls } = hub();
+		const controller = await opened(calls);
+		calls.listAiInstances.mockRejectedValueOnce(new Error("DYTEST"));
+		await expect(controller.refetch(new AbortController().signal)).rejects.toThrow(
+			"Providers unavailable",
+		);
+		expect(ready(controller).stale).toBe(true);
+		expect(names(controller)).toEqual(["DYTEST provider 11"]);
+		controller.retry();
+		await settle();
+		expect(ready(controller).stale).toBe(false);
+	});
+
+	it("reads once more for all who ask during a read", async () => {
+		const { calls, held } = hub();
+		const controller = await opened(calls);
+		const gate = Promise.withResolvers<void>();
+		calls.listAiInstances.mockImplementationOnce(async () => {
+			const { instances } = held;
+			await gate.promise;
+			return { instances };
+		});
+		const first = controller.refetch(new AbortController().signal);
+		held.instances = [instance(12)];
+		const later = [1, 2].map(() => controller.refetch(new AbortController().signal));
+		gate.resolve();
+		await first;
+		await Promise.all(later);
+		expect(names(controller)).toEqual(["DYTEST provider 12"]);
+		expect(calls.listAiInstances).toHaveBeenCalledTimes(3);
+	});
+
+	it("lets a caller leave without stopping the read for the others", async () => {
+		const { calls } = hub();
+		const controller = await opened(calls);
+		const caller = new AbortController();
+		const left = controller.refetch(caller.signal);
+		const stays = controller.refetch(new AbortController().signal);
+		caller.abort(new Error("DYTEST left"));
+		await expect(left).rejects.toThrow("DYTEST left");
+		await stays;
+		await expect(controller.refetch(caller.signal)).rejects.toThrow("DYTEST left");
+	});
+
+	it("ends its reads when it closes, and starts none afterwards", async () => {
+		const { calls } = hub();
+		let signal: AbortSignal | undefined;
+		calls.listAiInstances.mockImplementation(async (options) => {
+			signal = options?.signal;
+			return new Promise((_, reject) => {
+				signal?.addEventListener("abort", () => reject(new Error("DYTEST aborted")));
+			});
+		});
+		const controller = create(calls);
+		controller.open();
+		const waiting = controller.refetch(new AbortController().signal);
+		const closing = controller.close();
+		expect(signal?.aborted).toBe(true);
+		expect(controller.close()).toBe(closing);
+		await expect(waiting).rejects.toThrow("Providers unavailable");
+		await closing;
+		expect(controller.getSnapshot()).toEqual({ status: "closed" });
+		controller.open();
+		controller.retry();
+		await controller.refetch(new AbortController().signal);
+		await expect(controller.intents.enterKey(id(11))).rejects.toThrow("Providers unavailable");
+		expect(calls.listAiInstances).toHaveBeenCalledOnce();
+		expect(calls.openReview).not.toHaveBeenCalled();
+	});
+});
+
+describe("a version without a call", () => {
+	it("says that it has no providers at all without their list", async () => {
+		const { calls } = hub();
+		const controller = await opened({ pageAccounts: calls.pageAccounts });
+		expect(controller.getSnapshot()).toEqual({ status: "unavailable" });
+		controller.retry();
+		await controller.refetch(new AbortController().signal);
+		expect(calls.pageAccounts).not.toHaveBeenCalled();
+	});
+
+	it("never says what an account allows when the hub can't tell", async () => {
+		const { calls, held } = hub();
+		const { getAccountRouting: _, ...older } = calls;
+		expect(ready(await opened(older)).accounts.map(({ routing: known }) => known)).toEqual([
+			null,
+			null,
+		]);
+		held.routing = held.routing.slice(1);
+		const controller = await opened(calls);
+		expect(allowedBy(controller, 0)).toBeNull();
+		expect(allowedBy(controller, 1)).toEqual([]);
+		expect(await controller.intents.chooseProvider(id(1), id(11))).toBe("changed");
+		expect(calls.chooseAccountProvider).not.toHaveBeenCalled();
+	});
+
+	it("answers each action in one fixed way and asks the hub nothing", async () => {
+		const { calls } = hub();
+		const { pageAccounts, listAiInstances, getAccountRouting } = calls;
+		const port = { pageAccounts, listAiInstances, getAccountRouting };
+		const { can, intents } = await opened(port);
+		expect(
+			await Promise.all([
+				intents.requestPermission(id(1), id(11)),
+				intents.withdrawPermission(id(1), id(11)),
+				intents.chooseProvider(id(1), id(11)),
+				intents.enterKey(id(11)),
+				intents.addProvider(KEYED),
+				intents.addProvider(KEYLESS),
+				intents.changeProvider(id(11), { configurationRevision: 1, model: "dytest-next" }),
+			]),
+		).toEqual(Array.from({ length: 7 }, () => "unavailable"));
+		expect(await intents.removeProvider(id(11))).toEqual({ answer: "unavailable", notices: [] });
+		expect(listAiInstances).toHaveBeenCalledOnce();
+		expect(can).toEqual({
+			approvalWindow: false,
+			permissions: true,
+			withdraw: false,
+			choose: false,
+			add: false,
+			change: false,
+			remove: false,
+		});
+		expect(Object.values(create(calls).can).every(Boolean)).toBe(true);
+	});
+
+	it("adds no provider that needs a key without the window that takes it", async () => {
+		const { calls } = hub();
+		const { openReview: _, ...browser } = calls;
+		const { intents } = await opened(browser);
+		expect(await intents.addProvider(KEYED)).toBe("unavailable");
+		const network = { ...KEYLESS, server: { ...KEYLESS.server, endpoint: "https://192.168.0.2/" } };
+		expect(await intents.addProvider(network as NewProvider)).toBe("unavailable");
+		expect(calls.createAiInstance).not.toHaveBeenCalled();
+		calls.createAiInstance.mockResolvedValue({ outcome: "saved", instance: server(12) });
+		expect(await intents.addProvider(KEYLESS)).toBe("added");
+	});
+});
+
+describe("a provider of a plugin that came with a billing mode", () => {
+	const PLAN = {
+		pluginId: "dytest-ai",
+		profile: "responses-plan-v1",
+		endpoint: "https://plan.example.invalid/v1/responses",
+	};
+	const addPlan = (): (() => void) =>
+		addAiMode({
+			provider: { mode: "dytest-plan", component: () => null },
+			billing: { mode: "dytest-plan", label: "DYTEST plan", component: () => null },
+			plugin: { id: PLAN.pluginId, label: "DYTEST plan", profiles: ["responses-plan-v1"] },
+		});
+	const modes = (controller: ProvidersController): unknown[] =>
+		ready(controller).providers.map(({ mode, hosted }) => [mode, hosted]);
+
+	it("is known as one while the plugin is there, without another read", async () => {
+		const { calls, held } = hub();
+		held.instances = [instance(12, PLAN), instance(13, { ...PLAN, profile: "responses-api-v1" })];
+		const controller = await opened(calls);
+		const seen = vi.fn();
+		controller.subscribe(seen);
+		expect(modes(controller)).toEqual([
+			["other", true],
+			["other", true],
+		]);
+		const release = addPlan();
+		expect(modes(controller)).toEqual([
+			["dytest-plan", true],
+			["other", true],
+		]);
+		release();
+		expect(modes(controller)[0]).toEqual(["other", true]);
+		expect(seen).toHaveBeenCalledTimes(2);
+		await controller.close();
+		addPlan()();
+		expect(seen).toHaveBeenCalledTimes(3);
+		expect(calls.listAiInstances).toHaveBeenCalledOnce();
+	});
+
+	it("is added without a key, and only while the plugin is there", async () => {
+		const { calls } = hub();
+		calls.createAiInstance.mockResolvedValue({ outcome: "saved", instance: instance(12, PLAN) });
+		const controller = await opened(calls);
+		const { pluginId, profile } = PLAN;
+		const asked: NewProvider = { ...KEYED, pluginId, profile };
+		expect(await controller.intents.addProvider(asked)).toBe("unavailable");
+		const release = addPlan();
+		expect(await controller.intents.addProvider(asked)).toBe("added");
+		expect(calls.createAiInstance).toHaveBeenCalledExactlyOnceWith(asked, SIGNAL);
+		expect(modes(controller).at(-1)).toEqual(["dytest-plan", true]);
+		expect(calls.openReview).not.toHaveBeenCalled();
+		release();
+	});
+});
+
+describe("asking for a permission", () => {
+	it("opens the approval window with the ids alone, after another look at the facts", async () => {
+		const { calls } = hub();
+		const { intents } = await opened(calls);
+		expect(await intents.requestPermission(id(2), id(11))).toBe("done");
+		expect(calls.listAiInstances).toHaveBeenCalledTimes(2);
+		expect(calls.openReview).toHaveBeenCalledExactlyOnceWith(
+			{ kind: "policy.routing-loosen", ids: [id(2), id(11)] },
+			expect.any(AbortSignal),
+		);
+	});
+
+	it.each<[string, (made: ReturnType<typeof hub>) => void]>([
+		[
+			"address",
+			({ held }) => {
+				held.instances = [instance(11, { endpoint: "https://other.example.invalid/" })];
+			},
+		],
+		[
+			"destination",
+			({ held }) => {
+				held.instances = [instance(11, { destination: null })];
+			},
+		],
+		[
+			"revision",
+			({ held }) => {
+				held.instances = [instance(11, { configurationRevision: 2 })];
+			},
+		],
+		[
+			"existence",
+			({ held }) => {
+				held.instances = [];
+			},
+		],
+		[
+			"account",
+			({ held }) => {
+				held.accounts = [record(1), record(2, "paused")];
+			},
+		],
+	])("opens nothing when the %s isn't what the page showed", async (_fact, move) => {
+		const changed = hub();
+		const controller = await opened(changed.calls);
+		move(changed);
+		expect(await controller.intents.requestPermission(id(2), id(11))).toBe("changed");
+		expect(changed.calls.openReview).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["FORBIDDEN", "refused", 2],
+		["STALE", "changed", 3],
+	] as const)("passes on the window's answer %s as %s", async (answer, shown, reads) => {
+		const { calls } = hub();
+		calls.openReview.mockResolvedValue(answer);
+		const { intents } = await opened(calls);
+		expect(await intents.requestPermission(id(2), id(11))).toBe(shown);
+		await settle();
+		expect(calls.listAiInstances).toHaveBeenCalledTimes(reads);
+	});
+
+	it.each<[string, (made: ReturnType<typeof hub>) => void]>([
+		["the window doesn't open", ({ calls }) => calls.openReview.mockResolvedValue("UNAVAILABLE")],
+		["the window fails", ({ calls }) => calls.openReview.mockRejectedValue(new Error("DYTEST"))],
+		["the hub can't be read", ({ calls }) => calls.listAiInstances.mockRejectedValue(new Error())],
+	])("claims nothing when %s", async (_case, fail) => {
+		const failing = hub();
+		const { intents } = await opened(failing.calls);
+		fail(failing);
+		await expect(intents.requestPermission(id(2), id(11))).rejects.toThrow();
+	});
+});
+
+describe("withdrawing a permission", () => {
+	it("shows the result at once, and no older answer brings it back", async () => {
+		const { calls, held } = hub();
+		const controller = await opened(calls);
+		const older = Promise.withResolvers<AccountRouting>();
+		calls.getAccountRouting.mockReturnValueOnce(older.promise);
+		const [before] = held.routing;
+		const refresh = controller.refetch(new AbortController().signal);
+		await settle();
+		held.routing = [routing(1, { refusal: "not-allowed" }), routing(2)];
+		expect(await controller.intents.withdrawPermission(id(1), id(11))).toBe("done");
+		expect(calls.withdrawProvider).toHaveBeenCalledExactlyOnceWith(id(1), id(11), SIGNAL);
+		expect(allowedBy(controller)).toEqual([]);
+		expect(ready(controller).accounts[0]?.routing).toMatchObject({
+			providerId: null,
+			refusal: "not-allowed",
+		});
+		const seen: unknown[] = [];
+		controller.subscribe(() => seen.push(allowedBy(controller)));
+		older.resolve(before ?? routing(1));
+		await refresh;
+		expect(allowedBy(controller)).toEqual([]);
+		expect(seen.every((allowed) => Array.isArray(allowed) && allowed.length === 0)).toBe(true);
+	});
+
+	it("keeps the result when the hub can't be read afterwards", async () => {
+		const { calls } = hub();
+		const controller = await opened(calls);
+		calls.listAiInstances.mockRejectedValue(new Error("DYTEST"));
+		expect(await controller.intents.withdrawPermission(id(1), id(11))).toBe("done");
+		await settle();
+		expect(allowedBy(controller)).toEqual([]);
+		expect(ready(controller).stale).toBe(true);
+	});
+
+	it.each([
+		["FORBIDDEN", "refused"],
+		["NOT_FOUND", "changed"],
+	] as const)("keeps the permission after %s and looks again", async (code, answer) => {
+		const { calls } = hub();
+		calls.withdrawProvider.mockRejectedValue(new ApiClientError(code));
+		const controller = await opened(calls);
+		expect(await controller.intents.withdrawPermission(id(1), id(11))).toBe(answer);
+		await settle();
+		expect(allowedBy(controller)).toHaveLength(1);
+		expect(calls.listAiInstances).toHaveBeenCalledTimes(2);
+	});
+
+	it("claims nothing without an answer, and looks again", async () => {
+		const { calls } = hub();
+		calls.withdrawProvider.mockRejectedValue(new ApiClientError("CLIENT_UNAVAILABLE"));
+		const controller = await opened(calls);
+		await expect(controller.intents.withdrawPermission(id(1), id(11))).rejects.toThrow(
+			"Providers unavailable",
+		);
+		await settle();
+		expect(calls.listAiInstances).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe("choosing the provider that drafts", () => {
+	it("names the revision that the owner saw and shows the answer at once", async () => {
+		const { calls } = hub();
+		const controller = await opened(calls);
+		calls.listAiInstances.mockRejectedValue(new Error("DYTEST"));
+		expect(await controller.intents.chooseProvider(id(2), id(11))).toBe("done");
+		expect(chosenBy(controller, 1)).toBe(id(11));
+		expect(calls.chooseAccountProvider).toHaveBeenCalledExactlyOnceWith(id(2), id(11), 3, SIGNAL);
+	});
+
+	it("changes nothing when the hub refuses", async () => {
+		const { calls } = hub();
+		calls.chooseAccountProvider.mockRejectedValueOnce(new ApiClientError("FORBIDDEN"));
+		const controller = await opened(calls);
+		expect(await controller.intents.chooseProvider(id(2), id(11))).toBe("refused");
+		expect(chosenBy(controller, 1)).toBeNull();
+	});
+
+	it.each(["stale", "refused"] as const)(
+		"shows what holds when the hub answers %s",
+		async (outcome) => {
+			const { calls } = hub();
+			const controller = await opened(calls);
+			calls.listAiInstances.mockRejectedValue(new Error("DYTEST"));
+			calls.chooseAccountProvider.mockResolvedValueOnce({
+				outcome,
+				routing: routing(2, { providerId: id(12), refusal: null, revision: 5 }),
+			});
+			expect(await controller.intents.chooseProvider(id(2), id(11))).toBe("changed");
+			expect(chosenBy(controller, 1)).toBe(id(12));
+		},
+	);
+
+	it.each<[string, unknown]>([
+		["for another account", { outcome: "chosen", routing: routing(1) }],
+		["without what holds now", { outcome: "chosen" }],
+		["of an unknown kind", { outcome: "DYTEST", routing: routing(2) }],
+	])("claims nothing after an answer %s, and looks again", async (_case, answer) => {
+		const { calls } = hub();
+		const controller = await opened(calls);
+		calls.chooseAccountProvider.mockResolvedValueOnce(answer as ProviderChoiceAnswer);
+		await expect(controller.intents.chooseProvider(id(2), id(11))).rejects.toThrow(
+			"Providers unavailable",
+		);
+		expect(chosenBy(controller, 1)).toBeNull();
+		await settle();
+		expect(calls.listAiInstances).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe("adding, changing and removing", () => {
+	it("adds a provider first, and then lets the approval window ask for its key", async () => {
+		const { calls, held } = hub();
+		const controller = await opened(calls);
+		held.instances = [instance(11), instance(12)];
+		expect(await controller.intents.addProvider(KEYED)).toBe("done");
+		expect(calls.createAiInstance).toHaveBeenCalledExactlyOnceWith(KEYED, SIGNAL);
+		expect(calls.openReview).toHaveBeenCalledExactlyOnceWith(
+			{ kind: "tool.secret-set", ids: [id(12)] },
+			expect.any(AbortSignal),
+		);
+		expect(names(controller)).toEqual(["DYTEST provider 11", "DYTEST provider 12"]);
+	});
+
+	it.each<[string, (calls: ReturnType<typeof hub>["calls"]) => void]>([
+		["is refused", (calls) => calls.openReview.mockResolvedValue("FORBIDDEN")],
+		["is out of date", (calls) => calls.openReview.mockResolvedValue("STALE")],
+		["isn't there", (calls) => calls.openReview.mockResolvedValue("UNAVAILABLE")],
+		["fails", (calls) => calls.openReview.mockRejectedValue(new Error("DYTEST"))],
+	])("says that a new provider has no key when the window for it %s", async (_case, fail) => {
+		const { calls } = hub();
+		fail(calls);
+		const controller = await opened(calls);
+		expect(await controller.intents.addProvider(KEYED)).toBe("key-missing");
+	});
+
+	it.each<[string, (calls: ReturnType<typeof hub>["calls"]) => void, string]>([
+		[
+			"invalid",
+			(calls) => calls.createAiInstance.mockResolvedValue({ outcome: "invalid" }),
+			"invalid",
+		],
+		[
+			"over the limit",
+			(calls) => calls.createAiInstance.mockResolvedValue({ outcome: "limit" }),
+			"limit",
+		],
+		[
+			"malformed",
+			(calls) => calls.createAiInstance.mockRejectedValue(new ApiClientError("INVALID_REQUEST")),
+			"invalid",
+		],
+		[
+			"forbidden",
+			(calls) => calls.createAiInstance.mockRejectedValue(new ApiClientError("FORBIDDEN")),
+			"refused",
+		],
+	])("adds nothing that is %s", async (_case, fail, answer) => {
+		const { calls } = hub();
+		fail(calls);
+		const controller = await opened(calls);
+		expect(await controller.intents.addProvider(KEYED)).toBe(answer);
+		expect(names(controller)).toEqual(["DYTEST provider 11"]);
+		expect(calls.openReview).not.toHaveBeenCalled();
+	});
+
+	it("claims nothing about a provider when the answer is lost or malformed, and looks again", async () => {
+		const { calls, held } = hub();
+		const controller = await opened(calls);
+		held.instances = [instance(11), instance(12)];
+		calls.createAiInstance.mockRejectedValueOnce(new ApiClientError("CLIENT_UNAVAILABLE"));
+		await expect(controller.intents.addProvider(KEYED)).rejects.toThrow("Providers unavailable");
+		await settle();
+		expect(names(controller)).toEqual(["DYTEST provider 11", "DYTEST provider 12"]);
+		calls.createAiInstance.mockResolvedValueOnce({ outcome: "saved" } as never);
+		await expect(controller.intents.addProvider(KEYED)).rejects.toThrow("Providers unavailable");
+		expect(calls.openReview).not.toHaveBeenCalled();
+	});
+
+	it("changes a provider and shows the hub's answer at once", async () => {
+		const { calls } = hub();
+		const controller = await opened(calls);
+		const later = new Promise<never>(() => {});
+		calls.listAiInstances.mockReturnValue(later);
+		const change = { configurationRevision: 1, model: "dytest-next" };
+		expect(await controller.intents.changeProvider(id(11), change)).toBe("done");
+		expect(calls.changeAiInstance).toHaveBeenCalledExactlyOnceWith(id(11), change, SIGNAL);
+		expect(ready(controller).providers[0]).toMatchObject({ model: "dytest-next", revision: 2 });
+		calls.listAiInstances.mockReset();
+		made.length = 0;
+	});
+
+	it.each<[string, (calls: ReturnType<typeof hub>["calls"]) => void]>([
+		["is stale", (calls) => calls.changeAiInstance.mockResolvedValue({ outcome: "stale" })],
+		[
+			"has no provider",
+			(calls) => calls.changeAiInstance.mockRejectedValue(new ApiClientError("NOT_FOUND")),
+		],
+	])("reads again when a change %s", async (_case, fail) => {
+		const { calls, held } = hub();
+		fail(calls);
+		const controller = await opened(calls);
+		held.instances = [instance(11, { configurationRevision: 3, model: "dytest-theirs" })];
+		const change = { configurationRevision: 1, model: "dytest-mine" };
+		expect(await controller.intents.changeProvider(id(11), change)).toBe("changed");
+		await settle();
+		expect(ready(controller).providers[0]).toMatchObject({ revision: 3, model: "dytest-theirs" });
+	});
+
+	it("removes a provider with its permissions and passes on the notices", async () => {
+		const { calls, held } = hub();
+		calls.removeAiInstance.mockResolvedValue({ outcome: "removed", notices: ["DYTEST_NOTICE"] });
+		const controller = await opened(calls);
+		held.instances = [];
+		held.routing = [routing(1, { refusal: "provider" }), routing(2)];
+		const removal = controller.intents.removeProvider(id(11));
+		expect(await removal).toEqual({ answer: "done", notices: ["DYTEST_NOTICE"] });
+		expect(calls.removeAiInstance).toHaveBeenCalledExactlyOnceWith(id(11), SIGNAL);
+		expect(names(controller)).toEqual([]);
+		expect(allowedBy(controller)).toEqual([]);
+		expect(chosenBy(controller)).toBeNull();
+	});
+
+	it.each<[string, (calls: ReturnType<typeof hub>["calls"]) => void, string]>([
+		[
+			"is stale",
+			(calls) => calls.removeAiInstance.mockResolvedValue({ outcome: "stale" }),
+			"changed",
+		],
+		[
+			"is refused",
+			(calls) => calls.removeAiInstance.mockRejectedValue(new ApiClientError("FORBIDDEN")),
+			"refused",
+		],
+	])("keeps the provider when a removal %s", async (_case, fail, answer) => {
+		const { calls } = hub();
+		fail(calls);
+		const controller = await opened(calls);
+		expect(await controller.intents.removeProvider(id(11))).toEqual({ answer, notices: [] });
+		expect(names(controller)).toEqual(["DYTEST provider 11"]);
+	});
+});
