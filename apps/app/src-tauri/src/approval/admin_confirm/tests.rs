@@ -712,6 +712,23 @@ async fn an_operation_that_is_over_used_or_another_devices_is_refused() {
 }
 
 #[tokio::test]
+async fn a_request_that_the_hub_calls_stale_is_over_for_every_kind() {
+    for kind in confirmable() {
+        for (route, sent) in [("challenge", 0), (kind.route(), 1)] {
+            let (hub, asked, shown) = read(kind).await;
+            hub.state().refused = Some((route, "STALE"));
+            assert_eq!(
+                confirm(&hub, &asked, &shown, PIN).await,
+                Err(Halt::Over("STALE")),
+                "{kind:?} at {route}"
+            );
+            assert_eq!(count(&hub, kind.route()), sent, "{kind:?} at {route}");
+            assert_eq!(hub.state().effects.len(), 0);
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_lost_answer_is_read_back_and_never_sent_again() {
     for (route, kind) in [
         ("admin", Kind::AccountDisconnect),
