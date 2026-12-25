@@ -1,6 +1,3 @@
-import type { DraftOutcome } from "@draftyak/protocol/ai-provider-v1";
-import type { PluginErrorCode } from "@draftyak/protocol/errors";
-
 const AUTOMATIC_REFUSALS = {
 	"facts-unavailable": "DraftYak couldn't check everything it needs to.",
 	"automatic-off": "Automatic drafting is off for this account.",
@@ -22,29 +19,60 @@ const AUTOMATIC_REFUSALS = {
 /** Why the hub left a thread out of automatic drafting. */
 export type AutomaticRefusal = keyof typeof AUTOMATIC_REFUSALS;
 
-/** The provider contract's outcomes and errors, and the hub's own refusals to use the provider. */
-export type DraftFailure =
-	| "PROVIDER_CALL_REFUSED"
-	| "PROVIDER_POLICY_REFUSED"
-	| Exclude<DraftOutcome["kind"], "draft">
-	| Exclude<PluginErrorCode, "CURSOR_EXPIRED" | "SEND_REJECTED" | "SEND_UNCERTAIN">;
-
-const DRAFT_FAILURES: Readonly<Record<DraftFailure, string>> = {
-	PROVIDER_CALL_REFUSED: "This AI provider drafts only when you ask.",
-	PROVIDER_POLICY_REFUSED: "This account isn't set up to use this AI provider.",
-	refusal: "The AI provider refused to write this draft.",
-	truncated: "The AI provider stopped before the draft was complete.",
-	invalid: "The AI provider's answer couldn't be used as a draft.",
-	unexpected: "The AI provider stopped for an unexpected reason.",
-	AUTH_EXPIRED: "The AI provider didn't accept the credentials.",
-	AUTH_REVOKED: "The AI provider didn't accept the credentials.",
+const DRAFT_FAILURES = {
+	KEY_REFUSED: "The AI provider didn't accept its key or its sign-in.",
 	RATE_LIMITED: "The AI provider is limiting requests right now.",
 	QUOTA_EXCEEDED: "Your usage limit with the AI provider is used up.",
-	NOT_FOUND: "The AI provider doesn't offer this model.",
-	PERMISSION_DENIED: "The request to the AI provider wasn't allowed.",
-	TRANSIENT: "The AI provider had a temporary problem.",
-	INVALID_INPUT: "The request wasn't valid. Check this AI provider's settings.",
-	UNSUPPORTED: "The AI provider doesn't support this request.",
+	TIMED_OUT: "The AI provider took too long or wrote too much, so your hub stopped it.",
+	UNAVAILABLE: "The AI provider couldn't be reached or had a problem.",
+	ROUTE_REFUSED: "This account's messages weren't allowed to go to the AI provider.",
+	DRAFT_CHANGED:
+		"The reply changed while the suggestion was being written, so the suggestion was dropped.",
+	INVALID_OUTPUT: "The AI provider's answer couldn't be used as a reply.",
+	REFUSED: "The AI provider refused to write this reply.",
+	TRUNCATED: "The AI provider stopped before the reply was complete.",
+	UNEXPECTED: "The AI provider stopped for an unexpected reason.",
+	INTERRUPTED: "Your hub stopped or restarted while the suggestion was being written.",
+	CANCELLED: "The suggestion was stopped.",
+} as const;
+
+/** Why a run ended without a suggestion, in the hub's words. */
+export type DraftFailure = keyof typeof DRAFT_FAILURES;
+
+const ASK_REFUSALS = {
+	conflict:
+		"The reply has a newer revision, so nothing was started. Look at it before you ask again.",
+	locked: "An approved send holds this reply, so nothing was started.",
+	busy: "Your hub is already writing a suggestion for this reply. Ask again in a moment.",
+	incomplete: "Your hub doesn't have this whole conversation, so it can't suggest a reply to it.",
+	// The owner can change these on another page or device, so they're told as past.
+	NOT_CHOSEN: "When you asked, no AI provider was chosen for this account.",
+	NOT_ALLOWED: "When you asked, this account wasn't allowed to use its AI provider.",
+	DISABLED: "When you asked, this account's AI provider was turned off.",
+	MODEL_MISSING: "When you asked, no model was chosen for this account's AI provider.",
+	KEY_MISSING: "When you asked, this account's AI provider had no key.",
+	PLUGIN_OFF: "When you asked, the plugin of this account's AI provider was turned off.",
+	CONSENT_MISSING:
+		"When you asked, you hadn't agreed that this account's messages may go to its AI provider.",
+	ACCOUNT_INACTIVE: "When you asked, this account was paused, disconnected or signed out.",
+	UNAVAILABLE: "Your hub couldn't start a suggestion. Ask again later.",
+	NOT_FOUND: "Your hub can't suggest replies yet.",
+	FORBIDDEN: "This device isn't allowed to ask for suggestions.",
+	INVALID_REQUEST: "Your hub refused this request, so nothing was started.",
+	CLIENT_INVALID_REQUEST: "This request can't be made, so nothing was started.",
+	LOST: "Your hub didn't answer, so it isn't clear whether it started a suggestion. You can ask again: it never writes two at once for the same reply.",
+	RUN_GONE: "Your hub doesn't know this suggestion any more, so it isn't clear how it ended.",
+} as const;
+
+/** Why no suggestion was started, or why this page can't follow one. */
+export type AskRefusal = keyof typeof ASK_REFUSALS;
+
+const PLACES: Readonly<Record<string, string>> = {
+	local: "on the computer that your hub runs on",
+	"local-network": "on your local network",
+	"cloud-no-train": "on the internet",
+	cloud: "on the internet",
+	"cloud-consumer-plan": "on the internet",
 };
 
 function known(texts: Readonly<Record<string, string>>, reason: string): string | undefined {
@@ -56,5 +84,17 @@ export function automaticRefusalText(reason: string): string {
 }
 
 export function draftFailureText(reason: string): string {
-	return known(DRAFT_FAILURES, reason) ?? "The draft failed for a reason this screen doesn't know.";
+	return (
+		known(DRAFT_FAILURES, reason) ?? "The suggestion failed for a reason this page doesn't know."
+	);
+}
+
+export function askRefusalText(reason: string): string {
+	return known(ASK_REFUSALS, reason) ?? "Nothing was started, for a reason this page doesn't know.";
+}
+
+/** Null is a run that ended before anything was sent. */
+export function placeText(destination: string | null): string {
+	if (destination === null) return "nothing was sent to it";
+	return known(PLACES, destination) ?? "in a place this page doesn't know";
 }
