@@ -565,7 +565,7 @@ async fn a_late_answer_leaves_one_press_and_shows_no_token_while_it_is_awaited()
     let serial = desk.open(Box::new(hub.form().await));
     let press = || desk.press(serial, tokens(USER_TOKEN, APP_TOKEN), &Clock::system());
     let running = tokio::spawn(press().unwrap().run());
-    while hub.received() == 0 {
+    while hub.received() == 0 && !running.is_finished() {
         tokio::task::yield_now().await;
     }
     assert_eq!(press().err(), Some("PANEL_BUSY"));
@@ -589,7 +589,7 @@ async fn closing_in_the_middle_forgets_the_tokens_and_the_answer() {
     let serial = desk.open(Box::new(hub.form().await));
     let pressed = desk.press(serial, tokens(USER_TOKEN, APP_TOKEN), &Clock::system());
     let running = tokio::spawn(pressed.unwrap().run());
-    while hub.received() == 0 {
+    while hub.received() == 0 && !running.is_finished() {
         tokio::task::yield_now().await;
     }
     desk.close(serial).unwrap();

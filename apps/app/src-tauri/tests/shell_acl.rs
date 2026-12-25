@@ -1023,6 +1023,16 @@ fn an_operation_is_asked_for_by_kind_and_ids_and_the_page_learns_only_that_it_op
     assert_eq!(refused.unwrap_err(), json!("FORBIDDEN"));
 }
 
+/// Holds a request until the test lets it go. One that should have been refused gives up here, so its
+/// test fails instead of waiting forever.
+async fn held(mut finishes: watch::Receiver<bool>) -> Result<(), &'static str> {
+    let finished = finishes.wait_for(|finished| *finished);
+    match tokio::time::timeout(Duration::from_secs(20), finished).await {
+        Ok(Ok(_)) => Ok(()),
+        _ => Err("DYTEST_HELD_TOO_LONG"),
+    }
+}
+
 #[test]
 fn one_request_is_taken_at_a_time() {
     let app = app();
@@ -1030,11 +1040,7 @@ fn one_request_is_taken_at_a_time() {
     let (finish, finishes) = watch::channel(false);
     app.manage(Door::new(move |_| {
         begun.send(()).unwrap();
-        let mut finishes = finishes.clone();
-        async move {
-            let finished = finishes.wait_for(|finished| *finished).await;
-            finished.map(drop).map_err(|_| "DYTEST")
-        }
+        held(finishes.clone())
     }));
     let main = shell::open_main(app.handle()).unwrap();
     let backup = json!({"kind": "data.backup", "ids": []});
@@ -1042,7 +1048,7 @@ fn one_request_is_taken_at_a_time() {
         let (main, backup) = (main.clone(), backup.clone());
         move || admin_open(&main, backup)
     });
-    begins.recv().unwrap();
+    begins.recv_timeout(Duration::from_secs(20)).unwrap();
     let refusal = admin_open(&main, backup.clone()).unwrap_err();
     assert_eq!(refusal, json!("OPERATION_BUSY"));
     finish.send(true).unwrap();
@@ -1057,11 +1063,7 @@ fn a_form_for_slacks_tokens_is_asked_for_by_its_connection_and_the_page_never_ge
     let (finish, finishes) = watch::channel(false);
     let door = Door::new(|_| async { Ok(()) }).with_slack_tokens(move |flow: String| {
         begun.send(flow).unwrap();
-        let mut finishes = finishes.clone();
-        async move {
-            let finished = finishes.wait_for(|finished| *finished).await;
-            finished.map(drop).map_err(|_| "DYTEST")
-        }
+        held(finishes.clone())
     });
     app.manage(door);
     let main = shell::open_main(app.handle()).unwrap();
@@ -1082,7 +1084,7 @@ fn a_form_for_slacks_tokens_is_asked_for_by_its_connection_and_the_page_never_ge
         let main = main.clone();
         move || ask(&main, "slack_tokens_open", json!({ "flow": ITEM }))
     });
-    assert_eq!(begins.recv().unwrap(), ITEM);
+    assert_eq!(begins.recv_timeout(Duration::from_secs(20)).unwrap(), ITEM);
     let backup = json!({"kind": "data.backup", "ids": []});
     assert_eq!(
         tokens(json!({ "flow": ITEM })),
