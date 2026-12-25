@@ -63,6 +63,7 @@ const EXPECTED = [
 	["replysources", ["0001_reply_source"]],
 	["contacts", ["0001_known_contacts"]],
 	["draftruns", ["0001_native_draft_runs"]],
+	["providerconsents", ["0001_native_provider_consents", "0002_policy_approvals"]],
 	[
 		"content",
 		[
@@ -121,6 +122,7 @@ const DOMAIN_TABLES = [
 	"known_contacts",
 	"native_admin_challenges",
 	"native_admin_operations",
+	"native_auto_drafts",
 	"native_backup_challenges",
 	"native_backup_operations",
 	"native_backup_recovery",
@@ -128,6 +130,7 @@ const DOMAIN_TABLES = [
 	"native_draft_revisions",
 	"native_drafts",
 	"native_gmail_send_receipts",
+	"native_provider_consents",
 	"native_reply_sources",
 	"native_runtime_settings",
 	"native_send_attempts",
@@ -253,6 +256,8 @@ function expectSchemas(store: HubStore): void {
 			"sync_scan_anchors",
 			"sync_scan_pages",
 			"sync_scans",
+			"native_provider_consents",
+			"native_auto_drafts",
 		])
 			expect(db.get(`SELECT COUNT(*) AS count FROM main.${table}`)).toEqual({ count: 0 });
 	});
@@ -382,6 +387,7 @@ describe("native component schemas in an unlocked session", () => {
 		"backup",
 		"backupops",
 		"backupchallenges",
+		"providerconsents",
 		"content",
 		"chatcontent",
 	] as const)(

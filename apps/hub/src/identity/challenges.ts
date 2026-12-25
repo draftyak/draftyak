@@ -40,6 +40,18 @@ import {
 } from "../outbox/verifier.ts";
 import type { SendTargetScope } from "../outbox/verifier-types.ts";
 import {
+	abortNativePolicyScope,
+	applyNativePolicyOperation,
+	assertNativePolicyOperations,
+	assertNativePolicyScope,
+	gateNativePolicyOperation,
+	type NativePolicyOperations,
+	ownsNativePolicyOperation,
+	type PolicyPrepared,
+	prepareNativePolicyOperation,
+	writeNativePolicyOperations,
+} from "../policy/operations.ts";
+import {
 	assertStoreTransaction,
 	HubStore,
 	type SqlReader,
@@ -77,6 +89,7 @@ import {
 	delegatedAdminApproval,
 	PENDING_CHALLENGE_SQL,
 	pinChangePinScope,
+	policyOperationPinScope,
 } from "./challenges-admin.ts";
 import { PairConfirmOperations } from "./challenges-pair-confirm.ts";
 import {
@@ -198,11 +211,15 @@ export function assertChallengeContext(
 		refuse("UNAVAILABLE");
 	if (tx) assertStoreTransaction(store, tx);
 }
-type NativeAdminIssuer = NativeAccountModeOperations | NativeBackupOperations | PinChangeOperations;
-type AdminPrepared = AccountModePrepared | BackupPrepared | PinChangePrepared;
+type NativeAdminIssuer =
+	| NativeAccountModeOperations
+	| NativeBackupOperations
+	| PinChangeOperations
+	| NativePolicyOperations;
+type AdminPrepared = AccountModePrepared | BackupPrepared | PinChangePrepared | PolicyPrepared;
 /** What differs between the issuers of admin operations: their rows, their PIN scope and their calls. */
 interface AdminFamily {
-	readonly kind: AdminPrepared["fields"]["kind"];
+	readonly kinds: readonly AdminPrepared["fields"]["kind"][];
 	readonly table: string;
 	readonly sql: string;
 	readonly pinScope: (operation: string, nonce: string) => string;
@@ -218,6 +235,8 @@ interface AdminFamily {
 		peer: NativeDevicePeer,
 		operationId: string,
 	) => AdminPrepared;
+	/** Checks that can't wait inside a transaction, after the PIN check and before it starts. */
+	readonly gate?: (issuer: unknown, peer: NativeDevicePeer, operationId: string) => Promise<void>;
 	/** Slow work on the operation's secret, after the PIN check and before the transaction. */
 	readonly hash?: (issuer: unknown, operationId: string) => Promise<PinReplacement>;
 	readonly apply: (
@@ -228,8 +247,8 @@ interface AdminFamily {
 		hashed: PinReplacement | undefined,
 	) => void;
 }
-const ACCOUNT_MODE: AdminFamily = Object.freeze({
-	kind: "account.mode-full",
+const ACCOUNT_MODE: AdminFamily = Object.freeze<AdminFamily>({
+	kinds: ["account.mode-full"],
 	table: "main.native_admin_challenges",
 	sql: ADMIN_CHALLENGE_SQL,
 	pinScope: adminOperationPinScope,
@@ -241,8 +260,8 @@ const ACCOUNT_MODE: AdminFamily = Object.freeze({
 	prepare: prepareNativeAdminOperation,
 	apply: applyNativeAdminOperation,
 });
-const DATA_BACKUP: AdminFamily = Object.freeze({
-	kind: "data.backup",
+const DATA_BACKUP: AdminFamily = Object.freeze<AdminFamily>({
+	kinds: ["data.backup"],
 	table: "main.native_backup_challenges",
 	sql: BACKUP_CHALLENGE_SQL,
 	pinScope: backupOperationPinScope,
@@ -255,7 +274,7 @@ const DATA_BACKUP: AdminFamily = Object.freeze({
 	apply: applyNativeBackupOperation,
 });
 const PIN_CHANGE: AdminFamily = Object.freeze<AdminFamily>({
-	kind: "security.pin-change",
+	kinds: ["security.pin-change"],
 	table: "main.pending_admin_challenges",
 	sql: PENDING_CHALLENGE_SQL,
 	pinScope: pinChangePinScope,
@@ -269,6 +288,20 @@ const PIN_CHANGE: AdminFamily = Object.freeze<AdminFamily>({
 	hash: (issuer, operationId) => pinChangeOperations(issuer).hash(operationId),
 	apply: (issuer, tx, scope, context, hashed) =>
 		pinChangeOperations(issuer).apply(tx, scope, context, hashed),
+});
+const POLICY: AdminFamily = Object.freeze<AdminFamily>({
+	kinds: ["policy.routing-loosen", "policy.auto-draft-enable"],
+	table: "main.pending_admin_challenges",
+	sql: PENDING_CHALLENGE_SQL,
+	pinScope: policyOperationPinScope,
+	assertIssuer: assertNativePolicyOperations,
+	owns: ownsNativePolicyOperation,
+	write: writeNativePolicyOperations,
+	assertScope: assertNativePolicyScope,
+	abortScope: abortNativePolicyScope,
+	prepare: prepareNativePolicyOperation,
+	gate: gateNativePolicyOperation,
+	apply: applyNativePolicyOperation,
 });
 
 interface OpenChallenge {
@@ -364,6 +397,8 @@ export interface ChallengeServiceOptions {
 	readonly backup?: NativeBackupOperations;
 	/** The genuine same-store issuer of PIN changes. */
 	readonly pinChange?: PinChangeOperations;
+	/** The genuine same-store policy issuer; it needs `pending`, which names who asked. */
+	readonly policy?: NativePolicyOperations;
 	/** Native composition data only. Absent retained SAS makes pairing review unavailable. */
 	readonly pairConfirmSas?: (candidateId: string) => string | undefined;
 	/** Genuine same-store records. When present, every operation challenge needs its requester's. */
@@ -394,13 +429,15 @@ export class ChallengeService {
 		const settings = plainRecord(
 			options,
 			["identity", "send"],
-			["clock", "pairConfirmSas", "admin", "backup", "pinChange", "pending"],
+			["clock", "pairConfirmSas", "admin", "backup", "pinChange", "policy", "pending"],
 		) as unknown as ChallengeServiceOptions | undefined;
-		if (!settings) refuse("UNAVAILABLE");
+		if (!settings || (settings.policy !== undefined && settings.pending === undefined))
+			refuse("UNAVAILABLE");
 		const admins = new Map<NativeAdminIssuer, AdminFamily>();
 		if (settings.admin !== undefined) admins.set(settings.admin, ACCOUNT_MODE);
 		if (settings.backup !== undefined) admins.set(settings.backup, DATA_BACKUP);
 		if (settings.pinChange !== undefined) admins.set(settings.pinChange, PIN_CHANGE);
+		if (settings.policy !== undefined) admins.set(settings.policy, POLICY);
 		guard(() => {
 			if (types.isProxy(store) || types.isProxy(audit) || types.isProxy(pins))
 				refuse("UNAVAILABLE");
@@ -686,8 +723,8 @@ export class ChallengeService {
 						}
 					} else if (request.kind === "admin.v1") {
 						const prepared = adminPrepared ?? refuse("UNAVAILABLE");
-						const expectedKind = this.#family(adminIssuer ?? refuse("UNAVAILABLE")).kind;
-						if (prepared.fields.op !== request.id || prepared.fields.kind !== expectedKind)
+						const { kinds } = this.#family(adminIssuer ?? refuse("UNAVAILABLE"));
+						if (prepared.fields.op !== request.id || !kinds.includes(prepared.fields.kind))
 							refuse("UNAVAILABLE");
 						fields = prepared.fields;
 						dataClass = DataClass.parse(prepared.dataClass);
@@ -908,8 +945,11 @@ export class ChallengeService {
 				this.#ready();
 			}
 			if (kind === "admin.v1") {
-				const issuer = this.#heldAdmin(held);
-				hashed = await this.#family(issuer).hash?.(issuer, held.target);
+				const issuer = this.#heldAdmin(held),
+					family = this.#family(issuer);
+				await family.gate?.(issuer, peer, held.target);
+				this.#ready();
+				hashed = await family.hash?.(issuer, held.target);
 				this.#ready();
 			}
 			const apply = (tx: SqlTransaction, scope?: SendTargetScope): Accepted => {
@@ -922,11 +962,10 @@ export class ChallengeService {
 					requireKind.call(this.#authorizer, tx, peer, kind);
 					const prepared = this.#prepareAdmin(issuer, tx, liveScope, peer, held.target);
 					const statement = shape as AdminStatement;
-					const expectedKind = this.#family(issuer).kind;
 					if (
 						prepared.fields.op !== held.target ||
 						prepared.fields.op !== statement.op ||
-						prepared.fields.kind !== expectedKind ||
+						!this.#family(issuer).kinds.includes(prepared.fields.kind) ||
 						prepared.fields.kind !== statement.kind ||
 						prepared.fields.digest !== statement.digest ||
 						prepared.operationVersion !== held.targetVersion ||

@@ -22,6 +22,8 @@ import {
 } from "../outbox/propose.ts";
 import { lockSendApprovalVerifier, SendApprovalVerifier } from "../outbox/verifier.ts";
 import type { SendApprovalPolicyInput } from "../outbox/verifier-types.ts";
+import type { ProviderInstances } from "../policy/instances.ts";
+import { lockNativePolicyOperations, NativePolicyOperations } from "../policy/operations.ts";
 import type { HubStore } from "../store/store.ts";
 import {
 	lockNativeAdminOperations,
@@ -68,6 +70,8 @@ export interface NativeApprovalPorts extends AccountPorts {
 	readonly proposals?: NativeProposalProviders;
 	/** The plugin switch of a hub whose app release brings plugins. */
 	readonly plugins?: PluginApprovalParts["activations"];
+	/** The owner's AI provider instances, for the approvals that let one have content. */
+	readonly providerInstances?: ProviderInstances;
 }
 
 /** The session's one set of approval services; a second challenge service would retire this one. */
@@ -78,6 +82,7 @@ export interface NativeApprovals {
 	readonly backups: NativeBackupOperations;
 	readonly deliveries: BackupDeliveries;
 	readonly pinChange: PinChangeOperations;
+	readonly policy: NativePolicyOperations;
 	readonly records: PendingAdminRecords;
 	readonly challenges: ChallengeService;
 	/** Connecting and disconnecting accounts, as far as a channel handed in a port. */
@@ -221,6 +226,20 @@ export function createNativeApprovalsHandle(
 			}),
 			(part) => part.lock(),
 		);
+		const policy = keep(
+			new NativePolicyOperations({
+				store,
+				audit,
+				pins,
+				masterKey,
+				devices,
+				authorizer,
+				identity,
+				clock,
+				...(ports.providerInstances && { instances: ports.providerInstances }),
+			}),
+			lockNativePolicyOperations,
+		);
 		const challenges = keep(
 			new ChallengeService(store, audit, pins, devices, authorizer, {
 				identity,
@@ -229,6 +248,7 @@ export function createNativeApprovalsHandle(
 				admin: accountMode,
 				backup: backups,
 				pinChange,
+				policy,
 				pending: records,
 				pairConfirmSas: ports.pairConfirmSas,
 			}),
@@ -301,6 +321,7 @@ export function createNativeApprovalsHandle(
 			backups,
 			deliveries,
 			pinChange,
+			policy,
 			records,
 			challenges,
 			accountChanges: accountChanges.executors,

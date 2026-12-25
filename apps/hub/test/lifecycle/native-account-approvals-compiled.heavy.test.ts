@@ -120,6 +120,14 @@ const assets = [
 	["sync/chat-migrations/0001_chat.sql", "chat-migrations/0001_chat.sql"],
 	["sync/chat-migrations/0002_message_tokens.sql", "chat-migrations/0002_message_tokens.sql"],
 	["api/migrations/0002_scheduling_notice.sql", "api/migrations/0002_scheduling_notice.sql"],
+	[
+		"policy/consent-migrations/0001_native_provider_consents.sql",
+		"consent-migrations/0001_native_provider_consents.sql",
+	],
+	[
+		"policy/consent-migrations/0002_policy_approvals.sql",
+		"consent-migrations/0002_policy_approvals.sql",
+	],
 ] as const;
 
 it.each(["cached", "closed-before-use"] as const)(
@@ -181,7 +189,7 @@ it.each(["cached", "closed-before-use"] as const)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 27,
+				schemas: new Set(assets.map(([source]) => path.posix.dirname(source))).size,
 				cached: mode === "cached",
 				beforeBootstrap: true,
 				closedRefused: true,

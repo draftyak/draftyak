@@ -42,6 +42,11 @@ const COMPONENT_SCHEMAS = [
 	["replysources", "0001_reply_source", ["native_reply_sources"]],
 	["contacts", "0001_known_contacts", ["known_contacts"]],
 	["draftruns", "0001_native_draft_runs", ["draft_runs"]],
+	[
+		"providerconsents",
+		["0001_native_provider_consents", "0002_policy_approvals"],
+		["native_provider_consents", "native_auto_drafts"],
+	],
 ] as const;
 const require = createRequire(import.meta.url);
 const addon = require(nativeBinding) as { Database: { prototype: { close(): unknown } } };

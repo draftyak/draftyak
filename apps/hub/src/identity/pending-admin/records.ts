@@ -159,6 +159,12 @@ function describes(review: OperationReview, request: OperationRequest): boolean 
 	// The hub names the PIN itself, and a backup has no target, so neither request names one.
 	if (review.kind === "data.backup" || review.kind === "security.pin-change")
 		return request.kind === review.kind;
+	if (review.kind === "policy.routing-loosen" || review.kind === "policy.auto-draft-enable")
+		return (
+			request.kind === review.kind &&
+			review.subject.account === request.ids[0] &&
+			review.subject.instance === request.ids[1]
+		);
 	return (
 		(review.kind === "account.connect" ||
 			review.kind === "account.disconnect" ||

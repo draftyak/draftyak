@@ -11,7 +11,6 @@ import type { MasterKey } from "../../src/kernel/master-key.ts";
 import { HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import { NativeOutboxProposals, type NativeProposalRecord } from "../../src/outbox/propose.ts";
 import { readExpiryCandidatePage } from "../../src/outbox/scheduler-expiry-candidates.ts";
-import { PROVIDER_CONSENT_MIGRATIONS } from "../../src/policy/consent.ts";
 import { openEncrypted, type SqliteDatabase } from "../../src/store/open.ts";
 import { HubStore, type SqlValue } from "../../src/store/store.ts";
 import { CONTENT_MIGRATIONS } from "../../src/sync/apply.ts";
@@ -24,7 +23,6 @@ import { nativeBinding } from "./helpers.ts";
 /** Every delivered namespace, in the order a hub applies them. */
 export const FOLDERS: Readonly<Record<string, string>> = Object.freeze({
 	...HUB_NAMESPACES,
-	providerconsents: PROVIDER_CONSENT_MIGRATIONS,
 	content: CONTENT_MIGRATIONS,
 	rawcontent: RAW_CONTENT_MIGRATIONS,
 	chatcontent: CHAT_CONTENT_MIGRATIONS,
@@ -152,6 +150,9 @@ function syntheticRows(userId: string, deviceId: string, canaries: Canaries): Ro
 				expires_at: T0 + 60_000,
 				mac: sha("operation"),
 			},
+		],
+		native_provider_consents: [
+			{ account_id: accountId, instance_id: id(53), payload: "{}", mac: sha("consent") },
 		],
 		native_send_attempts: [
 			{

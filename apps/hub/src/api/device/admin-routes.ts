@@ -184,6 +184,7 @@ export async function dispatchAdminDeviceRequest(
 ): Promise<AdminDeviceResult> {
 	switch (request.route) {
 		case "new-operation":
+			await service.locate(peer, request.body);
 			return service.open(peer, request.body);
 		case "operation-review":
 			return service.review(peer, request.id);
@@ -194,6 +195,7 @@ export async function dispatchAdminDeviceRequest(
 		case "operation-secret":
 			return service.secret(peer, request.id, request.body);
 		case "challenge":
+			await service.locate(peer, request.body);
 			return service.challenge(peer, request.body);
 		default:
 			return service.accept(peer, STATEMENTS[request.route], request.body);

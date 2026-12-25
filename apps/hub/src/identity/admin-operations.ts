@@ -136,6 +136,9 @@ function subject(account: Account): AdminAccountSubject {
 			: { ...common, channel: "chat", teamId: account.teamId, selfUserId: account.selfUserId },
 	);
 }
+
+export { subject as adminAccountSubject };
+
 function eligible(account: Account): void {
 	if (
 		account.status !== "active" ||

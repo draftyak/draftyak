@@ -1,4 +1,5 @@
 import { exactBody } from "./boundary.ts";
+import { OWN_ENDPOINTS } from "./endpoints.ts";
 import { assertMessagesMetadataReservation } from "./messages-metadata.ts";
 import type {
 	AiMetadataVerifierInput,
@@ -35,13 +36,8 @@ function headers(
 
 function messages(input: AiVerifierInput): void {
 	const { draft, settings, endpoint } = input.binding;
-	if (
-		settings.kind !== "messages" ||
-		![
-			"https://api.anthropic.com/v1/messages",
-			"https://api.anthropic.com/v1/messages?beta=true",
-		].includes(endpoint)
-	)
+	const own = OWN_ENDPOINTS["messages-api-v1"];
+	if (settings.kind !== "messages" || (endpoint !== own && endpoint !== `${own}?beta=true`))
 		refuse();
 	if (settings.fallback && !FALLBACK_MODELS.has(draft.model)) refuse();
 	headers(
@@ -76,7 +72,7 @@ function messages(input: AiVerifierInput): void {
 
 function responses(input: AiVerifierInput): void {
 	const { draft, settings, endpoint } = input.binding;
-	if (settings.kind !== "responses" || endpoint !== "https://api.openai.com/v1/responses") refuse();
+	if (settings.kind !== "responses" || endpoint !== OWN_ENDPOINTS["responses-api-v1"]) refuse();
 	headers(
 		input,
 		{ "content-type": "application/json", authorization: "Bearer brokered" },
