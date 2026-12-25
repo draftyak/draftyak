@@ -163,7 +163,7 @@ What differs from a kind's lookup:
 - **Who starts it.** Only the hub, when the owner runs the check on the instance's setup screen. No preset, draft, message, model or plugin starts one; it takes no arguments and belongs to no account or draft. The hub's own probe of an address, before it saves one and after `AUTH_REVOKED`, isn't a `tool_probe` call.
 - **What the hub checks first.** That the instance is ready, the plugin isn't quarantined and its tool list is canonical, as before every lookup job, but no account, consent or routing. A [consent](#context-presets) is for an account and a draft's AI destination, and the routing rules are for an argument's data class; a probe has none of these.
 - **Deadline.** 15 s from the moment its call reaches a ready instance, whatever the timeouts of the plugin's kinds.
-- **Result.** A status and sizes, as [Tools](#tools) says, never what the plugin read.
+- **Result.** A status and sizes, as [Tools](#tools) says, never what the plugin read. When the check fails, the owner gets the error's code; its `detail` is the plugin's own text, so the hub neither shows nor logs it.
 
 What doesn't:
 
