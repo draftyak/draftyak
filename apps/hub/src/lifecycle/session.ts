@@ -179,6 +179,7 @@ const HUB_STATE =
 	/^(?:draftyak\.db-(?:wal|shm|journal)|snapshots|mk\.recovery|plugins|plugin-data|\.backup-image-.+|ext-.+\.db(?:-wal|-shm|-journal)?)$/;
 const AUDIT_TABLE =
 	"SELECT 1 AS found FROM main.sqlite_schema WHERE type='table' AND name='audit_meta'";
+const AUDIT_ENTRY = "SELECT 1 AS found FROM main.audit_events LIMIT 1";
 const IDENTITY_TABLE =
 	"SELECT 1 AS found FROM main.sqlite_schema WHERE type='table' AND name='hub_meta'";
 const IDENTITY =
@@ -1015,6 +1016,9 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		const snapshots = { directory: path.join(folder, SNAPSHOTS), create: true, clock };
 		// An interrupted first run has no identity yet, and nothing worth a copy.
 		const established = existing && hasIdentity(store);
+		// The identity comes before the first audit entry, so this one was a hub and lost it.
+		if (existing && !established && store.read((db) => db.get(AUDIT_ENTRY)))
+			throw new HubSessionError("IDENTITY_UNAVAILABLE");
 		if (established) {
 			store.enableSnapshots(snapshots);
 			// Before migrating: an upgrade may need their room, and a refused one must not keep them.

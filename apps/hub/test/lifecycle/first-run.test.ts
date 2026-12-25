@@ -13,6 +13,7 @@ import Database from "better-sqlite3-multiple-ciphers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExtensionLogEntry } from "../../src/extensions/registry.ts";
 import { HubIdentity } from "../../src/identity/hub-key.ts";
+import { newId } from "../../src/kernel/ids.ts";
 import type { MasterKey } from "../../src/kernel/master-key.ts";
 import { HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import { UNFINISHED_DATABASE } from "../../src/lifecycle/first-run.ts";
@@ -246,6 +247,28 @@ describe("a file that may have been a hub's", () => {
 		} finally {
 			check.close();
 		}
+	});
+
+	it("gets no other identity when it has an audit entry but lost its own", async () => {
+		const session = await f.open();
+		session.store.write((tx) =>
+			session.audit.append(tx, {
+				id: newId(1),
+				at: 1,
+				action: "hub.init",
+				actor: { kind: "hub", id: null },
+				refs: {},
+			}),
+		);
+		session.store.write((tx) =>
+			tx.run(
+				"UPDATE main.hub_meta SET identity_wrapped=NULL,statement_wrapped=NULL,identity_cert=NULL",
+			),
+		);
+		await session.close();
+		for (let start = 0; start < 2; start++)
+			await refused("IDENTITY_UNAVAILABLE", "IDENTITY_UNAVAILABLE");
+		expect(listing(f.folder)).toEqual([DATABASE, "run"]);
 	});
 
 	it.each(["core", "devices", "jobs"])(
