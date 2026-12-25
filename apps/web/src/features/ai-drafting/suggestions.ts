@@ -1,0 +1,332 @@
+import {
+	ApiClientError,
+	type ApiDraftAsk,
+	type ApiDraftAskAnswer,
+	type ApiDraftRun,
+} from "@draftyak/client";
+import type { DraftRevision } from "@draftyak/protocol/entities/draft";
+import {
+	changedNothing,
+	type DraftController,
+	frozen,
+	type ReadyDraft,
+} from "../../composer/draft-controller.ts";
+
+interface CallOptions {
+	readonly signal?: AbortSignal;
+}
+
+/** The calls of the typed client that suggestions need. */
+export interface SuggestionsClient {
+	askForDraft(value: ApiDraftAsk, options?: CallOptions): Promise<ApiDraftAskAnswer>;
+	getDraftRun(runId: string, options?: CallOptions): Promise<ApiDraftRun>;
+	/** Answers with how the run ended. */
+	stopDraftRun(runId: string, options?: CallOptions): Promise<ApiDraftRun>;
+}
+
+/** How the owner's newest request for a suggestion went. */
+export type SuggestionAttempt =
+	| { readonly status: "asking" }
+	/** Nothing runs that this page can follow. The reason is a code of the hub's or of the client's. */
+	| { readonly status: "declined"; readonly reason: string }
+	| {
+			readonly status: "running";
+			readonly run: ApiDraftRun;
+			/** False for a run that was at work already, for example one of another device. */
+			readonly own: boolean;
+			readonly stop: "idle" | "asking" | "failed";
+			/** The last look at the run got no answer. The next one follows. */
+			readonly unseen: boolean;
+	  }
+	| { readonly status: "ended"; readonly run: ApiDraftRun };
+
+export interface SuggestionState {
+	/** What the owner wants the reply to say. */
+	readonly instruction: string;
+	readonly attempt: SuggestionAttempt | null;
+	/** The run that wrote the draft's newest suggested revision, once it is read. */
+	readonly written: ApiDraftRun | null;
+}
+
+/** Why no suggestion can be asked for at the moment. */
+export type AskBlock =
+	| "ended"
+	| "asking"
+	| "running"
+	| "locked"
+	| "saving"
+	| "undecided"
+	| "too-long";
+
+export interface Suggestions {
+	readonly subscribe: (notify: () => void) => () => void;
+	readonly get: (draftId: string) => SuggestionState;
+	type(draftId: string, instruction: string): void;
+	/** Asks once for a suggestion on top of the shown revision. */
+	ask(draftId: string, expectedRev: number): Promise<void>;
+	stop(draftId: string): Promise<void>;
+	close(): Promise<void>;
+}
+
+const NOTHING: SuggestionState = Object.freeze({ instruction: "", attempt: null, written: null });
+/** The hub's limit for an instruction, in UTF-8 bytes of its normalized text. */
+const INSTRUCTION_BYTES = 8_000;
+const FIRST_LOOK_MS = 1_000;
+const LONGEST_WAIT_MS = 5_000;
+/** After these the draft may not be as this page shows it. */
+const REREAD: ReadonlySet<string> = new Set([
+	"conflict",
+	"locked",
+	"INVALID_REQUEST",
+	"NOT_FOUND",
+	"LOST",
+	"RUN_GONE",
+]);
+
+function tooLong(instruction: string): boolean {
+	const normalized = instruction.replace(/\r\n?/g, "\n").normalize("NFC");
+	return new TextEncoder().encode(normalized).byteLength > INSTRUCTION_BYTES;
+}
+
+export function askBlock(
+	{ draft, locks, save, superseded }: ReadyDraft,
+	{ attempt, instruction }: SuggestionState,
+): AskBlock | null {
+	if (draft.state !== "open") return "ended";
+	if (attempt?.status === "asking" || attempt?.status === "running") return attempt.status;
+	if (locks.length > 0 || save === "locked") return "locked";
+	if (save === "saving" || save === "checking" || save === "unknown") return "saving";
+	if (superseded) return "undecided";
+	return tooLong(instruction) ? "too-long" : null;
+}
+
+/** The newest loaded revision that a run wrote. Its author id is the id of that run. */
+export function suggestedRevision({ revision, history }: ReadyDraft): DraftRevision | undefined {
+	return [revision, ...history].find(({ author }) => author.kind === "ai");
+}
+
+/** Asks the hub for suggestions, one per draft at a time. A suggestion is a revision of the draft. */
+export function createSuggestions(client: SuggestionsClient, drafts: DraftController): Suggestions {
+	const states = new Map<string, SuggestionState>();
+	/** The reading of the draft in which a run's details were asked for, so that each asks once. */
+	const asked = new Map<string, ReadyDraft["sends"]>();
+	/** Ends the wait for the next look at a run. */
+	const looks = new Map<string, () => void>();
+	const subscriptions = new Set<{ readonly notify: () => void }>();
+	const open = new Set<Promise<void>>();
+	const abort = new AbortController();
+	const { signal } = abort;
+	let seen: string | undefined;
+	let closing: Promise<void> | undefined;
+
+	const get = (draftId: string): SuggestionState => states.get(draftId) ?? NOTHING;
+
+	function put(draftId: string, changes: Partial<SuggestionState>): void {
+		if (closing !== undefined) return;
+		states.set(draftId, frozen({ ...get(draftId), ...changes }));
+		for (const subscription of [...subscriptions]) {
+			if (!subscriptions.has(subscription)) continue;
+			try {
+				subscription.notify();
+			} catch {
+				// A subscriber can't stop a request or its answer.
+			}
+		}
+	}
+
+	function shown(draftId: string): ReadyDraft | undefined {
+		const snapshot = drafts.getSnapshot();
+		return snapshot.status === "ready" && snapshot.draft.id === draftId ? snapshot : undefined;
+	}
+
+	function reread(draftId: string): void {
+		if (closing === undefined && shown(draftId) !== undefined) drafts.retry();
+	}
+
+	function decline(draftId: string, reason: string): void {
+		put(draftId, { attempt: { status: "declined", reason } });
+		if (REREAD.has(reason)) reread(draftId);
+	}
+
+	/** The attempt, as long as it still waits for this run. */
+	function waiting(
+		draftId: string,
+		runId: string,
+	): Extract<SuggestionAttempt, { status: "running" }> | undefined {
+		const { attempt } = get(draftId);
+		return attempt?.status === "running" && attempt.run.id === runId ? attempt : undefined;
+	}
+
+	function settle(draftId: string, run: ApiDraftRun): void {
+		const attempt = waiting(draftId, run.id);
+		if (attempt === undefined) return;
+		if (run.state === "RUNNING") {
+			put(draftId, { attempt: { ...attempt, run, unseen: false } });
+			return;
+		}
+		put(draftId, { attempt: { status: "ended", run } });
+		// Either way the draft has a revision that may not be on the screen yet.
+		if (run.state === "SUCCEEDED" || run.reason === "DRAFT_CHANGED") reread(draftId);
+	}
+
+	function pause(runId: string, ms: number): Promise<void> {
+		return new Promise((resolve) => {
+			const end = (): void => {
+				clearTimeout(timer);
+				signal.removeEventListener("abort", end);
+				looks.delete(runId);
+				resolve();
+			};
+			const timer = setTimeout(end, ms);
+			signal.addEventListener("abort", end, { once: true });
+			looks.set(runId, end);
+		});
+	}
+
+	/** The hub tells by itself only that a draft changed, so a run that fails has to be looked at. */
+	async function watch(draftId: string, run: ApiDraftRun, own: boolean): Promise<void> {
+		put(draftId, { attempt: { status: "running", run, own, stop: "idle", unseen: false } });
+		settle(draftId, run);
+		let wait = FIRST_LOOK_MS;
+		while (waiting(draftId, run.id) !== undefined) {
+			await pause(run.id, wait);
+			wait = Math.min(wait * 1.5, LONGEST_WAIT_MS);
+			// The answer to a stop can come first.
+			if (waiting(draftId, run.id) === undefined) return;
+			try {
+				settle(draftId, await client.getDraftRun(run.id, { signal }));
+			} catch (error) {
+				const attempt = waiting(draftId, run.id);
+				if (attempt === undefined) return;
+				if (changedNothing(error)) decline(draftId, "RUN_GONE");
+				else put(draftId, { attempt: { ...attempt, unseen: true } });
+			}
+		}
+	}
+
+	async function request(draftId: string, expectedRev: number): Promise<void> {
+		const { instruction } = get(draftId);
+		let answer: ApiDraftAskAnswer | undefined;
+		// Without a refusal of the hub's own nobody knows whether it started something.
+		let reason = "LOST";
+		try {
+			answer = await client.askForDraft({ draftId, expectedRev, instruction }, { signal });
+			reason = answer.refusal ?? answer.outcome;
+		} catch (error) {
+			if (
+				error instanceof ApiClientError &&
+				(error.code === "UNAVAILABLE" || changedNothing(error))
+			)
+				reason = error.code;
+		}
+		if (closing !== undefined) return;
+		if (answer?.run) await watch(draftId, answer.run, answer.outcome === "started");
+		else decline(draftId, reason);
+	}
+
+	async function track(work: Promise<void>): Promise<void> {
+		open.add(work);
+		await work;
+		open.delete(work);
+	}
+
+	async function ask(draftId: string, expectedRev: number): Promise<void> {
+		const draft = shown(draftId);
+		if (
+			closing !== undefined ||
+			draft === undefined ||
+			draft.revision.rev !== expectedRev ||
+			askBlock(draft, get(draftId)) !== null
+		)
+			return;
+		put(draftId, { attempt: { status: "asking" } });
+		await track(request(draftId, expectedRev));
+	}
+
+	async function end(draftId: string, runId: string): Promise<void> {
+		const run = await client.stopDraftRun(runId, { signal }).catch(() => undefined);
+		const attempt = waiting(draftId, runId);
+		if (attempt === undefined) return;
+		if (run === undefined || run.state === "RUNNING")
+			put(draftId, { attempt: { ...attempt, stop: "failed" } });
+		else settle(draftId, run);
+	}
+
+	async function stop(draftId: string): Promise<void> {
+		const { attempt } = get(draftId);
+		if (attempt?.status !== "running" || attempt.stop === "asking") return;
+		put(draftId, { attempt: { ...attempt, stop: "asking" } });
+		await track(end(draftId, attempt.run.id));
+	}
+
+	async function describe(draftId: string, runId: string): Promise<void> {
+		const run = await client.getDraftRun(runId, { signal }).catch(() => undefined);
+		const draft = shown(draftId);
+		if (
+			run?.draftId === draftId &&
+			draft !== undefined &&
+			suggestedRevision(draft)?.author.id === runId
+		)
+			put(draftId, { written: run });
+	}
+
+	/** Keeps only what the owner wrote and what is still open. */
+	function leave(draftId: string): void {
+		asked.clear();
+		const { attempt, instruction } = get(draftId);
+		const busy = attempt?.status === "asking" || attempt?.status === "running";
+		if (busy || instruction !== "") put(draftId, { attempt: busy ? attempt : null, written: null });
+		else states.delete(draftId);
+	}
+
+	/** Each reading can show a suggestion, also one that another device asked for. */
+	function follow(): void {
+		const snapshot = drafts.getSnapshot();
+		const draftId = snapshot.status === "ready" ? snapshot.draft.id : undefined;
+		if (seen !== undefined && seen !== draftId) leave(seen);
+		seen = draftId;
+		if (snapshot.status !== "ready" || draftId === undefined) return;
+		const runId = suggestedRevision(snapshot)?.author.id;
+		const { attempt, written } = get(draftId);
+		if (runId === undefined || runId === written?.id) return;
+		if (attempt?.status === "ended" && attempt.run.id === runId)
+			put(draftId, { written: attempt.run });
+		else if (waiting(draftId, runId) !== undefined) looks.get(runId)?.();
+		else if (asked.get(runId) !== snapshot.sends) {
+			asked.set(runId, snapshot.sends);
+			void track(describe(draftId, runId));
+		}
+	}
+
+	const leaveDrafts = drafts.subscribe(follow);
+
+	function subscribe(notify: () => void): () => void {
+		if (closing !== undefined || typeof notify !== "function") return () => {};
+		const subscription = { notify };
+		subscriptions.add(subscription);
+		return () => {
+			subscriptions.delete(subscription);
+		};
+	}
+
+	function close(): Promise<void> {
+		if (closing !== undefined) return closing;
+		closing = Promise.all([...open]).then(() => {});
+		leaveDrafts();
+		abort.abort();
+		subscriptions.clear();
+		for (const map of [states, asked, looks]) map.clear();
+		return closing;
+	}
+
+	return Object.freeze({
+		subscribe,
+		get,
+		type(draftId: string, instruction: string): void {
+			if (shown(draftId) !== undefined) put(draftId, { instruction });
+		},
+		ask,
+		stop,
+		close,
+	});
+}

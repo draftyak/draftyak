@@ -1,0 +1,252 @@
+import type { ApiDraftRun } from "@draftyak/client";
+import {
+	type KeyboardEvent,
+	type MouseEvent,
+	type ReactElement,
+	type ReactNode,
+	useId,
+	useSyncExternalStore,
+} from "react";
+import { useKeptFocus } from "../../approvals/use-kept-focus.ts";
+import type { ReadyDraft } from "../../composer/draft-controller.ts";
+import { displayTime } from "../../inbox/presentation.ts";
+import { keyedOccurrences } from "../../platform/keyed-occurrences.ts";
+import { ReliabilityNotice } from "../ai-reliability/ReliabilityNotice.tsx";
+import {
+	askRefusalText,
+	automaticRefusalText,
+	draftFailureText,
+	placeText,
+} from "./drafting-text.ts";
+import {
+	type AskBlock,
+	askBlock,
+	type SuggestionAttempt,
+	type Suggestions,
+	suggestedRevision,
+} from "./suggestions.ts";
+import "./suggest-reply.css";
+
+export interface SuggestReplyPanelProps {
+	readonly suggestions: Suggestions;
+	readonly snapshot: ReadyDraft;
+	/** Why the hub didn't write a suggestion by itself, once it reports that for a conversation. */
+	readonly automaticRefusal?: string | null;
+}
+
+const BLOCKS: Readonly<Partial<Record<AskBlock, string>>> = {
+	locked: "An approved send holds this reply, so you can't ask for a suggestion now.",
+	saving: "Wait until your text is saved, then ask.",
+	undecided: "Decide first which text to keep, then ask.",
+	"too-long": "What you wrote here is too long for your hub. Shorten it, then ask.",
+};
+
+function readyText({ revision, superseded }: ReadyDraft, rev: number): string {
+	if (revision.rev < rev) return "The suggestion is ready and is being loaded.";
+	if (superseded)
+		return `The suggestion is revision ${rev}. Your own text is still in the editor. Choose above which one to keep.`;
+	return revision.rev === rev
+		? `The suggestion is in the editor now, as revision ${rev}. Check it before you use it.`
+		: `The suggestion is revision ${rev}. The reply has changed since.`;
+}
+
+/** News about the newest request. What went wrong is told as an alert instead. */
+function statusText(snapshot: ReadyDraft, attempt: SuggestionAttempt | null): string {
+	if (attempt?.status === "asking") return "Asking your hub for a suggestion.";
+	if (attempt?.status === "running") {
+		if (attempt.stop === "asking") return "Stopping the suggestion.";
+		if (attempt.unseen)
+			return "Your hub doesn't answer at the moment. It may still be writing the suggestion.";
+		return attempt.own
+			? "The suggestion is being written. This can take a few minutes."
+			: "A suggestion was already being written for this reply, so no second one was started.";
+	}
+	if (attempt?.status !== "ended") return "";
+	const { state, draftRev } = attempt.run;
+	if (state === "CANCELLED") return draftFailureText("CANCELLED");
+	return state === "SUCCEEDED" && draftRev !== null ? readyText(snapshot, draftRev) : "";
+}
+
+function problemText(attempt: SuggestionAttempt | null): string | undefined {
+	if (attempt?.status === "declined") return askRefusalText(attempt.reason);
+	if (attempt?.status === "running" && attempt.stop === "failed")
+		return "Your hub didn't confirm that it stopped. The suggestion may still arrive.";
+	return attempt?.status === "ended" && attempt.run.state === "FAILED"
+		? `${draftFailureText(attempt.run.reason ?? "")} No other AI provider was tried.`
+		: undefined;
+}
+
+function tokensText(tokens: ApiDraftRun["tokens"]): string {
+	// A provider that counts nothing leaves an empty count behind.
+	if (tokens === null || (tokens.input === null && tokens.output === 0)) return "not known";
+	return `${tokens.input ?? "an unknown number"} read, ${tokens.output} written`;
+}
+
+/** What a run used, and what the model wrote to the owner. Its words are never more than text. */
+function RunFacts({
+	run: { destination, model, ownerNotes, questions, retryAt, state, tokens },
+	title,
+}: {
+	readonly run: ApiDraftRun;
+	readonly title: ReactNode;
+}): ReactElement {
+	const id = useId();
+	const running = state === "RUNNING";
+	const wait = displayTime(retryAt);
+	return (
+		<section aria-labelledby={id}>
+			<h4 id={id}>{title}</h4>
+			<dl>
+				<dt>Model</dt>
+				<dd>
+					<bdi>{model}</bdi>
+				</dd>
+				<dt>Where it runs</dt>
+				<dd>
+					{running && destination === null ? "nothing was sent to it yet" : placeText(destination)}
+				</dd>
+				{!running && (
+					<>
+						<dt>Tokens</dt>
+						<dd>{tokensText(tokens)}</dd>
+					</>
+				)}
+				{wait.dateTime !== null && (
+					<>
+						<dt>The AI provider asks you to wait until</dt>
+						<dd>
+							<time dateTime={wait.dateTime}>{wait.text}</time>
+						</dd>
+					</>
+				)}
+				{ownerNotes !== null && ownerNotes.trim() !== "" && (
+					<>
+						<dt>What the model tells you</dt>
+						<dd className="suggest-reply__words" dir="auto">
+							{ownerNotes}
+						</dd>
+					</>
+				)}
+				{questions.length > 0 && (
+					<>
+						<dt>What the model couldn't know</dt>
+						{keyedOccurrences(questions, (question) => question).map(({ key, value }) => (
+							<dd key={key} className="suggest-reply__words" dir="auto">
+								{value}
+							</dd>
+						))}
+					</>
+				)}
+			</dl>
+		</section>
+	);
+}
+
+/** Asks for a suggestion that becomes the draft's next revision. It can't send or approve anything. */
+export function SuggestReplyPanel({
+	suggestions,
+	snapshot,
+	automaticRefusal = null,
+}: SuggestReplyPanelProps): ReactElement | null {
+	const { draft, revision, changed, waiting } = snapshot;
+	const read = () => suggestions.get(draft.id);
+	const state = useSyncExternalStore(suggestions.subscribe, read, read);
+	const id = useId();
+	const keptFocus = useKeptFocus();
+	const { attempt, instruction, written } = state;
+	const block = askBlock(snapshot, state);
+	const suggested = suggestedRevision(snapshot);
+	const about = written !== null && written.id === suggested?.author.id ? written : null;
+	const tried =
+		attempt?.status === "running" ||
+		(attempt?.status === "ended" && attempt.run.state !== "SUCCEEDED")
+			? attempt.run
+			: null;
+	const problem = problemText(attempt);
+	const why = block === null ? undefined : BLOCKS[block];
+	const ask = ({ detail }: MouseEvent): void => {
+		// The answer to the first click of a double click can bring a text that nobody has read yet.
+		if (detail < 2) void suggestions.ask(draft.id, revision.rev);
+	};
+	const ignoreRepeatedKey = (event: KeyboardEvent): void => {
+		if (event.repeat && event.key === "Enter" && event.target instanceof HTMLButtonElement)
+			event.preventDefault();
+	};
+	if (block === "ended" && about === null) return null;
+	return (
+		<section
+			className="suggest-reply"
+			aria-labelledby={`${id}-title`}
+			onKeyDown={ignoreRepeatedKey}
+			{...keptFocus}
+		>
+			<h3 id={`${id}-title`}>Suggest a reply</h3>
+			<ReliabilityNotice />
+			{block !== "ended" && (
+				<>
+					<p>
+						A suggestion becomes the next revision of this reply and takes the place of its text.
+						The text before it stays in the revision history. Nothing is sent.
+					</p>
+					<p>
+						The AI provider of this account gets the messages of this conversation and what you
+						write here, but not the text of your reply.
+					</p>
+					{automaticRefusal !== null && (
+						<p>Not suggested automatically. {automaticRefusalText(automaticRefusal)}</p>
+					)}
+					<label htmlFor={`${id}-instruction`}>What should the reply say? (optional)</label>
+					<textarea
+						id={`${id}-instruction`}
+						value={instruction}
+						aria-invalid={block === "too-long" || undefined}
+						aria-describedby={block === "too-long" ? `${id}-state` : undefined}
+						onChange={(event) => suggestions.type(draft.id, event.currentTarget.value)}
+					/>
+					<button
+						type="button"
+						aria-disabled={block !== null || undefined}
+						aria-describedby={`${id}-state`}
+						onClick={ask}
+					>
+						Suggest a reply
+					</button>
+					{attempt?.status === "running" && (
+						<button
+							type="button"
+							aria-disabled={attempt.stop === "asking" || undefined}
+							onClick={() => void suggestions.stop(draft.id)}
+						>
+							Stop the suggestion
+						</button>
+					)}
+				</>
+			)}
+			<div id={`${id}-state`}>
+				<p role="status">{statusText(snapshot, attempt)}</p>
+				{problem !== undefined && <p role="alert">{problem}</p>}
+				{why !== undefined && <p>{why}</p>}
+				{block === null && changed && (
+					<p>
+						Your text isn't saved. It stays in the editor when the suggestion comes, and then you
+						choose between the two.
+					</p>
+				)}
+				{block === null && waiting !== null && (
+					<p>
+						A send of revision {waiting.rev} waits for your approval. A suggestion makes a newer
+						revision, which needs a request of its own.
+					</p>
+				)}
+			</div>
+			{tried !== null && <RunFacts key={tried.id} run={tried} title="About the last attempt" />}
+			{about !== null && (
+				<RunFacts
+					key={about.id}
+					run={about}
+					title={<>About the suggestion in revision {suggested?.rev}</>}
+				/>
+			)}
+		</section>
+	);
+}

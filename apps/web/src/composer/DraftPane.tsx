@@ -9,6 +9,8 @@ import {
 	useRef,
 	useSyncExternalStore,
 } from "react";
+import { SuggestReplyPanel } from "../features/ai-drafting/SuggestReplyPanel.tsx";
+import type { Suggestions } from "../features/ai-drafting/suggestions.ts";
 import type { InboxWorkspaceComposer } from "../inbox/InboxWorkspace.tsx";
 import { AUTHORS } from "./DraftHistory.tsx";
 import type { DraftController, DraftSnapshot, ReadyDraft } from "./draft-controller.ts";
@@ -23,6 +25,8 @@ export interface DraftPaneProps {
 	readonly conversationId: string | null;
 	/** The body of the message being answered, as the inbox shows it. */
 	readonly sourceBody?: ReactNode;
+	/** With this the owner can ask for a suggestion that becomes the draft's next revision. */
+	readonly suggestions?: Suggestions;
 	/** With this the owner can ask for a send of the saved reply. */
 	readonly sendRequests?: SendRequests;
 	/** The owner's time zone, null while it isn't known. */
@@ -258,6 +262,7 @@ function composerSlot(
 		accountId,
 		conversationId,
 		sourceBody,
+		suggestions,
 		sendRequests,
 		ownerZone = null,
 	}: Omit<DraftPaneProps, "renderInbox">,
@@ -294,6 +299,9 @@ function composerSlot(
 							field={field}
 							onOtherDraft={onOtherDraft}
 						/>
+						{suggestions !== undefined && (
+							<SuggestReplyPanel suggestions={suggestions} snapshot={snapshot} />
+						)}
 						{sendRequests !== undefined && (
 							<SendRequestPanel
 								requests={sendRequests}
@@ -316,6 +324,7 @@ export function DraftPane({
 	accountId,
 	conversationId,
 	sourceBody,
+	suggestions,
 	sendRequests,
 	ownerZone,
 	renderInbox,
@@ -346,12 +355,21 @@ export function DraftPane({
 			void controller.openOtherDraft();
 		};
 		return composerSlot(
-			{ controller, accountId, conversationId, sourceBody, sendRequests, ownerZone },
+			{ controller, accountId, conversationId, sourceBody, suggestions, sendRequests, ownerZone },
 			snapshot,
 			field,
 			openOther,
 		);
-	}, [controller, accountId, conversationId, sourceBody, sendRequests, ownerZone, snapshot]);
+	}, [
+		controller,
+		accountId,
+		conversationId,
+		sourceBody,
+		suggestions,
+		sendRequests,
+		ownerZone,
+		snapshot,
+	]);
 	return (
 		<>
 			{renderInbox(composer)}
