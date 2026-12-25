@@ -1,7 +1,8 @@
 import { defineConfig, type UserConfig } from "tsdown";
 
 // The files of the hub's own process, built after tsdown.config.ts and beside the migrations it
-// copied. A shared build would split them into chunks, and each has to stay a single file.
+// copied. A shared build would split them into chunks, and each has to stay a single file. The
+// desktop app installs them without the workspace, so each holds every package it uses.
 const singleFile: UserConfig = {
 	format: "esm",
 	platform: "node",
@@ -20,8 +21,15 @@ export const selfContained: UserConfig = {
 
 const config: UserConfig[] = defineConfig([
 	{
-		...singleFile,
+		...selfContained,
 		entry: { hub: "src/hub.ts" },
+		// The hub's tsconfig.json maps the database package to its type file, which isn't code.
+		tsconfig: "../../tsconfig.base.json",
+		// Without these, ws looks for two optional packages in the folders above the installed hub.
+		define: {
+			"process.env.WS_NO_BUFFER_UTIL": '"1"',
+			"process.env.WS_NO_UTF_8_VALIDATE": '"1"',
+		},
 		copy: [
 			{
 				from: `node_modules/better-sqlite3-multiple-ciphers/prebuilds/${process.platform}-${process.arch}.node`,

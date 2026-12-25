@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "typecheck": "tsc -b",
+    "test": "vitest run",
+    "stage-hub": "node scripts/stage-hub.ts",
     "desktop:build": "pnpm --filter @draftyak/web --fail-if-no-match run build && tauri build --debug --no-bundle --features desktop",
     "desktop:check": "cargo clippy --manifest-path src-tauri/Cargo.toml --locked --no-default-features --features desktop -- -D warnings"
   },

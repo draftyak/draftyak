@@ -10,7 +10,8 @@ const appManifest = "apps/app/src-tauri/Cargo.toml";
 // What cargo test runs of the desktop app, by Cargo feature: its library and each file in tests/.
 // Every system takes its runs from here, and a test file that is missing here fails the step.
 const appTests: Readonly<Record<string, readonly string[]>> = {
-	"desktop-tests": ["--lib", "shell_acl", "window_security"],
+	"desktop-tests": ["--lib", "bundled_hub", "shell_acl", "sidecar", "window_security"],
+	desktop: ["app_start"],
 };
 
 function isFile(file: string): boolean {

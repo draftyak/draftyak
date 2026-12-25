@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { projectCargoGraph } from "../src/cargo-graph.ts";
 import {
 	assertNativeInputsUnchanged,
@@ -733,29 +733,32 @@ describe("live native input binding", () => {
 	});
 });
 
-const fifthDirectory = "crates/draftyak-sidecar-platform";
-const fifthManifest = fifthDirectory + "/Cargo.toml";
-const fiveWorkspace =
-	'[workspace]\nmembers = ["draftyak-protocol", "draftyak-transport", "draftyak-desktop-pairing", "draftyak-sidecar-platform", "../apps/app/src-tauri"]\nresolver = "3"\n';
+let fifthName: string, fifthDirectory: string, fifthManifest: string, fiveWorkspace: string;
+function selectFifth(name: string): void {
+	fifthName = name;
+	fifthDirectory = `crates/${name}`;
+	fifthManifest = `${fifthDirectory}/Cargo.toml`;
+	fiveWorkspace = `[workspace]\nmembers = ["draftyak-protocol", "draftyak-transport", "draftyak-desktop-pairing", "${name}", "../apps/app/src-tauri"]\nresolver = "3"\n`;
+}
 
 async function addFifth(f: Fixture): Promise<void> {
 	await write(
 		path.join(f.repo, fifthManifest),
-		'[package]\nname = "draftyak-sidecar-platform"\nversion = "0.0.0"\n',
+		`[package]\nname = "${fifthName}"\nversion = "0.0.0"\n`,
 	);
 	await write(path.join(f.repo, fifthDirectory, "src/lib.rs"), "// synthetic fifth target\n");
 	const source = first(f.packages);
 	const target = first(targets(source));
-	const id = "path+" + f.repo + "/" + fifthDirectory + "#draftyak-sidecar-platform@0.0.0";
+	const id = `path+${f.repo}/${fifthDirectory}#${fifthName}@0.0.0`;
 	f.packages.push({
 		...source,
 		id,
-		name: "draftyak-sidecar-platform",
+		name: fifthName,
 		manifest_path: path.join(f.repo, fifthManifest),
 		targets: [
 			{
 				...target,
-				name: "draftyak_sidecar_platform",
+				name: fifthName.replaceAll("-", "_"),
 				src_path: path.join(f.repo, fifthDirectory, "src/lib.rs"),
 			},
 		],
@@ -775,16 +778,27 @@ async function fiveFixture(): Promise<Fixture> {
 }
 
 function fifthPackage(f: Fixture): Row {
-	return first(f.packages.filter((pkg) => pkg.name === "draftyak-sidecar-platform"));
+	return first(f.packages.filter((pkg) => pkg.name === fifthName));
 }
 
-describe("the exact captured five-member workspace", () => {
+describe.each([
+	[
+		"draftyak-sidecar-platform",
+		163,
+		"712f78c418fe86521d5177f265a4ab5975df8056a1e0849896b8630769de7f48",
+	],
+	[
+		"draftyak-native-profile-resource",
+		170,
+		"2c5cb5236fe0188211e1cf60c5d10b8559d6496f64426a95ce40a107699b1e76",
+	],
+])("the exact captured five-member workspace with %s", (name, bytes, sha256) => {
+	beforeEach(() => selectFifth(name));
+
 	it("binds the retained five-member declaration and all fifth target paths as DATA", async () => {
 		const f = await fiveFixture();
-		expect(Buffer.byteLength(fiveWorkspace)).toBe(163);
-		expect(createHash("sha256").update(fiveWorkspace).digest("hex")).toBe(
-			"712f78c418fe86521d5177f265a4ab5975df8056a1e0849896b8630769de7f48",
-		);
+		expect(Buffer.byteLength(fiveWorkspace)).toBe(bytes);
+		expect(createHash("sha256").update(fiveWorkspace).digest("hex")).toBe(sha256);
 		const snapshot = await capture(f);
 		const mapping = await bind(f, snapshot);
 		expect(mapping.workspacePackages.map((pkg) => pkg.manifestPath).sort()).toEqual(

@@ -626,7 +626,8 @@ describe("rust step", () => {
 			"turbo run build --filter=@draftyak/web",
 			`cargo clippy ${app} desktop-tests --all-targets -- -D warnings`,
 			`cargo clippy ${app} desktop --all-targets -- -D warnings`,
-			`cargo test ${app} desktop-tests --lib --test shell_acl --test window_security`,
+			`cargo test ${app} desktop-tests --lib --test bundled_hub --test shell_acl --test sidecar --test window_security`,
+			`cargo test ${app} desktop --test app_start`,
 			`cargo build ${app} desktop --bin draftyak-desktop`,
 		];
 		const native = [
@@ -634,9 +635,13 @@ describe("rust step", () => {
 			"cargo test --workspace --exclude draftyak-protocol --locked --offline",
 			...shell.filter((command) => !command.startsWith("cargo clippy ")),
 		];
-		const listed = ["shell_acl", "window_security"].map((name) =>
-			target(`tests/${name}.rs`, { "required-features": ["desktop-tests"] }),
-		);
+		const listed = [
+			...["shell_acl", "window_security"].map((name) =>
+				target(`tests/${name}.rs`, { "required-features": ["desktop-tests"] }),
+			),
+			target("tests/app_start.rs", { "required-features": ["desktop"] }),
+			...["bundled_hub", "sidecar"].map((name) => target(`tests/${name}.rs`)),
+		];
 		let fixtures = 0;
 		// Runs the step and lists its commands; the one named by `failing` exits with 9.
 		async function checked(
